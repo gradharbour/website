@@ -159,22 +159,33 @@ export function createWorker(assets) {
       if (url.pathname === '/staff.html' && !await operationsRole(env, signedIn)) return noAccessPage();
       if (url.pathname === '/login' && signedIn) return privateRedirect(url.searchParams.get('area') === 'staff' ? '/staff.html' : '/dashboard.html');
       const path = url.pathname === '/' ? '/index.html' : url.pathname === '/login' ? '/login.html' : publicPage ? url.pathname + '.html' : url.pathname;
-      const found = assets.has(path) && path !== '/404.html';
-      const asset = assets.get(found ? path : '/404.html');
       const enquiryPage = path === '/contact.html' || path === '/book.html';
+      const headers = {
+        'Cache-Control': dashboard || path === '/login.html' || env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? 'private, no-store' : enquiryPage ? 'no-store' : 'no-cache',
+        ...(env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? {'X-Robots-Tag':'noindex, nofollow'} : {}),
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+      };
+      let found = assets.has(path) && path !== '/404.html';
+      // A split build (server/build.mjs --external-assets) keeps big files in the host's file store: the ASSETS binding on
+      // Cloudflare. Only files listed in this build are read from it, and they get the same headers as the files inside.
+      if (found && assets.get(path).external) {
+        const stored = await env.ASSETS?.fetch(new Request(new URL(path, url), { method: request.method, headers: request.headers }));
+        if (stored && [200, 206, 304].includes(stored.status)) {
+          const response = new Response(request.method === 'HEAD' || stored.status === 304 ? null : stored.body, stored);
+          for (const [name, value] of Object.entries({ 'Content-Type': assets.get(path).type, ...headers })) response.headers.set(name, value);
+          return response;
+        }
+        found = false;
+      }
+      const asset = assets.get(found ? path : '/404.html');
       let body = asset.content;
       if (asset.binary && request.method === 'GET') {
         body = Uint8Array.from(atob(asset.content), (character) => character.charCodeAt(0));
       } else if (enquiryPage && request.method === 'GET') {
         body = renderPublicEnquiryPage(body, url.searchParams.get('service'));
       }
-      return new Response(request.method === 'HEAD' ? null : body, { status: found ? 200 : 404, headers: {
-        'Content-Type': asset.type,
-        'Cache-Control': dashboard || path === '/login.html' || env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? 'private, no-store' : enquiryPage ? 'no-store' : 'no-cache',
-        ...(env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? {'X-Robots-Tag':'noindex, nofollow'} : {}),
-        'X-Content-Type-Options': 'nosniff',
-        'Referrer-Policy': 'strict-origin-when-cross-origin',
-      } });
+      return new Response(request.method === 'HEAD' ? null : body, { status: found ? 200 : 404, headers: { 'Content-Type': asset.type, ...headers } });
     },
   };
 }

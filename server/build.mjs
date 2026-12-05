@@ -1,6 +1,12 @@
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
-import { extname } from 'node:path';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+// Options: --site-origin=<https URL> does the same as GRADHARBOUR_SITE_ORIGIN.
+// --external-assets=<folder inside dist/server/> makes a split build for a host with its own file store (Cloudflare's
+// ASSETS binding, see docs/HOSTING.md): images, video and other files of 100 KB or more go to that folder instead of
+// into the worker, which keeps the worker under the Cloudflare Workers Free plan size limit. Pages always stay inside.
+const option = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 const output = new URL('../dist/', import.meta.url);
 const mime = new Map([
   ['.html', 'text/html; charset=utf-8'],
@@ -20,7 +26,15 @@ const mime = new Map([
 // One place for the public origin used in canonical, OG, sitemap, robots and llms.txt.
 // TODO (company): set GRADHARBOUR_SITE_ORIGIN to the purchased GradHarbour domain before launch.
 const LEGACY_ORIGIN = 'https://hirebridge-ireland.akshaykumardbs1.chatgpt.site';
-const SITE_ORIGIN = (process.env.GRADHARBOUR_SITE_ORIGIN || LEGACY_ORIGIN).replace(/\/+$/, '');
+const SITE_ORIGIN = (option('site-origin') || process.env.GRADHARBOUR_SITE_ORIGIN || LEGACY_ORIGIN).replace(/\/+$/, '');
+const EXTERNAL_MIN_BYTES = 100 * 1024;
+const externalFolder = option('external-assets') && resolve(option('external-assets'));
+if (externalFolder) {
+  // The folder is emptied on every build, so it must sit inside the generated dist/server/ folder.
+  if (!externalFolder.startsWith(fileURLToPath(new URL('server/', output)))) throw new Error('--external-assets must name a folder inside dist/server/');
+  await rm(externalFolder, { recursive: true, force: true });
+  await mkdir(externalFolder, { recursive: true });
+}
 const assets = [];
 for (const file of (await readdir(output, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
   const type = mime.get(extname(file.name));
@@ -29,6 +43,11 @@ for (const file of (await readdir(output, { withFileTypes: true })).sort((a, b) 
   const binary = (type.startsWith('image/') && type !== 'image/svg+xml' || type === 'video/mp4') || type === 'application/zip';
   let content = bytes.toString(binary ? 'base64' : 'utf8');
   if (!binary && SITE_ORIGIN !== LEGACY_ORIGIN) content = content.split(LEGACY_ORIGIN).join(SITE_ORIGIN);
+  if (externalFolder && type !== mime.get('.html') && (binary || bytes.length >= EXTERNAL_MIN_BYTES)) {
+    await writeFile(join(externalFolder, file.name), binary ? bytes : content);
+    assets.push([`/${file.name}`, { type, external: true }]);
+    continue;
+  }
   assets.push([`/${file.name}`, { type, content, binary }]);
 }
 if (!assets.some(([path]) => path === '/index.html')) throw new Error('Missing site homepage');
