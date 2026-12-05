@@ -345,7 +345,7 @@ function render({ progress, matches, applications, report, profile, site, animat
   // 6. Services, weekly report and contact.
   const services = servicesCard(progress);
   const weekly = reportCard(report);
-  const contact = card(head('contact-title', 'Questions?'), 'contact-title',
+  const contact = card(head('contact-title', 'Need a hand?'), 'contact-title',
     el('div', { class: 'c-contact' }, el('a', { class: 'button primary', href: '#support', text: 'Message the team' }),
       site?.whatsappUrl && /^https:\/\/wa\.me\/[1-9]\d{7,14}$/.test(site.whatsappUrl) ? el('a', { class: 'button secondary', href: site.whatsappUrl, target: '_blank', rel: 'noopener noreferrer', text: 'WhatsApp us' }) : null,
       el('a', { class: 'button secondary', href: '#services', text: 'Book a 1-on-1' })));
@@ -778,26 +778,35 @@ function applicationRow(item) {
 }
 
 function servicesCard(progress) {
-  const rows = progress.deliverables.map((item) => el('li', {}, el('div', { class: 'c-service' },
-    el('h3', { text: item.label, style: 'font:600 var(--text-base,16px)/1.3 var(--font)' }), chip(item.status, SERVICE),
-    item.note || item.updatedAt ? el('p', {}, [item.note, item.updatedAt ? 'updated ' + dateLabel(item.updatedAt) : ''].filter(Boolean).join(' · ')) : null,
-    item.fileUrl ? el('p', {}, el('a', { class: 'd-link', href: item.fileUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Open file' })) : null)));
+  const list = progress.deliverables;
+  const done = list.filter((item) => item.status === 'delivered').length;
+  const busy = list.filter((item) => item.status === 'in_progress').length;
+  // One segment per service, coloured by status: progress at a glance.
+  const meter = el('div', { class: 'c-svc-meter', role: 'img', 'aria-label': done + ' of ' + list.length + ' services delivered, ' + busy + ' in progress' },
+    list.map((item) => el('span', { 'data-state': item.status })));
+  const rows = list.map((item) => el('li', { class: 'c-svc', 'data-state': item.status },
+    el('span', { class: 'c-svc-dot', 'aria-hidden': 'true' }),
+    el('div', { class: 'c-svc-text' },
+      el('h3', { text: item.label }),
+      item.note || item.updatedAt ? el('p', {}, [item.note, item.updatedAt ? 'Updated ' + dateLabel(item.updatedAt) : ''].filter(Boolean).join(' · ')) : null,
+      item.fileUrl ? el('a', { class: 'd-link', href: item.fileUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Open file' }) : null),
+    chip(item.status, SERVICE)));
   const permission = progress.permission;
   const days = permission?.daysLeft;
-  const visa = el('div', { class: 'd-card', style: 'background:var(--d-bg)' },
-    el('h3', { class: 'd-sub', text: 'Permission to work (as you told us)' }),
-    permission?.end ? el('p', {}, el('span', { class: 'c-big', text: days }), ' ', el('span', { text: 'days left on your ' + (permission.type || 'permission') })) :
-      el('p', { class: 'd-sub' }, 'Add your permission end date in ', el('a', { href: '#services', text: 'My services' }), ' to plan around it.'),
-    days != null && days <= 60 ? el('p', {}, chip('warn-days', { 'warn-days': ['Under 60 days', 'warn'] })) : null,
-    el('p', { class: 'd-sub' }, 'Official sources: ', el('a', { href: 'https://www.irishimmigration.ie/', target: '_blank', rel: 'noopener noreferrer', text: 'Irish Immigration Service' })));
+  const visa = el('div', { class: 'c-tile' + (days != null && days <= 60 ? ' is-warn' : '') },
+    el('h3', { class: 'c-tile-label', text: 'Permission to work' }),
+    permission?.end ? el('p', { class: 'c-tile-num' }, el('b', { text: days }), el('span', { text: 'days left · ' + (permission.type || 'permission') })) :
+      el('p', { class: 'd-sub' }, el('a', { href: '#services', text: 'Add your end date' }), ' to plan around it.'),
+    el('p', { class: 'c-tile-foot' }, 'As you told us · ', el('a', { href: 'https://www.irishimmigration.ie/', target: '_blank', rel: 'noopener noreferrer', text: 'Official source' })));
   const next = progress.sessions.find((session) => session.status === 'booked' && Date.parse(session.startsAt) > Date.now());
-  const session = el('div', { class: 'd-card', style: 'background:var(--d-bg)' },
-    el('h3', { class: 'd-sub', text: 'Next 1-on-1' }),
-    next ? el('p', {}, el('strong', { text: when(next.startsAt) }), ' Irish time') : el('p', { class: 'd-sub', text: 'No session booked.' }),
-    el('div', { class: 'd-actions' }, el('a', { class: next ? 'button secondary' : 'd-link', href: '#services', text: next ? 'Manage sessions' : 'Choose another time' })));
+  const session = el('div', { class: 'c-tile' },
+    el('h3', { class: 'c-tile-label', text: 'Next 1-on-1' }),
+    next ? el('p', { class: 'c-tile-when' }, el('b', { text: when(next.startsAt) }), el('span', { text: 'Irish time' })) : el('p', { class: 'd-sub', text: 'Not booked yet.' }),
+    el('div', { class: 'd-actions' }, el('a', { class: next ? 'button secondary' : 'd-link', href: '#services', text: next ? 'Manage' : 'Other times' })));
   if (!next && user?.canManageAccount !== false) quickBook(session);
-  return card(head('services-home-title', 'My services', el('a', { href: '#services', text: 'Details' })), 'services-home-title',
-    el('ul', { class: 'd-rows' }, rows), el('div', { class: 'd-grid', style: 'margin-top:16px' }, visa, session));
+  return card(head('services-home-title', 'My services', el('span', { class: 'd-sub c-svc-count', text: done + ' of ' + list.length + ' delivered' })), 'services-home-title',
+    meter, el('ul', { class: 'c-svc-list' }, rows), el('div', { class: 'c-tiles' }, visa, session),
+    el('p', { class: 'c-svc-more' }, el('a', { class: 'd-link', href: '#services', text: 'All service details' })));
 }
 
 const when = (value) => new Date(value).toLocaleString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
@@ -809,14 +818,15 @@ function quickBook(box) {
     if (!slot) return;
     const status = box.querySelector('p');
     const button = el('button', { class: 'button primary', type: 'button', text: 'Book ' + when(slot.startsAt) });
+    box.classList.add('has-slot');
     button.addEventListener('click', () => withUndo('1-on-1 booked for ' + when(slot.startsAt), {
       apply: () => { button.hidden = true; status.replaceChildren(el('strong', { text: when(slot.startsAt) }), ' Irish time'); },
-      revert: () => { button.hidden = false; status.className = 'd-sub'; status.textContent = 'No session booked.'; },
+      revert: () => { button.hidden = false; status.className = 'd-sub'; status.textContent = 'Not booked yet.'; },
       save: () => api('/api/sessions', { method: 'POST', data: { startsAt: slot.startsAt } }),
       done: reloadSoon,
     }));
     box.querySelector('.d-actions')?.prepend(button);
-    box.append(el('p', { class: 'd-sub', text: 'This is the next free slot. Pick another time if it does not suit.' }));
+    button.dataset.tip = 'The next free slot. Pick another time if it does not suit.';
   }).catch(() => {});
 }
 
@@ -827,7 +837,7 @@ function reportCard(report) {
   return el('section', { class: 'd-card c-report d-fade', 'aria-labelledby': 'report-home-title' },
     head('report-home-title', 'This week’s report', el('span', { class: 'd-sub', text: dateLabel(report.weekStart) + ' to ' + dateLabel(new Date(Date.parse(report.weekEnd) - DAY)) })),
     el('dl', {}, items.map(([label, value]) => el('div', {}, el('dt', { text: label }), el('dd', { text: value ?? 0 })))),
-    el('div', { class: 'd-actions' }, el('a', { class: 'd-link', href: '/api/report/weekly', target: '_blank', rel: 'noopener', text: 'Open the full summary with next steps' })));
+    el('div', { class: 'd-actions' }, el('a', { class: 'd-link', href: '/api/report/weekly', target: '_blank', rel: 'noopener', text: 'Full report and next steps' })));
 }
 
 async function start() {

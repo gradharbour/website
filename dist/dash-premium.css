@@ -295,3 +295,53 @@ body.customer-page .c-tabs.has-ink > a { position: relative; z-index: 1; }
 @media (prefers-reduced-transparency: reduce) {
   .customer-page .c-approval-list > .c-approval, .customer-page .c-expand { background: var(--d-card, var(--surface)); }
 }
+
+/* Services tab (5 Dec 2026): status meter, icon rows, two glass tiles, glass report numbers. Clean and minimal. */
+.customer-page .c-svc-meter { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; margin: 4px 0 14px; }
+.customer-page .c-svc-meter span { height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.customer-page .c-svc-meter [data-state="delivered"] { background: linear-gradient(90deg, color-mix(in srgb, var(--d-good, #1d7a5f) 70%, #9ff0d2), var(--d-good, #1d7a5f)); box-shadow: 0 0 10px color-mix(in srgb, var(--d-good, #1d7a5f) 45%, transparent); }
+.customer-page .c-svc-meter [data-state="in_progress"] { background: linear-gradient(90deg, #f3c56a, #e0a13a); }
+.customer-page .c-svc-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.customer-page .c-svc { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 14px; padding: 12px 4px; border-bottom: 1px solid var(--d-line, var(--line)); }
+.customer-page .c-svc:last-child { border-bottom: 0; }
+.customer-page .c-svc-text h3 { margin: 0; font: 600 15.5px/1.3 var(--font); letter-spacing: -.01em; }
+.customer-page .c-svc-text p { margin: 2px 0 0; color: var(--d-ink-2, var(--muted)); font-size: 13.5px; }
+.customer-page .c-svc-text .d-link { display: inline-block; margin-top: 4px; font-size: 13.5px; }
+.customer-page .c-svc-dot { position: relative; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; border: 1.5px dashed color-mix(in srgb, var(--ink) 28%, transparent); }
+.customer-page .c-svc[data-state="delivered"] .c-svc-dot { border: 0; background: linear-gradient(150deg, color-mix(in srgb, var(--d-good, #1d7a5f) 65%, #9ff0d2), var(--d-good, #1d7a5f)); box-shadow: 0 6px 14px -8px var(--d-good, #1d7a5f), inset 0 1px 0 rgb(255 255 255 / .35); }
+.customer-page .c-svc[data-state="delivered"] .c-svc-dot::after { content: ""; width: 5px; height: 10px; margin-top: -2px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.customer-page .c-svc[data-state="in_progress"] .c-svc-dot { border: 2px solid color-mix(in srgb, #e0a13a 30%, transparent); border-top-color: #e0a13a; border-right-color: #e0a13a; }
+.customer-page .c-svc[data-state="in_progress"] .c-svc-dot::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #e0a13a; }
+.customer-page .c-svc .d-chip { justify-self: end; }
+.customer-page .c-svc[data-state="not_started"] .c-svc-text h3 { color: var(--d-ink-2, var(--muted)); }
+
+.customer-page .c-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
+.customer-page .c-tile { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 16px 18px; border: 1px solid var(--p-glass-edge, var(--d-line)); border-radius: 18px; background: linear-gradient(180deg, var(--p-glass-top, var(--d-bg)), var(--p-glass-bottom, var(--d-bg))); box-shadow: var(--p-glass-hl, none); }
+.customer-page .c-tile-label { margin: 0; color: var(--d-ink-2, var(--muted)); font: 600 12.5px/1.3 var(--font); letter-spacing: .02em; }
+.customer-page .c-tile-num { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin: 0; }
+.customer-page .c-tile-num b { font: 700 2.1rem/1 var(--font); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.customer-page .c-tile-num span { color: var(--d-ink-2, var(--muted)); font-size: 14px; }
+.customer-page .c-tile.is-warn .c-tile-num b { color: #d08a1e; }
+.customer-page .c-tile-when { display: grid; margin: 0; }
+.customer-page .c-tile-when b { font-size: 16px; }
+.customer-page .c-tile-when span { color: var(--d-ink-2, var(--muted)); font-size: 13px; }
+.customer-page .c-tile-foot { margin: auto 0 0; color: var(--d-ink-2, var(--muted)); font-size: 12.5px; }
+.customer-page .c-tile-foot a { color: inherit; }
+.customer-page .c-tile .d-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: auto; }
+.customer-page .c-tile .d-actions .button.primary { min-height: 40px; padding-inline: 16px; border-radius: 999px; font-size: 14px; }
+.customer-page .c-svc-more { margin: 14px 0 0; font-size: 14px; }
+
+/* Weekly report: glass number tiles */
+.customer-page .c-report dl { gap: 10px; }
+.customer-page .c-report dl div { display: flex; flex-direction: column-reverse; gap: 2px; padding: 14px 14px 12px; border: 1px solid var(--p-glass-edge, var(--d-line)); border-radius: 16px; background: linear-gradient(180deg, var(--p-glass-top, var(--d-bg)), var(--p-glass-bottom, var(--d-bg))); box-shadow: var(--p-glass-hl, none); }
+.customer-page .c-report dd { font: 700 1.7rem/1 var(--font); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.customer-page .c-report dt { font-size: 12.5px; }
+.customer-page .c-report dl div:nth-child(3) dd { color: var(--d-good, var(--ink)); }
+.customer-page .c-contact .button { border-radius: 999px; }
+
+@media (max-width: 600px) {
+  .customer-page .c-tiles { grid-template-columns: minmax(0, 1fr); }
+  .customer-page .c-svc { grid-template-columns: auto minmax(0, 1fr); }
+  .customer-page .c-svc .d-chip { grid-column: 2; justify-self: start; }
+  .customer-page .c-tile .d-actions .button.primary { min-height: 44px; }
+}
