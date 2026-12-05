@@ -17,10 +17,11 @@ function queueContactAcknowledgement(db,id,at) {
     SELECT ?,?,'customer',?,'contact' WHERE (SELECT COUNT(*) FROM booking_mail WHERE enquiry_kind='contact' AND created_at>=?)<30
     ON CONFLICT(enquiry_id,kind) DO NOTHING`,crypto.randomUUID(),id,at,at.slice(0,10));
 }
-function queueIntroCallEmail(db,id,at) {
+function queueIntroCallEmail(db,id,at,enquiryKind='intro-call') {
   // Same staff and customer pair and daily cap as session requests; the kind lets the mailer confirm the booked time.
+  // enquiryKind is 'intro-call' for public intro calls or 'follow-up' for 1-on-1 sessions booked by signed-in customers.
   return stmt(db,`INSERT INTO booking_mail(id,enquiry_id,kind,created_at,enquiry_kind)
-    SELECT CASE kind WHEN 'staff' THEN ? ELSE ? END,?,kind,?,'intro-call'
+    SELECT CASE kind WHEN 'staff' THEN ? ELSE ? END,?,kind,?,'${enquiryKind==='follow-up'?'follow-up':'intro-call'}'
     FROM (SELECT 'staff' AS kind UNION ALL SELECT 'customer')
     WHERE (SELECT COUNT(*) FROM booking_mail WHERE kind='staff' AND created_at>=?)<30
     ON CONFLICT(enquiry_id,kind) DO NOTHING`,crypto.randomUUID(),crypto.randomUUID(),id,at,at.slice(0,10));
