@@ -1,0 +1,77 @@
+export const byId = (id) => document.getElementById(id);
+
+export function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text != null) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+export function button(text, action, primary = false) {
+  const element = node('button', text, 'button ' + (primary ? 'primary' : 'secondary'));
+  element.type = 'button';
+  if (action) element.addEventListener('click', action);
+  return element;
+}
+
+export function link(text, url, { external = false, buttonStyle } = {}) {
+  if (external) {
+    try { if (new URL(url).protocol !== 'https:') return null; } catch { return null; }
+  }
+  const element = node('a', text, buttonStyle ? 'button ' + buttonStyle : undefined);
+  element.href = url;
+  if (external) { element.target = '_blank'; element.rel = 'noopener noreferrer'; }
+  return element;
+}
+
+export function addLink(parent, text, url, options) {
+  const element = link(text, url, options);
+  if (element) parent.append(element);
+}
+
+export async function api(path, { method = 'GET', data, body, headers = {} } = {}) {
+  const request = { method, headers, body, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(20000) };
+  if (data !== undefined) {
+    request.body = JSON.stringify(data);
+    request.headers = { ...headers, 'content-type': 'application/json' };
+  }
+  let response;
+  try { response = await fetch(path, request); } catch {
+    const verb = method === 'GET' ? 'load this information' : 'complete that request';
+    throw new Error('We couldn’t ' + verb + '. Please try again.');
+  }
+  if (response.status === 204) return null;
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result) throw new Error(result?.error || (response.status === 401 ? 'Sign in again to continue.' : 'This request could not be completed.'));
+  return result;
+}
+
+export function tell(element, text, error = false) {
+  element.textContent = text;
+  element.hidden = false;
+  element.toggleAttribute('data-error', error);
+}
+
+export async function run(form, feedback, operation) {
+  const submit = form.querySelector('button[type=submit]');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  form.setAttribute('aria-busy', 'true');
+  feedback.hidden = true;
+  try { await operation(); } catch (error) { tell(feedback, error.message, true); } finally {
+    submit.disabled = false;
+    form.removeAttribute('aria-busy');
+  }
+}
+
+export function showList(container, rows, empty) {
+  container.replaceChildren(...(rows.length ? rows : [node('li', empty, 'empty')]));
+}
+
+export function dateLabel(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? '' : date.toLocaleDateString('en-IE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
+export const applicationLabels = { submitted: 'Submitted', interview: 'Interview', offer: 'Offer', rejected: 'Unsuccessful', withdrawn: 'Withdrawn' };

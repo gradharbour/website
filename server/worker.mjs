@@ -1,0 +1,142 @@
+function decodePath(segment) {
+  let decoded;
+  try { decoded = decodeURIComponent(segment); } catch { fail(404, 'This page was not found.'); }
+  if (!decoded || decoded.length > 200) fail(404, 'This page was not found.');
+  return decoded;
+}
+
+async function candidateRoute(request, env, url, user) {
+  const { DB } = env;
+  const { pathname } = url;
+  const method = request.method;
+  if (pathname === '/api/account' && method === 'POST') {
+    await batch(DB, [ensureCandidate(DB, user), serviceWelcome(DB, user)]);
+    return json({ registered: true });
+  }
+  if (pathname === '/api/application-service' || pathname.startsWith('/api/application-service/')) return servicePrivateRoute(request, env, url, user);
+  if (pathname === '/api/profile') {
+    if (method === 'GET') return json({ profile: await getProfile(DB, user.id) });
+    if (method === 'PUT') return updateProfile(request, DB, user);
+  }
+  if (pathname === '/api/search-preferences') return searchPreferencesRoute(request, env, user);
+  if (pathname === '/api/cv') {
+    if (method === 'GET') return json({ cv: await getCv(DB, user.id) });
+    if (method === 'POST') return saveCv(request, env, user);
+  }
+  const cv = pathname.match(/^\/api\/cv\/([^/]+)$/);
+  if (cv && method === 'GET') return downloadCv(env, user.id, decodePath(cv[1]));
+  if (cv && method === 'DELETE') return deleteCv(env, user.id, decodePath(cv[1]));
+  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id) });
+  const decision = pathname.match(/^\/api\/matches\/([^/]+)\/decision$/);
+  if (decision && method === 'POST') return decideMatch(request, DB, user, decodePath(decision[1]), isRetiredOperator(env, user.email));
+  if (pathname === '/api/applications' && method === 'GET') return applicationPage(DB, user.id, url.searchParams);
+  const history = pathname.match(/^\/api\/applications\/([^/]+)\/history$/);
+  if (history && method === 'GET') return applicationHistory(DB, user.id, decodePath(history[1]));
+  if (pathname === '/api/overview' && method === 'GET') return candidateOverview(DB, user.id);
+  if (pathname === '/api/cv-versions' && method === 'GET') return json({ versions: await listTailoredCvs(DB, user.id) });
+  if (pathname === '/api/report' && method === 'GET') return weeklyReport(DB, user.id, url.searchParams);
+  if (pathname === '/api/support') {
+    if (method === 'POST') return saveSupport(request, DB, user);
+    if (method === 'GET') return candidateSupportPage(DB, user.id, url.searchParams);
+  }
+  const supportReplies = pathname.match(/^\/api\/support\/([^/]+)\/replies$/);
+  if (supportReplies && method === 'GET') return candidateSupportReplies(DB, user.id, decodePath(supportReplies[1]), url.searchParams);
+  fail(404, 'This page was not found.');
+}
+
+async function api(request, env, url) {
+  const { pathname } = url;
+  if (!['GET', 'HEAD'].includes(request.method)) checkOrigin(request);
+  if (pathname === '/api/site-info' && request.method === 'GET') return json(siteSettings(env));
+  if (['/api/booking-mail/claim','/api/booking-mail/sent','/api/booking-mail/pilot-claim','/api/booking-mail/pilot-sent'].includes(pathname)) return bookingMailRoute(request,env,url);
+  if (pathname === '/api/signup') return earlyAccess(request, env);
+  if (pathname === '/api/contact' || pathname === '/api/book') return publicContact(request, env, pathname === '/api/book');
+  if (pathname === '/api/background/health') return pilotHealthRoute(request,env);
+  if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
+  const user = await accountUser(request, env, url);
+  if (pathname === '/api/session') {
+    if (request.method !== 'GET') fail(405, 'Use GET to check your session.');
+    if (!user) return json({ user: null });
+    const role = await operationsRole(env, user);
+    return json({ user: { ...user, role, isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email) } });
+  }
+  if (!user) fail(401, 'Sign in to continue.');
+
+  if (pathname.startsWith('/api/staff/')) {
+    const role = await operationsRole(env, user);
+    if (!role) fail(403, 'Staff access is required.');
+    if (pathname === '/api/staff/application-service' && request.method === 'GET') return serviceOperations(env, user, role);
+    if (pathname === '/api/staff/application-service/deletion') return serviceApproveDeletion(request,env,user);
+    if (pathname === '/api/staff/application-service/integrations') return jobToggle(request,env,user);
+    const bookingRoute = (pathname === '/api/staff/contact' && request.method === 'GET')
+      || (/^\/api\/staff\/contact\/[^/]+$/.test(pathname) && request.method === 'PATCH');
+    if (!user.isOwner && !bookingRoute) fail(403, 'Primary owner access is required.');
+    return staffRoute(request, env, url, user);
+  }
+  const managesExistingData = (request.method === 'DELETE' && /^\/api\/cv\/[^/]+$/.test(pathname))
+    || (request.method === 'POST' && /^\/api\/matches\/[^/]+\/decision$/.test(pathname));
+  if (isRetiredOperator(env, user.email) && !managesExistingData && !['GET', 'HEAD'].includes(request.method)) {
+    fail(403, 'Contact GradHarbour for help with this account.');
+  }
+  return candidateRoute(request, env, url, user);
+}
+
+export function createWorker(assets) {
+  return {
+    async fetch(request, env) {
+      const url = new URL(request.url);
+      const gate=await stageAccess(request,env,url);
+      if (gate) return gate;
+      if ([ACCOUNT_SIGN_IN,ACCOUNT_CALLBACK,ACCOUNT_SIGN_OUT].includes(url.pathname)) {
+        try { return await accountAuthRoute(request,env,url); }
+        catch (error) {
+          if (error instanceof ApiError) return accountSignInIssue(error.message,error.status);
+          return accountSignInIssue('GradHarbour sign-in is temporarily unavailable. Try again in a moment.');
+        }
+      }
+      if (url.pathname.startsWith('/api/')) {
+        try {
+          return await api(request, env, url);
+        } catch (error) {
+          const booking = url.pathname === '/api/book';
+          const nativeContact = (url.pathname === '/api/contact' || booking) && isNativeContactPost(request);
+          if (error instanceof ApiError) {
+            return nativeContact ? contactFormPage(env, error.status, error.message, booking) : json({ error: error.message }, error.status);
+          }
+          console.error('GradHarbour request failed:', error?.name || 'Error');
+          const message = 'The service is temporarily unavailable. Please try again.';
+          return nativeContact ? contactFormPage(env, 503, message, booking) : json({ error: message }, 503);
+        }
+      }
+      if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
+      const publicPage = url.pathname.match(/^\/(contact|about|services|book)(\/|\.html)?$/);
+      if (publicPage?.[2]) {
+        url.pathname = '/' + publicPage[1];
+        return Response.redirect(url, 308);
+      }
+      if (url.pathname === '/dashboard' || url.pathname === '/dashboard/' || url.pathname === '/sample-dashboard.html') {
+        return Response.redirect(new URL('/dashboard.html', url), 302);
+      }
+      const dashboard = url.pathname === '/dashboard.html';
+      const path = dashboard && !await accountUser(request, env, url) ? '/sample-dashboard.html'
+        : url.pathname === '/' ? '/index.html' : publicPage ? url.pathname + '.html' : url.pathname;
+      const found = assets.has(path) && path !== '/404.html';
+      const asset = assets.get(found ? path : '/404.html');
+      const enquiryPage = path === '/contact.html' || path === '/book.html';
+      let body = asset.content;
+      if (asset.binary && request.method === 'GET') {
+        body = Uint8Array.from(atob(asset.content), (character) => character.charCodeAt(0));
+      } else if (enquiryPage && request.method === 'GET') {
+        body = renderPublicEnquiryPage(body, url.searchParams.get('service'));
+      }
+      return new Response(request.method === 'HEAD' ? null : body, { status: found ? 200 : 404, headers: {
+        'Content-Type': asset.type,
+        ...(path === '/job_hunt_kit.zip' && found ? { 'Content-Disposition': 'attachment; filename="job_hunt_kit.zip"' } : {}),
+        'Cache-Control': dashboard || env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? 'private, no-store' : enquiryPage ? 'no-store' : 'no-cache',
+        ...(env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? {'X-Robots-Tag':'noindex, nofollow'} : {}),
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+      } });
+    },
+  };
+}

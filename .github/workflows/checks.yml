@@ -1,0 +1,29 @@
+name: Website checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Check source JavaScript
+        run: |
+          for script in dist/*.js server/*.mjs; do
+            node --check "$script"
+          done
+      - name: Build and verify the Worker
+        run: |
+          node server/build.mjs
+          node --check dist/server/index.js
+          node server/check-application-service.mjs

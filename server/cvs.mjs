@@ -1,0 +1,176 @@
+const MAX_CV_BYTES = 5 * 1024 * 1024;
+const CV_COLUMNS = 'id, filename, bytes, created_at AS createdAt';
+const PDF_TYPE = 'application/pdf';
+const pdfDecoder = new TextDecoder();
+const PDF_TRAILING_WHITESPACE = new Set([0, 9, 10, 12, 13, 32]);
+
+function getCv(db, candidateId) {
+  return stmt(db, `SELECT ${CV_COLUMNS} FROM candidate_cvs WHERE candidate_id = ?`, candidateId).first();
+}
+
+function cvName(request) {
+  let name = request.headers.get('X-Filename') || 'cv.pdf';
+  try { name = decodeURIComponent(name); } catch { fail(422, 'The CV filename is invalid.'); }
+  name = name.split(/[/\\]/).at(-1).replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  const base = [...name.replace(/\.pdf$/i, '')].slice(0, 112).join('').trim();
+  return (base || 'cv') + '.pdf';
+}
+
+function cvKey(id) {
+  return 'candidate-cvs/' + id;
+}
+
+async function flushCvCleanup(env, candidateId = null) {
+  if (!env.BUCKET) fail(503, 'CV storage is temporarily unavailable.');
+  const pending = await all(stmt(env.DB, `SELECT q.id FROM cv_cleanup q
+    WHERE (?1 IS NULL OR q.candidate_id = ?1) AND NOT EXISTS (SELECT 1 FROM candidate_cvs c WHERE c.id = q.id)
+    AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.id = q.id)
+    AND (q.ready = 1 OR q.created_at < ?2) ORDER BY q.created_at LIMIT 25`,
+    candidateId, new Date(Date.now() - 15 * 60000).toISOString()));
+  let removed = 0;
+  for (const { id } of pending) {
+    try {
+      await env.BUCKET.delete(cvKey(id));
+      await run(stmt(env.DB, 'DELETE FROM cv_cleanup WHERE id = ?', id));
+      removed += 1;
+    } catch {
+      // Retain this row to retry deletion without exposing the old CV.
+    }
+  }
+  return { removed, retrying: pending.length - removed };
+}
+
+function hasPdfStructure(data) {
+  const header = /%PDF-\d\.\d(?=[\x00\t\n\f\r ])/.exec(String.fromCharCode(...data.subarray(0, 1032)));
+  if (!header || header.index >= 1024) return false;
+
+  // Validate the final cross-reference pointer in the same bytes saved to storage.
+  // Either a classic table or a PDF 1.5+ cross-reference stream can end the file.
+  let end = data.length;
+  while (end && PDF_TRAILING_WHITESPACE.has(data[end - 1])) end -= 1;
+  const tailStart = Math.max(0, end - 4096);
+  const trailer = /(?:^|[\r\n])startxref[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+%%EOF$/.exec(
+    String.fromCharCode(...data.subarray(tailStart, end)));
+  if (!trailer) return false;
+  const trailerStart = tailStart + trailer.index;
+  const xref = Number(trailer[1]);
+  if (!Number.isSafeInteger(xref) || xref < 1 || xref >= trailerStart) return false;
+
+  const offsets = new Set([xref, xref + header.index]);
+  for (const offset of offsets) {
+    if (offset >= trailerStart) continue;
+    const section = pdfDecoder.decode(data.subarray(offset, trailerStart));
+    if (/^[\x00\t\n\f\r ]*xref[\x00\t\n\f\r ]+\d+[\x00\t\n\f\r ]+\d+[\x00\t\n\f\r ]+\d{10}[\x00\t\n\f\r ]+\d{5}[\x00\t\n\f\r ]+[nf]\b/.test(section)
+      && /\btrailer[\x00\t\n\f\r ]*<</.test(section)) return true;
+
+    const object = /^[\x00\t\n\f\r ]*\d+[\x00\t\n\f\r ]+\d+[\x00\t\n\f\r ]+obj[\x00\t\n\f\r ]*<</.exec(section);
+    if (!object) continue;
+    const stream = />>[\x00\t\n\f\r ]*stream(?:\r\n|\n|\r)/.exec(section);
+    if (stream && /\/Type[\x00\t\n\f\r ]*\/XRef\b/.test(section.slice(object[0].length, stream.index))
+      && /\bendstream[\x00\t\n\f\r ]+endobj\b/.test(section.slice(stream.index))) return true;
+  }
+  return false;
+}
+
+async function readCvUpload(request, env) {
+  if (contentType(request) !== PDF_TYPE) fail(415, 'Upload a PDF CV.');
+  if (!env.BUCKET) fail(503, 'CV storage is temporarily unavailable.');
+  const data = await readBody(request, MAX_CV_BYTES);
+  if (!hasPdfStructure(data)) fail(422, 'Choose a complete PDF CV.');
+  return { data, cv: { id: crypto.randomUUID(), filename: cvName(request), bytes: data.byteLength, createdAt: now() } };
+}
+
+async function saveCv(request, env, user) {
+  const { data, cv } = await readCvUpload(request, env);
+
+  // Register the new object before writing it so crashes and storage or DB
+  // outages cannot leave untracked copies. Until the swap commits the upload
+  // is reserved and ignored by cleanup.
+  await batch(env.DB, [ensureCandidate(env.DB, user), stmt(env.DB,
+    'INSERT INTO cv_cleanup (id, candidate_id, created_at) VALUES (?, ?, ?)', cv.id, user.id, cv.createdAt)]);
+  await env.BUCKET.put(cvKey(cv.id), data, { httpMetadata: { contentType: PDF_TYPE } });
+  await batch(env.DB, [
+      stmt(env.DB, `INSERT INTO cv_cleanup (id, candidate_id, created_at, ready)
+        SELECT id, candidate_id, ?, 1 FROM candidate_cvs WHERE candidate_id = ?
+        ON CONFLICT(id) DO UPDATE SET created_at = excluded.created_at, ready = excluded.ready`, now(), user.id),
+      stmt(env.DB, `INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(candidate_id) DO UPDATE SET id = excluded.id, filename = excluded.filename,
+          bytes = excluded.bytes, created_at = excluded.created_at`,
+        user.id, cv.id, cv.filename, cv.bytes, cv.createdAt),
+      stmt(env.DB, 'DELETE FROM cv_cleanup WHERE id = ?', cv.id),
+  ]);
+  try { await flushCvCleanup(env, user.id); } catch { /* The cleanup ledger already exists. */ }
+  return json({ cv }, 201);
+}
+
+async function listTailoredCvs(db, candidateId) {
+  return all(stmt(db, `SELECT v.id, v.filename, v.created_at AS createdAt, m.role, m.company, a.status,
+      CASE WHEN a.id IS NULL THEN 0 ELSE 1 END AS submitted,
+      CASE WHEN a.first_interview_at IS NOT NULL OR a.status = 'interview' THEN 1 ELSE 0 END AS interviewed,
+      CASE WHEN a.first_offer_at IS NOT NULL OR a.status = 'offer' THEN 1 ELSE 0 END AS offered
+    FROM application_cv_versions v JOIN matches m ON m.id = v.match_id
+    LEFT JOIN applications a ON a.cv_version_id = v.id
+    WHERE v.candidate_id = ? ORDER BY offered DESC, interviewed DESC, v.created_at DESC, v.id`, candidateId));
+}
+
+async function saveTailoredCv(request, env, user, matchId) {
+  const db = env.DB;
+  const match = await getMatch(db, matchId);
+  if (!match) fail(404, 'This job match was not found.');
+  if (match.decision === 'declined') fail(409, 'This job match is closed.');
+  if (await stmt(db, 'SELECT id FROM applications WHERE match_id = ?', matchId).first()) fail(409, 'The submitted CV is already locked.');
+  const { data, cv } = await readCvUpload(request, env);
+  await run(stmt(db, 'INSERT INTO cv_cleanup (id, candidate_id, created_at) VALUES (?, ?, ?)', cv.id, match.candidateId, cv.createdAt));
+  await env.BUCKET.put(cvKey(cv.id), data, { httpMetadata: { contentType: PDF_TYPE } });
+  const [saved] = await batch(db, [
+    stmt(db, `INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at)
+      SELECT ?, candidate_id, id, ?, ?, ? FROM matches WHERE id = ? AND decision <> 'declined'
+        AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?) RETURNING id`,
+      cv.id, cv.filename, cv.bytes, cv.createdAt, matchId, matchId),
+    auditStaff(db, user, 'Tailored CV added', cv.id, cv.createdAt, true),
+    stmt(db, `UPDATE matches SET review_cv_id = ?, decision = CASE WHEN decision = 'approved' THEN 'pending' ELSE decision END,
+      decided_at = CASE WHEN decision = 'approved' THEN NULL ELSE decided_at END
+      WHERE id = ? AND EXISTS (SELECT 1 FROM application_cv_versions WHERE id = ?)`, cv.id, matchId, cv.id),
+    stmt(db, `DELETE FROM cv_cleanup WHERE id = ? AND EXISTS (SELECT 1 FROM application_cv_versions WHERE id = ?)`, cv.id, cv.id),
+  ]);
+  if (!saved.results?.length) {
+    await run(stmt(db, 'UPDATE cv_cleanup SET ready = 1 WHERE id = ?', cv.id));
+    try { await flushCvCleanup(env, match.candidateId); } catch { /* Retry from the cleanup ledger. */ }
+    fail(409, 'The job match changed before this CV could be attached. Refresh the shortlist.');
+  }
+  return json({ cv }, 201);
+}
+
+async function downloadCv(env, candidateId, id) {
+  const cv = await stmt(env.DB, `SELECT ${CV_COLUMNS} FROM candidate_cvs WHERE candidate_id = ?1 AND id = ?2
+    UNION ALL SELECT ${CV_COLUMNS} FROM application_cv_versions WHERE candidate_id = ?1 AND id = ?2 LIMIT 1`,
+    candidateId, id).first();
+  if (!cv) fail(404, 'This CV was not found.');
+  if (!env.BUCKET) fail(503, 'CV storage is temporarily unavailable.');
+  const object = await env.BUCKET.get(cvKey(cv.id));
+  if (!object) fail(404, 'This CV was not found.');
+  const safeName = cv.filename.replace(/[^a-zA-Z0-9_. -]/g, '_');
+  const utf8 = encodeURIComponent(cv.filename).replace(/['()*]/g, (char) => '%' + char.charCodeAt(0).toString(16));
+  return new Response(object.body, {
+    headers: {
+      'Content-Type': PDF_TYPE,
+      'Content-Disposition': `attachment; filename="${safeName}"; filename*=UTF-8''${utf8}`,
+      'Content-Length': String(cv.bytes),
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    },
+  });
+}
+
+async function deleteCv(env, candidateId, id) {
+  const [, deleted] = await batch(env.DB, [
+    stmt(env.DB, `INSERT INTO cv_cleanup (id, candidate_id, created_at, ready)
+      SELECT id, candidate_id, ?, 1 FROM candidate_cvs WHERE candidate_id = ? AND id = ?
+      ON CONFLICT(id) DO UPDATE SET created_at = excluded.created_at, ready = excluded.ready`, now(), candidateId, id),
+    stmt(env.DB, 'DELETE FROM candidate_cvs WHERE candidate_id = ? AND id = ? RETURNING id', candidateId, id),
+  ]);
+  if (!deleted.results?.length) fail(404, 'This CV was not found.');
+  try { await flushCvCleanup(env, candidateId); } catch { /* The cleanup ledger already exists. */ }
+  return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+}

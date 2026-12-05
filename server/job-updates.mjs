@@ -1,0 +1,99 @@
+const jobIrelandDate = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Dublin',year:'numeric',month:'2-digit',day:'2-digit'});
+const jobIntegrations = ['discovery','submission','replies','notifications'];
+function jobDay() { return jobIrelandDate.format(new Date()); }
+async function jobSwitches(db) {
+  const rows=await all(stmt(db,"SELECT key,value FROM service_control WHERE key LIKE 'integration:%'"));
+  const off=new Set(rows.filter(row=>row.value==='paused').map(row=>row.key.slice(12)));
+  return Object.fromEntries(jobIntegrations.map(key=>[key,!off.has(key)]));
+}
+async function jobToggle(request,env,user) {
+  if (!user.isOwner) fail(403,'Primary owner access is required.');
+  if (request.method !== 'POST') fail(405,'Use POST to change an integration setting.');
+  const data=await readJson(request);
+  if (!jobIntegrations.includes(data.integration) || typeof data.enabled!=='boolean') fail(422,'Choose an integration and a setting.');
+  await batch(env.DB,[
+    stmt(env.DB,"INSERT INTO service_control(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      'integration:'+data.integration,data.enabled?'enabled':'paused'),
+    auditStaff(env.DB,user,data.enabled?'Resumed integration':'Paused integration',data.integration,now()),
+  ]);
+  return json({integrations:await jobSwitches(env.DB)});
+}
+
+async function jobFeedback(request,env,url,user) {
+  if (request.method !== 'POST') fail(405,'Use POST to save feedback.');
+  const id=decodePath(url.pathname.split('/').at(-1));
+  const {value}=await readJson(request,1024);
+  if (!['useful','irrelevant','already_applied'].includes(value)) fail(422,'Choose a vacancy response.');
+  const row=await stmt(env.DB,'SELECT state FROM delegated_work WHERE id=? AND candidate_id=?',id,user.id).first();
+  if (!row) fail(404,'Vacancy not found.');
+  if (['already_applied','irrelevant'].includes(value) && ['checking','submitted','emailed'].includes(row.state)) fail(409,'This vacancy has an application in progress or already recorded.');
+  await run(stmt(env.DB,"INSERT INTO job_feedback VALUES (?,?,?,?) ON CONFLICT(work_id) DO UPDATE SET value=excluded.value,at=excluded.at",id,user.id,value,now()));
+  if (value !== 'useful') await run(stmt(env.DB,"UPDATE delegated_work SET state='skipped',reason=? WHERE id=? AND candidate_id=? AND state NOT IN ('checking','submitted','emailed')",
+    value==='already_applied'?'You already applied for this vacancy.':'You marked this vacancy as irrelevant.',id,user.id));
+  return json({saved:true});
+}
+
+async function jobScheduleCustomerUpdates(db,candidateEmail=null) {
+  const at=now();
+  const reminderCutoff=serviceFuture(-1440);
+  await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at) SELECT 'onboarding-'||c.id,c.id,'onboarding',? FROM candidates c JOIN service_mail w ON w.id='welcome-'||c.id WHERE (? IS NULL OR c.email=?) AND c.created_at<=? AND c.created_at>=? AND NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'') AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id=c.id) LIMIT 100",
+    at,candidateEmail,candidateEmail,reminderCutoff,serviceFuture(-10080)));
+  const today=jobDay();
+  if (new Date(today+'T12:00:00Z').getUTCDay()!==1) return;
+  const cutoff=new Date(Date.parse(today+'T00:00:00Z')-7*86400000).toISOString();
+  const accounts=await all(stmt(db,"SELECT p.candidate_id FROM application_permissions p JOIN candidates c ON p.candidate_id=c.id WHERE p.mode='active' AND (? IS NULL OR c.email=?) ORDER BY p.candidate_id LIMIT 100",candidateEmail,candidateEmail));
+  for (const {candidate_id:id} of accounts) {
+    const key='weekly-'+id+'-'+today;
+    if (await stmt(db,'SELECT id FROM service_mail WHERE id=?',key).first()) continue;
+    const records=await all(stmt(db,"SELECT m.company,m.role,a.status FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=? AND a.created_at>=? ORDER BY a.created_at DESC",id,cutoff));
+    const emails=await all(stmt(db,"SELECT vacancy_json FROM delegated_work WHERE candidate_id=? AND state='emailed' AND delivery_day>=? ORDER BY delivery_day DESC",id,cutoff.slice(0,10)));
+    const replies=await all(stmt(db,"SELECT d.vacancy_json,e.category,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? AND e.received_at>=? AND category NOT IN ('receipt','review') ORDER BY e.received_at DESC LIMIT 10",id,cutoff));
+    const skip=await stmt(db,"SELECT reason,COUNT(*) AS total FROM delegated_work WHERE candidate_id=? AND state='skipped' AND next_at>=? GROUP BY reason ORDER BY total DESC LIMIT 1",id,cutoff).first();
+    const snapshot={total:records.length,emailTotal:emails.length,roles:records.slice(0,8),
+      replies:replies.map(row=>({ ...JSON.parse(row.vacancy_json),category:row.category })),reason:skip?.reason || ''};
+    await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at,payload_json) VALUES (?,?,'weekly',?,?)",key,id,at,JSON.stringify(snapshot)));
+  }
+}
+
+function jobMailCopy(row,origin) {
+  const job=JSON.parse(row.vacancy_json || '{}');
+  const data=JSON.parse(row.payload_json || '{}');
+  const role=job.role+' at '+job.company;
+  const dashboard=origin+'/dashboard.html#profile';
+  if (row.kind==='onboarding') return ['Finish setting up GradHarbour','You can continue where you left off. Open your dashboard, check your CV details and save your preferences when you are ready.\n\n'+dashboard];
+  if (row.kind==='reconnect') return ['Reconnect your job-search mailbox','We lost access to your job-search mailbox. You can reconnect it in your profile. The GradHarbour team can still prepare suitable roles while sending is paused.\n\n'+dashboard];
+  if (row.kind==='sent-email') return ['Application email sent: '+role,'Your dedicated mailbox sent your application for '+role+'. We will show any verified employer response in your dashboard.\n\nDownload the CV we sent (sign-in required): '+origin+'/api/cv/'+encodeURIComponent(row.cv_id)];
+  if (row.kind==='weekly') {
+    const headline=data.total || data.emailTotal ? 'Confirmed applications: '+data.total+'. Application emails awaiting employer confirmation: '+data.emailTotal+'.' :
+      'There were no confirmed applications or pending application emails this week.'+(data.reason?' '+data.reason:'');
+    const roles=(data.roles || []).map(item=>item.role+' at '+item.company+' · '+item.status);
+    const replies=(data.replies || []).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
+    return ['Your GradHarbour weekly update',[headline,...roles,...replies,'View your dashboard: '+dashboard].join('\n\n')];
+  }
+  if (['recruiter','interview-staff'].includes(row.kind)) {
+    const category=String(data.category).replaceAll('-',' ');
+    if (row.kind==='interview-staff') return ['GradHarbour interview update: '+role,'There is an '+category+' update for '+row.email+' for '+role+'.\n\nReview in Operations: '+origin+'/staff.html#service-operations'];
+    return ['Recruiter update: '+role,'There is a recruiter update for '+role+' ('+category+').'+
+      (data.meeting?'\n\n'+pilotMeetingText(data.meeting):'')+
+      (data.details?'\n\n'+data.details:'\n\nOpen the original message in your job-search mailbox for the full details.')+
+      (data.link?'\n\nRecruiter link: '+data.link:'')+
+      (data.meeting && pilotMeetingStates.includes(data.category)?'\n\nCalendar entry: '+origin+'/api/application-service/'+encodeURIComponent(row.work_id)+'/interview.ics':'')+
+      (data.category==='interview'?'\n\nInterview preparation: '+origin+'/api/application-service/'+encodeURIComponent(row.work_id)+'/interview-prep':'')+'\n\nView your dashboard: '+dashboard];
+  }
+  return null;
+}
+
+
+async function jobRoutineSupport(db,id,message) {
+  const clean=message.trim().toLowerCase().replace(/[?.!]$/,'');
+  if (/^(hi[ ,]+)?(?:how many (?:applications|jobs) (?:have you submitted|have you applied for)|what is my application count)$/.test(clean)) {
+    const confirmed=await stmt(db,'SELECT COUNT(*) AS n FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?',id).first();
+    const sent=await stmt(db,"SELECT COUNT(*) AS n FROM delegated_work WHERE candidate_id=? AND state='emailed'",id).first();
+    return 'Your dashboard records '+confirmed.n+' confirmed applications and '+sent.n+' application emails awaiting an employer response. You can open Applications to see the details.\n\nThe GradHarbour team';
+  }
+  if (/^(hi[ ,]+)?(?:how do i pause (?:my )?applications|are my applications paused)$/.test(clean)) {
+    const saved=await stmt(db,'SELECT mode FROM application_permissions WHERE candidate_id=?',id).first();
+    return 'Your current application permission is '+(saved?.mode || 'paused')+'. In Profile, choose Pause applications to stop new submissions, or Withdraw permission if you want to end authorisation.\n\nThe GradHarbour team';
+  }
+  return null;
+}

@@ -1,0 +1,104 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1795996800000,
+      "tag": "0000_hirebridge_portal",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796054400000,
+      "tag": "0001_gradharbour_launch",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796140800000,
+      "tag": "0002_public_enquiries",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796227200000,
+      "tag": "0003_enquiry_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796313600000,
+      "tag": "0004_booking_mail",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796400000000,
+      "tag": "0005_booking_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796486400000,
+      "tag": "0006_customer_tracking",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796572800000,
+      "tag": "0007_match_decisions",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796659200000,
+      "tag": "0008_search_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796745600000,
+      "tag": "0009_application_service",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796832000000,
+      "tag": "0010_customer_mail_and_workflows",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796918400000,
+      "tag": "0011_pilot_readiness",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797004800000,
+      "tag": "0012_pilot_reconciliation",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797091200000,
+      "tag": "0013_site_account_sign_in",
+      "breakpoints": true
+    }
+  ]
+}

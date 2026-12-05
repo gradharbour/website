@@ -1,0 +1,729 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync, backup } from 'node:sqlite';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+import worker from '../dist/server/index.js';
+import { pilotScheduledRun } from '../operations/pilot-scheduler.mjs';
+
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/',import.meta.url);
+for (const name of (await readdir(migrations)).filter(name=>name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name,migrations),'utf8'));
+let beforeWorkSelection=null;
+class Statement {
+  constructor(query,args=[]) { this.query=query; this.args=args; }
+  bind(...args) {
+    const indexed=[];
+    const query=this.query.replace(/\?(\d+)/g,(_,index)=>{indexed.push(args[Number(index)-1]);return '?';});
+    return new Statement(query,indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    if (beforeWorkSelection && this.query.includes('ORDER BY (w.state=')) {
+      beforeWorkSelection();
+      beforeWorkSelection=null;
+    }
+    const prepared=sql.prepare(this.query);
+    if (prepared.columns().length) return {success:true,results:prepared.all(...this.args)};
+    return {success:true,results:[],meta:prepared.run(...this.args)};
+  }
+  run() { return this.all(); }
+}
+const DB={ prepare:query=>new Statement(query),batch(queries) {
+  sql.exec('BEGIN');
+  try { const result=queries.map(query=>query.all());sql.exec('COMMIT');return result; }
+  catch (error) { sql.exec('ROLLBACK');throw error; }
+}};
+const files=new Map();
+const BUCKET={ put(key,bytes) {files.set(key,new Uint8Array(bytes));},get(key) {
+  const bytes=files.get(key);
+  return bytes ? {body:bytes,arrayBuffer:async()=>bytes.slice().buffer} : null;
+},delete(key) {files.delete(key);} };
+const env={DB,BUCKET,GRADHARBOUR_SERVICE_GATEWAY:'https://mock.invalid',GRADHARBOUR_SERVICE_GATEWAY_KEY:'mock-key',
+  GRADHARBOUR_SERVICE_RUN_KEY:'t'.repeat(32),GRADHARBOUR_SUBMISSIONS_ENABLED:'true',GRADHARBOUR_OWNER_EMAIL:'owner@example.com',
+  GRADHARBOUR_GOOGLE_CLIENT_ID:'test-client',GRADHARBOUR_GOOGLE_CLIENT_SECRET:'test-secret',GRADHARBOUR_JOB_MAILBOX_KEY:'v'.repeat(32)};
+const job={employerKey:'employer-1',requisition:'job-1',company:'Example Employer',role:'QA Analyst',location:'Dublin',country:'IE',
+  url:'https://jobs.example.com/job-1',active:true,delegated:true,sponsors:true,required:['Python'],questions:[],cover:true};
+let vacancies=[job,{...job,url:'https://jobboard.example.com/copy'},{...job,requisition:'job-2',sponsors:false,role:'Director'}];
+let submitted=0;
+let failAfterSend=false;
+let failBeforeReceipt=false;
+let statusClosed='';
+let employerUpdate=null;
+let payload;
+const receipts=new Map();
+const mail=new Map();
+const booked=[];
+let outboundGmail;
+let emailSends=0;
+let emailFail='';
+let emailedMessageId='';
+let newThreadWork='';
+const foundMessages=new Map();
+const sentQueries=[];
+
+let availabilitySent=0;
+let availabilityIncoming=false;
+let gmailReply=false;
+let pilotFeedFailed=false;
+let extraPilotJob=false;
+let testGmailProfile='jobsearch@example.com';
+globalThis.fetch=async (url,options)=>{
+  const parsedUrl=new URL(url);
+  if(parsedUrl.hostname==='boards-api.greenhouse.io') {
+    assert.equal(options.method,undefined);
+    assert.equal(parsedUrl.pathname,'/v1/boards/ireland-pilot/jobs');
+    if (pilotFeedFailed) return Response.json({}, {status:503});
+    return Response.json({jobs:[
+      {id:123,title:'QA Analyst',location:{name:'Dublin, Ireland'},updated_at:'2026-01-01T10:00:00Z'},
+      {id:124,title:'QA Analyst',location:{name:'London, UK'},updated_at:'2026-01-01T10:00:00Z'},
+      ...(extraPilotJob?[{id:125,title:'QA Analyst',location:{name:'Dublin, Ireland'},updated_at:'2026-01-02T10:00:00Z'}]:[]),
+    ]});
+  }
+  if(parsedUrl.hostname==='oauth2.googleapis.com') {
+    if(parsedUrl.pathname==='/revoke') return Response.json({});
+    const form=new URLSearchParams(options.body);
+    assert(form.get('code_verifier') || form.get('refresh_token'));
+    return Response.json({access_token:'access-token',refresh_token:'refresh-token',scope:'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send'});
+  }
+  if(parsedUrl.hostname==='gmail.googleapis.com') {
+    assert.equal(options.headers.authorization,'Bearer access-token');
+    if(parsedUrl.pathname.endsWith('/profile')) return Response.json({emailAddress:testGmailProfile});
+    if(parsedUrl.pathname.endsWith('/messages/send') && JSON.parse(options.body).threadId) {
+      const body=JSON.parse(options.body);
+      assert.equal(body.threadId,'thread-123');
+      assert.match(Buffer.from(body.raw,'base64url').toString(),/In-Reply-To: <availability@example.org>/);
+      availabilitySent++;
+      return Response.json({id:'available-1',threadId:body.threadId});
+    }
+    if(parsedUrl.pathname.endsWith('/messages/send')) {
+      emailSends++;
+      const message=Buffer.from(JSON.parse(options.body).raw,'base64url').toString();
+      if(emailFail==='uncertain') throw Error('Gmail connection interrupted before any acceptance evidence');
+      outboundGmail=message;
+      emailedMessageId=/^Message-ID: (<[^>]+>)/m.exec(message)[1];
+      assert.match(outboundGmail,/From: jobsearch@example.com/);
+      assert.equal(/^To: (.+)\r$/m.exec(outboundGmail)[1],env.GRADHARBOUR_MODE==='pilot'?'gradharbour@gmail.com':'careers@example.org');
+      assert.match(outboundGmail,/Content-Type: application\/pdf/);
+      if(emailFail==='accepted') throw Error('Gmail accepted the message but the HTTP response timed out');
+      return Response.json({id:'sent-1',threadId:'thread-123'});
+    }
+    if(parsedUrl.pathname.endsWith('/threads/thread-123')) return Response.json({messages:gmailReply?[{
+      id:'reply-1',internalDate:String(Date.now()),labelIds:['INBOX'],payload:{headers:[{name:'From',value:'Recruiter <careers@example.org>'},{name:'Subject',value:'Interview invitation'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.org'}]}
+    },...(availabilityIncoming?[{id:'availability-1',internalDate:String(Date.now()),labelIds:['INBOX'],payload:{headers:[
+      {name:'From',value:'Recruiter <careers@example.org>'},{name:'Subject',value:'Your availability'},
+      {name:'Message-ID',value:'<availability@example.org>'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.org'}]}}]:[])]:[]});
+    if(parsedUrl.pathname.endsWith('/messages')) {
+      const query=parsedUrl.searchParams.get('q');
+      if(query.startsWith('in:sent ')) {
+        sentQueries.push(query);
+        return Response.json({messages:emailedMessageId && query.endsWith(emailedMessageId)?[{id:'sent-1',threadId:'thread-123'}]:[]});
+      }
+      if(newThreadWork && query.includes('GH-'+newThreadWork)) return Response.json({messages:[...foundMessages.values()].map(({id,threadId})=>({id,threadId}))});
+      return Response.json({messages:[]});
+    }
+    const match=parsedUrl.pathname.match(/\/messages\/([a-z0-9-]+)$/);
+    if(match && foundMessages.has(match[1])) return Response.json(foundMessages.get(match[1]));
+    throw Error('Unexpected Gmail route');
+  }
+  assert.equal(parsedUrl.hostname,'mock.invalid');
+  const data=JSON.parse(options.body);
+  switch(new URL(url).pathname) {
+    case '/vacancies': return Response.json({vacancies});
+    case '/vacancy-status': {
+      const vacancy=vacancies.find(v=>v.employerKey===data.employerKey && v.requisition===data.requisition);
+      return Response.json(vacancy?.active && data.requisition!==statusClosed ? {state:'open',vacancy} : {state:'closed'});
+    }
+    case '/submit': {
+      submitted++;
+      payload=data;
+      assert.equal(data.applicant.email,'jobsearch@example.com');
+      assert(!receipts.has(data.idempotencyKey),'duplicate submission');
+      const bytes=Buffer.from(data.cv.base64,'base64');
+      assert.equal(createHash('sha256').update(bytes).digest('hex'),data.cv.sha256);
+      const receipt={state:'submitted',confirmation:'receipt-'+submitted,cvHash:data.cv.sha256,coverHash:data.coverHash};
+      if(failBeforeReceipt) throw Error('Simulated transient error before employer receipt');
+      receipts.set(data.idempotencyKey,receipt);
+      if(failAfterSend) throw Error('Simulated network timeout after acceptance');
+      return Response.json(receipt);
+    }
+    case '/lookup': return Response.json(receipts.get(data.idempotencyKey) || {state:'absent'});
+    case '/outcomes': return Response.json({updates:data.submissions.map(row=>({...row,status:'interview',...(employerUpdate||{})}))});
+    case '/email': mail.set(data.idempotencyKey,data); return Response.json({state:'accepted'});
+    default: throw Error('Unexpected mock channel');
+  }
+};
+const origin='https://gradharbour.example';
+const user={'oai-authenticated-user-id':'candidate','oai-authenticated-user-email':'candidate@example.com'};
+const owner={'oai-authenticated-user-id':'owner','oai-authenticated-user-email':'owner@example.com'};
+async function request(path,{method='GET',data,headers=user,secret,body}={}) {
+  return worker.fetch(new Request(origin+path,{method,headers:{...headers,...(data?{'content-type':'application/json'}:{}),
+    ...(secret?{authorization:'Bearer '+secret}:{}),origin},body:body || (data?JSON.stringify(data):undefined)}),env);
+}
+async function jsonCall(path,opt,status=200) {
+  const response=await request(path,opt);
+  const body=await response.json();
+  assert.equal(response.status,status,JSON.stringify(body));
+  return body;
+}
+const post={method:'POST'};
+const tick=()=>jsonCall('/api/background/application-service',{...post,headers:{},secret:env.GRADHARBOUR_SERVICE_RUN_KEY});
+await jsonCall('/api/account',post);
+const profileDraft={name:'Candidate Draft',roles:'',locations:'',sponsorship:'',authorised:'',mail:'each'};
+const savedDraft=await jsonCall('/api/application-service/draft',{method:'PUT',data:profileDraft});
+assert((await jsonCall('/api/application-service/draft')).draft.profile.name==='Candidate Draft');
+assert.equal((await jsonCall('/api/application-service',{headers:owner})).permission,null);
+await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:'other tab'}},409);
+await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:savedDraft.updatedAt,roles:'QA Analyst'}});
+
+assert.equal((await jsonCall('/api/application-service')).permission,null);
+const tinyPdf=Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 >>\nstartxref\n29\n%%EOF\n');
+const {cv}=await jsonCall('/api/cv',{...post,headers:{...user,'content-type':'application/pdf'},body:tinyPdf},201);
+const profile={mode:'active',consent:'gradharbour-delegated-v1',cvId:cv.id,revision:0,confirmed:true,tailor:true,apply:true,
+  name:'Test Candidate',roles:'QA Analyst',locations:'Dublin',workRight:'Authorized',facts:'Built Python test suites.\nMSc in computing.',
+  skills:'Python',experience:'Testing graduate.',sponsorship:'no',authorised:'yes',mail:'each',availability:'Tuesday from 14:00 Dublin time.',availabilityReplies:true};
+await jsonCall('/api/application-service',{method:'PUT',data:{...profile,apply:false}},422);
+await jsonCall('/api/application-service',{method:'PUT',data:profile});
+await tick();
+assert.equal(submitted,0);
+const first=await jsonCall('/api/application-service');
+assert(first.work.some(item=>item.cvId && item.reason.includes('mailbox')));
+const auth=await jsonCall('/api/application-service/mailbox/connect',post);
+const google=new URL(auth.url);
+assert.equal(google.origin,'https://accounts.google.com');
+assert.equal(google.searchParams.get('code_challenge_method'),'S256');
+const callback='/api/application-service/mailbox/callback?code=test-code&state='+google.searchParams.get('state');
+assert.equal((await request(callback)).status,303);
+assert.match((await request(callback)).headers.get('location'),/mailbox=expired/);
+assert.equal((await jsonCall('/api/application-service/mailbox')).mailbox.address,'jobsearch@example.com');
+assert(!sql.prepare("SELECT encrypted_token FROM job_mailboxes").get().encrypted_token.includes('refresh-token'));
+sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='matched'");
+await tick();
+assert.equal(submitted,1);
+let result=await jsonCall('/api/application-service');
+assert.equal(result.work.length,2);
+let successful=result.work.find(row=>row.state==='submitted');
+assert.equal(successful.confirmation,'receipt-1');
+assert(successful.hasCover);
+const downloaded=await request('/api/cv/'+successful.cvId);
+assert.equal(downloaded.status,200);
+assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),Buffer.from(payload.cv.base64,'base64'));
+assert.equal((await request('/api/cv/'+successful.cvId,{headers:owner})).status,404);
+assert.equal((await request('/api/application-service/'+successful.id+'/cover')).status,200);
+assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).email.accepted,4);
+assert([...mail.values()].some(entry=>entry.subject==='Welcome to GradHarbour'));
+assert([...mail.values()].some(entry=>entry.subject.includes('QA Analyst') && entry.body.includes(successful.cvId)));
+assert.equal(sql.prepare('SELECT status FROM applications').get().status,'interview');
+assert.equal((await jsonCall('/api/application-service/draft')).draft,null);
+assert.equal((await request('/api/background/health',{headers:{}})).status,503);
+env.GRADHARBOUR_HEALTH_KEY='h'.repeat(32);
+assert.equal((await request('/api/background/health',{headers:{}})).status,401);
+assert.equal((await request('/api/background/health',{headers:{},secret:env.GRADHARBOUR_HEALTH_KEY})).status,200);
+const meeting={start:'2027-01-05T14:00:00Z',end:'2027-01-05T14:30:00Z',timeZone:'Europe/Dublin',format:'Video',link:'https://example.org/interview',deadline:'2027-01-04T17:00:00Z'};
+employerUpdate={status:'interview-rescheduled',eventId:'time-change',meeting};
+sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='submitted'");
+await tick();
+const calendar=await request('/api/application-service/'+successful.id+'/interview.ics');
+assert.equal(calendar.status,200);
+const appointment=await calendar.text();
+assert.match(appointment,/DTSTART:20270105T140000Z/);
+assert.match(appointment,/SEQUENCE:1/);
+assert.equal((await request('/api/application-service/'+successful.id+'/interview.ics',{headers:owner})).status,404);
+assert([...mail.values()].some(entry=>entry.body.includes('Europe/Dublin') && entry.body.includes('Reply by:')));
+employerUpdate={status:'interview-cancelled',eventId:'time-cancel'};
+sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='submitted'");
+await tick();
+assert.match(await (await request('/api/application-service/'+successful.id+'/interview.ics')).text(),/STATUS:CANCELLED/);
+employerUpdate=null;
+const backupDir=await mkdtemp(join(tmpdir(),'gradharbour-restore-'));
+try {
+  const snapshot=join(backupDir,'pilot.sqlite');
+  await backup(sql,snapshot);
+  const restored=new DatabaseSync(snapshot);
+  try {
+    assert.equal(restored.prepare('SELECT cv_version_id FROM applications WHERE id=?').get(successful.id).cv_version_id,successful.cvId);
+    const copiedFiles=new Map([...files].map(([key,bytes])=>[key,Buffer.from(bytes)]));
+    assert.deepEqual(copiedFiles.get('candidate-cvs/'+successful.cvId),Buffer.from(payload.cv.base64,'base64'));
+    assert.equal(restored.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+  } finally { restored.close(); }
+} finally { await rm(backupDir,{recursive:true,force:true}); }
+
+
+await tick();
+assert.equal(submitted,1);
+await jsonCall('/api/application-service',{method:'PUT',data:{mode:'paused',revision:1}});
+vacancies=[...vacancies,{...job,requisition:'job-3',url:'https://jobs.example.com/job-3'}];
+await tick();
+assert.equal(submitted,1);
+await jsonCall('/api/application-service',{method:'PUT',data:{...profile,revision:2}});
+failAfterSend=true;
+await tick();
+assert.equal(submitted,2);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applications").get().n,1);
+sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='checking'");
+await tick();
+assert.equal(submitted,2);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applications").get().n,2);
+vacancies.push({...job,requisition:'job-4',url:'https://jobs.example.com/job-4',personalAction:'https://jobs.example.com/job-4/action',actionReason:'Confirm your personal declaration.'});
+await tick();
+assert.equal(submitted,2);
+assert([...mail.values()].some(entry=>entry.body.includes('Confirm your personal declaration.')));
+const emailJob={...job,requisition:'job-5',url:'https://jobs.example.com/job-5',employerAcceptsEmail:true,email:'careers@example.org'};
+vacancies.push(emailJob);
+emailFail='accepted';
+await tick();
+assert.equal(emailSends,1);
+assert.equal((await jsonCall('/api/application-service')).work.find(row=>row.requisition===emailJob.requisition).state,'checking');
+sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='checking'");
+emailFail='';
+await tick();
+assert.equal(emailSends,1,'Positive Sent receipt is reconciled without resending');
+assert.equal(submitted,2);
+assert(outboundGmail);
+let emailed=(await jsonCall('/api/application-service')).work.find(row=>row.deliveryMethod==='gmail');
+assert.equal(emailed.state,'emailed');
+assert.equal(emailed.confirmation,null);
+const deliveredFile=await request('/api/cv/'+emailed.cvId);
+const sentPDF=outboundGmail.split('Content-Type: application/pdf')[1].split('\r\n\r\n')[1].split('\r\n--GradHarbour-')[0].replace(/\r\n/g,'');
+assert.deepEqual(Buffer.from(await deliveredFile.arrayBuffer()),Buffer.from(sentPDF,'base64'));
+gmailReply=true;
+availabilityIncoming=true;
+env.GRADHARBOUR_AVAILABILITY_REPLIES_ENABLED='true';
+sql.exec("UPDATE delegated_work SET reply_next_at='2000-01-01' WHERE delivery_method='gmail'");
+await tick();
+emailed=(await jsonCall('/api/application-service')).work.find(row=>row.deliveryMethod==='gmail');
+assert.equal(emailed.confirmation,'Employer email reply-1');
+assert.equal(emailed.applicationStatus,'interview');
+assert.equal(availabilitySent,1);
+sql.exec("UPDATE delegated_work SET reply_next_at='2000-01-01' WHERE delivery_method='gmail'");
+await tick();
+assert.equal(availabilitySent,1);
+assert.equal(sql.prepare("SELECT status FROM availability_replies").get().status,'sent');
+assert.match(await (await request('/api/application-service/'+emailed.id+'/interview-prep')).text(),new RegExp(emailed.cvId));
+await jsonCall('/api/support',{...post,data:{message:'How many applications have you submitted?'}},201);
+assert.match(sql.prepare('SELECT reply FROM support_messages').get().reply,/3 confirmed applications/);
+await jsonCall('/api/support',{...post,data:{message:'I need a refund.'}},201);
+assert.equal(sql.prepare("SELECT reply FROM support_messages WHERE message='I need a refund.'").get().reply,null);
+assert([...mail.values()].some(entry=>entry.to==='candidate@example.com' && entry.subject.startsWith('Recruiter update')));
+assert([...mail.values()].some(entry=>entry.to==='gradharbour@gmail.com' && entry.subject.startsWith('GradHarbour interview update')));
+env.GRADHARBOUR_INTERVIEW_RECIPIENTS='owner@example.com, founder-two@example.com, founder-three@example.com';
+env.HIREBRIDGE_STAFF_EMAILS='founder-two@example.com, founder-three@example.com';
+newThreadWork=emailed.id;
+for(const [id,subject] of [['no-reference','Interview invitation'],['wrong-reference','Interview invitation | GH-'+emailed.id+'-extra'],['verified-new-thread','Interview rescheduled | GH-'+emailed.id]]) {
+  foundMessages.set(id,{id,threadId:'thread-'+id,internalDate:String(Date.now()),labelIds:['INBOX'],payload:{headers:[
+    {name:'From',value:'Recruiter <careers@example.org>'},{name:'Subject',value:subject},
+    {name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.org'}]}});
+}
+const interviewCount=()=>[...mail.values()].filter(x=>x.subject.startsWith('GradHarbour interview update') && x.body.includes('interview rescheduled') && x.body.includes('QA Analyst'));
+const existingNotifications=interviewCount().length;
+for(let pass=0;pass<2;pass++) {
+  sql.exec("UPDATE delegated_work SET reply_next_at='2000-01-01' WHERE delivery_method='gmail'");
+  await tick();
+}
+const newEvents=sql.prepare("SELECT provider_id,source_thread FROM job_mail_events WHERE provider_id IN ('no-reference','wrong-reference','verified-new-thread')").all();
+assert.equal(newEvents.length,1);
+assert.equal(newEvents[0].source_thread,'thread-verified-new-thread');
+assert.equal(interviewCount().length-existingNotifications,3);
+assert.equal([...mail.values()].filter(x=>x.subject.startsWith('Recruiter update') && x.body.includes('interview rescheduled') && x.to==='candidate@example.com').length,2);
+newThreadWork='';
+await jsonCall('/api/application-service',{method:'PUT',data:{...profile,revision:3,dailyLimit:3}});
+vacancies.push({...job,requisition:'daily-cap',url:'https://jobs.example.com/cap'});
+await tick();
+const capped=(await jsonCall('/api/application-service')).work.find(row=>row.requisition==='daily-cap');
+assert.match(capped.reason,/Daily application limit/);
+await jsonCall('/api/application-service/feedback/'+capped.id,{...post,data:{value:'already_applied'}});
+assert.equal((await jsonCall('/api/application-service')).work.find(row=>row.id===capped.id).feedback,'already_applied');
+await jsonCall('/api/staff/application-service/integrations',{...post,headers:owner,data:{integration:'submission',enabled:false}});
+assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).integrations.submission,false);
+const RealDate=Date;
+const day=new RealDate();
+day.setUTCDate(day.getUTCDate()+((8-day.getUTCDay())%7));
+day.setUTCHours(13,0,0,0);
+globalThis.Date=class extends RealDate {
+  constructor(...args) { super(...(args.length?args:[day.getTime()])); }
+  static now() { return day.getTime(); }
+};
+try { await tick(); await tick(); }
+finally { globalThis.Date=RealDate; }
+const weekly=[...mail.values()].filter(entry=>entry.subject==='Your GradHarbour weekly update');
+assert.equal(weekly.length,1);
+assert.match(weekly[0].body,/Confirmed applications: 3/);
+await jsonCall('/api/staff/application-service/integrations',{...post,headers:owner,data:{integration:'submission',enabled:true}});
+assert.equal((await jsonCall('/api/application-service/mailbox/disconnect',post)).providerRevoked,true);
+vacancies.push({...job,requisition:'job-6',url:'https://jobs.example.com/job-6'});
+await tick();
+assert.equal(submitted,2);
+const secondAuth=await jsonCall('/api/application-service/mailbox/connect',post);
+const secondState=new URL(secondAuth.url).searchParams.get('state');
+assert.match((await request('/api/application-service/mailbox/callback?code=test-code&state='+secondState)).headers.get('location'),/mailbox=connected/);
+const currentRevision=(await jsonCall('/api/application-service')).permission.revision;
+await jsonCall('/api/application-service',{method:'PUT',data:{...profile,revision:currentRevision,dailyLimit:20}});
+vacancies=vacancies.filter(job=>job.requisition!=='job-6');
+vacancies.push({...job,requisition:'stale-retry',url:'https://jobs.example.com/stale-retry'});
+failAfterSend=false;
+failBeforeReceipt=true;
+await tick();
+assert.equal(submitted,3);
+failBeforeReceipt=false;
+vacancies=vacancies.map(v=>v.requisition==='stale-retry'?{...v,active:false}:v);
+sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='checking'");
+await tick();
+assert.equal(submitted,3,'negative lookup must not resend a now-closed vacancy');
+assert.equal((await jsonCall('/api/application-service')).work.find(row=>row.requisition==='stale-retry').state,'skipped');
+vacancies.push({...job,requisition:'closed-at-send',url:'https://jobs.example.com/closed-at-send'});
+statusClosed='closed-at-send';
+await tick();
+assert.equal(submitted,3);
+assert.match((await jsonCall('/api/application-service')).work.find(row=>row.requisition==='closed-at-send').reason,/employer confirmed/);
+// The public board is discover-only, even if an authorised provider is unavailable.
+env.GRADHARBOUR_GREENHOUSE_BOARDS=JSON.stringify([{token:'ireland-pilot',employer:'Pilot Public Board',employerKey:'public-employer'}]);
+const latest=(await jsonCall('/api/application-service')).permission.revision;
+await jsonCall('/api/application-service',{method:'PUT',data:{...profile,revision:latest,dailyLimit:20}});
+await tick();
+vacancies.push({...job,requisition:'different-ats-source-id',url:'https://jobs.other.example.com/board-copy',aliases:[{employerKey:job.employerKey,requisition:job.requisition}]});
+vacancies.push({...emailJob,requisition:'email-board-alias',employerKey:'another-aggregator-key',url:emailJob.url+'?utm_source=aggregator'});
+await tick();
+assert.equal(submitted,3);
+assert.equal(emailSends,1,'a second source listing cannot send another copy through Gmail');
+assert.equal((await jsonCall('/api/application-service')).work.filter(row=>['different-ats-source-id','email-board-alias'].includes(row.requisition) && row.state==='skipped').length,2);
+vacancies.push({...emailJob,requisition:'email-closed-after-timeout',url:'https://jobs.example.com/email-closed-after-timeout'});
+emailFail='uncertain';
+await tick();
+assert.equal(emailSends,2);
+emailFail='';
+vacancies=vacancies.map(v=>v.requisition==='email-closed-after-timeout'?{...v,active:false}:v);
+sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='checking'");
+await tick();
+assert.equal(emailSends,2,'a Gmail timeout followed by a closed vacancy never resends');
+const uncertain=(await jsonCall('/api/application-service')).work.find(row=>row.requisition==='email-closed-after-timeout');
+assert.equal(uncertain.state,'checking');
+assert(sentQueries.length>=2);
+sql.prepare("UPDATE delegated_work SET state='issue' WHERE id=?").run(uncertain.id); // Resolve only the synthetic row to exercise deletion below.
+const publicRecords=(await jsonCall('/api/application-service')).work.filter(row=>row.publicBoard);
+assert.equal(publicRecords.length,1);
+assert.equal(publicRecords[0].state,'action');
+assert.equal(publicRecords[0].deliveryMethod,null);
+assert.match(publicRecords[0].actionUrl,/greenhouse/);
+assert(publicRecords[0].cvId);
+
+await jsonCall('/api/application-service/deletion',{...post,data:{confirm:true}},202);
+assert.equal((await jsonCall('/api/application-service')).permission.mode,'withdrawn');
+assert.equal((await request('/api/application-service/export')).status,200);
+await jsonCall('/api/staff/application-service/deletion',{...post,data:{candidateId:'candidate'}},403);
+assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'candidate'}}),{removed:true,pendingFiles:0});
+assert.equal(files.size,0);
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM candidates').get().n,0);
+env.GRADHARBOUR_BOOKING_MAIL_KEY='b'.repeat(32);
+env.GRADHARBOUR_PUBLIC_EMAIL='gradharbour@example.com';
+env.GRADHARBOUR_CONTACT_KEY='c'.repeat(32);
+await jsonCall('/api/book',{...post,headers:{'CF-Connecting-IP':'192.0.2.1'},data:{name:'Test Candidate',email:'candidate@example.com',message:'Sandbox booking test only.',requestId:'a'.repeat(32)}},201);
+await jsonCall('/api/contact',{...post,headers:{'CF-Connecting-IP':'192.0.2.2'},data:{email:'candidate@example.com',message:'Sandbox enquiry acknowledgement test.',requestId:'b'.repeat(32)}},201);
+const booking=await jsonCall('/api/booking-mail/claim',{...post,headers:{},secret:env.GRADHARBOUR_BOOKING_MAIL_KEY,data:{}});
+booked.push(...booking.messages.map(row=>[row.kind,row.to]));
+assert.deepEqual(booked,[['staff','gradharbour@example.com'],['customer','candidate@example.com']]);
+const secondClaim=await jsonCall('/api/booking-mail/claim',{...post,headers:{},secret:env.GRADHARBOUR_BOOKING_MAIL_KEY,data:{version:2}});
+assert.equal(secondClaim.messages.length,1);
+assert.equal(secondClaim.messages[0].enquiryKind,'contact');
+await jsonCall('/api/booking-mail/sent',{...post,headers:{},secret:env.GRADHARBOUR_BOOKING_MAIL_KEY,data:{id:secondClaim.messages[0].id,lease:secondClaim.lease,threadId:'threadabc123'}});
+const messages=await jsonCall('/api/staff/contact',{headers:owner});
+const enquiry=messages.enquiries.find(row=>row.replyThread==='threadabc123');
+assert(enquiry);
+await jsonCall('/api/staff/contact/'+enquiry.id,{method:'PATCH',headers:owner,data:{status:'replied',previousStatus:'new'}});
+assert.equal((await jsonCall('/api/staff/contact',{headers:owner})).enquiries.find(row=>row.id===enquiry.id).repliedBy,'owner@example.com');
+
+// The controlled pilot must fail closed even with external submission configured and enabled.
+env.GRADHARBOUR_MODE='pilot';
+env.GRADHARBOUR_PILOT_COMPANY_MAIL='true';
+env.GRADHARBOUR_PILOT_DELIVERY_ENABLED='true';
+env.GRADHARBOUR_PUBLIC_EMAIL='gradharbour@gmail.com';
+const pilotConfig={candidate:'candidate@example.com',mailbox:'jobsearch@example.com',recruiter:'gradharbour@gmail.com',
+  board:'ireland-pilot',jobId:123,employer:'Pilot Public Board'};
+const runPilot=()=>jsonCall('/api/background/application-service',{...post,headers:{},secret:env.GRADHARBOUR_SERVICE_RUN_KEY});
+const initialEmailSends=emailSends;
+const initialATS=submitted;
+const runAuthorisation={...post,headers:{},secret:env.GRADHARBOUR_SERVICE_RUN_KEY};
+env.GRADHARBOUR_CONTROLLED_PILOT=JSON.stringify({...pilotConfig,recruiter:'careers@example.org'});
+await jsonCall('/api/background/application-service',runAuthorisation,503);
+env.GRADHARBOUR_CONTROLLED_PILOT='{';
+await jsonCall('/api/background/application-service',runAuthorisation,503);
+assert.equal(emailSends,initialEmailSends);
+assert.equal(submitted,initialATS);
+env.GRADHARBOUR_CONTROLLED_PILOT=JSON.stringify(pilotConfig);
+await jsonCall('/api/account',post);
+const freshPilotCv=(await jsonCall('/api/cv',{...post,headers:{...user,'content-type':'application/pdf'},body:tinyPdf},201)).cv;
+await jsonCall('/api/application-service',{method:'PUT',data:{...profile,cvId:freshPilotCv.id,revision:0}});
+await jsonCall('/api/application-service/mailbox/connect',{...post,headers:owner},403);
+async function pilotConnect(expected) {
+  const consent=await jsonCall('/api/application-service/mailbox/connect',post);
+  const url=new URL(consent.url);
+  assert.equal(url.searchParams.get('redirect_uri'),origin+'/api/application-service/mailbox/callback');
+  assert.equal(url.searchParams.get('scope'),'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send');
+  const result=await request('/api/application-service/mailbox/callback?code=test-code&state='+url.searchParams.get('state'));
+  assert.equal(new URL(result.headers.get('location')).searchParams.get('mailbox'),expected);
+}
+testGmailProfile='unexpected@example.com';
+await pilotConnect('unconnected');
+testGmailProfile=pilotConfig.mailbox;
+await pilotConnect('connected');
+env.GRADHARBOUR_PILOT_DELIVERY_ENABLED='false';
+gmailReply=false;
+await runPilot();
+let pilotJob=(await jsonCall('/api/application-service')).work.find(row=>row.pilotBoard);
+assert(pilotJob.cvId);
+assert.equal(emailSends,initialEmailSends);
+const setAlternateRoute=sql.prepare("UPDATE delegated_work SET vacancy_json=json_set(vacancy_json,'$.email',?,'$.delegated',json(?)) WHERE id=?");
+env.GRADHARBOUR_PILOT_DELIVERY_ENABLED='true';
+for (const [email,delegated] of [['careers@example.org','false'],['','true']]) {
+  beforeWorkSelection=()=>setAlternateRoute.run(email,delegated,pilotJob.id);
+  await runPilot();
+  assert.equal(emailSends,initialEmailSends,'unsafe stored route must not reach Gmail');
+  assert.equal(submitted,initialATS,'unsafe stored route must not reach ATS');
+}
+await runPilot();
+assert.equal(emailSends,initialEmailSends+1);
+assert.equal(submitted,initialATS);
+pilotJob=(await jsonCall('/api/application-service')).work.find(row=>row.pilotBoard);
+assert.equal(pilotJob.state,'emailed');
+const receivedPdf=outboundGmail.split('Content-Type: application/pdf')[1].split('\r\n\r\n')[1].split('\r\n--GradHarbour-')[0].replace(/\r\n/g,'');
+const downloadedPilotPdf=Buffer.from(await (await request('/api/cv/'+pilotJob.cvId)).arrayBuffer());
+assert.deepEqual(Buffer.from(receivedPdf,'base64'),downloadedPilotPdf);
+newThreadWork=pilotJob.id;
+foundMessages.clear();
+foundMessages.set('pilot-interview',{id:'pilot-interview',threadId:'pilot-interview-thread',internalDate:String(Date.now()),
+  labelIds:['INBOX'],payload:{headers:[{name:'From',value:'GradHarbour <gradharbour@gmail.com>'},
+    {name:'Subject',value:'Simulated interview invitation | GH-'+pilotJob.id},
+    {name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=gmail.com'}]}});
+sql.exec("UPDATE delegated_work SET reply_next_at='2000-01-01' WHERE delivery_method='gmail'");
+pilotFeedFailed=true;
+await runPilot();
+await runPilot();
+const recorded=(await jsonCall('/api/application-service')).work.find(row=>row.id===pilotJob.id);
+assert.equal(recorded.interview.source_thread,'pilot-interview-thread');
+assert.equal(recorded.applicationStatus,'interview');
+for (const email of ['owner@example.com','founder-two@example.com','founder-three@example.com']) {
+  const operations=await jsonCall('/api/staff/application-service',{headers:{...owner,'oai-authenticated-user-email':email}});
+  assert(operations.interviews.some(event=>event.id===recorded.id));
+}
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE kind='pilot-source-failure'").get().n,1);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM job_mail_events WHERE provider_id='pilot-interview'").get().n,1);
+const pilotMailEndpoint={...post,headers:{},secret:env.GRADHARBOUR_BOOKING_MAIL_KEY};
+const notices=[];
+async function drainNoticeTest() {
+  for (;;) {
+    const delivery=await jsonCall('/api/booking-mail/pilot-claim',{...pilotMailEndpoint,data:{}});
+    if (!delivery.messages.length) return;
+    for (const message of delivery.messages) {
+      notices.push(message);
+      await jsonCall('/api/booking-mail/pilot-sent',{...pilotMailEndpoint,data:{id:message.id,lease:delivery.lease}});
+    }
+  }
+}
+const allFounders=env.GRADHARBOUR_INTERVIEW_RECIPIENTS;
+env.GRADHARBOUR_INTERVIEW_RECIPIENTS='owner@example.com, founder-two@example.com';
+await drainNoticeTest();
+assert.deepEqual(notices.filter(row=>row.subject.startsWith('[Simulated] GradHarbour interview update')).map(row=>row.to).sort(),
+  ['founder-two@example.com','owner@example.com']);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE kind='interview-staff' AND sent_at IS NULL").get().n,1);
+env.GRADHARBOUR_INTERVIEW_RECIPIENTS=allFounders;
+await drainNoticeTest();
+const founderAlerts=notices.filter(row=>row.subject.startsWith('[Simulated] GradHarbour interview update'));
+assert.deepEqual(founderAlerts.map(row=>row.to).sort(),['founder-three@example.com','founder-two@example.com','owner@example.com']);
+assert.equal(notices.filter(row=>row.subject.startsWith('[Simulated] Recruiter update') && row.to===pilotConfig.candidate).length,1);
+assert.deepEqual(notices.filter(row=>row.subject.startsWith('[Simulated] Vacancy feed interruption')).map(row=>row.to).sort(),founderAlerts.map(row=>row.to).sort());
+await jsonCall('/api/application-service/mailbox/disconnect',post);
+assert((await jsonCall('/api/staff/application-service',{headers:owner})).mailboxes.some(mailbox=>mailbox.email===pilotConfig.candidate));
+const limitedOps=await jsonCall('/api/staff/application-service',{headers:{...owner,'oai-authenticated-user-email':'booking-only@example.com'}},403);
+assert.match(limitedOps.error,/Staff access/);
+pilotFeedFailed=false;
+extraPilotJob=true;
+env.GRADHARBOUR_CONTROLLED_PILOT=JSON.stringify({...pilotConfig,jobId:125});
+await runPilot();
+assert((await jsonCall('/api/application-service')).work.some(row=>row.requisition==='greenhouse-125' && row.cvId && row.reason.includes('mailbox')));
+assert.equal(emailSends,initialEmailSends+1);
+assert.equal(submitted,initialATS);
+const mockFetch=globalThis.fetch;
+const privateStageToken='simulated-site-service-access';
+const schedulerEnv={...env,GRADHARBOUR_SITE:origin,GRADHARBOUR_SITE_ACCESS:privateStageToken};
+try {
+  // A known disconnected mailbox is expected in this case. Run the scheduled
+  // service and health paths through the isolated Worker without sending alerts.
+  globalThis.fetch=async (url,options)=>{
+    if (String(url)==='https://alerts.example.org/pilot') {
+      assert.equal(options.headers['OAI-Sites-Authorization'],undefined);
+      return Response.json({accepted:true});
+    }
+    if (!String(url).startsWith(origin+'/api/background/')) return mockFetch(url,options);
+    assert.equal(options.headers['OAI-Sites-Authorization'],'Bearer '+privateStageToken);
+    return worker.fetch(new Request(url,options),env);
+  };
+  schedulerEnv.GRADHARBOUR_ALERT_WEBHOOK='https://alerts.example.org/pilot';
+  schedulerEnv.GRADHARBOUR_ALERT_SECRET='a'.repeat(32);
+  const firstSlot=Date.now();
+  await pilotScheduledRun(schedulerEnv,firstSlot);
+  await pilotScheduledRun(schedulerEnv,firstSlot+600000);
+} finally {
+  globalThis.fetch=mockFetch;
+}
+const checkpoints=(await jsonCall('/api/background/health',{headers:{},secret:env.GRADHARBOUR_HEALTH_KEY},503)).recentRuns;
+assert.equal(checkpoints.length,2);
+assert(checkpoints.every(checkpoint=>checkpoint.discovery==='completed' && checkpoint.outcomes==='completed'));
+assert(checkpoints.every(checkpoint=>checkpoint.trigger==='scheduled'));
+assert.equal(emailSends,initialEmailSends+1);
+console.log('Passed controlled route isolation, exact pilot PDF, simulated new-thread interview, one alert per recipient, source outage isolation, and discovery after mailbox disconnect.');
+console.log('Passed two simulated scheduler invocations through the protected service and health endpoints.');
+
+env.GRADHARBOUR_ACCOUNT_SIGN_IN='google';
+env.GRADHARBOUR_ACCOUNT_ORIGIN=origin;
+assert.equal((await request('/auth/sign-in',{headers:{}})).status,503);
+assert.equal((await jsonCall('/api/session')).user,null,'platform identity must not grant direct account access');
+env.GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_ID='direct-account-client';
+env.GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_SECRET='direct-account-secret';
+const candidateGoogle='controlled-candidate@gmail.com';
+env.GRADHARBOUR_CONTROLLED_PILOT=JSON.stringify({...pilotConfig,candidate:candidateGoogle});
+const algorithm={name:'RSASSA-PKCS1-v1_5',hash:'SHA-256',modulusLength:2048,publicExponent:new Uint8Array([1,0,1])};
+const keys=await crypto.subtle.generateKey(algorithm,true,['sign','verify']);
+const jwk={...await crypto.subtle.exportKey('jwk',keys.publicKey),kid:'login-test-key',alg:'RS256',use:'sig'};
+const b64=data=>Buffer.from(JSON.stringify(data)).toString('base64url');
+let directClaims={};
+let directNonce='';
+globalThis.fetch=async (url,options)=>{
+  if (url==='https://www.googleapis.com/oauth2/v3/certs') return Response.json({keys:[jwk]});
+  if (url!=='https://oauth2.googleapis.com/token') return mockFetch(url,options);
+  const form=new URLSearchParams(options.body);
+  if (form.get('client_id')!=='direct-account-client') return mockFetch(url,options);
+  assert.equal(options.headers['content-type'],'application/x-www-form-urlencoded');
+  assert.equal(typeof options.body,'string');
+  assert.equal(form.get('redirect_uri'),origin+'/auth/google/callback');
+  assert.match(form.get('code_verifier'),/^[\w-]{43}$/);
+  const issued=Math.floor(Date.now()/1000);
+  const header=b64({kid:jwk.kid,alg:'RS256'});
+  const claims=b64({aud:'direct-account-client',iss:'https://accounts.google.com',sub:'test-google-id',email:candidateGoogle,
+    email_verified:true,iat:issued,exp:issued+600,nonce:directNonce,name:'Controlled Customer',...directClaims});
+  const signature=await crypto.subtle.sign(algorithm,keys.privateKey,Buffer.from(header+'.'+claims));
+  return Response.json({id_token:header+'.'+claims+'.'+Buffer.from(signature).toString('base64url')});
+};
+async function directAttempt(area='customer') {
+  const start=await request('/auth/sign-in?area='+area,{headers:{}});
+  assert.equal(start.status,303);
+  const redirect=new URL(start.headers.get('location'));
+  assert.equal(redirect.hostname,'accounts.google.com');
+  assert.equal(redirect.searchParams.get('scope'),'openid email profile');
+  assert.equal(redirect.searchParams.get('code_challenge_method'),'S256');
+  directNonce=redirect.searchParams.get('nonce');
+  return {callback:'/auth/google/callback?code=login-test-code&state='+redirect.searchParams.get('state'),
+    loginCookie:start.headers.getSetCookie()[0].split(';')[0]};
+}
+try {
+  assert.equal((await worker.fetch(new Request('https://other.example/auth/sign-in'),env)).status,503);
+  const noCookie=await directAttempt();
+  assert.equal((await request(noCookie.callback,{headers:{}})).status,400);
+  for (const claims of [{aud:'other-client'},{nonce:'wrong'},{email_verified:false},{email:'unapproved@gmail.com'}]) {
+    directClaims=claims;
+    const attempt=await directAttempt();
+    assert.equal((await request(attempt.callback,{headers:{cookie:attempt.loginCookie}})).status,403);
+  }
+  directClaims={};
+  const attempt=await directAttempt();
+  const accepted=await request(attempt.callback,{headers:{cookie:attempt.loginCookie}});
+  assert.equal(accepted.status,303);
+  assert.equal(accepted.headers.get('location'),origin+'/dashboard.html#profile');
+  const cookie=accepted.headers.getSetCookie().find(value=>value.startsWith('__Host-gh_session='));
+  assert.match(cookie,/Secure; HttpOnly; SameSite=Lax/);
+  const cookieHeader={cookie:cookie.split(';')[0]};
+  assert.equal((await request(attempt.callback,{headers:{cookie:attempt.loginCookie}})).status,400);
+  const customer=(await jsonCall('/api/session',{headers:{...owner,...cookieHeader}})).user;
+  assert.equal(customer.email,candidateGoogle);
+  assert.equal(customer.isStaff,false);
+  await jsonCall('/api/account',{...post,headers:cookieHeader});
+  assert.equal((await jsonCall('/api/application-service',{headers:cookieHeader})).permission,null);
+  assert.equal((await request('/api/cv/'+pilotJob.cvId,{headers:cookieHeader})).status,404);
+  assert.equal((await request('/api/staff/application-service',{headers:cookieHeader})).status,403);
+  const signOut=await request('/api/auth/sign-out',{...post,headers:cookieHeader});
+  assert.equal(signOut.status,303);
+  assert.equal((await jsonCall('/api/session',{headers:cookieHeader})).user,null);
+} finally {
+  globalThis.fetch=mockFetch;
+}
+console.log('Passed direct Google account sign-in, scope separation, verified browser state, private pilot admission, customer isolation and sign-out.');
+env.GRADHARBOUR_STAGE_ACCESS_REQUIRED='true';
+assert.equal((await request('/',{headers:{}})).status,503);
+env.GRADHARBOUR_STAGE_ACCESS_KEY='3'.repeat(64);
+const invite=await request('/',{headers:{}});
+assert.equal(invite.status,401);
+assert.equal(invite.headers.get('x-robots-tag'),'noindex, nofollow');
+assert.equal(invite.headers.get('referrer-policy'),'same-origin');
+assert.equal((await request('/auth/sign-in',{headers:{}})).status,401);
+assert.equal((await request('/api/staff/application-service',{headers:owner})).status,401);
+assert.equal((await request('/api/background/health',{headers:{}})).status,401);
+const inviteForm=(code,formOrigin=origin)=>worker.fetch(new Request(origin+'/pilot-access',{
+  method:'POST',headers:{origin:formOrigin,'content-type':'application/x-www-form-urlencoded'},body:'code='+code,
+}),env);
+assert.equal((await inviteForm('wrong-code')).status,403);
+assert.equal((await inviteForm(env.GRADHARBOUR_STAGE_ACCESS_KEY,'https://different.example')).status,403);
+assert.equal((await inviteForm(env.GRADHARBOUR_STAGE_ACCESS_KEY,'null')).status,403);
+const entry=await inviteForm(env.GRADHARBOUR_STAGE_ACCESS_KEY);
+assert.equal(entry.status,303);
+const stageCookie=entry.headers.getSetCookie()[0].split(';')[0];
+assert.match(stageCookie,/^__Host-gh_stage=/);
+const invited=await request('/auth/sign-in',{headers:{cookie:stageCookie}});
+assert.equal(invited.status,303);
+assert.equal(new URL(invited.headers.get('location')).origin,'https://accounts.google.com');
+assert.equal((await request('/api/staff/application-service',{headers:{cookie:stageCookie}})).status,401);
+assert.equal((await request('/api/application-service/linkedin-copy',{headers:{cookie:stageCookie}})).status,401);
+console.log('Passed invitation access and separate Google sign-in, with a closed portal and authorised background lanes.');
+
+const scriptProperties=new Map([['PILOT_RUN_KEY','x'.repeat(32)],['PILOT_MAIL_KEY','y'.repeat(32)],['PILOT_NOTICE_RECIPIENTS','candidate@example.com']]);
+const trigger={getHandlerFunction:()=> 'runIrelandPilot',getUniqueId:()=> 'pilot-trigger'};
+const triggers=[];
+const scriptMessages=[];
+let scriptRuns=0;
+let scriptReceipts=0;
+const scriptResponse=(status,data={})=>({getResponseCode:()=>status,getContentText:()=>JSON.stringify(data)});
+const scriptContext={
+  Session:{getEffectiveUser:()=>({getEmail:()=> 'gradharbour@gmail.com'})},
+  PropertiesService:{getScriptProperties:()=>({getProperty:key=>scriptProperties.get(key),setProperty:(key,value)=>scriptProperties.set(key,value),
+    getProperties:()=>Object.fromEntries(scriptProperties),deleteProperty:key=>scriptProperties.delete(key)})},
+  LockService:{getScriptLock:()=>({waitLock:()=>{},tryLock:()=>true,releaseLock:()=>{}})},
+  ScriptApp:{getProjectTriggers:()=>triggers,newTrigger:()=>({timeBased:()=>({everyMinutes:n=>({create:()=>{
+    assert.equal(n,5);triggers.push(trigger);return trigger;
+  }})})})},
+  MailApp:{getRemainingDailyQuota:()=>100},
+  GmailApp:{search:()=>[],sendEmail:(to,subject)=>scriptMessages.push({to,subject})},
+  UrlFetchApp:{fetch:(url,options)=>{
+    assert(url.startsWith('https://gradharbour-ireland-pilot.akshaykumardbs1.chatgpt.site/'));
+    assert.equal(options.followRedirects,false);
+    if(url.endsWith('/application-service')) {
+      assert.equal(options.headers['X-GradHarbour-Trigger'],'scheduled');
+      scriptRuns++;
+      return scriptResponse(scriptRuns===1?503:200);
+    }
+    if(url.endsWith('/pilot-claim')) return scriptResponse(200,{lease:'test-lease',messages:[
+      {id:'test-notice',to:'candidate@example.com',subject:'[Simulated] Interview',body:'Test',reference:'GH-NOTICE-'+'b'.repeat(24)},
+      {id:'unapproved',to:'external@example.net',subject:'[Simulated] Interview',body:'Test',reference:'GH-NOTICE-'+'c'.repeat(24)},
+    ]});
+    assert(url.endsWith('/pilot-sent'));
+    assert.equal(JSON.parse(options.payload).id,'test-notice');
+    scriptReceipts++;
+    return scriptResponse(200);
+  }},
+  console:{log:()=>{},error:()=>{}},
+};
+runInNewContext(await readFile(new URL('../operations/ireland-pilot.gs',import.meta.url),'utf8'),scriptContext);
+scriptContext.installIrelandPilot();
+scriptContext.installIrelandPilot();
+assert.equal(triggers.length,1);
+assert.throws(()=>scriptContext.runIrelandPilot(),/installed pilot schedule/);
+assert.throws(()=>scriptContext.runIrelandPilot({triggerUid:'pilot-trigger'}),/worker did not complete/);
+scriptContext.runIrelandPilot({triggerUid:'pilot-trigger'});
+assert.equal(scriptRuns,2);
+assert.equal(scriptReceipts,2);
+assert.deepEqual(scriptMessages,[{to:'candidate@example.com',subject:'[Simulated] Interview'}]);
+console.log('Passed Apps Script schedule simulation, one trigger, allowlisted notices and receipt retry without duplicate mail.');
+console.log('Passed provider and Gmail timeouts, cross-source identity, exact-reference new Gmail thread and three founder alerts.');
+console.log('Passed stale retry, final vacancy check, discover-only employer feed, private drafts, monitor, calendar changes, threaded availability reply deduplication and a synthetic database/object restore.');
+console.log('Passed: signup, CV upload, consent, deduplication, exact CV, cover, customer isolation, welcome and application email, outcomes, pause, timeout reconciliation, export, deletion, booking and contact queues, Google consent, encrypted token, email application, recruiter replies, interview prep, daily cap, feedback, weekly updates and support.');
+

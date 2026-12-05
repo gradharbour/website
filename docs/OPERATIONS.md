@@ -1,0 +1,45 @@
+# GradHarbour operating plan
+
+## Current deployment
+
+GradHarbour’s public website links to a private dashboard for each signed-in customer. Use fictional profiles and test PDFs in local QA. The primary owner can manage candidate records and record confirmed applications in Operations. Customers see those records in their own accounts. Staff submit applications and communicate with employers through approved external channels.
+
+The primary owner signs in with the address configured in the private GRADHARBOUR_OWNER_EMAIL setting. In Operations, open Access to grant or remove booking access by individual email. Booking staff can read enquiries and update their status. The primary owner controls account access, candidate records, CV downloads, permanent booking deletion, and the activity log. Existing addresses in HIREBRIDGE_STAFF_EMAILS receive booking access unless explicitly removed in Operations. Addresses in the private GRADHARBOUR_RETIRED_OPERATOR_EMAILS setting are excluded from Operations and pilot enrolment, including legacy staff grants. Site hosting ownership is controlled separately by the hosting account. The company Gmail and the primary owner sign-in serve separate purposes.
+
+## Responsibilities
+
+| Function | Inputs and work | Output and handoff |
+| --- | --- | --- |
+| Candidate onboarding and HR coordination | The customer uploads the CV, confirms their facts, sets preferences and grants permission | The portal saves a confirmed profile. Ask the customer to supply missing facts or declarations. |
+| Job sourcing and matching | The worker checks active profiles and permitted feeds | The shared application record holds suitable open matches, duplicates and the reason a listing was skipped. |
+| CV and LinkedIn support | Use the confirmed profile and the vacancy criteria | Store the exact CV and cover letter on the application record. Give the customer LinkedIn copy and editing steps. |
+| Submission and replies | The worker verifies live vacancy status, consent, recipient and prior receipts | Record the submission or pending receipt. Track outcomes and surface uncertain cases for review. |
+| Customer service | Read portal records to answer routine requests and maintain the support conversation | Escalate complaints, refund requests or sensitive decisions with context and a suggested reply. |
+| Development and QA | Build on the team’s source repository. Use controlled staging, test accounts and synthetic CVs. | Save the tested commit, as well as comparison and rollback evidence. The owner approves public rollout and real submissions. |
+| Operations | Review the shared queue, interview response deadlines, overdue notices and recurring failures | Founders handle permissions, exceptions and decisions. They approve costs and handle legal and financial work. |
+
+Use an approved AI environment for any customer data. Never paste CVs into unapproved tools or grant a shared agent access to every candidate mailbox.
+
+## Candidate workflow
+
+1. Candidate provides an account profile, preferred roles, locations, skills and a CV.
+2. Check each proposed role against the candidate’s preferences and the employer’s stated criteria. Ask the candidate to clarify uncertain work permission, credentials or experience. Do not infer or invent answers.
+3. Add a shortlist entry with the original advert and a short explanation of fit. Draft a CV for the role using only verified claims. Show the candidate the material before anything is sent.
+4. Apply within the customer’s saved authorisation. Recheck that consent and the vacancy before each submission. Ask the customer to supply an unknown answer, make a personal declaration, or complete a platform step.
+5. Record a submission only with confirmation from the candidate or permitted source. Log interviews and outcomes separately. Never count drafts or approved roles as submissions.
+6. Use the portal’s weekly report and the customer’s email preferences. Keep job-search mailbox consent separate from account sign-in.
+7. Draft LinkedIn and Indeed profile text for the customer to review and apply themselves unless the platform provides a suitable authorised integration.
+
+## Release evidence
+
+Record the build commit, staging URL, job source and vacancy ID, scheduler execution timestamps, PDF hashes, alert delivery count and booking reference. Verify profile access and revocation as separate users. Keep synthetic accounts in staging. Reconcile uncertain sends before changes that would invalidate receipts.
+
+Measure time from first active consent to first recorded application, interview counts by source, and recurring failed attempts in Operations. Cost per active customer needs actual hosting, mail and provider billing data. Publish offers only after confirming the covered services, terms and written prices. Confirm the GitHub footer destination is publicly accessible before adding it. Marketing lists use separate opt-in and unsubscribe controls.
+
+## Before public onboarding
+
+- Confirm whether the exact Irish service needs an employment agency licence and how it may lawfully charge. Do not sell candidate-paid placement or advertise interview promises on the pilot site. Evaluate employer-funded recruitment or independently deliverable coaching with an Irish adviser.
+- Verify each founder’s permission to perform their operating role, and publish the legal business name and support and privacy contacts. Finalise privacy terms, data retention, hosting and processor terms, and customer rights procedures.
+- Establish an individual account for each founder, a company mailbox with delegated access, and an approved AI environment. Configure credentials only through the appropriate secret or connector setup.
+- Verify customer sign-in, permissions, private storage and deletion in the hosted environment before expanding customer onboarding.
+- If paid services are later approved, define scope, price, cancellation, refunds and evidence before taking payment. A refund policy does not change whether payment is allowed.

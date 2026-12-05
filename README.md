@@ -1,0 +1,9 @@
+# GradHarbour
+
+The site provides a private candidate workspace and staff dashboard. The homepage, CV checker and illustrative dashboard assets live in `dist/`. Run `node server/build.mjs` to build the self-contained Sites Worker at `dist/server/index.js`. This file is generated; make source changes in `server/` and `dist/`.
+
+The hosted Worker uses Sites sign-in and requires the dispatch-owned `oai-authenticated-user-id` and `oai-authenticated-user-email` headers on account routes. Set the runtime secret `HIREBRIDGE_STAFF_EMAILS` to a comma-separated list of approved staff email addresses. Staff access is denied if that setting is empty. The public preview is separate from candidate portal sign-in and founder permissions. See docs/RELEASE.md for launch configuration.
+
+D1 binding `DB` stores profiles, CV metadata, matches, decisions, applications, signup records, and portal support messages. The SQL in `drizzle/` is applied before serving traffic. R2 binding `BUCKET` stores PDFs privately. Only a candidate and authorized staff can download the candidate's current CV through the Worker. The app accepts a single current PDF of up to 5 MB, and successful replacements remove access to the prior copy. Staff can retry interrupted storage cleanup with an authenticated POST to `/api/staff/cv-cleanup`.
+
+Candidates approve or decline suggested jobs. GradHarbour records an application only after candidate approval; staff submit on an external site and record the result here. The portal does not send job applications, emails, or support messages externally. Its weekly report counts actual database records from Monday at midnight UTC to the following Monday at midnight UTC.
