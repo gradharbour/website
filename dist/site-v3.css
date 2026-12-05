@@ -296,7 +296,7 @@
   .gh-v3 .gh-mobile-nav nav.gh-menu-sheet a:hover { background: var(--v3-canvas); }
   .gh-v3 .gh-mobile-nav nav.gh-menu-sheet a[aria-current="page"] { background: var(--v3-teal-soft); color: var(--v3-teal); }
   .gh-v3 .gh-mobile-nav nav.gh-menu-sheet a.gh-menu-cta { justify-content: center; margin-top: 8px; min-height: 48px; background: var(--action); color: var(--action-ink); }
-  html.gh-menu-open, html.gh-menu-open body { overflow: hidden; }
+  html.gh-menu-open { overflow: hidden; }
 }
 @media (max-width: 767px) {
   .gh-v3 .gh-nav .gh-start { display: none; }
@@ -548,3 +548,6 @@ html.gh-menu-open .gh-sticky-cta { display: none; }
   .v3-shot:hover .v6-phone { transform: translateX(-50%); }
 }
 :root[data-theme="dark"] .v3-shot { background-color: #13201d; }
+/* open mobile menu: solid header with the X, dim backdrop behind the sheet */
+html.gh-menu-open .topbar { background: var(--v3-card) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+html.gh-menu-open body::after { content: ""; position: fixed; inset: 0; z-index: 60; background: rgb(6 20 17 / .45); }
