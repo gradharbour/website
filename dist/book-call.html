@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en-IE">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5faf8">
+  <title>Book a free intro call | GradHarbour</title>
+  <meta name="description" content="Pick a free 30-minute intro call with GradHarbour, Monday to Friday, 10:00 to 18:00 Irish time. Confirmed straight away.">
+  <link rel="canonical" href="https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/book-call">
+  <link rel="icon" href="/logo.png" type="image/png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="GradHarbour">
+  <meta property="og:title" content="Book a free intro call | GradHarbour">
+  <meta property="og:description" content="Pick a free 30-minute intro call with GradHarbour, Monday to Friday, 10:00 to 18:00 Irish time. Confirmed straight away.">
+  <meta property="og:url" content="https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/book-call">
+  <meta property="og:image" content="https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/logo.png">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/hirebridge.css">
+  <link rel="stylesheet" href="/grad-motion.css">
+  <script defer src="/grad-motion.js"></script>
+  <script defer src="/public-settings.js"></script>
+  <link rel="stylesheet" href="/funnel.css">
+  <script defer src="/book-call.js"></script>
+</head>
+<body class="gh-public">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar gh-topbar">
+    <div class="shell nav-row gh-nav">
+      <a class="wordmark" href="/" aria-label="GradHarbour home"><img src="/logo.png" width="38" height="38" alt="">GradHarbour</a>
+      <nav class="nav-links gh-links" aria-label="Main navigation">
+          <a href="/">Home</a>
+          <a href="/services">Services</a>
+          <a href="/#how">How it works</a>
+          <a href="/about">About us</a>
+          <a href="/contact">Contact</a>
+          <a href="/dashboard.html">My dashboard</a>
+      </nav>
+      <div class="nav-actions">
+        <button class="button secondary theme-toggle" type="button" data-theme-toggle hidden><span class="theme-icon" aria-hidden="true"></span><span class="theme-label">Dark</span></button>
+        <a class="button primary compact gh-start" href="/book">Request a session</a>
+        <details class="gh-mobile-nav">
+          <summary aria-label="Main menu"><span aria-hidden="true"></span></summary>
+          <nav aria-label="Mobile navigation">
+          <a href="/">Home</a>
+          <a href="/services">Services</a>
+          <a href="/#how">How it works</a>
+          <a href="/about">About us</a>
+          <a href="/contact">Contact</a>
+          <a href="/book">Request a session</a>
+          <a href="/dashboard.html">My dashboard</a>
+          </nav>
+        </details>
+      </div>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="section shell gh-book-layout" aria-labelledby="call-title">
+      <div class="gh-prose gh-book-copy">
+        <nav class="gh-crumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><span aria-current="page">Book an intro call</span></nav>
+        <h1 id="call-title">Book a free intro call</h1>
+        <p>Pick a 30-minute time that suits you. We go through your goals, your CV and the roles you want to target, and tell you plainly which service fits.</p>
+        <ul class="gh-book-steps">
+          <li><strong>Monday to Friday, 10:00 to 18:00</strong><span>All times are Irish time (Europe/Dublin).</span></li>
+          <li><strong>Confirmed straight away</strong><span>We email you the call link before the call. Reply to that email to move it.</span></li>
+        </ul>
+        <p>Not sure yet? <a href="/fit-check">Take the two-minute fit check</a> first.</p>
+        <a class="gh-text-link" href="/book">No time suits you? Request a session instead <span aria-hidden="true">&#8594;</span></a>
+      </div>
+      <div class="gh-book-card" data-enter>
+        <noscript><p>The time picker needs JavaScript. You can still <a href="/book">request a session</a>.</p></noscript>
+        <form id="intro-call-form" class="contact-form" novalidate hidden>
+          <h2>Choose a day</h2>
+          <div class="gh-slot-days" id="call-days" role="group" aria-label="Days"></div>
+          <h3 id="call-times-title">Choose a time</h3>
+          <div class="gh-slot-grid" id="call-times" role="group" aria-labelledby="call-times-title"></div>
+          <label for="call-name">Your name</label>
+          <input type="text" id="call-name" name="name" autocomplete="name" maxlength="100" required>
+          <label for="call-email">Email address</label>
+          <input type="email" id="call-email" name="email" inputmode="email" autocomplete="email" maxlength="254" required>
+          <label for="call-note">Anything we should know? <span>(optional)</span></label>
+          <textarea id="call-note" name="note" rows="3" maxlength="500" placeholder="e.g. I am finishing my master's and looking at data roles in Dublin."></textarea>
+          <label class="gh-check"><input type="checkbox" name="consent"><span>By booking you ask GradHarbour to contact you about this call. We use your details only for that, as explained in our <a href="/privacy.html#contact-privacy">privacy notice</a>.</span></label>
+          <div class="signup-trap" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+          <p class="contact-notice">Please leave CVs, identification documents and payment information out of this form.</p>
+          <button type="submit" class="button primary">Book this time</button>
+          <p class="gh-quiz-error" id="call-error" role="alert"></p>
+        </form>
+        <section id="call-confirmed" hidden aria-labelledby="call-confirmed-title">
+          <h2 id="call-confirmed-title" tabindex="-1">Your intro call is booked</h2>
+          <p id="call-confirmed-time"></p>
+          <p>We will email you the call link before the call. To move or cancel it, reply to that email or <a href="/contact">contact us</a>.</p>
+          <div class="actions">
+            <a class="button primary" id="call-ics" download="gradharbour-intro-call.ics">Add to my calendar</a>
+            <a class="button secondary" href="/">Back to home</a>
+          </div>
+        </section>
+      </div>
+    </section>
+
+  </main>
+  <footer class="footer gh-footer">
+    <div class="shell gh-footer-grid">
+      <div><a class="wordmark" href="/"><img src="/logo.png" width="34" height="34" alt="">GradHarbour</a><p>Job search and career support in Ireland.</p></div>
+      <nav aria-label="GradHarbour links"><a href="/services">Services</a><a href="/about">About us</a><a href="/book">Request a session</a><a href="/contact">Contact</a><a href="/dashboard.html">My dashboard</a></nav>
+      <nav aria-label="Contact and policies"><a href="mailto:gradharbour@gmail.com">gradharbour@gmail.com</a><a href="/privacy.html">Privacy</a><a data-public-github hidden>GitHub</a><a class="gh-whatsapp" data-public-whatsapp hidden target="_blank" rel="noopener noreferrer">WhatsApp</a></nav>
+    </div>
+  </footer>
+</body>
+</html>
