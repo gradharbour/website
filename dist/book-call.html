@@ -20,6 +20,7 @@
   <script defer src="/grad-motion.js"></script>
   <script defer src="/public-settings.js"></script>
   <link rel="stylesheet" href="/funnel.css">
+  <script defer src="/funnel-config.js"></script>
   <script defer src="/book-call.js"></script>
 </head>
 <body class="gh-public">
@@ -70,7 +71,9 @@
       <div class="gh-book-card" data-enter>
         <noscript><p>The time picker needs JavaScript. You can still <a href="/book">request a session</a>.</p></noscript>
         <form id="intro-call-form" class="contact-form" novalidate hidden>
-          <h2>Choose a day</h2>
+          <h2 id="call-soonest-title">Next free times</h2>
+          <div class="gh-slot-grid gh-soonest" id="call-soonest" role="group" aria-labelledby="call-soonest-title"></div>
+          <h2>Or choose a day</h2>
           <div class="gh-slot-days" id="call-days" role="group" aria-label="Days"></div>
           <h3 id="call-times-title">Choose a time</h3>
           <div class="gh-slot-grid" id="call-times" role="group" aria-labelledby="call-times-title"></div>
@@ -85,11 +88,25 @@
           <p class="contact-notice">Please leave CVs, identification documents and payment information out of this form.</p>
           <button type="submit" class="button primary">Book this time</button>
           <p class="gh-quiz-error" id="call-error" role="alert"></p>
+          <a class="button secondary gh-whatsapp" id="call-whatsapp" hidden target="_blank" rel="noopener noreferrer">Message us on WhatsApp instead</a>
         </form>
         <section id="call-confirmed" hidden aria-labelledby="call-confirmed-title">
           <h2 id="call-confirmed-title" tabindex="-1">Your intro call is booked</h2>
           <p id="call-confirmed-time"></p>
           <p>We will email you the call link before the call. To move or cancel it, reply to that email or <a href="/contact">contact us</a>.</p>
+          <h3>Before the call</h3>
+          <ul>
+            <li>Have your latest CV to hand, even if it is rough.</li>
+            <li>Note two or three job titles or adverts you like.</li>
+            <li>Know your course end date and the permission end date on your card, if you have one.</li>
+          </ul>
+          <h3>On the call</h3>
+          <ul>
+            <li>We look at your goals, your CV and the roles you want.</li>
+            <li>We tell you plainly which service fits, or if you do not need us yet.</li>
+            <li>No payment is taken on the call. Any quote comes to you in writing afterwards.</li>
+          </ul>
+          <p><a href="/#ninety-days">Read our 90-day job search plan</a> while you wait.</p>
           <div class="actions">
             <a class="button primary" id="call-ics" download="gradharbour-intro-call.ics">Add to my calendar</a>
             <a class="button secondary" href="/">Back to home</a>

@@ -4,6 +4,8 @@
 window.GH_FUNNEL = Object.freeze({
   showPrices: false,
   currency: 'EUR',
+  // WhatsApp number in international format without + or spaces, e.g. '3538xxxxxxxx'. Empty hides the button.
+  whatsappNumber: '',
   services: [
     { key: 'cv', name: 'CV Rewrite', summary: 'An editable CV tailored to your target role, with one round of revisions.',
       price: 99, priceNote: 'PLACEHOLDER - not approved', quote: '/contact?service=cv' },

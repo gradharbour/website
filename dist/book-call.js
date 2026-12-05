@@ -26,7 +26,19 @@
     return element;
   }
 
+  // The three soonest free times, one tap each.
+  function renderSoonest() {
+    const box = document.getElementById('call-soonest');
+    const soonest = days.flatMap((day) => day.slots).slice(0, 3);
+    box.replaceChildren(...soonest.map((slot) => pressButton(fullLabel(slot.startsAt).replace(' (Irish time)', ''), slot.startsAt === chosenSlot, () => {
+      chosenSlot = slot.startsAt;
+      chosenDay = days.find((day) => day.slots.some((item) => item.startsAt === slot.startsAt)).date;
+      render();
+    })));
+  }
+
   function render() {
+    renderSoonest();
     daysBox.replaceChildren(...days.filter((day) => day.slots.length).map((day) =>
       pressButton(dayLabel(day.date), day.date === chosenDay, () => { chosenDay = day.date; chosenSlot = ''; render(); })));
     const day = days.find((item) => item.date === chosenDay);
@@ -89,6 +101,15 @@
     }
   });
 
+  // WhatsApp fallback, only when the founders have set a number.
+  const whatsapp = (window.GH_FUNNEL || {}).whatsappNumber;
+  if (/^[1-9][0-9]{7,14}$/.test(whatsapp || '')) {
+    const link = document.getElementById('call-whatsapp');
+    const role = lead.targetRole ? ' I am looking for ' + lead.targetRole + ' roles.' : '';
+    link.href = 'https://wa.me/' + whatsapp + '?text=' + encodeURIComponent('Hi GradHarbour, I would like to book an intro call.' + role);
+    link.hidden = false;
+  }
+  fetch('/api/funnel-event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: 'book_view' }), keepalive: true }).catch(() => {});
   form.hidden = false;
   load().catch((failure) => { error.textContent = failure.message; });
 })();
