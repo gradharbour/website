@@ -213,13 +213,25 @@ function render({ progress, matches, applications, report, profile, site, animat
 
   // 1b. Hero: the week's headline number, the weekly goal and one action.
   const goalSlot = el('div', { class: 'c-hero-goal' });
+  // Day strip: submissions per day this week (Mon to Sun), today marked, later days dimmed.
+  const todayIndex = Math.floor((now - thisWeek) / DAY);
+  const dayCounts = Array.from({ length: 7 }, (_, index) => submitted.filter((item) => inRange(item, thisWeek + index * DAY, thisWeek + (index + 1) * DAY)).length);
+  const dayMax = Math.max(1, ...dayCounts);
+  const dayStrip = el('ol', { class: 'c-hero-week', 'aria-label': 'Submitted each day this week' },
+    ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((name, index) => el('li', {
+      class: [index === todayIndex ? 'is-today' : '', index > todayIndex ? 'is-later' : '', dayCounts[index] ? 'has-apps' : ''].filter(Boolean).join(' ') || null,
+      style: '--h:' + Math.round((dayCounts[index] / dayMax) * 100) + '%;--i:' + index,
+      'aria-label': name + ': ' + (index > todayIndex ? 'still to come' : plural(dayCounts[index], 'application')) },
+      el('span', { class: 'c-day-bar', 'aria-hidden': 'true' }, dayCounts[index] ? el('b', { text: String(dayCounts[index]) }) : null),
+      el('span', { class: 'c-day-name', 'aria-hidden': 'true', text: name.charAt(0) }))));
   const hero = el('section', { class: 'c-hero', 'aria-labelledby': 'hero-title' },
     el('div', { class: 'c-hero-top' }, el('h2', { id: 'hero-title', text: 'Submitted for you this week' }), el('span', { class: 'c-hero-tag', text: 'Week of ' + dateLabel(new Date(thisWeek)) })),
     el('p', { class: 'c-hero-num' }, num(weekCount), el('span', { text: weekCount === 1 ? 'application' : 'applications' })),
+    dayStrip,
     goalSlot,
     el('div', { class: 'c-hero-foot' },
       el('a', { class: 'c-pill-btn', href: '#matches', text: 'Review roles' })));
-  goalBar(goalSlot, weekCount);
+  goalBar(goalSlot, weekCount, hero);
   const period = periodCard(apps, now, thisWeek);
 
   // 2. Needs your approval.
@@ -435,7 +447,22 @@ function appSheet(item) {
   focusChips(body);
 }
 
-function goalBar(slot, weekCount) {
+// Goal ring beside the headline number: the weekly goal as a progress ring (replaces the old bar; same value, read as a progress bar).
+function goalRing(share, attrs) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 120 120');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [cls, extra] of [['c-ring-track', {}], ['c-ring-fill', { pathLength: '100', 'stroke-dasharray': share + ' 100' }]]) {
+    const circle = document.createElementNS(ns, 'circle');
+    Object.entries({ cx: '60', cy: '60', r: '50', class: cls, ...extra }).forEach(([key, value]) => circle.setAttribute(key, value));
+    svg.append(circle);
+  }
+  return el('div', { class: 'c-hero-ring', ...attrs }, svg,
+    el('span', { class: 'c-ring-label', 'aria-hidden': 'true' }, el('b', { text: share + '%' }), el('span', { text: 'of goal' })));
+}
+
+function goalBar(slot, weekCount, hero) {
   api('/api/search-preferences').then(({ preferences }) => {
     const goal = preferences?.weeklyGoal;
     if (!goal) {
@@ -447,10 +474,14 @@ function goalBar(slot, weekCount) {
     const now = new Date();
     const daysLeft = Math.max(0, Math.ceil((weekStart(now).valueOf() + 7 * DAY - now) / DAY));
     const tip = weekCount + ' done of your goal of ' + goal + (left ? ' · ' + left + ' to go' : ' · goal reached') + ' · ' + plural(daysLeft, 'day') + ' left this week';
-    slot.append(el('div', { class: 'd-goal' },
-      el('div', { class: 'd-goal-row' }, el('span', { text: 'Weekly goal' }), el('span', { text: weekCount + ' of ' + goal + (left ? ' · ' + left + ' to go' : ' · reached') })),
-      el('div', { class: 'd-track', role: 'progressbar', tabindex: '0', 'data-tip': tip, 'aria-label': 'Weekly application goal', 'aria-valuemin': '0', 'aria-valuemax': String(goal), 'aria-valuenow': String(Math.min(weekCount, goal)) },
-        el('span', { style: 'width:' + share + '%' }))));
+    const meter = { role: 'progressbar', tabindex: '0', 'data-tip': tip, 'aria-label': 'Weekly application goal', 'aria-valuemin': '0', 'aria-valuemax': String(goal), 'aria-valuenow': String(Math.min(weekCount, goal)) };
+    const row = el('div', { class: 'd-goal-row' }, el('span', { text: 'Weekly goal' }), el('span', { text: weekCount + ' of ' + goal + (left ? ' · ' + left + ' to go' : ' · reached') }));
+    if (hero) {
+      slot.append(el('div', { class: 'd-goal' }, row));
+      if (!hero.querySelector('.c-hero-ring')) hero.append(goalRing(share, meter));
+      return;
+    }
+    slot.append(el('div', { class: 'd-goal' }, row, el('div', { class: 'd-track', ...meter }, el('span', { style: 'width:' + share + '%' }))));
   }).catch(() => {});
 }
 
