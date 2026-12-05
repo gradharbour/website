@@ -481,3 +481,20 @@ html.gh-menu-open .gh-sticky-cta { display: none; }
 .gh-more-dates { min-height: 44px; padding: 8px 14px; border: 1px dashed var(--v3-line); border-radius: 999px; background: transparent; color: var(--v3-teal); font: inherit; font-weight: 600; cursor: pointer; }
 .gh-v3 .v3-faq .faq-list { max-width: none; }
 .gh-v3 .v5-hero-photo img { object-position: 60% 50%; }
+
+/* v6 photo backdrops: ElevenLabs images behind existing headers, same height, glass wash keeps text readable */
+.gh-v3 .gh-photo-hero { position: relative; isolation: isolate; }
+.gh-v3 .gh-photo-hero > .shell { position: relative; }
+.gh-v3 .gh-photo-hero::before { content: ""; position: absolute; inset: 0 max(12px, calc((100% - 1200px) / 2)) 0; z-index: -2; border-radius: var(--v3-radius, 24px); background: var(--ph) center / cover no-repeat; }
+.gh-v3 .gh-photo-hero::after { content: ""; position: absolute; inset: 0 max(12px, calc((100% - 1200px) / 2)) 0; z-index: -1; border-radius: var(--v3-radius, 24px); background: linear-gradient(90deg, rgba(248,250,249,.94) 0%, rgba(248,250,249,.86) 46%, rgba(248,250,249,.25) 100%); backdrop-filter: blur(1px); }
+.gh-v3 .gh-photo-hero > .shell { padding-block: clamp(28px, 4vw, 48px); padding-inline: clamp(20px, 4vw, 48px); }
+.gh-v3 .gh-photo-card { position: relative; isolation: isolate; padding: clamp(20px, 3vw, 36px); border-radius: var(--v3-radius, 24px); overflow: hidden; }
+.gh-v3 .gh-photo-card::before { content: ""; position: absolute; inset: 0; z-index: -2; background: var(--ph) center / cover no-repeat; }
+.gh-v3 .gh-photo-card::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgba(248,250,249,.92), rgba(248,250,249,.8)); }
+.gh-v3 .gh-closing.gh-photo-closing, :root[data-theme="dark"] .gh-v3 .gh-closing.gh-photo-closing { background: linear-gradient(100deg, rgba(10,52,45,.94) 0%, rgba(10,52,45,.82) 50%, rgba(10,52,45,.45) 100%), var(--ph) 70% 40% / cover no-repeat; }
+.ph-services { --ph: image-set(url("/ph-services-800.webp") 1x, url("/ph-services-1600.webp") 2x); }
+.ph-how { --ph: image-set(url("/ph-how-it-works-800.webp") 1x, url("/ph-how-it-works-1600.webp") 2x); }
+.ph-call { --ph: image-set(url("/ph-one-to-one-800.webp") 1x, url("/ph-one-to-one-1600.webp") 2x); }
+.ph-cta { --ph: image-set(url("/ph-cta-confidence-800.webp") 1x, url("/ph-cta-confidence-1600.webp") 2x); }
+@media (max-width: 640px) { .gh-v3 .gh-photo-hero::after { background: linear-gradient(180deg, rgba(248,250,249,.9), rgba(248,250,249,.82)); } }
+:root[data-theme="dark"] .gh-v3 .gh-photo-hero::after, :root[data-theme="dark"] .gh-v3 .gh-photo-card::after { background: linear-gradient(90deg, rgba(9,20,18,.92), rgba(9,20,18,.6)); }
