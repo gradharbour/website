@@ -646,3 +646,18 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 @media (max-width: 980px) { .gh-v3 .v7-plan .v3-tag-inline { left: auto; right: 20px; } }
 @media (prefers-reduced-motion: reduce) { .gh-v3 .v7-plan, .gh-v3 .v7-plan .v5-card-more > span { transition: none; } .gh-v3 .v7-plan:is(:hover, :focus-visible) { transform: none; } }
 @media (prefers-reduced-transparency: reduce) { .gh-v3 .v7-plan, .gh-v3 .v5-cv-more { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--v3-card); } }
+
+/* Public nav, Apple-style (5 Dec 2026): links in one glass pill, the current page as a dark pill, soft hover pill. Desktop only. */
+@media (min-width: 981px) {
+  .gh-v3 .gh-nav .gh-links { gap: 2px; padding: 4px; border: 1px solid rgb(255 255 255 / .7); border-radius: 999px; background: linear-gradient(180deg, rgb(255 255 255 / .82), rgb(255 255 255 / .6)); -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); box-shadow: inset 0 1px 0 #fff, 0 8px 24px -16px rgb(16 50 42 / .35); }
+  .gh-v3 .gh-nav .gh-links a { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 0 16px; border-radius: 999px; color: var(--muted); font-size: 14px; font-weight: 600; text-decoration: none; transition: background-color .2s ease, color .2s ease, transform .12s ease; }
+  .gh-v3 .gh-nav .gh-links a:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+  .gh-v3 .gh-nav .gh-links a:active { transform: scale(.95); }
+  .gh-v3 .gh-nav .gh-links a[aria-current="page"] { background: #13201c; color: #fff; box-shadow: 0 6px 16px -8px rgb(16 40 34 / .55); }
+  .gh-v3 .gh-nav .gh-links a[aria-current="page"]::after { content: none; }
+  :root[data-theme="dark"] .gh-v3 .gh-nav .gh-links { border-color: rgb(255 255 255 / .08); background: linear-gradient(180deg, rgb(255 255 255 / .07), rgb(255 255 255 / .03)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .07), 0 10px 26px -16px rgb(0 0 0 / .7); }
+  :root[data-theme="dark"] .gh-v3 .gh-nav .gh-links a:hover { background: rgb(255 255 255 / .07); }
+  :root[data-theme="dark"] .gh-v3 .gh-nav .gh-links a[aria-current="page"] { background: #eef7f3; color: #0d1a16; }
+}
+@media (prefers-reduced-motion: reduce) { .gh-v3 .gh-nav .gh-links a { transition: none; } .gh-v3 .gh-nav .gh-links a:active { transform: none; } }
+@media (prefers-reduced-transparency: reduce) { .gh-v3 .gh-nav .gh-links { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--v3-card); } }
