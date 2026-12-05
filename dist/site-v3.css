@@ -551,3 +551,23 @@ html.gh-menu-open .gh-sticky-cta { display: none; }
 /* open mobile menu: solid header with the X, dim backdrop behind the sheet */
 html.gh-menu-open .topbar { background: var(--v3-card) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 html.gh-menu-open body::after { content: ""; position: fixed; inset: 0; z-index: 60; background: rgb(6 20 17 / .45); }
+
+/* v6 review fixes (5 Dec) */
+.gh-v3 .v6-hero + .v3-how, .gh-v3 .v6-hero + section { padding-top: clamp(28px, 4vw, 48px); }
+.v6-copy { background: rgb(255 255 255 / .9); -webkit-backdrop-filter: blur(10px) saturate(1.2); backdrop-filter: blur(10px) saturate(1.2); box-shadow: 0 24px 60px -30px rgb(6 30 26 / .45); }
+.gh-v3 .v3-get-copy .actions { gap: 4px 24px; }
+@media (max-width: 720px) {
+  .gh-v3 .v3-how .v3-head .gh-text-link { display: none; }
+  .gh-v3 .v3-get-copy .actions { flex-direction: column; align-items: flex-start; gap: 0; }
+  .gh-v3 .v3-get-copy .actions .gh-text-link { min-height: 40px; padding-block: 8px; }
+  .gh-v3 .v3-foot-links > div { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px 16px; align-items: baseline; }
+  .gh-v3 .v3-foot-links > div h2 { grid-row: span 3; margin: 0; }
+}
+.gh-v3 .v6-copy.glass { background: rgb(255 255 255 / .9) !important; }
+:root[data-theme="dark"] .gh-v3 .v6-copy.glass { background: rgb(10 26 23 / .78) !important; }
+.gh-v3 .v6-hero { padding-bottom: 4px; }
+@media (max-width: 720px) {
+  .gh-v3 .v3-foot-links > div { display: flex; flex-wrap: wrap; gap: 0 18px; align-items: center; }
+  .gh-v3 .v3-foot-links > div h2 { flex-basis: 100%; grid-row: auto; margin: 10px 0 0; }
+  .gh-v3 .v3-foot-links > div a { min-height: 40px; display: inline-flex; align-items: center; padding: 0; }
+}
