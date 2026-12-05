@@ -72,7 +72,7 @@
   </header>
 
   <main id="main" tabindex="-1">
-    <section class="hero gh-hero" aria-labelledby="hero-title" data-enter>
+    <section class="hero gh-hero v5-hero" aria-labelledby="hero-title" data-enter>
       <div class="shell hero-grid gh-hero-grid">
         <div class="hero-copy">
           <p class="v3-eyebrow">For graduates job hunting in Ireland</p>
@@ -82,38 +82,11 @@
             <a class="button primary gh-main-cta" href="/fit-check">Start fit check</a>
             <a class="gh-text-link" href="/book">Request a session</a>
           </div>
-          <ul class="v3-fit" aria-label="Who GradHarbour is for">
-            <li class="v3-fit-yes"><span class="v3-dot" aria-hidden="true"></span>For master's and recent graduates</li>
-            <li class="v3-fit-no"><span class="v3-dot" aria-hidden="true"></span>Not for anyone expecting a guaranteed job</li>
-          </ul>
+          <p class="v5-hero-note">Free, six questions, about two minutes. No job is guaranteed.</p>
         </div>
-
-        <div class="gh-scene">
-          <div class="gh-scene-core">
-            <figure class="gh-scene-image"><picture><source type="image/webp" srcset="/grads-640.webp 640w, /grads-1200.webp 1200w" sizes="(min-width: 1024px) 560px, 100vw"><img src="/grads.jpg" width="1200" height="800" fetchpriority="high" decoding="async" alt="Two graduates discussing their plans at a laptop"></picture></figure>
-            <div class="gh-scene-card" data-hero-demo>
-              <strong>From shortlist to application</strong>
-              <ol data-hero-summary aria-label="Application support stages">
-                <li>Shortlist suitable jobs</li>
-                <li>Review your tailored CV</li>
-                <li>Approve what gets sent</li>
-              </ol>
-              <div class="gh-demo-interactive" data-hero-interactive hidden>
-                <div class="gh-demo-tabs" role="tablist" aria-label="Application support stages">
-                  <button class="gh-demo-tab" type="button" role="tab" id="hero-tab-shortlist" aria-controls="hero-stage-shortlist" aria-selected="true">Shortlist</button>
-                  <button class="gh-demo-tab" type="button" role="tab" id="hero-tab-review" aria-controls="hero-stage-review" aria-selected="false" tabindex="-1">Review</button>
-                  <button class="gh-demo-tab" type="button" role="tab" id="hero-tab-approve" aria-controls="hero-stage-approve" aria-selected="false" tabindex="-1">Approve</button>
-                </div>
-                <div class="gh-demo-rail" aria-hidden="true"><span></span></div>
-                <div class="gh-demo-panels">
-                  <p id="hero-stage-shortlist" role="tabpanel" aria-labelledby="hero-tab-shortlist" tabindex="0">We find jobs that fit your goals.</p>
-                  <p id="hero-stage-review" role="tabpanel" aria-labelledby="hero-tab-review" tabindex="0" hidden>You check every tailored CV.</p>
-                  <p id="hero-stage-approve" role="tabpanel" aria-labelledby="hero-tab-approve" tabindex="0" hidden>Nothing is sent until you approve it.</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <figure class="v5-hero-photo">
+          <picture><source type="image/webp" srcset="/grads-640.webp 640w, /grads-1200.webp 1200w" sizes="(min-width: 1024px) 600px, 100vw"><img src="/grads.jpg" width="1200" height="800" fetchpriority="high" decoding="async" alt="Two graduates discussing their plans at a laptop"></picture>
+        </figure>
       </div>
     </section>
 
@@ -122,33 +95,9 @@
         <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 9.5 17 19 7.5"/></svg>You approve every application</li>
         <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 9.5 17 19 7.5"/></svg>Written quote before any work</li>
         <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 9.5 17 19 7.5"/></svg>Free intro call, no payment taken</li>
-        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 9.5 17 19 7.5"/></svg><a href="/data-privacy">GDPR: your data is never sold</a></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5 9.5 17 19 7.5"/></svg><a href="/data-privacy">Your data is never sold</a></li>
       </ul>
     </div>
-
-    <section class="section shell v3-why" id="why" aria-labelledby="why-title">
-      <div class="v3-head">
-        <h2 id="why-title">Job hunting alone is slow and silent</h2>
-      </div>
-      <div class="v3-compare">
-        <div class="v3-card v3-card-muted" data-enter>
-          <h3>On your own</h3>
-          <ul class="v3-list v3-list-x">
-            <li>Hundreds of adverts to sift</li>
-            <li>One CV sent everywhere</li>
-            <li>Few replies, no feedback</li>
-          </ul>
-        </div>
-        <div class="v3-card v3-card-accent" data-enter>
-          <h3>With GradHarbour</h3>
-          <ul class="v3-list">
-            <li>A shortlist matched to your goals</li>
-            <li>A CV tailored for each role</li>
-            <li>Every step in one dashboard</li>
-          </ul>
-        </div>
-      </div>
-    </section>
 
     <section class="section shell v3-how" id="how" tabindex="-1" aria-labelledby="how-title">
       <div class="v3-head">
@@ -156,25 +105,25 @@
         <a class="gh-text-link" href="/book-call">Book a free intro call <span aria-hidden="true">&#8594;</span></a>
       </div>
       <ol class="v3-steps">
-        <li class="v3-card v3-step" data-enter>
+        <li class="v3-card v3-step">
           <span class="v3-num" aria-hidden="true">1</span>
-          <h3>Check your fit</h3>
+          <h3>Start your fit check</h3>
           <p>Six short questions, free.</p>
           <details class="v3-more"><summary>Details</summary><p>We read your timeline and suggest the service that fits, or tell you if you don't need us yet.</p></details>
         </li>
-        <li class="v3-card v3-step" data-enter>
+        <li class="v3-card v3-step">
           <span class="v3-num" aria-hidden="true">2</span>
           <h3>Meet the team</h3>
-          <p>A free call about your goals.</p>
+          <p>A free intro call about your goals.</p>
           <details class="v3-more"><summary>Details</summary><p>Monday to Friday, 10:00 to 18:00 Irish time. No payment is taken on the call.</p></details>
         </li>
-        <li class="v3-card v3-step" data-enter>
+        <li class="v3-card v3-step">
           <span class="v3-num" aria-hidden="true">3</span>
           <h3>Get a written quote</h3>
           <p>Scope and price before any work.</p>
           <details class="v3-more"><summary>Details</summary><p>The quote sets out what is included, when work starts and how to cancel.</p></details>
         </li>
-        <li class="v3-card v3-step" data-enter>
+        <li class="v3-card v3-step">
           <span class="v3-num" aria-hidden="true">4</span>
           <h3>Approve and track</h3>
           <p>Nothing is sent without your OK.</p>
@@ -194,8 +143,8 @@
           </ul>
           <div class="actions"><a class="gh-text-link" href="/dashboard-tour">Tour the dashboard <span aria-hidden="true">&#8594;</span></a><a class="gh-text-link" href="/sample-weekly-report.html">See a sample report <span aria-hidden="true">&#8594;</span></a></div>
         </div>
-        <a class="v3-shot" href="/dashboard-tour">
-          <picture><source type="image/webp" srcset="/dashboard-preview.webp"><img src="/dashboard-preview.jpg" width="1264" height="704" loading="lazy" decoding="async" alt="Tour the dashboard: a weekly application count and three roles waiting for approval"></picture>
+        <a class="v3-shot" href="/dashboard-tour" aria-label="Tour the dashboard">
+          <picture><source type="image/webp" srcset="/dashboard-preview.webp"><img src="/dashboard-preview.jpg" width="1264" height="704" loading="lazy" decoding="async" alt="Example dashboard: a weekly application count and three roles waiting for approval"></picture>
           <span class="v3-tag v3-tag-example">Example</span>
         </a>
       </div>
@@ -203,78 +152,53 @@
 
     <section class="section shell v3-trust-sec" id="rules" aria-labelledby="rules-title">
       <div class="v3-head">
-        <h2 id="rules-title">Our rules, in plain words</h2>
+        <h2 id="rules-title">What we never do</h2>
         <a class="gh-text-link" href="/about">About us <span aria-hidden="true">&#8594;</span></a>
       </div>
-      <div class="v3-compare">
-        <div class="v3-card v3-card-accent" data-enter>
-          <h3>What we always do</h3>
-          <ul class="v3-list">
-            <li>Ask before every application</li>
-            <li>Quote in writing first</li>
-            <li>Delete your data on request</li>
-          </ul>
-        </div>
-        <div class="v3-card v3-never" data-enter>
-          <h3>What we never do</h3>
-          <ul class="v3-list v3-list-x">
-            <li>Promise you a job</li>
-            <li>Post fake reviews or numbers</li>
-            <li>Sell or share your data</li>
-          </ul>
-          <p class="v3-note">We cannot promise interviews, job offers, visa sponsorship or any other result. Hiring decisions are made by employers alone.</p>
-          <details class="v3-more"><summary>Visa questions</summary><p>We are not immigration advisers. We refer you to a regulated adviser.</p></details>
-        </div>
+      <div class="v3-card v5-rules">
+        <ul class="v3-list v3-list-x v5-row-list">
+          <li>Promise you a job</li>
+          <li>Post fake reviews or numbers</li>
+          <li>Sell or share your data</li>
+        </ul>
+        <p class="v3-note">We cannot promise interviews, job offers, visa sponsorship or any other result. Hiring decisions are made by employers alone.</p>
+        <details class="v3-more"><summary>Visa questions</summary><p>We are not immigration advisers. We refer you to a regulated adviser.</p></details>
       </div>
       <div class="gh-testimonials" id="testimonials" hidden></div>
     </section>
 
     <section class="section shell v3-plans" id="plans" aria-labelledby="plans-title">
       <div class="v3-head">
-        <div><h2 id="plans-title">Plans</h2><p class="v3-sub">Prices are set on your free call.</p></div>
+        <div><h2 id="plans-title">Services</h2><p class="v3-sub">Prices are set on your free intro call.</p></div>
         <a class="gh-text-link" href="/services">Compare all services <span aria-hidden="true">&#8594;</span></a>
       </div>
       <div class="gh-offer" id="founding-offer" hidden></div>
       <div class="v3-plan-grid" id="price-grid">
-        <article class="v3-card v3-plan" data-enter>
+        <a class="v3-card v3-plan v5-card-link" href="/services#cv">
           <h3>CV Rewrite</h3>
           <p>A CV for the role you want.</p>
-          <details class="v3-more"><summary>What's included</summary><ul><li>Tailored, editable CV</li><li>One round of revisions</li></ul></details>
-          <span class="v3-price">Price on your free call</span>
-          <a class="gh-text-link" href="/services#cv">CV Rewrite details <span aria-hidden="true">&#8594;</span></a>
-        </article>
-        <article class="v3-card v3-plan v3-plan-featured" data-enter>
+          <span class="v5-card-more">CV Rewrite details <span aria-hidden="true">&#8594;</span></span>
+        </a>
+        <a class="v3-card v3-plan v3-plan-featured v5-card-link" href="/services#career-launch-package">
           <span class="v3-tag v3-tag-inline">Most complete</span>
           <h3>Career Launch Package</h3>
           <p>CV, LinkedIn, cover letter and interview practice.</p>
-          <details class="v3-more"><summary>What's included</summary><ul><li>CV Rewrite and LinkedIn profile</li><li>Cover letter for one vacancy</li><li>One mock interview</li></ul></details>
-          <span class="v3-price">Price on your free call</span>
-          <a class="gh-text-link" href="/services#career-launch-package">Package details <span aria-hidden="true">&#8594;</span></a>
-        </article>
-        <article class="v3-card v3-plan" data-enter>
+          <span class="v5-card-more">Package details <span aria-hidden="true">&#8594;</span></span>
+        </a>
+        <a class="v3-card v3-plan v5-card-link" href="/services#linkedin">
           <h3>LinkedIn Profile Optimisation</h3>
           <p>A profile recruiters can read fast.</p>
-          <details class="v3-more"><summary>What's included</summary><ul><li>New headline and About</li><li>Key experience entries rewritten</li></ul></details>
-          <span class="v3-price">Price on your free call</span>
-          <a class="gh-text-link" href="/services#linkedin">LinkedIn details <span aria-hidden="true">&#8594;</span></a>
-        </article>
+          <span class="v5-card-more">LinkedIn details <span aria-hidden="true">&#8594;</span></span>
+        </a>
       </div>
     </section>
 
     <section class="section shell" id="cv" aria-labelledby="cv-title">
-      <div class="cv-grid gh-cv-panel" data-enter>
+      <div class="cv-grid gh-cv-panel v5-cv">
         <div class="section-intro">
           <h2 id="cv-title">Check your CV free</h2>
-          <p>Your file stays in your browser.</p>
+          <p>Get a structure score and a fix list. Your file stays in your browser.</p>
           <a class="gh-text-link" href="/book?service=cv">Get help with your CV <span aria-hidden="true">&#8594;</span></a>
-          <div class="gh-cv-art" aria-hidden="true">
-            <div class="gh-cv-stack">
-              <div class="gh-cv-sheet gh-cv-sheet-background"></div>
-              <div class="gh-cv-sheet gh-cv-sheet-middle"></div>
-              <div class="gh-cv-sheet gh-cv-sheet-front"><i></i><i></i><i></i><i></i><i></i></div>
-              <div class="gh-cv-check"><span></span></div>
-            </div>
-          </div>
         </div>
         <div class="cv-tool">
           <div class="cv-start" id="cv-start">
@@ -297,7 +221,7 @@
             <div class="cv-score"><strong id="score-value"></strong><span>out of 100 for CV structure</span></div>
             <h3 id="score-heading">Your CV check</h3>
             <p id="cv-review-source" hidden></p>
-            <p>This measures basic structure and content. Use the suggestions below to revise your CV for the role you want.</p>
+            <p>This measures basic structure and content. Use the fixes below to revise your CV for the role you want.</p>
             <p id="score-fields"></p>
             <ul id="score-fixes"></ul>
             <form class="gh-cv-lead" id="cv-lead-form" novalidate aria-labelledby="cv-lead-title">
@@ -320,52 +244,16 @@
       </div>
     </section>
 
-    <section class="section preview-band" id="ninety-days" tabindex="-1" aria-labelledby="tracker-title">
-      <div class="shell tracking-grid">
-        <div class="walkthrough-copy">
-          <h2 id="tracker-title">Your 90-day job search plan</h2>
-          <p>Free. Step through it at your own pace.</p>
-          <a class="button light" href="/contact?service=job-search">Ask about search support</a>
-        </div>
-        <figure class="hero-preview" aria-labelledby="search-plan-title">
-          <div class="dashboard-card">
-            <div class="bridge-map" aria-hidden="true"><canvas id="application-bridge" width="690" height="270" data-station="1"></canvas></div>
-            <div class="card-content">
-              <div class="preview-heading">
-                <h3 id="search-plan-title">Plan your search</h3>
-                <div class="preview-arrows" data-journey-controls hidden>
-                  <button type="button" class="button secondary arrow-button" id="previous-step" aria-label="Previous job search step">&#8592;</button>
-                  <button type="button" class="button secondary arrow-button" id="next-step" aria-label="Next job search step">&#8594;</button>
-                </div>
-              </div>
-              <div class="journey-tabs" id="journey-tabs" role="tablist" aria-label="Job search steps" data-journey-controls hidden>
-                <button type="button" role="tab" id="tab-goals" aria-selected="true" aria-controls="step-goals">Goals</button>
-                <button type="button" role="tab" id="tab-cv" aria-selected="false" aria-controls="step-cv" tabindex="-1">CV</button>
-                <button type="button" role="tab" id="tab-next" aria-selected="false" aria-controls="step-next" tabindex="-1">Follow up</button>
-              </div>
-              <div class="journey-panels" id="journey-panels">
-                <section id="step-goals" class="journey-panel" role="tabpanel" aria-labelledby="tab-goals" tabindex="0">
-                  <h4>Days 1–14. Pick your targets.</h4>
-                  <ul><li>Two job titles, one or two cities</li><li>Save live adverts, note key skills</li><li>Match each skill to an example</li></ul>
-                  <a href="/services#job-search">How we support your search</a>
-                </section>
-                <section id="step-cv" class="journey-panel" role="tabpanel" aria-labelledby="tab-cv" tabindex="0" hidden>
-                  <h4>Days 15–45. Tailor your CV.</h4>
-                  <ul><li>Most relevant experience first</li><li>One achievement per bullet</li><li>Plain headings, selectable PDF text</li></ul>
-                  <p class="gh-cv-example"><strong>Example CV bullet</strong><br>Built an Excel tracker so the team spotted missing stock before ordering.</p>
-                  <div class="gh-plan-links"><a href="#cv">Check your CV</a><a href="/services#cv">What CV support includes</a></div>
-                </section>
-                <section id="step-next" class="journey-panel" role="tabpanel" aria-labelledby="tab-next" tabindex="0" hidden>
-                  <h4>Days 46–90. Track and follow up.</h4>
-                  <ul><li>Log role, date and CV version</li><li>Check replies and deadlines weekly</li><li>Double down on what gets interviews</li></ul>
-                  <a href="/book?service=interview">Request interview preparation</a>
-                </section>
-              </div>
-              <p class="journey-count" id="journey-count" role="status" aria-label="Job search step" data-journey-controls hidden>1 / 3</p>
-            </div>
-          </div>
-        </figure>
+    <section class="section shell v5-plan" id="ninety-days" tabindex="-1" aria-labelledby="tracker-title">
+      <div class="v3-head">
+        <div><h2 id="tracker-title">Your free 90-day search plan</h2><p class="v3-sub">Three stages to work through at your own pace.</p></div>
+        <a class="gh-text-link" href="/contact?service=job-search">Ask about search support <span aria-hidden="true">&#8594;</span></a>
       </div>
+      <ol class="v5-stages">
+        <li class="v3-card"><span class="v5-days">Days 1 to 14</span><h3>Pick your targets</h3><ul class="v3-list"><li>Two job titles, one or two cities</li><li>Save live adverts, note key skills</li><li>Match each skill to an example</li></ul></li>
+        <li class="v3-card"><span class="v5-days">Days 15 to 45</span><h3>Tailor your CV</h3><ul class="v3-list"><li>Most relevant experience first</li><li>One achievement per bullet</li><li>Plain headings, selectable PDF text</li></ul></li>
+        <li class="v3-card"><span class="v5-days">Days 46 to 90</span><h3>Track and follow up</h3><ul class="v3-list"><li>Log role, date and CV version</li><li>Check replies and deadlines weekly</li><li>Do more of what gets interviews</li></ul></li>
+      </ol>
     </section>
 
     <section class="section faq shell v3-faq" id="faq" aria-labelledby="faq-title">
@@ -380,9 +268,9 @@
     </section>
 
     <section class="section shell" id="contact" aria-labelledby="contact-title">
-      <div class="gh-closing" data-enter>
+      <div class="gh-closing">
         <div>
-          <h2 id="contact-title">Let’s plan your next move</h2>
+          <h2 id="contact-title">Plan your next move</h2>
           <p>Free fit check. Free intro call.</p>
         </div>
         <div class="actions"><a class="button light" href="/fit-check">Start fit check <span aria-hidden="true">&#8594;</span></a><a class="gh-text-link gh-on-dark" href="/book">Request a session</a></div>

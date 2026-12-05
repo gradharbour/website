@@ -322,48 +322,36 @@ img { display: block; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
 
-@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  :root {
-    --control-depth-edge: #10584a42;
-    --control-depth-shadow: #0c302842;
-  }
-  :root[data-theme="dark"] {
-    --control-depth-edge: #8bd1bb4f;
-    --control-depth-shadow: #030e0dc0;
-  }
-  .button,
-  :where(
-    a[href], button, summary, .file-button, select,
-    input:is([type="submit"], [type="reset"], [type="button"], [type="file"])
-  ) {
-    transition: transform .18s ease-out, box-shadow .18s ease-out,
-      text-shadow .18s ease-out, color .16s, background-color .16s, border-color .16s;
-  }
-
-  /* Lift controls vertically so their edges and text stay level. */
-  :where(
-    a[href]:is(.button, .wordmark, .gh-service-teaser, .gh-text-link),
-    :is(.nav-links, .gh-mobile-nav nav, .gh-footer nav, .gh-page-nav, .gh-jumps, .portal-nav) > a[href],
-    button, summary, .file-button:has(input:enabled),
-    input:is([type="submit"], [type="reset"], [type="button"])
-  ):not(:disabled, [aria-disabled="true"]):hover {
-    transform: translateY(-3px);
-    box-shadow: 0 4px 0 -1px var(--control-depth-edge), 0 12px 20px -9px var(--control-depth-shadow);
-  }
-  :where(
-    a[href]:is(.button, .wordmark, .gh-service-teaser, .gh-text-link),
-    :is(.nav-links, .gh-mobile-nav nav, .gh-footer nav, .gh-page-nav, .gh-jumps, .portal-nav) > a[href],
-    button, summary, .file-button:has(input:enabled),
-    input:is([type="submit"], [type="reset"], [type="button"])
-  ):not(:disabled, [aria-disabled="true"]):hover:active {
-    transform: translateY(1px);
-    box-shadow: 0 2px 6px -2px var(--control-depth-shadow);
-  }
-  :where(a[href]):not(.button, .gh-service-teaser, [aria-disabled="true"]):hover {
-    text-shadow: 0 1px 0 var(--control-depth-edge), 0 3px 6px var(--control-depth-shadow);
-  }
-  :where(select, input[type="file"]):enabled:hover {
-    box-shadow: 0 2px 0 var(--control-depth-edge), 0 8px 18px -8px var(--control-depth-shadow);
-  }
-  .file-button input[type="file"] { box-shadow: none; }
+/* v5 interaction set: one subtle hover and focus language for every page and dashboard.
+   Hover lives inside (hover: hover) so phones never keep a stuck hover; keyboard focus gets the same
+   look plus a clear ring; reduced motion keeps the colour change and drops every lift. */
+:root {
+  --ix-dur: 170ms;
+  --ix-ease: cubic-bezier(.2, .7, .2, 1);
+  --ix-tint: color-mix(in srgb, var(--action) 8%, transparent);
+  --ix-line: color-mix(in srgb, var(--action) 42%, transparent);
+  --ix-shadow: 0 8px 18px -10px rgb(12 48 40 / .38);
+  --ix-ring: 3px solid var(--focus, #2f7d6b);
+}
+:root[data-theme="dark"] { --ix-tint: color-mix(in srgb, var(--action) 14%, transparent); --ix-shadow: 0 8px 18px -10px rgb(0 0 0 / .7); }
+.button,
+:where(a[href], button, summary, select, [role="tab"], .file-button, input:is([type="submit"], [type="button"])) {
+  transition: color var(--ix-dur) var(--ix-ease), background-color var(--ix-dur) var(--ix-ease), border-color var(--ix-dur) var(--ix-ease),
+    box-shadow var(--ix-dur) var(--ix-ease), transform var(--ix-dur) var(--ix-ease), text-decoration-color var(--ix-dur) var(--ix-ease);
+}
+:where(.button, button, .file-button, input:is([type="submit"], [type="button"])):not(:disabled, [aria-disabled="true"]):active { transform: translateY(1px); box-shadow: none; }
+:where(a[href], button, summary, select, input, textarea, [role="tab"], [tabindex]):focus-visible { outline: var(--ix-ring); outline-offset: 2px; }
+@media (hover: hover) {
+  .button.primary:not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible) { background: var(--action-hover); transform: translateY(-1px); box-shadow: var(--ix-shadow); }
+  .button:is(.secondary, .light):not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--action) 8%, var(--surface)); border-color: var(--ix-line); }
+  .button.light:not(:disabled):is(:hover, :focus-visible) { background: #c4f5df; }
+  .button:not(:disabled, [aria-disabled="true"]):is(:hover, :focus-visible):active { transform: translateY(1px); box-shadow: none; }
+  :where(a[href]:not(.button, .wordmark)):hover { text-decoration-line: underline; text-decoration-thickness: 2px; text-decoration-color: currentColor; text-underline-offset: 3px; }
+  :where(.nav-links, .portal-nav, .gh-menu-sheet, .gh-jumps) > a[href]:not(.button):hover { text-decoration: none; background: var(--ix-tint); border-radius: 10px; }
+  :where([role="tab"]):not([aria-selected="true"]):hover { background: var(--ix-tint); }
+  :where(.faq-list summary, .v3-faq summary):hover { background: var(--ix-tint); border-radius: 8px; }
+  :where(a.v3-card, a.v5-card-link, a.gh-service-teaser, a.v3-shot):is(:hover, :focus-visible) { border-color: var(--ix-line); transform: translateY(-2px); box-shadow: var(--ix-shadow); cursor: pointer; text-decoration: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.button, a, button, summary, .v3-card, .v3-shot):is(:hover, :active, :focus-visible) { transform: none !important; }
 }
