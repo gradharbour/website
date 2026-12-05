@@ -158,7 +158,7 @@ for (const name of ['index.html', 'about.html', 'services.html', 'contact.html',
 }
 for (const name of ['fit-check.html', 'book-call.html', 'sample-weekly-report.html']) assert.match(await page(name), /<meta property="og:title"/, name);
 const index = await page('index.html');
-const heroStart = index.indexOf('class="hero-copy"');
+const heroStart = index.indexOf('class="hero-copy');
 const hero = index.slice(heroStart, index.indexOf('</div>', index.indexOf('<div class="actions">', heroStart)));
 assert.equal([...hero.matchAll(/<a [^>]+>/g)].length, 2);
 for (const name of ['index.html', 'about.html', 'services.html', 'contact.html', 'privacy.html', '404.html']) assert.match(await page(name), /class="gh-sticky-cta"/, name);
