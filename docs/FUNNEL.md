@@ -1,0 +1,69 @@
+# Funnel and customer services
+
+This adds to the existing site and engine. Nothing here sends employer applications. Real employer submissions stay disabled.
+
+## Public funnel
+
+| Piece | Files | Data | Check |
+| --- | --- | --- | --- |
+| Fit check (6 questions, result from the person's own dates) | `dist/fit-check.*`, `server/funnel.mjs` | `funnel_leads`, plus a `public_enquiries` row for Website messages | `check-funnel.mjs` |
+| Resume a part-finished fit check | `dist/fit-check.js` (answers in `localStorage` on the device only, cleared on completion) | none on the server | `check-funnel-growth.mjs` |
+| Intro-call booking, Mon to Fri 10:00 to 18:00 Europe/Dublin, next 14 weekdays, 2 hours notice, 24 a day | `dist/book-call.*`, `server/funnel.mjs` | `intro_calls` (unique index stops double booking) | `check-funnel.mjs` |
+| Next three free times, WhatsApp button, next steps after booking | `dist/book-call.*`, `dist/funnel-config.js` | none | `check-funnel-growth.mjs` |
+| CV checker results by email | `dist/cv-lead.js`, `server/funnel-growth.mjs` | `funnel_leads` with `source='cv-check'` and `cv_score`. Only the score and the fix sentences are sent; the CV stays in the browser | `check-funnel-growth.mjs` |
+| Anonymous step counts | `POST /api/funnel-event` | `funnel_events` (day, event, total). No personal data, no cookies, no third-party analytics | `check-funnel-growth.mjs` |
+| Prices, founding-member offer, testimonials | `dist/funnel-config.js`, `dist/pricing.js` | none | `check-funnel-growth.mjs` |
+
+### Switches in `dist/funnel-config.js` (all off)
+
+- `showPrices: false`. The prices in `services` are marked PLACEHOLDER. Akshay must approve the offer and prices first (COMPANY.md).
+- `foundingOffer.show: false`. The text is a placeholder.
+- `testimonials: []`. Add real clients only, with written permission and a `permissionDate`; an entry without one is not shown (docs/compliance.md).
+- `whatsappNumber: ''`. Set the number (digits only, international format) to show the WhatsApp button.
+
+## Mail
+
+Every lead and booking uses the existing `booking_mail` queue and `docs/booking-mail.gs`:
+
+- Fit check and CV check: the existing contact acknowledgement (`enquiry_kind='contact'`).
+- Intro call: staff and customer confirmations (`enquiry_kind='intro-call'`) with the call time.
+- 1-on-1 session from the dashboard: staff and customer confirmations (`enquiry_kind='follow-up'`).
+
+Redeploy `docs/booking-mail.gs` in the company mailbox's Apps Script project so it knows the `intro-call` and `follow-up` kinds. Until then those rows wait in the queue.
+
+`server/funnel-emails.mjs` holds 18 templates and a renderer that escapes HTML, rejects unsafe links and throws on a missing variable. It is not wired to a sender. Planned triggers once a sender and an unsubscribe link exist:
+
+| Event | Templates |
+| --- | --- |
+| Fit check finished | `fit-result`, then `fit-nurture-1-<blocker>`, `fit-nurture-2-week`, `fit-nurture-3-timeline`, `fit-nurture-4-last` (marketing: only with `marketing_opt_in=1`) |
+| Intro call booked | `intro-call-confirmation`, `intro-call-reminder-24h`, `intro-call-reminder-1h` |
+| Call marked no-show | `intro-call-no-show` |
+| Call marked showed up | `post-call-1-recap`, `post-call-2-questions`, `post-call-3-close` |
+| Customer without a CV after sign-up | `onboarding-cv-reminder` |
+| Deliverable delivered | `referral-ask` |
+
+## Customer services on the existing engine
+
+| Service | Where | Check |
+| --- | --- | --- |
+| Apply through the application service | His `application-service.mjs` and `application-jobs.mjs`, unchanged; submissions stay disabled and test mail goes to the company inbox only | `check-application-service.mjs` |
+| CV keyword match per tailored CV | `serviceDocument` scores the CV lines against the job title and listed requirements with the same whole-phrase rule as the customer CV checker; stored in `application_cv_versions.ats_score` and `ats_missing_json` | `check-customer-services.mjs` |
+| CV and LinkedIn deliverables | `service_deliverables`; customers read `/api/deliverables`, founders write `PUT /api/staff/candidates/:id/deliverables` (audited) | `check-customer-services.mjs` |
+| Permission dates | `candidate_search_preferences.permission_type` and `permission_end`, self-declared; days left in both dashboards with official links. Matching already skips jobs without sponsorship for people who need it (`serviceReason`) | `check-customer-services.mjs` |
+| 1-on-1 sessions | `/api/sessions` on the intro-call slot engine (`intro_calls.kind='session'`) | `check-customer-services.mjs` |
+| Progress | `/api/progress` (timeline per job) and `/api/staff/progress` (who is behind, today's actions) | `check-customer-services.mjs` |
+| Weekly summary | `/api/report/weekly` and `/api/staff/candidates/:id/weekly` | `check-customer-services.mjs` |
+
+### Weekly summary email (off by default)
+
+The existing Monday weekly update is unchanged unless `GRADHARBOUR_WEEKLY_SUMMARY_ENABLED` is set to `true` in the Worker settings. When it is on, the queued `service_mail` row also carries the summary, and the email adds interviews, the keyword-match average, next steps and a link to the full summary.
+
+## Founder views
+
+Owner only, in `staff.html`: Fit check leads (with Mark quote sent), Customer progress, Funnel (30 days: started, finished, leads, calls, showed up, customers; leads by source; follow up today: booking not completed after one hour, no-shows, quotes sent over three days ago; calls waiting for an outcome). Booking staff keep Website messages only.
+
+## Migrations
+
+- `0014_funnel_leads`: `funnel_leads`, `intro_calls`.
+- `0015_customer_services`: keyword match columns, permission columns, `service_deliverables`, session columns on `intro_calls`.
+- `0016_funnel_growth`: lead source, CV score and quote date; `funnel_events`.
