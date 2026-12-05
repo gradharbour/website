@@ -12,13 +12,15 @@
   <link rel="stylesheet" href="/portal.css">
   <link rel="stylesheet" href="/customer-dashboard.css">
   <link rel="stylesheet" href="/funnel.css">
+  <link rel="stylesheet" href="/dash.css">
   <script defer src="/cv-score.js"></script>
   <script type="module" src="/portal.js"></script>
   <script type="module" src="/application-service.js"></script>
   <script type="module" src="/customer-cv-keywords.js"></script>
 <script type="module" src="/customer-services.js"></script>
+<script type="module" src="/customer-home.js"></script>
 </head>
-<body class="portal-page customer-page">
+<body class="portal-page customer-page dash">
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar"><div class="shell nav-row">
   <a class="wordmark" href="/" aria-label="GradHarbour home"><img src="/logo.png" width="36" height="36" alt="">GradHarbour</a>
@@ -69,12 +71,15 @@
         <p class="portal-feedback" id="workspace-feedback" role="status"></p>
         <button class="button secondary" type="button" id="retry-dashboard" hidden>Retry dashboard</button>
       </div>
-      <section id="overview" data-view aria-labelledby="portal-title">
+      <section id="overview" data-view aria-labelledby="portal-home-title">
+        <div class="c-home" id="customer-home"></div>
+        <div class="customer-legacy" hidden>
         <div class="customer-hero">
           <h1 id="portal-title" tabindex="-1">Your job search</h1>
           <p>Track applications and see what needs your attention.</p>
           <div class="portal-actions"><a class="button primary" href="#applications">View applications</a><button type="button" class="button secondary" id="refresh-dashboard">Refresh dashboard</button></div>
           <p id="overview-next-action" role="status"></p>
+        </div>
         </div>
         <section class="portal-panel customer-onboarding" id="onboarding" hidden aria-labelledby="onboarding-title">
           <h2 id="onboarding-title">Set up your dashboard</h2>
@@ -85,6 +90,7 @@
             <a class="button secondary" href="#matches">Open shortlist</a>
           </div>
         </section>
+        <div class="customer-legacy" hidden>
         <section class="portal-panel" id="review-queue" hidden aria-labelledby="review-queue-title">
           <div class="customer-panel-title"><h2 id="review-queue-title">Roles to review</h2><a href="#matches">Open shortlist</a></div>
           <ul id="review-queue-list" class="portal-list"></ul>
@@ -113,6 +119,7 @@
           <div class="customer-panel-title"><h2 id="followups-title">Follow-ups</h2></div>
           <ul id="followups" class="portal-list"></ul>
         </section>
+        </div>
       </section>
       <section id="applications" data-view hidden aria-labelledby="applications-title">
         <h1 id="applications-title" tabindex="-1">Applications</h1>
