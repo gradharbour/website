@@ -41,3 +41,13 @@
 .gh-founder-table { width: 100%; border-collapse: collapse; font-size: .9375rem; }
 .gh-founder-table th, .gh-founder-table td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .gh-table-scroll { overflow-x: auto; }
+
+/* One clear path: sticky call to action on small screens */
+.gh-sticky-cta { display: none; }
+@media (max-width: 767px) {
+  .gh-start-secondary { display: none; }
+  .gh-sticky-cta { display: flex; gap: 8px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); }
+  .gh-sticky-cta .button { flex: 1; justify-content: center; text-align: center; }
+  body:has(.gh-sticky-cta) { padding-bottom: 76px; }
+}
+:where(.gh-sticky-cta, .gh-quiz, .gh-slot-grid, .gh-cv-lead, .gh-founder-table) :focus-visible { outline: 3px solid var(--action); outline-offset: 2px; }
