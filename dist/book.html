@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en-IE">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5faf8">
+  <title>Request a session | GradHarbour</title>
+  <meta name="description" content="Request a GradHarbour session. Our team will email you to arrange a time.">
+  <link rel="canonical" href="https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/book">
+  <link rel="icon" href="/logo.png" type="image/png">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="GradHarbour">
+  <meta property="og:title" content="Request a session | GradHarbour">
+  <meta property="og:description" content="Request a GradHarbour session. Our team will email you to arrange a time.">
+  <meta property="og:url" content="https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/book">
+  <meta property="og:image" content="https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/logo.png">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/hirebridge.css">
+  <link rel="stylesheet" href="/grad-motion.css">
+  <script defer src="/grad-motion.js"></script>
+  <script defer src="/public-settings.js"></script>
+</head>
+<body class="gh-public">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar gh-topbar">
+    <div class="shell nav-row gh-nav">
+      <a class="wordmark" href="/" aria-label="GradHarbour home"><img src="/logo.png" width="38" height="38" alt="">GradHarbour</a>
+      <nav class="nav-links gh-links" aria-label="Main navigation">
+          <a href="/">Home</a>
+          <a href="/services">Services</a>
+          <a href="/#how">How it works</a>
+          <a href="/about">About us</a>
+          <a href="/contact">Contact</a>
+          <a href="/dashboard.html">My dashboard</a>
+      </nav>
+      <div class="nav-actions">
+        <button class="button secondary theme-toggle" type="button" data-theme-toggle hidden><span class="theme-icon" aria-hidden="true"></span><span class="theme-label">Dark</span></button>
+        <a class="button primary compact gh-start" href="/book" aria-current="page">Request a session</a>
+        <details class="gh-mobile-nav">
+          <summary aria-label="Main menu"><span aria-hidden="true"></span></summary>
+          <nav aria-label="Mobile navigation">
+          <a href="/">Home</a>
+          <a href="/services">Services</a>
+          <a href="/#how">How it works</a>
+          <a href="/about">About us</a>
+          <a href="/contact">Contact</a>
+          <a href="/book" aria-current="page">Request a session</a>
+          <a href="/dashboard.html">My dashboard</a>
+          </nav>
+        </details>
+      </div>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <section class="section shell gh-book-layout" aria-labelledby="book-title">
+      <div class="gh-prose gh-book-copy">
+        <nav class="gh-crumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><span aria-current="page">Request a session</span></nav>
+        <h1 id="book-title">Request a session</h1>
+        <p>Tell us what you’d like help with and when you’re free. Your session is confirmed once you agree a time with the team by email.</p>
+        <ul class="gh-book-steps">
+          <li><strong>Share your goals</strong><span>Tell us the roles and locations you’re exploring.</span></li>
+          <li><strong>Get ready for your session</strong><span>Have your CV or a job advert handy so we can discuss a specific role.</span></li>
+        </ul>
+        <a class="gh-text-link" href="/services"><span aria-hidden="true">&#8592;</span> Back to services</a>
+        <p>Questions before you request a session?</p>
+        <div class="actions">
+          <a class="button secondary" href="mailto:gradharbour@gmail.com">Email GradHarbour</a>
+          <a class="button secondary" data-public-whatsapp hidden target="_blank" rel="noopener noreferrer">Chat on WhatsApp</a>
+        </div>
+      </div>
+      <div class="gh-book-card" data-enter>
+        <h2>Send a session request</h2>
+        <form id="session-request-form" class="contact-form" method="post" action="/api/book">
+          <input type="hidden" name="requestId" value="">
+          <label for="book-name">Your name</label>
+          <input type="text" name="name" id="book-name" autocomplete="name" maxlength="100" required>
+          <label for="book-email">Email address for our reply</label>
+          <input type="email" name="email" id="book-email" inputmode="email" autocomplete="email" maxlength="254" required>
+          <label for="book-preference">Preferred day or time <span>(optional)</span></label>
+          <input type="text" name="availability" id="book-preference" maxlength="120" placeholder="e.g. Tuesday afternoon, Dublin time">
+          <label for="book-service">What would you like to focus on? <span>(optional)</span></label>
+          <select name="service" id="book-service">
+            <option value="">Help me decide</option>
+            <option value="job-search">Job search</option>
+            <option value="cv">CV Rewrite</option>
+            <option value="application-support">Application support</option>
+            <option value="linkedin">LinkedIn Profile Optimisation</option>
+            <option value="career-launch-package">Career Launch Package</option>
+            <option value="interview">Interview preparation</option>
+          </select>
+          <label for="book-message">Tell us about your goals</label>
+          <textarea name="message" id="book-message" rows="4" minlength="10" maxlength="1500" required placeholder="e.g. I’m finishing my master’s and looking for jobs in the UK." aria-describedby="book-message-help"></textarea>
+          <p class="contact-notice" id="book-message-help">Please leave CVs, identification documents and payment information out of this form. <a href="/privacy.html#contact-privacy">Privacy</a></p>
+          <div class="signup-trap" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+          <p class="contact-field-help">We aim to reply by email within two working days.</p>
+          <button type="submit" class="button primary">Send session request <span aria-hidden="true">&#8594;</span></button>
+          <p id="public-contact-status" class="contact-status" role="status"></p>
+        </form>
+      </div>
+    </section>
+  </main>
+  <footer class="footer gh-footer">
+    <div class="shell gh-footer-grid">
+      <div><a class="wordmark" href="/"><img src="/logo.png" width="34" height="34" alt="">GradHarbour</a><p>Job search and career support in Ireland and the UK.</p></div>
+      <nav aria-label="GradHarbour links"><a href="/services">Services</a><a href="/about">About us</a><a href="/book">Request a session</a><a href="/contact">Contact</a><a href="/dashboard.html">My dashboard</a></nav>
+      <nav aria-label="Contact and policies"><a href="mailto:gradharbour@gmail.com">gradharbour@gmail.com</a><a href="/privacy.html">Privacy</a><a data-public-github hidden>GitHub</a><a class="gh-whatsapp" data-public-whatsapp hidden target="_blank" rel="noopener noreferrer">WhatsApp</a></nav>
+    </div>
+  </footer>
+</body>
+</html>

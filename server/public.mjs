@@ -1,0 +1,152 @@
+function siteSettings(env) {
+  const email = cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL);
+  const controller = String(env.GRADHARBOUR_DATA_CONTROLLER ?? '').trim().slice(0, 160);
+  const git = String(env.GRADHARBOUR_GITHUB_URL ?? '').trim();
+  const githubUrl = /^https:\/\/github\.com\/[a-z0-9][a-z0-9-]{0,38}(?:\/[a-z0-9_-][a-z0-9_.-]{0,99})?\/?$/i.test(git) ? git : null;
+  const signupEnabled = Boolean(email && controller && env.GRADHARBOUR_EARLY_ACCESS === 'true'
+    && typeof env.GRADHARBOUR_SIGNUP_KEY === 'string' && env.GRADHARBOUR_SIGNUP_KEY.length >= 32);
+  const whatsappNumber = String(env.GRADHARBOUR_WHATSAPP_NUMBER ?? '').trim().replace(/[ ()-]/g, '');
+  const whatsappUrl = /^\+?[1-9]\d{7,14}$/.test(whatsappNumber)
+    ? 'https://wa.me/' + whatsappNumber.replace(/^\+/, '')
+    : null;
+  return { email, controller, githubUrl, signupEnabled, whatsappUrl };
+}
+
+async function earlyAccess(request, env) {
+  if (request.method !== 'POST') fail(405, 'Use POST to sign up.');
+  if (!siteSettings(env).signupEnabled) fail(404, 'Early access is currently closed.');
+  if (request.headers.get('Origin') !== new URL(request.url).origin) fail(403, 'Open the signup form on GradHarbour.');
+  const data = await readJson(request, 2048);
+  if (data.website) return json({ saved: true });
+  const email = cleanEmail(data.email);
+  if (!email) fail(422, 'Enter a valid email address and try again.');
+  if (data.consent !== true) fail(422, 'Choose whether to receive launch updates.');
+
+  await limitPublicForm(request, env.DB, env.GRADHARBOUR_SIGNUP_KEY, 'signup');
+  await run(stmt(env.DB, `INSERT INTO early_access_signups (email, created_at, consent_version)
+    VALUES (?, ?, 'early-access-v2') ON CONFLICT(email) DO NOTHING`, email, now()));
+  return json({ saved: true });
+}
+
+async function limitPublicForm(request, db, secret, form) {
+  const ip = request.headers.get('CF-Connecting-IP');
+  if (!ip || ip.length > 64 || typeof secret !== 'string' || secret.length < 32) {
+    fail(503, 'The form is temporarily unavailable. Please try again later.');
+  }
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = await crypto.subtle.sign('HMAC', key, encoder.encode(form + ':' + ip));
+  const bucket = Array.from(new Uint8Array(mac), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const window = Math.floor(Date.now() / 900000);
+  const [usage] = await batch(db, [
+    stmt(db, `INSERT INTO signup_rate_limits (bucket, window, attempts) VALUES (?, ?, 1)
+      ON CONFLICT(bucket, window) DO UPDATE SET attempts = attempts + 1
+      WHERE attempts < 5 RETURNING attempts`, bucket, window),
+    stmt(db, 'DELETE FROM signup_rate_limits WHERE window < ?', window - 1),
+  ]);
+  if (!usage.results?.length) fail(429, 'Too many attempts. Try again in a few minutes.');
+}
+
+const CONTACT_FORM_TYPE = 'application/x-www-form-urlencoded';
+const CONTACT_SERVICES = new Map([
+  ['pricing', 'Pricing and quotes'],
+  ['job-search', 'Job search support'],
+  ['application-support', 'Application support'],
+  ['cv', 'CV Rewrite'],
+  ['linkedin', 'LinkedIn Profile Optimisation'],
+  ['career-launch-package', 'Career Launch Package'],
+  ['interview', 'Interview preparation'],
+]);
+
+function renderPublicEnquiryPage(html, topic) {
+  const requestId = crypto.randomUUID().replace(/-/g, '');
+  const form = html.replace('name="requestId" value=""', 'name="requestId" value="' + requestId + '"');
+  if (!CONTACT_SERVICES.has(topic)) return form;
+  return form.replace('<option value="' + topic + '">', '<option value="' + topic + '" selected>');
+}
+
+async function enquiryIdFor(requestId, booking, email, message) {
+  if (!requestId) return crypto.randomUUID();
+  const data = new TextEncoder().encode(JSON.stringify([requestId, booking, email, message]));
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  // Keep the existing 36-character reference format used by staff pagination.
+  const key = Array.from(hash.slice(0, 16), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return [key.slice(0, 8), key.slice(8, 12), key.slice(12, 16), key.slice(16, 20), key.slice(20)].join('-');
+}
+
+function isNativeContactPost(request) {
+  return request.method === 'POST' && contentType(request) === CONTACT_FORM_TYPE;
+}
+
+function contactFormPage(env, status, message, booking = false) {
+  const address = siteSettings(env).email || 'gradharbour@gmail.com';
+  const title = booking
+    ? (status === 201 ? 'Session request sent' : 'Session request could not be sent')
+    : (status === 201 ? 'Message sent' : 'Message could not be sent');
+  const returnPath = booking ? '/book' : '/contact';
+  const returnLabel = booking ? 'Return to booking' : 'Return to Contact';
+  const text = message.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return new Response(`<!doctype html><html lang="en-IE">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>${title} | GradHarbour</title>
+<script src="/theme.js"></script><link rel="stylesheet" href="/hirebridge.css"></head>
+<body><main class="section shell"><div class="contact-panel"><div>
+<h1>${title}</h1><p>${text}</p></div>
+<a class="button secondary" href="${ returnPath }">${ returnLabel }</a>
+<a href="mailto:${encodeURIComponent(address).replace(/%40/i, '@')}">Email GradHarbour</a>
+</div></main></body></html>`, {
+    status,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+  });
+}
+
+async function publicContact(request, env, booking = false) {
+  if (request.method !== 'POST') fail(405, 'Use POST to send a message.');
+  if (request.headers.get('Origin') !== new URL(request.url).origin) fail(403, 'Open the form on GradHarbour.');
+  const native = isNativeContactPost(request);
+  const data = native
+    ? Object.fromEntries(new URLSearchParams(new TextDecoder().decode(await readBody(request, 24576))))
+    : await readJson(request, 8192);
+  const successMessage = booking
+    ? 'Session request received. We aim to reply by email within two working days to arrange a time.'
+    : 'Message received. We aim to reply by email within two working days.';
+  const confirmation = () => native
+    ? contactFormPage(env, 201, successMessage, booking)
+    : json({ saved: true }, 201);
+  if (data.website) return confirmation();
+  const message = field(data.message, 'Message', 1500, true);
+  if (message.length < 10) fail(422, 'Please enter at least 10 characters.');
+  const service = booking ? 'session' : (field(data.service, 'Enquiry type', 40) || 'general');
+  const serviceLabel = booking ? 'Career session request' : CONTACT_SERVICES.get(service);
+  if (service !== 'general' && !serviceLabel) fail(422, 'Choose a listed enquiry type.');
+  const enteredEmail = field(data.email, 'Reply email', 254, true);
+  const email = cleanEmail(enteredEmail);
+  if (!email) fail(422, 'Enter a valid reply email.');
+  const topic = booking ? field(data.service, 'Session topic', 40) : '';
+  const topicLabel = topic && CONTACT_SERVICES.get(topic);
+  if (topic && !topicLabel) fail(422, 'Choose a listed session topic.');
+  const name = booking ? field(data.name, 'Your name', 100, true) : '';
+  const availability = booking ? field(data.availability, 'Preferred time', 120) : '';
+  const inboxFields = [serviceLabel];
+  if (name) inboxFields.push('Name: ' + name);
+  if (availability) inboxFields.push('Preferred time: ' + availability);
+  if (topicLabel) inboxFields.push('Topic: ' + topicLabel);
+  const inboxMessage = inboxFields.filter(Boolean).concat(message).join('\n\n');
+  const requestId = field(data.requestId, 'Submission reference', 32);
+  if (requestId && !/^[0-9a-f]{32}$/.test(requestId)) fail(422, 'Reload the form and try again.');
+  const enquiryId = await enquiryIdFor(requestId, booking, email, inboxMessage);
+  if (requestId && await stmt(env.DB, 'SELECT id FROM public_enquiries WHERE id = ?', enquiryId).first()) {
+    return confirmation();
+  }
+  await limitPublicForm(request, env.DB, env.GRADHARBOUR_CONTACT_KEY, 'contact');
+  const createdAt = now();
+  const writes = [
+    stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at)
+      VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, enquiryId, email, inboxMessage, createdAt),
+    stmt(env.DB, "DELETE FROM public_enquiries WHERE created_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-90 days')"),
+  ];
+  if (bookingMailAddress(env)) writes.push(booking ? queueBookingEmail(env.DB, enquiryId, createdAt) : queueContactAcknowledgement(env.DB,enquiryId,createdAt));
+  await batch(env.DB, writes);
+  return confirmation();
+}

@@ -1,0 +1,35 @@
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { extname } from 'node:path';
+
+const output = new URL('../dist/', import.meta.url);
+const mime = new Map([
+  ['.html', 'text/html; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.js', 'text/javascript; charset=utf-8'],
+  ['.mjs', 'text/javascript; charset=utf-8'],
+  ['.txt', 'text/plain; charset=utf-8'],
+  ['.xml', 'application/xml; charset=utf-8'],
+  ['.svg', 'image/svg+xml; charset=utf-8'],
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.zip', 'application/zip'],
+]);
+const assets = [];
+for (const file of (await readdir(output, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
+  const type = mime.get(extname(file.name));
+  if (!file.isFile() || !type) continue;
+  const bytes = await readFile(new URL(file.name, output));
+  const binary = type.startsWith('image/') && type !== 'image/svg+xml' || type === 'application/zip';
+  const content = bytes.toString(binary ? 'base64' : 'utf8');
+  assets.push([`/${file.name}`, { type, content, binary }]);
+}
+if (!assets.some(([path]) => path === '/index.html')) throw new Error('Missing site homepage');
+
+// Keep the source separated by purpose, with one self-contained deploy entry.
+const modules = ['common', 'candidates', 'tracking', 'search-preferences', 'support-history', 'cvs', 'public', 'staff', 'mail', 'application-service', 'application-jobs', 'application-admin', 'job-mailbox', 'job-messages', 'job-updates', 'worker'];
+const source = await Promise.all(modules.map((name) => readFile(new URL(`./${name}.mjs`, import.meta.url), 'utf8')));
+await mkdir(new URL('server/', output), { recursive: true });
+await writeFile(new URL('server/index.js', output), [
+  ...source,
+  `export default createWorker(new Map(${JSON.stringify(assets)}));\n`,
+].join('\n'));

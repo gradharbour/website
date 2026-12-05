@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en-IE">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#fffdf7">
+  <title>My dashboard | GradHarbour</title>
+  <link rel="icon" href="/logo.png">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/hirebridge.css">
+  <link rel="stylesheet" href="/portal.css">
+  <link rel="stylesheet" href="/customer-dashboard.css">
+  <script defer src="/cv-score.js"></script>
+  <script type="module" src="/portal.js"></script>
+  <script type="module" src="/application-service.js"></script>
+  <script type="module" src="/customer-cv-keywords.js"></script>
+</head>
+<body class="portal-page customer-page">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="shell nav-row">
+  <a class="wordmark" href="/" aria-label="GradHarbour home"><img src="/logo.png" width="36" height="36" alt="">GradHarbour</a>
+  <div class="nav-actions">
+    <a class="button secondary compact" id="staff-link" href="/staff.html" hidden>Operations</a>
+    <button type="button" class="button secondary theme-toggle" data-theme-toggle hidden><span class="theme-icon" aria-hidden="true"></span><span class="theme-label">Dark</span></button>
+    <a class="button secondary compact" id="signout" href="/signout-with-chatgpt?return_to=%2F" target="_top" hidden>Sign out</a>
+  </div>
+</div></header>
+<main class="shell customer-main" id="main" tabindex="-1">
+  <p class="portal-feedback" id="loading" role="status" hidden></p>
+  <div class="portal-actions" id="session-recovery" hidden>
+    <button class="button secondary" type="button" id="retry-session">Retry</button>
+    <a href="/contact">Contact GradHarbour</a>
+  </div>
+  <noscript>
+    <section class="portal-panel customer-signin">
+      <h1>My dashboard</h1>
+      <p>Enable JavaScript to view your applications and CVs.</p>
+      <a class="button secondary" href="/contact">Contact GradHarbour</a>
+    </section>
+  </noscript>
+  <section class="portal-panel customer-signin" id="signin" hidden aria-labelledby="signin-title">
+    <h1 id="signin-title">Your job search, in one place.</h1>
+    <p>See where GradHarbour has applied for you, follow each application, and keep your CVs together.</p>
+    <a class="button primary" href="/signin-with-chatgpt?return_to=%2Fdashboard.html" target="_top">Create an account or sign in</a>
+    <p class="portal-fine">Continue with your ChatGPT account. <a href="/privacy.html">Privacy</a></p>
+  </section>
+  <div class="customer-layout" id="workspace" hidden>
+    <aside class="customer-sidebar">
+      <nav class="customer-nav" aria-label="Dashboard">
+        <a href="#overview" aria-current="page">Overview</a>
+        <a href="#applications">Applications</a>
+        <a href="#matches">Job shortlist</a>
+        <a href="#cv">My CVs</a>
+        <a href="#profile">Profile</a>
+        <a href="#reports">Weekly report</a>
+        <a href="#support">Support</a>
+      </nav>
+      <div class="customer-account" aria-label="Signed-in account">
+        <strong id="account-name"></strong>
+        <span id="account-email"></span>
+      </div>
+    </aside>
+    <div class="customer-content">
+      <div id="workspace-notice" hidden>
+        <p class="portal-feedback" id="workspace-feedback" role="status"></p>
+        <button class="button secondary" type="button" id="retry-dashboard" hidden>Retry dashboard</button>
+      </div>
+      <section id="overview" data-view aria-labelledby="portal-title">
+        <div class="customer-hero">
+          <h1 id="portal-title" tabindex="-1">Your job search</h1>
+          <p>Track applications and see what needs your attention.</p>
+          <div class="portal-actions"><a class="button primary" href="#applications">View applications</a><button type="button" class="button secondary" id="refresh-dashboard">Refresh dashboard</button></div>
+        </div>
+        <section class="portal-panel customer-onboarding" id="onboarding" hidden aria-labelledby="onboarding-title">
+          <h2 id="onboarding-title">Set up your dashboard</h2>
+          <p>Share your goals and CV. When the team adds a role, review it in your shortlist.</p>
+          <div class="portal-actions">
+            <a class="button secondary" href="#profile" id="onboarding-profile">Complete profile</a>
+            <a class="button secondary" href="#cv" id="onboarding-cv">Upload a CV</a>
+            <a class="button secondary" href="#matches">Open shortlist</a>
+          </div>
+        </section>
+        <section class="portal-panel" id="review-queue" hidden aria-labelledby="review-queue-title">
+          <div class="customer-panel-title"><h2 id="review-queue-title">Roles to review</h2><a href="#matches">Open shortlist</a></div>
+          <ul id="review-queue-list" class="portal-list"></ul>
+          <p id="review-queue-more" hidden></p>
+        </section>
+        <dl class="portal-metrics customer-metrics" aria-label="Application totals">
+          <div><dt>Total applications</dt><dd id="metric-applications">–</dd></div>
+          <div><dt>Applied in 14 days</dt><dd id="metric-recent">–</dd></div>
+          <div><dt>At interview stage</dt><dd id="metric-interviews">–</dd></div>
+          <div><dt>At offer stage</dt><dd id="metric-offers">–</dd></div>
+          <div><dt><a href="#matches">Roles to review</a></dt><dd id="metric-matches">–</dd></div>
+        </dl>
+        <section class="portal-panel" aria-labelledby="trend-title">
+          <div class="customer-panel-title"><h2 id="trend-title">Application activity</h2><p>Last 14 days</p></div>
+          <div id="trend"></div>
+          <p id="weekly-goal-progress" class="customer-muted" hidden></p>
+        </section>
+        <section class="portal-panel" aria-labelledby="breakdown-title">
+          <div class="customer-panel-title"><h2 id="breakdown-title">Where things stand</h2><a href="#applications">View tracker</a></div>
+          <div class="customer-two">
+            <div class="customer-breakdown"><h3>Application stages</h3><div id="stage-chart"></div></div>
+            <div class="customer-breakdown"><h3>Companies applied to most</h3><ol id="company-list" class="portal-list"></ol></div>
+          </div>
+        </section>
+        <section class="portal-panel" aria-labelledby="followups-title">
+          <div class="customer-panel-title"><h2 id="followups-title">Follow-ups</h2></div>
+          <ul id="followups" class="portal-list"></ul>
+        </section>
+      </section>
+      <section id="applications" data-view hidden aria-labelledby="applications-title">
+        <h1 id="applications-title" tabindex="-1">Applications</h1>
+        <p class="customer-intro">Track confirmed submissions, interview updates, offers, and the CV used for each role.</p>
+        <div class="portal-panel">
+          <form id="tracker-filters" class="portal-form tracker-filters" role="search" aria-label="Filter applications">
+            <label>Search applications<input name="q" type="search" maxlength="160" placeholder="Company, role or location"></label>
+            <label>Stage<select name="status"><option value="">All stages</option><option value="submitted">Submitted</option><option value="interview">Interview</option><option value="offer">Offer</option><option value="rejected">Unsuccessful</option><option value="withdrawn">Withdrawn</option></select></label>
+            <button type="submit" class="button secondary">Search</button>
+          </form>
+          <p id="tracker-feedback" class="portal-feedback" role="status" hidden></p>
+          <ul id="application-list" class="portal-list"></ul>
+          <button type="button" class="button secondary customer-more" id="more-applications" hidden>Load older applications</button>
+        </div>
+      </section>
+      <section id="matches" data-view hidden aria-labelledby="matches-title">
+        <h1 id="matches-title" tabindex="-1">Job shortlist</h1>
+        <p class="customer-intro">Review roles and any tailored CV the team has prepared. Approve the role and any attached CV when you’re ready for GradHarbour to proceed.</p>
+        <div class="portal-panel">
+          <p id="match-feedback" class="portal-feedback" role="status" hidden></p>
+          <ul id="match-list" class="portal-list"></ul>
+        </div>
+      </section>
+      <section id="cv" data-view hidden aria-labelledby="cv-title">
+        <h1 id="cv-title" tabindex="-1">My CVs</h1>
+        <p class="customer-intro">Manage your original CV and download the versions GradHarbour prepares for specific roles.</p>
+        <section class="portal-panel" aria-labelledby="original-title">
+          <h2 id="original-title">Original CV</h2>
+          <p>Upload a PDF up to 5 MB. Your CV is available to you and authorised GradHarbour staff.</p>
+          <div id="cv-current" class="portal-list"></div>
+          <form class="portal-form" id="cv-form">
+            <label>Choose PDF<input type="file" id="cv-upload" accept="application/pdf,.pdf" required></label>
+            <button class="button primary" type="submit">Upload CV</button>
+          </form>
+          <p class="portal-feedback" id="cv-feedback" role="status" hidden></p>
+          <p class="portal-fine">Leave out passport numbers, bank details, and anything an employer doesn’t need. <a href="/privacy.html">How we use your data</a></p>
+        </section>
+        <section class="portal-panel" aria-labelledby="versions-title">
+          <h2 id="versions-title">Tailored CVs</h2>
+          <ul id="cv-versions" class="portal-list"></ul>
+        </section>
+        <section class="portal-panel" aria-labelledby="keyword-cv-title">
+          <h2 id="keyword-cv-title">Check a CV against a role</h2>
+          <p>Copy key skills or phrases from the job advert. The check looks for those terms in the file on this device.</p>
+          <form id="keyword-cv-form" class="portal-form">
+            <label>Choose a PDF, DOCX or text file<input name="cvFile" type="file" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" required></label>
+            <label>Terms to check<textarea name="terms" rows="3" maxlength="1620" placeholder="Separate up to 20 terms with commas or new lines" required></textarea></label>
+            <button type="submit" class="button secondary">Check CV keywords</button>
+            <p id="keyword-cv-feedback" class="portal-feedback" role="status" hidden></p>
+          </form>
+          <ul id="keyword-cv-results" class="portal-list"></ul>
+        </section>
+      </section>
+      <section id="profile" data-view hidden aria-labelledby="profile-title">
+        <h1 id="profile-title" tabindex="-1">Profile</h1>
+        <p class="customer-intro">Tell the team what you’re looking for so we can suggest relevant roles.</p>
+        <p class="customer-identity">Signed in as <strong id="profile-account-email"></strong></p>
+        <div class="portal-panel">
+          <form id="profile-form" class="portal-form">
+            <div class="fields-2">
+              <label>Full name<input name="name" autocomplete="name" maxlength="120" required></label>
+              <label>Preferred location<input name="location" maxlength="160" placeholder="e.g. Dublin or remote"></label>
+            </div>
+            <div class="fields-2">
+              <label>Education level<select name="educationLevel"><option value="">Select an option</option><option>Master's</option><option>Bachelor's</option><option>Doctorate</option><option>Diploma</option><option>Other</option></select></label>
+              <label>Target roles<input name="targetRoles" maxlength="400" placeholder="e.g. Data Analyst, Business Analyst" required></label>
+            </div>
+            <label>Skills<textarea name="skills" maxlength="1000" rows="3" placeholder="e.g. SQL, Power BI, Python"></textarea></label>
+            <label>Job preferences<textarea name="employmentPreferences" maxlength="800" rows="3" placeholder="Industries, work arrangements and any other job preferences"></textarea></label>
+            <button class="button primary" type="submit">Save profile</button>
+            <p class="portal-feedback" id="profile-feedback" role="status" hidden></p>
+          </form>
+        </div>
+        <section class="portal-panel" id="application-permission" aria-labelledby="application-permission-title">
+          <h2 id="application-permission-title">Applications on your behalf</h2>
+          <p id="application-permission-state" role="status">Loading your settings…</p>
+          <p>Upload your original PDF in <a href="#cv">CVs</a>. Confirm the information below before giving the GradHarbour team permission to use it.</p>
+          <button type="button" class="button secondary" id="application-extract">Read my uploaded CV</button>
+          <details id="application-cv-diff" hidden>
+            <summary>Compare the saved facts and new CV text</summary>
+            <h4>Previously confirmed</h4><p id="application-cv-old"></p>
+            <h4>Proposed facts from the uploaded CV</h4><p id="application-cv-new"></p>
+            <button type="button" class="button secondary" id="application-cv-use">Use this text in the editor</button>
+          </details>
+          <div class="portal-panel">
+            <h3>Dedicated job-search mailbox</h3>
+            <p>Create a separate Gmail address for employer conversations. Connect through Google and keep control of the account.</p>
+            <p id="application-mailbox-state" role="status">Checking connection…</p>
+            <div class="portal-actions">
+              <button type="button" class="button secondary" id="application-mailbox-connect" hidden>Connect with Google</button>
+              <button type="button" class="button secondary" id="application-mailbox-disconnect" hidden>Disconnect mailbox</button>
+            </div>
+          </div>
+          <form id="application-permission-form" class="portal-form">
+            <label>Full name<input name="name" maxlength="120" required></label>
+            <label>Target roles, separated by commas<input name="roles" maxlength="400" required></label>
+            <label>Preferred locations in Ireland<input name="locations" maxlength="400" placeholder="Dublin, Cork" required></label>
+            <label>Industries<input name="industries" maxlength="400" placeholder="Technology, healthcare"></label>
+            <label>Acceptable commute<input name="commute" maxlength="300"></label>
+            <label>Work arrangements<input name="workModes" maxlength="100" placeholder="Remote, hybrid, on-site"></label>
+            <label>Experience level<input name="seniority" maxlength="80" placeholder="Graduate, entry"></label>
+            <label>Employment types<input name="employmentTypes" maxlength="120" placeholder="Full-time, part-time"></label>
+            <label>Programme types<input name="programmeTypes" maxlength="120" placeholder="Graduate programme, internship, permanent"></label>
+            <label>Availability<input name="availability" maxlength="500"></label>
+            <label>LinkedIn profile URL<input name="linkedin" type="url" maxlength="2048"></label>
+            <label>Daily application limit<input name="dailyLimit" type="number" min="1" max="20" value="5" required></label>
+            <label>Authorised to work in Ireland<select name="authorised" required><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+            <label>Work authorisation details<textarea name="workRight" maxlength="600" rows="2" required></textarea></label>
+            <label>Sponsorship<select name="sponsorship" required><option value="">Choose one</option><option value="needs">I need sponsorship</option><option value="no">I do not need sponsorship</option></select></label>
+            <label>Experience summary<textarea name="experience" maxlength="500" rows="2" required></textarea></label>
+            <label>Verified skills<textarea name="skills" maxlength="1500" rows="2"></textarea></label>
+            <label>Verified experience, education and achievements<textarea name="facts" maxlength="12000" rows="8" required></textarea></label>
+            <label>Minimum annual salary in euro, if any<input name="minimumPay" type="number" min="1" max="10000000"></label>
+            <label>Excluded employers, separated by commas<textarea name="exclusions" maxlength="1500" rows="2"></textarea></label>
+            <label>Reusable application answers<textarea name="answers" maxlength="4000" rows="3" placeholder="Include the question and your verified answer. Leave personal declarations for the employer form."></textarea></label>
+            <label>Application emails<select name="mail"><option value="each">Each submitted application</option><option value="digest">Daily digest</option><option value="none">Weekly summary only</option></select></label>
+            <label><input type="checkbox" name="confirmed" required> I have checked the information above and confirm it is accurate.</label>
+            <label><input type="checkbox" name="tailor" required> I give GradHarbour permission to tailor documents using my confirmed information.</label>
+            <label><input type="checkbox" name="apply" required> I give GradHarbour permission to submit eligible applications on my behalf within these preferences.</label>
+            <button type="submit" class="button primary">Save and activate permission</button>
+          </form>
+          <div class="portal-actions">
+            <button type="button" class="button secondary" id="application-mode-paused">Pause applications</button>
+            <button type="button" class="button secondary" id="application-mode-withdrawn">Withdraw permission</button>
+            <a href="/api/application-service/export" class="button secondary" download>Export account records</a>
+          </div>
+          <p><label><input type="checkbox" id="application-delete-confirm"> I want GradHarbour to delete my account data.</label></p>
+          <button type="button" class="button secondary" id="application-delete">Request deletion</button>
+          <p id="application-permission-feedback" role="status" hidden></p>
+          <h3>Vacancy decisions and submission evidence</h3>
+          <ul id="delegated-work-list" class="portal-list"></ul>
+        </section>
+        <section class="portal-panel" id="search-preferences" aria-labelledby="preference-title">
+        <h2 id="preference-title">Search preferences</h2>
+        <p>Optional details for the team. Set a weekly goal to track progress in Overview.</p>
+        <form id="search-preferences-form" class="portal-form">
+          <div class="fields-2">
+            <label>Job family<input name="roleFamily" maxlength="80" placeholder="e.g. Data and analytics"></label>
+            <label>Seniority<select name="seniority"><option value="">Any level</option><option value="entry">Entry or graduate</option><option value="mid">Mid-level</option><option value="senior">Senior</option><option value="lead">Lead or manager</option></select></label>
+          </div>
+          <div class="fields-2">
+            <label>Minimum annual pay<input name="minimumAnnualPay" type="number" min="1" max="10000000" step="1" inputmode="numeric"></label>
+            <label>Salary currency<select name="currency"><option value="">Choose if adding minimum pay</option><option value="EUR">EUR</option><option value="GBP">GBP</option><option value="USD">USD</option><option value="CAD">CAD</option><option value="AUD">AUD</option><option value="INR">INR</option></select></label>
+          </div>
+          <label>Job keywords<textarea name="keywords" maxlength="500" rows="2" placeholder="e.g. SQL, reporting, hybrid"></textarea></label>
+          <label>Weekly application goal<input name="weeklyGoal" type="number" min="1" max="250" step="1" inputmode="numeric"></label>
+          <button type="submit" class="button primary">Save search preferences</button>
+          <p id="search-preferences-feedback" class="portal-feedback" role="status" hidden></p>
+        </form>
+        </section>
+      </section>
+      <section id="reports" data-view hidden aria-labelledby="reports-title">
+        <h1 id="reports-title" tabindex="-1">Weekly report</h1>
+        <p class="customer-intro">See what GradHarbour recorded in the week you select.</p>
+        <div class="portal-panel">
+          <form id="report-form" class="portal-form tracker-filters">
+            <label>Choose a day in the week<input type="date" name="week" required></label>
+            <button type="submit" class="button secondary">View week</button>
+          </form>
+          <p class="portal-feedback" id="report-feedback" role="status" hidden></p>
+          <h2 id="report-period"></h2>
+          <dl class="portal-metrics compact-metrics report-metrics" id="report-counts"></dl>
+        </div>
+      </section>
+      <section id="support" data-view hidden aria-labelledby="support-title">
+        <h1 id="support-title" tabindex="-1">Support</h1>
+        <p class="customer-intro">Ask about your applications, your CV, or the information in your account.</p>
+        <div class="portal-panel">
+          <p id="support-list-feedback" class="portal-feedback" role="status" hidden></p>
+          <ul id="support-history" class="portal-list"></ul>
+          <button type="button" class="button secondary customer-more" id="more-support" hidden>Load older messages</button>
+          <form id="support-form" class="portal-form">
+            <label>Your message<textarea name="message" rows="4" maxlength="2000" required></textarea></label>
+            <button type="submit" class="button primary">Send to GradHarbour</button>
+            <p id="support-feedback" class="portal-feedback" role="status" hidden></p>
+          </form>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+<footer class="footer"><div class="shell footer-row"><a class="wordmark" href="/">GradHarbour</a><a href="/privacy.html">Privacy</a><a href="/contact">Contact</a></div></footer>
+</body>
+</html>

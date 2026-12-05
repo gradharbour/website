@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en-IE">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><meta name="theme-color" content="#fffdf7">
+<title>GradHarbour operations</title><link rel="icon" href="logo.png"><script src="theme.js"></script>
+<link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css">
+<script type="module" src="staff.js"></script>
+<script type="module" src="application-operations.js"></script>
+</head>
+<body class="portal-page">
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar"><div class="shell nav-row">
+<a class="wordmark" href="/" aria-label="GradHarbour home"><img src="logo.png" width="34" height="34" alt="">GradHarbour</a>
+<div class="nav-actions"><a class="button secondary compact" href="/dashboard.html" data-owner-only hidden>Graduate portal</a>
+<a class="button secondary compact" id="staff-signout" href="/signout-with-chatgpt?return_to=%2Fstaff.html" target="_top" hidden>Sign out</a>
+<button type="button" class="button secondary theme-toggle" data-theme-toggle hidden><span class="theme-icon" aria-hidden="true"></span><span class="theme-label">Dark</span></button></div>
+</div></header>
+<main class="shell portal-main" id="main" tabindex="-1">
+<p class="portal-kicker">Founder workspace</p><h1>Operations</h1>
+<p class="portal-intro" id="staff-account" hidden></p>
+<section class="portal-panel portal-signin" id="staff-signin" hidden>
+  <h2>Sign in to Operations</h2>
+  <p>Use your authorised GradHarbour sign-in.</p>
+  <a class="button primary" href="/signin-with-chatgpt?return_to=%2Fstaff.html" target="_top">Sign in</a>
+</section>
+<p id="staff-loading" class="portal-feedback" role="status">Checking workspace access…</p>
+<div id="staff-workspace" hidden>
+<nav class="portal-nav" aria-label="Operations sections">
+  <a href="#enquiries">Website messages</a><a href="#access" data-owner-only hidden>Access</a>
+  <a href="#candidates" data-owner-only hidden>Candidates</a><a href="#inbox" data-owner-only hidden>Support inbox</a><a href="#activity" data-owner-only hidden>Activity</a>
+</nav>
+<section class="portal-panel" id="access" data-owner-only hidden>
+  <h2>Manage access</h2>
+  <p>Allow a partner to read booking enquiries and update their status using their own sign-in. Removing access takes effect on their next request.</p>
+  <form class="portal-form" id="booking-access-form">
+    <label>Partner sign-in email<input name="email" type="email" autocomplete="off" maxlength="254" required></label>
+    <button class="button primary" type="submit">Grant booking access</button>
+  </form>
+  <p class="portal-feedback" id="access-feedback" role="status" tabindex="-1" hidden></p>
+  <ul id="booking-members" class="portal-list"></ul>
+</section>
+<section class="portal-panel" id="candidates" data-owner-only hidden>
+  <h2>Candidates</h2><p>Choose an account to review the person’s profile, CV and job activity.</p>
+  <form class="portal-form" id="candidate-search" role="search" aria-label="Find customer accounts">
+    <label>Find a customer<input type="search" name="q" maxlength="160" placeholder="Name or email"></label>
+    <button class="button secondary" type="submit">Search accounts</button>
+  </form>
+  <form class="portal-form"><label>Candidate<select id="candidate-select"><option value="">Select a candidate</option></select></label></form>
+  <button class="button secondary" id="more-candidates" type="button" hidden>Load more accounts</button>
+  <button class="button secondary" id="refresh-candidate" type="button" disabled>Refresh candidate</button>
+  <p id="candidate-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <div id="candidate-work" hidden>
+    <div class="portal-item" id="candidate-profile"></div>
+    <div class="portal-item"><h3>Add a job match</h3>
+      <form class="portal-form" id="match-form">
+        <div class="fields-2"><label>Employer<input name="company" maxlength="160" required></label><label>Role title<input name="role" maxlength="160" required></label></div>
+        <label>Location<input name="location" maxlength="160" required></label>
+        <label>Job advert URL<input name="url" type="url" maxlength="2048" placeholder="https://" required></label>
+        <label>Why this role fits (visible to candidate)<textarea name="notes" rows="3" maxlength="1000"></textarea></label>
+        <button class="button primary" type="submit">Add to shortlist</button><p class="portal-feedback" id="match-save" role="status" hidden></p>
+      </form>
+    </div>
+    <div class="portal-item"><h3>Shortlist</h3><p>After the candidate approves the role, record the submission once it’s confirmed.</p>
+    <p id="record-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p><ul id="staff-matches" class="portal-list"></ul></div>
+    <div class="portal-item"><h3>Applications</h3><ul id="staff-applications" class="portal-list"></ul><button class="button secondary" id="more-staff-applications" type="button" hidden>Load older applications</button></div>
+  </div>
+</section>
+<section class="portal-panel" id="inbox" data-owner-only hidden>
+  <h2>Support inbox</h2><p>Replies appear in the candidate’s GradHarbour account.</p>
+  <button class="button secondary" id="refresh-support" type="button">Refresh inbox</button>
+  <ul id="staff-support" class="portal-list"></ul>
+  <button class="button secondary" id="more-support" type="button" hidden>Load older support messages</button>
+  <p id="inbox-feedback" class="portal-feedback" role="status" hidden></p>
+</section>
+<section class="portal-panel" id="enquiries">
+  <h2>Website messages</h2><p>Review enquiries and session requests. Mark a message as replied after you send your email.</p>
+  <div class="portal-actions enquiry-toolbar">
+    <label for="enquiry-status">Status</label>
+    <select id="enquiry-status">
+      <option value="all">All messages</option><option value="new">New</option>
+      <option value="replied">Replied</option><option value="closed">Closed</option>
+    </select>
+    <button class="button secondary" id="refresh-enquiries" type="button">Refresh messages</button>
+  </div>
+  <p id="enquiry-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <ul id="staff-enquiries" class="portal-list"></ul>
+  <button class="button secondary" id="more-enquiries" type="button" hidden>Load older messages</button>
+</section>
+<section class="portal-panel" id="activity" data-owner-only hidden>
+  <h2>Founder activity</h2><p>Recent changes and CV downloads by authorised staff.</p>
+  <button class="button secondary" id="refresh-staff-activity" type="button">Refresh activity</button>
+  <ul id="staff-activity" class="portal-list"></ul><p id="activity-feedback" class="portal-feedback" role="status" hidden></p>
+</section>
+</div>
+  <section id="service-operations" class="portal-panel" hidden aria-labelledby="service-operations-title">
+    <h2 id="service-operations-title">Application service</h2>
+    <p id="service-operations-state"></p><div id="service-integration-controls" class="portal-actions"></div>
+    <button type="button" class="button secondary" id="service-operations-refresh">Refresh application service</button>
+    <p id="service-operations-feedback" role="status" hidden></p>
+    <ul id="service-operations-metrics" class="portal-list"></ul>
+    <h3>Needs attention</h3>
+    <ul id="service-operations-issues" class="portal-list"></ul>
+  </section>
+</main>
+</body>
+</html>

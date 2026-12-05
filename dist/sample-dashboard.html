@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en-IE">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fffdf7">
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="logo.png" type="image/svg+xml">
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="hirebridge.css">
+  <link rel="stylesheet" href="dashboard.css">
+  <title>Sample dashboard | GradHarbour</title>
+  <script defer src="dashboard.js"></script>
+</head>
+<body class="dash-body">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar"><div class="shell nav-row">
+    <a class="wordmark" href="./" aria-label="GradHarbour home"><img src="logo.png" width="34" height="34" alt="">GradHarbour</a>
+    <div class="nav-actions">
+      <button class="button secondary theme-toggle" type="button" data-theme-toggle hidden><span class="theme-icon" aria-hidden="true"></span><span class="theme-label">Dark</span></button>
+      <a class="button secondary compact" href="./"><span aria-hidden="true">←</span> Home</a>
+    </div>
+  </div></header>
+  <main class="shell dash-main" id="main" tabindex="-1">
+    <header class="dash-heading">
+      <p class="eyebrow"><span></span> Sample dashboard</p>
+      <h1>Application dashboard</h1>
+      <p>Explore sample roles and try approving or declining them. Sample changes reset when you reload.</p>
+      <div class="portal-actions">
+        <a class="button primary" href="/signin-with-chatgpt?return_to=%2Fdashboard.html" target="_top">Create an account or sign in</a>
+        <a class="button secondary compact" href="/contact">Contact GradHarbour</a>
+      </div>
+    </header>
+    <dl class="summary-grid" aria-label="Application summary">
+      <div><dt>To review</dt><dd id="count-review">0</dd></div>
+      <div><dt>Approved</dt><dd id="count-approved">0</dd></div>
+      <div><dt>Submitted</dt><dd id="count-submitted">0</dd></div>
+    </dl>
+    <section class="dash-panel" aria-labelledby="shortlist-title">
+      <h2 id="shortlist-title">Shortlist and activity</h2>
+      <div class="dash-tools">
+        <div class="dash-field"><label for="search-roles">Search roles</label><input id="search-roles" type="search" placeholder="Role, employer or location"></div>
+        <div class="dash-field"><label for="filter-roles">Filter by status</label><select id="filter-roles"><option value="">All statuses</option><option>To review</option><option>Approved</option><option>Applied</option><option>Interview</option><option>Declined</option></select></div>
+      </div>
+      <p id="demo-status" class="sr-only" role="status"></p>
+      <ul id="applications" class="application-list" aria-label="Sample applications"></ul>
+      <p class="empty-roles" id="empty-roles" hidden>No roles match your search.</p>
+    </section>
+  </main>
+  <dialog id="job-detail" class="job-detail" aria-labelledby="job-title">
+    <form method="dialog"><button class="button secondary compact" type="submit">Close</button></form>
+    <h2 id="job-title"></h2>
+    <p id="job-meta"></p>
+    <div id="job-state"></div>
+    <p id="job-proof" class="job-proof" hidden>In a live account, the tailored CV and any submission confirmation would appear here.</p>
+  </dialog>
+</body>
+</html>

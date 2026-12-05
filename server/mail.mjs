@@ -1,0 +1,61 @@
+function bookingMailAddress(env) {
+  return typeof env.GRADHARBOUR_BOOKING_MAIL_KEY === 'string' && env.GRADHARBOUR_BOOKING_MAIL_KEY.length >= 32
+    ? cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) : null;
+}
+
+function queueBookingEmail(db, enquiryId, createdAt) {
+  return stmt(db, `INSERT INTO booking_mail (id, enquiry_id, kind, created_at)
+    SELECT CASE kind WHEN 'staff' THEN ? ELSE ? END, ?, kind, ?
+    FROM (SELECT 'staff' AS kind UNION ALL SELECT 'customer')
+    WHERE (SELECT COUNT(*) FROM booking_mail WHERE kind = 'staff' AND created_at >= ?) < 30
+    ON CONFLICT(enquiry_id, kind) DO NOTHING`, crypto.randomUUID(), crypto.randomUUID(),
+    enquiryId, createdAt, createdAt.slice(0, 10));
+}
+
+function queueContactAcknowledgement(db,id,at) {
+  return stmt(db,`INSERT INTO booking_mail(id,enquiry_id,kind,created_at,enquiry_kind)
+    SELECT ?,?,'customer',?,'contact' WHERE (SELECT COUNT(*) FROM booking_mail WHERE enquiry_kind='contact' AND created_at>=?)<30
+    ON CONFLICT(enquiry_id,kind) DO NOTHING`,crypto.randomUUID(),id,at,at.slice(0,10));
+}
+async function bookingMailRoute(request, env, path) {
+  const staffEmail = bookingMailAddress(env);
+  if (!staffEmail) fail(404, 'Booking email is not connected.');
+  if (request.method !== 'POST') fail(405, 'Use POST for booking email delivery.');
+  const supplied = request.headers.get('Authorization') ?? '';
+  const expected = 'Bearer ' + env.GRADHARBOUR_BOOKING_MAIL_KEY;
+  if (supplied.length !== expected.length) fail(401, 'Booking email authorisation is required.');
+  const bytes = new TextEncoder();
+  const [a, b] = await Promise.all([supplied, expected].map((value) => crypto.subtle.digest('SHA-256', bytes.encode(value))));
+  const left = new Uint8Array(a);
+  const right = new Uint8Array(b);
+  let difference = 0;
+  for (let i = 0; i < left.length; i++) difference |= left[i] ^ right[i];
+  if (difference) fail(401, 'Booking email authorisation is required.');
+  const data = await readJson(request, 1024);
+  if (path.endsWith('/sent')) {
+    const id = field(data.id, 'Mail ID', 36, true);
+    const lease = field(data.lease, 'Lease ID', 36, true);
+    const threadId=typeof data.threadId==='string' && /^[a-z0-9]{6,120}$/i.test(data.threadId) ? data.threadId : null;
+    const result = await stmt(env.DB, `UPDATE booking_mail SET sent_at = COALESCE(sent_at, ?), thread_id=COALESCE(thread_id,?)
+      WHERE id = ? AND lease_id = ? RETURNING id`, now(),threadId,id,lease).first();
+    if (!result) fail(409, 'This delivery lease has expired.');
+    return json({ saved: true });
+  }
+  const lease = crypto.randomUUID();
+  const leaseUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+  const [, selected] = await batch(env.DB, [
+    stmt(env.DB, `UPDATE booking_mail SET lease_id = ?, lease_until = ?
+      WHERE id IN (SELECT id FROM booking_mail WHERE sent_at IS NULL AND (enquiry_kind='session' OR ?=2)
+        AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 days')
+        AND (lease_until IS NULL OR lease_until < ?)
+        ORDER BY created_at, id LIMIT 4)`, lease, leaseUntil, data.version===2?2:1, now()),
+    stmt(env.DB, `SELECT mail.id, mail.enquiry_id AS enquiryId, mail.kind, mail.enquiry_kind AS enquiryKind, enquiry.reply_email AS replyEmail
+      FROM booking_mail mail JOIN public_enquiries enquiry ON enquiry.id = mail.enquiry_id
+      WHERE mail.lease_id = ?
+      ORDER BY mail.created_at, mail.enquiry_id, CASE mail.kind WHEN 'staff' THEN 0 ELSE 1 END`, lease),
+  ]);
+  return json({ lease, messages: selected.results.map((row) => ({
+    id: row.id, reference: row.enquiryId, kind: row.kind, enquiryKind:row.enquiryKind,
+    to: row.kind === 'staff' ? staffEmail : row.replyEmail,
+  })) });
+}
