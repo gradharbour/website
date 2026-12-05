@@ -141,7 +141,7 @@ console.log('Passed founder funnel: owner only, 30-day steps, leads by source, c
 // 1, 4, 5, 6, 8. Public pages: one path, booking page, objections, proof without faking, page quality.
 for (const name of ['index.html', 'about.html', 'services.html', 'contact.html', 'book.html', '404.html', 'fit-check.html', 'book-call.html']) {
   const html = await page(name);
-  assert.match(html, /class="button primary[^"]*" href="\/fit-check"[^>]*>Check my fit/, name);
+  assert.match(html, /class="button primary[^"]*" href="\/fit-check"[^>]*>Start fit check/, name);
   for (const [, href, text] of html.matchAll(/class="button primary[^"]*" href="([^"]+)"[^>]*>([^<]+)/g)) {
     assert.equal(href, '/fit-check', name + ' has a competing primary button: ' + text);
   }

@@ -77,3 +77,33 @@
   const start = () => { run(); signedOut(); account(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
+// Mobile menu: a sheet under the header with a dim backdrop. Closes on backdrop tap, Esc or a link tap;
+// the page behind does not scroll and Tab stays inside the open menu.
+(() => {
+  'use strict';
+  const ready = (fn) => (document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', fn) : fn());
+  ready(() => {
+    for (const menu of document.querySelectorAll('.gh-mobile-nav')) {
+      const summary = menu.querySelector('summary');
+      const close = (focus) => { if (!menu.open) return; menu.open = false; if (focus) summary.focus(); };
+      menu.addEventListener('toggle', () => {
+        document.documentElement.classList.toggle('gh-menu-open', menu.open);
+        summary.setAttribute('aria-label', menu.open ? 'Close menu' : 'Menu');
+        summary.setAttribute('aria-expanded', String(menu.open));
+      });
+      summary.setAttribute('aria-expanded', 'false');
+      document.addEventListener('keydown', (event) => { if (menu.open && event.key === 'Escape') { event.preventDefault(); close(true); } });
+      menu.addEventListener('keydown', (event) => {
+        if (!menu.open) return;
+        if (event.key !== 'Tab') return;
+        const items = [summary, ...menu.querySelectorAll('nav a:not([hidden])')];
+        const first = items[0], last = items[items.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      });
+      menu.querySelectorAll('nav a').forEach((link) => link.addEventListener('click', () => close(false)));
+      document.addEventListener('click', (event) => { if (menu.open && !menu.contains(event.target)) close(false); });
+      matchMedia('(min-width: 981px)').addEventListener('change', (event) => { if (event.matches) close(false); });
+    }
+  });
+})();
