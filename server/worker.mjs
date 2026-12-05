@@ -109,7 +109,7 @@ function privateRedirect(location) {
 }
 
 function noAccessPage() {
-  return new Response('<!doctype html><html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>No access | GradHarbour</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><script src="/theme.js"></script><link rel="stylesheet" href="/hirebridge.css"><link rel="stylesheet" href="/site-v3.css"></head>'
+  return new Response('<!doctype html><html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' + PAGE_FADE + '<meta name="robots" content="noindex"><title>No access | GradHarbour</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><script src="/theme.js"></script><link rel="stylesheet" href="/hirebridge.css"><link rel="stylesheet" href="/site-v3.css"></head>'
     + '<body class="gh-public gh-v3"><main id="main" class="section shell v3-404"><div class="v3-card v3-404-card"><h1>No access</h1><p>This page is for the GradHarbour team.</p>'
     + '<div class="actions"><a class="button primary" href="/dashboard.html">Go to my dashboard</a><a class="gh-text-link" href="/">Back to website</a></div></div></main></body></html>',
   { status: 403, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex' } });

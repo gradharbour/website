@@ -576,8 +576,9 @@ html.gh-menu-open body::after { content: ""; position: fixed; inset: 0; z-index:
 
 /* No nav jump on page load: the account link keeps one width whether it reads "Log in" or "My dashboard" */
 @media (min-width: 981px) { .gh-v3 .gh-links a[data-account-link] { min-width: 7.2em; } }
-/* Smooth fade between pages (Chrome/Edge/Safari); header stays put */
-@view-transition { navigation: auto; }
+/* Smooth fade between pages (Chrome/Edge/Safari); header stays put. The switch that turns the fade on (@view-transition)
+   sits inline in every page's <head>, not here: Chrome decides on the fade as soon as it reaches <body>, usually before
+   this file has downloaded, and then cancels the fade with an "opt-in disabled" error. */
 .gh-v3 .topbar { view-transition-name: gh-topbar; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }

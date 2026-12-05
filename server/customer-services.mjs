@@ -192,7 +192,7 @@ function weeklyReportPage(summary, name) {
   const rows = [['Jobs shortlisted', summary.shortlisted], ['Jobs you approved', summary.approved], ['Applications submitted', summary.submitted],
     ['Employer replies', summary.replies], ['Interviews', summary.interviews], ['Offers', summary.offers],
     ['Average CV keyword match', summary.atsAverage === null ? 'No new tailored CVs' : summary.atsAverage + '%']];
-  return new Response(`<!doctype html><html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  return new Response(`<!doctype html><html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_FADE}
 <meta name="robots" content="noindex"><title>Weekly summary | GradHarbour</title><script src="/theme.js"></script><link rel="stylesheet" href="/hirebridge.css"></head>
 <body><main class="section shell"><h1>Your weekly summary</h1><p>${escape(name)} · ${escape(summary.weekStart)} to ${escape(summary.weekEnd)} (UTC)</p>
 <table><tbody>${rows.map(([label, value]) => `<tr><th scope="row">${escape(label)}</th><td>${escape(value)}</td></tr>`).join('')}</tbody></table>
