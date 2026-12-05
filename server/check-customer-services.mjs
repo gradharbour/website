@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { runInNewContext } from 'node:vm';
+import worker from '../dist/server/index.js';
+
+// Synthetic checks for the customer services added on top of the application service:
+// CV keyword match, deliverables, permission dates, 1-on-1 sessions, progress views and the weekly summary.
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', HIREBRIDGE_STAFF_EMAILS: 'bookings@example.com',
+  GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com' };
+const origin = 'https://gradharbour.example';
+const owner = { 'oai-authenticated-user-id': 'owner', 'oai-authenticated-user-email': 'owner@example.com' };
+const bookingStaff = { 'oai-authenticated-user-id': 'staff', 'oai-authenticated-user-email': 'bookings@example.com' };
+const alice = { 'oai-authenticated-user-id': 'alice', 'oai-authenticated-user-email': 'alice@example.com' };
+const bob = { 'oai-authenticated-user-id': 'bob', 'oai-authenticated-user-email': 'bob@example.com' };
+let ip = 10;
+async function request(path, { method = 'GET', data, headers = {}, secret } = {}) {
+  return worker.fetch(new Request(origin + path, { method, headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++),
+    ...(data ? { 'content-type': 'application/json' } : {}), ...(secret ? { authorization: 'Bearer ' + secret } : {}) },
+  body: data ? JSON.stringify(data) : undefined }), env);
+}
+async function call(path, options = {}, status = 200) {
+  const response = await request(path, options);
+  const body = await response.json();
+  assert.equal(response.status, status, path + ' ' + JSON.stringify(body));
+  return body;
+}
+
+const copy = (value) => JSON.parse(JSON.stringify(value));
+
+// 1. CV keyword match: same whole-phrase rule as the customer CV checker, run inside his tailored CV builder.
+const context = { TextEncoder, crypto };
+const services = runInNewContext(await readFile(new URL('./customer-services.mjs', import.meta.url), 'utf8')
+  + '\n;({ atsScore, atsTermsFor, permissionDaysLeft });', { ...context });
+const terms = services.atsTermsFor({ role: 'Data Analyst', required: ['SQL', 'Power BI', 'sql', '- Python', ''] });
+assert.deepEqual(copy(terms.map((item) => item.term)), ['Data Analyst', 'SQL', 'Power BI', 'Python']);
+assert.deepEqual(copy(services.atsScore('Data analyst with SQL and Python. NoSQL fan.', terms)), { score: 75, missing: ['Power BI'] });
+assert.equal(services.atsScore('MySQL only', services.atsTermsFor({ role: '', required: ['SQL'] })).score, 0);
+assert.equal(services.atsScore('anything', []), null);
+const document = runInNewContext(await readFile(new URL('./common.mjs', import.meta.url), 'utf8')
+  + '\n' + await readFile(new URL('./application-service.mjs', import.meta.url), 'utf8')
+  + '\n' + await readFile(new URL('./customer-services.mjs', import.meta.url), 'utf8')
+  + '\n;serviceDocument({ role: "Data Analyst", company: "Acme", required: ["SQL", "Tableau"] },'
+  + ' { name: "Synthetic Person", experience: "Graduate analyst.", skills: "SQL, Excel", facts: "Built SQL reports for a club." });', { ...context });
+assert.deepEqual(copy(document.ats), { score: 67, missing: ['Tableau'] });
+assert.ok(document.pdf.byteLength > 0);
+const saveSource = await readFile(new URL('./application-jobs.mjs', import.meta.url), 'utf8');
+assert.match(saveSource, /ats_score,ats_missing_json\) VALUES \(\?,\?,\?,\?,\?,\?,\?,\?\)/);
+console.log('Passed CV keyword match: whole-phrase rule, duplicate terms, tailored CV score and storage with each CV version.');
+
+// Synthetic customers and engine rows, shaped like the application service writes them.
+await call('/api/account', { method: 'POST', headers: alice });
+await call('/api/account', { method: 'POST', headers: bob });
+const at = new Date().toISOString();
+const today = at.slice(0, 10);
+const insert = (query, ...args) => sql.prepare(query).run(...args);
+const match = (id, candidate, role, decision) => insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
+  VALUES (?, ?, 'Synthetic Co', ?, 'Dublin', 'https://example.com/job', '', ?, ?, ?)`, id, candidate, role, decision, at, decision === 'pending' ? null : at);
+match('m-applied', 'alice', 'Data Analyst <script>', 'approved');
+match('m-emailed', 'alice', 'Junior Analyst', 'approved');
+match('m-pending', 'alice', 'BI Analyst', 'pending');
+match('m-bob', 'bob', 'Bob Role', 'approved');
+insert(`INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_missing_json)
+  VALUES ('cv-1', 'alice', 'm-applied', 'a.pdf', 10, ?, 80, '["Tableau"]'), ('cv-2', 'alice', 'm-emailed', 'b.pdf', 10, ?, 60, '[]')`, at, at);
+insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, cv_version_id, submitted_on, follow_up_on)
+  VALUES ('a-1', 'm-applied', 'submitted', '', '', ?, ?, 'cv-1', ?, ?)`, at, at, today, today);
+sql.prepare("UPDATE applications SET status = 'interview', updated_at = ?, first_interview_at = ? WHERE id = 'a-1'").run(at, at);
+const work = (id, candidate, state) => insert(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, cv_id, delivery_day)
+  VALUES (?, ?, ?, '{"role":"Junior Analyst","company":"Synthetic Co"}', ?, '', 1, ?, ?, ?)`, id, candidate, id, state, at, id === 'm-emailed' ? 'cv-2' : null, today);
+work('m-emailed', 'alice', 'emailed');
+insert("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject) VALUES ('m-emailed', 'p1', 'recruiter-reply', ?, 'Re: application')", at);
+insert("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject) VALUES ('m-emailed', 'p2', 'receipt', ?, 'Thanks')", at);
+
+// 6. Progress timeline per application for the customer.
+const progress = await call('/api/progress', { headers: alice });
+const byId = Object.fromEntries(progress.applications.map((item) => [item.id, item]));
+assert.deepEqual(Object.keys(byId).sort(), ['m-applied', 'm-emailed', 'm-pending']);
+assert.equal(byId['m-applied'].stage, 'interview');
+assert.deepEqual(byId['m-applied'].timeline.map((item) => item.stage), ['shortlisted', 'approved', 'submitted', 'interview']);
+assert.equal(byId['m-applied'].atsScore, 80);
+assert.deepEqual(byId['m-applied'].atsMissing, ['Tableau']);
+assert.deepEqual(byId['m-emailed'].timeline.map((item) => item.stage), ['shortlisted', 'approved', 'submitted', 'reply']);
+assert.equal(byId['m-emailed'].atsScore, 60);
+assert.equal(byId['m-pending'].stage, 'shortlisted');
+assert.equal((await call('/api/progress', { headers: bob })).applications.length, 1);
+console.log('Passed progress timeline: shortlisted, approved, submitted, reply and interview stages, per-application keyword match, customer isolation.');
+
+// 3. Deliverables: visible to the customer, editable only by the founder.
+assert.deepEqual((await call('/api/deliverables', { headers: alice })).deliverables.map((item) => item.status), ['not_started', 'not_started', 'not_started', 'not_started']);
+const change = { service: 'cv', status: 'in_progress', note: 'First draft with you on Friday', fileUrl: '' };
+await call('/api/staff/candidates/alice/deliverables', { method: 'PUT', data: change }, 401);
+await call('/api/staff/candidates/alice/deliverables', { method: 'PUT', data: change, headers: alice }, 403);
+await call('/api/staff/candidates/alice/deliverables', { method: 'PUT', data: change, headers: bookingStaff }, 403);
+await call('/api/staff/candidates/alice/deliverables', { method: 'PUT', data: { ...change, status: 'done' }, headers: owner }, 422);
+await call('/api/staff/candidates/alice/deliverables', { method: 'PUT', data: { ...change, fileUrl: 'http://insecure.example' }, headers: owner }, 422);
+await call('/api/staff/candidates/nobody/deliverables', { method: 'PUT', data: change, headers: owner }, 404);
+await call('/api/staff/candidates/alice/deliverables', { method: 'PUT', data: change, headers: owner });
+await call('/api/staff/candidates/alice/deliverables', { method: 'PUT', data: { service: 'linkedin', status: 'delivered', note: 'Headline and About rewritten', fileUrl: 'https://drive.example/linkedin' }, headers: owner });
+const delivered = (await call('/api/deliverables', { headers: alice })).deliverables;
+assert.deepEqual(delivered.slice(0, 2).map((item) => [item.service, item.status, item.note]), [['cv', 'in_progress', 'First draft with you on Friday'], ['linkedin', 'delivered', 'Headline and About rewritten']]);
+assert.equal(delivered[1].fileUrl, 'https://drive.example/linkedin');
+assert.equal((await call('/api/deliverables', { headers: bob })).deliverables[0].status, 'not_started');
+assert.ok(sql.prepare("SELECT 1 FROM staff_activity WHERE subject_id = 'alice' AND action LIKE 'Updated CV Rewrite%'").get());
+console.log('Passed deliverables: founder-only edits with audit, status and link validation, customer read-only view and isolation.');
+
+// 4. Self-declared permission and days left. Older clients that omit the fields keep them.
+const preferences = { roleFamily: 'Data', seniority: 'entry', minimumAnnualPay: null, currency: '', keywords: '', weeklyGoal: 5 };
+await call('/api/search-preferences', { method: 'PUT', data: { ...preferences, permissionType: 'Tourist' }, headers: alice }, 422);
+await call('/api/search-preferences', { method: 'PUT', data: { ...preferences, permissionType: 'Stamp 1G', permissionEnd: '2027-02-30' }, headers: alice }, 422);
+const end = new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10);
+await call('/api/search-preferences', { method: 'PUT', data: { ...preferences, permissionType: 'Stamp 1G', permissionEnd: end }, headers: alice });
+await call('/api/search-preferences', { method: 'PUT', data: preferences, headers: alice });
+const saved = (await call('/api/search-preferences', { headers: alice })).preferences;
+assert.deepEqual([saved.permissionType, saved.permissionEnd], ['Stamp 1G', end]);
+const permission = (await call('/api/progress', { headers: alice })).permission;
+assert.equal(permission.type, 'Stamp 1G');
+assert.ok(Math.abs(permission.daysLeft - 45) <= 1);
+assert.equal(services.permissionDaysLeft('2027-01-01', '2026-12-01'), 31);
+assert.equal(services.permissionDaysLeft(null, '2026-12-01'), null);
+const matching = await readFile(new URL('./application-service.mjs', import.meta.url), 'utf8');
+assert.match(matching, /p\.sponsorship === 'needs' && job\.sponsors !== true\) return 'Sponsorship is unconfirmed/);
+console.log('Passed permission dates: listed types only, valid end date, kept when omitted, days left in both views, existing sponsorship skip intact.');
+
+// 5. 1-on-1 sessions from the dashboard on the shared slot engine.
+await call('/api/sessions/slots', {}, 401);
+const days = (await call('/api/sessions/slots', { headers: alice })).days;
+assert.equal(days.length, 14);
+const slot = days.find((day) => day.slots.length).slots[0].startsAt;
+await call('/api/sessions', { method: 'POST', data: { startsAt: '2027-01-02T10:00:00.000Z' }, headers: alice }, 422);
+const booked = await call('/api/sessions', { method: 'POST', data: { startsAt: slot, note: 'CV questions' }, headers: alice }, 201);
+await call('/api/sessions', { method: 'POST', data: { startsAt: days.find((day) => day.slots.length > 1).slots[1].startsAt }, headers: alice }, 409);
+await call('/api/sessions', { method: 'POST', data: { startsAt: slot }, headers: bob }, 409);
+await call('/api/intro-call', { method: 'POST', data: { name: 'Visitor', email: 'visitor@example.com', startsAt: slot, consent: true } }, 409);
+assert.equal((await call('/api/sessions', { headers: alice })).sessions[0].id, booked.id);
+assert.equal((await call('/api/sessions', { headers: bob })).sessions.length, 0);
+const claim = await call('/api/booking-mail/claim', { method: 'POST', data: { version: 2 }, secret: env.GRADHARBOUR_BOOKING_MAIL_KEY });
+const sessionMail = claim.messages.filter((item) => item.enquiryKind === 'follow-up');
+assert.deepEqual(sessionMail.map((item) => item.kind).sort(), ['customer', 'staff']);
+assert.ok(sessionMail.every((item) => item.startsAt === slot));
+const script = await readFile(new URL('../docs/booking-mail.gs', import.meta.url), 'utf8');
+assert.match(script, /mail\.enquiryKind === 'follow-up'/);
+console.log('Passed 1-on-1 sessions: signed-in only, offered times only, one open session, shared double-booking refusal and the existing booking mail queue.');
+
+// 6. Founder view across customers: behind reasons and today's actions, owner only.
+await call('/api/staff/progress', { headers: bookingStaff }, 403);
+await call('/api/staff/progress', { headers: alice }, 403);
+const founder = await call('/api/staff/progress', { headers: owner });
+const aliceRow = founder.customers.find((row) => row.id === 'alice');
+assert.equal(aliceRow.appliedThisWeek, 2);
+assert.equal(aliceRow.atsAverage, 70);
+assert.equal(aliceRow.deliverablesOpen, 1);
+assert.ok(aliceRow.behind.some((reason) => reason.startsWith('Below weekly goal (2 of 5)')));
+assert.ok(aliceRow.behind.some((reason) => reason === '1 job waiting for the customer'));
+assert.ok(aliceRow.behind.some((reason) => /^Permission ends in 4[456] days \(self-declared\)$/.test(reason)));
+assert.ok(founder.actions.some((action) => action.startsWith('Follow up Data Analyst <script> at Synthetic Co')));
+assert.ok(founder.actions.includes('Finish CV Rewrite for alice@example.com'));
+assert.equal((await call('/api/staff/candidates/alice/progress', { headers: owner })).applications.length, 3);
+await call('/api/staff/candidates/alice/progress', { headers: bookingStaff }, 403);
+console.log('Passed founder progress: owner only, weekly goal, waiting reviews, permission dates, follow-ups and open deliverables.');
+
+// 7. Weekly summary page and the gated email copy.
+const page = await request('/api/report/weekly', { headers: alice });
+assert.equal(page.status, 200);
+assert.equal(page.headers.get('Cache-Control'), 'private, no-store');
+const html = await page.text();
+assert.match(html, /Applications submitted<\/th><td>2</);
+assert.match(html, /Interviews<\/th><td>1</);
+assert.match(html, /Average CV keyword match<\/th><td>70%</);
+assert.match(html, /Review 1 suggested job in your dashboard/);
+assert.match(html, /We are working on your CV Rewrite/);
+assert.match(html, /Your next session is/);
+assert.doesNotMatch(html, /<script>/);
+assert.doesNotMatch(html, /guarantee|automated|bot\b/i);
+assert.equal((await request('/api/report/weekly')).status, 401);
+assert.equal((await request('/api/staff/candidates/alice/weekly', { headers: bookingStaff })).status, 403);
+assert.match(await (await request('/api/staff/candidates/alice/weekly', { headers: owner })).text(), /Applications submitted<\/th><td>2</);
+const updates = runInNewContext(await readFile(new URL('./job-updates.mjs', import.meta.url), 'utf8') + '\n;({ jobMailCopy });', {});
+const plain = { kind: 'weekly', payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [] }) };
+const [, without] = updates.jobMailCopy(plain, origin);
+assert.doesNotMatch(without, /keyword match/);
+const enriched = { ...plain, payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [], summary: { interviews: 1, atsAverage: 70, nextSteps: ['Review 1 suggested job in your dashboard.'] } }) };
+const [, withSummary] = updates.jobMailCopy(enriched, origin);
+assert.match(withSummary, /Interviews this week: 1\. Average CV keyword match: 70%\./);
+assert.match(withSummary, /- Review 1 suggested job/);
+const jobs = await readFile(new URL('./application-jobs.mjs', import.meta.url), 'utf8');
+assert.match(jobs, /jobScheduleCustomerUpdates\(db,pilot\?\.candidate,env\.GRADHARBOUR_WEEKLY_SUMMARY_ENABLED==='true'\)/);
+console.log('Passed weekly summary: counts, keyword average, interviews, next steps, escaping, sign-in, owner view and the email addition gated off by default.');

@@ -1,0 +1,170 @@
+const ACCOUNT_SIGN_IN = '/auth/sign-in';
+const ACCOUNT_CALLBACK = '/auth/google/callback';
+const ACCOUNT_SIGN_OUT = '/api/auth/sign-out';
+const ACCOUNT_STATE_COOKIE = '__Host-gh_login';
+const ACCOUNT_SESSION_COOKIE = '__Host-gh_session';
+const ACCOUNT_GOOGLE_KEYS = 'https://www.googleapis.com/oauth2/v3/certs';
+const ACCOUNT_DESTINATIONS = {customer:'/dashboard.html#profile',staff:'/staff.html'};
+const ACCOUNT_LOGIN_MINUTES = 10;
+const ACCOUNT_SESSION_MINUTES = 12 * 60;
+
+function usesDirectAccountSignIn(env) {
+  return env.GRADHARBOUR_ACCOUNT_SIGN_IN === 'google';
+}
+
+function accountSignInSettings(env,url) {
+  const client=env.GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_ID;
+  const secret=env.GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_SECRET;
+  return url.protocol==='https:' && url.origin===env.GRADHARBOUR_ACCOUNT_ORIGIN &&
+    typeof client==='string' && client.length>0 && typeof secret==='string' && secret.length>0 ? {client,secret} : null;
+}
+
+function accountCookie(name,value,age) {
+  return name+'='+value+'; Path=/; Max-Age='+age+'; Secure; HttpOnly; SameSite=Lax';
+}
+
+function accountCookieToken(request,name) {
+  for (const pair of (request.headers.get('Cookie')||'').split(';')) {
+    const [key,value]=pair.trim().split('=');
+    if (key===name && /^[\w-]{43}$/.test(value||'')) return value;
+  }
+  return null;
+}
+
+function accountRandomToken() {
+  return jobBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+function accountRedirect(url,cookies=[]) {
+  const headers=new Headers({location:url,'cache-control':'no-store','referrer-policy':'no-referrer'});
+  for (const cookie of cookies) headers.append('set-cookie',cookie);
+  return new Response(null,{status:303,headers});
+}
+
+function accountSignInIssue(message,status=503) {
+  return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GradHarbour sign-in</title><link rel="stylesheet" href="/portal.css"><main><h1>GradHarbour sign-in</h1><p>'+message+'</p><p><a href="/auth/sign-in">Try signing in again</a></p><p><a href="/">Return to GradHarbour</a></p></main></html>',
+    {status,headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff'}});
+}
+
+async function accountUser(request,env,url) {
+  if (!usesDirectAccountSignIn(env)) return getUser(request,env);
+  if (!accountSignInSettings(env,url)) return null;
+  const token=accountCookieToken(request,ACCOUNT_SESSION_COOKIE);
+  if (!token) return null;
+  const session=await stmt(env.DB,'SELECT account_id,email,name FROM account_sessions WHERE token_hash=? AND expires_at>?',
+    await serviceHex(jobEncoder.encode(token)),now()).first();
+  if (!session) return null;
+  const identity=accountIdentity(env,session.account_id,session.email,session.name);
+  return await accountPilotAccess(env,identity) ? identity : null;
+}
+
+async function accountPilotAccess(env,identity) {
+  if (!controlledPilotMode(env)) return true;
+  const pilot=controlledPilot(env);
+  return Boolean(pilot && !isRetiredOperator(env,identity.email) &&
+    (pilot.candidate===identity.email || identity.isOwner || (await pilotNoticeFounders(env,pilot)).includes(identity.email)));
+}
+
+async function accountGoogleIdentity(idToken,client,nonce) {
+  if (typeof idToken!=='string' || idToken.length>8192) throw new Error('Google ID token is unavailable');
+  const segments=idToken.split('.');
+  if (segments.length!==3 || segments.some(segment=>!(/^[\w-]+$/).test(segment))) throw new Error('Invalid Google ID token');
+  const [signatureHeader,claimsSegment,signature]=segments;
+  const header=JSON.parse(jobDecoder.decode(jobUnbase64(signatureHeader)));
+  if (header.alg!=='RS256' || typeof header.kid!=='string' || header.kid.length>120) throw new Error('Invalid Google signing key');
+  const keySet=await jobGoogleJson(ACCOUNT_GOOGLE_KEYS);
+  const jwk=keySet.keys.find(key=>key.kid===header.kid && key.kty==='RSA' && key.alg==='RS256' && key.use==='sig');
+  if (!jwk) throw new Error('Google signing key is not available');
+  const algorithm={name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'};
+  const key=await crypto.subtle.importKey('jwk',jwk,algorithm,false,['verify']);
+  const valid=await crypto.subtle.verify(algorithm,key,jobUnbase64(signature),jobEncoder.encode(signatureHeader+'.'+claimsSegment));
+  if (!valid) throw new Error('Google ID token signature is invalid');
+  const claims=JSON.parse(jobDecoder.decode(jobUnbase64(claimsSegment)));
+  const second=Math.floor(Date.now()/1000);
+  const email=cleanEmail(claims.email);
+  const authoritativeEmail=email && (email.endsWith('@gmail.com') || cleanEmail('account@'+claims.hd)?.split('@')[1]===email.split('@')[1]);
+  if (!['accounts.google.com','https://accounts.google.com'].includes(claims.iss) ||
+    claims.aud!==client || (claims.azp!==undefined && claims.azp!==client) || claims.nonce!==nonce ||
+    !Number.isSafeInteger(claims.exp) || claims.exp<=second || !Number.isSafeInteger(claims.iat) ||
+    claims.iat>second+60 || claims.iat<second-ACCOUNT_LOGIN_MINUTES*60 || claims.email_verified!==true || !authoritativeEmail ||
+    typeof claims.sub!=='string' || !claims.sub || claims.sub.length>255) throw new Error('Google identity could not be verified');
+  return {id:'google:'+await serviceHex(jobEncoder.encode(claims.sub)),email,
+    name:typeof claims.name==='string' ? claims.name.trim().slice(0,120) || email : email};
+}
+
+async function accountStartSignIn(env,url,destination,settings) {
+  const state=accountRandomToken();
+  const verifier=accountRandomToken();
+  const nonce=accountRandomToken();
+  await batch(env.DB,[
+    stmt(env.DB,'DELETE FROM account_login_attempts WHERE expires_at<=?',now()),
+    stmt(env.DB,'INSERT INTO account_login_attempts VALUES (?,?,?,?,?)',await serviceHex(jobEncoder.encode(state)),verifier,nonce,destination,serviceFuture(ACCOUNT_LOGIN_MINUTES)),
+  ]);
+  const google=new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  google.search=new URLSearchParams({client_id:settings.client,redirect_uri:url.origin+ACCOUNT_CALLBACK,
+    response_type:'code',scope:'openid email profile',prompt:'select_account',state,nonce,
+    code_challenge_method:'S256',code_challenge:jobBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256',jobEncoder.encode(verifier))))});
+  return accountRedirect(google.href,[accountCookie(ACCOUNT_STATE_COOKIE,state,ACCOUNT_LOGIN_MINUTES*60)]);
+}
+
+async function accountFinishSignIn(request,env,url,settings) {
+  const state=url.searchParams.get('state');
+  const code=url.searchParams.get('code');
+  if (!state || state!==accountCookieToken(request,ACCOUNT_STATE_COOKIE) || !code || code.length>2000)
+    return accountSignInIssue('This sign-in attempt expired or was cancelled. Start again from GradHarbour.',400);
+  const [selection]=await batch(env.DB,[stmt(env.DB,'DELETE FROM account_login_attempts WHERE state_hash=? AND expires_at>? RETURNING verifier,nonce,destination',
+    await serviceHex(jobEncoder.encode(state)),now())]);
+  const attempt=selection.results[0];
+  if (!attempt) return accountSignInIssue('This sign-in attempt expired. Start again from GradHarbour.',400);
+  let user;
+  let phase='token-exchange';
+  try {
+    const token=await jobGoogleJson(JOB_GOOGLE_TOKEN,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({
+      grant_type:'authorization_code',code,code_verifier:attempt.verifier,redirect_uri:url.origin+ACCOUNT_CALLBACK,
+      client_id:settings.client,client_secret:settings.secret,
+    })});
+    phase='id-token-verification';
+    user=await accountGoogleIdentity(token.id_token,settings.client,attempt.nonce);
+  } catch (error) {
+    const status=Number.isInteger(error?.status) ? error.status : null;
+    const reason=error?.oauthCode || (error?.name==='TimeoutError' ? 'timeout' : null);
+    console.warn('Google account sign-in rejected', {phase,status,reason});
+    return accountSignInIssue('GradHarbour could not verify this Google sign-in. Try again with your Gmail or Google Workspace account.',403);
+  }
+  if (!await accountPilotAccess(env,accountIdentity(env,user.id,user.email,user.name)))
+    return accountSignInIssue('This account has no access to the private GradHarbour pilot.',403);
+  const session=accountRandomToken();
+  const previous=accountCookieToken(request,ACCOUNT_SESSION_COOKIE);
+  await batch(env.DB,[
+    stmt(env.DB,'DELETE FROM account_sessions WHERE expires_at<=? OR token_hash=?',now(),previous ? await serviceHex(jobEncoder.encode(previous)) : ''),
+    stmt(env.DB,'INSERT INTO account_sessions VALUES (?,?,?,?,?)',await serviceHex(jobEncoder.encode(session)),user.id,user.email,user.name,serviceFuture(ACCOUNT_SESSION_MINUTES)),
+  ]);
+  await trackSignIn(env,await canonicalUser(env,accountIdentity(env,user.id,user.email,user.name)),'google');
+  return accountRedirect(url.origin+attempt.destination,[accountCookie(ACCOUNT_STATE_COOKIE,'',0),accountCookie(ACCOUNT_SESSION_COOKIE,session,ACCOUNT_SESSION_MINUTES*60)]);
+}
+
+async function accountAuthRoute(request,env,url) {
+  const destination=url.searchParams.get('area')==='staff' ? ACCOUNT_DESTINATIONS.staff : ACCOUNT_DESTINATIONS.customer;
+  if (url.pathname===ACCOUNT_SIGN_OUT) {
+    if (request.method!=='POST') fail(405,'Use POST to sign out.');
+    checkOrigin(request);
+    if (!usesDirectAccountSignIn(env)) {
+      await trackSignIn(env,await canonicalUser(env,getUser(request,env)),'platform','Signed out');
+      return accountRedirect('/signout-with-chatgpt?return_to='+encodeURIComponent('/?signed_out=1'));
+    }
+    const session=accountCookieToken(request,ACCOUNT_SESSION_COOKIE);
+    if (session && accountSignInSettings(env,url)) {
+      const [ended]=await batch(env.DB,[stmt(env.DB,'DELETE FROM account_sessions WHERE token_hash=? RETURNING account_id,email,name',await serviceHex(jobEncoder.encode(session)))]);
+      const row=ended.results?.[0];
+      if (row) await trackSignIn(env,await canonicalUser(env,accountIdentity(env,row.account_id,row.email,row.name)),'google','Signed out');
+    }
+    return accountRedirect('/?signed_out=1',[accountCookie(ACCOUNT_SESSION_COOKIE,'',0),accountCookie(ACCOUNT_STATE_COOKIE,'',0)]);
+  }
+  if (request.method!=='GET') fail(405,'Use GET to sign in.');
+  if (!usesDirectAccountSignIn(env)) return url.pathname===ACCOUNT_SIGN_IN ?
+    accountRedirect('/signin-with-chatgpt?return_to='+encodeURIComponent(destination)) : accountSignInIssue('GradHarbour sign-in is waiting for setup.');
+  const settings=accountSignInSettings(env,url);
+  if (!settings) return accountSignInIssue('GradHarbour sign-in is waiting for setup.');
+  if (url.pathname===ACCOUNT_SIGN_IN) return accountStartSignIn(env,url,destination,settings);
+  return accountFinishSignIn(request,env,url,settings);
+}

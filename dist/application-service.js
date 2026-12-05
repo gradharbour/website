@@ -7,11 +7,15 @@ let cvId = '';
 let loadedMode;
 let proposedFacts='';
 let savedFacts='';
+let draftAt='';
+let step=0;
+const sections=[...form.querySelectorAll('[data-application-step]')];
 const mailboxState=byId('application-mailbox-state');
 const settings = ['name','roles','locations','workRight','facts','skills','experience','exclusions','answers','minimumPay','sponsorship','authorised','mail','industries','commute','availability','workModes','seniority','employmentTypes','programmeTypes','linkedin','dailyLimit'];
 
 async function loadService(fill = false) {
-  const [overview,mail] = await Promise.all([api('/api/application-service'),api('/api/application-service/mailbox')]);
+  const [overview,mail,draftResponse] = await Promise.all([api('/api/application-service'),api('/api/application-service/mailbox'),api('/api/application-service/draft')]);
+  draftAt=draftResponse.draft?.updatedAt||'';
   mailboxState.textContent=mail.mailbox?.connected ? 'Connected: '+mail.mailbox.address : mail.available ? 'No mailbox connected. Documents can be prepared while email submission waits.' : 'Google mailbox connectivity is waiting for setup.';
   byId('application-mailbox-connect').hidden=!mail.available || Boolean(mail.mailbox?.connected);
   byId('application-mailbox-disconnect').hidden=!mail.mailbox?.connected;
@@ -19,9 +23,11 @@ async function loadService(fill = false) {
   revision = permission?.revision || 0;
   cvId = cv?.id || '';
   savedFacts=permission?.profile?.facts || '';
-  if (fill && permission?.profile) {
-    for (const key of settings) if (permission.profile[key] != null) form.elements[key].value = permission.profile[key];
-  }
+  const saved=draftResponse.draft?.profile || permission?.profile;
+  if (fill) form.elements.availabilityReplies.checked=saved?.availabilityReplies===true;
+  if (fill && saved) for (const key of settings) if (saved[key] != null) form.elements[key].value=saved[key];
+  showNextAction(overview,mail);
+  if (draftResponse.draft && fill) tell(feedback,'Saved draft restored. Confirm it when you are ready.');
   loadedMode = permission?.mode || 'paused';
   byId('application-permission-state').textContent = deletion ? 'Deletion requested. Applications are paused.' :
     (loadedMode === 'active' ? (permission.cvId === cvId ? 'Permission is active.' : 'Confirm your replacement CV before applications resume.') :
@@ -32,17 +38,26 @@ async function loadService(fill = false) {
   for (const row of work) {
     const item = node('li');
     const state=row.applicationStatus || row.state;
-    const labels={emailed:'Application email sent',submitted:'Confirmed submission',matched:'Matched',checking:'Checking receipt',action:'Action needed',skipped:'Skipped',issue:'Needs review'};
+    const labels={emailed:'Application email sent',submitted:'Confirmed submission',matched:'Suitable match',checking:'Checking receipt',action:'Needs your answer',skipped:'Skipped',issue:'Needs review'};
     item.append(node('strong', row.role + ' at ' + row.company), node('p', (labels[state] || state) + ' · ' + row.reason));
-    item.append(node('p', [row.source,row.deliveryMethod==='gmail'?'Email':row.deliveryMethod==='provider'?'Employer integration':'',row.updatedAt?.slice(0,10)].filter(Boolean).join(' · ')));
+    item.append(node('p', [row.source,row.deliveryMethod==='gmail'?'Email':row.deliveryMethod==='provider'?'Employer integration':'',row.sentAt?'Sent '+new Date(row.sentAt).toLocaleString('en-IE'):''].filter(Boolean).join(' · ')));
     addLink(item, 'View vacancy', row.url, { external:true });
     if (row.actionUrl) addLink(item, 'Complete employer step', row.actionUrl, { external:true });
     if (row.cvId) addLink(item, ['submitted','emailed'].includes(row.state) ? 'Download the CV sent' : 'Download tailored CV', '/api/cv/' + encodeURIComponent(row.cvId));
     if (row.hasCover) addLink(item, 'Download cover letter', '/api/application-service/' + encodeURIComponent(row.id) + '/cover');
-    if (row.confirmation) item.append(node('p', 'Confirmation: ' + row.confirmation));
+    if (row.confirmation) item.append(node('p','Confirmation: '+row.confirmation+(row.confirmedAt?' · '+new Date(row.confirmedAt).toLocaleString('en-IE'):'')));
+    if(row.interview) {
+      item.append(node('p',(row.pilotBoard?'Simulated ':'')+row.interview.category.replaceAll('-',' ')+' · '+new Date(row.interview.received_at).toLocaleString('en-IE')));
+      if(row.interview.meeting_json) {
+        const meeting=JSON.parse(row.interview.meeting_json);
+        item.append(node('p',new Intl.DateTimeFormat('en-IE',{dateStyle:'medium',timeStyle:'short',timeZone:meeting.timeZone}).format(new Date(meeting.start))+' ('+meeting.timeZone+')'));
+        addLink(item,'Download calendar entry','/api/application-service/'+encodeURIComponent(row.id)+'/interview.ics');
+      }
+    }
     if(row.applicationStatus==='interview') addLink(item,'Download interview preparation','/api/application-service/'+encodeURIComponent(row.id)+'/interview-prep');
-    if (row.deliveryThread && mail.mailbox?.address) {
-      const thread='https://mail.google.com/mail/u/?authuser='+encodeURIComponent(mail.mailbox.address)+'#all/'+encodeURIComponent(row.deliveryThread);
+    const threadId=row.interview?.source_thread || row.deliveryThread;
+    if (threadId && mail.mailbox?.address) {
+      const thread='https://mail.google.com/mail/u/?authuser='+encodeURIComponent(mail.mailbox.address)+'#all/'+encodeURIComponent(threadId);
       addLink(item,'Open employer conversation',thread,{external:true});
     }
     const actions=node('div',null,'portal-actions');
@@ -64,21 +79,99 @@ async function loadService(fill = false) {
   if (!list.children.length) list.append(node('li','No vacancies processed yet.'));
 }
 
+function showNextAction(overview,mail) {
+  const {permission,cv,deletion,work}=overview;
+  const interview=work.filter(row=>row.applicationStatus==='interview' && row.interview?.category!=='interview-cancelled')
+    .map(row=>({row,meeting:row.interview?.meeting_json?JSON.parse(row.interview.meeting_json):null}))
+    .sort((a,b)=>(a.meeting?.deadline||'9999').localeCompare(b.meeting?.deadline||'9999'))[0];
+  const needsAnswer=work.find(row=>row.state==='action');
+  let message='Searching for roles that match your preferences.';
+  let link;
+  if (deletion) message='Your deletion request is in the Operations queue.';
+  else if (interview) {
+    const due=interview.meeting?.deadline;
+    message=(interview.row.pilotBoard?'Simulated interview':'Interview reply')+(due?' due '+new Intl.DateTimeFormat('en-IE',{dateStyle:'full',timeZone:interview.meeting.timeZone}).format(new Date(due)):' needs your attention')+' for '+interview.row.role+' at '+interview.row.company+'.';
+    link=['See the interview','#applications'];
+  } else if (!cv?.id) { message='Upload your PDF CV.';link=['Open My CVs','#cv']; }
+  else if (!permission || permission.cvId!==cv.id) { message='Review your CV facts and confirm your application permission.';link=['Open Profile','#profile']; }
+  else if (needsAnswer) {
+    message='Needs your answer for '+needsAnswer.role+' at '+needsAnswer.company+'.';
+    link=['See the application','#applications'];
+  } else if (permission.mode!=='active') { message='Applications are '+(permission.mode==='withdrawn'?'withdrawn':'paused')+'. Confirm your permission when you are ready to resume.'; }
+  else if (!mail.mailbox?.connected && mail.available) { message='Connect your dedicated job-search Gmail. We can still prepare documents while sending waits.';link=['Connect in Profile','#profile']; }
+  else if (!mail.mailbox?.connected || !overview.connected || !overview.runnerRecent || !overview.submissionsEnabled) {
+    message='Your profile is saved. GradHarbour is setting up application delivery.';
+  } else if (overview.pilotMember) message='Your pilot setup is complete. Test applications go to the GradHarbour test inbox.';
+  for (const id of ['application-next-action','overview-next-action']) {
+    const element=byId(id);
+    element.textContent=message;
+    if (link) {
+      element.append(document.createTextNode(' '));
+      addLink(element,...link);
+    }
+  }
+}
+
+byId('linkedin-copy-request').addEventListener('click',async event=>{
+  const button=event.currentTarget;
+  button.disabled=true;
+  try {
+    const copy=await api('/api/application-service/linkedin-copy');
+    byId('linkedin-copy-headline').value=copy.headline;
+    byId('linkedin-copy-about').value=copy.about;
+    byId('linkedin-copy-steps').textContent=copy.steps;
+    byId('linkedin-copy-result').hidden=false;
+  } catch (error) { tell(feedback,error.message,true); }
+  finally { button.disabled=false; }
+});
+
 function refresh(fill) {
   return loadService(fill).catch(error=>tell(feedback,error.message,true));
 }
 
+function showStep(value) {
+  step=value;
+  sections.forEach((section,i)=>section.hidden=i!==step);
+  byId('application-step-status').textContent='Step '+(step+1)+' of '+sections.length+' · '+sections[step].querySelector('legend').textContent;
+  byId('application-step-back').hidden=step===0;
+  byId('application-step-next').hidden=step===sections.length-1;
+  form.querySelector('button[type=submit]').hidden=step!==sections.length-1;
+}
+function invalidIn(section) {
+  return [...section.querySelectorAll('input,textarea,select')].find(input=>!input.checkValidity());
+}
+byId('application-step-next').addEventListener('click',()=>{
+  const invalid=invalidIn(sections[step]);
+  if(invalid) {invalid.reportValidity();return;}
+  showStep(step+1);
+  sections[step].querySelector('input,textarea,select')?.focus();
+});
+byId('application-step-back').addEventListener('click',()=>showStep(step-1));
+byId('application-draft-save').addEventListener('click',async event=>{
+  const button=event.currentTarget;
+  button.disabled=true;
+  try {
+    const {updatedAt}=await api('/api/application-service/draft',{method:'PUT',data:{...Object.fromEntries(new FormData(form)),previous:draftAt,availabilityReplies:form.elements.availabilityReplies.checked}});
+    draftAt=updatedAt;
+    tell(feedback,'Progress saved. Your application permission has not changed.');
+  } catch(error) {tell(feedback,error.message,true);} finally {button.disabled=false;}
+});
+showStep(0);
 form.addEventListener('submit', event => {
   event.preventDefault();
+  for(const [index,section] of sections.entries()) {
+    const invalid=invalidIn(section);
+    if(invalid) { showStep(index); invalid.reportValidity(); return; }
+  }
   run(form,feedback,async () => {
     const { cv } = await api('/api/cv');
     const data = Object.fromEntries(new FormData(form));
     await api('/api/application-service',{method:'PUT',data:{...data,revision,cvId:cv?.id,mode:'active',
       consent:'gradharbour-delegated-v1',confirmed:form.elements.confirmed.checked,
-      tailor:form.elements.tailor.checked,apply:form.elements.apply.checked}});
+      tailor:form.elements.tailor.checked,apply:form.elements.apply.checked,availabilityReplies:form.elements.availabilityReplies.checked}});
     form.elements.confirmed.checked = form.elements.tailor.checked = form.elements.apply.checked = false;
     await loadService();
-    tell(feedback,'Your confirmed profile and permission have been saved.');
+    tell(feedback,'Your confirmed profile and permission have been saved. Follow the next step shown above.');
   });
 });
 
@@ -111,7 +204,7 @@ byId('application-extract').addEventListener('click', async event => {
       byId('application-cv-diff').open=true;
       return;
     }
-    form.elements.facts.value=proposedFacts;
+    applyExtractedFacts();
     const firstLine=proposedFacts.split('\n')[0].trim();
     if (!form.elements.name.value && /^[\p{L} .'-]{3,70}$/u.test(firstLine)) form.elements.name.value=firstLine;
     form.elements.confirmed.checked = false;
@@ -130,8 +223,18 @@ byId('application-delete').addEventListener('click', async event => {
   } catch (error) { tell(feedback,error.message,true); } finally { button.disabled=false; }
 });
 
-byId('application-cv-use').addEventListener('click',()=>{
+function applyExtractedFacts() {
   form.elements.facts.value=proposedFacts;
+  const lines=proposedFacts.split('\n');
+  for(const [field,heading] of [['skills',/^(?:technical )?skills:?$/i],['experience',/^(?:professional )?(?:summary|profile):?$/i]]) {
+    if(form.elements[field].value) continue;
+    const index=lines.findIndex(line=>heading.test(line.trim()));
+    const next=lines[index+1]?.trim();
+    if(index>=0 && next && next.length<=(field==='skills'?1500:500) && next.includes(' ')) form.elements[field].value=next;
+  }
+}
+byId('application-cv-use').addEventListener('click',()=>{
+  applyExtractedFacts();
   form.elements.confirmed.checked=false;
   byId('application-cv-diff').hidden=true;
   tell(feedback,'The proposed text is in the editor. Review it before saving.');

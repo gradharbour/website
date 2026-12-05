@@ -34,9 +34,14 @@
     for (const button of controls) {
       button.hidden = false;
       button.addEventListener('click', () => {
-        chosen = root.dataset.theme === 'dark' ? 'light' : 'dark';
-        try { localStorage.setItem(key, chosen); } catch {}
-        applyTheme();
+        const flip = () => {
+          chosen = root.dataset.theme === 'dark' ? 'light' : 'dark';
+          try { localStorage.setItem(key, chosen); } catch {}
+          applyTheme();
+        };
+        // Light and dark cross-fade instead of flashing; instant where unsupported or with reduced motion.
+        if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(flip);
+        else flip();
       });
     }
   });

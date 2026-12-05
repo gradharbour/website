@@ -1,0 +1,118 @@
+# Agent link and activity log
+
+Apply Desk agents (Claude Code on a team computer, repo `03_ApplyDesk`) find jobs, tailor CVs with an ATS Hound score,
+apply on employer portals and track outcomes for each person. They sync every step to GradHarbour through
+`/api/agent/*` (server/agents.mjs). Every change by anyone is in the activity log with a tracking ID.
+
+## Data rules
+
+1. **One email, one person.** `candidates.email` is unique (case-insensitive, migration 0018). A second sign-in method
+   with the same verified email opens the existing person (`canonicalUser`), so data never splits across two ids.
+2. **One person per call.** Every agent call names the person by candidate id **and** email. A wrong pair, or a person
+   who does not exist, gets the same `404 No person with this candidate id and email.`
+3. **One agent per person per step.** Steps: `find` (matches), `tailor` (CVs), `apply` (applications), `track`
+   (outcomes). An agent must hold the step's lease for that person before it writes. Leases last 60 to 3600 seconds
+   (default 900) and can be renewed by the holder; an expired lease can be taken by any agent.
+4. **One record key, one write.** Every record has a 32-character lowercase hex key. Sending the same key again returns
+   the first result (`duplicate`) and changes nothing. A key used for another person or kind is refused.
+5. **One job, one match, one application, per person.** Links are compared by a canonical key: tracking parameters
+   removed (`utm_*`, `gh_src`, `lever-*`, `source`, `src`, `trid`, `trk`, `trkinfo`, `trackingid`, `refid`, `fbclid`,
+   `gclid`, `msclkid`, `mc_cid`, `mc_eid`, `_hsenc`, `_hsmi`), host case and `www.`, parameter order, trailing slash and
+   plain `#anchors` ignored. Parameters that can carry a job id (`gh_jid`, `id`, `jobId`, `ref`, ...) are kept. A job
+   the application engine is already handling for that person is refused.
+6. **The exact CV the person approved.** Each tailored CV is stored with the SHA-256 of its file and its ATS Hound
+   score. A new CV sends the job back to the person for approval. An application must send the SHA-256 of the CV it
+   used, and it must equal the approved version's hash.
+7. **Consent.** New work (`find`, `tailor`, `apply`) needs the person's application service on (`active`). Outcomes
+   (`track`) may still be synced while it is paused. Nothing is accepted for a person who withdrew or asked for
+   deletion. Deleting a person removes their agent records and leases and takes their identity out of the activity log.
+
+## Keys
+
+The owner creates a key in **Operations > Team > Apply Desk agents** (name: 2 to 40 of `a-z 0-9 -`, starting with a
+letter). The key (`gha_` + 43 characters) is shown once; only its SHA-256 is stored. Revoking stops it at once and
+frees its leases. Admins can see the list; only the owner creates or revokes.
+
+On the agent computer, keep the key outside every repo, in `%USERPROFILE%\.gradharbour\agent.env`:
+
+```
+GRADHARBOUR_URL=https://<site>
+GRADHARBOUR_AGENT_KEY=gha_...
+```
+
+Send it on every call as `Authorization: Bearer gha_...`. Agent routes need no browser origin and pass the pilot
+access gate (they check their own key).
+
+## Routes
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/agent/roster` | | `{weekStart, people:[{candidateId,email,name,weeklyGoal,appliedThisWeek}], leases:[{candidateId,stage,agent,expiresAt}]}`. Only people with the service on and no deletion request. |
+| `GET /api/agent/people/:candidateId` + header `X-Candidate-Email` | | `{person:{candidateId,email,name,mode,deleting}, profile, preferences, matches, applications}`. `matches` has the `approvals.json` shape plus `reviewCvSha256` and `reviewCvAtsScore`. For a person asking for deletion only `person` is returned. |
+| `POST /api/agent/leases` | `{candidateId,email,stage,seconds?}` | `{lease:{candidateId,stage,agent,acquiredAt,expiresAt}}`, or `409` naming the holder and expiry. |
+| `POST /api/agent/leases/release` | `{candidateId,email,stage}` | `{released:true}` (only your own lease is removed). |
+| `POST /api/agent/sync` | `{schema:"gradharbour.applydesk.push.v2", records:[...]}`, 1 to 50 records | `{schema, results:[{key,kind,state,id?,status?,error?}]}`, one result per record, in order. |
+| `PUT /api/agent/cv` | the PDF, with headers below | `201 {state:"created",id,sha256,atsScore}` or `200 {state:"duplicate",id}`. |
+
+`state` is `created`, `updated` (status), `duplicate` (already there: same key, or same job for that person) or
+`rejected` (with `status` and `error`; nothing was written). A rejected record can be sent again with the same key
+after the cause is fixed.
+
+### Records
+
+Every record: `key`, `kind`, `candidateId`, `email`, `url` (the job advert, https).
+
+| kind | lease | fields |
+| --- | --- | --- |
+| `match` | find | `company`, `role`, `location` (required), `notes` |
+| `application` | apply | `cvSha256` (required), `submittedOn` (YYYY-MM-DD, default today), `evidenceUrl` (https), `notes`, `followUpOn` |
+| `status` | track | `status` (`submitted`, `interview`, `offer`, `rejected`, `withdrawn`), `notes` (added under the existing notes with the date), `followUpOn` |
+
+### CV upload headers
+
+`Content-Type: application/pdf`, `X-Record-Key`, `X-Candidate-Id`, `X-Candidate-Email`, `X-Job-Url` (a job already
+synced as a match for that person), `X-Content-SHA256` (of the exact file), `X-ATS-Score` (ATS Hound overall, 0 to
+100), `X-Filename` (percent-encoded). Needs the `tailor` lease. Maximum 5 MB.
+
+### Record keys (Apply Desk)
+
+`sha256("v2|" + candidateId + "|" + kind + "|" + canonical link + extra)[:32]`, where extra is `|<cv sha256>` for a CV
+and `|<status>` for a status. Any stable 32-hex key works; these make re-runs land on the same keys.
+
+## Order of a sync
+
+1. Read the person's context (checks id + email, mode, approvals).
+2. Take the leases needed. Keep each lease shorter than the work and renew it for long runs.
+3. Push in order: matches, CVs, applications, statuses. Update the local tracker only from `created`, `updated` and
+   `duplicate` results.
+4. Release the leases.
+
+## Activity log
+
+Table `staff_activity` (migration 0019). One row per major change or sign-in: `tracking_id` (`T<yymmdd>-<8>`, UTC
+date), `actor_kind` (`customer`, `staff`, `agent`, `system`, `visitor`), actor id and email, action, subject,
+`candidate_id` (whose data) and `occurred_at` (UTC). Rows written before 0019 have ids like `T261201-L000002A`.
+
+- Customers: account opened, profile, job preferences, CV upload or delete, match approved or declined, support
+  message, session booked, application service settings, draft, mailbox, deletion request.
+- Team: every staff change (matches, applications, CVs, access, agent keys, messages, leads, deliverables, engine
+  switches, deletions) and CV downloads.
+- Agents: their matches, CVs, applications and status changes (actor `agent:<name>`).
+- Website: messages, bookings, fit checks, CV check requests, intro calls, early access sign-ups (no form content).
+- System (the platform's own jobs): `system:engine` logs applications the engine submits, emails it sends to an
+  employer, employer updates it reads and provider withdrawals; `system:mail` logs each email sent to a customer
+  (welcome, application emails, digests, the weekly update).
+- Sign-ins and sign-outs: with Google sign-in when they happen; with the hosting platform's sign-in the first visit in
+  12 hours counts as the sign-in. Staff rows show the role.
+
+Search it in **Operations > Team > Activity log** by tracking ID, email, action or id, filtered by who; 50 rows a page.
+`GET /api/staff/activity?q=&kind=&before=` (owner and admins).
+
+## Before deploying
+
+1. Duplicate emails must be merged first. This must return no rows:
+   `SELECT lower(email), COUNT(*) FROM candidates GROUP BY 1 HAVING COUNT(*) > 1;`
+   For each pair, keep the id that has the data, move rows from the other id, then delete it.
+2. Apply migrations 0017, 0018 and 0019 to D1, then deploy the worker.
+3. Weekly updates need the scheduler running and the mail sender configured; `GRADHARBOUR_WEEKLY_SUMMARY_ENABLED=true`
+   adds the ATS average, interviews and next steps.

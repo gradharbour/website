@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { runInNewContext } from 'node:vm';
+import worker from '../dist/server/index.js';
+
+// Synthetic checks for the funnel upgrades: step counts, CV check leads, quiz recovery, founder funnel and public page rules.
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', HIREBRIDGE_STAFF_EMAILS: 'bookings@example.com',
+  GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com' };
+const origin = 'https://gradharbour.example';
+const owner = { 'oai-authenticated-user-id': 'owner', 'oai-authenticated-user-email': 'owner@example.com' };
+const bookingStaff = { 'oai-authenticated-user-id': 'staff', 'oai-authenticated-user-email': 'bookings@example.com' };
+const alice = { 'oai-authenticated-user-id': 'alice', 'oai-authenticated-user-email': 'alice@example.com' };
+let ip = 10;
+async function request(path, { method = 'GET', data, headers = {} } = {}) {
+  return worker.fetch(new Request(origin + path, { method, headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++),
+    ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), env);
+}
+async function call(path, options = {}, status = 200) {
+  const response = await request(path, options);
+  const body = await response.json();
+  assert.equal(response.status, status, path + ' ' + JSON.stringify(body));
+  return body;
+}
+const at = Date.now();
+const iso = (offsetMs) => new Date(at + offsetMs).toISOString();
+const answers = { name: 'Synthetic Lead', email: 'lead@example.com', country: 'IE', visaType: 'Stamp 1G', permissionEnd: '2027-08-01',
+  graduationDate: '', targetRole: 'Data Analyst', blocker: 'no_replies', consent: true, utmSource: 'linkedin', utmMedium: 'social' };
+
+// 7. Anonymous step counts: totals only, own origin, listed events, rate limited per visitor.
+await call('/api/funnel-event', { method: 'POST', data: { event: 'quiz_start' }, headers: { origin: 'https://evil.example' } }, 403);
+await call('/api/funnel-event', { method: 'POST', data: { event: 'email=lead@example.com' } }, 422);
+for (let i = 0; i < 3; i++) assert.equal((await request('/api/funnel-event', { method: 'POST', data: { event: 'quiz_start', email: 'ignored@example.com' } })).status, 204);
+assert.equal((await request('/api/funnel-event', { method: 'POST', data: { event: 'quiz_complete' } })).status, 204);
+assert.equal((await request('/api/funnel-event', { method: 'POST', data: { event: 'cv_check' } })).status, 204);
+assert.deepEqual(sql.prepare('PRAGMA table_info(funnel_events)').all().map((column) => column.name), ['day', 'event', 'total']);
+assert.equal(sql.prepare("SELECT total FROM funnel_events WHERE event = 'quiz_start'").get().total, 3);
+const limited = [];
+for (let i = 0; i < 6; i++) {
+  limited.push((await worker.fetch(new Request(origin + '/api/funnel-event', { method: 'POST',
+    headers: { origin, 'content-type': 'application/json', 'CF-Connecting-IP': '198.51.100.7' }, body: JSON.stringify({ event: 'book_view' }) }), env)).status);
+}
+assert.deepEqual(limited, [204, 204, 204, 204, 204, 429]);
+console.log('Passed anonymous step counts: own origin, listed events only, totals without personal data, per-visitor rate limit.');
+
+// 2. CV checker results become a lead with the score; CV text is never accepted or stored.
+const cvLead = { name: 'CV Person', email: 'cv@example.com', country: 'IE', consent: true, score: 62,
+  fixes: ['Add your LinkedIn profile link.', 'Give start and end dates for every job and course.'] };
+assert.deepEqual(await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, website: 'x' } }, 201), { saved: true });
+await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, consent: false } }, 422);
+await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, score: 101 } }, 422);
+await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, fixes: Array(13).fill('x') } }, 422);
+await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, country: 'FR' } }, 422);
+await call('/api/cv-check-lead', { method: 'POST', data: cvLead, headers: { origin: 'https://evil.example' } }, 403);
+const saved = await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, cvText: 'SECRET CV BODY' } }, 201);
+const row = sql.prepare(`SELECT l.source, l.cv_score, l.blocker, l.recommended_service, l.consent_version, e.message
+  FROM funnel_leads l JOIN public_enquiries e ON e.id = l.enquiry_id WHERE l.id = ?`).get(saved.leadId);
+assert.deepEqual([row.source, row.cv_score, row.blocker, row.recommended_service, row.consent_version], ['cv-check', 62, 'resume', 'cv', 'cv-check-v1']);
+assert.match(row.message, /CV structure score 62 of 100/);
+assert.match(row.message, /- Add your LinkedIn profile link\./);
+assert.equal(JSON.stringify(sql.prepare('SELECT * FROM funnel_leads').all()).includes('SECRET CV BODY'), false);
+assert.equal(JSON.stringify(sql.prepare('SELECT * FROM public_enquiries').all()).includes('SECRET CV BODY'), false);
+assert.equal((await call('/api/staff/leads', { headers: owner })).leads.find((lead) => lead.id === saved.leadId).cvScore, 62);
+const page = (name) => readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
+assert.doesNotMatch(await page('cv-lead.js'), /readFile|arrayBuffer|FileReader|cv-paste-text/);
+console.log('Passed CV check leads: opt-in consent, score and fix list only, CV text never stored, founder lead list shows the score.');
+
+// 3. Quiz recovery: answers kept on the device; leads who did not book are flagged for follow-up after an hour.
+const quiz = await page('fit-check.js');
+assert.match(quiz, /localStorage\.setItem\(saveKey/);
+assert.match(quiz, /forget\(\);\s+count\('quiz_complete'\)/);
+assert.match(quiz, /body: JSON\.stringify\(\{ event \}\)/);
+const waiting = await call('/api/fit-check', { method: 'POST', data: answers }, 201);
+const booked = await call('/api/fit-check', { method: 'POST', data: { ...answers, email: 'booked@example.com', utmSource: '' } }, 201);
+const fresh = await call('/api/fit-check', { method: 'POST', data: { ...answers, email: 'fresh@example.com' } }, 201);
+sql.prepare('UPDATE funnel_leads SET created_at = ? WHERE id IN (?, ?)').run(iso(-2 * 3600000), waiting.leadId, booked.leadId);
+const slots = (await call('/api/intro-call/slots')).days.flatMap((day) => day.slots);
+await call('/api/intro-call', { method: 'POST', data: { name: 'Booked Lead', email: 'booked@example.com', startsAt: slots[0].startsAt, consent: true, leadId: booked.leadId } }, 201);
+await call('/api/staff/funnel', { headers: bookingStaff }, 403);
+await call('/api/staff/funnel', { headers: alice }, 403);
+let funnel = await call('/api/staff/funnel', { headers: owner });
+assert.deepEqual(funnel.followUps.filter((item) => item.reason === 'Booking not completed').map((item) => item.id), [waiting.leadId]);
+console.log('Passed fit check recovery: answers kept on the device and cleared on completion, booking-not-completed follow-ups after one hour.');
+
+// 7. Founder funnel: steps, sources, call outcomes and quote follow-ups.
+const step = (key) => funnel.steps.find((item) => item.key === key).total;
+assert.equal(step('quiz_start'), 3);
+assert.equal(step('quiz_complete'), 3);
+assert.equal(step('leads'), 4);
+assert.equal(step('calls'), 1);
+assert.deepEqual(funnel.sources.map((item) => [item.source, item.leads]).sort(), [['Direct or unknown', 2], ['linkedin', 2]]);
+const callId = sql.prepare("SELECT id FROM intro_calls WHERE email = 'booked@example.com'").get().id;
+await call('/api/staff/intro-calls/' + callId, { method: 'PATCH', data: { status: 'done' }, headers: owner }, 409);
+await call('/api/staff/intro-calls/' + callId, { method: 'PATCH', data: { status: 'booked' }, headers: owner }, 422);
+await call('/api/staff/intro-calls/' + callId, { method: 'PATCH', data: { status: 'done' }, headers: bookingStaff }, 403);
+sql.prepare('UPDATE intro_calls SET starts_at = ? WHERE id = ?').run(iso(-3600000), callId);
+assert.equal((await call('/api/staff/funnel', { headers: owner })).callsAwaitingOutcome[0].id, callId);
+await call('/api/staff/intro-calls/' + callId, { method: 'PATCH', data: { status: 'no_show' }, headers: owner });
+funnel = await call('/api/staff/funnel', { headers: owner });
+assert.ok(funnel.followUps.some((item) => item.reason === 'No-show' && item.email === 'booked@example.com'));
+await call('/api/staff/intro-calls/' + callId, { method: 'PATCH', data: { status: 'done' }, headers: owner });
+funnel = await call('/api/staff/funnel', { headers: owner });
+assert.equal(step('showed'), 1);
+assert.ok(!funnel.followUps.some((item) => item.reason === 'No-show'));
+await call('/api/staff/leads/' + fresh.leadId + '/quote', { method: 'POST', data: {}, headers: bookingStaff }, 403);
+assert.equal((await call('/api/staff/leads/' + fresh.leadId + '/quote', { method: 'POST', data: {}, headers: owner })).status, 'contacted');
+assert.ok(!(await call('/api/staff/funnel', { headers: owner })).followUps.some((item) => item.reason.startsWith('Quote')));
+sql.prepare('UPDATE funnel_leads SET quote_sent_at = ? WHERE id = ?').run(iso(-4 * 86400000), fresh.leadId);
+assert.ok((await call('/api/staff/funnel', { headers: owner })).followUps.some((item) => item.reason === 'Quote sent over 3 days ago' && item.id === fresh.leadId));
+sql.prepare("UPDATE funnel_leads SET status = 'converted' WHERE id = ?").run(fresh.leadId);
+funnel = await call('/api/staff/funnel', { headers: owner });
+assert.equal(step('customers'), 1);
+assert.ok(!funnel.followUps.some((item) => item.id === fresh.leadId));
+assert.ok(sql.prepare("SELECT 1 FROM staff_activity WHERE action = 'Quote sent'").get());
+console.log('Passed founder funnel: owner only, 30-day steps, leads by source, call outcomes, no-shows and quotes older than three days.');
+
+// 1, 4, 5, 6, 8. Public pages: one path, booking page, objections, proof without faking, page quality.
+for (const name of ['index.html', 'about.html', 'services.html', 'contact.html', 'book.html', '404.html', 'fit-check.html', 'book-call.html']) {
+  const html = await page(name);
+  assert.match(html, /class="button primary[^"]*" href="\/fit-check"[^>]*>Start fit check/, name);
+  for (const [, href, text] of html.matchAll(/class="button primary[^"]*" href="([^"]+)"[^>]*>([^<]+)/g)) {
+    assert.equal(href, '/fit-check', name + ' has a competing primary button: ' + text);
+  }
+  // One secondary action everywhere: the free intro call.
+  if (name !== 'book-call.html') assert.match(html, /href="\/book-call"[^>]*>Book free call/, name);
+  for (const [image] of html.matchAll(/<img[^>]*>/g)) assert.match(image, /width="\d+" height="\d+"/, name);
+  assert.match(html, /<title>[^<]*GradHarbour<\/title>/, name);
+  assert.match(html, /<meta name="description" content="[^"]{40,}">/, name);
+  if (name === '404.html') assert.match(html, /<meta name="robots" content="noindex">/);
+  else assert.match(html, /<link rel="canonical" href="https:\/\/[^"]+">/, name);
+  // His two existing honest lines about the application service stay; nothing new may say how applications are sent.
+  const added = html.replace('The automated application service is being prepared for Ireland.', '').replace('Automated applications are being piloted in Ireland.', '');
+  assert.doesNotMatch(added, /\bautomat|\bbots?\b/i, name);
+}
+for (const name of ['fit-check.html', 'book-call.html', 'sample-weekly-report.html']) assert.match(await page(name), /<meta property="og:title"/, name);
+const index = await page('index.html');
+const heroStart = index.indexOf('class="hero-copy');
+const hero = index.slice(heroStart, index.indexOf('</div>', index.indexOf('<div class="actions">', heroStart)));
+assert.equal([...hero.matchAll(/<a [^>]+>/g)].length, 2);
+// The sticky mobile button bar was removed on request (5 Dec 2026): each page keeps its own in-page buttons.
+for (const name of ['index.html', 'about.html', 'services.html', 'contact.html', 'privacy.html', '404.html']) assert.doesNotMatch(await page(name), /class="gh-sticky-cta"/, name);
+const bookPage = await page('book-call.html');
+const bookScript = await page('book-call.js');
+assert.match(bookPage, /id="call-soonest"/);
+assert.match(bookScript, /flatMap\(\(day\) => day\.slots\)\.slice\(0, 3\)/);
+assert.match(bookScript, /'https:\/\/wa\.me\/' \+ whatsapp/);
+assert.match(bookPage, /Before the call[\s\S]*On the call[\s\S]*href="\/services#ninety-days"/);
+assert.match(await page('services.html'), /id="ninety-days"/);
+for (const question of ['How much does it cost?', 'Can I cancel, and do you give refunds?', 'Is GradHarbour a real company I can trust?', 'What do you do with my data?', 'Do I approve each application?']) {
+  assert.ok(index.includes('<summary>' + question + '</summary>'), question);
+}
+assert.ok(index.includes('We cannot promise interviews, job offers, visa sponsorship or any other result. Hiring decisions are made by employers alone.'));
+assert.doesNotMatch(index, /job guarantee|we find you a job|placement/i);
+const config = runInNewContext(await page('funnel-config.js') + ';window.GH_FUNNEL', { window: {} });
+assert.equal(config.showPrices, false);
+assert.equal(config.foundingOffer.show, false);
+assert.equal(config.testimonials.length, 0);
+assert.equal(config.whatsappNumber, '');
+// Render the blocks with a tiny DOM: nothing appears until real entries are switched on.
+function fakeDocument() {
+  const make = (tag) => ({ tag, children: [], hidden: true, className: '', textContent: '',
+    append(...items) { this.children.push(...items); }, replaceChildren(...items) { this.children = items; } });
+  const elements = { 'founding-offer': make('div'), testimonials: make('div'), 'price-grid': make('div') };
+  return { elements, document: { getElementById: (id) => elements[id] || null, createElement: make } };
+}
+const pricing = await page('pricing.js');
+const render = (funnelConfig) => { const dom = fakeDocument(); runInNewContext(pricing, { window: { GH_FUNNEL: funnelConfig }, document: dom.document, Intl }); return dom.elements; };
+let blocks = render(config);
+assert.ok(blocks['founding-offer'].hidden && blocks.testimonials.hidden && blocks['price-grid'].children.length === 0);
+blocks = render({ ...config, testimonials: [{ quote: 'Clear help.', name: 'No permission date' }], foundingOffer: { ...config.foundingOffer, show: true } });
+assert.ok(blocks.testimonials.hidden);
+assert.equal(blocks['founding-offer'].hidden, false);
+blocks = render({ ...config, testimonials: [{ quote: 'Clear help.', name: 'Real Client', permissionDate: '2027-01-10' }] });
+assert.equal(blocks.testimonials.hidden, false);
+const sample = await page('sample-weekly-report.html');
+assert.match(sample, /<meta name="robots" content="noindex">/);
+assert.match(sample, /Every name and number on this page is made up/);
+assert.match(index, /href="\/sample-weekly-report(\.html)?"/);
+assert.match(index, /href="\/dashboard-tour">Tour the dashboard/);
+// v4: discovery files, new pages and metadata.
+for (const name of ['robots.txt', 'sitemap.xml', 'llms.txt', 'site.webmanifest', 'og-image.png', 'favicon.svg', 'apple-touch-icon.png']) {
+  const response = await request('/' + name);
+  assert.equal(response.status, 200, name);
+}
+assert.match(await (await request('/robots.txt')).text(), /Sitemap: https:\/\/[^\s]+\/sitemap\.xml/);
+assert.equal((await request('/og-image.png')).headers.get('content-type'), 'image/png');
+assert.equal((await request('/grads-640.webp')).headers.get('content-type'), 'image/webp');
+for (const path of ['/faq', '/dashboard-tour', '/data-privacy']) {
+  const response = await request(path);
+  assert.equal(response.status, 200, path);
+  const html = await response.text();
+  assert.match(html, /<link rel="canonical" href="https:\/\/[^"]+">/, path);
+  assert.match(html, /"@type": "BreadcrumbList"/, path);
+  assert.match(html, /class="button primary" href="\/fit-check"/, path);
+}
+assert.equal((await request('/faq.html')).status, 308);
+const tour = await page('dashboard-tour.html');
+assert.ok((tour.match(/class="v3-pin"/g) || []).length >= 3, 'tour hotspots');
+assert.match(tour, /Example data/);
+assert.doesNotMatch(tour, /<iframe|\/api\//, 'the tour shows screenshots, not a live dashboard');
+assert.match(await page('data-privacy.html'), /Draft, to be reviewed by a solicitor[\s\S]*dataprotection\.ie/);
+for (const name of ['index.html', 'about.html', 'services.html', 'fit-check.html', 'book.html', 'book-call.html', 'contact.html', 'faq.html', 'dashboard-tour.html', 'data-privacy.html', 'privacy.html', 'terms.html', 'refunds.html', '404.html']) {
+  const html = await page(name);
+  assert.match(html, /<meta property="og:image" content="https:\/\/[^"]+\/og-image\.png">/, name);
+  assert.match(html, /<meta name="twitter:card" content="summary_large_image">/, name);
+  assert.match(html, /<link rel="manifest" href="\/site\.webmanifest">/, name);
+  // Slim footer: one Privacy link, two link groups, no duplicate CTAs.
+  const footer = /<footer class="footer gh-footer v3-footer">([\s\S]*?)<\/footer>/.exec(html)?.[1] || '';
+  assert.match(footer, /href="\/data-privacy">Privacy<\/a>/, name + ' footer privacy link');
+  assert.equal([...footer.matchAll(/<h2>/g)].length, 2, name + ' footer groups');
+  assert.doesNotMatch(footer, /About us|Free intro call|Privacy notice/, name + ' footer extras');
+  assert.doesNotMatch(html, /href="\/dashboard\.html"/, name + ' shows a dashboard link to logged-out visitors');
+  assert.equal([...html.matchAll(/<title>/g)].length, 1, name);
+}
+// FAQPage data matches the questions shown on the home page.
+const faqData = JSON.parse(/<script type="application\/ld\+json">([^<]+)<\/script>/.exec(index)[1])['@graph'].find((item) => item['@type'] === 'FAQPage');
+assert.deepEqual(faqData.mainEntity.map((item) => item.name), [...index.matchAll(/<summary>([^<]+)<\/summary>/g)].map((match) => match[1]).filter((question) => question.endsWith('?')));
+assert.ok(faqData.mainEntity.length <= 5);
+assert.doesNotMatch(index, /id="faq-search"/);
+// Signed-in pages: no session means a redirect to /login and no dashboard markup.
+for (const path of ['/dashboard.html', '/dashboard', '/sample-dashboard.html', '/staff.html']) {
+  let response = await worker.fetch(new Request(origin + path, { headers: { origin } }), env);
+  if (response.status === 302) response = await worker.fetch(new Request(new URL(response.headers.get('location'), origin), { headers: { origin } }), env);
+  assert.equal(response.status, 303, path);
+  assert.match(response.headers.get('location'), /^\/login(\?area=staff)?$/, path);
+  assert.match(response.headers.get('cache-control'), /no-store/, path);
+  assert.equal(await response.text(), '', path + ' leaks page content');
+}
+assert.equal((await worker.fetch(new Request(origin + '/login', { headers: { origin } }), env)).status, 200);
+for (const name of ['fit-check.html', 'book-call.html', 'index.html', 'dashboard.html', 'staff.html']) {
+  const html = await page(name);
+  for (const [input] of html.matchAll(/<(?:input|select|textarea)(?![^>]*type="(?:hidden|radio|checkbox|file)")(?![^>]*tabindex="-1")[^>]*>/g)) {
+    const id = /id="([^"]+)"/.exec(input)?.[1];
+    const wrapped = new RegExp('<label[^>]*>[^<]*' + input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(html);
+    assert.ok(/aria-label/.test(input) || (id && html.includes('for="' + id + '"')) || wrapped, name + ' has an unlabelled field: ' + input);
+  }
+}
+console.log('Passed public pages: one primary path, sticky mobile button, next three times, WhatsApp only when set, next steps, objection FAQ, offer and testimonials off until approved, sample previews, image sizes, labels and page metadata.');

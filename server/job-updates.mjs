@@ -33,15 +33,15 @@ async function jobFeedback(request,env,url,user) {
   return json({saved:true});
 }
 
-async function jobScheduleCustomerUpdates(db) {
+async function jobScheduleCustomerUpdates(db,candidateEmail=null,withSummary=false) {
   const at=now();
   const reminderCutoff=serviceFuture(-1440);
-  await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at) SELECT 'onboarding-'||c.id,c.id,'onboarding',? FROM candidates c JOIN service_mail w ON w.id='welcome-'||c.id WHERE c.created_at<=? AND c.created_at>=? AND NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'') AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id=c.id) LIMIT 100",
-    at,reminderCutoff,serviceFuture(-10080)));
+  await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at) SELECT 'onboarding-'||c.id,c.id,'onboarding',? FROM candidates c JOIN service_mail w ON w.id='welcome-'||c.id WHERE (? IS NULL OR c.email=?) AND c.created_at<=? AND c.created_at>=? AND NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'') AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id=c.id) LIMIT 100",
+    at,candidateEmail,candidateEmail,reminderCutoff,serviceFuture(-10080)));
   const today=jobDay();
   if (new Date(today+'T12:00:00Z').getUTCDay()!==1) return;
   const cutoff=new Date(Date.parse(today+'T00:00:00Z')-7*86400000).toISOString();
-  const accounts=await all(stmt(db,"SELECT candidate_id FROM application_permissions WHERE mode='active' ORDER BY candidate_id LIMIT 100"));
+  const accounts=await all(stmt(db,"SELECT p.candidate_id FROM application_permissions p JOIN candidates c ON p.candidate_id=c.id WHERE p.mode='active' AND (? IS NULL OR c.email=?) ORDER BY p.candidate_id LIMIT 100",candidateEmail,candidateEmail));
   for (const {candidate_id:id} of accounts) {
     const key='weekly-'+id+'-'+today;
     if (await stmt(db,'SELECT id FROM service_mail WHERE id=?',key).first()) continue;
@@ -51,6 +51,8 @@ async function jobScheduleCustomerUpdates(db) {
     const skip=await stmt(db,"SELECT reason,COUNT(*) AS total FROM delegated_work WHERE candidate_id=? AND state='skipped' AND next_at>=? GROUP BY reason ORDER BY total DESC LIMIT 1",id,cutoff).first();
     const snapshot={total:records.length,emailTotal:emails.length,roles:records.slice(0,8),
       replies:replies.map(row=>({ ...JSON.parse(row.vacancy_json),category:row.category })),reason:skip?.reason || ''};
+    // Off unless GRADHARBOUR_WEEKLY_SUMMARY_ENABLED is 'true': adds keyword match, interviews and next steps.
+    if (withSummary) snapshot.summary=await weeklySummary(db,id,today);
     await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at,payload_json) VALUES (?,?,'weekly',?,?)",key,id,at,JSON.stringify(snapshot)));
   }
 }
@@ -68,14 +70,20 @@ function jobMailCopy(row,origin) {
       'There were no confirmed applications or pending application emails this week.'+(data.reason?' '+data.reason:'');
     const roles=(data.roles || []).map(item=>item.role+' at '+item.company+' · '+item.status);
     const replies=(data.replies || []).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
-    return ['Your GradHarbour weekly update',[headline,...roles,...replies,'View your dashboard: '+dashboard].join('\n\n')];
+    const summary=data.summary ? [
+      'Interviews this week: '+data.summary.interviews+'. Average CV keyword match: '+(data.summary.atsAverage===null?'no new tailored CVs':data.summary.atsAverage+'%')+'.',
+      'Next steps:\n'+data.summary.nextSteps.map(step=>'- '+step).join('\n'),
+      'Full summary (sign-in required): '+origin+'/api/report/weekly'] : [];
+    return ['Your GradHarbour weekly update',[headline,...roles,...replies,...summary,'View your dashboard: '+dashboard].join('\n\n')];
   }
   if (['recruiter','interview-staff'].includes(row.kind)) {
     const category=String(data.category).replaceAll('-',' ');
     if (row.kind==='interview-staff') return ['GradHarbour interview update: '+role,'There is an '+category+' update for '+row.email+' for '+role+'.\n\nReview in Operations: '+origin+'/staff.html#service-operations'];
     return ['Recruiter update: '+role,'There is a recruiter update for '+role+' ('+category+').'+
+      (data.meeting?'\n\n'+pilotMeetingText(data.meeting):'')+
       (data.details?'\n\n'+data.details:'\n\nOpen the original message in your job-search mailbox for the full details.')+
       (data.link?'\n\nRecruiter link: '+data.link:'')+
+      (data.meeting && pilotMeetingStates.includes(data.category)?'\n\nCalendar entry: '+origin+'/api/application-service/'+encodeURIComponent(row.work_id)+'/interview.ics':'')+
       (data.category==='interview'?'\n\nInterview preparation: '+origin+'/api/application-service/'+encodeURIComponent(row.work_id)+'/interview-prep':'')+'\n\nView your dashboard: '+dashboard];
   }
   return null;

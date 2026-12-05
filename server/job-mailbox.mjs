@@ -1,6 +1,7 @@
 const JOB_GMAIL_READ = 'https://www.googleapis.com/auth/gmail.readonly';
 const JOB_GMAIL_SEND = 'https://www.googleapis.com/auth/gmail.send';
 const JOB_GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
+const JOB_OAUTH_ERROR_CODES = new Set(['invalid_request','invalid_client','invalid_grant','unauthorized_client','unsupported_grant_type','invalid_scope','redirect_uri_mismatch']);
 const JOB_GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
 const JOB_MAIL_SCOPE = [JOB_GMAIL_READ, JOB_GMAIL_SEND].join(' ');
 const jobEncoder = new TextEncoder();
@@ -40,13 +41,54 @@ function jobMailboxReturn(origin,status) {
   return new Response(null,{status:303,headers:{location:origin+'/dashboard.html?mailbox='+status+'#profile','cache-control':'no-store','referrer-policy':'no-referrer'}});
 }
 async function jobGoogleJson(url,options={}) {
-  const response = await fetch(url,{...options,redirect:'error',signal:AbortSignal.timeout(12000)});
+  if (options.body instanceof URLSearchParams) {
+    options={...options,headers:{'content-type':'application/x-www-form-urlencoded',...options.headers},body:options.body.toString()};
+  }
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),12000);
+  let response;
+  try {
+    response=await fetch(url,{...options,redirect:'manual',signal:controller.signal});
+  } catch (error) {
+    const failure=new Error('Google connection failed',{cause:error});
+    const detail=String(error?.message||'');
+    failure.oauthCode=controller.signal.aborted ? 'timeout' :
+      /redirect/i.test(detail) ? 'transport-redirect' :
+      /\bdns\b|\bresolv|enotfound/i.test(detail) ? 'transport-dns' :
+      /\btls\b|\bssl\b|certificat/i.test(detail) ? 'transport-tls' :
+      /denied|forbidden|blocked|not allowed|restricted/i.test(detail) ? 'transport-policy' :
+      /invalid|unsupported|argument|bodyinit/i.test(detail) ? 'transport-request' : 'transport';
+    throw failure;
+  } finally {
+    clearTimeout(timeout);
+  }
   if (!response.ok) {
     const error = new Error('Google mailbox request failed');
     error.status = response.status;
+    if (response.status>=300 && response.status<400) {
+      const location=response.headers.get('Location');
+      if (!location) error.oauthCode='redirect-without-location';
+      else if (/^(?:https:\/\/)?(?:accounts\.google\.com|oauth2\.googleapis\.com|www\.googleapis\.com)(?:\/|$)/i.test(location)) error.oauthCode='redirect-to-google';
+      else if (location.startsWith('/') && !location.startsWith('//')) error.oauthCode='redirect-relative';
+      else error.oauthCode='redirect-to-unexpected-host';
+      throw error;
+    }
+    if (url === JOB_GOOGLE_TOKEN) {
+      try {
+        const code = JSON.parse(jobDecoder.decode(await readBody(response,4096))).error;
+        if (JOB_OAUTH_ERROR_CODES.has(code)) error.oauthCode = code;
+      } catch { /* Keep the HTTP status when Google returns a different error format. */ }
+    }
     throw error;
   }
-  return JSON.parse(jobDecoder.decode(await readBody(response,1024*1024)));
+  try {
+    return JSON.parse(jobDecoder.decode(await readBody(response,1024*1024)));
+  } catch (error) {
+    const failure=new Error('Google response could not be decoded',{cause:error});
+    failure.status=response.status;
+    failure.oauthCode='invalid-response';
+    throw failure;
+  }
 }
 function jobOAuthToken(env,values) {
   return jobGoogleJson(JOB_GOOGLE_TOKEN,{method:'POST',body:new URLSearchParams({
@@ -54,16 +96,25 @@ function jobOAuthToken(env,values) {
   })});
 }
 async function jobGoogleRevoke(token) {
-  const result = await fetch('https://oauth2.googleapis.com/revoke',{method:'POST',redirect:'error',
-    signal:AbortSignal.timeout(12000),body:new URLSearchParams({token})});
-  return result.ok;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(),12000);
+  try {
+    const result = await fetch('https://oauth2.googleapis.com/revoke',{method:'POST',redirect:'manual',
+      headers:{'content-type':'application/x-www-form-urlencoded'},signal:controller.signal,
+      body:new URLSearchParams({token}).toString()});
+    return result.ok;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 async function jobMailboxRoute(request,env,url,user) {
   const db = env.DB;
   const path = url.pathname;
+  const pilot=controlledPilot(env);
+  const permitted=!controlledPilotMode(env) || pilot?.candidate===user.email;
   if (request.method === 'GET' && path.endsWith('/mailbox')) {
     const row = await jobMailboxRow(db,user.id);
-    return json({available:jobMailboxEnabled(env),mailbox:row ? {address:row.address,connected:!row.disconnected_at} : null});
+    return json({available:permitted && jobMailboxEnabled(env),mailbox:row ? {address:row.address,connected:!row.disconnected_at} : null});
   }
   if (!jobMailboxEnabled(env)) fail(503,'Google mailbox connection is waiting for setup.');
   if (request.method === 'POST' && path.endsWith('/disconnect')) {
@@ -78,6 +129,7 @@ async function jobMailboxRoute(request,env,url,user) {
     return json({disconnected:true,providerRevoked:revoked});
   }
   if (await stmt(db,'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id=?',user.id).first()) fail(409,'This account has requested deletion.');
+  if (!permitted) fail(403,'Mailbox connection is only available to the approved pilot customer.');
   if (request.method === 'POST' && path.endsWith('/connect')) {
     const existing = await jobMailboxRow(db,user.id);
     if (existing && !existing.disconnected_at) fail(409,'Disconnect the existing job-search mailbox first.');
@@ -112,7 +164,8 @@ async function jobMailboxRoute(request,env,url,user) {
       const profile = await jobGoogleJson(JOB_GMAIL_API+'profile',{headers:{authorization:'Bearer '+grant.access_token}});
       const address = cleanEmail(profile.emailAddress);
       if (!address || address === user.email || address === cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) ||
-        address === 'gradharbour@gmail.com' || address === cleanEmail(env.GRADHARBOUR_OWNER_EMAIL)) throw new Error('Dedicated mailbox required');
+        address === 'gradharbour@gmail.com' || isOwnerEmail(env, address) ||
+        (pilot && address!==pilot.mailbox)) throw new Error('Dedicated mailbox required');
       const encrypted = await jobEncrypt(env,user.id,address,grant.refresh_token);
       const at = now();
       const [saved] = await batch(db,[stmt(db,"INSERT INTO job_mailboxes(candidate_id,address,encrypted_token,connected_at) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests WHERE candidate_id=?) ON CONFLICT(candidate_id) DO UPDATE SET address=excluded.address,encrypted_token=excluded.encrypted_token,connected_at=excluded.connected_at,disconnected_at=NULL WHERE job_mailboxes.disconnected_at IS NOT NULL RETURNING address",
@@ -146,7 +199,13 @@ async function jobMailboxAccess(env,candidateId) {
   }
 }
 
-async function jobMailCall(env,candidateId,account,resource,options={}) {
+async function jobMailCall(env,candidateId,account,resource,options={},application=null) {
+  if (resource==='messages/send' && controlledPilotMode(env)) {
+    const pilot=controlledPilot(env);
+    if (!application || !controlledSendAllowed(env,pilot,application.customer,application.job,account)) {
+      throw new Error('Gmail sending is limited to the approved pilot inbox');
+    }
+  }
   const current = await jobMailboxRow(env.DB,candidateId);
   if (!current || current.disconnected_at || current.connected_at !== account.connectedAt) throw new Error('Mailbox disconnected');
   return jobGoogleJson(JOB_GMAIL_API+resource,{...options,headers:{...options.headers,authorization:'Bearer '+account.token}});

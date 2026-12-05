@@ -62,6 +62,8 @@ export function bindSearchPreferences() {
         display(preferences, editRevision === edit);
         tell(feedback, editRevision === edit ? 'Search preferences saved.' :
           'Search preferences saved. Your latest changes are still unsaved.');
+        // The overview's weekly goal reads these preferences: tell it they changed.
+        document.dispatchEvent(new CustomEvent('gh:changed', { detail: { preferences } }));
       } finally {
         saving = false;
       }

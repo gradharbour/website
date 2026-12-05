@@ -1,4 +1,5 @@
 const SITE = 'https://hirebridge-ireland.akshaykumardbs1.chatgpt.site';
+const PILOT_SITE = 'https://gradharbour-ireland-pilot.akshaykumardbs1.chatgpt.site';
 const MAILBOX = 'gradharbour@gmail.com';
 const SESSION_LABEL = 'Session Requests';
 
@@ -38,16 +39,26 @@ function deliverBookingMail() {
       const sentKey = 'SENT_' + mail.id;
       const customer = mail.kind === 'customer';
       const contact = mail.enquiryKind === 'contact';
+      const followUp = mail.enquiryKind === 'follow-up';
+      const introCall = (mail.enquiryKind === 'intro-call' || followUp) && typeof mail.startsAt === 'string';
+      const callName = followUp ? '1-on-1 session' : 'intro call';
+      const callTime = introCall ? Utilities.formatDate(new Date(mail.startsAt), 'Europe/Dublin', "EEEE d MMMM yyyy 'at' HH:mm") + ' (Irish time)' : '';
       const ref = mail.reference.toUpperCase();
-      const subject = contact ? 'We received your GradHarbour enquiry' : customer ? 'We received your GradHarbour session request' : 'New GradHarbour session request';
+      const subject = introCall ? (customer ? 'Your GradHarbour ' + callName + ' is booked' : 'New GradHarbour ' + callName)
+        : contact ? 'We received your GradHarbour enquiry' : customer ? 'We received your GradHarbour session request' : 'New GradHarbour session request';
       const sentQuery = 'in:sent subject:"' + subject + '" "' + ref + '"';
       if (!properties.getProperty(sentKey)) {
         const sent = GmailApp.search(sentQuery, 0, 1);
         if (!sent.length) {
-          const body = contact
-            ? 'Hi,\n\nThanks for contacting GradHarbour. We received your enquiry and will get back to you by email. You can reply here if you need to add anything.\n\nThanks,\nThe GradHarbour team\n\nRequest reference: ' + ref
+          const greeting = mail.name ? 'Hi ' + mail.name + ',\n\n' : 'Hi,\n\n';
+          const body = introCall
+            ? (customer
+              ? greeting + 'Your ' + (followUp ? '30-minute 1-on-1 session' : 'free 30-minute intro call') + ' with GradHarbour is booked for ' + callTime + '. We will email you the call link before the call. To move or cancel it, reply to this email.\n\nThanks,\nThe GradHarbour team\n\nBooking reference: ' + ref
+              : 'A new ' + callName + ' is booked for ' + callTime + '. Details are in Website messages.\n\nBooking reference: ' + ref + '\n' + SITE + '/staff.html#enquiries')
+            : contact
+            ? greeting + 'Thanks for contacting GradHarbour. We received your enquiry and will get back to you by email. You can reply here if you need to add anything.\n\nThanks,\nThe GradHarbour team\n\nRequest reference: ' + ref
             : customer
-            ? 'Hi,\n\nThanks for requesting a session with GradHarbour. We received your request and will email you to arrange a time.\n\nThanks,\nThe GradHarbour team\n\nRequest reference: ' + ref
+            ? greeting + 'Thanks for requesting a session with GradHarbour. We received your request and will email you to arrange a time.\n\nThanks,\nThe GradHarbour team\n\nRequest reference: ' + ref
             : 'A new session request is ready in Website messages.\n\nRequest reference: ' + ref + '\n' + SITE + '/staff.html#enquiries';
           GmailApp.sendEmail(mail.to, subject, body, { name: 'GradHarbour', replyTo: MAILBOX });
         }
@@ -59,7 +70,21 @@ function deliverBookingMail() {
         const label = GmailApp.getUserLabelByName(SESSION_LABEL) || GmailApp.createLabel(SESSION_LABEL);
         thread.addLabel(label).moveToInbox().markUnread();
       }
+      for (const address of (Array.isArray(mail.copies) ? mail.copies : [])) {
+        const copyKey = 'SENT_' + mail.id + '_' + address;
+        if (properties.getProperty(copyKey)) continue;
+        if (!GmailApp.search(sentQuery + ' to:' + address, 0, 1).length) {
+          GmailApp.sendEmail(address, subject,
+            'A new GradHarbour session request is open in the shared queue.\n\nRequest reference: ' + ref + '\n' + SITE + '/staff.html#enquiries',
+            { name: 'GradHarbour', replyTo: MAILBOX });
+        }
+        properties.setProperty(copyKey, String(Date.now()));
+      }
       bookingMailRequest('sent', key, { id: mail.id, lease, threadId: thread.getId() });
+    }
+    if (properties.getProperty('ENABLE_CONTROLLED_PILOT_MAIL') === 'true') {
+      try { deliverControlledPilotNotices(properties); }
+      catch (_) { console.error('GradHarbour controlled pilot notices need attention.'); }
     }
     const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
     for (const [name, value] of Object.entries(properties.getProperties())) {
@@ -70,11 +95,13 @@ function deliverBookingMail() {
   }
 }
 
-function bookingMailRequest(action, key, payload) {
-  const response = UrlFetchApp.fetch(SITE + '/api/booking-mail/' + action, {
+function bookingMailRequest(action, key, payload, site = SITE, siteAccess = '') {
+  const headers = { Authorization: 'Bearer ' + key };
+  if (siteAccess) headers['OAI-Sites-Authorization'] = 'Bearer ' + siteAccess;
+  const response = UrlFetchApp.fetch(site + '/api/booking-mail/' + action, {
     method: 'post',
     contentType: 'application/json',
-    headers: { Authorization: 'Bearer ' + key },
+    headers,
     payload: JSON.stringify(payload),
     muteHttpExceptions: true,
     followRedirects: false,
@@ -82,4 +109,24 @@ function bookingMailRequest(action, key, payload) {
   const status = response.getResponseCode();
   if (status !== 200) throw new Error('GradHarbour booking email request returned HTTP ' + status + '.');
   return JSON.parse(response.getContentText());
+}
+
+function deliverControlledPilotNotices(properties) {
+  if (MailApp.getRemainingDailyQuota() < 4) return;
+  const key = properties.getProperty('CONTROLLED_PILOT_MAIL_KEY');
+  const siteAccess = properties.getProperty('CONTROLLED_PILOT_SITE_ACCESS');
+  if (!key || key.length < 32 || !siteAccess) throw new Error('Controlled pilot mail settings are incomplete.');
+  const { lease, messages } = bookingMailRequest('pilot-claim', key, {}, PILOT_SITE, siteAccess);
+  for (const mail of messages) {
+    const query = 'in:sent to:' + mail.to + ' "' + mail.reference + '"';
+    const sentKey = 'SENT_' + mail.reference;
+    if (!properties.getProperty(sentKey)) {
+      if (!GmailApp.search(query, 0, 1).length) {
+        GmailApp.sendEmail(mail.to, mail.subject, mail.body + '\n\nDelivery reference: ' + mail.reference,
+          { name: 'GradHarbour', replyTo: MAILBOX });
+      }
+      properties.setProperty(sentKey, String(Date.now()));
+    }
+    bookingMailRequest('pilot-sent', key, { id: mail.id, lease }, PILOT_SITE, siteAccess);
+  }
 }

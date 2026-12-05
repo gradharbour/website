@@ -1,4 +1,7 @@
 User-agent: *
 Allow: /
 Disallow: /api/
+Disallow: /staff.html
+Disallow: /dashboard.html
+
 Sitemap: https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/sitemap.xml

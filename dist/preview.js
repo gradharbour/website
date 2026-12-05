@@ -16,7 +16,9 @@ import { mountBridge } from './bridge.js';
 
   const byId = (id) => document.getElementById(id);
   const tabList = byId('journey-tabs');
-  const tabs = [...tabList.querySelectorAll('[role="tab"]')];
+  // The 90-day plan is static cards now; this step widget only runs when its markup exists.
+  if (tabList) {
+  const tabs =[...tabList.querySelectorAll('[role="tab"]')];
   const panels = tabs.map((tab) => byId(tab.getAttribute('aria-controls')));
   const panelGroup = byId('journey-panels');
   const moveBridge = mountBridge(byId('application-bridge'));
@@ -49,6 +51,7 @@ import { mountBridge } from './bridge.js';
     tabs[activeStep].focus();
   });
   document.querySelectorAll('[data-journey-controls]').forEach((control) => { control.hidden = false; });
+  }
 
   const fileInput = byId('cv-file');
   const message = byId('cv-message');

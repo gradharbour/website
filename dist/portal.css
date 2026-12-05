@@ -49,3 +49,14 @@
   .compact-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .portal-page .nav-actions { flex-wrap: wrap; justify-content: flex-end; }
 }
+
+.application-step { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
+.application-step:not([hidden]) { display: grid; gap: 1rem; }
+.application-step legend { font-weight: 700; margin-bottom: .6rem; }
+#application-cv-old, #application-cv-new { white-space: pre-line; overflow-wrap: anywhere; }
+
+#application-permission-form [hidden] { display: none; }
+
+/* Compact lists (compact.js): rows past the limit wait behind a "Show all" button. */
+[data-compact]:not(.is-open) > .gh-over, .gh-wait { display: none !important; }
+.gh-more { margin-top: 10px; }

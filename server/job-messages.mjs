@@ -5,9 +5,10 @@ function jobPart(type,filename,body) {
     ...(filename?['Content-Disposition: attachment; filename="'+filename+'"']:[]),'',body].join('\r\n');
 }
 function jobApplicationMime(row,job,account,profile,cv,bytes) {
-  const subject = 'Application for ' + job.role + ' | ' + row.id.slice(0,8);
+  const subject = (job.pilotBoard?'[GradHarbour pilot] ':'') + 'Application for ' + job.role + ' | GH-' + row.id;
   const boundary = 'GradHarbour-' + row.id;
-  const body = 'Hello,\n\nI am applying for the ' + job.role + ' role at ' + job.company + '. Please find my CV attached.\n\nThank you for considering my application.\n\nKind regards,\n' + profile.name;
+  const body = job.pilotBoard ? 'This controlled test uses a fictional candidate and an open vacancy for discovery. The attached CV is for the GradHarbour pilot.\n\nThe GradHarbour team' :
+    'Hello,\n\nI am applying for the ' + job.role + ' role at ' + job.company + '. Please find my CV attached.\n\nThank you for considering my application.\n\nKind regards,\n' + profile.name;
   const parts = [jobPart('text/plain; charset=UTF-8',null,jobMimeLines(body)),
     jobPart('application/pdf',cv.filename.replace(/[^a-zA-Z0-9 ._-]/g,'_'),jobBase64(bytes).match(/.{1,76}/g).join('\r\n'))];
   if (row.cover_text) parts.push(jobPart('text/plain; charset=UTF-8','GradHarbour-cover-letter.txt',jobMimeLines(row.cover_text)));
@@ -21,8 +22,11 @@ async function jobEmailRecord(db,row,result) {
   if (typeof result.threadId !== 'string' || !/^[\w-]{3,200}$/.test(result.threadId)) throw new Error('Missing Gmail thread confirmation');
   const at = now();
   await batch(db,[
-    stmt(db,"UPDATE delegated_work SET state='emailed',reason='Gmail accepted the application email. Employer receipt is pending.',delivery_thread=?,next_at=? WHERE id=?",result.threadId,at,row.id),
+    stmt(db,"UPDATE delegated_work SET state='emailed',reason=?,delivery_thread=?,next_at=?,sent_at=COALESCE(sent_at,?) WHERE id=?",
+      JSON.parse(row.vacancy_json).pilotBoard ? 'Gmail accepted the controlled test email. Awaiting a simulated reply.' : 'Gmail accepted the application email. Employer receipt is pending.',result.threadId,at,at,row.id),
     stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,work_id,next_at) VALUES (?,?,'sent-email',?,?)",'sent-email-'+row.id,row.candidate_id,row.id,at),
+    // Logged once: the notice row above is only new the first time this email is recorded.
+    systemActivity(db,ACTIVITY_ENGINE,'Application emailed to the employer',row.id,row.candidate_id,at),
   ]);
 }
 
@@ -63,8 +67,11 @@ function jobReplyType(subject) {
 async function jobEvent(db,row,event) {
   const at=now();
   const id=await serviceHex(jobEncoder.encode(row.id+':'+event.id));
-  const mailPayload=JSON.stringify({category:event.category,subject:event.subject,date:event.date,details:event.details || '',link:event.link || ''});
-  const queries=[stmt(db,'INSERT OR IGNORE INTO job_mail_events VALUES (?,?,?,?,?)',row.id,event.id,event.category,event.date,event.subject)];
+  if (await stmt(db,'SELECT provider_id FROM job_mail_events WHERE work_id=? AND provider_id=?',row.id,event.id).first()) return;
+  const meeting=event.meeting||null;
+  const mailPayload=JSON.stringify({category:event.category,subject:event.subject,date:event.date,details:event.details || '',link:event.link || '',meeting});
+  const queries=[stmt(db,'INSERT OR IGNORE INTO job_mail_events(work_id,provider_id,category,received_at,subject,meeting_json,source_thread) VALUES (?,?,?,?,?,?,?)',row.id,event.id,event.category,event.date,event.subject,meeting?JSON.stringify(meeting):null,event.sourceThread||null),
+    systemActivity(db,ACTIVITY_ENGINE,'Employer update: '+event.category,row.id,row.candidate_id,at)];
   if (['interview','interview-rescheduled','interview-cancelled','assessment','availability','documents','offer','rejected'].includes(event.category)) {
     queries.push(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,work_id,next_at,payload_json) VALUES (?,?,'recruiter',?,?,?)",
       'recruiter-'+id,row.candidate_id,row.id,at,mailPayload));
@@ -85,36 +92,84 @@ async function jobEvent(db,row,event) {
   await batch(db,queries);
 }
 
-async function jobReadReplies(env) {
-  const db=env.DB;
-  const rows=await all(stmt(db,"SELECT * FROM delegated_work WHERE delivery_method='gmail' AND delivery_thread IS NOT NULL AND state IN ('emailed','submitted') AND next_at<=? ORDER BY next_at LIMIT 8",now()));
-  for (const row of rows) {
-    try {
-      const account=await jobMailboxAccess(env,row.candidate_id);
-      if (!account || account.address !== row.delivery_address) continue;
-      const job=JSON.parse(row.vacancy_json);
-      const params=new URLSearchParams({format:'metadata'});
-      for (const key of ['From','Subject','Auto-Submitted','Authentication-Results']) params.append('metadataHeaders',key);
-      const thread=await jobMailCall(env,row.candidate_id,account,'threads/'+encodeURIComponent(row.delivery_thread)+'?'+params);
-      for (const message of thread.messages || []) {
-        if (message.labelIds?.some(label=>['SENT','DRAFT','SPAM','TRASH'].includes(label))) continue;
-        if (jobHeader(message,'Auto-Submitted') && jobHeader(message,'Auto-Submitted').toLowerCase() !== 'no') continue;
-        const subject=jobHeader(message,'Subject').replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,240);
-        const author=jobHeader(message,'From');
-        const sender=cleanEmail(author.includes('<') ? /<([^<>]+)>$/.exec(author)?.[1] : author);
-        const millis=Number(message.internalDate);
-        if (!message.id || !Number.isSafeInteger(millis) || millis<0 || millis>Date.now()+60000 || new Date(millis).toISOString().slice(0,10)<(row.delivery_day || '1970-01-01') ||
-            await stmt(db,'SELECT provider_id FROM job_mail_events WHERE work_id=? AND provider_id=?',row.id,message.id).first()) continue;
-        const category=sender === job.email && jobVerifiedSender(message,sender) ? jobReplyType(subject) : 'review';
-        const date=new Date(millis).toISOString();
-        if (row.state === 'emailed' && ['receipt','interview','rejected','offer'].includes(category)) {
-          await serviceRecordSubmission(db,row,{confirmation:'Employer email '+message.id,cvHash:row.cv_hash});
-          row.state='submitted';
-        }
-        await jobEvent(db,row,{id:message.id,category,subject,date});
-      }
-    } catch { /* Leave this customer's thread for retry; continue with others. */ }
-    finally { await run(stmt(db,'UPDATE delegated_work SET next_at=? WHERE id=?',serviceFuture(15),row.id)); }
-  }
+
+function jobMessageMetadata() {
+  const params=new URLSearchParams({format:'metadata'});
+  for(const key of ['From','Subject','Auto-Submitted','Authentication-Results','Message-ID','Reply-To','References','In-Reply-To'])
+    params.append('metadataHeaders',key);
+  return params;
 }
 
+function jobExactReference(message,row,account) {
+  const subject=jobHeader(message,'Subject').toLowerCase();
+  const marker='gh-'+row.id.toLowerCase();
+  const index=subject.indexOf(marker);
+  if(index>=0 && !/[a-z0-9-]/i.test(subject.charAt(index-1)) && !/[a-z0-9-]/i.test(subject.charAt(index+marker.length))) return true;
+  const references=jobHeader(message,'References')+' '+jobHeader(message,'In-Reply-To');
+  return row.delivery_method==='gmail' && references.toLowerCase().split(/\s+/).includes(jobMessageId(row,account.address).toLowerCase());
+}
+
+async function jobEmployerMessage(env,row,account,recruiter,message,sourceThread,requireReference) {
+  if (!message || !/^[\w-]{3,200}$/.test(message.id || '') || !/^[\w-]{3,200}$/.test(sourceThread || '')) return;
+  if (message.labelIds?.some(label=>['SENT','DRAFT','SPAM','TRASH'].includes(label))) return;
+  if (jobHeader(message,'Auto-Submitted') && jobHeader(message,'Auto-Submitted').toLowerCase()!=='no') return;
+  const millis=Number(message.internalDate);
+  const started=Date.parse(row.send_started_at || row.sent_at || row.delivery_day || '1970-01-01');
+  if (!Number.isSafeInteger(millis) || millis<started || millis>Date.now()+60000) return;
+  const author=jobHeader(message,'From').trim();
+  const sender=cleanEmail(author.includes('<') ? /<([^<>]+)>$/.exec(author)?.[1] : author);
+  const subject=jobHeader(message,'Subject').replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,240);
+  const verified=Boolean(recruiter && sender===recruiter && jobVerifiedSender(message,sender));
+  const exact=jobExactReference(message,row,account);
+  // Search matches can come from quoted or forwarded text. Only authoritative
+  // headers and an exact reference can attach a previously unknown thread.
+  if(requireReference && (!verified || !exact)) return;
+  const db=env.DB;
+  if(await stmt(db,'SELECT provider_id FROM job_mail_events WHERE work_id=? AND provider_id=?',row.id,message.id).first()) return;
+  await run(stmt(db,'INSERT OR IGNORE INTO recruiter_message_claims VALUES (?,?,?)',row.candidate_id,message.id,row.id));
+  const owner=await stmt(db,'SELECT work_id FROM recruiter_message_claims WHERE candidate_id=? AND message_id=?',row.candidate_id,message.id).first();
+  if(owner?.work_id!==row.id) return;
+  const category=verified ? jobReplyType(subject) : 'review';
+  const date=new Date(millis).toISOString();
+  if(row.state==='emailed' && ['receipt','interview','rejected','offer'].includes(category)) {
+    const simulated=Boolean(JSON.parse(row.vacancy_json).pilotBoard);
+    await serviceRecordSubmission(db,row,{confirmation:(simulated?'Simulated recruiter email ':'Employer email ')+message.id,cvHash:row.cv_hash,coverHash:row.cover_hash});
+    row.state='submitted';
+  }
+  await jobEvent(db,row,{id:message.id,category,subject,date,sourceThread});
+  const replyTo=jobHeader(message,'Reply-To');
+  if(!controlledPilotMode(env) && category==='availability' && (!replyTo || cleanEmail(replyTo)===sender))
+    await pilotQueueAvailability(env,row,{id:message.id,sender,subject,date,sourceThread,replyTo:jobHeader(message,'Message-ID')});
+}
+
+async function jobReadReplies(env,candidateEmail=null) {
+  const db=env.DB;
+  const rows=await all(stmt(db,"SELECT w.* FROM delegated_work w JOIN candidates c ON c.id=w.candidate_id WHERE (? IS NULL OR c.email=?) AND state IN ('emailed','submitted') AND (delivery_thread IS NOT NULL OR provider_recruiter IS NOT NULL OR json_extract(vacancy_json,'$.recruiter')<>'') AND COALESCE(reply_next_at,'1970-01-01')<=? ORDER BY COALESCE(reply_next_at,'1970-01-01') LIMIT 8",candidateEmail,candidateEmail,now()));
+  for(const row of rows) {
+    try {
+      const account=await jobMailboxAccess(env,row.candidate_id);
+      if(!account || account.address!==row.delivery_address) continue;
+      const job=JSON.parse(row.vacancy_json);
+      const recruiter=job.email || row.provider_recruiter || job.recruiter;
+      const params=jobMessageMetadata();
+      if(row.delivery_thread) {
+        const thread=await jobMailCall(env,row.candidate_id,account,'threads/'+encodeURIComponent(row.delivery_thread)+'?'+params);
+        const messages=(thread.messages||[]).slice().sort((a,b)=>Number(a.internalDate)-Number(b.internalDate));
+        for(const message of messages) await jobEmployerMessage(env,row,account,recruiter,message,row.delivery_thread,false);
+      }
+      if(!recruiter) continue;
+      const after=Math.max(Math.floor(Date.parse(row.send_started_at||row.sent_at||'1970-01-01')/1000)-1,
+        Math.floor(Date.now()/1000)-30*86400);
+      const query=new URLSearchParams({q:'-in:sent from:'+recruiter+' after:'+after+' "GH-'+row.id+'"',maxResults:'10'});
+      const found=await jobMailCall(env,row.candidate_id,account,'messages?'+query);
+      for(const stub of (found.messages||[]).slice().reverse()) {
+        if(!/^[\w-]{3,200}$/.test(stub.id||'') || !/^[\w-]{3,200}$/.test(stub.threadId||'') || stub.threadId===row.delivery_thread) continue;
+        const owner=await stmt(db,'SELECT work_id FROM recruiter_message_claims WHERE candidate_id=? AND message_id=?',row.candidate_id,stub.id).first();
+        if(owner && owner.work_id!==row.id) continue;
+        const message=await jobMailCall(env,row.candidate_id,account,'messages/'+encodeURIComponent(stub.id)+'?'+params);
+        if(message.id===stub.id && message.threadId===stub.threadId) await jobEmployerMessage(env,row,account,recruiter,message,stub.threadId,true);
+      }
+    } catch { /* Leave this customer's thread for retry; continue with others. */ }
+    finally { await run(stmt(db,'UPDATE delegated_work SET reply_next_at=? WHERE id=?',serviceFuture(15),row.id)); }
+  }
+}

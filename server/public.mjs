@@ -126,7 +126,7 @@ async function publicContact(request, env, booking = false) {
   const topic = booking ? field(data.service, 'Session topic', 40) : '';
   const topicLabel = topic && CONTACT_SERVICES.get(topic);
   if (topic && !topicLabel) fail(422, 'Choose a listed session topic.');
-  const name = booking ? field(data.name, 'Your name', 100, true) : '';
+  const name = field(data.name, 'Your name', 100, booking);
   const availability = booking ? field(data.availability, 'Preferred time', 120) : '';
   const inboxFields = [serviceLabel];
   if (name) inboxFields.push('Name: ' + name);
@@ -142,8 +142,8 @@ async function publicContact(request, env, booking = false) {
   await limitPublicForm(request, env.DB, env.GRADHARBOUR_CONTACT_KEY, 'contact');
   const createdAt = now();
   const writes = [
-    stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at)
-      VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, enquiryId, email, inboxMessage, createdAt),
+    stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, enquiryId, email, inboxMessage, createdAt, name || null),
     stmt(env.DB, "DELETE FROM public_enquiries WHERE created_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-90 days')"),
   ];
   if (bookingMailAddress(env)) writes.push(booking ? queueBookingEmail(env.DB, enquiryId, createdAt) : queueContactAcknowledgement(env.DB,enquiryId,createdAt));

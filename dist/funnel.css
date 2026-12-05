@@ -1,0 +1,57 @@
+/* Fit check, intro-call slot picker and price cards. Uses the theme variables from hirebridge.css. */
+.gh-quiz-progress { display: flex; align-items: center; gap: 12px; margin: 0 0 18px; color: var(--muted); font-size: 0.9rem; }
+.gh-quiz-progress progress { flex: 1; height: 8px; accent-color: var(--action); }
+.gh-quiz-step h2 { margin: 0 0 14px; font-size: 1.35rem; }
+.gh-quiz-step h2:focus { outline: none; }
+.gh-quiz-options { display: grid; gap: 10px; margin: 0 0 16px; padding: 0; border: 0; }
+.gh-quiz-options label { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--control-line); border-radius: 10px; background: var(--surface); cursor: pointer; }
+.gh-quiz-options label:has(input:checked) { border-color: var(--action); box-shadow: inset 0 0 0 1px var(--action); }
+.gh-quiz-options input { margin-top: 4px; accent-color: var(--action); }
+.gh-quiz-options small { display: block; color: var(--muted); }
+.gh-quiz-nav { display: flex; gap: 10px; justify-content: space-between; margin-top: 18px; }
+.gh-quiz-error { color: var(--error); min-height: 1.4em; margin-top: 10px; }
+.gh-check { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0; }
+.gh-check input { margin-top: 5px; accent-color: var(--action); }
+.gh-result dl { display: grid; gap: 14px; margin: 16px 0; }
+.gh-result dt { font-weight: 700; }
+.gh-result dd { margin: 4px 0 0; color: var(--muted); }
+.gh-info-note { margin: 18px 0; padding: 14px 16px; border-left: 4px solid var(--action); border-radius: 6px; background: var(--canvas); font-size: 0.95rem; }
+.gh-slot-days { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 10px; }
+.gh-slot-days button, .gh-slot-grid button { border: 1px solid var(--control-line); border-radius: 10px; background: var(--surface); color: var(--ink); padding: 10px 12px; cursor: pointer; font: inherit; }
+.gh-slot-days button { flex: 0 0 auto; min-width: 92px; text-align: center; }
+.gh-slot-days button[aria-pressed="true"], .gh-slot-grid button[aria-pressed="true"] { border-color: var(--action); background: var(--action); color: var(--action-ink); }
+.gh-slot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; margin: 8px 0 16px; }
+.gh-price-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-top: 20px; }
+.gh-price-card { display: flex; flex-direction: column; gap: 10px; padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.gh-price-card.featured { border-color: var(--action); }
+.gh-price-card .button { margin-top: auto; align-self: flex-start; }
+.gh-price { font-size: 1.6rem; font-weight: 700; }
+.gh-price small { display: block; font-size: 0.8rem; font-weight: 400; color: var(--error); }
+.gh-quiz-cta { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; justify-content: space-between; padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--canvas); }
+
+/* Customer services and founder progress views */
+.gh-progress-list, .gh-deliverables, .gh-session-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.gh-progress-list > li, .gh-deliverables > li { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--surface); }
+.gh-timeline { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; }
+.gh-timeline li { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: .875rem; color: var(--muted); }
+.gh-timeline li.is-current { border-color: var(--action); color: var(--ink); font-weight: 600; }
+.gh-state { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: .875rem; border: 1px solid var(--control-line); }
+.gh-permission-days { font-weight: 600; }
+.gh-small { font-size: .875rem; color: var(--muted); }
+.gh-founder-table { width: 100%; border-collapse: collapse; font-size: .9375rem; }
+.gh-founder-table th, .gh-founder-table td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.gh-table-scroll { overflow-x: auto; }
+
+/* One clear path: sticky call to action on small screens */
+.gh-sticky-cta { display: none; }
+@media (max-width: 767px) {
+  .gh-start-secondary { display: none; }
+  .gh-sticky-cta { display: flex; gap: 8px; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); }
+  .gh-sticky-cta .button { flex: 1; justify-content: center; text-align: center; }
+  body:has(.gh-sticky-cta) { padding-bottom: 76px; }
+}
+:where(.gh-sticky-cta, .gh-quiz, .gh-slot-grid, .gh-cv-lead, .gh-founder-table) :focus-visible { outline: 3px solid var(--action); outline-offset: 2px; }
+.gh-link-button { background: none; border: 0; padding: 0; color: var(--action); text-decoration: underline; cursor: pointer; font: inherit; }
+.gh-soonest { grid-template-columns: 1fr; } .gh-soonest button { text-align: left; } .gh-whatsapp { margin-top: 12px; }
+.gh-cv-lead { display: grid; gap: 8px; margin: 16px 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); } .gh-cv-lead fieldset { border: 0; padding: 0; margin: 0; display: flex; gap: 16px; flex-wrap: wrap; }
+.gh-offer { border: 1px solid var(--action); border-radius: 12px; padding: 14px; margin: 12px 0; } .gh-quote { margin: 12px 0; } .gh-quote blockquote { margin: 0 0 4px; }

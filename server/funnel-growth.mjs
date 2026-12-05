@@ -1,0 +1,140 @@
+// Funnel additions: CV checker leads, anonymous step counts, call outcomes and the founder funnel summary.
+const FUNNEL_EVENTS = new Set(['quiz_start', 'quiz_complete', 'cv_check', 'book_view']);
+const FUNNEL_EVENT_DAILY_CAP = 5000;
+const CV_LEAD_CONSENT_VERSION = 'cv-check-v1';
+const INTRO_CALL_STATES = new Map([['booked', 'Booked'], ['done', 'Showed up'], ['no_show', 'No-show'], ['cancelled', 'Cancelled']]);
+const BOOKING_GRACE_MS = 60 * 60 * 1000;
+const QUOTE_FOLLOW_UP_MS = 3 * 24 * 60 * 60 * 1000;
+
+function sameOrigin(request, message) {
+  if (request.method !== 'POST') fail(405, 'Use POST.');
+  if (request.headers.get('Origin') !== new URL(request.url).origin) fail(403, message);
+}
+
+// Counts only: no name, email, address, cookie or device detail is stored.
+async function recordFunnelEvent(request, env) {
+  sameOrigin(request, 'Open GradHarbour to continue.');
+  const data = await readJson(request, 256);
+  const event = field(data.event, 'Event', 20, true);
+  if (!FUNNEL_EVENTS.has(event)) fail(422, 'Unknown event.');
+  await limitPublicForm(request, env.DB, env.GRADHARBOUR_CONTACT_KEY, 'event:' + event);
+  await run(stmt(env.DB, `INSERT INTO funnel_events (day, event, total) VALUES (?, ?, 1)
+    ON CONFLICT(day, event) DO UPDATE SET total = total + 1 WHERE total < ?`, todayInDublin(), event, FUNNEL_EVENT_DAILY_CAP));
+  return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+}
+
+// The CV file never leaves the browser. Only the score and the generic fix list are sent, with the person's opt-in.
+async function saveCvCheckLead(request, env) {
+  sameOrigin(request, 'Open the CV check on GradHarbour.');
+  const data = await readJson(request, 4096);
+  if (data.website) return json({ saved: true }, 201);
+  const name = field(data.name, 'Your name', 100, true);
+  if (name.length < 2) fail(422, 'Enter your name.');
+  const email = cleanEmail(field(data.email, 'Email address', 254, true));
+  if (!email) fail(422, 'Enter a valid email address.');
+  const country = field(data.country || 'IE', 'Country', 2, true);
+  if (!FUNNEL_COUNTRIES.has(country)) fail(422, 'Choose Ireland.');
+  if (data.consent !== true) fail(422, 'Tick the box so we can email your results.');
+  const cvScore = data.score;
+  if (!Number.isSafeInteger(cvScore) || cvScore < 0 || cvScore > 100) fail(422, 'Check your CV first.');
+  if (!Array.isArray(data.fixes) || data.fixes.length > 12) fail(422, 'Check your CV first.');
+  const fixes = data.fixes.map((fix) => field(fix, 'Fix', 200, true));
+  await limitPublicForm(request, env.DB, env.GRADHARBOUR_CONTACT_KEY, 'cv-check');
+  const leadId = crypto.randomUUID();
+  const enquiryId = crypto.randomUUID();
+  const at = now();
+  const summary = ['CV check results requested (CV structure score ' + cvScore + ' of 100)', 'Name: ' + name,
+    'Country: ' + FUNNEL_COUNTRIES.get(country), 'Please email the score and this fix list:', ...fixes.map((fix) => '- ' + fix)].join('\n');
+  const writes = [
+    stmt(env.DB, 'INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name) VALUES (?, ?, ?, ?, ?)', enquiryId, email, summary, at, name),
+    stmt(env.DB, `INSERT INTO funnel_leads (id, enquiry_id, name, email, country, visa_type, target_role, blocker, recommended_service, score,
+      consent_version, marketing_opt_in, landing_page, created_at, updated_at, source, cv_score)
+      VALUES (?, ?, ?, ?, ?, '', '', 'resume', 'cv', ?, ?, ?, '/', ?, ?, 'cv-check', ?)`,
+    leadId, enquiryId, name, email, country, scoreFunnelLead({ visaType: '', targetRole: '' }), CV_LEAD_CONSENT_VERSION,
+    data.marketingOptIn === true ? 1 : 0, at, at, cvScore),
+  ];
+  if (bookingMailAddress(env)) writes.push(queueContactAcknowledgement(env.DB, enquiryId, at));
+  await batch(env.DB, writes);
+  return json({ saved: true, leadId }, 201);
+}
+
+async function changeIntroCall(request, db, user, id) {
+  const { status } = await readJson(request, 512);
+  if (!INTRO_CALL_STATES.has(status) || status === 'booked') fail(422, 'Choose showed up, no-show or cancelled.');
+  const at = now();
+  const call = await stmt(db, 'SELECT starts_at AS startsAt, lead_id AS leadId FROM intro_calls WHERE id = ?', id).first();
+  if (!call) fail(404, 'This call was not found.');
+  if (status !== 'cancelled' && call.startsAt > at) fail(409, 'You can record the outcome after the call starts.');
+  await batch(db, [
+    stmt(db, 'UPDATE intro_calls SET status = ? WHERE id = ?', status, id),
+    auditStaff(db, user, 'Call outcome: ' + INTRO_CALL_STATES.get(status), id, at),
+  ]);
+  return json({ id, status });
+}
+
+async function markQuoteSent(db, user, id) {
+  const at = now();
+  const [, , saved] = await batch(db, [
+    stmt(db, "UPDATE funnel_leads SET quote_sent_at = ?, status = CASE status WHEN 'new' THEN 'contacted' ELSE status END, updated_at = ? WHERE id = ?", at, at, id),
+    auditStaff(db, user, 'Quote sent', id, at, true),
+    stmt(db, 'SELECT quote_sent_at AS quoteSentAt, status FROM funnel_leads WHERE id = ?', id),
+  ]);
+  if (!saved.results?.[0]) fail(404, 'This lead was removed.');
+  return json(saved.results[0]);
+}
+
+async function founderFunnel(db, at = new Date()) {
+  const since = new Date(at.getTime() - 30 * 86400000).toISOString();
+  const sinceDay = since.slice(0, 10);
+  const [events, counts, sources, followUps, calls] = await Promise.all([
+    all(stmt(db, 'SELECT event, SUM(total) AS total FROM funnel_events WHERE day >= ? GROUP BY event', sinceDay)),
+    stmt(db, `SELECT
+        (SELECT COUNT(*) FROM funnel_leads WHERE created_at >= ?1 AND source = 'fit-check') AS quizLeads,
+        (SELECT COUNT(*) FROM funnel_leads WHERE created_at >= ?1) AS leads,
+        (SELECT COUNT(*) FROM intro_calls WHERE created_at >= ?1 AND kind = 'intro') AS callsBooked,
+        (SELECT COUNT(*) FROM intro_calls WHERE created_at >= ?1 AND kind = 'intro' AND status = 'done') AS showedUp,
+        (SELECT COUNT(*) FROM funnel_leads WHERE created_at >= ?1 AND status = 'converted') AS customers`, since).first(),
+    all(stmt(db, `SELECT COALESCE(NULLIF(utm_source, ''), 'Direct or unknown') AS source, COUNT(*) AS leads,
+        SUM(CASE WHEN status = 'converted' THEN 1 ELSE 0 END) AS customers
+      FROM funnel_leads WHERE created_at >= ? GROUP BY 1 ORDER BY leads DESC LIMIT 20`, since)),
+    all(stmt(db, `SELECT 'Booking not completed' AS reason, l.id, l.name, l.email, l.created_at AS since FROM funnel_leads l
+        WHERE l.source = 'fit-check' AND l.status = 'new' AND l.created_at <= ?2 AND l.created_at >= ?1
+          AND NOT EXISTS (SELECT 1 FROM intro_calls c WHERE c.lead_id = l.id OR c.email = l.email)
+      UNION ALL SELECT 'No-show', c.lead_id, c.name, c.email, c.starts_at FROM intro_calls c
+        WHERE c.status = 'no_show' AND c.starts_at >= ?1
+          AND NOT EXISTS (SELECT 1 FROM intro_calls n WHERE n.email = c.email AND n.status = 'booked' AND n.starts_at > c.starts_at)
+      UNION ALL SELECT 'Quote sent over 3 days ago', l.id, l.name, l.email, l.quote_sent_at FROM funnel_leads l
+        WHERE l.quote_sent_at IS NOT NULL AND l.quote_sent_at <= ?3 AND l.status NOT IN ('converted', 'closed')
+      ORDER BY 5 LIMIT 100`, since, new Date(at.getTime() - BOOKING_GRACE_MS).toISOString(), new Date(at.getTime() - QUOTE_FOLLOW_UP_MS).toISOString())),
+    all(stmt(db, `SELECT id, kind, name, email, starts_at AS startsAt FROM intro_calls WHERE status = 'booked' AND starts_at <= ? AND starts_at >= ?
+      ORDER BY starts_at DESC LIMIT 50`, at.toISOString(), since)),
+  ]);
+  const event = (name) => Number(events.find((row) => row.event === name)?.total || 0);
+  return json({
+    since: sinceDay,
+    steps: [
+      { key: 'quiz_start', label: 'Started the fit check', total: event('quiz_start') },
+      { key: 'quiz_complete', label: 'Finished the fit check', total: Math.max(event('quiz_complete'), counts.quizLeads) },
+      { key: 'leads', label: 'Leads (fit check and CV check)', total: counts.leads },
+      { key: 'calls', label: 'Intro calls booked', total: counts.callsBooked },
+      { key: 'showed', label: 'Showed up', total: counts.showedUp },
+      { key: 'customers', label: 'Became customers', total: counts.customers },
+    ],
+    cvChecks: event('cv_check'),
+    bookingViews: event('book_view'),
+    sources,
+    followUps,
+    callsAwaitingOutcome: calls,
+  });
+}
+
+async function staffFunnelRoute(request, env, url, user) {
+  const { pathname } = url;
+  const method = request.method;
+  if (pathname === '/api/staff/funnel' && method === 'GET') return founderFunnel(env.DB);
+  const call = pathname.match(/^\/api\/staff\/intro-calls\/([^/]+)$/);
+  if (call && method === 'PATCH') return changeIntroCall(request, env.DB, user, decodePath(call[1]));
+  const quote = pathname.match(/^\/api\/staff\/leads\/([^/]+)\/quote$/);
+  if (quote && method === 'POST') return markQuoteSent(env.DB, user, decodePath(quote[1]));
+  return null;
+}

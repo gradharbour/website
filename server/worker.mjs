@@ -10,10 +10,13 @@ async function candidateRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
   if (pathname === '/api/account' && method === 'POST') {
-    await batch(DB, [ensureCandidate(DB, user), serviceWelcome(DB, user)]);
+    await batch(DB, [trackActivity(DB, 'customer', user, 'Account opened', user.id, now(), { candidateId: user.id, newCandidate: user.id }),
+      ensureCandidate(DB, user), serviceWelcome(DB, user)]);
     return json({ registered: true });
   }
   if (pathname === '/api/application-service' || pathname.startsWith('/api/application-service/')) return servicePrivateRoute(request, env, url, user);
+  const serviceResponse = await customerServicesRoute(request, env, url, user);
+  if (serviceResponse) return serviceResponse;
   if (pathname === '/api/profile') {
     if (method === 'GET') return json({ profile: await getProfile(DB, user.id) });
     if (method === 'PUT') return updateProfile(request, DB, user);
@@ -48,42 +51,83 @@ async function api(request, env, url) {
   const { pathname } = url;
   if (!['GET', 'HEAD'].includes(request.method)) checkOrigin(request);
   if (pathname === '/api/site-info' && request.method === 'GET') return json(siteSettings(env));
-  if (pathname === '/api/booking-mail/claim' || pathname === '/api/booking-mail/sent') return bookingMailRoute(request, env, pathname);
-  if (pathname === '/api/signup') return earlyAccess(request, env);
-  if (pathname === '/api/contact' || pathname === '/api/book') return publicContact(request, env, pathname === '/api/book');
+  if (['/api/booking-mail/claim','/api/booking-mail/sent','/api/booking-mail/pilot-claim','/api/booking-mail/pilot-sent'].includes(pathname)) return bookingMailRoute(request,env,url);
+  // Website forms: each accepted submission gets an activity row (no form content is copied into the log).
+  const visitor = async (pending) => {
+    const response = await pending;
+    await trackRequest(env, 'visitor', { ...ACTIVITY_VISITOR }, request, pathname, response);
+    return response;
+  };
+  if (pathname === '/api/signup') return visitor(earlyAccess(request, env));
+  if (pathname === '/api/contact' || pathname === '/api/book') return visitor(publicContact(request, env, pathname === '/api/book'));
+  if (pathname === '/api/fit-check') return visitor(saveFunnelLead(request, env));
+  if (pathname === '/api/cv-check-lead') return visitor(saveCvCheckLead(request, env));
+  if (pathname === '/api/funnel-event') return recordFunnelEvent(request, env);
+  if (pathname === '/api/intro-call/slots') return introCallSlots(request, env);
+  if (pathname === '/api/intro-call') return visitor(bookIntroCall(request, env));
+  if (pathname === '/api/background/health') return pilotHealthRoute(request,env);
   if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
-  const user = getUser(request, env);
+  // Apply Desk agents sign each call with their own key and never use a person's session (agents.mjs).
+  if (pathname.startsWith('/api/agent/')) return agentRoute(request, env, url);
+  const user = await canonicalUser(env, await accountUser(request, env, url));
   if (pathname === '/api/session') {
     if (request.method !== 'GET') fail(405, 'Use GET to check your session.');
     if (!user) return json({ user: null });
+    if (!usesDirectAccountSignIn(env)) await trackSignIn(env, user, 'platform');
     const role = await operationsRole(env, user);
-    return json({ user: { ...user, role, isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email) } });
+    return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email) } });
   }
   if (!user) fail(401, 'Sign in to continue.');
 
   if (pathname.startsWith('/api/staff/')) {
+    // The role is read on every request; each route needs one permission from roleCan (see staff.mjs).
     const role = await operationsRole(env, user);
     if (!role) fail(403, 'Staff access is required.');
-    if (pathname === '/api/staff/application-service' && request.method === 'GET') return serviceOperations(env, role);
-    if (pathname === '/api/staff/application-service/deletion') return serviceApproveDeletion(request,env,user);
-    if (pathname === '/api/staff/application-service/integrations') return jobToggle(request,env,user);
-    const bookingRoute = (pathname === '/api/staff/contact' && request.method === 'GET')
-      || (/^\/api\/staff\/contact\/[^/]+$/.test(pathname) && request.method === 'PATCH');
-    if (!user.isOwner && !bookingRoute) fail(403, 'Primary owner access is required.');
-    return staffRoute(request, env, url, user);
+    const need = staffNeed(pathname, request.method);
+    if (!roleCan(role).includes(need)) {
+      fail(403, ['team', 'delete', 'service-control'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
+    }
+    const response = pathname === '/api/staff/application-service' && request.method === 'GET' ? await serviceOperations(env, user, role)
+      : pathname === '/api/staff/application-service/deletion' ? await serviceApproveDeletion(request, env, user)
+        : pathname === '/api/staff/application-service/integrations' ? await jobToggle(request, env, user)
+          : await staffRoute(request, env, url, user);
+    await trackRequest(env, 'staff', user, request, pathname, response);
+    return response;
   }
   const managesExistingData = (request.method === 'DELETE' && /^\/api\/cv\/[^/]+$/.test(pathname))
     || (request.method === 'POST' && /^\/api\/matches\/[^/]+\/decision$/.test(pathname));
   if (isRetiredOperator(env, user.email) && !managesExistingData && !['GET', 'HEAD'].includes(request.method)) {
     fail(403, 'Contact GradHarbour for help with this account.');
   }
-  return candidateRoute(request, env, url, user);
+  const response = await candidateRoute(request, env, url, user);
+  await trackRequest(env, 'customer', user, request, pathname, response, user.id);
+  return response;
+}
+
+function privateRedirect(location) {
+  return new Response(null, { status: 303, headers: { Location: location, 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' } });
+}
+
+function noAccessPage() {
+  return new Response('<!doctype html><html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>No access | GradHarbour</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><script src="/theme.js"></script><link rel="stylesheet" href="/hirebridge.css"><link rel="stylesheet" href="/site-v3.css"></head>'
+    + '<body class="gh-public gh-v3"><main id="main" class="section shell v3-404"><div class="v3-card v3-404-card"><h1>No access</h1><p>This page is for the GradHarbour team.</p>'
+    + '<div class="actions"><a class="button primary" href="/dashboard.html">Go to my dashboard</a><a class="gh-text-link" href="/">Back to website</a></div></div></main></body></html>',
+  { status: 403, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex' } });
 }
 
 export function createWorker(assets) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
+      const gate=await stageAccess(request,env,url);
+      if (gate) return gate;
+      if ([ACCOUNT_SIGN_IN,ACCOUNT_CALLBACK,ACCOUNT_SIGN_OUT].includes(url.pathname)) {
+        try { return await accountAuthRoute(request,env,url); }
+        catch (error) {
+          if (error instanceof ApiError) return accountSignInIssue(error.message,error.status);
+          return accountSignInIssue('GradHarbour sign-in is temporarily unavailable. Try again in a moment.');
+        }
+      }
       if (url.pathname.startsWith('/api/')) {
         try {
           return await api(request, env, url);
@@ -99,7 +143,7 @@ export function createWorker(assets) {
         }
       }
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
-      const publicPage = url.pathname.match(/^\/(contact|about|services|book)(\/|\.html)?$/);
+      const publicPage = url.pathname.match(/^\/(contact|about|services|book|fit-check|book-call|faq|dashboard-tour|data-privacy|privacy|terms|refunds|sample-weekly-report)(\/|\.html)?$/);
       if (publicPage?.[2]) {
         url.pathname = '/' + publicPage[1];
         return Response.redirect(url, 308);
@@ -107,9 +151,14 @@ export function createWorker(assets) {
       if (url.pathname === '/dashboard' || url.pathname === '/dashboard/' || url.pathname === '/sample-dashboard.html') {
         return Response.redirect(new URL('/dashboard.html', url), 302);
       }
-      const dashboard = url.pathname === '/dashboard.html';
-      const path = dashboard && !getUser(request, env) ? '/sample-dashboard.html'
-        : url.pathname === '/' ? '/index.html' : publicPage ? url.pathname + '.html' : url.pathname;
+      if (url.pathname === '/login.html') return Response.redirect(new URL('/login' + url.search, url), 308);
+      // Signed-in pages: no session means no dashboard markup at all, only a redirect to the log-in page.
+      const dashboard = url.pathname === '/dashboard.html' || url.pathname === '/staff.html';
+      const signedIn = dashboard || url.pathname === '/login' ? await accountUser(request, env, url) : null;
+      if (dashboard && !signedIn) return privateRedirect(url.pathname === '/staff.html' ? '/login?area=staff' : '/login');
+      if (url.pathname === '/staff.html' && !await operationsRole(env, signedIn)) return noAccessPage();
+      if (url.pathname === '/login' && signedIn) return privateRedirect(url.searchParams.get('area') === 'staff' ? '/staff.html' : '/dashboard.html');
+      const path = url.pathname === '/' ? '/index.html' : url.pathname === '/login' ? '/login.html' : publicPage ? url.pathname + '.html' : url.pathname;
       const found = assets.has(path) && path !== '/404.html';
       const asset = assets.get(found ? path : '/404.html');
       const enquiryPage = path === '/contact.html' || path === '/book.html';
@@ -121,7 +170,8 @@ export function createWorker(assets) {
       }
       return new Response(request.method === 'HEAD' ? null : body, { status: found ? 200 : 404, headers: {
         'Content-Type': asset.type,
-        'Cache-Control': dashboard ? 'private, no-store' : enquiryPage ? 'no-store' : 'no-cache',
+        'Cache-Control': dashboard || path === '/login.html' || env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? 'private, no-store' : enquiryPage ? 'no-store' : 'no-cache',
+        ...(env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? {'X-Robots-Tag':'noindex, nofollow'} : {}),
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'strict-origin-when-cross-origin',
       } });

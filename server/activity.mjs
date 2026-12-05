@@ -1,0 +1,79 @@
+// Activity log for routes whose handlers do not write their own row: customer changes, website visitor forms and a few
+// staff routes. After a successful write the router adds one row with a plain label. A handler that logs its own change
+// (trackActivity, auditStaff) marks the request as tracked, so nothing is logged twice. Sign-ins: trackSignIn.
+const ACTIVITY_LABELS = [
+  [/^\/api\/profile$/, 'Profile updated'],
+  [/^\/api\/search-preferences$/, 'Job preferences updated'],
+  [/^\/api\/cv$/, 'CV uploaded'],
+  [/^\/api\/cv\/([^/]+)$/, 'CV deleted'],
+  [/^\/api\/matches\/([^/]+)\/decision$/, 'Match decision saved'],
+  [/^\/api\/support$/, 'Support message sent'],
+  [/^\/api\/sessions$/, 'Session booked'],
+  [/^\/api\/application-service$/, 'Application service setting saved'],
+  [/^\/api\/application-service\/draft$/, 'Application service draft saved'],
+  [/^\/api\/application-service\/deletion$/, 'Data deletion requested'],
+  [/^\/api\/application-service\/mailbox\/connect$/, 'Job mailbox connected'],
+  [/^\/api\/application-service\/mailbox\/disconnect$/, 'Job mailbox disconnected'],
+  [/^\/api\/contact$/, 'Website message received'],
+  [/^\/api\/book$/, 'Booking enquiry received'],
+  [/^\/api\/fit-check$/, 'Fit check received'],
+  [/^\/api\/cv-check-lead$/, 'CV check request received'],
+  [/^\/api\/intro-call$/, 'Intro call booked'],
+  [/^\/api\/signup$/, 'Early access sign-up'],
+  [/^\/api\/staff\/contact\/([^/]+)$/, 'Website message updated'],
+  [/^\/api\/staff\/leads\/([^/]+)$/, 'Lead status changed'],
+  [/^\/api\/staff\/support\/([^/]+)$/, 'Support reply sent'],
+  [/^\/api\/staff\/candidates\/([^/]+)\/deliverables$/, 'Deliverable saved'],
+  [/^\/api\/staff\/application-service\/deletion$/, 'Account data deletion approved'],
+  [/^\/api\/staff\/application-service\/integrations$/, 'Engine integration switched'],
+  [/^\/api\/staff\/cv-cleanup$/, 'CV cleanup run'],
+];
+const ACTIVITY_VISITOR = { id: 'visitor', email: 'website visitor' };
+
+async function trackRequest(env, kind, actor, request, pathname, response, candidateId = null) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method) || !response || response.status >= 400 || actor.tracked) return;
+  const found = ACTIVITY_LABELS.find(([pattern]) => pattern.test(pathname));
+  let action = found ? found[1] : request.method + ' ' + pathname.replace(/\/[^/]{24,}(?=\/|$)/g, '/:id');
+  let details = null;
+  if (found && (found[1] === 'Match decision saved' || found[1] === 'Application service setting saved')) {
+    try {
+      const body = await response.clone().json();
+      if (body.match?.decision) action = { approved: 'Match approved', declined: 'Match declined', pending: 'Match decision withdrawn' }[body.match.decision] || action;
+      if (body.mode) details = { mode: body.mode, revision: body.revision ?? null };
+    } catch { /* The label alone is enough. */ }
+  }
+  const subject = found ? pathname.match(found[0])[1] || (candidateId || pathname) : pathname;
+  try {
+    await run(trackActivity(env.DB, kind, actor, action, subject, now(), { candidateId, details }));
+  } catch (error) {
+    console.error('Activity log write failed:', error?.name || 'Error');
+  }
+}
+
+// Work the system does on its own: the application engine and the mail sender. One row per new submission, employer
+// update and sent email; afterWrite keeps it to writes that really happened (a retry that changes nothing logs nothing).
+const ACTIVITY_ENGINE = { id: 'system:engine', email: 'application engine' };
+const ACTIVITY_MAILER = { id: 'system:mail', email: 'mail sender' };
+function systemActivity(db, actor, action, subjectId, candidateId, at, details = null) {
+  return trackActivity(db, 'system', actor, action, subjectId, at, { candidateId, details, afterWrite: true });
+}
+function mailActivity(db, row, at) {
+  return systemActivity(db, ACTIVITY_MAILER, row.kind === 'weekly' ? 'Weekly update sent' : 'Email sent: ' + String(row.kind).replace(/-/g, ' '),
+    row.id, row.candidate_id, at);
+}
+
+// Sign-ins. With Google sign-in each sign-in and sign-out is logged when it happens. With the hosting platform's sign-in
+// there is no sign-in request, so the first visit in 12 hours is logged as the sign-in.
+async function trackSignIn(env, user, method, action = 'Signed in') {
+  if (!user) return;
+  try {
+    const role = await operationsRole(env, user);
+    const at = now();
+    await run(trackActivity(env.DB, role ? 'staff' : 'customer', user, action, user.id, at, {
+      candidateId: role ? null : user.id, details: { method, ...(role ? { role } : {}) },
+      onceSince: method === 'platform' && action === 'Signed in' ? new Date(Date.parse(at) - 12 * 3600000).toISOString() : null,
+    }));
+  } catch (error) {
+    console.error('Activity log write failed:', error?.name || 'Error');
+  }
+}

@@ -144,7 +144,7 @@ export function mountBridge(canvas) {
     draw();
   }
 
-  resize();
+  requestAnimationFrame(resize);
   if ('ResizeObserver' in window) new ResizeObserver(resize).observe(canvas);
   else window.addEventListener('resize', resize);
   reduced.addEventListener('change', () => { if (reduced.matches) settle(); });

@@ -1,0 +1,203 @@
+/* dash-v-svc: view redesign (5 Dec 2026). Loaded after dash-premium.css.
+   Services (#services), Weekly report (#reports) and Support (#support): glass panels from the --p-glass tokens,
+   the Overview's service meter and status dots, a day-card and time-pill session picker, glass report numbers with
+   a small applied-per-day chart, and a calm message thread. Light + dark. Reduced motion: no transitions.
+   Reduced transparency: solid surfaces. */
+
+body.customer-page :is(#services, #reports, #support) {
+  --vs-sub: var(--d-ink-2, var(--muted));
+  --vs-teal: rgb(var(--p-teal, 42 138 114));
+  --vs-warn: #c47f16;
+  --vs-line: var(--d-line, var(--line));
+  --vs-glass: linear-gradient(180deg, var(--p-glass-top, var(--surface)), var(--p-glass-bottom, var(--surface)));
+  --vs-tile-edge: color-mix(in srgb, var(--ink) 9%, transparent);
+  --vs-press: linear-gradient(160deg, color-mix(in srgb, var(--c-hero-a, #0f4d40) 80%, var(--vs-teal)), var(--c-hero-b, #0b3a31));
+}
+:root[data-theme="dark"] body.customer-page :is(#services, #reports, #support) {
+  --vs-warn: #e8ad4f;
+  --vs-tile-edge: rgb(255 255 255 / .08);
+  --vs-press: linear-gradient(160deg, color-mix(in srgb, var(--vs-teal) 85%, #fff), var(--vs-teal));
+}
+
+/* View titles are focused by script on navigation (tabindex -1): no ring box. */
+body.customer-page :is(#services-title, #reports-title, #support-title):focus { outline: none; }
+body.customer-page :is(#services, #reports, #support) > .customer-intro { margin: 0 0 24px; color: var(--vs-sub); font-size: 15px; }
+
+/* Panels: generous radius, even rhythm, forms sit flat on the glass. */
+body.customer-page :is(#services, #reports, #support) .portal-panel { margin: 0 0 16px; border-radius: 22px; }
+@media (min-width: 900px) { body.customer-page :is(#services, #reports, #support) .portal-panel { padding: 24px; } }
+body.customer-page :is(#services, #reports, #support) form { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+body.customer-page :is(#services, #reports, #support) .portal-panel h2 { margin: 0 0 4px; font: 650 18px/1.3 var(--font); letter-spacing: -.015em; }
+.customer-page .vs-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; margin: 0 0 12px; }
+.customer-page .vs-head h2 { margin: 0; }
+.customer-page .vs-sub { color: var(--vs-sub); font-size: 13.5px; }
+.customer-page .vs-note { margin: 0 0 12px; color: var(--vs-sub); font-size: 13.5px; line-height: 1.5; }
+
+/* Shared controls: pill buttons, soft rounded fields. */
+body.customer-page :is(#services, #reports, #support) .button { min-height: 44px; padding-inline: 20px; border-radius: 999px; }
+body.customer-page :is(#services, #reports, #support) .button.primary { box-shadow: 0 1px 0 rgb(255 255 255 / .25) inset, 0 10px 22px -14px rgb(var(--p-teal, 42 138 114) / .9); }
+body.customer-page :is(#services, #reports, #support) :is(input, select, textarea) { border-radius: 14px; }
+body.customer-page :is(#services, #reports, #support) label { font-size: 13.5px; }
+body.customer-page :is(#services, #reports, #support) .gh-small { color: var(--vs-sub); font-size: 13px; }
+body.customer-page :is(#services, #reports, #support) .gh-small a { color: inherit; }
+
+/* ---------- Services ---------- */
+body.customer-page #services .c-svc-meter { margin: 0 0 6px; }
+body.customer-page #services .c-svc-meter[hidden] { display: none; }
+/* Rows come from the Overview pattern; undo the old boxed list. */
+body.customer-page #services .gh-deliverables { gap: 0; }
+body.customer-page #services .gh-deliverables > li { border: 0; border-bottom: 1px solid var(--vs-line); border-radius: 0; background: none; padding: 12px 4px; }
+body.customer-page #services .gh-deliverables > li:last-child { border-bottom: 0; padding-bottom: 2px; }
+body.customer-page #services .c-svc .d-chip { border: 0; padding: 3px 10px 3px 8px; font-size: 12.5px; }
+
+.customer-page .vs-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; margin: 0 0 16px; align-items: start; }
+.customer-page .vs-grid > .portal-panel { margin: 0; }
+
+/* Session picker */
+body.customer-page #services fieldset { min-width: 0; margin: 0 0 16px; padding: 0; border: 0; }
+body.customer-page #services legend { margin: 0 0 8px; padding: 0; color: var(--vs-sub); font: 600 13px/1.3 var(--font); }
+body.customer-page #session-days { display: flex; gap: 8px; margin: 0; padding: 2px 2px 10px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin; overscroll-behavior-x: contain;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+body.customer-page #session-days button { flex: 0 0 64px; display: grid; justify-items: center; gap: 1px; min-width: 0; padding: 9px 4px 8px; scroll-snap-align: start;
+  border: 1px solid var(--vs-tile-edge); border-radius: 16px; background: var(--vs-glass); box-shadow: var(--p-glass-hl, none); color: var(--ink); text-align: center; }
+body.customer-page #session-days button small { color: var(--vs-sub); font-size: 11.5px; line-height: 1.2; }
+body.customer-page #session-days button b { font: 700 20px/1.15 var(--font); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+body.customer-page #session-times { display: grid; grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); gap: 8px; margin: 0; }
+body.customer-page #session-times button { width: 100%; min-height: 44px; padding: 0 8px; border: 1px solid var(--vs-tile-edge); border-radius: 999px; background: var(--vs-glass); box-shadow: var(--p-glass-hl, none); color: var(--ink); font: 600 14px/1 var(--font); font-variant-numeric: tabular-nums; }
+@media (hover: hover) and (pointer: fine) { body.customer-page #services :is(#session-days, #session-times) button:hover { border-color: color-mix(in srgb, var(--vs-teal) 55%, transparent); } }
+body.customer-page #services :is(#session-days, #session-times) button[aria-pressed="true"] { border-color: transparent; background: var(--vs-press); color: #fff; box-shadow: 0 10px 20px -12px rgb(var(--p-teal, 42 138 114) / .95), inset 0 1px 0 rgb(255 255 255 / .2); }
+:root[data-theme="dark"] body.customer-page #services :is(#session-days, #session-times) button[aria-pressed="true"] { color: #06201a; }
+body.customer-page #services #session-days button[aria-pressed="true"] small { color: inherit; opacity: .8; }
+body.customer-page #services :is(#session-days, #session-times) button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+body.customer-page #session-form textarea { min-height: 64px; resize: vertical; }
+body.customer-page #session-form > .button { margin-top: 12px; }
+
+/* Booked sessions: small glass tiles above the picker */
+body.customer-page #session-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+body.customer-page #session-list:empty { display: none; }
+.customer-page .vs-booked { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--vs-teal) 30%, transparent); border-radius: 16px; background: color-mix(in srgb, var(--vs-teal) 9%, transparent); }
+.customer-page .vs-booked-tag { color: var(--vs-teal); font: 700 12px/1 var(--font); }
+.customer-page .vs-booked strong { font-size: 15px; }
+.customer-page .vs-booked-zone { color: var(--vs-sub); font-size: 12.5px; }
+
+/* Permission dates: one big number, then the form */
+body.customer-page #permission-days { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 6px 0 4px; font-weight: 400; }
+body.customer-page #permission-days[hidden] { display: none; }
+body.customer-page #permission-days b { font: 700 2.6rem/1 var(--font); letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
+body.customer-page #permission-days span { color: var(--vs-sub); font-size: 14px; }
+body.customer-page #permission-days[data-warn] b { color: var(--vs-warn); }
+body.customer-page #permission-form .fields-2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+body.customer-page #permission-form > .button { margin-top: 14px; }
+body.customer-page .vs-permit .gh-small { margin: 14px 0 0; }
+
+/* Application progress: hairline rows, a slim dot stepper, the score and stage on the right */
+body.customer-page #progress-list { gap: 0; }
+body.customer-page #progress-list > li { border: 0; border-bottom: 1px solid var(--vs-line); border-radius: 0; background: none; }
+body.customer-page #progress-list > li:last-child { border-bottom: 0; }
+.customer-page .vs-app { display: grid; grid-template-columns: minmax(0, 1fr) 64px minmax(178px, auto); grid-template-areas: "main score stage"; align-items: center; gap: 6px 18px; padding: 14px 4px !important; }
+.customer-page .vs-app-main { grid-area: main; min-width: 0; }
+.customer-page .vs-score { grid-area: score; }
+.customer-page .vs-stage { grid-area: stage; }
+.customer-page .vs-app-main strong { display: block; font: 600 15px/1.35 var(--font); letter-spacing: -.01em; }
+.customer-page .vs-app-main .gh-small { margin: 2px 0 0; }
+.customer-page .vs-score { display: grid; justify-items: end; margin: 0; line-height: 1.1; }
+.customer-page .vs-score b { font: 700 18px/1.1 var(--font); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.customer-page .vs-score small { color: var(--vs-sub); font-size: 11.5px; }
+.customer-page .vs-stage { justify-self: end; min-width: 0; border: 0; font-size: 12.5px; }
+.customer-page .vs-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+body.customer-page #progress-list .vs-steps { display: flex; flex-wrap: nowrap; align-items: center; gap: 0; margin: 8px 0 0; }
+body.customer-page #progress-list .vs-steps li { display: flex; align-items: center; margin: 0; padding: 0; border: 0; border-radius: 0; color: inherit; font-size: 0; }
+body.customer-page #progress-list .vs-steps li + li::before { content: ''; width: 18px; height: 2px; border-radius: 2px; background: color-mix(in srgb, var(--vs-teal) 45%, transparent); }
+body.customer-page #progress-list .vs-steps li::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: color-mix(in srgb, var(--vs-teal) 60%, transparent); }
+body.customer-page #progress-list .vs-steps li.is-current::after { width: 10px; height: 10px; background: var(--vs-teal); box-shadow: 0 0 0 4px color-mix(in srgb, var(--vs-teal) 18%, transparent); }
+body.customer-page #progress-list .vs-app:is([data-stage="interview"]) .is-current::after { background: var(--vs-warn); box-shadow: 0 0 0 4px color-mix(in srgb, var(--vs-warn) 20%, transparent); }
+body.customer-page #progress-list .vs-app:is([data-stage="offer"], [data-stage="reply"]) .is-current::after { background: var(--d-good, #1d7a5f); box-shadow: 0 0 0 4px color-mix(in srgb, var(--d-good, #1d7a5f) 22%, transparent); }
+body.customer-page #progress-list .vs-app:is([data-stage="rejected"], [data-stage="withdrawn"], [data-stage="declined"]) .is-current::after { background: color-mix(in srgb, var(--ink) 40%, transparent); box-shadow: none; }
+body.customer-page #progress-list > li.empty { padding: 18px 4px; color: var(--vs-sub); }
+
+/* ---------- Weekly report ---------- */
+.customer-page .vs-report-head { align-items: center; margin-bottom: 16px; }
+body.customer-page #report-period { margin: 0; font: 650 20px/1.25 var(--font); letter-spacing: -.02em; }
+body.customer-page #report-form { display: flex; align-items: center; gap: 6px; padding: 5px; border: 1px solid var(--p-glass-edge, var(--line)); border-radius: 999px; background: var(--vs-glass); box-shadow: var(--p-glass-hl, none), var(--p-shadow, none); }
+/* The label keeps its accessible name; only its visible text is hidden. */
+body.customer-page #report-form label { display: block; margin: 0; font-size: 0; line-height: 0; }
+body.customer-page #report-form input { min-height: 40px; margin: 0; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font: 500 14.5px/1 var(--font); box-shadow: none; }
+body.customer-page #report-form .button { min-height: 40px; margin: 0; padding-inline: 16px; }
+body.customer-page #report-counts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 0; }
+body.customer-page #report-counts > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 4px; margin: 0; padding: 14px 16px 12px; border: 1px solid var(--vs-tile-edge); border-radius: 18px; background: var(--vs-glass); box-shadow: var(--p-glass-hl, none); }
+body.customer-page #report-counts dd { margin: 0; color: var(--ink); font: 700 2rem/1 var(--font); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+body.customer-page #report-counts dt { margin: 0; color: var(--vs-sub); font-size: 13px; font-weight: 500; }
+body.customer-page #report-counts > [data-key="submitted"] dd { color: var(--vs-teal); }
+body.customer-page #report-counts > [data-key="declined"] dd, body.customer-page #report-counts > [data-key="withdrawn"] dd { color: var(--vs-sub); }
+
+.customer-page .vs-days { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: end; gap: 10px; height: 150px; margin: 18px 0 0; padding: 34px 16px 10px; border: 1px solid var(--vs-tile-edge); border-radius: 18px; background: var(--vs-glass); box-shadow: var(--p-glass-hl, none); }
+.customer-page .vs-days[hidden] { display: none; }
+.customer-page .vs-days::before { content: 'Applied per day'; position: absolute; top: 12px; left: 16px; color: var(--vs-sub); font: 600 12.5px/1.2 var(--font); }
+.customer-page .vs-day { display: grid; grid-template-rows: auto 1fr auto; justify-items: center; align-items: end; gap: 6px; height: 100%; }
+.customer-page .vs-day b { color: var(--vs-sub); font: 600 12px/1 var(--font); font-variant-numeric: tabular-nums; }
+.customer-page .vs-bar { align-self: end; width: min(28px, 70%); height: calc(4px + var(--h, 0) * (100% - 4px)); min-height: 4px; border-radius: 8px; background: color-mix(in srgb, var(--vs-teal) 22%, transparent); }
+.customer-page .vs-day:not([data-zero]) .vs-bar { background: linear-gradient(180deg, color-mix(in srgb, var(--vs-teal) 70%, #9ff0d2), var(--vs-teal)); }
+.customer-page .vs-day small { color: var(--vs-sub); font-size: 12px; }
+.customer-page .vs-day[data-today] small { color: var(--ink); font-weight: 700; }
+.customer-page .vs-report-link { margin: 14px 0 0; font-size: 14px; }
+
+/* ---------- Support ---------- */
+.customer-page .vs-compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; padding: 10px !important; border: 1px solid var(--vs-tile-edge) !important; border-radius: 20px; background: var(--vs-glass) !important; box-shadow: var(--p-glass-hl, none) !important; }
+.customer-page .vs-compose label { display: grid; gap: 6px; margin: 0; padding: 2px 4px 0; color: var(--vs-sub); font-weight: 600; }
+.customer-page .vs-compose textarea { width: 100%; min-height: 72px; margin: 0; border: 0; background: transparent; box-shadow: none; color: var(--ink); font: 400 15px/1.5 var(--font); resize: vertical; }
+.customer-page .vs-compose textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.customer-page .vs-compose .button { margin: 0; }
+.customer-page .vs-compose .portal-feedback { grid-column: 1 / -1; margin: 0 4px 2px; font-size: 14px; }
+
+body.customer-page #support-history { display: grid; gap: 14px; margin: 18px 0 0; padding: 0; list-style: none; }
+body.customer-page #support-history > li { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+body.customer-page #support-history > li.empty { padding: 22px 8px 6px; color: var(--vs-sub); text-align: center; }
+.customer-page .vs-msgs { display: grid; gap: 8px; padding-bottom: 14px !important; border-bottom: 1px solid var(--vs-line) !important; }
+.customer-page .vs-msgs:last-child { padding-bottom: 0 !important; border-bottom: 0 !important; }
+.customer-page .vs-msg { max-width: min(560px, 88%); margin: 0; padding: 10px 14px 12px; border-radius: 18px; }
+.customer-page .vs-msg h3 { margin: 0 0 3px; color: var(--vs-sub); font: 600 12px/1.3 var(--font); }
+.customer-page .vs-msg p { margin: 0; font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.customer-page .vs-msg.is-me { justify-self: end; border-bottom-right-radius: 6px; background: color-mix(in srgb, var(--vs-teal) 13%, transparent); }
+.customer-page .vs-msg.is-team { justify-self: start; border: 1px solid var(--vs-tile-edge); border-bottom-left-radius: 6px; background: var(--vs-glass); box-shadow: var(--p-glass-hl, none); }
+.customer-page details.vs-msg summary { min-height: 32px; cursor: pointer; font-weight: 600; font-size: 14px; }
+.customer-page details.vs-msg .support-replies { display: grid; gap: 10px; margin: 6px 0 0; padding: 0; list-style: none; }
+.customer-page details.vs-msg .support-replies strong { display: block; color: var(--vs-sub); font-size: 12px; }
+.customer-page .vs-wait { justify-self: start; display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--vs-sub); font-size: 13px; }
+.customer-page .vs-wait::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--vs-warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--vs-warn) 22%, transparent); }
+body.customer-page #more-support { margin: 16px auto 0; display: flex; }
+body.customer-page #more-support[hidden] { display: none; }
+
+/* ---------- Motion ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  body.customer-page #services :is(#session-days, #session-times) button { transition: background-color .18s var(--ease, ease), border-color .18s var(--ease, ease), box-shadow .18s var(--ease, ease), transform .18s var(--ease, ease); }
+  body.customer-page #services :is(#session-days, #session-times) button:active { transform: scale(.97); }
+  .customer-page .vs-bar { transition: height .5s var(--ease, ease); }
+}
+
+/* ---------- Small screens ---------- */
+@media (max-width: 900px) {
+  .customer-page .vs-grid { grid-template-columns: minmax(0, 1fr); }
+  body.customer-page #report-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  body.customer-page #report-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body.customer-page #report-counts > [data-key="submitted"] { grid-column: 1 / -1; order: -1; }
+  body.customer-page #report-form { width: 100%; }
+  body.customer-page #report-form label { flex: 1; }
+  body.customer-page #report-form input { width: 100%; min-height: 44px; }
+  body.customer-page #report-form .button { min-height: 44px; }
+  .customer-page .vs-app { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main main" "stage score"; }
+  .customer-page .vs-stage { justify-self: start; }
+  .customer-page .vs-score { display: flex; align-items: baseline; gap: 5px; }
+  .customer-page .vs-compose { grid-template-columns: minmax(0, 1fr); }
+  .customer-page .vs-compose .button { width: 100%; }
+  .customer-page .vs-msg { max-width: 92%; }
+  .customer-page details.vs-msg summary { min-height: 44px; display: flex; align-items: center; }
+  body.customer-page #session-days button { flex-basis: 60px; min-height: 64px; }
+}
+
+/* ---------- Reduced transparency: solid surfaces ---------- */
+@media (prefers-reduced-transparency: reduce) {
+  body.customer-page :is(#services, #reports, #support) { --vs-glass: var(--surface); }
+  body.customer-page #report-form { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

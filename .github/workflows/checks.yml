@@ -26,3 +26,10 @@ jobs:
         run: |
           node server/build.mjs
           node --check dist/server/index.js
+          node server/check-application-service.mjs
+          node server/check-funnel.mjs
+          node server/check-customer-services.mjs
+          node server/check-funnel-growth.mjs
+          node server/check-command-centre.mjs
+          node server/check-staff-roles.mjs
+          node server/check-agent-link.mjs

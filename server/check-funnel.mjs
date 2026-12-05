@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { runInNewContext } from 'node:vm';
+import worker from '../dist/server/index.js';
+import { FUNNEL_EMAILS, renderFunnelEmail } from './funnel-emails.mjs';
+
+// Synthetic checks for the fit check, intro-call booking, founder lead view and funnel emails.
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', HIREBRIDGE_STAFF_EMAILS: 'bookings@example.com',
+  GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com' };
+const origin = 'https://gradharbour.example';
+const visitor = {};
+const owner = { 'oai-authenticated-user-id': 'owner', 'oai-authenticated-user-email': 'owner@example.com' };
+const bookingStaff = { 'oai-authenticated-user-id': 'staff', 'oai-authenticated-user-email': 'bookings@example.com' };
+const candidate = { 'oai-authenticated-user-id': 'candidate', 'oai-authenticated-user-email': 'candidate@example.com' };
+let ip = 10;
+async function call(path, { method = 'GET', data, headers = visitor, secret } = {}, status = 200) {
+  const response = await worker.fetch(new Request(origin + path, { method, headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++),
+    ...(data ? { 'content-type': 'application/json' } : {}), ...(secret ? { authorization: 'Bearer ' + secret } : {}) },
+  body: data ? JSON.stringify(data) : undefined }), env);
+  const body = await response.json();
+  assert.equal(response.status, status, path + ' ' + JSON.stringify(body));
+  return body;
+}
+
+// Pure helpers, loaded from the Worker source without the rest of the app.
+const source = await readFile(new URL('./funnel.mjs', import.meta.url), 'utf8');
+const funnel = runInNewContext(source + '\n;({ scoreFunnelLead, recommendFunnelService, introCallSlotsForDay, introCallDays, introCallOpenSlots, isBookableIntroCall });', {});
+const at = new Date('2026-12-07T09:00:00Z');
+assert.equal(funnel.scoreFunnelLead({ visaType: 'Stamp 1G', permissionEnd: '2027-08-01', graduationDate: '2026-10-01', targetRole: 'Data Analyst', phone: '+353 87 123 4567' }, at), 96);
+assert.equal(funnel.scoreFunnelLead({ visaType: 'Not sure', targetRole: 'any' }, at), 13);
+assert.equal(funnel.scoreFunnelLead({ visaType: 'Graduate Route', permissionEnd: '2026-12-01', targetRole: 'Analyst' }, at), 40);
+assert.equal(funnel.recommendFunnelService('resume', null, at), 'cv');
+assert.equal(funnel.recommendFunnelService('no_time', null, at), 'application-support');
+assert.equal(funnel.recommendFunnelService('other', '2027-09-01', at), 'linkedin');
+assert.equal(funnel.recommendFunnelService('sponsorship', null, at), 'career-launch-package');
+
+// Europe/Dublin slots: 16 per weekday, none at weekends, and the UTC time moves with summer time.
+const winter = funnel.introCallSlotsForDay('2027-03-26');
+assert.equal(winter.length, 16);
+assert.equal(winter[0].toISOString(), '2027-03-26T10:00:00.000Z');
+assert.equal(winter.at(-1).toISOString(), '2027-03-26T17:30:00.000Z');
+assert.equal(funnel.introCallSlotsForDay('2027-03-29')[0].toISOString(), '2027-03-29T09:00:00.000Z');
+assert.equal(funnel.introCallSlotsForDay('2026-10-23')[0].toISOString(), '2026-10-23T09:00:00.000Z');
+assert.equal(funnel.introCallSlotsForDay('2026-10-26')[0].toISOString(), '2026-10-26T10:00:00.000Z');
+assert.equal(funnel.introCallSlotsForDay('2027-03-27').length, 0);
+assert.equal(funnel.introCallSlotsForDay('2027-02-30').length, 0);
+const window = funnel.introCallDays(new Date('2027-03-25T12:00:00Z'));
+assert.equal(window.length, 14);
+assert(window.includes('2027-03-29') && !window.includes('2027-03-27') && !window.includes('2027-03-28'));
+const open = funnel.introCallOpenSlots(new Date('2027-03-26T10:10:00Z'), new Set(['2027-03-26T13:00:00.000Z']));
+assert.equal(open[0].slots[0].startsAt, '2027-03-26T12:30:00.000Z');
+assert(!open[0].slots.some((slot) => slot.startsAt === '2027-03-26T13:00:00.000Z'));
+assert.equal(open[1].slots[0].time, '10:00');
+assert.equal(funnel.isBookableIntroCall('2027-03-29T09:00:00.000Z', new Date('2027-03-25T12:00:00Z')), true);
+assert.equal(funnel.isBookableIntroCall('2027-03-29T09:15:00.000Z', new Date('2027-03-25T12:00:00Z')), false);
+assert.equal(funnel.isBookableIntroCall('2027-03-27T10:00:00.000Z', new Date('2027-03-25T12:00:00Z')), false);
+assert.equal(funnel.isBookableIntroCall('2027-05-03T09:00:00.000Z', new Date('2027-03-25T12:00:00Z')), false);
+console.log('Passed lead scoring, service suggestion and Europe/Dublin slot generation across both summer-time changes.');
+
+// Fit check: honeypot, validation, storage and the existing acknowledgement queue.
+const answers = { name: 'Test Lead', email: 'lead@example.com', phone: '', country: 'IE', visaType: 'Stamp 1G', permissionEnd: '2027-09-01',
+  graduationDate: '2026-11-01', targetRole: 'Data Analyst', blocker: 'no_replies', consent: true, marketingOptIn: false,
+  utmSource: 'linkedin', utmMedium: 'social', utmCampaign: 'winter', landingPage: '/fit-check?utm_source=linkedin' };
+assert.deepEqual(await call('/api/fit-check', { method: 'POST', data: { ...answers, website: 'bot' } }, 201), { saved: true, leadId: null });
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM funnel_leads').get().n, 0);
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM public_enquiries').get().n, 0);
+await call('/api/fit-check', { method: 'POST', data: { ...answers, consent: false } }, 422);
+await call('/api/fit-check', { method: 'POST', data: { ...answers, visaType: 'Graduate Route' } }, 422);
+await call('/api/fit-check', { method: 'POST', data: { ...answers, blocker: 'money' } }, 422);
+await call('/api/fit-check', { method: 'POST', data: answers, headers: { origin: 'https://evil.example' } }, 403);
+const lead = await call('/api/fit-check', { method: 'POST', data: answers }, 201);
+assert.match(lead.leadId, /^[0-9a-f-]{36}$/);
+assert.equal(lead.recommendedService, 'career-launch-package');
+const stored = sql.prepare('SELECT * FROM funnel_leads WHERE id = ?').get(lead.leadId);
+assert.equal(stored.utm_source, 'linkedin');
+assert.equal(stored.landing_page, '/fit-check?utm_source=linkedin');
+assert.equal(stored.score, lead.score);
+assert.equal(sql.prepare("SELECT enquiry_kind AS kind FROM booking_mail WHERE enquiry_id = ?").get(stored.enquiry_id).kind, 'contact');
+console.log('Passed fit check honeypot, validation, UTM capture and the existing contact acknowledgement queue.');
+
+// Intro-call booking: open slots, double-booking refusal and the existing booking mail queue.
+const slots = await call('/api/intro-call/slots');
+assert.equal(slots.days.length, 14);
+const free = slots.days.flatMap((day) => day.slots);
+const [first, second] = free;
+const booking = { name: 'Test Lead', email: 'lead@example.com', startsAt: first.startsAt, leadId: lead.leadId, consent: true };
+await call('/api/intro-call', { method: 'POST', data: { ...booking, startsAt: '2030-01-01T10:00:00.000Z' } }, 422);
+const booked = await call('/api/intro-call', { method: 'POST', data: booking }, 201);
+assert.equal(booked.startsAt, first.startsAt);
+assert.equal(sql.prepare('SELECT status FROM funnel_leads WHERE id = ?').get(lead.leadId).status, 'call_booked');
+await call('/api/intro-call', { method: 'POST', data: { ...booking, email: 'other@example.com', leadId: '' } }, 409);
+await call('/api/intro-call', { method: 'POST', data: { ...booking, startsAt: second.startsAt } }, 409);
+assert(!(await call('/api/intro-call/slots')).days.flatMap((day) => day.slots).some((slot) => slot.startsAt === first.startsAt));
+assert.throws(() => sql.prepare(`INSERT INTO intro_calls (id, name, email, starts_at, created_at) VALUES ('x', 'Racer', 'race@example.com', ?, ?)`)
+  .run(first.startsAt, new Date().toISOString()), /UNIQUE/);
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM intro_calls').get().n, 1);
+const claim = await call('/api/booking-mail/claim', { method: 'POST', headers: {}, secret: env.GRADHARBOUR_BOOKING_MAIL_KEY, data: { version: 2 } });
+const introMail = claim.messages.filter((row) => row.enquiryKind === 'intro-call');
+assert.deepEqual(introMail.map((row) => [row.kind, row.to]), [['staff', 'gradharbour@example.com'], ['customer', 'lead@example.com']]);
+assert.equal(introMail[1].startsAt, first.startsAt);
+
+// Run the company mailbox script against that claim: right recipients, booked time, no repeat on a second run.
+const sentMail = [];
+const receipts = [];
+const store = new Map();
+const thread = { getId: () => 'thread' + sentMail.length, addLabel() { return this; }, moveToInbox() { return this; }, markUnread() { return this; } };
+const script = { Session: { getEffectiveUser: () => ({ getEmail: () => 'gradharbour@gmail.com' }) },
+  MailApp: { getRemainingDailyQuota: () => 100 }, LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: (name) => store.get(name) ?? null, setProperty: (name, value) => store.set(name, value),
+    getProperties: () => Object.fromEntries(store), deleteProperty: (name) => store.delete(name) }) },
+  GmailApp: { search: (query) => sentMail.some((mail) => query.includes(mail.subject) && query.includes(mail.ref) && (!query.includes(' to:') || query.includes('to:' + mail.to))) ? [thread] : [],
+    sendEmail: (to, subject, body) => sentMail.push({ to, subject, body, ref: (body.match(/reference: ([0-9A-F-]{36})/) || [])[1] }),
+    getUserLabelByName: () => ({}), createLabel: () => ({}) },
+  Utilities: { formatDate: (date, zone) => new Intl.DateTimeFormat('en-IE', { timeZone: zone, dateStyle: 'full', timeStyle: 'short' }).format(date) },
+  UrlFetchApp: { fetch: (url, options) => {
+    const payload = JSON.parse(options.payload);
+    if (url.endsWith('/sent')) receipts.push(payload);
+    const body = url.endsWith('/claim') ? claim : { saved: true };
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify(body) };
+  } }, console };
+script.PropertiesService.getScriptProperties().setProperty('BOOKING_MAIL_KEY', 'b'.repeat(32));
+runInNewContext(await readFile(new URL('../docs/booking-mail.gs', import.meta.url), 'utf8') + '\n;deliverBookingMail();', script);
+const customerMail = sentMail.find((mail) => mail.subject === 'Your GradHarbour intro call is booked');
+assert.equal(customerMail.to, 'lead@example.com');
+assert(customerMail.body.includes('2') && customerMail.body.includes('(Irish time)'));
+assert.equal(sentMail.find((mail) => mail.subject === 'New GradHarbour intro call').to, 'gradharbour@example.com');
+assert.equal(sentMail.find((mail) => mail.subject === 'We received your GradHarbour enquiry').to, 'lead@example.com');
+assert.equal(sentMail.length, 3);
+runInNewContext('deliverBookingMail();', script);
+assert.equal(sentMail.length, 3);
+for (const receipt of receipts) await call('/api/booking-mail/sent', { method: 'POST', headers: {}, secret: env.GRADHARBOUR_BOOKING_MAIL_KEY, data: receipt });
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM booking_mail WHERE sent_at IS NULL').get().n, 0);
+console.log('Passed slot listing, off-grid refusal, double-booking refusal (server and database) the existing booking mail queue and the company mailbox script without repeat sends.');
+
+// Founder-only lead view.
+await call('/api/staff/leads', {}, 401);
+await call('/api/staff/leads', { headers: candidate }, 403);
+await call('/api/staff/leads', { headers: bookingStaff }, 403);
+const leads = await call('/api/staff/leads', { headers: owner });
+assert.equal(leads.leads.length, 1);
+assert.equal(leads.leads[0].callAt, first.startsAt);
+assert.equal(leads.leads[0].utmSource, 'linkedin');
+await call('/api/staff/leads/' + lead.leadId, { method: 'PATCH', headers: bookingStaff, data: { status: 'contacted', previousStatus: 'call_booked' } }, 403);
+assert.equal((await call('/api/staff/leads/' + lead.leadId, { method: 'PATCH', headers: owner, data: { status: 'converted', previousStatus: 'call_booked' } })).status, 'converted');
+await call('/api/staff/leads/' + lead.leadId, { method: 'PATCH', headers: owner, data: { status: 'closed', previousStatus: 'call_booked' } }, 409);
+assert.equal((await call('/api/staff/contact', { headers: bookingStaff })).enquiries.length, 2);
+console.log('Passed founder-only lead list and status changes; booking staff keep Website messages only.');
+
+// Funnel emails: escaping, missing variables and copy rules.
+const vars = { firstName: '<script>alert(1)</script>', country: 'Ireland', visaType: 'Stamp 1G', timelineText: 'About 9 months left.',
+  targetRole: 'Data & Analytics', serviceName: 'Career Launch Package', servicesUrl: 'https://gradharbour.example/services',
+  bookUrl: 'https://gradharbour.example/book-call', irishImmigrationUrl: 'https://www.irishimmigration.ie/', govUkUrl: 'https://www.gov.uk/', postalAddress: 'Dublin, Ireland' };
+const result = renderFunnelEmail('fit-result', vars);
+assert(!result.html.includes('<script>'));
+assert(result.html.includes('&lt;script&gt;') && result.html.includes('Data &amp; Analytics'));
+assert(result.text.includes('<script>'));
+assert.throws(() => renderFunnelEmail('fit-result', { ...vars, targetRole: ' ' }), /Missing variable for fit-result: targetRole/);
+assert.throws(() => renderFunnelEmail('fit-result', { ...vars, bookUrl: 'javascript:alert(1)' }), /must be an http/);
+assert.throws(() => renderFunnelEmail('no-such-email', vars), /Unknown email template/);
+assert.equal(renderFunnelEmail('intro-call-confirmation', { firstName: 'Ana\nBcc: x', callTime: 'Monday', postalAddress: 'Dublin' }).subject, 'Your GradHarbour intro call is booked');
+for (const email of FUNNEL_EMAILS) {
+  const copy = email.subject + (email.subjectB || '') + email.bodyText;
+  assert(!/[!€£$]|guarantee|we will find you|visa check/i.test(copy), email.id + ' breaks a copy rule');
+  if (email.kind === 'marketing') assert(email.variables.includes('unsubscribeUrl') && email.variables.includes('postalAddress') && email.subjectB, email.id);
+  else assert(!/unsubscribe/i.test(email.bodyText), email.id);
+}
+console.log(`Passed ${FUNNEL_EMAILS.length} funnel emails: HTML escaping, missing-variable and unsafe-link errors, and copy rules.`);

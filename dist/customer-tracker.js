@@ -24,6 +24,13 @@ export function badge(stage, label = applicationLabels[stage]) {
   return node('span', label, 'stage-badge stage-' + stage);
 }
 
+// Decorative company initial for list rows (Applications and Shortlist); hidden from assistive tech.
+export function monogram(company) {
+  const mark = node('span', (String(company || '').trim()[0] || '·').toUpperCase(), 'va-mono');
+  mark.setAttribute('aria-hidden', 'true');
+  return mark;
+}
+
 function trendChart(days) {
   const host = byId('trend');
   const highest = Math.max(...days.map(({ total }) => total));
@@ -160,19 +167,18 @@ export async function refreshOverview() {
 }
 
 function applicationRow(application, expandHistory = false) {
-  const item = node('li', null, 'tracker-row');
+  const item = node('li', null, 'tracker-row va-row');
+  item.dataset.stage = application.status;
+  item.append(monogram(application.company));
   const header = node('div', null, 'tracker-heading');
   const title = node('div');
-  title.append(node('h3', application.role), node('p', [application.company, application.location].filter(Boolean).join(' · ')));
-  header.append(title, badge(application.status));
   const recordedDate = dateLabel(application.submittedOn);
-  const updatedDate = dateLabel(application.updatedAt);
-  const meta = [recordedDate && 'Submitted ' + recordedDate,
-    updatedDate && 'Updated ' + updatedDate,
-    application.followUpOn && 'Follow-up ' + dateLabel(application.followUpOn)].filter(Boolean);
-  item.append(header, node('p', meta.join(' · ')));
-  if (application.notes) item.append(node('p', application.notes));
-  const links = node('div', null, 'portal-actions');
+  title.append(node('h3', application.role), node('p', [application.company, application.location, recordedDate && 'Submitted ' + recordedDate].filter(Boolean).join(' · ')));
+  header.append(title, badge(application.status));
+  item.append(header);
+  if (application.followUpOn) item.append(node('p', 'Follow-up ' + dateLabel(application.followUpOn), 'va-meta'));
+  if (application.notes) item.append(node('p', application.notes, 'va-note'));
+  const links = node('div', null, 'portal-actions va-links');
   addLink(links, 'Job advert', application.url, { external: true, buttonStyle: 'secondary' });
   addLink(links, 'Submission evidence', application.evidenceUrl, { external: true, buttonStyle: 'secondary' });
   if (application.cvVersionId && application.cvFilename) {

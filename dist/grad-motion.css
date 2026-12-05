@@ -788,3 +788,47 @@
   .gh-hero h1 { font-size: clamp(2.35rem, 9.5vw, 3.2rem); }
   .gh-hero .actions > .button { flex: 1 1 auto; }
 }
+
+/* Polish layer (design pass): one display serif for page-level headings, calmer tracking,
+   a steadier section rhythm without the dead gaps around the offer and fit-check bands,
+   one focus ring from the shared tokens and inline validation colour on fields the person has touched. */
+.hero h1, .section h2, .gh-inner-hero h1, .gh-book-copy h1, .contact-intro h1, .gh-launch-banner h2, .contact-panel h2 {
+  font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; font-optical-sizing: auto;
+}
+.hero h1 { line-height: 1.02; }
+.hero h1 em { font-family: inherit; letter-spacing: -0.02em; }
+.section { padding-block: var(--section-y); }
+.gh-home-services { padding-bottom: clamp(24px, 4vw, 48px); }
+.gh-launch { margin-block: 0; }
+.gh-launch + .section { padding-block: clamp(20px, 3vw, 32px) clamp(24px, 4vw, 48px); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+:where(input, select, textarea):user-invalid { border-color: var(--error); box-shadow: 0 0 0 1px var(--error); }
+:where(.gh-quiz, .portal-form) :where(input:not([type="checkbox"], [type="radio"]), select, textarea) { min-height: 48px; font-size: 16px; }
+
+/* Convenience pass: breadcrumbs, a one-handed mobile menu, FAQ search, service card timing note, four steps */
+.gh-crumbs { padding-top: var(--space-6, 24px); font-size: var(--text-sm, 14px); color: var(--muted); }
+.gh-crumbs ol { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.gh-crumbs li + li::before { content: '/'; margin-right: 6px; color: var(--line); }
+.gh-crumbs a { color: var(--muted); text-underline-offset: 3px; }
+.gh-crumbs a:hover { color: var(--ink); }
+.gh-crumbs [aria-current] { color: var(--ink); font-weight: 600; }
+.section > .gh-crumbs, main.section > .gh-crumbs { padding-top: 0; margin-bottom: var(--space-4, 16px); }
+.gh-mobile-nav .gh-menu-contact { color: var(--muted); font-weight: 600; }
+.gh-mobile-nav .gh-menu-contact:first-of-type { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0 0 7px 7px; padding-top: 12px; }
+.gh-mobile-nav a[href="/fit-check"] { color: var(--action); }
+/* On phones the open menu is a sheet at the bottom of the screen, within thumb reach. */
+@media (max-width: 760px) {
+  /* The blurred header would otherwise become the containing block for the fixed sheet. */
+  .topbar:has(.gh-mobile-nav[open]) { backdrop-filter: none; background: var(--surface); z-index: 80; }
+  .gh-mobile-nav[open] nav { position: fixed; z-index: 70; inset: auto 10px calc(10px + env(safe-area-inset-bottom)) 10px; top: auto; min-width: 0; padding: 10px; border-radius: 18px; box-shadow: var(--shadow-lg, 0 24px 64px rgb(0 0 0 / .25)); }
+  .gh-mobile-nav[open] a { min-height: 50px; font-size: 1.02rem; }
+  .gh-mobile-nav[open] summary::after { content: ''; position: fixed; inset: 0; z-index: 69; background: rgb(8 20 16 / .35); }
+}
+.gh-faq-search { display: grid; gap: 6px; max-width: 520px; margin: var(--space-5, 20px) 0 var(--space-4, 16px); }
+.gh-faq-search label { font-weight: 650; font-size: var(--text-sm, 14px); }
+.gh-faq-search input { min-height: 48px; padding: 10px 14px; border: 1px solid var(--control-line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; }
+.gh-faq-search p { min-height: 1.2em; margin: 0; color: var(--muted); font-size: var(--text-sm, 14px); }
+.gh-card-meta { display: block; margin-top: 10px; color: var(--muted); font-size: 13px; }
+.process-grid.gh-steps-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1000px) { .process-grid.gh-steps-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 620px) { .process-grid.gh-steps-4 { grid-template-columns: minmax(0, 1fr); } }

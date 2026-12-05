@@ -3,6 +3,8 @@ async function servicePrivateRoute(request, env, url, user) {
   const path = url.pathname;
   if (path === '/api/application-service/mailbox' || path.startsWith('/api/application-service/mailbox/')) return jobMailboxRoute(request,env,url,user);
   if (path.startsWith('/api/application-service/feedback/')) return jobFeedback(request,env,url,user);
+  if (path === '/api/application-service/draft') return serviceDraft(request,env,user);
+  if (path === '/api/application-service/linkedin-copy' && request.method==='GET') return serviceLinkedInCopy(env,user);
   if (path === '/api/application-service') return serviceAccount(request,env,user);
   if (path === '/api/application-service/export' && request.method === 'GET') {
     const [profile, cv, cvs, work, permission, permissionEvents, applications, support] = await Promise.all([
@@ -29,6 +31,8 @@ async function servicePrivateRoute(request, env, url, user) {
     ]);
     return json({requested:true},202);
   }
+  const calendar=path.match(/^\/api\/application-service\/([^/]+)\/interview\.ics$/);
+  if(calendar && request.method==='GET') return pilotCalendarRoute(env,user,decodePath(calendar[1]));
   const prep = path.match(/^\/api\/application-service\/([^/]+)\/interview-prep$/);
   if (prep && request.method==='GET') {
     const row=await stmt(db,"SELECT d.vacancy_json,d.cv_id FROM delegated_work d JOIN applications a ON a.id=d.id WHERE d.id=? AND d.candidate_id=? AND a.first_interview_at IS NOT NULL",decodePath(prep[1]),user.id).first();
@@ -50,24 +54,68 @@ async function servicePrivateRoute(request, env, url, user) {
   fail(404,'This page was not found.');
 }
 
-async function serviceOperations(env,role) {
+async function serviceOperations(env,user,role) {
   const db = env.DB;
-  const [customers,work,email,last,issues,deletions] = await Promise.all([
+  const pilot=controlledPilot(env);
+  const pilotFounder=pilot && (await pilotNoticeFounders(env,pilot)).includes(user.email);
+  const canReview=role==='owner' || role==='admin' || pilotFounder;
+  const pilotCandidate=pilot?.candidate||null;
+  const [customers,work,email,last,issues,deletions,mailboxes,interviews,applicationTiming] = await Promise.all([
     stmt(db,'SELECT COUNT(*) AS total FROM candidates').first(),
     all(stmt(db,'SELECT state, COUNT(*) AS total FROM delegated_work GROUP BY state')),
     stmt(db,'SELECT COUNT(sent_at) AS accepted, COUNT(*)-COUNT(sent_at) AS pending, SUM(CASE WHEN attempts>0 AND sent_at IS NULL THEN 1 ELSE 0 END) AS retrying FROM service_mail').first(),
     stmt(db,"SELECT value FROM service_control WHERE key='last_run'").first(),
-    all(stmt(db,"SELECT id,vacancy_json,state,CASE WHEN EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id=delegated_work.id AND e.category='review') THEN 'A recruiter message needs a manual match or review.' ELSE reason END AS reason FROM delegated_work WHERE state IN ('checking','issue','action') OR (attempts>0 AND state='matched') OR EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id=delegated_work.id AND e.category='review') ORDER BY next_at LIMIT 30")),
+    canReview ? all(stmt(db,`SELECT d.id,d.vacancy_json,d.state,c.email,d.delivery_method,d.attempts,
+      CASE WHEN EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id=d.id AND e.category='review')
+        THEN 'A recruiter message needs a manual match or review.' ELSE d.reason END AS reason
+      FROM delegated_work d JOIN candidates c ON c.id=d.candidate_id WHERE (? IS NULL OR c.email=?) AND
+      (d.state IN ('checking','issue','action') OR (d.attempts>0 AND d.state='matched')
+       OR EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id=d.id AND e.category='review'))
+      ORDER BY d.next_at LIMIT 30`,pilotCandidate,pilotCandidate)) : [],
     role === 'owner' ? all(stmt(db,'SELECT c.id,c.email,d.requested_at AS requestedAt FROM service_deletion_requests d JOIN candidates c ON c.id=d.candidate_id ORDER BY d.requested_at LIMIT 30')) : [],
+    canReview ? all(stmt(db,`SELECT c.email,m.address,m.disconnected_at FROM job_mailboxes m
+      JOIN candidates c ON c.id=m.candidate_id WHERE m.disconnected_at IS NOT NULL AND (? IS NULL OR c.email=?)
+      ORDER BY m.disconnected_at DESC LIMIT 20`,pilotCandidate,pilotCandidate)) : [],
+    canReview ? serviceInterviewQueue(db,pilot) : [],
+    stmt(db,`WITH consent AS (
+        SELECT candidate_id,MIN(occurred_at) AS first_at FROM application_permission_events WHERE mode='active' GROUP BY candidate_id
+      ), sent AS (
+        SELECT candidate_id,MIN(sent_at) AS first_at FROM delegated_work WHERE sent_at IS NOT NULL GROUP BY candidate_id
+      ) SELECT COUNT(*) AS sampleSize,AVG((julianday(sent.first_at)-julianday(consent.first_at))*24) AS hours
+      FROM sent JOIN consent USING(candidate_id) JOIN candidates c ON c.id=consent.candidate_id
+      WHERE sent.first_at>=consent.first_at AND (? IS NULL OR c.email=?)`,pilotCandidate,pilotCandidate).first(),
   ]);
   return json({customers:customers.total,work,email,integrations:await jobSwitches(db),canToggle:role==='owner',mailboxAvailable:jobMailboxEnabled(env),
     unfinished:(await stmt(db,"SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'')").first()).total,
+    health:await pilotHealth(env),
+    interviews,mailboxes,applicationTiming,
+    sourceCapabilities:jobSourceStatus(env),
     sources:await all(stmt(db,"SELECT COALESCE(json_extract(d.vacancy_json,'$.source'),'Provider') AS name,COUNT(*) AS found,SUM(CASE WHEN d.state IN ('submitted','emailed') THEN 1 ELSE 0 END) AS applications,SUM(CASE WHEN a.first_interview_at IS NOT NULL THEN 1 ELSE 0 END) AS interviews FROM delegated_work d LEFT JOIN applications a ON a.id=d.id GROUP BY name ORDER BY found DESC")),
     connectedMailboxes:(await stmt(db,"SELECT COUNT(*) AS total FROM job_mailboxes WHERE disconnected_at IS NULL").first()).total,last:last?JSON.parse(last.value):null,
-    connected:Boolean(env.GRADHARBOUR_SERVICE_GATEWAY && env.GRADHARBOUR_SERVICE_GATEWAY_KEY && env.GRADHARBOUR_SERVICE_RUN_KEY),
-    deletions,issues:issues.map(row=>{const job=JSON.parse(row.vacancy_json);return {company:job.company,role:job.role,state:row.state,reason:row.reason};})});
+    pilot:Boolean(pilot),connected:Boolean(env.GRADHARBOUR_SERVICE_RUN_KEY && (pilot || jobGatewayReady(env))),
+    deletions,issues:issues.map(row=>{
+      const job=JSON.parse(row.vacancy_json);
+      return {id:row.id,email:row.email,company:job.company,role:job.role,state:row.state,reason:row.reason,attempts:row.attempts,
+        recovery:row.state==='checking' ? 'Check the original provider or Sent folder for a receipt before retrying.' :
+          row.state==='action' ? 'Open the application and check the customer step.' :
+          row.state==='matched' ? 'Check the vacancy source and the document preparation job.' : 'Review the recruiter message or provider result.'};
+    })});
 }
 
+function serviceInterviewQueue(db,pilot) {
+  return all(stmt(db,`WITH latest AS (
+    SELECT c.email,d.id,d.vacancy_json,e.category,e.received_at,e.meeting_json,
+      json_extract(e.meeting_json,'$.deadline') AS deadline,
+      ROW_NUMBER() OVER (PARTITION BY d.id ORDER BY e.received_at DESC,
+        CASE e.category WHEN 'interview-cancelled' THEN 3 WHEN 'interview-rescheduled' THEN 2 ELSE 1 END DESC,e.provider_id DESC) AS position
+    FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id JOIN candidates c ON c.id=d.candidate_id
+    JOIN applications a ON a.id=d.id
+    WHERE a.status='interview' AND e.category IN ('interview','interview-rescheduled','interview-cancelled')
+      AND (? IS NULL OR (c.email=? AND json_extract(d.vacancy_json,'$.pilotBoard')=?))
+  ) SELECT email,id,vacancy_json,category,received_at,meeting_json,deadline
+    FROM latest WHERE position=1 AND category<>'interview-cancelled'
+    ORDER BY deadline IS NULL,deadline,received_at DESC,id LIMIT 25`,pilot?.candidate||null,pilot?.candidate||null,pilot?.board||null));
+}
 
 async function serviceRemoveFiles(env) {
   const db = env.DB;
@@ -86,7 +134,7 @@ async function serviceApproveDeletion(request,env,user) {
   if (request.method !== 'POST') fail(405,'Use POST to complete deletion.');
   const db = env.DB;
   const data = await readJson(request);
-  if (data.retryFiles === true) return json({pendingFiles:await serviceRemoveFiles(env)});
+  if (data.retryFiles === true) { user.tracked = true; return json({pendingFiles:await serviceRemoveFiles(env)}); } // A file retry is not a new deletion.
   const id = field(data.candidateId,'Account identifier',200,true);
   const requested = await stmt(db,'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id=?',id).first();
   if (!requested) fail(404,'Deletion request not found.');
@@ -98,6 +146,12 @@ async function serviceApproveDeletion(request,env,user) {
     try { await jobGoogleRevoke(await jobDecrypt(env,mailbox)); } catch { /* Local deletion also removes the stored grant. */ }
   }
   const queries = [
+    stmt(db,'DELETE FROM account_sessions WHERE account_id=?',id),
+    // The activity log keeps what happened and who on the team did it, without this person's identity.
+    stmt(db,`UPDATE staff_activity SET actor_id=CASE WHEN actor_id=?1 THEN 'deleted-account' ELSE actor_id END,
+      actor_email=CASE WHEN actor_id=?1 THEN 'deleted account' ELSE actor_email END,
+      subject_id=CASE WHEN subject_id=?1 THEN 'deleted-account' ELSE subject_id END, candidate_id=NULL, details=NULL
+      WHERE actor_id=?1 OR candidate_id=?1 OR subject_id=?1`,id),
     stmt(db,'INSERT OR IGNORE INTO service_file_deletions SELECT id,? FROM candidate_cvs WHERE candidate_id=? UNION SELECT id,? FROM application_cv_versions WHERE candidate_id=? UNION SELECT id,? FROM cv_cleanup WHERE candidate_id=?',now(),id,now(),id,now(),id),
     stmt(db,'DELETE FROM application_status_events WHERE application_id IN (SELECT a.id FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?)',id),
     stmt(db,'DELETE FROM applications WHERE match_id IN (SELECT id FROM matches WHERE candidate_id=?)',id),
@@ -107,7 +161,7 @@ async function serviceApproveDeletion(request,env,user) {
     stmt(db,'DELETE FROM support_replies WHERE message_id IN (SELECT id FROM support_messages WHERE candidate_id=?)',id),
     stmt(db,'DELETE FROM early_access_signups WHERE email=(SELECT email FROM candidates WHERE id=?)',id),
   ];
-  for (const table of ['job_mailbox_states','job_mailboxes','job_feedback','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches']) {
+  for (const table of ['agent_leases','agent_records','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches']) {
     queries.push(stmt(db,'DELETE FROM '+table+' WHERE candidate_id=?',id));
   }
   queries.push(stmt(db,'DELETE FROM candidates WHERE id=?',id));

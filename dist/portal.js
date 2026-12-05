@@ -1,12 +1,13 @@
 import { api, node, button, addLink, byId, tell, run, showList, dateLabel } from './portal-shared.js';
-import { badge, refreshOverview, refreshApplications } from './customer-tracker.js';
-import { bindSearchPreferences, renderWeeklyGoal } from './customer-preferences.js';
+import { badge, monogram, refreshOverview, refreshApplications } from './customer-tracker.js';
+import { bindSearchPreferences } from './customer-preferences.js';
+// Tell the overview that something it counts has changed (a decision, a CV, the profile), so it reloads quietly.
+const changed = () => document.dispatchEvent(new CustomEvent('gh:changed'));
 
 const profileFields = ['name', 'location', 'educationLevel', 'targetRoles', 'skills', 'employmentPreferences'];
 const profileForm = byId('profile-form');
 const cvForm = byId('cv-form');
 const supportForm = byId('support-form');
-const reportForm = byId('report-form');
 const views = [...document.querySelectorAll('[data-view]')];
 const navigation = [...document.querySelectorAll('.customer-nav a')];
 const reloadPreferences = bindSearchPreferences();
@@ -19,7 +20,6 @@ let profileRequest = 0;
 let cvRequest = 0;
 let supportRequest = 0;
 let supportCursor = null;
-let reportRequest = 0;
 let refreshPending = false;
 let registrationComplete = false;
 
@@ -49,13 +49,14 @@ function navigate(focus) {
     else link.removeAttribute('aria-current');
   }
   if (focus && section && !focusShortlistRole()) {
-    view.querySelector('h1').focus({ preventScroll: true });
+    view.querySelector('h1, h2.c-title')?.focus({ preventScroll: true });
     view.scrollIntoView({ block: 'start' });
   }
 }
 window.addEventListener('hashchange', () => navigate(!byId('workspace').hidden));
 
 function updateOnboarding() {
+  if (!byId('onboarding')) return;
   byId('onboarding').hidden = hasProfile === undefined || hasCv === undefined || (hasProfile && hasCv);
   byId('onboarding-profile').hidden = hasProfile;
   byId('onboarding-cv').hidden = hasCv;
@@ -95,12 +96,16 @@ function displayCV(cv) {
   hasCv = Boolean(cv);
   updateOnboarding();
   const current = byId('cv-current');
+  current.toggleAttribute('data-empty', !cv);
   if (!cv) {
-    current.replaceChildren(node('p', 'No CV uploaded yet.'));
+    current.replaceChildren(node('p', 'No CV uploaded yet.', 'c-cv-none'));
     return;
   }
-  current.replaceChildren(node('p', cv.filename, 'portal-cv-name'));
-  current.append(node('p', 'Uploaded ' + dateLabel(cv.createdAt), 'customer-muted'));
+  const icon = node('span', 'PDF', 'c-cv-icon');
+  icon.setAttribute('aria-hidden', 'true');
+  const text = node('div', null, 'c-cv-text');
+  text.append(node('p', cv.filename, 'portal-cv-name'), node('p', 'Uploaded ' + dateLabel(cv.createdAt), 'customer-muted'));
+  current.replaceChildren(icon, text);
   const actions = node('div', null, 'portal-actions');
   addLink(actions, 'Download CV', cvPath(cv.id), { buttonStyle: 'secondary' });
   const remove = button('Remove CV', async () => {
@@ -111,6 +116,7 @@ function displayCV(cv) {
       cvRequest++;
       displayCV(null);
       tell(byId('cv-feedback'), 'Original CV removed.');
+      changed();
     } catch (error) {
       tell(byId('cv-feedback'), error.message, true);
     } finally { remove.disabled = false; }
@@ -122,12 +128,29 @@ function displayCV(cv) {
 async function refreshCVs() {
   const { versions } = await api('/api/cv-versions');
   showList(byId('cv-versions'), versions.map((cv) => {
-    const row = node('li');
-    row.append(node('h3', cv.role + ' · ' + cv.company),
-      node('p', cv.filename + ' · ' + dateLabel(cv.createdAt) + (cv.submitted ? ' · Used in application' : '')));
+    const row = node('li', null, 'c-cv-row');
+    const icon = node('span', null, 'c-cv-icon');
+    icon.setAttribute('aria-hidden', 'true');
+    const text = node('div', null, 'c-cv-text');
+    const meta = node('p', cv.filename + ' · ' + dateLabel(cv.createdAt));
+    if (cv.submitted) meta.append(node('span', ' · Used in application', 'c-cv-used'));
+    text.append(node('h3', cv.role + ' · ' + cv.company), meta);
+    row.append(icon, text);
     addLink(row, 'Download tailored CV', cvPath(cv.id), { buttonStyle: 'secondary' });
     return row;
   }), 'Tailored CVs will appear here when the team attaches them to a role.');
+}
+
+// The number of roles waiting for a decision, shown on the Shortlist tab and its rail icon.
+function shortlistCount(count) {
+  for (const link of document.querySelectorAll('.customer-nav a[href="#matches"]')) {
+    let badge = link.querySelector('.c-nav-count');
+    if (!badge) { badge = node('span', '', 'c-nav-count'); badge.setAttribute('aria-hidden', 'true'); link.append(badge); }
+    badge.textContent = count > 9 ? '9+' : String(count);
+    badge.hidden = !count;
+    if (link.hasAttribute('aria-label')) link.setAttribute('aria-label', 'Job shortlist' + (count ? ', ' + count + ' to review' : ''));
+    else link.title = count ? count + ' to review' : '';
+  }
 }
 
 async function refreshMatches() {
@@ -145,22 +168,35 @@ async function refreshMatches() {
   const more = byId('review-queue-more');
   more.hidden = remaining === 0;
   if (remaining) more.textContent = remaining + (remaining === 1 ? ' more role in your shortlist.' : ' more roles in your shortlist.');
-  showList(byId('match-list'), matches.map((match) => {
-    const item = node('li', null, 'tracker-row');
+  // Only roles before submission live here: waiting for you, then approved and being prepared.
+  // Submitted roles live in Applications and declined ones are history, so neither is listed again.
+  const prepared = matches.filter((match) => match.decision === 'approved' && !match.applicationRecorded && !match.withdrawnAt);
+  const recorded = matches.filter((match) => match.applicationRecorded).length;
+  const ordered = [...pending, ...prepared];
+  shortlistCount(pending.length);
+  const pointer = byId('match-recorded');
+  if (pointer) {
+    pointer.hidden = !recorded;
+    const link = node('a', 'See them in Applications');
+    link.href = '#applications';
+    pointer.replaceChildren(recorded + (recorded === 1 ? ' role you approved has' : ' roles you approved have') + ' been submitted. ', link);
+  }
+  showList(byId('match-list'), ordered.map((match) => {
+    const item = node('li', null, 'tracker-row va-row va-match');
     item.id = 'shortlist-' + match.id;
     item.tabIndex = -1;
+    item.dataset.state = match.applicationRecorded ? 'recorded' : match.withdrawnAt ? 'withdrawn' : match.decision;
+    item.append(monogram(match.company));
     const header = node('div', null, 'tracker-heading');
     const title = node('div');
     title.append(node('h3', match.role), node('p', [match.company, match.location].filter(Boolean).join(' · ')));
     const labels = { approved: 'Approved', declined: 'Declined', pending: 'Ready to review' };
-    header.append(title, match.applicationRecorded ? badge('submitted', 'Application recorded') :
+    header.append(title, match.applicationRecorded ? badge('submitted', 'Applied') :
       badge(match.decision, match.withdrawnAt ? 'Approval withdrawn' : labels[match.decision]));
     item.append(header);
-    if (match.notes) item.append(node('p', match.notes));
-    const actions = node('div', null, 'portal-actions');
-    addLink(actions, 'Job advert', match.url, { external: true, buttonStyle: 'secondary' });
-    if (!match.reviewCvId && match.decision === 'pending') item.append(node('p', 'No tailored CV is attached to this role yet.'));
-    if (match.reviewCvId) addLink(actions, 'Review CV: ' + match.reviewCvFilename, cvPath(match.reviewCvId), { buttonStyle: 'secondary' });
+    if (match.notes) item.append(node('p', match.notes, 'va-note'));
+    const actions = node('div', null, 'portal-actions va-links');
+    if (!match.reviewCvId && match.decision === 'pending') item.append(node('p', 'No tailored CV attached yet.', 'va-meta'));
     const feedback = byId('match-feedback');
     async function decide(decision) {
       for (const control of actions.querySelectorAll('button')) control.disabled = true;
@@ -168,7 +204,8 @@ async function refreshMatches() {
         await api('/api/matches/' + encodeURIComponent(match.id) + '/decision', {
           method: 'POST', data: { decision, cvVersionId: match.reviewCvId || '' },
         });
-        const sync = await Promise.allSettled([refreshMatches(), refreshOverview(), loadReport(reportForm.elements.week.value)]);
+        const sync = await Promise.allSettled([refreshMatches(), refreshOverview()]);
+        changed();
         tell(feedback, sync.some(({ status }) => status === 'rejected') ?
           'Decision saved. Refresh the dashboard to see the latest information.' : 'Your decision was saved.');
         feedback.tabIndex = -1;
@@ -182,25 +219,12 @@ async function refreshMatches() {
     }
     if (!match.applicationRecorded && match.decision === 'approved') actions.append(button('Withdraw approval', () => decide('withdraw')));
     if (match.decision === 'pending' && user.canManageAccount !== false) actions.append(button(match.reviewCvId ? 'Approve role and CV' : 'Approve role', () => decide('approved'), true), button('Decline role', () => decide('declined')));
-    if (match.applicationRecorded) addLink(actions, 'View applications', '#applications', { buttonStyle: 'secondary' });
+    if (match.reviewCvId) addLink(actions, 'Review CV: ' + match.reviewCvFilename, cvPath(match.reviewCvId), { buttonStyle: 'secondary' });
+    addLink(actions, 'Job advert', match.url, { external: true, buttonStyle: 'secondary' });
     item.append(actions);
     return item;
-  }), 'No roles to review yet. Add your target roles and skills in Profile to get started.');
+  }), recorded ? 'No roles to review right now. New roles appear here first.' : 'No roles to review yet. Add your target roles and skills in Profile to get started.');
   if (document.activeElement?.id === 'matches-title') focusShortlistRole();
-}
-
-function displayReport(report) {
-  const end = new Date(report.weekEnd);
-  const lastDay = dateLabel(new Date(end.valueOf() - 86_400_000));
-  byId('report-period').textContent = dateLabel(report.weekStart) + ' – ' + lastDay;
-  if (!reportForm.elements.week.value) reportForm.elements.week.value = report.currentDate;
-  const labels = { matched: 'New matches', approved: 'Approved', declined: 'Declined', withdrawn: 'Withdrawn approvals', submitted: 'Applied' };
-  const values = Object.entries(labels).map(([key, title]) => {
-    const pair = node('div');
-    pair.append(node('dt', title), node('dd', report.counts[key] ?? 0));
-    return pair;
-  });
-  byId('report-counts').replaceChildren(...values);
 }
 
 profileForm.addEventListener('input', () => { profileEdits += 1; });
@@ -214,6 +238,7 @@ profileForm.addEventListener('submit', (event) => {
     savedProfileEdits = edit;
     displayProfile(result.profile, { loadFields: profileEdits === edit });
     tell(byId('profile-feedback'), profileEdits === edit ? 'Profile saved.' : 'Profile saved. Your latest changes are still unsaved.');
+    changed();
   });
 });
 
@@ -229,14 +254,17 @@ cvForm.addEventListener('submit', (event) => {
     displayCV(result.cv);
     cvForm.reset();
     tell(byId('cv-feedback'), 'CV uploaded.');
+    changed();
   });
 });
 
 function supportRow(message) {
-  const item = node('li');
-  item.append(node('h3', 'Your message · ' + dateLabel(message.createdAt)), node('p', message.message));
+  const item = node('li', null, 'vs-msgs');
+  const mine = node('div', null, 'vs-msg is-me');
+  mine.append(node('h3', 'Your message · ' + dateLabel(message.createdAt)), node('p', message.message));
+  item.append(mine);
   if (message.replyCount > 1) {
-    const detail = node('details', null, 'tracker-details');
+    const detail = node('details', null, 'tracker-details vs-msg is-team');
     const timeline = node('ol', null, 'support-replies');
     const feedback = node('p', null, 'portal-feedback');
     feedback.setAttribute('role', 'status');
@@ -278,9 +306,11 @@ function supportRow(message) {
     detail.append(node('summary', 'Read ' + message.replyCount + ' replies'), feedback, timeline, more);
     item.append(detail);
   } else if (message.reply) {
-    item.append(node('h3', 'GradHarbour reply · ' + dateLabel(message.repliedAt)), node('p', message.reply));
+    const reply = node('div', null, 'vs-msg is-team');
+    reply.append(node('h3', 'GradHarbour reply · ' + dateLabel(message.repliedAt)), node('p', message.reply));
+    item.append(reply);
   } else {
-    item.append(node('p', 'Awaiting a reply.'));
+    item.append(node('p', 'Awaiting a reply.', 'vs-wait'));
   }
   return item;
 }
@@ -324,21 +354,6 @@ supportForm.addEventListener('submit', (event) => {
   });
 });
 
-async function loadReport(week = '') {
-  const ticket = ++reportRequest;
-  const query = week ? '?week=' + encodeURIComponent(week) : '';
-  const { report } = await api('/api/report' + query);
-  if (report.currentDate >= report.weekStart && report.currentDate < report.weekEnd) {
-    renderWeeklyGoal(report.counts.submitted);
-  }
-  if (ticket === reportRequest) displayReport(report);
-}
-
-reportForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  run(reportForm, byId('report-feedback'), () => loadReport(reportForm.elements.week.value));
-});
-
 const refresh = byId('refresh-dashboard');
 const retryDashboard = byId('retry-dashboard');
 
@@ -351,7 +366,7 @@ async function loadDashboard(announce = false) {
   const tasks = [
     ['profile', refreshProfile], ['original CV', refreshOriginalCv], ['search preferences', reloadPreferences],
     ['overview', refreshOverview], ['applications', refreshApplications], ['shortlist', refreshMatches],
-    ['tailored CVs', refreshCVs], ['weekly report', () => loadReport(reportForm.elements.week.value)], ['support', refreshSupport],
+    ['tailored CVs', refreshCVs], ['support', refreshSupport],
   ];
   if (!registrationComplete && user.canManageAccount !== false) tasks.push(['account setup', async () => {
     await api('/api/account', { method: 'POST' });

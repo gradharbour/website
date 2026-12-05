@@ -110,12 +110,5 @@
     scene.querySelector('[data-hero-demo]')?.addEventListener('pointerenter', reset);
     finePointer.addEventListener('change', reset);
   }
-  for (const menu of document.querySelectorAll('.gh-mobile-nav')) {
-    menu.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape' || !menu.open) return;
-      menu.open = false;
-      menu.querySelector('summary')?.focus();
-    });
-    menu.querySelectorAll('a').forEach((link) => link.addEventListener('click', () => { menu.open = false; }));
-  }
+  // The mobile menu is handled in site-v3.js (loaded on every public page).
 })();

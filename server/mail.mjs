@@ -17,7 +17,17 @@ function queueContactAcknowledgement(db,id,at) {
     SELECT ?,?,'customer',?,'contact' WHERE (SELECT COUNT(*) FROM booking_mail WHERE enquiry_kind='contact' AND created_at>=?)<30
     ON CONFLICT(enquiry_id,kind) DO NOTHING`,crypto.randomUUID(),id,at,at.slice(0,10));
 }
-async function bookingMailRoute(request, env, path) {
+function queueIntroCallEmail(db,id,at,enquiryKind='intro-call') {
+  // Same staff and customer pair and daily cap as session requests; the kind lets the mailer confirm the booked time.
+  // enquiryKind is 'intro-call' for public intro calls or 'follow-up' for 1-on-1 sessions booked by signed-in customers.
+  return stmt(db,`INSERT INTO booking_mail(id,enquiry_id,kind,created_at,enquiry_kind)
+    SELECT CASE kind WHEN 'staff' THEN ? ELSE ? END,?,kind,?,'${enquiryKind==='follow-up'?'follow-up':'intro-call'}'
+    FROM (SELECT 'staff' AS kind UNION ALL SELECT 'customer')
+    WHERE (SELECT COUNT(*) FROM booking_mail WHERE kind='staff' AND created_at>=?)<30
+    ON CONFLICT(enquiry_id,kind) DO NOTHING`,crypto.randomUUID(),crypto.randomUUID(),id,at,at.slice(0,10));
+}
+
+async function bookingMailRoute(request, env, url) {
   const staffEmail = bookingMailAddress(env);
   if (!staffEmail) fail(404, 'Booking email is not connected.');
   if (request.method !== 'POST') fail(405, 'Use POST for booking email delivery.');
@@ -32,7 +42,8 @@ async function bookingMailRoute(request, env, path) {
   for (let i = 0; i < left.length; i++) difference |= left[i] ^ right[i];
   if (difference) fail(401, 'Booking email authorisation is required.');
   const data = await readJson(request, 1024);
-  if (path.endsWith('/sent')) {
+  if (url.pathname.includes('/pilot-')) return pilotNoticeRoute(env,url,data);
+  if (url.pathname.endsWith('/sent')) {
     const id = field(data.id, 'Mail ID', 36, true);
     const lease = field(data.lease, 'Lease ID', 36, true);
     const threadId=typeof data.threadId==='string' && /^[a-z0-9]{6,120}$/i.test(data.threadId) ? data.threadId : null;
@@ -49,13 +60,18 @@ async function bookingMailRoute(request, env, path) {
         AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 days')
         AND (lease_until IS NULL OR lease_until < ?)
         ORDER BY created_at, id LIMIT 4)`, lease, leaseUntil, data.version===2?2:1, now()),
-    stmt(env.DB, `SELECT mail.id, mail.enquiry_id AS enquiryId, mail.kind, mail.enquiry_kind AS enquiryKind, enquiry.reply_email AS replyEmail
+    stmt(env.DB, `SELECT mail.id, mail.enquiry_id AS enquiryId, mail.kind, mail.enquiry_kind AS enquiryKind, enquiry.reply_email AS replyEmail,enquiry.customer_name AS customerName,
+      (SELECT ic.starts_at FROM intro_calls ic WHERE ic.enquiry_id = enquiry.id) AS startsAt
       FROM booking_mail mail JOIN public_enquiries enquiry ON enquiry.id = mail.enquiry_id
       WHERE mail.lease_id = ?
       ORDER BY mail.created_at, mail.enquiry_id, CASE mail.kind WHEN 'staff' THEN 0 ELSE 1 END`, lease),
   ]);
+  const copies=data.version===2 && selected.results.some(row=>row.kind==='staff') ? (await pilotFounderRecipients(env,staffEmail,'GRADHARBOUR_BOOKING_RECIPIENTS')).slice(1) : [];
   return json({ lease, messages: selected.results.map((row) => ({
     id: row.id, reference: row.enquiryId, kind: row.kind, enquiryKind:row.enquiryKind,
+    name:row.kind==='customer' && /^[\p{L} .'-]{2,70}$/u.test(row.customerName||'') ? row.customerName.split(/\s+/)[0] : '',
     to: row.kind === 'staff' ? staffEmail : row.replyEmail,
+    copies:row.kind==='staff'?copies:[],
+    ...(row.startsAt ? { startsAt: row.startsAt } : {}),
   })) });
 }

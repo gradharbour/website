@@ -55,8 +55,21 @@ function getUser(request, env) {
       // Use the verified email when the optional name cannot be decoded.
     }
   }
+  return accountIdentity(env,id,email,name);
+}
+
+// GRADHARBOUR_OWNER_EMAIL holds one owner email or several separated by commas. Every listed owner has full access.
+function ownerEmails(env) {
+  return String(env.GRADHARBOUR_OWNER_EMAIL ?? '').split(',').map((email) => cleanEmail(email)).filter(Boolean);
+}
+
+function isOwnerEmail(env, email) {
+  return Boolean(email) && ownerEmails(env).includes(email);
+}
+
+function accountIdentity(env,id,email,name) {
   const retired = isRetiredOperator(env, email);
-  const isOwner = !retired && cleanEmail(env.GRADHARBOUR_OWNER_EMAIL) === email;
+  const isOwner = !retired && isOwnerEmail(env, email);
   const pilots = String(env.GRADHARBOUR_PILOT_EMAILS ?? '').split(',').map(cleanEmail);
   return { id, email, name, isOwner, canUsePilot: !retired && (isOwner || pilots.includes(email)) };
 }
@@ -148,6 +161,38 @@ async function batch(db, queries) {
 }
 
 const now = () => new Date().toISOString();
+
+// Activity log (table staff_activity): one row per major change or sign-in, with a tracking id (T<yymmdd>-<8 characters>),
+// who did it (customer, staff, agent, system or website visitor), what, on whose data and when (UTC). The person is taken
+// from the subject (match, application, CV version, support message or candidate) when it is not given.
+// Options: afterWrite logs only when the statement before it in the batch changed a row; onceSince logs only when the
+// same actor has no row with the same action after that time; newCandidate logs only before that candidate exists.
+const TRACKING_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+function trackingId(at) {
+  const random = crypto.getRandomValues(new Uint8Array(8));
+  return 'T' + at.slice(2, 4) + at.slice(5, 7) + at.slice(8, 10) + '-' + Array.from(random, (byte) => TRACKING_ALPHABET[byte & 31]).join('');
+}
+
+function trackActivity(db, kind, actor, action, subjectId, at, { candidateId = null, details = null, afterWrite = false, onceSince = null, newCandidate = null } = {}) {
+  actor.tracked = true;
+  const text = details ? JSON.stringify(details) : null;
+  const params = [trackingId(at), kind, actor.id, actor.email, action, String(subjectId ?? ''), at, candidateId,
+    text && text.length > 4000 ? '{"truncated":true}' : text];
+  const conditions = [afterWrite ? 'changes() > 0' : '1'];
+  if (onceSince) {
+    conditions.push('NOT EXISTS (SELECT 1 FROM staff_activity WHERE actor_id = ?3 AND action = ?5 AND occurred_at > ?10)');
+    params.push(onceSince);
+  } else if (newCandidate) {
+    conditions.push('NOT EXISTS (SELECT 1 FROM candidates WHERE id = ?10)');
+    params.push(newCandidate);
+  }
+  return stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, (SELECT candidate_id FROM matches WHERE id = ?6),
+      (SELECT m.candidate_id FROM applications a JOIN matches m ON m.id = a.match_id WHERE a.id = ?6),
+      (SELECT candidate_id FROM application_cv_versions WHERE id = ?6), (SELECT candidate_id FROM support_messages WHERE id = ?6),
+      (SELECT id FROM candidates WHERE id = ?6)), ?9
+    WHERE ${conditions.join(' AND ')}`, ...params);
+}
 
 function ensureCandidate(db, user) {
   return stmt(db, `INSERT INTO candidates(id, email, created_at) VALUES (?, ?, ?)
