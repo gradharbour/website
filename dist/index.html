@@ -47,6 +47,7 @@
     <div class="shell nav-row gh-nav">
       <a class="wordmark" href="/" aria-label="GradHarbour home"><img src="/logo-76.png" width="38" height="38" alt="">GradHarbour</a>
       <nav class="nav-links gh-links" aria-label="Main navigation">
+        <a href="/" aria-current="page">Home</a>
         <a href="/services">Services</a>
         <a href="/#how">How it works</a>
         <a href="/about">About</a>
@@ -59,7 +60,8 @@
         <details class="gh-mobile-nav">
           <summary aria-label="Menu"><span class="gh-burger" aria-hidden="true"></span></summary>
           <nav class="gh-menu-sheet" aria-label="Mobile navigation">
-            <a href="/services">Services</a>
+            <a href="/" aria-current="page">Home</a>
+        <a href="/services">Services</a>
             <a href="/#how">How it works</a>
             <a href="/about">About</a>
             <a href="/contact">Contact</a>
@@ -72,26 +74,22 @@
   </header>
 
   <main id="main" tabindex="-1">
-    <section class="hero gh-hero v5-hero" aria-labelledby="hero-title" data-enter>
-      <div class="shell hero-grid gh-hero-grid">
-        <div class="hero-copy">
-          <p class="v3-eyebrow">For graduates job hunting in Ireland</p>
-          <h1 id="hero-title">Your job search, <em>with a team behind you.</em></h1>
-          <p class="hero-lead">We shortlist roles and tailor your CV. You approve every application.</p>
-          <div class="actions">
-            <a class="button primary gh-main-cta" href="/fit-check">Start fit check</a>
-            <a class="gh-text-link" href="/book-call">Book free call</a>
+    <section class="hero gh-hero v6-hero" aria-labelledby="hero-title" data-enter>
+      <div class="shell">
+        <div class="v6-stage">
+          <picture class="v6-media"><source type="image/webp" srcset="/ph-campus-800.webp 800w, /ph-campus-1600.webp 1600w" sizes="(min-width: 1240px) 1200px, 100vw"><img src="/ph-campus-1600.webp" width="1600" height="900" fetchpriority="high" decoding="async" alt="Students walking and talking across a university quad in Ireland"></picture>
+          <div class="v6-copy glass">
+            <p class="v3-eyebrow">For graduates job hunting in Ireland</p>
+            <h1 id="hero-title">Your job search, <em>with a team behind you.</em></h1>
+            <p class="hero-lead">We shortlist roles and tailor your CV. You approve every application.</p>
+            <div class="actions">
+              <a class="button primary gh-main-cta" href="/fit-check">Start fit check</a>
+              <a class="gh-text-link" href="/book-call">Book free call</a>
+            </div>
+            <p class="v5-hero-note">Free, six questions, about two minutes. No job is guaranteed.</p>
           </div>
-          <p class="v5-hero-note">Free, six questions, about two minutes. No job is guaranteed.</p>
+          <p class="v5-hero-stat v6-stat glass"><span class="v3-tag v3-tag-example">Example</span><strong>4 applications</strong><span>sent this week, 3 roles to approve</span></p>
         </div>
-        <figure class="v5-hero-photo">
-          <picture><source type="image/webp" srcset="/hero-dublin-640.webp 640w, /hero-dublin-1000.webp 1000w, /hero-dublin-1600.webp 1600w" sizes="(min-width: 1024px) 600px, calc(100vw - 40px)"><img src="/hero-dublin.jpg" width="1200" height="900" fetchpriority="high" decoding="async" alt="Graduate smiling at her laptop in a bright Dublin workspace"></picture>
-          <figcaption class="v5-hero-stat glass">
-            <span class="v3-tag v3-tag-example">Example</span>
-            <strong>4 applications</strong>
-            <span>sent this week, 3 roles to approve</span>
-          </figcaption>
-        </figure>
       </div>
     </section>
 
