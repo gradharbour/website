@@ -11,6 +11,9 @@ window.GH_FUNNEL = Object.freeze({
   // Real testimonials only: written permission, dated, unedited in substance (docs/compliance.md). Empty renders nothing.
   // Shape: { quote: '', name: '', detail: 'MSc Data Analytics, 2026', permissionDate: 'YYYY-MM-DD' }
   testimonials: [],
+  // Company details for the site footer. TODO(Akshay): fill in from the CRO registration. Never guess.
+  // An empty value is not shown on the live site; on 127.0.0.1 or localhost the footer shows it as a TODO so it is not forgotten.
+  company: { legalName: '', croNumber: '', registeredAddress: '', location: '' },
   services: [
     { key: 'cv', name: 'CV Rewrite', summary: 'An editable CV tailored to your target role, with one round of revisions.',
       price: 99, priceNote: 'PLACEHOLDER - not approved', quote: '/contact?service=cv' },
