@@ -51,3 +51,5 @@
   body:has(.gh-sticky-cta) { padding-bottom: 76px; }
 }
 :where(.gh-sticky-cta, .gh-quiz, .gh-slot-grid, .gh-cv-lead, .gh-founder-table) :focus-visible { outline: 3px solid var(--action); outline-offset: 2px; }
+.gh-link-button { background: none; border: 0; padding: 0; color: var(--action); text-decoration: underline; cursor: pointer; font: inherit; }
+.gh-soonest { grid-template-columns: 1fr; } .gh-soonest button { text-align: left; } .gh-whatsapp { margin-top: 12px; }

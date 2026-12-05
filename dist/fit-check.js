@@ -18,6 +18,43 @@
   const value = (name) => form.elements.namedItem(name)?.value?.trim() ?? '';
   const checked = (name) => form.querySelector('input[name="' + name + '"]:checked')?.value ?? '';
   let step = 0;
+  const saveKey = 'gh-fit-progress';
+  const saved = ['country', 'visaType', 'permissionEnd', 'graduationDate', 'targetRole', 'blocker', 'name', 'email', 'phone'];
+
+  // Anonymous step counts for the founders. No answers or contact details are sent.
+  const counted = new Set();
+  function count(event) {
+    if (counted.has(event)) return;
+    counted.add(event);
+    fetch('/api/funnel-event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event }), keepalive: true }).catch(() => {});
+  }
+
+  // Keep answers on this device only, so a returning visitor can carry on where they stopped.
+  function remember() {
+    const answers = { step };
+    for (const name of saved) answers[name] = ['country', 'visaType', 'blocker'].includes(name) ? checked(name) : value(name);
+    answers.datesUnknown = form.elements.datesUnknown.checked;
+    try { localStorage.setItem(saveKey, JSON.stringify(answers)); } catch {}
+  }
+  function forget() { try { localStorage.removeItem(saveKey); } catch {} }
+  function restore() {
+    let answers;
+    try { answers = JSON.parse(localStorage.getItem(saveKey) || 'null'); } catch { answers = null; }
+    if (!answers || typeof answers !== 'object') return 0;
+    const pick = (name) => { const input = form.querySelector('input[name="' + name + '"][value="' + CSS.escape(String(answers[name] || '')) + '"]'); if (input) input.checked = true; };
+    pick('country');
+    renderVisas();
+    pick('visaType');
+    pick('blocker');
+    for (const name of ['permissionEnd', 'graduationDate', 'targetRole', 'name', 'email', 'phone']) {
+      if (typeof answers[name] === 'string' && form.elements.namedItem(name)) form.elements.namedItem(name).value = answers[name];
+    }
+    form.elements.datesUnknown.checked = answers.datesUnknown === true;
+    const resume = Number.isSafeInteger(answers.step) ? Math.min(Math.max(answers.step, 0), steps.length - 1) : 0;
+    let reached = 0;
+    while (reached < resume && !problem(reached)) reached++;
+    return reached;
+  }
 
   // Keep campaign details from the first page of the visit.
   const query = new URLSearchParams(location.search);
@@ -98,20 +135,22 @@
       + '. We have recorded this as you told it to us. We do not check it or advise on it.';
     document.getElementById('fit-result-service').textContent = service.name + '. ' + service.summary;
     // Hand the details to the booking page in this tab only, never in the address bar.
-    try { sessionStorage.setItem('gh-fit-lead', JSON.stringify({ name: value('name'), email: value('email'), leadId: result.leadId || '' })); } catch {}
+    try { sessionStorage.setItem('gh-fit-lead', JSON.stringify({ name: value('name'), email: value('email'), leadId: result.leadId || '', targetRole: value('targetRole') })); } catch {}
     form.hidden = true;
     const panel = document.getElementById('fit-result');
     panel.hidden = false;
     document.getElementById('fit-result-title').focus();
   }
 
-  form.addEventListener('change', (event) => { if (event.target.name === 'country') renderVisas(); });
-  back.addEventListener('click', () => show(Math.max(0, step - 1)));
+  form.addEventListener('change', (event) => { if (event.target.name === 'country') renderVisas(); remember(); });
+  form.addEventListener('input', remember);
+  back.addEventListener('click', () => { show(Math.max(0, step - 1)); remember(); });
+  document.getElementById('fit-restart')?.addEventListener('click', () => { forget(); form.reset(); renderVisas(); show(0); document.getElementById('fit-resumed').hidden = true; });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const issue = problem(step);
     if (issue) { error.textContent = issue; return; }
-    if (step < steps.length - 1) { show(step + 1); return; }
+    if (step < steps.length - 1) { count('quiz_start'); show(step + 1); remember(); return; }
     next.disabled = true;
     error.textContent = '';
     try {
@@ -122,6 +161,8 @@
       }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || 'We could not save your answers. Please try again.');
+      forget();
+      count('quiz_complete');
       showResult(body);
     } catch (failure) {
       error.textContent = failure.message === 'Failed to fetch' ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
@@ -130,4 +171,9 @@
     }
   });
   form.hidden = false;
+  const resumeAt = restore();
+  if (resumeAt > 0) {
+    document.getElementById('fit-resumed').hidden = false;
+    show(resumeAt);
+  }
 })();
