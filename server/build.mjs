@@ -53,7 +53,7 @@ for (const file of (await readdir(output, { withFileTypes: true })).sort((a, b) 
 if (!assets.some(([path]) => path === '/index.html')) throw new Error('Missing site homepage');
 
 // Keep the source separated by purpose, with one self-contained deploy entry.
-const modules = ['common', 'candidates', 'tracking', 'search-preferences', 'support-history', 'cvs', 'public', 'funnel', 'staff', 'mail', 'application-service', 'application-jobs', 'application-admin', 'job-mailbox', 'job-messages', 'job-updates', 'public-job-sources', 'pilot-operations', 'pilot-availability', 'pilot-identity', 'pilot-controlled', 'pilot-notices', 'account-auth', 'stage-access', 'customer-services', 'funnel-growth', 'agents', 'activity', 'worker'];
+const modules = ['common', 'candidates', 'tracking', 'search-preferences', 'support-history', 'cvs', 'public', 'funnel', 'staff', 'mail', 'application-service', 'application-jobs', 'application-admin', 'job-mailbox', 'job-messages', 'job-updates', 'public-job-sources', 'pilot-operations', 'pilot-availability', 'pilot-identity', 'pilot-controlled', 'pilot-notices', 'account-auth', 'account-email', 'stage-access', 'customer-services', 'funnel-growth', 'agents', 'activity', 'worker'];
 const source = await Promise.all(modules.map((name) => readFile(new URL(`./${name}.mjs`, import.meta.url), 'utf8')));
 await mkdir(new URL('server/', output), { recursive: true });
 await writeFile(new URL('server/index.js', output), [

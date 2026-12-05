@@ -29,8 +29,24 @@ Secrets, set once with `npx wrangler secret put <NAME>`:
 | `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_ID` | Google sign-in client ID. Its callback URL is `https://www.gradharbour.workers.dev/auth/google/callback`. |
 | `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_SECRET` | Google sign-in client secret. |
 | `GRADHARBOUR_CONTACT_KEY` | 32 or more random characters. The public forms stay closed without it. |
+| `GRADHARBOUR_LOGIN_MAIL_URL` | Email log-in only. The web app address of `docs/login-mail.gs`, ending in `/exec`. |
+| `GRADHARBOUR_LOGIN_MAIL_KEY` | Email log-in only. `LOGIN_MAIL_KEY` from that script's Script properties. Keep it out of chat and email. |
 
-Mail, Gmail and background-service keys are listed in `docs/OPERATIONS.md` and `docs/APPLICATION-SERVICE.md`. Add them when those features are turned on. `GRADHARBOUR_ACCOUNT_SIGN_IN` must stay `google` on Cloudflare: it is the only sign-in this host can check.
+Mail, Gmail and background-service keys are listed in `docs/OPERATIONS.md` and `docs/APPLICATION-SERVICE.md`. Add them when those features are turned on. `GRADHARBOUR_ACCOUNT_SIGN_IN` must stay `google` on Cloudflare. Email log-in codes work next to Google when both log-in mail secrets are set. Without them `/login` shows Google only.
+
+## Email log-in codes
+
+Customers can log in with a 6-digit code sent from gradharbour@gmail.com. Owners and staff always log in with Google.
+
+1. Signed in to Google as gradharbour@gmail.com, open https://script.google.com and make a new project called `GradHarbour log-in mail`.
+2. Paste `docs/login-mail.gs` into `Code.gs` and save.
+3. Run `prepareLoginMail` once and allow what it asks for: sending email as gradharbour@gmail.com.
+4. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone. Copy the web app address.
+5. `npx wrangler secret put GRADHARBOUR_LOGIN_MAIL_URL` and paste the address.
+6. Project Settings > Script properties: copy `LOGIN_MAIL_KEY`, then `npx wrangler secret put GRADHARBOUR_LOGIN_MAIL_KEY` and paste it.
+7. The release needs migration `0020_email_sign_in.sql`. Export the database first, as above.
+
+After any change to the script, use Manage deployments > Edit > New version, so the address stays the same. A free Gmail account sends to at most 100 people a day (Google Workspace: 1,500). When the quota runs out, the log-in page asks people to try again or continue with Google.
 
 ## Moving to another host
 

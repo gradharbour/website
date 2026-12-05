@@ -34,6 +34,7 @@
   <script defer src="/site-v3.js"></script>
   <script defer src="/public-settings.js"></script>
   <script defer src="/site-ux.js"></script>
+  <script defer src="/login.js"></script>
 </head>
 <body class="gh-public gh-v3">
   <a class="skip-link" href="#main">Skip to content</a>
@@ -67,18 +68,44 @@
     </div>
   </header>
 
-  <main id="main" class="section shell v3-404 gh-login-stage" tabindex="-1">
-    <div class="v3-card v3-404-card v3-login gh-login-glass">
-      <img class="gh-login-mark" src="/logo-76.png" width="52" height="52" alt="">
-      <h1>Log in or create account</h1>
-      <p>Your first log-in creates your account.</p>
-      <div class="actions"><a class="button primary gh-login-go" href="/auth/sign-in" data-login-link>Continue to log in <span aria-hidden="true">&#8594;</span></a></div>
-      <p class="gh-login-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Secure sign-in. <a href="/privacy">Privacy</a></p>
-      <p class="v3-fine" data-tour-line><a class="gh-text-link" href="/dashboard-tour">See an example dashboard <span aria-hidden="true">&#8594;</span></a></p>
-      <p class="v3-fine"><a class="gh-text-link" href="/">Back to website</a></p>
+  <!-- The server fills this page in (accountLoginPage): the email part shows only when email log-in is set up,
+       and the team log-in (?area=staff) keeps Google only. Without JavaScript both forms post and #code shows step 2. -->
+  <main id="main" class="shell gh-login-stage" tabindex="-1">
+    <div class="gh-login-glass" data-login-card>
+      <img class="gh-login-mark" src="/logo-76.png" width="40" height="40" alt="">
+      <h1 data-login-title>Log in or sign up</h1>
+      <div class="gh-login-start">
+        <!-- customer-only -->
+        <p class="gh-login-sub">New here? Your first log-in creates your account.</p>
+        <!-- /customer-only -->
+        <a class="gh-google" href="/auth/sign-in"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span>Continue with Google</span></a>
+        <!-- email-sign-in -->
+        <p class="gh-login-or" aria-hidden="true">or</p>
+        <form class="gh-login-form" method="post" action="/auth/email/start" data-email-start novalidate>
+          <label class="gh-login-label" for="login-email">Email</label>
+          <input class="gh-login-input" id="login-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" placeholder="you@example.com" required>
+          <div class="signup-trap" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+          <button class="button primary gh-login-go" type="submit">Continue with email</button>
+          <p class="gh-login-error" role="alert" data-login-error hidden></p>
+        </form>
+        <!-- /email-sign-in -->
+      </div>
+      <!-- email-sign-in -->
+      <form id="code" class="gh-login-form gh-login-code" method="post" action="/auth/email/finish" data-email-finish novalidate>
+        <p class="gh-login-sub" data-code-note>We emailed you a 6-digit code. It works for 10 minutes.</p>
+        <label class="gh-login-label" for="login-code">6-digit code</label>
+        <input class="gh-login-input gh-login-digits" id="login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="123456" required>
+        <button class="button primary gh-login-go" type="submit">Log in</button>
+        <p class="gh-login-error" role="alert" data-login-error hidden></p>
+        <p class="gh-login-links"><button class="gh-login-link" type="button" data-resend hidden>Send a new code</button><a class="gh-login-link" href="/login" data-other-email>Use another email</a></p>
+      </form>
+      <!-- /email-sign-in -->
+      <p class="gh-login-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Secure log-in<span aria-hidden="true">&middot;</span><a href="/privacy">Privacy</a></p>
+      <!-- customer-only -->
+      <p class="gh-login-tour"><a class="gh-text-link" href="/dashboard-tour">See an example dashboard <span aria-hidden="true">&#8594;</span></a></p>
+      <!-- /customer-only -->
     </div>
   </main>
-  <script>(()=>{const area=new URLSearchParams(location.search).get('area');if(area==='staff'){document.querySelector('[data-login-link]').href='/auth/sign-in?area=staff';document.querySelector('[data-tour-line]')?.remove();}})();</script>
   <footer class="footer gh-footer v3-footer">
     <div class="shell v3-foot">
       <div class="v3-foot-brand"><a class="wordmark" href="/"><img src="/logo-76.png" width="28" height="28" loading="lazy" decoding="async" alt="">GradHarbour</a><p>Career support for graduates in Ireland. No immigration advice.</p></div>
