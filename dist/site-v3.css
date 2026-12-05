@@ -372,3 +372,39 @@ html.gh-menu-open .gh-sticky-cta { display: none; }
   .v3-plan-featured.v5-card-link h3 { padding-right: 0; padding-top: 28px; }
   .v3-plan-featured .v3-tag-inline { left: 20px; right: auto; }
 }
+
+/* Services: two groups of three equal cards */
+.v5-service-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--v5-gap); }
+.v5-service { display: flex; flex-direction: column; }
+.v5-service .gh-service-icon { margin-bottom: 16px; }
+.v5-service > p { flex: 0 0 auto; }
+.v5-service .v3-more { margin-bottom: 4px; }
+.v5-service-link { margin-top: auto; padding-top: 8px; font-size: 15px; }
+.gh-v3 .gh-inner-hero .v3-lead { max-width: 56ch; }
+.gh-v3 .gh-inner-hero h1 { max-width: 20ch; }
+#prices .gh-price-grid:empty, #prices .gh-offer[hidden] { display: none; }
+@media (max-width: 1023px) { .v5-service-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 767px) { .v5-service-grid { grid-template-columns: minmax(0, 1fr); } }
+.gh-v3 .gh-closing::before { content: none; display: none; }
+.gh-v3 .gh-closing { background: var(--v3-teal); padding: clamp(24px, 4vw, 48px); }
+:root[data-theme="dark"] .gh-v3 .gh-closing { background: #10352d; }
+.gh-v3 .gh-closing h2 { margin: 0; color: #fff; }
+.gh-v3 .gh-closing p { margin: 8px 0 0; }
+@media (max-width: 767px) { .gh-v3 .gh-closing .actions { width: 100%; flex-direction: column; align-items: stretch; } .gh-v3 .gh-closing .actions > * { justify-content: center; } }
+
+/* Tour screenshots: fixed frames so nothing shifts while they load */
+.v3-tour-frame picture, .v3-tour-frame img { display: block; width: 100%; }
+.v3-tour-frame img[width="1200"][height="683"] { aspect-ratio: 1200 / 683; }
+.v3-tour-frame img[width="1200"][height="750"] { aspect-ratio: 16 / 10; }
+.v3-tour-frame img { height: auto; object-fit: cover; }
+/* Book and fit check: the side copy stays short and aligned to the card */
+.gh-v3 .gh-book-copy .v3-list { margin-bottom: 16px; }
+.gh-v3 .gh-book-copy .v3-lead { max-width: 44ch; }
+.gh-v3 .v3-trust a { display: inline-flex; align-items: center; min-height: 44px; }
+/* Fit check: no browser fieldset frame, calm note size */
+.gh-v3 .gh-quiz-step { margin: 0; padding: 0; border: 0; min-width: 0; }
+.gh-v3 .gh-info-note { font-size: 15px; line-height: 1.5; }
+.gh-v3 .gh-quiz-nav { margin-top: 20px; }
+/* Form cards match every other card: white, hairline, same radius */
+.gh-v3 .gh-book-card, .gh-v3 .contact-panel { background: var(--v3-card); border: 1px solid var(--v3-line); border-radius: var(--v3-radius); box-shadow: 0 1px 2px #0d2a220d; }
+.gh-v3 .gh-book-card :is(input, select, textarea), .gh-v3 .contact-panel :is(input, select, textarea) { background: var(--v3-card); }

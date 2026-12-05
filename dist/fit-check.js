@@ -73,7 +73,7 @@
       const input = Object.assign(document.createElement('input'), { type: 'radio', name: 'visaType', value: option, checked: option === previous });
       const text = document.createElement('span');
       text.append(option === 'EU/Irish/UK citizen' ? 'Citizen or settled' : option === 'Not sure' ? 'I am not sure' : option);
-      text.append(Object.assign(document.createElement('small'), { textContent: hint }));
+      if (option !== 'Not sure') text.append(Object.assign(document.createElement('small'), { textContent: hint }));
       label.append(input, text);
       return label;
     }));
