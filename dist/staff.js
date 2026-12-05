@@ -534,6 +534,8 @@ async function init() {
     return;
   }
   byId('staff-signout').hidden = false;
+  byId('staff-account-wrap').hidden = false;
+  byId('staff-initials').textContent = (user.email || '?').replace(/@.*/, '').split(/[._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   if (!user.isStaff) {
     tell(byId('staff-loading'), 'This account does not have GradHarbour Operations access.');
     return;

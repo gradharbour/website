@@ -603,13 +603,22 @@ function approvalRow(match) {
     });
   };
   const canDecide = user?.canManageAccount !== false;
+  // One visible primary action per row; Skip and the job advert sit in the row's "More actions" menu.
+  const more = [];
   if (canDecide) {
-    actions.append(
-      el('button', { class: 'button primary', type: 'button', text: match.reviewCvId ? 'Approve role and CV' : 'Approve', onclick: () => decide('approved') }),
-      el('button', { class: 'button secondary', type: 'button', text: 'Skip', onclick: () => decide('declined') }));
+    actions.append(el('button', { class: 'button primary', type: 'button', text: match.reviewCvId ? 'Approve role and CV' : 'Approve', onclick: () => decide('approved') }));
+    more.push(el('button', { role: 'menuitem', type: 'button', text: 'Skip this role', onclick: () => decide('declined') }));
   }
   if (match.reviewCvId) actions.append(el('a', { class: 'd-link', href: '/api/cv/' + encodeURIComponent(match.reviewCvId), text: 'Review tailored CV' }));
-  if (/^https:\/\//.test(match.url)) actions.append(el('a', { class: 'd-link', href: match.url, target: '_blank', rel: 'noopener noreferrer', text: 'Job advert' }));
+  if (/^https:\/\//.test(match.url)) more.push(el('a', { role: 'menuitem', href: match.url, target: '_blank', rel: 'noopener noreferrer', text: 'Open job advert' }));
+  if (more.length) {
+    const menuId = 'more-' + String(match.id).replace(/[^\w-]/g, '');
+    const button = el('button', { class: 'c-more-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-controls': menuId, 'aria-label': 'More actions for ' + match.role, title: 'More actions' });
+    button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
+    const menu = el('div', { class: 'c-menu', id: menuId, role: 'menu', 'aria-label': 'More actions for ' + match.role }, ...more);
+    menu.hidden = true;
+    actions.append(el('div', { class: 'c-rowmenu' }, button, menu));
+  }
   row.append(
     el('div', { class: 'd-row-main' },
       el('div', {}, el('h3', { text: match.role }), el('p', { text: [match.company, match.location].filter(Boolean).join(' · ') })),

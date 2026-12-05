@@ -3,24 +3,33 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><meta name="theme-color" content="#fffdf7">
-<title>GradHarbour operations</title><link rel="icon" href="logo.png"><script src="theme.js"></script>
+<title>GradHarbour operations</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><script src="theme.js"></script>
 <link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css"><link rel="stylesheet" href="/dash.css">
+<script defer src="/account-menu.js"></script>
 <script type="module" src="staff.js"></script>
 <script type="module" src="application-operations.js"></script>
 <script type="module" src="staff-services.js"></script>
 <script type="module" src="staff-command.js"></script>
 </head>
-<body class="portal-page dash">
+<body class="portal-page dash" data-session-guard>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar"><div class="shell nav-row">
-<a class="wordmark" href="/" aria-label="GradHarbour home"><img src="logo.png" width="34" height="34" alt="">GradHarbour</a>
-<div class="nav-actions"><a class="button secondary compact" href="/dashboard.html" data-owner-only hidden>Graduate portal</a>
-<form id="staff-signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button class="button secondary compact" type="submit">Sign out</button></form>
-<button type="button" class="button secondary theme-toggle" data-theme-toggle hidden><span class="theme-icon" aria-hidden="true"></span><span class="theme-label">Dark</span></button></div>
+<a class="wordmark" href="/" aria-label="GradHarbour home"><img src="/logo-76.png" width="34" height="34" alt="">GradHarbour</a>
+<div class="nav-actions"><div class="c-account" id="staff-account-wrap" hidden>
+<button type="button" class="c-acct-btn" id="staff-account-button" aria-haspopup="menu" aria-expanded="false" aria-controls="staff-account-menu"><span class="c-acct-avatar" id="staff-initials" aria-hidden="true"></span><span class="c-acct-label">Account</span><svg class="c-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+<div class="c-menu" id="staff-account-menu" role="menu" aria-labelledby="staff-account-button" hidden>
+<div class="c-menu-head" aria-hidden="true"><strong data-menu-name></strong><span data-menu-email></span></div>
+<a role="menuitem" href="/dashboard.html" data-owner-only hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Graduate portal</a>
+<button role="menuitem" type="button" data-theme-toggle hidden><span class="theme-icon" aria-hidden="true"></span><span><span class="theme-label">Dark</span> mode</span></button>
+<a role="menuitem" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/></svg>Back to website</a>
+<hr role="separator">
+<form id="staff-signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button role="menuitem" class="c-menu-signout" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg>Sign out</button></form>
+</div>
+</div></div>
 </div></header>
 <main class="shell portal-main" id="main" tabindex="-1">
 <p class="portal-kicker">Founder workspace</p><h1>Operations</h1>
-<p class="portal-intro" id="staff-account" hidden></p>
+<p class="portal-intro" id="staff-account" data-account-name hidden></p>
 <section class="portal-panel portal-signin" id="staff-signin" hidden>
   <h2>Sign in to Operations</h2>
   <p>Use your authorised GradHarbour sign-in.</p>

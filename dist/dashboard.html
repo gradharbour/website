@@ -6,7 +6,8 @@
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#fffdf7">
   <title>My dashboard | GradHarbour</title>
-  <link rel="icon" href="/logo.png">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/hirebridge.css">
   <link rel="stylesheet" href="/portal.css">
@@ -14,6 +15,7 @@
   <link rel="stylesheet" href="/funnel.css">
   <link rel="stylesheet" href="/dash.css">
   <link rel="stylesheet" href="/customer-v2.css">
+  <script defer src="/account-menu.js"></script>
   <script defer src="/cv-score.js"></script>
   <script type="module" src="/portal.js"></script>
   <script type="module" src="/application-service.js"></script>
@@ -21,10 +23,10 @@
 <script type="module" src="/customer-services.js"></script>
 <script type="module" src="/customer-home.js"></script>
 </head>
-<body class="portal-page customer-page dash">
+<body class="portal-page customer-page dash" data-session-guard>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar c-top"><div class="shell nav-row c-top-row">
-  <a class="wordmark" href="/" aria-label="GradHarbour home"><img src="/logo.png" width="36" height="36" alt="">GradHarbour</a>
+  <a class="wordmark" href="/" aria-label="GradHarbour home"><img src="/logo-76.png" width="36" height="36" alt="">GradHarbour</a>
   <nav class="customer-nav c-tabs" aria-label="Dashboard">
     <a href="#overview" aria-current="page">Overview</a>
     <a href="#applications">Applications</a>
@@ -36,13 +38,24 @@
     <a href="#support">Support</a>
   </nav>
   <div class="nav-actions c-top-actions">
-    <a class="button secondary compact" id="staff-link" href="/staff.html" hidden>Operations</a>
-    <button type="button" class="c-round" id="c-refresh" data-tip="Refresh dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span class="c-sr">Refresh dashboard</span></button>
-    <button type="button" class="button secondary theme-toggle c-round" data-theme-toggle hidden data-tip="Switch light or dark mode"><span class="theme-icon" aria-hidden="true"></span><span class="theme-label c-sr">Dark</span></button>
-    <form id="signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button class="c-round" type="submit" data-tip="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg><span class="c-sr">Sign out</span></button></form>
-    <div class="customer-account c-user" aria-label="Signed-in account">
-      <span class="c-avatar" id="account-initials" aria-hidden="true"></span>
-      <span class="c-user-text"><strong id="account-name"></strong><span id="account-email"></span></span>
+    <div class="c-account">
+      <button type="button" class="customer-account c-user" id="account-button" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">
+        <span class="c-sr">Account menu for</span>
+        <span class="c-avatar" id="account-initials" aria-hidden="true"></span>
+        <span class="c-user-text"><strong id="account-name" data-account-name></strong><span id="account-email" data-account-email></span></span>
+        <svg class="c-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>
+      </button>
+      <div class="c-menu" id="account-menu" role="menu" aria-labelledby="account-button" hidden>
+        <div class="c-menu-head" aria-hidden="true"><strong data-menu-name></strong><span data-menu-email></span></div>
+        <a role="menuitem" href="#profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>Preferences</a>
+        <button role="menuitem" type="button" data-theme-toggle hidden><span class="theme-icon" aria-hidden="true"></span><span><span class="theme-label">Dark</span> mode</span></button>
+        <button role="menuitem" type="button" id="c-refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Refresh</button>
+        <a role="menuitem" id="staff-link" href="/staff.html" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Operations</a>
+        <a role="menuitem" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/></svg>Back to website</a>
+        <a role="menuitem" href="/contact"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9.7 9.5a2.4 2.4 0 1 1 3.3 2.2c-.6.3-1 .8-1 1.5v.3M12 16.5h.01"/></svg>Help</a>
+        <hr role="separator">
+        <form id="signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button role="menuitem" class="c-menu-signout" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg>Sign out</button></form>
+      </div>
     </div>
   </div>
 </div></header>
