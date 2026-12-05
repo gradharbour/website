@@ -4,12 +4,13 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><meta name="theme-color" content="#fffdf7">
 <title>GradHarbour operations</title><link rel="icon" href="logo.png"><script src="theme.js"></script>
-<link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css">
+<link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css"><link rel="stylesheet" href="/dash.css">
 <script type="module" src="staff.js"></script>
 <script type="module" src="application-operations.js"></script>
 <script type="module" src="staff-services.js"></script>
+<script type="module" src="staff-command.js"></script>
 </head>
-<body class="portal-page">
+<body class="portal-page dash">
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar"><div class="shell nav-row">
 <a class="wordmark" href="/" aria-label="GradHarbour home"><img src="logo.png" width="34" height="34" alt="">GradHarbour</a>
@@ -28,9 +29,10 @@
 <p id="staff-loading" class="portal-feedback" role="status">Checking workspace access…</p>
 <div id="staff-workspace" hidden>
 <nav class="portal-nav" aria-label="Operations sections">
-  <a href="#enquiries">Website messages</a><a href="#leads" data-owner-only hidden>Fit check leads</a><a href="#customer-progress" data-owner-only hidden>Customer progress</a><a href="#funnel" data-owner-only hidden>Funnel</a><a href="#access" data-owner-only hidden>Access</a>
+  <a href="#command-centre" data-owner-only hidden>Command centre</a><a href="#enquiries">Website messages</a><a href="#leads" data-owner-only hidden>Fit check leads</a><a href="#customer-progress" data-owner-only hidden>Customer progress</a><a href="#funnel" data-owner-only hidden>Funnel</a><a href="#access" data-owner-only hidden>Access</a>
   <a href="#candidates" data-owner-only hidden>Candidates</a><a href="#inbox" data-owner-only hidden>Support inbox</a><a href="#activity" data-owner-only hidden>Activity</a>
 </nav>
+<section class="f-cc" id="command-centre" aria-labelledby="cc-title" hidden></section>
 <section class="portal-panel" id="access" data-owner-only hidden>
   <h2>Manage access</h2>
   <p>Allow a partner to read booking enquiries and update their status using their own sign-in. Removing access takes effect on their next request.</p>
