@@ -1,0 +1,181 @@
+/* Customer dashboard premium layer (loads after customer-v2.css): frosted glass cards over a soft teal and sand light,
+   a sliding tab highlight, pointer light and lift on cards, mini weekly bars in KPI tiles, an animated goal bar,
+   and decision feedback (rows slide out, toasts count down the undo window). Scoped to body.customer-page.
+   Reduced motion: nothing moves and every final value shows. Reduced transparency: solid surfaces. */
+
+body.customer-page {
+  --p-teal: 42 138 114;
+  --p-sand: 222 190 140;
+  --p-glass-top: rgb(255 255 255 / .8);
+  --p-glass-bottom: rgb(255 255 255 / .6);
+  --p-glass-edge: rgb(255 255 255 / .75);
+  --p-glass-hl: inset 0 1px 0 rgb(255 255 255 / .95);
+  --p-shadow: 0 1px 2px rgb(16 40 34 / .04), 0 6px 16px -8px rgb(16 40 34 / .1), 0 22px 44px -26px rgb(16 40 34 / .2);
+  --p-shadow-up: 0 2px 4px rgb(16 40 34 / .05), 0 14px 28px -12px rgb(16 40 34 / .18), 0 30px 60px -30px rgb(var(--p-teal) / .4);
+  --p-blur: blur(18px) saturate(170%);
+  --p-light: rgb(var(--p-teal) / .1);
+  --p-ink: var(--c-hero-c);
+  background:
+    radial-gradient(52rem 38rem at -6% -8%, rgb(var(--p-teal) / .22), transparent 62%),
+    radial-gradient(44rem 34rem at 104% 4%, rgb(var(--p-sand) / .34), transparent 64%),
+    radial-gradient(46rem 36rem at 70% 100%, rgb(var(--p-teal) / .13), transparent 66%),
+    var(--canvas);
+}
+:root[data-theme="dark"] body.customer-page {
+  --p-teal: 46 170 138;
+  --p-sand: 196 156 96;
+  --p-glass-top: rgb(30 41 38 / .74);
+  --p-glass-bottom: rgb(20 28 26 / .62);
+  --p-glass-edge: rgb(255 255 255 / .07);
+  --p-glass-hl: inset 0 1px 0 rgb(255 255 255 / .07);
+  --p-shadow: 0 1px 2px rgb(0 0 0 / .35), 0 18px 40px -22px rgb(0 0 0 / .75);
+  --p-shadow-up: 0 2px 4px rgb(0 0 0 / .4), 0 22px 46px -20px rgb(0 0 0 / .85), 0 0 0 1px rgb(var(--p-teal) / .18);
+  --p-light: rgb(var(--p-teal) / .12);
+  --p-ink: var(--c-ico);
+  background:
+    radial-gradient(48rem 34rem at -6% -8%, rgb(var(--p-teal) / .14), transparent 62%),
+    radial-gradient(40rem 30rem at 104% 6%, rgb(var(--p-sand) / .07), transparent 64%),
+    radial-gradient(46rem 36rem at 70% 108%, rgb(var(--p-teal) / .08), transparent 66%),
+    var(--canvas);
+}
+
+/* ---------- Glass surfaces ---------- */
+body.customer-page :is(.d-card, .d-kpi), body.customer-page .customer-content .portal-panel {
+  position: relative;
+  border: 1px solid var(--p-glass-edge);
+  background: linear-gradient(180deg, var(--p-glass-top), var(--p-glass-bottom));
+  box-shadow: var(--p-glass-hl), var(--p-shadow);
+  -webkit-backdrop-filter: var(--p-blur);
+  backdrop-filter: var(--p-blur);
+}
+:root[data-theme="dark"] body.customer-page :is(.d-card, .d-kpi), :root[data-theme="dark"] body.customer-page .customer-content .portal-panel { border-color: var(--p-glass-edge); }
+/* Cards inside the tabbed card stay flat (customer-v2 sets them transparent); inner tiles get a lighter frost. */
+body.customer-page .c-explore .d-card { border: 0; background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+body.customer-page .c-explore .d-card .d-card { border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 55%, transparent); }
+
+/* Header and pill nav: glass, a hairline once the page scrolls */
+body.customer-page .c-top { background: color-mix(in srgb, var(--canvas) 62%, transparent); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%); box-shadow: none; transition: box-shadow .25s var(--ease), background-color .25s var(--ease); }
+body.customer-page .c-top.is-scrolled { background: color-mix(in srgb, var(--canvas) 74%, transparent); box-shadow: 0 1px 0 color-mix(in srgb, var(--ink) 8%, transparent), 0 10px 30px -22px rgb(16 40 34 / .35); }
+body.customer-page :is(.c-user, .c-round) { background: linear-gradient(180deg, var(--p-glass-top), var(--p-glass-bottom)); box-shadow: var(--p-glass-hl), var(--p-shadow); -webkit-backdrop-filter: var(--p-blur); backdrop-filter: var(--p-blur); }
+@media (max-width: 600px) {
+  body.customer-page .c-tabs a:not([aria-current]) { border: 1px solid var(--p-glass-edge); background: linear-gradient(180deg, var(--p-glass-top), var(--p-glass-bottom)); box-shadow: var(--p-glass-hl), var(--p-shadow); }
+}
+
+/* Hero: deeper teal, a glass rim and a soft highlight */
+.customer-page .c-hero {
+  background:
+    radial-gradient(90% 120% at 100% 0%, color-mix(in srgb, var(--c-hero-c) 75%, transparent), transparent 58%),
+    radial-gradient(70% 90% at 0% 100%, rgb(255 255 255 / .06), transparent 60%),
+    linear-gradient(140deg, var(--c-hero-a), var(--c-hero-b));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .18), inset 0 0 0 1px rgb(255 255 255 / .06), 0 2px 4px rgb(10 40 34 / .08), 0 26px 50px -26px rgb(10 51 44 / .65);
+}
+.customer-page .c-hero-tag { box-shadow: inset 0 0 0 1px rgb(255 255 255 / .14); background: rgb(255 255 255 / .1); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+.customer-page .c-pill-btn { box-shadow: 0 1px 0 rgb(255 255 255 / .6) inset, 0 10px 24px -12px rgb(0 0 0 / .45); }
+.customer-page .c-hero .d-track { box-shadow: inset 0 1px 2px rgb(0 0 0 / .18); }
+.customer-page .c-hero .d-track > span { overflow: hidden; background: linear-gradient(90deg, color-mix(in srgb, var(--c-hero-accent) 70%, #fff), var(--c-hero-accent)); box-shadow: 0 0 14px color-mix(in srgb, var(--c-hero-accent) 70%, transparent); }
+
+/* Pointer light: follows the mouse over cards (set by dash-premium.js) */
+body.customer-page :is(.d-kpi, .c-hero, .c-approvals, .c-explore)::before {
+  content: ''; position: absolute; inset: 0; z-index: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 0%), var(--p-light), transparent 70%);
+  transition: opacity .3s var(--ease);
+}
+.customer-page .c-hero::before { background: radial-gradient(320px circle at var(--mx, 50%) var(--my, 0%), rgb(255 255 255 / .1), transparent 70%); }
+body.customer-page :is(.d-kpi, .c-hero, .c-approvals, .c-explore).is-lit::before { opacity: 1; }
+body.customer-page :is(.d-kpi, .c-approvals, .c-explore) > * { position: relative; z-index: 1; }
+body.customer-page .c-explore > .c-tabpanel[hidden] { display: none; }
+
+/* ---------- KPI tiles: mini weekly bars beside the number ---------- */
+.customer-page .d-kpi dd { position: relative; }
+.customer-page .d-kpi:has(.c-spark) .d-num { padding-right: 76px; }
+.customer-page .c-spark { position: absolute; top: 2px; right: 0; display: flex; align-items: flex-end; gap: 3px; width: 66px; height: 32px; }
+.customer-page .c-spark i { flex: 1; height: var(--h); min-height: 2px; border-radius: 3px 3px 1px 1px; background: color-mix(in srgb, var(--p-ink) 30%, transparent); transform-origin: 50% 100%; }
+.customer-page .c-spark i.is-zero { background: color-mix(in srgb, var(--muted) 18%, transparent); }
+.customer-page .c-spark i.is-now { background: var(--p-ink); box-shadow: 0 0 10px color-mix(in srgb, var(--p-ink) 45%, transparent); }
+@media (max-width: 420px) {
+  .customer-page .d-kpi:has(.c-spark) .d-num { padding-right: 58px; }
+  .customer-page .c-spark { gap: 2px; width: 52px; height: 28px; }
+}
+.customer-page .d-kpi.d-hit:hover .c-spark i:not(.is-now):not(.is-zero) { background: color-mix(in srgb, var(--p-ink) 50%, transparent); }
+
+/* ---------- Sliding tab highlight (dash-premium.js adds .c-seg-ink and .has-ink) ---------- */
+.customer-page .c-seg, body.customer-page .c-tabs { position: relative; }
+.customer-page .c-seg-ink { position: absolute; top: 0; left: 0; z-index: 0; width: 0; border-radius: 999px; pointer-events: none; }
+.customer-page .c-seg > .c-seg-ink { background: var(--surface); box-shadow: 0 1px 3px rgb(18 32 28 / .14), inset 0 1px 0 rgb(255 255 255 / .9); }
+:root[data-theme="dark"] .customer-page .c-seg > .c-seg-ink { background: var(--hover-surface); box-shadow: 0 1px 3px rgb(0 0 0 / .4), inset 0 1px 0 rgb(255 255 255 / .06); }
+.customer-page .c-seg.has-ink > .c-seg-tab { position: relative; z-index: 1; }
+.customer-page .c-seg.has-ink > .c-seg-tab[aria-selected="true"] { background: transparent; box-shadow: none; }
+body.customer-page .c-tabs > .c-seg-ink { background: var(--c-pill); box-shadow: 0 6px 16px -8px rgb(16 40 34 / .5); }
+body.customer-page .c-tabs.has-ink > a { position: relative; z-index: 1; }
+@media (min-width: 601px) { body.customer-page .c-tabs.has-ink > a[aria-current] { background: transparent; } }
+@media (max-width: 600px) { body.customer-page .c-tabs > .c-seg-ink { display: none; } }
+
+/* ---------- Rows: tappable rows tint, decided approvals slide out ---------- */
+.customer-page .c-approvals .d-row-main.d-hit:hover h3 { color: var(--c-ico); }
+.customer-page .c-approval[data-leave="approve"] { background: color-mix(in srgb, var(--c-up-soft) 70%, transparent); border-radius: 12px; }
+.customer-page .c-approval[data-leave="skip"] { background: color-mix(in srgb, var(--c-flat-soft) 80%, transparent); border-radius: 12px; }
+.customer-page .c-approval[data-swipe="approve"] { background: color-mix(in srgb, var(--c-up-soft) 55%, transparent); }
+
+/* ---------- Tooltip, toast and side sheet: the site glass (hirebridge.css sets their background), ink text ---------- */
+.customer-page .d-tip { border: 1px solid var(--glass-edge); border-radius: 12px; color: var(--ink); box-shadow: inset 0 1px 0 var(--glass-line), 0 14px 32px -14px rgb(12 40 34 / .35); }
+.customer-page .d-toast { position: relative; overflow: hidden; min-height: 52px; border: 1px solid var(--glass-edge); border-radius: 16px; color: var(--ink); box-shadow: inset 0 1px 0 var(--glass-line), 0 18px 40px -16px rgb(12 40 34 / .4); }
+:root[data-theme="dark"] .customer-page :is(.d-tip, .d-toast) { box-shadow: inset 0 1px 0 var(--glass-line), 0 18px 40px -16px rgb(0 0 0 / .7); }
+.customer-page .d-toast.is-error { color: var(--ink); box-shadow: inset 4px 0 0 var(--d-bad), 0 18px 40px -16px rgb(12 40 34 / .4); }
+.customer-page .d-toast-undo { min-height: 40px; padding-inline: 16px; border-color: color-mix(in srgb, var(--ink) 22%, transparent); border-radius: 999px; color: var(--ink); }
+.customer-page .d-toast-undo:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+@media (pointer: coarse) { .customer-page .d-toast-undo { min-height: 44px; } }
+.customer-page .d-toast:has(.d-toast-undo)::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--p-ink); transform-origin: 0 50%; }
+.customer-page .d-sheet { border: 1px solid var(--p-glass-edge); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); box-shadow: var(--p-glass-hl), 0 30px 80px -30px rgb(0 0 0 / .45); }
+.customer-page .d-sheet-scrim { background: rgb(8 20 16 / .34); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+
+@media (prefers-reduced-transparency: reduce) {
+  body.customer-page :is(.d-card, .d-kpi, .c-user, .c-round), body.customer-page .customer-content .portal-panel, .customer-page :is(.d-sheet, .c-top) { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  body.customer-page .c-explore .d-card { background: transparent; }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  body.customer-page :is(.d-card, .d-kpi), body.customer-page .customer-content .portal-panel { background: var(--surface); }
+  body.customer-page .c-explore .d-card { background: transparent; }
+}
+
+/* ---------- Motion (none under reduced motion) ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  body.customer-page :is(.d-kpi, .c-approvals, .c-explore, .c-hero) { transition: transform .28s var(--ease), box-shadow .28s var(--ease), border-color .28s var(--ease); }
+  body.customer-page .d-kpi:hover, body.customer-page .d-kpi:focus-visible { transform: translateY(-3px); box-shadow: var(--p-glass-hl), var(--p-shadow-up); border-color: rgb(var(--p-teal) / .28); }
+  body.customer-page :is(.c-approvals, .c-explore):hover { box-shadow: var(--p-glass-hl), var(--p-shadow-up); }
+  body.customer-page .c-hero:hover { transform: translateY(-2px); }
+
+  /* Sliding highlight */
+  .customer-page .c-seg-ink.is-ready { transition: transform .38s cubic-bezier(.3, 1.25, .5, 1), width .38s var(--ease), height .38s var(--ease); }
+  .customer-page :is(.c-seg-tab, .c-filter, .button, .c-more-btn, .c-pill-btn, .c-round, .c-user) { transition: background-color .2s var(--ease), color .2s var(--ease), box-shadow .2s var(--ease), transform .14s var(--ease); }
+  .customer-page :is(.c-seg-tab, .c-filter, .button, .c-more-btn, .c-user, .d-toast-undo):active { transform: scale(.96); }
+  .customer-page .button.primary:hover { box-shadow: 0 8px 20px -10px rgb(var(--p-teal) / .7); }
+
+  /* Goal bar fills, then one light sweep */
+  .customer-page .c-hero .d-track > span { transform-origin: 0 50%; animation: p-fill 1.1s cubic-bezier(.2, .8, .2, 1) .35s both; }
+  .customer-page .c-hero .d-track > span::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, rgb(255 255 255 / .7) 50%, transparent 80%); transform: translateX(-110%); animation: p-sheen 1.1s ease-in-out 1.45s both; }
+
+  /* KPI bars rise in turn */
+  .customer-page .c-spark i { animation: p-grow .6s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(.25s + var(--n, 0) * 45ms); }
+
+  /* Views and tab panels: fade, rise and unblur */
+  .customer-page [data-view]:not([hidden]) { animation: p-view .38s var(--ease) both; }
+  .customer-page :is(.c-period-body, .c-tabpanel).is-swap { animation: p-view .32s var(--ease) both; }
+
+  /* Tooltip and toast entrances (scale and translate compose with the positioning transform) */
+  .customer-page .d-tip:not([hidden]) { animation: p-tip .16s var(--ease) both; }
+  .customer-page .d-toast { animation: p-toast .42s cubic-bezier(.2, 1.3, .4, 1) both; }
+  .customer-page .d-toast:has(.d-toast-undo)::after { animation: p-countdown 5s linear both; }
+
+  .customer-page .c-hist li.d-hit, .customer-page .c-period-row.d-hit, .customer-page .d-row-main.d-hit { transition: background-color .18s var(--ease), translate .18s var(--ease); }
+  .customer-page :is(.c-hist li.d-hit, .c-period-row.d-hit):hover { translate: 2px 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .customer-page .d-toast:has(.d-toast-undo)::after { content: none; }
+}
+@keyframes p-fill { from { transform: scaleX(0); } }
+@keyframes p-sheen { to { transform: translateX(110%); } }
+@keyframes p-grow { from { transform: scaleY(0); opacity: 0; } }
+@keyframes p-view { from { opacity: 0; transform: translateY(8px); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes p-tip { from { opacity: 0; scale: .96; } }
+@keyframes p-toast { from { opacity: 0; translate: 0 14px; scale: .96; } }
+@keyframes p-countdown { from { transform: scaleX(1); } to { transform: scaleX(0); } }

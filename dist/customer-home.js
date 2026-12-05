@@ -186,7 +186,7 @@ function render({ progress, matches, applications, report, profile, site, animat
   const now = new Date();
   const apps = progress.applications;
   const byMatch = new Map(applications.map((row) => [row.matchId, row]));
-  detail = { byMatch, profile };
+  detail = { byMatch, profile, apps };
   const pending = matches.filter((match) => match.decision === 'pending' && !match.withdrawnAt);
   const submitted = apps.filter((item) => submittedAt(item));
   const thisWeek = weekStart(now).valueOf();
@@ -233,7 +233,12 @@ function render({ progress, matches, applications, report, profile, site, animat
     pending.length > 3 ? el('p', { class: 'c-more' }, el('a', { class: 'd-link', href: '#matches', text: 'Show all ' + pending.length + ' roles' })) : null);
   approvals.classList.add('c-approvals');
 
-  // 3. KPI tiles.
+  // 3. KPI tiles. Each tile carries a mini bar chart of the same count over the last 8 weeks (aria-hidden; the number is the content).
+  const weeks = Array.from({ length: 8 }, (_, index) => {
+    const from = thisWeek - (7 - index) * 7 * DAY;
+    return { from, count: submitted.filter((item) => inRange(item, from, from + 7 * DAY)).length };
+  });
+  const series = (stage) => weeks.map((week) => apps.filter((item) => { const at = firstReach(item, stage); return at != null && at >= week.from && at < week.from + 7 * DAY; }).length);
   const delta = month - lastMonth;
   const recent = (stage) => apps.filter((item) => { const at = firstReach(item, stage); return at != null && at >= now - 30 * DAY; }).length;
   const fresh = (count, word) => ({ text: '+' + count, tone: count > 0 ? 'up' : 'flat', tip: plural(count, 'application') + ' reached ' + word + ' in the last 30 days.' });
@@ -243,15 +248,19 @@ function render({ progress, matches, applications, report, profile, site, animat
   const kpis = el('dl', { class: 'd-kpis', 'aria-label': 'Your numbers' },
     kpi('Applications, last 30 days', month, 'vs the 30 days before', { text: delta === 0 ? '±0' : (delta > 0 ? '+' : '−') + Math.abs(delta), tone: delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat', tip: month + ' in the last 30 days, ' + lastMonth + ' in the 30 days before.' }, '', '', {
       tip: 'Applications the team submitted for you in the last 30 days, counted by submission date: ' + month + '. The 30 days before: ' + lastMonth + '.',
+      spark: weeks.map((week) => week.count),
       open: () => stageSheet('Applications, last 30 days', 'Submitted ' + dateLabel(new Date(now - 30 * DAY)) + ' to today', submittedRows, 'Counted by the date the team submitted each application.', '') }),
     kpi('Employer replies', replies, replyShare != null ? 'in 30 days · ' + replyShare + '% of submitted' : 'in 30 days', fresh(recent('reply'), 'an employer reply'), '', '', {
       tip: 'Applications where the employer replied, all time: ' + replies + (replyShare != null ? ', which is ' + replyShare + '% of ' + submitted.length + ' submitted' : '') + '. An interview or offer also counts as a reply.',
+      spark: series('reply'),
       open: () => stageSheet('Employer replies', 'All time', reachedRows('reply'), 'An interview or an offer also counts as a reply.', '') }),
     kpi('Interviews', interviews, 'in 30 days', fresh(recent('interview'), 'interview'), '', '', {
       tip: 'Applications that reached interview, all time: ' + interviews + '. ' + recent('interview') + ' of them in the last 30 days.',
+      spark: series('interview'),
       open: () => stageSheet('Interviews', 'All time', reachedRows('interview'), 'An offer also counts, because it comes after an interview.', 'interview') }),
     kpi('Offers', offers, 'in 30 days', fresh(recent('offer'), 'offer'), '', '', {
       tip: 'Applications with an offer, all time: ' + offers + '. ' + recent('offer') + ' of them in the last 30 days.',
+      spark: series('offer'),
       open: () => stageSheet('Offers', 'All time', reachedRows('offer'), '', 'offer') }));
   const matchKpi = kpi('Average CV match', average, scores.length ? 'across ' + plural(scores.length, 'tailored CV') : 'no tailored CVs yet', null, 'c-kpi-wide', '%', {
       tip: 'Average keyword match across ' + plural(scores.length, 'tailored CV') + ': how many of the employer’s listed requirements appear in the CV. A guide, not a prediction.',
@@ -274,10 +283,6 @@ function render({ progress, matches, applications, report, profile, site, animat
       return clickable(step, () => pick(label, (item) => reachedIndex(item) >= index), 'Show applications that reached ' + label.toLowerCase() + ': ' + count);
     })) : empty('No applications yet'));
 
-  const weeks = Array.from({ length: 8 }, (_, index) => {
-    const from = thisWeek - (7 - index) * 7 * DAY;
-    return { from, count: submitted.filter((item) => inRange(item, from, from + 7 * DAY)).length };
-  });
   const activity = block('activity-title', 'Applications per week', 'Last 8 weeks',
     weekChart(weeks, (week) => pick('Week of ' + dateLabel(new Date(week.from)), (item) => inRange(item, week.from, week.from + 7 * DAY))));
 
@@ -456,9 +461,18 @@ function kpi(label, value, base, change = null, extra = '', suffix = '', opts = 
     el('dt', { text: label }),
     el('dd', {},
       el('span', { class: 'd-num' }, known ? num(value, suffix) : '—'),
+      opts.spark ? spark(opts.spark) : null,
       el('span', { class: 'd-base' }, change ? el('span', { class: 'c-delta', 'data-tone': change.tone, 'data-tip': change.tip || null, text: change.text }) : null, base ? el('span', { text: base }) : null)));
   if (opts.open) clickable(tile, opts.open, label + ': ' + (known ? value + suffix : 'none') + '. Show details');
   return tile;
+}
+
+// Mini bar chart for a KPI tile: one bar per week, oldest first, this week highlighted. Decoration only.
+function spark(values) {
+  const max = Math.max(1, ...values);
+  return el('span', { class: 'c-spark', 'aria-hidden': 'true' }, values.map((value, index) => el('i', {
+    class: [index === values.length - 1 ? 'is-now' : '', value ? '' : 'is-zero'].filter(Boolean).join(' ') || null,
+    style: '--h:' + (value ? Math.max(18, Math.round((value / max) * 100)) : 8) + '%;--n:' + index })));
 }
 
 // Side card: the same stages over three windows, switched with a small segmented control.
@@ -593,11 +607,12 @@ const reloadSoon = () => { clearTimeout(reloadTimer); reloadTimer = setTimeout((
 function approvalRow(match) {
   const actions = el('div', { class: 'd-actions' });
   const row = el('li', { class: 'c-approval', 'data-match': match.id });
+  let leaving = 0;
   const decide = (decision) => {
     const label = decision === 'approved' ? 'Approved: ' + match.role : 'Skipped: ' + match.role;
     withUndo(label, {
-      apply: () => { row.hidden = true; updateApprovalCount(); },
-      revert: () => { row.hidden = false; row.style.transform = ''; updateApprovalCount(); row.querySelector('button')?.focus(); },
+      apply: () => { leaving = leave(row, decision === 'approved' ? 1 : -1); },
+      revert: () => { clearTimeout(leaving); row.dataset.leaveId = String(Number(row.dataset.leaveId || 0) + 1); row.style.overflow = ''; row.getAnimations().forEach((a) => a.cancel()); row.removeAttribute('data-leave'); row.hidden = false; row.style.transform = ''; updateApprovalCount(); row.querySelector('button')?.focus(); },
       save: () => api('/api/matches/' + encodeURIComponent(match.id) + '/decision', { method: 'POST', data: { decision, cvVersionId: match.reviewCvId || '' } }),
       done: reloadSoon,
     });
@@ -619,10 +634,12 @@ function approvalRow(match) {
     menu.hidden = true;
     actions.append(el('div', { class: 'c-rowmenu' }, button, menu));
   }
-  row.append(
-    el('div', { class: 'd-row-main' },
-      el('div', {}, el('h3', { text: match.role }), el('p', { text: [match.company, match.location].filter(Boolean).join(' · ') })),
-      chip('shortlisted')),
+  const main = el('div', { class: 'd-row-main' },
+    el('div', {}, el('h3', { text: match.role }), el('p', { text: [match.company, match.location].filter(Boolean).join(' · ') })),
+    chip('shortlisted'));
+  const item = detail?.apps?.find((app) => app.id === match.id);
+  if (item) clickable(main, () => { if (row.dataset.moved !== '1') appSheet(item); }, 'Open ' + match.role + ' at ' + match.company + ', ' + STAGE.shortlisted[0]);
+  row.append(main,
     ...(match.notes ? [el('p', { class: 'd-row-note', text: match.notes })] : []), actions);
   if (canDecide) swipeable(row, decide);
   return row;
@@ -632,12 +649,14 @@ function approvalRow(match) {
 function swipeable(row, decide) {
   let startX = 0, startY = 0, dx = 0, tracking = false;
   row.addEventListener('pointerdown', (event) => {
+    row.dataset.moved = '';
     if (event.pointerType !== 'touch' || event.target.closest('a,button')) return;
     startX = event.clientX; startY = event.clientY; dx = 0; tracking = true;
   });
   row.addEventListener('pointermove', (event) => {
     if (!tracking) return;
     dx = event.clientX - startX;
+    if (Math.abs(dx) > 10) row.dataset.moved = '1';
     if (Math.abs(event.clientY - startY) > Math.abs(dx)) { tracking = false; row.style.transform = ''; return; }
     row.style.transform = 'translateX(' + Math.max(-120, Math.min(120, dx)) + 'px)';
     row.dataset.swipe = dx > 60 ? 'approve' : dx < -60 ? 'skip' : '';
@@ -649,6 +668,24 @@ function swipeable(row, decide) {
   };
   row.addEventListener('pointerup', end);
   row.addEventListener('pointercancel', () => { tracking = false; row.style.transform = ''; row.dataset.swipe = ''; });
+}
+
+// A decided row slides toward its decision, folds away, then hides. Instant under reduced motion. Returns a timer the undo can cancel.
+function leave(row, direction) {
+  const id = row.dataset.leaveId || '0';
+  const finish = () => { if ((row.dataset.leaveId || '0') !== id) return; row.hidden = true; row.style.transform = ''; row.removeAttribute('data-leave'); updateApprovalCount(); };
+  if (calm() || !row.animate) { finish(); return 0; }
+  row.dataset.leave = direction > 0 ? 'approve' : 'skip';
+  const from = row.style.transform || 'translateX(0)';
+  const height = row.offsetHeight;
+  row.animate([{ transform: from, opacity: 1 }, { transform: 'translateX(' + direction * 56 + 'px)', opacity: 0 }], { duration: 240, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
+  return setTimeout(() => {
+    if ((row.dataset.leaveId || '0') !== id) return;
+    row.animate([{ height: height + 'px', paddingTop: getComputedStyle(row).paddingTop, paddingBottom: getComputedStyle(row).paddingBottom }, { height: '0px', paddingTop: '0px', paddingBottom: '0px' }],
+      { duration: 200, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
+    row.style.overflow = 'hidden';
+    setTimeout(() => { if ((row.dataset.leaveId || '0') !== id) return; row.getAnimations().forEach((a) => a.cancel()); row.style.overflow = ''; finish(); }, 210);
+  }, 230);
 }
 
 let pendingTotal = 0;
