@@ -24,6 +24,8 @@
   // Anonymous step counts for the founders. No answers or contact details are sent.
   const counted = new Set();
   function count(event) {
+    // Once per browser tab, so a reload or a resumed visit is not counted twice.
+    try { if (sessionStorage.getItem('gh-counted-' + event)) return; sessionStorage.setItem('gh-counted-' + event, '1'); } catch {}
     if (counted.has(event)) return;
     counted.add(event);
     fetch('/api/funnel-event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event }), keepalive: true }).catch(() => {});
