@@ -190,3 +190,8 @@ for (const email of FUNNEL_EMAILS) {
   else assert(!/unsubscribe/i.test(email.bodyText), email.id);
 }
 console.log(`Passed ${FUNNEL_EMAILS.length} funnel emails: HTML escaping, missing-variable and unsafe-link errors, and copy rules.`);
+
+// The fit check's dates question can be skipped: a lead with no permission end date and no graduation date is saved.
+const skipped = await call('/api/fit-check', { method: 'POST', data: { ...answers, email: 'skip@example.com', permissionEnd: '', graduationDate: '' } }, 201);
+assert.deepEqual(Object.values(sql.prepare('SELECT permission_end, graduation_date FROM funnel_leads WHERE id = ?').get(skipped.leadId)), [null, null]);
+console.log('Passed skipping the fit check dates question.');

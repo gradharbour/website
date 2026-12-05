@@ -33,7 +33,6 @@
   function remember() {
     const answers = { step };
     for (const name of saved) answers[name] = ['visaType', 'blocker'].includes(name) ? checked(name) : value(name);
-    answers.datesUnknown = form.elements.datesUnknown.checked;
     try { localStorage.setItem(saveKey, JSON.stringify(answers)); } catch {}
   }
   function forget() { try { localStorage.removeItem(saveKey); } catch {} }
@@ -48,7 +47,6 @@
     for (const name of ['permissionEnd', 'graduationDate', 'targetRole', 'name', 'email', 'phone']) {
       if (typeof answers[name] === 'string' && form.elements.namedItem(name)) form.elements.namedItem(name).value = answers[name];
     }
-    form.elements.datesUnknown.checked = answers.datesUnknown === true;
     const resume = Number.isSafeInteger(answers.step) ? Math.min(Math.max(answers.step, 0), steps.length - 1) : 0;
     let reached = 0;
     while (reached < resume && !problem(reached)) reached++;
@@ -81,9 +79,6 @@
 
   function problem(index) {
     if (index === 0 && !checked('visaType')) return 'Choose the option closest to yours. "I am not sure" is fine.';
-    if (index === 1 && !value('permissionEnd') && !value('graduationDate') && !form.elements.datesUnknown.checked) {
-      return 'Give at least one date, or tick the box if you do not know them yet.';
-    }
     if (index === 2 && value('targetRole').length < 2) return 'Type the job title you want most. One is enough.';
     if (index === 3 && !checked('blocker')) return 'Choose the one that fits best.';
     if (index === 4) {
@@ -111,12 +106,16 @@
   }
 
   // Date arithmetic on the dates the person gave us. It never says what a permission allows.
+  // Both dates are optional: someone who skips the permission end date is not asked for it again.
   function timeline() {
     const left = months(value('permissionEnd'));
     const grad = months(value('graduationDate'));
     if (left === null) {
-      if (grad !== null && grad > 0) return 'You finish your course in about ' + Math.max(1, Math.round(grad)) + ' months. You did not give a permission end date, so bring it to the intro call and we will plan around it.';
-      return 'You did not give a permission end date, so we cannot read your timeline yet. Bring it to the intro call and we will plan around it.';
+      if (grad === null) return 'We will plan your timeline with you on the intro call.';
+      const span = Math.max(1, Math.round(Math.abs(grad)));
+      const unit = span === 1 ? ' month' : ' months';
+      if (grad > 0) return 'You finish your course in about ' + span + unit + '. We will plan your search around that date.';
+      return 'You graduated about ' + span + unit + ' ago. We will plan your search from where you are now.';
     }
     if (left <= 0) return 'The end date you gave has already passed. Please check your position with the official immigration service before anything else.';
     if (left < 3) return 'You told us your permission ends in about ' + Math.max(1, Math.round(left * 30.44 / 7)) + ' weeks. That is very tight for a job search. On the call we will tell you plainly whether starting now makes sense.';
