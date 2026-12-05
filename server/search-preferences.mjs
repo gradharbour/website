@@ -9,11 +9,14 @@ const SEARCH_PREFERENCES_DEFAULTS = Object.freeze({
   currency: '',
   keywords: '',
   weeklyGoal: null,
+  permissionType: '',
+  permissionEnd: null,
 });
 
 async function getSearchPreferences(db, candidateId) {
   const saved = await stmt(db, 'SELECT role_family AS roleFamily, seniority, ' +
-    'minimum_annual_pay AS minimumAnnualPay, currency, keywords, weekly_goal AS weeklyGoal ' +
+    'minimum_annual_pay AS minimumAnnualPay, currency, keywords, weekly_goal AS weeklyGoal, ' +
+    'permission_type AS permissionType, permission_end AS permissionEnd ' +
     'FROM candidate_search_preferences WHERE candidate_id = ?', candidateId).first();
   return saved ?? { ...SEARCH_PREFERENCES_DEFAULTS };
 }
@@ -45,15 +48,24 @@ async function searchPreferencesRoute(request, env, user) {
     fail(422, 'Choose a supported currency for your minimum annual pay.');
   }
   const currency = minimumAnnualPay === null ? '' : suppliedCurrency;
+  // Self-declared permission details. Older clients that leave them out keep the saved values.
+  const saved = await getSearchPreferences(DB, user.id);
+  const permissionType = input.permissionType === undefined ? saved.permissionType : field(input.permissionType, 'Permission type', 40);
+  const permissionEnd = input.permissionEnd === undefined ? saved.permissionEnd : field(input.permissionEnd, 'Permission end date', 10) || null;
+  if (!PERMISSION_TYPES.has(permissionType)) fail(422, 'Choose a listed permission type.');
+  if (permissionEnd !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(permissionEnd) || !(Date.parse(permissionEnd + 'T00:00:00Z') >= 0 && new Date(permissionEnd + 'T00:00:00Z').toISOString().slice(0, 10) === permissionEnd))) {
+    fail(422, 'Enter the permission end date as a date.');
+  }
   await batch(DB, [
     ensureCandidate(DB, user),
     stmt(DB, 'INSERT INTO candidate_search_preferences ' +
-      '(candidate_id, role_family, seniority, minimum_annual_pay, currency, keywords, weekly_goal) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id) DO UPDATE SET ' +
+      '(candidate_id, role_family, seniority, minimum_annual_pay, currency, keywords, weekly_goal, permission_type, permission_end) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id) DO UPDATE SET ' +
       'role_family = excluded.role_family, seniority = excluded.seniority, ' +
       'minimum_annual_pay = excluded.minimum_annual_pay, currency = excluded.currency, ' +
-      'keywords = excluded.keywords, weekly_goal = excluded.weekly_goal',
-    user.id, roleFamily, seniority, minimumAnnualPay, currency, keywords, weeklyGoal),
+      'keywords = excluded.keywords, weekly_goal = excluded.weekly_goal, ' +
+      'permission_type = excluded.permission_type, permission_end = excluded.permission_end',
+    user.id, roleFamily, seniority, minimumAnnualPay, currency, keywords, weeklyGoal, permissionType, permissionEnd),
   ]);
-  return json({ preferences: { roleFamily, seniority, minimumAnnualPay, currency, keywords, weeklyGoal } });
+  return json({ preferences: { roleFamily, seniority, minimumAnnualPay, currency, keywords, weeklyGoal, permissionType, permissionEnd } });
 }
