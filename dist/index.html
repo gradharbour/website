@@ -31,6 +31,9 @@
   <script defer src="public-settings.js"></script>
   <script defer src="cv-score.js"></script>
   <script type="module" src="preview.js"></script>
+  <script defer src="/cv-lead.js"></script>
+  <script src="/funnel-config.js"></script>
+  <script defer src="/pricing.js"></script>
   <link rel="stylesheet" href="/grad-motion.css">
   <link rel="stylesheet" href="/funnel.css">
   <script defer src="/grad-motion.js"></script>
@@ -282,10 +285,35 @@
             <p>This measures basic structure and content. Use the suggestions below to revise your CV for the role you want.</p>
             <p id="score-fields"></p>
             <ul id="score-fixes"></ul>
+            <form class="gh-cv-lead" id="cv-lead-form" novalidate aria-labelledby="cv-lead-title">
+              <h4 id="cv-lead-title">Email me my results and a fix list</h4>
+              <p class="gh-small">We send your score and the fixes above. Your CV file stays on your device and is never sent.</p>
+              <label for="cv-lead-name">Your name</label>
+              <input id="cv-lead-name" name="name" autocomplete="name" maxlength="100" required>
+              <label for="cv-lead-email">Email address</label>
+              <input id="cv-lead-email" name="email" type="email" inputmode="email" autocomplete="email" maxlength="254" required>
+              <fieldset><legend>Where are you job hunting?</legend>
+                <label class="gh-check"><input type="radio" name="country" value="IE" checked><span>Ireland</span></label>
+                <label class="gh-check"><input type="radio" name="country" value="UK"><span>United Kingdom</span></label>
+              </fieldset>
+              <label class="gh-check"><input type="checkbox" name="consent"><span>Email me my results. GradHarbour uses my details only for this, as explained in the <a href="/privacy.html#contact-privacy">privacy notice</a>.</span></label>
+              <label class="gh-check"><input type="checkbox" name="marketingOptIn"><span>Also send me occasional job search tips. I can unsubscribe at any time.</span></label>
+              <div class="signup-trap" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+              <button class="button primary" type="submit">Email me my results</button>
+              <p class="gh-quiz-error" id="cv-lead-error" role="alert"></p>
+              <p id="cv-lead-done" role="status" hidden>Thanks. We will email your results shortly. <a href="/fit-check">Check my fit</a> next to see which service suits you.</p>
+            </form>
             <button class="button secondary" type="button" id="cv-reset">Check another CV</button>
           </div>
         </div>
       </div>
+    </section>
+
+    <section class="section shell" id="proof" aria-labelledby="proof-title">
+      <h2 id="proof-title">See what you get</h2>
+      <p>These previews use example data, so you can see the dashboard and the weekly summary before you sign up.</p>
+      <div class="actions"><a class="button secondary" href="/dashboard.html">See a sample dashboard</a><a class="button secondary" href="/sample-weekly-report.html">See a sample weekly summary</a></div>
+      <div class="gh-testimonials" id="testimonials" hidden></div>
     </section>
 
     <section class="section faq shell" id="faq" aria-labelledby="faq-title">
@@ -304,7 +332,12 @@
         <details><summary>Which countries do you cover?</summary><p>Our core markets are Ireland. Tell us the cities, sectors and role types you’re targeting. For another European country, <a href="/contact?service=job-search">tell us the market you have in mind</a> so our team can confirm what support is available before you commit.</p></details>
         <details><summary>What happens to my CV when I use the checker?</summary><p>The checker reads the file on this device and gives feedback on its structure and content. If the file is a scan or won’t open, paste the text instead. A CV you upload to your dashboard is saved so you and authorised GradHarbour staff can access it. <a href="#cv">Open the CV checker</a> or read <a href="/privacy.html">how GradHarbour handles your information</a>.</p></details>
         <details><summary>Can you apply for jobs on my behalf?</summary><p>Yes, when submission is part of the support you agree with us and the employer allows it. You can set preferences and give permission in your dashboard. If the employer needs you to apply yourself, we prepare the materials for you to submit. <a href="/services#application-support">See how application support works</a>.</p></details>
-        <details><summary>Can you guarantee an interview or a job?</summary><p>Employers decide who they interview and hire. We can help you make your experience clearer on paper, choose roles you can make a case for, and prepare specific examples to discuss in interviews.</p></details>
+        <details><summary>Can you guarantee an interview or a job?</summary><p>We cannot promise interviews, job offers, visa sponsorship or any other result. Hiring decisions are made by employers alone. Your fee is for the work we do, not for an outcome. We can help you make your experience clearer on paper, choose roles you can make a case for, and prepare specific examples to discuss in interviews.</p></details>
+        <details><summary>How much does it cost?</summary><p>Tell us what you need and we send you a written quote before any work starts. The free intro call and the fit check cost nothing. <a href="/services#prices">See what each service includes</a>.</p></details>
+        <details><summary>Can I cancel, and do you give refunds?</summary><p>Your written quote sets out what is included, when the work starts and how to cancel. If you buy online you have the cancellation rights consumer law gives you. If you ask us to start within the cancellation period, you pay only for the work already done. We do not offer refunds based on whether you get a job, because no one can promise that.</p></details>
+        <details><summary>Is GradHarbour a real company I can trust?</summary><p>GradHarbour is a career support service. We write and tailor your CV, improve your LinkedIn profile, coach you 1-on-1 and prepare the applications you choose, so you can see everything in one dashboard. We are not a recruitment or employment agency: we do not find, offer or arrange jobs. You can <a href="/book-call">book a free intro call</a> and meet us before you decide anything, and <a href="/about">read about the team</a>.</p></details>
+        <details><summary>What do you do with my data?</summary><p>We use your details only to provide the service you ask for. The CV checker on this page reads your file on your device and does not send it to us. We never sell your data, and you can ask us to delete your account at any time. <a href="/privacy.html">Read the privacy notice</a>.</p></details>
+        <details><summary>Do I approve each application?</summary><p>Yes. Nothing goes to an employer until you have selected or approved that job in your dashboard. You check every tailored CV before you approve it, and we never add experience, qualifications or facts you have not given us. You can pause or withdraw your permission at any time.</p></details>
       </div>
     </section>
     <section class="section shell" id="contact" aria-labelledby="contact-title">
@@ -313,7 +346,7 @@
           <h2 id="contact-title">Let’s plan your next move.</h2>
           <p>Tell us what you’re looking for and where you’d like help.</p>
         </div>
-        <div class="actions"><a class="button light" href="/book">Request a session <span aria-hidden="true">&#8594;</span></a><a class="button gh-quiet" href="/contact">Contact us</a></div>
+        <div class="actions"><a class="button light" href="/fit-check">Check my fit <span aria-hidden="true">&#8594;</span></a><a class="button gh-quiet" href="/book">Request a session</a></div>
       </div>
     </section>
   </main>

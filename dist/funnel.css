@@ -53,3 +53,5 @@
 :where(.gh-sticky-cta, .gh-quiz, .gh-slot-grid, .gh-cv-lead, .gh-founder-table) :focus-visible { outline: 3px solid var(--action); outline-offset: 2px; }
 .gh-link-button { background: none; border: 0; padding: 0; color: var(--action); text-decoration: underline; cursor: pointer; font: inherit; }
 .gh-soonest { grid-template-columns: 1fr; } .gh-soonest button { text-align: left; } .gh-whatsapp { margin-top: 12px; }
+.gh-cv-lead { display: grid; gap: 8px; margin: 16px 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); } .gh-cv-lead fieldset { border: 0; padding: 0; margin: 0; display: flex; gap: 16px; flex-wrap: wrap; }
+.gh-offer { border: 1px solid var(--action); border-radius: 12px; padding: 14px; margin: 12px 0; } .gh-quote { margin: 12px 0; } .gh-quote blockquote { margin: 0 0 4px; }

@@ -6,6 +6,11 @@ window.GH_FUNNEL = Object.freeze({
   currency: 'EUR',
   // WhatsApp number in international format without + or spaces, e.g. '3538xxxxxxxx'. Empty hides the button.
   whatsappNumber: '',
+  // Founding-member offer. Off until Akshay approves the wording, the number of places and the end date.
+  foundingOffer: { show: false, title: 'Founding member places', text: 'PLACEHOLDER - not approved. Describe the offer here.', places: null, until: '' },
+  // Real testimonials only: written permission, dated, unedited in substance (docs/compliance.md). Empty renders nothing.
+  // Shape: { quote: '', name: '', detail: 'MSc Data Analytics, 2026', permissionDate: 'YYYY-MM-DD' }
+  testimonials: [],
   services: [
     { key: 'cv', name: 'CV Rewrite', summary: 'An editable CV tailored to your target role, with one round of revisions.',
       price: 99, priceNote: 'PLACEHOLDER - not approved', quote: '/contact?service=cv' },
