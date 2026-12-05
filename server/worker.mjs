@@ -137,10 +137,25 @@ function rangeResponse(bytes, range, headers) {
   return new Response(bytes.subarray(start, end + 1), { status: 206, headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}` } });
 }
 
+// The site's own address is GRADHARBOUR_ACCOUNT_ORIGIN, for example https://gradharbour.com. A page or file opened on
+// www.<that domain> or on a workers.dev address gets a permanent redirect there, with the same path and query.
+// /api/ calls and other methods are answered where they arrive, so scripts and agents that still use the old address
+// keep working until they are switched over. The redirect is cached for an hour only, so it can be changed later.
+function siteAddressRedirect(request, env, url) {
+  let home;
+  try { home = new URL(env.GRADHARBOUR_ACCOUNT_ORIGIN || ''); } catch { return null; }
+  if (home.protocol !== 'https:' || home.origin !== env.GRADHARBOUR_ACCOUNT_ORIGIN || url.hostname === home.hostname) return null;
+  if (url.hostname !== 'www.' + home.hostname && !url.hostname.endsWith('.workers.dev')) return null;
+  if ((request.method !== 'GET' && request.method !== 'HEAD') || url.pathname.startsWith('/api/')) return null;
+  return new Response(null, { status: 301, headers: { Location: home.origin + url.pathname + url.search, 'Cache-Control': 'public, max-age=3600' } });
+}
+
 export function createWorker(assets) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
+      const moved = siteAddressRedirect(request, env, url);
+      if (moved) return moved;
       const gate=await stageAccess(request,env,url);
       if (gate) return gate;
       if ([ACCOUNT_SIGN_IN,ACCOUNT_CALLBACK,ACCOUNT_SIGN_OUT].includes(url.pathname)) {
