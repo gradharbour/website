@@ -68,7 +68,7 @@ assert.deepEqual(limited, [204, 204, 204, 204, 204, 429]);
 console.log('Passed anonymous step counts: own origin, listed events only, totals without personal data, per-visitor rate limit.');
 
 // 2. CV checker results become a lead with the score; CV text is never accepted or stored.
-const cvLead = { name: 'CV Person', email: 'cv@example.com', country: 'UK', consent: true, score: 62,
+const cvLead = { name: 'CV Person', email: 'cv@example.com', country: 'IE', consent: true, score: 62,
   fixes: ['Add your LinkedIn profile link.', 'Give start and end dates for every job and course.'] };
 assert.deepEqual(await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, website: 'x' } }, 201), { saved: true });
 await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, consent: false } }, 422);

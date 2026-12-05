@@ -707,8 +707,7 @@ function servicesCard(progress) {
     permission?.end ? el('p', {}, el('span', { class: 'c-big', text: days }), ' ', el('span', { text: 'days left on your ' + (permission.type || 'permission') })) :
       el('p', { class: 'd-sub' }, 'Add your permission end date in ', el('a', { href: '#services', text: 'My services' }), ' to plan around it.'),
     days != null && days <= 60 ? el('p', {}, chip('warn-days', { 'warn-days': ['Under 60 days', 'warn'] })) : null,
-    el('p', { class: 'd-sub' }, 'Official sources: ', el('a', { href: 'https://www.irishimmigration.ie/', target: '_blank', rel: 'noopener noreferrer', text: 'Irish Immigration Service' }), ' · ',
-      el('a', { href: 'https://www.gov.uk/browse/visas-immigration', target: '_blank', rel: 'noopener noreferrer', text: 'GOV.UK' })));
+    el('p', { class: 'd-sub' }, 'Official sources: ', el('a', { href: 'https://www.irishimmigration.ie/', target: '_blank', rel: 'noopener noreferrer', text: 'Irish Immigration Service' })));
   const next = progress.sessions.find((session) => session.status === 'booked' && Date.parse(session.startsAt) > Date.now());
   const session = el('div', { class: 'd-card', style: 'background:var(--d-bg)' },
     el('h3', { class: 'd-sub', text: 'Next 1-on-1' }),

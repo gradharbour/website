@@ -32,8 +32,8 @@ async function saveCvCheckLead(request, env) {
   if (name.length < 2) fail(422, 'Enter your name.');
   const email = cleanEmail(field(data.email, 'Email address', 254, true));
   if (!email) fail(422, 'Enter a valid email address.');
-  const country = field(data.country, 'Country', 2, true);
-  if (!FUNNEL_COUNTRIES.has(country)) fail(422, 'Choose Ireland or the UK.');
+  const country = field(data.country || 'IE', 'Country', 2, true);
+  if (!FUNNEL_COUNTRIES.has(country)) fail(422, 'Choose Ireland.');
   if (data.consent !== true) fail(422, 'Tick the box so we can email your results.');
   const cvScore = data.score;
   if (!Number.isSafeInteger(cvScore) || cvScore < 0 || cvScore > 100) fail(422, 'Check your CV first.');

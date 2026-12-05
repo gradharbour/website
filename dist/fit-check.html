@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5faf8">
   <title>Fit check: career support in Ireland | GradHarbour</title>
-  <meta name="description" content="Answer six short questions to see your timeline and the GradHarbour service that fits. General information, not immigration advice.">
+  <meta name="description" content="Answer five short questions to see your timeline and the GradHarbour service that fits. General information, not immigration advice.">
   <link rel="canonical" href="https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/fit-check">
   <link rel="icon" href="/logo.png" type="image/png">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="GradHarbour">
   <meta property="og:title" content="Fit check: career support in Ireland | GradHarbour">
-  <meta property="og:description" content="Answer six short questions to see your timeline and the GradHarbour service that fits. General information, not immigration advice.">
+  <meta property="og:description" content="Answer five short questions to see your timeline and the GradHarbour service that fits. General information, not immigration advice.">
   <meta property="og:url" content="https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/fit-check">
   <meta property="og:image" content="https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/logo.png">
   <script src="/theme.js"></script>
@@ -67,32 +67,26 @@
       <div class="gh-prose gh-book-copy">
         <nav class="gh-crumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><span aria-current="page">Fit check</span></nav>
         <h1 id="fit-title">Take the two-minute fit check</h1>
-        <p>Answer six short questions. We show you a plain reading of your timeline, the GradHarbour service that fits best, and a time to talk to us if you want one.</p>
+        <p>Answer five short questions. We show you a plain reading of your timeline, the GradHarbour service that fits best, and a time to talk to us if you want one.</p>
         <ul class="gh-book-steps">
-          <li><strong>One question at a time</strong><span>Where you are looking, your permission as you know it, your dates, your target role and what is in your way.</span></li>
+          <li><strong>One question at a time</strong><span>Your permission as you know it, your dates, your target role and what is in your way.</span></li>
           <li><strong>A free 30-minute intro call</strong><span>Pick a time straight away. No payment is taken.</span></li>
         </ul>
-        <p class="gh-info-note">This is general information, not immigration advice. We record the permission details you give us and do not check or confirm them. For your own situation, use the official sources: <a href="https://www.irishimmigration.ie/" target="_blank" rel="noopener noreferrer">irishimmigration.ie</a> in Ireland and <a href="https://www.gov.uk/browse/visas-immigration" target="_blank" rel="noopener noreferrer">gov.uk</a> in the UK.</p>
+        <p class="gh-info-note">This is general information, not immigration advice. We record the permission details you give us and do not check or confirm them. For your own situation, use the official sources: <a href="https://www.irishimmigration.ie/" target="_blank" rel="noopener noreferrer">irishimmigration.ie</a>.</p>
         <a class="gh-text-link" href="/book">Prefer to write to us? Request a session <span aria-hidden="true">&#8594;</span></a>
       </div>
       <div class="gh-book-card" data-enter>
         <noscript><p>The fit check needs JavaScript. You can still <a href="/book">request a session</a>.</p></noscript>
         <form id="fit-check-form" class="contact-form" novalidate hidden>
-          <div class="gh-quiz-progress"><span id="fit-progress-label">Question 1 of 6</span><progress id="fit-progress" max="6" value="1"></progress></div>
+          <div class="gh-quiz-progress"><span id="fit-progress-label">Question 1 of 5</span><progress id="fit-progress" max="5" value="1"></progress></div>
           <p class="gh-small" id="fit-resumed" hidden>We kept your answers on this device so you can carry on. <button type="button" class="gh-link-button" id="fit-restart">Start again</button></p>
+          <input type="hidden" name="country" value="IE">
           <fieldset class="gh-quiz-step" data-step="0">
-            <h2 tabindex="-1">Where are you looking for work?</h2>
-            <div class="gh-quiz-options">
-              <label><input type="radio" name="country" value="IE"><span>Ireland<small>Stamp 2, Stamp 1G, employment permits</small></span></label>
-              <label><input type="radio" name="country" value="UK"><span>United Kingdom<small>Student visa, Graduate Route, Skilled Worker</small></span></label>
-            </div>
-          </fieldset>
-          <fieldset class="gh-quiz-step" data-step="1" hidden>
             <h2 tabindex="-1">Which visa or permission do you hold now?</h2>
             <p class="contact-field-help">Choose the closest option, as you understand it. "I am not sure" is fine.</p>
             <div class="gh-quiz-options" id="fit-visa-options"></div>
           </fieldset>
-          <fieldset class="gh-quiz-step" data-step="2" hidden>
+          <fieldset class="gh-quiz-step" data-step="1" hidden>
             <h2 tabindex="-1">What dates are you working with?</h2>
             <p class="contact-field-help">Give one or both. An estimate is fine.</p>
             <label for="fit-permission-end">When does your current permission end? <span>(optional)</span></label>
@@ -101,13 +95,13 @@
             <input type="date" id="fit-graduation" name="graduationDate">
             <label class="gh-check"><input type="checkbox" name="datesUnknown"><span>I do not know either date yet</span></label>
           </fieldset>
-          <fieldset class="gh-quiz-step" data-step="3" hidden>
+          <fieldset class="gh-quiz-step" data-step="2" hidden>
             <h2 tabindex="-1">Which job are you aiming for?</h2>
             <label for="fit-role">Job title you want most</label>
             <input type="text" id="fit-role" name="targetRole" maxlength="120" list="fit-role-ideas" placeholder="e.g. Data Analyst">
             <datalist id="fit-role-ideas"><option value="Data Analyst"><option value="Software Engineer"><option value="Business Analyst"><option value="Financial Analyst"><option value="Marketing Executive"></datalist>
           </fieldset>
-          <fieldset class="gh-quiz-step" data-step="4" hidden>
+          <fieldset class="gh-quiz-step" data-step="3" hidden>
             <h2 tabindex="-1">What is getting in your way most?</h2>
             <div class="gh-quiz-options">
               <label><input type="radio" name="blocker" value="no_replies"><span>I apply and hear nothing back</span></label>
@@ -117,7 +111,7 @@
               <label><input type="radio" name="blocker" value="other"><span>Something else</span></label>
             </div>
           </fieldset>
-          <fieldset class="gh-quiz-step" data-step="5" hidden>
+          <fieldset class="gh-quiz-step" data-step="4" hidden>
             <h2 tabindex="-1">Where should we send your reading?</h2>
             <label for="fit-name">Your name</label>
             <input type="text" id="fit-name" name="name" autocomplete="name" maxlength="100">
@@ -142,7 +136,7 @@
             <dt>Your permission, as you told us</dt><dd id="fit-result-permission"></dd>
             <dt>The service we suggest</dt><dd id="fit-result-service"></dd>
           </dl>
-          <p class="gh-info-note">General information, not immigration advice. We cannot promise interviews, job offers or sponsorship. Hiring decisions are made by employers alone. Check your own permission with <a href="https://www.irishimmigration.ie/" target="_blank" rel="noopener noreferrer">irishimmigration.ie</a> or <a href="https://www.gov.uk/browse/visas-immigration" target="_blank" rel="noopener noreferrer">gov.uk</a>.</p>
+          <p class="gh-info-note">General information, not immigration advice. We cannot promise interviews, job offers or sponsorship. Hiring decisions are made by employers alone. Check your own permission with <a href="https://www.irishimmigration.ie/" target="_blank" rel="noopener noreferrer">irishimmigration.ie</a>.</p>
           <div class="actions">
             <a class="button primary" id="fit-book" href="/book-call">Book my intro call <span aria-hidden="true">&#8594;</span></a>
             <a class="button secondary" href="/services#prices">See all services</a>

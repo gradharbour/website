@@ -3,10 +3,9 @@
 // staff workflow (new, replied, closed) and the existing booking mail queue.
 
 const FUNNEL_CONSENT_VERSION = 'fit-check-v1';
-const FUNNEL_COUNTRIES = new Map([['IE', 'Ireland'], ['UK', 'United Kingdom']]);
+const FUNNEL_COUNTRIES = new Map([['IE', 'Ireland']]);
 const FUNNEL_VISAS = new Map([
   ['IE', ['Stamp 2', 'Stamp 1G', 'Stamp 1', 'Stamp 4', 'EU/Irish/UK citizen', 'Not sure']],
-  ['UK', ['Student visa (UK)', 'Graduate Route', 'Skilled Worker', 'EU/Irish/UK citizen', 'Not sure']],
 ]);
 const FUNNEL_BLOCKERS = new Map([
   ['no_replies', 'I apply and hear nothing back'],
@@ -186,8 +185,8 @@ async function saveFunnelLead(request, env) {
   if (!email) fail(422, 'Enter a valid email address.');
   const phone = field(data.phone, 'Phone number', 30);
   if (phone && !/^\+?[0-9 ()-]{7,30}$/.test(phone)) fail(422, 'Enter a valid phone number or leave it blank.');
-  const country = field(data.country, 'Country', 2, true);
-  if (!FUNNEL_COUNTRIES.has(country)) fail(422, 'Choose Ireland or the UK.');
+  const country = field(data.country || 'IE', 'Country', 2, true);
+  if (!FUNNEL_COUNTRIES.has(country)) fail(422, 'Choose Ireland.');
   const visaType = field(data.visaType, 'Visa or permission', 40, true);
   if (!FUNNEL_VISAS.get(country).includes(visaType)) fail(422, 'Choose a listed visa or permission option.');
   const permissionEnd = funnelDate(data.permissionEnd, 'Permission end date');

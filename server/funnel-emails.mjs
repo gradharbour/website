@@ -20,7 +20,7 @@ const LINK_RE = /\[([^\]]+)\]\((\{\{[A-Za-z][A-Za-z0-9]*\}\})\)/g;
 const SAFE_URL_RE = /^(https?:\/\/|mailto:)/i;
 const SIGN_OFF = 'Thanks,\nThe GradHarbour team';
 const BOOK = { button: 'Book a free intro call', url: '{{bookUrl}}' };
-const OFFICIAL = 'For your own permission, the official sources are [Irish Immigration Service]({{irishImmigrationUrl}}) in Ireland and [GOV.UK]({{govUkUrl}}) in the UK. We are not immigration advisers and we do not give immigration advice.';
+const OFFICIAL = 'For your own permission, the official sources are [Irish Immigration Service]({{irishImmigrationUrl}}) in Ireland. We are not immigration advisers and we do not give immigration advice.';
 const REASON_FIT = 'You are getting this because you took the GradHarbour fit check and asked for tips and offers.';
 const REASON_CALL = 'You are getting this because you had an intro call with GradHarbour and asked for tips and offers.';
 const REASON_CLIENT = 'You are getting this because you are a GradHarbour customer and asked for tips and offers.';
@@ -110,7 +110,7 @@ const drafts = [
   { id: 'fit-nurture-1-sponsorship', sequence: 'fit-check', kind: 'marketing', trigger: FIT, delayHours: 24, segment: { blocker: 'sponsorship' },
     subject: 'Finding employers that may sponsor', subjectB: 'The sponsorship question', preheader: 'Where to look, and what we can and cannot do.',
     blocks: ['Hi {{firstName}},', 'In the fit check you said you are not sure which employers can sponsor. That is the most common question we hear.',
-      'Two places are worth knowing. In Ireland, the Department of Enterprise publishes statistics on employment permits issued to companies. In the UK, GOV.UK publishes the register of licensed sponsors.',
+      'Two places are worth knowing. In Ireland, the Department of Enterprise publishes statistics on employment permits issued to companies.',
       'These lists show what employers have done before. They do not tell you whether a particular employer will sponsor you. Only the employer can say that.',
       OFFICIAL, 'What we can do is help you prepare strong applications for the employers you choose to target.', BOOK, SIGN_OFF] },
   { id: 'fit-nurture-1-resume', sequence: 'fit-check', kind: 'marketing', trigger: FIT, delayHours: 24, segment: { blocker: 'resume' },

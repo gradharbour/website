@@ -64,7 +64,7 @@ async function saveDeliverable(request, db, user, candidateId) {
 }
 
 // Self-declared permission. Only date arithmetic; never a judgement about the permission.
-const PERMISSION_TYPES = new Set(['', 'Stamp 2', 'Stamp 1G', 'Stamp 1', 'Stamp 4', 'Student visa (UK)', 'Graduate Route', 'Skilled Worker', 'Citizen or settled', 'Not sure']);
+const PERMISSION_TYPES = new Set(['', 'Stamp 2', 'Stamp 1G', 'Stamp 1', 'Stamp 4', 'Citizen or settled', 'Not sure']);
 
 function permissionDaysLeft(end, today) {
   if (!end) return null;

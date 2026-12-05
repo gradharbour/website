@@ -5,9 +5,7 @@
   const config = window.GH_FUNNEL || { services: [] };
   const visas = {
     IE: [['Stamp 2', 'I am studying in Ireland'], ['Stamp 1G', 'I have graduated and can work'], ['Stamp 1', 'I hold an employment permit'],
-      ['Stamp 4', 'I can work without a permit'], ['EU/Irish/UK citizen', 'EU, Irish or UK citizen'], ['Not sure', 'I am not sure']],
-    UK: [['Student visa (UK)', 'I am studying in the UK'], ['Graduate Route', 'I have graduated and can work'], ['Skilled Worker', 'An employer sponsors me'],
-      ['EU/Irish/UK citizen', 'UK or Irish citizen, or settled'], ['Not sure', 'I am not sure']],
+      ['Stamp 4', 'I can work without a permit'], ['EU/Irish/UK citizen', 'EU, EEA, Swiss, UK or Irish citizen'], ['Not sure', 'I am not sure']],
   };
   const steps = [...form.querySelectorAll('.gh-quiz-step')];
   const error = document.getElementById('fit-error');
@@ -19,7 +17,7 @@
   const checked = (name) => form.querySelector('input[name="' + name + '"]:checked')?.value ?? '';
   let step = 0;
   const saveKey = 'gh-fit-progress';
-  const saved = ['country', 'visaType', 'permissionEnd', 'graduationDate', 'targetRole', 'blocker', 'name', 'email', 'phone'];
+  const saved = ['visaType', 'permissionEnd', 'graduationDate', 'targetRole', 'blocker', 'name', 'email', 'phone'];
 
   // Anonymous step counts for the founders. No answers or contact details are sent.
   const counted = new Set();
@@ -34,7 +32,7 @@
   // Keep answers on this device only, so a returning visitor can carry on where they stopped.
   function remember() {
     const answers = { step };
-    for (const name of saved) answers[name] = ['country', 'visaType', 'blocker'].includes(name) ? checked(name) : value(name);
+    for (const name of saved) answers[name] = ['visaType', 'blocker'].includes(name) ? checked(name) : value(name);
     answers.datesUnknown = form.elements.datesUnknown.checked;
     try { localStorage.setItem(saveKey, JSON.stringify(answers)); } catch {}
   }
@@ -44,7 +42,6 @@
     try { answers = JSON.parse(localStorage.getItem(saveKey) || 'null'); } catch { answers = null; }
     if (!answers || typeof answers !== 'object') return 0;
     const pick = (name) => { const input = form.querySelector('input[name="' + name + '"][value="' + CSS.escape(String(answers[name] || '')) + '"]'); if (input) input.checked = true; };
-    pick('country');
     renderVisas();
     pick('visaType');
     pick('blocker');
@@ -71,7 +68,7 @@
   function renderVisas() {
     const box = document.getElementById('fit-visa-options');
     const previous = checked('visaType');
-    box.replaceChildren(...(visas[checked('country')] || []).map(([option, hint]) => {
+    box.replaceChildren(...visas.IE.map(([option, hint]) => {
       const label = document.createElement('label');
       const input = Object.assign(document.createElement('input'), { type: 'radio', name: 'visaType', value: option, checked: option === previous });
       const text = document.createElement('span');
@@ -83,14 +80,13 @@
   }
 
   function problem(index) {
-    if (index === 0 && !checked('country')) return 'Choose Ireland or the UK to continue.';
-    if (index === 1 && !checked('visaType')) return 'Choose the option closest to yours. "I am not sure" is fine.';
-    if (index === 2 && !value('permissionEnd') && !value('graduationDate') && !form.elements.datesUnknown.checked) {
+    if (index === 0 && !checked('visaType')) return 'Choose the option closest to yours. "I am not sure" is fine.';
+    if (index === 1 && !value('permissionEnd') && !value('graduationDate') && !form.elements.datesUnknown.checked) {
       return 'Give at least one date, or tick the box if you do not know them yet.';
     }
-    if (index === 3 && value('targetRole').length < 2) return 'Type the job title you want most. One is enough.';
-    if (index === 4 && !checked('blocker')) return 'Choose the one that fits best.';
-    if (index === 5) {
+    if (index === 2 && value('targetRole').length < 2) return 'Type the job title you want most. One is enough.';
+    if (index === 3 && !checked('blocker')) return 'Choose the one that fits best.';
+    if (index === 4) {
       if (value('name').length < 2) return 'Enter your name.';
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value('email'))) return 'Enter a valid email address.';
       if (!form.elements.consent.checked) return 'Tick the box so we can contact you about your result.';
@@ -133,7 +129,7 @@
   function showResult(result) {
     const service = config.services.find((item) => item.key === result.recommendedService) || config.services[2] || { name: 'Career Launch Package', summary: '' };
     document.getElementById('fit-result-timeline').textContent = timeline();
-    document.getElementById('fit-result-permission').textContent = checked('visaType') + ' in ' + (checked('country') === 'IE' ? 'Ireland' : 'the UK')
+    document.getElementById('fit-result-permission').textContent = checked('visaType') + ' in Ireland'
       + '. We have recorded this as you told it to us. We do not check it or advise on it.';
     document.getElementById('fit-result-service').textContent = service.name + '. ' + service.summary;
     // Hand the details to the booking page in this tab only, never in the address bar.
@@ -144,7 +140,7 @@
     document.getElementById('fit-result-title').focus();
   }
 
-  form.addEventListener('change', (event) => { if (event.target.name === 'country') renderVisas(); remember(); });
+  form.addEventListener('change', (event) => { remember(); });
   form.addEventListener('input', remember);
   back.addEventListener('click', () => { show(Math.max(0, step - 1)); remember(); });
   document.getElementById('fit-restart')?.addEventListener('click', () => { forget(); form.reset(); renderVisas(); show(0); document.getElementById('fit-resumed').hidden = true; });
@@ -157,7 +153,7 @@
     error.textContent = '';
     try {
       const response = await fetch('/api/fit-check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-        name: value('name'), email: value('email'), phone: value('phone'), country: checked('country'), visaType: checked('visaType'),
+        name: value('name'), email: value('email'), phone: value('phone'), country: 'IE', visaType: checked('visaType'),
         permissionEnd: value('permissionEnd'), graduationDate: value('graduationDate'), targetRole: value('targetRole'), blocker: checked('blocker'),
         consent: form.elements.consent.checked, marketingOptIn: form.elements.marketingOptIn.checked, website: value('website'), ...tracking,
       }) });
@@ -173,6 +169,7 @@
     }
   });
   form.hidden = false;
+  renderVisas();
   const resumeAt = restore();
   if (resumeAt > 0) {
     document.getElementById('fit-resumed').hidden = false;
