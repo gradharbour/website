@@ -70,11 +70,11 @@ html:has(body.customer-page), body.customer-page { overflow-x: clip; }
 body.customer-page .c-tabs { grid-area: tabs; justify-self: center; position: relative; display: flex; flex-wrap: nowrap; gap: 2px; max-width: 100%; padding: 4px; border-radius: 999px; background: var(--surface); box-shadow: var(--c-shadow); overflow-x: auto; scrollbar-width: none; }
 body.customer-page .c-tabs::-webkit-scrollbar { display: none; }
 body.customer-page .c-tabs a { flex: none; display: inline-flex; align-items: center; min-height: 40px; padding: 8px 15px; border-radius: 999px; background: transparent; box-shadow: none; color: var(--muted); font: 600 14px/1 var(--font); white-space: nowrap; text-decoration: none; }
-body.customer-page .c-tabs a:hover { background: var(--hover-surface); color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { body.customer-page .c-tabs a:hover { background: var(--hover-surface); color: var(--ink); } }
 body.customer-page .c-tabs a[aria-current] { background: var(--c-pill); color: var(--c-pill-ink); box-shadow: none; }
 .customer-page .c-round, .customer-page .button.c-round { display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--surface); color: var(--ink); box-shadow: var(--c-shadow); cursor: pointer; }
 .customer-page .c-round svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.customer-page .c-round:hover, .customer-page .button.c-round:hover { background: var(--hover-surface); }
+@media (hover: hover) and (pointer: fine) { .customer-page .c-round:hover, .customer-page .button.c-round:hover { background: var(--hover-surface); } }
 .customer-page #signout { display: contents; }
 .customer-page #signout[hidden] { display: none; }
 body.customer-page .c-user { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0; padding: 4px 16px 4px 4px; border: 0; border-radius: 999px; background: var(--surface); box-shadow: var(--c-shadow); overflow: hidden; }
@@ -93,7 +93,7 @@ body.customer-page .c-rail-wrap { display: none; }
 }
 body.customer-page .c-rail { display: grid; gap: 4px; }
 body.customer-page .c-rail a { position: relative; display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; color: var(--muted); background: transparent; box-shadow: none; }
-body.customer-page .c-rail a:hover { background: var(--hover-surface); color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { body.customer-page .c-rail a:hover { background: var(--hover-surface); color: var(--ink); } }
 body.customer-page .c-rail a[aria-current] { background: var(--c-pill); color: var(--c-pill-ink); box-shadow: none; }
 .customer-page .c-rail svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -102,7 +102,7 @@ body.customer-page .c-rail a[aria-current] { background: var(--c-pill); color: v
 body.customer-page .d-card, body.customer-page .d-kpi, body.customer-page .customer-content .portal-panel { border: 1px solid transparent; border-radius: var(--d-radius); background: var(--surface); box-shadow: var(--c-shadow); }
 :root[data-theme="dark"] body.customer-page :is(.d-card, .d-kpi, .customer-content .portal-panel) { border-color: var(--line); }
 body.customer-page .d-card, body.customer-page .customer-content .portal-panel { padding: 16px; }
-@media (min-width: 900px) { body.customer-page .d-card, body.customer-page .customer-content .portal-panel { padding: 18px 20px; } }
+@media (min-width: 900px) { body.customer-page .d-card, body.customer-page .customer-content .portal-panel { padding: 24px; } }
 .customer-page .d-card .d-card { box-shadow: none; border-color: var(--line); }
 .customer-page .d-card-head h2 { font: 650 17px/1.3 var(--font); letter-spacing: -.01em; }
 .customer-page .d-card-head a, .customer-page .d-link { color: var(--c-ico); }
@@ -142,13 +142,13 @@ body.customer-page .d-card, body.customer-page .customer-content .portal-panel {
 .customer-page .c-hero-foot p { color: var(--c-hero-muted); font-size: 15px; }
 .customer-page .c-pill-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 12px 24px; border-radius: 999px; background: var(--c-hero-ink); color: var(--c-hero-a); font: 700 15px/1 var(--font); text-decoration: none; }
 .customer-page .c-pill-btn::after { content: ''; width: 7px; height: 7px; border-top: 2px solid currentColor; border-right: 2px solid currentColor; transform: rotate(45deg); }
-.customer-page .c-pill-btn:hover { background: #fff; }
+@media (hover: hover) and (pointer: fine) { .customer-page .c-pill-btn:hover { background: #fff; } }
 .customer-page .c-hero :focus-visible { outline-color: var(--c-hero-ink); }
 
 .customer-page .c-period .d-card-head { align-items: center; margin-bottom: 14px; }
 .customer-page .c-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--d-bg); border: 1px solid var(--line); }
 .customer-page .c-seg-tab { min-height: 36px; padding: 6px 12px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: 600 13px/1 var(--font); white-space: nowrap; cursor: pointer; }
-.customer-page .c-seg-tab:hover { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .customer-page .c-seg-tab:hover { color: var(--ink); } }
 .customer-page .c-seg-tab[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgb(18 32 28 / .14); }
 :root[data-theme="dark"] .customer-page .c-seg-tab[aria-selected="true"] { background: var(--hover-surface); }
 .customer-page .c-period-body { border-radius: 12px; }
@@ -258,9 +258,9 @@ body.customer-page .d-card, body.customer-page .customer-content .portal-panel {
 .customer-page .c-filter-custom:empty { display: none; }
 .customer-page .c-filter-custom .c-filter { border-color: var(--c-ico); }
 .customer-page .c-period-row.d-hit { margin-inline: -8px; padding-inline: 8px; border-radius: 10px; }
-.customer-page .c-period-row.d-hit:hover { background: var(--d-bg); }
+@media (hover: hover) and (pointer: fine) { .customer-page .c-period-row.d-hit:hover { background: var(--d-bg); } }
 .customer-page .c-hist li.d-hit { margin-inline: -8px; padding-inline: 8px; border-radius: 10px; }
-.customer-page .c-hist li.d-hit:hover { background: var(--d-bg); }
+@media (hover: hover) and (pointer: fine) { .customer-page .c-hist li.d-hit:hover { background: var(--d-bg); } }
 .customer-page .d-sheet { border-radius: var(--d-radius); }
 .customer-page .d-sheet .d-rows > li { padding-block: 10px; }
 .customer-page .d-sheet h3 { font: 650 15px/1.3 var(--font); }
@@ -268,18 +268,17 @@ body.customer-page .d-card, body.customer-page .customer-content .portal-panel {
 .customer-page .c-hero .d-track:focus-visible { outline: 2px solid var(--c-hero-ink); outline-offset: 3px; }
 @media (max-width: 640px) { .customer-page .d-sheet { border-radius: 22px 22px 0 0; } }
 
-/* Motion: cards rise in turn on first paint, numbers count up, the period panel cross-fades. Nothing moves under reduced motion. */
+/* Motion: cards rise in turn on first paint, numbers roll (dash-polish.css), the period panel cross-fades. Nothing moves under reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
   .customer-page .c-stagger > * { animation: c-rise .5s var(--ease) both; animation-delay: calc(var(--i, 0) * 60ms); }
   .customer-page .c-stagger > .c-lead > * { animation: c-rise .5s var(--ease) both; animation-delay: calc(var(--i, 0) * 60ms + 60ms); }
   .customer-page :is(.c-period-body, .c-tabpanel).is-swap { animation: c-swap .28s var(--ease) both; }
   .customer-page .c-period-bar > span { transition: width .5s var(--ease); }
   body.customer-page .c-tabs a, body.customer-page .c-rail a, .customer-page .c-seg-tab, .customer-page .c-round { transition: background-color .2s var(--ease), color .2s var(--ease), transform .16s var(--ease); }
-  .customer-page .c-round:hover { transform: translateY(-1px); }
   .customer-page .c-round:active, .customer-page .c-pill-btn:active { transform: scale(.97); }
   .customer-page .c-pill-btn { transition: background-color .2s var(--ease), transform .16s var(--ease); }
   body.customer-page .d-kpi { transition: box-shadow .2s var(--ease), transform .2s var(--ease); }
-  body.customer-page .d-kpi:hover { box-shadow: var(--c-shadow-hover); transform: translateY(-2px); }
+  @media (hover: hover) and (pointer: fine) { body.customer-page .d-kpi:hover { box-shadow: var(--c-shadow-hover); } }
   .customer-page [data-view]:not([hidden]) { animation: c-swap .3s var(--ease) both; }
 }
 @keyframes c-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }

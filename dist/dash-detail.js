@@ -5,6 +5,10 @@
 
 let tipNode = null;
 let tipOwner = null;
+// A pointer tooltip waits a moment, so a passing pointer does not flash one. Once one has been open,
+// the next opens at once and without its entrance, for a short while after it closes.
+const TIP_DELAY = 300, TIP_WARM = 600;
+let tipTimer = 0, tipPending = null, tipWarmUntil = 0;
 
 function ensureTip() {
   if (tipNode) return tipNode;
@@ -22,19 +26,25 @@ function place(owner) {
   const tip = ensureTip();
   const width = tip.offsetWidth, height = tip.offsetHeight, gap = 8;
   let top = box.top - height - gap;
-  if (top < 8) top = box.bottom + gap;
-  let left = box.left + box.width / 2 - width / 2;
-  left = Math.max(8, Math.min(innerWidth - width - 8, left));
-  tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+  const below = top < 8;
+  if (below) top = box.bottom + gap;
+  const middle = box.left + box.width / 2;
+  const left = Math.round(Math.max(8, Math.min(innerWidth - width - 8, middle - width / 2)));
+  // The translate property (not transform) positions it, so the entrance scale grows out of the owner's edge.
+  tip.style.translate = `${left}px ${Math.round(top)}px`;
+  tip.style.transformOrigin = `${Math.round(middle - left)}px ${below ? '0' : '100%'}`;
 }
 
-export function showTip(owner) {
+export function showTip(owner, instant = false) {
   const text = owner?.getAttribute('data-tip');
   if (!text) return;
+  clearTimeout(tipTimer);
+  tipPending = null;
   const tip = ensureTip();
   if (tipOwner && tipOwner !== owner) hideTip();
   tipOwner = owner;
   tip.textContent = text;
+  tip.toggleAttribute('data-instant', instant);
   tip.hidden = false;
   const described = (owner.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
   if (!described.includes('d-tip')) owner.setAttribute('aria-describedby', [...described, 'd-tip'].join(' '));
@@ -42,7 +52,10 @@ export function showTip(owner) {
 }
 
 export function hideTip() {
+  clearTimeout(tipTimer);
+  tipPending = null;
   if (!tipNode || !tipOwner) return;
+  tipWarmUntil = performance.now() + TIP_WARM;
   tipNode.hidden = true;
   const rest = (tipOwner.getAttribute('aria-describedby') || '').split(/\s+/).filter((id) => id && id !== 'd-tip');
   rest.length ? tipOwner.setAttribute('aria-describedby', rest.join(' ')) : tipOwner.removeAttribute('aria-describedby');
@@ -54,8 +67,21 @@ export function bindTips() {
   if (bound) return;
   bound = true;
   const owner = (event) => event.target instanceof Element ? event.target.closest('[data-tip]') : null;
-  document.addEventListener('pointerover', (event) => { const node = owner(event); if (node && event.pointerType !== 'touch') showTip(node); });
-  document.addEventListener('pointerout', (event) => { const node = owner(event); if (node && node === tipOwner && !node.contains(event.relatedTarget)) hideTip(); });
+  document.addEventListener('pointerover', (event) => {
+    const node = owner(event);
+    if (!node || event.pointerType === 'touch' || node === tipOwner || node === tipPending) return;
+    clearTimeout(tipTimer);
+    tipPending = null;
+    if (tipOwner || performance.now() < tipWarmUntil) return showTip(node, true);
+    tipPending = node;
+    tipTimer = setTimeout(() => { tipPending = null; showTip(node); }, TIP_DELAY);
+  });
+  document.addEventListener('pointerout', (event) => {
+    const node = owner(event);
+    if (!node || node.contains(event.relatedTarget)) return;
+    if (node === tipPending) { clearTimeout(tipTimer); tipPending = null; }
+    if (node === tipOwner) hideTip();
+  });
   document.addEventListener('focusin', (event) => { const node = owner(event); node ? showTip(node) : hideTip(); });
   document.addEventListener('focusout', (event) => { if (owner(event) === tipOwner) hideTip(); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && tipOwner && sheet.hidden) hideTip(); });

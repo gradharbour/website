@@ -101,15 +101,15 @@ img { display: block; }
 .wordmark { display: inline-flex; align-items: center; min-height: 44px; gap: 9px; font-size: 21px; letter-spacing: -0.045em; text-decoration: none; font-weight: 750; white-space: nowrap; }
 .nav-links { display: flex; gap: clamp(18px, 3vw, 38px); }
 .nav-links a, .footer-row > a:last-child { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; font-weight: 650; text-decoration: none; }
-.nav-links a:hover, .footer-row > a:last-child:hover { color: var(--blue); text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) { .nav-links a:hover, .footer-row > a:last-child:hover { color: var(--blue); text-decoration: underline; } }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 48px; padding: 10px 20px; border: 1px solid transparent; border-radius: 12px; line-height: 1.2; font-weight: 680; font-size: 15px; text-align: center; text-decoration: none; cursor: pointer; transition: background-color .16s, border-color .16s; }
 .button.compact { min-height: 44px; padding-inline: 17px; }
 .button.primary { background: var(--action); color: var(--action-ink); }
-.button.primary:hover { background: var(--action-hover); }
+@media (hover: hover) and (pointer: fine) { .button.primary:hover { background: var(--action-hover); } }
 .button.secondary { background: var(--surface); color: var(--ink); border-color: var(--control-line); }
-.button.secondary:hover { background: var(--hover-surface); border-color: var(--blue); }
+@media (hover: hover) and (pointer: fine) { .button.secondary:hover { background: var(--hover-surface); border-color: var(--blue); } }
 .button.light { color: var(--navy); background: #a5edd0; }
-.button.light:hover { background: var(--white); }
+@media (hover: hover) and (pointer: fine) { .button.light:hover { background: var(--white); } }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .button.theme-toggle { min-width: 44px; min-height: 44px; padding-inline: 11px; }
 .theme-icon { width: 16px; height: 16px; border: 2px solid currentColor; border-radius: 50%; background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
@@ -154,7 +154,7 @@ img { display: block; }
 .button.arrow-button { min-height: 44px; width: 44px; padding: 0; border-radius: 9px; font-size: 23px; }
 .journey-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; margin-bottom: 11px; }
 .journey-tabs button { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); background: var(--canvas); font-size: 14px; font-weight: 700; cursor: pointer; }
-.journey-tabs button:hover { background: var(--hover-surface); color: var(--ink); border-color: var(--control-line); }
+@media (hover: hover) and (pointer: fine) { .journey-tabs button:hover { background: var(--hover-surface); color: var(--ink); border-color: var(--control-line); } }
 .journey-tabs button[aria-selected="true"] { border-color: var(--blue); color: var(--blue-dark); background: var(--panel-tint); box-shadow: inset 0 -2px var(--blue); }
 .journey-panels { display: grid; }
 .journey-panel { grid-area: 1 / 1; min-width: 0; min-height: 138px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--canvas); }
@@ -398,7 +398,7 @@ img { display: block; }
 }
 
 .d-toast-undo { border-color: color-mix(in srgb, var(--ink) 25%, transparent); }
-.d-toast-undo:hover { background: var(--ix-tint); }
+@media (hover: hover) and (pointer: fine) { .d-toast-undo:hover { background: var(--ix-tint); } }
 .d-tip, .d-toast { border: 1px solid var(--glass-edge); }
 
 /* v5 premium light: one fixed ambient layer (teal + warm sand), card light and glass cards.
@@ -444,3 +444,15 @@ body:is(.gh-v3, .customer-page, .portal-page)::before {
   :root { --glass-card: var(--surface); --glass-strong: var(--surface); }
   :root[data-theme="dark"] { --glass-card: var(--surface); --glass-strong: var(--surface); }
 }
+
+/* Native feel on touch screens: no grey tap flash (controls have their own :active press state), no double-tap zoom
+   delay, no accidental text selection on controls, no font inflation in landscape, and no zoom into form fields
+   (iOS zooms into any field under 16px). */
+html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+:where(a[href], button, summary, label, select, [role="button"], [role="tab"]) { touch-action: manipulation; }
+:where(button, summary, [role="button"], [role="tab"], .button) { -webkit-user-select: none; user-select: none; }
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), textarea, select { font-size: 16px !important; }
+}
+/* Light and dark cross-fade when the theme button is pressed (theme.js); the whole page changes at once. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .3s; animation-timing-function: cubic-bezier(.645, .045, .355, 1); }

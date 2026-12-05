@@ -1,3 +1,6 @@
+// The tab router must be listening before init() announces the role (gh:staff-ready), however the modules load.
+import '/staff-views.js';
+import '/staff-agents.js';
 import { api, node, button, addLink, byId, tell, run, showList, dateLabel, applicationLabels } from './portal-shared.js';
 
 const candidateSelect = byId('candidate-select');
@@ -6,7 +9,8 @@ const candidateRefresh = byId('refresh-candidate');
 const candidateFeedback = byId('candidate-feedback');
 const recordFeedback = byId('record-feedback');
 let candidates = [];
-let isOwner = false;
+let can = new Set();
+const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', bookings: 'Bookings' };
 let latestRequest = 0;
 
 function renderCandidate(candidate) {
@@ -14,10 +18,15 @@ function renderCandidate(candidate) {
   box.replaceChildren(node('h3', candidate.profile?.name || candidate.email));
   if (candidate.profile?.name) box.append(node('p', candidate.email));
   if (!candidate.profile) box.append(node('p', 'Profile details not supplied yet.'));
+  const facts = node('dl', null, 's-facts');
+  const fact = (label, value) => {
+    if (!value) return;
+    const pair = node('div');
+    pair.append(node('dt', label), node('dd', String(value)));
+    facts.append(pair);
+  };
   const { location, educationLevel, targetRoles, skills, employmentPreferences } = candidate.profile || {};
-  for (const [label, value] of [['Location', location], ['Education', educationLevel], ['Target roles', targetRoles], ['Skills', skills], ['Preferences', employmentPreferences]]) {
-    if (value) box.append(node('p', label + ': ' + value));
-  }
+  for (const [label, value] of [['Location', location], ['Education', educationLevel], ['Target roles', targetRoles], ['Skills', skills], ['Preferences', employmentPreferences]]) fact(label, value);
   const search = candidate.preferences;
   if (search) {
     const seniorities = { entry: 'Entry or graduate', mid: 'Mid-level', senior: 'Senior', lead: 'Lead or manager' };
@@ -28,11 +37,9 @@ function renderCandidate(candidate) {
       ['Job family', search.roleFamily], ['Seniority', seniorities[search.seniority]], ['Minimum annual pay', minimumPay],
       ['Keywords', search.keywords], ['Weekly application goal', search.weeklyGoal],
     ].filter(([, value]) => value);
-    if (preferences.length) {
-      box.append(node('h4', 'Search preferences'));
-      for (const [label, value] of preferences) box.append(node('p', label + ': ' + value));
-    }
+    for (const [label, value] of preferences) fact(label, value);
   }
+  if (facts.childElementCount) box.append(facts);
   if (candidate.cv) {
     box.append(node('p', candidate.cv.filename + ' · Uploaded ' + dateLabel(candidate.cv.createdAt)));
     addLink(box, 'Download candidate CV', '/api/staff/candidates/' + encodeURIComponent(candidate.id) + '/cv/' + encodeURIComponent(candidate.cv.id), { buttonStyle: 'secondary' });
@@ -68,6 +75,7 @@ function renderMatches(matches) {
       save.type = 'submit';
       const feedback = inlineFeedback();
       upload.append(label, save, feedback);
+      foldButton(actions, match.reviewCvId ? 'Attach revised CV' : 'Attach CV', upload);
       upload.addEventListener('submit', (event) => {
         event.preventDefault();
         run(upload, feedback, async () => {
@@ -93,6 +101,7 @@ function renderMatches(matches) {
         field('evidenceUrl', 'HTTPS confirmation link (optional)', 'url', '', 2048),
         field('notes', 'Notes visible to candidate (optional)', 'textarea', '', 1000),
         field('followUpOn', 'Follow-up date (optional)', 'date', '', 10), save, feedback);
+      foldButton(actions, 'Record submission', recording, 'primary');
       recording.addEventListener('submit', (event) => {
         event.preventDefault();
         if (!window.confirm(match.reviewCvFilename ? 'Confirm that this job was submitted using ' + match.reviewCvFilename + '.' : 'Confirm that this job was submitted.')) return;
@@ -108,6 +117,23 @@ function renderMatches(matches) {
     }
     return row;
   }), 'No matches added yet.');
+}
+
+// A row button that opens a form under the row. The form stays closed until it is needed.
+let folds = 0;
+function foldButton(actions, text, form, tone = 'secondary') {
+  const open = node('button', text, 'button ' + tone);
+  open.type = 'button';
+  form.hidden = true;
+  form.id = 'row-form-' + ++folds;
+  open.setAttribute('aria-controls', form.id);
+  open.setAttribute('aria-expanded', 'false');
+  open.addEventListener('click', () => {
+    form.hidden = !form.hidden;
+    open.setAttribute('aria-expanded', String(!form.hidden));
+    if (!form.hidden) form.querySelector('input, textarea, select')?.focus();
+  });
+  actions.append(open);
 }
 
 function field(name, title, kind, value, maxlength) {
@@ -293,7 +319,7 @@ function enquiryRow(entry) {
   if (entry.status === 'new') actions.append(statusAction('Mark replied', 'replied'));
   if (entry.status === 'closed') actions.append(statusAction('Reopen', 'new'));
   else actions.append(statusAction('Close', 'closed'));
-  if (isOwner) actions.append(action('Delete message', { method: 'DELETE' }, 'Permanently delete this website message?'));
+  if (can.has('delete')) actions.append(action('Delete message', { method: 'DELETE' }, 'Permanently delete this website message?'));
   row.append(actions);
   return row;
 }
@@ -337,22 +363,45 @@ enquiryFilter.addEventListener('change', () => refreshEnquiries());
 enquiryRefresh.addEventListener('click', () => refreshEnquiries());
 earlierEnquiries.addEventListener('click', () => refreshEnquiries(true));
 
-async function loadAudit() {
-  const { activity } = await api('/api/staff/activity');
-  showList(byId('staff-activity'), activity.map((event) => {
-    const row = node('li');
-    row.append(node('h3', event.action), node('p', event.actorEmail + ' · ' + dateLabel(event.occurredAt)));
+// Activity log: newest first, 50 at a time. Each row: what, for whom, tracking ID, who did it, Dublin date and time.
+const ACTIVITY_KIND = { customer: 'Customer', staff: 'Team', agent: 'Agent', system: 'System', visitor: 'Website' };
+const activityTime = new Intl.DateTimeFormat('en-IE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Dublin' });
+const activitySearch = byId('activity-search');
+const moreActivity = byId('more-activity');
+let activityBefore = null;
+async function loadAudit(append = false) {
+  const query = new URLSearchParams({ q: activitySearch.elements.q.value.trim(), kind: activitySearch.elements.kind.value });
+  if (append && activityBefore) query.set('before', activityBefore);
+  const { activity, nextBefore } = await api('/api/staff/activity?' + query);
+  const rows = activity.map((event) => {
+    const row = node('li', '', 's-log');
+    // What the event was about: the person whose data it is, else the subject id when it is not the actor themself.
+    const subject = event.subjectId && !event.subjectId.startsWith('/') && ![event.actorId, event.actorEmail].includes(event.subjectId) ? event.subjectId : '';
+    const about = event.candidateEmail || subject;
+    const line = node('p');
+    const who = [ACTIVITY_KIND[event.kind] || event.kind, event.details?.role ? ROLE_LABEL[event.details.role] || event.details.role : ''];
+    line.append(node('code', event.trackingId), ' · ' + [...who, event.actorEmail, activityTime.format(new Date(event.occurredAt))].filter(Boolean).join(' · '));
+    row.append(node('h3', event.action + (about && about !== event.actorEmail ? ' · ' + about : '')), line);
     return row;
-  }), 'No staff activity recorded yet.');
+  });
+  if (append) byId('staff-activity').append(...rows);
+  else showList(byId('staff-activity'), rows, 'Nothing recorded for this search.');
+  activityBefore = nextBefore;
+  moreActivity.hidden = !nextBefore;
 }
 
-function refreshAudit() {
+function refreshAudit(append = false) {
   const feedback = byId('activity-feedback');
   feedback.hidden = true;
-  return loadAudit().catch((error) => tell(feedback, error.message, true));
+  return loadAudit(append === true).catch((error) => tell(feedback, error.message, true));
 }
 
-byId('refresh-staff-activity').addEventListener('click', refreshAudit);
+byId('refresh-staff-activity').addEventListener('click', () => refreshAudit());
+moreActivity.addEventListener('click', () => refreshAudit(true));
+activitySearch.addEventListener('submit', (event) => {
+  event.preventDefault();
+  refreshAudit();
+});
 
 const inboxFeedback = byId('inbox-feedback');
 const moreSupport = byId('more-support');
@@ -485,30 +534,41 @@ const accessFeedback = byId('access-feedback');
 const membersList = byId('booking-members');
 let accessUpdating = false;
 
-async function renderBookingAccess() {
+// Team access (owner only; the server checks it too). One row per teammate: role, change role, remove or give back.
+async function renderStaffAccess() {
   const { members } = await api('/api/staff/access');
-  showList(membersList, members.map(({ email, enabled }) => {
-    const row = node('li');
-    row.append(node('h3', email), node('p', enabled ? 'Booking access active' : 'Booking access removed'));
-    row.append(button(enabled ? 'Remove access' : 'Restore access', async () => {
-      if (enabled && !window.confirm('Remove booking access for ' + email + '?')) return;
-      await saveBookingAccess(email, !enabled);
-    }));
+  showList(membersList, members.map(({ email, role, enabled, source }) => {
+    const row = node('li', '', 's-member');
+    const label = ROLE_LABEL[role] || role;
+    row.append(node('h3', email), node('p', enabled ? label + (source === 'settings' ? ' · from site settings' : '') : 'No access · was ' + label));
+    const actions = node('div', '', 'portal-actions');
+    if (enabled) {
+      const other = role === 'admin' ? 'bookings' : 'admin';
+      actions.append(button('Make ' + ROLE_LABEL[other], () => saveStaffAccess(email, other, true)),
+        button('Remove access', async () => {
+          if (!window.confirm('Remove all access for ' + email + '?')) return;
+          await saveStaffAccess(email, role, false);
+        }));
+    } else {
+      actions.append(button('Give ' + label + ' access back', () => saveStaffAccess(email, role, true)));
+    }
+    row.append(actions);
     return row;
-  }), 'No booking accounts have been added.');
+  }), 'No teammates yet.');
 }
 
-async function saveBookingAccess(email, enabled) {
+async function saveStaffAccess(email, role, enabled) {
   if (accessUpdating) return;
+  if (enabled && role === 'admin' && !window.confirm('Give ' + email + ' admin access? They will see every customer’s profile, CVs and applications.')) return;
   accessUpdating = true;
   const controls = [...accessForm.elements, ...membersList.querySelectorAll('button')];
   for (const control of controls) control.disabled = true;
   accessFeedback.hidden = true;
   try {
-    await api('/api/staff/access', { method: 'PUT', data: { email, enabled } });
+    const { member } = await api('/api/staff/access', { method: 'PUT', data: { email, role, enabled } });
     accessForm.reset();
-    tell(accessFeedback, enabled ? 'Booking access granted.' : 'Booking access removed.');
-    await renderBookingAccess().catch(() => {
+    tell(accessFeedback, member.enabled ? ROLE_LABEL[member.role] + ' access for ' + member.email + '.' : 'Access removed for ' + member.email + '.');
+    await renderStaffAccess().catch(() => {
       tell(accessFeedback, 'Access was saved. Reload the page to update this list.');
     });
     refreshAudit();
@@ -523,7 +583,7 @@ async function saveBookingAccess(email, enabled) {
 
 accessForm.addEventListener('submit', (event) => {
   event.preventDefault();
-  saveBookingAccess(accessForm.elements.email.value, true);
+  saveStaffAccess(accessForm.elements.email.value.trim(), accessForm.elements.role.value, true);
 });
 
 async function init() {
@@ -535,23 +595,31 @@ async function init() {
   }
   byId('staff-signout').hidden = false;
   byId('staff-account-wrap').hidden = false;
-  byId('staff-initials').textContent = (user.email || '?').replace(/@.*/, '').split(/[._-]+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+  document.body.classList.add('c-in');
+  // Name for the account pill: the sign-in name, or the email's first part ("deepak.s" becomes "Deepak S").
+  const name = user.name && user.name !== user.email ? user.name
+    : (user.email || '?').replace(/@.*/, '').split(/[._-]+/).filter(Boolean).map((part) => part[0].toUpperCase() + part.slice(1)).join(' ');
+  byId('staff-initials').textContent = name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+  byId('staff-name').textContent = name;
+  byId('staff-account').textContent = name;
+  byId('staff-account-email').textContent = user.email;
   if (!user.isStaff) {
+    byId('staff-role').textContent = 'No access';
     tell(byId('staff-loading'), 'This account does not have GradHarbour Operations access.');
     return;
   }
-  isOwner = user.isOwner;
-  const account = byId('staff-account');
-  account.textContent = (isOwner ? 'Primary owner' : 'Bookings') + ' · ' + user.email;
-  account.hidden = false;
+  // What this role can use. Presentation only: the server checks the role on every request.
+  can = new Set(user.can || []);
+  byId('staff-role').textContent = ROLE_LABEL[user.role] || 'Team';
+  for (const element of document.querySelectorAll('[data-need]')) element.hidden = !can.has(element.dataset.need);
   byId('staff-workspace').hidden = false;
   byId('staff-loading').hidden = true;
-  refreshEnquiries();
-  if (!isOwner) return;
-  document.querySelectorAll('[data-owner-only]').forEach((section) => { section.hidden = false; });
+  document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: user.role } }));
+  if (can.has('bookings')) refreshEnquiries();
+  if (can.has('team')) renderStaffAccess().catch((error) => tell(accessFeedback, error.message, true));
+  if (can.has('audit')) refreshAudit();
+  if (!can.has('ops')) return;
   loadLeads().catch((error) => tell(leadFeedback, error.message, true));
-  renderBookingAccess().catch((error) => tell(accessFeedback, error.message, true));
-  refreshAudit();
   loadInbox();
   await loadCandidates();
 }
@@ -660,4 +728,4 @@ async function loadLeads(append = false) {
 
 byId('refresh-leads').addEventListener('click', () => loadLeads().catch((error) => tell(leadFeedback, error.message, true)));
 moreLeads.addEventListener('click', () => loadLeads(true).catch((error) => tell(leadFeedback, error.message, true)));
-init().catch((error) => tell(isOwner ? candidateFeedback : byId('staff-loading'), error.message, true));
+init().catch((error) => tell(can.has('ops') ? candidateFeedback : byId('staff-loading'), error.message, true));

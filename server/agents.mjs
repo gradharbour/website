@@ -1,0 +1,352 @@
+// Agent link (docs/AGENT-LINK.md). Apply Desk agents (Claude Code on a team machine) find jobs, tailor CVs, apply on
+// employer portals and track outcomes for each person, and sync every step here. Rules that keep data clean:
+//   - Each agent signs every call with its own key (Operations > Team > Agents, owner only). Only the key's SHA-256
+//     is stored, and a revoked key stops at once.
+//   - Every call names one person by candidate id AND email. Anything that is not that person's is refused (404).
+//   - One agent per person per step at a time (agent_leases), so two agents never do the same work twice.
+//   - Every record carries a 32-hex key. A repeated key returns the first result and changes nothing.
+//   - Jobs are compared by canonical link within one person only, against their matches and the engine's work.
+//   - An application must name the SHA-256 of the exact CV the person approved for that job.
+//   - Writes go through the staff functions, so the same checks apply and each one is in the activity log.
+const AGENT_KEY = /^gha_[A-Za-z0-9_-]{43}$/;
+const AGENT_NAME = /^[a-z][a-z0-9-]{1,39}$/;
+const AGENT_RECORD_KEY = /^[0-9a-f]{32}$/;
+const AGENT_SHA256 = /^[0-9a-f]{64}$/;
+const AGENT_SCHEMA = 'gradharbour.applydesk.push.v2';
+const AGENT_STAGE_KIND = { find: 'match', tailor: 'cv', apply: 'application', track: 'status' };
+const AGENT_KIND_STAGE = { match: 'find', cv: 'tailor', application: 'apply', status: 'track' };
+const AGENT_SYNC_LIMIT = 50;
+// Tracking parameters only. Parameters that can carry a job id (gh_jid, id, jobId, ref, ...) are always kept.
+const AGENT_TRACKING = /^(utm_[a-z_]+|gh_src|lever-[a-z]+|source|src|trid|trk|trkinfo|trackingid|refid|fbclid|gclid|msclkid|mc_cid|mc_eid|_hsenc|_hsmi)$/i;
+
+function agentNewKey() {
+  return 'gha_' + jobBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+async function agentFromRequest(request, env) {
+  const header = request.headers.get('Authorization') || '';
+  const key = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!AGENT_KEY.test(key)) fail(401, 'Send a valid agent key.');
+  const agent = await stmt(env.DB, 'SELECT name, last_seen_at AS lastSeenAt FROM agent_keys WHERE key_hash = ? AND revoked_at IS NULL',
+    await serviceHex(jobEncoder.encode(key))).first();
+  if (!agent) fail(401, 'Send a valid agent key.');
+  const at = now();
+  if (!agent.lastSeenAt || Date.parse(at) - Date.parse(agent.lastSeenAt) > 60000) {
+    await run(stmt(env.DB, 'UPDATE agent_keys SET last_seen_at = ? WHERE name = ?', at, agent.name));
+  }
+  return { id: 'agent:' + agent.name, email: 'agent:' + agent.name, name: agent.name, isOwner: false, isAgent: true };
+}
+
+// A job link without tracking parameters (stored and shown), and its comparison key, which also ignores case, www.,
+// parameter order and a trailing slash. Fragments are dropped unless they are app routes (#/ or #!).
+function agentCleanUrl(href) {
+  const url = new URL(href);
+  for (const name of [...url.searchParams.keys()]) if (AGENT_TRACKING.test(name)) url.searchParams.delete(name);
+  if (!/^#[!/]/.test(url.hash)) url.hash = '';
+  return url.href;
+}
+
+function agentUrlKey(href) {
+  let url;
+  try { url = new URL(agentCleanUrl(href)); } catch { return ''; }
+  url.searchParams.sort();
+  url.hostname = url.hostname.replace(/^www\./, '');
+  url.pathname = url.pathname.replace(/\/+$/, '');
+  return url.href.toLowerCase();
+}
+
+async function agentPerson(db, candidateId, email) {
+  const id = typeof candidateId === 'string' ? candidateId.trim() : '';
+  const address = cleanEmail(email);
+  const person = id && id.length <= 200 && address ? await stmt(db, `SELECT c.id AS candidateId, c.email, p.name, s.mode,
+      EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting
+    FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
+    LEFT JOIN application_permissions s ON s.candidate_id = c.id
+    WHERE c.id = ? AND c.email = ? COLLATE NOCASE`, id, address).first() : null;
+  if (!person) fail(404, 'No person with this candidate id and email.');
+  return person;
+}
+
+// New work (find, tailor, apply) needs the person's application service on. Outcomes of past applications can still
+// be tracked while it is paused. Nothing happens for a person who withdrew permission or asked for deletion.
+function agentAllowed(person, kind) {
+  if (person.deleting) fail(409, 'This person asked for their data to be deleted. Stop all work for them.');
+  if (person.mode === 'withdrawn') fail(409, 'This person withdrew their application permission. Stop all work for them.');
+  if (kind !== 'status' && person.mode !== 'active') fail(409, 'This person’s application service is not on. Do no new work for them.');
+}
+
+async function agentHoldsLease(db, agent, candidateId, stage) {
+  const lease = await stmt(db, 'SELECT 1 AS held FROM agent_leases WHERE candidate_id = ? AND stage = ? AND agent = ? AND expires_at > ?',
+    candidateId, stage, agent.name, now()).first();
+  if (!lease) fail(409, `Take the ${stage} lease for this person first.`);
+}
+
+async function agentLedger(db, key, person, kind) {
+  const prior = await stmt(db, 'SELECT candidate_id AS candidateId, kind, result_id AS resultId FROM agent_records WHERE key = ?', key).first();
+  if (prior && (prior.candidateId !== person.candidateId || prior.kind !== kind)) fail(409, 'This record key was already used for another record.');
+  return prior?.resultId || null;
+}
+
+function agentRecord(db, key, person, kind, agent, resultId) {
+  return stmt(db, `INSERT INTO agent_records (key, candidate_id, kind, agent, result_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(key) DO NOTHING`, key, person.candidateId, kind, agent.name, resultId, now());
+}
+
+// The person's matches by link key, loaded once per request.
+async function agentMatchId(db, candidateId, urlKey, cache) {
+  if (!cache.has(candidateId)) {
+    const rows = await all(stmt(db, 'SELECT id, url FROM matches WHERE candidate_id = ? ORDER BY created_at, id', candidateId));
+    const keys = new Map();
+    for (const row of rows) if (!keys.has(agentUrlKey(row.url))) keys.set(agentUrlKey(row.url), row.id);
+    cache.set(candidateId, keys);
+  }
+  return cache.get(candidateId).get(urlKey) || null;
+}
+
+const agentInternal = (data) => new Request('https://agent.internal/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+
+async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
+  const existing = await agentMatchId(db, person.candidateId, urlKey, cache);
+  if (existing) return { state: 'duplicate', id: existing };
+  const engine = await all(stmt(db, `SELECT json_extract(vacancy_json, '$.url') AS url FROM delegated_work
+    WHERE candidate_id = ? AND state IN ('checking', 'matched', 'submitted', 'emailed', 'action')`, person.candidateId));
+  if (engine.some((row) => typeof row.url === 'string' && agentUrlKey(row.url) === urlKey)) {
+    fail(409, 'The application engine is already working on this job for this person.');
+  }
+  const saved = await addMatch(agentInternal({ candidateId: person.candidateId, company: record.company, role: record.role,
+    location: record.location, url, notes: record.notes }), db, agent);
+  const { match } = await saved.json();
+  cache.get(person.candidateId).set(urlKey, match.id);
+  return { state: 'created', id: match.id };
+}
+
+async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
+  const matchId = await agentMatchId(db, person.candidateId, urlKey, cache);
+  if (!matchId) fail(404, 'This person has no match for this job. Sync the match first.');
+  const applied = (await all(stmt(db, 'SELECT a.id, m.url FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?',
+    person.candidateId))).find((row) => agentUrlKey(row.url) === urlKey);
+  if (applied) return { state: 'duplicate', id: applied.id };
+  const sha256 = typeof record.cvSha256 === 'string' ? record.cvSha256.toLowerCase() : '';
+  if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the SHA-256 of the CV used for this application as cvSha256.');
+  const match = await getMatch(db, matchId);
+  const version = match.reviewCvId ? await stmt(db, 'SELECT id, sha256 FROM application_cv_versions WHERE id = ? AND match_id = ? AND candidate_id = ?',
+    match.reviewCvId, match.id, person.candidateId).first() : null;
+  if (!version) fail(409, 'This job has no tailored CV for the person to approve. Upload the CV first.');
+  if (version.sha256 && version.sha256 !== sha256) fail(409, 'This CV is not the one the person approved for this job.');
+  if (match.decision !== 'approved') fail(409, 'The person has not approved this job and CV yet.');
+  const saved = await recordApplication(agentInternal({ matchId: match.id, cvVersionId: version.id, submittedOn: record.submittedOn,
+    evidenceUrl: record.evidenceUrl, notes: record.notes, followUpOn: record.followUpOn }), db, agent);
+  const { application } = await saved.json();
+  return { state: 'created', id: application.id };
+}
+
+async function agentSyncStatus(db, agent, person, record, urlKey) {
+  if (!APPLICATION_STATUSES.has(record.status)) fail(422, 'Choose a valid application status.');
+  const rows = await all(stmt(db, `SELECT a.id, a.status, a.notes, a.updated_at AS updatedAt, m.url FROM applications a
+    JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?`, person.candidateId));
+  const application = rows.find((row) => agentUrlKey(row.url) === urlKey);
+  if (!application) fail(404, 'This person has no application for this job. Sync the application first.');
+  if (application.status === record.status) return { state: 'duplicate', id: application.id };
+  // A status note is added under the notes already there, never in place of them.
+  const note = field(record.notes, 'Notes', 1000);
+  const notes = note ? [application.notes, todayInDublin() + ': ' + note].filter(Boolean).join('\n').slice(-1000) : undefined;
+  await updateApplication(agentInternal({ status: record.status, notes, followUpOn: record.followUpOn, previousUpdatedAt: application.updatedAt }),
+    db, agent, application.id);
+  return { state: 'updated', id: application.id };
+}
+
+async function agentSyncRecord(db, agent, record, cache) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) fail(422, 'Each record must be an object.');
+  if (typeof record.key !== 'string' || !AGENT_RECORD_KEY.test(record.key)) fail(422, 'Each record needs a 32-character lowercase hex key.');
+  if (!['match', 'application', 'status'].includes(record.kind)) fail(422, 'Record kind must be match, application or status. Send CVs to /api/agent/cv.');
+  const person = await agentPerson(db, record.candidateId, record.email);
+  const previous = await agentLedger(db, record.key, person, record.kind);
+  if (previous) return { state: 'duplicate', id: previous };
+  agentAllowed(person, record.kind);
+  await agentHoldsLease(db, agent, person.candidateId, AGENT_KIND_STAGE[record.kind]);
+  const url = agentCleanUrl(httpsUrl(record.url, 'Job URL', true));
+  const urlKey = agentUrlKey(url);
+  const result = record.kind === 'match' ? await agentSyncMatch(db, agent, person, record, url, urlKey, cache)
+    : record.kind === 'application' ? await agentSyncApplication(db, agent, person, record, urlKey, cache)
+      : await agentSyncStatus(db, agent, person, record, urlKey);
+  await run(agentRecord(db, record.key, person, record.kind, agent, result.id));
+  return result;
+}
+
+async function agentSync(request, env, agent) {
+  const data = await readJson(request, 262144);
+  if (data.schema !== AGENT_SCHEMA) fail(422, 'Send schema ' + AGENT_SCHEMA + '.');
+  if (!Array.isArray(data.records) || !data.records.length || data.records.length > AGENT_SYNC_LIMIT) {
+    fail(422, `Send 1 to ${AGENT_SYNC_LIMIT} records.`);
+  }
+  const cache = new Map();
+  const results = [];
+  for (const record of data.records) {
+    const key = typeof record?.key === 'string' ? record.key.slice(0, 64) : null;
+    const kind = typeof record?.kind === 'string' ? record.kind.slice(0, 20) : null;
+    try {
+      results.push({ key, kind, ...await agentSyncRecord(env.DB, agent, record, cache) });
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      results.push({ key, kind, state: 'rejected', status: error.status, error: error.message });
+    }
+  }
+  return json({ schema: AGENT_SCHEMA, results });
+}
+
+async function agentCv(request, env, agent) {
+  const db = env.DB;
+  const header = (name) => (request.headers.get(name) || '').trim();
+  const key = header('X-Record-Key');
+  if (!AGENT_RECORD_KEY.test(key)) fail(422, 'Send a 32-character lowercase hex X-Record-Key.');
+  const person = await agentPerson(db, header('X-Candidate-Id'), header('X-Candidate-Email'));
+  const previous = await agentLedger(db, key, person, 'cv');
+  if (previous) return json({ state: 'duplicate', id: previous });
+  agentAllowed(person, 'cv');
+  await agentHoldsLease(db, agent, person.candidateId, 'tailor');
+  const sha256 = header('X-Content-SHA256').toLowerCase();
+  if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the CV’s SHA-256 in X-Content-SHA256.');
+  const score = header('X-ATS-Score');
+  if (!/^\d{1,3}$/.test(score) || Number(score) > 100) fail(422, 'Send the ATS Hound score (0 to 100) in X-ATS-Score.');
+  const urlKey = agentUrlKey(agentCleanUrl(httpsUrl(header('X-Job-Url'), 'Job URL', true)));
+  const matchId = await agentMatchId(db, person.candidateId, urlKey, new Map());
+  if (!matchId) fail(404, 'This person has no match for this job. Sync the match first.');
+  const saved = await saveTailoredCv(request, env, agent, matchId, { sha256, atsScore: Number(score) });
+  const { cv } = await saved.json();
+  await run(agentRecord(db, key, person, 'cv', agent, cv.id));
+  return json({ state: 'created', id: cv.id, sha256, atsScore: Number(score) }, 201);
+}
+
+// Monday of this week in Dublin.
+function agentWeekStart() {
+  const date = new Date(todayInDublin() + 'T00:00:00Z');
+  date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+  return date.toISOString().slice(0, 10);
+}
+
+async function agentRoster(env) {
+  const db = env.DB;
+  const weekStart = agentWeekStart();
+  const at = now();
+  const [people, leases] = await Promise.all([
+    all(stmt(db, `SELECT c.id AS candidateId, c.email, p.name, sp.weekly_goal AS weeklyGoal,
+        (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id
+          AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?) AS appliedThisWeek
+      FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
+      LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
+      LEFT JOIN candidate_search_preferences sp ON sp.candidate_id = c.id
+      WHERE s.mode = 'active' AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)
+      ORDER BY c.email`, weekStart)),
+    all(stmt(db, 'SELECT candidate_id AS candidateId, stage, agent, expires_at AS expiresAt FROM agent_leases WHERE expires_at > ? ORDER BY candidate_id, stage', at)),
+  ]);
+  return json({ weekStart, people, leases });
+}
+
+// Everything an agent needs for one person, and nothing about anyone else. matches has the approvals.json shape.
+async function agentContext(request, env, candidateId) {
+  const db = env.DB;
+  const person = await agentPerson(db, candidateId, request.headers.get('X-Candidate-Email'));
+  const summary = { candidateId: person.candidateId, email: person.email, name: person.name || '', mode: person.mode || 'off', deleting: Boolean(person.deleting) };
+  if (person.deleting) return json({ person: summary });
+  const [profile, preferences, matches, versions, applications] = await Promise.all([
+    getProfile(db, person.candidateId), getSearchPreferences(db, person.candidateId), listMatches(db, person.candidateId),
+    all(stmt(db, 'SELECT id, sha256, ats_score AS atsScore FROM application_cv_versions WHERE candidate_id = ?', person.candidateId)),
+    all(stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE m.candidate_id = ? ORDER BY a.created_at DESC LIMIT 500`, person.candidateId)),
+  ]);
+  const cvs = new Map(versions.map((version) => [version.id, version]));
+  return json({ person: summary, profile: profile || null, preferences, applications,
+    matches: matches.map((match) => ({ ...match, reviewCvSha256: cvs.get(match.reviewCvId)?.sha256 || null, reviewCvAtsScore: cvs.get(match.reviewCvId)?.atsScore ?? null })) });
+}
+
+async function agentLease(request, env, agent, release) {
+  const db = env.DB;
+  const data = await readJson(request, 2048);
+  const kind = Object.hasOwn(AGENT_STAGE_KIND, data.stage) ? AGENT_STAGE_KIND[data.stage] : null;
+  if (!kind) fail(422, 'Choose a stage: find, tailor, apply or track.');
+  const person = await agentPerson(db, data.candidateId, data.email);
+  if (release) {
+    await run(stmt(db, 'DELETE FROM agent_leases WHERE candidate_id = ? AND stage = ? AND agent = ?', person.candidateId, data.stage, agent.name));
+    return json({ released: true });
+  }
+  agentAllowed(person, kind);
+  const seconds = data.seconds ?? 900;
+  if (!Number.isInteger(seconds) || seconds < 60 || seconds > 3600) fail(422, 'Hold a lease for 60 to 3600 seconds.');
+  const at = now();
+  const lease = await stmt(db, `INSERT INTO agent_leases (candidate_id, stage, agent, acquired_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)
+    ON CONFLICT(candidate_id, stage) DO UPDATE SET agent = excluded.agent, expires_at = excluded.expires_at,
+      acquired_at = CASE WHEN agent_leases.agent = excluded.agent AND agent_leases.expires_at > ?4 THEN agent_leases.acquired_at ELSE excluded.acquired_at END
+    WHERE agent_leases.agent = excluded.agent OR agent_leases.expires_at <= ?4
+    RETURNING candidate_id AS candidateId, stage, agent, acquired_at AS acquiredAt, expires_at AS expiresAt`,
+  person.candidateId, data.stage, agent.name, at, new Date(Date.parse(at) + seconds * 1000).toISOString()).first();
+  if (!lease) {
+    const holder = await stmt(db, 'SELECT agent, expires_at AS expiresAt FROM agent_leases WHERE candidate_id = ? AND stage = ?', person.candidateId, data.stage).first();
+    fail(409, `Agent ${holder?.agent || 'another agent'} holds the ${data.stage} step for this person until ${holder?.expiresAt || 'soon'}.`);
+  }
+  return json({ lease });
+}
+
+async function agentRoute(request, env, url) {
+  const agent = await agentFromRequest(request, env);
+  const { pathname } = url;
+  const method = request.method;
+  if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env);
+  const person = pathname.match(/^\/api\/agent\/people\/([^/]+)$/);
+  if (person && method === 'GET') return agentContext(request, env, decodePath(person[1]));
+  if (pathname === '/api/agent/leases' && method === 'POST') return agentLease(request, env, agent, false);
+  if (pathname === '/api/agent/leases/release' && method === 'POST') return agentLease(request, env, agent, true);
+  if (pathname === '/api/agent/sync' && method === 'POST') return agentSync(request, env, agent);
+  if (pathname === '/api/agent/cv' && method === 'PUT') return agentCv(request, env, agent);
+  fail(404, 'This agent route was not found.');
+}
+
+// Operations > Team > Agents. The owner creates and revokes keys; admins can see them.
+async function staffAgentsRoute(request, env, url, user) {
+  const db = env.DB;
+  const method = request.method;
+  if (url.pathname === '/api/staff/agents' && method === 'GET') {
+    const at = now();
+    const agents = await all(stmt(db, `SELECT k.name, k.created_by AS createdBy, k.created_at AS createdAt, k.last_seen_at AS lastSeenAt,
+        k.revoked_at AS revokedAt,
+        (SELECT COUNT(*) FROM agent_records r WHERE r.agent = k.name AND r.created_at >= ?) AS recordsThisWeek,
+        (SELECT COUNT(*) FROM agent_leases l WHERE l.agent = k.name AND l.expires_at > ?) AS activeLeases
+      FROM agent_keys k ORDER BY k.revoked_at IS NOT NULL, k.name`, new Date(Date.parse(at) - 7 * 86400000).toISOString(), at));
+    return json({ agents });
+  }
+  if (url.pathname === '/api/staff/agents' && method === 'POST') {
+    const data = await readJson(request, 1024);
+    const name = typeof data.name === 'string' ? data.name.trim().toLowerCase() : '';
+    if (!AGENT_NAME.test(name)) fail(422, 'Name the agent with 2 to 40 lowercase letters, digits or dashes, starting with a letter.');
+    const key = agentNewKey();
+    const at = now();
+    const [saved] = await batch(db, [
+      stmt(db, `INSERT INTO agent_keys (name, key_hash, created_by, created_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(name) DO UPDATE SET key_hash = excluded.key_hash, created_by = excluded.created_by, created_at = excluded.created_at,
+          revoked_at = NULL, last_seen_at = NULL
+        WHERE agent_keys.revoked_at IS NOT NULL RETURNING name`, name, await serviceHex(jobEncoder.encode(key)), user.email, at),
+      auditStaff(db, user, 'Agent key created', name, at, true),
+    ]);
+    if (!saved.results?.length) fail(409, 'This agent already has an active key. Revoke it first.');
+    return json({ agent: { name, createdAt: at }, key }, 201);
+  }
+  const one = url.pathname.match(/^\/api\/staff\/agents\/([^/]+)$/);
+  if (one && method === 'DELETE') {
+    const name = decodePath(one[1]);
+    const at = now();
+    const [revoked] = await batch(db, [
+      stmt(db, 'UPDATE agent_keys SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL RETURNING name', at, name),
+      auditStaff(db, user, 'Agent key revoked', name, at, true),
+      stmt(db, 'DELETE FROM agent_leases WHERE agent = ?', name),
+    ]);
+    if (!revoked.results?.length) fail(404, 'No agent with an active key has this name.');
+    return json({ revoked: true });
+  }
+  fail(404, 'This page was not found.');
+}
+
+// One person, one email: a second sign-in method for the same verified email (platform or Google) opens the candidate
+// record that already exists, so one person's data never splits across two ids.
+async function canonicalUser(env, user) {
+  if (!user) return user;
+  const existing = await stmt(env.DB, 'SELECT id FROM candidates WHERE email = ? COLLATE NOCASE AND id <> ? LIMIT 1', user.email, user.id).first();
+  return existing ? { ...user, id: existing.id } : user;
+}

@@ -1,46 +1,85 @@
+// Staff and agent changes go to the activity log (trackActivity in common.mjs) with a tracking id.
 function auditStaff(db, user, action, subjectId, at, afterWrite = false) {
-  return stmt(db, `INSERT INTO staff_activity (actor_id, actor_email, action, subject_id, occurred_at)
-    SELECT ?, ?, ?, ?, ? ${afterWrite ? 'WHERE changes() > 0' : ''}`, user.id, user.email, action, subjectId, at);
+  return trackActivity(db, user.isAgent ? 'agent' : 'staff', user, action, subjectId, at, { afterWrite });
 }
 
 function legacyBookingAccounts(env) {
   return String(env.HIREBRIDGE_STAFF_EMAILS ?? '').split(',').map(cleanEmail).filter(Boolean);
 }
 
+// Operations roles. The primary owner comes from GRADHARBOUR_OWNER_EMAIL and is never changed here.
+// The owner grants each teammate one role, stored in booking_access (the table is older than the admin role):
+//   admin    : the whole operations dashboard, except team access, permanent deletion and engine switches
+//   bookings : website messages and booking enquiries, plus engine status
+// The role is read again on every request, so a change or removal applies to the person's next request.
+const STAFF_ROLES = ['admin', 'bookings'];
+const ROLE_CAN = {
+  owner: ['ops', 'bookings', 'service', 'audit', 'team', 'delete', 'service-control'],
+  admin: ['ops', 'bookings', 'service', 'audit'],
+  bookings: ['bookings', 'service'],
+};
+function roleCan(role) {
+  return ROLE_CAN[role] || [];
+}
+
+// What a staff request needs. Anything not listed is day-to-day operations work ('ops').
+function staffNeed(pathname, method) {
+  if (pathname === '/api/staff/access') return 'team';
+  if (pathname === '/api/staff/activity') return 'audit';
+  if (pathname === '/api/staff/agents' || pathname.startsWith('/api/staff/agents/')) return method === 'GET' ? 'audit' : 'team';
+  if (pathname === '/api/staff/application-service') return method === 'GET' ? 'service' : 'service-control';
+  if (pathname.startsWith('/api/staff/application-service/') || pathname === '/api/staff/cv-cleanup') return 'service-control';
+  if (pathname === '/api/staff/contact' && method === 'GET') return 'bookings';
+  if (/^\/api\/staff\/contact\/[^/]+$/.test(pathname)) return method === 'PATCH' ? 'bookings' : method === 'DELETE' ? 'delete' : 'ops';
+  return 'ops';
+}
+
 async function operationsRole(env, user) {
   if (user.isOwner) return 'owner';
   if (isRetiredOperator(env, user.email)) return null;
-  const restored = await stmt(env.DB, 'SELECT enabled FROM booking_access WHERE email = ?', user.email).first();
-  const allowed = restored ? restored.enabled === 1 : legacyBookingAccounts(env).includes(user.email);
-  return allowed ? 'bookings' : null;
+  const grant = await stmt(env.DB, 'SELECT enabled, role FROM booking_access WHERE email = ?', user.email).first();
+  if (grant) return grant.enabled === 1 && STAFF_ROLES.includes(grant.role) ? grant.role : null;
+  return legacyBookingAccounts(env).includes(user.email) ? 'bookings' : null;
 }
 
-async function listBookingAccess(env, owner) {
-  const emails = new Map(legacyBookingAccounts(env).map((email) => [email, true]));
-  const rows = await all(stmt(env.DB, 'SELECT email, enabled FROM booking_access'));
-  for (const row of rows) emails.set(row.email, row.enabled === 1);
-  emails.delete(owner.email);
-  return json({ members: [...emails].filter(([email]) => !isRetiredOperator(env, email))
-    .sort(([first], [second]) => first.localeCompare(second))
-    .map(([email, enabled]) => ({ email, enabled })) });
+async function listStaffAccess(env, owner) {
+  const members = new Map(legacyBookingAccounts(env).map((email) => [email, { email, role: 'bookings', enabled: true, source: 'settings', grantedBy: null, updatedAt: null }]));
+  const rows = await all(stmt(env.DB, 'SELECT email, enabled, role, granted_by AS grantedBy, updated_at AS updatedAt FROM booking_access'));
+  for (const row of rows) members.set(row.email, { email: row.email, role: row.role, enabled: row.enabled === 1, source: 'team', grantedBy: row.grantedBy, updatedAt: row.updatedAt });
+  members.delete(owner.email);
+  return json({ roles: STAFF_ROLES, members: [...members.values()].filter((member) => !isRetiredOperator(env, member.email))
+    .sort((first, second) => Number(second.enabled) - Number(first.enabled) || first.email.localeCompare(second.email)) });
 }
 
-async function updateBookingAccess(request, env, owner) {
+// Grant, change or remove a teammate's role (owner only, checked in worker.mjs). Removing keeps the last role on
+// record, so the list still shows who had which access. Only a real change writes a row and an audit entry.
+async function updateStaffAccess(request, env, owner) {
   const input = await readJson(request, 1024);
   const email = cleanEmail(input.email);
-  if (!email || typeof input.enabled !== 'boolean') fail(422, 'Enter a valid email address and choose an access action.');
-  if (email === owner.email || isRetiredOperator(env, email)) {
+  const role = input.role ?? 'bookings';
+  if (!email || email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || typeof input.enabled !== 'boolean') {
+    fail(422, 'Enter a valid email address and choose an access action.');
+  }
+  if (!STAFF_ROLES.includes(role)) fail(422, 'Choose Admin or Bookings.');
+  if (email === owner.email || email === cleanEmail(env.GRADHARBOUR_OWNER_EMAIL) || isRetiredOperator(env, email)) {
     fail(422, 'Access for this account is managed through the site settings.');
   }
   const db = env.DB;
   const at = now();
+  owner.tracked = true; // The batch below writes its own activity row, only when access really changes.
   await batch(db, [
-    stmt(db, `INSERT INTO booking_access (email, enabled, updated_at) VALUES (?, ?, ?)
-      ON CONFLICT(email) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at
-      WHERE booking_access.enabled <> excluded.enabled`, email, input.enabled ? 1 : 0, at),
-    auditStaff(db, owner, input.enabled ? 'Granted booking access' : 'Revoked booking access', email, at, true),
+    stmt(db, `INSERT INTO booking_access (email, enabled, role, granted_by, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(email) DO UPDATE SET enabled = excluded.enabled,
+        role = CASE WHEN excluded.enabled = 1 THEN excluded.role ELSE booking_access.role END,
+        granted_by = excluded.granted_by, updated_at = excluded.updated_at
+      WHERE booking_access.enabled <> excluded.enabled OR (excluded.enabled = 1 AND booking_access.role <> excluded.role)`,
+    email, input.enabled ? 1 : 0, role, owner.email, at),
+    stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at)
+      SELECT ?, 'staff', ?, ?, CASE WHEN enabled = 1 THEN 'Granted ' ELSE 'Removed ' END || CASE role WHEN 'admin' THEN 'admin' ELSE 'booking' END || ' access', email, ?
+      FROM booking_access WHERE email = ? AND changes() > 0`, trackingId(at), owner.id, owner.email, at, email),
   ]);
-  return json({ saved: true });
+  const saved = await stmt(db, 'SELECT enabled, role FROM booking_access WHERE email = ?', email).first();
+  return json({ saved: true, member: { email, role: saved.role, enabled: saved.enabled === 1 } });
 }
 
 const ENQUIRY_STATES = new Map([
@@ -267,14 +306,39 @@ async function replySupport(request, db, user, id) {
   return json({ message });
 }
 
+// Activity log search: newest first, 50 a page. q matches a tracking id, an email (actor or person), an action, or a
+// subject or candidate id; kind filters customer, staff, agent, system or visitor rows.
+const ACTIVITY_KINDS = ['customer', 'staff', 'agent', 'system', 'visitor'];
+async function staffActivity(db, query) {
+  const kind = query.get('kind') || '';
+  if (kind && !ACTIVITY_KINDS.includes(kind)) fail(422, 'Choose a valid activity type.');
+  const q = field(query.get('q'), 'Search', 120);
+  const before = query.get('before') ? Number(query.get('before')) : null;
+  if (before !== null && !Number.isSafeInteger(before)) fail(422, 'Choose a valid page.');
+  const like = q ? '%' + q.toLowerCase().replace(/[!%_]/g, (character) => '!' + character) + '%' : null;
+  const rows = await all(stmt(db, `SELECT s.id, s.tracking_id AS trackingId, s.actor_kind AS kind, s.actor_id AS actorId, s.actor_email AS actorEmail, s.action,
+      s.subject_id AS subjectId, s.candidate_id AS candidateId, c.email AS candidateEmail, s.details, s.occurred_at AS occurredAt
+    FROM staff_activity s LEFT JOIN candidates c ON c.id = s.candidate_id
+    WHERE (?1 = '' OR s.actor_kind = ?1) AND (?2 IS NULL OR s.id < ?2)
+      AND (?3 IS NULL OR upper(s.tracking_id) = upper(?4) OR lower(s.actor_email) LIKE ?3 ESCAPE '!' OR lower(c.email) LIKE ?3 ESCAPE '!'
+        OR lower(s.action) LIKE ?3 ESCAPE '!' OR s.subject_id = ?4 OR s.candidate_id = ?4)
+    ORDER BY s.id DESC LIMIT 51`, kind, before, like, q));
+  const page = rows.slice(0, 50).map(({ details, ...row }) => {
+    let parsed = null;
+    try { parsed = details ? JSON.parse(details) : null; } catch { parsed = null; }
+    return { ...row, details: parsed };
+  });
+  return json({ activity: page, nextBefore: rows.length > 50 ? page.at(-1).id : null });
+}
+
 async function staffRoute(request, env, url, user) {
   const { DB } = env;
   const { pathname, searchParams } = url;
   const method = request.method;
   if (pathname === '/api/staff/access') {
-    if (method === 'GET') return listBookingAccess(env, user);
-    if (method === 'PUT') return updateBookingAccess(request, env, user);
-    fail(405, 'Use GET or PUT to manage booking access.');
+    if (method === 'GET') return listStaffAccess(env, user);
+    if (method === 'PUT') return updateStaffAccess(request, env, user);
+    fail(405, 'Use GET or PUT to manage team access.');
   }
   if (pathname === '/api/staff/candidates' && method === 'GET') return staffCandidates(DB, searchParams);
   const funnelResponse = await staffFunnelRoute(request, env, url, user);
@@ -294,16 +358,14 @@ async function staffRoute(request, env, url, user) {
     ]);
     return new Response(null, { status: 204 });
   }
-  // Fit check leads: reached only by the primary owner (see the owner check in worker.mjs).
+  // Fit check leads: reached by the owner and admins (see staffNeed and the role check in worker.mjs).
   if (pathname === '/api/staff/leads' && method === 'GET') return staffLeads(DB, searchParams);
   const lead = pathname.match(/^\/api\/staff\/leads\/([^/]+)$/);
   if (lead && method === 'PATCH') return changeLeadStatus(request, DB, user, decodePath(lead[1]));
   if (pathname === '/api/staff/cv-cleanup' && method === 'POST') return json(await flushCvCleanup(env));
   if (pathname === '/api/staff/support' && method === 'GET') return staffSupport(DB, searchParams);
-  if (pathname === '/api/staff/activity' && method === 'GET') {
-    return json({ activity: await all(stmt(DB, `SELECT actor_email AS actorEmail, action,
-      subject_id AS subjectId, occurred_at AS occurredAt FROM staff_activity ORDER BY id DESC LIMIT 50`)) });
-  }
+  if (pathname === '/api/staff/activity' && method === 'GET') return staffActivity(DB, searchParams);
+  if (pathname === '/api/staff/agents' || pathname.startsWith('/api/staff/agents/')) return staffAgentsRoute(request, env, url, user);
   if (pathname === '/api/staff/matches' && method === 'POST') return addMatch(request, DB, user);
   if (pathname === '/api/staff/applications' && method === 'POST') return recordApplication(request, DB, user);
   const tailored = pathname.match(/^\/api\/staff\/matches\/([^/]+)\/cv$/);

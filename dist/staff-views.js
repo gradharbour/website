@@ -1,0 +1,49 @@
+// Operations views: one tab at a time (Today, Pipeline, Customers, Messages, Growth, Team, Engine).
+// The hash names a view (#today) or any element inside one (#enquiries, #cc-pipeline). With no usable hash the
+// first tab the signed-in role can see opens. Views and tabs a role cannot use stay hidden: staff.js shows each
+// [data-need] element the role allows and then fires gh:staff-ready. Presentation only; the server checks every request.
+const tabs = document.getElementById('staff-tabs');
+const views = () => [...document.querySelectorAll('.s-view')];
+const usable = (view) => !view.hidden;
+let ready = false;
+
+export function showView(view) {
+  if (!view || !usable(view)) return false;
+  for (const item of views()) item.classList.toggle('is-active', item === view);
+  for (const link of tabs?.querySelectorAll('a') || []) {
+    if (link.getAttribute('href') === '#' + view.id) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  const label = tabs?.querySelector('a[aria-current]')?.textContent.trim();
+  document.title = (label ? label + ' | ' : '') + 'GradHarbour operations';
+  return true;
+}
+
+// Make sure the view holding this element is on screen (used before scrolling to a card or section).
+export function showViewFor(element) {
+  const view = element?.closest?.('.s-view');
+  if (view && !view.classList.contains('is-active')) showView(view);
+  return view;
+}
+
+function route() {
+  if (!ready) return;
+  const id = decodeURIComponent(location.hash.slice(1));
+  const target = id ? document.getElementById(id) : null;
+  const view = target?.classList.contains('s-view') ? target : target?.closest('.s-view');
+  if (view && showView(view)) {
+    if (target === view) window.scrollTo({ top: 0 });
+    else target.scrollIntoView({ block: 'start' });
+    return;
+  }
+  const first = views().find(usable);
+  if (first) showView(first);
+}
+
+window.addEventListener('hashchange', route);
+document.addEventListener('gh:staff-ready', () => {
+  ready = true;
+  if (tabs) tabs.hidden = false;
+  document.body.classList.add('c-in');
+  route();
+});

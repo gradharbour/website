@@ -47,7 +47,8 @@ form.addEventListener('submit', (event) => {
     const checks = compareCvKeywords(parsed.text, form.elements.terms.value);
     const found = checks.filter((entry) => entry.found).length;
     for (const entry of checks) {
-      const row = node('li');
+      const row = node('li', null, 'c-kw');
+      row.dataset.found = String(entry.found);
       row.append(node('strong', entry.term), node('p', entry.found ? 'Found in CV text' : 'Missing from CV text'));
       results.append(row);
     }

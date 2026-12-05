@@ -308,6 +308,8 @@
 .gh-v3 .gh-crumb { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin: 0 0 8px; font-size: 14px; color: var(--muted); }
 .gh-v3 .gh-crumb a { color: var(--muted); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; justify-content: flex-start; min-width: 0; }
 .gh-v3 .gh-crumb a:hover { color: var(--ink); }
+/* Touch: crumb links stay at least 44px wide ("Home" alone is narrower); the text stays left-aligned. */
+@media (pointer: coarse) { .gh-v3 .gh-crumb a { min-width: 44px; } }
 .gh-v3 .gh-crumb [aria-current] { color: var(--ink); font-weight: 600; }
 .gh-v3 .gh-crumb > span[aria-hidden] { color: var(--control-line); }
 html.gh-menu-open .gh-sticky-cta { display: none; }

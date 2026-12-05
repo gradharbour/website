@@ -1,0 +1,88 @@
+// Operations > Team > Apply Desk agents. The owner creates one key per agent (shown once) and revokes keys; admins see
+// the list. Presentation only: the server checks the role on every request (server/agents.mjs).
+import { api, node, button, byId, tell, showList } from './portal-shared.js';
+
+const panel = byId('agents');
+const list = byId('agent-list');
+const form = byId('agent-form');
+const feedback = byId('agent-feedback');
+const reveal = byId('agent-key');
+const keyField = byId('agent-key-value');
+const time = new Intl.DateTimeFormat('en-IE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Dublin' });
+const when = (value) => (value ? time.format(new Date(value)) : 'never');
+const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+let owner = false;
+
+async function loadAgents() {
+  const { agents } = await api('/api/staff/agents');
+  showList(list, agents.map((agent) => {
+    const row = node('li', '', 's-member');
+    row.append(node('h3', agent.name + (agent.revokedAt ? ' · revoked' : '')), node('p', agent.revokedAt ? 'Revoked ' + when(agent.revokedAt)
+      : 'Last seen ' + when(agent.lastSeenAt) + ' · ' + count(agent.recordsThisWeek, 'record', 'records') + ' this week · ' + count(agent.activeLeases, 'person', 'people') + ' in progress'));
+    if (owner && !agent.revokedAt) {
+      const actions = node('div', '', 'portal-actions');
+      actions.append(button('Revoke key', async (event) => {
+        const control = event.currentTarget;
+        if (!window.confirm('Revoke the key for ' + agent.name + '? It stops working at once.')) return;
+        control.disabled = true;
+        try {
+          await api('/api/staff/agents/' + encodeURIComponent(agent.name), { method: 'DELETE' });
+          tell(feedback, 'Key revoked for ' + agent.name + '.');
+          await loadAgents();
+        } catch (error) {
+          tell(feedback, error.message, true);
+          control.disabled = false;
+        }
+      }));
+      row.append(actions);
+    }
+    return row;
+  }), 'No agents yet.');
+}
+
+function refreshAgents() {
+  feedback.hidden = true;
+  return loadAgents().catch((error) => tell(feedback, error.message, true));
+}
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const submit = form.querySelector('button[type="submit"]');
+  const name = form.elements.name.value.trim().toLowerCase();
+  submit.disabled = true;
+  feedback.hidden = true;
+  try {
+    const { key } = await api('/api/staff/agents', { method: 'POST', data: { name } });
+    form.reset();
+    byId('agent-key-name').textContent = name;
+    keyField.value = key;
+    reveal.hidden = false;
+    keyField.focus();
+    keyField.select();
+    await loadAgents();
+  } catch (error) {
+    tell(feedback, error.message, true);
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+byId('agent-key-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(keyField.value);
+    tell(feedback, 'Key copied. Put it in the agent computer’s agent.env file.');
+  } catch {
+    keyField.select();
+    tell(feedback, 'Select the key and copy it.', true);
+  }
+});
+byId('agent-key-done').addEventListener('click', () => {
+  keyField.value = '';
+  reveal.hidden = true;
+});
+byId('refresh-agents').addEventListener('click', refreshAgents);
+
+document.addEventListener('gh:staff-ready', (event) => {
+  owner = event.detail?.role === 'owner';
+  if (!panel.hidden) refreshAgents();
+});

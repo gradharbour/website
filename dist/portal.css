@@ -56,3 +56,7 @@
 #application-cv-old, #application-cv-new { white-space: pre-line; overflow-wrap: anywhere; }
 
 #application-permission-form [hidden] { display: none; }
+
+/* Compact lists (compact.js): rows past the limit wait behind a "Show all" button. */
+[data-compact]:not(.is-open) > .gh-over, .gh-wait { display: none !important; }
+.gh-more { margin-top: 10px; }

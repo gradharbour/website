@@ -58,7 +58,7 @@ async function serviceOperations(env,user,role) {
   const db = env.DB;
   const pilot=controlledPilot(env);
   const pilotFounder=pilot && (await pilotNoticeFounders(env,pilot)).includes(user.email);
-  const canReview=role==='owner' || pilotFounder;
+  const canReview=role==='owner' || role==='admin' || pilotFounder;
   const pilotCandidate=pilot?.candidate||null;
   const [customers,work,email,last,issues,deletions,mailboxes,interviews,applicationTiming] = await Promise.all([
     stmt(db,'SELECT COUNT(*) AS total FROM candidates').first(),
@@ -134,7 +134,7 @@ async function serviceApproveDeletion(request,env,user) {
   if (request.method !== 'POST') fail(405,'Use POST to complete deletion.');
   const db = env.DB;
   const data = await readJson(request);
-  if (data.retryFiles === true) return json({pendingFiles:await serviceRemoveFiles(env)});
+  if (data.retryFiles === true) { user.tracked = true; return json({pendingFiles:await serviceRemoveFiles(env)}); } // A file retry is not a new deletion.
   const id = field(data.candidateId,'Account identifier',200,true);
   const requested = await stmt(db,'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id=?',id).first();
   if (!requested) fail(404,'Deletion request not found.');
@@ -147,6 +147,11 @@ async function serviceApproveDeletion(request,env,user) {
   }
   const queries = [
     stmt(db,'DELETE FROM account_sessions WHERE account_id=?',id),
+    // The activity log keeps what happened and who on the team did it, without this person's identity.
+    stmt(db,`UPDATE staff_activity SET actor_id=CASE WHEN actor_id=?1 THEN 'deleted-account' ELSE actor_id END,
+      actor_email=CASE WHEN actor_id=?1 THEN 'deleted account' ELSE actor_email END,
+      subject_id=CASE WHEN subject_id=?1 THEN 'deleted-account' ELSE subject_id END, candidate_id=NULL, details=NULL
+      WHERE actor_id=?1 OR candidate_id=?1 OR subject_id=?1`,id),
     stmt(db,'INSERT OR IGNORE INTO service_file_deletions SELECT id,? FROM candidate_cvs WHERE candidate_id=? UNION SELECT id,? FROM application_cv_versions WHERE candidate_id=? UNION SELECT id,? FROM cv_cleanup WHERE candidate_id=?',now(),id,now(),id,now(),id),
     stmt(db,'DELETE FROM application_status_events WHERE application_id IN (SELECT a.id FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?)',id),
     stmt(db,'DELETE FROM applications WHERE match_id IN (SELECT id FROM matches WHERE candidate_id=?)',id),
@@ -156,7 +161,7 @@ async function serviceApproveDeletion(request,env,user) {
     stmt(db,'DELETE FROM support_replies WHERE message_id IN (SELECT id FROM support_messages WHERE candidate_id=?)',id),
     stmt(db,'DELETE FROM early_access_signups WHERE email=(SELECT email FROM candidates WHERE id=?)',id),
   ];
-  for (const table of ['service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches']) {
+  for (const table of ['agent_leases','agent_records','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches']) {
     queries.push(stmt(db,'DELETE FROM '+table+' WHERE candidate_id=?',id));
   }
   queries.push(stmt(db,'DELETE FROM candidates WHERE id=?',id));

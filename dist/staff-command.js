@@ -1,14 +1,17 @@
-// Founder command centre (owner only): KPIs, who is behind, today's actions, funnel and sources,
-// the application pipeline across customers, a per-customer drill-down, engine health, bookings,
-// the weekly mail run and recent activity.
+// Operations command centre (owner and admins): the Today view (KPIs, today's actions, who is behind, recent
+// activity, bookings), the Pipeline view (applications across customers) and engine health in the Engine view,
+// plus a per-customer drill-down.
 // Convenience layer: command palette (Ctrl/Cmd+K), keyboard shortcuts with a "?" sheet, saved views,
 // inline edits, bulk changes, per-row quick actions, an undo toast for every change, filters kept in the URL,
 // auto-refresh every 60 s with a pause toggle, and CSV export of the current view.
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
+import { showViewFor } from '/staff-views.js';
 
 const root = byId('command-centre');
+const pipelineRoot = byId('pipeline-root');
+const engineRoot = byId('engine-root');
 const STATUS = { submitted: ['Submitted', 'info'], interview: ['Interview', 'warn'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'] };
 const SERVICE = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
 const STAGE = { shortlisted: 'Shortlisted', approved: 'Approved', submitted: 'Submitted', reply: 'Employer replied', interview: 'Interview', offer: 'Offer', rejected: 'Unsuccessful', withdrawn: 'Withdrawn' };
@@ -137,9 +140,12 @@ function changeRows(rows, changes, message) {
 
 // ---------- Loading ----------
 function skeleton() {
+  const tiles = (count, cls) => el('dl', { class: 'd-kpis ' + cls }, ...Array.from({ length: count }, () => el('div', { class: 'd-kpi' }, el('span', { class: 'd-skel' }), el('span', { class: 'd-skel is-big' }))));
+  const block = () => el('div', { class: 'd-card' }, el('span', { class: 'd-skel is-block' }));
   root.setAttribute('aria-busy', 'true');
-  root.replaceChildren(el('dl', { class: 'd-kpis' }, ...Array.from({ length: 10 }, () => el('div', { class: 'd-kpi' }, el('span', { class: 'd-skel' }), el('span', { class: 'd-skel is-big' })))),
-    el('div', { class: 'f-row' }, el('div', { class: 'd-card' }, el('span', { class: 'd-skel is-block' })), el('div', { class: 'd-card' }, el('span', { class: 'd-skel is-block' }))));
+  root.replaceChildren(el('div', { class: 's-band' }, tiles(4, 's-hero'), tiles(6, 's-ops')), el('div', { class: 'f-row is-3' }, block(), block(), block()));
+  pipelineRoot?.replaceChildren(block());
+  engineRoot?.replaceChildren(block());
 }
 
 async function load({ quiet = false } = {}) {
@@ -150,8 +156,11 @@ async function load({ quiet = false } = {}) {
   if (!overview) {
     if (quiet) { loadedAt = Date.now(); setStamp('Refresh failed. Trying again in 60 s'); return; }
     root.removeAttribute('aria-busy');
-    root.replaceChildren(el('div', { class: 'd-error', role: 'alert' }, el('span', { text: settled[0].reason?.message || 'The command centre could not load.' }),
-      el('button', { class: 'button secondary', type: 'button', text: 'Try again', onclick: () => load() })));
+    const failure = () => el('div', { class: 'd-error', role: 'alert' }, el('span', { text: settled[0].reason?.message || 'The command centre could not load.' }),
+      el('button', { class: 'button secondary', type: 'button', text: 'Try again', onclick: () => load() }));
+    root.replaceChildren(failure());
+    pipelineRoot?.replaceChildren(failure());
+    engineRoot?.replaceChildren(failure());
     return;
   }
   for (const row of overview.pipeline) row.savedStatus = row.status;
@@ -196,42 +205,43 @@ function render() {
   const { overview, progress, funnel, engine, activity } = data;
   const t = overview.totals;
   stampNode = el('span', { class: 'd-pill', text: 'Updated just now' });
-  const pause = el('button', { class: 'button secondary compact', id: 'cc-pause', type: 'button', 'aria-pressed': String(paused), text: paused ? 'Resume auto-refresh' : 'Pause auto-refresh', onclick: () => togglePause() });
+  const pause = el('button', { class: 'button secondary compact', id: 'cc-pause', type: 'button', 'aria-pressed': String(paused), 'aria-label': paused ? 'Resume auto-refresh' : 'Pause auto-refresh', 'data-tip': 'Auto-refresh every 60 s (p)', text: paused ? 'Resume' : 'Pause', onclick: () => togglePause() });
+  const day = new Date(Date.parse(overview.today + 'T12:00:00Z')).toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
   const top = el('div', { class: 'd-card-head f-cc-head' },
-    el('h2', { id: 'cc-title', class: 'f-tools-title', text: 'Command centre' }),
+    el('h2', { id: 'cc-title', class: 'f-tools-title' }, 'Today ', el('span', { class: 'd-sub', text: day })),
     el('div', { class: 'd-actions' }, stampNode, pause,
-      el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': 'Refresh (r)', onclick: () => load({ quiet: true }) }),
-      el('button', { class: 'button secondary compact', id: 'cc-palette-open', type: 'button', onclick: openPalette, 'data-tip': 'Command palette' }, 'Search or run ', el('kbd', { text: /Mac/.test(navigator.platform) ? '⌘K' : 'Ctrl K' })),
-      el('button', { class: 'button secondary compact', id: 'cc-help-open', type: 'button', 'data-tip': 'Keyboard shortcuts (?)', onclick: openHelp }, 'Shortcuts ', el('kbd', { text: '?' }))));
+      el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': 'Refresh (r)', onclick: () => load({ quiet: true }) })));
 
-  const kpis = el('dl', { class: 'd-kpis', 'aria-label': 'Key numbers' },
-    kpi('Active customers', t.activeCustomers, 'with roles in 30 days', 'is-lead', { tip: t.activeCustomers + ' customers with roles in the last 30 days. Click for the list.', open: () => customersSheet(progress), action: 'Show the list' }),
-    clickable(el('div', { class: 'd-kpi', 'data-tip': 'Applications submitted: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' in 7 days, ' + t.applicationsMonth + ' in 30 days. Click for the pipeline.' }, el('dt', { text: 'Applications' }), el('dd', {}, el('div', { class: 'd-split' },
+  const issues = engine ? engine.health.issues.length : 0;
+  const approvals = progress ? progress.customers.reduce((sum, row) => sum + (row.pendingReview || 0), 0) : null;
+  const hero = el('dl', { class: 'd-kpis s-hero', 'aria-label': 'Results' },
+    clickable(el('div', { class: 'd-kpi is-lead', 'data-tip': 'Applications submitted: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' in 7 days, ' + t.applicationsMonth + ' in 30 days. Click for the pipeline.' }, el('dt', { text: 'Applications sent' }), el('dd', {}, el('div', { class: 'd-split' },
       el('span', {}, el('b', { text: t.applicationsToday }), 'today'), el('span', {}, el('b', { text: t.applicationsWeek }), '7 days'), el('span', {}, el('b', { text: t.applicationsMonth }), '30 days')))),
     () => setFilters({}, true), 'Applications: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' in 7 days, ' + t.applicationsMonth + ' in 30 days. Open the pipeline'),
-    kpi('Reply rate', t.replyRate == null ? '—' : t.replyRate + '%', t.replies + ' replies in 30 days', '', { tip: t.replies + ' employer replies in the last 30 days' + (t.replyRate == null ? '.' : ', a ' + t.replyRate + '% reply rate.') + ' Click for submitted applications still waiting.', open: () => setFilters({ status: 'submitted' }, true), action: 'Show submitted applications' }),
-    kpi('Interviews', t.interviews, (t.offers || 0) + ' offers in 30 days', '', { tip: t.interviews + ' interviews and ' + (t.offers || 0) + ' offers in 30 days. Click to filter the pipeline.', open: () => setFilters({ status: 'interview' }, true), action: 'Filter the pipeline to interviews' }),
-    kpi('New leads', t.newLeads, 'last 7 days', '', { tip: t.newLeads + ' new leads in the last 7 days. Click for leads.', open: () => goTo('leads'), action: 'Go to leads' }),
-    kpi('Calls booked today', t.callsToday, 'intro calls and sessions', '', { tip: t.callsToday + ' intro calls and 1-on-1 sessions today. Click for the week.', open: () => goTo('bookings'), action: 'Go to bookings' }),
-    kpi('Customers behind', progress ? progress.behind : '—', progress ? 'of ' + progress.customers.length : 'not loaded', '', progress ? { tip: progress.behind + ' of ' + progress.customers.length + ' customers are below their weekly goal or have roles waiting. Click for the list.', open: () => goTo('customers'), action: 'Go to customers behind' } : {}),
-    kpi('Approvals waiting', progress ? progress.customers.reduce((sum, row) => sum + (row.pendingReview || 0), 0) : '—', 'roles with customers', '', progress ? { tip: 'Roles shortlisted and waiting for the customer to approve or skip. Click for today’s actions.', open: () => goTo('actions'), action: 'Go to today’s actions' } : {}),
-    kpi('Engine', engine ? (engine.health.issues.length ? engine.health.issues.length + ' issue' + (engine.health.issues.length === 1 ? '' : 's') : 'Healthy') : '—', engine?.health.lastRun ? 'last run ' + ago(engine.health.lastRun) : 'no run recorded', '', engine ? { tip: engine.health.issues.length ? engine.health.issues.join(' · ') : 'No open issues. Last run ' + (engine.health.lastRun ? ago(engine.health.lastRun) : 'not recorded') + '.', open: () => goTo('engine'), action: 'Go to engine health' } : {}),
-    kpi('Revenue', 'Not tracked', null, 'is-placeholder', { tip: 'Revenue is not tracked here. Payments are arranged manually.' }));
+    kpi('Reply rate', t.replyRate == null ? '—' : t.replyRate + '%', t.replies + ' replies · 30 days', '', { tip: t.replies + ' employer replies in the last 30 days' + (t.replyRate == null ? '.' : ', a ' + t.replyRate + '% reply rate.') + ' Click for submitted applications still waiting.', open: () => setFilters({ status: 'submitted' }, true), action: 'Show submitted applications' }),
+    kpi('Interviews', t.interviews, '30 days', '', { tip: t.interviews + ' interviews in the last 30 days. Click to filter the pipeline.', open: () => setFilters({ status: 'interview' }, true), action: 'Filter the pipeline to interviews' }),
+    kpi('Offers', t.offers || 0, '30 days', '', { tip: (t.offers || 0) + ' offers in the last 30 days. Click to filter the pipeline.', open: () => setFilters({ status: 'offer' }, true), action: 'Filter the pipeline to offers' }));
+  const ops = el('dl', { class: 'd-kpis s-ops', 'aria-label': 'Work waiting' },
+    kpi('Active customers', t.activeCustomers, null, '', { tip: t.activeCustomers + ' customers with roles in the last 30 days. Click for the list.', open: () => customersSheet(progress), action: 'Show the list' }),
+    kpi('Approvals waiting', approvals ?? '—', null, approvals ? 'is-warn' : '', progress ? { tip: approvals + ' roles shortlisted and waiting for the customer to approve or skip. Click for today’s actions.', open: () => goTo('actions'), action: 'Go to today’s actions' } : {}),
+    kpi('Behind plan', progress ? progress.behind + ' of ' + progress.customers.length : '—', null, progress?.behind ? 'is-warn' : '', progress ? { tip: progress.behind + ' of ' + progress.customers.length + ' customers are below their weekly goal or have roles waiting. Click for the list.', open: () => goTo('customers'), action: 'Go to customers behind' } : {}),
+    kpi('New leads · 7 days', t.newLeads, null, '', { tip: t.newLeads + ' new leads in the last 7 days. Click for leads.', open: () => goTo('leads'), action: 'Go to leads' }),
+    kpi('Calls today', t.callsToday, null, '', { tip: t.callsToday + ' intro calls and 1-on-1 sessions today. Click for the week.', open: () => goTo('bookings'), action: 'Go to bookings' }),
+    kpi('Engine', engine ? (issues ? issues + ' issue' + (issues === 1 ? '' : 's') : 'Healthy') : '—', null, issues ? 'is-warn' : '', engine ? { tip: (issues ? engine.health.issues.join(' · ') : 'No open issues.') + ' Last run ' + (engine.health.lastRun ? ago(engine.health.lastRun) : 'not recorded') + '. Click for the engine.', open: () => goTo('engine'), action: 'Go to the engine' } : {}));
 
   root.removeAttribute('aria-busy');
-  root.replaceChildren(top, kpis,
-    el('div', { class: 'f-row' }, behindCard(progress), actionsCard(progress, funnel)),
-    pipelineCard(overview),
-    el('div', { class: 'f-row' }, funnelCard(funnel), sourcesCard(funnel)),
-    bookingsCard(overview),
-    el('div', { class: 'f-row is-3' }, engineCard(engine), weeklyCard(overview), activityCard(activity)));
+  root.replaceChildren(top, el('div', { class: 's-band' }, hero, ops),
+    el('div', { class: 'f-row is-3' }, actionsCard(progress, funnel), behindCard(progress), activityCard(activity)),
+    bookingsCard(overview));
+  pipelineRoot?.replaceChildren(pipelineCard(overview));
+  engineRoot?.replaceChildren(engineCard(engine), weeklyCard(overview));
 }
 
 function togglePause() {
   paused = !paused;
   localStorage.setItem('gh-cc-paused', paused ? '1' : '0');
   const control = byId('cc-pause');
-  if (control) { control.setAttribute('aria-pressed', String(paused)); control.textContent = paused ? 'Resume auto-refresh' : 'Pause auto-refresh'; }
+  if (control) { control.setAttribute('aria-pressed', String(paused)); control.setAttribute('aria-label', paused ? 'Resume auto-refresh' : 'Pause auto-refresh'); control.textContent = paused ? 'Resume' : 'Pause'; }
   announce(paused ? 'Auto-refresh paused' : 'Auto-refresh every 60 s');
 }
 
@@ -274,27 +284,6 @@ function actionsCard(progress, funnel) {
       el('button', { class: 'd-linkish d-action-link', type: 'button', text, 'data-tip': ACTION_TIP[label] || null, onclick: go }),
       chip(label, { [label]: [label, tone] }))))) :
       empty('Nothing waiting today'));
-}
-
-function funnelCard(funnel) {
-  if (!funnel) return card('funnel-title', 'Funnel, last 30 days', null, empty('Funnel did not load'));
-  const steps = funnel.steps;
-  const top = Math.max(1, ...steps.map((step) => step.total));
-  return card('funnel-title', 'Funnel, last 30 days', el('span', { class: 'd-sub', text: 'Since ' + dateLabel(funnel.since) }),
-    el('ol', { class: 'd-funnel', 'aria-label': steps.map((step) => step.label + ' ' + step.total).join(', ') }, steps.map((step, index) => clickable(el('li', { class: step.key === 'customers' ? 'is-key' : null,
-      'data-tip': step.label + ': ' + step.total + (index && steps[index - 1].total ? ' · ' + Math.round((step.total / steps[index - 1].total) * 100) + '% of ' + steps[index - 1].label.toLowerCase() : '') + ' · since ' + dateLabel(funnel.since) + '. Anonymous totals.' },
-      el('span', { text: step.label }), el('span', { class: 'd-bar', 'aria-hidden': 'true' }, el('span', { style: 'width:' + Math.round((step.total / top) * 100) + '%' })), el('b', { text: step.total }),
-      index && steps[index - 1].total ? el('small', { text: Math.round((step.total / steps[index - 1].total) * 100) + '% of previous' }) : null),
-    () => goTo('leads'), step.label + ': ' + step.total + '. Go to leads'))));
-}
-
-function sourcesCard(funnel) {
-  const sources = funnel?.sources || [];
-  const top = Math.max(1, ...sources.map((row) => row.leads));
-  return card('sources-title', 'Leads by source', el('span', { class: 'd-sub', text: '30 days' }),
-    sources.length ? el('ol', { class: 'd-funnel' }, sources.map((row) => clickable(el('li', { 'data-tip': row.source + ': ' + row.leads + ' lead' + (row.leads === 1 ? '' : 's') + ', ' + row.customers + ' became customers' + (row.leads ? ' (' + Math.round((row.customers / row.leads) * 100) + '%)' : '') + ' in 30 days.' }, el('span', { text: row.source }),
-      el('span', { class: 'd-bar', 'aria-hidden': 'true' }, el('span', { style: 'width:' + Math.round((row.leads / top) * 100) + '%' })), el('b', { text: row.leads }),
-      el('small', { text: row.customers + ' became customers' })), () => goTo('leads'), row.source + ': ' + row.leads + ' leads, ' + row.customers + ' customers. Go to leads'))) : empty('No leads in 30 days'));
 }
 
 // ---------- Saved views ----------
@@ -463,7 +452,7 @@ function pipelineCard(overview) {
       el('label', { class: 'd-check' }, due, 'Follow-ups due'), el('span', { class: 'd-spacer' }), views,
       el('button', { class: 'button secondary compact', type: 'button', text: 'Export CSV', onclick: exportCsv })),
     bulk,
-    el('div', { class: 'd-table-wrap', id: 'cc-pipeline-scroll', style: 'max-height:560px' }, el('table', { class: 'd-table' },
+    el('div', { class: 'd-table-wrap', id: 'cc-pipeline-scroll' }, el('table', { class: 'd-table' },
       el('caption', { class: 'signup-trap', text: 'Applications across all customers, newest change first. Use j and k to move, x to select, s for status, n for a note.' }),
       el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, all), ...['Customer', 'Role', 'Status', 'Submitted', 'Follow-up', 'Note', 'Quick actions'].map((text) => el('th', { scope: 'col', text })))),
       tbody)));
@@ -479,7 +468,7 @@ function engineCard(engine) {
       ['Recent runs', h.recentRuns.length, 'Runs recorded recently.'],
       ['Mail queue', engine.email.pending + ' waiting · ' + engine.email.retrying + ' retrying', 'Emails waiting to send, and emails being retried after an error.'],
       ['Failed mail', h.failedEmail, 'Emails that failed and need a look.'],
-      ['Unfinished work', engine.unfinished, 'Application tasks started but not finished.'],
+      ['Setup not finished', engine.unfinished, 'Customers who have not chosen a CV and given permission yet.'],
       ['Disconnected mailboxes', h.disconnected, 'Customer mailboxes that need reconnecting.'],
       ['Switches', integrations.map(([key, on]) => key + (on ? ' on' : ' off')).join(', '), 'Which integrations are switched on.'],
     ].map(([label, value, tip]) => clickable(el('li', { 'data-tip': tip + ' Click for service controls.' }, el('span', { text: label }), el('b', { text: value })),
@@ -575,7 +564,7 @@ async function drill(id, email) {
       closeDrill();
       const select = byId('candidate-select');
       if (select && [...select.options].some((option) => option.value === id)) { select.value = id; select.dispatchEvent(new Event('change', { bubbles: true })); }
-      byId('candidates')?.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth' });
+      goTo('candidates');
     });
     const p = detail.permission;
     panel.replaceChildren(panel.firstChild,
@@ -600,14 +589,18 @@ async function drill(id, email) {
 }
 
 // ---------- Navigation ----------
-const TARGETS = { pipeline: 'cc-pipeline', customers: 'cc-behind', bookings: 'cc-bookings', leads: 'leads', actions: 'cc-actions', engine: 'cc-engine' };
+// Shows the view that holds the target (Today, Pipeline, Customers...), then scrolls to it. The address keeps the
+// view's name, so a reload opens the same view.
+const TARGETS = { pipeline: 'cc-pipeline', customers: 'cc-behind', bookings: 'cc-bookings', leads: 'leads', actions: 'cc-actions', engine: 'engine' };
 function goTo(key) {
   const target = byId(TARGETS[key] || key);
   if (!target) return;
-  target.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' });
+  const view = showViewFor(target);
+  if (view === target) window.scrollTo({ top: 0 });
+  else target.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' });
   if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
   target.focus({ preventScroll: true });
-  history.replaceState(null, '', location.pathname + location.search + '#' + target.id);
+  history.replaceState(null, '', location.pathname + location.search + '#' + (view?.id || target.id));
 }
 
 // ---------- Command palette ----------
@@ -635,8 +628,8 @@ function commands() {
       });
     } });
   }
-  for (const link of document.querySelectorAll('.portal-nav a:not([hidden])')) items.push({ group: 'Page', label: link.textContent.trim(), hint: link.getAttribute('href'), run: () => goTo(link.getAttribute('href').slice(1)) });
-  for (const [key, label] of [['pipeline', 'Application pipeline'], ['customers', 'Customers behind'], ['actions', 'Today’s actions'], ['bookings', 'Bookings this week'], ['engine', 'Engine health']]) items.push({ group: 'Page', label, hint: 'Command centre', run: () => goTo(key) });
+  for (const link of document.querySelectorAll('#staff-tabs a:not([hidden])')) items.push({ group: 'Page', label: link.textContent.trim(), hint: 'Tab', run: () => link.click() });
+  for (const [key, label] of [['customers', 'Customers behind'], ['actions', 'Today’s actions'], ['bookings', 'Bookings this week']]) items.push({ group: 'Page', label, hint: 'Today', run: () => goTo(key) });
   for (const view of [...PRESET_VIEWS, ...savedViews()]) items.push({ group: 'View', label: view.name, hint: 'Filter the pipeline', run: () => setFilters(view.filters, true) });
   items.push({ group: 'Action', label: 'Refresh now', hint: 'r', run: () => load({ quiet: true }) });
   items.push({ group: 'Action', label: paused ? 'Resume auto-refresh' : 'Pause auto-refresh', hint: 'p', run: togglePause });
@@ -677,7 +670,7 @@ palette.addEventListener('click', (event) => { if (event.target === palette) pal
 
 // ---------- Shortcut help ----------
 const SHORTCUTS = [['Ctrl K or ⌘ K', 'Command palette: customers, leads, pages, views and actions'], ['?', 'This sheet'], ['/', 'Search the pipeline'],
-  ['j / k', 'Next or previous application'], ['x', 'Select or clear the current row'], ['s', 'Change the status of the current row'], ['n', 'Edit the note of the current row'],
+  ['j / k', 'Next or previous application (Pipeline tab; the row keys below work there)'], ['x', 'Select or clear the current row'], ['s', 'Change the status of the current row'], ['n', 'Edit the note of the current row'],
   ['f', 'Mark followed up (next check in 7 days)'], ['z', 'Snooze the follow-up to tomorrow'], ['e', 'Email the customer'], ['o or Enter', 'Open the customer'],
   ['a', 'Approvals waiting (customers approve their own roles)'], ['g then c', 'Go to customers behind'], ['g then l', 'Go to leads'], ['g then a', 'Go to applications'], ['g then b', 'Go to bookings'],
   ['r', 'Refresh now'], ['p', 'Pause or resume auto-refresh'], ['Esc', 'Close a panel or dialog']];
@@ -701,8 +694,10 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (key === 'Enter' && event.target.closest?.('tr[data-id]')) { event.preventDefault(); pipelineApi?.open(); return; }
+  // Row keys act on the pipeline only while the Pipeline tab is open.
+  if ('jkxsnfzeo'.includes(key) && key.length === 1 && !pipelineRoot?.closest('.s-view')?.classList.contains('is-active')) return;
   const actions = {
-    '?': openHelp, '/': () => pipelineApi?.focusSearch(), j: () => pipelineApi?.move(1), k: () => pipelineApi?.move(-1), x: () => pipelineApi?.toggle(),
+    '?': openHelp, '/': () => { showViewFor(pipelineRoot); pipelineApi?.focusSearch(); }, j: () => pipelineApi?.move(1), k: () => pipelineApi?.move(-1), x: () => pipelineApi?.toggle(),
     s: () => pipelineApi?.status(), n: () => pipelineApi?.notes(), f: () => pipelineApi?.followed(), z: () => pipelineApi?.snooze(), e: () => pipelineApi?.email(),
     o: () => pipelineApi?.open(), a: () => goTo('actions'), r: () => load({ quiet: true }), p: togglePause, g: () => { goPending = Date.now(); },
   };
@@ -713,9 +708,11 @@ async function start() {
   if (!root) return;
   let user;
   try { user = (await api('/api/session')).user; } catch { return; }
-  if (!user?.isOwner) return;
+  if (!user?.can?.includes('ops')) return;
   root.hidden = false;
   document.body.append(scrim, panel, palette, help, toastRegion);
+  byId('s-search')?.addEventListener('click', openPalette);
+  byId('s-help')?.addEventListener('click', openHelp);
   bindTips();
   load();
 }

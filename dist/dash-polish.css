@@ -1,0 +1,48 @@
+/* Customer dashboard polish (loads last): rolling numbers, instant follow-up tooltips, full-size touch targets
+   and an increased-contrast mode. Motion timings stay with each component in dash-premium.css. */
+
+/* Rolling numbers (customer-home.js): each digit is a column of 0 to 9 that slides to its value when the range
+   changes. The real number is in hidden text for screen readers. */
+.customer-page .c-odo { display: inline-flex; height: 1em; overflow: hidden; line-height: 1; vertical-align: top; }
+.customer-page .c-odo-col { display: flex; flex-direction: column; transform: translateY(calc(var(--d, 0) * -1em)); }
+.customer-page .c-odo-col > span { height: 1em; }
+@media (prefers-reduced-motion: no-preference) {
+  .customer-page .c-odo-col { transition: transform .32s var(--ease-out); }
+}
+
+/* A tooltip that follows another one opens at once, without its entrance (dash-detail.js sets data-instant). */
+.customer-page .d-tip[data-instant] { animation: none; }
+
+/* Touch screens: the 38px icon buttons keep their look and get a 44px hit area. */
+@media (pointer: coarse) {
+  .customer-page .c-icon-btn { position: relative; }
+  .customer-page .c-icon-btn::before { content: ''; position: absolute; inset: -3px; border-radius: 50%; }
+}
+
+/* Increased contrast (system setting): solid surfaces, visible edges and darker secondary text. */
+@media (prefers-contrast: more) {
+  body.customer-page, :root[data-theme] body.customer-page {
+    --p-glass-top: var(--surface);
+    --p-glass-bottom: var(--surface);
+    --p-glass-edge: color-mix(in srgb, var(--ink) 45%, transparent);
+    --glass-edge: color-mix(in srgb, var(--ink) 45%, transparent);
+    --muted: color-mix(in srgb, var(--ink) 85%, var(--surface));
+    --d-ink-2: var(--muted);
+  }
+  body.customer-page :is(.d-card, .portal-panel, .c-stat, .c-next-item, .c-range, .c-tabs, .c-icons, .c-news, .d-tip, .d-toast, .d-sheet) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+/* Phones: 16px between a view's intro line and its first card (24px on larger screens). */
+@media (max-width: 600px) {
+  body.customer-page :is(#applications, #matches, #cv, #profile, #services, #reports, #support) > .customer-intro { margin-bottom: 16px; }
+}
+
+/* Touch screens of any width: row actions and the history toggle are 44px tall. */
+@media (pointer: coarse) {
+  body.customer-page .va-links .button:is(.secondary, .primary) { min-height: 44px; }
+  body.customer-page #applications .tracker-details summary { min-height: 44px; }
+}
+
+/* Signed out: a quiet link to the example dashboard beside the sign-in button. */
+.customer-signin .c-tour-link { display: inline-flex; align-items: center; gap: 6px; min-height: 48px; margin: 0 0 0 16px; color: var(--ink); font-weight: 650; text-underline-offset: 3px; }
+@media (max-width: 600px) { .customer-signin .c-tour-link { display: flex; margin: 8px 0 0; } }

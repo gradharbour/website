@@ -73,10 +73,11 @@
       <p>Your first log-in creates your account.</p>
       <div class="actions"><a class="button primary gh-login-go" href="/auth/sign-in" data-login-link>Continue to log in <span aria-hidden="true">&#8594;</span></a></div>
       <p class="gh-login-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Secure sign-in. <a href="/privacy">Privacy</a></p>
+      <p class="v3-fine" data-tour-line><a class="gh-text-link" href="/dashboard-tour">See an example dashboard <span aria-hidden="true">&#8594;</span></a></p>
       <p class="v3-fine"><a class="gh-text-link" href="/">Back to website</a></p>
     </div>
   </main>
-  <script>(()=>{const area=new URLSearchParams(location.search).get('area');if(area==='staff')document.querySelector('[data-login-link]').href='/auth/sign-in?area=staff';})();</script>
+  <script>(()=>{const area=new URLSearchParams(location.search).get('area');if(area==='staff'){document.querySelector('[data-login-link]').href='/auth/sign-in?area=staff';document.querySelector('[data-tour-line]')?.remove();}})();</script>
   <footer class="footer gh-footer v3-footer">
     <div class="shell v3-foot">
       <div class="v3-foot-brand"><a class="wordmark" href="/"><img src="/logo-76.png" width="28" height="28" loading="lazy" decoding="async" alt="">GradHarbour</a><p>Career support for graduates in Ireland. No immigration advice.</p></div>

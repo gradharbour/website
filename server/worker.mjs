@@ -10,7 +10,8 @@ async function candidateRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
   if (pathname === '/api/account' && method === 'POST') {
-    await batch(DB, [ensureCandidate(DB, user), serviceWelcome(DB, user)]);
+    await batch(DB, [trackActivity(DB, 'customer', user, 'Account opened', user.id, now(), { candidateId: user.id, newCandidate: user.id }),
+      ensureCandidate(DB, user), serviceWelcome(DB, user)]);
     return json({ registered: true });
   }
   if (pathname === '/api/application-service' || pathname.startsWith('/api/application-service/')) return servicePrivateRoute(request, env, url, user);
@@ -51,41 +52,56 @@ async function api(request, env, url) {
   if (!['GET', 'HEAD'].includes(request.method)) checkOrigin(request);
   if (pathname === '/api/site-info' && request.method === 'GET') return json(siteSettings(env));
   if (['/api/booking-mail/claim','/api/booking-mail/sent','/api/booking-mail/pilot-claim','/api/booking-mail/pilot-sent'].includes(pathname)) return bookingMailRoute(request,env,url);
-  if (pathname === '/api/signup') return earlyAccess(request, env);
-  if (pathname === '/api/contact' || pathname === '/api/book') return publicContact(request, env, pathname === '/api/book');
-  if (pathname === '/api/fit-check') return saveFunnelLead(request, env);
-  if (pathname === '/api/cv-check-lead') return saveCvCheckLead(request, env);
+  // Website forms: each accepted submission gets an activity row (no form content is copied into the log).
+  const visitor = async (pending) => {
+    const response = await pending;
+    await trackRequest(env, 'visitor', { ...ACTIVITY_VISITOR }, request, pathname, response);
+    return response;
+  };
+  if (pathname === '/api/signup') return visitor(earlyAccess(request, env));
+  if (pathname === '/api/contact' || pathname === '/api/book') return visitor(publicContact(request, env, pathname === '/api/book'));
+  if (pathname === '/api/fit-check') return visitor(saveFunnelLead(request, env));
+  if (pathname === '/api/cv-check-lead') return visitor(saveCvCheckLead(request, env));
   if (pathname === '/api/funnel-event') return recordFunnelEvent(request, env);
   if (pathname === '/api/intro-call/slots') return introCallSlots(request, env);
-  if (pathname === '/api/intro-call') return bookIntroCall(request, env);
+  if (pathname === '/api/intro-call') return visitor(bookIntroCall(request, env));
   if (pathname === '/api/background/health') return pilotHealthRoute(request,env);
   if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
-  const user = await accountUser(request, env, url);
+  // Apply Desk agents sign each call with their own key and never use a person's session (agents.mjs).
+  if (pathname.startsWith('/api/agent/')) return agentRoute(request, env, url);
+  const user = await canonicalUser(env, await accountUser(request, env, url));
   if (pathname === '/api/session') {
     if (request.method !== 'GET') fail(405, 'Use GET to check your session.');
     if (!user) return json({ user: null });
+    if (!usesDirectAccountSignIn(env)) await trackSignIn(env, user, 'platform');
     const role = await operationsRole(env, user);
-    return json({ user: { ...user, role, isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email) } });
+    return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email) } });
   }
   if (!user) fail(401, 'Sign in to continue.');
 
   if (pathname.startsWith('/api/staff/')) {
+    // The role is read on every request; each route needs one permission from roleCan (see staff.mjs).
     const role = await operationsRole(env, user);
     if (!role) fail(403, 'Staff access is required.');
-    if (pathname === '/api/staff/application-service' && request.method === 'GET') return serviceOperations(env, user, role);
-    if (pathname === '/api/staff/application-service/deletion') return serviceApproveDeletion(request,env,user);
-    if (pathname === '/api/staff/application-service/integrations') return jobToggle(request,env,user);
-    const bookingRoute = (pathname === '/api/staff/contact' && request.method === 'GET')
-      || (/^\/api\/staff\/contact\/[^/]+$/.test(pathname) && request.method === 'PATCH');
-    if (!user.isOwner && !bookingRoute) fail(403, 'Primary owner access is required.');
-    return staffRoute(request, env, url, user);
+    const need = staffNeed(pathname, request.method);
+    if (!roleCan(role).includes(need)) {
+      fail(403, ['team', 'delete', 'service-control'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
+    }
+    const response = pathname === '/api/staff/application-service' && request.method === 'GET' ? await serviceOperations(env, user, role)
+      : pathname === '/api/staff/application-service/deletion' ? await serviceApproveDeletion(request, env, user)
+        : pathname === '/api/staff/application-service/integrations' ? await jobToggle(request, env, user)
+          : await staffRoute(request, env, url, user);
+    await trackRequest(env, 'staff', user, request, pathname, response);
+    return response;
   }
   const managesExistingData = (request.method === 'DELETE' && /^\/api\/cv\/[^/]+$/.test(pathname))
     || (request.method === 'POST' && /^\/api\/matches\/[^/]+\/decision$/.test(pathname));
   if (isRetiredOperator(env, user.email) && !managesExistingData && !['GET', 'HEAD'].includes(request.method)) {
     fail(403, 'Contact GradHarbour for help with this account.');
   }
-  return candidateRoute(request, env, url, user);
+  const response = await candidateRoute(request, env, url, user);
+  await trackRequest(env, 'customer', user, request, pathname, response, user.id);
+  return response;
 }
 
 function privateRedirect(location) {

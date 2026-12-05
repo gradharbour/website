@@ -41,6 +41,13 @@ async function serviceDiscover(env) {
   if (pilot && !gatewayAvailable && !completed.size && trial.status==='rejected') throw trial.reason;
   if(!gatewayAvailable && !completed.size && !controlledAvailable) throw new Error('No approved vacancy feed could be reached');
   const accounts = await all(stmt(db, "SELECT p.*,u.email FROM application_permissions p JOIN candidates u ON u.id=p.candidate_id JOIN candidate_cvs c ON c.candidate_id=p.candidate_id AND c.id=p.cv_id WHERE mode='active' AND (? IS NULL OR u.email=?) ORDER BY p.candidate_id LIMIT 100",pilot?.candidate||null,pilot?.candidate||null));
+  // Jobs the team or an agent already added for each person, by canonical link (agentUrlKey: tracking tags, www,
+  // case and trailing slash ignored), so the engine never starts a second application for the same job.
+  const added = new Map();
+  for (const account of accounts) {
+    const urls = await all(stmt(db, 'SELECT m.url FROM matches m WHERE m.candidate_id=? AND NOT EXISTS (SELECT 1 FROM delegated_work d WHERE d.id=m.id)', account.candidate_id));
+    added.set(account.candidate_id, new Set(urls.map((match) => agentUrlKey(match.url)).filter(Boolean)));
+  }
   const seen = new Map();
   const discoveryAt = now();
   for (const listing of raw.sort((a,b)=>Number(Boolean(a.publicBoard))-Number(Boolean(b.publicBoard)) || String(b.postedAt || '').localeCompare(String(a.postedAt || ''))).slice(0,100)) {
@@ -56,7 +63,7 @@ async function serviceDiscover(env) {
       if(job.pilotBoard && account.email!==pilot?.candidate) continue;
       const reason = serviceReason(job, JSON.parse(account.profile_json));
       const state = reason ? 'skipped' : 'matched';
-      const previous = await stmt(db, 'SELECT m.id FROM matches m WHERE m.candidate_id=? AND m.url=? AND NOT EXISTS (SELECT 1 FROM delegated_work d WHERE d.id=m.id) LIMIT 1', account.candidate_id, job.url).first();
+      const previous = added.get(account.candidate_id).has(agentUrlKey(job.url));
       await run(stmt(db, "INSERT INTO delegated_work(id,candidate_id,vacancy_key,vacancy_json,state,reason,permission_revision,next_at) VALUES (?,?,?,?,?,?,?,?) " +
         "ON CONFLICT(candidate_id,vacancy_key) DO UPDATE SET vacancy_json=excluded.vacancy_json,state=excluded.state,reason=excluded.reason,permission_revision=excluded.permission_revision,next_at=excluded.next_at,cv_id=NULL,cv_hash=NULL,cover_text=NULL,cover_hash=NULL " +
         "WHERE delegated_work.state IN ('skipped','matched') AND NOT EXISTS (SELECT 1 FROM job_feedback f WHERE f.work_id=delegated_work.id AND f.value IN ('irrelevant','already_applied')) AND (delegated_work.permission_revision<>excluded.permission_revision OR delegated_work.vacancy_json<>excluded.vacancy_json OR (delegated_work.state='skipped' AND excluded.state='matched'))",
@@ -111,6 +118,7 @@ async function serviceRecordSubmission(db, row, result) {
   await batch(db, [
     stmt(db, "INSERT OR IGNORE INTO applications(id,match_id,status,notes,evidence_url,created_at,updated_at,cv_version_id,submitted_on) VALUES (?,?,'submitted',?,?,?,?,?,?)",
       row.id,row.id,reason,evidence,sentAt,date,row.cv_id,sentAt.slice(0,10)),
+    systemActivity(db,ACTIVITY_ENGINE,'Application submitted by the engine',row.id,row.candidate_id,date),
     stmt(db, "UPDATE matches SET decision='approved',decided_at=?,review_cv_id=? WHERE id=?",date,row.cv_id,row.id),
     stmt(db, "UPDATE delegated_work SET state='submitted',confirmation=?,reason=?,next_at=?,sent_at=COALESCE(sent_at,?),confirmed_at=?,provider_recruiter=COALESCE(?,provider_recruiter) WHERE id=?",confirmation,reason,date,sentAt,date,companyRecruiter,row.id),
     stmt(db, "INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,work_id,next_at) VALUES (?,?,'application',?,?)",'application-'+row.id,row.candidate_id,row.id,date),
@@ -272,7 +280,8 @@ async function serviceDeliver(env, origin) {
         const receipt=await serviceGateway(env,'email',{idempotencyKey,to,subject,body:body+'\n\nThanks,\nThe GradHarbour team'});
         if(receipt.state!=='accepted') throw new Error('Mail not accepted');
       }
-      await run(stmt(db,'UPDATE service_mail SET sent_at=? WHERE id=?',now(),row.id));
+      const sentAt=now();
+      await batch(db,[stmt(db,'UPDATE service_mail SET sent_at=? WHERE id=?',sentAt,row.id),mailActivity(db,row,sentAt)]);
     } catch {
       await run(stmt(db,'UPDATE service_mail SET attempts=attempts+1,next_at=? WHERE id=?',serviceFuture(60),row.id));
     }
@@ -286,7 +295,9 @@ async function serviceDeliver(env, origin) {
       const receipt = await serviceGateway(env,'email',{idempotencyKey:'digest-'+key+'-'+group[0].id,to:group[0].email,
         subject:'Your GradHarbour application digest',body:'The GradHarbour team submitted these applications:\n\n'+lines.join('\n\n')+'\n\nView your applications: '+origin+'/dashboard.html#applications\n\nThanks,\nThe GradHarbour team'});
       if (receipt.state !== 'accepted') throw new Error('Mail not accepted');
-      await batch(db,group.map(row=>stmt(db,'UPDATE service_mail SET sent_at=? WHERE id=?',now(),row.id)));
+      const sentAt=now();
+      await batch(db,[...group.map(row=>stmt(db,'UPDATE service_mail SET sent_at=? WHERE id=?',sentAt,row.id)),
+        systemActivity(db,ACTIVITY_MAILER,'Email sent: application digest',group[0].id,group[0].candidate_id,sentAt,{applications:group.length})]);
     } catch {
       await batch(db,group.map(row=>stmt(db,'UPDATE service_mail SET attempts=attempts+1,next_at=? WHERE id=?',serviceFuture(60),row.id)));
     }
@@ -312,7 +323,8 @@ async function serviceUpdateOutcomes(env) {
         await jobEvent(db,tracked,{id:eventId,category:item.status,subject:'Verified provider update',date:at,details,meeting:pilotMeeting(item.meeting)});
       }
 
-      if(item.status==='withdrawn') changes.push(stmt(db,"UPDATE applications SET status='withdrawn',updated_at=? WHERE id=? AND status<>'withdrawn'",at,row.id));
+      if(item.status==='withdrawn') changes.push(stmt(db,"UPDATE applications SET status='withdrawn',updated_at=? WHERE id=? AND status<>'withdrawn'",at,row.id),
+        systemActivity(db,ACTIVITY_ENGINE,'Application withdrawn (provider update)',row.id,null,at));
     }
     await batch(db,changes);
   }

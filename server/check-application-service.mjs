@@ -339,6 +339,26 @@ await jsonCall('/api/application-service/feedback/'+capped.id,{...post,data:{val
 assert.equal((await jsonCall('/api/application-service')).work.find(row=>row.id===capped.id).feedback,'already_applied');
 await jsonCall('/api/staff/application-service/integrations',{...post,headers:owner,data:{integration:'submission',enabled:false}});
 assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).integrations.submission,false);
+// Agent link: an Apply Desk agent's work for this person (match, tailored CV with its ATS score, application) lands in
+// the same records, so the person's weekly update counts it, and deletion later removes it with everything else.
+const agentKey=(await jsonCall('/api/staff/agents',{...post,headers:owner,data:{name:'desk-1'}},201)).key;
+const agentPost=(path,data,status=200)=>jsonCall(path,{...post,headers:{},secret:agentKey,data},status);
+const agentPerson={candidateId:'candidate',email:'candidate@example.com'};
+for (const stage of ['find','tailor','apply']) await agentPost('/api/agent/leases',{...agentPerson,stage});
+const agentJob='https://careers.example.com/jobs/agent-42?utm_source=board';
+const agentKeyHex=index=>index.toString(16).padStart(32,'0');
+const agentMatch=(await agentPost('/api/agent/sync',{schema:'gradharbour.applydesk.push.v2',records:[{key:agentKeyHex(1),kind:'match',...agentPerson,
+  company:'Agent Employer',role:'Agent Analyst',location:'Dublin',url:agentJob}]})).results[0];
+assert.equal(agentMatch.state,'created');
+const agentSha=createHash('sha256').update(tinyPdf).digest('hex');
+const agentCv=await jsonCall('/api/agent/cv',{method:'PUT',headers:{'content-type':'application/pdf','x-record-key':agentKeyHex(2),'x-candidate-id':'candidate',
+  'x-candidate-email':'candidate@example.com','x-job-url':'https://careers.example.com/jobs/agent-42','x-content-sha256':agentSha,'x-ats-score':'86','x-filename':'agent-cv.pdf'},
+  secret:agentKey,body:tinyPdf},201);
+await jsonCall('/api/matches/'+agentMatch.id+'/decision',{...post,data:{decision:'approved',cvVersionId:agentCv.id}});
+const agentApplied=(await agentPost('/api/agent/sync',{schema:'gradharbour.applydesk.push.v2',records:[{key:agentKeyHex(3),kind:'application',...agentPerson,
+  url:'https://careers.example.com/jobs/agent-42/',cvSha256:agentSha}]})).results[0];
+assert.equal(agentApplied.state,'created',JSON.stringify(agentApplied));
+assert.equal(sql.prepare('SELECT ats_score AS score FROM application_cv_versions WHERE id=?').get(agentCv.id).score,86);
 const RealDate=Date;
 const day=new RealDate();
 day.setUTCDate(day.getUTCDate()+((8-day.getUTCDay())%7));
@@ -351,7 +371,18 @@ try { await tick(); await tick(); }
 finally { globalThis.Date=RealDate; }
 const weekly=[...mail.values()].filter(entry=>entry.subject==='Your GradHarbour weekly update');
 assert.equal(weekly.length,1);
-assert.match(weekly[0].body,/Confirmed applications: 3/);
+assert.match(weekly[0].body,/Confirmed applications: 4/);
+assert.match(weekly[0].body,/Agent Analyst at Agent Employer · submitted/);
+// The activity log has one system row per engine submission, emailed application, employer update and sent email.
+const systemRows=sql.prepare("SELECT action,candidate_id AS candidateId,tracking_id AS trackingId FROM staff_activity WHERE actor_kind='system' ORDER BY id").all();
+const systemCount=(action)=>systemRows.filter(row=>row.action===action && row.candidateId==='candidate').length;
+assert.equal(systemCount('Application submitted by the engine'),sql.prepare("SELECT COUNT(*) AS n FROM applications a JOIN delegated_work d ON d.id=a.id WHERE d.candidate_id='candidate'").get().n);
+assert.ok(systemCount('Application submitted by the engine')>0);
+assert.equal(systemCount('Application emailed to the employer'),sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE kind='sent-email' AND candidate_id='candidate'").get().n);
+assert.ok(systemRows.some(row=>row.action.startsWith('Employer update: ') && row.candidateId==='candidate'));
+assert.equal(systemCount('Weekly update sent'),1);
+assert.equal(systemCount('Email sent: welcome'),1);
+assert.ok(systemRows.every(row=>/^T\d{6}-[0-9A-HJKMNP-TV-Z]{8}$/.test(row.trackingId)));
 await jsonCall('/api/staff/application-service/integrations',{...post,headers:owner,data:{integration:'submission',enabled:true}});
 assert.equal((await jsonCall('/api/application-service/mailbox/disconnect',post)).providerRevoked,true);
 vacancies.push({...job,requisition:'job-6',url:'https://jobs.example.com/job-6'});
@@ -417,6 +448,8 @@ await jsonCall('/api/staff/application-service/deletion',{...post,data:{candidat
 assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'candidate'}}),{removed:true,pendingFiles:0});
 assert.equal(files.size,0);
 assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM candidates').get().n,0);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM agent_records WHERE candidate_id='candidate'").get().n,0);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_id='candidate' OR candidate_id='candidate' OR actor_email='candidate@example.com'").get().n,0);
 env.GRADHARBOUR_BOOKING_MAIL_KEY='b'.repeat(32);
 env.GRADHARBOUR_PUBLIC_EMAIL='gradharbour@example.com';
 env.GRADHARBOUR_CONTACT_KEY='c'.repeat(32);

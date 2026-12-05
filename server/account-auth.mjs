@@ -139,6 +139,7 @@ async function accountFinishSignIn(request,env,url,settings) {
     stmt(env.DB,'DELETE FROM account_sessions WHERE expires_at<=? OR token_hash=?',now(),previous ? await serviceHex(jobEncoder.encode(previous)) : ''),
     stmt(env.DB,'INSERT INTO account_sessions VALUES (?,?,?,?,?)',await serviceHex(jobEncoder.encode(session)),user.id,user.email,user.name,serviceFuture(ACCOUNT_SESSION_MINUTES)),
   ]);
+  await trackSignIn(env,await canonicalUser(env,accountIdentity(env,user.id,user.email,user.name)),'google');
   return accountRedirect(url.origin+attempt.destination,[accountCookie(ACCOUNT_STATE_COOKIE,'',0),accountCookie(ACCOUNT_SESSION_COOKIE,session,ACCOUNT_SESSION_MINUTES*60)]);
 }
 
@@ -147,9 +148,16 @@ async function accountAuthRoute(request,env,url) {
   if (url.pathname===ACCOUNT_SIGN_OUT) {
     if (request.method!=='POST') fail(405,'Use POST to sign out.');
     checkOrigin(request);
-    if (!usesDirectAccountSignIn(env)) return accountRedirect('/signout-with-chatgpt?return_to='+encodeURIComponent('/?signed_out=1'));
+    if (!usesDirectAccountSignIn(env)) {
+      await trackSignIn(env,await canonicalUser(env,getUser(request,env)),'platform','Signed out');
+      return accountRedirect('/signout-with-chatgpt?return_to='+encodeURIComponent('/?signed_out=1'));
+    }
     const session=accountCookieToken(request,ACCOUNT_SESSION_COOKIE);
-    if (session && accountSignInSettings(env,url)) await run(stmt(env.DB,'DELETE FROM account_sessions WHERE token_hash=?',await serviceHex(jobEncoder.encode(session))));
+    if (session && accountSignInSettings(env,url)) {
+      const [ended]=await batch(env.DB,[stmt(env.DB,'DELETE FROM account_sessions WHERE token_hash=? RETURNING account_id,email,name',await serviceHex(jobEncoder.encode(session)))]);
+      const row=ended.results?.[0];
+      if (row) await trackSignIn(env,await canonicalUser(env,accountIdentity(env,row.account_id,row.email,row.name)),'google','Signed out');
+    }
     return accountRedirect('/?signed_out=1',[accountCookie(ACCOUNT_SESSION_COOKIE,'',0),accountCookie(ACCOUNT_STATE_COOKIE,'',0)]);
   }
   if (request.method!=='GET') fail(405,'Use GET to sign in.');

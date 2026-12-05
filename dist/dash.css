@@ -134,7 +134,7 @@
 .d-table th { position: sticky; top: 0; background: var(--d-bg); color: var(--d-ink-2); font-weight: 600; font-size: 12px; text-align: left; white-space: nowrap; }
 .d-table :is(th, td) { padding: 10px 12px; border-bottom: 1px solid var(--d-line); vertical-align: middle; }
 .d-table tbody tr:last-child td { border-bottom: 0; }
-.d-table tbody tr:hover { background: color-mix(in srgb, var(--action) 4%, transparent); }
+@media (hover: hover) and (pointer: fine) { .d-table tbody tr:hover { background: color-mix(in srgb, var(--action) 4%, transparent); } }
 .d-table tbody tr.is-selected { background: var(--d-accent-soft); }
 .d-table .num { text-align: right; }
 .d-table td.d-who { max-width: 220px; overflow-wrap: anywhere; }
@@ -287,15 +287,15 @@
 .d-due { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 .d-rowacts { display: flex; flex-wrap: wrap; gap: 4px; min-width: 210px; }
 .d-iconbtn { display: inline-flex; align-items: center; min-height: 30px; padding: 2px 9px; border: 1px solid var(--d-line); border-radius: 8px; background: var(--d-card); color: var(--ink); font: 600 12px/1.2 var(--font); text-decoration: none; cursor: pointer; white-space: nowrap; }
-.d-iconbtn:hover { border-color: var(--action); background: var(--d-accent-soft); }
+@media (hover: hover) and (pointer: fine) { .d-iconbtn:hover { border-color: var(--action); background: var(--d-accent-soft); } }
 button.d-action-link { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--d-line); text-underline-offset: 3px; cursor: pointer; }
-button.d-action-link:hover { text-decoration-color: currentColor; }
+@media (hover: hover) and (pointer: fine) { button.d-action-link:hover { text-decoration-color: currentColor; } }
 
 .d-toasts { position: fixed; z-index: 60; inset: auto 16px 16px auto; display: grid; gap: 8px; justify-items: end; max-width: min(420px, calc(100vw - 32px)); pointer-events: none; }
 .d-toast { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; border-radius: 12px; background: var(--ink); color: var(--canvas); box-shadow: var(--shadow-lg, 0 12px 32px rgb(0 0 0 / .2)); font-size: var(--text-sm, 14px); pointer-events: auto; }
 .d-toast.is-error { background: var(--d-bad); color: #fff; }
 .d-toast-undo { min-height: 34px; padding: 4px 12px; border: 1px solid color-mix(in srgb, var(--canvas) 40%, transparent); border-radius: 8px; background: transparent; color: inherit; font: 700 13px/1 var(--font); cursor: pointer; }
-.d-toast-undo:hover { background: color-mix(in srgb, var(--canvas) 15%, transparent); }
+@media (hover: hover) and (pointer: fine) { .d-toast-undo:hover { background: color-mix(in srgb, var(--canvas) 15%, transparent); } }
 @media (prefers-reduced-motion: no-preference) { .d-toast { animation: d-toast-in .18s var(--ease, ease-out); } }
 @keyframes d-toast-in { from { opacity: 0; transform: translateY(6px); } }
 
@@ -345,9 +345,9 @@ button.d-action-link:hover { text-decoration-color: currentColor; }
 .d-hit { cursor: pointer; }
 .d-hit:focus-visible { outline: 2px solid var(--focus, var(--blue-dark)); outline-offset: 2px; }
 .d-rows > li.d-hit, .d-feed > li.d-hit, .d-health > li.d-hit, .d-funnel > li.d-hit { margin-inline: -8px; padding-inline: 8px; border-radius: 10px; }
-.d-rows > li.d-hit:hover, .d-feed > li.d-hit:hover, .d-health > li.d-hit:hover, .d-funnel > li.d-hit:hover, .d-event.d-hit:hover, .d-row-main.d-hit:hover { background: color-mix(in srgb, var(--action) 6%, transparent); }
+@media (hover: hover) and (pointer: fine) { .d-rows > li.d-hit:hover, .d-feed > li.d-hit:hover, .d-health > li.d-hit:hover, .d-funnel > li.d-hit:hover, .d-event.d-hit:hover, .d-row-main.d-hit:hover { background: color-mix(in srgb, var(--action) 6%, transparent); } }
 .d-row-main.d-hit { margin: -6px -8px; padding: 6px 8px; border-radius: 10px; }
-.d-kpi.d-hit:hover { border-color: color-mix(in srgb, var(--action) 35%, var(--d-line)); }
+@media (hover: hover) and (pointer: fine) { .d-kpi.d-hit:hover { border-color: color-mix(in srgb, var(--action) 35%, var(--d-line)); } }
 .d-chart .hit { fill: transparent; cursor: pointer; }
 .d-chart .hit:hover, .d-chart .hit:focus-visible { fill: color-mix(in srgb, var(--action) 8%, transparent); outline: none; }
 .d-chart .hit:focus-visible { stroke: var(--focus, var(--blue-dark)); stroke-width: 2; }
@@ -393,10 +393,10 @@ html.d-sheet-open { overflow: hidden; }
 .c-menu form[hidden] { display: none; }
 .c-menu .c-menu-signout, .c-menu .c-menu-signout svg { color: #a3343f; }
 :root[data-theme="dark"] .c-menu .c-menu-signout, :root[data-theme="dark"] .c-menu .c-menu-signout svg { color: #f4aab4; }
-.c-menu .c-menu-signout:hover { background: color-mix(in srgb, #a3343f 9%, transparent); }
+@media (hover: hover) and (pointer: fine) { .c-menu .c-menu-signout:hover { background: color-mix(in srgb, #a3343f 9%, transparent); } }
 .c-more-btn { display: inline-grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 1px solid var(--d-line, var(--line)); border-radius: 999px; background: var(--surface); color: var(--ink); cursor: pointer; }
 .c-more-btn svg { width: 18px; height: 18px; fill: currentColor; }
-.c-more-btn:hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface)); }
+@media (hover: hover) and (pointer: fine) { .c-more-btn:hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface)); } }
 .c-more-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .c-rowmenu .c-menu { left: 0; right: auto; min-width: 200px; }
 /* Small screens: the account menu drops down at nearly full width with large rows.
@@ -409,7 +409,7 @@ html.d-sheet-open { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .c-caret { transition: none; } }
 .c-account[hidden] { display: none; }
 .c-acct-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px 4px 4px; border: 1px solid var(--d-line, var(--line)); border-radius: 999px; background: var(--surface); color: var(--ink); font: 600 14px/1 var(--font); cursor: pointer; }
-.c-acct-btn:hover { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); }
+@media (hover: hover) and (pointer: fine) { .c-acct-btn:hover { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); } }
 .c-acct-btn:focus-visible, .c-user:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .c-acct-avatar { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: color-mix(in srgb, var(--action) 14%, var(--surface)); color: var(--action); font: 700 12px/1 var(--font); }
 

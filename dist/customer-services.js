@@ -1,51 +1,49 @@
-import { api, byId, node, tell, dateLabel } from './portal-shared.js';
+import { api, byId, node, tell } from './portal-shared.js';
 
-// My services view: application progress, CV and LinkedIn work, permission dates and 1-on-1 sessions.
+// My services view: CV and LinkedIn work, 1-on-1 sessions, permission dates and application progress.
 const section = byId('services');
-const stageNames = { shortlisted: 'Shortlisted', approved: 'Approved by you', declined: 'Declined by you', submitted: 'Submitted',
-  reply: 'Employer reply', interview: 'Interview', offer: 'Offer', rejected: 'Not progressed', withdrawn: 'Withdrawn' };
 const stateNames = { not_started: 'Not started', in_progress: 'In progress', delivered: 'Delivered' };
+const stateTones = { not_started: 'muted', in_progress: 'warn', delivered: 'good' };
 const zone = 'Europe/Dublin';
 const timeLabel = (iso) => new Intl.DateTimeFormat('en-IE', { timeZone: zone, weekday: 'long', day: 'numeric', month: 'long',
   hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso)) + ' (Irish time)';
+const shortTime = (iso) => new Intl.DateTimeFormat('en-IE', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
 let days = [];
 let chosenDay = '';
 let chosenSlot = '';
 let loaded = false;
 
-function renderProgress(applications) {
-  const list = byId('progress-list');
-  if (!applications.length) { list.replaceChildren(node('li', 'Your shortlisted jobs will appear here.')); return; }
-  list.replaceChildren(...applications.map((item) => {
-    const row = node('li');
-    row.append(node('strong', item.role + ' at ' + item.company));
-    if (item.atsScore !== null) {
-      row.append(node('p', 'CV keyword match: ' + item.atsScore + '%' + (item.atsMissing.length ? '. Not found: ' + item.atsMissing.join(', ') + '.' : '.'), 'gh-small'));
-    }
-    const steps = node('ol', null, 'gh-timeline');
-    steps.setAttribute('aria-label', 'Progress for ' + item.role);
-    for (const step of item.timeline) {
-      const entry = node('li', (stageNames[step.stage] || step.stage) + (step.date ? ' · ' + dateLabel(step.date) : ''));
-      if (step.stage === item.stage) { entry.className = 'is-current'; entry.setAttribute('aria-current', 'step'); }
-      steps.append(entry);
-    }
-    row.append(steps);
-    return row;
-  }));
+function chip(text, tone, className = '') {
+  const element = node('span', text, ('d-chip ' + className).trim());
+  element.dataset.tone = tone;
+  return element;
 }
 
 function renderDeliverables(items) {
+  const done = items.filter((item) => item.status === 'delivered').length;
+  const busy = items.filter((item) => item.status === 'in_progress').length;
+  byId('deliverables-count').textContent = items.length ? done + ' of ' + items.length + ' delivered' : '';
+  const meter = byId('deliverables-meter');
+  meter.hidden = !items.length;
+  meter.setAttribute('aria-label', done + ' of ' + items.length + ' delivered, ' + busy + ' in progress');
+  meter.replaceChildren(...items.map((item) => { const part = node('span'); part.dataset.state = item.status; return part; }));
   byId('deliverables-list').replaceChildren(...items.map((item) => {
-    const row = node('li');
-    row.append(node('strong', item.label + ' '), node('span', stateNames[item.status], 'gh-state'));
-    if (item.note) row.append(node('p', item.note, 'gh-small'));
+    const row = node('li', null, 'c-svc');
+    row.dataset.state = item.status;
+    const dot = node('span', null, 'c-svc-dot');
+    dot.setAttribute('aria-hidden', 'true');
+    const text = node('div', null, 'c-svc-text');
+    text.append(node('h3', item.label));
+    if (item.note) text.append(node('p', item.note));
     if (item.fileUrl) {
-      const file = node('a', 'Open the file');
+      const file = node('a', 'Open the file', 'd-link');
       file.href = item.fileUrl;
       file.target = '_blank';
       file.rel = 'noopener noreferrer';
-      row.append(file);
+      text.append(file);
     }
+    row.append(dot, text, chip(stateNames[item.status], stateTones[item.status] || 'muted', 'gh-state'));
     return row;
   }));
 }
@@ -57,31 +55,43 @@ function renderPermission(permission) {
   const days = byId('permission-days');
   days.hidden = permission.daysLeft === null;
   if (permission.daysLeft === null) return;
-  days.textContent = permission.daysLeft >= 0
-    ? permission.daysLeft + ' days left on the permission end date you gave us.'
-    : 'The permission end date you gave us has passed. Please check your position with the official source.';
+  days.toggleAttribute('data-warn', permission.daysLeft <= 60);
+  if (permission.daysLeft >= 0) {
+    days.replaceChildren(node('b', String(permission.daysLeft)),
+      node('span', (permission.daysLeft === 1 ? 'day' : 'days') + ' left on the end date you gave us' + (permission.type ? ' · ' + permission.type : '')));
+  } else {
+    days.replaceChildren(node('span', 'The permission end date you gave us has passed. Please check your position with the official source.'));
+  }
 }
 
 function renderSessions(sessions) {
   const upcoming = sessions.filter((item) => item.status === 'booked' && item.startsAt > new Date().toISOString());
-  byId('session-list').replaceChildren(...upcoming.map((item) => node('li', 'Booked: ' + timeLabel(item.startsAt))));
+  byId('session-list').replaceChildren(...upcoming.map((item) => {
+    const row = node('li', null, 'vs-booked');
+    row.append(node('span', 'Booked', 'vs-booked-tag'), node('strong', shortTime(item.startsAt)), node('span', 'Irish time', 'vs-booked-zone'));
+    return row;
+  }));
 }
 
-function slotButton(text, pressed, action) {
-  const element = node('button', text);
+function slotButton(content, pressed, action, label) {
+  const element = node('button');
+  element.append(...content);
   element.type = 'button';
+  if (label) element.setAttribute('aria-label', label);
   element.setAttribute('aria-pressed', String(pressed));
   element.addEventListener('click', action);
   return element;
 }
 
 function renderSlots() {
-  const dayLabel = (day) => new Intl.DateTimeFormat('en-IE', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(day + 'T12:00:00Z'));
+  const part = (day, options) => new Intl.DateTimeFormat('en-IE', { timeZone: 'UTC', ...options }).format(new Date(day + 'T12:00:00Z'));
+  const dayLabel = (day) => part(day, { weekday: 'short', day: 'numeric', month: 'short' });
   byId('session-days').replaceChildren(...days.filter((day) => day.slots.length).map((day) =>
-    slotButton(dayLabel(day.date), day.date === chosenDay, () => { chosenDay = day.date; chosenSlot = ''; renderSlots(); })));
+    slotButton([node('small', part(day.date, { weekday: 'short' })), node('b', part(day.date, { day: 'numeric' })), node('small', part(day.date, { month: 'short' }))],
+      day.date === chosenDay, () => { chosenDay = day.date; chosenSlot = ''; renderSlots(); byId('session-days').querySelector('[aria-pressed="true"]')?.focus(); }, dayLabel(day.date))));
   const day = days.find((item) => item.date === chosenDay);
   byId('session-times').replaceChildren(...(day ? day.slots.map((slot) =>
-    slotButton(slot.time, slot.startsAt === chosenSlot, () => { chosenSlot = slot.startsAt; renderSlots(); byId('session-times').querySelector('[aria-pressed="true"]')?.focus(); })) : []));
+    slotButton([slot.time], slot.startsAt === chosenSlot, () => { chosenSlot = slot.startsAt; renderSlots(); byId('session-times').querySelector('[aria-pressed="true"]')?.focus(); })) : []));
 }
 
 async function loadSlots() {
@@ -94,7 +104,6 @@ async function loadSlots() {
 async function load() {
   try {
     const progress = await api('/api/progress');
-    renderProgress(progress.applications);
     renderDeliverables(progress.deliverables);
     renderPermission(progress.permission);
     renderSessions(progress.sessions);
@@ -116,6 +125,7 @@ byId('permission-form')?.addEventListener('submit', async (event) => {
       permissionType: form.elements.permissionType.value, permissionEnd: form.elements.permissionEnd.value } });
     renderPermission((await api('/api/progress')).permission);
     tell(feedback, 'Saved.');
+    document.dispatchEvent(new CustomEvent('gh:changed'));
   } catch (error) {
     tell(feedback, error.message, true);
   }
@@ -130,6 +140,7 @@ byId('session-form')?.addEventListener('submit', async (event) => {
   try {
     await api('/api/sessions', { method: 'POST', data: { startsAt: chosenSlot, note: event.currentTarget.elements.note.value.trim() } });
     tell(feedback, 'Booked for ' + timeLabel(chosenSlot) + '. We will email you a confirmation.');
+    document.dispatchEvent(new CustomEvent('gh:changed'));
     chosenSlot = '';
     renderSessions((await api('/api/sessions')).sessions);
     await loadSlots();

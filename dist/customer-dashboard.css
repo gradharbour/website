@@ -53,7 +53,7 @@
 .customer-hero p { color: var(--dash-hero-muted); margin: 10px 0 20px; }
 .customer-hero .button.primary { background: var(--dash-hero-action); color: var(--dash-hero-action-text); border-color: var(--dash-hero-action); }
 .customer-hero .button.secondary { background: transparent; color: var(--dash-hero-text); border-color: var(--dash-hero-muted); }
-.customer-hero .button.secondary:hover { background: var(--dash-hero-end); }
+@media (hover: hover) and (pointer: fine) { .customer-hero .button.secondary:hover { background: var(--dash-hero-end); } }
 .customer-identity { color: var(--muted); margin: 0 0 14px; overflow-wrap: anywhere; }
 #profile-form { margin-top: 0; }
 #review-queue a, .customer-metrics dt a, .tracker-stage-link { color: var(--blue-dark); text-underline-offset: .2em; }

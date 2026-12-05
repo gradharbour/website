@@ -25,6 +25,8 @@ async function jobEmailRecord(db,row,result) {
     stmt(db,"UPDATE delegated_work SET state='emailed',reason=?,delivery_thread=?,next_at=?,sent_at=COALESCE(sent_at,?) WHERE id=?",
       JSON.parse(row.vacancy_json).pilotBoard ? 'Gmail accepted the controlled test email. Awaiting a simulated reply.' : 'Gmail accepted the application email. Employer receipt is pending.',result.threadId,at,at,row.id),
     stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,work_id,next_at) VALUES (?,?,'sent-email',?,?)",'sent-email-'+row.id,row.candidate_id,row.id,at),
+    // Logged once: the notice row above is only new the first time this email is recorded.
+    systemActivity(db,ACTIVITY_ENGINE,'Application emailed to the employer',row.id,row.candidate_id,at),
   ]);
 }
 
@@ -68,7 +70,8 @@ async function jobEvent(db,row,event) {
   if (await stmt(db,'SELECT provider_id FROM job_mail_events WHERE work_id=? AND provider_id=?',row.id,event.id).first()) return;
   const meeting=event.meeting||null;
   const mailPayload=JSON.stringify({category:event.category,subject:event.subject,date:event.date,details:event.details || '',link:event.link || '',meeting});
-  const queries=[stmt(db,'INSERT OR IGNORE INTO job_mail_events(work_id,provider_id,category,received_at,subject,meeting_json,source_thread) VALUES (?,?,?,?,?,?,?)',row.id,event.id,event.category,event.date,event.subject,meeting?JSON.stringify(meeting):null,event.sourceThread||null)];
+  const queries=[stmt(db,'INSERT OR IGNORE INTO job_mail_events(work_id,provider_id,category,received_at,subject,meeting_json,source_thread) VALUES (?,?,?,?,?,?,?)',row.id,event.id,event.category,event.date,event.subject,meeting?JSON.stringify(meeting):null,event.sourceThread||null),
+    systemActivity(db,ACTIVITY_ENGINE,'Employer update: '+event.category,row.id,row.candidate_id,at)];
   if (['interview','interview-rescheduled','interview-cancelled','assessment','availability','documents','offer','rejected'].includes(event.category)) {
     queries.push(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,work_id,next_at,payload_json) VALUES (?,?,'recruiter',?,?,?)",
       'recruiter-'+id,row.candidate_id,row.id,at,mailPayload));

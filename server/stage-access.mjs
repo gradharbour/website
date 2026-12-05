@@ -21,7 +21,7 @@ function equalStageToken(left,right) {
 
 async function stageAccess(request,env,url) {
   if (env.GRADHARBOUR_STAGE_ACCESS_REQUIRED!=='true') return null;
-  if (STAGE_SERVICES.has(url.pathname)) return null; // These routes verify their own service credentials.
+  if (STAGE_SERVICES.has(url.pathname) || url.pathname.startsWith('/api/agent/')) return null; // These routes verify their own service credentials.
   const secret=env.GRADHARBOUR_STAGE_ACCESS_KEY;
   if (env.GRADHARBOUR_MODE!=='pilot' || !usesDirectAccountSignIn(env) ||
       url.protocol!=='https:' || url.origin!==env.GRADHARBOUR_ACCOUNT_ORIGIN || !/^[a-f0-9]{64}$/.test(secret||'')) {
