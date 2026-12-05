@@ -345,3 +345,26 @@ body.customer-page .c-tabs.has-ink > a { position: relative; z-index: 1; }
   .customer-page .c-svc .d-chip { grid-column: 2; justify-self: start; }
   .customer-page .c-tile .d-actions .button.primary { min-height: 44px; }
 }
+
+/* Top bar like the reference (5 Dec 2026): logo in a glass pill, glass tab pill with a dark active pill, a pill of round icon buttons, account chip with name and email. */
+body.customer-page .c-top { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+body.customer-page .c-top-row { min-height: 84px; }
+body.customer-page .c-top .wordmark { gap: 10px; padding: 5px 18px 5px 5px; border: 1px solid var(--p-glass-edge); border-radius: 999px; background: linear-gradient(180deg, var(--p-glass-top), var(--p-glass-bottom)); box-shadow: var(--p-glass-hl), var(--p-shadow); -webkit-backdrop-filter: var(--p-blur); backdrop-filter: var(--p-blur); font-size: 17px; }
+body.customer-page .c-top .wordmark img { width: 34px; height: 34px; border-radius: 50%; }
+body.customer-page .c-tabs { border: 1px solid var(--p-glass-edge); background: linear-gradient(180deg, var(--p-glass-top), var(--p-glass-bottom)); box-shadow: var(--p-glass-hl), var(--p-shadow); -webkit-backdrop-filter: var(--p-blur); backdrop-filter: var(--p-blur); }
+body.customer-page .c-tabs a { font-size: 13.5px; padding-inline: 14px; }
+.customer-page .c-icons { display: flex; align-items: center; gap: 2px; padding: 4px; border: 1px solid var(--p-glass-edge); border-radius: 999px; background: linear-gradient(180deg, var(--p-glass-top), var(--p-glass-bottom)); box-shadow: var(--p-glass-hl), var(--p-shadow); -webkit-backdrop-filter: var(--p-blur); backdrop-filter: var(--p-blur); }
+.customer-page .c-icon-btn { display: inline-grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink); cursor: pointer; text-decoration: none; }
+.customer-page .c-icon-btn:hover { background: var(--hover-surface); }
+.customer-page .c-icon-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.customer-page .c-icon-btn .theme-icon { width: 15px; height: 15px; border-width: 1.8px; }
+.customer-page .c-icon-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+body.customer-page .c-user { border: 1px solid var(--p-glass-edge); padding-right: 14px; }
+body.customer-page .c-user .c-avatar { background: linear-gradient(150deg, color-mix(in srgb, var(--c-ico) 70%, #8fe3c6), var(--c-ico)); color: #fff; }
+body.customer-page:not(.c-in) .c-icons { display: none; }
+@media (max-width: 1379px) { body.customer-page .c-user { padding-right: 10px; } }
+@media (max-width: 600px) {
+  .customer-page .c-icons { display: none; }
+  body.customer-page .c-top .wordmark { padding-right: 14px; font-size: 16px; }
+  body.customer-page .c-top .wordmark img { width: 30px; height: 30px; }
+}

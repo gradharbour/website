@@ -16,6 +16,9 @@
   <link rel="stylesheet" href="/dash.css">
   <link rel="stylesheet" href="/customer-v2.css">
   <link rel="stylesheet" href="/dash-premium.css">
+  <link rel="stylesheet" href="/dash-v-apps.css">
+  <link rel="stylesheet" href="/dash-v-cv.css">
+  <link rel="stylesheet" href="/dash-v-svc.css">
   <script defer src="/account-menu.js"></script>
   <script defer src="/cv-score.js"></script>
   <script type="module" src="/portal.js"></script>
@@ -40,6 +43,11 @@
     <a href="#support">Support</a>
   </nav>
   <div class="nav-actions c-top-actions">
+    <div class="c-icons" role="group" aria-label="Quick actions">
+      <button type="button" class="c-icon-btn" data-theme-toggle data-tip="Light or dark"><span class="theme-icon" aria-hidden="true"></span><span class="theme-label c-sr">Dark</span></button>
+      <button type="button" class="c-icon-btn" id="c-refresh-quick" aria-label="Refresh" data-tip="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+      <a class="c-icon-btn" href="/contact" aria-label="Help" data-tip="Help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.5a2.4 2.4 0 1 1 3.3 2.2c-.6.3-1 .8-1 1.5v.3M12 16.5h.01"/></svg></a>
+    </div>
     <div class="c-account">
       <button type="button" class="customer-account c-user" id="account-button" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">
         <span class="c-sr">Account menu for</span>
@@ -151,7 +159,7 @@
       </section>
       <section id="applications" data-view hidden aria-labelledby="applications-title">
         <h2 class="c-title" id="applications-title" tabindex="-1">Applications</h2>
-        <p class="customer-intro">Track confirmed submissions, interview updates, offers, and the CV used for each role.</p>
+        <p class="customer-intro">Every confirmed submission, its stage and the CV used.</p>
         <div class="portal-panel">
           <form id="tracker-filters" class="portal-form tracker-filters" role="search" aria-label="Filter applications">
             <label>Search applications<input name="q" type="search" maxlength="160" placeholder="Company, role or location"></label>
@@ -165,7 +173,7 @@
       </section>
       <section id="matches" data-view hidden aria-labelledby="matches-title">
         <h2 class="c-title" id="matches-title" tabindex="-1">Job shortlist</h2>
-        <p class="customer-intro">Review roles and any tailored CV the team has prepared. Approve the role and any attached CV when you’re ready for GradHarbour to proceed.</p>
+        <p class="customer-intro">Approve the roles you want. GradHarbour proceeds only after you do.</p>
         <div class="portal-panel">
           <p id="match-feedback" class="portal-feedback" role="status" hidden></p>
           <ul id="match-list" class="portal-list"></ul>

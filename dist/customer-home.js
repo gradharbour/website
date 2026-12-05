@@ -862,6 +862,7 @@ function shell() {
   };
   if (name) new MutationObserver(paint).observe(name, { childList: true, characterData: true, subtree: true });
   paint();
+  byId('c-refresh-quick')?.addEventListener('click', () => byId('c-refresh')?.click());
   byId('c-refresh')?.addEventListener('click', () => {
     if (waiting.size) return;
     byId('refresh-dashboard')?.click();
