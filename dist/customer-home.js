@@ -7,6 +7,14 @@ const ORDER = ['shortlisted', 'approved', 'submitted', 'reply', 'interview', 'of
 const STAGE = {
   shortlisted: ['Shortlisted', 'muted'], approved: ['Approved', 'info'], submitted: ['Submitted', 'info'], reply: ['Employer replied', 'good'],
   interview: ['Interview', 'warn'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'],
+  declined: ['Skipped', 'muted'],
+};
+// Line icons for the activity list (stroke only, inherit the text colour).
+const ICONS = {
+  shortlisted: '<path d="M7 4h10v16l-5-4-5 4z"/>', approved: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', declined: '<path d="M7 7l10 10M17 7L7 17"/>',
+  submitted: '<path d="M4 12l16-8-6 16-2.5-6.5z"/>', reply: '<path d="M4 5h16v11H9l-5 4z"/>',
+  interview: '<circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/>', offer: '<path d="M12 3.5l2.5 5.3 5.8.7-4.3 4 1.1 5.7L12 16.4l-5.1 2.8 1.1-5.7-4.3-4 5.8-.7z"/>',
+  rejected: '<path d="M7 7l10 10M17 7L7 17"/>', withdrawn: '<path d="M6 12h12"/>',
 };
 const SERVICE = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
 const DAY = 86400000;
@@ -29,6 +37,35 @@ const card = (title, id, ...body) => el('section', { class: 'd-card d-fade', 'ar
 const head = (id, text, extra) => el('div', { class: 'd-card-head' }, el('h2', { id, text }), extra || null);
 const empty = (strong, text, action) => el('div', { class: 'd-empty' }, el('strong', { text: strong }), text ? el('span', { text }) : null, action || null);
 const time = (value) => el('time', { datetime: value, text: dateLabel(value) });
+const icon = (name) => {
+  const span = el('span', { class: 'c-ico', 'data-stage': name, 'aria-hidden': 'true' });
+  span.innerHTML = '<svg viewBox="0 0 24 24">' + (ICONS[name] || ICONS.submitted) + '</svg>';
+  return span;
+};
+// Numbers count up from zero once on first paint. The final value is in the markup, so nothing depends on the animation.
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const num = (value, suffix = '') => el('span', { class: 'c-count', 'data-count': String(value), 'data-suffix': suffix, text: value + suffix });
+function countUp(scope) {
+  if (calm()) return;
+  for (const node of scope.querySelectorAll('[data-count]')) {
+    const target = Number(node.dataset.count), suffix = node.dataset.suffix || '';
+    if (!Number.isInteger(target) || target <= 0) continue;
+    const begin = performance.now(), length = Math.min(900, 420 + target * 40);
+    const step = (now) => {
+      const progress = Math.min(1, (now - begin) / length);
+      node.textContent = Math.round(target * (1 - (1 - progress) ** 3)) + suffix;
+      if (progress < 1) requestAnimationFrame(step);
+    };
+    node.textContent = '0' + suffix;
+    requestAnimationFrame(step);
+  }
+}
+// The earliest date an application reached a stage or any later one (an interview counts as an employer reply).
+const firstReach = (item, stage) => {
+  const index = ORDER.indexOf(stage);
+  const dates = item.timeline.filter((step) => ORDER.indexOf(step.stage) >= index && step.date).map((step) => Date.parse(step.date)).filter(Number.isFinite);
+  return dates.length ? Math.min(...dates) : null;
+};
 
 function weekStart(date) {
   const day = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
@@ -70,7 +107,7 @@ async function load({ quiet = false } = {}) {
       api('/api/progress'), api('/api/matches'), allApplications(), api('/api/report').catch(() => null),
       api('/api/profile').catch(() => null), fetch('/api/site-info').then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ]);
-    render({ progress, matches: matches.matches, applications, report: report?.report, profile: profile?.profile, site });
+    render({ progress, matches: matches.matches, applications, report: report?.report, profile: profile?.profile, site, animate: !quiet });
   } catch (error) {
     if (!quiet) failed(error.message);
   }
@@ -130,7 +167,7 @@ function pullToRefresh() {
   });
 }
 
-function render({ progress, matches, applications, report, profile, site }) {
+function render({ progress, matches, applications, report, profile, site, animate = true }) {
   const now = new Date();
   const apps = progress.applications;
   const byMatch = new Map(applications.map((row) => [row.matchId, row]));
@@ -145,18 +182,30 @@ function render({ progress, matches, applications, report, profile, site }) {
   const replies = reached('reply'), interviews = reached('interview'), offers = reached('offer');
   const scores = apps.map((item) => item.atsScore).filter((score) => Number.isFinite(score));
   const average = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
-  const firstName = (profile?.name || '').split(' ')[0];
+  const accountName = user?.name && user.name !== user.email ? user.name : '';
+  const firstName = (profile?.name || accountName).trim().split(/\s+/)[0];
 
-  // 1. Header: this week in one sentence.
-  const sentence = [];
-  sentence.push(weekCount ? 'We submitted ' + plural(weekCount, 'application') + ' for you this week.' : 'No applications submitted yet this week.');
-  if (pending.length) sentence.push(' ' + plural(pending.length, 'role needs', 'roles need') + ' your approval.');
-  else if (interviews) sentence.push(' ' + plural(interviews, 'application has', 'applications have') + ' reached interview.');
-  const header = el('header', { class: 'd-head' },
-    el('p', { class: 'd-meta' }, el('span', { text: firstName ? firstName + '’s job search' : 'Your job search' }), el('span', { 'aria-hidden': 'true', text: '·' }), el('span', { text: 'Week of ' + dateLabel(new Date(thisWeek)) })),
-    el('h1', { id: 'portal-home-title', tabindex: '-1', text: 'This week' }),
-    el('p', { class: 'd-lede' }, ...sentence.map((part, index) => (index ? part : el('strong', { text: part })))));
-  goalBar(header, weekCount);
+  // 1. Greeting, time-of-day aware, with this week in one grey line.
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  const sentence = [weekCount ? 'We submitted ' + plural(weekCount, 'application') + ' for you this week.' : 'No applications submitted yet this week.'];
+  if (pending.length) sentence.push(plural(pending.length, 'role needs', 'roles need') + ' your approval.');
+  else if (interviews) sentence.push(plural(interviews, 'application has', 'applications have') + ' reached interview.');
+  const header = el('header', { class: 'd-head c-greet' },
+    el('h1', { id: 'portal-home-title', tabindex: '-1', text: greeting + (firstName ? ', ' + firstName : '') }),
+    el('p', { class: 'c-greet-sub', text: sentence.join(' ') }));
+
+  // 1b. Hero: the week's headline number, the weekly goal and one action.
+  const goalSlot = el('div', { class: 'c-hero-goal' });
+  const hero = el('section', { class: 'c-hero', 'aria-labelledby': 'hero-title' },
+    el('div', { class: 'c-hero-top' }, el('h2', { id: 'hero-title', text: 'Submitted for you this week' }), el('span', { class: 'c-hero-tag', text: 'Week of ' + dateLabel(new Date(thisWeek)) })),
+    el('p', { class: 'c-hero-num' }, num(weekCount), el('span', { text: weekCount === 1 ? 'application' : 'applications' })),
+    goalSlot,
+    el('div', { class: 'c-hero-foot' },
+      el('p', { text: pending.length ? plural(pending.length, 'role is', 'roles are') + ' waiting for your approval.' : 'Nothing is waiting for your approval.' }),
+      el('a', { class: 'c-pill-btn', href: '#matches', text: 'Review roles' })));
+  goalBar(goalSlot, weekCount);
+  const period = periodCard(apps, now, thisWeek);
 
   // 2. Needs your approval.
   const allClear = empty('Nothing to approve right now', 'New roles from the team appear here first.');
@@ -169,12 +218,14 @@ function render({ progress, matches, applications, report, profile, site }) {
 
   // 3. KPI tiles.
   const delta = month - lastMonth;
+  const recent = (stage) => apps.filter((item) => { const at = firstReach(item, stage); return at != null && at >= now - 30 * DAY; }).length;
+  const fresh = (count) => ({ text: '+' + count, tone: count > 0 ? 'up' : 'flat' });
   const kpis = el('dl', { class: 'd-kpis', 'aria-label': 'Your numbers' },
-    kpi('Applications, last 30 days', month, delta === 0 ? 'same as the 30 days before' : (delta > 0 ? '+' : '−') + Math.abs(delta) + ' vs the 30 days before', true),
-    kpi('Employer replies', replies, submitted.length ? Math.round((replies / submitted.length) * 100) + '% of submitted' : 'none yet'),
-    kpi('Interviews', interviews, 'all time'),
-    kpi('Offers', offers, 'all time'),
-    kpi('Average CV match', average == null ? '—' : average + '%', scores.length ? 'across ' + plural(scores.length, 'tailored CV') : 'no tailored CVs yet', false, 'c-kpi-wide'));
+    kpi('Applications, last 30 days', month, 'vs the 30 days before', { text: delta === 0 ? '±0' : (delta > 0 ? '+' : '−') + Math.abs(delta), tone: delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat' }),
+    kpi('Employer replies', replies, submitted.length ? 'in 30 days · ' + Math.round((replies / submitted.length) * 100) + '% of submitted' : 'in 30 days', fresh(recent('reply'))),
+    kpi('Interviews', interviews, 'in 30 days', fresh(recent('interview'))),
+    kpi('Offers', offers, 'in 30 days', fresh(recent('offer'))),
+    kpi('Average CV match', average, scores.length ? 'across ' + plural(scores.length, 'tailored CV') : 'no tailored CVs yet', null, 'c-kpi-wide', '%'));
 
   // 4. Funnel and 5. eight weeks.
   const funnelCounts = ORDER.map((stage) => [stage, reached(stage)]);
@@ -234,27 +285,104 @@ function render({ progress, matches, applications, report, profile, site }) {
       site?.whatsappUrl && /^https:\/\/wa\.me\/[1-9]\d{7,14}$/.test(site.whatsappUrl) ? el('a', { class: 'button secondary', href: site.whatsappUrl, target: '_blank', rel: 'noopener noreferrer', text: 'WhatsApp us' }) : null,
       el('a', { class: 'button secondary', href: '#services', text: 'Book a 1-on-1' })));
 
+  const history = historyCard(apps);
+
   root.removeAttribute('aria-busy');
-  root.replaceChildren(header, changesCard(changesSince(apps, pending, progress.deliverables)) || '', approvals, kpis,
-    el('div', { class: 'c-two' }, funnel, activity), list,
+  root.replaceChildren(header, el('div', { class: 'c-lead' }, hero, period), kpis,
+    changesCard(changesSince(apps, pending, progress.deliverables)) || '', approvals,
+    el('div', { class: 'c-two c-split' }, list, history),
+    el('div', { class: 'c-two' }, funnel, activity),
     el('div', { class: 'c-two' }, services, el('div', { class: 'c-home' }, weekly, contact)));
+  if (animate && !calm()) {
+    [...root.children].forEach((child, index) => child.style.setProperty('--i', String(index)));
+    root.classList.remove('c-stagger');
+    void root.offsetWidth;
+    root.classList.add('c-stagger');
+    countUp(root);
+  }
 }
 
-function goalBar(header, weekCount) {
+function goalBar(slot, weekCount) {
   api('/api/search-preferences').then(({ preferences }) => {
     const goal = preferences?.weeklyGoal;
-    if (!goal) return;
+    if (!goal) {
+      slot.append(el('p', { class: 'c-hero-note' }, el('a', { href: '#profile', text: 'Set a weekly goal' }), ' in your profile to track progress here.'));
+      return;
+    }
     const share = Math.min(100, Math.round((weekCount / goal) * 100));
-    header.append(el('div', { class: 'd-goal' },
-      el('div', { class: 'd-goal-row' }, el('span', { text: 'Weekly goal' }), el('span', { text: weekCount + ' of ' + goal })),
+    const left = Math.max(0, goal - weekCount);
+    slot.append(el('div', { class: 'd-goal' },
+      el('div', { class: 'd-goal-row' }, el('span', { text: 'Weekly goal' }), el('span', { text: weekCount + ' of ' + goal + (left ? ' · ' + left + ' to go' : ' · reached') })),
       el('div', { class: 'd-track', role: 'progressbar', 'aria-label': 'Weekly application goal', 'aria-valuemin': '0', 'aria-valuemax': String(goal), 'aria-valuenow': String(Math.min(weekCount, goal)) },
         el('span', { style: 'width:' + share + '%' }))));
   }).catch(() => {});
 }
 
-function kpi(label, value, base, lead = false, extra = '') {
-  return el('div', { class: ['d-kpi', lead ? 'is-lead' : '', extra].filter(Boolean).join(' ') },
-    el('dt', { text: label }), el('dd', {}, el('span', { class: 'd-num', text: value }), base ? el('span', { class: 'd-base', text: base }) : null));
+function kpi(label, value, base, change = null, extra = '', suffix = '') {
+  const known = value != null && Number.isFinite(Number(value));
+  return el('div', { class: ['d-kpi', extra].filter(Boolean).join(' ') },
+    el('dt', { text: label }),
+    el('dd', {},
+      el('span', { class: 'd-num' }, known ? num(value, suffix) : '—'),
+      el('span', { class: 'd-base' }, change ? el('span', { class: 'c-delta', 'data-tone': change.tone, text: change.text }) : null, base ? el('span', { text: base }) : null)));
+}
+
+// Side card: the same stages over three windows, switched with a small segmented control.
+function periodCard(apps, now, thisWeek) {
+  const PERIODS = [['week', 'This week', thisWeek], ['30', '30 days', now - 30 * DAY], ['all', 'All time', -Infinity]];
+  const ROWS = [['shortlisted', 'Shortlisted'], ['approved', 'You approved'], ['submitted', 'Submitted'], ['reply', 'Employer replies'], ['interview', 'Interviews'], ['offer', 'Offers']];
+  let active = sessionStorage.getItem('gh-period') || 'week';
+  if (!PERIODS.some(([key]) => key === active)) active = 'week';
+  const panel = el('div', { class: 'c-period-body', role: 'tabpanel', id: 'period-panel', tabindex: '0' });
+  const tabs = PERIODS.map(([key, label]) => el('button', { type: 'button', role: 'tab', id: 'period-tab-' + key, 'aria-controls': 'period-panel', class: 'c-seg-tab', 'data-key': key, text: label }));
+  const select = (key, focus = false) => {
+    active = key;
+    sessionStorage.setItem('gh-period', key);
+    for (const tab of tabs) {
+      const on = tab.dataset.key === key;
+      tab.setAttribute('aria-selected', String(on));
+      tab.tabIndex = on ? 0 : -1;
+      if (on && focus) tab.focus();
+    }
+    const from = PERIODS.find(([k]) => k === key)[2];
+    const counts = ROWS.map(([stage, label]) => [stage, label, apps.filter((item) => { const at = firstReach(item, stage); return at != null && at >= from; }).length]);
+    const top = Math.max(1, ...counts.map(([, , count]) => count));
+    panel.setAttribute('aria-labelledby', 'period-tab-' + key);
+    panel.replaceChildren(el('dl', { class: 'c-period-list' }, counts.map(([stage, label, count]) => el('div', { class: 'c-period-row' },
+      el('dt', {}, icon(stage), el('span', { text: label })),
+      el('dd', {}, el('span', { class: 'c-period-bar', 'aria-hidden': 'true' }, el('span', { style: 'width:' + Math.round((count / top) * 100) + '%' })), num(count))))));
+    panel.classList.remove('is-swap');
+    void panel.offsetWidth;
+    panel.classList.add('is-swap');
+    countUp(panel);
+  };
+  for (const tab of tabs) {
+    tab.addEventListener('click', () => select(tab.dataset.key));
+    tab.addEventListener('keydown', (event) => {
+      const index = tabs.indexOf(tab);
+      const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key];
+      if (next == null) return;
+      event.preventDefault();
+      select(tabs[(next + tabs.length) % tabs.length].dataset.key, true);
+    });
+  }
+  const section = el('section', { class: 'd-card c-period', 'aria-labelledby': 'period-title' },
+    el('div', { class: 'd-card-head' }, el('h2', { id: 'period-title', text: 'Your pipeline' }),
+      el('div', { class: 'c-seg', role: 'tablist', 'aria-label': 'Time period' }, tabs)),
+    panel);
+  select(active);
+  return section;
+}
+
+// History list: the latest steps across every application, newest first.
+function historyCard(apps) {
+  const steps = apps.flatMap((item) => item.timeline.filter((step) => step.date).map((step) => ({ item, step })))
+    .sort((a, b) => Date.parse(b.step.date) - Date.parse(a.step.date)).slice(0, 7);
+  return card(head('history-title', 'Recent activity', el('a', { href: '#applications', text: 'Open tracker' })), 'history-title',
+    steps.length ? el('ul', { class: 'c-hist' }, steps.map(({ item, step }) => el('li', {},
+      icon(step.stage),
+      el('div', { class: 'c-hist-main' }, el('strong', { text: item.role }), el('span', {}, item.company + ' · ', time(step.date))),
+      chip(step.stage)))) : empty('No activity yet', 'Each step on your applications shows here as it happens.'));
 }
 
 function weekChart(weeks) {
@@ -475,8 +603,35 @@ async function start() {
   if (!root) return;
   try { user = (await api('/api/session')).user; } catch { user = null; }
   if (!user) return;
+  shell();
   if (matchMedia('(pointer: coarse)').matches) pullToRefresh();
   load();
+}
+
+// Top bar and rail: shown once signed in, initials in the avatar, the refresh button, the active tab kept in view.
+function shell() {
+  document.body.classList.add('c-in');
+  const name = byId('account-name'), initials = byId('account-initials');
+  const paint = () => {
+    const text = (name?.textContent || '').trim();
+    const source = text && text !== 'Your account' && !text.includes('@') ? text : (user?.email || '');
+    const parts = source.split(/[\s@._-]+/).filter(Boolean);
+    if (initials) initials.textContent = ((parts[0]?.[0] || '') + (text && text !== 'Your account' && parts.length > 1 ? parts.at(-1)[0] : '')).toUpperCase();
+  };
+  if (name) new MutationObserver(paint).observe(name, { childList: true, characterData: true, subtree: true });
+  paint();
+  byId('c-refresh')?.addEventListener('click', () => {
+    if (waiting.size) return;
+    byId('refresh-dashboard')?.click();
+    load({ quiet: true });
+  });
+  const keepTabInView = () => {
+    const tabs = document.querySelector('.c-tabs'), tab = tabs?.querySelector('a[aria-current]');
+    if (!tab || tabs.scrollWidth <= tabs.clientWidth) return;
+    tabs.scrollTo({ left: tab.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2, behavior: calm() ? 'auto' : 'smooth' });
+  };
+  addEventListener('hashchange', () => requestAnimationFrame(keepTabInView));
+  requestAnimationFrame(keepTabInView);
 }
 
 const workspace = byId('workspace');

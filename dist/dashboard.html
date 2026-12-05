@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/customer-dashboard.css">
   <link rel="stylesheet" href="/funnel.css">
   <link rel="stylesheet" href="/dash.css">
+  <link rel="stylesheet" href="/customer-v2.css">
   <script defer src="/cv-score.js"></script>
   <script type="module" src="/portal.js"></script>
   <script type="module" src="/application-service.js"></script>
@@ -22,12 +23,27 @@
 </head>
 <body class="portal-page customer-page dash">
 <a class="skip-link" href="#main">Skip to content</a>
-<header class="topbar"><div class="shell nav-row">
+<header class="topbar c-top"><div class="shell nav-row c-top-row">
   <a class="wordmark" href="/" aria-label="GradHarbour home"><img src="/logo.png" width="36" height="36" alt="">GradHarbour</a>
-  <div class="nav-actions">
+  <nav class="customer-nav c-tabs" aria-label="Dashboard">
+    <a href="#overview" aria-current="page">Overview</a>
+    <a href="#applications">Applications</a>
+    <a href="#matches">Shortlist</a>
+    <a href="#cv">CVs</a>
+    <a href="#profile">Profile</a>
+    <a href="#services">Services</a>
+    <a href="#reports">Report</a>
+    <a href="#support">Support</a>
+  </nav>
+  <div class="nav-actions c-top-actions">
     <a class="button secondary compact" id="staff-link" href="/staff.html" hidden>Operations</a>
-    <button type="button" class="button secondary theme-toggle" data-theme-toggle hidden><span class="theme-icon" aria-hidden="true"></span><span class="theme-label">Dark</span></button>
-    <form id="signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button class="button secondary compact" type="submit">Sign out</button></form>
+    <button type="button" class="c-round" id="c-refresh" title="Refresh dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span class="c-sr">Refresh dashboard</span></button>
+    <button type="button" class="button secondary theme-toggle c-round" data-theme-toggle hidden title="Switch theme"><span class="theme-icon" aria-hidden="true"></span><span class="theme-label c-sr">Dark</span></button>
+    <form id="signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button class="c-round" type="submit" title="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg><span class="c-sr">Sign out</span></button></form>
+    <div class="customer-account c-user" aria-label="Signed-in account">
+      <span class="c-avatar" id="account-initials" aria-hidden="true"></span>
+      <span class="c-user-text"><strong id="account-name"></strong><span id="account-email"></span></span>
+    </div>
   </div>
 </div></header>
 <main class="shell customer-main" id="main" tabindex="-1">
@@ -50,21 +66,17 @@
     <p class="portal-fine">Continue with your ChatGPT account. <a href="/privacy.html">Privacy</a></p>
   </section>
   <div class="customer-layout" id="workspace" hidden>
-    <aside class="customer-sidebar">
-      <nav class="customer-nav" aria-label="Dashboard">
-        <a href="#overview" aria-current="page">Overview</a>
-        <a href="#applications">Applications</a>
-        <a href="#matches">Job shortlist</a>
-        <a href="#cv">My CVs</a>
-        <a href="#profile">Profile</a>
-        <a href="#services">My services</a>
-<a href="#reports">Weekly report</a>
-        <a href="#support">Support</a>
+    <aside class="customer-sidebar c-rail-wrap">
+      <nav class="customer-nav c-rail" aria-label="Section shortcuts">
+        <a href="#overview" aria-label="Overview" data-tip="Overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg></a>
+        <a href="#applications" aria-label="Applications" data-tip="Applications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg></a>
+        <a href="#matches" aria-label="Job shortlist" data-tip="Job shortlist"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-4-5 4z"/></svg></a>
+        <a href="#cv" aria-label="My CVs" data-tip="My CVs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg></a>
+        <a href="#profile" aria-label="Profile" data-tip="Profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></a>
+        <a href="#services" aria-label="My services" data-tip="My services"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></a>
+        <a href="#reports" aria-label="Weekly report" data-tip="Weekly report"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg></a>
+        <a href="#support" aria-label="Support" data-tip="Support"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></a>
       </nav>
-      <div class="customer-account" aria-label="Signed-in account">
-        <strong id="account-name"></strong>
-        <span id="account-email"></span>
-      </div>
     </aside>
     <div class="customer-content">
       <div id="workspace-notice" hidden>
