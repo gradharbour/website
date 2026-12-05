@@ -36,7 +36,7 @@ async function loadCandidateServices() {
   const next = data.sessions.find((item) => item.status === 'booked' && item.startsAt > new Date().toISOString());
   byId('candidate-services-summary').textContent = 'Permission (self-declared): ' + (data.permission.type || 'not given')
     + (days === null ? '' : ', ' + days + ' days left') + '. ' + (next ? 'Next session: ' + dateLabel(next.startsAt) + '.' : 'No session booked.');
-  byId('candidate-weekly').href = '/api/staff/candidates/' + encodeURIComponent(candidateId) + '/weekly';
+  byId('candidate-weekly').href = '/api/staff/candidates/' + encodeURIComponent(candidateId) + '/weekly'; byId('candidate-weekly').hidden = false;
   showList(byId('candidate-deliverables'), data.deliverables.map((item) =>
     node('li', item.label + ': ' + states[item.status] + (item.note ? ' · ' + item.note : '') + (item.fileUrl ? ' · ' + item.fileUrl : ''))), 'No services yet.');
   showList(byId('candidate-progress'), data.applications.map((item) =>
