@@ -4,9 +4,10 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><meta name="theme-color" content="#fffdf7">
 <title>GradHarbour operations</title><link rel="icon" href="logo.png"><script src="theme.js"></script>
-<link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css">
+<link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css">
 <script type="module" src="staff.js"></script>
 <script type="module" src="application-operations.js"></script>
+<script type="module" src="staff-services.js"></script>
 </head>
 <body class="portal-page">
 <a class="skip-link" href="#main">Skip to content</a>
@@ -27,7 +28,7 @@
 <p id="staff-loading" class="portal-feedback" role="status">Checking workspace access…</p>
 <div id="staff-workspace" hidden>
 <nav class="portal-nav" aria-label="Operations sections">
-  <a href="#enquiries">Website messages</a><a href="#leads" data-owner-only hidden>Fit check leads</a><a href="#access" data-owner-only hidden>Access</a>
+  <a href="#enquiries">Website messages</a><a href="#leads" data-owner-only hidden>Fit check leads</a><a href="#customer-progress" data-owner-only hidden>Customer progress</a><a href="#access" data-owner-only hidden>Access</a>
   <a href="#candidates" data-owner-only hidden>Candidates</a><a href="#inbox" data-owner-only hidden>Support inbox</a><a href="#activity" data-owner-only hidden>Activity</a>
 </nav>
 <section class="portal-panel" id="access" data-owner-only hidden>
@@ -63,6 +64,22 @@
     </div>
     <div class="portal-item"><h3>Shortlist</h3><p>After the candidate approves the role, record the submission once it’s confirmed.</p>
     <p id="record-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p><ul id="staff-matches" class="portal-list"></ul></div>
+    <div class="portal-item" id="candidate-services"><h3>Services and progress</h3>
+      <p id="candidate-services-summary"></p>
+      <p><a id="candidate-weekly" href="#" target="_blank" rel="noopener">Open weekly summary</a></p>
+      <h4>CV and LinkedIn work</h4>
+      <form class="portal-form" id="deliverable-form">
+        <div class="fields-2">
+          <label>Service<select name="service"><option value="cv">CV Rewrite</option><option value="linkedin">LinkedIn Profile Optimisation</option><option value="cover-letter">Cover letter</option><option value="interview">Mock interview</option></select></label>
+          <label>Status<select name="status"><option value="not_started">Not started</option><option value="in_progress">In progress</option><option value="delivered">Delivered</option></select></label>
+        </div>
+        <label>Note (visible to the customer)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
+        <label>File link (https, optional)<input name="fileUrl" type="url" maxlength="500" placeholder="https://"></label>
+        <button class="button primary" type="submit">Save service status</button><p class="portal-feedback" id="deliverable-feedback" role="status" hidden></p>
+      </form>
+      <ul id="candidate-deliverables" class="portal-list"></ul>
+      <h4>Applications with keyword match</h4><ul id="candidate-progress" class="portal-list"></ul>
+    </div>
     <div class="portal-item"><h3>Applications</h3><ul id="staff-applications" class="portal-list"></ul><button class="button secondary" id="more-staff-applications" type="button" hidden>Load older applications</button></div>
   </div>
 </section>
@@ -86,6 +103,16 @@
   <p id="enquiry-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="staff-enquiries" class="portal-list"></ul>
   <button class="button secondary" id="more-enquiries" type="button" hidden>Load older messages</button>
+</section>
+<section class="portal-panel" id="customer-progress" data-owner-only hidden>
+  <h2>Customer progress</h2><p>Who is behind and what needs doing today. Permission dates are as the customer told us.</p>
+  <button class="button secondary" id="refresh-progress" type="button">Refresh progress</button>
+  <p id="progress-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <h3>Today</h3><ul id="founder-actions" class="portal-list"></ul>
+  <h3>Customers</h3>
+  <div class="gh-table-scroll"><table class="gh-founder-table">
+    <thead><tr><th scope="col">Customer</th><th scope="col">This week</th><th scope="col">Keyword match</th><th scope="col">Permission</th><th scope="col">Behind</th></tr></thead>
+    <tbody id="founder-customers"></tbody></table></div>
 </section>
 <section class="portal-panel" id="leads" data-owner-only hidden>
   <h2>Fit check leads</h2><p>Newest first. Permission details are as the person told us. Each lead also appears in Website messages.</p>
