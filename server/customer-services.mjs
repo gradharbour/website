@@ -241,6 +241,55 @@ async function founderProgress(db) {
   return json({ today, customers: rows, behind: rows.filter((row) => row.behind.length).length, actions });
 }
 
+// Founder command centre: totals, the application pipeline across customers, this week's bookings and the weekly mail run.
+// Read-only and reached only through the primary-owner check in worker.mjs.
+async function founderOverview(db) {
+  const today = todayInDublin();
+  const day = Date.parse(today + 'T00:00:00Z');
+  const since = (days) => new Date(day - days * 86400000).toISOString();
+  const sinceDay = (days) => since(days).slice(0, 10);
+  const weekEnd = new Date(day + 8 * 86400000).toISOString();
+  const [applied, outcomes, replies, customers, leads, calls, pipeline, bookings, weekly] = await Promise.all([
+    stmt(db, `SELECT
+        (SELECT COUNT(*) FROM applications WHERE created_at >= ?1) + (SELECT COUNT(*) FROM delegated_work WHERE state = 'emailed' AND delivery_day >= ?4) AS today,
+        (SELECT COUNT(*) FROM applications WHERE created_at >= ?2) + (SELECT COUNT(*) FROM delegated_work WHERE state = 'emailed' AND delivery_day >= ?5) AS week,
+        (SELECT COUNT(*) FROM applications WHERE created_at >= ?3) + (SELECT COUNT(*) FROM delegated_work WHERE state = 'emailed' AND delivery_day >= ?6) AS month`,
+      since(0), since(6), since(29), sinceDay(0), sinceDay(6), sinceDay(29)).first(),
+    stmt(db, `SELECT SUM(CASE WHEN first_interview_at >= ?1 THEN 1 ELSE 0 END) AS interviews,
+        SUM(CASE WHEN first_offer_at >= ?1 THEN 1 ELSE 0 END) AS offers FROM applications`, since(29)).first(),
+    stmt(db, "SELECT COUNT(DISTINCT work_id) AS total FROM job_mail_events WHERE category = 'recruiter-reply' AND received_at >= ?", since(29)).first(),
+    stmt(db, 'SELECT COUNT(DISTINCT candidate_id) AS total FROM matches WHERE created_at >= ?', since(29)).first(),
+    stmt(db, 'SELECT COUNT(*) AS total FROM funnel_leads WHERE created_at >= ?', since(6)).first(),
+    stmt(db, "SELECT COUNT(*) AS total FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at < ?",
+      dublinToUtc(today, 0, 0).toISOString(), dublinToUtc(today, 23, 59).toISOString()).first(),
+    all(stmt(db, `SELECT a.id, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
+        m.company, m.role, c.id AS candidateId, c.email FROM applications a JOIN matches m ON m.id = a.match_id
+        JOIN candidates c ON c.id = m.candidate_id ORDER BY a.updated_at DESC LIMIT 200`)),
+    all(stmt(db, `SELECT id, kind, name, email, starts_at AS startsAt, status FROM intro_calls
+        WHERE starts_at >= ? AND starts_at < ? ORDER BY starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd)),
+    stmt(db, "SELECT MAX(sent_at) AS lastSent, SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending FROM service_mail WHERE kind LIKE 'week%'").first(),
+  ]);
+  const month = applied?.month || 0;
+  return json({
+    today,
+    totals: {
+      activeCustomers: customers?.total || 0,
+      applicationsToday: applied?.today || 0,
+      applicationsWeek: applied?.week || 0,
+      applicationsMonth: month,
+      replies: replies?.total || 0,
+      replyRate: month ? Math.round(((replies?.total || 0) / month) * 100) : null,
+      interviews: outcomes?.interviews || 0,
+      offers: outcomes?.offers || 0,
+      newLeads: leads?.total || 0,
+      callsToday: calls?.total || 0,
+    },
+    pipeline,
+    bookings,
+    weekly: { lastSent: weekly?.lastSent || null, pending: weekly?.pending || 0 },
+  });
+}
+
 async function customerServicesRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
@@ -260,6 +309,7 @@ async function staffServicesRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
   if (pathname === '/api/staff/progress' && method === 'GET') return founderProgress(env.DB);
+  if (pathname === '/api/staff/overview' && method === 'GET') return founderOverview(env.DB);
   const match = pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/(progress|deliverables|weekly)$/);
   if (!match) return null;
   const id = decodePath(match[1]);
