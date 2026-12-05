@@ -11,10 +11,12 @@
   <link rel="stylesheet" href="/hirebridge.css">
   <link rel="stylesheet" href="/portal.css">
   <link rel="stylesheet" href="/customer-dashboard.css">
+  <link rel="stylesheet" href="/funnel.css">
   <script defer src="/cv-score.js"></script>
   <script type="module" src="/portal.js"></script>
   <script type="module" src="/application-service.js"></script>
   <script type="module" src="/customer-cv-keywords.js"></script>
+<script type="module" src="/customer-services.js"></script>
 </head>
 <body class="portal-page customer-page">
 <a class="skip-link" href="#main">Skip to content</a>
@@ -53,7 +55,8 @@
         <a href="#matches">Job shortlist</a>
         <a href="#cv">My CVs</a>
         <a href="#profile">Profile</a>
-        <a href="#reports">Weekly report</a>
+        <a href="#services">My services</a>
+<a href="#reports">Weekly report</a>
         <a href="#support">Support</a>
       </nav>
       <div class="customer-account" aria-label="Signed-in account">
@@ -285,6 +288,46 @@
         </form>
         </section>
       </section>
+      <section id="services" data-view hidden aria-labelledby="services-title">
+        <h1 id="services-title" tabindex="-1">My services</h1>
+        <p class="customer-intro">Where each application stands, what we are preparing for you, and your 1-on-1 sessions.</p>
+        <p class="portal-feedback" id="services-feedback" role="status" hidden></p>
+        <section class="portal-panel" aria-labelledby="progress-title">
+          <h2 id="progress-title">Application progress</h2>
+          <p>The keyword match counts how many of the employer's listed requirements appear in the CV we tailored for that job. It is a guide, not a prediction.</p>
+          <ol class="gh-progress-list" id="progress-list"></ol>
+        </section>
+        <section class="portal-panel" aria-labelledby="deliverables-title">
+          <h2 id="deliverables-title">CV and LinkedIn work</h2>
+          <ul class="gh-deliverables" id="deliverables-list"></ul>
+        </section>
+        <section class="portal-panel" aria-labelledby="permission-title">
+          <h2 id="permission-title">Your permission dates</h2>
+          <p>Tell us your permission type and end date so we can plan your search around it. We record what you tell us. We do not check it or advise on it.</p>
+          <p id="permission-days" class="gh-permission-days" hidden></p>
+          <form id="permission-form" class="portal-form">
+            <div class="fields-2">
+              <label>Permission type<select name="permissionType"><option value="">Prefer not to say</option><option>Stamp 2</option><option>Stamp 1G</option><option>Stamp 1</option><option>Stamp 4</option><option>Student visa (UK)</option><option>Graduate Route</option><option>Skilled Worker</option><option>Citizen or settled</option><option>Not sure</option></select></label>
+              <label>Permission end date<input name="permissionEnd" type="date"></label>
+            </div>
+            <button type="submit" class="button primary">Save permission dates</button>
+            <p id="permission-feedback" class="portal-feedback" role="status" hidden></p>
+          </form>
+          <p class="gh-small">General information only. For your own position, check the official sources: <a href="https://www.irishimmigration.ie/" target="_blank" rel="noopener noreferrer">Irish Immigration Service</a> (Ireland) or <a href="https://www.gov.uk/browse/visas-immigration" target="_blank" rel="noopener noreferrer">GOV.UK visas and immigration</a> (UK).</p>
+        </section>
+        <section class="portal-panel" aria-labelledby="session-title">
+          <h2 id="session-title">Book a 1-on-1 session</h2>
+          <p>30 minutes with the GradHarbour team, Monday to Friday, 10:00 to 18:00 Irish time.</p>
+          <ul class="gh-session-list" id="session-list"></ul>
+          <form id="session-form" class="portal-form">
+            <fieldset><legend>Day</legend><div class="gh-slot-grid" id="session-days"></div></fieldset>
+            <fieldset><legend>Time (Irish time)</legend><div class="gh-slot-grid" id="session-times"></div></fieldset>
+            <label>Anything you want to cover (optional)<textarea name="note" maxlength="500" rows="2"></textarea></label>
+            <button type="submit" class="button primary">Book this session</button>
+            <p id="session-feedback" class="portal-feedback" role="status" hidden></p>
+          </form>
+        </section>
+      </section>
       <section id="reports" data-view hidden aria-labelledby="reports-title">
         <h1 id="reports-title" tabindex="-1">Weekly report</h1>
         <p class="customer-intro">See what GradHarbour recorded in the week you select.</p>
@@ -296,6 +339,7 @@
           <p class="portal-feedback" id="report-feedback" role="status" hidden></p>
           <h2 id="report-period"></h2>
           <dl class="portal-metrics compact-metrics report-metrics" id="report-counts"></dl>
+          <p><a href="/api/report/weekly" target="_blank" rel="noopener">Open this week's summary with next steps</a></p>
         </div>
       </section>
       <section id="support" data-view hidden aria-labelledby="support-title">

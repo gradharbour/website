@@ -28,3 +28,16 @@
 .gh-price { font-size: 1.6rem; font-weight: 700; }
 .gh-price small { display: block; font-size: 0.8rem; font-weight: 400; color: var(--error); }
 .gh-quiz-cta { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; justify-content: space-between; padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--canvas); }
+
+/* Customer services and founder progress views */
+.gh-progress-list, .gh-deliverables, .gh-session-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.gh-progress-list > li, .gh-deliverables > li { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--surface); }
+.gh-timeline { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 8px 0 0; padding: 0; }
+.gh-timeline li { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: .875rem; color: var(--muted); }
+.gh-timeline li.is-current { border-color: var(--action); color: var(--ink); font-weight: 600; }
+.gh-state { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: .875rem; border: 1px solid var(--control-line); }
+.gh-permission-days { font-weight: 600; }
+.gh-small { font-size: .875rem; color: var(--muted); }
+.gh-founder-table { width: 100%; border-collapse: collapse; font-size: .9375rem; }
+.gh-founder-table th, .gh-founder-table td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.gh-table-scroll { overflow-x: auto; }
