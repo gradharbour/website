@@ -153,6 +153,23 @@ await call('/api/staff/contact', { headers: alice }, 403);
 assert.equal((await request('/staff.html', { headers: alice })).status, 403);
 assert.equal((await request('/staff.html')).status, 303);
 
+// GRADHARBOUR_OWNER_EMAIL can list several owners. Each has full access, none can be given a team role,
+// and owners never appear in the team list. Removing an email from the setting ends its owner access.
+env.GRADHARBOUR_OWNER_EMAIL = 'owner@example.com, Second.Owner@example.com';
+const secondOwner = as('second', 'second.owner@example.com');
+const second = await session(secondOwner);
+assert.equal(second.role, 'owner');
+assert.deepEqual([...second.can].sort(), ['audit', 'bookings', 'delete', 'ops', 'service', 'service-control', 'team']);
+assert.equal((await session(owner)).role, 'owner');
+await call('/api/staff/overview', { headers: secondOwner });
+await grant('second.owner@example.com', 'admin', true, owner, 422);
+await grant('owner@example.com', 'admin', true, secondOwner, 422);
+const team = (await call('/api/staff/access', { headers: secondOwner })).members.map((member) => member.email);
+assert.ok(!team.includes('owner@example.com') && !team.includes('second.owner@example.com'));
+env.GRADHARBOUR_OWNER_EMAIL = 'owner@example.com';
+assert.equal((await session(secondOwner)).role, null);
+await call('/api/staff/overview', { headers: secondOwner }, 403);
+
 // The database refuses roles the app does not know.
 assert.throws(() => sql.prepare("INSERT INTO booking_access (email, enabled, role, updated_at) VALUES ('y@example.com', 1, 'owner', '2026-01-01T00:00:00.000Z')").run());
 console.log('staff roles: all checks passed');

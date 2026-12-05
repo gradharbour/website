@@ -58,9 +58,18 @@ function getUser(request, env) {
   return accountIdentity(env,id,email,name);
 }
 
+// GRADHARBOUR_OWNER_EMAIL holds one owner email or several separated by commas. Every listed owner has full access.
+function ownerEmails(env) {
+  return String(env.GRADHARBOUR_OWNER_EMAIL ?? '').split(',').map((email) => cleanEmail(email)).filter(Boolean);
+}
+
+function isOwnerEmail(env, email) {
+  return Boolean(email) && ownerEmails(env).includes(email);
+}
+
 function accountIdentity(env,id,email,name) {
   const retired = isRetiredOperator(env, email);
-  const isOwner = !retired && cleanEmail(env.GRADHARBOUR_OWNER_EMAIL) === email;
+  const isOwner = !retired && isOwnerEmail(env, email);
   const pilots = String(env.GRADHARBOUR_PILOT_EMAILS ?? '').split(',').map(cleanEmail);
   return { id, email, name, isOwner, canUsePilot: !retired && (isOwner || pilots.includes(email)) };
 }

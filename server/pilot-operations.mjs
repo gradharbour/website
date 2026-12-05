@@ -104,7 +104,7 @@ async function pilotFounderRecipients(env,company,setting='GRADHARBOUR_INTERVIEW
   const verified=[];
   for(const email of candidates) {
     if(isRetiredOperator(env,email)) continue;
-    if(email===cleanEmail(env.GRADHARBOUR_OWNER_EMAIL)) {verified.push(email);continue;}
+    if(isOwnerEmail(env,email)) {verified.push(email);continue;}
     const grant=await stmt(env.DB,'SELECT enabled FROM booking_access WHERE email=?',email).first();
     if(grant ? grant.enabled===1 : legacyBookingAccounts(env).includes(email)) verified.push(email);
   }

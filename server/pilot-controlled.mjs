@@ -13,7 +13,7 @@ function controlledPilot(env) {
     const mailbox=cleanEmail(raw.mailbox);
     const recruiter=cleanEmail(raw.recruiter);
     if(!candidate || !mailbox || recruiter!==CONTROLLED_PILOT_INBOX ||
-      new Set([candidate,mailbox,recruiter]).size!==3 || [candidate,mailbox].includes(cleanEmail(env.GRADHARBOUR_OWNER_EMAIL))) return null;
+      new Set([candidate,mailbox,recruiter]).size!==3 || [candidate,mailbox].some((email)=>isOwnerEmail(env,email))) return null;
     const employer=field(raw.employer,'Public board employer',120,true);
     return {candidate,mailbox,recruiter,board:raw.board.toLowerCase(),jobId:raw.jobId,employer,company:CONTROLLED_PILOT_INBOX,
       companyMail:env.GRADHARBOUR_PILOT_COMPANY_MAIL==='true'};

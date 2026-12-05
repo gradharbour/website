@@ -7,7 +7,7 @@ function legacyBookingAccounts(env) {
   return String(env.HIREBRIDGE_STAFF_EMAILS ?? '').split(',').map(cleanEmail).filter(Boolean);
 }
 
-// Operations roles. The primary owner comes from GRADHARBOUR_OWNER_EMAIL and is never changed here.
+// Operations roles. Owners come from GRADHARBOUR_OWNER_EMAIL (one email, or several separated by commas) and are never changed here.
 // The owner grants each teammate one role, stored in booking_access (the table is older than the admin role):
 //   admin    : the whole operations dashboard, except team access, permanent deletion and engine switches
 //   bookings : website messages and booking enquiries, plus engine status
@@ -47,6 +47,7 @@ async function listStaffAccess(env, owner) {
   const rows = await all(stmt(env.DB, 'SELECT email, enabled, role, granted_by AS grantedBy, updated_at AS updatedAt FROM booking_access'));
   for (const row of rows) members.set(row.email, { email: row.email, role: row.role, enabled: row.enabled === 1, source: 'team', grantedBy: row.grantedBy, updatedAt: row.updatedAt });
   members.delete(owner.email);
+  for (const email of ownerEmails(env)) members.delete(email);
   return json({ roles: STAFF_ROLES, members: [...members.values()].filter((member) => !isRetiredOperator(env, member.email))
     .sort((first, second) => Number(second.enabled) - Number(first.enabled) || first.email.localeCompare(second.email)) });
 }
@@ -61,7 +62,7 @@ async function updateStaffAccess(request, env, owner) {
     fail(422, 'Enter a valid email address and choose an access action.');
   }
   if (!STAFF_ROLES.includes(role)) fail(422, 'Choose Admin or Bookings.');
-  if (email === owner.email || email === cleanEmail(env.GRADHARBOUR_OWNER_EMAIL) || isRetiredOperator(env, email)) {
+  if (email === owner.email || isOwnerEmail(env, email) || isRetiredOperator(env, email)) {
     fail(422, 'Access for this account is managed through the site settings.');
   }
   const db = env.DB;
