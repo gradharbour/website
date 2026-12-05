@@ -70,3 +70,25 @@ if (top) {
   addEventListener('scroll', paint, { passive: true });
   paint();
 }
+
+// ---------- Hover pill: a soft highlight glides to the tab under the mouse (Apple-style nav) ----------
+document.querySelectorAll('.c-tabs').forEach((list) => {
+  const ghost = document.createElement('span');
+  ghost.className = 'c-tab-ghost';
+  ghost.setAttribute('aria-hidden', 'true');
+  list.prepend(ghost);
+  let shown = false;
+  list.addEventListener('pointerover', (event) => {
+    if (!finePointer.matches || event.pointerType !== 'mouse') return;
+    const tab = event.target instanceof Element ? event.target.closest('.c-tabs > a') : null;
+    if (!tab || tab.hasAttribute('aria-current')) { ghost.classList.remove('is-on'); shown = false; return; }
+    ghost.style.width = tab.offsetWidth + 'px';
+    ghost.style.height = tab.offsetHeight + 'px';
+    ghost.style.transform = `translate(${tab.offsetLeft}px, ${tab.offsetTop}px)`;
+    // Appear in place the first time, glide after that.
+    ghost.classList.toggle('is-gliding', shown && !calm.matches);
+    ghost.classList.add('is-on');
+    shown = true;
+  });
+  list.addEventListener('pointerleave', () => { ghost.classList.remove('is-on'); shown = false; });
+});

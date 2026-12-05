@@ -368,3 +368,52 @@ body.customer-page:not(.c-in) .c-icons { display: none; }
   body.customer-page .c-top .wordmark { padding-right: 14px; font-size: 16px; }
   body.customer-page .c-top .wordmark img { width: 30px; height: 30px; }
 }
+
+/* Overview tabs (5 Dec 2026): compact application rows, glass history rows, Progress tab (pipeline + weekly chart + CV match). */
+.customer-page #explore-apps .d-rows, .customer-page .c-hist { display: grid; gap: 6px; }
+.customer-page .c-app, .customer-page .c-hist > li { border: 1px solid var(--p-glass-edge); border-radius: 14px; background: linear-gradient(180deg, var(--p-glass-top), var(--p-glass-bottom)); box-shadow: var(--p-glass-hl); }
+.customer-page .c-app + .c-app, .customer-page .c-hist > li + li { border-top: 1px solid var(--p-glass-edge); }
+.customer-page .c-app > .d-row-main { align-items: center; padding: 12px 14px; margin: 0; border-radius: inherit; }
+.customer-page .c-app h3 { font-size: 15px; letter-spacing: -.01em; }
+.customer-page .c-app p { font-size: 13px; }
+.customer-page .c-app-end { display: flex; align-items: center; gap: 10px; flex: none; }
+.customer-page .c-match { display: inline-flex; align-items: baseline; padding: 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--d-good, #1d7a5f) 10%, transparent); color: var(--ink); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.customer-page .c-match small { color: var(--d-ink-2, var(--muted)); font-weight: 500; font-size: 12px; }
+.customer-page .c-hist > li { padding: 10px 14px; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .customer-page :is(.c-app, .c-hist > li) { transition: transform .2s var(--ease, ease-out), box-shadow .2s; }
+  .customer-page :is(.c-app, .c-hist > li):hover { transform: translateY(-1px); box-shadow: var(--p-glass-hl), 0 10px 22px -16px rgb(10 51 44 / .45); }
+}
+.customer-page .c-filters .c-filter { border: 1px solid var(--p-glass-edge); }
+
+/* Progress tab */
+.customer-page .c-progress { align-items: stretch; }
+.customer-page .c-progress > .c-stack { display: grid; gap: 16px; align-content: start; }
+.customer-page .d-chart .bar { fill: color-mix(in srgb, var(--d-accent, #1d7a5f) 35%, transparent); }
+.customer-page .d-chart .bar.is-current { fill: var(--d-accent, #1d7a5f); filter: drop-shadow(0 4px 8px color-mix(in srgb, var(--d-accent, #1d7a5f) 45%, transparent)); }
+.customer-page .d-chart text { font-size: 10.5px; }
+.customer-page .d-chart-summary { font-size: 13px; }
+.customer-page .c-progress .d-kpi { min-height: 0; }
+@media (max-width: 600px) {
+  .customer-page .c-app > .d-row-main { flex-wrap: wrap; row-gap: 8px; }
+  .customer-page .c-app-end { width: 100%; justify-content: flex-start; }
+}
+.customer-page .d-rows > li.c-app { padding: 0; }
+.customer-page .c-app > .d-row-main { padding: 10px 14px; }
+.customer-page .c-match { gap: 3px; }
+.customer-page .d-chart text { font-size: 9px; }
+.customer-page .d-chart .val { font-size: 10px; }
+
+/* Apple-style nav touches: gliding hover pill, press scale, compact bar on scroll */
+body.customer-page .c-tabs > .c-tab-ghost { position: absolute; top: 0; left: 0; z-index: 0; border-radius: 999px; background: var(--hover-surface); opacity: 0; pointer-events: none; transition: opacity .18s ease; }
+body.customer-page .c-tabs > .c-tab-ghost.is-on { opacity: 1; }
+body.customer-page .c-tabs > .c-tab-ghost.is-gliding { transition: opacity .18s ease, transform .32s cubic-bezier(.3, 1.2, .5, 1), width .32s ease; }
+@media (hover: hover) and (pointer: fine) { body.customer-page .c-tabs.has-ink > a:not([aria-current]):hover { background: transparent; } }
+body.customer-page .c-tabs > a { position: relative; z-index: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  body.customer-page .c-tabs > a:active, .customer-page .c-icon-btn:active, body.customer-page .c-top .wordmark:active { transform: scale(.95); transition: transform .12s ease; }
+  body.customer-page .c-top-row { transition: min-height .3s ease, padding .3s ease; }
+}
+body.customer-page .c-top.is-scrolled .c-top-row { min-height: 68px; }
+body.customer-page .c-top.is-scrolled :is(.c-tabs, .wordmark, .c-icons, .c-user) { box-shadow: var(--p-glass-hl), 0 10px 30px -14px rgb(10 40 34 / .35); }
+@media (max-width: 600px) { body.customer-page .c-tabs > .c-tab-ghost { display: none; } }

@@ -1,4 +1,4 @@
-// Customer dashboard overview: this week in one sentence, what needs approval, KPI tiles, the stage funnel,
+// Customer dashboard overview: this week in one sentence, what needs approval, KPI tiles, progress (pipeline and weekly chart),
 // eight weeks of activity, each application with its timeline and CV, services, the weekly report and contact.
 // Reads only the signed-in customer's own routes. Phone first.
 import { api, byId, node, dateLabel } from '/portal-shared.js';
@@ -281,21 +281,7 @@ function render({ progress, matches, applications, report, profile, site, animat
         apps.filter((item) => Number.isFinite(item.atsScore)).sort((a, b) => b.atsScore - a.atsScore).map((item) => ({ item, at: Date.parse(item.timeline.at(-1)?.date), extra: item.atsScore + '% match' })),
         'The share of the employer’s listed requirements found in the CV the team tailored for that job.', '') });
 
-  // 4. Trends: the stage funnel and eight weeks. Each step and bar explains itself and filters the application list.
-  const funnelCounts = ORDER.map((stage) => [stage, reached(stage)]);
-  const top = Math.max(1, funnelCounts[0][1]);
-  const funnel = block('funnel-title', 'Where your applications are', 'All time',
-    apps.length ? el('ol', { class: 'd-funnel' }, funnelCounts.map(([stage, count], index) => {
-      const prev = index ? funnelCounts[index - 1][1] : null;
-      const share = prev ? Math.round((count / prev) * 100) : null;
-      const label = STAGE[stage][0];
-      const step = el('li', { class: stage === 'submitted' ? 'is-key' : null, 'data-tip': label + ': ' + plural(count, 'application') + (share != null ? ' · ' + share + '% of ' + STAGE[ORDER[index - 1]][0].toLowerCase() : '') + '. All time.' },
-        el('span', { text: label }),
-        el('span', { class: 'd-bar', 'aria-hidden': 'true' }, el('span', { style: 'width:' + Math.round((count / top) * 100) + '%' })),
-        el('b', { text: count }));
-      return clickable(step, () => pick(label, (item) => reachedIndex(item) >= index), 'Show applications that reached ' + label.toLowerCase() + ': ' + count);
-    })) : empty('No applications yet'));
-
+  // 4. Progress: eight weeks of submissions. Each bar explains itself and filters the application list.
   const activity = block('activity-title', 'Applications per week', 'Last 8 weeks',
     weekChart(weeks, (week) => pick('Week of ' + dateLabel(new Date(week.from)), (item) => inRange(item, week.from, week.from + 7 * DAY))));
 
@@ -355,11 +341,11 @@ function render({ progress, matches, applications, report, profile, site, animat
   const PANELS = [
     ['recent', 'Recent', el('div', { class: 'c-stack' }, changes, historyCard(apps))],
     ['apps', 'Applications', list],
-    ['pipeline', 'Pipeline', el('div', { class: 'c-two' }, period, matchKpi)],
-    ['trends', 'Trends', el('div', { class: 'c-two' }, funnel, activity)],
+    ['progress', 'Progress', el('div', { class: 'c-two c-progress' }, period, el('div', { class: 'c-stack' }, activity, matchKpi))],
     ['services', 'Services', el('div', { class: 'c-two' }, services, el('div', { class: 'c-stack' }, weekly, contact))],
   ];
   let tab = sessionStorage.getItem('gh-explore') || 'recent';
+  if (tab === 'pipeline' || tab === 'trends') tab = 'progress';
   if (!PANELS.some(([key]) => key === tab)) tab = 'recent';
   const tabButtons = PANELS.map(([key, label]) => el('button', { type: 'button', role: 'tab', id: 'explore-tab-' + key, 'aria-controls': 'explore-' + key, class: 'c-seg-tab', 'data-key': key, text: label }));
   const panels = PANELS.map(([key, , body]) => el('div', { class: 'c-tabpanel', role: 'tabpanel', id: 'explore-' + key, 'aria-labelledby': 'explore-tab-' + key, tabindex: '0' }, body));
@@ -602,7 +588,7 @@ function weekChart(weeks, onPick) {
     if (onPick) clickable(hit, () => onPick(week), text + '. Show them');
   });
   return el('figure', { style: 'margin:0' }, svg,
-    el('figcaption', { class: 'd-chart-summary', text: total ? plural(total, 'application') + ' in 8 weeks. Busiest week: ' + dateLabel(new Date(best.from)) + ' with ' + best.count + '. This week so far: ' + weeks.at(-1).count + '.' : 'No applications in the last 8 weeks yet.' }));
+    el('figcaption', { class: 'd-chart-summary', text: total ? plural(total, 'application') + ' in 8 weeks · busiest: week of ' + dateLabel(new Date(best.from)) + ' (' + best.count + ')' : 'No applications in the last 8 weeks yet.' }));
 }
 
 // Undo toast: a decision or booking waits a few seconds before it is sent, so a mis-tap costs nothing.
@@ -758,23 +744,14 @@ function whyTable(item, profile) {
 }
 
 function applicationRow(item) {
-  const record = detail?.byMatch.get(item.id), profile = detail?.profile;
   const stage = item.stage;
   const last = item.timeline.at(-1);
-  const drawer = el('details', { class: 'd-drawer' }, el('summary', { text: 'Why this job, timeline and CV' }),
-    el('div', { class: 'd-drawer-body' },
-      whyTable(item, profile),
-      el('ol', { class: 'd-timeline', 'aria-label': 'Timeline for ' + item.role }, item.timeline.map((step) => el('li', {}, el('span', { text: STAGE[step.stage]?.[0] || step.stage }), time(step.date)))),
-      stage === 'shortlisted' ? el('p', {}, el('a', { class: 'd-link', href: '#approve-title', text: 'Approve or skip this role above' })) : null,
-      el('div', { class: 'd-actions' },
-        record?.cvVersionId ? el('a', { class: 'button secondary', href: '/api/cv/' + encodeURIComponent(record.cvVersionId), text: 'Download tailored CV' }) : el('span', { class: 'd-sub', text: 'No tailored CV for this role yet' }),
-        record?.url && /^https:\/\//.test(record.url) ? el('a', { class: 'd-link', href: record.url, target: '_blank', rel: 'noopener noreferrer', text: 'Job advert' }) : null)));
-  return el('li', {},
+  return el('li', { class: 'c-app' },
     clickable(el('div', { class: 'd-row-main' },
-      el('div', {}, el('h3', { text: item.role }), el('p', {}, item.company + (item.location ? ' · ' + item.location : '') + ' · ', last ? time(last.date) : '')),
-      chip(stage)), () => appSheet(item), 'Open ' + item.role + ' at ' + item.company + ', ' + (STAGE[stage]?.[0] || stage)),
-    Number.isFinite(item.atsScore) ? el('p', { class: 'd-score', tabindex: '0', 'data-tip': 'Keyword match on the CV tailored for this job' }, el('span', { text: item.atsScore + '%' }), el('small', { text: 'CV match' })) : null,
-    drawer);
+      el('div', {}, el('h3', { text: item.role }), el('p', {}, [item.company, item.location].filter(Boolean).join(' · ') + (last ? ' · ' : ''), last ? time(last.date) : '')),
+      el('div', { class: 'c-app-end' },
+        Number.isFinite(item.atsScore) ? el('span', { class: 'c-match', 'data-tip': 'Keyword match on the CV tailored for this job' }, item.atsScore + '%', el('small', { text: ' match' })) : null,
+        chip(stage))), () => appSheet(item), 'Open ' + item.role + ' at ' + item.company + ', ' + (STAGE[stage]?.[0] || stage) + '. Why this job, timeline and CV'));
 }
 
 function servicesCard(progress) {
