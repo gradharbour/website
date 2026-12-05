@@ -305,8 +305,9 @@ async function staffLeads(db, query) {
       l.permission_end AS permissionEnd, l.graduation_date AS graduationDate, l.target_role AS targetRole,
       l.blocker, l.recommended_service AS recommendedService, l.score, l.marketing_opt_in AS marketingOptIn,
       l.utm_source AS utmSource, l.utm_medium AS utmMedium, l.utm_campaign AS utmCampaign, l.landing_page AS landingPage,
-      l.status, l.created_at AS createdAt,
-      (SELECT starts_at FROM intro_calls c WHERE c.lead_id = l.id AND c.status = 'booked' ORDER BY starts_at LIMIT 1) AS callAt
+      l.status, l.created_at AS createdAt, l.source, l.cv_score AS cvScore, l.quote_sent_at AS quoteSentAt,
+      (SELECT starts_at FROM intro_calls c WHERE c.lead_id = l.id AND c.status = 'booked' ORDER BY starts_at LIMIT 1) AS callAt,
+      (SELECT id || ' ' || status || ' ' || starts_at FROM intro_calls c WHERE c.lead_id = l.id ORDER BY starts_at DESC LIMIT 1) AS lastCall
     FROM funnel_leads l ORDER BY l.created_at DESC, l.id LIMIT ? OFFSET ?`, size + 1, offset));
   return json({ leads: rows.slice(0, size), nextOffset: rows.length > size ? offset + size : null });
 }

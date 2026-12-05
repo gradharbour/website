@@ -54,6 +54,8 @@ async function api(request, env, url) {
   if (pathname === '/api/signup') return earlyAccess(request, env);
   if (pathname === '/api/contact' || pathname === '/api/book') return publicContact(request, env, pathname === '/api/book');
   if (pathname === '/api/fit-check') return saveFunnelLead(request, env);
+  if (pathname === '/api/cv-check-lead') return saveCvCheckLead(request, env);
+  if (pathname === '/api/funnel-event') return recordFunnelEvent(request, env);
   if (pathname === '/api/intro-call/slots') return introCallSlots(request, env);
   if (pathname === '/api/intro-call') return bookIntroCall(request, env);
   if (pathname === '/api/background/health') return pilotHealthRoute(request,env);

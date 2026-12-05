@@ -29,3 +29,4 @@ jobs:
           node server/check-application-service.mjs
           node server/check-funnel.mjs
           node server/check-customer-services.mjs
+          node server/check-funnel-growth.mjs
