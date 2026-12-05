@@ -547,6 +547,7 @@ async function init() {
   refreshEnquiries();
   if (!isOwner) return;
   document.querySelectorAll('[data-owner-only]').forEach((section) => { section.hidden = false; });
+  loadLeads().catch((error) => tell(leadFeedback, error.message, true));
   renderBookingAccess().catch((error) => tell(accessFeedback, error.message, true));
   refreshAudit();
   loadInbox();
@@ -601,4 +602,50 @@ candidateSearch.addEventListener('submit', (event) => {
 moreCandidates.addEventListener('click', () => {
   loadCandidates(true).catch((error) => tell(candidateFeedback, error.message, true));
 });
+const leadFeedback = byId('lead-feedback');
+const leadList = byId('staff-leads');
+const moreLeads = byId('more-leads');
+const leadStates = { new: 'New', contacted: 'Contacted', call_booked: 'Call booked', converted: 'Customer', closed: 'Closed' };
+const leadBlockers = { no_replies: 'No replies', sponsorship: 'Sponsorship', resume: 'CV not getting through', no_time: 'No time', other: 'Other' };
+const leadServices = { cv: 'CV Rewrite', linkedin: 'LinkedIn Profile Optimisation', 'career-launch-package': 'Career Launch Package', 'application-support': 'Application support' };
+let leadOffset = 0;
+
+function leadItem(lead) {
+  const item = node('li', null, 'portal-item');
+  item.append(node('h3', lead.name + ' · score ' + lead.score));
+  const facts = [
+    ['Email', lead.email], ['Phone', lead.phone], ['Status', leadStates[lead.status] || lead.status],
+    ['Country', lead.country === 'IE' ? 'Ireland' : 'United Kingdom'], ['Permission (self-declared)', lead.visaType],
+    ['Permission ends', lead.permissionEnd], ['Graduation', lead.graduationDate], ['Target role', lead.targetRole],
+    ['Biggest blocker', leadBlockers[lead.blocker]], ['Suggested service', leadServices[lead.recommendedService]],
+    ['Intro call', lead.callAt ? new Date(lead.callAt).toLocaleString('en-IE', { timeZone: 'Europe/Dublin', dateStyle: 'medium', timeStyle: 'short' }) + ' Irish time' : ''],
+    ['Source', [lead.utmSource, lead.utmMedium, lead.utmCampaign].filter(Boolean).join(' / ')], ['Landing page', lead.landingPage],
+    ['Marketing emails', lead.marketingOptIn ? 'Opted in' : 'Not opted in'], ['Received', dateLabel(lead.createdAt)],
+  ];
+  for (const [label, value] of facts) if (value) item.append(node('p', label + ': ' + value));
+  const actions = node('div', null, 'portal-actions');
+  for (const [status, label] of Object.entries(leadStates)) {
+    if (status === lead.status) continue;
+    actions.append(button('Mark ' + label.toLowerCase(), async () => {
+      try {
+        await api('/api/staff/leads/' + encodeURIComponent(lead.id), { method: 'PATCH', data: { status, previousStatus: lead.status } });
+        await loadLeads();
+        tell(leadFeedback, lead.name + ' marked ' + label.toLowerCase() + '.');
+      } catch (error) { tell(leadFeedback, error.message, true); }
+    }));
+  }
+  item.append(actions);
+  return item;
+}
+
+async function loadLeads(append = false) {
+  const { leads, nextOffset } = await api('/api/staff/leads?offset=' + (append ? leadOffset : 0));
+  const rows = leads.map(leadItem);
+  if (append) leadList.append(...rows); else showList(leadList, rows, 'No fit check leads yet.');
+  leadOffset = nextOffset ?? 0;
+  moreLeads.hidden = nextOffset === null;
+}
+
+byId('refresh-leads').addEventListener('click', () => loadLeads().catch((error) => tell(leadFeedback, error.message, true)));
+moreLeads.addEventListener('click', () => loadLeads(true).catch((error) => tell(leadFeedback, error.message, true)));
 init().catch((error) => tell(isOwner ? candidateFeedback : byId('staff-loading'), error.message, true));

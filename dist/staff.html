@@ -27,7 +27,7 @@
 <p id="staff-loading" class="portal-feedback" role="status">Checking workspace access…</p>
 <div id="staff-workspace" hidden>
 <nav class="portal-nav" aria-label="Operations sections">
-  <a href="#enquiries">Website messages</a><a href="#access" data-owner-only hidden>Access</a>
+  <a href="#enquiries">Website messages</a><a href="#leads" data-owner-only hidden>Fit check leads</a><a href="#access" data-owner-only hidden>Access</a>
   <a href="#candidates" data-owner-only hidden>Candidates</a><a href="#inbox" data-owner-only hidden>Support inbox</a><a href="#activity" data-owner-only hidden>Activity</a>
 </nav>
 <section class="portal-panel" id="access" data-owner-only hidden>
@@ -86,6 +86,13 @@
   <p id="enquiry-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="staff-enquiries" class="portal-list"></ul>
   <button class="button secondary" id="more-enquiries" type="button" hidden>Load older messages</button>
+</section>
+<section class="portal-panel" id="leads" data-owner-only hidden>
+  <h2>Fit check leads</h2><p>Newest first. Permission details are as the person told us. Each lead also appears in Website messages.</p>
+  <button class="button secondary" id="refresh-leads" type="button">Refresh leads</button>
+  <p id="lead-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <ul id="staff-leads" class="portal-list"></ul>
+  <button class="button secondary" id="more-leads" type="button" hidden>Load older leads</button>
 </section>
 <section class="portal-panel" id="activity" data-owner-only hidden>
   <h2>Founder activity</h2><p>Recent changes and CV downloads by authorised staff.</p>
