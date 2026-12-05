@@ -14,6 +14,8 @@ async function candidateRoute(request, env, url, user) {
     return json({ registered: true });
   }
   if (pathname === '/api/application-service' || pathname.startsWith('/api/application-service/')) return servicePrivateRoute(request, env, url, user);
+  const serviceResponse = await customerServicesRoute(request, env, url, user);
+  if (serviceResponse) return serviceResponse;
   if (pathname === '/api/profile') {
     if (method === 'GET') return json({ profile: await getProfile(DB, user.id) });
     if (method === 'PUT') return updateProfile(request, DB, user);

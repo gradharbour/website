@@ -175,7 +175,8 @@ function serviceDocument(job, profile) {
     ...(skills.length ? ['', 'SKILLS', skills.join(', ')] : []), '', 'VERIFIED EXPERIENCE AND EDUCATION', ...facts];
   const cover = job.cover ? ['Dear Hiring Team,', '', 'I am applying for the ' + job.role + ' position at ' + job.company + '.',
     '', profile.experience, ...relevant.slice(0, 3), '', 'Thank you for considering my application.', '', 'Kind regards,', profile.name].join('\n') : '';
-  return { pdf:servicePdf(lines), cover };
+  // Keyword match of the tailored CV against the employer's listed requirements, stored with the CV version.
+  return { pdf:servicePdf(lines), cover, ats:atsScore(lines.join('\n'), atsTermsFor(job)) };
 }
 
 function servicePdf(lines) {

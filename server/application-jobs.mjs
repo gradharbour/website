@@ -79,7 +79,7 @@ async function serviceSetState(db, id, state, reason, actionUrl = null) {
 
 async function serviceSaveDocument(env, row, job, profile) {
   const db = env.DB;
-  const { pdf, cover } = serviceDocument(job, profile);
+  const { pdf, cover, ats } = serviceDocument(job, profile);
   const hash = await serviceHex(pdf);
   const coverHash=cover ? await serviceHex(new TextEncoder().encode(cover)) : null;
   const cvId = 'auto-' + row.id + '-' + row.permission_revision + '-' + hash.slice(0,16);
@@ -92,12 +92,12 @@ async function serviceSaveDocument(env, row, job, profile) {
   ]);
   await env.BUCKET.put(cvKey(cvId),pdf,{ httpMetadata:{ contentType:PDF_TYPE } });
   await batch(db, [
-    stmt(db, 'INSERT OR IGNORE INTO application_cv_versions(id,candidate_id,match_id,filename,bytes,created_at) VALUES (?,?,?,?,?,?)',
-      cvId,row.candidate_id,row.id,filename,pdf.byteLength,date),
+    stmt(db, 'INSERT OR IGNORE INTO application_cv_versions(id,candidate_id,match_id,filename,bytes,created_at,ats_score,ats_missing_json) VALUES (?,?,?,?,?,?,?,?)',
+      cvId,row.candidate_id,row.id,filename,pdf.byteLength,date,ats?.score ?? null,ats ? JSON.stringify(ats.missing) : null),
     stmt(db, 'UPDATE delegated_work SET cv_id=?,cv_hash=?,cover_text=?,cover_hash=? WHERE id=?',cvId,hash,cover,coverHash,row.id),
     stmt(db, 'DELETE FROM cv_cleanup WHERE id=?',cvId),
   ]);
-  return { cvId, hash, filename, cover, coverHash };
+  return { cvId, hash, filename, cover, coverHash, ats };
 }
 
 async function serviceRecordSubmission(db, row, result) {
@@ -364,7 +364,7 @@ async function serviceTick(request,env,url) {
       try { await jobReadReplies(env,pilot?.candidate); if(!pilot) await pilotAvailabilityReplies(env); } catch { outcomes='retry'; }
     } else outcomes='paused';
     if (switches.notifications && (jobGatewayReady(env) || pilot?.companyMail)) {
-      await jobScheduleCustomerUpdates(db,pilot?.candidate);
+      await jobScheduleCustomerUpdates(db,pilot?.candidate,env.GRADHARBOUR_WEEKLY_SUMMARY_ENABLED==='true');
       if(!pilot) await serviceDeliver(env,url.origin);
     }
     const discoveryResult=fresh?.partial?'partial':discovery;

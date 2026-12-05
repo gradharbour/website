@@ -277,6 +277,8 @@ async function staffRoute(request, env, url, user) {
     fail(405, 'Use GET or PUT to manage booking access.');
   }
   if (pathname === '/api/staff/candidates' && method === 'GET') return staffCandidates(DB, searchParams);
+  const servicesResponse = await staffServicesRoute(request, env, url, user);
+  if (servicesResponse) return servicesResponse;
   const candidate = pathname.match(/^\/api\/staff\/candidates\/([^/]+)$/);
   if (candidate && method === 'GET') return staffCandidate(DB, decodePath(candidate[1]));
   if (pathname === '/api/staff/contact' && method === 'GET') return listEnquiries(DB, searchParams);
