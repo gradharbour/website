@@ -579,3 +579,22 @@ html.gh-menu-open body::after { content: ""; position: fixed; inset: 0; z-index:
 .gh-v3 .topbar { view-transition-name: gh-topbar; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
+
+/* Contact: motion photo header. Slow cinematic drift + soft light sweep, CSS only (no extra download) */
+.gh-v3 .gh-motion-card { position: relative; isolation: isolate; overflow: hidden; padding: clamp(24px, 4vw, 48px); border-radius: var(--v3-radius, 24px); margin-bottom: clamp(20px, 3vw, 32px); box-shadow: 0 30px 70px -40px rgb(6 30 26 / .5); }
+.gh-v3 .gh-motion-card::before { content: ""; position: absolute; inset: -6%; z-index: -2; background: var(--ph) 70% 35% / cover no-repeat; animation: gh-drift 22s ease-in-out infinite alternate; }
+.gh-v3 .gh-motion-card::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(105deg, rgb(250 252 251 / .95) 0%, rgb(250 252 251 / .86) 48%, rgb(250 252 251 / .2) 100%), linear-gradient(115deg, transparent 35%, rgb(255 240 210 / .28) 50%, transparent 65%) -60% 0 / 220% 100% no-repeat; animation: gh-sweep 9s ease-in-out infinite; }
+:root[data-theme="dark"] .gh-v3 .gh-motion-card::after { background: linear-gradient(105deg, rgb(9 20 18 / .94) 0%, rgb(9 20 18 / .8) 50%, rgb(9 20 18 / .3) 100%), linear-gradient(115deg, transparent 35%, rgb(255 240 210 / .12) 50%, transparent 65%) -60% 0 / 220% 100% no-repeat; }
+@keyframes gh-drift { from { transform: scale(1.02) translate3d(-1.5%, 0, 0); } to { transform: scale(1.1) translate3d(1.5%, -1.5%, 0); } }
+@keyframes gh-sweep { 0%, 100% { background-position: 0 0, 160% 0; } 50% { background-position: 0 0, -60% 0; } }
+@media (max-width: 720px) { .gh-v3 .gh-motion-card::after { background: linear-gradient(180deg, rgb(250 252 251 / .9), rgb(250 252 251 / .8)); } }
+@media (prefers-reduced-motion: reduce) { .gh-v3 .gh-motion-card::before, .gh-v3 .gh-motion-card::after { animation: none; } }
+.ph-steps { --ph: image-set(url("/ph-about-steps-800.webp") 1x, url("/ph-about-steps-1600.webp") 2x); }
+/* lighter wash: text side stays readable, photo side shows its real colour */
+.gh-v3 .gh-photo-hero::after { background: linear-gradient(90deg, rgb(248 250 249 / .93) 0%, rgb(248 250 249 / .8) 38%, rgb(248 250 249 / .15) 62%, transparent 100%); backdrop-filter: none; }
+.gh-v3 .gh-motion-card::after { background: linear-gradient(105deg, rgb(250 252 251 / .94) 0%, rgb(250 252 251 / .78) 40%, rgb(250 252 251 / .1) 66%, transparent 100%), linear-gradient(115deg, transparent 35%, rgb(255 240 210 / .25) 50%, transparent 65%) -60% 0 / 220% 100% no-repeat; }
+main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
+@media (max-width: 720px) {
+  .gh-v3 .gh-photo-hero::after { background: linear-gradient(180deg, rgb(248 250 249 / .9), rgb(248 250 249 / .78)); }
+  .gh-v3 .gh-motion-card::after { background: linear-gradient(180deg, rgb(250 252 251 / .9), rgb(250 252 251 / .76)); }
+}
