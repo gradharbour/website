@@ -16,7 +16,7 @@
   const value = (name) => form.elements.namedItem(name)?.value?.trim() ?? '';
   const checked = (name) => form.querySelector('input[name="' + name + '"]:checked')?.value ?? '';
   let step = 0;
-  const saveKey = 'gh-fit-progress';
+  const saveKey = 'gh-fit-progress-ie';
   const saved = ['visaType', 'permissionEnd', 'graduationDate', 'targetRole', 'blocker', 'name', 'email', 'phone'];
 
   // Anonymous step counts for the founders. No answers or contact details are sent.
