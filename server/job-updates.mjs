@@ -33,7 +33,7 @@ async function jobFeedback(request,env,url,user) {
   return json({saved:true});
 }
 
-async function jobScheduleCustomerUpdates(db,candidateEmail=null) {
+async function jobScheduleCustomerUpdates(db,candidateEmail=null,withSummary=false) {
   const at=now();
   const reminderCutoff=serviceFuture(-1440);
   await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at) SELECT 'onboarding-'||c.id,c.id,'onboarding',? FROM candidates c JOIN service_mail w ON w.id='welcome-'||c.id WHERE (? IS NULL OR c.email=?) AND c.created_at<=? AND c.created_at>=? AND NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'') AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id=c.id) LIMIT 100",
@@ -51,6 +51,8 @@ async function jobScheduleCustomerUpdates(db,candidateEmail=null) {
     const skip=await stmt(db,"SELECT reason,COUNT(*) AS total FROM delegated_work WHERE candidate_id=? AND state='skipped' AND next_at>=? GROUP BY reason ORDER BY total DESC LIMIT 1",id,cutoff).first();
     const snapshot={total:records.length,emailTotal:emails.length,roles:records.slice(0,8),
       replies:replies.map(row=>({ ...JSON.parse(row.vacancy_json),category:row.category })),reason:skip?.reason || ''};
+    // Off unless GRADHARBOUR_WEEKLY_SUMMARY_ENABLED is 'true': adds keyword match, interviews and next steps.
+    if (withSummary) snapshot.summary=await weeklySummary(db,id,today);
     await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at,payload_json) VALUES (?,?,'weekly',?,?)",key,id,at,JSON.stringify(snapshot)));
   }
 }
@@ -68,7 +70,11 @@ function jobMailCopy(row,origin) {
       'There were no confirmed applications or pending application emails this week.'+(data.reason?' '+data.reason:'');
     const roles=(data.roles || []).map(item=>item.role+' at '+item.company+' · '+item.status);
     const replies=(data.replies || []).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
-    return ['Your GradHarbour weekly update',[headline,...roles,...replies,'View your dashboard: '+dashboard].join('\n\n')];
+    const summary=data.summary ? [
+      'Interviews this week: '+data.summary.interviews+'. Average CV keyword match: '+(data.summary.atsAverage===null?'no new tailored CVs':data.summary.atsAverage+'%')+'.',
+      'Next steps:\n'+data.summary.nextSteps.map(step=>'- '+step).join('\n'),
+      'Full summary (sign-in required): '+origin+'/api/report/weekly'] : [];
+    return ['Your GradHarbour weekly update',[headline,...roles,...replies,...summary,'View your dashboard: '+dashboard].join('\n\n')];
   }
   if (['recruiter','interview-staff'].includes(row.kind)) {
     const category=String(data.category).replaceAll('-',' ');
