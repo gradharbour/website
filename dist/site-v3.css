@@ -496,5 +496,6 @@ html.gh-menu-open .gh-sticky-cta { display: none; }
 .ph-how { --ph: image-set(url("/ph-how-it-works-800.webp") 1x, url("/ph-how-it-works-1600.webp") 2x); }
 .ph-call { --ph: image-set(url("/ph-one-to-one-800.webp") 1x, url("/ph-one-to-one-1600.webp") 2x); }
 .ph-cta { --ph: image-set(url("/ph-cta-confidence-800.webp") 1x, url("/ph-cta-confidence-1600.webp") 2x); }
+.ph-campus { --ph: image-set(url("/ph-campus-800.webp") 1x, url("/ph-campus-1600.webp") 2x); }
 @media (max-width: 640px) { .gh-v3 .gh-photo-hero::after { background: linear-gradient(180deg, rgba(248,250,249,.9), rgba(248,250,249,.82)); } }
 :root[data-theme="dark"] .gh-v3 .gh-photo-hero::after, :root[data-theme="dark"] .gh-v3 .gh-photo-card::after { background: linear-gradient(90deg, rgba(9,20,18,.92), rgba(9,20,18,.6)); }
