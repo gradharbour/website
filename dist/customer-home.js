@@ -2,6 +2,7 @@
 // eight weeks of activity, each application with its timeline and CV, services, the weekly report and contact.
 // Reads only the signed-in customer's own routes. Phone first.
 import { api, byId, node, dateLabel } from '/portal-shared.js';
+import { bindTips, clickable, openSheet, closeSheet } from '/dash-detail.js';
 
 const ORDER = ['shortlisted', 'approved', 'submitted', 'reply', 'interview', 'offer'];
 const STAGE = {
@@ -31,7 +32,21 @@ const el = (tag, attrs = {}, ...kids) => {
   element.append(...kids.flat().filter((kid) => kid != null && kid !== false));
   return element;
 };
-const chip = (key, map = STAGE) => { const [label, tone] = map[key] || [key, 'muted']; return el('span', { class: 'd-chip', 'data-tone': tone, text: label }); };
+// Plain explanations shown when you hover or focus a status chip.
+const STAGE_TIP = {
+  shortlisted: 'The team found this role for you. It waits for your approval.', approved: 'You approved this role. The team prepares the application.',
+  submitted: 'The team submitted this application to the employer.', reply: 'The employer replied to this application.',
+  interview: 'This application reached the interview stage.', offer: 'The employer made an offer.', rejected: 'The employer did not go ahead with this application.',
+  withdrawn: 'This application was withdrawn.', declined: 'You skipped this role.',
+};
+const SERVICE_TIP = { not_started: 'Work on this has not started yet.', in_progress: 'The team is working on this now.', delivered: 'Finished and delivered to you.' };
+const chip = (key, map = STAGE) => {
+  const [label, tone] = map[key] || [key, 'muted'];
+  const tip = (map === STAGE ? STAGE_TIP : map === SERVICE ? SERVICE_TIP : null)?.[key];
+  return el('span', { class: 'd-chip', 'data-tone': tone, 'data-tip': tip || null, text: label });
+};
+// Chips that explain themselves get keyboard focus too, unless they sit inside something that is already clickable.
+const focusChips = (scope) => { for (const node of scope.querySelectorAll('.d-chip[data-tip]')) if (!node.closest('.d-hit,button,a,summary')) node.tabIndex = 0; };
 const plural = (count, word, many = word + 's') => count + ' ' + (count === 1 ? word : many);
 const card = (title, id, ...body) => el('section', { class: 'd-card d-fade', 'aria-labelledby': id }, ...(title ? [title] : []), ...body);
 const head = (id, text, extra) => el('div', { class: 'd-card-head' }, el('h2', { id, text }), extra || null);
@@ -171,6 +186,7 @@ function render({ progress, matches, applications, report, profile, site, animat
   const now = new Date();
   const apps = progress.applications;
   const byMatch = new Map(applications.map((row) => [row.matchId, row]));
+  detail = { byMatch, profile };
   const pending = matches.filter((match) => match.decision === 'pending' && !match.withdrawnAt);
   const submitted = apps.filter((item) => submittedAt(item));
   const thisWeek = weekStart(now).valueOf();
@@ -202,51 +218,70 @@ function render({ progress, matches, applications, report, profile, site, animat
     el('p', { class: 'c-hero-num' }, num(weekCount), el('span', { text: weekCount === 1 ? 'application' : 'applications' })),
     goalSlot,
     el('div', { class: 'c-hero-foot' },
-      el('p', { text: pending.length ? plural(pending.length, 'role is', 'roles are') + ' waiting for your approval.' : 'Nothing is waiting for your approval.' }),
       el('a', { class: 'c-pill-btn', href: '#matches', text: 'Review roles' })));
   goalBar(goalSlot, weekCount);
   const period = periodCard(apps, now, thisWeek);
 
   // 2. Needs your approval.
-  const allClear = empty('Nothing to approve right now', 'New roles from the team appear here first.');
+  pendingTotal = pending.length;
+  const allClear = empty('Nothing to approve', 'New roles appear here first.');
   allClear.classList.add('c-approvals-empty');
   allClear.hidden = pending.length > 0;
   const approvals = card(head('approve-title', 'Needs your approval', el('span', { class: 'd-sub', id: 'approve-count', text: plural(pending.length, 'role') })), 'approve-title',
-    pending.length && user?.canManageAccount !== false ? el('p', { class: 'd-sub c-swipe-hint', text: 'Tip: on a phone, swipe a role right to approve or left to skip. You can undo for 5 seconds.' }) : null,
-    pending.length ? el('ul', { class: 'd-rows' }, pending.slice(0, 5).map(approvalRow)) : null, allClear);
-  if (pending.length > 5) approvals.append(el('p', { class: 'd-sub' }, el('a', { class: 'd-link', href: '#matches', text: 'See all ' + pending.length + ' roles' })));
+    pending.length && user?.canManageAccount !== false ? el('p', { class: 'd-sub c-swipe-hint', text: 'Swipe right to approve, left to skip.' }) : null,
+    pending.length ? el('ul', { class: 'd-rows' }, pending.slice(0, 3).map(approvalRow)) : null, allClear,
+    pending.length > 3 ? el('p', { class: 'c-more' }, el('a', { class: 'd-link', href: '#matches', text: 'Show all ' + pending.length + ' roles' })) : null);
+  approvals.classList.add('c-approvals');
 
   // 3. KPI tiles.
   const delta = month - lastMonth;
   const recent = (stage) => apps.filter((item) => { const at = firstReach(item, stage); return at != null && at >= now - 30 * DAY; }).length;
-  const fresh = (count) => ({ text: '+' + count, tone: count > 0 ? 'up' : 'flat' });
+  const fresh = (count, word) => ({ text: '+' + count, tone: count > 0 ? 'up' : 'flat', tip: plural(count, 'application') + ' reached ' + word + ' in the last 30 days.' });
+  const reachedRows = (stage) => apps.map((item) => ({ item, at: firstReach(item, stage) })).filter((row) => row.at != null && reachedIndex(row.item) >= ORDER.indexOf(stage));
+  const submittedRows = submitted.filter((item) => inRange(item, now - 30 * DAY)).map((item) => ({ item, at: Date.parse(submittedAt(item)) }));
+  const replyShare = submitted.length ? Math.round((replies / submitted.length) * 100) : null;
   const kpis = el('dl', { class: 'd-kpis', 'aria-label': 'Your numbers' },
-    kpi('Applications, last 30 days', month, 'vs the 30 days before', { text: delta === 0 ? '±0' : (delta > 0 ? '+' : '−') + Math.abs(delta), tone: delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat' }),
-    kpi('Employer replies', replies, submitted.length ? 'in 30 days · ' + Math.round((replies / submitted.length) * 100) + '% of submitted' : 'in 30 days', fresh(recent('reply'))),
-    kpi('Interviews', interviews, 'in 30 days', fresh(recent('interview'))),
-    kpi('Offers', offers, 'in 30 days', fresh(recent('offer'))),
-    kpi('Average CV match', average, scores.length ? 'across ' + plural(scores.length, 'tailored CV') : 'no tailored CVs yet', null, 'c-kpi-wide', '%'));
+    kpi('Applications, last 30 days', month, 'vs the 30 days before', { text: delta === 0 ? '±0' : (delta > 0 ? '+' : '−') + Math.abs(delta), tone: delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat', tip: month + ' in the last 30 days, ' + lastMonth + ' in the 30 days before.' }, '', '', {
+      tip: 'Applications the team submitted for you in the last 30 days, counted by submission date: ' + month + '. The 30 days before: ' + lastMonth + '.',
+      open: () => stageSheet('Applications, last 30 days', 'Submitted ' + dateLabel(new Date(now - 30 * DAY)) + ' to today', submittedRows, 'Counted by the date the team submitted each application.', '') }),
+    kpi('Employer replies', replies, replyShare != null ? 'in 30 days · ' + replyShare + '% of submitted' : 'in 30 days', fresh(recent('reply'), 'an employer reply'), '', '', {
+      tip: 'Applications where the employer replied, all time: ' + replies + (replyShare != null ? ', which is ' + replyShare + '% of ' + submitted.length + ' submitted' : '') + '. An interview or offer also counts as a reply.',
+      open: () => stageSheet('Employer replies', 'All time', reachedRows('reply'), 'An interview or an offer also counts as a reply.', '') }),
+    kpi('Interviews', interviews, 'in 30 days', fresh(recent('interview'), 'interview'), '', '', {
+      tip: 'Applications that reached interview, all time: ' + interviews + '. ' + recent('interview') + ' of them in the last 30 days.',
+      open: () => stageSheet('Interviews', 'All time', reachedRows('interview'), 'An offer also counts, because it comes after an interview.', 'interview') }),
+    kpi('Offers', offers, 'in 30 days', fresh(recent('offer'), 'offer'), '', '', {
+      tip: 'Applications with an offer, all time: ' + offers + '. ' + recent('offer') + ' of them in the last 30 days.',
+      open: () => stageSheet('Offers', 'All time', reachedRows('offer'), '', 'offer') }));
+  const matchKpi = kpi('Average CV match', average, scores.length ? 'across ' + plural(scores.length, 'tailored CV') : 'no tailored CVs yet', null, 'c-kpi-wide', '%', {
+      tip: 'Average keyword match across ' + plural(scores.length, 'tailored CV') + ': how many of the employer’s listed requirements appear in the CV. A guide, not a prediction.',
+      open: () => stageSheet('CV match by application', plural(scores.length, 'tailored CV'),
+        apps.filter((item) => Number.isFinite(item.atsScore)).sort((a, b) => b.atsScore - a.atsScore).map((item) => ({ item, at: Date.parse(item.timeline.at(-1)?.date), extra: item.atsScore + '% match' })),
+        'The share of the employer’s listed requirements found in the CV the team tailored for that job.', '') });
 
-  // 4. Funnel and 5. eight weeks.
+  // 4. Trends: the stage funnel and eight weeks. Each step and bar explains itself and filters the application list.
   const funnelCounts = ORDER.map((stage) => [stage, reached(stage)]);
   const top = Math.max(1, funnelCounts[0][1]);
-  const funnel = card(head('funnel-title', 'Where your applications are', el('span', { class: 'd-sub', text: 'All time' })), 'funnel-title',
+  const funnel = block('funnel-title', 'Where your applications are', 'All time',
     apps.length ? el('ol', { class: 'd-funnel' }, funnelCounts.map(([stage, count], index) => {
       const prev = index ? funnelCounts[index - 1][1] : null;
-      return el('li', { class: stage === 'submitted' ? 'is-key' : null },
-        el('span', { text: STAGE[stage][0] }),
+      const share = prev ? Math.round((count / prev) * 100) : null;
+      const label = STAGE[stage][0];
+      const step = el('li', { class: stage === 'submitted' ? 'is-key' : null, 'data-tip': label + ': ' + plural(count, 'application') + (share != null ? ' · ' + share + '% of ' + STAGE[ORDER[index - 1]][0].toLowerCase() : '') + '. All time.' },
+        el('span', { text: label }),
         el('span', { class: 'd-bar', 'aria-hidden': 'true' }, el('span', { style: 'width:' + Math.round((count / top) * 100) + '%' })),
-        el('b', { text: count }),
-        prev ? el('small', { text: Math.round((count / prev) * 100) + '% of ' + STAGE[ORDER[index - 1]][0].toLowerCase() }) : null);
-    })) : empty('No applications yet', 'When the team shortlists roles for you, each step shows here.'));
+        el('b', { text: count }));
+      return clickable(step, () => pick(label, (item) => reachedIndex(item) >= index), 'Show applications that reached ' + label.toLowerCase() + ': ' + count);
+    })) : empty('No applications yet'));
 
   const weeks = Array.from({ length: 8 }, (_, index) => {
     const from = thisWeek - (7 - index) * 7 * DAY;
     return { from, count: submitted.filter((item) => inRange(item, from, from + 7 * DAY)).length };
   });
-  const activity = card(head('activity-title', 'Applications per week', el('span', { class: 'd-sub', text: 'Last 8 weeks' })), 'activity-title', weekChart(weeks));
+  const activity = block('activity-title', 'Applications per week', 'Last 8 weeks',
+    weekChart(weeks, (week) => pick('Week of ' + dateLabel(new Date(week.from)), (item) => inRange(item, week.from, week.from + 7 * DAY))));
 
-  // 6. Applications.
+  // 5. Applications: five rows, quick filters, and a filter set from the charts.
   const latest = (item) => Date.parse(item.timeline.at(-1)?.date) || 0;
   const sorted = [...apps].sort((a, b) => latest(b) - latest(a));
   const FILTERS = [
@@ -256,43 +291,89 @@ function render({ progress, matches, applications, report, profile, site, animat
     ['interview', 'Interviews', (item) => ['interview', 'offer'].includes(item.stage)],
   ];
   let active = sessionStorage.getItem('gh-app-filter') || 'all';
+  if (!FILTERS.some(([key]) => key === active)) active = 'all';
+  let custom = null;
   const listBody = el('div');
-  const more = el('p', { class: 'd-sub' });
+  const more = el('p', { class: 'c-more' });
+  const customSlot = el('span', { class: 'c-filter-custom' });
   const buttons = FILTERS.map(([key, label, test]) => {
     const count = sorted.filter(test).length;
-    return el('button', { type: 'button', class: 'c-filter', 'data-key': key, 'aria-pressed': String(key === active), onclick: () => { active = key; sessionStorage.setItem('gh-app-filter', key); paintApps(); } },
+    return el('button', { type: 'button', class: 'c-filter', 'data-key': key, 'aria-pressed': String(key === active), onclick: () => { active = key; custom = null; sessionStorage.setItem('gh-app-filter', key); paintApps(); } },
       label, el('span', { class: 'c-filter-count', text: count }));
   });
   function paintApps() {
     for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.key === active));
-    const [, label, test] = FILTERS.find(([key]) => key === active) || FILTERS[0];
+    const [, label, test] = active === 'custom' && custom ? ['custom', custom.label, custom.test] : FILTERS.find(([key]) => key === active) || FILTERS[0];
     const rows = sorted.filter(test);
-    listBody.replaceChildren(rows.length ? el('ul', { class: 'd-rows' }, rows.slice(0, 8).map((item) => applicationRow(item, byMatch.get(item.id), profile))) :
-      empty(active === 'you' ? 'Nothing waiting on you' : 'No applications here yet', active === 'all' ? 'Approve a role above and the team prepares your tailored CV.' : 'Pick another filter to see the rest.'));
-    more.replaceChildren(...(rows.length > 8 ? [el('a', { class: 'd-link', href: '#applications', text: 'See all ' + rows.length + ' in your tracker' })] : []));
+    customSlot.replaceChildren(...(active === 'custom' && custom ? [el('button', { type: 'button', class: 'c-filter', 'aria-pressed': 'true', 'aria-label': 'Clear filter: ' + custom.label, 'data-tip': 'Clear this filter',
+      onclick: () => { custom = null; active = 'all'; paintApps(); buttons[0].focus(); } }, custom.label, el('span', { class: 'c-filter-count', text: rows.length }), el('span', { 'aria-hidden': 'true', text: '×' }))] : []));
+    listBody.replaceChildren(rows.length ? el('ul', { class: 'd-rows' }, rows.slice(0, 5).map((item) => applicationRow(item))) :
+      empty(active === 'you' ? 'Nothing waiting on you' : 'Nothing here yet'));
+    more.replaceChildren(...(rows.length > 5 ? [el('a', { class: 'd-link', href: '#applications', text: 'Show all ' + rows.length + ' in your tracker' })] : []));
     listBody.setAttribute('aria-label', label);
+    focusChips(listBody);
   }
   paintApps();
-  const list = card(head('apps-title', 'Your applications', el('a', { href: '#applications', text: 'Open tracker' })), 'apps-title',
-    el('div', { class: 'c-filters', role: 'group', 'aria-label': 'Filter applications' }, buttons), listBody, more);
+  const list = block('apps-title', 'Your applications', el('a', { class: 'd-link', href: '#applications', text: 'Open tracker' }),
+    el('div', { class: 'c-filters', role: 'group', 'aria-label': 'Filter applications' }, buttons, customSlot), listBody, more);
+  function pick(label, test) {
+    custom = { label, test };
+    active = 'custom';
+    paintApps();
+    showTab('apps');
+    customSlot.querySelector('button')?.focus({ preventScroll: true });
+  }
 
-  // 7. Services, 8. weekly report, 9. contact.
+  // 6. Services, weekly report and contact.
   const services = servicesCard(progress);
   const weekly = reportCard(report);
   const contact = card(head('contact-title', 'Questions?'), 'contact-title',
-    el('p', { class: 'd-sub', text: 'Message the team from your dashboard. We reply by email.' }),
     el('div', { class: 'c-contact' }, el('a', { class: 'button primary', href: '#support', text: 'Message the team' }),
       site?.whatsappUrl && /^https:\/\/wa\.me\/[1-9]\d{7,14}$/.test(site.whatsappUrl) ? el('a', { class: 'button secondary', href: site.whatsappUrl, target: '_blank', rel: 'noopener noreferrer', text: 'WhatsApp us' }) : null,
       el('a', { class: 'button secondary', href: '#services', text: 'Book a 1-on-1' })));
 
-  const history = historyCard(apps);
+  // 7. Everything beyond the essentials sits in one tabbed card.
+  const changes = changesCard(changesSince(apps, pending, progress.deliverables));
+  const PANELS = [
+    ['recent', 'Recent', el('div', { class: 'c-stack' }, changes, historyCard(apps))],
+    ['apps', 'Applications', list],
+    ['pipeline', 'Pipeline', el('div', { class: 'c-two' }, period, matchKpi)],
+    ['trends', 'Trends', el('div', { class: 'c-two' }, funnel, activity)],
+    ['services', 'Services', el('div', { class: 'c-two' }, services, el('div', { class: 'c-stack' }, weekly, contact))],
+  ];
+  let tab = sessionStorage.getItem('gh-explore') || 'recent';
+  if (!PANELS.some(([key]) => key === tab)) tab = 'recent';
+  const tabButtons = PANELS.map(([key, label]) => el('button', { type: 'button', role: 'tab', id: 'explore-tab-' + key, 'aria-controls': 'explore-' + key, class: 'c-seg-tab', 'data-key': key, text: label }));
+  const panels = PANELS.map(([key, , body]) => el('div', { class: 'c-tabpanel', role: 'tabpanel', id: 'explore-' + key, 'aria-labelledby': 'explore-tab-' + key, tabindex: '0' }, body));
+  function showTab(key, focus = false) {
+    tab = key;
+    sessionStorage.setItem('gh-explore', key);
+    tabButtons.forEach((button, index) => {
+      const on = button.dataset.key === key;
+      button.setAttribute('aria-selected', String(on));
+      button.tabIndex = on ? 0 : -1;
+      panels[index].hidden = !on;
+      if (on) { panels[index].classList.remove('is-swap'); void panels[index].offsetWidth; panels[index].classList.add('is-swap'); countUp(panels[index]); }
+      if (on && focus) button.focus();
+    });
+  }
+  for (const button of tabButtons) {
+    button.addEventListener('click', () => showTab(button.dataset.key));
+    button.addEventListener('keydown', (event) => {
+      const index = tabButtons.indexOf(button);
+      const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabButtons.length - 1 }[event.key];
+      if (next == null) return;
+      event.preventDefault();
+      showTab(tabButtons[(next + tabButtons.length) % tabButtons.length].dataset.key, true);
+    });
+  }
+  const explore = el('section', { class: 'd-card c-explore', 'aria-label': 'More about your search' },
+    el('div', { class: 'c-seg c-explore-tabs', role: 'tablist', 'aria-label': 'More about your search' }, tabButtons), panels);
+  showTab(tab);
 
   root.removeAttribute('aria-busy');
-  root.replaceChildren(header, el('div', { class: 'c-lead' }, hero, period), kpis,
-    changesCard(changesSince(apps, pending, progress.deliverables)) || '', approvals,
-    el('div', { class: 'c-two c-split' }, list, history),
-    el('div', { class: 'c-two' }, funnel, activity),
-    el('div', { class: 'c-two' }, services, el('div', { class: 'c-home' }, weekly, contact)));
+  root.replaceChildren(header, el('div', { class: 'c-lead' }, hero, approvals), kpis, explore);
+  focusChips(root);
   if (animate && !calm()) {
     [...root.children].forEach((child, index) => child.style.setProperty('--i', String(index)));
     root.classList.remove('c-stagger');
@@ -300,6 +381,53 @@ function render({ progress, matches, applications, report, profile, site, animat
     root.classList.add('c-stagger');
     countUp(root);
   }
+}
+
+// A titled block inside the tabbed card (lighter than a card: no box of its own).
+function block(id, title, extra, ...body) {
+  return el('section', { class: 'c-block', 'aria-labelledby': id }, head(id, title, typeof extra === 'string' ? el('span', { class: 'd-sub', text: extra }) : extra), ...body);
+}
+
+// ---------- Detail sheets ----------
+let detail = null;
+function openTracker(status) {
+  closeSheet();
+  location.hash = '#applications';
+  const form = byId('tracker-filters');
+  if (!form) return;
+  form.elements.q.value = '';
+  form.elements.status.value = status || '';
+  form.requestSubmit();
+}
+// A list of applications behind a number. Key facts first; each row opens that application.
+function stageSheet(title, kicker, rows, note, trackerStatus) {
+  const list = rows.sort((a, b) => (b.at || 0) - (a.at || 0));
+  const body = openSheet({ kicker: kicker + ' · ' + plural(list.length, 'application'), title, body: [
+    list.length ? el('ul', { class: 'd-rows' }, list.map(({ item, at, extra }) => clickable(el('li', {},
+      el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.role }), el('p', {}, item.company + ' · ', extra ? extra + ' · ' : '', at ? time(new Date(at).toISOString()) : '')), chip(item.stage))),
+    () => appSheet(item), 'Open ' + item.role + ' at ' + item.company))) : empty('None yet'),
+    note ? el('details', { class: 'c-howto' }, el('summary', { text: 'How this is counted' }), el('p', { class: 'd-sheet-note', text: note })) : null,
+    el('div', { class: 'd-actions' }, el('button', { class: 'button secondary compact', type: 'button', text: 'Open in tracker', onclick: () => openTracker(trackerStatus) })),
+  ] });
+  focusChips(body);
+}
+// One application: status and date first, then the links, the timeline, and why this job (collapsed).
+function appSheet(item) {
+  const record = detail?.byMatch.get(item.id);
+  const last = item.timeline.at(-1);
+  const close = () => closeSheet();
+  const why = whyTable(item, detail?.profile);
+  const body = openSheet({ kicker: item.company + (item.location ? ' · ' + item.location : ''), title: item.role, body: [
+    el('div', { class: 'c-sheet-facts' }, chip(item.stage), last ? el('span', { class: 'd-sub' }, 'Updated ', time(last.date)) : null,
+      Number.isFinite(item.atsScore) ? el('span', { class: 'd-score', tabindex: '0', 'data-tip': 'Keyword match on the CV tailored for this job' }, el('span', { text: item.atsScore + '%' }), el('small', { text: 'CV match' })) : null),
+    el('div', { class: 'd-actions' },
+      record?.cvVersionId ? el('a', { class: 'button secondary compact', href: '/api/cv/' + encodeURIComponent(record.cvVersionId), text: 'Tailored CV' }) : null,
+      /^https:\/\//.test(record?.url || '') ? el('a', { class: 'd-link', href: record.url, target: '_blank', rel: 'noopener noreferrer', text: 'Job advert' }) : null,
+      item.stage === 'shortlisted' ? el('a', { class: 'd-link', href: '#matches', text: 'Approve or skip', onclick: close }) : el('a', { class: 'd-link', href: '#applications', text: 'Open tracker', onclick: close })),
+    el('section', {}, el('h3', { text: 'Timeline' }), el('ol', { class: 'd-timeline', 'aria-label': 'Timeline for ' + item.role }, item.timeline.map((step) => el('li', {}, el('span', { text: STAGE[step.stage]?.[0] || step.stage }), time(step.date))))),
+    why ? el('details', { class: 'c-howto' }, el('summary', { text: 'Why this job' }), why) : null,
+  ] });
+  focusChips(body);
 }
 
 function goalBar(slot, weekCount) {
@@ -311,20 +439,26 @@ function goalBar(slot, weekCount) {
     }
     const share = Math.min(100, Math.round((weekCount / goal) * 100));
     const left = Math.max(0, goal - weekCount);
+    const now = new Date();
+    const daysLeft = Math.max(0, Math.ceil((weekStart(now).valueOf() + 7 * DAY - now) / DAY));
+    const tip = weekCount + ' done of your goal of ' + goal + (left ? ' · ' + left + ' to go' : ' · goal reached') + ' · ' + plural(daysLeft, 'day') + ' left this week';
     slot.append(el('div', { class: 'd-goal' },
       el('div', { class: 'd-goal-row' }, el('span', { text: 'Weekly goal' }), el('span', { text: weekCount + ' of ' + goal + (left ? ' · ' + left + ' to go' : ' · reached') })),
-      el('div', { class: 'd-track', role: 'progressbar', 'aria-label': 'Weekly application goal', 'aria-valuemin': '0', 'aria-valuemax': String(goal), 'aria-valuenow': String(Math.min(weekCount, goal)) },
+      el('div', { class: 'd-track', role: 'progressbar', tabindex: '0', 'data-tip': tip, 'aria-label': 'Weekly application goal', 'aria-valuemin': '0', 'aria-valuemax': String(goal), 'aria-valuenow': String(Math.min(weekCount, goal)) },
         el('span', { style: 'width:' + share + '%' }))));
   }).catch(() => {});
 }
 
-function kpi(label, value, base, change = null, extra = '', suffix = '') {
+// A KPI tile: hover or focus explains the number, a click or Enter opens the applications behind it.
+function kpi(label, value, base, change = null, extra = '', suffix = '', opts = {}) {
   const known = value != null && Number.isFinite(Number(value));
-  return el('div', { class: ['d-kpi', extra].filter(Boolean).join(' ') },
+  const tile = el('div', { class: ['d-kpi', extra].filter(Boolean).join(' '), 'data-tip': opts.tip || null },
     el('dt', { text: label }),
     el('dd', {},
       el('span', { class: 'd-num' }, known ? num(value, suffix) : '—'),
-      el('span', { class: 'd-base' }, change ? el('span', { class: 'c-delta', 'data-tone': change.tone, text: change.text }) : null, base ? el('span', { text: base }) : null)));
+      el('span', { class: 'd-base' }, change ? el('span', { class: 'c-delta', 'data-tone': change.tone, 'data-tip': change.tip || null, text: change.text }) : null, base ? el('span', { text: base }) : null)));
+  if (opts.open) clickable(tile, opts.open, label + ': ' + (known ? value + suffix : 'none') + '. Show details');
+  return tile;
 }
 
 // Side card: the same stages over three windows, switched with a small segmented control.
@@ -345,12 +479,18 @@ function periodCard(apps, now, thisWeek) {
       if (on && focus) tab.focus();
     }
     const from = PERIODS.find(([k]) => k === key)[2];
-    const counts = ROWS.map(([stage, label]) => [stage, label, apps.filter((item) => { const at = firstReach(item, stage); return at != null && at >= from; }).length]);
-    const top = Math.max(1, ...counts.map(([, , count]) => count));
+    const periodLabel = PERIODS.find(([k]) => k === key)[1];
+    const counts = ROWS.map(([stage, label]) => {
+      const rows = apps.map((item) => ({ item, at: firstReach(item, stage) })).filter((row) => row.at != null && row.at >= from);
+      return [stage, label, rows];
+    });
+    const top = Math.max(1, ...counts.map(([, , rows]) => rows.length));
     panel.setAttribute('aria-labelledby', 'period-tab-' + key);
-    panel.replaceChildren(el('dl', { class: 'c-period-list' }, counts.map(([stage, label, count]) => el('div', { class: 'c-period-row' },
+    panel.replaceChildren(el('dl', { class: 'c-period-list' }, counts.map(([stage, label, rows]) => clickable(el('div', { class: 'c-period-row', 'data-tip': label + ', ' + periodLabel.toLowerCase() + ': ' + plural(rows.length, 'application') + '. Click to list them.' },
       el('dt', {}, icon(stage), el('span', { text: label })),
-      el('dd', {}, el('span', { class: 'c-period-bar', 'aria-hidden': 'true' }, el('span', { style: 'width:' + Math.round((count / top) * 100) + '%' })), num(count))))));
+      el('dd', {}, el('span', { class: 'c-period-bar', 'aria-hidden': 'true' }, el('span', { style: 'width:' + Math.round((rows.length / top) * 100) + '%' })), num(rows.length))),
+    () => stageSheet(label, periodLabel, rows, 'Counted by the first date each application reached this step or a later one.', ['interview', 'offer'].includes(stage) ? stage : ''),
+    label + ', ' + periodLabel + ': ' + rows.length + '. Show applications'))));
     panel.classList.remove('is-swap');
     void panel.offsetWidth;
     panel.classList.add('is-swap');
@@ -377,15 +517,18 @@ function periodCard(apps, now, thisWeek) {
 // History list: the latest steps across every application, newest first.
 function historyCard(apps) {
   const steps = apps.flatMap((item) => item.timeline.filter((step) => step.date).map((step) => ({ item, step })))
-    .sort((a, b) => Date.parse(b.step.date) - Date.parse(a.step.date)).slice(0, 7);
-  return card(head('history-title', 'Recent activity', el('a', { href: '#applications', text: 'Open tracker' })), 'history-title',
-    steps.length ? el('ul', { class: 'c-hist' }, steps.map(({ item, step }) => el('li', {},
-      icon(step.stage),
-      el('div', { class: 'c-hist-main' }, el('strong', { text: item.role }), el('span', {}, item.company + ' · ', time(step.date))),
-      chip(step.stage)))) : empty('No activity yet', 'Each step on your applications shows here as it happens.'));
+    .sort((a, b) => Date.parse(b.step.date) - Date.parse(a.step.date));
+  const rows = (list) => el('ul', { class: 'c-hist' }, list.map(({ item, step }) => clickable(el('li', { 'data-tip': (STAGE[step.stage]?.[0] || step.stage) + ' on ' + dateLabel(step.date) + '. Click for details.' },
+    icon(step.stage),
+    el('div', { class: 'c-hist-main' }, el('strong', { text: item.role }), el('span', {}, item.company + ' · ', time(step.date))),
+    chip(step.stage)), () => appSheet(item), item.role + ' at ' + item.company + ': ' + (STAGE[step.stage]?.[0] || step.stage) + ', ' + dateLabel(step.date))));
+  const all = steps.length > 5 ? el('p', { class: 'c-more' }, el('button', { type: 'button', class: 'd-link c-link-btn', text: 'Show all ' + steps.length + ' steps',
+    onclick: () => openSheet({ kicker: 'All applications', title: 'Recent activity', body: rows(steps) }) })) : null;
+  return card(head('history-title', 'Recent activity', el('a', { class: 'd-link', href: '#applications', text: 'Open tracker' })), 'history-title',
+    steps.length ? rows(steps.slice(0, 5)) : empty('No activity yet'), all);
 }
 
-function weekChart(weeks) {
+function weekChart(weeks, onPick) {
   const width = 320, height = 150, pad = 22, max = Math.max(1, ...weeks.map((week) => week.count));
   const step = (width - 8) / weeks.length, barWidth = step * 0.62;
   const total = weeks.reduce((sum, week) => sum + week.count, 0);
@@ -393,7 +536,7 @@ function weekChart(weeks) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', `0 0 ${width} ${height + pad}`);
   svg.setAttribute('class', 'd-chart');
-  svg.setAttribute('role', 'img');
+  svg.setAttribute('role', onPick ? 'group' : 'img');
   svg.setAttribute('aria-labelledby', 'week-chart-title week-chart-desc');
   const ns = (tag, attrs, text) => { const e = document.createElementNS(svg.namespaceURI, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text != null) e.textContent = text; svg.append(e); return e; };
   ns('title', { id: 'week-chart-title' }, 'Applications submitted per week, last 8 weeks');
@@ -406,6 +549,11 @@ function weekChart(weeks) {
     ns('text', { class: 'val', x: x + barWidth / 2, y: height - h - 6, 'text-anchor': 'middle' }, week.count);
     const d = new Date(week.from);
     ns('text', { x: x + barWidth / 2, y: height + 16, 'text-anchor': 'middle' }, index === weeks.length - 1 ? 'Now' : d.getUTCDate() + ' ' + d.toLocaleString('en-IE', { month: 'short', timeZone: 'UTC' }));
+    // A full-height hit area per week: the tooltip gives the exact count and dates, a click lists that week.
+    const end = new Date(week.from + 6 * DAY);
+    const text = 'Week of ' + dateLabel(new Date(week.from)) + ' to ' + dateLabel(end) + ': ' + plural(week.count, 'application') + ' submitted';
+    const hit = ns('rect', { class: 'hit', x: 4 + index * step, y: 0, width: step, height: height + pad, 'data-tip': text });
+    if (onPick) clickable(hit, () => onPick(week), text + '. Show them');
   });
   return el('figure', { style: 'margin:0' }, svg,
     el('figcaption', { class: 'd-chart-summary', text: total ? plural(total, 'application') + ' in 8 weeks. Busiest week: ' + dateLabel(new Date(best.from)) + ' with ' + best.count + '. This week so far: ' + weeks.at(-1).count + '.' : 'No applications in the last 8 weeks yet.' }));
@@ -494,8 +642,9 @@ function swipeable(row, decide) {
   row.addEventListener('pointercancel', () => { tracking = false; row.style.transform = ''; row.dataset.swipe = ''; });
 }
 
+let pendingTotal = 0;
 function updateApprovalCount() {
-  const left = root.querySelectorAll('.c-approval:not([hidden])').length;
+  const left = Math.max(0, pendingTotal - root.querySelectorAll('.c-approval[hidden]').length);
   const count = byId('approve-count');
   if (count) count.textContent = plural(left, 'role');
   const list = root.querySelector('.c-approvals-empty');
@@ -526,7 +675,8 @@ function whyTable(item, profile) {
       el('td', {}, el('span', { class: 'd-chip', 'data-tone': tone, text: label[tone] }))))));
 }
 
-function applicationRow(item, record, profile) {
+function applicationRow(item) {
+  const record = detail?.byMatch.get(item.id), profile = detail?.profile;
   const stage = item.stage;
   const last = item.timeline.at(-1);
   const drawer = el('details', { class: 'd-drawer' }, el('summary', { text: 'Why this job, timeline and CV' }),
@@ -538,10 +688,10 @@ function applicationRow(item, record, profile) {
         record?.cvVersionId ? el('a', { class: 'button secondary', href: '/api/cv/' + encodeURIComponent(record.cvVersionId), text: 'Download tailored CV' }) : el('span', { class: 'd-sub', text: 'No tailored CV for this role yet' }),
         record?.url && /^https:\/\//.test(record.url) ? el('a', { class: 'd-link', href: record.url, target: '_blank', rel: 'noopener noreferrer', text: 'Job advert' }) : null)));
   return el('li', {},
-    el('div', { class: 'd-row-main' },
+    clickable(el('div', { class: 'd-row-main' },
       el('div', {}, el('h3', { text: item.role }), el('p', {}, item.company + (item.location ? ' · ' + item.location : '') + ' · ', last ? time(last.date) : '')),
-      chip(stage)),
-    Number.isFinite(item.atsScore) ? el('p', { class: 'd-score' }, el('span', { text: item.atsScore + '%' }), el('small', { text: 'CV match' })) : null,
+      chip(stage)), () => appSheet(item), 'Open ' + item.role + ' at ' + item.company + ', ' + (STAGE[stage]?.[0] || stage)),
+    Number.isFinite(item.atsScore) ? el('p', { class: 'd-score', tabindex: '0', 'data-tip': 'Keyword match on the CV tailored for this job' }, el('span', { text: item.atsScore + '%' }), el('small', { text: 'CV match' })) : null,
     drawer);
 }
 
@@ -604,6 +754,7 @@ async function start() {
   try { user = (await api('/api/session')).user; } catch { user = null; }
   if (!user) return;
   shell();
+  bindTips();
   if (matchMedia('(pointer: coarse)').matches) pullToRefresh();
   load();
 }

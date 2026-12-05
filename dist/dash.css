@@ -338,3 +338,35 @@ button.d-action-link:hover { text-decoration-color: currentColor; }
 .d-dot[data-tone="good"] { background: var(--d-good); } .d-dot[data-tone="warn"] { background: var(--d-warn); } .d-dot[data-tone="bad"] { background: var(--d-bad); } .d-dot[data-tone="muted"] { background: var(--d-ink-2); }
 .c-pull { position: fixed; z-index: 55; top: 0; left: 50%; padding: 8px 14px; border-radius: 0 0 12px 12px; background: var(--ink); color: var(--canvas); font: 600 13px var(--font); transform: translate(-50%, -100%); pointer-events: none; }
 .c-pull.is-visible { transform: translate(-50%, calc(var(--pull, 40px) - 40px)); }
+
+/* Detail layer (dash-detail.js): one tooltip, clickable rows and tiles, a side sheet. Shared by both dashboards. */
+.d-tip { position: fixed; z-index: 80; top: 0; left: 0; max-width: min(300px, calc(100vw - 16px)); padding: 8px 11px; border-radius: 10px; background: var(--ink); color: var(--canvas); font: 500 13px/1.4 var(--font); box-shadow: var(--shadow-md, 0 8px 24px rgb(0 0 0 / .2)); pointer-events: none; }
+.d-tip[hidden] { display: none; }
+.d-hit { cursor: pointer; }
+.d-hit:focus-visible { outline: 2px solid var(--focus, var(--blue-dark)); outline-offset: 2px; }
+.d-rows > li.d-hit, .d-feed > li.d-hit, .d-health > li.d-hit, .d-funnel > li.d-hit { margin-inline: -8px; padding-inline: 8px; border-radius: 10px; }
+.d-rows > li.d-hit:hover, .d-feed > li.d-hit:hover, .d-health > li.d-hit:hover, .d-funnel > li.d-hit:hover, .d-event.d-hit:hover, .d-row-main.d-hit:hover { background: color-mix(in srgb, var(--action) 6%, transparent); }
+.d-row-main.d-hit { margin: -6px -8px; padding: 6px 8px; border-radius: 10px; }
+.d-kpi.d-hit:hover { border-color: color-mix(in srgb, var(--action) 35%, var(--d-line)); }
+.d-chart .hit { fill: transparent; cursor: pointer; }
+.d-chart .hit:hover, .d-chart .hit:focus-visible { fill: color-mix(in srgb, var(--action) 8%, transparent); outline: none; }
+.d-chart .hit:focus-visible { stroke: var(--focus, var(--blue-dark)); stroke-width: 2; }
+.d-chip[tabindex], .c-delta[tabindex] { cursor: help; }
+.d-sheet-scrim { position: fixed; inset: 0; z-index: 70; background: rgb(8 20 16 / .42); }
+.d-sheet-scrim[hidden], .d-sheet[hidden] { display: none; }
+.d-sheet { position: fixed; z-index: 71; inset: 12px 12px 12px auto; width: min(520px, calc(100vw - 24px)); overflow-y: auto; padding: var(--space-6, 24px); border: 1px solid var(--d-line); border-radius: var(--d-radius); background: var(--d-card); color: var(--ink); box-shadow: var(--shadow-lg, 0 24px 64px rgb(0 0 0 / .25)); overscroll-behavior: contain; }
+.d-sheet:focus { outline: none; }
+.d-sheet-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; margin-bottom: var(--space-4, 16px); }
+.d-sheet-head h2 { font: 650 1.35rem/1.2 var(--font); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.d-sheet-body { display: grid; gap: var(--space-4, 16px); }
+.d-sheet-body h3 { font: 600 var(--text-sm, 14px)/1.3 var(--font); color: var(--d-ink-2); margin-bottom: 6px; }
+.d-sheet-body .d-row-main h3 { margin: 0; color: var(--ink); font-size: var(--text-base, 16px); }
+.d-sheet-note { padding: 10px 12px; border-radius: 10px; background: var(--d-bg); color: var(--d-ink-2); font-size: var(--text-sm, 14px); }
+html.d-sheet-open { overflow: hidden; }
+@media (max-width: 640px) { .d-sheet { inset: auto 0 0 0; width: 100%; max-height: 86vh; border-radius: 22px 22px 0 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .d-sheet:not([hidden]) { animation: d-sheet-in .24s var(--ease, ease-out); }
+  .d-rows > li.d-hit, .d-funnel > li.d-hit, .d-health > li.d-hit, .d-row-main.d-hit, .d-event.d-hit { transition: background-color .15s var(--ease, ease-out); }
+}
+@keyframes d-sheet-in { from { opacity: 0; transform: translateX(16px); } }
+@media (max-width: 640px) { @keyframes d-sheet-in { from { opacity: 0; transform: translateY(24px); } } }

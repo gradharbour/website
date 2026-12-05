@@ -37,9 +37,9 @@
   </nav>
   <div class="nav-actions c-top-actions">
     <a class="button secondary compact" id="staff-link" href="/staff.html" hidden>Operations</a>
-    <button type="button" class="c-round" id="c-refresh" title="Refresh dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span class="c-sr">Refresh dashboard</span></button>
-    <button type="button" class="button secondary theme-toggle c-round" data-theme-toggle hidden title="Switch theme"><span class="theme-icon" aria-hidden="true"></span><span class="theme-label c-sr">Dark</span></button>
-    <form id="signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button class="c-round" type="submit" title="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg><span class="c-sr">Sign out</span></button></form>
+    <button type="button" class="c-round" id="c-refresh" data-tip="Refresh dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg><span class="c-sr">Refresh dashboard</span></button>
+    <button type="button" class="button secondary theme-toggle c-round" data-theme-toggle hidden data-tip="Switch light or dark mode"><span class="theme-icon" aria-hidden="true"></span><span class="theme-label c-sr">Dark</span></button>
+    <form id="signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button class="c-round" type="submit" data-tip="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg><span class="c-sr">Sign out</span></button></form>
     <div class="customer-account c-user" aria-label="Signed-in account">
       <span class="c-avatar" id="account-initials" aria-hidden="true"></span>
       <span class="c-user-text"><strong id="account-name"></strong><span id="account-email"></span></span>

@@ -6,6 +6,7 @@
 // auto-refresh every 60 s with a pause toggle, and CSV export of the current view.
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel } from '/portal-shared.js';
+import { bindTips, clickable, openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
 
 const root = byId('command-centre');
 const STATUS = { submitted: ['Submitted', 'info'], interview: ['Interview', 'warn'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'] };
@@ -170,12 +171,25 @@ setInterval(() => {
   if (!loadedAt || !stampNode) return;
   const seconds = Math.round((Date.now() - loadedAt) / 1000);
   if (!stampNode.textContent.startsWith('Refresh failed') || seconds > 5) setStamp((paused ? 'Paused · ' : '') + 'Updated ' + (seconds < 60 ? seconds + ' s' : Math.round(seconds / 60) + ' min') + ' ago');
-  const busy = pending.size || typing(document.activeElement) || !panel.hidden || document.querySelector('dialog[open]') || document.hidden;
+  const busy = pending.size || typing(document.activeElement) || !panel.hidden || sheetIsOpen() || document.querySelector('dialog[open]') || document.hidden;
   if (!paused && !busy && Date.now() - loadedAt >= REFRESH_MS) load({ quiet: true });
 }, 1000);
 
-function kpi(label, value, base, cls = '') {
-  return el('div', { class: 'd-kpi ' + cls }, el('dt', { text: label }), el('dd', {}, el('span', { class: 'd-num', text: value }), base ? el('span', { class: 'd-base', text: base }) : null));
+// A KPI tile: hover or focus explains the number; a click or Enter jumps to the list behind it.
+function kpi(label, value, base, cls = '', opts = {}) {
+  const tile = el('div', { class: 'd-kpi ' + cls, 'data-tip': opts.tip || null }, el('dt', { text: label }), el('dd', {}, el('span', { class: 'd-num', text: value }), base ? el('span', { class: 'd-base', text: base }) : null));
+  if (opts.open) clickable(tile, opts.open, label + ': ' + value + '. ' + (opts.action || 'Show details'));
+  else if (opts.tip) tile.tabIndex = 0;
+  return tile;
+}
+
+// Active customers in a side sheet: this week against goal and approvals waiting. Each row opens the customer.
+function customersSheet(progress) {
+  const rows = [...(progress?.customers || [])].sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));
+  openSheet({ kicker: rows.length + ' customer' + (rows.length === 1 ? '' : 's'), title: 'Active customers', body: rows.length ? el('ul', { class: 'd-rows' }, rows.map((row) => clickable(el('li', {},
+    el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: row.name || row.email }), el('p', { text: (row.weeklyGoal ? row.appliedThisWeek + ' of ' + row.weeklyGoal + ' this week' : row.appliedThisWeek + ' this week') + (row.pendingReview ? ' · ' + row.pendingReview + ' to approve' : '') })),
+      row.behind.length ? chip('Behind', { Behind: ['Behind', 'warn'] }) : chip('On plan', { 'On plan': ['On plan', 'good'] }))),
+  () => { closeSheet(); drill(row.id, row.email); }, 'Open ' + (row.name || row.email)))) : empty('No customers yet') });
 }
 
 function render() {
@@ -186,22 +200,23 @@ function render() {
   const top = el('div', { class: 'd-card-head f-cc-head' },
     el('h2', { id: 'cc-title', class: 'f-tools-title', text: 'Command centre' }),
     el('div', { class: 'd-actions' }, stampNode, pause,
-      el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', title: 'Refresh (r)', onclick: () => load({ quiet: true }) }),
-      el('button', { class: 'button secondary compact', id: 'cc-palette-open', type: 'button', onclick: openPalette, title: 'Command palette' }, 'Search or run ', el('kbd', { text: /Mac/.test(navigator.platform) ? '⌘K' : 'Ctrl K' })),
-      el('button', { class: 'button secondary compact', id: 'cc-help-open', type: 'button', title: 'Keyboard shortcuts (?)', onclick: openHelp }, 'Shortcuts ', el('kbd', { text: '?' }))));
+      el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': 'Refresh (r)', onclick: () => load({ quiet: true }) }),
+      el('button', { class: 'button secondary compact', id: 'cc-palette-open', type: 'button', onclick: openPalette, 'data-tip': 'Command palette' }, 'Search or run ', el('kbd', { text: /Mac/.test(navigator.platform) ? '⌘K' : 'Ctrl K' })),
+      el('button', { class: 'button secondary compact', id: 'cc-help-open', type: 'button', 'data-tip': 'Keyboard shortcuts (?)', onclick: openHelp }, 'Shortcuts ', el('kbd', { text: '?' }))));
 
   const kpis = el('dl', { class: 'd-kpis', 'aria-label': 'Key numbers' },
-    kpi('Active customers', t.activeCustomers, 'with roles in 30 days', 'is-lead'),
-    el('div', { class: 'd-kpi' }, el('dt', { text: 'Applications' }), el('dd', {}, el('div', { class: 'd-split' },
+    kpi('Active customers', t.activeCustomers, 'with roles in 30 days', 'is-lead', { tip: t.activeCustomers + ' customers with roles in the last 30 days. Click for the list.', open: () => customersSheet(progress), action: 'Show the list' }),
+    clickable(el('div', { class: 'd-kpi', 'data-tip': 'Applications submitted: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' in 7 days, ' + t.applicationsMonth + ' in 30 days. Click for the pipeline.' }, el('dt', { text: 'Applications' }), el('dd', {}, el('div', { class: 'd-split' },
       el('span', {}, el('b', { text: t.applicationsToday }), 'today'), el('span', {}, el('b', { text: t.applicationsWeek }), '7 days'), el('span', {}, el('b', { text: t.applicationsMonth }), '30 days')))),
-    kpi('Reply rate', t.replyRate == null ? '—' : t.replyRate + '%', t.replies + ' replies in 30 days'),
-    kpi('Interviews', t.interviews, (t.offers || 0) + ' offers in 30 days'),
-    kpi('New leads', t.newLeads, 'last 7 days'),
-    kpi('Calls booked today', t.callsToday, 'intro calls and sessions'),
-    kpi('Customers behind', progress ? progress.behind : '—', progress ? 'of ' + progress.customers.length : 'not loaded'),
-    kpi('Approvals waiting', progress ? progress.customers.reduce((sum, row) => sum + (row.pendingReview || 0), 0) : '—', 'roles with customers'),
-    kpi('Engine', engine ? (engine.health.issues.length ? engine.health.issues.length + ' issue' + (engine.health.issues.length === 1 ? '' : 's') : 'Healthy') : '—', engine?.health.lastRun ? 'last run ' + ago(engine.health.lastRun) : 'no run recorded'),
-    kpi('Revenue', 'Not tracked', 'Placeholder. Payments are arranged manually.', 'is-placeholder'));
+    () => setFilters({}, true), 'Applications: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' in 7 days, ' + t.applicationsMonth + ' in 30 days. Open the pipeline'),
+    kpi('Reply rate', t.replyRate == null ? '—' : t.replyRate + '%', t.replies + ' replies in 30 days', '', { tip: t.replies + ' employer replies in the last 30 days' + (t.replyRate == null ? '.' : ', a ' + t.replyRate + '% reply rate.') + ' Click for submitted applications still waiting.', open: () => setFilters({ status: 'submitted' }, true), action: 'Show submitted applications' }),
+    kpi('Interviews', t.interviews, (t.offers || 0) + ' offers in 30 days', '', { tip: t.interviews + ' interviews and ' + (t.offers || 0) + ' offers in 30 days. Click to filter the pipeline.', open: () => setFilters({ status: 'interview' }, true), action: 'Filter the pipeline to interviews' }),
+    kpi('New leads', t.newLeads, 'last 7 days', '', { tip: t.newLeads + ' new leads in the last 7 days. Click for leads.', open: () => goTo('leads'), action: 'Go to leads' }),
+    kpi('Calls booked today', t.callsToday, 'intro calls and sessions', '', { tip: t.callsToday + ' intro calls and 1-on-1 sessions today. Click for the week.', open: () => goTo('bookings'), action: 'Go to bookings' }),
+    kpi('Customers behind', progress ? progress.behind : '—', progress ? 'of ' + progress.customers.length : 'not loaded', '', progress ? { tip: progress.behind + ' of ' + progress.customers.length + ' customers are below their weekly goal or have roles waiting. Click for the list.', open: () => goTo('customers'), action: 'Go to customers behind' } : {}),
+    kpi('Approvals waiting', progress ? progress.customers.reduce((sum, row) => sum + (row.pendingReview || 0), 0) : '—', 'roles with customers', '', progress ? { tip: 'Roles shortlisted and waiting for the customer to approve or skip. Click for today’s actions.', open: () => goTo('actions'), action: 'Go to today’s actions' } : {}),
+    kpi('Engine', engine ? (engine.health.issues.length ? engine.health.issues.length + ' issue' + (engine.health.issues.length === 1 ? '' : 's') : 'Healthy') : '—', engine?.health.lastRun ? 'last run ' + ago(engine.health.lastRun) : 'no run recorded', '', engine ? { tip: engine.health.issues.length ? engine.health.issues.join(' · ') : 'No open issues. Last run ' + (engine.health.lastRun ? ago(engine.health.lastRun) : 'not recorded') + '.', open: () => goTo('engine'), action: 'Go to engine health' } : {}),
+    kpi('Revenue', 'Not tracked', null, 'is-placeholder', { tip: 'Revenue is not tracked here. Payments are arranged manually.' }));
 
   root.removeAttribute('aria-busy');
   root.replaceChildren(top, kpis,
@@ -224,55 +239,62 @@ function behindCard(progress) {
   if (!progress) return card('behind-title', 'Customers behind on their plan', null, empty('Progress did not load', 'Use Refresh to try again.'));
   const rows = progress.customers.map((row) => ({ ...row, gap: Math.max(0, (row.weeklyGoal || 0) - row.appliedThisWeek) }))
     .filter((row) => row.behind.length).sort((a, b) => b.gap - a.gap || b.pendingReview - a.pendingReview);
-  return card('behind-title', 'Customers behind on their plan', el('span', { class: 'd-sub', text: 'Sorted by gap to weekly goal' }),
+  return card('behind-title', 'Customers behind on their plan', el('span', { class: 'd-sub', text: 'By gap to goal' }),
     rows.length ? el('ul', { class: 'd-rows' }, rows.map((row) => {
       const share = row.weeklyGoal ? Math.min(100, Math.round((row.appliedThisWeek / row.weeklyGoal) * 100)) : 0;
-      return el('li', {},
+      return clickable(el('li', { 'data-tip': (row.weeklyGoal ? row.appliedThisWeek + ' of ' + row.weeklyGoal + ' this week' + (row.gap ? ', ' + row.gap + ' behind' : '') + '. ' : '') + 'Click to open the customer.' },
         el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: row.name || row.email }), el('p', { text: row.behind.join(' · ') })),
           el('div', { class: 'd-actions' },
             el('button', { class: 'button secondary compact', type: 'button', text: 'Applications', onclick: () => setFilters({ customer: row.id }, true) }),
             el('button', { class: 'button secondary compact', type: 'button', text: 'Open', onclick: () => drill(row.id, row.email) }))),
         row.weeklyGoal ? el('div', { class: 'f-gap' },
           el('div', { class: 'd-track', role: 'img', 'aria-label': row.appliedThisWeek + ' of ' + row.weeklyGoal + ' applications this week' }, el('span', { style: 'width:' + share + '%' })),
-          el('span', { class: 'd-sub', text: row.appliedThisWeek + ' of ' + row.weeklyGoal }), el('b', { text: row.gap ? '−' + row.gap : '0' })) : null);
-    })) : empty('Everyone is on plan', 'No customer is below their weekly goal or waiting on approvals.'));
+          el('span', { class: 'd-sub', text: row.appliedThisWeek + ' of ' + row.weeklyGoal }), el('b', { text: row.gap ? '−' + row.gap : '0' })) : null),
+      () => drill(row.id, row.email), 'Open ' + (row.name || row.email) + ': ' + row.behind.join(', '));
+    })) : empty('Everyone is on plan'));
 }
 
+const ACTION_TIP = { Approval: 'Opens the customer. They approve or skip their own roles.', 'Follow-up': 'Filters the pipeline to follow-ups due today.', Delivery: 'Goes to customers behind.', Call: 'Goes to bookings.', Lead: 'Goes to leads.', 'No-show': 'Goes to leads.', Quote: 'Goes to leads.', Outcome: 'Goes to leads to record the call outcome.' };
 function actionsCard(progress, funnel) {
   const items = [];
   const approvals = progress ? progress.customers.filter((row) => row.pendingReview) : [];
   for (const row of approvals) items.push(['Approval', 'warn', row.pendingReview + ' role' + (row.pendingReview === 1 ? '' : 's') + ' waiting for ' + (row.name || row.email) + ' to approve', () => drill(row.id, row.email)]);
   const due = (data.overview?.pipeline || []).filter((row) => row.followUpOn && row.followUpOn <= data.overview.today && ['submitted', 'interview'].includes(row.status));
   if (due.length) items.push(['Follow-up', 'info', due.length + ' application follow-up' + (due.length === 1 ? '' : 's') + ' due', () => setFilters({ due: '1' }, true)]);
-  for (const text of progress?.actions || []) if (!/^Follow up/.test(text)) items.push([/^Finish/.test(text) ? 'Delivery' : /call|Session/i.test(text) ? 'Call' : 'Lead', 'muted', text, null]);
+  for (const text of progress?.actions || []) if (!/^Follow up/.test(text)) {
+    const label = /^Finish/.test(text) ? 'Delivery' : /call|Session/i.test(text) ? 'Call' : 'Lead';
+    items.push([label, 'muted', text, () => goTo(label === 'Delivery' ? 'customers' : label === 'Call' ? 'bookings' : 'leads')]);
+  }
   for (const item of funnel?.followUps || []) items.push([item.reason === 'No-show' ? 'No-show' : /quote/i.test(item.reason) ? 'Quote' : 'Lead', item.reason === 'No-show' ? 'bad' : 'warn', item.reason + ': ' + (item.name || item.email || ''), () => goTo('leads')]);
   for (const call of funnel?.callsAwaitingOutcome || []) items.push(['Outcome', 'warn', 'Record the outcome of the call with ' + (call.name || call.email || 'a lead'), () => goTo('leads')]);
   const stale = (data.leads || []).filter((lead) => lead.quoteSentAt && Date.now() - Date.parse(lead.quoteSentAt) > 3 * DAY && !['customer', 'closed', 'lost'].includes(lead.status));
   for (const lead of stale) items.push(['Quote', 'warn', 'Quote older than 3 days: ' + (lead.name || lead.email), () => goTo('leads')]);
   return card('actions-title', 'Today’s actions', el('span', { class: 'd-sub', text: items.length + ' open' }),
     items.length ? el('ul', { class: 'd-rows' }, items.slice(0, 12).map(([label, tone, text, go]) => el('li', {}, el('div', { class: 'd-row-main' },
-      go ? el('button', { class: 'd-linkish d-action-link', type: 'button', text, onclick: go }) : el('p', { style: 'color:var(--ink)', text }),
+      el('button', { class: 'd-linkish d-action-link', type: 'button', text, 'data-tip': ACTION_TIP[label] || null, onclick: go }),
       chip(label, { [label]: [label, tone] }))))) :
-      empty('Nothing waiting today', 'Approvals, follow-ups, no-shows and quotes show here.'));
+      empty('Nothing waiting today'));
 }
 
 function funnelCard(funnel) {
   if (!funnel) return card('funnel-title', 'Funnel, last 30 days', null, empty('Funnel did not load'));
   const steps = funnel.steps;
   const top = Math.max(1, ...steps.map((step) => step.total));
-  return card('funnel-title', 'Funnel, last 30 days', el('span', { class: 'd-sub', text: 'Anonymous step totals since ' + dateLabel(funnel.since) }),
-    el('ol', { class: 'd-funnel', 'aria-label': steps.map((step) => step.label + ' ' + step.total).join(', ') }, steps.map((step, index) => el('li', { class: step.key === 'customers' ? 'is-key' : null },
+  return card('funnel-title', 'Funnel, last 30 days', el('span', { class: 'd-sub', text: 'Since ' + dateLabel(funnel.since) }),
+    el('ol', { class: 'd-funnel', 'aria-label': steps.map((step) => step.label + ' ' + step.total).join(', ') }, steps.map((step, index) => clickable(el('li', { class: step.key === 'customers' ? 'is-key' : null,
+      'data-tip': step.label + ': ' + step.total + (index && steps[index - 1].total ? ' · ' + Math.round((step.total / steps[index - 1].total) * 100) + '% of ' + steps[index - 1].label.toLowerCase() : '') + ' · since ' + dateLabel(funnel.since) + '. Anonymous totals.' },
       el('span', { text: step.label }), el('span', { class: 'd-bar', 'aria-hidden': 'true' }, el('span', { style: 'width:' + Math.round((step.total / top) * 100) + '%' })), el('b', { text: step.total }),
-      index && steps[index - 1].total ? el('small', { text: Math.round((step.total / steps[index - 1].total) * 100) + '% of previous step' }) : null))));
+      index && steps[index - 1].total ? el('small', { text: Math.round((step.total / steps[index - 1].total) * 100) + '% of previous' }) : null),
+    () => goTo('leads'), step.label + ': ' + step.total + '. Go to leads'))));
 }
 
 function sourcesCard(funnel) {
   const sources = funnel?.sources || [];
   const top = Math.max(1, ...sources.map((row) => row.leads));
   return card('sources-title', 'Leads by source', el('span', { class: 'd-sub', text: '30 days' }),
-    sources.length ? el('ol', { class: 'd-funnel' }, sources.map((row) => el('li', {}, el('span', { text: row.source }),
+    sources.length ? el('ol', { class: 'd-funnel' }, sources.map((row) => clickable(el('li', { 'data-tip': row.source + ': ' + row.leads + ' lead' + (row.leads === 1 ? '' : 's') + ', ' + row.customers + ' became customers' + (row.leads ? ' (' + Math.round((row.customers / row.leads) * 100) + '%)' : '') + ' in 30 days.' }, el('span', { text: row.source }),
       el('span', { class: 'd-bar', 'aria-hidden': 'true' }, el('span', { style: 'width:' + Math.round((row.leads / top) * 100) + '%' })), el('b', { text: row.leads }),
-      el('small', { text: row.customers + ' became customers' })))) : empty('No leads in 30 days'));
+      el('small', { text: row.customers + ' became customers' })), () => goTo('leads'), row.source + ': ' + row.leads + ' leads, ' + row.customers + ' customers. Go to leads'))) : empty('No leads in 30 days'));
 }
 
 // ---------- Saved views ----------
@@ -338,16 +360,16 @@ function pipelineCard(overview) {
     const message = 'Hi ' + firstName(row) + ', a quick update from the GradHarbour team about your ' + row.role + ' application at ' + row.company + '.';
     const digits = (row.phone || '').replace(/[^\d]/g, '');
     return el('div', { class: 'd-rowacts' },
-      row.cvVersionId ? el('a', { class: 'd-iconbtn', href: '/api/staff/candidates/' + encodeURIComponent(row.candidateId) + '/cv/' + encodeURIComponent(row.cvVersionId), target: '_blank', rel: 'noopener', text: 'CV', title: 'Open the tailored CV (the download is logged)' }) : null,
-      digits ? el('a', { class: 'd-iconbtn', href: 'https://wa.me/' + digits + '?text=' + encodeURIComponent(message), target: '_blank', rel: 'noopener', text: 'WhatsApp', title: 'WhatsApp ' + (row.name || row.email) + ' with a prefilled message' }) : null,
-      el('a', { class: 'd-iconbtn', 'data-mail': '', href: 'mailto:' + row.email + '?subject=' + encodeURIComponent(row.role + ' at ' + row.company) + '&body=' + encodeURIComponent(message), text: 'Email', title: 'Email ' + row.email + ' (e)' }),
-      el('button', { class: 'd-iconbtn', type: 'button', text: 'Followed up', title: 'Mark followed up, next check in 7 days (f)', onclick: () => changeRows([row], { followUpOn: isoDay(7) }, 'Followed up: ' + row.role) }),
-      el('button', { class: 'd-iconbtn', type: 'button', text: 'Snooze', title: 'Snooze the follow-up to tomorrow (z)', onclick: () => changeRows([row], { followUpOn: isoDay(1) }, 'Snoozed to tomorrow: ' + row.role) }));
+      row.cvVersionId ? el('a', { class: 'd-iconbtn', href: '/api/staff/candidates/' + encodeURIComponent(row.candidateId) + '/cv/' + encodeURIComponent(row.cvVersionId), target: '_blank', rel: 'noopener', text: 'CV', 'data-tip': 'Open the tailored CV (the download is logged)' }) : null,
+      digits ? el('a', { class: 'd-iconbtn', href: 'https://wa.me/' + digits + '?text=' + encodeURIComponent(message), target: '_blank', rel: 'noopener', text: 'WhatsApp', 'data-tip': 'WhatsApp ' + (row.name || row.email) + ' with a prefilled message' }) : null,
+      el('a', { class: 'd-iconbtn', 'data-mail': '', href: 'mailto:' + row.email + '?subject=' + encodeURIComponent(row.role + ' at ' + row.company) + '&body=' + encodeURIComponent(message), text: 'Email', 'data-tip': 'Email ' + row.email + ' (e)' }),
+      el('button', { class: 'd-iconbtn', type: 'button', text: 'Followed up', 'data-tip': 'Mark followed up, next check in 7 days (f)', onclick: () => changeRows([row], { followUpOn: isoDay(7) }, 'Followed up: ' + row.role) }),
+      el('button', { class: 'd-iconbtn', type: 'button', text: 'Snooze', 'data-tip': 'Snooze the follow-up to tomorrow (z)', onclick: () => changeRows([row], { followUpOn: isoDay(1) }, 'Snoozed to tomorrow: ' + row.role) }));
   }
 
   function notesCell(row) {
     const cell = el('td', { class: 'd-notes' });
-    const show = () => cell.replaceChildren(el('button', { class: 'd-inline' + (row.notes ? '' : ' is-empty'), type: 'button', title: 'Edit note (n)', 'data-notes': row.id, text: row.notes || 'Add note' }));
+    const show = () => cell.replaceChildren(el('button', { class: 'd-inline' + (row.notes ? '' : ' is-empty'), type: 'button', 'data-tip': 'Edit note (n)', 'data-notes': row.id, text: row.notes || 'Add note' }));
     show();
     cell.addEventListener('click', (event) => { if (event.target.closest('[data-notes]')) editNotes(row, cell, show); });
     return cell;
@@ -452,14 +474,16 @@ function engineCard(engine) {
   const h = engine.health;
   const integrations = Object.entries(engine.integrations || {});
   return card('engine-title', 'Engine health', el('span', { class: 'd-pill', 'data-state': h.issues.length ? 'warn' : null, text: h.issues.length ? 'Needs attention' : 'Healthy' }),
-    el('ul', { class: 'd-health' },
-      el('li', {}, el('span', { text: 'Last run' }), el('b', { text: h.lastRun ? ago(h.lastRun) : 'None recorded' })),
-      el('li', {}, el('span', { text: 'Recent runs' }), el('b', { text: h.recentRuns.length })),
-      el('li', {}, el('span', { text: 'Mail queue' }), el('b', { text: engine.email.pending + ' waiting · ' + engine.email.retrying + ' retrying' })),
-      el('li', {}, el('span', { text: 'Failed mail' }), el('b', { text: h.failedEmail })),
-      el('li', {}, el('span', { text: 'Unfinished work' }), el('b', { text: engine.unfinished })),
-      el('li', {}, el('span', { text: 'Disconnected mailboxes' }), el('b', { text: h.disconnected })),
-      el('li', {}, el('span', { text: 'Switches' }), el('b', { text: integrations.map(([key, on]) => key + (on ? ' on' : ' off')).join(', ') }))),
+    el('ul', { class: 'd-health' }, [
+      ['Last run', h.lastRun ? ago(h.lastRun) : 'None recorded', h.lastRun ? 'Last application service run: ' + fmtTime(h.lastRun) + '.' : 'No run recorded yet.'],
+      ['Recent runs', h.recentRuns.length, 'Runs recorded recently.'],
+      ['Mail queue', engine.email.pending + ' waiting · ' + engine.email.retrying + ' retrying', 'Emails waiting to send, and emails being retried after an error.'],
+      ['Failed mail', h.failedEmail, 'Emails that failed and need a look.'],
+      ['Unfinished work', engine.unfinished, 'Application tasks started but not finished.'],
+      ['Disconnected mailboxes', h.disconnected, 'Customer mailboxes that need reconnecting.'],
+      ['Switches', integrations.map(([key, on]) => key + (on ? ' on' : ' off')).join(', '), 'Which integrations are switched on.'],
+    ].map(([label, value, tip]) => clickable(el('li', { 'data-tip': tip + ' Click for service controls.' }, el('span', { text: label }), el('b', { text: value })),
+      () => goTo('service-operations'), label + ': ' + value + '. Open service controls'))),
     h.issues.length ? el('ul', { class: 'd-rows', style: 'margin-top:12px' }, h.issues.map((issue) => el('li', {}, el('div', { class: 'd-row-main' }, el('p', { style: 'color:var(--ink)', text: issue }), chip('Issue', { Issue: ['Issue', 'warn'] }))))) : null,
     el('p', { class: 'd-sub', style: 'margin-top:12px' }, el('a', { class: 'd-link', href: '#service-operations', text: 'Open application service controls' })));
 }
@@ -470,7 +494,7 @@ function weeklyCard(overview) {
     el('ul', { class: 'd-health' },
       el('li', {}, el('span', { text: 'Last weekly email sent' }), el('b', { text: w.lastSent ? fmtTime(w.lastSent) : 'None recorded' })),
       el('li', {}, el('span', { text: 'Waiting to send' }), el('b', { text: w.pending }))),
-    el('p', { class: 'd-sub', style: 'margin-top:12px', text: 'Customers can open their summary any time from their dashboard.' }));
+);
 }
 
 function activityCard(activity) {
@@ -491,10 +515,27 @@ function bookingsCard(overview) {
       const events = overview.bookings.filter((item) => dayKey(item.startsAt) === key);
       return el('section', { class: 'd-day' + (index === 0 ? ' is-today' : ''), 'aria-label': date.toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }) },
         el('h3', { text: (index === 0 ? 'Today · ' : '') + date.toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', timeZone: 'UTC' }) }),
-        events.length ? events.map((item) => el('div', { class: 'd-event', 'data-kind': item.kind === 'session' ? 'session' : 'intro' },
-          el('b', { text: new Date(item.startsAt).toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' }) + ' ' + (item.kind === 'session' ? 'Session' : 'Intro call') }),
-          el('span', { text: item.name }), item.status !== 'booked' ? el('span', { class: 'd-sub', text: item.status.replace('_', ' ') }) : null)) : el('span', { class: 'd-sub', text: 'Free' }));
+        events.length ? events.map((item) => {
+          const kind = item.kind === 'session' ? '1-on-1 session' : 'Intro call';
+          const at = new Date(item.startsAt).toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
+          return clickable(el('div', { class: 'd-event', 'data-kind': item.kind === 'session' ? 'session' : 'intro', 'data-tip': kind + ' at ' + at + ' Irish time with ' + (item.name || item.email || 'a contact') + ' · ' + item.status.replace('_', ' ') },
+            el('b', { text: at + ' ' + (item.kind === 'session' ? 'Session' : 'Intro call') }),
+            el('span', { text: item.name }), item.status !== 'booked' ? el('span', { class: 'd-sub', text: item.status.replace('_', ' ') }) : null),
+          () => bookingSheet(item, kind), kind + ' at ' + at + ' with ' + (item.name || item.email || 'a contact'));
+        }) : el('span', { class: 'd-sub', text: 'Free' }));
     })));
+}
+
+function bookingSheet(item, kind) {
+  openSheet({ kicker: kind, title: item.name || item.email || 'Booking', body: [
+    el('ul', { class: 'd-health' },
+      el('li', {}, el('span', { text: 'When' }), el('b', { text: fmtTime(item.startsAt) + ' Irish time' })),
+      el('li', {}, el('span', { text: 'Status' }), el('b', { text: item.status.replace('_', ' ') })),
+      item.email ? el('li', {}, el('span', { text: 'Email' }), el('b', { text: item.email })) : null),
+    el('div', { class: 'd-actions', style: 'margin-top:12px' },
+      item.email ? el('a', { class: 'button secondary compact', href: 'mailto:' + item.email, text: 'Email' }) : null,
+      el('button', { class: 'button secondary compact', type: 'button', text: item.kind === 'session' ? 'Go to bookings' : 'Go to leads', onclick: () => { closeSheet(); goTo(item.kind === 'session' ? 'bookings' : 'leads'); } })),
+  ] });
 }
 
 // ---------- Drill-down panel with inline deliverable status ----------
@@ -651,7 +692,7 @@ let goPending = 0;
 document.addEventListener('keydown', (event) => {
   if (root.hidden || !data.overview) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); palette.open ? palette.close() : openPalette(); return; }
-  if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || document.querySelector('dialog[open]') || !panel.hidden) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || document.querySelector('dialog[open]') || !panel.hidden || sheetIsOpen()) return;
   const key = event.key;
   if (Date.now() - goPending < 1500) {
     goPending = 0;
@@ -675,6 +716,7 @@ async function start() {
   if (!user?.isOwner) return;
   root.hidden = false;
   document.body.append(scrim, panel, palette, help, toastRegion);
+  bindTips();
   load();
 }
 start();
