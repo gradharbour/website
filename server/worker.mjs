@@ -115,6 +115,28 @@ function noAccessPage() {
   { status: 403, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex' } });
 }
 
+// iPhone Safari plays a video only when the server answers byte-range requests ("Range: bytes=0-1") with just those
+// bytes (206). One range is supported: "start-end", "start-" or "-last". Anything else, or an If-Range that no longer
+// matches the file, gets the whole file, as HTTP allows.
+function requestedRange(request, etag) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range')?.trim() || '');
+  if (!match || match[1] + match[2] === '') return null;
+  if (match[1] !== '' && match[2] !== '' && Number(match[2]) < Number(match[1])) return null;
+  const ifRange = request.headers.get('If-Range');
+  if (ifRange && ifRange !== etag) return null;
+  return { start: match[1], end: match[2] };
+}
+
+function rangeResponse(bytes, range, headers) {
+  const size = bytes.length;
+  const start = range.start === '' ? Math.max(0, size - Number(range.end)) : Number(range.start);
+  const end = range.start === '' || range.end === '' ? size - 1 : Math.min(Number(range.end), size - 1);
+  if (start >= size || (range.start === '' && Number(range.end) === 0)) {
+    return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+  }
+  return new Response(bytes.subarray(start, end + 1), { status: 206, headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}` } });
+}
+
 export function createWorker(assets) {
   return {
     async fetch(request, env) {
@@ -172,20 +194,28 @@ export function createWorker(assets) {
       if (found && assets.get(path).external) {
         const stored = await env.ASSETS?.fetch(new Request(new URL(path, url), { method: request.method, headers: request.headers }));
         if (stored && [200, 206, 304].includes(stored.status)) {
+          const storedHeaders = { 'Content-Type': assets.get(path).type, 'Accept-Ranges': 'bytes', ...headers };
+          // Cloudflare's file store answers a byte-range request with the whole file, so the worker cuts out the part.
+          const etag = stored.headers.get('ETag');
+          const range = stored.status === 200 && request.method === 'GET' && requestedRange(request, etag);
+          if (range) return rangeResponse(new Uint8Array(await stored.arrayBuffer()), range, etag ? { ...storedHeaders, ETag: etag } : storedHeaders);
           const response = new Response(request.method === 'HEAD' || stored.status === 304 ? null : stored.body, stored);
-          for (const [name, value] of Object.entries({ 'Content-Type': assets.get(path).type, ...headers })) response.headers.set(name, value);
+          for (const [name, value] of Object.entries(storedHeaders)) response.headers.set(name, value);
           return response;
         }
         found = false;
       }
       const asset = assets.get(found ? path : '/404.html');
       let body = asset.content;
+      const fileHeaders = { 'Content-Type': asset.type, ...(asset.binary ? { 'Accept-Ranges': 'bytes' } : {}), ...headers };
       if (asset.binary && request.method === 'GET') {
         body = Uint8Array.from(atob(asset.content), (character) => character.charCodeAt(0));
+        const range = requestedRange(request);
+        if (range) return rangeResponse(body, range, fileHeaders);
       } else if (enquiryPage && request.method === 'GET') {
         body = renderPublicEnquiryPage(body, url.searchParams.get('service'));
       }
-      return new Response(request.method === 'HEAD' ? null : body, { status: found ? 200 : 404, headers: { 'Content-Type': asset.type, ...headers } });
+      return new Response(request.method === 'HEAD' ? null : body, { status: found ? 200 : 404, headers: fileHeaders });
     },
   };
 }
