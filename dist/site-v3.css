@@ -100,9 +100,9 @@
 .v3-foot-brand .wordmark { min-height: 44px; font-size: 16px; }
 .v3-foot-brand p { margin: 0; color: var(--muted); font-size: 14px; }
 .v3-foot-links { grid-area: links; display: grid; gap: 0; }
-.v3-foot-links > div { display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; }
+.v3-foot-links > div { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
 .v3-foot-links h2 { margin: 0; min-width: 48px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
-.gh-v3 .v3-foot a:not(.wordmark) { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; font-weight: 500; color: var(--ink); text-decoration: none; }
+.gh-v3 .v3-foot a:not(.wordmark) { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; font-size: 14px; font-weight: 500; color: var(--ink); text-decoration: none; }
 .gh-v3 .v3-foot a:not(.wordmark):is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
 .v3-foot-contact { grid-area: contact; margin: 0; display: flex; gap: 16px; }
 .v3-foot-base span { display: none; }
@@ -210,7 +210,7 @@
 /* Touch targets: 44px minimum for text links, disclosure rows and footer links */
 .gh-v3 .gh-text-link { min-height: 44px; display: inline-flex; align-items: center; }
 .gh-v3 .v3-more summary { min-height: 44px; }
-.gh-v3 .gh-crumb a { display: inline-flex; align-items: center; min-height: 44px; }
+.gh-v3 .gh-crumb a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
 .gh-v3 .gh-crumb { margin-bottom: 12px; }
 .gh-v3 .journey-panel > a, .gh-v3 .gh-plan-links a { display: inline-flex; align-items: center; min-height: 44px; }
 
@@ -249,7 +249,7 @@
   .v3-foot { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "brand brand" "links links" "base contact" "company company"; gap: 0; padding-block: 12px 8px; }
   .v3-foot-contact { margin-top: 4px; padding-top: 0; border-top: 1px solid var(--v3-line); padding-left: 6px; }
   .v3-foot-brand { display: grid; gap: 0; }
-  .v3-foot-brand .wordmark { min-height: 36px; }
+  .v3-foot-brand .wordmark { min-height: 44px; }
   .v3-foot-base span { display: inline; margin-left: 6px; }
   .v3-foot-base, .v3-foot-contact { align-self: stretch; align-items: center; }
   .v3-foot-links h2 { min-width: 44px; }
@@ -259,4 +259,10 @@
   .gh-v3 *, .gh-v3 *::before, .gh-v3 *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
   .v3-card, .v3-shot img, .v3-more summary::after { transition: none; }
   .v3-more[open] > :not(summary) { animation: none; }
+}
+
+/* Mobile keyboard: focused fields clear the sticky header and the bottom bar; the bar hides while typing */
+.gh-v3 :is(input, select, textarea) { scroll-margin-block: 96px 112px; }
+@media (max-width: 1023px) {
+  body.gh-v3:has(:is(input:not([type="radio"], [type="checkbox"]), select, textarea):focus) .gh-sticky-cta { display: none; }
 }

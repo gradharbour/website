@@ -412,3 +412,12 @@ html.d-sheet-open { overflow: hidden; }
 .c-acct-btn:hover { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); }
 .c-acct-btn:focus-visible, .c-user:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .c-acct-avatar { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: color-mix(in srgb, var(--action) 14%, var(--surface)); color: var(--action); font: 700 12px/1 var(--font); }
+
+/* Touch screens and narrow windows: every tab, row action and menu button is at least 44px tall */
+@media (pointer: coarse), (max-width: 1023px) {
+  .customer-page.dash .c-tabs a { min-height: 44px; display: inline-flex; align-items: center; }
+  .customer-page.dash .c-seg-tab { min-height: 44px; }
+  .customer-page.dash :is(.button, button.button), .customer-page.dash .c-approvals .d-actions .button { min-height: 44px; }
+  .customer-page.dash :is(a.d-link, button.c-link-btn), .customer-page.dash .footer-row a { display: inline-flex; align-items: center; min-height: 44px; }
+  .customer-page.dash .c-more-btn { width: 44px; height: 44px; }
+}
