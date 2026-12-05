@@ -22,6 +22,7 @@
   <script defer src="/pricing.js"></script>
   <script defer src="/grad-motion.js"></script>
   <script defer src="/public-settings.js"></script>
+<script src="/site-ux.js" defer></script>
 </head>
 <body class="gh-public">
   <a class="skip-link" href="#main">Skip to content</a>
@@ -50,12 +51,16 @@
           <a href="/contact">Contact</a>
           <a href="/book">Request a session</a>
           <a href="/dashboard.html">My dashboard</a>
+          <a href="/fit-check">Check my fit</a>
+          <a class="gh-menu-contact" href="mailto:gradharbour@gmail.com">Email the team</a>
+          <a class="gh-menu-contact" data-public-whatsapp hidden target="_blank" rel="noopener noreferrer">WhatsApp the team</a>
           </nav>
         </details>
       </div>
     </div>
   </header>
   <main id="main" tabindex="-1">
+    <nav class="gh-crumbs shell" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li><span aria-current="page">Services</span></li></ol></nav>
     <section class="gh-inner-hero">
       <div class="shell">
         <nav class="gh-crumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><span aria-current="page">Services</span></nav>
@@ -73,17 +78,17 @@
       </nav>
       <article class="gh-service-row" id="cv" data-enter>
         <span class="gh-service-icon gh-icon-cv" aria-hidden="true"></span>
-        <div><h3>CV Rewrite</h3><p>Share your current CV and the role you want to target. We rewrite your summary and experience bullets so they highlight evidence that matters to employers.</p><p><strong>You receive</strong> an editable CV tailored to your target role, with one round of revisions.</p></div>
+        <div><h3>CV Rewrite</h3><p>Share your current CV and the role you want to target. We rewrite your summary and experience bullets so they highlight evidence that matters to employers.</p><p><strong>You receive</strong> an editable CV tailored to your target role, with one round of revisions.</p><p class="gh-card-meta">Timing and price are set in your written quote, before any work starts.</p></div>
         <a class="button secondary" href="/contact?service=cv">Request a CV quote <span aria-hidden="true">&#8594;</span></a>
       </article>
       <article class="gh-service-row" id="linkedin" data-enter>
         <span class="gh-service-icon gh-icon-profile" aria-hidden="true"></span>
-        <div><h3>LinkedIn Profile Optimisation</h3><p>Share your public profile link and the roles you are targeting. We write your headline, About section and key experience entries around the skills and achievements you want recruiters to see.</p><p><strong>You receive</strong> copy you can review and publish from your own account.</p></div>
+        <div><h3>LinkedIn Profile Optimisation</h3><p>Share your public profile link and the roles you are targeting. We write your headline, About section and key experience entries around the skills and achievements you want recruiters to see.</p><p><strong>You receive</strong> copy you can review and publish from your own account.</p><p class="gh-card-meta">Timing and price are set in your written quote, before any work starts.</p></div>
         <a class="button secondary" href="/contact?service=linkedin">Request a LinkedIn quote <span aria-hidden="true">&#8594;</span></a>
       </article>
       <article class="gh-service-row" id="career-launch-package" data-enter>
         <span class="gh-service-icon gh-icon-apply" aria-hidden="true"></span>
-        <div><h3>Career Launch Package</h3><p>Build a consistent story across your CV, LinkedIn profile, cover letter and interview. Bring your CV and one vacancy that interests you so we can tailor the work to a real role.</p><p><strong>You receive</strong> the CV Rewrite and LinkedIn Profile Optimisation, a cover letter for one vacancy, and a mock interview with feedback.</p><p>If you also want help finding jobs or submitting applications, ask the team to confirm that support in your quote.</p></div>
+        <div><h3>Career Launch Package</h3><p>Build a consistent story across your CV, LinkedIn profile, cover letter and interview. Bring your CV and one vacancy that interests you so we can tailor the work to a real role.</p><p><strong>You receive</strong> the CV Rewrite and LinkedIn Profile Optimisation, a cover letter for one vacancy, and a mock interview with feedback.</p><p>If you also want help finding jobs or submitting applications, ask the team to confirm that support in your quote.</p><p class="gh-card-meta">Timing and price are set in your written quote, before any work starts.</p></div>
         <a class="button secondary" href="/contact?service=career-launch-package">Request a package quote <span aria-hidden="true">&#8594;</span></a>
       </article>
       <section class="gh-work-sample" aria-labelledby="sample-title">
@@ -97,7 +102,7 @@
       <h2 class="gh-service-followup">Job search and interview support</h2>
       <article class="gh-service-row" id="job-search" data-enter>
         <span class="gh-service-icon gh-icon-search" aria-hidden="true"></span>
-        <div><h3>Job search</h3><p>Find the roles worth your time. Identify role titles, employers and markets that fit your qualifications and interests.</p><p>Tell us where you want to work, what you studied and which roles you have already tried. We’ll use that to discuss a realistic search strategy.</p></div>
+        <div><h3>Job search</h3><p>Find the roles worth your time. Identify role titles, employers and markets that fit your qualifications and interests.</p><p>Tell us where you want to work, what you studied and which roles you have already tried. We’ll use that to discuss a realistic search strategy.</p><p class="gh-card-meta">Timing and price are set in your written quote, before any work starts.</p></div>
         <a class="button secondary" href="/contact?service=job-search">Ask about job search <span aria-hidden="true">&#8594;</span></a>
       </article>
       <article class="gh-service-row" id="application-support" data-enter>
@@ -106,7 +111,7 @@
           <h3>Application support</h3>
           <p>We agree which steps GradHarbour will handle, from shortlisting vacancies to preparing your application. If your support includes submission, we can apply where employers allow it within the preferences and permission you give. If you need to apply yourself, we can prepare the materials for you.</p>
           <p>Use <a href="/dashboard.html">your dashboard</a> to review roles and any tailored CVs, and to track confirmed submissions.</p>
-        </div>
+        <p class="gh-card-meta">Timing and price are set in your written quote, before any work starts.</p></div>
         <a class="button secondary" href="/contact?service=application-support">Ask about application support <span aria-hidden="true">&#8594;</span></a>
       </article>
       <section class="gh-work-sample" aria-labelledby="shortlist-sample-title">
@@ -125,7 +130,7 @@
       </section>
       <article class="gh-service-row" id="interview" data-enter>
         <span class="gh-service-icon gh-icon-interview" aria-hidden="true"></span>
-        <div><h3>Interview preparation</h3><p>Bring the job description and interview format. We can help you decide what to read, anticipate likely questions and practise answers using examples from your own experience.</p></div>
+        <div><h3>Interview preparation</h3><p>Bring the job description and interview format. We can help you decide what to read, anticipate likely questions and practise answers using examples from your own experience.</p><p class="gh-card-meta">Timing and price are set in your written quote, before any work starts.</p></div>
         <a class="button secondary" href="/contact?service=interview">Ask about interviews <span aria-hidden="true">&#8594;</span></a>
       </article>
       <section class="gh-work-sample" aria-labelledby="job-hunt-kit-title">

@@ -37,6 +37,7 @@
   <link rel="stylesheet" href="/grad-motion.css">
   <link rel="stylesheet" href="/funnel.css">
   <script defer src="/grad-motion.js"></script>
+<script src="/site-ux.js" defer></script>
 </head>
 <body class="gh-public gh-home">
   <a class="skip-link" href="#main">Skip to content</a>
@@ -65,6 +66,9 @@
           <a href="/contact">Contact</a>
           <a href="/book">Request a session</a>
           <a href="/dashboard.html">My dashboard</a>
+          <a href="/fit-check">Check my fit</a>
+          <a class="gh-menu-contact" href="mailto:gradharbour@gmail.com">Email the team</a>
+          <a class="gh-menu-contact" data-public-whatsapp hidden target="_blank" rel="noopener noreferrer">WhatsApp the team</a>
           </nav>
         </details>
       </div>
@@ -141,18 +145,21 @@
           <span class="gh-service-icon gh-icon-cv" aria-hidden="true"></span>
           <h3>CV Rewrite</h3>
           <p>A tailored CV for the role you want, with one round of revisions.</p>
+          <span class="gh-card-meta">Timing and price are set in your written quote</span>
           <span class="gh-text-link">See CV Rewrite details <span aria-hidden="true">&#8594;</span></span>
         </a>
         <a class="gh-service-teaser gh-offer-card" href="/services#linkedin" data-enter>
           <span class="gh-service-icon gh-icon-profile" aria-hidden="true"></span>
           <h3>LinkedIn Profile Optimisation</h3>
           <p>A rewritten headline, About section and key experience entries.</p>
+          <span class="gh-card-meta">Timing and price are set in your written quote</span>
           <span class="gh-text-link">See LinkedIn Profile Optimisation details <span aria-hidden="true">&#8594;</span></span>
         </a>
         <a class="gh-service-teaser gh-offer-card gh-offer-featured" href="/services#career-launch-package" data-enter>
           <span class="gh-service-icon gh-icon-apply" aria-hidden="true"></span>
           <h3>Career Launch Package</h3>
           <p>CV and LinkedIn support, a tailored cover letter and a mock interview in one package.</p>
+          <span class="gh-card-meta">Timing and price are set in your written quote</span>
           <span class="gh-text-link">See Career Launch Package details <span aria-hidden="true">&#8594;</span></span>
         </a>
       </div>
@@ -191,7 +198,8 @@
         <p>Start online to set up your profile, or request a session to talk through your goals with the GradHarbour team.</p>
         <a class="gh-text-link" href="/auth/sign-in">Start online <span aria-hidden="true">&#8594;</span></a>
       </div>
-      <ol class="process-grid gh-process-story" data-enter>
+      <ol class="process-grid gh-process-story gh-steps-4" data-enter>
+        <li class="process-card" data-enter><span class="icon-box icon-green" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 9.5 17 19 7.5"/></svg></span><h3>Check your fit</h3><p>Answer six short questions. We show you a plain reading of your timeline and the service that fits. <a href="/fit-check">Start the fit check</a></p></li>
         <li class="process-card" data-enter><span class="icon-box icon-blue" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4.5 4.5"/></svg></span><h3>Tell us your goals</h3><p>Share the locations and types of roles that interest you. If you're still deciding, tell us about your course and the work you enjoyed.</p></li>
         <li class="process-card" data-enter><span class="icon-box icon-lilac" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.8h5.8L18.5 8v10.2a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5.8a2 2 0 0 1 2-2Z"/><path d="M13.5 4v4.4h4.6M9.2 13h5.6m-5.6 3.2h4.3"/></svg></span><h3>Agree on the support</h3><p>We’ll discuss what you need, such as a CV rewrite, application support or interview practice.</p></li>
         <li class="process-card" data-enter><span class="icon-box icon-green" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="4.5" width="15" height="15" rx="4"/><path d="m8.5 12 2.3 2.3 4.8-5"/></svg></span><h3>Stay in control</h3><p>Review suggested roles and documents in your dashboard. You choose whether to give permission and can pause or withdraw it at any time.</p></li>
@@ -318,6 +326,7 @@
 
     <section class="section faq shell" id="faq" aria-labelledby="faq-title">
       <h2 id="faq-title">Frequently asked questions</h2>
+      <div class="gh-faq-search" hidden><label for="faq-search">Search the questions</label><input id="faq-search" type="search" autocomplete="off" placeholder="For example: refunds, data, countries"><p id="faq-count" role="status"></p></div>
       <div class="faq-list">
         <details><summary>Who is GradHarbour for?</summary><p>We mainly work with master's graduates looking for their first role after university or changing fields after a master's. Bachelor's graduates and final-year students can also enquire. Tell us what you studied and what kind of role you're aiming for.</p></details>
         <details><summary>How do I get started?</summary>
