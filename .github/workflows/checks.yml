@@ -34,3 +34,4 @@ jobs:
           node server/check-staff-roles.mjs
           node server/check-agent-link.mjs
           node server/check-static-assets.mjs
+          node server/check-site-address.mjs

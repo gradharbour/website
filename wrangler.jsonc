@@ -5,8 +5,14 @@
   "compatibility_date": "2026-12-02",
   // Split build: pages and code stay in the worker, big files go to Cloudflare's file store (ASSETS).
   "build": {
-    "command": "node server/build.mjs --external-assets=dist/server/public --site-origin=https://www.gradharbour.workers.dev"
+    "command": "node server/build.mjs --external-assets=dist/server/public --site-origin=https://gradharbour.com"
   },
+  // The site's own domain, registered with Cloudflare. Pages opened on www.gradharbour.com or the workers.dev
+  // address are sent to https://gradharbour.com (see siteAddressRedirect in server/worker.mjs).
+  "routes": [
+    { "pattern": "gradharbour.com", "custom_domain": true },
+    { "pattern": "www.gradharbour.com", "custom_domain": true }
+  ],
   "assets": {
     "directory": "dist/server/public",
     "binding": "ASSETS",
@@ -27,11 +33,12 @@
   // Plain settings only. Secrets and owner emails are set with `npx wrangler secret put <NAME>`.
   "vars": {
     "GRADHARBOUR_ACCOUNT_SIGN_IN": "google",
-    "GRADHARBOUR_ACCOUNT_ORIGIN": "https://www.gradharbour.workers.dev",
+    "GRADHARBOUR_ACCOUNT_ORIGIN": "https://gradharbour.com",
     "GRADHARBOUR_SUBMISSIONS_ENABLED": "false"
   },
   // A deploy keeps settings that were added in the Cloudflare dashboard.
   "keep_vars": true,
+  // The old address stays on, so scripts and agents that still call its /api/ routes keep working.
   "workers_dev": true,
   // No public links to versions that are not deployed.
   "preview_urls": false
