@@ -266,3 +266,6 @@
 @media (max-width: 1023px) {
   body.gh-v3:has(:is(input:not([type="radio"], [type="checkbox"]), select, textarea):focus) .gh-sticky-cta { display: none; }
 }
+
+/* A text link rendered as a button (Copy email) looks and contrasts like its sibling links */
+.gh-v3 button.gh-text-link { padding: 0 8px; border: 0; border-radius: 6px; background: none; box-shadow: none; color: inherit; font: inherit; font-weight: 750; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
