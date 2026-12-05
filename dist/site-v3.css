@@ -92,18 +92,26 @@
 .v3-price { display: block; margin-top: auto; padding-top: 20px; font-weight: 650; }
 .v3-plan .gh-text-link { min-height: 36px; font-size: 15px; }
 
-/* Footer with company block */
-.v3-footer { background: var(--v3-card); border-top: 1px solid var(--v3-line); }
-.v3-footer-grid { display: grid; grid-template-columns: 1.2fr repeat(3, minmax(0, 1fr)); gap: 24px; }
-.v3-footer-grid p { max-width: 30ch; color: var(--muted); margin-top: 10px; }
-.v3-footer-grid nav, .v3-company { display: grid; align-content: start; justify-items: start; gap: 4px; }
-.v3-footer-grid h2 { margin: 0 0 4px; font-size: 13px; font-weight: 650; color: var(--muted); letter-spacing: 0; }
-.v3-footer-grid nav a, .v3-company > a { min-height: 32px; display: inline-flex; align-items: center; color: var(--ink); }
-.v3-company dl { display: grid; gap: 2px; margin: 8px 0 0; font-size: 14px; }
-.v3-company dt { color: var(--muted); font-size: 12px; }
-.v3-company dd { margin: 0 0 6px; }
+/* Footer: slim, two link groups, one contact line */
+.gh-v3 .v3-footer { padding: 0; background: var(--v3-card); border-top: 1px solid var(--v3-line); }
+.gh-v3 .v3-foot p { max-width: none; }
+.v3-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "brand links contact" "base base base" "company company company"; align-items: center; gap: 4px 40px; padding-block: 16px 8px; }
+.v3-foot-brand { grid-area: brand; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+.v3-foot-brand .wordmark { min-height: 44px; font-size: 16px; }
+.v3-foot-brand p { margin: 0; color: var(--muted); font-size: 14px; }
+.v3-foot-links { grid-area: links; display: grid; gap: 0; }
+.v3-foot-links > div { display: flex; flex-wrap: wrap; align-items: center; column-gap: 14px; }
+.v3-foot-links h2 { margin: 0; min-width: 48px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
+.gh-v3 .v3-foot a:not(.wordmark) { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; font-weight: 500; color: var(--ink); text-decoration: none; }
+.gh-v3 .v3-foot a:not(.wordmark):is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+.v3-foot-contact { grid-area: contact; margin: 0; display: flex; gap: 16px; }
+.v3-foot-base span { display: none; }
+.v3-foot-base { grid-area: base; margin: 0; padding-top: 12px; border-top: 1px solid var(--v3-line); color: var(--muted); font-size: 13px; }
+.v3-foot-company { grid-area: company; display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 0; font-size: 12px; color: var(--muted); }
+.v3-foot-company dd { margin: 0 8px 0 0; }
+.v3-foot-company[hidden] { display: none; }
 .v3-todo { padding: 0 6px; border: 1px dashed #b4581f; border-radius: 6px; color: #8a3c10; background: #fff4ea; }
-.gh-footer .v3-legal { max-width: none; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--v3-line); color: var(--muted); font-size: 13px; }
+.gh-v3 .gh-footer nav > a:hover { transform: none; box-shadow: none; }
 
 /* Draft legal pages */
 .v3-draft { margin: 0 0 24px; padding: 12px 16px; border: 1px dashed #b4581f; border-radius: 12px; background: #fff4ea; color: #6b2f0c; font-size: 14px; }
@@ -199,6 +207,18 @@
 .v3-notice-close:hover { background: var(--v3-canvas); }
 .v3-notice-close:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
+/* Touch targets: 44px minimum for text links, disclosure rows and footer links */
+.gh-v3 .gh-text-link { min-height: 44px; display: inline-flex; align-items: center; }
+.gh-v3 .v3-more summary { min-height: 44px; }
+.gh-v3 .gh-crumb a { display: inline-flex; align-items: center; min-height: 44px; }
+.gh-v3 .gh-crumb { margin-bottom: 12px; }
+.gh-v3 .journey-panel > a, .gh-v3 .gh-plan-links a { display: inline-flex; align-items: center; min-height: 44px; }
+
+/* Fit check and forms: radio and checkbox stay their own size (the form rule sets text inputs to 100% width) */
+.gh-v3 :is(.gh-quiz-options, .gh-check) input:is([type="radio"], [type="checkbox"]) { flex: 0 0 20px; width: 20px; height: 20px; min-height: 0; margin: 2px 0 0; padding: 0; }
+.gh-v3 .gh-quiz-options label { min-height: 48px; align-items: center; gap: 12px; }
+.gh-v3 .gh-quiz-options label > span { flex: 1 1 auto; }
+
 /* Hover only where a pointer exists */
 @media (hover: hover) {
   .v3-step:hover, .v3-plan:hover { transform: translateY(-2px); box-shadow: 0 12px 28px -16px #0d2a2238; }
@@ -212,7 +232,7 @@
   .v3-trust li:nth-child(3) { border-left: 0; }
   .v3-trust li:nth-child(n+3) { border-top: 1px solid var(--v3-line); }
   .v3-get-grid { grid-template-columns: minmax(0, 1fr); }
-  .v3-footer-grid { grid-template-columns: 1fr 1fr; }
+  .v3-foot { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "brand contact" "links links" "base base" "company company"; }
 }
 @media (max-width: 767px) {
   .v3-tour-grid, .v3-facts, .v3-report-grid { grid-template-columns: minmax(0, 1fr); }
@@ -226,7 +246,14 @@
   .v3-compare, .v3-steps, .v3-plan-grid { grid-template-columns: minmax(0, 1fr); }
   .v3-card { padding: 20px; }
   .v3-get-copy .actions { flex-direction: column; align-items: stretch; }
-  .v3-footer-grid { grid-template-columns: 1fr; }
+  .v3-foot { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "brand brand" "links links" "base contact" "company company"; gap: 0; padding-block: 12px 8px; }
+  .v3-foot-contact { margin-top: 4px; padding-top: 0; border-top: 1px solid var(--v3-line); padding-left: 6px; }
+  .v3-foot-brand { display: grid; gap: 0; }
+  .v3-foot-brand .wordmark { min-height: 36px; }
+  .v3-foot-base span { display: inline; margin-left: 6px; }
+  .v3-foot-base, .v3-foot-contact { align-self: stretch; align-items: center; }
+  .v3-foot-links h2 { min-width: 44px; }
+  .v3-foot-base { margin-top: 4px; padding-top: 0; min-height: 44px; display: flex; align-items: center; font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .gh-v3 *, .gh-v3 *::before, .gh-v3 *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

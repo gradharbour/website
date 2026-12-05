@@ -24,6 +24,15 @@
       if (!filled) detail.className = 'v3-todo';
       shown.push(term, detail);
     }
+    // Local preview with nothing filled in: one short reminder instead of four TODO rows.
+    if (local && rows.every(([, value]) => !(typeof value === 'string' && value.trim()))) {
+      const term = document.createElement('dt');
+      term.textContent = 'Company details';
+      const detail = document.createElement('dd');
+      detail.className = 'v3-todo';
+      detail.textContent = 'TODO: add in funnel-config.js';
+      shown.splice(0, shown.length, term, detail);
+    }
     if (shown.length) { box.replaceChildren(...shown); box.hidden = false; }
   };
 

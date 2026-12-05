@@ -227,7 +227,11 @@ for (const name of ['index.html', 'about.html', 'services.html', 'fit-check.html
   assert.match(html, /<meta property="og:image" content="https:\/\/[^"]+\/og-image\.png">/, name);
   assert.match(html, /<meta name="twitter:card" content="summary_large_image">/, name);
   assert.match(html, /<link rel="manifest" href="\/site\.webmanifest">/, name);
-  assert.match(html, /href="\/data-privacy">Data and privacy/, name);
+  // Slim footer: one Privacy link, two link groups, no duplicate CTAs.
+  const footer = /<footer class="footer gh-footer v3-footer">([\s\S]*?)<\/footer>/.exec(html)?.[1] || '';
+  assert.match(footer, /href="\/data-privacy">Privacy<\/a>/, name + ' footer privacy link');
+  assert.equal([...footer.matchAll(/<h2>/g)].length, 2, name + ' footer groups');
+  assert.doesNotMatch(footer, /About us|Free intro call|Privacy notice/, name + ' footer extras');
   assert.doesNotMatch(html, /href="\/dashboard\.html"/, name + ' shows a dashboard link to logged-out visitors');
   assert.equal([...html.matchAll(/<title>/g)].length, 1, name);
 }
