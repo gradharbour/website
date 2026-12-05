@@ -28,7 +28,7 @@
 <p id="staff-loading" class="portal-feedback" role="status">Checking workspace access…</p>
 <div id="staff-workspace" hidden>
 <nav class="portal-nav" aria-label="Operations sections">
-  <a href="#enquiries">Website messages</a><a href="#leads" data-owner-only hidden>Fit check leads</a><a href="#customer-progress" data-owner-only hidden>Customer progress</a><a href="#access" data-owner-only hidden>Access</a>
+  <a href="#enquiries">Website messages</a><a href="#leads" data-owner-only hidden>Fit check leads</a><a href="#customer-progress" data-owner-only hidden>Customer progress</a><a href="#funnel" data-owner-only hidden>Funnel</a><a href="#access" data-owner-only hidden>Access</a>
   <a href="#candidates" data-owner-only hidden>Candidates</a><a href="#inbox" data-owner-only hidden>Support inbox</a><a href="#activity" data-owner-only hidden>Activity</a>
 </nav>
 <section class="portal-panel" id="access" data-owner-only hidden>
@@ -113,6 +113,16 @@
   <div class="gh-table-scroll"><table class="gh-founder-table">
     <thead><tr><th scope="col">Customer</th><th scope="col">This week</th><th scope="col">Keyword match</th><th scope="col">Permission</th><th scope="col">Behind</th></tr></thead>
     <tbody id="founder-customers"></tbody></table></div>
+</section>
+<section class="portal-panel" id="funnel" data-owner-only hidden>
+  <h2>Funnel, last 30 days</h2><p>Step counts are anonymous totals from the site. No personal data or third-party analytics.</p>
+  <button class="button secondary" id="refresh-funnel" type="button">Refresh funnel</button>
+  <p id="funnel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Step</th><th scope="col">Count</th><th scope="col">From previous step</th></tr></thead><tbody id="funnel-steps"></tbody></table></div>
+  <h3>Leads by source</h3>
+  <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Source</th><th scope="col">Leads</th><th scope="col">Customers</th></tr></thead><tbody id="funnel-sources"></tbody></table></div>
+  <h3>Follow up today</h3><ul id="funnel-followups" class="portal-list"></ul>
+  <h3>Calls waiting for an outcome</h3><ul id="funnel-calls" class="portal-list"></ul>
 </section>
 <section class="portal-panel" id="leads" data-owner-only hidden>
   <h2>Fit check leads</h2><p>Newest first. Permission details are as the person told us. Each lead also appears in Website messages.</p>

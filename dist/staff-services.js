@@ -1,4 +1,4 @@
-import { api, byId, node, tell, showList, dateLabel } from './portal-shared.js';
+import { api, byId, node, tell, showList, dateLabel, button } from './portal-shared.js';
 
 // Founder-only: customer progress across accounts, and services for the selected candidate.
 const feedback = byId('progress-feedback');
@@ -64,7 +64,42 @@ byId('candidate-select')?.addEventListener('change', (event) => {
 });
 byId('refresh-progress')?.addEventListener('click', () => loadFounderProgress().catch((error) => tell(feedback, error.message, true)));
 
+// Funnel summary for the last 30 days.
+const funnelFeedback = byId('funnel-feedback');
+async function loadFunnel() {
+  const data = await api('/api/staff/funnel');
+  byId('funnel-steps').replaceChildren(...data.steps.map((step, index) => {
+    const before = index ? data.steps[index - 1].total : 0;
+    const tr = node('tr');
+    tr.append(node('th', step.label), node('td', String(step.total)), node('td', index && before ? Math.round(step.total / before * 100) + '%' : ''));
+    tr.firstChild.scope = 'row';
+    return tr;
+  }));
+  byId('funnel-sources').replaceChildren(...data.sources.map((row) => {
+    const tr = node('tr');
+    tr.append(node('td', row.source), node('td', String(row.leads)), node('td', String(row.customers)));
+    return tr;
+  }));
+  showList(byId('funnel-followups'), data.followUps.map((row) => node('li', row.reason + ': ' + row.name + ' (' + row.email + ') · ' + dateLabel(row.since))), 'Nobody to follow up today.');
+  showList(byId('funnel-calls'), data.callsAwaitingOutcome.map((call) => {
+    const item = node('li', (call.kind === 'session' ? 'Session' : 'Intro call') + ' with ' + call.name + ' (' + call.email + ') · ' + dateLabel(call.startsAt) + ' ');
+    for (const [status, label] of [['done', 'Showed up'], ['no_show', 'No-show']]) {
+      item.append(button(label, async () => {
+        try {
+          await api('/api/staff/intro-calls/' + encodeURIComponent(call.id), { method: 'PATCH', data: { status } });
+          await loadFunnel();
+          tell(funnelFeedback, label + ' recorded for ' + call.name + '.');
+        } catch (error) { tell(funnelFeedback, error.message, true); }
+      }));
+    }
+    return item;
+  }), 'No calls waiting.');
+}
+byId('refresh-funnel')?.addEventListener('click', () => loadFunnel().catch((error) => tell(funnelFeedback, error.message, true)));
+
 // The panel is founder-only; booking staff get 403 and the panel stays hidden.
 fetch('/api/staff/progress', { credentials: 'same-origin', cache: 'no-store' }).then((response) => {
-  if (response.ok) loadFounderProgress().catch((error) => tell(feedback, error.message, true));
+  if (!response.ok) return;
+  loadFounderProgress().catch((error) => tell(feedback, error.message, true));
+  loadFunnel().catch((error) => tell(funnelFeedback, error.message, true));
 }).catch(() => {});

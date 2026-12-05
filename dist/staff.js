@@ -612,7 +612,7 @@ let leadOffset = 0;
 
 function leadItem(lead) {
   const item = node('li', null, 'portal-item');
-  item.append(node('h3', lead.name + ' · score ' + lead.score));
+  item.append(node('h3', lead.name + (lead.source === 'cv-check' ? ' · CV check ' + lead.cvScore + '/100' : ' · score ' + lead.score)));
   const facts = [
     ['Email', lead.email], ['Phone', lead.phone], ['Status', leadStates[lead.status] || lead.status],
     ['Country', lead.country === 'IE' ? 'Ireland' : 'United Kingdom'], ['Permission (self-declared)', lead.visaType],
@@ -621,6 +621,7 @@ function leadItem(lead) {
     ['Intro call', lead.callAt ? new Date(lead.callAt).toLocaleString('en-IE', { timeZone: 'Europe/Dublin', dateStyle: 'medium', timeStyle: 'short' }) + ' Irish time' : ''],
     ['Source', [lead.utmSource, lead.utmMedium, lead.utmCampaign].filter(Boolean).join(' / ')], ['Landing page', lead.landingPage],
     ['Marketing emails', lead.marketingOptIn ? 'Opted in' : 'Not opted in'], ['Received', dateLabel(lead.createdAt)],
+    ['Quote sent', dateLabel(lead.quoteSentAt)],
   ];
   for (const [label, value] of facts) if (value) item.append(node('p', label + ': ' + value));
   const actions = node('div', null, 'portal-actions');
@@ -631,6 +632,15 @@ function leadItem(lead) {
         await api('/api/staff/leads/' + encodeURIComponent(lead.id), { method: 'PATCH', data: { status, previousStatus: lead.status } });
         await loadLeads();
         tell(leadFeedback, lead.name + ' marked ' + label.toLowerCase() + '.');
+      } catch (error) { tell(leadFeedback, error.message, true); }
+    }));
+  }
+  if (!lead.quoteSentAt) {
+    actions.append(button('Mark quote sent', async () => {
+      try {
+        await api('/api/staff/leads/' + encodeURIComponent(lead.id) + '/quote', { method: 'POST', data: {} });
+        await loadLeads();
+        tell(leadFeedback, 'Quote recorded for ' + lead.name + '. They appear in follow-ups after 3 days.');
       } catch (error) { tell(leadFeedback, error.message, true); }
     }));
   }
