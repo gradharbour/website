@@ -39,14 +39,21 @@ function deliverBookingMail() {
       const sentKey = 'SENT_' + mail.id;
       const customer = mail.kind === 'customer';
       const contact = mail.enquiryKind === 'contact';
+      const introCall = mail.enquiryKind === 'intro-call' && typeof mail.startsAt === 'string';
+      const callTime = introCall ? Utilities.formatDate(new Date(mail.startsAt), 'Europe/Dublin', "EEEE d MMMM yyyy 'at' HH:mm") + ' (Irish time)' : '';
       const ref = mail.reference.toUpperCase();
-      const subject = contact ? 'We received your GradHarbour enquiry' : customer ? 'We received your GradHarbour session request' : 'New GradHarbour session request';
+      const subject = introCall ? (customer ? 'Your GradHarbour intro call is booked' : 'New GradHarbour intro call')
+        : contact ? 'We received your GradHarbour enquiry' : customer ? 'We received your GradHarbour session request' : 'New GradHarbour session request';
       const sentQuery = 'in:sent subject:"' + subject + '" "' + ref + '"';
       if (!properties.getProperty(sentKey)) {
         const sent = GmailApp.search(sentQuery, 0, 1);
         if (!sent.length) {
           const greeting = mail.name ? 'Hi ' + mail.name + ',\n\n' : 'Hi,\n\n';
-          const body = contact
+          const body = introCall
+            ? (customer
+              ? greeting + 'Your free 30-minute intro call with GradHarbour is booked for ' + callTime + '. We will email you the call link before the call. To move or cancel it, reply to this email.\n\nThanks,\nThe GradHarbour team\n\nBooking reference: ' + ref
+              : 'A new intro call is booked for ' + callTime + '. Details are in Website messages.\n\nBooking reference: ' + ref + '\n' + SITE + '/staff.html#enquiries')
+            : contact
             ? greeting + 'Thanks for contacting GradHarbour. We received your enquiry and will get back to you by email. You can reply here if you need to add anything.\n\nThanks,\nThe GradHarbour team\n\nRequest reference: ' + ref
             : customer
             ? greeting + 'Thanks for requesting a session with GradHarbour. We received your request and will email you to arrange a time.\n\nThanks,\nThe GradHarbour team\n\nRequest reference: ' + ref

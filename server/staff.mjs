@@ -290,6 +290,10 @@ async function staffRoute(request, env, url, user) {
     ]);
     return new Response(null, { status: 204 });
   }
+  // Fit check leads: reached only by the primary owner (see the owner check in worker.mjs).
+  if (pathname === '/api/staff/leads' && method === 'GET') return staffLeads(DB, searchParams);
+  const lead = pathname.match(/^\/api\/staff\/leads\/([^/]+)$/);
+  if (lead && method === 'PATCH') return changeLeadStatus(request, DB, user, decodePath(lead[1]));
   if (pathname === '/api/staff/cv-cleanup' && method === 'POST') return json(await flushCvCleanup(env));
   if (pathname === '/api/staff/support' && method === 'GET') return staffSupport(DB, searchParams);
   if (pathname === '/api/staff/activity' && method === 'GET') {

@@ -17,6 +17,15 @@ function queueContactAcknowledgement(db,id,at) {
     SELECT ?,?,'customer',?,'contact' WHERE (SELECT COUNT(*) FROM booking_mail WHERE enquiry_kind='contact' AND created_at>=?)<30
     ON CONFLICT(enquiry_id,kind) DO NOTHING`,crypto.randomUUID(),id,at,at.slice(0,10));
 }
+function queueIntroCallEmail(db,id,at) {
+  // Same staff and customer pair and daily cap as session requests; the kind lets the mailer confirm the booked time.
+  return stmt(db,`INSERT INTO booking_mail(id,enquiry_id,kind,created_at,enquiry_kind)
+    SELECT CASE kind WHEN 'staff' THEN ? ELSE ? END,?,kind,?,'intro-call'
+    FROM (SELECT 'staff' AS kind UNION ALL SELECT 'customer')
+    WHERE (SELECT COUNT(*) FROM booking_mail WHERE kind='staff' AND created_at>=?)<30
+    ON CONFLICT(enquiry_id,kind) DO NOTHING`,crypto.randomUUID(),crypto.randomUUID(),id,at,at.slice(0,10));
+}
+
 async function bookingMailRoute(request, env, url) {
   const staffEmail = bookingMailAddress(env);
   if (!staffEmail) fail(404, 'Booking email is not connected.');
@@ -50,7 +59,8 @@ async function bookingMailRoute(request, env, url) {
         AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 days')
         AND (lease_until IS NULL OR lease_until < ?)
         ORDER BY created_at, id LIMIT 4)`, lease, leaseUntil, data.version===2?2:1, now()),
-    stmt(env.DB, `SELECT mail.id, mail.enquiry_id AS enquiryId, mail.kind, mail.enquiry_kind AS enquiryKind, enquiry.reply_email AS replyEmail,enquiry.customer_name AS customerName
+    stmt(env.DB, `SELECT mail.id, mail.enquiry_id AS enquiryId, mail.kind, mail.enquiry_kind AS enquiryKind, enquiry.reply_email AS replyEmail,enquiry.customer_name AS customerName,
+      (SELECT ic.starts_at FROM intro_calls ic WHERE ic.enquiry_id = enquiry.id) AS startsAt
       FROM booking_mail mail JOIN public_enquiries enquiry ON enquiry.id = mail.enquiry_id
       WHERE mail.lease_id = ?
       ORDER BY mail.created_at, mail.enquiry_id, CASE mail.kind WHEN 'staff' THEN 0 ELSE 1 END`, lease),
@@ -61,5 +71,6 @@ async function bookingMailRoute(request, env, url) {
     name:row.kind==='customer' && /^[\p{L} .'-]{2,70}$/u.test(row.customerName||'') ? row.customerName.split(/\s+/)[0] : '',
     to: row.kind === 'staff' ? staffEmail : row.replyEmail,
     copies:row.kind==='staff'?copies:[],
+    ...(row.startsAt ? { startsAt: row.startsAt } : {}),
   })) });
 }

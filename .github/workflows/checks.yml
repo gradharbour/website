@@ -27,3 +27,4 @@ jobs:
           node server/build.mjs
           node --check dist/server/index.js
           node server/check-application-service.mjs
+          node server/check-funnel.mjs

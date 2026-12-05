@@ -51,6 +51,9 @@ async function api(request, env, url) {
   if (['/api/booking-mail/claim','/api/booking-mail/sent','/api/booking-mail/pilot-claim','/api/booking-mail/pilot-sent'].includes(pathname)) return bookingMailRoute(request,env,url);
   if (pathname === '/api/signup') return earlyAccess(request, env);
   if (pathname === '/api/contact' || pathname === '/api/book') return publicContact(request, env, pathname === '/api/book');
+  if (pathname === '/api/fit-check') return saveFunnelLead(request, env);
+  if (pathname === '/api/intro-call/slots') return introCallSlots(request, env);
+  if (pathname === '/api/intro-call') return bookIntroCall(request, env);
   if (pathname === '/api/background/health') return pilotHealthRoute(request,env);
   if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
   const user = await accountUser(request, env, url);
@@ -109,7 +112,7 @@ export function createWorker(assets) {
         }
       }
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
-      const publicPage = url.pathname.match(/^\/(contact|about|services|book)(\/|\.html)?$/);
+      const publicPage = url.pathname.match(/^\/(contact|about|services|book|fit-check|book-call)(\/|\.html)?$/);
       if (publicPage?.[2]) {
         url.pathname = '/' + publicPage[1];
         return Response.redirect(url, 308);
