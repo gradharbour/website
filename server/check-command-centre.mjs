@@ -73,9 +73,30 @@ assert.equal(overview.totals.interviews, 1);
 assert.equal(overview.totals.replies, 1);
 assert.equal(overview.totals.replyRate, 50);
 assert.deepEqual(overview.pipeline.map((row) => row.id).sort(), ['a-a', 'a-b']);
-assert.ok(overview.pipeline.every((row) => Object.keys(row).sort().join() === 'candidateId,company,email,followUpOn,id,role,status,submittedOn,updatedAt'));
+assert.ok(overview.pipeline.every((row) => Object.keys(row).sort().join() === 'candidateId,company,cvVersionId,email,followUpOn,id,name,notes,phone,role,status,submittedOn,updatedAt'));
 assert.deepEqual(overview.bookings, []);
 assert.deepEqual(overview.weekly, { lastSent: null, pending: 0 });
 // The customer routes still only show the signed-in customer's own applications.
 assert.deepEqual((await call('/api/progress', { headers: bob })).applications.map((item) => item.id), ['m-b']);
-console.log('Passed founder overview: owner only (401 signed out, 403 customer and booking staff), totals, pipeline fields, bookings and weekly run; customers still see only their own data.');
+
+// Command centre actions reuse existing guarded write routes: inline notes, snooze and status changes.
+const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+const row = overview.pipeline.find((item) => item.id === 'a-b');
+const edit = { status: 'submitted', notes: 'Chased by phone', followUpOn: tomorrow, previousUpdatedAt: row.updatedAt };
+await call('/api/staff/applications/a-b', { method: 'PATCH', data: edit, headers: bob }, 403);
+await call('/api/staff/applications/a-b', { method: 'PATCH', data: edit, headers: bookingStaff }, 403);
+const saved = await call('/api/staff/applications/a-b', { method: 'PATCH', data: edit, headers: owner });
+assert.equal(saved.application.notes, 'Chased by phone');
+assert.equal(saved.application.followUpOn, tomorrow);
+await call('/api/staff/applications/a-b', { method: 'PATCH', data: edit, headers: owner }, 409);
+const after = (await call('/api/staff/overview', { headers: owner })).pipeline.find((item) => item.id === 'a-b');
+assert.equal(after.notes, 'Chased by phone');
+// Customer approvals stay scoped: Bob cannot decide Alice's pending role, Alice can.
+match('m-p', 'alice', 'Pending Role');
+sql.prepare("UPDATE matches SET decision = 'pending', decided_at = NULL WHERE id = 'm-p'").run();
+const bobTry = await request('/api/matches/m-p/decision', { method: 'POST', data: { decision: 'declined' }, headers: bob });
+assert.ok([403, 404].includes(bobTry.status), 'other customer decision ' + bobTry.status);
+assert.equal(sql.prepare("SELECT decision FROM matches WHERE id = 'm-p'").get().decision, 'pending');
+await call('/api/matches/m-p/decision', { method: 'POST', data: { decision: 'declined' }, headers: alice });
+assert.equal(sql.prepare("SELECT decision FROM matches WHERE id = 'm-p'").get().decision, 'declined');
+console.log('Passed founder overview: owner only (401 signed out, 403 customer and booking staff), totals, pipeline fields, bookings and weekly run; inline notes, snooze and status writes are owner only with stale-write protection; customer approvals stay scoped to the signed-in customer; customers still see only their own data.');

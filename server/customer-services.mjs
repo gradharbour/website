@@ -263,8 +263,11 @@ async function founderOverview(db) {
     stmt(db, "SELECT COUNT(*) AS total FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at < ?",
       dublinToUtc(today, 0, 0).toISOString(), dublinToUtc(today, 23, 59).toISOString()).first(),
     all(stmt(db, `SELECT a.id, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
-        m.company, m.role, c.id AS candidateId, c.email FROM applications a JOIN matches m ON m.id = a.match_id
-        JOIN candidates c ON c.id = m.candidate_id ORDER BY a.updated_at DESC LIMIT 200`)),
+        a.notes, a.cv_version_id AS cvVersionId, m.company, m.role, c.id AS candidateId, c.email, p.name,
+        (SELECT l.phone FROM funnel_leads l WHERE lower(l.email) = lower(c.email) AND l.phone IS NOT NULL AND l.phone <> ''
+          ORDER BY l.created_at DESC LIMIT 1) AS phone
+        FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
+        LEFT JOIN candidate_profiles p ON p.candidate_id = c.id ORDER BY a.updated_at DESC LIMIT 200`)),
     all(stmt(db, `SELECT id, kind, name, email, starts_at AS startsAt, status FROM intro_calls
         WHERE starts_at >= ? AND starts_at < ? ORDER BY starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd)),
     stmt(db, "SELECT MAX(sent_at) AS lastSent, SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending FROM service_mail WHERE kind LIKE 'week%'").first(),

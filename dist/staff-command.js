@@ -1,7 +1,10 @@
 // Founder command centre (owner only): KPIs, who is behind, today's actions, funnel and sources,
-// the application pipeline across customers with filters and bulk status change, a per-customer drill-down,
-// engine health, this week's bookings, the weekly mail run and recent activity.
-// Uses existing founder routes plus the read-only /api/staff/overview. The server checks owner access on every call.
+// the application pipeline across customers, a per-customer drill-down, engine health, bookings,
+// the weekly mail run and recent activity.
+// Convenience layer: command palette (Ctrl/Cmd+K), keyboard shortcuts with a "?" sheet, saved views,
+// inline edits, bulk changes, per-row quick actions, an undo toast for every change, filters kept in the URL,
+// auto-refresh every 60 s with a pause toggle, and CSV export of the current view.
+// Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel } from '/portal-shared.js';
 
 const root = byId('command-centre');
@@ -9,24 +12,39 @@ const STATUS = { submitted: ['Submitted', 'info'], interview: ['Interview', 'war
 const SERVICE = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
 const STAGE = { shortlisted: 'Shortlisted', approved: 'Approved', submitted: 'Submitted', reply: 'Employer replied', interview: 'Interview', offer: 'Offer', rejected: 'Unsuccessful', withdrawn: 'Withdrawn' };
 const DAY = 86400000;
+const REFRESH_MS = 60000;
+const UNDO_MS = 6000;
+const PRESET_VIEWS = [
+  { name: 'All applications', filters: {} },
+  { name: 'Follow-ups due', filters: { due: '1' } },
+  { name: 'Interviews', filters: { status: 'interview' } },
+  { name: 'Offers', filters: { status: 'offer' } },
+  { name: 'Submitted, no reply yet', filters: { status: 'submitted' } },
+];
 let data = {};
+let loadedAt = 0;
+let paused = localStorage.getItem('gh-cc-paused') === '1';
+let cursor = -1;
 const selected = new Set();
-const filters = { status: '', customer: '', q: '' };
+const filters = readFilters();
+let pipelineApi = null;
 
 const el = (tag, attrs = {}, ...kids) => {
   const element = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
     if (value == null || value === false) continue;
-    if (key === 'class') element.className = value; else if (key === 'text') element.textContent = value; else element.setAttribute(key, value === true ? '' : value);
+    if (key === 'class') element.className = value; else if (key === 'text') element.textContent = value;
+    else if (key.startsWith('on')) element.addEventListener(key.slice(2), value); else element.setAttribute(key, value === true ? '' : value);
   }
   element.append(...kids.flat().filter((kid) => kid != null && kid !== false));
   return element;
 };
 const chip = (key, map = STATUS) => { const [label, tone] = map[key] || [key, 'muted']; return el('span', { class: 'd-chip', 'data-tone': tone, text: label }); };
 const head = (id, title, extra) => el('div', { class: 'd-card-head' }, el('h2', { id, text: title }), extra || null);
-const card = (id, title, extra, ...body) => el('section', { class: 'd-card', 'aria-labelledby': id }, head(id, title, extra), ...body);
+const card = (id, title, extra, ...body) => el('section', { class: 'd-card', id: 'cc-' + id.replace('-title', ''), 'aria-labelledby': id, tabindex: '-1' }, head(id, title, extra), ...body);
 const empty = (strong, text) => el('div', { class: 'd-empty' }, el('strong', { text: strong }), text ? el('span', { text }) : null);
 const fmtTime = (value) => new Date(value).toLocaleString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
+const isoDay = (offset = 0) => new Date(Date.parse((data.overview?.today || new Date().toISOString().slice(0, 10)) + 'T12:00:00Z') + offset * DAY).toISOString().slice(0, 10);
 const ago = (value) => {
   const minutes = Math.round((Date.now() - Date.parse(value)) / 60000);
   if (!Number.isFinite(minutes)) return '';
@@ -34,40 +52,143 @@ const ago = (value) => {
   if (minutes < 1440) return Math.round(minutes / 60) + ' h ago';
   return dateLabel(value);
 };
+const typing = (target) => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName));
+const firstName = (row) => (row.name || '').split(' ')[0] || 'there';
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-function kpi(label, value, base, cls = '') {
-  return el('div', { class: 'd-kpi ' + cls }, el('dt', { text: label }), el('dd', {}, el('span', { class: 'd-num', text: value }), base ? el('span', { class: 'd-base', text: base }) : null));
+// ---------- URL state ----------
+function readFilters() {
+  const params = new URLSearchParams(location.search);
+  return { status: params.get('status') || '', customer: params.get('customer') || '', q: params.get('q') || '', due: params.get('due') || '' };
+}
+function writeFilters() {
+  const params = new URLSearchParams(location.search);
+  for (const [key, value] of Object.entries(filters)) value ? params.set(key, value) : params.delete(key);
+  const query = params.toString();
+  history.replaceState(null, '', location.pathname + (query ? '?' + query : '') + location.hash);
 }
 
+// ---------- Undo toast: every change waits a few seconds before it is saved ----------
+const toastRegion = el('div', { class: 'd-toasts', role: 'status', 'aria-live': 'polite' });
+const pending = new Set();
+function withUndo(message, { apply, revert, save }) {
+  apply();
+  const entry = { done: false };
+  const undo = el('button', { type: 'button', class: 'd-toast-undo', text: 'Undo' });
+  const toast = el('div', { class: 'd-toast' }, el('span', { text: message }), undo);
+  const finish = async () => {
+    if (entry.done) return;
+    entry.done = true; pending.delete(entry); clearTimeout(entry.timer);
+    undo.remove();
+    try { await save(); toast.firstChild.textContent = message + ' · saved'; }
+    catch (error) { revert(); toast.classList.add('is-error'); toast.firstChild.textContent = 'Not saved: ' + error.message; }
+    setTimeout(() => toast.remove(), 3000);
+  };
+  entry.flush = finish;
+  undo.addEventListener('click', () => {
+    if (entry.done) return;
+    entry.done = true; pending.delete(entry); clearTimeout(entry.timer);
+    revert(); toast.remove(); announce('Undone: ' + message);
+  });
+  entry.timer = setTimeout(finish, UNDO_MS);
+  pending.add(entry);
+  toastRegion.append(toast);
+  while (toastRegion.children.length > 4) toastRegion.firstChild.remove();
+}
+function announce(text) {
+  const note = el('div', { class: 'd-toast' }, el('span', { text }));
+  toastRegion.append(note);
+  setTimeout(() => note.remove(), 2500);
+}
+// Leaving the page saves anything still inside its undo window.
+addEventListener('pagehide', () => { for (const entry of [...pending]) entry.flush(); });
+
+// One PATCH at a time per application, so each save carries the latest updatedAt token.
+const queues = new Map();
+function patchApplication(row, changes) {
+  const run = async () => {
+    const result = await api('/api/staff/applications/' + encodeURIComponent(row.id), { method: 'PATCH', data: {
+      status: changes.status ?? row.savedStatus ?? row.status, ...('notes' in changes ? { notes: changes.notes } : {}),
+      ...('followUpOn' in changes ? { followUpOn: changes.followUpOn } : {}), previousUpdatedAt: row.updatedAt } });
+    const next = result.application || {};
+    row.updatedAt = next.updatedAt || row.updatedAt;
+    row.savedStatus = next.status || row.status;
+  };
+  const chain = (queues.get(row.id) || Promise.resolve()).then(run, run);
+  queues.set(row.id, chain.catch(() => {}));
+  return chain;
+}
+
+// Change one or more rows with an undo window. `changes` is { status?, notes?, followUpOn? }.
+function changeRows(rows, changes, message) {
+  if (!rows.length) return;
+  const before = rows.map((row) => ({ row, status: row.status, notes: row.notes, followUpOn: row.followUpOn }));
+  withUndo(message, {
+    apply: () => { for (const row of rows) Object.assign(row, changes); pipelineApi?.paint(); },
+    revert: () => { for (const item of before) Object.assign(item.row, { status: item.status, notes: item.notes, followUpOn: item.followUpOn }); pipelineApi?.paint(); },
+    save: async () => {
+      const failed = [];
+      for (const row of rows) { try { await patchApplication(row, changes); } catch (error) { failed.push(row.role + ': ' + error.message); } }
+      if (failed.length) throw new Error(failed.join('; '));
+    },
+  });
+}
+
+// ---------- Loading ----------
 function skeleton() {
   root.setAttribute('aria-busy', 'true');
   root.replaceChildren(el('dl', { class: 'd-kpis' }, ...Array.from({ length: 10 }, () => el('div', { class: 'd-kpi' }, el('span', { class: 'd-skel' }), el('span', { class: 'd-skel is-big' })))),
     el('div', { class: 'f-row' }, el('div', { class: 'd-card' }, el('span', { class: 'd-skel is-block' })), el('div', { class: 'd-card' }, el('span', { class: 'd-skel is-block' }))));
 }
 
-async function load() {
-  skeleton();
+async function load({ quiet = false } = {}) {
+  if (!quiet) skeleton();
   const settled = await Promise.allSettled([api('/api/staff/overview'), api('/api/staff/progress'), api('/api/staff/funnel'),
-    api('/api/staff/application-service'), api('/api/staff/activity')]);
-  const [overview, progress, funnel, engine, activity] = settled.map((result) => (result.status === 'fulfilled' ? result.value : null));
+    api('/api/staff/application-service'), api('/api/staff/activity'), api('/api/staff/leads')]);
+  const [overview, progress, funnel, engine, activity, leads] = settled.map((result) => (result.status === 'fulfilled' ? result.value : null));
   if (!overview) {
+    if (quiet) { loadedAt = Date.now(); setStamp('Refresh failed. Trying again in 60 s'); return; }
     root.removeAttribute('aria-busy');
-    const retry = el('button', { class: 'button secondary', type: 'button', text: 'Try again' });
-    retry.addEventListener('click', load);
-    root.replaceChildren(el('div', { class: 'd-error', role: 'alert' }, el('span', { text: settled[0].reason?.message || 'The command centre could not load.' }), retry));
+    root.replaceChildren(el('div', { class: 'd-error', role: 'alert' }, el('span', { text: settled[0].reason?.message || 'The command centre could not load.' }),
+      el('button', { class: 'button secondary', type: 'button', text: 'Try again', onclick: () => load() })));
     return;
   }
-  data = { overview, progress, funnel, engine, activity: activity?.activity || [] };
+  for (const row of overview.pipeline) row.savedStatus = row.status;
+  data = { overview, progress, funnel, engine, activity: activity?.activity || [], leads: leads?.leads || [] };
+  loadedAt = Date.now();
+  const focusId = document.activeElement?.id;
+  const scroll = byId('cc-pipeline-scroll')?.scrollTop;
   render();
+  if (scroll) byId('cc-pipeline-scroll').scrollTop = scroll;
+  if (focusId) byId(focusId)?.focus({ preventScroll: true });
+}
+
+// Auto-refresh skips a cycle while something is being edited, a change waits for undo or a panel is open.
+let stampNode = null;
+function setStamp(text) { if (stampNode) stampNode.textContent = text; }
+setInterval(() => {
+  if (!loadedAt || !stampNode) return;
+  const seconds = Math.round((Date.now() - loadedAt) / 1000);
+  if (!stampNode.textContent.startsWith('Refresh failed') || seconds > 5) setStamp((paused ? 'Paused · ' : '') + 'Updated ' + (seconds < 60 ? seconds + ' s' : Math.round(seconds / 60) + ' min') + ' ago');
+  const busy = pending.size || typing(document.activeElement) || !panel.hidden || document.querySelector('dialog[open]') || document.hidden;
+  if (!paused && !busy && Date.now() - loadedAt >= REFRESH_MS) load({ quiet: true });
+}, 1000);
+
+function kpi(label, value, base, cls = '') {
+  return el('div', { class: 'd-kpi ' + cls }, el('dt', { text: label }), el('dd', {}, el('span', { class: 'd-num', text: value }), base ? el('span', { class: 'd-base', text: base }) : null));
 }
 
 function render() {
   const { overview, progress, funnel, engine, activity } = data;
   const t = overview.totals;
-  const updated = el('span', { class: 'd-pill', text: 'Updated ' + new Date().toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit' }) });
-  const refresh = el('button', { class: 'button secondary compact', type: 'button', text: 'Refresh' });
-  refresh.addEventListener('click', load);
-  const top = el('div', { class: 'd-card-head', style: 'margin:0' }, el('h2', { id: 'cc-title', class: 'f-tools-title', style: 'margin:0', text: 'Command centre' }), el('div', { class: 'd-actions' }, updated, refresh));
+  stampNode = el('span', { class: 'd-pill', text: 'Updated just now' });
+  const pause = el('button', { class: 'button secondary compact', id: 'cc-pause', type: 'button', 'aria-pressed': String(paused), text: paused ? 'Resume auto-refresh' : 'Pause auto-refresh', onclick: () => togglePause() });
+  const top = el('div', { class: 'd-card-head f-cc-head' },
+    el('h2', { id: 'cc-title', class: 'f-tools-title', text: 'Command centre' }),
+    el('div', { class: 'd-actions' }, stampNode, pause,
+      el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', title: 'Refresh (r)', onclick: () => load({ quiet: true }) }),
+      el('button', { class: 'button secondary compact', id: 'cc-palette-open', type: 'button', onclick: openPalette, title: 'Command palette' }, 'Search or run ', el('kbd', { text: /Mac/.test(navigator.platform) ? '⌘K' : 'Ctrl K' })),
+      el('button', { class: 'button secondary compact', id: 'cc-help-open', type: 'button', title: 'Keyboard shortcuts (?)', onclick: openHelp }, 'Shortcuts ', el('kbd', { text: '?' }))));
 
   const kpis = el('dl', { class: 'd-kpis', 'aria-label': 'Key numbers' },
     kpi('Active customers', t.activeCustomers, 'with roles in 30 days', 'is-lead'),
@@ -85,10 +206,18 @@ function render() {
   root.removeAttribute('aria-busy');
   root.replaceChildren(top, kpis,
     el('div', { class: 'f-row' }, behindCard(progress), actionsCard(progress, funnel)),
-    el('div', { class: 'f-row' }, funnelCard(funnel), sourcesCard(funnel)),
     pipelineCard(overview),
-    el('div', { class: 'f-row is-3' }, engineCard(engine), weeklyCard(overview), activityCard(activity)),
-    bookingsCard(overview));
+    el('div', { class: 'f-row' }, funnelCard(funnel), sourcesCard(funnel)),
+    bookingsCard(overview),
+    el('div', { class: 'f-row is-3' }, engineCard(engine), weeklyCard(overview), activityCard(activity)));
+}
+
+function togglePause() {
+  paused = !paused;
+  localStorage.setItem('gh-cc-paused', paused ? '1' : '0');
+  const control = byId('cc-pause');
+  if (control) { control.setAttribute('aria-pressed', String(paused)); control.textContent = paused ? 'Resume auto-refresh' : 'Pause auto-refresh'; }
+  announce(paused ? 'Auto-refresh paused' : 'Auto-refresh every 60 s');
 }
 
 function behindCard(progress) {
@@ -97,11 +226,12 @@ function behindCard(progress) {
     .filter((row) => row.behind.length).sort((a, b) => b.gap - a.gap || b.pendingReview - a.pendingReview);
   return card('behind-title', 'Customers behind on their plan', el('span', { class: 'd-sub', text: 'Sorted by gap to weekly goal' }),
     rows.length ? el('ul', { class: 'd-rows' }, rows.map((row) => {
-      const open = el('button', { class: 'button secondary compact', type: 'button', text: 'Open' });
-      open.addEventListener('click', () => drill(row.id, row.email));
       const share = row.weeklyGoal ? Math.min(100, Math.round((row.appliedThisWeek / row.weeklyGoal) * 100)) : 0;
       return el('li', {},
-        el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: row.name || row.email }), el('p', { text: row.behind.join(' · ') })), open),
+        el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: row.name || row.email }), el('p', { text: row.behind.join(' · ') })),
+          el('div', { class: 'd-actions' },
+            el('button', { class: 'button secondary compact', type: 'button', text: 'Applications', onclick: () => setFilters({ customer: row.id }, true) }),
+            el('button', { class: 'button secondary compact', type: 'button', text: 'Open', onclick: () => drill(row.id, row.email) }))),
         row.weeklyGoal ? el('div', { class: 'f-gap' },
           el('div', { class: 'd-track', role: 'img', 'aria-label': row.appliedThisWeek + ' of ' + row.weeklyGoal + ' applications this week' }, el('span', { style: 'width:' + share + '%' })),
           el('span', { class: 'd-sub', text: row.appliedThisWeek + ' of ' + row.weeklyGoal }), el('b', { text: row.gap ? '−' + row.gap : '0' })) : null);
@@ -111,20 +241,26 @@ function behindCard(progress) {
 function actionsCard(progress, funnel) {
   const items = [];
   const approvals = progress ? progress.customers.filter((row) => row.pendingReview) : [];
-  for (const row of approvals) items.push(['Approval', 'warn', row.pendingReview + ' role' + (row.pendingReview === 1 ? '' : 's') + ' waiting for ' + (row.name || row.email)]);
-  for (const text of progress?.actions || []) items.push([/^Follow up/.test(text) ? 'Follow-up' : /^Finish/.test(text) ? 'Delivery' : /call|Session/i.test(text) ? 'Call' : 'Lead', /^Follow up/.test(text) ? 'info' : 'muted', text]);
-  for (const item of funnel?.followUps || []) items.push([item.reason === 'No-show' ? 'No-show' : /quote/i.test(item.reason) ? 'Quote' : 'Lead', item.reason === 'No-show' ? 'bad' : 'warn', item.reason + ': ' + (item.name || item.email || '')]);
-  for (const call of funnel?.callsAwaitingOutcome || []) items.push(['Outcome', 'warn', 'Record the outcome of the call with ' + (call.name || call.email || 'a lead')]);
+  for (const row of approvals) items.push(['Approval', 'warn', row.pendingReview + ' role' + (row.pendingReview === 1 ? '' : 's') + ' waiting for ' + (row.name || row.email) + ' to approve', () => drill(row.id, row.email)]);
+  const due = (data.overview?.pipeline || []).filter((row) => row.followUpOn && row.followUpOn <= data.overview.today && ['submitted', 'interview'].includes(row.status));
+  if (due.length) items.push(['Follow-up', 'info', due.length + ' application follow-up' + (due.length === 1 ? '' : 's') + ' due', () => setFilters({ due: '1' }, true)]);
+  for (const text of progress?.actions || []) if (!/^Follow up/.test(text)) items.push([/^Finish/.test(text) ? 'Delivery' : /call|Session/i.test(text) ? 'Call' : 'Lead', 'muted', text, null]);
+  for (const item of funnel?.followUps || []) items.push([item.reason === 'No-show' ? 'No-show' : /quote/i.test(item.reason) ? 'Quote' : 'Lead', item.reason === 'No-show' ? 'bad' : 'warn', item.reason + ': ' + (item.name || item.email || ''), () => goTo('leads')]);
+  for (const call of funnel?.callsAwaitingOutcome || []) items.push(['Outcome', 'warn', 'Record the outcome of the call with ' + (call.name || call.email || 'a lead'), () => goTo('leads')]);
+  const stale = (data.leads || []).filter((lead) => lead.quoteSentAt && Date.now() - Date.parse(lead.quoteSentAt) > 3 * DAY && !['customer', 'closed', 'lost'].includes(lead.status));
+  for (const lead of stale) items.push(['Quote', 'warn', 'Quote older than 3 days: ' + (lead.name || lead.email), () => goTo('leads')]);
   return card('actions-title', 'Today’s actions', el('span', { class: 'd-sub', text: items.length + ' open' }),
-    items.length ? el('ul', { class: 'd-rows' }, items.slice(0, 12).map(([label, tone, text]) => el('li', {}, el('div', { class: 'd-row-main' }, el('p', { style: 'color:var(--ink)', text }), chip(label, { [label]: [label, tone] }))))) :
+    items.length ? el('ul', { class: 'd-rows' }, items.slice(0, 12).map(([label, tone, text, go]) => el('li', {}, el('div', { class: 'd-row-main' },
+      go ? el('button', { class: 'd-linkish d-action-link', type: 'button', text, onclick: go }) : el('p', { style: 'color:var(--ink)', text }),
+      chip(label, { [label]: [label, tone] }))))) :
       empty('Nothing waiting today', 'Approvals, follow-ups, no-shows and quotes show here.'));
 }
 
 function funnelCard(funnel) {
-  if (!funnel) return card('funnel-cc-title', 'Funnel, last 30 days', null, empty('Funnel did not load'));
+  if (!funnel) return card('funnel-title', 'Funnel, last 30 days', null, empty('Funnel did not load'));
   const steps = funnel.steps;
   const top = Math.max(1, ...steps.map((step) => step.total));
-  return card('funnel-cc-title', 'Funnel, last 30 days', el('span', { class: 'd-sub', text: 'Anonymous step totals since ' + dateLabel(funnel.since) }),
+  return card('funnel-title', 'Funnel, last 30 days', el('span', { class: 'd-sub', text: 'Anonymous step totals since ' + dateLabel(funnel.since) }),
     el('ol', { class: 'd-funnel', 'aria-label': steps.map((step) => step.label + ' ' + step.total).join(', ') }, steps.map((step, index) => el('li', { class: step.key === 'customers' ? 'is-key' : null },
       el('span', { text: step.label }), el('span', { class: 'd-bar', 'aria-hidden': 'true' }, el('span', { style: 'width:' + Math.round((step.total / top) * 100) + '%' })), el('b', { text: step.total }),
       index && steps[index - 1].total ? el('small', { text: Math.round((step.total / steps[index - 1].total) * 100) + '% of previous step' }) : null))));
@@ -139,75 +275,175 @@ function sourcesCard(funnel) {
       el('small', { text: row.customers + ' became customers' })))) : empty('No leads in 30 days'));
 }
 
+// ---------- Saved views ----------
+const savedViews = () => { try { return JSON.parse(localStorage.getItem('gh-cc-views') || '[]'); } catch { return []; } };
+function setFilters(next, scroll = false) {
+  Object.assign(filters, { status: '', customer: '', q: '', due: '' }, next);
+  selected.clear(); cursor = -1;
+  writeFilters();
+  pipelineApi?.sync();
+  if (scroll) goTo('pipeline');
+}
+
+// ---------- Pipeline ----------
 function pipelineCard(overview) {
-  const customers = [...new Map(overview.pipeline.map((row) => [row.candidateId, row.email])).entries()];
-  const status = el('select', { name: 'status' }, el('option', { value: '', text: 'All statuses' }), Object.entries(STATUS).map(([key, [label]]) => el('option', { value: key, text: label })));
-  const customer = el('select', { name: 'customer' }, el('option', { value: '', text: 'All customers' }), customers.map(([id, email]) => el('option', { value: id, text: email })));
-  const search = el('input', { type: 'search', name: 'q', placeholder: 'Company or role', maxlength: '120' });
-  status.value = filters.status; customer.value = filters.customer; search.value = filters.q;
+  const customers = [...new Map(overview.pipeline.map((row) => [row.candidateId, row.name || row.email])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const status = el('select', { name: 'status', id: 'cc-status' }, el('option', { value: '', text: 'All statuses' }), Object.entries(STATUS).map(([key, [label]]) => el('option', { value: key, text: label })));
+  const customer = el('select', { name: 'customer', id: 'cc-customer' }, el('option', { value: '', text: 'All customers' }), customers.map(([id, label]) => el('option', { value: id, text: label })));
+  const search = el('input', { type: 'search', name: 'q', id: 'cc-search', placeholder: 'Company, role or customer', maxlength: '120', 'aria-keyshortcuts': '/' });
+  const due = el('input', { type: 'checkbox', id: 'cc-due' });
+  const views = el('select', { id: 'cc-views', 'aria-label': 'Saved views' });
   const tbody = el('tbody');
   const count = el('span', { class: 'd-sub', role: 'status' });
   const bulkStatus = el('select', { 'aria-label': 'New status for selected applications' }, Object.entries(STATUS).map(([key, [label]]) => el('option', { value: key, text: label })));
-  const apply = el('button', { class: 'button primary compact', type: 'button', text: 'Change status' });
-  const clear = el('button', { class: 'button secondary compact', type: 'button', text: 'Clear selection' });
-  const bulkInfo = el('span');
-  const bulk = el('div', { class: 'd-bulk', hidden: true }, bulkInfo, bulkStatus, apply, clear);
-  const feedback = el('p', { class: 'd-sub', role: 'status' });
+  const bulkInfo = el('strong');
+  const chosen = () => overview.pipeline.filter((row) => selected.has(row.id));
+  const bulk = el('div', { class: 'd-bulk', hidden: true }, bulkInfo, bulkStatus,
+    el('button', { class: 'button primary compact', type: 'button', text: 'Change status', onclick: () => changeRows(chosen(), { status: bulkStatus.value }, 'Status set to ' + STATUS[bulkStatus.value][0] + ' on ' + selected.size) }),
+    el('button', { class: 'button secondary compact', type: 'button', text: 'Mark followed up', onclick: () => changeRows(chosen(), { followUpOn: isoDay(7) }, 'Followed up on ' + selected.size + ', next check ' + dateLabel(isoDay(7))) }),
+    el('button', { class: 'button secondary compact', type: 'button', text: 'Snooze to tomorrow', onclick: () => changeRows(chosen(), { followUpOn: isoDay(1) }, 'Snoozed ' + selected.size + ' to tomorrow') }),
+    el('button', { class: 'button secondary compact', type: 'button', text: 'Clear selection', onclick: () => { selected.clear(); paint(); } }));
   const all = el('input', { type: 'checkbox', 'aria-label': 'Select all shown applications' });
 
   const shown = () => overview.pipeline.filter((row) => (!filters.status || row.status === filters.status) && (!filters.customer || row.candidateId === filters.customer)
-    && (!filters.q || (row.company + ' ' + row.role).toLowerCase().includes(filters.q.toLowerCase())));
+    && (!filters.due || (row.followUpOn && row.followUpOn <= overview.today && ['submitted', 'interview'].includes(row.status)))
+    && (!filters.q || [row.company, row.role, row.email, row.name, row.notes].join(' ').toLowerCase().includes(filters.q.toLowerCase())));
+
+  function fillViews() {
+    const saved = savedViews();
+    views.replaceChildren(el('option', { value: '', text: 'Views…' }),
+      el('optgroup', { label: 'Built in' }, PRESET_VIEWS.map((view, index) => el('option', { value: 'p' + index, text: view.name }))),
+      saved.length ? el('optgroup', { label: 'Saved' }, saved.map((view, index) => el('option', { value: 's' + index, text: view.name }))) : null,
+      el('option', { value: 'save', text: 'Save current filters as a view…' }),
+      saved.length ? el('option', { value: 'delete', text: 'Delete a saved view…' }) : null);
+  }
+  views.addEventListener('change', () => {
+    const value = views.value; views.value = '';
+    if (value.startsWith('p')) setFilters(PRESET_VIEWS[Number(value.slice(1))].filters);
+    else if (value.startsWith('s')) setFilters(savedViews()[Number(value.slice(1))].filters);
+    else if (value === 'save') {
+      const name = prompt('Name this view')?.trim().slice(0, 40);
+      if (!name) return;
+      localStorage.setItem('gh-cc-views', JSON.stringify([...savedViews().filter((view) => view.name !== name), { name, filters: { ...filters } }]));
+      fillViews(); announce('Saved view “' + name + '”');
+    } else if (value === 'delete') {
+      const name = prompt('Type the name of the saved view to delete', savedViews()[0]?.name || '')?.trim();
+      if (!name) return;
+      localStorage.setItem('gh-cc-views', JSON.stringify(savedViews().filter((view) => view.name !== name)));
+      fillViews(); announce('Deleted view “' + name + '”');
+    }
+  });
+
+  function rowActions(row) {
+    const message = 'Hi ' + firstName(row) + ', a quick update from the GradHarbour team about your ' + row.role + ' application at ' + row.company + '.';
+    const digits = (row.phone || '').replace(/[^\d]/g, '');
+    return el('div', { class: 'd-rowacts' },
+      row.cvVersionId ? el('a', { class: 'd-iconbtn', href: '/api/staff/candidates/' + encodeURIComponent(row.candidateId) + '/cv/' + encodeURIComponent(row.cvVersionId), target: '_blank', rel: 'noopener', text: 'CV', title: 'Open the tailored CV (the download is logged)' }) : null,
+      digits ? el('a', { class: 'd-iconbtn', href: 'https://wa.me/' + digits + '?text=' + encodeURIComponent(message), target: '_blank', rel: 'noopener', text: 'WhatsApp', title: 'WhatsApp ' + (row.name || row.email) + ' with a prefilled message' }) : null,
+      el('a', { class: 'd-iconbtn', 'data-mail': '', href: 'mailto:' + row.email + '?subject=' + encodeURIComponent(row.role + ' at ' + row.company) + '&body=' + encodeURIComponent(message), text: 'Email', title: 'Email ' + row.email + ' (e)' }),
+      el('button', { class: 'd-iconbtn', type: 'button', text: 'Followed up', title: 'Mark followed up, next check in 7 days (f)', onclick: () => changeRows([row], { followUpOn: isoDay(7) }, 'Followed up: ' + row.role) }),
+      el('button', { class: 'd-iconbtn', type: 'button', text: 'Snooze', title: 'Snooze the follow-up to tomorrow (z)', onclick: () => changeRows([row], { followUpOn: isoDay(1) }, 'Snoozed to tomorrow: ' + row.role) }));
+  }
+
+  function notesCell(row) {
+    const cell = el('td', { class: 'd-notes' });
+    const show = () => cell.replaceChildren(el('button', { class: 'd-inline' + (row.notes ? '' : ' is-empty'), type: 'button', title: 'Edit note (n)', 'data-notes': row.id, text: row.notes || 'Add note' }));
+    show();
+    cell.addEventListener('click', (event) => { if (event.target.closest('[data-notes]')) editNotes(row, cell, show); });
+    return cell;
+  }
+  function editNotes(row, cell, show) {
+    const input = el('input', { type: 'text', maxlength: '1000', value: row.notes || '', 'aria-label': 'Note for ' + row.role + ' at ' + row.company, 'aria-describedby': 'cc-note-hint' });
+    cell.replaceChildren(input, el('span', { class: 'd-sub', id: 'cc-note-hint', text: 'Enter saves · Esc cancels' }));
+    input.focus(); input.select();
+    let closed = false;
+    const close = (save) => {
+      if (closed) return; closed = true;
+      const value = input.value.trim();
+      show();
+      if (save && value !== (row.notes || '')) changeRows([row], { notes: value }, 'Note saved: ' + row.role);
+      else cell.querySelector('button')?.focus();
+    };
+    input.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); close(true); } if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(false); } });
+    input.addEventListener('blur', () => close(true));
+  }
+
   function paint() {
     const rows = shown();
-    count.textContent = rows.length + ' of ' + overview.pipeline.length + ' applications';
+    count.textContent = rows.length + ' of ' + overview.pipeline.length + ' applications' + (filters.due ? ' · follow-ups due' : '');
     bulk.hidden = !selected.size;
     bulkInfo.textContent = selected.size + ' selected';
     all.checked = rows.length > 0 && rows.every((row) => selected.has(row.id));
-    tbody.replaceChildren(...(rows.length ? rows.map((row) => {
+    if (cursor >= rows.length) cursor = rows.length - 1;
+    const hadRowFocus = document.activeElement?.matches?.('tbody tr[data-id]') && tbody.contains(document.activeElement);
+    tbody.replaceChildren(...(rows.length ? rows.map((row, index) => {
       const box = el('input', { type: 'checkbox', 'aria-label': 'Select ' + row.role + ' at ' + row.company });
       box.checked = selected.has(row.id);
       box.addEventListener('change', () => { box.checked ? selected.add(row.id) : selected.delete(row.id); paint(); });
-      const who = el('button', { class: 'd-linkish', type: 'button', text: row.email });
-      who.addEventListener('click', () => drill(row.candidateId, row.email));
+      const statusSelect = el('select', { class: 'd-inline-select', 'data-status': row.id, 'aria-label': 'Status for ' + row.role + ' at ' + row.company }, Object.entries(STATUS).map(([key, [label]]) => el('option', { value: key, text: label })));
+      statusSelect.value = row.status;
+      statusSelect.addEventListener('change', () => changeRows([row], { status: statusSelect.value }, row.role + ' → ' + STATUS[statusSelect.value][0]));
       const overdue = row.followUpOn && row.followUpOn <= overview.today && ['submitted', 'interview'].includes(row.status);
-      return el('tr', { class: selected.has(row.id) ? 'is-selected' : null },
-        el('td', {}, box), el('td', { class: 'd-who' }, who), el('td', {}, el('strong', { text: row.role }), el('br'), el('span', { class: 'd-sub', text: row.company })),
-        el('td', {}, chip(row.status)), el('td', { text: row.submittedOn ? dateLabel(row.submittedOn) : '—' }),
-        el('td', {}, row.followUpOn ? el('span', {}, dateLabel(row.followUpOn), overdue ? el('span', { class: 'd-chip', 'data-tone': 'warn', style: 'margin-left:6px', text: 'Due' }) : null) : '—'));
-    }) : [el('tr', {}, el('td', { colspan: '6' }, empty('No applications match these filters')))]));
+      const tr = el('tr', { class: [selected.has(row.id) ? 'is-selected' : '', index === cursor ? 'is-cursor' : ''].join(' ').trim() || null, tabindex: '-1', 'data-id': row.id },
+        el('td', {}, box),
+        el('td', { class: 'd-who' }, el('button', { class: 'd-linkish', type: 'button', text: row.name || row.email, onclick: () => drill(row.candidateId, row.email) }), row.name ? el('span', { class: 'd-sub', text: row.email }) : null),
+        el('td', {}, el('strong', { text: row.role }), el('span', { class: 'd-sub', text: row.company })),
+        el('td', {}, el('span', { class: 'd-status-cell' }, chip(row.status), statusSelect)),
+        el('td', { class: 'num', text: row.submittedOn ? dateLabel(row.submittedOn) : '—' }),
+        el('td', {}, row.followUpOn ? el('span', { class: 'd-due' }, dateLabel(row.followUpOn), overdue ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Due' }) : null) : '—'),
+        notesCell(row),
+        el('td', {}, rowActions(row)));
+      tr.addEventListener('click', (event) => { if (!event.target.closest('button,a,input,select')) { cursor = index; paint(); } });
+      return tr;
+    }) : [el('tr', {}, el('td', { colspan: '8' }, empty('No applications match these filters', 'Clear the filters or pick another view.')))]));
+    if (hadRowFocus) tbody.querySelector('tr.is-cursor')?.focus({ preventScroll: true });
   }
-  for (const [control, key] of [[status, 'status'], [customer, 'customer']]) control.addEventListener('change', () => { filters[key] = control.value; paint(); });
-  search.addEventListener('input', () => { filters.q = search.value.trim(); paint(); });
-  all.addEventListener('change', () => { for (const row of shown()) all.checked ? selected.add(row.id) : selected.delete(row.id); paint(); });
-  clear.addEventListener('click', () => { selected.clear(); paint(); });
-  apply.addEventListener('click', async () => {
-    const rows = overview.pipeline.filter((row) => selected.has(row.id));
-    if (!rows.length) return;
-    apply.disabled = true;
-    feedback.textContent = 'Saving ' + rows.length + '…';
-    let saved = 0;
-    const failed = [];
-    for (const row of rows) {
-      try {
-        const result = await api('/api/staff/applications/' + encodeURIComponent(row.id), { method: 'PATCH', data: { status: bulkStatus.value, previousUpdatedAt: row.updatedAt } });
-        const next = result.application || {};
-        row.status = next.status || bulkStatus.value;
-        if (next.updatedAt) row.updatedAt = next.updatedAt;
-        saved++;
-      } catch (error) { failed.push(row.role + ' (' + error.message + ')'); }
-    }
-    apply.disabled = false;
-    selected.clear();
-    feedback.textContent = 'Updated ' + saved + ' of ' + rows.length + '.' + (failed.length ? ' Not saved: ' + failed.join('; ') : '');
+  function sync() {
+    status.value = filters.status; customer.value = filters.customer; search.value = filters.q; due.checked = !!filters.due;
     paint();
-  });
-  paint();
-  return el('section', { class: 'd-card', 'aria-labelledby': 'pipeline-title' }, head('pipeline-title', 'Application pipeline', count),
-    el('div', { class: 'd-toolbar' }, el('label', {}, 'Status', status), el('label', {}, 'Customer', customer), el('label', {}, 'Search', search), el('span', { class: 'd-spacer' })),
-    bulk, feedback,
-    el('div', { class: 'd-table-wrap', style: 'max-height:520px' }, el('table', { class: 'd-table' },
-      el('caption', { class: 'signup-trap', text: 'Applications across all customers, newest change first' }),
-      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, all), ...['Customer', 'Role', 'Status', 'Submitted', 'Follow-up'].map((text) => el('th', { scope: 'col', text })))),
+  }
+  const onFilter = () => { Object.assign(filters, { status: status.value, customer: customer.value, q: search.value.trim(), due: due.checked ? '1' : '' }); selected.clear(); cursor = -1; writeFilters(); paint(); };
+  for (const control of [status, customer, due]) control.addEventListener('change', onFilter);
+  search.addEventListener('input', onFilter);
+  search.addEventListener('keydown', (event) => { if (event.key === 'Escape' || event.key === 'Enter') { event.preventDefault(); search.blur(); if (cursor < 0) { cursor = 0; paint(); } tbody.querySelector('tr.is-cursor')?.focus(); } });
+  all.addEventListener('change', () => { for (const row of shown()) all.checked ? selected.add(row.id) : selected.delete(row.id); paint(); });
+
+  const current = () => shown()[cursor] || null;
+  function move(step) {
+    const rows = shown(); if (!rows.length) return;
+    cursor = Math.max(0, Math.min(rows.length - 1, cursor < 0 ? 0 : cursor + step));
+    paint();
+    const tr = tbody.querySelector('tr.is-cursor'); tr?.focus({ preventScroll: true }); tr?.scrollIntoView({ block: 'nearest' });
+  }
+  function exportCsv() {
+    // Leading =, +, - or @ are prefixed so spreadsheet apps never run a cell as a formula.
+    const cell = (value) => { let text = String(value ?? ''); if (/^[=+\-@\t\r]/.test(text)) text = "'" + text; return '"' + text.replace(/"/g, '""') + '"'; };
+    const rows = shown();
+    const lines = [['Customer', 'Email', 'Company', 'Role', 'Status', 'Submitted', 'Follow-up', 'Note'].map(cell).join(',')]
+      .concat(rows.map((row) => [row.name, row.email, row.company, row.role, STATUS[row.status]?.[0] || row.status, row.submittedOn, row.followUpOn, row.notes].map(cell).join(',')));
+    const link = el('a', { href: URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' })), download: 'gradharbour-applications-' + overview.today + '.csv' });
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    announce('Exported ' + rows.length + ' applications');
+  }
+  pipelineApi = { paint, sync, move, exportCsv, shown, focusSearch: () => { search.focus(); search.select(); },
+    toggle: () => { const row = current(); if (row) { selected.has(row.id) ? selected.delete(row.id) : selected.add(row.id); paint(); } },
+    status: () => { const row = current(); if (row) tbody.querySelector('[data-status="' + CSS.escape(row.id) + '"]')?.focus(); },
+    notes: () => { const row = current(); if (row) tbody.querySelector('[data-notes="' + CSS.escape(row.id) + '"]')?.click(); },
+    followed: () => { const row = current(); if (row) changeRows([row], { followUpOn: isoDay(7) }, 'Followed up: ' + row.role); },
+    snooze: () => { const row = current(); if (row) changeRows([row], { followUpOn: isoDay(1) }, 'Snoozed to tomorrow: ' + row.role); },
+    email: () => { if (current()) tbody.querySelector('tr.is-cursor [data-mail]')?.click(); },
+    open: () => { const row = current(); if (row) drill(row.candidateId, row.email); } };
+  fillViews();
+  sync();
+  return el('section', { class: 'd-card', id: 'cc-pipeline', 'aria-labelledby': 'pipeline-title', tabindex: '-1' }, head('pipeline-title', 'Application pipeline', count),
+    el('div', { class: 'd-toolbar' }, el('label', {}, 'Status', status), el('label', {}, 'Customer', customer), el('label', {}, 'Search', search),
+      el('label', { class: 'd-check' }, due, 'Follow-ups due'), el('span', { class: 'd-spacer' }), views,
+      el('button', { class: 'button secondary compact', type: 'button', text: 'Export CSV', onclick: exportCsv })),
+    bulk,
+    el('div', { class: 'd-table-wrap', id: 'cc-pipeline-scroll', style: 'max-height:560px' }, el('table', { class: 'd-table' },
+      el('caption', { class: 'signup-trap', text: 'Applications across all customers, newest change first. Use j and k to move, x to select, s for status, n for a note.' }),
+      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, all), ...['Customer', 'Role', 'Status', 'Submitted', 'Follow-up', 'Note', 'Quick actions'].map((text) => el('th', { scope: 'col', text })))),
       tbody)));
 }
 
@@ -261,18 +497,32 @@ function bookingsCard(overview) {
     })));
 }
 
-// Per-customer drill-down in a side panel. Escape or the close button returns focus to where it came from.
+// ---------- Drill-down panel with inline deliverable status ----------
 const panel = el('aside', { class: 'f-drill dash', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'drill-title', tabindex: '-1' });
 const scrim = el('div', { class: 'f-scrim', hidden: true });
 let returnFocus = null;
-function closeDrill() { panel.hidden = true; scrim.hidden = true; returnFocus?.focus(); }
+function closeDrill() { if (panel.hidden) return; panel.hidden = true; scrim.hidden = true; returnFocus?.focus(); }
 scrim.addEventListener('click', closeDrill);
-panel.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeDrill(); });
+panel.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); closeDrill(); } });
+
+function deliverableRow(id, item) {
+  const select = el('select', { class: 'd-inline-select is-visible', 'aria-label': 'Status of ' + item.label }, Object.entries(SERVICE).map(([key, [label]]) => el('option', { value: key, text: label })));
+  select.value = item.status;
+  const badge = el('span', {}, chip(item.status, SERVICE));
+  select.addEventListener('change', () => {
+    const previous = item.status; const next = select.value;
+    withUndo(item.label + ' → ' + SERVICE[next][0], {
+      apply: () => { item.status = next; badge.replaceChildren(chip(next, SERVICE)); },
+      revert: () => { item.status = previous; select.value = previous; badge.replaceChildren(chip(previous, SERVICE)); },
+      save: () => api('/api/staff/candidates/' + encodeURIComponent(id) + '/deliverables', { method: 'PUT', data: { service: item.service, status: next, note: item.note || '', fileUrl: item.fileUrl || '' } }),
+    });
+  });
+  return el('li', {}, el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.label }), item.note ? el('p', { text: item.note }) : null), el('div', { class: 'd-actions' }, badge, select)));
+}
 
 async function drill(id, email) {
   returnFocus = document.activeElement;
-  const close = el('button', { class: 'button secondary compact', type: 'button', text: 'Close' });
-  close.addEventListener('click', closeDrill);
+  const close = el('button', { class: 'button secondary compact', type: 'button', text: 'Close', onclick: closeDrill });
   panel.replaceChildren(el('div', { class: 'f-drill-head' }, el('div', {}, el('p', { class: 'd-sub', text: 'Customer' }), el('h2', { id: 'drill-title', text: email })), close),
     el('span', { class: 'd-skel is-block' }));
   panel.hidden = false; scrim.hidden = false; panel.focus();
@@ -284,7 +534,7 @@ async function drill(id, email) {
       closeDrill();
       const select = byId('candidate-select');
       if (select && [...select.options].some((option) => option.value === id)) { select.value = id; select.dispatchEvent(new Event('change', { bubbles: true })); }
-      byId('candidates')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      byId('candidates')?.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth' });
     });
     const p = detail.permission;
     panel.replaceChildren(panel.firstChild,
@@ -294,7 +544,10 @@ async function drill(id, email) {
         el('li', {}, el('span', { text: 'Waiting for approval' }), el('b', { text: row?.pendingReview ?? '—' })),
         el('li', {}, el('span', { text: 'Average CV match' }), el('b', { text: row?.atsAverage != null ? row.atsAverage + '%' : '—' })),
         el('li', {}, el('span', { text: 'Permission (self-declared)' }), el('b', { text: p?.end ? (p.type || 'Permission') + ' · ' + p.daysLeft + ' days left' : 'Not given' })))),
-      el('section', {}, el('h3', { text: 'Deliverables' }), el('ul', { class: 'd-rows' }, detail.deliverables.map((item) => el('li', {}, el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.label }), item.note ? el('p', { text: item.note }) : null), chip(item.status, SERVICE)))))),
+      el('section', {}, el('div', { class: 'd-actions' },
+        el('button', { class: 'button secondary compact', type: 'button', text: 'Show their applications', onclick: () => { closeDrill(); setFilters({ customer: id }, true); } }),
+        el('a', { class: 'button secondary compact', href: 'mailto:' + email, text: 'Email' }))),
+      el('section', {}, el('h3', { text: 'Deliverables' }), el('ul', { class: 'd-rows' }, detail.deliverables.map((item) => deliverableRow(id, item)))),
       el('section', {}, el('h3', { text: 'Applications and timeline' }), detail.applications.length ? el('ul', { class: 'd-rows' }, detail.applications.map((item) => el('li', {},
         el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.role }), el('p', { text: item.company + (Number.isFinite(item.atsScore) ? ' · CV match ' + item.atsScore + '%' : '') })), el('span', { class: 'd-chip', text: STAGE[item.stage] || item.stage })),
         el('ol', { class: 'd-timeline' }, item.timeline.map((step) => el('li', {}, el('span', { text: STAGE[step.stage] || step.stage }), el('time', { datetime: step.date, text: dateLabel(step.date) }))))))) : empty('No applications yet')),
@@ -305,13 +558,123 @@ async function drill(id, email) {
   }
 }
 
+// ---------- Navigation ----------
+const TARGETS = { pipeline: 'cc-pipeline', customers: 'cc-behind', bookings: 'cc-bookings', leads: 'leads', actions: 'cc-actions', engine: 'cc-engine' };
+function goTo(key) {
+  const target = byId(TARGETS[key] || key);
+  if (!target) return;
+  target.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' });
+  if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+  target.focus({ preventScroll: true });
+  history.replaceState(null, '', location.pathname + location.search + '#' + target.id);
+}
+
+// ---------- Command palette ----------
+const palette = el('dialog', { class: 'd-dialog d-palette', 'aria-label': 'Command palette' });
+const paletteInput = el('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'cc-palette-list', 'aria-autocomplete': 'list', 'aria-label': 'Search customers, leads, pages and actions', placeholder: 'Jump to a customer, lead or page, or run an action', autocomplete: 'off' });
+const paletteList = el('ul', { id: 'cc-palette-list', role: 'listbox', 'aria-label': 'Results' });
+palette.append(paletteInput, paletteList, el('p', { class: 'd-sub d-palette-hint', text: '↑ ↓ to move · Enter to run · Esc to close' }));
+let paletteItems = [];
+let paletteIndex = 0;
+function commands() {
+  const items = [];
+  const people = new Map();
+  for (const row of data.progress?.customers || []) people.set(row.id, { name: row.name || row.email, email: row.email });
+  for (const row of data.overview?.pipeline || []) if (!people.has(row.candidateId)) people.set(row.candidateId, { name: row.name || row.email, email: row.email });
+  for (const [id, person] of people) {
+    items.push({ group: 'Customer', label: person.name, hint: person.email, run: () => drill(id, person.email) });
+    items.push({ group: 'Customer', label: person.name + ': show applications', hint: person.email, run: () => setFilters({ customer: id }, true) });
+  }
+  for (const lead of data.leads || []) {
+    items.push({ group: 'Lead', label: lead.name || lead.email, hint: lead.email + ' · ' + lead.status.replace('_', ' '), run: () => goTo('leads') });
+    if (lead.status === 'new') items.push({ group: 'Lead', label: 'Mark ' + (lead.name || lead.email) + ' contacted', hint: 'with undo', run: () => {
+      withUndo((lead.name || lead.email) + ' marked contacted', {
+        apply: () => { lead.status = 'contacted'; }, revert: () => { lead.status = 'new'; },
+        save: () => api('/api/staff/leads/' + encodeURIComponent(lead.id), { method: 'PATCH', data: { status: 'contacted', previousStatus: 'new' } }),
+      });
+    } });
+  }
+  for (const link of document.querySelectorAll('.portal-nav a:not([hidden])')) items.push({ group: 'Page', label: link.textContent.trim(), hint: link.getAttribute('href'), run: () => goTo(link.getAttribute('href').slice(1)) });
+  for (const [key, label] of [['pipeline', 'Application pipeline'], ['customers', 'Customers behind'], ['actions', 'Today’s actions'], ['bookings', 'Bookings this week'], ['engine', 'Engine health']]) items.push({ group: 'Page', label, hint: 'Command centre', run: () => goTo(key) });
+  for (const view of [...PRESET_VIEWS, ...savedViews()]) items.push({ group: 'View', label: view.name, hint: 'Filter the pipeline', run: () => setFilters(view.filters, true) });
+  items.push({ group: 'Action', label: 'Refresh now', hint: 'r', run: () => load({ quiet: true }) });
+  items.push({ group: 'Action', label: paused ? 'Resume auto-refresh' : 'Pause auto-refresh', hint: 'p', run: togglePause });
+  items.push({ group: 'Action', label: 'Export current view as CSV', hint: 'CSV', run: () => pipelineApi?.exportCsv() });
+  items.push({ group: 'Action', label: 'Switch light or dark theme', hint: 'Theme', run: () => document.querySelector('[data-theme-toggle]')?.click() });
+  items.push({ group: 'Action', label: 'Show keyboard shortcuts', hint: '?', run: openHelp });
+  return items;
+}
+function paintPalette() {
+  const words = paletteInput.value.toLowerCase().split(/\s+/).filter(Boolean);
+  paletteItems = commands().filter((item) => words.every((word) => (item.group + ' ' + item.label + ' ' + item.hint).toLowerCase().includes(word))).slice(0, 40);
+  paletteIndex = Math.min(paletteIndex, Math.max(0, paletteItems.length - 1));
+  paletteList.replaceChildren(...(paletteItems.length ? paletteItems.map((item, index) => {
+    const option = el('li', { role: 'option', id: 'cc-option-' + index, 'aria-selected': String(index === paletteIndex) },
+      el('span', { class: 'd-palette-group', text: item.group }), el('span', { class: 'd-palette-label', text: item.label }), el('span', { class: 'd-sub', text: item.hint }));
+    option.addEventListener('click', () => runItem(index));
+    option.addEventListener('mousemove', () => { if (paletteIndex !== index) { paletteIndex = index; paintPalette(); } });
+    return option;
+  }) : [el('li', { class: 'd-empty', text: 'No match. Try a name, an email or a page.' })]));
+  paletteInput.setAttribute('aria-activedescendant', paletteItems.length ? 'cc-option-' + paletteIndex : '');
+  paletteList.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+}
+function runItem(index) { const item = paletteItems[index]; if (!item) return; palette.close(); item.run(); }
+function openPalette() {
+  if (!data.overview) return;
+  if (help.open) help.close();
+  paletteInput.value = ''; paletteIndex = 0; paintPalette();
+  if (!palette.open) palette.showModal();
+  paletteInput.focus();
+}
+paletteInput.addEventListener('input', () => { paletteIndex = 0; paintPalette(); });
+paletteInput.addEventListener('keydown', (event) => {
+  if (event.key === 'ArrowDown') { event.preventDefault(); paletteIndex = Math.min(paletteItems.length - 1, paletteIndex + 1); paintPalette(); }
+  if (event.key === 'ArrowUp') { event.preventDefault(); paletteIndex = Math.max(0, paletteIndex - 1); paintPalette(); }
+  if (event.key === 'Enter') { event.preventDefault(); runItem(paletteIndex); }
+});
+palette.addEventListener('click', (event) => { if (event.target === palette) palette.close(); });
+
+// ---------- Shortcut help ----------
+const SHORTCUTS = [['Ctrl K or ⌘ K', 'Command palette: customers, leads, pages, views and actions'], ['?', 'This sheet'], ['/', 'Search the pipeline'],
+  ['j / k', 'Next or previous application'], ['x', 'Select or clear the current row'], ['s', 'Change the status of the current row'], ['n', 'Edit the note of the current row'],
+  ['f', 'Mark followed up (next check in 7 days)'], ['z', 'Snooze the follow-up to tomorrow'], ['e', 'Email the customer'], ['o or Enter', 'Open the customer'],
+  ['a', 'Approvals waiting (customers approve their own roles)'], ['g then c', 'Go to customers behind'], ['g then l', 'Go to leads'], ['g then a', 'Go to applications'], ['g then b', 'Go to bookings'],
+  ['r', 'Refresh now'], ['p', 'Pause or resume auto-refresh'], ['Esc', 'Close a panel or dialog']];
+const help = el('dialog', { class: 'd-dialog d-help', 'aria-labelledby': 'cc-help-title' },
+  el('div', { class: 'd-card-head' }, el('h2', { id: 'cc-help-title', text: 'Keyboard shortcuts' }), el('button', { class: 'button secondary compact', type: 'button', text: 'Close', onclick: () => help.close() })),
+  el('dl', { class: 'd-keys' }, SHORTCUTS.map(([keys, text]) => [el('dt', {}, ...keys.split(' ').map((part) => /^(or|then|\/)$/.test(part) ? ' ' + part + ' ' : el('kbd', { text: part }))), el('dd', { text })])),
+  el('p', { class: 'd-sub', text: 'Every change shows an Undo button for a few seconds before it is saved.' }));
+function openHelp() { if (palette.open) palette.close(); if (!help.open) help.showModal(); }
+help.addEventListener('click', (event) => { if (event.target === help) help.close(); });
+
+let goPending = 0;
+document.addEventListener('keydown', (event) => {
+  if (root.hidden || !data.overview) return;
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); palette.open ? palette.close() : openPalette(); return; }
+  if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || document.querySelector('dialog[open]') || !panel.hidden) return;
+  const key = event.key;
+  if (Date.now() - goPending < 1500) {
+    goPending = 0;
+    const where = { c: 'customers', l: 'leads', a: 'pipeline', b: 'bookings' }[key];
+    if (where) { event.preventDefault(); goTo(where); }
+    return;
+  }
+  if (key === 'Enter' && event.target.closest?.('tr[data-id]')) { event.preventDefault(); pipelineApi?.open(); return; }
+  const actions = {
+    '?': openHelp, '/': () => pipelineApi?.focusSearch(), j: () => pipelineApi?.move(1), k: () => pipelineApi?.move(-1), x: () => pipelineApi?.toggle(),
+    s: () => pipelineApi?.status(), n: () => pipelineApi?.notes(), f: () => pipelineApi?.followed(), z: () => pipelineApi?.snooze(), e: () => pipelineApi?.email(),
+    o: () => pipelineApi?.open(), a: () => goTo('actions'), r: () => load({ quiet: true }), p: togglePause, g: () => { goPending = Date.now(); },
+  };
+  if (actions[key]) { event.preventDefault(); actions[key](); }
+});
+
 async function start() {
   if (!root) return;
   let user;
   try { user = (await api('/api/session')).user; } catch { return; }
   if (!user?.isOwner) return;
   root.hidden = false;
-  document.body.append(scrim, panel);
+  document.body.append(scrim, panel, palette, help, toastRegion);
   load();
 }
 start();
