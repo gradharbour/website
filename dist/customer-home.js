@@ -17,7 +17,8 @@ const el = (tag, attrs = {}, ...kids) => {
   const element = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
     if (value == null || value === false) continue;
-    if (key === 'class') element.className = value; else if (key === 'text') element.textContent = value; else element.setAttribute(key, value === true ? '' : value);
+    if (key === 'class') element.className = value; else if (key === 'text') element.textContent = value;
+    else if (key.startsWith('on') && typeof value === 'function') element.addEventListener(key.slice(2), value); else element.setAttribute(key, value === true ? '' : value);
   }
   element.append(...kids.flat().filter((kid) => kid != null && kid !== false));
   return element;
@@ -62,8 +63,8 @@ async function allApplications() {
   return rows;
 }
 
-async function load() {
-  skeleton();
+async function load({ quiet = false } = {}) {
+  if (!quiet) skeleton();
   try {
     const [progress, matches, applications, report, profile, site] = await Promise.all([
       api('/api/progress'), api('/api/matches'), allApplications(), api('/api/report').catch(() => null),
@@ -71,8 +72,62 @@ async function load() {
     ]);
     render({ progress, matches: matches.matches, applications, report: report?.report, profile: profile?.profile, site });
   } catch (error) {
-    failed(error.message);
+    if (!quiet) failed(error.message);
   }
+}
+
+// "What changed since your last visit": compared with the time you last marked updates as seen on this device.
+const seenKey = () => 'gh-seen-' + (user?.id || 'me');
+function changesSince(apps, pending, deliverables) {
+  const since = Number(localStorage.getItem(seenKey()) || 0);
+  if (!since) { localStorage.setItem(seenKey(), String(Date.now())); return { since: 0, items: [] }; }
+  const items = [];
+  for (const item of apps) for (const step of item.timeline) {
+    const at = Date.parse(step.date);
+    if (at > since && step.stage !== 'shortlisted') items.push({ at, text: item.role + ' at ' + item.company + ': ' + (STAGE[step.stage]?.[0] || step.stage).toLowerCase(), tone: step.stage });
+  }
+  for (const match of pending) if (Date.parse(match.createdAt) > since) items.push({ at: Date.parse(match.createdAt), text: 'New role to approve: ' + match.role + ' at ' + match.company, tone: 'shortlisted' });
+  for (const item of deliverables) if (item.updatedAt && Date.parse(item.updatedAt) > since) items.push({ at: Date.parse(item.updatedAt), text: item.label + ': ' + (SERVICE[item.status]?.[0] || item.status).toLowerCase(), tone: item.status === 'delivered' ? 'offer' : 'submitted' });
+  return { since, items: items.sort((a, b) => b.at - a.at) };
+}
+
+function changesCard(changes) {
+  if (!changes.items.length) return null;
+  const section = el('section', { class: 'd-card c-changes d-fade', 'aria-labelledby': 'changes-title' });
+  const seen = el('button', { class: 'button secondary compact', type: 'button', text: 'Mark as seen', onclick: () => {
+    localStorage.setItem(seenKey(), String(Date.now()));
+    section.remove();
+    byId('portal-home-title')?.focus();
+  } });
+  section.append(head('changes-title', plural(changes.items.length, 'update') + ' since your last visit', seen),
+    el('ul', { class: 'd-feed' }, changes.items.slice(0, 8).map((item) => el('li', {},
+      el('span', { class: 'd-dot', 'data-tone': STAGE[item.tone]?.[1] || 'info', 'aria-hidden': 'true' }), el('span', { text: item.text }),
+      el('time', { datetime: new Date(item.at).toISOString(), text: dateLabel(new Date(item.at)) })))),
+    changes.items.length > 8 ? el('p', { class: 'd-sub', text: 'And ' + (changes.items.length - 8) + ' more in your tracker.' }) : null);
+  return section;
+}
+
+// Pull down at the top of the page on a phone to refresh.
+function pullToRefresh() {
+  let startY = null, pulled = 0;
+  const hint = el('div', { class: 'c-pull', 'aria-hidden': 'true', text: 'Pull to refresh' });
+  document.body.append(hint);
+  addEventListener('touchstart', (event) => { startY = scrollY <= 0 && !event.target.closest('input,textarea,select') ? event.touches[0].clientY : null; pulled = 0; }, { passive: true });
+  addEventListener('touchmove', (event) => {
+    if (startY == null) return;
+    pulled = Math.max(0, event.touches[0].clientY - startY);
+    hint.classList.toggle('is-visible', pulled > 20);
+    hint.textContent = pulled > 80 ? 'Release to refresh' : 'Pull to refresh';
+    hint.style.setProperty('--pull', Math.min(pulled, 90) + 'px');
+  }, { passive: true });
+  addEventListener('touchend', () => {
+    if (startY != null && pulled > 80 && !byId('workspace')?.hidden && !waiting.size) {
+      hint.textContent = 'Refreshing…';
+      byId('refresh-dashboard')?.click();
+      load({ quiet: true }).finally(() => hint.classList.remove('is-visible'));
+    } else hint.classList.remove('is-visible');
+    startY = null;
+  });
 }
 
 function render({ progress, matches, applications, report, profile, site }) {
@@ -104,9 +159,12 @@ function render({ progress, matches, applications, report, profile, site }) {
   goalBar(header, weekCount);
 
   // 2. Needs your approval.
-  const approvals = card(head('approve-title', 'Needs your approval', pending.length ? el('span', { class: 'd-sub', text: plural(pending.length, 'role') }) : null), 'approve-title',
-    pending.length ? el('ul', { class: 'd-rows' }, pending.slice(0, 5).map(approvalRow)) :
-      empty('Nothing to approve right now', 'New roles from the team appear here first.'));
+  const allClear = empty('Nothing to approve right now', 'New roles from the team appear here first.');
+  allClear.classList.add('c-approvals-empty');
+  allClear.hidden = pending.length > 0;
+  const approvals = card(head('approve-title', 'Needs your approval', el('span', { class: 'd-sub', id: 'approve-count', text: plural(pending.length, 'role') })), 'approve-title',
+    pending.length && user?.canManageAccount !== false ? el('p', { class: 'd-sub c-swipe-hint', text: 'Tip: on a phone, swipe a role right to approve or left to skip. You can undo for 5 seconds.' }) : null,
+    pending.length ? el('ul', { class: 'd-rows' }, pending.slice(0, 5).map(approvalRow)) : null, allClear);
   if (pending.length > 5) approvals.append(el('p', { class: 'd-sub' }, el('a', { class: 'd-link', href: '#matches', text: 'See all ' + pending.length + ' roles' })));
 
   // 3. KPI tiles.
@@ -138,11 +196,34 @@ function render({ progress, matches, applications, report, profile, site }) {
   const activity = card(head('activity-title', 'Applications per week', el('span', { class: 'd-sub', text: 'Last 8 weeks' })), 'activity-title', weekChart(weeks));
 
   // 6. Applications.
-  const sorted = apps.filter((item) => item.stage !== 'shortlisted').sort((a, b) => (Date.parse(b.timeline.at(-1)?.date) || 0) - (Date.parse(a.timeline.at(-1)?.date) || 0));
+  const latest = (item) => Date.parse(item.timeline.at(-1)?.date) || 0;
+  const sorted = [...apps].sort((a, b) => latest(b) - latest(a));
+  const FILTERS = [
+    ['all', 'All', (item) => item.stage !== 'shortlisted'],
+    ['you', 'Waiting on you', (item) => item.stage === 'shortlisted'],
+    ['submitted', 'Submitted', (item) => ['submitted', 'reply'].includes(item.stage)],
+    ['interview', 'Interviews', (item) => ['interview', 'offer'].includes(item.stage)],
+  ];
+  let active = sessionStorage.getItem('gh-app-filter') || 'all';
+  const listBody = el('div');
+  const more = el('p', { class: 'd-sub' });
+  const buttons = FILTERS.map(([key, label, test]) => {
+    const count = sorted.filter(test).length;
+    return el('button', { type: 'button', class: 'c-filter', 'data-key': key, 'aria-pressed': String(key === active), onclick: () => { active = key; sessionStorage.setItem('gh-app-filter', key); paintApps(); } },
+      label, el('span', { class: 'c-filter-count', text: count }));
+  });
+  function paintApps() {
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.key === active));
+    const [, label, test] = FILTERS.find(([key]) => key === active) || FILTERS[0];
+    const rows = sorted.filter(test);
+    listBody.replaceChildren(rows.length ? el('ul', { class: 'd-rows' }, rows.slice(0, 8).map((item) => applicationRow(item, byMatch.get(item.id), profile))) :
+      empty(active === 'you' ? 'Nothing waiting on you' : 'No applications here yet', active === 'all' ? 'Approve a role above and the team prepares your tailored CV.' : 'Pick another filter to see the rest.'));
+    more.replaceChildren(...(rows.length > 8 ? [el('a', { class: 'd-link', href: '#applications', text: 'See all ' + rows.length + ' in your tracker' })] : []));
+    listBody.setAttribute('aria-label', label);
+  }
+  paintApps();
   const list = card(head('apps-title', 'Your applications', el('a', { href: '#applications', text: 'Open tracker' })), 'apps-title',
-    sorted.length ? el('ul', { class: 'd-rows' }, sorted.slice(0, 8).map((item) => applicationRow(item, byMatch.get(item.id)))) :
-      empty('No applications yet', 'Approve a role above and the team prepares your tailored CV.'));
-  if (sorted.length > 8) list.append(el('p', { class: 'd-sub' }, el('a', { class: 'd-link', href: '#applications', text: 'See all ' + sorted.length + ' applications' })));
+    el('div', { class: 'c-filters', role: 'group', 'aria-label': 'Filter applications' }, buttons), listBody, more);
 
   // 7. Services, 8. weekly report, 9. contact.
   const services = servicesCard(progress);
@@ -154,7 +235,7 @@ function render({ progress, matches, applications, report, profile, site }) {
       el('a', { class: 'button secondary', href: '#services', text: 'Book a 1-on-1' })));
 
   root.removeAttribute('aria-busy');
-  root.replaceChildren(header, approvals, kpis,
+  root.replaceChildren(header, changesCard(changesSince(apps, pending, progress.deliverables)) || '', approvals, kpis,
     el('div', { class: 'c-two' }, funnel, activity), list,
     el('div', { class: 'c-two' }, services, el('div', { class: 'c-home' }, weekly, contact)));
 }
@@ -202,46 +283,129 @@ function weekChart(weeks) {
     el('figcaption', { class: 'd-chart-summary', text: total ? plural(total, 'application') + ' in 8 weeks. Busiest week: ' + dateLabel(new Date(best.from)) + ' with ' + best.count + '. This week so far: ' + weeks.at(-1).count + '.' : 'No applications in the last 8 weeks yet.' }));
 }
 
-function approvalRow(match) {
-  const feedback = el('p', { class: 'd-sub', role: 'status' });
-  const actions = el('div', { class: 'd-actions' });
-  const decide = async (decision, buttonEl) => {
-    for (const control of actions.querySelectorAll('button')) control.disabled = true;
-    buttonEl.textContent = decision === 'approved' ? 'Approving…' : 'Skipping…';
-    try {
-      await api('/api/matches/' + encodeURIComponent(match.id) + '/decision', { method: 'POST', data: { decision, cvVersionId: match.reviewCvId || '' } });
-      feedback.textContent = decision === 'approved' ? 'Approved. The team takes it from here.' : 'Skipped.';
-      byId('refresh-dashboard')?.click();
-      setTimeout(load, 600);
-    } catch (error) {
-      feedback.textContent = error.message;
-      for (const control of actions.querySelectorAll('button')) control.disabled = false;
-      buttonEl.textContent = decision === 'approved' ? 'Approve' : 'Skip';
-    }
+// Undo toast: a decision or booking waits a few seconds before it is sent, so a mis-tap costs nothing.
+const UNDO_MS = 5000;
+const toasts = el('div', { class: 'd-toasts', role: 'status', 'aria-live': 'polite' });
+const waiting = new Set();
+function withUndo(message, { apply, revert, save, done }) {
+  apply();
+  const entry = { finished: false };
+  const undo = el('button', { type: 'button', class: 'd-toast-undo', text: 'Undo' });
+  const toast = el('div', { class: 'd-toast' }, el('span', { text: message }), undo);
+  entry.flush = async () => {
+    if (entry.finished) return;
+    entry.finished = true; waiting.delete(entry); clearTimeout(entry.timer); undo.remove();
+    try { await save(); toast.firstChild.textContent = message + ' · saved'; done?.(); }
+    catch (error) { revert(); toast.classList.add('is-error'); toast.firstChild.textContent = 'Not saved: ' + error.message; }
+    setTimeout(() => toast.remove(), 3000);
   };
-  if (user?.canManageAccount !== false) {
-    const approve = el('button', { class: 'button primary', type: 'button', text: match.reviewCvId ? 'Approve role and CV' : 'Approve' });
-    const skip = el('button', { class: 'button secondary', type: 'button', text: 'Skip' });
-    approve.addEventListener('click', () => decide('approved', approve));
-    skip.addEventListener('click', () => decide('declined', skip));
-    actions.append(approve, skip);
+  undo.addEventListener('click', () => {
+    if (entry.finished) return;
+    entry.finished = true; waiting.delete(entry); clearTimeout(entry.timer);
+    revert(); toast.remove();
+  });
+  entry.timer = setTimeout(entry.flush, UNDO_MS);
+  waiting.add(entry);
+  if (!toasts.isConnected) document.body.append(toasts);
+  toasts.append(toast);
+  undo.focus({ preventScroll: true });
+}
+addEventListener('pagehide', () => { for (const entry of [...waiting]) entry.flush(); });
+let reloadTimer = 0;
+const reloadSoon = () => { clearTimeout(reloadTimer); reloadTimer = setTimeout(() => { if (!waiting.size) { byId('refresh-dashboard')?.click(); load({ quiet: true }); } }, 400); };
+
+function approvalRow(match) {
+  const actions = el('div', { class: 'd-actions' });
+  const row = el('li', { class: 'c-approval', 'data-match': match.id });
+  const decide = (decision) => {
+    const label = decision === 'approved' ? 'Approved: ' + match.role : 'Skipped: ' + match.role;
+    withUndo(label, {
+      apply: () => { row.hidden = true; updateApprovalCount(); },
+      revert: () => { row.hidden = false; row.style.transform = ''; updateApprovalCount(); row.querySelector('button')?.focus(); },
+      save: () => api('/api/matches/' + encodeURIComponent(match.id) + '/decision', { method: 'POST', data: { decision, cvVersionId: match.reviewCvId || '' } }),
+      done: reloadSoon,
+    });
+  };
+  const canDecide = user?.canManageAccount !== false;
+  if (canDecide) {
+    actions.append(
+      el('button', { class: 'button primary', type: 'button', text: match.reviewCvId ? 'Approve role and CV' : 'Approve', onclick: () => decide('approved') }),
+      el('button', { class: 'button secondary', type: 'button', text: 'Skip', onclick: () => decide('declined') }));
   }
   if (match.reviewCvId) actions.append(el('a', { class: 'd-link', href: '/api/cv/' + encodeURIComponent(match.reviewCvId), text: 'Review tailored CV' }));
   if (/^https:\/\//.test(match.url)) actions.append(el('a', { class: 'd-link', href: match.url, target: '_blank', rel: 'noopener noreferrer', text: 'Job advert' }));
-  return el('li', {},
+  row.append(
     el('div', { class: 'd-row-main' },
       el('div', {}, el('h3', { text: match.role }), el('p', { text: [match.company, match.location].filter(Boolean).join(' · ') })),
       chip('shortlisted')),
-    match.notes ? el('p', { class: 'd-row-note', text: match.notes }) : null, actions, feedback);
+    ...(match.notes ? [el('p', { class: 'd-row-note', text: match.notes })] : []), actions);
+  if (canDecide) swipeable(row, decide);
+  return row;
 }
 
-function applicationRow(item, record) {
+// Swipe right to approve, left to skip, on touch screens. The buttons do the same for mouse and keyboard.
+function swipeable(row, decide) {
+  let startX = 0, startY = 0, dx = 0, tracking = false;
+  row.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'touch' || event.target.closest('a,button')) return;
+    startX = event.clientX; startY = event.clientY; dx = 0; tracking = true;
+  });
+  row.addEventListener('pointermove', (event) => {
+    if (!tracking) return;
+    dx = event.clientX - startX;
+    if (Math.abs(event.clientY - startY) > Math.abs(dx)) { tracking = false; row.style.transform = ''; return; }
+    row.style.transform = 'translateX(' + Math.max(-120, Math.min(120, dx)) + 'px)';
+    row.dataset.swipe = dx > 60 ? 'approve' : dx < -60 ? 'skip' : '';
+  });
+  const end = () => {
+    if (!tracking) return;
+    tracking = false; row.style.transform = ''; row.dataset.swipe = '';
+    if (dx > 90) decide('approved'); else if (dx < -90) decide('declined');
+  };
+  row.addEventListener('pointerup', end);
+  row.addEventListener('pointercancel', () => { tracking = false; row.style.transform = ''; row.dataset.swipe = ''; });
+}
+
+function updateApprovalCount() {
+  const left = root.querySelectorAll('.c-approval:not([hidden])').length;
+  const count = byId('approve-count');
+  if (count) count.textContent = plural(left, 'role');
+  const list = root.querySelector('.c-approvals-empty');
+  if (list) list.hidden = left > 0;
+}
+
+// "Why this job": a plain match table from what you told us and the tailored CV check. Nothing is guessed.
+const words = (text) => (text || '').toLowerCase().split(/[^a-z0-9+#]+/).filter((word) => word.length > 2 && !['and', 'the', 'for', 'with', 'junior', 'graduate', 'senior'].includes(word));
+function whyTable(item, profile) {
+  const rows = [];
+  const targets = (profile?.targetRoles || '').split(/[,;\n]/).map((role) => role.trim()).filter(Boolean);
+  if (targets.length) {
+    const roleWords = new Set(words(item.role));
+    const hit = targets.find((target) => words(target).some((word) => roleWords.has(word)));
+    rows.push(['Role', hit ? 'Matches your target “' + hit + '”' : 'Outside your listed targets', hit ? 'good' : 'muted']);
+  }
+  if (profile?.location && item.location) {
+    const near = words(item.location).some((word) => words(profile.location).includes(word)) || /remote|hybrid/i.test(item.location);
+    rows.push(['Location', item.location + (near ? ' · fits ' + profile.location : ' · not ' + profile.location), near ? 'good' : 'warn']);
+  }
+  if (Number.isFinite(item.atsScore)) rows.push(['CV match', item.atsScore + '% keyword match on the tailored CV', item.atsScore >= 75 ? 'good' : item.atsScore >= 60 ? 'warn' : 'bad']);
+  if (item.atsMissing?.length) rows.push(['Gaps', 'Not found in the CV: ' + item.atsMissing.join(', '), 'warn']);
+  else if (Number.isFinite(item.atsScore)) rows.push(['Gaps', 'No missing keywords found', 'good']);
+  if (!rows.length) return null;
+  const label = { good: 'Fits', warn: 'Check', bad: 'Gap', muted: 'Info' };
+  return el('table', { class: 'c-why' }, el('caption', { text: 'Why this job' }),
+    el('tbody', {}, rows.map(([name, text, tone]) => el('tr', {}, el('th', { scope: 'row', text: name }), el('td', { text }),
+      el('td', {}, el('span', { class: 'd-chip', 'data-tone': tone, text: label[tone] }))))));
+}
+
+function applicationRow(item, record, profile) {
   const stage = item.stage;
   const last = item.timeline.at(-1);
-  const drawer = el('details', { class: 'd-drawer' }, el('summary', { text: 'Timeline and CV' }),
+  const drawer = el('details', { class: 'd-drawer' }, el('summary', { text: 'Why this job, timeline and CV' }),
     el('div', { class: 'd-drawer-body' },
+      whyTable(item, profile),
       el('ol', { class: 'd-timeline', 'aria-label': 'Timeline for ' + item.role }, item.timeline.map((step) => el('li', {}, el('span', { text: STAGE[step.stage]?.[0] || step.stage }), time(step.date)))),
-      item.atsMissing?.length ? el('p', { class: 'd-sub', text: 'Not found in the tailored CV: ' + item.atsMissing.join(', ') }) : null,
+      stage === 'shortlisted' ? el('p', {}, el('a', { class: 'd-link', href: '#approve-title', text: 'Approve or skip this role above' })) : null,
       el('div', { class: 'd-actions' },
         record?.cvVersionId ? el('a', { class: 'button secondary', href: '/api/cv/' + encodeURIComponent(record.cvVersionId), text: 'Download tailored CV' }) : el('span', { class: 'd-sub', text: 'No tailored CV for this role yet' }),
         record?.url && /^https:\/\//.test(record.url) ? el('a', { class: 'd-link', href: record.url, target: '_blank', rel: 'noopener noreferrer', text: 'Job advert' }) : null)));
@@ -270,10 +434,31 @@ function servicesCard(progress) {
   const next = progress.sessions.find((session) => session.status === 'booked' && Date.parse(session.startsAt) > Date.now());
   const session = el('div', { class: 'd-card', style: 'background:var(--d-bg)' },
     el('h3', { class: 'd-sub', text: 'Next 1-on-1' }),
-    next ? el('p', {}, el('strong', { text: new Date(next.startsAt).toLocaleString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' }) }), ' Irish time') : el('p', { class: 'd-sub', text: 'No session booked.' }),
-    el('a', { class: 'button secondary', href: '#services', text: next ? 'Manage sessions' : 'Book a 1-on-1' }));
+    next ? el('p', {}, el('strong', { text: when(next.startsAt) }), ' Irish time') : el('p', { class: 'd-sub', text: 'No session booked.' }),
+    el('div', { class: 'd-actions' }, el('a', { class: next ? 'button secondary' : 'd-link', href: '#services', text: next ? 'Manage sessions' : 'Choose another time' })));
+  if (!next && user?.canManageAccount !== false) quickBook(session);
   return card(head('services-home-title', 'My services', el('a', { href: '#services', text: 'Details' })), 'services-home-title',
     el('ul', { class: 'd-rows' }, rows), el('div', { class: 'd-grid', style: 'margin-top:16px' }, visa, session));
+}
+
+const when = (value) => new Date(value).toLocaleString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
+
+// One tap books the next free 1-on-1 slot, with a few seconds to undo before it is sent.
+function quickBook(box) {
+  api('/api/sessions/slots').then(({ days }) => {
+    const slot = (days || []).flatMap((day) => day.slots || []).find((item) => Date.parse(item.startsAt) > Date.now() + 3600000);
+    if (!slot) return;
+    const status = box.querySelector('p');
+    const button = el('button', { class: 'button primary', type: 'button', text: 'Book ' + when(slot.startsAt) });
+    button.addEventListener('click', () => withUndo('1-on-1 booked for ' + when(slot.startsAt), {
+      apply: () => { button.hidden = true; status.replaceChildren(el('strong', { text: when(slot.startsAt) }), ' Irish time'); },
+      revert: () => { button.hidden = false; status.className = 'd-sub'; status.textContent = 'No session booked.'; },
+      save: () => api('/api/sessions', { method: 'POST', data: { startsAt: slot.startsAt } }),
+      done: reloadSoon,
+    }));
+    box.querySelector('.d-actions')?.prepend(button);
+    box.append(el('p', { class: 'd-sub', text: 'This is the next free slot. Pick another time if it does not suit.' }));
+  }).catch(() => {});
 }
 
 function reportCard(report) {
@@ -290,6 +475,7 @@ async function start() {
   if (!root) return;
   try { user = (await api('/api/session')).user; } catch { user = null; }
   if (!user) return;
+  if (matchMedia('(pointer: coarse)').matches) pullToRefresh();
   load();
 }
 
