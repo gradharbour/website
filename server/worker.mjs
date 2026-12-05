@@ -170,7 +170,6 @@ export function createWorker(assets) {
       }
       return new Response(request.method === 'HEAD' ? null : body, { status: found ? 200 : 404, headers: {
         'Content-Type': asset.type,
-        ...(path === '/job_hunt_kit.zip' && found ? { 'Content-Disposition': 'attachment; filename="job_hunt_kit.zip"' } : {}),
         'Cache-Control': dashboard || path === '/login.html' || env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? 'private, no-store' : enquiryPage ? 'no-store' : 'no-cache',
         ...(env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? {'X-Robots-Tag':'noindex, nofollow'} : {}),
         'X-Content-Type-Options': 'nosniff',
