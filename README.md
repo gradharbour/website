@@ -1,6 +1,6 @@
 # GradHarbour
 
-The site provides a private candidate workspace and staff dashboard. The homepage, CV checker and illustrative dashboard assets live in `dist/`. Run `node server/build.mjs` to build the self-contained Sites Worker at `dist/server/index.js`. This file is generated; make source changes in `server/` and `dist/`.
+The site provides a private candidate workspace and staff dashboard. The homepage, CV checker and illustrative dashboard assets live in `dist/`. Run `node server/build.mjs` to build the self-contained Sites Worker at `dist/server/index.js`. This file is generated; make source changes in `server/` and `dist/`. `docs/HOSTING.md` covers the Cloudflare site and moving to another host.
 
 The hosted Worker uses Sites sign-in and requires the dispatch-owned `oai-authenticated-user-id` and `oai-authenticated-user-email` headers on account routes. Set the runtime secret `HIREBRIDGE_STAFF_EMAILS` to a comma-separated list of approved staff email addresses. Staff access is denied if that setting is empty. The public preview is separate from candidate portal sign-in and founder permissions. See docs/RELEASE.md for launch configuration.
 
