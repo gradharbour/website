@@ -88,7 +88,7 @@ function contactFormPage(env, status, message, booking = false) {
   const returnLabel = booking ? 'Return to booking' : 'Return to Contact';
   const text = message.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return new Response(`<!doctype html><html lang="en-IE">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_FADE}
 <meta name="robots" content="noindex"><title>${title} | GradHarbour</title>
 <script src="/theme.js"></script><link rel="stylesheet" href="/hirebridge.css"></head>
 <body><main class="section shell"><div class="contact-panel"><div>

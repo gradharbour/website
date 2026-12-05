@@ -680,7 +680,9 @@ try {
   assert.match(dashboardPage.headers.get('cache-control'),/no-store/);
   const customerOnStaff=await request('/staff.html',{headers:cookieHeader});
   assert.equal(customerOnStaff.status,403,'a customer account gets the No access page on staff.html');
-  assert.match(await customerOnStaff.text(),/No access/);
+  const noAccessHtml=await customerOnStaff.text();
+  assert.match(noAccessHtml,/No access/);
+  assert.match(noAccessHtml,/<head>.*<style>@media \(prefers-reduced-motion: no-preference\) \{ @view-transition \{ navigation: auto; \} \}<\/style>.*<\/head>/s,'the No access page turns the page fade on inline');
   assert.equal((await request('/login',{headers:cookieHeader})).headers.get('location'),'/dashboard.html');
   assert.equal((await request('/api/auth/sign-out',{headers:cookieHeader})).status,405,'sign-out rejects GET');
   const sessionsBefore=sql.prepare('SELECT COUNT(*) AS n FROM account_sessions').get().n;

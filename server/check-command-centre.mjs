@@ -48,6 +48,8 @@ async function call(path, options = {}, status = 200) {
   return body;
 }
 
+// Engine card: the mail queue counts are numbers even before any email is queued (SQL gives NULL for an empty SUM).
+assert.deepEqual((await call('/api/staff/application-service', { headers: owner })).email, { accepted: 0, pending: 0, retrying: 0 });
 await call('/api/account', { method: 'POST', headers: alice });
 await call('/api/account', { method: 'POST', headers: bob });
 const at = new Date().toISOString();

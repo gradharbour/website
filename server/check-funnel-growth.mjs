@@ -260,3 +260,16 @@ for (const name of ['fit-check.html', 'book-call.html', 'index.html', 'dashboard
   }
 }
 console.log('Passed public pages: one primary path, sticky mobile button, next three times, WhatsApp only when set, next steps, objection FAQ, offer and testimonials off until approved, sample previews, image sizes, labels and page metadata.');
+
+// Page fade: every page turns it on inline in <head>. Chrome decides on the fade as soon as it reaches <body>, usually
+// before site-v3.css has downloaded, and then cancels the fade with an "opt-in disabled" error.
+const fade = '<style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }</style>';
+for (const name of (await readdir(new URL('../dist/', import.meta.url))).filter((name) => name.endsWith('.html'))) {
+  const html = await page(name);
+  const at = html.indexOf(fade);
+  assert.ok(at > html.indexOf('<head>') && at < html.indexOf('<body'), name + ' turns the page fade on inline in <head>');
+}
+assert.doesNotMatch(await page('site-v3.css'), /@view-transition\s*\{/, 'site-v3.css loads too late to turn the page fade on');
+const formResult = await worker.fetch(new Request(origin + '/api/contact', { method: 'POST', headers: { origin, 'content-type': 'application/x-www-form-urlencoded', 'CF-Connecting-IP': '192.0.2.250' }, body: 'name=' }), env);
+assert.ok((await formResult.text()).includes(fade), 'the form result page turns the page fade on inline');
+console.log('Passed page fade: every page and the form result page turn it on inline in <head>.');

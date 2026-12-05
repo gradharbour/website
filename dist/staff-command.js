@@ -486,11 +486,21 @@ function weeklyCard(overview) {
 );
 }
 
+// Who or what a row is about, as in Team > Activity log: the customer's email, else the subject when it is not the actor
+// themself or a page address, else the person who did it. A sign-in reads "Signed in · their email", not an account id.
+function activityAbout(item) {
+  const subject = item.subjectId && !item.subjectId.startsWith('/') && ![item.actorId, item.actorEmail].includes(item.subjectId) ? item.subjectId : '';
+  return item.candidateEmail || subject || item.actorEmail || '';
+}
+
 function activityCard(activity) {
   return card('feed-title', 'Recent activity', null,
-    activity.length ? el('ul', { class: 'd-feed' }, activity.slice(0, 8).map((item) => el('li', {},
-      el('span', { class: 'd-avatar', 'aria-hidden': 'true', text: (item.actorEmail || '?').slice(0, 1) }),
-      el('span', { text: item.action + (item.subjectId ? ' · ' + item.subjectId : '') }), el('time', { datetime: item.occurredAt, text: ago(item.occurredAt) })))) :
+    activity.length ? el('ul', { class: 'd-feed' }, activity.slice(0, 8).map((item) => {
+      const about = activityAbout(item);
+      return el('li', {},
+        el('span', { class: 'd-avatar', 'aria-hidden': 'true', text: (item.actorEmail || '?').slice(0, 1) }),
+        el('span', { text: item.action + (about ? ' · ' + about : '') }), el('time', { datetime: item.occurredAt, text: ago(item.occurredAt) }));
+    })) :
       empty('No activity yet'));
 }
 
