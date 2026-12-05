@@ -199,7 +199,53 @@ const sample = await page('sample-weekly-report.html');
 assert.match(sample, /<meta name="robots" content="noindex">/);
 assert.match(sample, /Every name and number on this page is made up/);
 assert.match(index, /href="\/sample-weekly-report\.html"/);
-assert.match(index, /href="\/dashboard\.html">See a sample dashboard/);
+assert.match(index, /href="\/dashboard-tour">Tour the dashboard/);
+// v4: discovery files, new pages and metadata.
+for (const name of ['robots.txt', 'sitemap.xml', 'llms.txt', 'site.webmanifest', 'og-image.png', 'favicon.svg', 'apple-touch-icon.png']) {
+  const response = await request('/' + name);
+  assert.equal(response.status, 200, name);
+}
+assert.match(await (await request('/robots.txt')).text(), /Sitemap: https:\/\/[^\s]+\/sitemap\.xml/);
+assert.equal((await request('/og-image.png')).headers.get('content-type'), 'image/png');
+assert.equal((await request('/grads-640.webp')).headers.get('content-type'), 'image/webp');
+for (const path of ['/faq', '/dashboard-tour', '/data-privacy']) {
+  const response = await request(path);
+  assert.equal(response.status, 200, path);
+  const html = await response.text();
+  assert.match(html, /<link rel="canonical" href="https:\/\/[^"]+">/, path);
+  assert.match(html, /"@type": "BreadcrumbList"/, path);
+  assert.match(html, /class="button primary" href="\/fit-check"/, path);
+}
+assert.equal((await request('/faq.html')).status, 308);
+const tour = await page('dashboard-tour.html');
+assert.ok((tour.match(/class="v3-pin"/g) || []).length >= 3, 'tour hotspots');
+assert.match(tour, /Example data/);
+assert.doesNotMatch(tour, /<iframe|\/api\//, 'the tour shows screenshots, not a live dashboard');
+assert.match(await page('data-privacy.html'), /Draft, to be reviewed by a solicitor[\s\S]*dataprotection\.ie/);
+for (const name of ['index.html', 'about.html', 'services.html', 'fit-check.html', 'book.html', 'book-call.html', 'contact.html', 'faq.html', 'dashboard-tour.html', 'data-privacy.html', 'privacy.html', 'terms.html', 'refunds.html', '404.html']) {
+  const html = await page(name);
+  assert.match(html, /<meta property="og:image" content="https:\/\/[^"]+\/og-image\.png">/, name);
+  assert.match(html, /<meta name="twitter:card" content="summary_large_image">/, name);
+  assert.match(html, /<link rel="manifest" href="\/site\.webmanifest">/, name);
+  assert.match(html, /href="\/data-privacy">Data and privacy/, name);
+  assert.doesNotMatch(html, /href="\/dashboard\.html"/, name + ' shows a dashboard link to logged-out visitors');
+  assert.equal([...html.matchAll(/<title>/g)].length, 1, name);
+}
+// FAQPage data matches the questions shown on the home page.
+const faqData = JSON.parse(/<script type="application\/ld\+json">([^<]+)<\/script>/.exec(index)[1])['@graph'].find((item) => item['@type'] === 'FAQPage');
+assert.deepEqual(faqData.mainEntity.map((item) => item.name), [...index.matchAll(/<summary>([^<]+)<\/summary>/g)].map((match) => match[1]).filter((question) => question.endsWith('?')));
+assert.ok(faqData.mainEntity.length <= 5);
+assert.doesNotMatch(index, /id="faq-search"/);
+// Signed-in pages: no session means a redirect to /login and no dashboard markup.
+for (const path of ['/dashboard.html', '/dashboard', '/sample-dashboard.html', '/staff.html']) {
+  let response = await worker.fetch(new Request(origin + path, { headers: { origin } }), env);
+  if (response.status === 302) response = await worker.fetch(new Request(new URL(response.headers.get('location'), origin), { headers: { origin } }), env);
+  assert.equal(response.status, 303, path);
+  assert.match(response.headers.get('location'), /^\/login(\?area=staff)?$/, path);
+  assert.match(response.headers.get('cache-control'), /no-store/, path);
+  assert.equal(await response.text(), '', path + ' leaks page content');
+}
+assert.equal((await worker.fetch(new Request(origin + '/login', { headers: { origin } }), env)).status, 200);
 for (const name of ['fit-check.html', 'book-call.html', 'index.html', 'dashboard.html', 'staff.html']) {
   const html = await page(name);
   for (const [input] of html.matchAll(/<(?:input|select|textarea)(?![^>]*type="(?:hidden|radio|checkbox|file)")(?![^>]*tabindex="-1")[^>]*>/g)) {

@@ -147,10 +147,10 @@ async function accountAuthRoute(request,env,url) {
   if (url.pathname===ACCOUNT_SIGN_OUT) {
     if (request.method!=='POST') fail(405,'Use POST to sign out.');
     checkOrigin(request);
-    if (!usesDirectAccountSignIn(env)) return accountRedirect('/signout-with-chatgpt?return_to=%2F');
+    if (!usesDirectAccountSignIn(env)) return accountRedirect('/signout-with-chatgpt?return_to='+encodeURIComponent('/?signed_out=1'));
     const session=accountCookieToken(request,ACCOUNT_SESSION_COOKIE);
     if (session && accountSignInSettings(env,url)) await run(stmt(env.DB,'DELETE FROM account_sessions WHERE token_hash=?',await serviceHex(jobEncoder.encode(session))));
-    return accountRedirect('/',[accountCookie(ACCOUNT_SESSION_COOKIE,'',0),accountCookie(ACCOUNT_STATE_COOKIE,'',0)]);
+    return accountRedirect('/?signed_out=1',[accountCookie(ACCOUNT_SESSION_COOKIE,'',0),accountCookie(ACCOUNT_STATE_COOKIE,'',0)]);
   }
   if (request.method!=='GET') fail(405,'Use GET to sign in.');
   if (!usesDirectAccountSignIn(env)) return url.pathname===ACCOUNT_SIGN_IN ?

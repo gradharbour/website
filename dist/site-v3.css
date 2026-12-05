@@ -184,6 +184,21 @@
 .v3-stats dt { color: var(--muted); font-size: 13px; }
 .v3-stats dd { margin: 4px 0 0; font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
+/* Minimal header: icon-only theme switch (label kept for screen readers), Log in as a text link */
+.gh-v3 .theme-toggle { min-width: 44px; min-height: 44px; padding: 0; justify-content: center; }
+.gh-v3 .theme-toggle .theme-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.gh-v3 .actions .gh-text-link, .gh-v3 .gh-sticky-cta .gh-text-link { display: inline-flex; align-items: center; min-height: 44px; padding-inline: 8px; }
+.gh-v3 .gh-sticky-cta { align-items: center; }
+.gh-v3 .gh-sticky-cta .gh-text-link { flex: 0 0 auto; justify-content: center; }
+.gh-on-dark { color: #fff; }
+.gh-on-dark:hover { color: #d6fda3; }
+.v3-login h1 { font-size: clamp(28px, 3.4vw, 36px); }
+.v3-notice { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; width: min(100% - 32px, 1200px); margin: 16px auto 0; padding: 12px 48px 12px 16px; border: 1px solid var(--v3-line); border-radius: 14px; background: var(--v3-card); box-shadow: 0 8px 24px -16px #0d2a2240; }
+.v3-notice p { margin: 0; font-weight: 600; }
+.v3-notice-close { position: absolute; top: 50%; right: 6px; translate: 0 -50%; width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: 22px; cursor: pointer; }
+.v3-notice-close:hover { background: var(--v3-canvas); }
+.v3-notice-close:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
 /* Hover only where a pointer exists */
 @media (hover: hover) {
   .v3-step:hover, .v3-plan:hover { transform: translateY(-2px); box-shadow: 0 12px 28px -16px #0d2a2238; }

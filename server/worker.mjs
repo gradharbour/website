@@ -88,6 +88,17 @@ async function api(request, env, url) {
   return candidateRoute(request, env, url, user);
 }
 
+function privateRedirect(location) {
+  return new Response(null, { status: 303, headers: { Location: location, 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' } });
+}
+
+function noAccessPage() {
+  return new Response('<!doctype html><html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>No access | GradHarbour</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><script src="/theme.js"></script><link rel="stylesheet" href="/hirebridge.css"><link rel="stylesheet" href="/site-v3.css"></head>'
+    + '<body class="gh-public gh-v3"><main id="main" class="section shell v3-404"><div class="v3-card v3-404-card"><h1>No access</h1><p>This page is for the GradHarbour team.</p>'
+    + '<div class="actions"><a class="button primary" href="/dashboard.html">Go to my dashboard</a><a class="gh-text-link" href="/">Back to website</a></div></div></main></body></html>',
+  { status: 403, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex' } });
+}
+
 export function createWorker(assets) {
   return {
     async fetch(request, env) {
@@ -124,9 +135,14 @@ export function createWorker(assets) {
       if (url.pathname === '/dashboard' || url.pathname === '/dashboard/' || url.pathname === '/sample-dashboard.html') {
         return Response.redirect(new URL('/dashboard.html', url), 302);
       }
-      const dashboard = url.pathname === '/dashboard.html';
-      const path = dashboard && !await accountUser(request, env, url) ? '/sample-dashboard.html'
-        : url.pathname === '/' ? '/index.html' : publicPage ? url.pathname + '.html' : url.pathname;
+      if (url.pathname === '/login.html') return Response.redirect(new URL('/login' + url.search, url), 308);
+      // Signed-in pages: no session means no dashboard markup at all, only a redirect to the log-in page.
+      const dashboard = url.pathname === '/dashboard.html' || url.pathname === '/staff.html';
+      const signedIn = dashboard || url.pathname === '/login' ? await accountUser(request, env, url) : null;
+      if (dashboard && !signedIn) return privateRedirect(url.pathname === '/staff.html' ? '/login?area=staff' : '/login');
+      if (url.pathname === '/staff.html' && !await operationsRole(env, signedIn)) return noAccessPage();
+      if (url.pathname === '/login' && signedIn) return privateRedirect(url.searchParams.get('area') === 'staff' ? '/staff.html' : '/dashboard.html');
+      const path = url.pathname === '/' ? '/index.html' : url.pathname === '/login' ? '/login.html' : publicPage ? url.pathname + '.html' : url.pathname;
       const found = assets.has(path) && path !== '/404.html';
       const asset = assets.get(found ? path : '/404.html');
       const enquiryPage = path === '/contact.html' || path === '/book.html';
@@ -139,7 +155,7 @@ export function createWorker(assets) {
       return new Response(request.method === 'HEAD' ? null : body, { status: found ? 200 : 404, headers: {
         'Content-Type': asset.type,
         ...(path === '/job_hunt_kit.zip' && found ? { 'Content-Disposition': 'attachment; filename="job_hunt_kit.zip"' } : {}),
-        'Cache-Control': dashboard || env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? 'private, no-store' : enquiryPage ? 'no-store' : 'no-cache',
+        'Cache-Control': dashboard || path === '/login.html' || env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? 'private, no-store' : enquiryPage ? 'no-store' : 'no-cache',
         ...(env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? {'X-Robots-Tag':'noindex, nofollow'} : {}),
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'strict-origin-when-cross-origin',

@@ -26,5 +26,45 @@
     }
     if (shown.length) { box.replaceChildren(...shown); box.hidden = false; }
   };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
+
+  // Header: "Log in" for visitors; "My dashboard" once a valid session exists. Fails quietly.
+  const account = () => {
+    const links = document.querySelectorAll('[data-account-link]');
+    if (!links.length || !window.fetch) return;
+    fetch('/api/session', { credentials: 'same-origin', headers: { accept: 'application/json' } })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (!data || !data.user) return;
+        for (const link of links) { link.href = '/dashboard.html'; link.textContent = 'My dashboard'; }
+      })
+      .catch(() => {});
+  };
+  // After sign-out the server sends people to /?signed_out=1: show a short notice, then tidy the address.
+  const signedOut = () => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('signed_out') !== '1') return;
+    params.delete('signed_out');
+    const rest = params.toString();
+    history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    const note = document.createElement('div');
+    note.className = 'v3-notice';
+    note.setAttribute('role', 'status');
+    const text = document.createElement('p');
+    text.textContent = 'You’re signed out.';
+    const again = document.createElement('a');
+    again.href = '/login';
+    again.className = 'gh-text-link';
+    again.textContent = 'Log in again';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'v3-notice-close';
+    close.setAttribute('aria-label', 'Dismiss');
+    close.textContent = '×';
+    close.addEventListener('click', () => note.remove());
+    note.append(text, again, close);
+    (document.querySelector('main') || document.body).prepend(note);
+    setTimeout(() => note.remove(), 12000);
+  };
+  const start = () => { run(); signedOut(); account(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();
