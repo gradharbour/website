@@ -241,8 +241,9 @@ function render({ progress, matches, applications, report, profile, site, animat
   allClear.hidden = pending.length > 0;
   const approvals = card(head('approve-title', 'Needs your approval', el('span', { class: 'd-sub', id: 'approve-count', text: plural(pending.length, 'role') })), 'approve-title',
     pending.length && user?.canManageAccount !== false ? el('p', { class: 'd-sub c-swipe-hint', text: 'Swipe right to approve, left to skip.' }) : null,
-    pending.length ? el('ul', { class: 'd-rows' }, pending.slice(0, 3).map(approvalRow)) : null, allClear,
-    pending.length > 3 ? el('p', { class: 'c-more' }, el('a', { class: 'd-link', href: '#matches', text: 'Show all ' + pending.length + ' roles' })) : null);
+    pending.length ? el('ul', { class: 'd-rows c-approval-list', id: 'approval-list' }, pending.map((match, index) => { const row = approvalRow(match); if (index >= 3) row.dataset.fold = ''; return row; })) : null, allClear,
+    pending.length > 3 ? el('button', { class: 'c-expand', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'approval-list', text: 'Show ' + (pending.length - 3) + ' more',
+      onclick: (event) => { const open = approvals.classList.toggle('is-open'); event.currentTarget.setAttribute('aria-expanded', String(open)); event.currentTarget.textContent = open ? 'Show fewer' : 'Show ' + (pending.length - 3) + ' more'; } }) : null);
   approvals.classList.add('c-approvals');
 
   // 3. KPI tiles. Each tile carries a mini bar chart of the same count over the last 8 weeks (aria-hidden; the number is the content).
@@ -649,11 +650,11 @@ function approvalRow(match) {
     });
   };
   const canDecide = user?.canManageAccount !== false;
-  // One visible primary action per row; Skip and the job advert sit in the row's "More actions" menu.
+  // Approve is the primary action and Skip sits beside it; the job advert sits in the row's "More actions" menu.
   const more = [];
   if (canDecide) {
     actions.append(el('button', { class: 'button primary', type: 'button', text: match.reviewCvId ? 'Approve role and CV' : 'Approve', onclick: () => decide('approved') }));
-    more.push(el('button', { role: 'menuitem', type: 'button', text: 'Skip this role', onclick: () => decide('declined') }));
+    actions.append(el('button', { class: 'c-skip', type: 'button', text: 'Skip', 'aria-label': 'Skip ' + match.role, onclick: () => decide('declined') }));
   }
   if (match.reviewCvId) actions.append(el('a', { class: 'd-link', href: '/api/cv/' + encodeURIComponent(match.reviewCvId), text: 'Review tailored CV' }));
   if (/^https:\/\//.test(match.url)) more.push(el('a', { role: 'menuitem', href: match.url, target: '_blank', rel: 'noopener noreferrer', text: 'Open job advert' }));
@@ -666,8 +667,7 @@ function approvalRow(match) {
     actions.append(el('div', { class: 'c-rowmenu' }, button, menu));
   }
   const main = el('div', { class: 'd-row-main' },
-    el('div', {}, el('h3', { text: match.role }), el('p', { text: [match.company, match.location].filter(Boolean).join(' · ') })),
-    chip('shortlisted'));
+    el('div', {}, el('h3', { text: match.role }), el('p', { text: [match.company, match.location].filter(Boolean).join(' · ') })));
   const item = detail?.apps?.find((app) => app.id === match.id);
   if (item) clickable(main, () => { if (row.dataset.moved !== '1') appSheet(item); }, 'Open ' + match.role + ' at ' + match.company + ', ' + STAGE.shortlisted[0]);
   row.append(main,
@@ -724,6 +724,11 @@ function updateApprovalCount() {
   const left = Math.max(0, pendingTotal - root.querySelectorAll('.c-approval[hidden]').length);
   const count = byId('approve-count');
   if (count) count.textContent = plural(left, 'role');
+  // Keep three roles in view: when one is decided, the next folded role moves up.
+  const live = [...root.querySelectorAll('.c-approval:not([hidden])')];
+  live.forEach((row, index) => { if (index < 3) delete row.dataset.fold; else if (!('fold' in row.dataset)) row.dataset.fold = ''; });
+  const expand = root.querySelector('.c-approvals .c-expand');
+  if (expand) { expand.hidden = live.length <= 3; if (expand.getAttribute('aria-expanded') !== 'true') expand.textContent = 'Show ' + (live.length - 3) + ' more'; }
   const list = root.querySelector('.c-approvals-empty');
   if (list) list.hidden = left > 0;
 }

@@ -263,3 +263,35 @@ body.customer-page .c-tabs.has-ink > a { position: relative; z-index: 1; }
 @media (prefers-reduced-transparency: reduce) {
   .customer-page .c-day-bar, .customer-page .c-hero .d-goal-row { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
+
+/* Needs your approval (5 Dec 2026): glass rows, Approve + Skip side by side, extra roles fold behind "Show N more" and scroll when open. */
+.customer-page .c-approvals { display: flex; flex-direction: column; }
+.customer-page .c-approval-list { display: grid; gap: 8px; margin-top: 4px; }
+.customer-page .c-approval-list > .c-approval { padding: 14px 16px; border: 1px solid var(--p-glass-edge, rgb(255 255 255 / .6)); border-radius: 16px; background: linear-gradient(180deg, var(--p-glass-top, rgb(255 255 255 / .75)), var(--p-glass-bottom, rgb(255 255 255 / .45))); box-shadow: var(--p-glass-hl, inset 0 1px 0 rgb(255 255 255 / .8)); }
+.customer-page .c-approval-list > .c-approval + .c-approval { border-top: 1px solid var(--p-glass-edge, rgb(255 255 255 / .6)); }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .customer-page .c-approval-list > .c-approval { transition: transform .22s var(--ease, ease-out), box-shadow .22s; }
+  .customer-page .c-approval-list > .c-approval:hover { transform: translateY(-1px); box-shadow: var(--p-glass-hl, inset 0 1px 0 rgb(255 255 255 / .8)), 0 12px 26px -18px rgb(10 51 44 / .45); }
+}
+.customer-page .c-approval .d-row-main h3 { font-size: 15.5px; letter-spacing: -.01em; }
+.customer-page .c-approval .d-row-note { margin-top: 8px; border-left-color: color-mix(in srgb, var(--d-good, #1d7a5f) 55%, transparent); background: color-mix(in srgb, var(--d-good, #1d7a5f) 7%, transparent); }
+.customer-page .c-approval .d-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.customer-page .c-approval .d-actions .button.primary { min-height: 40px; padding-inline: 20px; border-radius: 999px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .25), 0 8px 18px -10px color-mix(in srgb, var(--d-good, #0f4d44) 80%, transparent); }
+.customer-page .c-skip { min-height: 40px; padding: 0 16px; border: 1px solid var(--d-line, var(--line)); border-radius: 999px; background: transparent; color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
+.customer-page .c-skip:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.customer-page .c-skip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.customer-page .c-approval .c-rowmenu { margin-left: auto; }
+
+/* Fold and expand */
+.customer-page .c-approvals:not(.is-open) .c-approval[data-fold] { display: none; }
+.customer-page .c-approvals.is-open .c-approval-list { max-height: min(62vh, 520px); overflow-y: auto; overscroll-behavior: contain; padding-right: 4px; scrollbar-width: thin; -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 24px), transparent); padding-bottom: 20px; }
+.customer-page .c-expand { align-self: center; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; margin-top: 12px; padding: 0 18px; border: 1px solid var(--p-glass-edge, var(--d-line)); border-radius: 999px; background: linear-gradient(180deg, var(--p-glass-top, rgb(255 255 255 / .8)), var(--p-glass-bottom, rgb(255 255 255 / .5))); box-shadow: var(--p-glass-hl, none), 0 6px 16px -12px rgb(0 0 0 / .4); color: var(--ink); font: inherit; font-size: 14px; font-weight: 650; cursor: pointer; }
+.customer-page .c-expand::after { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.8px 1.8px 0; transform: translateY(-2px) rotate(45deg); transition: transform .2s; }
+.customer-page .c-approvals.is-open .c-expand::after { transform: translateY(2px) rotate(-135deg); }
+.customer-page .c-expand:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .customer-page .c-skip, .customer-page .c-approval .d-actions .button.primary, .customer-page .c-expand { min-height: 44px; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .customer-page .c-approval-list > .c-approval, .customer-page .c-expand { background: var(--d-card, var(--surface)); }
+}
