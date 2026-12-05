@@ -1,0 +1,237 @@
+/* Fit check: one compact glass card (5 Dec 2026). Loaded by fit-check.html only, after site-v3.css, so the other pages
+   that share .gh-book-card, .contact-form, .gh-check or .gh-quiz-error look exactly as before.
+   Phones first: a short title, the quiz card, then the notes. From 981px the notes sit left and the card right.
+   Every glass layer turns solid without backdrop-filter support or with reduced transparency. */
+
+.gh-fit {
+  --fit-pad: clamp(14px, 2.2vw, 24px);
+  --fit-gap: 8px;
+  --fit-accent: var(--v3-teal);
+  --fit-soft: var(--v3-teal-soft);
+  --fit-chip: rgb(255 255 255 / .62);
+  --fit-chip-hover: rgb(255 255 255 / .94);
+  --fit-chip-line: rgb(18 48 43 / .14);
+  --fit-chip-light: rgb(255 255 255 / .6);
+  --fit-ring: #6c8375;
+  --fit-track: rgb(18 48 43 / .12);
+  --fit-bar: rgb(248 250 249 / .96);
+  --fit-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.6 8.4 6.6 11.3 12.4 4.9' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+:root[data-theme="dark"] .gh-fit {
+  --fit-chip: rgb(255 255 255 / .045);
+  --fit-chip-hover: rgb(255 255 255 / .09);
+  --fit-chip-line: rgb(255 255 255 / .14);
+  --fit-chip-light: rgb(255 255 255 / .05);
+  --fit-ring: var(--control-line);
+  --fit-track: rgb(255 255 255 / .14);
+  --fit-bar: rgb(16 25 22 / .96);
+  --fit-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.6 8.4 6.6 11.3 12.4 4.9' fill='none' stroke='%230b1e19' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* Page: little space around the card; a soft glow behind it gives the glass something to frost */
+.gh-v3 main > .section.gh-fit { padding-block: clamp(10px, 2.6vw, 36px) clamp(24px, 3.5vw, 48px); }
+.gh-v3 .gh-fit { position: relative; isolation: isolate; grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: start; }
+.gh-v3 .gh-fit::before { content: ""; position: absolute; z-index: -1; top: 0; right: 0; width: min(100%, 760px); height: min(90%, 640px); background: radial-gradient(46% 42% at 72% 28%, rgb(16 140 118 / .2), transparent 72%), radial-gradient(44% 38% at 30% 78%, rgb(222 176 112 / .2), transparent 72%); pointer-events: none; }
+:root[data-theme="dark"] .gh-v3 .gh-fit::before { background: radial-gradient(46% 42% at 72% 28%, rgb(40 168 142 / .16), transparent 72%), radial-gradient(44% 38% at 30% 78%, rgb(196 146 84 / .08), transparent 72%); }
+.gh-v3 .gh-fit :is(.gh-fit-head, .gh-fit-card, .gh-fit-aside) { min-width: 0; }
+.gh-v3 .gh-fit .gh-crumb { margin-bottom: 4px; }
+.gh-v3 .gh-fit .gh-fit-head h1 { margin: 0; max-width: none; font-size: clamp(24px, 3.4vw, 46px); line-height: 1.06; letter-spacing: -.03em; }
+.gh-v3 .gh-fit .gh-fit-aside > :first-child { margin-top: 0; }
+
+/* The card: frosted glass, same family as the login card */
+.gh-v3 .gh-fit .gh-fit-card {
+  container: fit-card / inline-size;
+  position: relative;
+  padding: var(--fit-pad);
+  border: 1px solid rgb(255 255 255 / .62);
+  border-radius: 22px;
+  background: linear-gradient(160deg, rgb(255 255 255 / .8), rgb(255 255 255 / .56));
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  backdrop-filter: blur(22px) saturate(1.4);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .9), 0 1px 2px rgb(16 40 34 / .05), 0 22px 48px -28px rgb(16 50 42 / .38);
+}
+:root[data-theme="dark"] .gh-v3 .gh-fit .gh-fit-card {
+  border-color: rgb(255 255 255 / .1);
+  background: linear-gradient(160deg, rgb(30 44 40 / .74), rgb(14 22 20 / .62));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .07), 0 26px 56px -30px rgb(0 0 0 / .8);
+}
+
+#fit-check-form { display: block; }
+
+/* Progress: "Question 2 of 5" and a slim bar in five segments (the native <progress>, masked into segments) */
+#fit-check-form .gh-quiz-progress { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; color: var(--muted); font-size: 13px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+#fit-check-form #fit-progress-label { flex: none; }
+#fit-check-form #fit-progress {
+  --seg: calc((100% - 16px) / 5);
+  flex: 1 1 auto; min-width: 0; height: 6px; margin: 0; border: 0; border-radius: 3px;
+  -webkit-appearance: none; appearance: none;
+  background: var(--fit-track); color: var(--fit-accent);
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 var(--seg), transparent 0 calc(var(--seg) + 4px));
+  mask: repeating-linear-gradient(90deg, #000 0 var(--seg), transparent 0 calc(var(--seg) + 4px));
+}
+#fit-check-form #fit-progress::-webkit-progress-bar { background: transparent; }
+#fit-check-form #fit-progress::-webkit-progress-value { background: var(--fit-accent); transition: width .3s cubic-bezier(.2, .7, .2, 1); }
+#fit-check-form #fit-progress::-moz-progress-bar { background: var(--fit-accent); }
+
+/* "We kept your answers" row */
+#fit-check-form #fit-resumed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; margin: 0 0 12px; padding: 4px 4px 4px 12px; border-radius: 12px; background: color-mix(in srgb, var(--fit-soft) 80%, transparent); color: var(--ink); font-size: 13.5px; line-height: 1.35; }
+#fit-check-form #fit-restart { min-height: 36px; margin-left: -8px; padding: 0 8px; border-radius: 8px; color: var(--fit-accent); font-weight: 650; }
+
+/* Questions */
+#fit-check-form .gh-quiz-step { margin: 0; padding: 0; border: 0; min-width: 0; background: none; }
+#fit-check-form .gh-quiz-step > * + * { margin-top: 10px; }
+#fit-check-form .gh-quiz-step h2, #fit-result h2 { margin: 0; font-size: clamp(20px, 1.4vw + 15px, 26px); line-height: 1.2; letter-spacing: -.015em; }
+#fit-check-form .gh-quiz-step h2:focus, #fit-result h2:focus { outline: none; }
+#fit-check-form .gh-quiz-step h2 + .contact-field-help { margin-top: 4px; }
+#fit-check-form .contact-field-help { margin-bottom: 0; color: var(--muted); font-size: 14px; line-height: 1.4; }
+
+/* Answer cards: the whole card is the click target (the radio covers it, invisible but focusable) */
+#fit-check-form .gh-quiz-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--fit-gap); margin-bottom: 0; padding: 0; border: 0; }
+#fit-check-form .gh-quiz-options label {
+  position: relative; display: flex; align-items: center; gap: 12px;
+  min-height: 48px; margin: 0; padding: 7px 12px 7px 14px;
+  border: 1px solid var(--fit-chip-line); border-radius: 14px;
+  background: var(--fit-chip);
+  box-shadow: inset 0 1px 0 var(--fit-chip-light), 0 1px 2px rgb(16 40 34 / .04);
+  color: var(--ink); font-size: 15px; font-weight: 600; line-height: 1.25;
+  cursor: pointer;
+  transition: border-color .16s ease, background-color .16s ease, box-shadow .16s ease, transform .12s ease;
+}
+#fit-check-form .gh-quiz-options input[type="radio"] {
+  position: absolute; inset: 0; z-index: 1;
+  width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: inherit;
+  -webkit-appearance: none; appearance: none; opacity: 0; cursor: pointer;
+}
+#fit-check-form .gh-quiz-options label > span { flex: 1 1 auto; min-width: 0; color: var(--ink); font-size: 15px; font-weight: 600; line-height: 1.25; }
+#fit-check-form .gh-quiz-options small { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; font-weight: 450; line-height: 1.3; }
+#fit-check-form .gh-quiz-options label::after {
+  content: ""; flex: none; width: 22px; height: 22px;
+  border: 1.5px solid var(--fit-ring); border-radius: 50%;
+  background: transparent var(--fit-tick) center / 0 no-repeat;
+  transition: background-color .16s ease, border-color .16s ease, background-size .16s ease;
+}
+@media (hover: hover) {
+  #fit-check-form .gh-quiz-options label:hover { border-color: color-mix(in srgb, var(--fit-accent) 40%, var(--fit-chip-line)); background-color: var(--fit-chip-hover); }
+  #fit-check-form .gh-quiz-options label:hover::after { border-color: var(--fit-accent); }
+}
+#fit-check-form .gh-quiz-options label:active { transform: scale(.985); }
+#fit-check-form .gh-quiz-options label:has(input:checked) {
+  border-color: var(--fit-accent);
+  background-color: color-mix(in srgb, var(--fit-soft) 84%, transparent);
+  box-shadow: inset 0 0 0 1px var(--fit-accent), 0 8px 18px -14px color-mix(in srgb, var(--fit-accent) 80%, transparent);
+}
+#fit-check-form .gh-quiz-options label:has(input:checked)::after { border-color: var(--fit-accent); background-color: var(--fit-accent); background-size: 14px; }
+#fit-check-form .gh-quiz-options label:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* Text fields */
+#fit-check-form .gh-fit-field { display: grid; gap: 5px; min-width: 0; }
+#fit-check-form .gh-fit-field label { color: var(--ink); font-size: 14px; font-weight: 650; line-height: 1.3; }
+#fit-check-form .gh-fit-field label span { font-size: 13px; }
+#fit-check-form .gh-fit-field input { min-height: 46px; padding: 10px 12px; border-radius: 12px; }
+#fit-check-form .gh-fit-pair { display: grid; gap: 10px; }
+#fit-check-form [aria-invalid="true"]:not([type="checkbox"]) { border-color: var(--error); box-shadow: 0 0 0 1px var(--error); }
+
+/* Job title ideas: tap to fill */
+#fit-check-form .gh-fit-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+#fit-check-form .gh-fit-chip { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 12px; border: 1px solid var(--fit-chip-line); border-radius: 999px; background: var(--fit-chip); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; line-height: 1.2; cursor: pointer; }
+@media (hover: hover) { #fit-check-form .gh-fit-chip:hover { border-color: color-mix(in srgb, var(--fit-accent) 40%, var(--fit-chip-line)); background: var(--fit-chip-hover); } }
+@media (pointer: coarse) { #fit-check-form .gh-fit-chip { min-height: 44px; } }
+#fit-check-form .gh-fit-chip.is-picked { border-color: var(--fit-accent); background: color-mix(in srgb, var(--fit-soft) 85%, transparent); box-shadow: inset 0 0 0 1px var(--fit-accent); }
+
+/* Consent: two clean rows, the whole row ticks the box */
+#fit-check-form .gh-check { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 12px; border: 1px solid var(--fit-chip-line); border-radius: 12px; background: var(--fit-chip); cursor: pointer; }
+#fit-check-form .gh-quiz-step > .gh-check + .gh-check { margin-top: 6px; }
+#fit-check-form .gh-check > span { color: var(--muted); font-size: 13.5px; font-weight: 450; line-height: 1.45; }
+#fit-check-form .gh-check a { color: var(--ink); }
+#fit-check-form .gh-check input[type="checkbox"] { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; padding: 0; accent-color: var(--fit-accent); cursor: pointer; }
+#fit-check-form .gh-check:has(input:checked) { border-color: color-mix(in srgb, var(--fit-accent) 50%, transparent); background: color-mix(in srgb, var(--fit-soft) 70%, transparent); }
+#fit-check-form .gh-check:has([aria-invalid="true"]) { border-color: var(--error); box-shadow: 0 0 0 1px var(--error); }
+
+/* Error: calm, inline, above the buttons; takes no space while empty but stays in the page for screen readers */
+#fit-check-form #fit-error { margin: 0; min-height: 0; scroll-margin-block: 96px 96px; }
+#fit-check-form #fit-error:not(:empty) { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--error) 32%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--error) 7%, var(--v3-card)); color: var(--error); font-size: 14px; font-weight: 600; line-height: 1.4; }
+#fit-check-form #fit-error:not(:empty)::before { content: "!"; content: "!" / ""; flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; background: var(--error); color: var(--v3-card); font-size: 12px; font-weight: 800; line-height: 1; }
+
+/* Buttons: quiet Back on the left, the main button on the right (full width on phones) */
+#fit-check-form .gh-quiz-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0 0; }
+#fit-check-form #fit-next { min-height: 48px; min-width: 9em; margin-left: auto; padding: 10px 22px; border-radius: 12px; font-size: 15.5px; }
+#fit-check-form #fit-next:disabled { opacity: .72; cursor: progress; }
+#fit-check-form #fit-back { display: inline-flex; align-items: center; gap: 6px; min-height: 48px; margin: 0 0 0 -8px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: inherit; font-size: 15px; font-weight: 650; cursor: pointer; }
+@media (hover: hover) { #fit-check-form #fit-back:hover { color: var(--ink); background: var(--ix-tint); } }
+
+/* Result: a short heading, compact glass rows (a label and one short line each), the call button, then the notice */
+#fit-result .gh-fit-done { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+#fit-result .gh-fit-tick { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--fit-accent) var(--fit-tick) center / 14px no-repeat; box-shadow: 0 6px 14px -8px var(--fit-accent); }
+#fit-result h2 { font-size: clamp(19px, 1.2vw + 14px, 23px); }
+#fit-result dl { display: grid; gap: 6px; margin: 0; }
+#fit-result dl > div { min-width: 0; padding: 8px 12px 9px; border: 1px solid var(--fit-chip-line); border-radius: 12px; background: var(--fit-chip); box-shadow: inset 0 1px 0 var(--fit-chip-light); }
+#fit-result dl > .gh-fit-pick { border-color: color-mix(in srgb, var(--fit-accent) 45%, transparent); background: color-mix(in srgb, var(--fit-soft) 82%, transparent); }
+#fit-result dt { color: var(--muted); font-size: 12.5px; font-weight: 650; line-height: 1.3; }
+#fit-result dd { margin: 2px 0 0; color: var(--ink); font-size: 15px; line-height: 1.4; }
+#fit-result dd strong { font-weight: 700; }
+#fit-result .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 12px 0 0; }
+#fit-result #fit-book { min-height: 48px; padding: 11px 22px; font-size: 16px; }
+#fit-result .gh-info-note { margin: 10px 0 0; padding: 8px 11px; border: 1px solid var(--fit-chip-line); border-radius: 12px; background: var(--fit-chip); color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+#fit-result .gh-info-note strong { color: var(--ink); font-weight: 650; }
+
+/* Wide cards: answers, dates and email + phone in two columns; an odd last answer spans both */
+@container fit-card (min-width: 500px) {
+  #fit-check-form .gh-quiz-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #fit-check-form .gh-quiz-options > label:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  #fit-check-form .gh-fit-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+  /* Result rows: the label sits beside its line, so a short line never leaves an empty box */
+  #fit-result dl > div { display: grid; grid-template-columns: 8em minmax(0, 1fr); column-gap: 12px; align-items: baseline; }
+  #fit-result dd { margin: 0; }
+}
+
+/* Phones: card close to the edges, no breadcrumb, and the buttons stay on screen (sticky at the bottom of the card) */
+@media (max-width: 720px) {
+  .gh-v3 main > .section.gh-fit { width: calc(100% - 24px); padding-block: 10px 24px; }
+  .gh-v3 .gh-fit .gh-crumb { display: none; }
+  .gh-v3 .gh-fit .gh-fit-card { padding-bottom: 6px; border-radius: 20px; }
+  .gh-v3 .gh-fit .gh-fit-aside { padding-top: 6px; }
+  .gh-v3 .gh-fit .gh-fit-aside .v3-lead { font-size: 16px; }
+  #fit-check-form .gh-quiz-nav { position: sticky; bottom: 0; z-index: 2; margin-top: 6px; padding: 10px 0 8px; background: linear-gradient(to bottom, transparent, var(--fit-bar) 10px); }
+  /* A long step scrolls under the buttons, so the message rides just above them (button 48px + bar padding 18px) */
+  #fit-check-form #fit-error:not(:empty) { position: sticky; bottom: 66px; z-index: 2; }
+  #fit-check-form #fit-next { flex: 1 1 auto; }
+  /* The call button fills the row and "See all services" sits beside it; on a very narrow phone it drops below */
+  #fit-result { padding-bottom: 8px; }
+  #fit-result .actions { gap: 6px 8px; }
+  #fit-result #fit-book { flex: 1 1 auto; justify-content: center; padding-inline: 16px; }
+  #fit-result .actions .gh-text-link { padding-inline: 6px; }
+}
+@media (min-width: 721px) and (max-width: 980px) {
+  .gh-v3 main > .section.gh-fit { max-width: 760px; }
+}
+@media (min-width: 981px) {
+  .gh-v3 .gh-fit { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); grid-template-areas: "head card" "aside card"; grid-template-rows: auto 1fr; column-gap: clamp(32px, 4vw, 64px); row-gap: 0; }
+  .gh-v3 .gh-fit .gh-fit-head { grid-area: head; }
+  .gh-v3 .gh-fit .gh-fit-card { grid-area: card; }
+  .gh-v3 .gh-fit .gh-fit-aside { grid-area: aside; padding-top: 16px; }
+}
+
+/* Short slide between questions; none with reduced motion */
+@media (prefers-reduced-motion: no-preference) {
+  #fit-check-form[data-dir] .gh-quiz-step:not([hidden]) { animation: gh-fit-step .26s cubic-bezier(.2, .7, .2, 1) both; }
+  #fit-check-form[data-dir="back"] { --fit-from: -16px; }
+  #fit-result:not([hidden]) { animation: gh-fit-rise .32s cubic-bezier(.2, .7, .2, 1) both; }
+}
+@keyframes gh-fit-step { from { opacity: 0; translate: var(--fit-from, 16px) 0; } }
+@keyframes gh-fit-rise { from { opacity: 0; translate: 0 8px; } }
+
+/* Glass fallbacks: a solid card */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .gh-v3 .gh-fit .gh-fit-card, :root[data-theme="dark"] .gh-v3 .gh-fit .gh-fit-card { background: var(--v3-card); }
+  .gh-fit, :root[data-theme="dark"] .gh-fit { --fit-bar: var(--v3-card); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .gh-v3 .gh-fit .gh-fit-card, :root[data-theme="dark"] .gh-v3 .gh-fit .gh-fit-card { background: var(--v3-card); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .gh-fit, :root[data-theme="dark"] .gh-fit { --fit-chip: var(--v3-card); --fit-chip-hover: var(--v3-canvas); --fit-bar: var(--v3-card); }
+}
+/* Windows high contrast: show the real radio buttons and a plain progress bar */
+@media (forced-colors: active) {
+  #fit-check-form #fit-progress { -webkit-mask: none; mask: none; -webkit-appearance: auto; appearance: auto; }
+  #fit-check-form .gh-quiz-options input[type="radio"] { position: static; flex: none; width: 20px; height: 20px; opacity: 1; -webkit-appearance: auto; appearance: auto; }
+  #fit-check-form .gh-quiz-options label::after { content: none; }
+}
