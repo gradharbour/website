@@ -530,3 +530,7 @@ html.gh-menu-open .gh-sticky-cta { display: none; }
   .v6-copy { position: relative; z-index: 1; margin: -48px 10px 0; box-shadow: 0 20px 40px -24px rgb(8 40 34 / .5); }
   .v6-stat { position: absolute; z-index: 2; }
 }
+/* hero video sits over the still photo; hidden for reduced motion so the photo shows */
+.v6-video { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: 50% 45%; }
+@media (max-width: 720px) { .v6-video { top: 0; bottom: auto; height: auto; aspect-ratio: 4 / 3; z-index: 0; border-radius: 22px; object-position: 55% 60%; } }
+@media (prefers-reduced-motion: reduce) { .v6-video { display: none; } }

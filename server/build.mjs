@@ -13,6 +13,7 @@ const mime = new Map([
   ['.png', 'image/png'],
   ['.jpg', 'image/jpeg'],
   ['.webp', 'image/webp'],
+  ['.mp4', 'video/mp4'],
   ['.webmanifest', 'application/manifest+json; charset=utf-8'],
   ['.zip', 'application/zip'],
 ]);
@@ -25,7 +26,7 @@ for (const file of (await readdir(output, { withFileTypes: true })).sort((a, b) 
   const type = mime.get(extname(file.name));
   if (!file.isFile() || !type) continue;
   const bytes = await readFile(new URL(file.name, output));
-  const binary = type.startsWith('image/') && type !== 'image/svg+xml' || type === 'application/zip';
+  const binary = (type.startsWith('image/') && type !== 'image/svg+xml' || type === 'video/mp4') || type === 'application/zip';
   let content = bytes.toString(binary ? 'base64' : 'utf8');
   if (!binary && SITE_ORIGIN !== LEGACY_ORIGIN) content = content.split(LEGACY_ORIGIN).join(SITE_ORIGIN);
   assets.push([`/${file.name}`, { type, content, binary }]);
