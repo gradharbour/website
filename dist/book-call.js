@@ -37,10 +37,21 @@
     })));
   }
 
+  let showAllDays = false;
   function render() {
     renderSoonest();
-    daysBox.replaceChildren(...days.filter((day) => day.slots.length).map((day) =>
-      pressButton(dayLabel(day.date), day.date === chosenDay, () => { chosenDay = day.date; chosenSlot = ''; render(); })));
+    // One working week of days at a time; the rest sit behind "More dates".
+    const open = days.filter((day) => day.slots.length);
+    const chosenAt = open.findIndex((day) => day.date === chosenDay);
+    const shown = showAllDays || chosenAt >= 5 ? open : open.slice(0, 5);
+    const dayButtons = shown.map((day) =>
+      pressButton(dayLabel(day.date), day.date === chosenDay, () => { chosenDay = day.date; chosenSlot = ''; render(); }));
+    if (shown.length < open.length) {
+      const more = Object.assign(document.createElement('button'), { type: 'button', className: 'gh-more-dates', textContent: 'More dates' });
+      more.addEventListener('click', () => { showAllDays = true; render(); daysBox.children[5]?.focus(); });
+      dayButtons.push(more);
+    }
+    daysBox.replaceChildren(...dayButtons);
     const day = days.find((item) => item.date === chosenDay);
     timesBox.replaceChildren(...(day ? day.slots.map((slot) =>
       pressButton(slot.time, slot.startsAt === chosenSlot, () => { chosenSlot = slot.startsAt; render(); timesBox.querySelector('[aria-pressed="true"]')?.focus(); })) : []));
@@ -48,10 +59,10 @@
 
   async function load() {
     const response = await fetch('/api/intro-call/slots', { cache: 'no-store' });
-    if (!response.ok) throw new Error('We could not load open times. Please try again or request a session instead.');
+    if (!response.ok) throw new Error('We could not load open times. Please try again or send a written request instead.');
     days = (await response.json()).days;
     const firstOpen = days.find((day) => day.slots.length);
-    if (!firstOpen) throw new Error('There are no open times in the next two weeks. Please request a session instead.');
+    if (!firstOpen) throw new Error('There are no open times in the next two weeks. Please send a written request instead.');
     if (!days.some((day) => day.date === chosenDay && day.slots.length)) chosenDay = firstOpen.date;
     render();
   }

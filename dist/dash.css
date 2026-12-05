@@ -421,3 +421,10 @@ html.d-sheet-open { overflow: hidden; }
   .customer-page.dash :is(a.d-link, button.c-link-btn), .customer-page.dash .footer-row a { display: inline-flex; align-items: center; min-height: 44px; }
   .customer-page.dash .c-more-btn { width: 44px; height: 44px; }
 }
+
+/* v5: staff command centre keeps its density, but phone-size controls reach 44px */
+@media (max-width: 767px) {
+  body.portal-page.dash:has(#staff-signin) :is(select, input[type="search"], .button, button:not(.c-menu-signout)) { min-height: 44px; }
+  body.portal-page.dash:has(#staff-signin) input[type="checkbox"] { width: 22px; height: 22px; }
+  body.portal-page.dash:has(#staff-signin) :is(td, th):has(> input[type="checkbox"]) { min-width: 44px; }
+}

@@ -60,6 +60,7 @@
   </div>
 </div></header>
 <main class="shell customer-main" id="main" tabindex="-1">
+  <h1 class="c-sr">My dashboard</h1>
   <p class="portal-feedback" id="loading" role="status" hidden></p>
   <div class="portal-actions" id="session-recovery" hidden>
     <button class="button secondary" type="button" id="retry-session">Retry</button>
@@ -73,10 +74,10 @@
     </section>
   </noscript>
   <section class="portal-panel customer-signin" id="signin" hidden aria-labelledby="signin-title">
-    <h1 id="signin-title">Your job search, in one place.</h1>
+    <h2 class="c-title" id="signin-title">Your job search, in one place.</h2>
     <p>See where GradHarbour has applied for you, follow each application, and keep your CVs together.</p>
     <a class="button primary" href="/auth/sign-in" target="_top">Create an account or sign in</a>
-    <p class="portal-fine">Continue with your ChatGPT account. <a href="/privacy.html">Privacy</a></p>
+    <p class="portal-fine">Continue with your ChatGPT account. <a href="/privacy">Privacy</a></p>
   </section>
   <div class="customer-layout" id="workspace" hidden>
     <aside class="customer-sidebar c-rail-wrap">
@@ -100,7 +101,7 @@
         <div class="c-home" id="customer-home"></div>
         <div class="customer-legacy" hidden>
         <div class="customer-hero">
-          <h1 id="portal-title" tabindex="-1">Your job search</h1>
+          <h2 class="c-title" id="portal-title" tabindex="-1">Your job search</h2>
           <p>Track applications and see what needs your attention.</p>
           <div class="portal-actions"><a class="button primary" href="#applications">View applications</a><button type="button" class="button secondary" id="refresh-dashboard">Refresh dashboard</button></div>
           <p id="overview-next-action" role="status"></p>
@@ -147,7 +148,7 @@
         </div>
       </section>
       <section id="applications" data-view hidden aria-labelledby="applications-title">
-        <h1 id="applications-title" tabindex="-1">Applications</h1>
+        <h2 class="c-title" id="applications-title" tabindex="-1">Applications</h2>
         <p class="customer-intro">Track confirmed submissions, interview updates, offers, and the CV used for each role.</p>
         <div class="portal-panel">
           <form id="tracker-filters" class="portal-form tracker-filters" role="search" aria-label="Filter applications">
@@ -161,7 +162,7 @@
         </div>
       </section>
       <section id="matches" data-view hidden aria-labelledby="matches-title">
-        <h1 id="matches-title" tabindex="-1">Job shortlist</h1>
+        <h2 class="c-title" id="matches-title" tabindex="-1">Job shortlist</h2>
         <p class="customer-intro">Review roles and any tailored CV the team has prepared. Approve the role and any attached CV when you’re ready for GradHarbour to proceed.</p>
         <div class="portal-panel">
           <p id="match-feedback" class="portal-feedback" role="status" hidden></p>
@@ -169,7 +170,7 @@
         </div>
       </section>
       <section id="cv" data-view hidden aria-labelledby="cv-title">
-        <h1 id="cv-title" tabindex="-1">My CVs</h1>
+        <h2 class="c-title" id="cv-title" tabindex="-1">My CVs</h2>
         <p class="customer-intro">Manage your original CV and download the versions GradHarbour prepares for specific roles.</p>
         <section class="portal-panel" aria-labelledby="original-title">
           <h2 id="original-title">Original CV</h2>
@@ -180,7 +181,7 @@
             <button class="button primary" type="submit">Upload CV</button>
           </form>
           <p class="portal-feedback" id="cv-feedback" role="status" hidden></p>
-          <p class="portal-fine">Leave out passport numbers, bank details, and anything an employer doesn’t need. <a href="/privacy.html">How we use your data</a></p>
+          <p class="portal-fine">Leave out passport numbers, bank details, and anything an employer doesn’t need. <a href="/privacy">How we use your data</a></p>
         </section>
         <section class="portal-panel" aria-labelledby="versions-title">
           <h2 id="versions-title">Tailored CVs</h2>
@@ -199,7 +200,7 @@
         </section>
       </section>
       <section id="profile" data-view hidden aria-labelledby="profile-title">
-        <h1 id="profile-title" tabindex="-1">Profile</h1>
+        <h2 class="c-title" id="profile-title" tabindex="-1">Profile</h2>
         <p class="customer-intro">Tell the team what you’re looking for so we can suggest relevant roles.</p>
         <p class="customer-identity">Signed in as <strong id="profile-account-email"></strong></p>
         <div class="portal-panel">
@@ -321,7 +322,7 @@
         </section>
       </section>
       <section id="services" data-view hidden aria-labelledby="services-title">
-        <h1 id="services-title" tabindex="-1">My services</h1>
+        <h2 class="c-title" id="services-title" tabindex="-1">My services</h2>
         <p class="customer-intro">Where each application stands, what we are preparing for you, and your 1-on-1 sessions.</p>
         <p class="portal-feedback" id="services-feedback" role="status" hidden></p>
         <section class="portal-panel" aria-labelledby="progress-title">
@@ -361,7 +362,7 @@
         </section>
       </section>
       <section id="reports" data-view hidden aria-labelledby="reports-title">
-        <h1 id="reports-title" tabindex="-1">Weekly report</h1>
+        <h2 class="c-title" id="reports-title" tabindex="-1">Weekly report</h2>
         <p class="customer-intro">See what GradHarbour recorded in the week you select.</p>
         <div class="portal-panel">
           <form id="report-form" class="portal-form tracker-filters">
@@ -375,7 +376,7 @@
         </div>
       </section>
       <section id="support" data-view hidden aria-labelledby="support-title">
-        <h1 id="support-title" tabindex="-1">Support</h1>
+        <h2 class="c-title" id="support-title" tabindex="-1">Support</h2>
         <p class="customer-intro">Ask about your applications, your CV, or the information in your account.</p>
         <div class="portal-panel">
           <p id="support-list-feedback" class="portal-feedback" role="status" hidden></p>
@@ -391,6 +392,6 @@
     </div>
   </div>
 </main>
-<footer class="footer"><div class="shell footer-row"><a class="wordmark" href="/">GradHarbour</a><a href="/privacy.html">Privacy</a><a href="/contact">Contact</a></div></footer>
+<footer class="footer"><div class="shell footer-row"><a class="wordmark" href="/">GradHarbour</a><a href="/privacy">Privacy</a><a href="/contact">Contact</a></div></footer>
 </body>
 </html>

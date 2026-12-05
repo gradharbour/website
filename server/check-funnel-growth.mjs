@@ -145,7 +145,8 @@ for (const name of ['index.html', 'about.html', 'services.html', 'contact.html',
   for (const [, href, text] of html.matchAll(/class="button primary[^"]*" href="([^"]+)"[^>]*>([^<]+)/g)) {
     assert.equal(href, '/fit-check', name + ' has a competing primary button: ' + text);
   }
-  assert.match(html, /href="\/book"[^>]*>Request a session/, name);
+  // One secondary action everywhere: the free intro call.
+  if (name !== 'book-call.html') assert.match(html, /href="\/book-call"[^>]*>Book free call/, name);
   for (const [image] of html.matchAll(/<img[^>]*>/g)) assert.match(image, /width="\d+" height="\d+"/, name);
   assert.match(html, /<title>[^<]*GradHarbour<\/title>/, name);
   assert.match(html, /<meta name="description" content="[^"]{40,}">/, name);
@@ -167,8 +168,8 @@ const bookScript = await page('book-call.js');
 assert.match(bookPage, /id="call-soonest"/);
 assert.match(bookScript, /flatMap\(\(day\) => day\.slots\)\.slice\(0, 3\)/);
 assert.match(bookScript, /'https:\/\/wa\.me\/' \+ whatsapp/);
-assert.match(bookPage, /Before the call[\s\S]*On the call[\s\S]*href="\/#ninety-days"/);
-assert.match(index, /id="ninety-days"/);
+assert.match(bookPage, /Before the call[\s\S]*On the call[\s\S]*href="\/services#ninety-days"/);
+assert.match(await page('services.html'), /id="ninety-days"/);
 for (const question of ['How much does it cost?', 'Can I cancel, and do you give refunds?', 'Is GradHarbour a real company I can trust?', 'What do you do with my data?', 'Do I approve each application?']) {
   assert.ok(index.includes('<summary>' + question + '</summary>'), question);
 }
@@ -198,7 +199,7 @@ assert.equal(blocks.testimonials.hidden, false);
 const sample = await page('sample-weekly-report.html');
 assert.match(sample, /<meta name="robots" content="noindex">/);
 assert.match(sample, /Every name and number on this page is made up/);
-assert.match(index, /href="\/sample-weekly-report\.html"/);
+assert.match(index, /href="\/sample-weekly-report(\.html)?"/);
 assert.match(index, /href="\/dashboard-tour">Tour the dashboard/);
 // v4: discovery files, new pages and metadata.
 for (const name of ['robots.txt', 'sitemap.xml', 'llms.txt', 'site.webmanifest', 'og-image.png', 'favicon.svg', 'apple-touch-icon.png']) {

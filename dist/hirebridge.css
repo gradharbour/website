@@ -400,3 +400,47 @@ img { display: block; }
 .d-toast-undo { border-color: color-mix(in srgb, var(--ink) 25%, transparent); }
 .d-toast-undo:hover { background: var(--ix-tint); }
 .d-tip, .d-toast { border: 1px solid var(--glass-edge); }
+
+/* v5 premium light: one fixed ambient layer (teal + warm sand), card light and glass cards.
+   Glass cards use --glass-card; forms, tables and legal text use the more opaque --glass-strong. */
+:root {
+  --light-a: rgb(16 140 118 / .11);
+  --light-b: rgb(222 186 132 / .14);
+  --light-c: rgb(16 110 96 / .07);
+  --glass-card: rgb(255 255 255 / .68);
+  --glass-strong: rgb(255 255 255 / .9);
+  --glass-card-blur: blur(12px) saturate(150%);
+  --card-light: inset 0 1px 0 rgb(255 255 255 / .9);
+  --card-shadow: 0 1px 1px rgb(10 40 34 / .04), 0 2px 6px -2px rgb(10 40 34 / .06), 0 14px 32px -18px rgb(10 40 34 / .18);
+  --btn-light: inset 0 1px 0 rgb(255 255 255 / .16);
+}
+:root[data-theme="dark"] {
+  --light-a: rgb(40 168 142 / .09);
+  --light-b: rgb(196 146 84 / .05);
+  --light-c: rgb(24 110 96 / .08);
+  --glass-card: rgb(22 30 29 / .64);
+  --glass-strong: rgb(20 27 26 / .92);
+  --card-light: inset 0 1px 0 rgb(255 255 255 / .06);
+  --card-shadow: 0 1px 1px rgb(0 0 0 / .2), 0 16px 36px -20px rgb(0 0 0 / .6);
+}
+body:is(.gh-v3, .customer-page, .portal-page) { isolation: isolate; }
+body:is(.gh-v3, .customer-page, .portal-page)::before {
+  content: "";
+  position: fixed;
+  inset: -12vmax;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(42vmax 34vmax at 10% 6%, var(--light-a), transparent 70%),
+    radial-gradient(38vmax 30vmax at 94% 16%, var(--light-b), transparent 70%),
+    radial-gradient(46vmax 36vmax at 62% 104%, var(--light-c), transparent 70%);
+  animation: gh-light-drift 30s ease-in-out infinite alternate;
+}
+@keyframes gh-light-drift { to { transform: translate3d(2vmax, 1.5vmax, 0); } }
+@media (prefers-reduced-motion: reduce) { body:is(.gh-v3, .customer-page, .portal-page)::before { animation: none; } }
+.button.primary { box-shadow: var(--btn-light), 0 1px 2px rgb(8 40 34 / .18); }
+.glass-strong { background: var(--glass-strong); border: 1px solid var(--glass-edge); }
+@media (prefers-reduced-transparency: reduce) {
+  :root { --glass-card: var(--surface); --glass-strong: var(--surface); }
+  :root[data-theme="dark"] { --glass-card: var(--surface); --glass-strong: var(--surface); }
+}

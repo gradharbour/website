@@ -208,7 +208,7 @@ function render({ progress, matches, applications, report, profile, site, animat
   if (pending.length) sentence.push(plural(pending.length, 'role needs', 'roles need') + ' your approval.');
   else if (interviews) sentence.push(plural(interviews, 'application has', 'applications have') + ' reached interview.');
   const header = el('header', { class: 'd-head c-greet' },
-    el('h1', { id: 'portal-home-title', tabindex: '-1', text: greeting + (firstName ? ', ' + firstName : '') }),
+    el('h2', { class: 'c-title', id: 'portal-home-title', tabindex: '-1', text: greeting + (firstName ? ', ' + firstName : '') }),
     el('p', { class: 'c-greet-sub', text: sentence.join(' ') }));
 
   // 1b. Hero: the week's headline number, the weekly goal and one action.
@@ -522,10 +522,10 @@ function historyCard(apps) {
     icon(step.stage),
     el('div', { class: 'c-hist-main' }, el('strong', { text: item.role }), el('span', {}, item.company + ' · ', time(step.date))),
     chip(step.stage)), () => appSheet(item), item.role + ' at ' + item.company + ': ' + (STAGE[step.stage]?.[0] || step.stage) + ', ' + dateLabel(step.date))));
-  const all = steps.length > 5 ? el('p', { class: 'c-more' }, el('button', { type: 'button', class: 'd-link c-link-btn', text: 'Show all ' + steps.length + ' steps',
+  const all = steps.length > 3 ? el('p', { class: 'c-more' }, el('button', { type: 'button', class: 'd-link c-link-btn', text: 'See all activity (' + steps.length + ')',
     onclick: () => openSheet({ kicker: 'All applications', title: 'Recent activity', body: rows(steps) }) })) : null;
   return card(head('history-title', 'Recent activity', el('a', { class: 'd-link', href: '#applications', text: 'Open tracker' })), 'history-title',
-    steps.length ? rows(steps.slice(0, 5)) : empty('No activity yet'), all);
+    steps.length ? rows(steps.slice(0, 3)) : empty('No activity yet'), all);
 }
 
 function weekChart(weeks, onPick) {

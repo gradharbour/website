@@ -127,7 +127,7 @@ export function createWorker(assets) {
         }
       }
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
-      const publicPage = url.pathname.match(/^\/(contact|about|services|book|fit-check|book-call|faq|dashboard-tour|data-privacy)(\/|\.html)?$/);
+      const publicPage = url.pathname.match(/^\/(contact|about|services|book|fit-check|book-call|faq|dashboard-tour|data-privacy|privacy|terms|refunds|sample-weekly-report)(\/|\.html)?$/);
       if (publicPage?.[2]) {
         url.pathname = '/' + publicPage[1];
         return Response.redirect(url, 308);

@@ -49,7 +49,7 @@ function navigate(focus) {
     else link.removeAttribute('aria-current');
   }
   if (focus && section && !focusShortlistRole()) {
-    view.querySelector('h1').focus({ preventScroll: true });
+    view.querySelector('h1, h2.c-title')?.focus({ preventScroll: true });
     view.scrollIntoView({ block: 'start' });
   }
 }
