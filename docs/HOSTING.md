@@ -32,6 +32,8 @@ Secrets, set once with `npx wrangler secret put <NAME>`:
 | `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_SECRET` | Google sign-in client secret. |
 | `GRADHARBOUR_CONTACT_KEY` | 32 or more random characters. The public forms stay closed without it. |
 
+Rate limits (`ratelimits`) and Workers Logs (`observability`) are set in `wrangler.jsonc`. `docs/SECURITY.md` lists every protection and the Cloudflare settings only the owner can change.
+
 Mail, Gmail and background-service keys are listed in `docs/OPERATIONS.md` and `docs/APPLICATION-SERVICE.md`. Add them when those features are turned on. `GRADHARBOUR_ACCOUNT_SIGN_IN` must stay `google` on Cloudflare: it is the only sign-in this host can check.
 
 ## Moving to another host

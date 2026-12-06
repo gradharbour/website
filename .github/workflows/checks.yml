@@ -13,8 +13,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v7
+      # Actions are pinned to exact commits, so a moved tag can not change what runs here. Dependabot proposes updates.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Check source JavaScript
@@ -35,3 +38,4 @@ jobs:
           node server/check-agent-link.mjs
           node server/check-static-assets.mjs
           node server/check-site-address.mjs
+          node server/check-security.mjs

@@ -38,6 +38,7 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const [key, value] of Object.entries(attrs)) {
     if (value == null || value === false) continue;
     if (key === 'class') element.className = value; else if (key === 'text') element.textContent = value;
+    else if (key === 'style') for (const [name, setting] of Object.entries(value)) element.style.setProperty(name, String(setting));
     else if (key.startsWith('on')) element.addEventListener(key.slice(2), value); else element.setAttribute(key, value === true ? '' : value);
   }
   element.append(...kids.flat().filter((kid) => kid != null && kid !== false));
@@ -258,7 +259,7 @@ function behindCard(progress) {
             el('button', { class: 'button secondary compact', type: 'button', text: 'Applications', onclick: () => setFilters({ customer: row.id }, true) }),
             el('button', { class: 'button secondary compact', type: 'button', text: 'Open', onclick: () => drill(row.id, row.email) }))),
         row.weeklyGoal ? el('div', { class: 'f-gap' },
-          el('div', { class: 'd-track', role: 'img', 'aria-label': row.appliedThisWeek + ' of ' + row.weeklyGoal + ' applications this week' }, el('span', { style: 'width:' + share + '%' })),
+          el('div', { class: 'd-track', role: 'img', 'aria-label': row.appliedThisWeek + ' of ' + row.weeklyGoal + ' applications this week' }, el('span', { style: { width: share + '%' } })),
           el('span', { class: 'd-sub', text: row.appliedThisWeek + ' of ' + row.weeklyGoal }), el('b', { text: row.gap ? '−' + row.gap : '0' })) : null),
       () => drill(row.id, row.email), 'Open ' + (row.name || row.email) + ': ' + row.behind.join(', '));
     })) : empty('Everyone is on plan'));
@@ -473,8 +474,8 @@ function engineCard(engine) {
       ['Switches', integrations.map(([key, on]) => key + (on ? ' on' : ' off')).join(', '), 'Which integrations are switched on.'],
     ].map(([label, value, tip]) => clickable(el('li', { 'data-tip': tip + ' Click for service controls.' }, el('span', { text: label }), el('b', { text: value })),
       () => goTo('service-operations'), label + ': ' + value + '. Open service controls'))),
-    h.issues.length ? el('ul', { class: 'd-rows', style: 'margin-top:12px' }, h.issues.map((issue) => el('li', {}, el('div', { class: 'd-row-main' }, el('p', { style: 'color:var(--ink)', text: issue }), chip('Issue', { Issue: ['Issue', 'warn'] }))))) : null,
-    el('p', { class: 'd-sub', style: 'margin-top:12px' }, el('a', { class: 'd-link', href: '#service-operations', text: 'Open application service controls' })));
+    h.issues.length ? el('ul', { class: 'd-rows', style: { 'margin-top': '12px' } }, h.issues.map((issue) => el('li', {}, el('div', { class: 'd-row-main' }, el('p', { style: { color: 'var(--ink)' }, text: issue }), chip('Issue', { Issue: ['Issue', 'warn'] }))))) : null,
+    el('p', { class: 'd-sub', style: { 'margin-top': '12px' } }, el('a', { class: 'd-link', href: '#service-operations', text: 'Open application service controls' })));
 }
 
 function weeklyCard(overview) {
@@ -531,7 +532,7 @@ function bookingSheet(item, kind) {
       el('li', {}, el('span', { text: 'When' }), el('b', { text: fmtTime(item.startsAt) + ' Irish time' })),
       el('li', {}, el('span', { text: 'Status' }), el('b', { text: item.status.replace('_', ' ') })),
       item.email ? el('li', {}, el('span', { text: 'Email' }), el('b', { text: item.email })) : null),
-    el('div', { class: 'd-actions', style: 'margin-top:12px' },
+    el('div', { class: 'd-actions', style: { 'margin-top': '12px' } },
       item.email ? el('a', { class: 'button secondary compact', href: 'mailto:' + item.email, text: 'Email' }) : null,
       el('button', { class: 'button secondary compact', type: 'button', text: item.kind === 'session' ? 'Go to bookings' : 'Go to leads', onclick: () => { closeSheet(); goTo(item.kind === 'session' ? 'bookings' : 'leads'); } })),
   ] });

@@ -20,6 +20,7 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const [key, value] of Object.entries(attrs)) {
     if (value == null || value === false) continue;
     if (key === 'class') element.className = value; else if (key === 'text') element.textContent = value;
+    else if (key === 'style') for (const [name, setting] of Object.entries(value)) element.style.setProperty(name, String(setting));
     else if (key.startsWith('on') && typeof value === 'function') element.addEventListener(key.slice(2), value); else element.setAttribute(key, value === true ? '' : value);
   }
   element.append(...kids.flat().filter((kid) => kid != null && kid !== false));
@@ -53,7 +54,7 @@ function odometer(value, from) {
   const text = String(value);
   const start = String(Math.max(0, from)).padStart(text.length, '0').slice(-text.length);
   return el('span', { class: 'c-odo' }, el('span', { class: 'c-sr', text }),
-    [...text].map((digit, index) => el('span', { class: 'c-odo-col', 'aria-hidden': 'true', 'data-to': digit, style: '--d:' + start[index] },
+    [...text].map((digit, index) => el('span', { class: 'c-odo-col', 'aria-hidden': 'true', 'data-to': digit, style: { '--d': start[index] } },
       [...'0123456789'].map((cell) => el('span', { text: cell })))));
 }
 // The start digits must be on screen before the move, so the roll runs on the next frame.
@@ -235,7 +236,15 @@ function appSheet(item) {
 }
 
 // ---------- Monitor: one range (Week, Month, So far) drives the four numbers and the chart ----------
-const ARROW = '<svg viewBox="0 0 24 24"><path d="M8 16 16 8M9 8h7v7"/></svg>';
+// The arrow icon is built as SVG elements: the page never turns text into HTML (Trusted Types, see server/security.mjs).
+function arrowIcon() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M8 16 16 8M9 8h7v7');
+  svg.append(path);
+  return svg;
+}
 const sentAt = (item) => firstReach(item, 'submitted');
 const shortDay = (value) => new Date(value).toLocaleDateString('en-IE', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const longDay = (value) => new Date(value).toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -324,8 +333,7 @@ function monitor(apps, now, thisWeek, animate) {
       const sub = stage === 'submitted'
         ? (key === 'all' ? (sent.length ? 'since ' + shortDay(first) : 'none yet') : before == null ? range.words : (hot ? 'up from ' : count < before ? 'down from ' : 'same as ') + before + (key === 'week' ? ' last week' : ' the 30 days before'))
         : key === 'all' && sentCount && count ? Math.round((count / sentCount) * 100) + '% of applications sent' : range.words;
-      const arrow = el('span', { class: 'c-stat-go', 'aria-hidden': 'true' });
-      arrow.innerHTML = ARROW;
+      const arrow = el('span', { class: 'c-stat-go', 'aria-hidden': 'true' }, arrowIcon());
       const tile = el('div', { class: 'c-stat' + (stage === 'submitted' ? ' is-lead' : ''), 'data-stage': stage, 'data-tip': title + ' ' + range.words + ': ' + count + '. Click to see them.' },
         el('div', { class: 'c-stat-top' }, el('span', { class: 'c-emoji c-stat-emoji', 'aria-hidden': 'true', text: icon }), el('span', { class: 'c-stat-label', text: title }), arrow),
         el('p', { class: 'c-stat-num' }, odometer(count, from)),
@@ -344,7 +352,7 @@ function monitor(apps, now, thisWeek, animate) {
     chart.dataset.range = key;
     chartTitle.textContent = key === 'week' ? 'Sent each day' : list.length && list[0].to - list[0].from > 8 * DAY ? 'Sent each month' : 'Sent each week';
     chartBody.replaceChildren(!sent.length && key !== 'week' ? empty('No applications sent yet', 'They appear here as the team submits them.') :
-      el('ol', { class: 'c-bars' + (list.length > 8 ? ' is-dense' : ''), style: '--n:' + list.length, 'aria-label': 'Applications sent ' + RANGES[key].words },
+      el('ol', { class: 'c-bars' + (list.length > 8 ? ' is-dense' : ''), style: { '--n': list.length }, 'aria-label': 'Applications sent ' + RANGES[key].words },
         list.map((bucket, index) => {
           const count = bucket.rows.length;
           const text = bucket.name + ': ' + (bucket.later ? 'still to come' : plural(count, 'application') + ' sent');
@@ -356,7 +364,7 @@ function monitor(apps, now, thisWeek, animate) {
           ];
           const cell = count ? el('button', { type: 'button', class: 'c-bar-btn', 'data-tip': text + '. Click to see them.', onclick: () => stageSheet('Applications sent', bucket.name, bucket.rows.map((item) => ({ item, at: sentAt(item) })), '', '') }, parts)
             : el('span', { class: 'c-bar-btn', 'data-tip': text }, parts);
-          return el('li', { class: [bucket.now ? 'is-now' : '', bucket.later ? 'is-later' : '', count ? 'has-n' : ''].filter(Boolean).join(' ') || null, style: '--h:' + Math.round((count / max) * 100) + '%;--i:' + index }, cell);
+          return el('li', { class: [bucket.now ? 'is-now' : '', bucket.later ? 'is-later' : '', count ? 'has-n' : ''].filter(Boolean).join(' ') || null, style: { '--h': Math.round((count / max) * 100) + '%', '--i': index } }, cell);
         })));
     goalSlot.replaceChildren();
     if (key !== 'week') return;
@@ -368,7 +376,7 @@ function monitor(apps, now, thisWeek, animate) {
       const left = Math.max(0, goal - done);
       goalSlot.replaceChildren(el('div', { class: 'd-goal' },
         el('div', { class: 'd-goal-row' }, el('span', {}, el('span', { class: 'c-emoji', 'aria-hidden': 'true', text: left ? '🎯 ' : '😎 ' }), 'Weekly goal'), el('span', { text: done + ' of ' + goal + (left ? ' · ' + left + ' to go' : ' · reached') })),
-        el('div', { class: 'd-track', role: 'progressbar', 'aria-label': 'Weekly goal', 'aria-valuemin': '0', 'aria-valuemax': String(goal), 'aria-valuenow': String(Math.min(done, goal)) }, el('span', { style: 'width:' + share + '%' }))));
+        el('div', { class: 'd-track', role: 'progressbar', 'aria-label': 'Weekly goal', 'aria-valuemin': '0', 'aria-valuemax': String(goal), 'aria-valuenow': String(Math.min(done, goal)) }, el('span', { style: { width: share + '%' } }))));
     });
   }
 

@@ -36,7 +36,7 @@ function renderDeliverables(items) {
     const text = node('div', null, 'c-svc-text');
     text.append(node('h3', item.label));
     if (item.note) text.append(node('p', item.note));
-    if (item.fileUrl) {
+    if (/^https:\/\//.test(item.fileUrl || '')) {
       const file = node('a', 'Open the file', 'd-link');
       file.href = item.fileUrl;
       file.target = '_blank';

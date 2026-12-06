@@ -1,0 +1,9 @@
+# Dependabot opens a pull request when a GitHub Action used by the checks has a new version. The actions are pinned
+# to exact commits in .github/workflows/checks.yml. Each update is reviewed like any other change (AGENTS.md).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
