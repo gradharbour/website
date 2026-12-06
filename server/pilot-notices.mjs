@@ -1,7 +1,7 @@
 function pilotNoticeCopy(row,origin) {
   const job=JSON.parse(row.vacancy_json || '{}');
   const role=job.role+' at '+job.company;
-  const dashboard=origin+'/dashboard.html#profile';
+  const dashboard=origin+'/dashboard#profile';
   const base=jobMailCopy(row,origin);
   if (base) return base;
   if(row.kind==='welcome') return ['Welcome to GradHarbour','Thanks for signing up. Open your dashboard to upload your CV, confirm your preferences, and connect your dedicated job-search mailbox.\n\n'+dashboard];
@@ -9,7 +9,7 @@ function pilotNoticeCopy(row,origin) {
   if(row.kind==='pilot-source-failure') {
     const incident=JSON.parse(row.payload_json||'{}');
     return ['Vacancy feed interruption: '+(incident.source||'Ireland pilot'),
-      'Check the source status in Operations. The search will retry automatically. Recruiter reply check: '+(incident.outcomes||'unknown')+'.\n\n'+origin+'/staff.html#service-operations'];
+      'Check the source status in Operations. The search will retry automatically. Recruiter reply check: '+(incident.outcomes||'unknown')+'.\n\n'+origin+'/staff#service-operations'];
   }
   if(row.kind==='action') return ['Your input is needed: '+role,row.reason+'\n\nOpen the dashboard for the next step: '+dashboard];
   return null;

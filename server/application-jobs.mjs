@@ -244,9 +244,9 @@ async function serviceDeliver(env, origin) {
     const profile = JSON.parse(row.profile_json || '{}');
     const job = JSON.parse(row.vacancy_json || '{}');
     const role = job.role + ' at ' + job.company;
-    const link = origin + '/dashboard.html#applications';
+    const link = origin + '/dashboard#applications';
     let subject = 'Welcome to GradHarbour';
-    let body = 'Welcome to GradHarbour. Open your dashboard to upload your CV and set up your applications.\n\n' + origin + '/dashboard.html';
+    let body = 'Welcome to GradHarbour. Open your dashboard to upload your CV and set up your applications.\n\n' + origin + '/dashboard';
     if (row.kind === 'application') {
       if (profile.mail === 'digest') {
         const originalDay = row.application_day;
@@ -293,7 +293,7 @@ async function serviceDeliver(env, origin) {
     });
     try {
       const receipt = await serviceGateway(env,'email',{idempotencyKey:'digest-'+key+'-'+group[0].id,to:group[0].email,
-        subject:'Your GradHarbour application digest',body:'The GradHarbour team submitted these applications:\n\n'+lines.join('\n\n')+'\n\nView your applications: '+origin+'/dashboard.html#applications\n\nThanks,\nThe GradHarbour team'});
+        subject:'Your GradHarbour application digest',body:'The GradHarbour team submitted these applications:\n\n'+lines.join('\n\n')+'\n\nView your applications: '+origin+'/dashboard#applications\n\nThanks,\nThe GradHarbour team'});
       if (receipt.state !== 'accepted') throw new Error('Mail not accepted');
       const sentAt=now();
       await batch(db,[...group.map(row=>stmt(db,'UPDATE service_mail SET sent_at=? WHERE id=?',sentAt,row.id)),

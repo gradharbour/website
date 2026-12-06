@@ -39,7 +39,7 @@ export async function pilotScheduledRun(env, scheduledTime=Date.now()) {
   const result=await schedulerRequest(schedulerUrl(env.GRADHARBOUR_ALERT_WEBHOOK),'POST',schedulerSecret(env.GRADHARBOUR_ALERT_SECRET),{
     idempotencyKey:'gradharbour-health-'+new Date(scheduledTime).toISOString().slice(0,13)+'-'+Number(runnerOk)+'-'+Number(monitorOk),
     details:issue,
-    operations:origin+'/staff.html#service-operations',
+    operations:origin+'/staff#service-operations',
   });
   if (!result.ok) throw new Error('An operations alert could not be delivered.');
   return {healthy:false};

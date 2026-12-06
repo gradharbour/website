@@ -10,7 +10,9 @@ The rules in `AGENTS.md` apply to every host: Deepak approves each release, expo
 
 ## Cloudflare (Workers Free plan)
 
-Account: gradharbour@gmail.com. Worker `www` at https://www.gradharbour.workers.dev, with database `gradharbour` and bucket `gradharbour-uploads`. All plain settings are in `wrangler.jsonc`.
+Account: gradharbour@gmail.com. Worker `www`, with database `gradharbour` and bucket `gradharbour-uploads`. All plain settings are in `wrangler.jsonc`.
+
+The site's address is https://gradharbour.com. The domain is registered with Cloudflare in the same account, and `wrangler deploy` connects `gradharbour.com` and `www.gradharbour.com` to the worker (`routes` in `wrangler.jsonc`). Pages opened on www.gradharbour.com or on the old address https://www.gradharbour.workers.dev get a permanent redirect to https://gradharbour.com. `/api/` calls on the old address still work, so scripts and agents can move to the new address when convenient.
 
 The Free plan takes a worker of at most 3 MiB compressed. `wrangler deploy` therefore runs a split build (`--external-assets`): pages and code stay in the worker, and images, video and files of 100 KB or more go to Cloudflare's file store. The worker still answers every request first and reads only files that its build lists. `server/check-static-assets.mjs` fails when the split worker reaches 3 MiB. The Free plan also allows 100,000 requests a day and 10 ms of CPU per request.
 
@@ -26,7 +28,7 @@ Secrets, set once with `npx wrangler secret put <NAME>`:
 | Name | Value |
 | --- | --- |
 | `GRADHARBOUR_OWNER_EMAIL` | Owner emails, separated by commas. |
-| `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_ID` | Google sign-in client ID. Its callback URL is `https://www.gradharbour.workers.dev/auth/google/callback`. |
+| `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_ID` | Google sign-in client ID. Its callback URL is `https://gradharbour.com/auth/google/callback`. When `GRADHARBOUR_ACCOUNT_ORIGIN` changes, add the new callback to the client before the deploy, or sign-in stops working. |
 | `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_SECRET` | Google sign-in client secret. |
 | `GRADHARBOUR_CONTACT_KEY` | 32 or more random characters. The public forms stay closed without it. |
 | `GRADHARBOUR_LOGIN_MAIL_URL` | Email log-in only. The web app address of `docs/login-mail.gs`, ending in `/exec`. |

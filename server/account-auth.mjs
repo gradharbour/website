@@ -4,7 +4,7 @@ const ACCOUNT_SIGN_OUT = '/api/auth/sign-out';
 const ACCOUNT_STATE_COOKIE = '__Host-gh_login';
 const ACCOUNT_SESSION_COOKIE = '__Host-gh_session';
 const ACCOUNT_GOOGLE_KEYS = 'https://www.googleapis.com/oauth2/v3/certs';
-const ACCOUNT_DESTINATIONS = {customer:'/dashboard.html#profile',staff:'/staff.html'};
+const ACCOUNT_DESTINATIONS = {customer:'/dashboard#profile',staff:'/staff'};
 const ACCOUNT_LOGIN_MINUTES = 10;
 const ACCOUNT_SESSION_MINUTES = 12 * 60;
 

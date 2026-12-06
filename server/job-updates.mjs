@@ -61,7 +61,7 @@ function jobMailCopy(row,origin) {
   const job=JSON.parse(row.vacancy_json || '{}');
   const data=JSON.parse(row.payload_json || '{}');
   const role=job.role+' at '+job.company;
-  const dashboard=origin+'/dashboard.html#profile';
+  const dashboard=origin+'/dashboard#profile';
   if (row.kind==='onboarding') return ['Finish setting up GradHarbour','You can continue where you left off. Open your dashboard, check your CV details and save your preferences when you are ready.\n\n'+dashboard];
   if (row.kind==='reconnect') return ['Reconnect your job-search mailbox','We lost access to your job-search mailbox. You can reconnect it in your profile. The GradHarbour team can still prepare suitable roles while sending is paused.\n\n'+dashboard];
   if (row.kind==='sent-email') return ['Application email sent: '+role,'Your dedicated mailbox sent your application for '+role+'. We will show any verified employer response in your dashboard.\n\nDownload the CV we sent (sign-in required): '+origin+'/api/cv/'+encodeURIComponent(row.cv_id)];
@@ -78,7 +78,7 @@ function jobMailCopy(row,origin) {
   }
   if (['recruiter','interview-staff'].includes(row.kind)) {
     const category=String(data.category).replaceAll('-',' ');
-    if (row.kind==='interview-staff') return ['GradHarbour interview update: '+role,'There is an '+category+' update for '+row.email+' for '+role+'.\n\nReview in Operations: '+origin+'/staff.html#service-operations'];
+    if (row.kind==='interview-staff') return ['GradHarbour interview update: '+role,'There is an '+category+' update for '+row.email+' for '+role+'.\n\nReview in Operations: '+origin+'/staff#service-operations'];
     return ['Recruiter update: '+role,'There is a recruiter update for '+role+' ('+category+').'+
       (data.meeting?'\n\n'+pilotMeetingText(data.meeting):'')+
       (data.details?'\n\n'+data.details:'\n\nOpen the original message in your job-search mailbox for the full details.')+

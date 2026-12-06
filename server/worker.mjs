@@ -111,7 +111,7 @@ function privateRedirect(location) {
 function noAccessPage() {
   return new Response('<!doctype html><html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' + PAGE_FADE + '<meta name="robots" content="noindex"><title>No access | GradHarbour</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><script src="/theme.js"></script><link rel="stylesheet" href="/hirebridge.css"><link rel="stylesheet" href="/site-v3.css"></head>'
     + '<body class="gh-public gh-v3"><main id="main" class="section shell v3-404"><div class="v3-card v3-404-card"><h1>No access</h1><p>This page is for the GradHarbour team.</p>'
-    + '<div class="actions"><a class="button primary" href="/dashboard.html">Go to my dashboard</a><a class="gh-text-link" href="/">Back to website</a></div></div></main></body></html>',
+    + '<div class="actions"><a class="button primary" href="/dashboard">Go to my dashboard</a><a class="gh-text-link" href="/">Back to website</a></div></div></main></body></html>',
   { status: 403, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex' } });
 }
 
@@ -137,10 +137,25 @@ function rangeResponse(bytes, range, headers) {
   return new Response(bytes.subarray(start, end + 1), { status: 206, headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}` } });
 }
 
+// The site's own address is GRADHARBOUR_ACCOUNT_ORIGIN, for example https://gradharbour.com. A page or file opened on
+// www.<that domain> or on a workers.dev address gets a permanent redirect there, with the same path and query.
+// /api/ calls and other methods are answered where they arrive, so scripts and agents that still use the old address
+// keep working until they are switched over. The redirect is cached for an hour only, so it can be changed later.
+function siteAddressRedirect(request, env, url) {
+  let home;
+  try { home = new URL(env.GRADHARBOUR_ACCOUNT_ORIGIN || ''); } catch { return null; }
+  if (home.protocol !== 'https:' || home.origin !== env.GRADHARBOUR_ACCOUNT_ORIGIN || url.hostname === home.hostname) return null;
+  if (url.hostname !== 'www.' + home.hostname && !url.hostname.endsWith('.workers.dev')) return null;
+  if ((request.method !== 'GET' && request.method !== 'HEAD') || url.pathname.startsWith('/api/')) return null;
+  return new Response(null, { status: 301, headers: { Location: home.origin + url.pathname + url.search, 'Cache-Control': 'public, max-age=3600' } });
+}
+
 export function createWorker(assets) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
+      const moved = siteAddressRedirect(request, env, url);
+      if (moved) return moved;
       const gate=await stageAccess(request,env,url);
       if (gate) return gate;
       if ([ACCOUNT_SIGN_IN,ACCOUNT_CALLBACK,ACCOUNT_SIGN_OUT,ACCOUNT_EMAIL_START,ACCOUNT_EMAIL_FINISH].includes(url.pathname)) {
@@ -170,17 +185,22 @@ export function createWorker(assets) {
         url.pathname = '/' + publicPage[1];
         return Response.redirect(url, 308);
       }
-      if (url.pathname === '/dashboard' || url.pathname === '/dashboard/' || url.pathname === '/sample-dashboard.html') {
-        return Response.redirect(new URL('/dashboard.html', url), 302);
+      // The signed-in pages live at /dashboard and /staff. Their .html and trailing-slash addresses, and the old
+      // /sample-dashboard.html, move there with the query kept (the browser keeps any #section).
+      const signedInPage = url.pathname === '/sample-dashboard.html' ? [url.pathname, 'dashboard', '.html'] : url.pathname.match(/^\/(dashboard|staff)(\/|\.html)?$/);
+      if (signedInPage?.[2]) {
+        url.pathname = '/' + signedInPage[1];
+        // Never stored, so a rollback can not meet a cached redirect and loop.
+        return new Response(null, { status: 308, headers: { Location: url.href, 'Cache-Control': 'private, no-store' } });
       }
       if (url.pathname === '/login.html') return Response.redirect(new URL('/login' + url.search, url), 308);
       // Signed-in pages: no session means no dashboard markup at all, only a redirect to the log-in page.
-      const dashboard = url.pathname === '/dashboard.html' || url.pathname === '/staff.html';
+      const dashboard = Boolean(signedInPage);
       const signedIn = dashboard || url.pathname === '/login' ? await accountUser(request, env, url) : null;
-      if (dashboard && !signedIn) return privateRedirect(url.pathname === '/staff.html' ? '/login?area=staff' : '/login');
-      if (url.pathname === '/staff.html' && !await operationsRole(env, signedIn)) return noAccessPage();
-      if (url.pathname === '/login' && signedIn) return privateRedirect(url.searchParams.get('area') === 'staff' ? '/staff.html' : '/dashboard.html');
-      const path = url.pathname === '/' ? '/index.html' : url.pathname === '/login' ? '/login.html' : publicPage ? url.pathname + '.html' : url.pathname;
+      if (dashboard && !signedIn) return privateRedirect(url.pathname === '/staff' ? '/login?area=staff' : '/login');
+      if (url.pathname === '/staff' && !await operationsRole(env, signedIn)) return noAccessPage();
+      if (url.pathname === '/login' && signedIn) return privateRedirect(url.searchParams.get('area') === 'staff' ? '/staff' : '/dashboard');
+      const path = url.pathname === '/' ? '/index.html' : url.pathname === '/login' ? '/login.html' : publicPage || dashboard ? url.pathname + '.html' : url.pathname;
       const enquiryPage = path === '/contact.html' || path === '/book.html';
       const headers = {
         'Cache-Control': dashboard || path === '/login.html' || env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? 'private, no-store' : enquiryPage ? 'no-store' : 'no-cache',

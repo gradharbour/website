@@ -198,7 +198,7 @@ function weeklyReportPage(summary, name) {
 <table><tbody>${rows.map(([label, value]) => `<tr><th scope="row">${escape(label)}</th><td>${escape(value)}</td></tr>`).join('')}</tbody></table>
 <h2>Next steps</h2><ul>${summary.nextSteps.map((step) => `<li>${escape(step)}</li>`).join('')}</ul>
 <p>The keyword match counts how many of the employer's listed requirements appear in the tailored CV. It is a guide, not a prediction. We cannot promise interviews or offers.</p>
-<p><a href="/dashboard.html">Back to my dashboard</a></p></main></body></html>`,
+<p><a href="/dashboard">Back to my dashboard</a></p></main></body></html>`,
   { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
 }
 

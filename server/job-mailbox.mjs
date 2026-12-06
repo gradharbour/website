@@ -38,7 +38,7 @@ function jobMailboxRow(db,id) {
 }
 function jobMailboxCallback(origin) { return origin+'/api/application-service/mailbox/callback'; }
 function jobMailboxReturn(origin,status) {
-  return new Response(null,{status:303,headers:{location:origin+'/dashboard.html?mailbox='+status+'#profile','cache-control':'no-store','referrer-policy':'no-referrer'}});
+  return new Response(null,{status:303,headers:{location:origin+'/dashboard?mailbox='+status+'#profile','cache-control':'no-store','referrer-policy':'no-referrer'}});
 }
 async function jobGoogleJson(url,options={}) {
   if (options.body instanceof URLSearchParams) {
