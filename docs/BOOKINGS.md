@@ -3,7 +3,7 @@
 ## Start taking bookings today
 
 1. Share https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/book.
-2. Open https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/staff.html and sign in with the primary owner email or a partner address approved in Operations.
+2. Open https://gradharbour.com/staff and sign in with the primary owner email or a partner address approved in Operations.
 3. Choose Website messages, then New. Open the request and choose Reply by email. The link opens your default email app with a draft. Send from gradharbour@gmail.com.
 4. Agree a time and time zone with the customer before confirming. Mark the message Replied once the email is sent. Mark it Closed when follow-up is finished.
 5. Keep CVs, identification and payment details out of the first message. Use the session to discuss the role, location and what support the customer wants.

@@ -44,7 +44,7 @@
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => {
         if (!data || !data.user) return;
-        for (const link of links) { link.href = '/dashboard.html'; link.textContent = 'My dashboard'; }
+        for (const link of links) { link.href = '/dashboard'; link.textContent = 'My dashboard'; }
       })
       .catch(() => {});
   };
