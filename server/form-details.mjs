@@ -65,7 +65,7 @@ function enquiryDetails(row) {
     const session = call.kind === 'session';
     return { type: session ? 'session' : 'intro-call', title: session ? '1-on-1 session' : 'Intro call', fields: formPairs([
       ['When', introCallLabel(call.startsAt)], ['Length', call.minutes + ' minutes'], ['Status', INTRO_CALL_STATES.get(call.status) || call.status],
-      ...contact,
+      ...contact, ['Phone', call.phone], ['Google Meet', call.meetUrl],
       !session && ['Fit check', call.leadScore == null ? 'None on file' : 'Score ' + call.leadScore + ' of 100' + (call.leadRole ? ' · ' + call.leadRole : '')],
       ['Note', bookingNote(row.message)],
     ]) };

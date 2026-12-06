@@ -1,0 +1,580 @@
+// Operations CRM screens (docs/CRM.md):
+// - Messages: every website form with the date filter, status, form type, spam view, search, counts and "waiting" badges.
+// - The person sheet: one timeline per email address, reply templates, and one-click Gmail, WhatsApp, LinkedIn and task.
+// - Growth: the leads pipeline board (drag a card to change its stage, every open lead shows its next step), leads by
+//   channel, and a tracked-link builder for each social channel.
+// The server checks the role on every request; hiding a button here is presentation only.
+import { api, button, byId, link, dateLabel } from '/portal-shared.js';
+import { openSheet, closeSheet, bindTips, clickable } from '/dash-detail.js';
+import {
+  whenStaffReady, el, chip, say, answerList, when, dayLabel, dublinDay, waitingChip, dateFilter, templates, fill, realName,
+  gmailCompose, gmailThread, whatsappText, linkedinSearch, copy, openPerson, newTask, draggable, dropTarget,
+} from '/staff-crm-kit.js';
+import { showViewFor } from '/staff-views.js';
+
+const plural = (count, word) => count.toLocaleString('en-IE') + ' ' + word + (count === 1 ? '' : 's');
+const remember = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ } };
+const recall = (key) => { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } };
+let me = null;
+
+// ---------- Messages ----------
+const ENQUIRY_STATUS = { new: ['New', 'info'], replied: ['Replied', 'good'], closed: ['Closed', 'muted'] };
+// Refused before saving, so only their daily counts exist (crmScreen in server/crm.mjs).
+const BLOCKED = [['bot', 'bot', 'bots'], ['fake_email', 'fake email', 'fake emails'], ['disposable_email', 'throwaway email', 'throwaway emails'],
+  ['typo_email', 'misspelled email', 'misspelled emails']];
+const messages = {
+  list: byId('staff-enquiries'), more: byId('more-enquiries'), feedback: byId('enquiry-feedback'), counts: byId('enquiry-counts'),
+  refresh: byId('refresh-enquiries'), filters: byId('enquiry-filters'), status: byId('enquiry-status'), form: byId('enquiry-form'),
+  spam: byId('enquiry-spam'), search: byId('enquiry-search'), tab: document.querySelector('#staff-tabs a[href="#messages"]'),
+  cursor: null, loading: false, busy: false, ticket: 0, dates: null, kit: null,
+};
+
+// The Messages tab shows how many website messages are still new (spam left out).
+function showWaiting(total) {
+  const tab = messages.tab;
+  if (!tab || !Number.isInteger(total)) return;
+  let badge = tab.querySelector('.s-count');
+  if (!badge) tab.append(badge = el('span', { class: 's-count' }));
+  badge.hidden = !total;
+  badge.textContent = total > 99 ? '99+' : String(total);
+  tab.setAttribute('aria-label', total ? 'Messages, ' + total + ' new' : 'Messages');
+}
+
+function showCounts({ total, waiting, spam, blocked = {} }) {
+  const m = messages;
+  const range = m.dates.describe();
+  const parts = [plural(total, 'message') + (range ? ' ' + range : ''), waiting ? plural(waiting, 'new message') + ' waiting for a reply' : 'nothing new waiting'];
+  const stopped = BLOCKED.filter(([key]) => blocked[key]).map(([key, one, many]) => blocked[key] + ' ' + (blocked[key] === 1 ? one : many));
+  if (stopped.length) parts.push('blocked before saving: ' + stopped.join(', '));
+  m.counts.replaceChildren(parts.join(' · '));
+  if (spam && m.spam.value === 'hide') {
+    m.counts.append(' · ', el('button', { type: 'button', class: 'crm-link', text: plural(spam, 'spam message') + ' hidden', onclick: () => {
+      m.spam.value = 'only';
+      saveMessageFilters();
+      loadMessages();
+    } }));
+  }
+}
+
+function saveMessageFilters() {
+  const m = messages;
+  remember('gh-crm-messages', { status: m.status.value, form: m.form.value, spam: m.spam.value });
+}
+
+// A reply drafted from the templates in Settings. Booked calls get a plain note instead of an invitation to book.
+function draftFor(kit, type, person) {
+  if (type === 'intro-call' || type === 'session') {
+    return { subject: 'Your call with GradHarbour', body: fill('Hi {first_name},\n\n\n\nBest wishes,\nGradHarbour', person, kit.links) };
+  }
+  const email = kit.templates.filter((template) => template.channel === 'email');
+  const template = email.find((item) => item.id === (type === 'fit-check' ? 'fit-check' : 'reply')) || email[0];
+  return { subject: fill(template?.subject || 'Your message to GradHarbour', person, kit.links), body: fill(template?.body || 'Hi {first_name},\n\n', person, kit.links) };
+}
+
+// A button that changes one message, then reloads the list. Only one change runs at a time.
+function messageAction(actions, label, request, { question = '', done = 'Message updated.' } = {}) {
+  return button(label, async () => {
+    const m = messages;
+    if (m.busy || m.loading || (question && !window.confirm(question))) return;
+    m.busy = true;
+    for (const control of actions.querySelectorAll('button')) control.disabled = true;
+    try {
+      await request();
+      if (await loadMessages()) say(m.feedback, done);
+    } catch (error) {
+      say(m.feedback, error.message, true);
+    } finally {
+      m.busy = false;
+      for (const control of actions.querySelectorAll('button')) control.disabled = false;
+      m.feedback.focus();
+    }
+  });
+}
+
+function messageRow(entry) {
+  const m = messages;
+  const details = entry.details || { title: 'Message', type: 'message', fields: entry.email ? [['Email', entry.email]] : [], text: entry.message };
+  const who = entry.name || entry.email || 'Website visitor';
+  const [label, tone] = ENQUIRY_STATUS[entry.status] || [entry.status, 'muted'];
+  const spam = entry.spamStatus === 'spam';
+  const row = el('li', { class: 'crm-msg' + (spam ? ' is-spam' : '') },
+    el('div', { class: 'crm-msg-head' }, el('h3', { text: details.title + ' · ' + who }),
+      el('div', { class: 'crm-chips' }, chip(label, tone), entry.status === 'new' && !spam ? waitingChip(entry.createdAt) : null,
+        spam ? chip('Spam', 'bad') : entry.spamStatus === 'suspect' ? chip('Possible spam', 'warn') : null,
+        entry.sourceLabel ? chip('From ' + entry.sourceLabel, 'muted', entry.sourceDetail || '') : null)),
+    el('p', { class: 'crm-meta', text: [when(entry.createdAt), entry.repliedBy ? 'replied by ' + entry.repliedBy + (entry.repliedAt ? ' on ' + when(entry.repliedAt) : '') : ''].filter(Boolean).join(' · ') }));
+  if (entry.spamReasons && entry.spamStatus !== 'clean') row.append(el('p', { class: 'crm-why', text: 'Spam check: ' + entry.spamReasons }));
+  row.append(answerList(details.fields, { list: details.list || [], listLabel: 'Fixes to email', text: details.text || '' }));
+
+  const actions = el('div', { class: 'portal-actions' });
+  const add = (...items) => actions.append(...items.filter(Boolean));
+  const person = { name: entry.name, email: entry.email };
+  const kit = m.kit;
+  if (entry.email) add(button('Person', () => openPerson(entry.email)));
+  const thread = entry.gmailThread || entry.replyThread;
+  if (entry.email && kit) {
+    if (thread) add(link('Open Gmail thread', gmailThread(kit.mailbox, thread), { external: true, buttonStyle: 'secondary' }));
+    else {
+      const draft = draftFor(kit, details.type, person);
+      add(link('Reply in Gmail', gmailCompose(kit.mailbox, entry.email, draft.subject, draft.body), { external: true, buttonStyle: 'secondary' }));
+    }
+  }
+  if (entry.whatsapp) {
+    const hello = kit?.templates.find((template) => template.channel === 'whatsapp');
+    add(link('WhatsApp', whatsappText(entry.whatsapp, hello ? fill(hello.body, person, kit.links) : ''), { external: true, buttonStyle: 'secondary' }));
+  }
+  const meet = details.fields.find(([name]) => name === 'Google Meet')?.[1];
+  if (meet) add(link('Join Google Meet', meet, { external: true, buttonStyle: 'secondary' }));
+  if (me.can.has('tasks')) add(button('Make a task', () => newTask({ title: 'Reply to ' + who, contactEmail: entry.email || '', enquiryId: entry.id })));
+  const path = '/api/staff/contact/' + encodeURIComponent(entry.id);
+  const setStatus = (text, status) => messageAction(actions, text, () => api(path, { method: 'PATCH', data: { status, previousStatus: entry.status } }));
+  if (entry.status === 'new') add(setStatus('Mark replied', 'replied'));
+  add(entry.status === 'closed' ? setStatus('Reopen', 'new') : setStatus('Close', 'closed'));
+  const markSpam = (value) => messageAction(actions, value ? 'Mark spam' : 'Not spam',
+    () => api(path + '/spam', { method: 'PATCH', data: { spam: value } }), { done: value ? 'Moved to the Spam view.' : 'Marked not spam.' });
+  if (entry.spamStatus !== 'clean') add(markSpam(false));
+  // Rare or risky actions wait behind "More", so each row shows its next step first.
+  const rare = [];
+  if (!spam) rare.push(markSpam(true));
+  const callStatus = details.fields.find(([name]) => name === 'Status')?.[1];
+  if (entry.callId && callStatus === 'Booked' && me.can.has('ops')) {
+    // The guest is emailed only through the Gmail bridge (crm-booking.mjs crmCancelJobs). Without it, staff tell them.
+    const emailed = Boolean(kit?.bridge);
+    // A cancelled call can move its lead back to Contacted (crmLeadAfterCancel), so the leads board loads again too.
+    const cancel = async () => {
+      await api('/api/staff/intro-calls/' + encodeURIComponent(entry.callId), { method: 'PATCH', data: { status: 'cancelled' } });
+      if (leads.dates) loadLeads();
+    };
+    rare.push(messageAction(actions, 'Cancel call', cancel,
+      emailed ? { question: 'Cancel this call? The guest gets an email with a link to book again.', done: 'Call cancelled. The guest will get an email.' }
+        : { question: 'Cancel this call? No email goes to the guest automatically, so tell them yourself.', done: 'Call cancelled. Email the guest to let them know.' }));
+  }
+  if (me.can.has('delete')) rare.push(messageAction(actions, 'Delete', () => api(path, { method: 'DELETE' }), { question: 'Permanently delete this website message?', done: 'Message deleted.' }));
+  if (rare.length) {
+    const more = button('More', () => {
+      const open = more.getAttribute('aria-expanded') !== 'true';
+      more.setAttribute('aria-expanded', String(open));
+      more.textContent = open ? 'Less' : 'More';
+      for (const item of rare) item.hidden = !open;
+    });
+    more.classList.add('crm-more');
+    more.setAttribute('aria-expanded', 'false');
+    for (const item of rare) item.hidden = true;
+    add(more, ...rare);
+  }
+  row.append(actions);
+  return row;
+}
+
+async function loadMessages(append = false) {
+  const m = messages;
+  if (append && (!m.cursor || m.loading)) return false;
+  const ticket = ++m.ticket;
+  const query = m.dates.query(new URLSearchParams({ status: m.status.value, form: m.form.value, spam: m.spam.value }));
+  const search = m.search.value.trim();
+  if (search) query.set('q', search);
+  if (append) for (const [key, value] of Object.entries(m.cursor)) query.set(key, value);
+  m.loading = true;
+  m.list.setAttribute('aria-busy', 'true');
+  m.more.disabled = m.refresh.disabled = true;
+  say(m.feedback, '');
+  try {
+    const [result, kit] = await Promise.all([api('/api/staff/contact?' + query), templates().catch(() => null)]);
+    if (ticket !== m.ticket) return false;
+    m.kit = kit;
+    showWaiting(result.waiting);
+    showCounts(result);
+    const rows = result.enquiries.map(messageRow);
+    if (append) m.list.append(...rows);
+    else {
+      const empty = m.spam.value === 'only' ? 'No spam in these dates.' : 'No website messages match these filters.';
+      m.list.replaceChildren(...(rows.length ? rows : [el('li', { class: 'empty', text: empty })]));
+    }
+    m.cursor = result.next;
+    m.more.hidden = !result.next;
+    if (append) say(m.feedback, rows.length ? plural(rows.length, 'older message') + ' loaded.' : 'No older messages.');
+    return true;
+  } catch (error) {
+    if (ticket !== m.ticket) return false;
+    if (!append) {
+      m.list.replaceChildren();
+      m.cursor = null;
+      m.more.hidden = true;
+      m.counts.textContent = '';
+    }
+    say(m.feedback, error.message, true);
+    return false;
+  } finally {
+    if (ticket === m.ticket) {
+      m.loading = false;
+      m.list.removeAttribute('aria-busy');
+      m.more.disabled = m.refresh.disabled = false;
+    }
+  }
+}
+
+function startMessages() {
+  const m = messages;
+  const saved = recall('gh-crm-messages') || {};
+  for (const [select, value] of [[m.status, saved.status], [m.form, saved.form], [m.spam, saved.spam]]) {
+    if ([...select.options].some((option) => option.value === value)) select.value = value;
+  }
+  m.dates = dateFilter('messages', 'all', () => loadMessages());
+  byId('enquiry-dates').replaceWith(m.dates.element);
+  for (const select of [m.status, m.form, m.spam]) select.addEventListener('change', () => { saveMessageFilters(); loadMessages(); });
+  let typing = 0;
+  m.search.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => loadMessages(), 350); });
+  m.filters.addEventListener('submit', (event) => { event.preventDefault(); clearTimeout(typing); loadMessages(); });
+  m.refresh.addEventListener('click', () => loadMessages());
+  m.more.addEventListener('click', () => loadMessages(true));
+  loadMessages();
+}
+
+// Shows one person's messages: used from the person sheet.
+function showMessagesFor(email) {
+  const m = messages;
+  m.search.value = email;
+  m.status.value = 'all';
+  m.form.value = 'all';
+  m.spam.value = 'all';
+  saveMessageFilters();
+  closeSheet();
+  if (location.hash !== '#enquiries') location.hash = '#enquiries';
+  else {
+    showViewFor(m.list);
+    byId('enquiries').scrollIntoView({ block: 'start' });
+  }
+  loadMessages();
+}
+
+// ---------- One person: timeline, templates and quick actions ----------
+const ITEM_TYPE = { message: 'Form', call: 'Call', lead: 'Lead', task: 'Task' };
+const ITEM_STATUS = {
+  new: ['New', 'info'], replied: ['Replied', 'good'], closed: ['Closed', 'muted'], spam: ['Spam', 'bad'], booked: ['Booked', 'info'],
+  done: ['Done', 'good'], no_show: ['No-show', 'warn'], cancelled: ['Cancelled', 'muted'], contacted: ['Contacted', 'info'],
+  call_booked: ['Call booked', 'info'], converted: ['Customer', 'good'], todo: ['To do', 'info'], doing: ['In progress', 'warn'], waiting: ['Waiting', 'muted'],
+};
+
+function timeline(person, kit) {
+  if (!person.items.length) return el('p', { class: 'crm-meta', text: 'Nothing on record for this address.' });
+  return el('ol', { class: 'crm-timeline' }, person.items.map((item) => {
+    const [label, tone] = item.type === 'call' && item.status === 'done' ? ['Showed up', 'good'] : ITEM_STATUS[item.status] || [item.status, 'muted'];
+    const links = el('div', { class: 'portal-actions' });
+    const put = (item) => { if (item) links.append(item); };
+    if (item.gmailThread && kit) put(link('Gmail thread', gmailThread(kit.mailbox, item.gmailThread), { external: true, buttonStyle: 'secondary' }));
+    if (item.meetUrl && item.status === 'booked') put(link('Google Meet', item.meetUrl, { external: true, buttonStyle: 'secondary' }));
+    if (item.type === 'task') put(button('Open task', () => document.dispatchEvent(new CustomEvent('gh:open-task', { detail: { id: item.id } }))));
+    // A lead or call made by a website form also shows that message's status (New, Replied, Closed).
+    const chips = el('span', { class: 'crm-chips' }, chip(label, tone));
+    if (item.message) {
+      const [text, shade] = ITEM_STATUS[item.message.status] || [item.message.status, 'muted'];
+      chips.append(chip('Message: ' + text, shade, 'The website message this form made, in Messages.'));
+    }
+    return el('li', { 'data-type': item.type },
+      el('p', { class: 'crm-meta', text: ITEM_TYPE[item.type] + ' · ' + when(item.at) }),
+      el('div', { class: 'crm-msg-head' }, el('h4', { text: item.title }), chips),
+      item.detail ? el('p', { text: item.detail }) : null,
+      links.childElementCount ? links : null);
+  }));
+}
+
+let pickers = 0;
+function templatePicker(person, kit) {
+  const id = 'crm-template-' + ++pickers;
+  const select = el('select', { id }, kit.templates.map((template) => el('option', { value: template.id, text: template.name + (template.channel === 'whatsapp' ? ' (WhatsApp)' : '') })));
+  const subject = el('input', { type: 'text', maxlength: '150' });
+  const subjectLabel = el('label', {}, 'Subject', subject);
+  const text = el('textarea', { rows: '7', maxlength: '2000' });
+  const open = el('a', { class: 'button primary', target: '_blank', rel: 'noopener noreferrer' });
+  const copied = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
+  const copyText = button('Copy text', async () => say(copied, await copy(text.value) ? 'Text copied.' : 'Copy did not work. Select the text and copy it.'));
+  const current = () => kit.templates.find((template) => template.id === select.value) || kit.templates[0];
+  const update = () => {
+    const whatsapp = current().channel === 'whatsapp';
+    open.hidden = whatsapp && !person.whatsapp;
+    open.textContent = whatsapp ? 'Open in WhatsApp' : 'Open in Gmail';
+    open.href = whatsapp ? whatsappText(person.whatsapp || 'https://wa.me/', text.value) : gmailCompose(kit.mailbox, person.email, subject.value, text.value);
+  };
+  const choose = () => {
+    const template = current();
+    subjectLabel.hidden = template.channel !== 'email';
+    subject.value = fill(template.subject, person, kit.links);
+    text.value = fill(template.body, person, kit.links);
+    say(copied, template.channel === 'whatsapp' && !person.whatsapp ? 'No phone number on record. Copy the text to send it another way.' : '');
+    update();
+  };
+  select.addEventListener('change', choose);
+  subject.addEventListener('input', update);
+  text.addEventListener('input', update);
+  choose();
+  return el('details', { class: 's-fold crm-templates' }, el('summary', {}, el('h3', { text: 'Write from a template' })),
+    el('div', { class: 'portal-form' }, el('label', { for: id, text: 'Template' }), select, subjectLabel, el('label', {}, 'Message', text),
+      el('div', { class: 'portal-actions' }, open, copyText), copied));
+}
+
+async function showPerson(email) {
+  const body = el('div', { class: 'crm-person' }, el('p', { class: 'crm-meta', text: 'Loading…' }));
+  openSheet({ kicker: 'Person', title: email, body });
+  try {
+    const [person, kit] = await Promise.all([api('/api/staff/crm/person?email=' + encodeURIComponent(email)), templates().catch(() => null)]);
+    if (!body.isConnected) return;
+    const title = document.getElementById('d-sheet-title');
+    if (person.name && title) title.textContent = person.name;
+    const facts = [['Email', person.email]];
+    if (person.phone) facts.push(['Phone', person.phone]);
+    const quick = el('div', { class: 'portal-actions crm-quick' });
+    const put = (item) => { if (item) quick.append(item); };
+    if (kit) put(link('Email in Gmail', gmailCompose(kit.mailbox, person.email), { external: true, buttonStyle: 'secondary' }));
+    if (person.whatsapp) put(link('WhatsApp', person.whatsapp, { external: true, buttonStyle: 'secondary' }));
+    if (realName(person.name)) put(link('Find on LinkedIn', linkedinSearch(person.name), { external: true, buttonStyle: 'secondary' }));
+    const copyEmail = button('Copy email', async () => {
+      copyEmail.textContent = await copy(person.email) ? 'Copied' : 'Copy did not work';
+      setTimeout(() => { copyEmail.textContent = 'Copy email'; }, 1800);
+    });
+    put(copyEmail);
+    put(button('Show their messages', () => showMessagesFor(person.email)));
+    if (me.can.has('tasks')) put(button('New task', () => { closeSheet(); newTask({ title: 'Follow up with ' + (person.name || person.email), contactEmail: person.email }); }));
+    body.replaceChildren(answerList(facts), quick, kit?.templates?.length ? templatePicker(person, kit) : '', el('h3', { text: 'History' }), timeline(person, kit));
+  } catch (error) {
+    if (body.isConnected) body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': true, text: error.message }));
+  }
+}
+
+// ---------- Growth: the leads pipeline ----------
+const LEAD_STAGES = [['new', 'New'], ['contacted', 'Contacted'], ['call_booked', 'Call booked'], ['converted', 'Customer'], ['closed', 'Closed']];
+const LEAD_STAGE = Object.fromEntries(LEAD_STAGES);
+const OPEN_STAGES = new Set(['new', 'contacted', 'call_booked']);
+const LEAD_BLOCKERS = { no_replies: 'No replies', sponsorship: 'Sponsorship', resume: 'CV not getting through', no_time: 'No time', other: 'Other' };
+const LEAD_SERVICES = { cv: 'CV Rewrite', linkedin: 'LinkedIn Profile Optimisation', 'career-launch-package': 'Career Launch Package', 'application-support': 'Application support' };
+const leads = {
+  board: byId('lead-board'), more: byId('more-leads'), feedback: byId('lead-feedback'), refresh: byId('refresh-leads'), summary: byId('lead-summary'),
+  rows: [], offset: null, ticket: 0, dates: null,
+};
+const overdue = (day) => Boolean(day) && day < dublinDay();
+// A booked call that has not started yet is a next step too. Once its time has passed, staff record how it went.
+const callAhead = (lead) => Boolean(lead.callAt) && Date.parse(lead.callAt) > Date.now();
+const hasNextStep = (lead) => Boolean(lead.nextTask) || callAhead(lead);
+
+function leadFacts(lead) {
+  const facts = [
+    ['Email', lead.email], ['Phone', lead.phone], ['Stage', LEAD_STAGE[lead.status] || lead.status],
+    ['Country', lead.country === 'IE' ? 'Ireland' : lead.country === 'UK' ? 'United Kingdom' : lead.country], ['Permission (self-declared)', lead.visaType],
+    ['Permission ends', dateLabel(lead.permissionEnd)], ['Graduation', dateLabel(lead.graduationDate)], ['Target role', lead.targetRole],
+    ['Biggest blocker', LEAD_BLOCKERS[lead.blocker]], ['Suggested service', LEAD_SERVICES[lead.recommendedService]],
+    ['Intro call', lead.callAt ? when(lead.callAt) + ' Irish time' : ''],
+    ['Source', [lead.utmSource, lead.utmMedium, lead.utmCampaign].filter(Boolean).join(' / ')], ['Landing page', lead.landingPage],
+    ['Marketing emails', lead.marketingOptIn ? 'Opted in' : 'Not opted in'], ['Received', when(lead.createdAt)], ['Quote sent', when(lead.quoteSentAt)],
+    ['Next step', lead.nextTask ? lead.nextTask.title + (lead.nextTask.dueOn ? ', due ' + dayLabel(lead.nextTask.dueOn) : '') : ''],
+  ];
+  // A CV check lead never answered the blocker question, so it is not shown for them.
+  return facts.filter(([label, value]) => value && !(label === 'Biggest blocker' && lead.source === 'cv-check')).map(([label, value]) => [label, String(value)]);
+}
+
+async function moveLead(lead, status) {
+  if (lead.status === status) return;
+  const previous = lead.status;
+  lead.status = status;
+  paintLeads();
+  try {
+    await api('/api/staff/leads/' + encodeURIComponent(lead.id), { method: 'PATCH', data: { status, previousStatus: previous } });
+    say(leads.feedback, lead.name + ' moved to ' + LEAD_STAGE[status] + '.');
+  } catch (error) {
+    lead.status = previous;
+    paintLeads();
+    say(leads.feedback, error.message, true);
+    loadLeads();
+  }
+}
+
+function leadSheet(lead) {
+  const stages = el('div', { class: 'portal-actions' }, LEAD_STAGES.filter(([status]) => status !== lead.status)
+    .map(([status, label]) => button('Move to ' + label, () => { closeSheet(); moveLead(lead, status); })));
+  const actions = el('div', { class: 'portal-actions' },
+    button('Person and history', () => openPerson(lead.email)),
+    button(lead.nextTask ? 'Add another step' : 'Add the next step', () => { closeSheet(); newTask({ title: 'Next step with ' + lead.name, contactEmail: lead.email }); }, !lead.nextTask));
+  if (!lead.quoteSentAt) {
+    actions.append(button('Mark quote sent', async () => {
+      try {
+        await api('/api/staff/leads/' + encodeURIComponent(lead.id) + '/quote', { method: 'POST', data: {} });
+        closeSheet();
+        await loadLeads();
+        say(leads.feedback, 'Quote recorded for ' + lead.name + '. They appear in follow-ups after 3 days.');
+      } catch (error) { say(leads.feedback, error.message, true); closeSheet(); }
+    }));
+  }
+  openSheet({ kicker: lead.source === 'cv-check' ? 'CV check lead · ' + lead.cvScore + ' of 100' : 'Fit check lead · score ' + lead.score, title: lead.name,
+    body: [answerList(leadFacts(lead), { list: lead.fixes || [], listLabel: 'Fixes to email' }), el('h3', { text: 'Stage' }), stages, el('h3', { text: 'Next' }), actions] });
+}
+
+function leadCard(lead) {
+  const live = OPEN_STAGES.has(lead.status);
+  const next = lead.nextTask;
+  const card = el('li', { class: 'crm-card', 'data-id': lead.id },
+    el('h4', { text: lead.name }),
+    el('p', { class: 'crm-meta', text: (lead.source === 'cv-check' ? 'CV check ' + lead.cvScore + '/100' : 'Fit check, score ' + lead.score) + ' · ' + dateLabel(lead.createdAt) }),
+    el('div', { class: 'crm-chips' },
+      lead.callAt && live ? chip('Call ' + when(lead.callAt), callAhead(lead) ? 'info' : 'warn', callAhead(lead) ? '' : 'The call time has passed. Record how it went.') : null,
+      lead.status === 'new' ? waitingChip(lead.createdAt) : null,
+      next && live ? chip('Next: ' + next.title + (next.dueOn ? ', ' + dayLabel(next.dueOn) : ''), overdue(next.dueOn) ? 'bad' : 'info') : null,
+      live && !hasNextStep(lead) ? chip('No next step', 'warn') : null));
+  draggable(card, 'lead:' + lead.id);
+  return clickable(card, () => leadSheet(lead), 'Open lead ' + lead.name);
+}
+
+function paintLeads() {
+  leads.board.replaceChildren(...LEAD_STAGES.map(([stage, label]) => {
+    const rows = leads.rows.filter((lead) => lead.status === stage);
+    const list = el('ul', { class: 'crm-cards', 'aria-label': label }, rows.length ? rows.map(leadCard) : el('li', { class: 'crm-none', text: 'No leads here' }));
+    dropTarget(list, 'lead', (id) => {
+      const lead = leads.rows.find((row) => row.id === id);
+      if (lead) moveLead(lead, stage);
+    });
+    return el('section', { class: 'crm-col', 'data-stage': stage }, el('h3', {}, label, el('span', { class: 'crm-col-count', text: String(rows.length) })), list);
+  }));
+  const open = leads.rows.filter((lead) => OPEN_STAGES.has(lead.status));
+  const stuck = open.filter((lead) => !hasNextStep(lead)).length;
+  const range = leads.dates.describe();
+  leads.summary.textContent = plural(leads.rows.length, 'lead') + (range ? ' ' + range : '') + ' · ' + open.length + ' open'
+    + (stuck ? ' · ' + stuck + ' without a next step' : '');
+}
+
+async function loadLeads(append = false) {
+  if (append && leads.offset == null) return;
+  const ticket = ++leads.ticket;
+  const query = leads.dates.query(new URLSearchParams({ offset: String(append ? leads.offset : 0) }));
+  leads.more.disabled = leads.refresh.disabled = true;
+  leads.board.setAttribute('aria-busy', 'true');
+  try {
+    const result = await api('/api/staff/leads?' + query);
+    if (ticket !== leads.ticket) return;
+    const known = new Set(append ? leads.rows.map((lead) => lead.id) : []);
+    leads.rows = [...(append ? leads.rows : []), ...result.leads.filter((lead) => !known.has(lead.id))];
+    leads.offset = result.nextOffset;
+    leads.more.hidden = result.nextOffset === null;
+    // A load error from earlier dates goes once the board loads again; a message about a change just made stays.
+    if (leads.failed) say(leads.feedback, '');
+    leads.failed = false;
+    paintLeads();
+  } catch (error) {
+    if (ticket !== leads.ticket) return;
+    // Nothing from the earlier dates stays on screen under dates that did not load.
+    if (!append) {
+      leads.failed = true;
+      leads.rows = [];
+      leads.offset = null;
+      leads.more.hidden = true;
+      leads.board.replaceChildren();
+      leads.summary.textContent = '';
+    }
+    say(leads.feedback, error.message, true);
+  } finally {
+    if (ticket === leads.ticket) {
+      leads.more.disabled = leads.refresh.disabled = false;
+      leads.board.removeAttribute('aria-busy');
+    }
+  }
+}
+
+function startLeads() {
+  leads.dates = dateFilter('leads', 'all', () => loadLeads());
+  byId('lead-dates').replaceWith(leads.dates.element);
+  leads.refresh.addEventListener('click', () => { say(leads.feedback, ''); loadLeads(); });
+  leads.more.addEventListener('click', () => loadLeads(true));
+  // A new task for a lead's email shows as its next step.
+  document.addEventListener('gh:task-saved', () => loadLeads());
+  // A task made from Messages or the leads board is confirmed there, where the person is working (the Tasks tab
+  // shows its own copy). Without this the only confirmation sat on the hidden Tasks tab.
+  document.addEventListener('gh:task-saved', (event) => {
+    const created = event.detail?.created;
+    if (!created) return;
+    for (const feedback of [messages.feedback, leads.feedback]) {
+      if (feedback.closest('.s-view')?.classList.contains('is-active')) say(feedback, created);
+    }
+  });
+  loadLeads();
+}
+
+// ---------- Growth: where leads come from, and tracked links ----------
+const channels = { rows: byId('channel-rows'), feedback: byId('channel-feedback'), refresh: byId('refresh-channels'), dates: null, ticket: 0 };
+
+async function loadChannels() {
+  const ticket = ++channels.ticket;
+  channels.refresh.disabled = true;
+  try {
+    const result = await api('/api/staff/crm/channels?' + channels.dates.query());
+    if (ticket !== channels.ticket) return;
+    const total = result.channels.reduce((sum, row) => sum + row.total, 0);
+    const share = (count) => total ? ' (' + Math.round(count / total * 100) + '%)' : '';
+    channels.rows.replaceChildren(...(result.channels.length
+      ? result.channels.map((row) => el('tr', {}, el('th', { scope: 'row', text: row.label }), el('td', { text: row.total + share(row.total) }),
+        el('td', { text: String(row.calls || 0) }), el('td', { text: String(row.fitChecks || 0) })))
+      : [el('tr', {}, el('td', { colspan: '4', text: 'No website forms in these dates.' }))]));
+    say(channels.feedback, '');
+  } catch (error) {
+    if (ticket !== channels.ticket) return;
+    channels.rows.replaceChildren();
+    say(channels.feedback, error.message, true);
+  } finally {
+    if (ticket === channels.ticket) channels.refresh.disabled = false;
+  }
+}
+
+// utm_source and utm_medium for each channel. The server reads them back into the same channel names (crmSourceOf).
+const UTM = { linkedin: ['linkedin', 'social'], facebook: ['facebook', 'social'], instagram: ['instagram', 'social'], youtube: ['youtube', 'video'],
+  x: ['x', 'social'], whatsapp: ['whatsapp', 'chat'], email: ['email', 'email'] };
+// The company's own social pages, saved in Settings > Social pages.
+const PAGES = [['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['youtube', 'YouTube'], ['x', 'X']];
+
+function startLinkBuilder() {
+  const form = byId('utm-form');
+  const output = byId('utm-link');
+  const feedback = byId('utm-feedback');
+  const pages = byId('utm-pages');
+  let site = location.origin;
+  const build = () => {
+    const [source, medium] = UTM[form.elements.channel.value] || UTM.linkedin;
+    // "Seán's Éire push" becomes seans-eire-push: accents and apostrophes dropped, not the letters; at most 60 characters,
+    // no dash at either end.
+    const campaign = form.elements.campaign.value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/['\u2019]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 60).replace(/-+$/, '');
+    const params = new URLSearchParams({ utm_source: source, utm_medium: medium });
+    if (campaign) params.set('utm_campaign', campaign);
+    output.value = site + form.elements.page.value + '?' + params;
+  };
+  // The company's own pages (Settings > Social pages), to open and post the link there.
+  templates().then((kit) => {
+    site = kit.links.site || site;
+    build();
+    const saved = PAGES.filter(([key]) => kit.links[key]).map(([key, label]) => link(label, kit.links[key], { external: true, buttonStyle: 'secondary' })).filter(Boolean);
+    pages.replaceChildren(...(saved.length ? [el('span', { class: 'crm-meta', text: 'Our pages:' }), ...saved] : []));
+    pages.hidden = !saved.length;
+  }).catch(() => {});
+  form.addEventListener('input', () => { say(feedback, ''); build(); });
+  form.addEventListener('change', build);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    build();
+    say(feedback, await copy(output.value) ? 'Link copied. Use it in your post so leads from it show under that channel.' : 'Copy did not work. Select the link and copy it.');
+  });
+  build();
+}
+
+function startChannels() {
+  channels.dates = dateFilter('channels', '30d', () => loadChannels());
+  byId('channel-dates').replaceWith(channels.dates.element);
+  channels.refresh.addEventListener('click', () => loadChannels());
+  loadChannels();
+  startLinkBuilder();
+}
+
+// ---------- Start ----------
+document.addEventListener('gh:open-person', (event) => { if (event.detail?.email) showPerson(event.detail.email); });
+whenStaffReady((session) => {
+  me = session;
+  bindTips();
+  if (me.can.has('bookings')) startMessages();
+  if (me.can.has('ops')) {
+    startLeads();
+    startChannels();
+  }
+});

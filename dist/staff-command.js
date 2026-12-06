@@ -86,7 +86,7 @@ function withUndo(message, { apply, revert, save }) {
     entry.done = true; pending.delete(entry); clearTimeout(entry.timer);
     undo.remove();
     try { await save(); toast.firstChild.textContent = message + ' · saved'; }
-    catch (error) { revert(); toast.classList.add('is-error'); toast.firstChild.textContent = 'Not saved: ' + error.message; }
+    catch (error) { revert(error.rows); toast.classList.add('is-error'); toast.firstChild.textContent = 'Not saved: ' + error.message; }
     setTimeout(() => toast.remove(), 3000);
   };
   entry.flush = finish;
@@ -130,11 +130,22 @@ function changeRows(rows, changes, message) {
   const before = rows.map((row) => ({ row, status: row.status, notes: row.notes, followUpOn: row.followUpOn }));
   withUndo(message, {
     apply: () => { for (const row of rows) Object.assign(row, changes); pipelineApi?.paint(); },
-    revert: () => { for (const item of before) Object.assign(item.row, { status: item.status, notes: item.notes, followUpOn: item.followUpOn }); pipelineApi?.paint(); },
+    // only: the rows to put back (a save that failed for some rows); without it, every row (Undo).
+    revert: (only) => {
+      for (const item of before) if (!only || only.has(item.row)) Object.assign(item.row, { status: item.status, notes: item.notes, followUpOn: item.followUpOn });
+      pipelineApi?.paint();
+    },
     save: async () => {
       const failed = [];
-      for (const row of rows) { try { await patchApplication(row, changes); } catch (error) { failed.push(row.role + ': ' + error.message); } }
-      if (failed.length) throw new Error(failed.join('; '));
+      for (const row of rows) { try { await patchApplication(row, changes); } catch (error) { failed.push([row, row.role + ': ' + error.message]); } }
+      if (failed.length) {
+        // The rows that saved keep the change; only the others go back.
+        const error = new Error(failed.map(([, text]) => text).join('; '));
+        error.rows = new Set(failed.map(([row]) => row));
+        // Show what changed meanwhile (say, a teammate's edit), unless another change still waits for its undo.
+        setTimeout(() => { if (!pending.size) load({ quiet: true }); }, 0);
+        throw error;
+      }
     },
   });
 }
@@ -226,7 +237,7 @@ function render() {
     kpi('Active customers', t.activeCustomers, null, '', { tip: t.activeCustomers + ' customers with roles in the last 30 days. Click for the list.', open: () => customersSheet(progress), action: 'Show the list' }),
     kpi('Approvals waiting', approvals ?? '—', null, approvals ? 'is-warn' : '', progress ? { tip: approvals + ' roles shortlisted and waiting for the customer to approve or skip. Click for today’s actions.', open: () => goTo('actions'), action: 'Go to today’s actions' } : {}),
     kpi('Behind plan', progress ? progress.behind + ' of ' + progress.customers.length : '—', null, progress?.behind ? 'is-warn' : '', progress ? { tip: progress.behind + ' of ' + progress.customers.length + ' customers are below their weekly goal or have roles waiting. Click for the list.', open: () => goTo('customers'), action: 'Go to customers behind' } : {}),
-    kpi('New leads · 7 days', t.newLeads, null, '', { tip: t.newLeads + ' new leads in the last 7 days. Click for leads.', open: () => goTo('leads'), action: 'Go to leads' }),
+    kpi('New leads · 7 days', t.newLeads, null, '', { tip: t.newLeads + ' new leads in the last 7 days. Click for leads.', open: () => leadsFrom('7d'), action: 'Go to leads' }),
     kpi('Calls today', t.callsToday, null, '', { tip: t.callsToday + ' intro calls and 1-on-1 sessions today. Click for the week.', open: () => goTo('bookings'), action: 'Go to bookings' }),
     kpi('Engine', engine ? (issues ? issues + ' issue' + (issues === 1 ? '' : 's') : 'Healthy') : '—', null, issues ? 'is-warn' : '', engine ? { tip: (issues ? engine.health.issues.join(' · ') : 'No open issues.') + ' Last run ' + (engine.health.lastRun ? ago(engine.health.lastRun) : 'not recorded') + '. Click for the engine.', open: () => goTo('engine'), action: 'Go to the engine' } : {}));
 
@@ -274,12 +285,12 @@ function actionsCard(progress, funnel) {
   if (due.length) items.push(['Follow-up', 'info', due.length + ' application follow-up' + (due.length === 1 ? '' : 's') + ' due', () => setFilters({ due: '1' }, true)]);
   for (const text of progress?.actions || []) if (!/^Follow up/.test(text)) {
     const label = /^Finish/.test(text) ? 'Delivery' : /call|Session/i.test(text) ? 'Call' : 'Lead';
-    items.push([label, 'muted', text, () => goTo(label === 'Delivery' ? 'customers' : label === 'Call' ? 'bookings' : 'leads')]);
+    items.push([label, 'muted', text, () => (label === 'Lead' ? leadsFrom('all') : goTo(label === 'Delivery' ? 'customers' : 'bookings'))]);
   }
-  for (const item of funnel?.followUps || []) items.push([item.reason === 'No-show' ? 'No-show' : /quote/i.test(item.reason) ? 'Quote' : 'Lead', item.reason === 'No-show' ? 'bad' : 'warn', item.reason + ': ' + (item.name || item.email || ''), () => goTo('leads')]);
-  for (const call of funnel?.callsAwaitingOutcome || []) items.push(['Outcome', 'warn', 'Record the outcome of the call with ' + (call.name || call.email || 'a lead'), () => goTo('leads')]);
+  for (const item of funnel?.followUps || []) items.push([item.reason === 'No-show' ? 'No-show' : /quote/i.test(item.reason) ? 'Quote' : 'Lead', item.reason === 'No-show' ? 'bad' : 'warn', item.reason + ': ' + (item.name || item.email || ''), () => leadsFrom('all')]);
+  for (const call of funnel?.callsAwaitingOutcome || []) items.push(['Outcome', 'warn', 'Record the outcome of the call with ' + (call.name || call.email || 'a lead'), () => leadsFrom('all')]);
   const stale = (data.leads || []).filter((lead) => lead.quoteSentAt && Date.now() - Date.parse(lead.quoteSentAt) > 3 * DAY && !['customer', 'closed', 'lost'].includes(lead.status));
-  for (const lead of stale) items.push(['Quote', 'warn', 'Quote older than 3 days: ' + (lead.name || lead.email), () => goTo('leads')]);
+  for (const lead of stale) items.push(['Quote', 'warn', 'Quote older than 3 days: ' + (lead.name || lead.email), () => leadsFrom('all')]);
   return card('actions-title', 'Today’s actions', el('span', { class: 'd-sub', text: items.length + ' open' }),
     items.length ? el('ul', { class: 'd-rows' }, items.slice(0, 12).map(([label, tone, text, go]) => el('li', {}, el('div', { class: 'd-row-main' },
       el('button', { class: 'd-linkish d-action-link', type: 'button', text, 'data-tip': ACTION_TIP[label] || null, onclick: go }),
@@ -331,8 +342,9 @@ function pipelineCard(overview) {
   }
   views.addEventListener('change', () => {
     const value = views.value; views.value = '';
-    if (value.startsWith('p')) setFilters(PRESET_VIEWS[Number(value.slice(1))].filters);
-    else if (value.startsWith('s')) setFilters(savedViews()[Number(value.slice(1))].filters);
+    // Built-in views are p0, p1…; saved ones s0, s1…. "save" also starts with an s, so only a letter and a number is a view.
+    const chosen = /^p\d+$/.test(value) ? PRESET_VIEWS[Number(value.slice(1))] : /^s\d+$/.test(value) ? savedViews()[Number(value.slice(1))] : null;
+    if (chosen) setFilters(chosen.filters);
     else if (value === 'save') {
       const name = prompt('Name this view')?.trim().slice(0, 40);
       if (!name) return;
@@ -341,6 +353,7 @@ function pipelineCard(overview) {
     } else if (value === 'delete') {
       const name = prompt('Type the name of the saved view to delete', savedViews()[0]?.name || '')?.trim();
       if (!name) return;
+      if (!savedViews().some((view) => view.name === name)) return announce('No saved view is called “' + name + '”');
       localStorage.setItem('gh-cc-views', JSON.stringify(savedViews().filter((view) => view.name !== name)));
       fillViews(); announce('Deleted view “' + name + '”');
     }
@@ -509,7 +522,7 @@ function bookingsCard(overview) {
   const start = Date.parse(overview.today + 'T00:00:00Z');
   const days = Array.from({ length: 7 }, (_, index) => new Date(start + index * DAY));
   const dayKey = (value) => new Date(value).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
-  return card('bookings-title', 'Bookings, next 7 days', el('span', { class: 'd-sub', text: overview.bookings.length + ' booked' }),
+  return card('bookings-title', 'Bookings, next 7 days', el('span', { class: 'd-sub', text: overview.bookings.filter((item) => item.status === 'booked').length + ' booked' }),
     el('div', { class: 'd-week' }, days.map((date, index) => {
       const key = date.toISOString().slice(0, 10);
       const events = overview.bookings.filter((item) => dayKey(item.startsAt) === key);
@@ -536,7 +549,7 @@ function bookingSheet(item, kind) {
     el('ul', { class: 'd-health s-booking' }, facts.map(([label, value]) => el('li', {}, el('span', { text: label }), el('b', { text: value })))),
     el('div', { class: 'd-actions', style: { 'margin-top': '12px' } },
       item.email ? el('a', { class: 'button secondary compact', href: 'mailto:' + item.email, text: 'Email' }) : null,
-      el('button', { class: 'button secondary compact', type: 'button', text: item.kind === 'session' ? 'Go to bookings' : 'Go to leads', onclick: () => { closeSheet(); goTo(item.kind === 'session' ? 'bookings' : 'leads'); } })),
+      el('button', { class: 'button secondary compact', type: 'button', text: item.kind === 'session' ? 'Go to bookings' : 'Go to leads', onclick: () => { closeSheet(); if (item.kind === 'session') goTo('bookings'); else leadsFrom('all'); } })),
   ] });
 }
 
@@ -605,6 +618,17 @@ async function drill(id, email) {
 // Shows the view that holds the target (Today, Pipeline, Customers...), then scrolls to it. The address keeps the
 // view's name, so a reload opens the same view.
 const TARGETS = { pipeline: 'cc-pipeline', customers: 'cc-behind', bookings: 'cc-bookings', leads: 'leads', actions: 'cc-actions', engine: 'engine' };
+// The leads board keeps its own date filter (staff-crm.js). A jump to leads first sets the days the click is about, so
+// the board shows what was counted: the last 7 days for the New leads tile, every date for one lead's action.
+function leadsFrom(choice) {
+  const select = byId('leads')?.querySelector('.crm-dates select');
+  if (select && select.value !== choice) {
+    select.value = choice;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  goTo('leads');
+}
+
 function goTo(key) {
   const target = byId(TARGETS[key] || key);
   if (!target) return;
@@ -633,7 +657,7 @@ function commands() {
     items.push({ group: 'Customer', label: person.name + ': show applications', hint: person.email, run: () => setFilters({ customer: id }, true) });
   }
   for (const lead of data.leads || []) {
-    items.push({ group: 'Lead', label: lead.name || lead.email, hint: lead.email + ' · ' + lead.status.replace('_', ' '), run: () => goTo('leads') });
+    items.push({ group: 'Lead', label: lead.name || lead.email, hint: lead.email + ' · ' + lead.status.replace('_', ' '), run: () => leadsFrom('all') });
     if (lead.status === 'new') items.push({ group: 'Lead', label: 'Mark ' + (lead.name || lead.email) + ' contacted', hint: 'with undo', run: () => {
       withUndo((lead.name || lead.email) + ' marked contacted', {
         apply: () => { lead.status = 'contacted'; }, revert: () => { lead.status = 'new'; },
@@ -641,7 +665,9 @@ function commands() {
       });
     } });
   }
-  for (const link of document.querySelectorAll('#staff-tabs a:not([hidden])')) items.push({ group: 'Page', label: link.textContent.trim(), hint: 'Tab', run: () => link.click() });
+  for (const link of document.querySelectorAll('#staff-tabs a:not([hidden])')) {
+    items.push({ group: 'Page', label: (link.querySelector('.s-tab-name') || link).textContent.trim(), hint: 'Tab', run: () => link.click() });
+  }
   for (const [key, label] of [['customers', 'Customers behind'], ['actions', 'Today’s actions'], ['bookings', 'Bookings this week']]) items.push({ group: 'Page', label, hint: 'Today', run: () => goTo(key) });
   for (const view of [...PRESET_VIEWS, ...savedViews()]) items.push({ group: 'View', label: view.name, hint: 'Filter the pipeline', run: () => setFilters(view.filters, true) });
   items.push({ group: 'Action', label: 'Refresh now', hint: 'r', run: () => load({ quiet: true }) });

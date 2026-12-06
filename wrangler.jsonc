@@ -45,7 +45,8 @@
   "vars": {
     "GRADHARBOUR_ACCOUNT_SIGN_IN": "google",
     "GRADHARBOUR_ACCOUNT_ORIGIN": "https://gradharbour.com",
-    "GRADHARBOUR_SUBMISSIONS_ENABLED": "false"
+    "GRADHARBOUR_SUBMISSIONS_ENABLED": "false",
+    "GRADHARBOUR_EMAIL_DNS_CHECK": "on"
   },
   // A deploy keeps settings that were added in the Cloudflare dashboard.
   "keep_vars": true,

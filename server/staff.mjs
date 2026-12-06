@@ -9,14 +9,15 @@ function legacyBookingAccounts(env) {
 
 // Operations roles. Owners come from GRADHARBOUR_OWNER_EMAIL (one email, or several separated by commas) and are never changed here.
 // The owner grants each teammate one role, stored in booking_access (the table is older than the admin role):
-//   admin    : the whole operations dashboard, except team access, permanent deletion and engine switches
-//   bookings : website messages and booking enquiries, plus engine status
+//   admin    : the whole operations dashboard and every task, except team access, permanent deletion, engine switches,
+//              CRM settings and exports
+//   bookings : website messages and booking enquiries, their own tasks, plus engine status
 // The role is read again on every request, so a change or removal applies to the person's next request.
 const STAFF_ROLES = ['admin', 'bookings'];
 const ROLE_CAN = {
-  owner: ['ops', 'bookings', 'service', 'audit', 'team', 'delete', 'service-control'],
-  admin: ['ops', 'bookings', 'service', 'audit'],
-  bookings: ['bookings', 'service'],
+  owner: ['ops', 'bookings', 'service', 'audit', 'team', 'delete', 'service-control', 'settings', 'export', 'tasks', 'tasks-all'],
+  admin: ['ops', 'bookings', 'service', 'audit', 'tasks', 'tasks-all'],
+  bookings: ['bookings', 'service', 'tasks'],
 };
 function roleCan(role) {
   return ROLE_CAN[role] || [];
@@ -31,6 +32,12 @@ function staffNeed(pathname, method) {
   if (pathname.startsWith('/api/staff/application-service/') || pathname === '/api/staff/cv-cleanup') return 'service-control';
   if (pathname === '/api/staff/contact' && method === 'GET') return 'bookings';
   if (/^\/api\/staff\/contact\/[^/]+$/.test(pathname)) return method === 'PATCH' ? 'bookings' : method === 'DELETE' ? 'delete' : 'ops';
+  // Operations CRM (crm.mjs): settings and exports are for owners; anyone with tasks sees their own tasks.
+  if (/^\/api\/staff\/contact\/[^/]+\/spam$/.test(pathname) || ['/api/staff/crm/person', '/api/staff/crm/templates'].includes(pathname)) return 'bookings';
+  if (pathname === '/api/staff/crm/settings') return 'settings';
+  if (pathname === '/api/staff/crm/export') return 'export';
+  if (pathname === '/api/staff/tasks' || pathname.startsWith('/api/staff/tasks/')) return method === 'DELETE' ? 'delete' : 'tasks';
+  if (pathname === '/api/staff/projects' || pathname.startsWith('/api/staff/projects/')) return method === 'DELETE' ? 'delete' : 'tasks-all';
   return 'ops';
 }
 
@@ -90,31 +97,55 @@ const ENQUIRY_STATES = new Map([
 ]);
 const ENQUIRY_PAGE_SIZE = 50;
 
+const ENQUIRY_SPAM_VIEWS = ['hide', 'only', 'all'];
+
+// Website messages for Operations, newest first, 50 a page. Filters: status, whole Irish days (from, to), spam (hide:
+// clean and possible spam, only: spam, all), form type, and a search over name, email and message text. Each message
+// carries its form's own answers (fit check, CV check or booking), where the person came from and their phone.
 async function listEnquiries(db, query) {
   const state = query.get('status') || 'all';
   const afterDate = query.get('before');
   const afterId = query.get('after');
+  const spam = query.get('spam') || 'hide';
+  const form = query.get('form') || 'all';
+  const search = field(query.get('q'), 'Search', 100).toLowerCase();
+  const range = crmRange(query);
   if (state !== 'all' && !ENQUIRY_STATES.has(state)) fail(422, 'Choose a valid enquiry status.');
+  if (!ENQUIRY_SPAM_VIEWS.includes(spam)) fail(422, 'Choose a valid spam view.');
+  if (form !== 'all' && !CRM_FORMS.has(form)) fail(422, 'Choose a listed form.');
   if ((afterDate !== null || afterId !== null) &&
       (!afterDate || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(afterDate) ||
        !afterId || !/^[0-9a-f-]{36}$/i.test(afterId))) fail(422, 'Choose a valid message page.');
-  // Each message also carries its form's own answers (fit check, CV check or booking), so Operations can label them.
-  const [rows, waiting] = await Promise.all([all(stmt(db, `SELECT id, reply_email AS email, message, created_at AS createdAt, workflow_status AS status, replied_by AS repliedBy, replied_at AS repliedAt,
-    customer_name AS name,
-    (SELECT thread_id FROM booking_mail b WHERE b.enquiry_id=public_enquiries.id AND b.kind='customer') AS replyThread,
-    (SELECT json_object('source', l.source, 'phone', l.phone, 'country', l.country, 'visaType', l.visa_type, 'permissionEnd', l.permission_end,
-      'graduationDate', l.graduation_date, 'targetRole', l.target_role, 'blocker', l.blocker, 'service', l.recommended_service, 'score', l.score,
-      'cvScore', l.cv_score, 'marketingOptIn', l.marketing_opt_in, 'utmSource', l.utm_source, 'utmMedium', l.utm_medium, 'utmCampaign', l.utm_campaign)
-      FROM funnel_leads l WHERE l.enquiry_id = public_enquiries.id LIMIT 1) AS leadJson,
-    (SELECT json_object('kind', c.kind, 'startsAt', c.starts_at, 'minutes', c.duration_min, 'status', c.status, 'leadScore', f.score, 'leadRole', f.target_role)
-      FROM intro_calls c LEFT JOIN funnel_leads f ON f.id = ${FORM_BOOKING_FIT_CHECK} WHERE c.enquiry_id = public_enquiries.id LIMIT 1) AS callJson
-    FROM public_enquiries WHERE (? = 'all' OR workflow_status = ?)
-    AND (? IS NULL OR created_at < ? OR (created_at = ? AND id > ?))
-    ORDER BY created_at DESC, id LIMIT ?`, state, state, afterDate, afterDate, afterDate, afterId, ENQUIRY_PAGE_SIZE + 1)),
-  stmt(db, "SELECT COUNT(*) AS total FROM public_enquiries WHERE workflow_status = 'new'").first()]);
-  const enquiries = rows.slice(0, ENQUIRY_PAGE_SIZE).map(({ leadJson, callJson, ...row }) => ({ ...row, details: enquiryDetails({ ...row, leadJson, callJson }) }));
+  // Every filter but the spam view. The hidden-spam count uses these, so it counts only the spam the other filters let through.
+  const others = `(?1 = 'all' OR e.workflow_status = ?1) AND (?2 IS NULL OR e.created_at >= ?2) AND (?3 IS NULL OR e.created_at < ?3)
+    AND (?5 = 'all' OR ${CRM_FORM_KIND} = ?5)
+    AND (?6 = '' OR instr(lower(COALESCE(e.customer_name, '') || ' ' || COALESCE(e.reply_email, '') || ' ' || e.message), ?6) > 0)`;
+  const filters = `${others} AND (?4 = 'all' OR (?4 = 'only' AND e.spam_status = 'spam') OR (?4 = 'hide' AND e.spam_status <> 'spam'))`;
+  const params = [state, range.start, range.end, spam, form, search];
+  const [rows, counts, blocked] = await Promise.all([
+    all(stmt(db, `SELECT ${CRM_ENQUIRY_FIELDS}, ${CRM_FORM_KIND} AS form,
+      (SELECT thread_id FROM booking_mail b WHERE b.enquiry_id = e.id AND b.kind = 'customer') AS replyThread
+      FROM public_enquiries e WHERE ${filters} AND (?7 IS NULL OR e.created_at < ?7 OR (e.created_at = ?7 AND e.id > ?8))
+      ORDER BY e.created_at DESC, e.id LIMIT ?9`, ...params, afterDate, afterId, ENQUIRY_PAGE_SIZE + 1)),
+    stmt(db, `SELECT (SELECT COUNT(*) FROM public_enquiries e WHERE ${filters}) AS total,
+      (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status = 'new' AND spam_status <> 'spam') AS waiting,
+      (SELECT COUNT(*) FROM public_enquiries e WHERE ${others} AND e.spam_status = 'spam') AS spam`,
+    ...params).first(),
+    // Bots and fake, throwaway or misspelled email addresses are refused, so only their daily counts exist.
+    all(stmt(db, 'SELECT name, SUM(total) AS total FROM crm_daily_counts WHERE (? IS NULL OR day >= ?) AND (? IS NULL OR day <= ?) GROUP BY name',
+      range.from, range.from, range.to, range.to)),
+  ]);
+  const enquiries = rows.slice(0, ENQUIRY_PAGE_SIZE).map(({ leadJson, callJson, ...row }) => {
+    const lead = leadJson ? JSON.parse(leadJson) : null;
+    const call = callJson ? JSON.parse(callJson) : null;
+    const phone = call?.phone || lead?.phone || null;
+    return { ...row, details: enquiryDetails({ ...row, leadJson, callJson }), sourceLabel: row.source ? crmChannelLabel(row.source) : null,
+      phone, whatsapp: crmWhatsApp(phone), callId: call?.id || null };
+  });
   const last = enquiries.at(-1);
-  return json({ enquiries, waiting: waiting?.total || 0, next: rows.length > ENQUIRY_PAGE_SIZE ? { before: last.createdAt, after: last.id } : null });
+  return json({ enquiries, total: counts?.total || 0, waiting: counts?.waiting || 0, spam: counts?.spam || 0,
+    blocked: Object.fromEntries(blocked.map((row) => [row.name, row.total])), from: range.from, to: range.to,
+    next: rows.length > ENQUIRY_PAGE_SIZE ? { before: last.createdAt, after: last.id } : null });
 }
 
 async function changeEnquiryState(request, db, user, id) {
@@ -239,7 +270,7 @@ async function updateApplication(request, db, user, id) {
   const previous = field(data.previousUpdatedAt, 'Previous update', 24, true);
   const previousTime = Date.parse(previous);
   if (!Number.isFinite(previousTime) || new Date(previousTime).toISOString() !== previous) {
-    fail(422, 'Select Refresh candidate to get the current application before updating it.');
+    fail(422, 'Refresh to get the current application before updating it.');
   }
   // Each save advances the comparison token, including writes in the same millisecond.
   const at = new Date(Math.max(Date.now(), previousTime + 1)).toISOString();
@@ -255,7 +286,7 @@ async function updateApplication(request, db, user, id) {
   ]);
   const application = current.results?.[0];
   if (!application) fail(404, 'This application was not found.');
-  if (!updated.results?.length) fail(409, 'This application changed. Select Refresh candidate before trying again.');
+  if (!updated.results?.length) fail(409, 'Someone else changed this application. Refresh and try again.');
   return json({ application });
 }
 
@@ -352,6 +383,8 @@ async function staffRoute(request, env, url, user) {
   const { DB } = env;
   const { pathname, searchParams } = url;
   const method = request.method;
+  const crmResponse = await crmStaffRoute(request, env, url, user);
+  if (crmResponse) return crmResponse;
   if (pathname === '/api/staff/access') {
     if (method === 'GET') return listStaffAccess(env, user);
     if (method === 'PUT') return updateStaffAccess(request, env, user);

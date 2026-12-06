@@ -78,6 +78,15 @@ assert.deepEqual(overview.pipeline.map((row) => row.id).sort(), ['a-a', 'a-b']);
 assert.ok(overview.pipeline.every((row) => Object.keys(row).sort().join() === 'candidateId,company,cvVersionId,email,followUpOn,id,name,notes,phone,role,status,submittedOn,updatedAt'));
 assert.deepEqual(overview.bookings, []);
 assert.deepEqual(overview.weekly, { lastSent: null, pending: 0 });
+// New leads · 7 days counts what the leads board lists for those days: spam and older leads stay out.
+const lead = (id, created, enquiry = null) => insert(`INSERT INTO funnel_leads (id, enquiry_id, name, email, country, visa_type, target_role, blocker,
+  recommended_service, score, consent_version, created_at, updated_at) VALUES (?, ?, 'Lead', 'lead@example.com', 'IE', 'Stamp 1G', 'Analyst', 'other', 'cv', 50, 'v1', ?, ?)`,
+  id, enquiry, created, created);
+insert("INSERT INTO public_enquiries (id, reply_email, message, created_at, spam_status) VALUES ('spam-enquiry', 'lead@example.com', 'Buy now', ?, 'spam')", at);
+lead('lead-new', at);
+lead('lead-spam', at, 'spam-enquiry');
+lead('lead-old', new Date(Date.now() - 8 * 86400000).toISOString());
+assert.equal((await call('/api/staff/overview', { headers: owner })).totals.newLeads, 1);
 // The customer routes still only show the signed-in customer's own applications.
 assert.deepEqual((await call('/api/progress', { headers: bob })).applications.map((item) => item.id), ['m-b']);
 

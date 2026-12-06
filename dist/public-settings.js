@@ -76,7 +76,8 @@
       const response = await fetch(contact.action, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(Object.fromEntries(new FormData(contact))),
+        // The form's fields, then where the visit came from and how long the form took (site-v3.js).
+        body: JSON.stringify({ ...Object.fromEntries(new FormData(contact)), ...(window.ghFormExtras ? window.ghFormExtras() : {}) }),
         signal: controller.signal,
       });
       const result = await response.json().catch(() => null);

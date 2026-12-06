@@ -14,7 +14,9 @@ export function showView(view) {
     if (link.getAttribute('href') === '#' + view.id) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  const label = tabs?.querySelector('a[aria-current]')?.textContent.trim();
+  // The tab's name only: its count badge ("Messages 11") stays out of the browser tab title.
+  const current = tabs?.querySelector('a[aria-current]');
+  const label = (current?.querySelector('.s-tab-name') || current)?.textContent.trim();
   document.title = (label ? label + ' | ' : '') + 'GradHarbour operations';
   return true;
 }

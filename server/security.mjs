@@ -35,9 +35,9 @@ const SECURITY_HEADERS = {
 };
 // Public forms share one allowance per client network; every other /api/ call shares a bigger one.
 const SECURITY_FORMS = new Set(['/api/signup', '/api/contact', '/api/book', '/api/fit-check', '/api/cv-check-lead',
-  '/api/funnel-event', '/api/intro-call']);
+  '/api/funnel-event', '/api/intro-call', '/api/intro-call/manage']);
 // These routes check their own service keys and are called by GradHarbour's own scripts and agents.
-const SECURITY_SERVICE_ROUTES = /^\/api\/(?:agent|booking-mail|background)\//;
+const SECURITY_SERVICE_ROUTES = /^\/api\/(?:agent|booking-mail|background|bridge)\//;
 
 function securityText(status, message, headers = {}) {
   return new Response(message, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...headers } });

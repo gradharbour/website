@@ -1,29 +1,46 @@
-# GradHarbour booking and customer replies
+# GradHarbour bookings and customer replies
 
-## Start taking bookings today
+Operations (https://gradharbour.com/staff) holds every booking and website message. `docs/CRM.md` explains the screens, the spam checks and how to connect the company Gmail.
 
-1. Share https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/book.
-2. Open https://gradharbour.com/staff and sign in with the primary owner email or a partner address approved in Operations.
-3. Choose Website messages, then New. Open the request and choose Reply by email. The link opens your default email app with a draft. Send from gradharbour@gmail.com.
-4. Agree a time and time zone with the customer before confirming. Mark the message Replied once the email is sent. Mark it Closed when follow-up is finished.
-5. Keep CVs, identification and payment details out of the first message. Use the session to discuss the role, location and what support the customer wants.
+## How people book
 
-## Turn on booking emails from the company mailbox
+- **Free intro call:** https://gradharbour.com/book-call. The guest picks a day and a time and books straight away. The times follow Operations > Settings > Call booking hours. By default that is Monday to Friday, 10:00 to 18:00 Irish time, 30-minute calls, at least 2 hours' notice, the next 14 weekdays, and at most 24 new bookings in 24 hours. Each time can be booked once, and a person can hold one upcoming intro call.
+- **1-on-1 session:** signed-in customers book these from their dashboard, on the same hours.
+- **Written requests:** https://gradharbour.com/book and https://gradharbour.com/contact send a message, not a booking. Reply by email.
 
-1. Sign in at https://script.google.com/ as gradharbour@gmail.com. Select New project.
-2. Paste the contents of booking-mail.gs into Code.gs and save.
-3. Select prepareBookingMail from the function menu and click Run. Approve access while signed in as GradHarbour.
-4. In Project Settings, under Script properties, find BOOKING_MAIL_KEY. Put that value in the site's runtime variables as the secret GRADHARBOUR_BOOKING_MAIL_KEY and redeploy. Keep it out of chat and email. Both sides must use the same value.
-5. Back in Apps Script, select startBookingMail and click Run. It checks the connection and installs a five-minute trigger. Submit a test booking from an inbox you control and check both inboxes. Use Executions in Apps Script to investigate errors.
+Times already booked, the break between calls, blocked dates and, with the Gmail bridge on, busy times in the company calendar are never offered.
 
-The trigger sends a short receipt to the customer and a notice to the company inbox with a link to Operations. It processes new bookings after activation. It will not confirm availability or reply to email threads. If delivery is delayed or an email cannot be sent, the request stays in Website messages for follow-up. Delivery is subject to mailbox quotas and caps. Stop the trigger in Apps Script and remove the runtime key to disable it.
+## What the guest gets
 
-## Direct incoming emails
+Straight after booking, the page shows the time, what happens next, a calendar file to save, and the guest's private link.
 
-Connect Gmail to ChatGPT using the company account. Verify the connected address before setting up replies. Log booking requests in Operations if the customer came through email, or invite the customer to use the booking form to keep all requests in one place. Reply in plain English. For pricing, refund, availability or scope questions that lack a confirmed answer, ask a founder before making a commitment. Use GradHarbour as the signature.
+With the company Gmail bridge on (`docs/CRM.md`, "Connect the company Gmail"):
+
+- a Google Calendar invite with a Google Meet link, sent by Google;
+- a confirmation email from gradharbour@gmail.com with the time, the Meet link and the private link;
+- a reminder 24 hours before calls booked more than 26 hours ahead;
+- an email for every move or cancel, and the calendar event moves or goes with it.
+
+Without the bridge, the page tells the guest their time is held. If the older `docs/booking-mail.gs` script runs, it sends a short receipt. The team confirms the call and sends the call link by email.
+
+## The private link
+
+Every booking has a private link, `https://gradharbour.com/book-call?manage=...`. The guest can move or cancel the call there until it starts. A move offers the same free times as a new booking. A cancel asks first and then frees the time. The link stays the same after a move. Treat it like a password: never post it anywhere public.
+
+## Daily routine
+
+1. Open Operations > Messages. New forms are at the top. With alerts on, each new form also arrives by email.
+2. Open a message to see everything about that person. Reply with a template in Gmail or WhatsApp, then mark the message Replied. With the bridge on, a reply sent from the company Gmail is marked by itself.
+3. To cancel a call for the guest, open its message and choose More, then Cancel call. With the bridge on, the guest gets an email with a link to book again. Without it, email the guest yourself.
+4. After each call, record Showed up or No-show under Growth > Funnel > Calls waiting for an outcome.
+5. Agree a time and time zone in writing before confirming anything booked by email. Keep CVs, identification and payment details out of the first messages.
+
+## Emails that come straight to the company inbox
+
+Reply from gradharbour@gmail.com and sign as GradHarbour. If the person wants to talk, send the booking link with the "Invite to book a call" template, so the call and the person's history land in Operations. For pricing, refund, availability or scope questions without a confirmed answer, ask a founder before making a commitment.
 
 ## Job application handoff
 
 Agree target locations, work eligibility, role titles and priorities. Collect a CV only through a permitted intake channel after the operator and privacy information are confirmed. Review the candidate's actual experience before tailoring a CV or LinkedIn draft. Have the candidate confirm each fact and approve the target role and final application. Use the employer's permitted submission route and record the role, date and submission evidence. Escalate eligibility questions and declarations to the candidate. Keep logins and passwords out of support messages.
 
-Public CV intake, email-thread automation and job submission are separate from booking receipts. They need the verified business and account setup, an agreed handling process, and service-specific permissions before activation.
+Public CV intake, email-thread automation and job submission are separate from bookings. They need the verified business and account setup, an agreed handling process, and service-specific permissions before activation.

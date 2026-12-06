@@ -68,10 +68,13 @@ export function showList(container, rows, empty) {
   container.replaceChildren(...(rows.length ? rows : [node('li', empty, 'empty')]));
 }
 
+// A YYYY-MM-DD day is the same day everywhere. A moment (a timestamp) shows the Irish day it happened on, so a message
+// sent at 00:30 Irish summer time (23:30 UTC the day before) shows the day the Operations date filters count it in.
 export function dateLabel(value) {
   if (!value) return '';
   const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? '' : date.toLocaleDateString('en-IE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const day = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  return Number.isNaN(date.valueOf()) ? '' : date.toLocaleDateString('en-IE', { day: 'numeric', month: 'short', year: 'numeric', timeZone: day ? 'UTC' : 'Europe/Dublin' });
 }
 
 export const applicationLabels = { submitted: 'Submitted', interview: 'Interview', offer: 'Offer', rejected: 'Unsuccessful', withdrawn: 'Withdrawn' };

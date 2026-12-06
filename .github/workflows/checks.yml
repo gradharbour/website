@@ -40,3 +40,4 @@ jobs:
           node server/check-static-assets.mjs
           node server/check-site-address.mjs
           node server/check-security.mjs
+          node server/check-crm.mjs

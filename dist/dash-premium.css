@@ -365,6 +365,8 @@ body.customer-page .c-tabs a { font-size: 13.5px; padding-inline: 14px; }
 .customer-page .c-icon-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 body.customer-page .c-user { border: 1px solid var(--p-glass-edge); padding-right: 14px; }
 body.customer-page .c-user .c-avatar { background: linear-gradient(150deg, color-mix(in srgb, var(--c-ico) 70%, #8fe3c6), var(--c-ico)); color: #fff; }
+/* In dark mode the avatar is pale mint, so white initials were unreadable (1.5:1). They take the dark page colour. */
+:root[data-theme="dark"] body.customer-page .c-user .c-avatar { color: var(--d-bg, #111816); }
 body.customer-page:not(.c-in) .c-icons { display: none; }
 @media (max-width: 1379px) { body.customer-page .c-user { padding-right: 10px; } }
 @media (max-width: 600px) {

@@ -1,0 +1,145 @@
+# Operations CRM
+
+Operations (https://gradharbour.com/staff) is the team's CRM. Every website form lands in one inbox with spam checks and the channel the person came from. Leads move on a board, calls book themselves with Google Meet, the team shares tasks, and the owner can export everything to Excel, CSV or a Google Sheet. The company Gmail sends the emails through a small Google Apps Script, the bridge, so no paid mail or calendar service is needed.
+
+The bridge is optional. Without it, Operations, the spam checks, the leads board, tasks and exports all work, and the website falls back to the older receipts in `docs/booking-mail.gs`. With it, booking emails, Meet links, reminders, form alerts, task emails, busy times, Gmail reply tracking and the Google Sheet switch on.
+
+## Views and who sees them
+
+The menu on the left opens with names or folds to icons; the choice is kept on each device. The server checks the role on every request, so a hidden button is never the only protection.
+
+| View | What it holds | Owner | Admin | Bookings |
+| --- | --- | --- | --- | --- |
+| Today | Numbers for the day, today's actions, who is behind, recent activity and bookings | Yes | Yes | No |
+| Pipeline | Applications across customers | Yes | Yes | No |
+| Customers | Customer progress and candidate records (profile, CV, job activity) | Yes | Yes | No |
+| Messages | Every website form, the person sheet, reply templates; the support inbox for owners and admins | Yes | Yes | Yes |
+| Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
+| Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No |
+| Team | Team access (owners only), Apply Desk agents, activity log | Yes | Yes | No |
+| Settings | Bridge status, alerts, booking hours, templates, social pages, task emails, Google Sheet, export | Yes | No | No |
+| Engine | Engine health (owners and admins) and the application service | Yes | Yes | Yes |
+
+Only an owner deletes tasks or projects, exports data or changes settings. Admins see every customer's profile, CVs and applications, so Operations asks before granting that role.
+
+## Messages
+
+Messages lists every website form, newest first: contact messages, written session requests, fit checks, CV checks, intro calls and 1-on-1 sessions.
+
+- Filters: dates, status (new, replied, closed), form type, spam and a search box. Each screen keeps its own choices on the device.
+- Dates: Today, Last 7 days, Last 30 days, This month, All time or Custom dates. Days are Irish days (Europe/Dublin). Messages, the leads board, the channel report and the export use the same filter.
+- A message nobody has answered for 2 days shows "Waiting" with the number of days. It turns red at 7 days.
+- Open a message to see the person sheet: one timeline for that email address (forms with their status, calls, the lead stage for owners and admins, and tasks), the reply templates, and one-click Gmail, WhatsApp, LinkedIn search and New task.
+- Gmail opens a draft in the company mailbox. WhatsApp opens a chat with the template text when the person gave a phone number. Mark the message Replied after sending. With the bridge on, a reply sent from the company Gmail marks the message Replied by itself within about five minutes.
+
+## Spam, bot and fake-email checks
+
+Every public form runs the same checks before it saves anything (`crmScreen` in `server/crm.mjs`). Names, languages and countries are never part of the check.
+
+Refused straight away, with a message the person can act on. Only a daily count is kept, shown at the top of Messages:
+
+- a misspelled email domain, such as `gmial.com` (the form suggests the right one);
+- a throwaway email address;
+- a domain that cannot receive email, when `GRADHARBOUR_EMAIL_DNS_CHECK` is `on` (set in `wrangler.jsonc`). The check asks Cloudflare's public DNS for the domain's mail records. If the look-up fails, the form goes through;
+- a bot that filled in the hidden field. It sees a normal "sent" message.
+
+Saved with a score. Each sign adds points, and the reasons are shown on the message:
+
+| Sign | Points |
+| --- | --- |
+| Sent within 2 seconds of opening the form | 5 |
+| Sent within 4 seconds, or with no record of opening the form | 2 |
+| 3 or more links | 4 |
+| 1 or 2 links | 1 |
+| A shortened link (bit.ly and similar) | 3 |
+| Spam words (SEO, casino, crypto, loans, "dear sir" and similar) | 2 each, at most 6 |
+| A link in the name | 3 |
+| The same text sent in the last day | 3 |
+
+Under 2 points is clean. 2 to 4 is possible spam: saved, marked for a check, and alerted unless the owner turns that off. 5 or more is spam: saved in the Spam view and never alerted or emailed. A call booking that scores as spam is refused instead, because it would take a real time: the page asks the person to email us, and it counts as a bot. Any message can be marked spam or not spam by hand. The contact and session forms carry a signed opening time, so the time check cannot be faked by the browser.
+
+## Where leads come from
+
+`dist/site-v3.js` keeps the campaign tags (`utm_source`, `utm_medium`, `utm_campaign`), the website that sent the person and the first page they saw, for as long as the browser tab is open. Every form sends them along. Nothing leaves the browser except with a form, and no cookies or third-party analytics are used.
+
+The server sorts each form into a channel: LinkedIn, Facebook, Instagram, YouTube, X, WhatsApp, TikTok, Reddit, search engine, email, paid ads, other website, or direct. A person who comes back by typing the address keeps the channel of their earlier form, as Google Analytics counts it.
+
+Growth > Tracked links builds a link for each social page with the right tags. Put it in a post, a bio or a message. Growth > Where leads come from counts forms by channel for the chosen dates.
+
+## Leads pipeline
+
+Fit check and CV check leads sit on a board: New, Contacted, Call booked, Customer and Closed. Drag a card to change its stage. Every open lead shows its next step. When a guest cancels their only booked call, the lead goes back to Contacted, unless the team already moved it on.
+
+## Tasks and projects
+
+Tasks sit on a board (To do, In progress, Waiting, Done) or in a list. Drag a card to change its status.
+
+- Filters: assigned to, due (overdue, today, the next 7 days, this month, no due date, or custom dates), project and search.
+- The task sheet edits the title, notes, project, assignee, due date, priority (Low, Normal, High, Urgent), status, a checklist, and the person it is about, and holds the comments.
+- Projects group tasks and show how far each one has got.
+- Owners and admins manage every task and project. Bookings teammates see their own tasks, add tasks for themselves and update them. Only an owner deletes.
+- With the bridge on, a teammate gets an email when someone gives them a task (Settings > Task emails).
+
+## Calls and the private link
+
+Intro calls are booked at https://gradharbour.com/book-call. Signed-in customers book 1-on-1 sessions from their dashboard. Both use the booking hours in Settings and one booking per time slot. `docs/BOOKINGS.md` describes the guest's side.
+
+After booking, the guest gets a private link, `/book-call?manage=<id>.<signature>`, on the confirmation page and in every email. It shows the call and lets them move or cancel it until the call starts. The link is signed with `GRADHARBOUR_CONTACT_KEY`, so nothing secret is stored and the link keeps working after a move.
+
+With the bridge on, each booking gets a Google Calendar event with a Meet link (Google invites the guest), a confirmation email with the time, the Meet link and the private link (with Calendar off, the email carries a calendar file instead), and a reminder 24 hours before calls booked more than 26 hours ahead. A move updates the event and emails the new time. A cancel, by the guest or by the team, removes the event and emails the guest a link to book again. Without the bridge, the booking page says the time is held and the team confirms by email.
+
+## Settings (owners)
+
+Each panel shows the setting in one line and folds its form away. The server checks every value again.
+
+| Panel | What it sets |
+| --- | --- |
+| Company Gmail bridge | Last check-in, Gmail sends left today, Google Calendar and Meet, busy times, emails and events waiting, sent in the last 7 days |
+| New form alerts | On or off, which forms, who gets them (empty means the owners), also alert for possible spam, most alerts in one day (40 by default) |
+| Call booking hours | Days, first call starts, last call ends by, call length, break between calls, shortest notice in hours, days offered to book, most new bookings in 24 hours, blocked dates, calendar events with Meet, the 24-hour reminder, hide times when the company calendar is busy |
+| Reply templates | Email and WhatsApp templates. `{first_name}`, `{name}`, `{email}`, `{booking_link}`, `{fit_check_link}`, `{site}` and the social pages are filled in when a teammate uses one |
+| Company social pages | LinkedIn, Facebook, Instagram, YouTube and X addresses, used for tracked links and templates |
+| Task emails and Google Sheet | Email a teammate when someone gives them a task; keep a Google Sheet of every form up to date |
+| Export data | One Excel workbook, or one sheet as CSV, for the chosen dates, with or without spam |
+
+## Exports and the Google Sheet
+
+The export has one sheet per form type (contact messages, session requests, fit checks, CV checks, intro calls, 1-on-1 sessions) and one for tasks, with labelled columns and Irish dates. The browser builds the Excel or CSV file; the server only sends the rows. Every export is recorded in the activity log with its row count and dates.
+
+When the owner turns the Google Sheet on, the bridge writes the same sheets, for the last 365 days and without spam, once an hour. It makes a spreadsheet called "GradHarbour CRM" in the company Google Drive. The synced tabs are rewritten each hour, so do not type in them; add your own tabs instead. To use an existing spreadsheet, put its ID in the Script property `SHEET_ID`.
+
+## Connect the company Gmail
+
+Do this once, after the release with migration `0021_operations_crm` is live. Work signed in as gradharbour@gmail.com, and keep the key out of chat, email and the repository.
+
+1. Make the key on your own computer. This prints 40 random characters:
+   `node -e "console.log(require('crypto').randomBytes(30).toString('base64url'))"`
+2. Open https://script.google.com/ and choose New project. Name it GradHarbour bridge. Use a new project: the older booking-mail script has names that would clash.
+3. Open Project Settings (the gear). Tick "Show appsscript.json manifest file in editor" and set the time zone to Dublin. In `appsscript.json` it reads `"timeZone": "Europe/Dublin"`.
+4. Replace everything in `Code.gs` with `docs/crm-bridge.gs` and save.
+5. Next to Services, choose the plus sign, add Google Calendar API and keep the identifier `Calendar`. Without it the bridge still sends emails, but calls get no Meet link and busy times are not read.
+6. In Project Settings, under Script properties, add `BRIDGE_KEY` with the key from step 1.
+7. Give the website the same key: `npx wrangler secret put GRADHARBOUR_BRIDGE_KEY`, then paste it.
+8. Back in the editor, choose `startBridge` in the function menu and select Run. Approve the access Google asks for while signed in as GradHarbour. Google may say it has not verified the app: it is your own script, so choose Advanced and continue. `startBridge` checks the account and the key, does one run, and starts a trigger every 5 minutes.
+9. In Operations > Settings, the bridge shows Connected with a recent last check-in. Book one call at /book-call with an inbox you control, check the confirmation, the Meet link and the calendar event, then cancel it with the private link.
+
+From step 7, website forms stop adding rows to the older `booking_mail` queue. Leave the old booking-mail trigger on for a day so anything queued before the switch still goes out. Then delete its `deliverBookingMail` trigger under Triggers, unless the application-service pilot still uses it (`docs/APPLICATION-SERVICE.md`).
+
+What the bridge does on each run:
+
+- Claims up to 6 emails and 4 calendar jobs. Each job has a 10-minute lease, and an email is sent at most once even if a run is cut short. A job that fails 5 times stops, and Settings counts it under failed this week.
+- Sends booking emails, form alerts and task emails from the company Gmail with the label `gh-automated`. A booking email waits up to 15 minutes for its calendar event, so it can carry the Meet link.
+- Every 15 minutes, sends the company calendar's busy times for the next 60 days. Booking hides those times when "Hide times when the company calendar is busy" is on.
+- Looks in Sent mail for the team's replies to people with open website messages from the last 14 days, and marks those messages Replied. Its own automatic emails never count.
+- Once an hour, updates the Google Sheet when it is on, and clears old entries from Script properties.
+
+To stop it, run `stopBridge`. The website keeps the jobs: emails wait up to 2 days, then count as failed in Settings. To run without the calendar, set the Script property `CALENDAR` to `off`. To change the key, set the new value in both places, then run `startBridge` again. Apps Script > Executions shows each run and any error; the key is never logged.
+
+Gmail limits how many emails a free account sends a day. The bridge reports what is left and Settings shows it. The website keeps 5 sends spare, and when fewer than 15 are left it drops form alerts and task emails so booking emails still go out.
+
+## Data and checks
+
+- Migration `0021_operations_crm` adds `crm_settings`, `crm_daily_counts`, `crm_jobs`, `staff_projects`, `staff_tasks` and `staff_task_comments`; spam, source and Gmail thread columns on `public_enquiries`; and phone, Meet link, calendar event, cancel and move columns on `intro_calls`. It only adds tables, columns and indexes.
+- Secrets: `GRADHARBOUR_BRIDGE_KEY` (32 or more characters) turns the bridge on. `GRADHARBOUR_CONTACT_KEY` signs the private links and form times.
+- Code: `server/crm.mjs` (settings, checks, channels, alerts, the person sheet, bridge routes), `server/crm-booking.mjs` (hours, busy times, the private link), `server/crm-tasks.mjs`, `server/crm-export.mjs`; screens in `dist/staff-crm*.js`, `dist/staff-tasks.js`, `dist/staff-settings.js` and `dist/staff-export.js`.
+- `node server/check-crm.mjs` tests the checks, roles, settings, bridge routes, bookings, tasks and exports.

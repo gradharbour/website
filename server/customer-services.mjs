@@ -128,10 +128,15 @@ async function bookSession(request, env, user) {
   const data = await readJson(request, 2048);
   const startsAt = field(data.startsAt, 'Session time', 30, true);
   const note = field(data.note, 'Note', 500);
-  if (!isBookableIntroCall(startsAt)) fail(422, 'Pick one of the offered times (Monday to Friday, 10:00 to 18:00 Irish time).');
+  const config = await crmBookingConfig(env);
+  if (!isBookableIntroCall(startsAt, new Date(), config)) fail(422, 'Pick one of the offered times (' + introCallHours(config) + ').');
   const at = now();
   if (await stmt(env.DB, "SELECT 1 FROM intro_calls WHERE candidate_id = ? AND kind = 'session' AND status = 'booked' AND starts_at > ?", user.id, at).first()) {
     fail(409, 'You already have a session booked. Reply to your confirmation email to move it.');
+  }
+  const start = Date.parse(startsAt);
+  if (introCallOverlaps(await crmBusy(env, config, start, start + config.minutes * 60000), start, start + config.minutes * 60000)) {
+    fail(409, 'That time has just been taken. Please pick another time.');
   }
   const profile = await getProfile(env.DB, user.id);
   const name = profile?.name || user.name || user.email;
@@ -140,18 +145,21 @@ async function bookSession(request, env, user) {
   const writes = [
     ensureCandidate(env.DB, user),
     stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name) VALUES (?, ?, ?, ?, ?)`, enquiryId, user.email,
-      ['Customer 1-on-1 session booked: ' + introCallLabel(startsAt) + ', 30 minutes', 'Customer: ' + user.email, note ? 'Note: ' + note : ''].filter(Boolean).join('\n'), at, name),
+      ['Customer 1-on-1 session booked: ' + introCallLabel(startsAt) + ', ' + config.minutes + ' minutes', 'Customer: ' + user.email, note ? 'Note: ' + note : ''].filter(Boolean).join('\n'), at, name),
     stmt(env.DB, `INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind, candidate_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'session', ?)`, callId, enquiryId, name, user.email, startsAt, INTRO_CALL_MINUTES, at, user.id),
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'session', ?)`, callId, enquiryId, name, user.email, startsAt, config.minutes, at, user.id),
   ];
-  if (bookingMailAddress(env)) writes.push(queueIntroCallEmail(env.DB, enquiryId, at, 'follow-up'));
+  if (bookingMailAddress(env) && !crmBridgeOn(env)) writes.push(queueIntroCallEmail(env.DB, enquiryId, at, 'follow-up'));
+  const alert = await crmAlertJob(env, 'session', enquiryId, at, 'clean');
+  if (alert) writes.push(alert);
+  writes.push(...await crmBookingJobs(env, callId, startsAt, at));
   try {
     await batch(env.DB, writes);
   } catch (error) {
     if (/UNIQUE/i.test(String(error?.message))) fail(409, 'That time has just been taken. Please pick another time.');
     throw error;
   }
-  return json({ booked: true, id: callId, startsAt, durationMin: INTRO_CALL_MINUTES }, 201);
+  return json({ booked: true, id: callId, startsAt, durationMin: config.minutes }, 201);
 }
 
 // Weekly summary: Monday 00:00 to Monday 00:00 UTC, matching the existing weekly report window.
@@ -246,8 +254,9 @@ async function founderProgress(db) {
 async function founderOverview(db) {
   const today = todayInDublin();
   const day = Date.parse(today + 'T00:00:00Z');
-  const since = (days) => new Date(day - days * 86400000).toISOString();
-  const sinceDay = (days) => since(days).slice(0, 10);
+  // Each window starts at Irish midnight, as the Operations date filters do (in Irish summer time, 23:00 UTC the day before).
+  const sinceDay = (days) => new Date(day - days * 86400000).toISOString().slice(0, 10);
+  const since = (days) => dublinToUtc(sinceDay(days), 0, 0).toISOString();
   const weekEnd = new Date(day + 8 * 86400000).toISOString();
   const [applied, outcomes, replies, customers, leads, calls, pipeline, bookings, weekly] = await Promise.all([
     stmt(db, `SELECT
@@ -259,7 +268,9 @@ async function founderOverview(db) {
         SUM(CASE WHEN first_offer_at >= ?1 THEN 1 ELSE 0 END) AS offers FROM applications`, since(29)).first(),
     stmt(db, "SELECT COUNT(DISTINCT work_id) AS total FROM job_mail_events WHERE category = 'recruiter-reply' AND received_at >= ?", since(29)).first(),
     stmt(db, 'SELECT COUNT(DISTINCT candidate_id) AS total FROM matches WHERE created_at >= ?', since(29)).first(),
-    stmt(db, 'SELECT COUNT(*) AS total FROM funnel_leads WHERE created_at >= ?', since(6)).first(),
+    // New leads leave out spam, as the leads board does (staffLeads in funnel.mjs).
+    stmt(db, `SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.created_at >= ?
+      AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')`, since(6)).first(),
     stmt(db, "SELECT COUNT(*) AS total FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at < ?",
       dublinToUtc(today, 0, 0).toISOString(), dublinToUtc(today, 23, 59).toISOString()).first(),
     all(stmt(db, `SELECT a.id, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,

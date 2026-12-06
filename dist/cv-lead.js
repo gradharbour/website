@@ -37,6 +37,7 @@
       const response = await fetch('/api/cv-check-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
         name, email, country: form.querySelector('input[name=country]:checked')?.value || 'IE', consent: true,
         marketingOptIn: form.elements.marketingOptIn.checked, score, fixes, website: form.elements.website.value,
+        ...(window.ghFormExtras ? window.ghFormExtras() : {}),
       }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || 'We could not send that. Please try again.');

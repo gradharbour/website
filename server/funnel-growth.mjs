@@ -26,8 +26,11 @@ async function recordFunnelEvent(request, env) {
 // The CV file never leaves the browser. Only the score and the generic fix list are sent, with the person's opt-in.
 async function saveCvCheckLead(request, env) {
   sameOrigin(request, 'Open the CV check on GradHarbour.');
-  const data = await readJson(request, 4096);
-  if (data.website) return json({ saved: true }, 201);
+  const data = await readJson(request, 6144);
+  if (data.website) {
+    await crmCountBlocked(env.DB, 'bot');
+    return json({ saved: true }, 201);
+  }
   const name = field(data.name, 'Your name', 100, true);
   if (name.length < 2) fail(422, 'Enter your name.');
   const email = cleanEmail(field(data.email, 'Email address', 254, true));
@@ -39,6 +42,7 @@ async function saveCvCheckLead(request, env) {
   if (!Number.isSafeInteger(cvScore) || cvScore < 0 || cvScore > 100) fail(422, 'Check your CV first.');
   if (!Array.isArray(data.fixes) || data.fixes.length > 12) fail(422, 'Check your CV first.');
   const fixes = data.fixes.map((fix) => field(fix, 'Fix', 200, true));
+  const screen = await crmScreen(env, { data, email, name });
   await limitPublicForm(request, env.DB, env.GRADHARBOUR_CONTACT_KEY, 'cv-check');
   const leadId = crypto.randomUUID();
   const enquiryId = crypto.randomUUID();
@@ -46,28 +50,35 @@ async function saveCvCheckLead(request, env) {
   const summary = ['CV check results requested (CV structure score ' + cvScore + ' of 100)', 'Name: ' + name,
     'Country: ' + FUNNEL_COUNTRIES.get(country), 'Please email the score and this fix list:', ...fixes.map((fix) => '- ' + fix)].join('\n');
   const writes = [
-    stmt(env.DB, 'INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name) VALUES (?, ?, ?, ?, ?)', enquiryId, email, summary, at, name),
+    stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name, spam_status, spam_reasons, source, source_detail)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, enquiryId, email, summary, at, name, screen.spamStatus, screen.spamReasons, screen.source, screen.sourceDetail),
     stmt(env.DB, `INSERT INTO funnel_leads (id, enquiry_id, name, email, country, visa_type, target_role, blocker, recommended_service, score,
       consent_version, marketing_opt_in, landing_page, created_at, updated_at, source, cv_score)
       VALUES (?, ?, ?, ?, ?, '', '', 'resume', 'cv', ?, ?, ?, '/', ?, ?, 'cv-check', ?)`,
     leadId, enquiryId, name, email, country, scoreFunnelLead({ visaType: '', targetRole: '' }), CV_LEAD_CONSENT_VERSION,
     data.marketingOptIn === true ? 1 : 0, at, at, cvScore),
   ];
-  if (bookingMailAddress(env)) writes.push(queueContactAcknowledgement(env.DB, enquiryId, at));
+  if (bookingMailAddress(env) && !crmBridgeOn(env) && screen.spamStatus !== 'spam') writes.push(queueContactAcknowledgement(env.DB, enquiryId, at));
+  const alert = await crmAlertJob(env, 'cv-check', enquiryId, at, screen.spamStatus);
+  if (alert) writes.push(alert);
   await batch(env.DB, writes);
   return json({ saved: true, leadId }, 201);
 }
 
-async function changeIntroCall(request, db, user, id) {
+async function changeIntroCall(request, env, user, id) {
+  const db = env.DB;
   const { status } = await readJson(request, 512);
   if (!INTRO_CALL_STATES.has(status) || status === 'booked') fail(422, 'Choose showed up, no-show or cancelled.');
   const at = now();
-  const call = await stmt(db, 'SELECT starts_at AS startsAt, lead_id AS leadId FROM intro_calls WHERE id = ?', id).first();
+  const call = await stmt(db, 'SELECT starts_at AS startsAt, lead_id AS leadId, status FROM intro_calls WHERE id = ?', id).first();
   if (!call) fail(404, 'This call was not found.');
   if (status !== 'cancelled' && call.startsAt > at) fail(409, 'You can record the outcome after the call starts.');
+  const cancelling = status === 'cancelled' && call.status === 'booked';
   await batch(db, [
-    stmt(db, 'UPDATE intro_calls SET status = ? WHERE id = ?', status, id),
+    stmt(db, `UPDATE intro_calls SET status = ?, cancelled_at = CASE WHEN ? THEN ? ELSE cancelled_at END,
+      cancelled_by = CASE WHEN ? THEN ? ELSE cancelled_by END WHERE id = ?`, status, cancelling ? 1 : 0, at, cancelling ? 1 : 0, user.email, id),
     auditStaff(db, user, 'Call outcome: ' + INTRO_CALL_STATES.get(status), id, at),
+    ...(cancelling ? [crmLeadAfterCancel(db, id, at), ...crmCancelJobs(env, id, at)] : []),
   ]);
   return json({ id, status });
 }
@@ -133,7 +144,7 @@ async function staffFunnelRoute(request, env, url, user) {
   const method = request.method;
   if (pathname === '/api/staff/funnel' && method === 'GET') return founderFunnel(env.DB);
   const call = pathname.match(/^\/api\/staff\/intro-calls\/([^/]+)$/);
-  if (call && method === 'PATCH') return changeIntroCall(request, env.DB, user, decodePath(call[1]));
+  if (call && method === 'PATCH') return changeIntroCall(request, env, user, decodePath(call[1]));
   const quote = pathname.match(/^\/api\/staff\/leads\/([^/]+)\/quote$/);
   if (quote && method === 'POST') return markQuoteSent(env.DB, user, decodePath(quote[1]));
   return null;

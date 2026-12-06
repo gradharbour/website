@@ -30,11 +30,12 @@ Secrets, set once with `npx wrangler secret put <NAME>`:
 | `GRADHARBOUR_OWNER_EMAIL` | Owner emails, separated by commas. |
 | `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_ID` | Google sign-in client ID. Its callback URL is `https://gradharbour.com/auth/google/callback`. When `GRADHARBOUR_ACCOUNT_ORIGIN` changes, add the new callback to the client before the deploy, or sign-in stops working. |
 | `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_SECRET` | Google sign-in client secret. |
-| `GRADHARBOUR_CONTACT_KEY` | 32 or more random characters. The public forms stay closed without it. |
+| `GRADHARBOUR_CONTACT_KEY` | 32 or more random characters. The public forms stay closed without it. It also signs the guests' private booking links, so changing it stops the old links. |
+| `GRADHARBOUR_BRIDGE_KEY` | 32 or more random characters, the same value as the Script property `BRIDGE_KEY` of the company Gmail bridge. Set it while setting up the bridge (`docs/CRM.md`, "Connect the company Gmail"): from then on, booking emails and form alerts wait for the bridge. |
 
 Rate limits (`ratelimits`) and Workers Logs (`observability`) are set in `wrangler.jsonc`. `docs/SECURITY.md` lists every protection and the Cloudflare settings only the owner can change.
 
-Mail, Gmail and background-service keys are listed in `docs/OPERATIONS.md` and `docs/APPLICATION-SERVICE.md`. Add them when those features are turned on. `GRADHARBOUR_ACCOUNT_SIGN_IN` must stay `google` on Cloudflare: it is the only sign-in this host can check.
+Mail, Gmail and background-service keys are listed in `docs/CRM.md` and `docs/APPLICATION-SERVICE.md`. Add them when those features are turned on. `GRADHARBOUR_ACCOUNT_SIGN_IN` must stay `google` on Cloudflare: it is the only sign-in this host can check.
 
 ## Moving to another host
 

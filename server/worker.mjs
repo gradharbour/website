@@ -54,6 +54,8 @@ async function api(request, env, url) {
   if (!['GET', 'HEAD'].includes(request.method)) checkOrigin(request);
   if (pathname === '/api/site-info' && request.method === 'GET') return json(siteSettings(env));
   if (['/api/booking-mail/claim','/api/booking-mail/sent','/api/booking-mail/pilot-claim','/api/booking-mail/pilot-sent'].includes(pathname)) return bookingMailRoute(request,env,url);
+  // The company Gmail bridge (docs/crm-bridge.gs) signs each call with GRADHARBOUR_BRIDGE_KEY.
+  if (pathname.startsWith('/api/bridge/')) return crmBridgeRoute(request, env, url);
   // Website forms: each accepted submission gets an activity row (no form content is copied into the log).
   const visitor = async (pending) => {
     const response = await pending;
@@ -66,6 +68,8 @@ async function api(request, env, url) {
   if (pathname === '/api/cv-check-lead') return visitor(saveCvCheckLead(request, env));
   if (pathname === '/api/funnel-event') return recordFunnelEvent(request, env);
   if (pathname === '/api/intro-call/slots') return introCallSlots(request, env);
+  // The guest's private link to move or cancel a booked call (crm-booking.mjs).
+  if (pathname === '/api/intro-call/manage') return request.method === 'GET' ? crmManageRoute(request, env, url) : visitor(crmManageRoute(request, env, url));
   if (pathname === '/api/intro-call') return visitor(bookIntroCall(request, env));
   if (pathname === '/api/background/health') return pilotHealthRoute(request,env);
   if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
@@ -87,7 +91,7 @@ async function api(request, env, url) {
     if (!role) fail(403, 'Staff access is required.');
     const need = staffNeed(pathname, request.method);
     if (!roleCan(role).includes(need)) {
-      fail(403, ['team', 'delete', 'service-control'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
+      fail(403, ['team', 'delete', 'service-control', 'settings', 'export'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
     }
     const response = pathname === '/api/staff/application-service' && request.method === 'GET' ? await serviceOperations(env, user, role)
       : pathname === '/api/staff/application-service/deletion' ? await serviceApproveDeletion(request, env, user)
@@ -241,7 +245,7 @@ export function createWorker(assets) {
         const range = requestedRange(request);
         if (range) return rangeResponse(body, range, fileHeaders);
       } else if (enquiryPage && request.method === 'GET') {
-        body = renderPublicEnquiryPage(body, url.searchParams.get('service'));
+        body = await crmStampForm(env, renderPublicEnquiryPage(body, url.searchParams.get('service')));
       }
       return new Response(request.method === 'HEAD' ? null : body, { status: found ? 200 : 404, headers: fileHeaders });
     },

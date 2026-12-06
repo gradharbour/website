@@ -1,0 +1,190 @@
+/* Operations CRM (docs/CRM.md): Messages, the leads and task boards, the person sheet, Tasks and Settings.
+   Every colour comes from the dashboard tokens, so light and dark mode both follow the theme.
+   Status is colour: blue new or open, amber waiting or in progress, green done or won, red late, grey closed. */
+
+/* ---------- Layout ---------- */
+/* Lists and boards take the whole row of their view. Settings panels sit in the view's own grid. */
+body.staff-page :is(#enquiries, #leads, #task-work, #projects) { grid-column: 1 / -1; }
+body.staff-page #settings-root { display: contents; }
+
+/* ---------- Filters ---------- */
+body.staff-page .crm-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; margin: 6px 0 10px; }
+body.staff-page .crm-toolbar > label { display: grid; gap: 4px; margin: 0; font-size: 13px; font-weight: 650; color: var(--d-ink-2); }
+body.staff-page .crm-toolbar > label[hidden] { display: none; }
+body.staff-page .crm-toolbar .crm-grow { flex: 1 1 220px; }
+body.staff-page .crm-toolbar .crm-grow input { width: 100%; }
+body.staff-page :is(.crm-toolbar, .crm-dates, .crm-inline) :is(select, input:not([type="checkbox"])) {
+  min-width: 0; min-height: 40px; margin: 0; padding: 7px 10px; border: 1px solid var(--control-line); border-radius: 8px;
+  background: var(--canvas); color: var(--ink); font-family: inherit; font-size: 14px; font-weight: 500; line-height: 1.3;
+}
+body.staff-page .crm-dates { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: end; gap: 4px 8px; }
+body.staff-page .crm-dates > label { grid-column: 1 / -1; margin: 0; font-size: 13px; font-weight: 650; color: var(--d-ink-2); }
+body.staff-page .crm-custom { display: inline-flex; flex-wrap: wrap; gap: 8px; }
+body.staff-page .crm-custom[hidden] { display: none; }
+body.staff-page .crm-custom > label { display: grid; gap: 2px; margin: 0; font-size: 12px; font-weight: 600; color: var(--d-ink-2); }
+body.staff-page .crm-counts { margin: 0 0 8px; color: var(--d-ink-2); font-size: 14px; }
+body.staff-page .crm-counts:empty { display: none; }
+body.staff-page .crm-link {
+  min-height: 24px; padding: 0; border: 0; background: none; color: var(--action); font: inherit;
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+body.staff-page :is(.crm-link, .crm-x, .crm-seg button, .crm-card, .crm-project):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* The copy fallback's text box (staff-crm-kit.js copy): present for a moment, never seen. */
+.crm-copy-buffer { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
+/* ---------- Message rows ---------- */
+body.staff-page .crm-msg-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+body.staff-page .crm-msg-head > :is(h3, h4) { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+body.staff-page .crm-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0; list-style: none; }
+body.staff-page .crm-chips:empty { display: none; }
+body.staff-page :is(.portal-list, .d-sheet, .portal-panel) .crm-meta { margin: 4px 0 6px; color: var(--d-ink-2); font-size: 13px; white-space: normal; }
+body.staff-page .crm-why { margin: 4px 0 8px; padding: 6px 10px; border-radius: 8px; background: var(--d-warn-soft); color: var(--ink); font-size: 13px; white-space: normal; }
+body.staff-page .crm-msg.is-spam { padding-left: 12px; box-shadow: inset 3px 0 var(--d-bad); }
+body.staff-page .crm-msg .portal-actions > [hidden] { display: none; }
+body.staff-page .crm-more[aria-expanded="true"] { background: var(--hover-surface); }
+body.staff-page .crm-msg.is-spam .crm-why { background: var(--d-bad-soft); }
+body.staff-page .crm-msg .portal-actions { margin-top: 6px; }
+
+/* ---------- Boards: leads by stage, tasks by status ---------- */
+body.staff-page .crm-board {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(232px, 1fr); gap: 10px; margin: 4px 0 8px;
+  padding-bottom: 6px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity;
+}
+body.staff-page .crm-board[hidden] { display: none; }
+body.staff-page .crm-col {
+  display: flex; flex-direction: column; min-width: 0; padding: 8px; border: 1px solid var(--d-line); border-radius: 12px;
+  background: var(--d-bg); scroll-snap-align: start;
+}
+body.staff-page .crm-col > h3 { display: flex; align-items: center; gap: 8px; margin: 2px 4px 8px; font-size: 14px; }
+body.staff-page .crm-col > h3::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--d-info); }
+body.staff-page .crm-col:is([data-stage="call_booked"], [data-stage="doing"]) > h3::before { background: var(--d-warn); }
+body.staff-page .crm-col:is([data-stage="converted"], [data-stage="done"]) > h3::before { background: var(--d-good); }
+body.staff-page .crm-col:is([data-stage="closed"], [data-stage="waiting"]) > h3::before { background: transparent; border: 1.5px solid var(--d-ink-2); }
+body.staff-page .crm-col-count {
+  min-width: 22px; margin-left: auto; padding: 0 7px; border-radius: 999px; background: var(--d-neutral-soft); color: var(--d-ink-2);
+  font-size: 12px; line-height: 20px; text-align: center;
+}
+body.staff-page .crm-cards {
+  display: grid; flex: 1; align-content: start; gap: 8px; min-height: 72px; margin: 0; padding: 2px; list-style: none; border-radius: 10px;
+  transition: background-color .15s;
+}
+body.staff-page .crm-cards.is-over { background: var(--d-info-soft); outline: 2px dashed var(--d-info); outline-offset: -2px; }
+body.staff-page .crm-card {
+  padding: 10px 12px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-card, var(--surface));
+  box-shadow: 0 1px 2px rgb(0 0 0 / .05); cursor: grab; overflow-wrap: anywhere;
+}
+body.staff-page .crm-card:hover { border-color: var(--control-line); }
+body.staff-page .crm-card.is-dragging { opacity: .55; cursor: grabbing; }
+body.staff-page .crm-card.is-late { box-shadow: inset 3px 0 var(--d-bad), 0 1px 2px rgb(0 0 0 / .05); }
+body.staff-page .crm-card > h4 { margin: 0 0 2px; font-size: 15px; }
+body.staff-page .crm-card .crm-meta { margin: 0 0 6px; }
+body.staff-page .crm-card .d-chip { white-space: normal; }
+body.staff-page .crm-none { padding: 10px; color: var(--d-ink-2); font-size: 13px; }
+body.staff-page .crm-cards > .crm-none { text-align: center; }
+
+/* ---------- The person sheet ---------- */
+body.staff-page .crm-person { display: grid; gap: 10px; }
+body.staff-page .crm-person > h3 { margin: 6px 0 0; }
+body.staff-page .crm-quick { flex-wrap: wrap; }
+body.staff-page .crm-templates .portal-form { display: grid; gap: 8px; }
+body.staff-page .crm-timeline { margin: 0; padding: 0; list-style: none; }
+body.staff-page .crm-timeline > li { position: relative; padding: 0 0 14px 22px; }
+body.staff-page .crm-timeline > li::before {
+  content: ""; position: absolute; top: 6px; left: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--d-info);
+}
+body.staff-page .crm-timeline > li::after { content: ""; position: absolute; top: 19px; bottom: 2px; left: 8px; width: 1px; background: var(--d-line); }
+body.staff-page .crm-timeline > li:last-child::after { display: none; }
+body.staff-page .crm-timeline > li[data-type="call"]::before { background: var(--d-warn); }
+body.staff-page .crm-timeline > li[data-type="lead"]::before { background: var(--d-good); }
+body.staff-page .crm-timeline > li[data-type="task"]::before { background: transparent; border: 1.5px solid var(--d-ink-2); }
+body.staff-page .crm-timeline p { margin: 2px 0; }
+body.staff-page .crm-timeline .portal-actions { margin-top: 6px; }
+
+/* ---------- Tasks ---------- */
+body.staff-page .crm-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
+body.staff-page .crm-seg { display: inline-flex; gap: 2px; margin: 0; padding: 3px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-bg); }
+body.staff-page .crm-seg button {
+  min-height: 34px; padding: 4px 14px; border: 0; border-radius: 8px; background: none; color: var(--d-ink-2); font: inherit; font-weight: 650; cursor: pointer;
+}
+body.staff-page .crm-seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .1); }
+body.staff-page #task-rows tr[role="button"] { cursor: pointer; }
+body.staff-page #task-rows tr[role="button"]:hover { background: var(--hover-surface); }
+body.staff-page #task-rows tr.is-late > th { box-shadow: inset 3px 0 var(--d-bad); }
+body.staff-page .crm-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+body.staff-page .crm-project { padding: 12px; border: 1px solid var(--d-line); border-radius: 12px; background: var(--d-card, var(--surface)); cursor: pointer; }
+body.staff-page .crm-project:hover { border-color: var(--control-line); }
+body.staff-page .crm-project h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+body.staff-page .crm-project progress {
+  display: block; width: 100%; height: 8px; margin: 10px 0 4px; border: 0; border-radius: 999px; background: var(--d-neutral-soft);
+  appearance: none; overflow: hidden;
+}
+body.staff-page .crm-project progress::-webkit-progress-bar { border-radius: 999px; background: var(--d-neutral-soft); }
+body.staff-page .crm-project progress::-webkit-progress-value { border-radius: 999px; background: var(--d-good); }
+body.staff-page .crm-project progress::-moz-progress-bar { border-radius: 999px; background: var(--d-good); }
+body.staff-page .crm-project.is-done h3 { color: var(--d-ink-2); }
+
+/* Task sheet: checklist, inline add rows and comments. */
+body.staff-page .crm-task-form { display: grid; gap: 10px; }
+body.staff-page .crm-fieldset { display: grid; gap: 6px; min-width: 0; margin: 0; padding: 10px 12px; border: 1px solid var(--d-line); border-radius: 10px; }
+body.staff-page .crm-fieldset > legend { padding: 0 4px; font-size: .92rem; font-weight: 650; }
+body.staff-page .crm-fieldset.crm-inline { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+body.staff-page .crm-fieldset.crm-inline > legend { float: left; width: 100%; }
+body.staff-page .crm-check { display: flex; align-items: center; gap: 10px; min-height: 36px; margin: 0; font-weight: 500; }
+body.staff-page .crm-check input[type="checkbox"] { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--action); }
+body.staff-page .crm-checklist { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+body.staff-page .crm-checklist > li { display: flex; align-items: center; gap: 4px; }
+body.staff-page .crm-checklist > li.is-done .crm-check span { color: var(--d-ink-2); text-decoration: line-through; }
+body.staff-page .crm-inline { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+body.staff-page .crm-inline > :is(input, label):first-child { flex: 1 1 200px; }
+body.staff-page .crm-comments { display: grid; gap: 10px; margin: 0 0 10px; padding: 0; list-style: none; }
+body.staff-page .crm-comments > li:not(.crm-none) { padding: 8px 10px; border-radius: 10px; background: var(--d-bg); }
+body.staff-page .crm-comments p { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+body.staff-page .crm-comments-box { margin-top: 14px; }
+
+/* ---------- Settings ---------- */
+body.staff-page .crm-summary { margin: 0 0 6px; color: var(--ink); font-weight: 600; }
+body.staff-page .crm-setting .portal-form { display: grid; gap: 10px; }
+/* Two fields side by side line up at the top, even when only one has a hint under it. */
+body.staff-page :is(.crm-setting, .crm-task-form) .fields-2 { align-items: start; }
+body.staff-page .crm-blocked > li { gap: 4px; padding-right: 4px; }
+body.staff-page .crm-blocked > li.crm-none { padding: 4px 0; background: none; }
+body.staff-page .crm-x {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
+  background: none; color: inherit; font: inherit; font-size: 16px; line-height: 1; cursor: pointer;
+}
+body.staff-page .crm-x:hover { background: var(--d-neutral-soft); }
+body.staff-page .crm-template { padding: 8px 12px; border: 1px solid var(--d-line); border-radius: 10px; }
+body.staff-page .crm-template[open] { display: grid; gap: 8px; }
+body.staff-page .crm-template-list { display: grid; gap: 8px; }
+body.staff-page .crm-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; }
+body.staff-page .crm-pages[hidden] { display: none; }
+body.staff-page #utm-link { flex: 1 1 260px; font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; }
+
+/* ---------- Phones ---------- */
+@media (max-width: 720px) {
+  /* Phones: filters two to a row (search and a custom date range take a whole row), so messages start sooner. */
+  body.staff-page .crm-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  body.staff-page .crm-toolbar > :is(.crm-grow, .crm-dates:has(.crm-custom:not([hidden]))) { grid-column: 1 / -1; }
+  body.staff-page .crm-toolbar :is(select, input), body.staff-page .crm-dates select { width: 100%; }
+  body.staff-page .crm-dates { grid-template-columns: minmax(0, 1fr); }
+  /* A panel's intro uses the whole width under its title and button, instead of a narrow column beside the button. */
+  body.staff-page .customer-content .portal-panel:has(> h2 + p + .button) > h2 + p { grid-column: 1 / -1; }
+  body.staff-page .customer-content .portal-panel:has(> h2 + p + .button) > h2 + p + .button { grid-row: 1; align-self: center; }
+  body.staff-page .crm-board { grid-auto-columns: minmax(78%, 1fr); }
+  body.staff-page .crm-msg-head { align-items: start; }
+  /* The task list: each row becomes a small card (title on top, then labelled facts two to a row) instead of a
+     six-column table squeezed into a phone. The column headings stay for screen readers only. */
+  body.staff-page #task-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  body.staff-page #task-table :is(table, tbody) { display: block; }
+  body.staff-page #task-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; padding: 12px 14px; }
+  body.staff-page #task-table tr > * { display: block; padding: 0; border: 0; }
+  body.staff-page #task-table tr > th, body.staff-page #task-table td[colspan] { grid-column: 1 / -1; }
+  body.staff-page #task-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; color: var(--d-ink-2); font-size: 12px; font-weight: 500; }
+  body.staff-page #task-table td[data-label]:empty { display: none; }
+  body.staff-page #task-table tbody > tr + tr { border-top: 1px solid var(--d-line); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.staff-page .crm-cards { transition: none; }
+  body.staff-page .crm-board { scroll-snap-type: none; }
+}
