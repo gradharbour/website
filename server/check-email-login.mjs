@@ -160,7 +160,7 @@ assert.equal(sql.prepare('SELECT tries FROM account_email_codes').get().tries, 1
 // The right code (spaces are fine) signs in once, opens a 12-hour session and logs the sign-in as email.
 response = await call('/auth/email/finish', { data: { code: ' ' + first.code.slice(0, 3) + ' ' + first.code.slice(3) + ' ' }, cookie: first.cookie });
 assert.equal(response.status, 200);
-assert.deepEqual(await response.json(), { signedIn: true, redirect: '/dashboard.html#profile' });
+assert.deepEqual(await response.json(), { signedIn: true, redirect: '/dashboard#profile' });
 const session = setCookie(response, '__Host-gh_session');
 assert.match(session, /^__Host-gh_session=[\w-]{43}; Path=\/; Max-Age=43200; Secure; HttpOnly; SameSite=Lax$/);
 assert.match(setCookie(response, '__Host-gh_email'), /^__Host-gh_email=; Path=\/; Max-Age=0;/);
@@ -171,7 +171,7 @@ assert.equal(customer.email, 'aoife.test@example.com');
 assert.equal(customer.isStaff, false);
 assert(logged('aoife.test@example.com', 'Signed in', 'email'));
 assert.equal((await call('/auth/email/finish', { data: { code: first.code }, cookie: first.cookie })).status, 400, 'a code works once');
-const dashboard = await worker.fetch(new Request(origin + '/dashboard.html', { headers: { cookie: pair(session) } }), env);
+const dashboard = await worker.fetch(new Request(origin + '/dashboard', { headers: { cookie: pair(session) } }), env);
 assert.equal(dashboard.status, 200);
 response = await worker.fetch(new Request(origin + '/api/auth/sign-out', { method: 'POST', headers: { origin, cookie: pair(session) } }), env);
 assert.equal(response.status, 303);
@@ -265,7 +265,7 @@ assert.match(issue, /That code is not right\. Check the email and try again\./);
 assert.match(issue, /href="\/login#code"/);
 response = await call('/auth/email/finish', { form: { code: formCode }, cookie: formCookie, json: false });
 assert.equal(response.status, 303);
-assert.equal(response.headers.get('location'), origin + '/dashboard.html#profile');
+assert.equal(response.headers.get('location'), origin + '/dashboard#profile');
 assert.equal((await sessionUser(setCookie(response, '__Host-gh_session'))).email, 'form.test@example.com');
 response = await call('/auth/email/start', { form: { email: 'nope' }, json: false });
 assert.equal(response.status, 422);

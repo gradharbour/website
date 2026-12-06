@@ -114,7 +114,7 @@
     try {
       const body = await post(finish, { code: digits });
       saved.set('');
-      location.assign(body.redirect || '/dashboard.html');
+      location.assign(body.redirect || '/dashboard');
     } catch (error) {
       say(finishError, error.message);
       setBusy(finish, false);
