@@ -527,11 +527,13 @@ function bookingsCard(overview) {
 }
 
 function bookingSheet(item, kind) {
+  // Everything the person gave when booking. Answers they left empty are not shown.
+  const facts = [['When', fmtTime(item.startsAt) + ' Irish time'], ['Length', (item.durationMin || 30) + ' minutes'], ['Status', item.status.replace('_', ' ')],
+    ['Email', item.email], ['Phone', item.phone],
+    item.kind === 'session' ? null : ['Fit check', item.leadScore == null ? 'None on file' : 'Score ' + item.leadScore + ' of 100' + (item.leadRole ? ' · ' + item.leadRole : '')],
+    ['Note', item.note], ['Booked', item.createdAt ? fmtTime(item.createdAt) : '']].filter((fact) => fact && fact[1]);
   openSheet({ kicker: kind, title: item.name || item.email || 'Booking', body: [
-    el('ul', { class: 'd-health' },
-      el('li', {}, el('span', { text: 'When' }), el('b', { text: fmtTime(item.startsAt) + ' Irish time' })),
-      el('li', {}, el('span', { text: 'Status' }), el('b', { text: item.status.replace('_', ' ') })),
-      item.email ? el('li', {}, el('span', { text: 'Email' }), el('b', { text: item.email })) : null),
+    el('ul', { class: 'd-health s-booking' }, facts.map(([label, value]) => el('li', {}, el('span', { text: label }), el('b', { text: value })))),
     el('div', { class: 'd-actions', style: { 'margin-top': '12px' } },
       item.email ? el('a', { class: 'button secondary compact', href: 'mailto:' + item.email, text: 'Email' }) : null,
       el('button', { class: 'button secondary compact', type: 'button', text: item.kind === 'session' ? 'Go to bookings' : 'Go to leads', onclick: () => { closeSheet(); goTo(item.kind === 'session' ? 'bookings' : 'leads'); } })),

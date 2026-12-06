@@ -98,14 +98,23 @@ async function listEnquiries(db, query) {
   if ((afterDate !== null || afterId !== null) &&
       (!afterDate || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(afterDate) ||
        !afterId || !/^[0-9a-f-]{36}$/i.test(afterId))) fail(422, 'Choose a valid message page.');
-  const rows = await all(stmt(db, `SELECT id, reply_email AS email, message, created_at AS createdAt, workflow_status AS status, replied_by AS repliedBy, replied_at AS repliedAt,
-    (SELECT thread_id FROM booking_mail b WHERE b.enquiry_id=public_enquiries.id AND b.kind='customer') AS replyThread
+  // Each message also carries its form's own answers (fit check, CV check or booking), so Operations can label them.
+  const [rows, waiting] = await Promise.all([all(stmt(db, `SELECT id, reply_email AS email, message, created_at AS createdAt, workflow_status AS status, replied_by AS repliedBy, replied_at AS repliedAt,
+    customer_name AS name,
+    (SELECT thread_id FROM booking_mail b WHERE b.enquiry_id=public_enquiries.id AND b.kind='customer') AS replyThread,
+    (SELECT json_object('source', l.source, 'phone', l.phone, 'country', l.country, 'visaType', l.visa_type, 'permissionEnd', l.permission_end,
+      'graduationDate', l.graduation_date, 'targetRole', l.target_role, 'blocker', l.blocker, 'service', l.recommended_service, 'score', l.score,
+      'cvScore', l.cv_score, 'marketingOptIn', l.marketing_opt_in, 'utmSource', l.utm_source, 'utmMedium', l.utm_medium, 'utmCampaign', l.utm_campaign)
+      FROM funnel_leads l WHERE l.enquiry_id = public_enquiries.id LIMIT 1) AS leadJson,
+    (SELECT json_object('kind', c.kind, 'startsAt', c.starts_at, 'minutes', c.duration_min, 'status', c.status, 'leadScore', f.score, 'leadRole', f.target_role)
+      FROM intro_calls c LEFT JOIN funnel_leads f ON f.id = ${FORM_BOOKING_FIT_CHECK} WHERE c.enquiry_id = public_enquiries.id LIMIT 1) AS callJson
     FROM public_enquiries WHERE (? = 'all' OR workflow_status = ?)
     AND (? IS NULL OR created_at < ? OR (created_at = ? AND id > ?))
-    ORDER BY created_at DESC, id LIMIT ?`, state, state, afterDate, afterDate, afterDate, afterId, ENQUIRY_PAGE_SIZE + 1));
-  const enquiries = rows.slice(0, ENQUIRY_PAGE_SIZE);
+    ORDER BY created_at DESC, id LIMIT ?`, state, state, afterDate, afterDate, afterDate, afterId, ENQUIRY_PAGE_SIZE + 1)),
+  stmt(db, "SELECT COUNT(*) AS total FROM public_enquiries WHERE workflow_status = 'new'").first()]);
+  const enquiries = rows.slice(0, ENQUIRY_PAGE_SIZE).map(({ leadJson, callJson, ...row }) => ({ ...row, details: enquiryDetails({ ...row, leadJson, callJson }) }));
   const last = enquiries.at(-1);
-  return json({ enquiries, next: rows.length > ENQUIRY_PAGE_SIZE ? { before: last.createdAt, after: last.id } : null });
+  return json({ enquiries, waiting: waiting?.total || 0, next: rows.length > ENQUIRY_PAGE_SIZE ? { before: last.createdAt, after: last.id } : null });
 }
 
 async function changeEnquiryState(request, db, user, id) {
@@ -153,8 +162,15 @@ async function staffCandidates(db, query) {
 async function staffCandidate(db, id) {
   const candidate = await stmt(db, STAFF_CANDIDATE_QUERY + ' WHERE c.id = ?', id).first();
   if (!candidate) fail(404, 'This candidate was not found.');
-  const preferences = await getSearchPreferences(db, id);
-  return json({ candidate: { ...staffCandidateRecord(candidate), preferences } });
+  const [preferences, service, draft] = await Promise.all([getSearchPreferences(db, id),
+    stmt(db, 'SELECT mode, profile_json AS profile, updated_at AS updatedAt FROM application_permissions WHERE candidate_id = ?', id).first(),
+    stmt(db, 'SELECT profile_json AS profile, updated_at AS updatedAt FROM onboarding_drafts WHERE candidate_id = ?', id).first()]);
+  // The application service answers: the saved permission, or the unfinished draft when the service was never switched on.
+  const saved = service || draft;
+  return json({ candidate: { ...staffCandidateRecord(candidate), preferences, service: saved ? {
+    status: service ? FORM_SERVICE_MODES.get(service.mode) || service.mode : 'Draft, not switched on',
+    updatedAt: saved.updatedAt, answers: serviceAnswers(JSON.parse(saved.profile || '{}')),
+  } : null } });
 }
 
 async function addMatch(request, db, user) {
