@@ -268,8 +268,10 @@ async function founderOverview(db) {
           ORDER BY l.created_at DESC LIMIT 1) AS phone
         FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
         LEFT JOIN candidate_profiles p ON p.candidate_id = c.id ORDER BY a.updated_at DESC LIMIT 200`)),
-    all(stmt(db, `SELECT id, kind, name, email, starts_at AS startsAt, status FROM intro_calls
-        WHERE starts_at >= ? AND starts_at < ? ORDER BY starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd)),
+    all(stmt(db, `SELECT c.id, c.kind, c.name, c.email, c.starts_at AS startsAt, c.status, c.duration_min AS durationMin, c.created_at AS createdAt,
+        l.score AS leadScore, l.target_role AS leadRole, l.phone, e.message
+        FROM intro_calls c LEFT JOIN funnel_leads l ON l.id = ${FORM_BOOKING_FIT_CHECK} LEFT JOIN public_enquiries e ON e.id = c.enquiry_id
+        WHERE c.starts_at >= ? AND c.starts_at < ? ORDER BY c.starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd)),
     stmt(db, "SELECT MAX(sent_at) AS lastSent, SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending FROM service_mail WHERE kind LIKE 'week%'").first(),
   ]);
   const month = applied?.month || 0;
@@ -288,7 +290,7 @@ async function founderOverview(db) {
       callsToday: calls?.total || 0,
     },
     pipeline,
-    bookings,
+    bookings: bookings.map(({ message, ...booking }) => ({ ...booking, note: bookingNote(message) })),
     weekly: { lastSent: weekly?.lastSent || null, pending: weekly?.pending || 0 },
   });
 }

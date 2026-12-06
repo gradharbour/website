@@ -28,6 +28,7 @@ jobs:
           node --check dist/server/index.js
           node server/check-application-service.mjs
           node server/check-funnel.mjs
+          node server/check-form-details.mjs
           node server/check-customer-services.mjs
           node server/check-funnel-growth.mjs
           node server/check-command-centre.mjs

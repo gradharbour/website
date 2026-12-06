@@ -269,8 +269,9 @@ async function bookIntroCall(request, env) {
   const recent = await stmt(env.DB, 'SELECT COUNT(*) AS n FROM intro_calls WHERE created_at >= ?',
     new Date(Date.now() - 86400000).toISOString()).first();
   if (recent.n >= INTRO_CALL_DAILY_CAP) fail(429, 'Online booking is paused for today. Please email us and we will find a time.');
+  // The fit check this booking came from. Without that reference: the person's newest fit check, else their newest CV check.
   const lead = (leadInput ? await stmt(env.DB, 'SELECT id FROM funnel_leads WHERE id = ? AND email = ?', leadInput, email).first() : null)
-    || await stmt(env.DB, 'SELECT id FROM funnel_leads WHERE email = ? ORDER BY created_at DESC LIMIT 1', email).first();
+    || await stmt(env.DB, "SELECT id FROM funnel_leads WHERE email = ? ORDER BY source = 'fit-check' DESC, created_at DESC LIMIT 1", email).first();
 
   const callId = crypto.randomUUID();
   const enquiryId = crypto.randomUUID();
@@ -306,9 +307,12 @@ async function staffLeads(db, query) {
       l.utm_source AS utmSource, l.utm_medium AS utmMedium, l.utm_campaign AS utmCampaign, l.landing_page AS landingPage,
       l.status, l.created_at AS createdAt, l.source, l.cv_score AS cvScore, l.quote_sent_at AS quoteSentAt,
       (SELECT starts_at FROM intro_calls c WHERE c.lead_id = l.id AND c.status = 'booked' ORDER BY starts_at LIMIT 1) AS callAt,
-      (SELECT id || ' ' || status || ' ' || starts_at FROM intro_calls c WHERE c.lead_id = l.id ORDER BY starts_at DESC LIMIT 1) AS lastCall
+      (SELECT id || ' ' || status || ' ' || starts_at FROM intro_calls c WHERE c.lead_id = l.id ORDER BY starts_at DESC LIMIT 1) AS lastCall,
+      (SELECT message FROM public_enquiries e WHERE e.id = l.enquiry_id AND l.source = 'cv-check') AS message
     FROM funnel_leads l ORDER BY l.created_at DESC, l.id LIMIT ? OFFSET ?`, size + 1, offset));
-  return json({ leads: rows.slice(0, size), nextOffset: rows.length > size ? offset + size : null });
+  // A CV check lead also gets the fix list the person asked us to email.
+  const leads = rows.slice(0, size).map(({ message, ...lead }) => (lead.source === 'cv-check' ? { ...lead, fixes: cvFixes(message) } : lead));
+  return json({ leads, nextOffset: rows.length > size ? offset + size : null });
 }
 
 async function changeLeadStatus(request, db, user, id) {

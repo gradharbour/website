@@ -13,6 +13,34 @@ let can = new Set();
 const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', bookings: 'Bookings' };
 let latestRequest = 0;
 
+// Form answers as one labelled grid. Long answers take a full row; very long ones open on request.
+function answerList(fields, { list = [], listLabel = '', text = '' } = {}) {
+  const facts = node('dl', null, 's-facts');
+  const add = (label, value) => {
+    const pair = node('div', null, typeof value !== 'string' || value.length > 60 || value.includes('\n') ? 's-wide' : '');
+    const answer = node('dd');
+    if (typeof value !== 'string') {
+      answer.append(value);
+    } else if (value.length > 400) {
+      const more = node('details');
+      more.append(node('summary', 'Show (' + value.length.toLocaleString('en-IE') + ' characters)'), node('div', value));
+      answer.append(more);
+    } else {
+      answer.textContent = value;
+    }
+    pair.append(node('dt', label), answer);
+    facts.append(pair);
+  };
+  for (const [label, value] of fields) add(label, String(value));
+  if (list.length) {
+    const items = node('ul');
+    for (const entry of list) items.append(node('li', entry));
+    add(listLabel, items);
+  }
+  if (text) add('Message', text);
+  return facts;
+}
+
 function renderCandidate(candidate) {
   const box = byId('candidate-profile');
   box.replaceChildren(node('h3', candidate.profile?.name || candidate.email));
@@ -38,6 +66,8 @@ function renderCandidate(candidate) {
       ['Keywords', search.keywords], ['Weekly application goal', search.weeklyGoal],
     ].filter(([, value]) => value);
     for (const [label, value] of preferences) fact(label, value);
+    fact('Permission (self-declared)', search.permissionType);
+    fact('Permission ends', dateLabel(search.permissionEnd));
   }
   if (facts.childElementCount) box.append(facts);
   if (candidate.cv) {
@@ -45,6 +75,11 @@ function renderCandidate(candidate) {
     addLink(box, 'Download candidate CV', '/api/staff/candidates/' + encodeURIComponent(candidate.id) + '/cv/' + encodeURIComponent(candidate.cv.id), { buttonStyle: 'secondary' });
   } else {
     box.append(node('p', 'No CV uploaded yet.'));
+  }
+  const service = candidate.service;
+  if (service) {
+    box.append(node('h4', 'Application service answers'), node('p', service.status + (service.updatedAt ? ' · Updated ' + dateLabel(service.updatedAt) : '')));
+    if (service.answers.length) box.append(answerList(service.answers));
   }
 }
 
@@ -269,17 +304,29 @@ const enquiryLabels = { new: 'New', replied: 'Replied', closed: 'Closed' };
 let enquiryCursor = null;
 let enquiryLoading = false;
 let enquiryUpdating = false;
+const messagesTab = document.querySelector('#staff-tabs a[href="#messages"]');
+
+// The Messages tab shows how many website messages are still new.
+function showWaiting(total) {
+  if (!messagesTab || !Number.isInteger(total)) return;
+  let badge = messagesTab.querySelector('.s-count');
+  if (!badge) messagesTab.append(badge = node('span', null, 's-count'));
+  badge.hidden = !total;
+  badge.textContent = total > 99 ? '99+' : String(total);
+  messagesTab.setAttribute('aria-label', total ? 'Messages, ' + total + ' new' : 'Messages');
+}
 
 function enquiryRow(entry) {
   const row = node('li');
-  row.append(node('h3', entry.email || 'Website visitor'));
+  const details = entry.details || { title: 'Message', fields: entry.email ? [['Email', entry.email]] : [], text: entry.message };
+  row.append(node('h3', details.title + ' · ' + (entry.name || entry.email || 'Website visitor')));
   row.append(node('p', enquiryLabels[entry.status] + ' · ' + dateLabel(entry.createdAt)));
   if (entry.repliedBy) row.append(node('p','Marked replied by '+entry.repliedBy+(entry.repliedAt?' on '+dateLabel(entry.repliedAt):'')+'.'));
-  row.append(node('p', entry.message, 'enquiry-body'));
+  row.append(answerList(details.fields, { list: details.list || [], listLabel: 'Fixes to email', text: details.text || '' }));
   const actions = node('div', null, 'portal-actions');
   const path = '/api/staff/contact/' + encodeURIComponent(entry.id);
   if (entry.email) {
-    const booking = entry.message.startsWith('Career session request\n\n');
+    const booking = details.type === 'session-request';
     const subject = booking ? 'Your GradHarbour session request' : 'Your GradHarbour enquiry';
     const draft = booking
       ? 'Hi,\n\nThanks for getting in touch. Could you send two times that work for you, along with your time zone? We can then confirm a time and talk through what you want to focus on.\n\nThanks,\nGradHarbour'
@@ -334,7 +381,8 @@ async function refreshEnquiries(append = false) {
   list.setAttribute('aria-busy', 'true');
   enquiryFilter.disabled = enquiryRefresh.disabled = earlierEnquiries.disabled = true;
   try {
-    const { enquiries, next } = await api('/api/staff/contact?' + query);
+    const { enquiries, next, waiting } = await api('/api/staff/contact?' + query);
+    showWaiting(waiting);
     const rows = enquiries.map(enquiryRow);
     if (append) {
       list.append(...rows);
@@ -686,14 +734,16 @@ function leadItem(lead) {
   const facts = [
     ['Email', lead.email], ['Phone', lead.phone], ['Status', leadStates[lead.status] || lead.status],
     ['Country', lead.country === 'IE' ? 'Ireland' : 'United Kingdom'], ['Permission (self-declared)', lead.visaType],
-    ['Permission ends', lead.permissionEnd], ['Graduation', lead.graduationDate], ['Target role', lead.targetRole],
+    ['Permission ends', dateLabel(lead.permissionEnd)], ['Graduation', dateLabel(lead.graduationDate)], ['Target role', lead.targetRole],
     ['Biggest blocker', leadBlockers[lead.blocker]], ['Suggested service', leadServices[lead.recommendedService]],
     ['Intro call', lead.callAt ? new Date(lead.callAt).toLocaleString('en-IE', { timeZone: 'Europe/Dublin', dateStyle: 'medium', timeStyle: 'short' }) + ' Irish time' : ''],
     ['Source', [lead.utmSource, lead.utmMedium, lead.utmCampaign].filter(Boolean).join(' / ')], ['Landing page', lead.landingPage],
     ['Marketing emails', lead.marketingOptIn ? 'Opted in' : 'Not opted in'], ['Received', dateLabel(lead.createdAt)],
     ['Quote sent', dateLabel(lead.quoteSentAt)],
   ];
-  for (const [label, value] of facts) if (value) item.append(node('p', label + ': ' + value));
+  // A CV check lead never answered the blocker question, so it is not shown for them.
+  const answers = facts.filter(([label, value]) => value && !(label === 'Biggest blocker' && lead.source === 'cv-check'));
+  item.append(answerList(answers.map(([label, value]) => [label, String(value)]), { list: lead.fixes || [], listLabel: 'Fixes to email' }));
   const actions = node('div', null, 'portal-actions');
   for (const [status, label] of Object.entries(leadStates)) {
     if (status === lead.status) continue;
