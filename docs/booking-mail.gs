@@ -54,12 +54,12 @@ function deliverBookingMail() {
           const body = introCall
             ? (customer
               ? greeting + 'Your ' + (followUp ? '30-minute 1-on-1 session' : 'free 30-minute intro call') + ' with GradHarbour is booked for ' + callTime + '. We will email you the call link before the call. To move or cancel it, reply to this email.\n\nThanks,\nThe GradHarbour team\n\nBooking reference: ' + ref
-              : 'A new ' + callName + ' is booked for ' + callTime + '. Details are in Website messages.\n\nBooking reference: ' + ref + '\n' + SITE + '/staff.html#enquiries')
+              : 'A new ' + callName + ' is booked for ' + callTime + '. Details are in Website messages.\n\nBooking reference: ' + ref + '\n' + SITE + '/staff#enquiries')
             : contact
             ? greeting + 'Thanks for contacting GradHarbour. We received your enquiry and will get back to you by email. You can reply here if you need to add anything.\n\nThanks,\nThe GradHarbour team\n\nRequest reference: ' + ref
             : customer
             ? greeting + 'Thanks for requesting a session with GradHarbour. We received your request and will email you to arrange a time.\n\nThanks,\nThe GradHarbour team\n\nRequest reference: ' + ref
-            : 'A new session request is ready in Website messages.\n\nRequest reference: ' + ref + '\n' + SITE + '/staff.html#enquiries';
+            : 'A new session request is ready in Website messages.\n\nRequest reference: ' + ref + '\n' + SITE + '/staff#enquiries';
           GmailApp.sendEmail(mail.to, subject, body, { name: 'GradHarbour', replyTo: MAILBOX });
         }
         properties.setProperty(sentKey, String(Date.now()));
@@ -75,7 +75,7 @@ function deliverBookingMail() {
         if (properties.getProperty(copyKey)) continue;
         if (!GmailApp.search(sentQuery + ' to:' + address, 0, 1).length) {
           GmailApp.sendEmail(address, subject,
-            'A new GradHarbour session request is open in the shared queue.\n\nRequest reference: ' + ref + '\n' + SITE + '/staff.html#enquiries',
+            'A new GradHarbour session request is open in the shared queue.\n\nRequest reference: ' + ref + '\n' + SITE + '/staff#enquiries',
             { name: 'GradHarbour', replyTo: MAILBOX });
         }
         properties.setProperty(copyKey, String(Date.now()));

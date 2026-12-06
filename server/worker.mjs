@@ -111,7 +111,7 @@ function privateRedirect(location) {
 function noAccessPage() {
   return new Response('<!doctype html><html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' + PAGE_FADE + '<meta name="robots" content="noindex"><title>No access | GradHarbour</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><script src="/theme.js"></script><link rel="stylesheet" href="/hirebridge.css"><link rel="stylesheet" href="/site-v3.css"></head>'
     + '<body class="gh-public gh-v3"><main id="main" class="section shell v3-404"><div class="v3-card v3-404-card"><h1>No access</h1><p>This page is for the GradHarbour team.</p>'
-    + '<div class="actions"><a class="button primary" href="/dashboard.html">Go to my dashboard</a><a class="gh-text-link" href="/">Back to website</a></div></div></main></body></html>',
+    + '<div class="actions"><a class="button primary" href="/dashboard">Go to my dashboard</a><a class="gh-text-link" href="/">Back to website</a></div></div></main></body></html>',
   { status: 403, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex' } });
 }
 
@@ -185,17 +185,22 @@ export function createWorker(assets) {
         url.pathname = '/' + publicPage[1];
         return Response.redirect(url, 308);
       }
-      if (url.pathname === '/dashboard' || url.pathname === '/dashboard/' || url.pathname === '/sample-dashboard.html') {
-        return Response.redirect(new URL('/dashboard.html', url), 302);
+      // The signed-in pages live at /dashboard and /staff. Their .html and trailing-slash addresses, and the old
+      // /sample-dashboard.html, move there with the query kept (the browser keeps any #section).
+      const signedInPage = url.pathname === '/sample-dashboard.html' ? [url.pathname, 'dashboard', '.html'] : url.pathname.match(/^\/(dashboard|staff)(\/|\.html)?$/);
+      if (signedInPage?.[2]) {
+        url.pathname = '/' + signedInPage[1];
+        // Never stored, so a rollback can not meet a cached redirect and loop.
+        return new Response(null, { status: 308, headers: { Location: url.href, 'Cache-Control': 'private, no-store' } });
       }
       if (url.pathname === '/login.html') return Response.redirect(new URL('/login' + url.search, url), 308);
       // Signed-in pages: no session means no dashboard markup at all, only a redirect to the log-in page.
-      const dashboard = url.pathname === '/dashboard.html' || url.pathname === '/staff.html';
+      const dashboard = Boolean(signedInPage);
       const signedIn = dashboard || url.pathname === '/login' ? await accountUser(request, env, url) : null;
-      if (dashboard && !signedIn) return privateRedirect(url.pathname === '/staff.html' ? '/login?area=staff' : '/login');
-      if (url.pathname === '/staff.html' && !await operationsRole(env, signedIn)) return noAccessPage();
-      if (url.pathname === '/login' && signedIn) return privateRedirect(url.searchParams.get('area') === 'staff' ? '/staff.html' : '/dashboard.html');
-      const path = url.pathname === '/' ? '/index.html' : url.pathname === '/login' ? '/login.html' : publicPage ? url.pathname + '.html' : url.pathname;
+      if (dashboard && !signedIn) return privateRedirect(url.pathname === '/staff' ? '/login?area=staff' : '/login');
+      if (url.pathname === '/staff' && !await operationsRole(env, signedIn)) return noAccessPage();
+      if (url.pathname === '/login' && signedIn) return privateRedirect(url.searchParams.get('area') === 'staff' ? '/staff' : '/dashboard');
+      const path = url.pathname === '/' ? '/index.html' : url.pathname === '/login' ? '/login.html' : publicPage || dashboard ? url.pathname + '.html' : url.pathname;
       const enquiryPage = path === '/contact.html' || path === '/book.html';
       const headers = {
         'Cache-Control': dashboard || path === '/login.html' || env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? 'private, no-store' : enquiryPage ? 'no-store' : 'no-cache',

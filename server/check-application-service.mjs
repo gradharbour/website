@@ -663,7 +663,7 @@ try {
   const attempt=await directAttempt();
   const accepted=await request(attempt.callback,{headers:{cookie:attempt.loginCookie}});
   assert.equal(accepted.status,303);
-  assert.equal(accepted.headers.get('location'),origin+'/dashboard.html#profile');
+  assert.equal(accepted.headers.get('location'),origin+'/dashboard#profile');
   const cookie=accepted.headers.getSetCookie().find(value=>value.startsWith('__Host-gh_session='));
   assert.match(cookie,/Secure; HttpOnly; SameSite=Lax/);
   const cookieHeader={cookie:cookie.split(';')[0]};
@@ -675,15 +675,15 @@ try {
   assert.equal((await jsonCall('/api/application-service',{headers:cookieHeader})).permission,null);
   assert.equal((await request('/api/cv/'+pilotJob.cvId,{headers:cookieHeader})).status,404);
   assert.equal((await request('/api/staff/application-service',{headers:cookieHeader})).status,403);
-  const dashboardPage=await request('/dashboard.html',{headers:cookieHeader});
+  const dashboardPage=await request('/dashboard',{headers:cookieHeader});
   assert.equal(dashboardPage.status,200);
   assert.match(dashboardPage.headers.get('cache-control'),/no-store/);
-  const customerOnStaff=await request('/staff.html',{headers:cookieHeader});
-  assert.equal(customerOnStaff.status,403,'a customer account gets the No access page on staff.html');
+  const customerOnStaff=await request('/staff',{headers:cookieHeader});
+  assert.equal(customerOnStaff.status,403,'a customer account gets the No access page on /staff');
   const noAccessHtml=await customerOnStaff.text();
   assert.match(noAccessHtml,/No access/);
   assert.match(noAccessHtml,/<head>.*<style>@media \(prefers-reduced-motion: no-preference\) \{ @view-transition \{ navigation: auto; \} \}<\/style>.*<\/head>/s,'the No access page turns the page fade on inline');
-  assert.equal((await request('/login',{headers:cookieHeader})).headers.get('location'),'/dashboard.html');
+  assert.equal((await request('/login',{headers:cookieHeader})).headers.get('location'),'/dashboard');
   assert.equal((await request('/api/auth/sign-out',{headers:cookieHeader})).status,405,'sign-out rejects GET');
   const sessionsBefore=sql.prepare('SELECT COUNT(*) AS n FROM account_sessions').get().n;
   const signOut=await request('/api/auth/sign-out',{...post,headers:cookieHeader});
@@ -694,7 +694,7 @@ try {
   assert.ok(cleared.some(value=>/^__Host-gh_login=;.*Max-Age=0/.test(value)),'login cookie cleared');
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM account_sessions').get().n,sessionsBefore-1,'sign-out deletes the session row');
   assert.equal((await jsonCall('/api/session',{headers:cookieHeader})).user,null);
-  const afterSignOut=await request('/dashboard.html',{headers:cookieHeader});
+  const afterSignOut=await request('/dashboard',{headers:cookieHeader});
   assert.equal(afterSignOut.status,303);
   assert.equal(afterSignOut.headers.get('location'),'/login');
   assert.equal(await afterSignOut.text(),'','no dashboard markup after sign-out');

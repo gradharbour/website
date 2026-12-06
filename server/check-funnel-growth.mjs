@@ -233,7 +233,7 @@ for (const name of ['index.html', 'about.html', 'services.html', 'fit-check.html
   assert.match(footer, /href="\/data-privacy">Privacy<\/a>/, name + ' footer privacy link');
   assert.equal([...footer.matchAll(/<h2>/g)].length, 2, name + ' footer groups');
   assert.doesNotMatch(footer, /About us|Free intro call|Privacy notice/, name + ' footer extras');
-  assert.doesNotMatch(html, /href="\/dashboard\.html"/, name + ' shows a dashboard link to logged-out visitors');
+  assert.doesNotMatch(html, /href="\/dashboard(?:\.html)?"/, name + ' shows a dashboard link to logged-out visitors');
   assert.equal([...html.matchAll(/<title>/g)].length, 1, name);
 }
 // FAQPage data matches the questions shown on the home page.
@@ -241,10 +241,16 @@ const faqData = JSON.parse(/<script type="application\/ld\+json">([^<]+)<\/scrip
 assert.deepEqual(faqData.mainEntity.map((item) => item.name), [...index.matchAll(/<summary>([^<]+)<\/summary>/g)].map((match) => match[1]).filter((question) => question.endsWith('?')));
 assert.ok(faqData.mainEntity.length <= 5);
 assert.doesNotMatch(index, /id="faq-search"/);
+// Signed-in pages live at /dashboard and /staff: the old .html and trailing-slash addresses move there, query kept.
+for (const [from, to] of [['/dashboard.html?mailbox=connected', '/dashboard?mailbox=connected'], ['/dashboard/', '/dashboard'], ['/sample-dashboard.html', '/dashboard'], ['/staff.html', '/staff'], ['/staff/', '/staff']]) {
+  const moved = await worker.fetch(new Request(origin + from, { headers: { origin } }), env);
+  assert.equal(moved.status, 308, from);
+  assert.equal(moved.headers.get('location'), origin + to, from);
+  assert.equal(moved.headers.get('cache-control'), 'private, no-store', from);
+}
 // Signed-in pages: no session means a redirect to /login and no dashboard markup.
-for (const path of ['/dashboard.html', '/dashboard', '/sample-dashboard.html', '/staff.html']) {
-  let response = await worker.fetch(new Request(origin + path, { headers: { origin } }), env);
-  if (response.status === 302) response = await worker.fetch(new Request(new URL(response.headers.get('location'), origin), { headers: { origin } }), env);
+for (const path of ['/dashboard', '/staff']) {
+  const response = await worker.fetch(new Request(origin + path, { headers: { origin } }), env);
   assert.equal(response.status, 303, path);
   assert.match(response.headers.get('location'), /^\/login(\?area=staff)?$/, path);
   assert.match(response.headers.get('cache-control'), /no-store/, path);

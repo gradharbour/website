@@ -64,7 +64,7 @@ assert.equal(before.role, null);
 assert.equal(before.isStaff, false);
 assert.deepEqual(before.can, []);
 await call('/api/staff/overview', { headers: mate }, 403);
-assert.equal((await request('/staff.html', { headers: mate })).status, 403);
+assert.equal((await request('/staff', { headers: mate })).status, 403);
 
 // Granting admin: the next request already has the whole dashboard, and the grant is audited once.
 const granted = await grant('Mate@Example.com', 'admin');
@@ -79,7 +79,7 @@ await call('/api/staff/activity', { headers: mate });
 const service = await call('/api/staff/application-service', { headers: mate });
 assert.equal(service.canToggle, false);
 assert.deepEqual(service.deletions ?? [], []);
-assert.equal((await request('/staff.html', { headers: mate })).status, 200);
+assert.equal((await request('/staff', { headers: mate })).status, 200);
 assert.deepEqual(audit().at(-1), { actor: 'owner@example.com', action: 'Granted admin access', subject: 'mate@example.com' });
 const auditCount = audit().length;
 await grant('mate@example.com', 'admin');
@@ -110,7 +110,7 @@ const removed = await grant('mate@example.com', 'admin', false);
 assert.deepEqual(removed.member, { email: 'mate@example.com', role: 'bookings', enabled: false });
 assert.equal((await session(mate)).isStaff, false);
 await call('/api/staff/contact', { headers: mate }, 403);
-assert.equal((await request('/staff.html', { headers: mate })).status, 403);
+assert.equal((await request('/staff', { headers: mate })).status, 403);
 assert.equal(audit().at(-1).action, 'Removed booking access');
 
 // Settings-file bookings staff: messages only, until the owner gives them a role in the app.
@@ -150,8 +150,9 @@ sql.prepare("INSERT INTO booking_access (email, enabled, role, updated_at) VALUE
 assert.equal((await session(retired)).role, null);
 await call('/api/staff/overview', { headers: retired }, 403);
 await call('/api/staff/contact', { headers: alice }, 403);
-assert.equal((await request('/staff.html', { headers: alice })).status, 403);
-assert.equal((await request('/staff.html')).status, 303);
+assert.equal((await request('/staff', { headers: alice })).status, 403);
+assert.equal((await request('/staff')).status, 303);
+assert.equal((await request('/staff.html')).status, 308);
 
 // GRADHARBOUR_OWNER_EMAIL can list several owners. Each has full access, none can be given a team role,
 // and owners never appear in the team list. Removing an email from the setting ends its owner access.
