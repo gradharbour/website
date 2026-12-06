@@ -1,8 +1,9 @@
 (() => {
   'use strict';
 
+  // Every page starts light. It turns dark only when the visitor picks dark with the toggle (kept in localStorage);
+  // the device's own dark setting is not followed.
   const key = 'hirebridge-theme';
-  const system = matchMedia('(prefers-color-scheme: dark)');
   let chosen;
   try { chosen = localStorage.getItem(key); } catch {}
   if (chosen !== 'light' && chosen !== 'dark') chosen = null;
@@ -11,7 +12,7 @@
   const controls = [];
 
   function applyTheme() {
-    const theme = chosen || (system.matches ? 'dark' : 'light');
+    const theme = chosen || 'light';
     const next = theme === 'dark' ? 'Light' : 'Dark';
     root.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#101b17' : '#fffdf7');
@@ -22,7 +23,6 @@
   }
 
   applyTheme();
-  system.addEventListener('change', applyTheme);
   window.addEventListener('storage', (event) => {
     if (event.key !== key) return;
     chosen = event.newValue === 'dark' || event.newValue === 'light' ? event.newValue : null;
