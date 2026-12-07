@@ -61,7 +61,8 @@ async function bookingMailRoute(request, env, url) {
         AND (lease_until IS NULL OR lease_until < ?)
         ORDER BY created_at, id LIMIT 4)`, lease, leaseUntil, data.version===2?2:1, now()),
     stmt(env.DB, `SELECT mail.id, mail.enquiry_id AS enquiryId, mail.kind, mail.enquiry_kind AS enquiryKind, enquiry.reply_email AS replyEmail,enquiry.customer_name AS customerName,
-      (SELECT ic.starts_at FROM intro_calls ic WHERE ic.enquiry_id = enquiry.id) AS startsAt
+      (SELECT ic.starts_at FROM intro_calls ic WHERE ic.enquiry_id = enquiry.id) AS startsAt,
+      (SELECT fl.cv_score FROM funnel_leads fl WHERE fl.enquiry_id = enquiry.id AND fl.source = 'cv-check') AS cvScore, enquiry.message
       FROM booking_mail mail JOIN public_enquiries enquiry ON enquiry.id = mail.enquiry_id
       WHERE mail.lease_id = ?
       ORDER BY mail.created_at, mail.enquiry_id, CASE mail.kind WHEN 'staff' THEN 0 ELSE 1 END`, lease),
@@ -73,5 +74,36 @@ async function bookingMailRoute(request, env, url) {
     to: row.kind === 'staff' ? staffEmail : row.replyEmail,
     copies:row.kind==='staff'?copies:[],
     ...(row.startsAt ? { startsAt: row.startsAt } : {}),
+    ...(row.kind === 'customer' && row.enquiryKind === 'contact' ? cvCheckResults(row.cvScore, row.message) : {}),
   })) });
+}
+
+// Every fix sentence the public CV check can show: dist/cv-score.js, plus the one preview.js shows when nothing is
+// left to fix. The results email repeats only these, so the CV check form cannot put other text into an email sent
+// from the company mailbox. Keep this list in step with dist/cv-score.js; server/check-funnel-growth.mjs compares them.
+const CV_CHECK_FIXES = [
+  /^Add your email address at the top\.$/,
+  /^Add a phone number with its country code\.$/,
+  /^Add your LinkedIn profile link\.$/,
+  /^Your CV is short \(\d{1,6} words\)\. Add results to each job\.$/,
+  /^Your CV is long \(\d{1,6} words\)\. Cut it to two pages\.$/,
+  /^Add a clear "(?:Experience|Education)" heading\.$/,
+  /^Add a "Skills" section with the tools you use\.$/,
+  /^Add a short professional summary near the top\.$/,
+  /^Only \d{1,6} of \d{1,6} lines show a number\. Add results: %, €, counts\.$/,
+  /^Start each bullet with an action verb such as Led, Built or Cut\.$/,
+  /^Give start and end dates for every job and course\.$/,
+  /^Replace phrases like "team player" with proof of what you did\.$/,
+  /^Review your CV against the requirements of the specific role\.$/,
+];
+
+// A CV check request (a funnel lead from the CV check) gives the mailer its score and fix list, read back from the
+// request message that saveCvCheckLead wrote. With no known fix sentence the mailer sends the plain acknowledgement.
+function cvCheckResults(score, message) {
+  if (!Number.isInteger(score) || score < 0 || score > 100) return {};
+  const lines = String(message ?? '').split('\n');
+  const list = lines.indexOf('Please email the score and this fix list:');
+  const fixes = list < 0 ? [] : lines.slice(list + 1).filter((line) => line.startsWith('- ')).map((line) => line.slice(2))
+    .filter((fix) => CV_CHECK_FIXES.some((pattern) => pattern.test(fix)));
+  return fixes.length ? { results: { score, fixes: [...new Set(fixes)].slice(0, 12) } } : {};
 }
