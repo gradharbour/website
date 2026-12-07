@@ -8,7 +8,7 @@ const ORDER = ['shortlisted', 'approved', 'submitted', 'reply', 'interview', 'of
 const STAGE = {
   shortlisted: ['Shortlisted', 'muted'], approved: ['Approved', 'info'], submitted: ['Submitted', 'info'], reply: ['Employer replied', 'good'],
   interview: ['Interview', 'warn'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'],
-  declined: ['Skipped', 'muted'],
+  declined: ['Skipped', 'muted'], closed: ['Closed before we applied', 'muted'],
 };
 const SERVICE = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
 const DAY = 86400000;
@@ -32,7 +32,15 @@ const STAGE_TIP = {
   submitted: 'The team submitted this application to the employer.', reply: 'The employer replied to this application.',
   interview: 'This application reached the interview stage.', offer: 'The employer made an offer.', rejected: 'The employer did not go ahead with this application.',
   withdrawn: 'This application was withdrawn.', declined: 'You skipped this role.',
+  closed: 'The employer closed this job before we could apply. Nothing is needed from you.',
 };
+// A CV's score is either its ATS check out of 100 or, for CVs from the application engine, the share of the advert's
+// listed requirements found in the CV. The label says which, so the two are never read as the same number.
+const scoreOf = (item) => item.atsKind === 'requirements'
+  ? { value: item.atsScore + '%', label: 'CV match', tip: 'Share of the job advert’s listed requirements found in the CV tailored for this job',
+    text: item.atsScore + '% of the advert’s listed requirements found in the tailored CV', tone: item.atsScore >= 75 ? 'good' : item.atsScore >= 60 ? 'warn' : 'bad' }
+  : { value: String(item.atsScore), label: 'ATS score', tip: 'ATS check of the CV tailored for this job, out of 100',
+    text: item.atsScore + ' out of 100 on the ATS check of the tailored CV', tone: item.atsScore >= 80 ? 'good' : item.atsScore >= 65 ? 'warn' : 'bad' };
 const SERVICE_TIP = { not_started: 'Work on this has not started yet.', in_progress: 'The team is working on this now.', delivered: 'Finished and delivered to you.' };
 const chip = (key, map = STAGE) => {
   const [label, tone] = map[key] || [key, 'muted'];
@@ -157,7 +165,7 @@ function render({ progress, matches, applications, profile, cv, animate = true }
   const apps = progress.applications;
   const byMatch = new Map(applications.map((row) => [row.matchId, row]));
   detail = { byMatch, profile, apps };
-  const pending = matches.filter((match) => match.decision === 'pending' && !match.withdrawnAt);
+  const pending = matches.filter((match) => match.decision === 'pending' && !match.withdrawnAt && !match.closedAt);
   const thisWeek = weekStart(now).valueOf();
   const accountName = user?.name && user.name !== user.email ? user.name : '';
   const firstName = ((profile && profile.name) || accountName).trim().split(/\s+/)[0];
@@ -224,11 +232,12 @@ function appSheet(item) {
   const why = whyTable(item, detail?.profile);
   const body = openSheet({ kicker: item.company + (item.location ? ' · ' + item.location : ''), title: item.role, body: [
     el('div', { class: 'c-sheet-facts' }, chip(item.stage), last ? el('span', { class: 'd-sub' }, 'Updated ', time(last.date)) : null,
-      Number.isFinite(item.atsScore) ? el('span', { class: 'd-score', tabindex: '0', 'data-tip': 'Keyword match on the CV tailored for this job' }, el('span', { text: item.atsScore + '%' }), el('small', { text: 'CV match' })) : null),
+      Number.isFinite(item.atsScore) ? el('span', { class: 'd-score', tabindex: '0', 'data-tip': scoreOf(item).tip }, el('span', { text: scoreOf(item).value }), el('small', { text: scoreOf(item).label })) : null),
     el('div', { class: 'd-actions' },
       record?.cvVersionId ? el('a', { class: 'button secondary compact', href: '/api/cv/' + encodeURIComponent(record.cvVersionId), text: 'Tailored CV' }) : null,
       /^https:\/\//.test(record?.url || '') ? el('a', { class: 'd-link', href: record.url, target: '_blank', rel: 'noopener noreferrer', text: 'Job advert' }) : null,
-      item.stage === 'shortlisted' ? el('a', { class: 'd-link', href: '#matches', text: 'Approve or skip', onclick: close }) : el('a', { class: 'd-link', href: '#applications', text: 'Open tracker', onclick: close })),
+      item.stage === 'closed' ? null : item.stage === 'shortlisted' ? el('a', { class: 'd-link', href: '#matches', text: 'Approve or skip', onclick: close })
+        : el('a', { class: 'd-link', href: '#applications', text: 'Open tracker', onclick: close })),
     el('section', {}, el('h3', { text: 'Timeline' }), el('ol', { class: 'd-timeline', 'aria-label': 'Timeline for ' + item.role }, item.timeline.map((step) => el('li', {}, el('span', { text: STAGE[step.stage]?.[0] || step.stage }), time(step.date))))),
     why ? el('details', { class: 'c-howto' }, el('summary', { text: 'Why this job' }), why) : null,
   ] });
@@ -451,7 +460,7 @@ function whyTable(item, profile) {
     const near = words(item.location).some((word) => words(profile.location).includes(word)) || /remote|hybrid/i.test(item.location);
     rows.push(['Location', item.location + (near ? ' · fits ' + profile.location : ' · not ' + profile.location), near ? 'good' : 'warn']);
   }
-  if (Number.isFinite(item.atsScore)) rows.push(['CV match', item.atsScore + '% keyword match on the tailored CV', item.atsScore >= 75 ? 'good' : item.atsScore >= 60 ? 'warn' : 'bad']);
+  if (Number.isFinite(item.atsScore)) rows.push([scoreOf(item).label, scoreOf(item).text, scoreOf(item).tone]);
   if (item.atsMissing?.length) rows.push(['Gaps', 'Not found in the CV: ' + item.atsMissing.join(', '), 'warn']);
   else if (Number.isFinite(item.atsScore)) rows.push(['Gaps', 'No missing keywords found', 'good']);
   if (!rows.length) return null;

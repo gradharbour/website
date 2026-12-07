@@ -1,5 +1,6 @@
 // Exports for the Operations CRM (docs/CRM.md). The server returns plain sheets as JSON: one sheet per form type, fixed
-// labelled columns, one row per submission, dates as ISO text. Operations turns them into an Excel file or a CSV in the
+// labelled columns, one row per submission, dates as ISO text. Applications (with the CV each one used and its score)
+// and service deliverables (with LinkedIn scores) have a sheet each. Operations turns them into an Excel file or a CSV in the
 // browser (dist/staff-export.js), and the Gmail bridge can keep a Google Sheet up to date with the same sheets.
 // Exports are for the owner only and each one is recorded in the activity log.
 
@@ -8,6 +9,9 @@ const CRM_ENQUIRY_STATUS = new Map([['new', 'New'], ['replied', 'Replied'], ['cl
 const CRM_SPAM_LABELS = new Map([['clean', 'Clean'], ['suspect', 'Possible spam'], ['spam', 'Spam']]);
 const CRM_TASK_STATUS = new Map([['todo', 'To do'], ['doing', 'In progress'], ['waiting', 'Waiting'], ['done', 'Done']]);
 const CRM_TASK_PRIORITY = new Map([['low', 'Low'], ['normal', 'Normal'], ['high', 'High'], ['urgent', 'Urgent']]);
+const CRM_APPLICATION_STATUS = new Map([['submitted', 'Submitted'], ['interview', 'Interview'], ['offer', 'Offer'], ['rejected', 'Rejected'], ['withdrawn', 'Withdrawn']]);
+const CRM_ATS_KIND = new Map([['ats-hound', 'ATS Hound (out of 100)'], ['requirements', 'Requirements found (%)']]);
+const CRM_DELIVERABLE_STATUS = new Map([['not_started', 'Not started'], ['in_progress', 'In progress'], ['delivered', 'Delivered']]);
 
 const crmColumns = (spec) => spec.map(([label, type = 'text']) => ({ label, type }));
 const crmCell = (value) => value == null ? '' : value;
@@ -16,7 +20,7 @@ const crmSource = (row) => row.source ? crmChannelLabel(row.source) : 'Not recor
 async function crmExportSheets(db, { start = null, end = null, includeSpam = false } = {}) {
   const range = [start, start, end, end];
   const spam = includeSpam ? 1 : 0;
-  const [messages, leads, calls, tasks] = await Promise.all([
+  const [messages, leads, calls, tasks, applications, deliverables] = await Promise.all([
     all(stmt(db, `SELECT ${CRM_ENQUIRY_FIELDS}, ${CRM_FORM_KIND} AS form FROM public_enquiries e
       WHERE (? IS NULL OR e.created_at >= ?) AND (? IS NULL OR e.created_at < ?) AND (? = 1 OR e.spam_status <> 'spam')
       AND ${CRM_FORM_KIND} IN ('message', 'session-request') ORDER BY e.created_at, e.id`, ...range, spam)),
@@ -37,6 +41,16 @@ async function crmExportSheets(db, { start = null, end = null, includeSpam = fal
       (SELECT COUNT(*) FROM json_each(t.checklist)) AS items, (SELECT COUNT(*) FROM json_each(t.checklist) WHERE json_extract(value, '$.done') = 1) AS itemsDone
       FROM staff_tasks t LEFT JOIN staff_projects p ON p.id = t.project_id
       WHERE (? IS NULL OR t.created_at >= ?) AND (? IS NULL OR t.created_at < ?) ORDER BY t.created_at, t.id`, ...range)),
+    all(stmt(db, `SELECT a.id, a.created_at AS createdAt, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn, a.status,
+      a.follow_up_on AS followUpOn, a.evidence_url AS evidenceUrl, a.cover_letter AS coverLetter, m.company, m.role, m.url, c.email, p.name,
+      v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing
+      FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
+      LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN application_cv_versions v ON v.id = a.cv_version_id
+      WHERE (? IS NULL OR a.created_at >= ?) AND (? IS NULL OR a.created_at < ?) ORDER BY a.created_at, a.id`, ...range)),
+    all(stmt(db, `SELECT x.service, x.status, x.note, x.file_url AS fileUrl, x.score, x.score_before AS scoreBefore, x.updated_by AS updatedBy,
+      x.updated_at AS updatedAt, c.email, p.name FROM service_deliverables x JOIN candidates c ON c.id = x.candidate_id
+      LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
+      WHERE (? IS NULL OR x.updated_at >= ?) AND (? IS NULL OR x.updated_at < ?) ORDER BY x.updated_at, c.email, x.service`, ...range)),
   ]);
   const contact = messages.filter((row) => row.form === 'message').map((row) => ({ row, parts: contactParts(row.message, row.name) }));
   const sessions = messages.filter((row) => row.form === 'session-request').map((row) => ({ row, parts: contactParts(row.message, row.name) }));
@@ -74,6 +88,17 @@ async function crmExportSheets(db, { start = null, end = null, includeSpam = fal
       ['Done at', 'datetime'], ['Checklist done', 'number'], ['Checklist items', 'number'], ['Person'], ['Created by'], ['Notes'], ['Reference']]),
     rows: tasks.map((row) => [row.createdAt, row.title, row.project, CRM_TASK_STATUS.get(row.status) || row.status, CRM_TASK_PRIORITY.get(row.priority) || row.priority,
       row.assignee, row.dueOn, row.doneAt, row.itemsDone, row.items, row.contact, row.createdBy, row.notes, row.id].map(crmCell)) },
+    { name: 'Applications', columns: crmColumns([['Recorded', 'datetime'], ['Submitted', 'date'], ['Customer'], ['Email'], ['Company'], ['Role'],
+      ['Status'], ['CV used'], ['CV score', 'number'], ['Score type'], ['Missing keywords'], ['Cover letter'], ['Evidence link'], ['Follow-up', 'date'],
+      ['Job link'], ['Reference']]),
+    rows: applications.map((row) => [row.createdAt, row.submittedOn, row.name, row.email, row.company, row.role,
+      CRM_APPLICATION_STATUS.get(row.status) || row.status, row.cvFilename, row.atsScore, CRM_ATS_KIND.get(row.atsKind) || '',
+      [].concat(jsonOr(row.atsMissing, [])).join(', '), row.coverLetter === 1 ? 'Yes' : row.coverLetter === 0 ? 'No' : 'Not recorded',
+      row.evidenceUrl, row.followUpOn, row.url, row.id].map(crmCell)) },
+    { name: 'Service deliverables', columns: crmColumns([['Updated', 'datetime'], ['Customer'], ['Email'], ['Service'], ['Status'],
+      ['Score before', 'number'], ['Score after', 'number'], ['Note'], ['File link'], ['Updated by']]),
+    rows: deliverables.map((row) => [row.updatedAt, row.name, row.email, DELIVERABLES.get(row.service) || row.service,
+      CRM_DELIVERABLE_STATUS.get(row.status) || row.status, row.scoreBefore, row.score, row.note, row.fileUrl, row.updatedBy].map(crmCell)) },
   ];
 }
 

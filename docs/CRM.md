@@ -11,7 +11,7 @@ The menu on the left opens with names or folds to icons; the choice is kept on e
 | View | What it holds | Owner | Admin | Bookings |
 | --- | --- | --- | --- | --- |
 | Today | Numbers for the day, today's actions, who is behind, recent activity and bookings | Yes | Yes | No |
-| Pipeline | Applications across customers | Yes | Yes | No |
+| Pipeline | Applications across customers, with the CV each one used and its score | Yes | Yes | No |
 | Customers | Customer progress and candidate records (profile, CV, job activity) | Yes | Yes | No |
 | Messages | Every website form, the person sheet, reply templates; the support inbox for owners and admins | Yes | Yes | Yes |
 | Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
@@ -104,9 +104,9 @@ Each panel shows the setting in one line and folds its form away. The server che
 
 ## Exports and the Google Sheet
 
-The export has one sheet per form type (contact messages, session requests, fit checks, CV checks, intro calls, 1-on-1 sessions) and one for tasks, with labelled columns and Irish dates. The browser builds the Excel or CSV file; the server only sends the rows. Every export is recorded in the activity log with its row count and dates.
+The export has one sheet per form type (contact messages, session requests, fit checks, CV checks, intro calls, 1-on-1 sessions), one for tasks, one for applications and one for service deliverables, with labelled columns and Irish dates. The Applications sheet has, for each application, the customer, company, role, status, the CV used, its score and score type (ATS Hound out of 100, or the share of the advert's requirements found), the missing keywords, whether a cover letter went with it, the evidence link, the follow-up date and the job link. The Service deliverables sheet has each service's status, the score before and after (such as the LinkedIn profile out of 100), the note, the file link and who updated it. The browser builds the Excel or CSV file; the server only sends the rows. Every export is recorded in the activity log with its row count and dates.
 
-When the owner turns the Google Sheet on, the bridge writes the same sheets, for the last 365 days and without spam, once an hour. It makes a spreadsheet called "GradHarbour CRM" in the company Google Drive. The synced tabs are rewritten each hour, so do not type in them; add your own tabs instead. To use an existing spreadsheet, put its ID in the Script property `SHEET_ID`.
+When the owner turns the Google Sheet on, the bridge writes the same sheets (applications and deliverables included), for the last 365 days and without spam, once an hour. It makes a spreadsheet called "GradHarbour CRM" in the company Google Drive. The synced tabs are rewritten each hour, so do not type in them; add your own tabs instead. To use an existing spreadsheet, put its ID in the Script property `SHEET_ID`.
 
 ## Connect the company Gmail
 
@@ -143,3 +143,11 @@ Gmail limits how many emails a free account sends a day. The bridge reports what
 - Secrets: `GRADHARBOUR_BRIDGE_KEY` (32 or more characters) turns the bridge on. `GRADHARBOUR_CONTACT_KEY` signs the private links and form times.
 - Code: `server/crm.mjs` (settings, checks, channels, alerts, the person sheet, bridge routes), `server/crm-booking.mjs` (hours, busy times, the private link), `server/crm-tasks.mjs`, `server/crm-export.mjs`; screens in `dist/staff-crm*.js`, `dist/staff-tasks.js`, `dist/staff-settings.js` and `dist/staff-export.js`.
 - `node server/check-crm.mjs` tests the checks, roles, settings, bridge routes, bookings, tasks and exports.
+
+## Applications: CV used and score
+
+The Pipeline view has a **CV used** column: the file name of the tailored CV, its score chip and "+ cover letter" when one went with it. Hover or focus the cell to see the score type, the missing keywords and the cover-letter state; search also matches the CV file name. The CSV adds CV used, CV score, Score type, Missing keywords, Cover letter, Evidence link and Job link.
+
+A score is one of two kinds, and each label says which: **ATS** is ATS Hound's score out of 100 for CVs Apply Desk tailors (Apply Desk sends 80 or more); **Match** is the share of the advert's listed requirements found in the CV, for CVs the application engine writes. Older CVs without a kind count as ATS Hound, except the engine's, which count as Match. The two kinds are never averaged together: the Customers table, the drill-down, the weekly page and the weekly email show one average per kind, such as "ATS 90 of 100 · Match 72%".
+
+Open a customer (Customers, or a name in Pipeline) and each job has a folded **CV, score and fit** list: the CV (download link), technical skills, abilities and other keywords found, the job title and degree checks, the CV audit, pages, phrases to rewrite, the missing keywords, Apply Desk's fit and flags, the cover letter, the evidence link, when and why the job closed, and the job advert. Deliverables show the score before and after, with a folded score by part. Customers see the score with its label and the missing keywords, never the fit, the breakdown, the cover-letter flag or why a job closed. Migration `0022_apply_desk_detail` adds these columns and the `agent_records_extra` ledger; docs/AGENT-LINK.md has the agent side.

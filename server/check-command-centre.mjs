@@ -75,7 +75,10 @@ assert.equal(overview.totals.interviews, 1);
 assert.equal(overview.totals.replies, 1);
 assert.equal(overview.totals.replyRate, 50);
 assert.deepEqual(overview.pipeline.map((row) => row.id).sort(), ['a-a', 'a-b']);
-assert.ok(overview.pipeline.every((row) => Object.keys(row).sort().join() === 'candidateId,company,cvVersionId,email,followUpOn,id,name,notes,phone,role,status,submittedOn,updatedAt'));
+assert.ok(overview.pipeline.every((row) => Object.keys(row).sort().join() === 'atsKind,atsMissing,atsScore,candidateId,company,coverLetter,cvFilename,cvVersionId,email,evidenceUrl,followUpOn,id,name,notes,phone,role,status,submittedOn,updatedAt,url'));
+// Rows without a CV or a cover-letter record show empty values, never another application's.
+assert.ok(overview.pipeline.every((row) => row.cvFilename === null && row.atsScore === null && row.atsKind === null && row.coverLetter === null));
+assert.ok(overview.pipeline.every((row) => Array.isArray(row.atsMissing) && row.atsMissing.length === 0 && row.url === 'https://example.com/job'));
 assert.deepEqual(overview.bookings, []);
 assert.deepEqual(overview.weekly, { lastSent: null, pending: 0 });
 // New leads · 7 days counts what the leads board lists for those days: spam and older leads stay out.

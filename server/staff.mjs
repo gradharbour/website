@@ -238,23 +238,27 @@ async function recordApplication(request, db, user) {
   if (submittedOn > today) fail(422, 'Choose a submission date up to today.');
   const followUpOn = field(data.followUpOn, 'Follow-up date', 10);
   if (followUpOn) calendarDate(followUpOn, 'Choose a valid follow-up date.');
+  // Whether a cover letter went with the application: true, false, or left out when not known.
+  if (data.coverLetter !== undefined && data.coverLetter !== null && typeof data.coverLetter !== 'boolean') fail(422, 'Send coverLetter as true or false.');
+  const coverLetter = typeof data.coverLetter === 'boolean' ? Number(data.coverLetter) : null;
   const id = crypto.randomUUID();
   const timestamp = now();
   const [inserted] = await batch(db, [
-    stmt(db, `INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, cv_version_id, follow_up_on)
-      SELECT ?, m.id, 'submitted', ?, ?, ?, ?, ?, v.id, ? FROM matches m
+    stmt(db, `INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, cv_version_id, follow_up_on, cover_letter)
+      SELECT ?, m.id, 'submitted', ?, ?, ?, ?, ?, v.id, ?, ? FROM matches m
       LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id AND v.match_id = m.id AND v.candidate_id = m.candidate_id
-      WHERE m.id = ? AND m.decision = 'approved' AND COALESCE(m.review_cv_id, '') = ?
+      WHERE m.id = ? AND m.decision = 'approved' AND m.closed_at IS NULL AND COALESCE(m.review_cv_id, '') = ?
         AND (m.review_cv_id IS NULL OR v.id IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM applications a JOIN matches existing ON existing.id = a.match_id
           WHERE existing.candidate_id = m.candidate_id AND existing.url = m.url)
-      ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, matchId, cvVersionId),
+      ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, coverLetter, matchId, cvVersionId),
     auditStaff(db, user, 'Application recorded', id, timestamp, true),
   ]);
   if (inserted.results?.length) return json({ application: await getApplication(db, id) }, 201);
 
   const match = await getMatch(db, matchId);
   if (!match) fail(404, 'This match was not found.');
+  if (match.closedAt) fail(409, 'This job was closed before anyone applied. Nothing can be recorded for it.');
   if (match.decision !== 'approved') fail(409, 'The candidate must approve this match before an application can be recorded.');
   if ((match.reviewCvId || '') !== cvVersionId) fail(409, 'Choose the exact CV approved for this job.');
   fail(409, 'An application is already recorded for this job advert. Find it in the candidate’s applications.');
@@ -441,7 +445,7 @@ async function staffRoute(request, env, url, user) {
     if (!await candidateExists(DB, candidateId)) fail(404, 'This candidate was not found.');
     return pathname.endsWith('/matches')
       ? json({ matches: await listMatches(DB, candidateId) })
-      : applicationPage(DB, candidateId, searchParams);
+      : applicationPage(DB, candidateId, searchParams, { team: true });
   }
   fail(404, 'This page was not found.');
 }

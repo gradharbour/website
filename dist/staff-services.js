@@ -19,7 +19,8 @@ async function loadFounderProgress() {
     who.append(node('strong', row.name || row.email), node('br'), node('span', row.email, 'gh-small'));
     tr.append(who,
       node('td', row.appliedThisWeek + (row.weeklyGoal ? ' of ' + row.weeklyGoal : '') + ' applied' + (row.pendingReview ? ' · ' + row.pendingReview + ' to review' : '')),
-      node('td', row.atsAverage === null ? 'No tailored CVs' : row.atsAverage + '%'),
+      node('td', [row.atsAverage === null ? '' : 'ATS ' + row.atsAverage + ' of 100', row.matchAverage === null ? '' : 'Match ' + row.matchAverage + '%']
+        .filter(Boolean).join(' · ') || 'No tailored CVs'),
       node('td', permissionText(row)),
       node('td', row.behind.length ? row.behind.join('; ') : 'On track'));
     return tr;
@@ -38,9 +39,13 @@ async function loadCandidateServices() {
     + (days === null ? '' : ', ' + days + ' days left') + '. ' + (next ? 'Next session: ' + dateLabel(next.startsAt) + '.' : 'No session booked.');
   byId('candidate-weekly').href = '/api/staff/candidates/' + encodeURIComponent(candidateId) + '/weekly'; byId('candidate-weekly').hidden = false;
   showList(byId('candidate-deliverables'), data.deliverables.map((item) =>
-    node('li', item.label + ': ' + states[item.status] + (item.note ? ' · ' + item.note : '') + (item.fileUrl ? ' · ' + item.fileUrl : ''))), 'No services yet.');
+    node('li', item.label + ': ' + states[item.status] + (item.score === null ? '' : ' · score ' + (item.scoreBefore === null ? '' : item.scoreBefore + ' → ') + item.score + ' of 100')
+      + (item.note ? ' · ' + item.note : '') + (item.fileUrl ? ' · ' + item.fileUrl : ''))), 'No services yet.');
   showList(byId('candidate-progress'), data.applications.map((item) =>
-    node('li', item.role + ' at ' + item.company + ' · ' + item.stage + (item.atsScore === null ? '' : ' · keyword match ' + item.atsScore + '%'))), 'No shortlisted jobs yet.');
+    node('li', item.role + ' at ' + item.company + ' · ' + (item.stage === 'closed' ? 'closed before we applied' + (item.closedReason ? ' (' + item.closedReason + ')' : '') : item.stage)
+      + (item.atsScore === null ? '' : item.atsKind === 'requirements' ? ' · CV match ' + item.atsScore + '%' : ' · ATS score ' + item.atsScore + ' of 100')
+      + (item.cvFilename ? ' · CV ' + item.cvFilename : '') + (item.fit ? ' · Apply Desk fit ' + item.fit.score + ' of 100' : '')
+      + (item.applicationId && item.coverLetter !== null ? ' · cover letter ' + (item.coverLetter === 1 ? 'sent' : 'not sent') : ''))), 'No shortlisted jobs yet.');
 }
 
 byId('deliverable-form')?.addEventListener('submit', async (event) => {

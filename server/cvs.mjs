@@ -114,12 +114,12 @@ async function listTailoredCvs(db, candidateId) {
 }
 
 // Every tailored CV is stored with the SHA-256 of its exact file, so an application can prove which file it used.
-// Agents also send the hash they computed (checked here) and the CV's ATS Hound score.
+// Agents also send the hash they computed (checked here), the CV's ATS Hound score, its breakdown and missing keywords.
 async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   const db = env.DB;
   const match = await getMatch(db, matchId);
   if (!match) fail(404, 'This job match was not found.');
-  if (match.decision === 'declined') fail(409, 'This job match is closed.');
+  if (match.decision === 'declined' || match.closedAt) fail(409, 'This job match is closed.');
   if (await stmt(db, 'SELECT id FROM applications WHERE match_id = ?', matchId).first()) fail(409, 'The submitted CV is already locked.');
   const { data, cv } = await readCvUpload(request, env);
   const sha256 = await serviceHex(data);
@@ -127,10 +127,12 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   await run(stmt(db, 'INSERT INTO cv_cleanup (id, candidate_id, created_at) VALUES (?, ?, ?)', cv.id, match.candidateId, cv.createdAt));
   await env.BUCKET.put(cvKey(cv.id), data, { httpMetadata: { contentType: PDF_TYPE } });
   const [saved] = await batch(db, [
-    stmt(db, `INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, sha256, ats_score)
-      SELECT ?, candidate_id, id, ?, ?, ?, ?, ? FROM matches WHERE id = ? AND decision <> 'declined'
+    stmt(db, `INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, sha256, ats_score,
+        ats_kind, ats_detail_json, ats_missing_json)
+      SELECT ?, candidate_id, id, ?, ?, ?, ?, ?, ?, ?, ? FROM matches WHERE id = ? AND decision <> 'declined' AND closed_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?) RETURNING id`,
-      cv.id, cv.filename, cv.bytes, cv.createdAt, sha256, proof.atsScore ?? null, matchId, matchId),
+      cv.id, cv.filename, cv.bytes, cv.createdAt, sha256, proof.atsScore ?? null, proof.atsScore === undefined ? null : proof.atsKind ?? null,
+      proof.atsDetail ?? null, proof.atsMissing ?? null, matchId, matchId),
     auditStaff(db, user, 'Tailored CV added', cv.id, cv.createdAt, true),
     stmt(db, `UPDATE matches SET review_cv_id = ?, decision = CASE WHEN decision = 'approved' THEN 'pending' ELSE decision END,
       decided_at = CASE WHEN decision = 'approved' THEN NULL ELSE decided_at END

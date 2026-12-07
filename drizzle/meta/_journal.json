@@ -148,6 +148,13 @@
       "when": 1797782400000,
       "tag": "0021_operations_crm",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1797868800000,
+      "tag": "0022_apply_desk_detail",
+      "breakpoints": true
     }
   ]
 }

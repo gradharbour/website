@@ -8,7 +8,7 @@ function trackerSearchText(value) {
   return value.normalize('NFKC').trim().toLowerCase().replaceAll('ς', 'σ').replaceAll('ß', 'ss').normalize('NFKC');
 }
 
-async function applicationPage(db, candidateId, params) {
+async function applicationPage(db, candidateId, params, { team = false } = {}) {
   const keyword = trackerSearchText(field(params.get('q'), 'Application search', 160));
   const company = trackerSearchText(field(params.get('company'), 'Company filter', 160));
   const applicationId = field(params.get('application'), 'Application filter', 200);
@@ -52,6 +52,8 @@ async function applicationPage(db, candidateId, params) {
   }
 
   const applications = page.slice(0, TRACKER_PAGE_SIZE);
+  // Whether a cover letter went is team-only detail (docs/AGENT-LINK.md, rule 9): the person's own tracker leaves it out.
+  if (!team) for (const row of applications) delete row.coverLetter;
   const last = applications.at(-1);
   const next = page.length > TRACKER_PAGE_SIZE ? { before: last.createdAt, after: last.id } : null;
   if (next && followUpsOnly) next.on = last.followUpOn;
@@ -83,7 +85,7 @@ async function candidateOverview(db, candidateId) {
     stmt(db, 'SELECT m.company, count(*) AS total' + candidateApplications + 'GROUP BY m.company ORDER BY m.company', candidateId),
     stmt(db, 'SELECT a.id, m.role, m.company, a.follow_up_on AS followUpOn, count(*) OVER () AS total' +
       candidateApplications + 'AND ' + ACTIVE_FOLLOW_UP + ' ORDER BY a.follow_up_on, a.created_at DESC, a.id LIMIT 8', candidateId),
-    stmt(db, "SELECT count(*) AS total FROM matches WHERE candidate_id = ?1 AND decision = 'pending'", candidateId),
+    stmt(db, "SELECT count(*) AS total FROM matches WHERE candidate_id = ?1 AND decision = 'pending' AND closed_at IS NULL", candidateId),
   ]);
   const dailyTotals = new Map(activity.results.map((entry) => [entry.day, entry.total]));
   const days = Array.from({ length: 14 }, (_, index) => {

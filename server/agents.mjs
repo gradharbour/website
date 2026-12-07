@@ -7,6 +7,8 @@
 //   - Every record carries a 32-hex key. A repeated key returns the first result and changes nothing.
 //   - Jobs are compared by canonical link within one person only, against their matches and the engine's work.
 //   - An application must name the SHA-256 of the exact CV the person approved for that job.
+//   - Each CV carries its ATS Hound score and, from migration 0022, the score's breakdown and missing keywords.
+//   - Apply Desk's fit for a match is kept for the team only. The person sees the match notes, never the fit.
 //   - Writes go through the staff functions, so the same checks apply and each one is in the activity log.
 const AGENT_KEY = /^gha_[A-Za-z0-9_-]{43}$/;
 const AGENT_NAME = /^[a-z][a-z0-9-]{1,39}$/;
@@ -14,7 +16,10 @@ const AGENT_RECORD_KEY = /^[0-9a-f]{32}$/;
 const AGENT_SHA256 = /^[0-9a-f]{64}$/;
 const AGENT_SCHEMA = 'gradharbour.applydesk.push.v2';
 const AGENT_STAGE_KIND = { find: 'match', tailor: 'cv', apply: 'application', track: 'status' };
-const AGENT_KIND_STAGE = { match: 'find', cv: 'tailor', application: 'apply', status: 'track' };
+const AGENT_KIND_STAGE = { match: 'find', cv: 'tailor', application: 'apply', status: 'track', close: 'track', deliverable: 'tailor' };
+const AGENT_SYNC_KINDS = ['match', 'application', 'status', 'close', 'deliverable'];
+// agent_records keeps the first four kinds; its kind list cannot change, so the later kinds have their own ledger.
+const AGENT_EXTRA_KINDS = new Set(['close', 'deliverable']);
 const AGENT_SYNC_LIMIT = 50;
 // Tracking parameters only. Parameters that can carry a job id (gh_jid, id, jobId, ref, ...) are always kept.
 const AGENT_TRACKING = /^(utm_[a-z_]+|gh_src|lever-[a-z]+|source|src|trid|trk|trkinfo|trackingid|refid|fbclid|gclid|msclkid|mc_cid|mc_eid|_hsenc|_hsmi)$/i;
@@ -67,12 +72,13 @@ async function agentPerson(db, candidateId, email) {
   return person;
 }
 
-// New work (find, tailor, apply) needs the person's application service on. Outcomes of past applications can still
-// be tracked while it is paused. Nothing happens for a person who withdrew permission or asked for deletion.
+// New work (find, tailor, apply, deliverables) needs the person's application service on. Outcomes of past
+// applications, and jobs that closed, can still be recorded while it is paused. Nothing happens for a person who
+// withdrew permission or asked for deletion.
 function agentAllowed(person, kind) {
   if (person.deleting) fail(409, 'This person asked for their data to be deleted. Stop all work for them.');
   if (person.mode === 'withdrawn') fail(409, 'This person withdrew their application permission. Stop all work for them.');
-  if (kind !== 'status' && person.mode !== 'active') fail(409, 'This person’s application service is not on. Do no new work for them.');
+  if (kind !== 'status' && kind !== 'close' && person.mode !== 'active') fail(409, 'This person’s application service is not on. Do no new work for them.');
 }
 
 async function agentHoldsLease(db, agent, candidateId, stage) {
@@ -81,15 +87,67 @@ async function agentHoldsLease(db, agent, candidateId, stage) {
   if (!lease) fail(409, `Take the ${stage} lease for this person first.`);
 }
 
+// A key is used once across both ledgers.
 async function agentLedger(db, key, person, kind) {
-  const prior = await stmt(db, 'SELECT candidate_id AS candidateId, kind, result_id AS resultId FROM agent_records WHERE key = ?', key).first();
+  const prior = await stmt(db, `SELECT candidate_id AS candidateId, kind, result_id AS resultId FROM agent_records WHERE key = ?1
+    UNION ALL SELECT candidate_id, kind, result_id FROM agent_records_extra WHERE key = ?1`, key).first();
   if (prior && (prior.candidateId !== person.candidateId || prior.kind !== kind)) fail(409, 'This record key was already used for another record.');
   return prior?.resultId || null;
 }
 
 function agentRecord(db, key, person, kind, agent, resultId) {
-  return stmt(db, `INSERT INTO agent_records (key, candidate_id, kind, agent, result_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
+  const ledger = AGENT_EXTRA_KINDS.has(kind) ? 'agent_records_extra' : 'agent_records';
+  return stmt(db, `INSERT INTO ${ledger} (key, candidate_id, kind, agent, result_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(key) DO NOTHING`, key, person.candidateId, kind, agent.name, resultId, now());
+}
+
+// Apply Desk's fit for a match: a score from 0 to 100, its verdict and up to 10 short flags. Kept for the team only.
+function agentFit(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) fail(422, 'Send fit as {score, verdict, flags}.');
+  if (!Number.isInteger(value.score) || value.score < 0 || value.score > 100) fail(422, 'Send the fit score as a whole number from 0 to 100.');
+  const verdict = value.verdict === undefined || value.verdict === null ? '' : value.verdict;
+  const flags = value.flags === undefined || value.flags === null ? [] : value.flags;
+  if (typeof verdict !== 'string' || verdict.length > 40) fail(422, 'Send the fit verdict as up to 40 characters.');
+  if (!Array.isArray(flags) || flags.length > 10 || flags.some((flag) => typeof flag !== 'string' || !flag.trim() || flag.length > 160)) {
+    fail(422, 'Send up to 10 fit flags of up to 160 characters each.');
+  }
+  return JSON.stringify({ score: value.score, verdict: verdict.trim(), flags: flags.map((flag) => flag.trim()) });
+}
+
+// The ATS Hound report for a tailored CV, sent as base64url JSON in X-ATS-Report. Its overall score must equal
+// X-ATS-Score. Only the listed fields are kept, each checked; the missing keywords are stored apart, as the engine's are.
+function agentAtsReport(header, score) {
+  if (!header) return { detail: null, missing: null };
+  const bad = () => fail(422, 'Send the ATS report as base64url JSON in X-ATS-Report, with the fields in docs/AGENT-LINK.md.');
+  let report;
+  try {
+    if (header.length > 8000 || !/^[A-Za-z0-9_-]+$/.test(header)) throw new Error('format');
+    const binary = atob(header.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(header.length / 4) * 4, '='));
+    report = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(binary, (char) => char.charCodeAt(0))));
+  } catch { bad(); }
+  if (!report || typeof report !== 'object' || Array.isArray(report)) bad();
+  if (report.overall !== score) fail(422, 'The ATS report’s overall score must equal X-ATS-Score.');
+  const given = (value) => value !== undefined && value !== null;
+  const whole = (value, max) => { if (!given(value)) return null; if (!Number.isInteger(value) || value < 0 || value > max) bad(); return value; };
+  const words = (value, max) => { if (!given(value) || value === '') return null; if (typeof value !== 'string' || value.length > max) bad(); return value.trim() || null; };
+  const part = (value) => { if (!given(value)) return null; if (typeof value !== 'object' || Array.isArray(value)) bad(); return value; };
+  const detail = {};
+  for (const name of ['technical', 'abilities', 'other']) {
+    const item = part(report[name]);
+    if (item) detail[name] = { pct: whole(item.pct, 100), got: whole(item.got, 100000), total: whole(item.total, 100000) };
+  }
+  const title = part(report.title);
+  if (title) detail.title = { detected: words(title.detected, 120), inCv: title.inCv === true };
+  const degree = part(report.degree);
+  if (degree) detail.degree = { ok: degree.ok === true, note: words(degree.note, 200) };
+  const audit = part(report.audit);
+  if (audit) detail.audit = { score: whole(audit.score, 100), verdict: words(audit.verdict, 40) };
+  detail.pages = whole(report.pages, 50);
+  detail.humanize = whole(report.humanize, 1000);
+  if (given(report.missing) && (!Array.isArray(report.missing) || report.missing.length > 40)) bad();
+  const missing = given(report.missing) ? [...new Set(report.missing.map((term) => words(term, 80)).filter(Boolean))].slice(0, 20) : null;
+  return { detail: JSON.stringify(detail), missing: missing && JSON.stringify(missing) };
 }
 
 // The person's matches by link key, loaded once per request.
@@ -106,6 +164,7 @@ async function agentMatchId(db, candidateId, urlKey, cache) {
 const agentInternal = (data) => new Request('https://agent.internal/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
 
 async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
+  const fit = agentFit(record.fit);
   const existing = await agentMatchId(db, person.candidateId, urlKey, cache);
   if (existing) return { state: 'duplicate', id: existing };
   const engine = await all(stmt(db, `SELECT json_extract(vacancy_json, '$.url') AS url FROM delegated_work
@@ -116,6 +175,7 @@ async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   const saved = await addMatch(agentInternal({ candidateId: person.candidateId, company: record.company, role: record.role,
     location: record.location, url, notes: record.notes }), db, agent);
   const { match } = await saved.json();
+  if (fit) await run(stmt(db, 'UPDATE matches SET fit_json = ? WHERE id = ?', fit, match.id));
   cache.get(person.candidateId).set(urlKey, match.id);
   return { state: 'created', id: match.id };
 }
@@ -133,11 +193,39 @@ async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
     match.reviewCvId, match.id, person.candidateId).first() : null;
   if (!version) fail(409, 'This job has no tailored CV for the person to approve. Upload the CV first.');
   if (version.sha256 && version.sha256 !== sha256) fail(409, 'This CV is not the one the person approved for this job.');
+  if (match.closedAt) fail(409, 'This job was closed. Nothing can be applied to it.');
   if (match.decision !== 'approved') fail(409, 'The person has not approved this job and CV yet.');
   const saved = await recordApplication(agentInternal({ matchId: match.id, cvVersionId: version.id, submittedOn: record.submittedOn,
-    evidenceUrl: record.evidenceUrl, notes: record.notes, followUpOn: record.followUpOn }), db, agent);
+    evidenceUrl: record.evidenceUrl, notes: record.notes, followUpOn: record.followUpOn, coverLetter: record.coverLetter }), db, agent);
   const { application } = await saved.json();
   return { state: 'created', id: application.id };
+}
+
+// A job that closed before anyone applied. The person then sees it as closed, and nobody can approve, tailor or
+// apply to it. The reason is for the team. An application already recorded keeps its job open: send a status.
+async function agentSyncClose(db, agent, person, record, urlKey, cache) {
+  const matchId = await agentMatchId(db, person.candidateId, urlKey, cache);
+  if (!matchId) fail(404, 'This person has no match for this job. Sync the match first.');
+  const reason = field(record.reason, 'Reason', 200);
+  const at = now();
+  const [closed] = await batch(db, [
+    stmt(db, `UPDATE matches SET closed_at = ?1, closed_reason = ?2 WHERE id = ?3 AND closed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?3) RETURNING id`, at, reason || null, matchId),
+    auditStaff(db, agent, 'Job closed', matchId, at, true),
+  ]);
+  if (closed.results?.length) return { state: 'updated', id: matchId };
+  if ((await stmt(db, 'SELECT closed_at AS closedAt FROM matches WHERE id = ?', matchId).first())?.closedAt) return { state: 'duplicate', id: matchId };
+  fail(409, 'This job already has an application. Send its outcome as a status instead.');
+}
+
+// A service deliverable, such as the LinkedIn profile rewrite with its score out of 100 before and after and the
+// points of each part of the rubric. A note or file link left out keeps the one the team saved.
+async function agentSyncDeliverable(db, agent, person, record) {
+  const body = { service: record.service, status: record.status, score: record.score, scoreBefore: record.scoreBefore, detail: record.detail };
+  if (record.note !== undefined) body.note = record.note;
+  if (record.fileUrl !== undefined) body.fileUrl = record.fileUrl;
+  await saveDeliverable(agentInternal(body), db, agent, person.candidateId);
+  return { state: 'updated', id: person.candidateId + ':' + record.service };
 }
 
 async function agentSyncStatus(db, agent, person, record, urlKey) {
@@ -158,17 +246,23 @@ async function agentSyncStatus(db, agent, person, record, urlKey) {
 async function agentSyncRecord(db, agent, record, cache) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) fail(422, 'Each record must be an object.');
   if (typeof record.key !== 'string' || !AGENT_RECORD_KEY.test(record.key)) fail(422, 'Each record needs a 32-character lowercase hex key.');
-  if (!['match', 'application', 'status'].includes(record.kind)) fail(422, 'Record kind must be match, application or status. Send CVs to /api/agent/cv.');
+  if (!AGENT_SYNC_KINDS.includes(record.kind)) fail(422, 'Record kind must be match, application, status, close or deliverable. Send CVs to /api/agent/cv.');
   const person = await agentPerson(db, record.candidateId, record.email);
   const previous = await agentLedger(db, record.key, person, record.kind);
   if (previous) return { state: 'duplicate', id: previous };
   agentAllowed(person, record.kind);
   await agentHoldsLease(db, agent, person.candidateId, AGENT_KIND_STAGE[record.kind]);
-  const url = agentCleanUrl(httpsUrl(record.url, 'Job URL', true));
-  const urlKey = agentUrlKey(url);
-  const result = record.kind === 'match' ? await agentSyncMatch(db, agent, person, record, url, urlKey, cache)
-    : record.kind === 'application' ? await agentSyncApplication(db, agent, person, record, urlKey, cache)
-      : await agentSyncStatus(db, agent, person, record, urlKey);
+  let result;
+  if (record.kind === 'deliverable') result = await agentSyncDeliverable(db, agent, person, record);
+  else {
+    // Every other kind is about one job advert of this person.
+    const url = agentCleanUrl(httpsUrl(record.url, 'Job URL', true));
+    const urlKey = agentUrlKey(url);
+    result = record.kind === 'match' ? await agentSyncMatch(db, agent, person, record, url, urlKey, cache)
+      : record.kind === 'application' ? await agentSyncApplication(db, agent, person, record, urlKey, cache)
+        : record.kind === 'status' ? await agentSyncStatus(db, agent, person, record, urlKey)
+          : await agentSyncClose(db, agent, person, record, urlKey, cache);
+  }
   await run(agentRecord(db, record.key, person, record.kind, agent, result.id));
   return result;
 }
@@ -208,13 +302,15 @@ async function agentCv(request, env, agent) {
   if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the CV’s SHA-256 in X-Content-SHA256.');
   const score = header('X-ATS-Score');
   if (!/^\d{1,3}$/.test(score) || Number(score) > 100) fail(422, 'Send the ATS Hound score (0 to 100) in X-ATS-Score.');
+  const report = agentAtsReport(header('X-ATS-Report'), Number(score));
   const urlKey = agentUrlKey(agentCleanUrl(httpsUrl(header('X-Job-Url'), 'Job URL', true)));
   const matchId = await agentMatchId(db, person.candidateId, urlKey, new Map());
   if (!matchId) fail(404, 'This person has no match for this job. Sync the match first.');
-  const saved = await saveTailoredCv(request, env, agent, matchId, { sha256, atsScore: Number(score) });
+  const saved = await saveTailoredCv(request, env, agent, matchId,
+    { sha256, atsScore: Number(score), atsKind: 'ats-hound', atsDetail: report.detail, atsMissing: report.missing });
   const { cv } = await saved.json();
   await run(agentRecord(db, key, person, 'cv', agent, cv.id));
-  return json({ state: 'created', id: cv.id, sha256, atsScore: Number(score) }, 201);
+  return json({ state: 'created', id: cv.id, sha256, atsScore: Number(score), atsReport: Boolean(report.detail) }, 201);
 }
 
 // Monday of this week in Dublin.
@@ -248,13 +344,14 @@ async function agentContext(request, env, candidateId) {
   const person = await agentPerson(db, candidateId, request.headers.get('X-Candidate-Email'));
   const summary = { candidateId: person.candidateId, email: person.email, name: person.name || '', mode: person.mode || 'off', deleting: Boolean(person.deleting) };
   if (person.deleting) return json({ person: summary });
-  const [profile, preferences, matches, versions, applications] = await Promise.all([
+  const [profile, preferences, matches, versions, applications, deliverables] = await Promise.all([
     getProfile(db, person.candidateId), getSearchPreferences(db, person.candidateId), listMatches(db, person.candidateId),
     all(stmt(db, 'SELECT id, sha256, ats_score AS atsScore FROM application_cv_versions WHERE candidate_id = ?', person.candidateId)),
     all(stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE m.candidate_id = ? ORDER BY a.created_at DESC LIMIT 500`, person.candidateId)),
+    listDeliverables(db, person.candidateId),
   ]);
   const cvs = new Map(versions.map((version) => [version.id, version]));
-  return json({ person: summary, profile: profile || null, preferences, applications,
+  return json({ person: summary, profile: profile || null, preferences, applications, deliverables,
     matches: matches.map((match) => ({ ...match, reviewCvSha256: cvs.get(match.reviewCvId)?.sha256 || null, reviewCvAtsScore: cvs.get(match.reviewCvId)?.atsScore ?? null })) });
 }
 
@@ -307,8 +404,9 @@ async function staffAgentsRoute(request, env, url, user) {
     const at = now();
     const agents = await all(stmt(db, `SELECT k.name, k.created_by AS createdBy, k.created_at AS createdAt, k.last_seen_at AS lastSeenAt,
         k.revoked_at AS revokedAt,
-        (SELECT COUNT(*) FROM agent_records r WHERE r.agent = k.name AND r.created_at >= ?) AS recordsThisWeek,
-        (SELECT COUNT(*) FROM agent_leases l WHERE l.agent = k.name AND l.expires_at > ?) AS activeLeases
+        (SELECT COUNT(*) FROM agent_records r WHERE r.agent = k.name AND r.created_at >= ?1)
+          + (SELECT COUNT(*) FROM agent_records_extra r WHERE r.agent = k.name AND r.created_at >= ?1) AS recordsThisWeek,
+        (SELECT COUNT(*) FROM agent_leases l WHERE l.agent = k.name AND l.expires_at > ?2) AS activeLeases
       FROM agent_keys k ORDER BY k.revoked_at IS NOT NULL, k.name`, new Date(Date.parse(at) - 7 * 86400000).toISOString(), at));
     return json({ agents });
   }

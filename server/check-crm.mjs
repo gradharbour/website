@@ -904,7 +904,7 @@ console.log('Passed the person timeline, reply templates, leads by channel and t
 const exported = await call('/api/staff/crm/export', { headers: owner });
 assert.equal(exported.timeZone, 'Europe/Dublin');
 assert.deepEqual(exported.sheets.map((sheet) => sheet.name), ['Contact messages', 'Session requests', 'Fit checks', 'CV checks', 'Intro calls',
-  '1-on-1 sessions', 'Tasks']);
+  '1-on-1 sessions', 'Tasks', 'Applications', 'Service deliverables']);
 for (const sheet of exported.sheets) assert(sheet.rows.every((row) => row.length === sheet.columns.length), sheet.name);
 const contactSheet = exported.sheets[0];
 assert.deepEqual(contactSheet.columns[0], { label: 'Received', type: 'datetime' });
@@ -994,10 +994,11 @@ assert.deepEqual([...workbook.keys()].slice(0, 5), ['[Content_Types].xml', '_rel
 assert.equal(workbook.size, 5 + exported.sheets.length + 1);
 const bookXml = workbook.get('xl/workbook.xml');
 for (const [index, item] of exported.sheets.entries()) assert(bookXml.includes(`<sheet name="${item.name}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`), item.name);
-assert(bookXml.includes('<sheet name="Odd   values" sheetId="8" r:id="rId8"/>'), 'sheet names drop the characters Excel refuses');
-assert(workbook.get('[Content_Types].xml').includes('/xl/worksheets/sheet8.xml'));
+const oddSheet = exported.sheets.length + 1;
+assert(bookXml.includes(`<sheet name="Odd   values" sheetId="${oddSheet}" r:id="rId${oddSheet}"/>`), 'sheet names drop the characters Excel refuses');
+assert(workbook.get('[Content_Types].xml').includes(`/xl/worksheets/sheet${oddSheet}.xml`));
 assert(!/<f[ >]/.test([...workbook.values()].join('')), 'no cell is ever a formula');
-const oddXml = workbook.get('xl/worksheets/sheet8.xml');
+const oddXml = workbook.get(`xl/worksheets/sheet${oddSheet}.xml`);
 assert(oddXml.includes('<c r="A2" t="inlineStr"><is><t>=1+1 &amp; &lt;b&gt;&quot;x&quot;&lt;/b&gt;</t></is></c>'), 'text is escaped and control characters dropped');
 assert(oddXml.includes(`<c r="B2" s="2"><v>${excelDate('2026-07-01T09:30:00.000Z')}</v></c>`));
 assert(oddXml.includes('<c r="C2" s="3"><v>46204</v></c>'));

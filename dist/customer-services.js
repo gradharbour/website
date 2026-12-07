@@ -36,6 +36,20 @@ function renderDeliverables(items) {
     const text = node('div', null, 'c-svc-text');
     text.append(node('h3', item.label));
     if (item.note) text.append(node('p', item.note));
+    // A score the team measured, such as the LinkedIn profile out of 100 before and after the work, with the points per part.
+    if (Number.isFinite(item.score)) {
+      const name = item.service === 'linkedin' ? 'Profile score' : 'Score';
+      text.append(node('p', Number.isFinite(item.scoreBefore) ? name + ': ' + item.scoreBefore + ' before, ' + item.score + ' now (out of 100)'
+        : name + ': ' + item.score + ' out of 100', 'c-svc-score'));
+    }
+    if (item.detail?.parts?.length) {
+      const parts = node('details', null, 'c-howto');
+      const list = node('ul', null, 'c-svc-parts');
+      list.append(...item.detail.parts.map((part) => node('li', part.label + ': ' + (Number.isFinite(part.before) ? part.before + ' before, ' : '')
+        + (Number.isFinite(part.after) ? part.after + ' now' : 'not scored yet') + ' (out of ' + part.max + ')')));
+      parts.append(node('summary', 'Score by part'), list);
+      text.append(parts);
+    }
     if (/^https:\/\//.test(item.fileUrl || '')) {
       const file = node('a', 'Open the file', 'd-link');
       file.href = item.fileUrl;
