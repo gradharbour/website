@@ -179,26 +179,39 @@
           </div>
           <p class="cv-message" id="cv-message" role="status" hidden></p>
           <div class="cv-result" id="cv-result" tabindex="-1" hidden>
-            <div class="cv-score"><strong id="score-value"></strong><span>out of 100 for CV structure</span></div>
-            <h3 id="score-heading">Your CV check</h3>
-            <p id="cv-review-source" hidden></p>
-            <p>This measures basic structure and content. Use the fixes below to revise your CV for the role you want.</p>
-            <p id="score-fields"></p>
-            <ul id="score-fixes"></ul>
-            <form class="gh-cv-lead" id="cv-lead-form" novalidate aria-labelledby="cv-lead-title">
-              <h4 id="cv-lead-title">Email me my results and a fix list</h4>
-              <p class="gh-small">We send your score and the fixes above. Your CV file stays on your device and is never sent.</p>
-              <label for="cv-lead-name">Your name</label>
-              <input id="cv-lead-name" name="name" autocomplete="name" maxlength="100" required>
-              <label for="cv-lead-email">Email address</label>
-              <input id="cv-lead-email" name="email" type="email" inputmode="email" autocomplete="email" maxlength="254" required>
-              <label class="gh-check"><input type="checkbox" name="consent"><span>Email me my results. GradHarbour uses my details only for this, as explained in the <a href="/privacy#contact-privacy">privacy notice</a>.</span></label>
-              <label class="gh-check"><input type="checkbox" name="marketingOptIn"><span>Also send me occasional job search tips. I can unsubscribe at any time.</span></label>
-              <div class="signup-trap" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
-              <button class="button primary" type="submit">Email me my results</button>
-              <p class="gh-quiz-error" id="cv-lead-error" role="alert"></p>
-              <p id="cv-lead-done" role="status" hidden>Thanks. We will email your results shortly. <a href="/fit-check">Start fit check</a> next to see which service suits you.</p>
-            </form>
+            <div class="cv-result-main">
+              <div class="cv-result-head">
+                <div class="cv-score" id="cv-score"><svg class="cv-ring" viewBox="0 0 120 120" aria-hidden="true" focusable="false"><defs><linearGradient id="cv-ring-paint" x1="0" y1="0" x2="1" y2="1"><stop class="cv-ring-stop-a" offset="0"/><stop class="cv-ring-stop-b" offset="1"/></linearGradient></defs><circle class="cv-ring-track" cx="60" cy="60" r="52"/><circle class="cv-ring-goal" cx="60" cy="60" r="52" pathLength="100"/><circle class="cv-ring-bar" cx="60" cy="60" r="52" pathLength="100"/></svg><strong><span id="score-count" aria-hidden="true"></span><span class="visually-hidden" id="score-value"></span></strong><span>out of 100</span></div>
+                <div class="cv-result-title">
+                  <h3 id="score-heading">Your CV check</h3>
+                  <p class="cv-verdict" id="score-verdict"></p>
+                  <p class="cv-goal" id="score-goal" hidden></p>
+                  <p class="cv-file" id="cv-review-source" hidden></p>
+                </div>
+              </div>
+              <p class="cv-result-note">This measures basic structure and content. Use the top fixes to revise your CV for the role you want.</p>
+              <h4 class="cv-sub" id="score-parts-title">Score breakdown <span>points per part</span></h4>
+              <ul class="cv-parts" id="score-parts" aria-labelledby="score-parts-title"></ul>
+              <div class="cv-fields" id="score-fields"></div>
+            </div>
+            <div class="cv-result-side">
+              <h4 class="cv-sub" id="score-fixes-title">Top fixes <span>with the points each can add</span></h4>
+              <ol class="cv-fixes" id="score-fixes" aria-labelledby="score-fixes-title"></ol>
+              <form class="gh-cv-lead" id="cv-lead-form" novalidate aria-labelledby="cv-lead-title">
+                <h4 id="cv-lead-title">Email me my results and a fix list</h4>
+                <p class="gh-small">We send your score and the fixes above. Your CV file stays on your device and is never sent.</p>
+                <label for="cv-lead-name">Your name</label>
+                <input id="cv-lead-name" name="name" autocomplete="name" maxlength="100" required>
+                <label for="cv-lead-email">Email address</label>
+                <input id="cv-lead-email" name="email" type="email" inputmode="email" autocomplete="email" maxlength="254" required>
+                <label class="gh-check"><input type="checkbox" name="consent"><span>Email me my results. GradHarbour uses my details only for this, as explained in the <a href="/privacy#contact-privacy">privacy notice</a>.</span></label>
+                <label class="gh-check"><input type="checkbox" name="marketingOptIn"><span>Also send me occasional job search tips. I can unsubscribe at any time.</span></label>
+                <div class="signup-trap" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+                <button class="button primary" type="submit">Email me my results</button>
+                <p class="gh-quiz-error" id="cv-lead-error" role="alert"></p>
+                <p id="cv-lead-done" role="status" hidden>Thanks. We will email your results shortly. <a href="/fit-check">Start fit check</a> next to see which service suits you.</p>
+              </form>
+            </div>
             <button class="button secondary" type="button" id="cv-reset">Check another CV</button>
           </div>
         </div>
