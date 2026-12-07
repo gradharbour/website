@@ -30,7 +30,7 @@
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { error.textContent = 'Enter a valid email address.'; form.elements.email.focus(); return; }
     if (!form.elements.consent.checked) { error.textContent = 'Tick the box so we can email your results.'; return; }
     const score = Number.parseInt(document.getElementById('score-value').textContent, 10);
-    const fixes = [...document.querySelectorAll('#score-fixes li')].map((item) => item.textContent.trim().slice(0, 200)).filter(Boolean).slice(0, 12);
+    const fixes = [...document.querySelectorAll('#score-fixes li')].map((item) => (item.dataset.fix || item.textContent).trim().slice(0, 200)).filter(Boolean).slice(0, 12);
     const submit = form.querySelector('button[type=submit]');
     submit.disabled = true;
     try {
