@@ -9,6 +9,18 @@ import { runInNewContext } from 'node:vm';
 import worker from '../dist/server/index.js';
 import { pilotScheduledRun } from '../operations/pilot-scheduler.mjs';
 
+// The weekly update email goes out on Mondays (Irish date, job-updates.mjs), so the counts below would change with the
+// day this check runs. A run that starts on a Sunday or Monday moves the clock forward to Tuesday, far enough that a
+// run crossing midnight stays off Monday too. The weekly update section further down sets a Monday itself. Never move
+// the clock back: the server also compares stored times with SQLite's own clock ('now', mail.mjs and public.mjs).
+const realDate=Date;
+const irishWeekday=new Intl.DateTimeFormat('en-IE',{timeZone:'Europe/Dublin',weekday:'short'}).format(new realDate());
+const clockShift=({Sun:2,Mon:1}[irishWeekday]||0)*86400000;
+if (clockShift) globalThis.Date=class extends realDate {
+  constructor(...args) { super(...(args.length?args:[realDate.now()+clockShift])); }
+  static now() { return realDate.now()+clockShift; }
+};
+
 const sql = new DatabaseSync(':memory:');
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/',import.meta.url);
