@@ -74,6 +74,72 @@ import { mountBridge } from './bridge.js';
     message.classList.toggle('is-error', isError);
   }
 
+  // Result view: a score ring that also shows the score the top fixes can reach, points per part,
+  // and the fixes ranked by the points they can add.
+  const VERDICTS = [[90, 'Excellent'], [75, 'Strong'], [50, 'Good start'], [0, 'Needs work']];
+  const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+  let countRun = 0;
+
+  function node(tag, className, text) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text !== undefined) element.textContent = text;
+    return element;
+  }
+
+  // Rows rise in one after another. The delay stops growing after eight rows.
+  function stagger(item, index) {
+    item.style.setProperty('--i', String(Math.min(index, 8)));
+    return item;
+  }
+
+  // The visible number counts up with the ring. Screen readers and the email form read #score-value.
+  function countUp(element, to) {
+    const run = ++countRun;
+    if (!element) return;
+    if (!motion.matches) {
+      element.textContent = String(to);
+      return;
+    }
+    const begin = performance.now();
+    const step = (now) => {
+      if (run !== countRun) return;
+      const t = Math.min(1, (now - begin) / 1000);
+      element.textContent = String(Math.round(to * (1 - (1 - t) ** 3)));
+      if (t < 1) requestAnimationFrame(step);
+    };
+    element.textContent = '0';
+    requestAnimationFrame(step);
+  }
+
+  function partItem(part, fills, index) {
+    const item = stagger(node('li', 'cv-part'), index);
+    item.dataset.level = part.points >= part.max ? 'full' : part.points * 2 >= part.max ? 'mid' : 'low';
+    const slash = node('span', '', '/' + part.max);
+    slash.setAttribute('aria-hidden', 'true');
+    const points = node('span', 'cv-part-pts');
+    points.append(node('b', '', String(part.points)), slash, node('span', 'visually-hidden', ` of ${part.max} points`));
+    const bar = node('span', 'cv-part-bar');
+    bar.setAttribute('aria-hidden', 'true');
+    const fill = node('span');
+    bar.append(fill);
+    fills.push([fill, part.max ? part.points / part.max : 0]);
+    item.append(node('span', 'cv-part-name', part.name), points, bar);
+    return item;
+  }
+
+  function fixItem(fix, gain, index) {
+    const item = stagger(node('li'), index);
+    item.dataset.fix = fix;
+    item.append(node('span', 'cv-fix-text', fix));
+    if (gain > 0) {
+      const tag = node('span', 'cv-fix-gain', '+' + gain);
+      tag.append(node('span', 'visually-hidden', gain === 1 ? ' point at most' : ' points at most'));
+      item.append(tag);
+    }
+    return item;
+  }
+
   function showScore(text, source) {
     if ((text.match(/[\p{L}]{2,}/gu) || []).length < 40) throw new Error('scan');
     const sourceLabel = byId('cv-review-source');
@@ -82,22 +148,54 @@ import { mountBridge } from './bridge.js';
       sourceLabel.hidden = !source;
     }
     const score = window.HBScore.score(text);
-    byId('score-value').textContent = score.score;
+    const value = score.score;
+    byId('score-value').textContent = value;
+    result.dataset.band = value >= 75 ? 'high' : value >= 50 ? 'mid' : 'low';
+    const verdict = byId('score-verdict');
+    if (verdict) verdict.textContent = VERDICTS.find(([floor]) => value >= floor)[1];
+    const fills = [];
+    byId('score-parts')?.replaceChildren(...(score.parts || []).map((part, index) => partItem(part, fills, index)));
     const fields = score.fields.map((field) => field.name);
-    byId('score-fields').textContent = fields.length
-      ? `Skills in this CV match these fields: ${fields.join(', ')}.`
-      : 'Add more detail about the skills you used and what you achieved.';
+    if (fields.length) {
+      const chips = node('ul', 'cv-chips');
+      chips.append(...fields.map((name) => node('li', '', name)));
+      byId('score-fields').replaceChildren(node('h4', 'cv-sub', 'Skills in this CV match these fields'), chips);
+    } else {
+      byId('score-fields').replaceChildren(node('h4', 'cv-sub', 'Skills'),
+        node('p', '', 'Add more detail about the skills you used and what you achieved.'));
+    }
     const fixes = score.fixes.length ? score.fixes : ['Review your CV against the requirements of the specific role.'];
-    const items = fixes.map((fix) => {
-      const item = document.createElement('li');
-      item.textContent = fix;
-      return item;
-    });
-    byId('score-fixes').replaceChildren(...items);
+    const gains = score.fixes.length ? score.gains || [] : [];
+    byId('score-fixes').replaceChildren(...fixes.map((fix, index) => fixItem(fix, gains[index], index)));
+    // The most the top three fixes can add: a faint arc past the score and one line under the verdict.
+    const top = gains.slice(0, 3);
+    const goal = Math.min(100, value + top.reduce((sum, gain) => sum + gain, 0));
+    const goalLine = byId('score-goal');
+    if (goalLine) {
+      goalLine.textContent = top.length === 1 ? `Up to ${goal} with the top fix` : `Up to ${goal} with the top ${top.length} fixes`;
+      goalLine.hidden = goal <= value;
+    }
+    // The ring and bars start empty and fill once the result is on screen.
+    const ring = byId('cv-score');
+    const fill = () => {
+      ring?.style.setProperty('--score', String(value));
+      ring?.style.setProperty('--goal', String(goal));
+      fills.forEach(([bar, share]) => bar.style.setProperty('--fill', String(share)));
+    };
+    ring?.style.setProperty('--score', '0');
+    ring?.style.setProperty('--goal', '0');
+    fills.forEach(([bar]) => bar.style.setProperty('--fill', '0'));
     start.hidden = true;
     result.hidden = false;
     setMessage('');
     result.focus();
+    countUp(byId('score-count'), value);
+    if (motion.matches) {
+      void result.offsetWidth;
+      requestAnimationFrame(fill);
+    } else {
+      fill();
+    }
   }
 
   byId('cv-file-control').hidden = false;

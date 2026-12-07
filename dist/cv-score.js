@@ -19,6 +19,9 @@
     ['Project management', ['project management', 'agile', 'scrum', 'stakeholder', 'jira', 'prince2', 'pmp', 'roadmap', 'delivery']],
     ['Hospitality and retail', ['retail', 'hospitality', 'barista', 'restaurant', 'store', 'till', 'stock', 'hotel', 'front of house']]
   ];
+  // The score's six parts, in the order the result shows them. Every check adds its points to one part.
+  var PARTS = [['contact', 'Contact details'], ['sections', 'Sections'], ['length', 'Length'],
+    ['numbers', 'Results and numbers'], ['verbs', 'Action verbs'], ['dates', 'Dates and wording']];
   var VERBS = ['led', 'built', 'grew', 'cut', 'managed', 'created', 'designed', 'delivered', 'increased', 'reduced', 'launched', 'developed', 'improved', 'analysed', 'analyzed', 'won', 'trained', 'sold', 'negotiated', 'automated', 'implemented', 'organised', 'organized', 'resolved', 'achieved', 'generated', 'handled', 'supported', 'processed', 'prepared', 'planned', 'ran', 'saved', 'wrote', 'coordinated'];
 
   function loadScript(src) {
@@ -170,39 +173,45 @@
       var prev = lines[lines.length - 1];
       if (prev && /^[a-z(]/.test(l) && !/[.:;]$/.test(prev)) lines[lines.length - 1] = prev + ' ' + l; else lines.push(l);
     });
-    var checks = [], total = 0;
-    function add(points, max, fix) { total += points; if (points < max) checks.push({ lost: max - points, fix: fix }); }
+    var checks = [], total = 0, parts = {};
+    function add(points, max, fix, part) {
+      total += points;
+      var sum = parts[part] || (parts[part] = { points: 0, max: 0 });
+      sum.points += points;
+      sum.max += max;
+      if (points < max) checks.push({ lost: max - points, fix: fix });
+    }
 
-    add(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(text) ? 5 : 0, 5, 'Add your email address at the top.');
-    add(hasPhone(sourceLines) ? 5 : 0, 5, 'Add a phone number with its country code.');
-    add(/linkedin\.com\/in\//i.test(text) ? 5 : 0, 5, 'Add your LinkedIn profile link.');
+    add(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(text) ? 5 : 0, 5, 'Add your email address at the top.', 'contact');
+    add(hasPhone(sourceLines) ? 5 : 0, 5, 'Add a phone number with its country code.', 'contact');
+    add(/linkedin\.com\/in\//i.test(text) ? 5 : 0, 5, 'Add your LinkedIn profile link.', 'contact');
 
     var len = words >= 350 && words <= 900 ? 15 : (words >= 250 && words <= 1100 ? 9 : (words >= 150 ? 4 : 0));
-    add(len, 15, words < 350 ? 'Your CV is short (' + words + ' words). Add results to each job.' : 'Your CV is long (' + words + ' words). Cut it to two pages.');
+    add(len, 15, words < 350 ? 'Your CV is short (' + words + ' words). Add results to each job.' : 'Your CV is long (' + words + ' words). Cut it to two pages.', 'length');
 
-    add(hasHeading('experience') ? 5 : 0, 5, 'Add a clear "Experience" heading.');
-    add(hasHeading('education') ? 5 : 0, 5, 'Add a clear "Education" heading.');
-    add(hasHeading('skills') ? 5 : 0, 5, 'Add a "Skills" section with the tools you use.');
-    add(hasHeading('summary') ? 5 : 0, 5, 'Add a short professional summary near the top.');
+    add(hasHeading('experience') ? 5 : 0, 5, 'Add a clear "Experience" heading.', 'sections');
+    add(hasHeading('education') ? 5 : 0, 5, 'Add a clear "Education" heading.', 'sections');
+    add(hasHeading('skills') ? 5 : 0, 5, 'Add a "Skills" section with the tools you use.', 'sections');
+    add(hasHeading('summary') ? 5 : 0, 5, 'Add a short professional summary near the top.', 'sections');
 
     var body = lines.filter(function (l) { return l.split(/\s+/).length >= 6; });
     var withNum = body.filter(function (l) { return /(\d+\s?%|[€£$]\s?\d|\b\d{2,}\b)/.test(l.replace(/\b(19|20)\d{2}\b/g, '')); }).length;
     var share = body.length ? withNum / body.length : 0;
     var numPts = Math.min(20, Math.round(share / 0.6 * 20));
-    add(numPts, 20, 'Only ' + withNum + ' of ' + body.length + ' lines show a number. Add results: %, €, counts.');
+    add(numPts, 20, 'Only ' + withNum + ' of ' + body.length + ' lines show a number. Add results: %, €, counts.', 'numbers');
 
     var verbLines = body.filter(function (l) {
       var first = l.replace(/^[^A-Za-z]+/, '').split(/[\s,]+/)[0].toLowerCase();
       return VERBS.indexOf(first) !== -1;
     }).length;
     var vShare = body.length ? verbLines / body.length : 0;
-    add(Math.min(15, Math.round(vShare / 0.6 * 15)), 15, 'Start each bullet with an action verb such as Led, Built or Cut.');
+    add(Math.min(15, Math.round(vShare / 0.6 * 15)), 15, 'Start each bullet with an action verb such as Led, Built or Cut.', 'verbs');
 
     var dates = (text.match(/\b(19|20)\d{2}\b/g) || []).length;
-    add(dates >= 4 ? 10 : (dates >= 2 ? 5 : 0), 10, 'Give start and end dates for every job and course.');
+    add(dates >= 4 ? 10 : (dates >= 2 ? 5 : 0), 10, 'Give start and end dates for every job and course.', 'dates');
 
     var soft = (low.match(/\b(hard[- ]working|team player|passionate|detail[- ]oriented|responsible for|motivated)\b/g) || []).length;
-    add(soft <= 1 ? 5 : (soft <= 3 ? 2 : 0), 5, 'Replace phrases like "team player" with proof of what you did.');
+    add(soft <= 1 ? 5 : (soft <= 3 ? 2 : 0), 5, 'Replace phrases like "team player" with proof of what you did.', 'dates');
 
     var fields = FIELDS.map(function (f) {
       var hit = f[1].filter(function (k) { return has(low, k); });
@@ -211,7 +220,12 @@
       .sort(function (a, b) { return b.hits.length - a.hits.length; }).slice(0, 3);
 
     checks.sort(function (a, b) { return b.lost - a.lost; });
-    return { score: Math.max(0, Math.min(100, total)), words: words, fields: fields, fixes: checks.map(function (c) { return c.fix; }) };
+    return {
+      score: Math.max(0, Math.min(100, total)), words: words, fields: fields,
+      fixes: checks.map(function (c) { return c.fix; }),
+      gains: checks.map(function (c) { return c.lost; }), // the most points each fix can add, in the order of fixes
+      parts: PARTS.map(function (p) { var sum = parts[p[0]]; return { id: p[0], name: p[1], points: sum.points, max: sum.max }; })
+    };
   }
 
   window.HBScore = { readFile: readFile, score: score };
