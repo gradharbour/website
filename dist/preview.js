@@ -140,6 +140,34 @@ import { mountBridge } from './bridge.js';
     return item;
   }
 
+  // Phones show the top three fixes; one tap opens the rest (site-v3.css hides them below 900 px).
+  // The email form still sends every fix, because cv-lead.js reads all the list items.
+  const FIXES_SHOWN = 3;
+  let moreFixes;
+
+  function setFixesOpen(open) {
+    const list = byId('score-fixes');
+    list.classList.toggle('is-open', open);
+    moreFixes.setAttribute('aria-expanded', String(open));
+    moreFixes.textContent = open ? 'Show fewer fixes' : `Show all ${list.children.length} fixes`;
+  }
+
+  function resetFixesToggle(count) {
+    if (!moreFixes) {
+      moreFixes = node('button', 'cv-fixes-more');
+      moreFixes.type = 'button';
+      moreFixes.setAttribute('aria-controls', 'score-fixes');
+      moreFixes.addEventListener('click', () => {
+        const open = moreFixes.getAttribute('aria-expanded') !== 'true';
+        setFixesOpen(open);
+        if (!open) moreFixes.scrollIntoView({ block: 'nearest' });
+      });
+      byId('score-fixes').after(moreFixes);
+    }
+    moreFixes.hidden = count <= FIXES_SHOWN;
+    setFixesOpen(false);
+  }
+
   function showScore(text, source) {
     if ((text.match(/[\p{L}]{2,}/gu) || []).length < 40) throw new Error('scan');
     const sourceLabel = byId('cv-review-source');
@@ -167,6 +195,7 @@ import { mountBridge } from './bridge.js';
     const fixes = score.fixes.length ? score.fixes : ['Review your CV against the requirements of the specific role.'];
     const gains = score.fixes.length ? score.gains || [] : [];
     byId('score-fixes').replaceChildren(...fixes.map((fix, index) => fixItem(fix, gains[index], index)));
+    resetFixesToggle(fixes.length);
     // The most the top three fixes can add: a faint arc past the score and one line under the verdict.
     const top = gains.slice(0, 3);
     const goal = Math.min(100, value + top.reduce((sum, gain) => sum + gain, 0));
