@@ -828,3 +828,6 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
   .gh-v3 :is(.v7-plan, .v5-service) > p { margin-top: 10px; }
   .gh-v3 .v7-plan > .v3-tag-inline { position: static; justify-self: start; margin-bottom: 14px; }
 }
+
+/* Leads wrap without a lone last word. */
+.gh-v3 :is(.hero-lead, .v3-lead) { text-wrap: pretty; }
