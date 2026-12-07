@@ -1,4 +1,4 @@
-const SITE = 'https://hirebridge-ireland.akshaykumardbs1.chatgpt.site';
+const SITE = 'https://gradharbour.com';
 const PILOT_SITE = 'https://gradharbour-ireland-pilot.akshaykumardbs1.chatgpt.site';
 const MAILBOX = 'gradharbour@gmail.com';
 const SESSION_LABEL = 'Session Requests';
@@ -44,7 +44,11 @@ function deliverBookingMail() {
       const callName = followUp ? '1-on-1 session' : 'intro call';
       const callTime = introCall ? Utilities.formatDate(new Date(mail.startsAt), 'Europe/Dublin', "EEEE d MMMM yyyy 'at' HH:mm") + ' (Irish time)' : '';
       const ref = mail.reference.toUpperCase();
+      // A CV check request carries its score and fix list; every other contact gets the plain acknowledgement.
+      const results = customer && contact && mail.results && Number.isInteger(mail.results.score)
+        && Array.isArray(mail.results.fixes) && mail.results.fixes.length ? mail.results : null;
       const subject = introCall ? (customer ? 'Your GradHarbour ' + callName + ' is booked' : 'New GradHarbour ' + callName)
+        : results ? 'Your GradHarbour CV check results'
         : contact ? 'We received your GradHarbour enquiry' : customer ? 'We received your GradHarbour session request' : 'New GradHarbour session request';
       const sentQuery = 'in:sent subject:"' + subject + '" "' + ref + '"';
       if (!properties.getProperty(sentKey)) {
@@ -55,6 +59,12 @@ function deliverBookingMail() {
             ? (customer
               ? greeting + 'Your ' + (followUp ? '30-minute 1-on-1 session' : 'free 30-minute intro call') + ' with GradHarbour is booked for ' + callTime + '. We will email you the call link before the call. To move or cancel it, reply to this email.\n\nThanks,\nThe GradHarbour team\n\nBooking reference: ' + ref
               : 'A new ' + callName + ' is booked for ' + callTime + '. Details are in Website messages.\n\nBooking reference: ' + ref + '\n' + SITE + '/staff#enquiries')
+            : results
+            ? greeting + 'Thanks for using the GradHarbour CV check. Your CV structure score is ' + results.score + ' out of 100.\n\n'
+              + 'Your top fixes, biggest first:\n' + results.fixes.map((fix, i) => (i + 1) + '. ' + fix).join('\n') + '\n\n'
+              + 'When you have made the changes, check your CV again: ' + SITE + '/#cv\n'
+              + 'To see which GradHarbour service suits you, start the fit check: ' + SITE + '/fit-check\n\n'
+              + 'The score checks the structure and content of your CV only. You can reply to this email with any question.\n\nThanks,\nThe GradHarbour team\n\nRequest reference: ' + ref
             : contact
             ? greeting + 'Thanks for contacting GradHarbour. We received your enquiry and will get back to you by email. You can reply here if you need to add anything.\n\nThanks,\nThe GradHarbour team\n\nRequest reference: ' + ref
             : customer
