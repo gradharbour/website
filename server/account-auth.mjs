@@ -138,7 +138,7 @@ async function accountFinishSignIn(request,env,url,settings) {
   return accountRedirect(url.origin+attempt.destination,[accountCookie(ACCOUNT_STATE_COOKIE,'',0),session]);
 }
 
-// Google and email log-in end here: a new 12-hour session replaces the browser's old one. Returns the session cookie.
+// Google and email accounts end here: a new 12-hour session replaces the browser's old one. Returns the session cookie.
 async function accountOpenSession(request,env,user,method) {
   const session=accountRandomToken();
   const previous=accountCookieToken(request,ACCOUNT_SESSION_COOKIE);
@@ -151,7 +151,7 @@ async function accountOpenSession(request,env,user,method) {
 }
 
 async function accountAuthRoute(request,env,url) {
-  if (url.pathname===ACCOUNT_EMAIL_START || url.pathname===ACCOUNT_EMAIL_FINISH) return accountEmailRoute(request,env,url);
+  if (ACCOUNT_EMAIL_ROUTES.includes(url.pathname)) return accountEmailRoute(request,env,url);
   const destination=url.searchParams.get('area')==='staff' ? ACCOUNT_DESTINATIONS.staff : ACCOUNT_DESTINATIONS.customer;
   if (url.pathname===ACCOUNT_SIGN_OUT) {
     if (request.method!=='POST') fail(405,'Use POST to sign out.');

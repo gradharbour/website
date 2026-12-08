@@ -665,8 +665,11 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 @media (prefers-reduced-motion: reduce) { .gh-v3 .gh-nav .gh-links a { transition: none; } .gh-v3 .gh-nav .gh-links a:active { transform: none; } }
 @media (prefers-reduced-transparency: reduce) { .gh-v3 .gh-nav .gh-links { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--v3-card); } }
 
-/* Login (5 Dec 2026): compact frosted card over the campus photo, phone first. Google button as Google's branding asks
-   (white with the colour G, dark in dark mode), "or", then email and a 6-digit code. Without JavaScript #code shows step 2. */
+/* Login (5 Dec 2026; email accounts 7 Dec 2026): compact frosted card over the campus photo, phone first. A Sign in /
+   Create account switch with a sliding pill, the Google button as Google's branding asks (white with the colour G, dark
+   in dark mode), "or", then the email forms. login.js slides each step in from the side it comes from, eases the card
+   to its new height and shakes it on a wrong password or code; with reduced motion nothing moves. Without JavaScript,
+   #create, #forgot and #code open those steps. */
 .gh-v3 .gh-login-stage { position: relative; isolation: isolate; display: grid; place-items: center; margin-block: 8px 20px; padding: 12px; border-radius: 22px; overflow: hidden; }
 .gh-v3 .gh-login-stage::before { content: ""; position: absolute; inset: 0; z-index: -2; background: url("/ph-campus-1600.webp") center / cover no-repeat; transform: scale(1.04); }
 .gh-v3 .gh-login-stage::after { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(70% 70% at 50% 45%, rgb(10 30 26 / .12), rgb(10 30 26 / .5)); }
@@ -674,14 +677,28 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 .gh-v3 .gh-login-mark { display: block; width: 40px; height: 40px; margin: 0 auto 8px; border-radius: 12px; box-shadow: 0 8px 20px -10px rgb(15 77 68 / .7); }
 .gh-v3 .gh-login-glass h1 { margin: 0; font-size: clamp(1.4rem, 5.6vw, 1.75rem); line-height: 1.15; }
 .gh-v3 .gh-login-sub { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.4; }
-.gh-v3 .gh-login-start, .gh-v3 .gh-login-form { display: grid; gap: 8px; }
-.gh-v3 .gh-login-start { margin-top: 6px; }
-.gh-v3 .gh-login-start > .gh-login-sub { margin-bottom: 6px; }
-.gh-v3 .gh-login-form { text-align: left; }
-.gh-v3 .gh-login-code { display: none; margin-top: 6px; }
-.gh-v3 .gh-login-code > .gh-login-sub { margin-bottom: 4px; text-align: center; }
-.gh-v3 .gh-login-glass.is-code .gh-login-start, .gh-v3 .gh-login-glass:not(.is-js):has(#code:target) .gh-login-start { display: none; }
-.gh-v3 .gh-login-glass.is-code .gh-login-code, .gh-v3 .gh-login-glass:not(.is-js):has(#code:target) .gh-login-code { display: grid; }
+.gh-v3 .gh-login-body { display: grid; gap: 10px; margin-top: 12px; }
+.gh-v3 .gh-login-switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 4px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 8%, transparent); box-shadow: inset 0 1px 2px rgb(0 0 0 / .07); }
+.gh-v3 .gh-login-switch::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 999px; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .08), 0 6px 16px -8px rgb(15 77 68 / .55); }
+.gh-v3 .gh-login-switch a { position: relative; display: grid; place-items: center; min-height: 40px; padding: 0 8px; border-radius: 999px; color: var(--muted); font-size: 14px; font-weight: 650; text-decoration: none; transition: color .25s ease; }
+.gh-v3 .gh-login-switch a:hover { color: var(--ink); text-decoration: none; }
+.gh-v3 .gh-login-switch a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.gh-v3 .gh-login-switch a[aria-selected="true"], .gh-v3 .gh-login-glass:not(.is-js) .gh-login-switch a[href="#sign-in"] { color: var(--ink); }
+.gh-v3 .gh-login-glass[data-login-view="create"] .gh-login-switch::before, .gh-v3 .gh-login-glass:not(.is-js):has(#create:target) .gh-login-switch::before { transform: translateX(100%); }
+.gh-v3 .gh-login-glass:not(.is-js):has(#create:target) .gh-login-switch a[href="#sign-in"] { color: var(--muted); }
+.gh-v3 .gh-login-glass:not(.is-js):has(#create:target) .gh-login-switch a[href="#create"] { color: var(--ink); }
+:root[data-theme="dark"] .gh-v3 .gh-login-switch { background: rgb(255 255 255 / .07); box-shadow: inset 0 1px 2px rgb(0 0 0 / .35); }
+:root[data-theme="dark"] .gh-v3 .gh-login-switch::before { background: rgb(255 255 255 / .15); box-shadow: 0 6px 16px -8px rgb(0 0 0 / .8); }
+/* One step at a time: Sign in first; with JavaScript the open step has .is-on, without it the #target step shows. */
+.gh-v3 .gh-login-panel { display: grid; gap: 8px; text-align: left; }
+.gh-v3 .gh-login-panel:not([data-login-panel="sign-in"]) { display: none; }
+.gh-v3 .gh-login-glass:not(.is-js) .gh-login-panel:target { display: grid; }
+.gh-v3 .gh-login-glass:not(.is-js):has(.gh-login-panel:target) .gh-login-panel[data-login-panel="sign-in"]:not(:target) { display: none; }
+.gh-v3 .gh-login-glass.is-js .gh-login-panel { display: none; }
+.gh-v3 .gh-login-glass.is-js .gh-login-panel.is-on { display: grid; }
+.gh-v3 .gh-login-glass:is([data-login-view="forgot"], [data-login-view="code"]) :is(.gh-login-switch, .gh-google, .gh-login-or),
+.gh-v3 .gh-login-glass:not(.is-js):has(#forgot:target, #code:target) :is(.gh-login-switch, .gh-google, .gh-login-or) { display: none; }
+.gh-v3 .gh-login-intro { margin-bottom: 2px; text-align: center; }
 .gh-v3 .gh-google { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 0 16px; border: 1px solid #747775; border-radius: 999px; background: #fff; color: #1f1f1f; font: 500 15px/1.2 Roboto, var(--font); text-decoration: none; transition: background-color .2s ease, box-shadow .2s ease; }
 .gh-v3 .gh-google:hover { background: #eee; box-shadow: 0 1px 3px rgb(60 64 67 / .25); text-decoration: none; }
 .gh-v3 .gh-google svg { width: 20px; height: 20px; flex: none; }
@@ -703,6 +720,25 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 .gh-v3 .gh-login-links { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 14px; margin: -4px 0 0; }
 .gh-v3 .gh-login-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--blue); font: inherit; font-size: 13px; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 .gh-v3 .gh-login-link:disabled { color: var(--muted); text-decoration: none; cursor: default; }
+.gh-v3 .gh-login-forgot { justify-self: end; min-height: 32px; margin: -6px 0 -2px; }
+.gh-v3 .gh-login-input[aria-invalid="true"] { border-color: var(--error); box-shadow: 0 0 0 3px color-mix(in srgb, var(--error) 16%, transparent); }
+.gh-v3 .gh-login-secret { position: relative; }
+.gh-v3 .gh-login-secret .gh-login-input { padding-right: 50px; }
+.gh-v3 .gh-login-secret .gh-login-input::-ms-reveal { display: none; }
+.gh-v3 .gh-login-eye { position: absolute; top: 50%; right: 4px; display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; transform: translateY(-50%); transition: color .2s ease, background-color .2s ease; }
+.gh-v3 .gh-login-eye:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
+.gh-v3 .gh-login-eye:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+.gh-v3 .gh-login-eye[hidden] { display: none; }
+.gh-v3 .gh-login-eye svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.gh-v3 .gh-login-eye .gh-eye-slash { opacity: 0; }
+.gh-v3 .gh-login-eye[aria-pressed="true"] .gh-eye-slash { opacity: 1; }
+/* The password rule: a quiet line whose tick draws in once the password is long enough and has a letter and a number. */
+.gh-v3 .gh-login-rule { display: flex; align-items: center; gap: 6px; margin: -2px 0 2px; color: var(--muted); font-size: 13px; line-height: 1.35; transition: color .25s ease; }
+.gh-v3 .gh-login-rule svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.gh-v3 .gh-login-rule path { stroke-dasharray: 9; stroke-dashoffset: 9; transition: stroke-dashoffset .3s ease .05s; }
+.gh-v3 .gh-login-rule.is-met { color: var(--ok); }
+.gh-v3 .gh-login-rule.is-met path { stroke-dashoffset: 0; }
+.gh-v3 .gh-login-panel[aria-busy="true"] .gh-login-go::before { content: ""; width: 16px; height: 16px; flex: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: gh-login-spin .7s linear infinite; }
 .gh-v3 .gh-login-note { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 10px 0 0; color: var(--muted); font-size: 13px; }
 .gh-v3 .gh-login-note svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .gh-v3 .gh-login-note a { display: inline-flex; align-items: center; min-height: 36px; }
@@ -718,11 +754,11 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
   .gh-v3 .gh-login-glass { animation: gh-login-in .6s cubic-bezier(.2, .8, .2, 1) both; }
   .gh-v3 .gh-login-stage::before { animation: gh-login-zoom 18s ease-in-out infinite alternate; }
   .gh-v3 .gh-login-go:hover::after { transform: translateX(120%); transition: transform .8s ease; }
-  .gh-v3 .gh-login-code { animation: gh-login-step .35s ease both; }
+  .gh-v3 .gh-login-switch::before { transition: transform .45s cubic-bezier(.34, 1.3, .5, 1); }
 }
 @keyframes gh-login-in { from { opacity: 0; transform: translateY(12px) scale(.98); filter: blur(4px); } }
 @keyframes gh-login-zoom { to { transform: scale(1.12); } }
-@keyframes gh-login-step { from { opacity: 0; transform: translateY(6px); } }
+@keyframes gh-login-spin { to { transform: rotate(360deg); } }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .gh-v3 .gh-login-glass { background: var(--v3-card); } }
 @media (prefers-reduced-transparency: reduce) { .gh-v3 .gh-login-glass { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--v3-card); } }
 @media (max-width: 600px) { .gh-v3 .gh-login-stage { min-height: 70vh; border-radius: 22px; } }

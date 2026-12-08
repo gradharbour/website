@@ -31,14 +31,17 @@ Secrets, set once with `npx wrangler secret put <NAME>`:
 | `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_ID` | Google sign-in client ID. Its callback URL is `https://gradharbour.com/auth/google/callback`. When `GRADHARBOUR_ACCOUNT_ORIGIN` changes, add the new callback to the client before the deploy, or sign-in stops working. |
 | `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_SECRET` | Google sign-in client secret. |
 | `GRADHARBOUR_CONTACT_KEY` | 32 or more random characters. The public forms stay closed without it. |
-| `GRADHARBOUR_LOGIN_MAIL_URL` | Email log-in only. The web app address of `docs/login-mail.gs`, ending in `/exec`. |
-| `GRADHARBOUR_LOGIN_MAIL_KEY` | Email log-in only. `LOGIN_MAIL_KEY` from that script's Script properties. Keep it out of chat and email. |
+| `GRADHARBOUR_LOGIN_MAIL_URL` | Email accounts only. The web app address of `docs/login-mail.gs`, ending in `/exec`. |
+| `GRADHARBOUR_LOGIN_MAIL_KEY` | Email accounts only. `LOGIN_MAIL_KEY` from that script's Script properties. Keep it out of chat and email. |
+| `GRADHARBOUR_PASSWORD_KEY` | Email accounts only. 32 or more random characters, not the same as the mail key. It seals every stored password hash. Make it with the command in "Email accounts" below, and never change or delete it once accounts exist: every email password would stop working until its owner uses Forgot password. |
 
-Mail, Gmail and background-service keys are listed in `docs/OPERATIONS.md` and `docs/APPLICATION-SERVICE.md`. Add them when those features are turned on. `GRADHARBOUR_ACCOUNT_SIGN_IN` must stay `google` on Cloudflare. Email log-in codes work next to Google when both log-in mail secrets are set. Without them `/login` shows Google only.
+Mail, Gmail and background-service keys are listed in `docs/OPERATIONS.md` and `docs/APPLICATION-SERVICE.md`. Add them when those features are turned on. `GRADHARBOUR_ACCOUNT_SIGN_IN` must stay `google` on Cloudflare. Email accounts work next to Google when all three email-account secrets are set. Without them `/login` shows Google only.
 
-## Email log-in codes
+## Email accounts
 
-Customers can log in with a 6-digit code sent from gradharbour@gmail.com. Owners and staff always log in with Google.
+Customers can create an account with their name, email and a password, or continue with Google. A 6-digit code from gradharbour@gmail.com confirms the email when an account is made and when a password is reset with "Forgot password?". After that they sign in with the email and password. Owners and staff always log in with Google.
+
+Passwords are never stored. The database keeps only a salted PBKDF2-SHA256 hash, sealed with `GRADHARBOUR_PASSWORD_KEY`, so a copy of the database alone is no use for guessing passwords. Five wrong passwords in a row pause sign-in for that email for 15 minutes.
 
 1. Signed in to Google as gradharbour@gmail.com, open https://script.google.com and make a new project called `GradHarbour log-in mail`.
 2. Paste `docs/login-mail.gs` into `Code.gs` and save.
@@ -46,7 +49,9 @@ Customers can log in with a 6-digit code sent from gradharbour@gmail.com. Owners
 4. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone. Copy the web app address.
 5. `npx wrangler secret put GRADHARBOUR_LOGIN_MAIL_URL` and paste the address.
 6. Project Settings > Script properties: copy `LOGIN_MAIL_KEY`, then `npx wrangler secret put GRADHARBOUR_LOGIN_MAIL_KEY` and paste it.
-7. The release needs migration `0020_email_sign_in.sql`. Export the database first, as above.
+7. Make the password key and store it without showing it:
+   `node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64url'))" | npx wrangler secret put GRADHARBOUR_PASSWORD_KEY`
+8. The release needs migrations `0020_email_sign_in.sql` and `0021_password_accounts.sql`. Export the database first, as above.
 
 After any change to the script, use Manage deployments > Edit > New version, so the address stays the same. A free Gmail account sends to at most 100 people a day (Google Workspace: 1,500). When the quota runs out, the log-in page asks people to try again or continue with Google.
 

@@ -158,7 +158,7 @@ export function createWorker(assets) {
       if (moved) return moved;
       const gate=await stageAccess(request,env,url);
       if (gate) return gate;
-      if ([ACCOUNT_SIGN_IN,ACCOUNT_CALLBACK,ACCOUNT_SIGN_OUT,ACCOUNT_EMAIL_START,ACCOUNT_EMAIL_FINISH].includes(url.pathname)) {
+      if ([ACCOUNT_SIGN_IN,ACCOUNT_CALLBACK,ACCOUNT_SIGN_OUT,...ACCOUNT_EMAIL_ROUTES].includes(url.pathname)) {
         try { return await accountAuthRoute(request,env,url); }
         catch (error) {
           if (error instanceof ApiError) return accountSignInIssue(error.message,error.status);

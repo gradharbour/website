@@ -28,7 +28,7 @@ async function earlyAccess(request, env) {
   return json({ saved: true });
 }
 
-async function limitPublicForm(request, db, secret, form) {
+async function limitPublicForm(request, db, secret, form, limit = 5) {
   const ip = request.headers.get('CF-Connecting-IP');
   if (!ip || ip.length > 64 || typeof secret !== 'string' || secret.length < 32) {
     fail(503, 'The form is temporarily unavailable. Please try again later.');
@@ -42,7 +42,7 @@ async function limitPublicForm(request, db, secret, form) {
   const [usage] = await batch(db, [
     stmt(db, `INSERT INTO signup_rate_limits (bucket, window, attempts) VALUES (?, ?, 1)
       ON CONFLICT(bucket, window) DO UPDATE SET attempts = attempts + 1
-      WHERE attempts < 5 RETURNING attempts`, bucket, window),
+      WHERE attempts < ? RETURNING attempts`, bucket, window, limit),
     stmt(db, 'DELETE FROM signup_rate_limits WHERE window < ?', window - 1),
   ]);
   if (!usage.results?.length) fail(429, 'Too many attempts. Try again in a few minutes.');
