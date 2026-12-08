@@ -414,6 +414,8 @@ body.customer-page .c-tabs > .c-tab-ghost.is-on { opacity: 1; }
 body.customer-page .c-tabs > .c-tab-ghost.is-gliding { transition: opacity .18s var(--ease-out), transform .22s var(--ease-in-out), width .22s var(--ease-in-out); }
 @media (hover: hover) and (pointer: fine) { body.customer-page .c-tabs.has-ink > a:not([aria-current]):hover { background: transparent; } }
 body.customer-page .c-tabs > a { position: relative; z-index: 1; }
+/* The dark selected pill sits above the light hover pill, so a clicked tab never shows white text on a light pill. */
+body.customer-page .c-tabs > .c-seg-ink { z-index: 1; }
 @media (prefers-reduced-motion: no-preference) {
   .customer-page :is(.c-icon-btn, .c-news), body.customer-page .c-top .wordmark { transition: background-color .2s var(--ease-out), transform .16s var(--ease-out); }
   body.customer-page .c-top-row { transition: min-height .3s ease, padding .3s ease; }

@@ -256,7 +256,7 @@ assert.match(await page('services.html'), /id="ninety-days"/);
 for (const question of ['How much does it cost?', 'Can I cancel, and do you give refunds?', 'Is GradHarbour a real company I can trust?', 'What do you do with my data?', 'Do I approve each application?']) {
   assert.ok(index.includes('<summary>' + question + '</summary>'), question);
 }
-assert.ok(index.includes('We cannot promise interviews, job offers, visa sponsorship or any other result. Hiring decisions are made by employers alone.'));
+// The homepage no longer carries the no-promise sentence (Deepak, 7 Dec 2026); the Terms keep it. It still never promises a job:
 assert.doesNotMatch(index, /job guarantee|we find you a job|placement/i);
 const config = runInNewContext(await page('funnel-config.js') + ';window.GH_FUNNEL', { window: {} });
 assert.equal(config.showPrices, false);
