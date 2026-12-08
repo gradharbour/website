@@ -45,6 +45,8 @@
       .then((data) => {
         if (!data || !data.user) return;
         for (const link of links) { link.href = '/dashboard'; link.textContent = 'My dashboard'; }
+        // Already signed in: the "Create account" prompts have nothing to offer.
+        for (const item of document.querySelectorAll('[data-signup-link]')) item.remove();
       })
       .catch(() => {});
   };
