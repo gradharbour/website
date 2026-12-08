@@ -15,6 +15,10 @@
   const progressLabel = document.getElementById('fit-progress-label');
   const value = (name) => form.elements.namedItem(name)?.value?.trim() ?? '';
   const checked = (name) => form.querySelector('input[name="' + name + '"]:checked')?.value ?? '';
+  // EU, EEA, Swiss, UK and Irish citizens have no permission dates, so they skip the dates question.
+  const citizen = () => checked('visaType') === 'EU/Irish/UK citizen';
+  const skipped = (index) => index === 1 && citizen();
+  const total = () => steps.length - (citizen() ? 1 : 0);
   let step = 0;
   const saveKey = 'gh-fit-progress-ie';
   const saved = ['visaType', 'permissionEnd', 'graduationDate', 'targetRole', 'blocker', 'name', 'email', 'phone'];
@@ -52,7 +56,7 @@
     const resume = Number.isSafeInteger(answers.step) ? Math.min(Math.max(answers.step, 0), steps.length - 1) : 0;
     let reached = 0;
     while (reached < resume && !problem(reached)) reached++;
-    return reached;
+    return skipped(reached) ? reached + 1 : reached;
   }
 
   // Keep campaign details from the first page of the visit.
@@ -81,7 +85,7 @@
 
   function problem(index) {
     if (index === 0 && !checked('visaType')) return 'Choose the option closest to yours. "I am not sure" is fine.';
-    if (index === 1 && !value('permissionEnd') && !value('graduationDate') && !form.elements.datesUnknown.checked) {
+    if (index === 1 && !citizen() && !value('permissionEnd') && !value('graduationDate') && !form.elements.datesUnknown.checked) {
       return 'Give at least one date, or tick the box if you do not know them yet.';
     }
     if (index === 2 && value('targetRole').length < 2) return 'Type the job title you want most. One is enough.';
@@ -99,10 +103,16 @@
     steps.forEach((section, n) => { section.hidden = n !== index; });
     back.hidden = index === 0;
     next.textContent = index === steps.length - 1 ? 'Show my reading' : 'Continue';
-    progress.value = index + 1;
-    progressLabel.textContent = 'Question ' + (index + 1) + ' of ' + steps.length;
+    mark();
     error.textContent = '';
     steps[index].querySelector('h2').focus();
+  }
+
+  function mark() {
+    const position = step + 1 - (citizen() && step > 1 ? 1 : 0);
+    progress.max = total();
+    progress.value = position;
+    progressLabel.textContent = 'Question ' + position + ' of ' + total();
   }
 
   function months(date) {
@@ -112,6 +122,7 @@
 
   // Date arithmetic on the dates the person gave us. It never says what a permission allows.
   function timeline() {
+    if (citizen()) return 'You told us you are an EU, EEA, Swiss, UK or Irish citizen. Your search can run at the pace that suits you, and on the intro call we plan it around your goals.';
     const left = months(value('permissionEnd'));
     const grad = months(value('graduationDate'));
     if (left === null) {
@@ -140,21 +151,22 @@
     document.getElementById('fit-result-title').focus();
   }
 
-  form.addEventListener('change', (event) => { remember(); });
+  form.addEventListener('change', (event) => { if (event.target.name === 'visaType') mark(); remember(); });
   form.addEventListener('input', remember);
-  back.addEventListener('click', () => { show(Math.max(0, step - 1)); remember(); });
+  back.addEventListener('click', () => { const to = Math.max(0, step - 1); show(skipped(to) ? to - 1 : to); remember(); });
   document.getElementById('fit-restart')?.addEventListener('click', () => { forget(); form.reset(); renderVisas(); show(0); document.getElementById('fit-resumed').hidden = true; });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const issue = problem(step);
     if (issue) { error.textContent = issue; return; }
-    if (step < steps.length - 1) { count('quiz_start'); show(step + 1); remember(); return; }
+    if (step < steps.length - 1) { count('quiz_start'); show(skipped(step + 1) ? step + 2 : step + 1); remember(); return; }
     next.disabled = true;
     error.textContent = '';
     try {
       const response = await fetch('/api/fit-check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
         name: value('name'), email: value('email'), phone: value('phone'), country: 'IE', visaType: checked('visaType'),
-        permissionEnd: value('permissionEnd'), graduationDate: value('graduationDate'), targetRole: value('targetRole'), blocker: checked('blocker'),
+        permissionEnd: citizen() ? '' : value('permissionEnd'), graduationDate: citizen() ? '' : value('graduationDate'),
+        targetRole: value('targetRole'), blocker: checked('blocker'),
         consent: form.elements.consent.checked, marketingOptIn: form.elements.marketingOptIn.checked, website: value('website'), ...tracking,
       }) });
       const body = await response.json().catch(() => ({}));
