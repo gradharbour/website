@@ -18,7 +18,7 @@ function json(body, status = 200) {
 
 // Smooth fade between pages. It must sit inline in each page's <head>: Chrome decides on the fade as soon as it reaches
 // <body>, usually before external stylesheets arrive. The pages in dist/ carry the same line; pages built here add it.
-const PAGE_FADE = '<style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }</style>';
+const PAGE_FADE = '<style>@media (prefers-reduced-motion: no-preference) and (scripting: enabled) { @view-transition { navigation: auto; } }</style>';
 
 function cleanEmail(value) {
   if (typeof value !== 'string') return null;

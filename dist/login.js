@@ -282,9 +282,12 @@
     check();
   }
 
-  // Typing in a field marked wrong clears the mark.
+  // Typing in a field marked wrong clears the mark and its message, so a fixed password does not stay under a red line.
   card.addEventListener('input', (event) => {
-    if (event.target.getAttribute && event.target.getAttribute('aria-invalid')) event.target.removeAttribute('aria-invalid');
+    if (!event.target.getAttribute || !event.target.getAttribute('aria-invalid')) return;
+    event.target.removeAttribute('aria-invalid');
+    const box = event.target.form && event.target.form.querySelector('[data-login-error]');
+    if (box) box.hidden = true;
   });
 
   card.classList.add('is-js');

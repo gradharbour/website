@@ -578,7 +578,8 @@ html.gh-menu-open body::after { content: ""; position: fixed; inset: 0; z-index:
 @media (min-width: 981px) { .gh-v3 .gh-links a[data-account-link] { min-width: 7.2em; } }
 /* Smooth fade between pages (Chrome/Edge/Safari); header stays put. The switch that turns the fade on (@view-transition)
    sits inline in every page's <head>, not here: Chrome decides on the fade as soon as it reaches <body>, usually before
-   this file has downloaded, and then cancels the fade with an "opt-in disabled" error. */
+   this file has downloaded, and then cancels the fade with an "opt-in disabled" error. The switch asks for (scripting: enabled): with JavaScript
+   turned off, Chrome waited on the fade and links on the plain server pages (such as "Try signing in again") did nothing. */
 .gh-v3 .topbar { view-transition-name: gh-topbar; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
@@ -721,7 +722,8 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 .gh-v3 .gh-login-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--blue); font: inherit; font-size: 13px; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 .gh-v3 .gh-login-link:disabled { color: var(--muted); text-decoration: none; cursor: default; }
 .gh-v3 .gh-login-forgot { justify-self: end; min-height: 32px; margin: -6px 0 -2px; }
-.gh-v3 .gh-login-input[aria-invalid="true"] { border-color: var(--error); box-shadow: 0 0 0 3px color-mix(in srgb, var(--error) 16%, transparent); }
+/* Names dark mode too: the dark field rule above is more specific and kept a wrong password's field grey. */
+.gh-v3 .gh-login-input[aria-invalid="true"], :root[data-theme="dark"] .gh-v3 .gh-login-input[aria-invalid="true"] { border-color: var(--error); box-shadow: 0 0 0 3px color-mix(in srgb, var(--error) 16%, transparent); }
 .gh-v3 .gh-login-secret { position: relative; }
 .gh-v3 .gh-login-secret .gh-login-input { padding-right: 50px; }
 .gh-v3 .gh-login-secret .gh-login-input::-ms-reveal { display: none; }
