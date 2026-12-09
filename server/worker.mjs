@@ -158,7 +158,7 @@ export function createWorker(assets) {
       if (moved) return moved;
       const gate=await stageAccess(request,env,url);
       if (gate) return gate;
-      if ([ACCOUNT_SIGN_IN,ACCOUNT_CALLBACK,ACCOUNT_SIGN_OUT].includes(url.pathname)) {
+      if ([ACCOUNT_SIGN_IN,ACCOUNT_CALLBACK,ACCOUNT_SIGN_OUT,...ACCOUNT_EMAIL_ROUTES].includes(url.pathname)) {
         try { return await accountAuthRoute(request,env,url); }
         catch (error) {
           if (error instanceof ApiError) return accountSignInIssue(error.message,error.status);
@@ -234,6 +234,8 @@ export function createWorker(assets) {
         if (range) return rangeResponse(body, range, fileHeaders);
       } else if (enquiryPage && request.method === 'GET') {
         body = renderPublicEnquiryPage(body, url.searchParams.get('service'));
+      } else if (path === '/login.html' && found) {
+        body = accountLoginPage(body, env, url);
       }
       return new Response(request.method === 'HEAD' ? null : body, { status: found ? 200 : 404, headers: fileHeaders });
     },

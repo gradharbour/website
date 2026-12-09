@@ -352,7 +352,7 @@ console.log('Passed public pages: one primary path, sticky mobile button, next t
 
 // Page fade: every page turns it on inline in <head>. Chrome decides on the fade as soon as it reaches <body>, usually
 // before site-v3.css has downloaded, and then cancels the fade with an "opt-in disabled" error.
-const fade = '<style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }</style>';
+const fade = '<style>@media (prefers-reduced-motion: no-preference) and (scripting: enabled) { @view-transition { navigation: auto; } }</style>';
 for (const name of (await readdir(new URL('../dist/', import.meta.url))).filter((name) => name.endsWith('.html'))) {
   const html = await page(name);
   const at = html.indexOf(fade);
