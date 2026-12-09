@@ -47,6 +47,8 @@ const PAUSE = 'Too many wrong passwords. Wait 15 minutes, or reset your password
 const TEAM = 'Team members log in with Google.';
 const EXPIRED = 'This code has expired. Ask for a new one.';
 const PILOT = 'This account has no access to the private GradHarbour pilot.';
+const TAKEN = 'This email already has a GradHarbour account. Log in, or reset your password.';
+const TAKEN_GOOGLE = 'This email already has a GradHarbour account. Continue with Google, or reset your password to log in with email.';
 const HASH = /^pbkdf2-sha256\$20000\$[\w-]{22}\$[\w-]{43}$/;
 const typed = new Set();
 
@@ -356,15 +358,28 @@ assert.deepEqual(stranger.body, { sent: true, email: 'new.person@example.com', m
 assert.equal((await sessionUser(await opened(await finish(stranger)))).name, 'new.person@example.com');
 assert.equal(accountOf('new.person@example.com').name, null);
 await opened(await signIn('new.person@example.com', 'firstPass9'));
-// Create account for an email that already has one gets the same answers, and the code sets the new password and name.
-const again = await askCreate('Aoife B.', aoife.email, 'thirdPass33');
-assert.deepEqual(again.body, created.body);
-await opened(await finish(again));
-assert.equal(accountOf(aoife.email).name, 'Aoife B.');
-await refused(await signIn(aoife.email, aoife.password), 401, WRONG);
-aoife.password = 'thirdPass33';
+// Create account for an email that already has one says so (in any letter case), sends no code and changes nothing: the
+// person logs in or resets the password (Deepak, 9 Dec 2026).
+const sentBefore = sent.length;
+const codesBefore = codesFor(aoife.email);
+const aoifeBefore = accountOf(aoife.email);
+for (const email of [aoife.email, ' ' + aoife.email.toUpperCase() + ' ', 'new.person@example.com']) {
+  response = await call('/auth/email/create', { data: { name: 'Aoife B.', email, password: 'thirdPass33' } });
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: TAKEN, taken: 'password' });
+  assert.equal(response.headers.getSetCookie().length, 0, 'no code cookie');
+}
+assert.equal(sent.length, sentBefore, 'no code email');
+assert.equal(codesFor(aoife.email), codesBefore);
+assert.deepEqual(accountOf(aoife.email), aoifeBefore);
 await opened(await signIn(aoife.email, aoife.password));
-console.log('Passed Forgot password, and creating an account for an email that already has one or none.');
+// The IP limit counts these answers too, so nobody can test many emails from one address.
+for (let attempt = 1; attempt <= 5; attempt++) {
+  assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: aoife.email, password: 'harbour2026' }, ip: '203.0.113.77' })).status, 409);
+}
+assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: 'probe.next@example.com', password: 'harbour2026' }, ip: '203.0.113.77' })).status, 429);
+assert.equal(codesFor('probe.next@example.com'), 0);
+console.log('Passed Forgot password, and Create account for an email that already has an account or none.');
 
 // Five wrong codes end a code, an old code stops after 10 minutes, and a code from another browser does not work.
 const locked = await askCreate('Niamh Test', 'niamh.test@example.com', 'harbour2026');
@@ -455,6 +470,7 @@ for (const [path, form, status, message, retry] of [
   ['/auth/email/create', { name: '', email: 'form.test@example.com', password: 'harbour2026' }, 422, 'Enter your name\\.', '/login#create'],
   ['/auth/email/reset', { email: 'form.test@example.com', password: 'short' }, 422, 'Use at least 8 characters, with a letter and a number\\.', '/login#forgot'],
   ['/auth/email/sign-in', { email: 'form.test@example.com', password: 'wrong-pass-1' }, 401, 'Email or password is not right\\.', '/login'],
+  ['/auth/email/create', { name: 'Form Test', email: 'form.test@example.com', password: 'harbour2026' }, 409, 'This email already has a GradHarbour account\\. Log in, or reset your password\\.', '/login'],
 ]) {
   response = await call(path, { form, json: false });
   assert.equal(response.status, status);
@@ -470,8 +486,13 @@ console.log('Passed the account forms without JavaScript.');
 
 // An email that already has a customer record opens that record. Someone who joins the team later must use Google, and a
 // wrong password still gets the usual answer. The private pilot lets in only invited people.
-sql.prepare('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)').run('google-123', 'returning@example.com', new Date().toISOString());
-assert.equal((await sessionUser(await makeAccount('Returning Person', 'returning@example.com', 'harbour2026'))).id, 'google-123');
+sql.prepare('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)').run('google-123', 'Returning@Example.com', new Date().toISOString());
+// Create account says the email has an account from Google and offers no Log in; Reset password adds a password to it.
+response = await call('/auth/email/create', { data: { name: 'Returning Person', email: 'returning@example.com', password: 'harbour2026' } });
+assert.equal(response.status, 409);
+assert.deepEqual(await response.json(), { error: TAKEN_GOOGLE, taken: 'google' });
+assert.equal(accountOf('returning@example.com'), undefined);
+assert.equal((await sessionUser(await opened(await finish(await askReset('returning@example.com', 'harbour2026'))))).id, 'google-123');
 assert.equal((await sessionUser(await opened(await signIn('returning@example.com', 'harbour2026')))).id, 'google-123');
 await makeAccount('Later Staff', 'later.staff@example.com', 'harbour2026');
 const pendingStaff = await askReset('later.staff@example.com', 'harbour2027');

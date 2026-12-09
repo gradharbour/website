@@ -83,6 +83,27 @@
     if (field) field.focus();
   }
 
+  // Create account with an email that already has an account: the message gets the ways in, Log in (email accounts only;
+  // a Google account uses the Google button above) and Reset password, both with the email already filled in.
+  function taken(form, message, kind) {
+    say(form, message, form.elements.email);
+    const email = form.elements.email.value.trim();
+    for (const step of ['sign-in', 'forgot']) panels[step].elements.email.value = email;
+    const box = form.querySelector('[data-login-error]');
+    const ways = document.createElement('span');
+    ways.className = 'gh-login-ways';
+    for (const [step, text] of [['sign-in', 'Log in'], ['forgot', 'Reset password']]) {
+      if (step === 'sign-in' && kind !== 'password') continue;
+      const link = document.createElement('a');
+      link.className = 'gh-login-link';
+      link.href = '#' + step;
+      link.dataset.loginGo = step;
+      link.textContent = text;
+      ways.append(link);
+    }
+    box.append(ways);
+  }
+
   // A wrong password or code: the card shakes, the field turns red and is selected, so typing replaces it.
   function wrong(form, message, field) {
     refuse(form, message, field);
@@ -113,7 +134,7 @@
       throw Object.assign(new Error('We could not reach GradHarbour. Check your connection and try again.'), { status: 0 });
     }
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(new Error(body.error || 'Something went wrong. Try again, or continue with Google.'), { status: response.status });
+    if (!response.ok) throw Object.assign(new Error(body.error || 'Something went wrong. Try again, or continue with Google.'), { status: response.status, taken: body.taken });
     return body;
   }
 
@@ -183,7 +204,9 @@
       if (!emailOk(email)) { refuse(form, 'Enter a valid email address.', email); return; }
       if (!passwordOk(password.value)) { refuse(form, password.value.length > 200 ? 'Use a shorter password (200 characters at most).' : RULE, password); return; }
       setBusy(form, true);
-      try { await sendCode(form, false); } catch (error) { refuse(form, error.message, null); } finally { setBusy(form, false); }
+      try { await sendCode(form, false); } catch (error) {
+        if (error.taken) taken(form, error.message, error.taken); else refuse(form, error.message, null);
+      } finally { setBusy(form, false); }
     });
   }
 

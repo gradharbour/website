@@ -730,6 +730,8 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 .gh-v3 .gh-login-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--blue); font: inherit; font-size: 13px; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 .gh-v3 .gh-login-link:disabled { color: var(--muted); text-decoration: none; cursor: default; }
 .gh-v3 .gh-login-forgot { justify-self: end; min-height: 32px; margin: -6px 0 -2px; }
+/* An email that already has an account: Log in and Reset password sit under the message. */
+.gh-v3 .gh-login-ways { display: flex; flex-wrap: wrap; column-gap: 18px; margin: 2px 0 -6px; }
 /* Names dark mode too: the dark field rule above is more specific and kept a wrong password's field grey. */
 .gh-v3 .gh-login-input[aria-invalid="true"], :root[data-theme="dark"] .gh-v3 .gh-login-input[aria-invalid="true"] { border-color: var(--error); box-shadow: 0 0 0 3px color-mix(in srgb, var(--error) 16%, transparent); }
 .gh-v3 .gh-login-secret { position: relative; }

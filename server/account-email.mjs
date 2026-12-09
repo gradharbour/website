@@ -10,8 +10,10 @@
 //   Workers free plan's 10 ms of CPU; the sealing key does the rest.
 // - Codes: only an HMAC of the code is stored. A code works once, for 10 minutes and 5 tries, and only in the browser that
 //   asked for it (__Host-gh_email cookie). The new password waits on the code row, already hashed, until the code is right.
-// - An email that already has an account gets the same answers as a new one, and its code sets the new password: owning
-//   the inbox is the proof. No answer shows whether an account exists.
+// - Create account with an email that already has an account says so and sends no code: the person logs in or resets the
+//   password instead (Deepak, 9 Dec 2026). The 5-a-quarter-hour IP limit keeps anyone from testing many emails this way.
+//   Forgot password still gives the same answer for any email, and its code sets the new password (or makes the account):
+//   owning the inbox is the proof.
 // - Limits: 5 code emails per IP in 15 minutes, 3 per email per hour, 8 per email per day, and no new code after 15 wrong
 //   tries for that email in a day. 20 sign-ins per IP in 15 minutes, and a 15-minute pause after 5 wrong passwords in a
 //   row for one email. Wrong passwords are counted for any email typed, whether or not it has an account.
@@ -36,6 +38,8 @@ const ACCOUNT_PASSWORD_PAUSE = 'Too many wrong passwords. Wait 15 minutes, or re
 const ACCOUNT_PASSWORD_PAUSE_AFTER = 5;
 const ACCOUNT_PASSWORD_PAUSE_MINUTES = 15;
 const ACCOUNT_PILOT_CLOSED = 'This account has no access to the private GradHarbour pilot.';
+const ACCOUNT_EMAIL_TAKEN = 'This email already has a GradHarbour account. Log in, or reset your password.';
+const ACCOUNT_EMAIL_TAKEN_GOOGLE = 'This email already has a GradHarbour account. Continue with Google, or reset your password to log in with email.';
 
 function accountEmailSettings(env,url) {
   const key=env.GRADHARBOUR_LOGIN_MAIL_KEY;
@@ -153,6 +157,14 @@ async function accountTeamOrClosed(env,user) {
   if (!await accountPilotAccess(env,user)) fail(403,ACCOUNT_PILOT_CLOSED);
 }
 
+// How an email already signs in: 'password' (an email account), 'google' (a customer record without a password, made at a
+// Google sign-in or by the team) or null (no account yet).
+async function accountEmailTaken(env,email) {
+  const row=await stmt(env.DB,'SELECT EXISTS(SELECT 1 FROM account_passwords WHERE email=?) AS password, EXISTS(SELECT 1 FROM candidates WHERE email=? COLLATE NOCASE) AS customer',
+    email,email).first();
+  return row?.password ? 'password' : row?.customer ? 'google' : null;
+}
+
 // Create account (purpose 'create') and Forgot password ('reset'): check the details, keep the new password hashed on a
 // code row, and email the code.
 async function accountEmailStart(request,env,settings,purpose,asJson) {
@@ -165,6 +177,8 @@ async function accountEmailStart(request,env,settings,purpose,asJson) {
   const password=accountPasswordInput(data.password);
   const user=await accountEmailIdentity(env,email);
   if (user.isOwner || await operationsRole(env,user)) fail(403,ACCOUNT_EMAIL_TEAM);
+  const taken=purpose==='create' ? await accountEmailTaken(env,email) : null;
+  if (taken) throw Object.assign(new ApiError(409,taken==='password' ? ACCOUNT_EMAIL_TAKEN : ACCOUNT_EMAIL_TAKEN_GOOGLE),{taken});
   const day=new Date(Date.now()-86400000).toISOString();
   const usage=await stmt(env.DB,'SELECT COUNT(*) AS sent, COALESCE(SUM(created_at>=?),0) AS recent, COALESCE(SUM(tries),0) AS wrong FROM account_email_codes WHERE email=? AND created_at>=?',
     new Date(Date.now()-3600000).toISOString(),email,day).first();
@@ -284,6 +298,8 @@ async function accountEmailRoute(request,env,url) {
     if (!known) console.error('Email account step failed:',error?.name || 'Error');
     const status=known ? error.status : 503;
     const message=known ? error.message : 'Email sign-in is temporarily unavailable. Try again in a moment, or continue with Google.';
+    // An email that already has an account: the page offers Log in (email accounts only) and Reset password.
+    if (known && error.taken) return asJson ? json({error:message,taken:error.taken},status) : accountSignInIssue(message,status,'/login');
     return asJson ? json({error:message},status) : accountSignInIssue(message,status,retry);
   }
 }
