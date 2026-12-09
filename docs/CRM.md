@@ -24,7 +24,7 @@ Only an owner deletes tasks or projects, exports data or changes settings. Admin
 
 ## Messages
 
-Messages lists every website form, newest first: contact messages, written session requests, fit checks, CV checks, intro calls and 1-on-1 sessions.
+Messages lists every website form, newest first: contact messages, written session requests, fit checks, CV checks, intro calls and 1-on-1 sessions. Each one is a short row: the form and the person, its chips, when it came in and one line of what they wrote. A teal edge marks a new one. Click the title (or press Enter on it) to open the answers and the actions under it; it stays open after an action.
 
 - Filters: dates, status (new, replied, closed), form type, spam and a search box. Each screen keeps its own choices on the device.
 - Dates: Today, Last 7 days, Last 30 days, This month, All time or Custom dates. Days are Irish days (Europe/Dublin). Messages, the leads board, the channel report and the export use the same filter.

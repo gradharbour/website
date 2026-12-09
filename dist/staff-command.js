@@ -300,10 +300,27 @@ function actionsCard(progress, funnel) {
   const stale = (data.leads || []).filter((lead) => lead.quoteSentAt && Date.now() - Date.parse(lead.quoteSentAt) > 3 * DAY && !['customer', 'closed', 'lost'].includes(lead.status));
   for (const lead of stale) items.push(['Quote', 'warn', 'Quote older than 3 days: ' + (lead.name || lead.email), () => leadsFrom('all')]);
   return card('actions-title', 'Today’s actions', el('span', { class: 'd-sub', text: items.length + ' open' }),
-    items.length ? el('ul', { class: 'd-rows' }, items.slice(0, 12).map(([label, tone, text, go]) => el('li', {}, el('div', { class: 'd-row-main' },
+    items.length ? foldList(el('ul', { class: 'd-rows d-fold' }, items.map(([label, tone, text, go]) => el('li', {}, el('div', { class: 'd-row-main' },
       el('button', { class: 'd-linkish d-action-link', type: 'button', text, 'data-tip': ACTION_TIP[label] || null, onclick: go }),
-      chip(label, { [label]: [label, tone] }))))) :
+      chip(label, { [label]: [label, tone] }))))), 5) :
       empty('Nothing waiting today'));
+}
+
+// A list that shows its first rows and a "Show all N" button (compact.js does the same for lists in the page).
+// One row over the limit shows in full: hiding a single row saves no space.
+function foldList(list, limit) {
+  const rows = [...list.children];
+  if (rows.length <= limit + 1) return list;
+  rows.forEach((row, index) => { if (index >= limit) row.hidden = true; });
+  const more = el('button', { class: 'button secondary compact d-fold-more', type: 'button', 'aria-expanded': 'false', text: 'Show all ' + rows.length });
+  more.addEventListener('click', () => {
+    const open = more.getAttribute('aria-expanded') !== 'true';
+    rows.forEach((row, index) => { if (index >= limit) row.hidden = !open; });
+    more.setAttribute('aria-expanded', String(open));
+    more.textContent = open ? 'Show fewer' : 'Show all ' + rows.length;
+    if (open) rows[limit].querySelector('button')?.focus({ preventScroll: true });
+  });
+  return el('div', { class: 'd-fold-wrap' }, list, more);
 }
 
 // ---------- Saved views ----------

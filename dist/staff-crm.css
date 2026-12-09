@@ -44,10 +44,34 @@ body.staff-page .crm-msg .portal-actions > [hidden] { display: none; }
 body.staff-page .crm-more[aria-expanded="true"] { background: var(--hover-surface); }
 body.staff-page .crm-msg.is-spam .crm-why { background: var(--d-bad-soft); }
 body.staff-page .crm-msg .portal-actions { margin-top: 6px; }
+/* Folded messages: the title is the button that opens the answers and actions; a new message has a teal edge. */
+body.staff-page .crm-msg-head > h3 { flex: 1 1 260px; font-size: 15px; }
+body.staff-page .crm-msg-toggle {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 2px 0; border: 0; background: none;
+  color: var(--ink); font: inherit; font-weight: 650; text-align: left; cursor: pointer;
+}
+body.staff-page .crm-msg-toggle::before {
+  content: ""; flex: none; width: 7px; height: 7px; margin: 0 3px 2px 1px; border: solid var(--d-ink-2); border-width: 0 2px 2px 0;
+  transform: rotate(-45deg); transition: transform .15s ease;
+}
+body.staff-page .crm-msg-toggle[aria-expanded="true"]::before { transform: rotate(45deg); }
+body.staff-page .crm-msg-toggle:hover { color: var(--action); }
+body.staff-page .crm-msg-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+body.staff-page .crm-msg-preview {
+  margin: 0 0 2px 22px; overflow: hidden; color: var(--d-ink-2); font-size: 14px; white-space: nowrap; text-overflow: ellipsis;
+}
+/* The list rules in portal.css and staff-premium.css space every h3 and p in a list; a folded row is tighter. */
+body.staff-page .crm-list > .crm-msg .crm-msg-head > h3 { margin: 0; }
+body.staff-page .crm-list > .crm-msg > .crm-meta { margin: 0 0 2px 22px; }
+body.staff-page .crm-list > .crm-msg > .crm-msg-preview { margin: 0 0 2px 22px; }
+body.staff-page .crm-list > .crm-msg > .crm-msg-body { margin: 6px 0 0 22px; }
+body.staff-page .crm-msg-body[hidden], body.staff-page .crm-msg-preview[hidden] { display: none; }
+body.staff-page .crm-msg.is-new { box-shadow: inset 3px 0 var(--action); padding-left: 12px; }
+@media (prefers-reduced-motion: reduce) { body.staff-page .crm-msg-toggle::before { transition: none; } }
 
 /* ---------- Boards: leads by stage, tasks by status ---------- */
 body.staff-page .crm-board {
-  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(232px, 1fr); gap: 10px; margin: 4px 0 8px;
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(196px, 1fr); gap: 10px; margin: 4px 0 8px;
   padding-bottom: 6px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity;
 }
 body.staff-page .crm-board[hidden] { display: none; }

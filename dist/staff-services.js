@@ -76,7 +76,10 @@ async function loadFunnel() {
   byId('funnel-steps').replaceChildren(...data.steps.map((step, index) => {
     const before = index ? data.steps[index - 1].total : 0;
     const tr = node('tr');
-    tr.append(node('th', step.label), node('td', String(step.total)), node('td', index && before ? Math.round(step.total / before * 100) + '%' : ''));
+    // Leads also come from the CV check, so a step can be bigger than the one before it. A rate over 100% says nothing,
+    // so that cell stays empty.
+    const rate = index && before ? Math.round(step.total / before * 100) : null;
+    tr.append(node('th', step.label), node('td', String(step.total)), node('td', rate !== null && rate <= 100 ? rate + '%' : ''));
     tr.firstChild.scope = 'row';
     return tr;
   }));

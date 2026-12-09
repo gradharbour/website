@@ -26,7 +26,7 @@ const messages = {
   list: byId('staff-enquiries'), more: byId('more-enquiries'), feedback: byId('enquiry-feedback'), counts: byId('enquiry-counts'),
   refresh: byId('refresh-enquiries'), filters: byId('enquiry-filters'), status: byId('enquiry-status'), form: byId('enquiry-form'),
   spam: byId('enquiry-spam'), search: byId('enquiry-search'), tab: document.querySelector('#staff-tabs a[href="#messages"]'),
-  cursor: null, loading: false, busy: false, ticket: 0, dates: null, kit: null,
+  cursor: null, loading: false, busy: false, ticket: 0, dates: null, kit: null, open: new Set(),
 };
 
 // The Messages tab shows how many website messages are still new (spam left out).
@@ -97,14 +97,29 @@ function messageRow(entry) {
   const who = entry.name || entry.email || 'Website visitor';
   const [label, tone] = ENQUIRY_STATUS[entry.status] || [entry.status, 'muted'];
   const spam = entry.spamStatus === 'spam';
-  const row = el('li', { class: 'crm-msg' + (spam ? ' is-spam' : '') },
-    el('div', { class: 'crm-msg-head' }, el('h3', { text: details.title + ' · ' + who }),
+  // Each message is one short row: who, its chips, when, and a line of what they wrote. The answers and the actions open
+  // under it, like an inbox, and stay open when the list reloads after an action.
+  const open = m.open.has(entry.id);
+  const bodyId = 'msg-' + String(entry.id).replace(/[^A-Za-z0-9_-]/g, '');
+  const toggle = el('button', { type: 'button', class: 'crm-msg-toggle', 'aria-expanded': String(open), 'aria-controls': bodyId, text: details.title + ' · ' + who });
+  const preview = el('p', { class: 'crm-msg-preview', text: previewOf(details), hidden: open || !previewOf(details) });
+  const body = el('div', { class: 'crm-msg-body', id: bodyId, hidden: !open });
+  toggle.addEventListener('click', () => {
+    const next = toggle.getAttribute('aria-expanded') !== 'true';
+    toggle.setAttribute('aria-expanded', String(next));
+    body.hidden = !next;
+    preview.hidden = next || !preview.textContent;
+    if (next) m.open.add(entry.id); else m.open.delete(entry.id);
+  });
+  const row = el('li', { class: 'crm-msg' + (spam ? ' is-spam' : '') + (entry.status === 'new' && !spam ? ' is-new' : '') },
+    el('div', { class: 'crm-msg-head' }, el('h3', {}, toggle),
       el('div', { class: 'crm-chips' }, chip(label, tone), entry.status === 'new' && !spam ? waitingChip(entry.createdAt) : null,
         spam ? chip('Spam', 'bad') : entry.spamStatus === 'suspect' ? chip('Possible spam', 'warn') : null,
         entry.sourceLabel ? chip('From ' + entry.sourceLabel, 'muted', entry.sourceDetail || '') : null)),
-    el('p', { class: 'crm-meta', text: [when(entry.createdAt), entry.repliedBy ? 'replied by ' + entry.repliedBy + (entry.repliedAt ? ' on ' + when(entry.repliedAt) : '') : ''].filter(Boolean).join(' · ') }));
-  if (entry.spamReasons && entry.spamStatus !== 'clean') row.append(el('p', { class: 'crm-why', text: 'Spam check: ' + entry.spamReasons }));
-  row.append(answerList(details.fields, { list: details.list || [], listLabel: 'Fixes to email', text: details.text || '' }));
+    el('p', { class: 'crm-meta', text: [when(entry.createdAt), entry.repliedBy ? 'replied by ' + entry.repliedBy + (entry.repliedAt ? ' on ' + when(entry.repliedAt) : '') : ''].filter(Boolean).join(' · ') }),
+    preview, body);
+  if (entry.spamReasons && entry.spamStatus !== 'clean') body.append(el('p', { class: 'crm-why', text: 'Spam check: ' + entry.spamReasons }));
+  body.append(answerList(details.fields, { list: details.list || [], listLabel: 'Fixes to email', text: details.text || '' }));
 
   const actions = el('div', { class: 'portal-actions' });
   const add = (...items) => actions.append(...items.filter(Boolean));
@@ -162,8 +177,16 @@ function messageRow(entry) {
     for (const item of rare) item.hidden = true;
     add(more, ...rare);
   }
-  row.append(actions);
+  body.append(actions);
   return row;
+}
+
+// The line under a folded message: what the person wrote, or else the answers that say most (not name and email,
+// which are already in the title).
+function previewOf(details) {
+  if (details.text) return details.text.replace(/\s+/g, ' ').trim();
+  return (details.fields || []).filter(([name, value]) => value && !['Name', 'Email'].includes(name)).slice(0, 4)
+    .map(([name, value]) => name + ': ' + value).join(' · ');
 }
 
 async function loadMessages(append = false) {

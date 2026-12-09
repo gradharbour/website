@@ -122,6 +122,10 @@ body.staff-page .s-ops .d-kpi.is-warn .d-num { color: var(--d-warn); }
 body.staff-page .d-card { padding: 16px 18px; }
 body.staff-page .d-card-head { margin-bottom: 10px; }
 body.staff-page #today .f-row :is(.d-rows, .d-feed) { max-height: 380px; overflow-y: auto; overscroll-behavior: contain; }
+/* A folded list (foldList in staff-command.js) shows a few rows and its own "Show all" button, so it never scrolls inside. */
+body.staff-page #today .f-row .d-rows.d-fold { max-height: none; overflow: visible; }
+body.staff-page .d-fold > li[hidden] { display: none; }
+body.staff-page .d-fold-more { margin-top: 10px; }
 
 /* Bookings week: shorter day cells; on phones one line per day. */
 body.staff-page .d-day { min-height: 76px; padding: 6px 8px; }
