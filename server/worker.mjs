@@ -168,7 +168,7 @@ export function createWorker(assets) {
       if (url.pathname === SECURITY_TXT_PATH || url.pathname === '/security.txt') return securitySecurityTxt(request, url);
       const gate=await stageAccess(request,env,url);
       if (gate) return gate;
-      if ([ACCOUNT_SIGN_IN,ACCOUNT_CALLBACK,ACCOUNT_SIGN_OUT].includes(url.pathname)) {
+      if ([ACCOUNT_SIGN_IN,ACCOUNT_CALLBACK,ACCOUNT_SIGN_OUT,...ACCOUNT_EMAIL_ROUTES].includes(url.pathname)) {
         try {
           await securityRateLimit(request,env,url.pathname);
           return await accountAuthRoute(request,env,url);
@@ -246,6 +246,8 @@ export function createWorker(assets) {
         if (range) return rangeResponse(body, range, fileHeaders);
       } else if (enquiryPage && request.method === 'GET') {
         body = await crmStampForm(env, renderPublicEnquiryPage(body, url.searchParams.get('service')));
+      } else if (path === '/login.html' && found) {
+        body = accountLoginPage(body, env, url);
       }
       return new Response(request.method === 'HEAD' ? null : body, { status: found ? 200 : 404, headers: fileHeaders });
     },

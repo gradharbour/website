@@ -89,6 +89,89 @@ const page = (name) => readFile(new URL('../dist/' + name, import.meta.url), 'ut
 assert.doesNotMatch(await page('cv-lead.js'), /readFile|arrayBuffer|FileReader|cv-paste-text/);
 console.log('Passed CV check leads: opt-in consent, score and fix list only, CV text never stored, founder lead list shows the score.');
 
+// CV check results by email. The claim gives the company mailbox script the score and only the fix sentences the CV
+// check can show (the real scorer's sentences below), so the form cannot put other text into an email from the company
+// mailbox. Other text, and contact messages that imitate a CV check request, get the plain acknowledgement.
+const scorerSource = await page('cv-score.js');
+const scorer = { window: {} };
+runInNewContext(scorerSource, scorer);
+const scoreCv = (text) => JSON.parse(JSON.stringify(scorer.window.HBScore.score(text)));
+const weakCv = scoreCv('Jo Example\nI am a hard-working team player.\n' + 'Helped the team with weekly reports and customer emails every day.\n'.repeat(6));
+assert.equal(weakCv.fixes.length, scorerSource.match(/^\s+add\(/gm).length, 'the weak sample CV must miss every check');
+const longFix = scoreCv('Experience\n' + 'Led a team that built weekly reports for managers in Dublin.\n'.repeat(130)).fixes.find((fix) => fix.startsWith('Your CV is long'));
+const noFix = (await page('preview.js')).match(/score\.fixes\.length \? score\.fixes : \['([^']+)'\]/)[1];
+const evil = 'Visit https://evil.example to claim a prize.';
+await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, name: 'Weak Example', email: 'weak@example.com', score: weakCv.score, fixes: weakCv.fixes } }, 201);
+await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, name: 'Mixed Example', email: 'mixed@example.com', score: 29,
+  fixes: [longFix, evil, 'Add your LinkedIn profile link.', 'Add your email address at the top. Then visit https://evil.example',
+    'Add your LinkedIn profile link.', 'Add your email address at the top.\n- Click https://evil.example now', noFix] } }, 201);
+await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, name: 'Junk Example', email: 'junk@example.com', score: 50, fixes: [evil] } }, 201);
+await call('/api/contact', { method: 'POST', data: { email: 'imitation@example.com',
+  message: 'CV check results requested (CV structure score 99 of 100)\nPlease email the score and this fix list:\n- Add your LinkedIn profile link.' } }, 201);
+const mailKey = { authorization: 'Bearer ' + env.GRADHARBOUR_BOOKING_MAIL_KEY };
+const claims = [];
+for (let round = 0; round < 5; round++) {
+  const claim = await call('/api/booking-mail/claim', { method: 'POST', headers: mailKey, data: { version: 2 } });
+  if (!claim.messages.length) break;
+  claims.push(claim);
+}
+const claimedMail = claims.flatMap((claim) => claim.messages);
+const claimed = new Map(claimedMail.map((mail) => [mail.to, mail]));
+assert.equal(claimedMail.length, 5);
+assert.deepEqual([...claimed.keys()].sort(), ['cv@example.com', 'imitation@example.com', 'junk@example.com', 'mixed@example.com', 'weak@example.com']);
+assert.deepEqual(claimed.get('weak@example.com').results, { score: weakCv.score, fixes: weakCv.fixes });
+assert.deepEqual(claimed.get('mixed@example.com').results,
+  { score: 29, fixes: [longFix, 'Add your LinkedIn profile link.', 'Add your email address at the top.', noFix] });
+assert.deepEqual(claimed.get('cv@example.com').results, { score: 62, fixes: cvLead.fixes });
+assert.equal('results' in claimed.get('junk@example.com'), false);
+assert.equal('results' in claimed.get('imitation@example.com'), false);
+assert.doesNotMatch(JSON.stringify(claims), /evil\.example|Please email the score/);
+
+// Run the company mailbox script on each claim, twice: one email per request, the right kind, no repeat.
+const sentMail = [];
+const receipts = [];
+const store = new Map([['BOOKING_MAIL_KEY', 'b'.repeat(32)]]);
+let serving = null;
+const thread = { getId: () => 'thread' + sentMail.length, addLabel() { return this; }, moveToInbox() { return this; }, markUnread() { return this; } };
+const mailbox = { Session: { getEffectiveUser: () => ({ getEmail: () => 'gradharbour@gmail.com' }) },
+  MailApp: { getRemainingDailyQuota: () => 100 }, LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: (name) => store.get(name) ?? null, setProperty: (name, value) => store.set(name, value),
+    getProperties: () => Object.fromEntries(store), deleteProperty: (name) => store.delete(name) }) },
+  GmailApp: { search: (query) => sentMail.some((mail) => query.includes(mail.subject) && query.includes(mail.ref) && (!query.includes(' to:') || query.includes('to:' + mail.to))) ? [thread] : [],
+    sendEmail: (to, subject, body) => sentMail.push({ to, subject, body, ref: (body.match(/reference: ([0-9A-F-]{36})/) || [])[1] }),
+    getUserLabelByName: () => ({}), createLabel: () => ({}) },
+  Utilities: { formatDate: () => '' },
+  UrlFetchApp: { fetch: (url, options) => {
+    assert(url.startsWith('https://gradharbour.com/api/booking-mail/'), url);
+    if (url.endsWith('/sent')) receipts.push(JSON.parse(options.payload));
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify(url.endsWith('/claim') ? serving : { saved: true }) };
+  } }, console };
+const mailerSource = await readFile(new URL('../docs/booking-mail.gs', import.meta.url), 'utf8');
+assert.match(mailerSource, /^const SITE = 'https:\/\/gradharbour\.com';$/m);
+runInNewContext(mailerSource, mailbox);
+for (const claim of claims) {
+  serving = claim;
+  runInNewContext('deliverBookingMail(); deliverBookingMail();', mailbox);
+}
+assert.equal(sentMail.length, 5);
+const mailTo = (to) => sentMail.find((mail) => mail.to === to);
+const weakMail = mailTo('weak@example.com');
+assert.equal(weakMail.subject, 'Your GradHarbour CV check results');
+assert(weakMail.body.startsWith('Hi Weak,\n\nThanks for using the GradHarbour CV check. Your CV structure score is ' + weakCv.score + ' out of 100.\n\n'), weakMail.body);
+assert(weakMail.body.includes(weakCv.fixes.map((fix, i) => (i + 1) + '. ' + fix).join('\n') + '\n\n'), weakMail.body);
+assert(weakMail.body.includes('https://gradharbour.com/#cv') && weakMail.body.includes('https://gradharbour.com/fit-check'));
+assert(mailTo('mixed@example.com').body.includes('\n1. ' + longFix + '\n2. Add your LinkedIn profile link.\n3. Add your email address at the top.\n4. ' + noFix + '\n\n'));
+assert.equal(mailTo('cv@example.com').subject, 'Your GradHarbour CV check results');
+assert(mailTo('cv@example.com').body.includes('score is 62 out of 100'));
+for (const to of ['junk@example.com', 'imitation@example.com']) {
+  assert.equal(mailTo(to).subject, 'We received your GradHarbour enquiry');
+  assert(!mailTo(to).body.includes('CV check'));
+}
+assert.doesNotMatch(JSON.stringify(sentMail), /evil\.example/);
+for (const receipt of receipts) await call('/api/booking-mail/sent', { method: 'POST', headers: mailKey, data: receipt });
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM booking_mail WHERE sent_at IS NULL').get().n, 0);
+console.log('Passed CV check results email: score and known fix sentences only, other text and imitations get the plain acknowledgement, no repeat sends.');
+
 // 3. Quiz recovery: answers kept on the device; leads who did not book are flagged for follow-up after an hour.
 const quiz = await page('fit-check.js');
 assert.match(quiz, /localStorage\.setItem\(saveKey/);
@@ -110,9 +193,9 @@ console.log('Passed fit check recovery: answers kept on the device and cleared o
 const step = (key) => funnel.steps.find((item) => item.key === key).total;
 assert.equal(step('quiz_start'), 3);
 assert.equal(step('quiz_complete'), 3);
-assert.equal(step('leads'), 4);
+assert.equal(step('leads'), 7); // 4 CV check leads (section 2 and the results email) and 3 fit checks
 assert.equal(step('calls'), 1);
-assert.deepEqual(funnel.sources.map((item) => [item.source, item.leads]).sort(), [['Direct or unknown', 2], ['linkedin', 2]]);
+assert.deepEqual(funnel.sources.map((item) => [item.source, item.leads]).sort(), [['Direct or unknown', 5], ['linkedin', 2]]);
 const callId = sql.prepare("SELECT id FROM intro_calls WHERE email = 'booked@example.com'").get().id;
 await call('/api/staff/intro-calls/' + callId, { method: 'PATCH', data: { status: 'done' }, headers: owner }, 409);
 await call('/api/staff/intro-calls/' + callId, { method: 'PATCH', data: { status: 'booked' }, headers: owner }, 422);
@@ -173,7 +256,7 @@ assert.match(await page('services.html'), /id="ninety-days"/);
 for (const question of ['How much does it cost?', 'Can I cancel, and do you give refunds?', 'Is GradHarbour a real company I can trust?', 'What do you do with my data?', 'Do I approve each application?']) {
   assert.ok(index.includes('<summary>' + question + '</summary>'), question);
 }
-assert.ok(index.includes('We cannot promise interviews, job offers, visa sponsorship or any other result. Hiring decisions are made by employers alone.'));
+// The homepage no longer carries the no-promise sentence (Deepak, 7 Dec 2026); the Terms keep it. It still never promises a job:
 assert.doesNotMatch(index, /job guarantee|we find you a job|placement/i);
 const config = runInNewContext(await page('funnel-config.js') + ';window.GH_FUNNEL', { window: {} });
 assert.equal(config.showPrices, false);
@@ -269,7 +352,7 @@ console.log('Passed public pages: one primary path, sticky mobile button, next t
 
 // Page fade: every page turns it on inline in <head>. Chrome decides on the fade as soon as it reaches <body>, usually
 // before site-v3.css has downloaded, and then cancels the fade with an "opt-in disabled" error.
-const fade = '<style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }</style>';
+const fade = '<style>@media (prefers-reduced-motion: no-preference) and (scripting: enabled) { @view-transition { navigation: auto; } }</style>';
 for (const name of (await readdir(new URL('../dist/', import.meta.url))).filter((name) => name.endsWith('.html'))) {
   const html = await page(name);
   const at = html.indexOf(fade);

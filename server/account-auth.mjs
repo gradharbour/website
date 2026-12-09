@@ -41,8 +41,9 @@ function accountRedirect(url,cookies=[]) {
   return new Response(null,{status:303,headers});
 }
 
-function accountSignInIssue(message,status=503) {
-  return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GradHarbour sign-in</title><link rel="stylesheet" href="/portal.css"><main><h1>GradHarbour sign-in</h1><p>'+message+'</p><p><a href="/auth/sign-in">Try signing in again</a></p><p><a href="/">Return to GradHarbour</a></p></main></html>',
+// The message is always our own text, never anything the visitor sent. retry is where "Try again" leads.
+function accountSignInIssue(message,status=503,retry=ACCOUNT_SIGN_IN) {
+  return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GradHarbour sign-in</title>'+PAGE_FADE+'<link rel="stylesheet" href="/portal.css"><main><h1>GradHarbour sign-in</h1><p>'+message+'</p><p><a href="'+retry+'">Try signing in again</a></p><p><a href="/">Return to GradHarbour</a></p></main></html>',
     {status,headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff'}});
 }
 
@@ -133,17 +134,24 @@ async function accountFinishSignIn(request,env,url,settings) {
   }
   if (!await accountPilotAccess(env,accountIdentity(env,user.id,user.email,user.name)))
     return accountSignInIssue('This account has no access to the private GradHarbour pilot.',403);
+  const session=await accountOpenSession(request,env,user,'google');
+  return accountRedirect(url.origin+attempt.destination,[accountCookie(ACCOUNT_STATE_COOKIE,'',0),session]);
+}
+
+// Google and email accounts end here: a new 12-hour session replaces the browser's old one. Returns the session cookie.
+async function accountOpenSession(request,env,user,method) {
   const session=accountRandomToken();
   const previous=accountCookieToken(request,ACCOUNT_SESSION_COOKIE);
   await batch(env.DB,[
     stmt(env.DB,'DELETE FROM account_sessions WHERE expires_at<=? OR token_hash=?',now(),previous ? await serviceHex(jobEncoder.encode(previous)) : ''),
     stmt(env.DB,'INSERT INTO account_sessions VALUES (?,?,?,?,?)',await serviceHex(jobEncoder.encode(session)),user.id,user.email,user.name,serviceFuture(ACCOUNT_SESSION_MINUTES)),
   ]);
-  await trackSignIn(env,await canonicalUser(env,accountIdentity(env,user.id,user.email,user.name)),'google');
-  return accountRedirect(url.origin+attempt.destination,[accountCookie(ACCOUNT_STATE_COOKIE,'',0),accountCookie(ACCOUNT_SESSION_COOKIE,session,ACCOUNT_SESSION_MINUTES*60)]);
+  await trackSignIn(env,await canonicalUser(env,accountIdentity(env,user.id,user.email,user.name)),method);
+  return accountCookie(ACCOUNT_SESSION_COOKIE,session,ACCOUNT_SESSION_MINUTES*60);
 }
 
 async function accountAuthRoute(request,env,url) {
+  if (ACCOUNT_EMAIL_ROUTES.includes(url.pathname)) return accountEmailRoute(request,env,url);
   const destination=url.searchParams.get('area')==='staff' ? ACCOUNT_DESTINATIONS.staff : ACCOUNT_DESTINATIONS.customer;
   if (url.pathname===ACCOUNT_SIGN_OUT) {
     if (request.method!=='POST') fail(405,'Use POST to sign out.');
@@ -156,7 +164,8 @@ async function accountAuthRoute(request,env,url) {
     if (session && accountSignInSettings(env,url)) {
       const [ended]=await batch(env.DB,[stmt(env.DB,'DELETE FROM account_sessions WHERE token_hash=? RETURNING account_id,email,name',await serviceHex(jobEncoder.encode(session)))]);
       const row=ended.results?.[0];
-      if (row) await trackSignIn(env,await canonicalUser(env,accountIdentity(env,row.account_id,row.email,row.name)),'google','Signed out');
+      if (row) await trackSignIn(env,await canonicalUser(env,accountIdentity(env,row.account_id,row.email,row.name)),
+        row.account_id.startsWith('email:') ? 'email' : 'google','Signed out');
     }
     const signedOut=accountRedirect('/?signed_out=1',[accountCookie(ACCOUNT_SESSION_COOKIE,'',0),accountCookie(ACCOUNT_STATE_COOKIE,'',0)]);
     // The browser also drops every cookie and file it keeps for this site. The theme and fit-check answers stay (storage).

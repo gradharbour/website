@@ -41,3 +41,4 @@ jobs:
           node server/check-site-address.mjs
           node server/check-security.mjs
           node server/check-crm.mjs
+          node server/check-email-login.mjs

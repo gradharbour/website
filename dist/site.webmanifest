@@ -1,7 +1,7 @@
 {
   "name": "GradHarbour",
   "short_name": "GradHarbour",
-  "description": "Career support for graduates job hunting in Ireland.",
+  "description": "We apply to jobs for you in Ireland.",
   "start_url": "/",
   "scope": "/",
   "display": "browser",

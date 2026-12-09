@@ -557,6 +557,9 @@ html.gh-menu-open .gh-sticky-cta { display: none; }
 :root[data-theme="dark"] .v3-shot { background-color: #13201d; }
 /* open mobile menu: solid header with the X, dim backdrop behind the sheet */
 html.gh-menu-open .topbar { background: var(--v3-card) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+/* The sheet is solid like the header. Its glass blur cannot reach the page: the header has a view-transition-name,
+   which makes it a backdrop root, so the hero showed through the sheet unblurred. */
+.gh-v3 .gh-mobile-nav[open] nav.gh-menu-sheet { background: var(--v3-card) !important; -webkit-backdrop-filter: none; backdrop-filter: none; }
 html.gh-menu-open body::after { content: ""; position: fixed; inset: 0; z-index: 60; background: rgb(6 20 17 / .45); }
 
 /* v6 review fixes (5 Dec) */
@@ -583,7 +586,8 @@ html.gh-menu-open body::after { content: ""; position: fixed; inset: 0; z-index:
 @media (min-width: 981px) { .gh-v3 .gh-links a[data-account-link] { min-width: 7.2em; } }
 /* Smooth fade between pages (Chrome/Edge/Safari); header stays put. The switch that turns the fade on (@view-transition)
    sits inline in every page's <head>, not here: Chrome decides on the fade as soon as it reaches <body>, usually before
-   this file has downloaded, and then cancels the fade with an "opt-in disabled" error. */
+   this file has downloaded, and then cancels the fade with an "opt-in disabled" error. The switch asks for (scripting: enabled): with JavaScript
+   turned off, Chrome waited on the fade and links on the plain server pages (such as "Try signing in again") did nothing. */
 .gh-v3 .topbar { view-transition-name: gh-topbar; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; }
 @media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
@@ -670,29 +674,241 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 @media (prefers-reduced-motion: reduce) { .gh-v3 .gh-nav .gh-links a { transition: none; } .gh-v3 .gh-nav .gh-links a:active { transform: none; } }
 @media (prefers-reduced-transparency: reduce) { .gh-v3 .gh-nav .gh-links { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--v3-card); } }
 
-/* Login, glassy (5 Dec 2026): frosted card over the campus photo, soft entrance, lit button. */
-.gh-v3 .gh-login-stage { position: relative; isolation: isolate; display: grid; place-items: center; min-height: min(78vh, 720px); margin-block: 12px; border-radius: 28px; overflow: hidden; }
+/* Login (5 Dec 2026; email accounts 7 Dec 2026): compact frosted card over the campus photo, phone first. A Sign in /
+   Create account switch with a sliding pill, the Google button as Google's branding asks (white with the colour G, dark
+   in dark mode), "or", then the email forms. login.js slides each step in from the side it comes from, eases the card
+   to its new height and shakes it on a wrong password or code; with reduced motion nothing moves. Without JavaScript,
+   #create, #forgot and #code open those steps. */
+.gh-v3 .gh-login-stage { position: relative; isolation: isolate; display: grid; place-items: center; margin-block: 8px 20px; padding: 12px; border-radius: 22px; overflow: hidden; }
 .gh-v3 .gh-login-stage::before { content: ""; position: absolute; inset: 0; z-index: -2; background: url("/ph-campus-1600.webp") center / cover no-repeat; transform: scale(1.04); }
-.gh-v3 .gh-login-stage::after { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(60% 70% at 50% 45%, rgb(10 30 26 / .15), rgb(10 30 26 / .55)); }
-.gh-v3 .gh-login-glass { width: min(420px, calc(100% - 32px)); padding: clamp(28px, 4vw, 40px); border: 1px solid rgb(255 255 255 / .55); border-radius: 26px; text-align: center; background: linear-gradient(160deg, rgb(255 255 255 / .78), rgb(255 255 255 / .55)); -webkit-backdrop-filter: blur(22px) saturate(1.4); backdrop-filter: blur(22px) saturate(1.4); box-shadow: inset 0 1px 0 rgb(255 255 255 / .9), 0 30px 70px -30px rgb(0 0 0 / .55); }
-.gh-v3 .gh-login-mark { display: block; width: 52px; height: 52px; margin: 0 auto 16px; border-radius: 16px; box-shadow: 0 10px 24px -10px rgb(15 77 68 / .7); }
-.gh-v3 .gh-login-glass h1 { margin: 0 0 8px; font-size: clamp(1.6rem, 3vw, 2rem); }
-.gh-v3 .gh-login-glass > p { margin-inline: auto; }
-.gh-v3 .gh-login-glass .actions { justify-content: center; margin-top: 22px; }
-.gh-v3 .gh-login-go { position: relative; overflow: hidden; width: 100%; justify-content: center; gap: 8px; min-height: 50px; border-radius: 999px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .25), 0 12px 26px -12px rgb(15 77 68 / .8); }
+.gh-v3 .gh-login-stage::after { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(70% 70% at 50% 45%, rgb(10 30 26 / .12), rgb(10 30 26 / .5)); }
+.gh-v3 .gh-login-glass { width: min(100%, 400px); padding: 20px 16px 10px; border: 1px solid rgb(255 255 255 / .55); border-radius: 20px; text-align: center; background: linear-gradient(160deg, rgb(255 255 255 / .84), rgb(255 255 255 / .64)); -webkit-backdrop-filter: blur(22px) saturate(1.4); backdrop-filter: blur(22px) saturate(1.4); box-shadow: inset 0 1px 0 rgb(255 255 255 / .9), 0 24px 60px -30px rgb(0 0 0 / .55); }
+.gh-v3 .gh-login-mark { display: block; width: 40px; height: 40px; margin: 0 auto 8px; border-radius: 12px; box-shadow: 0 8px 20px -10px rgb(15 77 68 / .7); }
+.gh-v3 .gh-login-glass h1 { margin: 0; font-size: clamp(1.4rem, 5.6vw, 1.75rem); line-height: 1.15; }
+.gh-v3 .gh-login-sub { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.4; }
+.gh-v3 .gh-login-body { display: grid; gap: 10px; margin-top: 12px; }
+.gh-v3 .gh-login-switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; padding: 4px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 8%, transparent); box-shadow: inset 0 1px 2px rgb(0 0 0 / .07); }
+.gh-v3 .gh-login-switch::before { content: ""; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 999px; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .08), 0 6px 16px -8px rgb(15 77 68 / .55); }
+.gh-v3 .gh-login-switch a { position: relative; display: grid; place-items: center; min-height: 40px; padding: 0 8px; border-radius: 999px; color: var(--muted); font-size: 14px; font-weight: 650; text-decoration: none; transition: color .25s ease; }
+.gh-v3 .gh-login-switch a:hover { color: var(--ink); text-decoration: none; }
+.gh-v3 .gh-login-switch a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.gh-v3 .gh-login-switch a[aria-selected="true"], .gh-v3 .gh-login-glass:not(.is-js) .gh-login-switch a[href="#sign-in"] { color: var(--ink); }
+.gh-v3 .gh-login-glass[data-login-view="create"] .gh-login-switch::before, .gh-v3 .gh-login-glass:not(.is-js):has(#create:target) .gh-login-switch::before { transform: translateX(100%); }
+.gh-v3 .gh-login-glass:not(.is-js):has(#create:target) .gh-login-switch a[href="#sign-in"] { color: var(--muted); }
+.gh-v3 .gh-login-glass:not(.is-js):has(#create:target) .gh-login-switch a[href="#create"] { color: var(--ink); }
+:root[data-theme="dark"] .gh-v3 .gh-login-switch { background: rgb(255 255 255 / .07); box-shadow: inset 0 1px 2px rgb(0 0 0 / .35); }
+:root[data-theme="dark"] .gh-v3 .gh-login-switch::before { background: rgb(255 255 255 / .15); box-shadow: 0 6px 16px -8px rgb(0 0 0 / .8); }
+/* One step at a time: Sign in first; with JavaScript the open step has .is-on, without it the #target step shows. */
+.gh-v3 .gh-login-panel { display: grid; gap: 8px; text-align: left; }
+.gh-v3 .gh-login-panel:not([data-login-panel="sign-in"]) { display: none; }
+.gh-v3 .gh-login-glass:not(.is-js) .gh-login-panel:target { display: grid; }
+.gh-v3 .gh-login-glass:not(.is-js):has(.gh-login-panel:target) .gh-login-panel[data-login-panel="sign-in"]:not(:target) { display: none; }
+.gh-v3 .gh-login-glass.is-js .gh-login-panel { display: none; }
+.gh-v3 .gh-login-glass.is-js .gh-login-panel.is-on { display: grid; }
+.gh-v3 .gh-login-glass:is([data-login-view="forgot"], [data-login-view="code"]) :is(.gh-login-switch, .gh-google, .gh-login-or),
+.gh-v3 .gh-login-glass:not(.is-js):has(#forgot:target, #code:target) :is(.gh-login-switch, .gh-google, .gh-login-or) { display: none; }
+.gh-v3 .gh-login-intro { margin-bottom: 2px; text-align: center; }
+.gh-v3 .gh-google { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 0 16px; border: 1px solid #747775; border-radius: 999px; background: #fff; color: #1f1f1f; font: 500 15px/1.2 Roboto, var(--font); text-decoration: none; transition: background-color .2s ease, box-shadow .2s ease; }
+.gh-v3 .gh-google:hover { background: #eee; box-shadow: 0 1px 3px rgb(60 64 67 / .25); text-decoration: none; }
+.gh-v3 .gh-google svg { width: 20px; height: 20px; flex: none; }
+:root[data-theme="dark"] .gh-v3 .gh-google { border-color: #8e918f; background: #131314; color: #e3e3e3; }
+:root[data-theme="dark"] .gh-v3 .gh-google:hover { background: #242425; }
+.gh-v3 .gh-login-or { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--muted); font-size: 13px; }
+.gh-v3 .gh-login-or::before, .gh-v3 .gh-login-or::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .3; }
+.gh-v3 .gh-login-label { margin-bottom: -2px; font-size: 13px; font-weight: 650; }
+.gh-v3 .gh-login-input { width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--control-line); border-radius: 14px; background: rgb(255 255 255 / .9); color: var(--ink); font: inherit; font-size: 16px; }
+.gh-v3 .gh-login-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.gh-v3 .gh-login-digits { padding-left: calc(14px + .35em); text-align: center; font-size: 22px; font-weight: 650; letter-spacing: .35em; font-variant-numeric: tabular-nums; }
+.gh-v3 .gh-login-digits::placeholder { color: var(--muted); opacity: .45; }
+:root[data-theme="dark"] .gh-v3 .gh-login-input { border-color: rgb(255 255 255 / .2); background: rgb(255 255 255 / .07); }
+.gh-v3 .gh-login-go { position: relative; overflow: hidden; width: 100%; justify-content: center; gap: 8px; min-height: 48px; border-radius: 999px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .25), 0 12px 26px -14px rgb(15 77 68 / .8); }
 .gh-v3 .gh-login-go::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / .35) 50%, transparent 70%); transform: translateX(-120%); }
-.gh-v3 .gh-login-go span { transition: transform .25s ease; }
-.gh-v3 .gh-login-go:hover span, .gh-v3 .gh-login-go:focus-visible span { transform: translateX(4px); }
-.gh-v3 .gh-login-note { display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin: 16px 0 0; color: var(--muted); font-size: 13px; }
+.gh-v3 .gh-login-go:disabled { opacity: .7; cursor: progress; }
+.gh-v3 .gh-login-error { margin: 0; padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--error) 10%, transparent); color: var(--error); font-size: 14px; line-height: 1.4; }
+.gh-v3 .gh-login-error[hidden], .gh-v3 .gh-login-link[hidden] { display: none; }
+.gh-v3 .gh-login-links { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 14px; margin: -4px 0 0; }
+.gh-v3 .gh-login-link { display: inline-flex; align-items: center; min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--blue); font: inherit; font-size: 13px; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+.gh-v3 .gh-login-link:disabled { color: var(--muted); text-decoration: none; cursor: default; }
+.gh-v3 .gh-login-forgot { justify-self: end; min-height: 32px; margin: -6px 0 -2px; }
+/* Names dark mode too: the dark field rule above is more specific and kept a wrong password's field grey. */
+.gh-v3 .gh-login-input[aria-invalid="true"], :root[data-theme="dark"] .gh-v3 .gh-login-input[aria-invalid="true"] { border-color: var(--error); box-shadow: 0 0 0 3px color-mix(in srgb, var(--error) 16%, transparent); }
+.gh-v3 .gh-login-secret { position: relative; }
+.gh-v3 .gh-login-secret .gh-login-input { padding-right: 50px; }
+.gh-v3 .gh-login-secret .gh-login-input::-ms-reveal { display: none; }
+.gh-v3 .gh-login-eye { position: absolute; top: 50%; right: 4px; display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; transform: translateY(-50%); transition: color .2s ease, background-color .2s ease; }
+.gh-v3 .gh-login-eye:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
+.gh-v3 .gh-login-eye:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+.gh-v3 .gh-login-eye[hidden] { display: none; }
+.gh-v3 .gh-login-eye svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.gh-v3 .gh-login-eye .gh-eye-slash { opacity: 0; }
+.gh-v3 .gh-login-eye[aria-pressed="true"] .gh-eye-slash { opacity: 1; }
+/* The password rule: a quiet line whose tick draws in once the password is long enough and has a letter and a number. */
+.gh-v3 .gh-login-rule { display: flex; align-items: center; gap: 6px; margin: -2px 0 2px; color: var(--muted); font-size: 13px; line-height: 1.35; transition: color .25s ease; }
+.gh-v3 .gh-login-rule svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.gh-v3 .gh-login-rule path { stroke-dasharray: 9; stroke-dashoffset: 9; transition: stroke-dashoffset .3s ease .05s; }
+.gh-v3 .gh-login-rule.is-met { color: var(--ok); }
+.gh-v3 .gh-login-rule.is-met path { stroke-dashoffset: 0; }
+.gh-v3 .gh-login-panel[aria-busy="true"] .gh-login-go::before { content: ""; width: 16px; height: 16px; flex: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: gh-login-spin .7s linear infinite; }
+.gh-v3 .gh-login-note { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 10px 0 0; color: var(--muted); font-size: 13px; }
 .gh-v3 .gh-login-note svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.gh-v3 .gh-login-glass .v3-fine { margin-top: 10px; }
-:root[data-theme="dark"] .gh-v3 .gh-login-glass { border-color: rgb(255 255 255 / .12); background: linear-gradient(160deg, rgb(20 32 29 / .72), rgb(12 20 18 / .6)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), 0 30px 70px -30px rgb(0 0 0 / .8); }
+.gh-v3 .gh-login-note a { display: inline-flex; align-items: center; min-height: 36px; }
+.gh-v3 .gh-login-tour { margin: 0; }
+.gh-v3 .gh-login-tour .gh-text-link { min-height: 40px; font-size: 14px; }
+:root[data-theme="dark"] .gh-v3 .gh-login-glass { border-color: rgb(255 255 255 / .12); background: linear-gradient(160deg, rgb(20 32 29 / .76), rgb(12 20 18 / .64)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), 0 24px 60px -30px rgb(0 0 0 / .8); }
+@media (min-width: 700px) {
+  .gh-v3 .gh-login-stage { min-height: min(68vh, 600px); margin-block: 12px 28px; padding: 32px; border-radius: 28px; }
+  .gh-v3 .gh-login-glass { padding: 28px 28px 14px; border-radius: 26px; }
+  .gh-v3 .gh-login-mark { width: 48px; height: 48px; margin-bottom: 12px; border-radius: 14px; }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .gh-v3 .gh-login-glass { animation: gh-login-in .7s cubic-bezier(.2, .8, .2, 1) both; }
+  .gh-v3 .gh-login-glass { animation: gh-login-in .6s cubic-bezier(.2, .8, .2, 1) both; }
   .gh-v3 .gh-login-stage::before { animation: gh-login-zoom 18s ease-in-out infinite alternate; }
   .gh-v3 .gh-login-go:hover::after { transform: translateX(120%); transition: transform .8s ease; }
+  .gh-v3 .gh-login-switch::before { transition: transform .45s cubic-bezier(.34, 1.3, .5, 1); }
 }
-@keyframes gh-login-in { from { opacity: 0; transform: translateY(14px) scale(.98); filter: blur(4px); } }
+@keyframes gh-login-in { from { opacity: 0; transform: translateY(12px) scale(.98); filter: blur(4px); } }
 @keyframes gh-login-zoom { to { transform: scale(1.12); } }
+@keyframes gh-login-spin { to { transform: rotate(360deg); } }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .gh-v3 .gh-login-glass { background: var(--v3-card); } }
 @media (prefers-reduced-transparency: reduce) { .gh-v3 .gh-login-glass { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--v3-card); } }
 @media (max-width: 600px) { .gh-v3 .gh-login-stage { min-height: 70vh; border-radius: 22px; } }
+
+/* CV check result (7 Dec 2026): one card on phones, a score ring that also shows the score the top fixes can reach,
+   points per part as aligned bars, and the fixes ranked by the points they can add. */
+.gh-v3 .v5-cv-more .v5-cv { padding: clamp(12px, 2vw, 20px); }
+.gh-v3 .v5-cv-more .cv-tool { padding: clamp(16px, 2.4vw, 28px); border-color: var(--v3-line); border-radius: 18px; }
+.gh-v3 .cv-result { --band: var(--v3-teal); --band-2: #35a588; --band-soft: var(--v3-teal-soft); --ok: var(--v3-teal); --mid: #b7770f; --low: #c4473d; }
+.gh-v3 .cv-result[data-band="mid"] { --band: #8a5300; --band-2: #dc9a1e; --band-soft: #fcefd8; }
+.gh-v3 .cv-result[data-band="low"] { --band: #a12c25; --band-2: #e2665a; --band-soft: #fbe6e2; }
+:root[data-theme="dark"] .gh-v3 .cv-result { --band-2: #d4f7e4; --mid: #eab45a; --low: #ff9b8c; }
+:root[data-theme="dark"] .gh-v3 .cv-result[data-band="mid"] { --band: #f2c46d; --band-2: #ffe3a8; --band-soft: #3a2f18; }
+:root[data-theme="dark"] .gh-v3 .cv-result[data-band="low"] { --band: #ffab9e; --band-2: #ffd6cf; --band-soft: #3f2420; }
+.gh-v3 .cv-result :is(h3, h4, p) { margin: 0; }
+
+/* Score card */
+.gh-v3 .cv-result-head { display: flex; align-items: center; gap: 18px; padding: 16px 18px 16px 16px; border: 1px solid color-mix(in srgb, var(--band) 14%, transparent); border-radius: 18px; background: radial-gradient(130% 150% at 0% 0%, var(--band-soft), color-mix(in srgb, var(--band-soft) 28%, var(--v3-card)) 72%); box-shadow: 0 20px 40px -32px color-mix(in srgb, var(--band) 70%, transparent); }
+.gh-v3 .cv-result .cv-score { position: relative; display: grid; flex: none; place-content: center; justify-items: center; gap: 0; width: 108px; aspect-ratio: 1; color: var(--band); }
+.gh-v3 .cv-result .cv-score strong { font-size: 38px; font-weight: 750; line-height: 1; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; }
+.gh-v3 .cv-result .cv-score > span { margin-top: 4px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.gh-v3 .cv-result .cv-score strong span { margin: 0; color: inherit; font: inherit; letter-spacing: inherit; }
+.gh-v3 .cv-ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; rotate: -90deg; filter: drop-shadow(0 6px 10px color-mix(in srgb, var(--band) 26%, transparent)); }
+.gh-v3 .cv-ring circle { fill: none; stroke-width: 9; }
+.gh-v3 .cv-ring-track { stroke: color-mix(in srgb, var(--band) 12%, transparent); }
+.gh-v3 .cv-ring-goal { stroke: color-mix(in srgb, var(--band) 28%, transparent); stroke-linecap: round; stroke-dasharray: 100 100; stroke-dashoffset: calc(100 - var(--goal, 0)); transition: stroke-dashoffset 1.2s var(--ease) .25s; }
+.gh-v3 .cv-ring-bar { stroke: url(#cv-ring-paint) var(--band); stroke-linecap: round; stroke-dasharray: 100 100; stroke-dashoffset: calc(100 - var(--score, 0)); transition: stroke-dashoffset 1s var(--ease); }
+.gh-v3 .cv-ring-stop-a { stop-color: var(--band); }
+.gh-v3 .cv-ring-stop-b { stop-color: var(--band-2); }
+.gh-v3 .cv-result-title { display: grid; flex: 1 1 auto; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 7px; min-width: 0; }
+.gh-v3 .cv-result h3 { font-size: clamp(19px, 2vw, 24px); line-height: 1.2; letter-spacing: -0.01em; }
+.gh-v3 .cv-result .cv-verdict { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 10px; border-radius: 999px; background: var(--v3-card); color: var(--band); font-size: 13px; font-weight: 700; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--band) 24%, transparent); }
+.gh-v3 .cv-result .cv-verdict::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.gh-v3 .cv-result .cv-verdict:empty { display: none; }
+.gh-v3 .cv-result .cv-goal { display: flex; align-items: flex-start; gap: 6px; color: var(--ink); font-size: 13.5px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
+.gh-v3 .cv-result .cv-goal::before { content: ""; flex: none; width: 16px; height: 16px; background: var(--band); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 12 7 7.5l2.5 2.5 4-4.5M10 5.5h3.5V9' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.5 12 7 7.5l2.5 2.5 4-4.5M10 5.5h3.5V9' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+.gh-v3 .cv-result .cv-file { max-width: 100%; overflow: hidden; color: var(--muted); font-size: 12.5px; white-space: nowrap; text-overflow: ellipsis; }
+.gh-v3 .cv-result .cv-result-note { margin-top: 12px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+.gh-v3 .cv-result .cv-sub { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 22px 0 10px; color: var(--ink); font-size: 16px; font-weight: 700; line-height: 1.3; }
+.gh-v3 .cv-result .cv-sub span { color: var(--muted); font-size: 13.5px; font-weight: 500; }
+
+/* Points per part: one card, aligned bars */
+.gh-v3 .cv-result .cv-parts { display: grid; margin: 0; padding: 2px 16px; list-style: none; border: 1px solid var(--v3-line); border-radius: 16px; background: var(--v3-card); }
+.gh-v3 .cv-part { --part: var(--ok); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 7px 12px; padding: 11px 0 12px; }
+.gh-v3 .cv-part + .cv-part { border-top: 1px solid var(--v3-line); }
+.gh-v3 .cv-part[data-level="mid"] { --part: var(--mid); }
+.gh-v3 .cv-part[data-level="low"] { --part: var(--low); }
+.gh-v3 .cv-part-name { color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.3; }
+.gh-v3 .cv-part-pts { color: var(--muted); font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gh-v3 .cv-part-pts b { color: var(--ink); font-size: 15px; font-weight: 700; }
+.gh-v3 .cv-part[data-level="full"] .cv-part-pts b { color: var(--ok); }
+.gh-v3 .cv-part-bar { grid-column: 1 / -1; height: 7px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.gh-v3 .cv-part-bar > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, color-mix(in srgb, var(--part) 70%, transparent), var(--part)); transform-origin: left center; scale: var(--fill, 0) 1; transition: scale .9s var(--ease) calc(.2s + var(--i, 0) * 70ms); }
+.gh-v3 .cv-result .cv-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.gh-v3 .cv-chips li { padding: 5px 12px; border-radius: 999px; background: var(--v3-teal-soft); color: var(--v3-teal); font-size: 13.5px; font-weight: 650; }
+
+/* Fixes, biggest gain first */
+.gh-v3 .cv-fixes { margin: 0; padding: 0; list-style: none; counter-reset: fix; }
+.gh-v3 .cv-fixes li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 12px 0; border-top: 1px solid var(--v3-line); color: var(--ink); font-size: 15px; line-height: 1.45; counter-increment: fix; }
+.gh-v3 .cv-fixes li:first-child { padding-top: 2px; border-top: 0; }
+.gh-v3 .cv-fixes li::before { content: counter(fix); display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--v3-teal-soft); color: var(--v3-teal); font-size: 12.5px; font-weight: 700; line-height: 1; }
+.gh-v3 .cv-fixes li:first-child::before { color: #fff; background: linear-gradient(150deg, color-mix(in srgb, var(--v3-teal) 70%, #5fd0ae), var(--v3-teal)); box-shadow: 0 6px 14px -8px var(--v3-teal); }
+:root[data-theme="dark"] .gh-v3 .cv-fixes li:first-child::before { color: #08251f; background: linear-gradient(150deg, #b9f0dd, var(--v3-teal)); }
+.gh-v3 .cv-fix-gain { margin-top: 1px; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--v3-teal) 11%, transparent); color: var(--v3-teal); font-size: 12.5px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* Email form sits flat under the fixes: no card inside a card */
+.gh-v3 .cv-result .gh-cv-lead { gap: 6px; margin: 14px 0 0; padding: 18px 0 0; border: 0; border-top: 1px solid var(--v3-line); border-radius: 0; background: none; }
+.gh-v3 .cv-result .gh-cv-lead h4 { display: flex; align-items: center; gap: 9px; font-size: 17px; line-height: 1.3; }
+.gh-v3 .cv-result .gh-cv-lead h4::before { content: ""; flex: none; width: 30px; height: 30px; border-radius: 10px; background: var(--v3-teal-soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Crect x='8' y='9.5' width='14' height='11' rx='2.2' fill='none' stroke='%230f4d44' stroke-width='1.7'/%3E%3Cpath d='m8.8 11 6.2 4.6 6.2-4.6' fill='none' stroke='%230f4d44' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 30px no-repeat; }
+:root[data-theme="dark"] .gh-v3 .cv-result .gh-cv-lead h4::before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Crect x='8' y='9.5' width='14' height='11' rx='2.2' fill='none' stroke='%23b9f0dd' stroke-width='1.7'/%3E%3Cpath d='m8.8 11 6.2 4.6 6.2-4.6' fill='none' stroke='%23b9f0dd' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.gh-v3 .cv-result .gh-cv-lead .gh-small { margin-bottom: 4px; color: var(--muted); font-size: 14px; }
+.gh-v3 .cv-result .gh-cv-lead > label:not(.gh-check) { margin-top: 4px; color: var(--ink); font-size: 14px; font-weight: 650; }
+.gh-v3 .cv-result .gh-cv-lead :is(input[name="name"], input[name="email"]) { width: 100%; min-height: 46px; padding: 10px 12px; border: 1px solid var(--control-line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; }
+.gh-v3 .cv-result .gh-cv-lead .gh-check { margin: 2px 0; color: var(--muted); font-size: 14px; }
+.gh-v3 .cv-result .gh-cv-lead button[type="submit"] { margin-top: 6px; }
+.gh-v3 .cv-result #cv-reset { margin-top: 10px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .gh-v3 .cv-result:not([hidden]) :is(.cv-result-head, .cv-part, .cv-fixes li) { animation: cv-rise .5s var(--ease) both; animation-delay: calc(var(--i, 0) * 60ms); }
+  @keyframes cv-rise { from { opacity: 0; translate: 0 8px; } }
+}
+@media (prefers-reduced-motion: reduce) { .gh-v3 :is(.cv-ring-goal, .cv-ring-bar, .cv-part-bar > span) { transition: none; } }
+@media (min-width: 900px) {
+  .gh-v3 .cv-result { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 0 clamp(28px, 3.4vw, 44px); }
+  .gh-v3 .cv-result-side { grid-row: span 2; }
+  .gh-v3 .cv-result-side > .cv-sub:first-child { margin-top: 4px; }
+  .gh-v3 .cv-result #cv-reset { justify-self: start; margin-top: 24px; }
+  .gh-v3 .cv-result .cv-score { width: 128px; }
+  .gh-v3 .cv-result .cv-score strong { font-size: 44px; }
+}
+@media (max-width: 600px) {
+  .gh-v3 .v5-cv-more > summary { padding: 16px 56px 16px 16px; }
+  .gh-v3 .v5-cv-more > summary::after { right: 14px; }
+  .gh-v3 .v5-cv-more .v5-cv { padding: 0; }
+  .gh-v3 .v5-cv-more .cv-tool { padding: 14px 14px 18px; border: 0; border-radius: 0; background: transparent; }
+  .gh-v3 .cv-result-head { gap: 14px; padding: 14px; }
+  .gh-v3 .cv-result .cv-score { width: 96px; }
+  .gh-v3 .cv-result .cv-score strong { font-size: 33px; }
+  .gh-v3 .cv-result :is(.gh-cv-lead button[type="submit"], #cv-reset) { width: 100%; }
+}
+@media (max-width: 360px) {
+  .gh-v3 .cv-result .cv-score { width: 84px; }
+  .gh-v3 .cv-result .cv-score strong { font-size: 29px; }
+}
+/* ===== Phone polish (7 Dec 2026): end-of-page bounce, tighter cards, straight edges ===== */
+/* On an iPhone, pulling past the end showed the grey page backdrop under the white footer, so the page seemed
+   to scroll on past its end. The backdrop now takes the footer colour (the body keeps its grey), and the
+   end-of-page bounce is off where the browser allows it. */
+:root:has(> body.gh-v3) { background: #fff; overscroll-behavior-y: none; }
+:root[data-theme="dark"]:has(> body.gh-v3) { background: var(--surface); }
+
+/* Footer links start on the text edge and keep even gaps: a 44px minimum width centred short words such as
+   "Log in" and left extra space after "Terms". The links stay 40px or more tall. */
+.gh-v3 .v3-foot a:not(.wordmark) { justify-content: flex-start; min-width: 0; }
+
+/* Copy email sits on the same edge and in the same colour as its sibling link. */
+.gh-v3 button.gh-text-link { padding-inline: 0; color: var(--blue); }
+
+/* Questions: one card with plain rows inside, not a shadowed card per row, and no double line at the end. */
+.gh-v3 .faq-list details { background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.gh-v3 .faq-list > details:last-of-type { border-bottom: 0; }
+
+/* Fit check and other quiz forms: an empty error line takes no room, so Continue sits close to the answers. */
+.gh-v3 .gh-quiz-error:empty { min-height: 0; margin-top: 0; }
+.gh-v3 .gh-quiz-nav { margin-top: 8px; }
+
+/* Four service cards on the homepage: four across on wide screens, two by two on tablets. */
+@media (min-width: 1100px) { .gh-v3 .v3-plan-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 768px) and (max-width: 1099px) { .gh-v3 .v3-plan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+@media (max-width: 767px) {
+  /* Service cards on phones: the icon sits beside the title instead of on a row of its own. */
+  .gh-v3 :is(.v7-plan, .v5-service) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; align-items: center; align-content: start; }
+  .gh-v3 :is(.v7-plan, .v5-service) > * { grid-column: 1 / -1; }
+  .gh-v3 :is(.v7-plan, .v5-service) > :is(.v7-icon, .gh-service-icon) { grid-column: 1; margin: 0; }
+  .gh-v3 :is(.v7-plan, .v5-service) > h3 { grid-column: 2; margin: 0; padding: 0; }
+  .gh-v3 .v7-plan > .v7-icon { width: 40px; height: 40px; border-radius: 12px; }
+  .gh-v3 :is(.v7-plan, .v5-service) > p { margin-top: 10px; }
+  .gh-v3 .v7-plan > .v3-tag-inline { position: static; justify-self: start; margin-bottom: 14px; }
+}
+
+/* Leads wrap without a lone last word. */
+.gh-v3 :is(.hero-lead, .v3-lead) { text-wrap: pretty; }

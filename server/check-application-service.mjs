@@ -9,6 +9,18 @@ import { runInNewContext } from 'node:vm';
 import worker from '../dist/server/index.js';
 import { pilotScheduledRun } from '../operations/pilot-scheduler.mjs';
 
+// The weekly update email goes out on Mondays (Irish date, job-updates.mjs), so the counts below would change with the
+// day this check runs. A run that starts on a Sunday or Monday moves the clock forward to Tuesday, far enough that a
+// run crossing midnight stays off Monday too. The weekly update section further down sets a Monday itself. Never move
+// the clock back: the server also compares stored times with SQLite's own clock ('now', mail.mjs and public.mjs).
+const realDate=Date;
+const irishWeekday=new Intl.DateTimeFormat('en-IE',{timeZone:'Europe/Dublin',weekday:'short'}).format(new realDate());
+const clockShift=({Sun:2,Mon:1}[irishWeekday]||0)*86400000;
+if (clockShift) globalThis.Date=class extends realDate {
+  constructor(...args) { super(...(args.length?args:[realDate.now()+clockShift])); }
+  static now() { return realDate.now()+clockShift; }
+};
+
 const sql = new DatabaseSync(':memory:');
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/',import.meta.url);
@@ -682,7 +694,7 @@ try {
   assert.equal(customerOnStaff.status,403,'a customer account gets the No access page on /staff');
   const noAccessHtml=await customerOnStaff.text();
   assert.match(noAccessHtml,/No access/);
-  assert.match(noAccessHtml,/<head>.*<style>@media \(prefers-reduced-motion: no-preference\) \{ @view-transition \{ navigation: auto; \} \}<\/style>.*<\/head>/s,'the No access page turns the page fade on inline');
+  assert.match(noAccessHtml,/<head>.*<style>@media \(prefers-reduced-motion: no-preference\) and \(scripting: enabled\) \{ @view-transition \{ navigation: auto; \} \}<\/style>.*<\/head>/s,'the No access page turns the page fade on inline');
   assert.equal((await request('/login',{headers:cookieHeader})).headers.get('location'),'/dashboard');
   assert.equal((await request('/api/auth/sign-out',{headers:cookieHeader})).status,405,'sign-out rejects GET');
   const sessionsBefore=sql.prepare('SELECT COUNT(*) AS n FROM account_sessions').get().n;

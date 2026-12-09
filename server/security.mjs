@@ -11,7 +11,7 @@
 
 // sha256 of the page-fade line inside <style> (PAGE_FADE in common.mjs). server/check-security.mjs checks that every
 // inline <style> in dist/*.html and in pages built by the worker matches this list.
-const SECURITY_STYLE_HASHES = ["'sha256-HZ4rB03Xrq48TXRrshZ0A/rzCbrI8O6Hcrjxi45i7Q8='"];
+const SECURITY_STYLE_HASHES = ["'sha256-1iO180xHVw21Wyg4ubt+HN40EYO1MbwlNpn3UxHVIEM='"];
 const SECURITY_REPORT_PATH = '/api/csp-report';
 const SECURITY_TXT_PATH = '/.well-known/security.txt';
 // RFC 9116 asks for an expiry less than a year ahead. server/check-security.mjs fails 30 days before it, as a reminder.
@@ -99,7 +99,7 @@ function securityClient(request) {
 async function securityRateLimit(request, env, pathname) {
   if (SECURITY_SERVICE_ROUTES.test(pathname)) return;
   const write = request.method !== 'GET' && request.method !== 'HEAD';
-  const [kind, limiter] = pathname === ACCOUNT_SIGN_IN || pathname === ACCOUNT_CALLBACK ? ['sign-in', env.RATE_LIMIT_SIGN_IN]
+  const [kind, limiter] = pathname === ACCOUNT_SIGN_IN || pathname === ACCOUNT_CALLBACK || ACCOUNT_EMAIL_ROUTES.includes(pathname) ? ['sign-in', env.RATE_LIMIT_SIGN_IN]
     : pathname === SECURITY_REPORT_PATH ? ['report', env.RATE_LIMIT_FORMS]
       : write && SECURITY_FORMS.has(pathname) ? ['form', env.RATE_LIMIT_FORMS] : ['api', env.RATE_LIMIT_API];
   if (typeof limiter?.limit !== 'function') return;

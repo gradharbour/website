@@ -27,11 +27,12 @@ With the company Gmail bridge on (`GRADHARBOUR_BRIDGE_KEY` set), the website que
 
 Without the bridge, every lead and booking uses the existing `booking_mail` queue and `docs/booking-mail.gs`:
 
-- Fit check and CV check: the existing contact acknowledgement (`enquiry_kind='contact'`).
+- Fit check: the existing contact acknowledgement (`enquiry_kind='contact'`).
+- CV check: the same `contact` row, sent as "Your GradHarbour CV check results" with the person's score and fix list. The claim reads them back from the request (`cvCheckResults` in `server/mail.mjs`) and keeps only the fix sentences the CV check can show (`CV_CHECK_FIXES`, compared with `dist/cv-score.js` by `check-funnel-growth.mjs`). With no known fix the person gets the plain acknowledgement.
 - Intro call: staff and customer confirmations (`enquiry_kind='intro-call'`) with the call time.
 - 1-on-1 session from the dashboard: staff and customer confirmations (`enquiry_kind='follow-up'`).
 
-Redeploy `docs/booking-mail.gs` in the company mailbox's Apps Script project so it knows the `intro-call` and `follow-up` kinds. Until then those rows wait in the queue.
+Redeploy `docs/booking-mail.gs` in the company mailbox's Apps Script project so it knows the `intro-call` and `follow-up` kinds. Until then those rows wait in the queue. An older copy of the script sends CV check requests the plain acknowledgement, and the script must use `SITE = 'https://gradharbour.com'`.
 
 `server/funnel-emails.mjs` holds 18 templates and a renderer that escapes HTML, rejects unsafe links and throws on a missing variable. It is not wired to a sender. Planned triggers once a sender and an unsubscribe link exist:
 

@@ -110,7 +110,7 @@ When the owner turns the Google Sheet on, the bridge writes the same sheets (app
 
 ## Connect the company Gmail
 
-Do this once, after the release with migration `0021_operations_crm` is live. Work signed in as gradharbour@gmail.com, and keep the key out of chat, email and the repository.
+Do this once, after the release with migration `0022_operations_crm` is live. Work signed in as gradharbour@gmail.com, and keep the key out of chat, email and the repository.
 
 1. Make the key on your own computer. This prints 40 random characters:
    `node -e "console.log(require('crypto').randomBytes(30).toString('base64url'))"`
@@ -139,7 +139,7 @@ Gmail limits how many emails a free account sends a day. The bridge reports what
 
 ## Data and checks
 
-- Migration `0021_operations_crm` adds `crm_settings`, `crm_daily_counts`, `crm_jobs`, `staff_projects`, `staff_tasks` and `staff_task_comments`; spam, source and Gmail thread columns on `public_enquiries`; and phone, Meet link, calendar event, cancel and move columns on `intro_calls`. It only adds tables, columns and indexes.
+- Migration `0022_operations_crm` adds `crm_settings`, `crm_daily_counts`, `crm_jobs`, `staff_projects`, `staff_tasks` and `staff_task_comments`; spam, source and Gmail thread columns on `public_enquiries`; and phone, Meet link, calendar event, cancel and move columns on `intro_calls`. It only adds tables, columns and indexes.
 - Secrets: `GRADHARBOUR_BRIDGE_KEY` (32 or more characters) turns the bridge on. `GRADHARBOUR_CONTACT_KEY` signs the private links and form times.
 - Code: `server/crm.mjs` (settings, checks, channels, alerts, the person sheet, bridge routes), `server/crm-booking.mjs` (hours, busy times, the private link), `server/crm-tasks.mjs`, `server/crm-export.mjs`; screens in `dist/staff-crm*.js`, `dist/staff-tasks.js`, `dist/staff-settings.js` and `dist/staff-export.js`.
 - `node server/check-crm.mjs` tests the checks, roles, settings, bridge routes, bookings, tasks and exports.
@@ -150,4 +150,4 @@ The Pipeline view has a **CV used** column: the file name of the tailored CV, it
 
 A score is one of two kinds, and each label says which: **ATS** is ATS Hound's score out of 100 for CVs Apply Desk tailors (Apply Desk sends 80 or more); **Match** is the share of the advert's listed requirements found in the CV, for CVs the application engine writes. Older CVs without a kind count as ATS Hound, except the engine's, which count as Match. The two kinds are never averaged together: the Customers table, the drill-down, the weekly page and the weekly email show one average per kind, such as "ATS 90 of 100 · Match 72%".
 
-Open a customer (Customers, or a name in Pipeline) and each job has a folded **CV, score and fit** list: the CV (download link), technical skills, abilities and other keywords found, the job title and degree checks, the CV audit, pages, phrases to rewrite, the missing keywords, Apply Desk's fit and flags, the cover letter, the evidence link, when and why the job closed, and the job advert. Deliverables show the score before and after, with a folded score by part. Customers see the score with its label and the missing keywords, never the fit, the breakdown, the cover-letter flag or why a job closed. Migration `0022_apply_desk_detail` adds these columns and the `agent_records_extra` ledger; docs/AGENT-LINK.md has the agent side.
+Open a customer (Customers, or a name in Pipeline) and each job has a folded **CV, score and fit** list: the CV (download link), technical skills, abilities and other keywords found, the job title and degree checks, the CV audit, pages, phrases to rewrite, the missing keywords, Apply Desk's fit and flags, the cover letter, the evidence link, when and why the job closed, and the job advert. Deliverables show the score before and after, with a folded score by part. Customers see the score with its label and the missing keywords, never the fit, the breakdown, the cover-letter flag or why a job closed. Migration `0023_apply_desk_detail` adds these columns and the `agent_records_extra` ledger; docs/AGENT-LINK.md has the agent side.

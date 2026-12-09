@@ -78,10 +78,13 @@ document.querySelectorAll('.c-tabs').forEach((list) => {
   ghost.setAttribute('aria-hidden', 'true');
   list.prepend(ghost);
   let shown = false;
+  let under = null;
+  const hide = () => { ghost.classList.remove('is-on'); shown = false; };
   list.addEventListener('pointerover', (event) => {
     if (!finePointer.matches || event.pointerType !== 'mouse') return;
     const tab = event.target instanceof Element ? event.target.closest('.c-tabs > a') : null;
-    if (!tab || tab.hasAttribute('aria-current')) { ghost.classList.remove('is-on'); shown = false; return; }
+    under = tab;
+    if (!tab || tab.hasAttribute('aria-current')) { hide(); return; }
     ghost.style.width = tab.offsetWidth + 'px';
     ghost.style.height = tab.offsetHeight + 'px';
     ghost.style.transform = `translate(${tab.offsetLeft}px, ${tab.offsetTop}px)`;
@@ -90,5 +93,8 @@ document.querySelectorAll('.c-tabs').forEach((list) => {
     ghost.classList.add('is-on');
     shown = true;
   });
-  list.addEventListener('pointerleave', () => { ghost.classList.remove('is-on'); shown = false; });
+  list.addEventListener('pointerleave', () => { under = null; hide(); });
+  // A click makes the tab under the mouse the selected one: drop the hover pill so the selected pill shows at once.
+  new MutationObserver(() => { if (under?.hasAttribute('aria-current')) hide(); })
+    .observe(list, { subtree: true, attributes: true, attributeFilter: ['aria-current'] });
 });

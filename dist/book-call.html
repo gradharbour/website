@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }</style>
+  <style>@media (prefers-reduced-motion: no-preference) and (scripting: enabled) { @view-transition { navigation: auto; } }</style>
   <meta name="theme-color" content="#f5faf8">
   <title>Book a free intro call | GradHarbour</title>
   <meta name="description" content="Pick a free 30-minute intro call with GradHarbour, Monday to Friday, 10:00 to 18:00 Irish time. Confirmed straight away.">
@@ -47,7 +47,6 @@
       <nav class="nav-links gh-links" aria-label="Main navigation">
         <a href="/">Home</a>
         <a href="/services">Services</a>
-        <a href="/#how">How it works</a>
         <a href="/about">About</a>
         <a href="/contact">Contact</a>
         <a href="/login" data-account-link>Log in</a>
@@ -60,10 +59,10 @@
           <nav class="gh-menu-sheet" aria-label="Mobile navigation">
             <a href="/">Home</a>
         <a href="/services">Services</a>
-            <a href="/#how">How it works</a>
             <a href="/about">About</a>
             <a href="/contact">Contact</a>
             <a href="/login" data-account-link>Log in</a>
+            <a href="/login#create" data-signup-link>Create account</a>
             <a class="button primary gh-menu-cta" href="/fit-check">Start fit check</a>
           </nav>
         </details>
@@ -112,9 +111,9 @@
           <p id="call-next">We will email you the call link before the call. To move or cancel it, reply to that email or <a href="/contact">contact us</a>.</p>
           <h3>Before the call</h3>
           <ul>
-            <li>Have your latest CV to hand, even if it is rough.</li>
+            <li>Have your latest CV to hand, even if it is rough. You can also upload it to your account.</li>
             <li>Note two or three job titles or adverts you like.</li>
-            <li>Know your course end date and the permission end date on your card, if you have one.</li>
+            <li>Note the end date on your permission card, if you have one.</li>
           </ul>
           <h3>On the call</h3>
           <ul>
@@ -125,7 +124,7 @@
           <p><a href="/services#ninety-days">Read our 90-day job search plan</a> while you wait.</p>
           <div class="actions">
             <a class="button primary" id="call-ics" download="gradharbour-intro-call.ics">Add to my calendar</a>
-            <a class="gh-text-link" href="/">Back to home</a>
+            <a class="gh-text-link" href="/login#create" data-signup-link>Create your account <span aria-hidden="true">&#8594;</span></a>
           </div>
         </section>
         <section id="call-manage" hidden aria-labelledby="call-manage-title">
@@ -166,9 +165,9 @@
   </main>
   <footer class="footer gh-footer v3-footer">
     <div class="shell v3-foot">
-      <div class="v3-foot-brand"><a class="wordmark" href="/"><img src="/logo-76.png" width="28" height="28" loading="lazy" decoding="async" alt="">GradHarbour</a><p>Career support for graduates in Ireland. No immigration advice.</p></div>
+      <div class="v3-foot-brand"><a class="wordmark" href="/"><img src="/logo-76.png" width="28" height="28" loading="lazy" decoding="async" alt="">GradHarbour</a><p>We apply to jobs for you in Ireland. No immigration advice.</p></div>
       <nav class="v3-foot-links" aria-label="Footer">
-        <div><h2>Explore</h2><a href="/services">Services</a><a href="/#how">How it works</a><a href="/faq">Questions</a><a href="/book-call">Book free call</a><a href="/login" data-account-link>Log in</a></div>
+        <div><h2>Explore</h2><a href="/services">Services</a><a href="/#how">How it works</a><a href="/faq">Questions</a><a href="/book-call">Book free call</a><a href="/login" data-account-link>Log in</a><a href="/login#create" data-signup-link>Create account</a></div>
         <div><h2>Legal</h2><a href="/data-privacy">Privacy</a><a href="/terms">Terms</a><a href="/refunds">Refunds</a></div>
       </nav>
       <p class="v3-foot-contact"><a href="mailto:gradharbour@gmail.com">gradharbour@gmail.com</a><a class="gh-whatsapp" href="/contact" data-public-whatsapp hidden target="_blank" rel="noopener noreferrer">WhatsApp</a></p>

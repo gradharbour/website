@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <style>@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }</style>
+  <style>@media (prefers-reduced-motion: no-preference) and (scripting: enabled) { @view-transition { navigation: auto; } }</style>
   <meta name="theme-color" content="#f5faf8">
   <title>Fit check: career support in Ireland | GradHarbour</title>
   <meta name="description" content="Answer five short questions to see your timeline and the GradHarbour service that fits. General information, not immigration advice.">
@@ -47,7 +47,6 @@
       <nav class="nav-links gh-links" aria-label="Main navigation">
         <a href="/">Home</a>
         <a href="/services">Services</a>
-        <a href="/#how">How it works</a>
         <a href="/about">About</a>
         <a href="/contact">Contact</a>
         <a href="/login" data-account-link>Log in</a>
@@ -60,10 +59,10 @@
           <nav class="gh-menu-sheet" aria-label="Mobile navigation">
             <a href="/">Home</a>
         <a href="/services">Services</a>
-            <a href="/#how">How it works</a>
             <a href="/about">About</a>
             <a href="/contact">Contact</a>
             <a href="/login" data-account-link>Log in</a>
+            <a href="/login#create" data-signup-link>Create account</a>
             <a class="button primary gh-menu-cta" href="/fit-check">Start fit check</a>
           </nav>
         </details>
@@ -90,7 +89,7 @@
           <p class="gh-small" id="fit-resumed" hidden>We kept your answers on this device so you can carry on. <button type="button" class="gh-link-button" id="fit-restart">Start again</button></p>
           <input type="hidden" name="country" value="IE">
           <fieldset class="gh-quiz-step" data-step="0">
-            <h2 tabindex="-1">Which visa or permission do you hold now?</h2>
+            <h2 tabindex="-1">What is your visa or citizenship status?</h2>
             <p class="contact-field-help">Choose the closest option, as you understand it. "I am not sure" is fine.</p>
             <div class="gh-quiz-options" id="fit-visa-options"></div>
           </fieldset>
@@ -99,7 +98,7 @@
             <p class="contact-field-help">Give one or both. An estimate is fine.</p>
             <label for="fit-permission-end">When does your current permission end? <span>(optional)</span></label>
             <input type="date" id="fit-permission-end" name="permissionEnd">
-            <label for="fit-graduation">When did you graduate, or when will you? <span>(optional)</span></label>
+            <label for="fit-graduation">When did you finish studying, or when will you? <span>(optional)</span></label>
             <input type="date" id="fit-graduation" name="graduationDate">
             <label class="gh-check"><input type="checkbox" name="datesUnknown"><span>I do not know either date yet</span></label>
           </fieldset>
@@ -141,10 +140,10 @@
           <h2 id="fit-result-title" tabindex="-1">Your fit check reading</h2>
           <dl>
             <dt>Your timeline</dt><dd id="fit-result-timeline"></dd>
-            <dt>Your permission, as you told us</dt><dd id="fit-result-permission"></dd>
+            <dt>Your status, as you told us</dt><dd id="fit-result-permission"></dd>
             <dt>The service we suggest</dt><dd id="fit-result-service"></dd>
           </dl>
-          <p class="gh-info-note">General information, not immigration advice. We cannot promise interviews, job offers or sponsorship. Hiring decisions are made by employers alone. Check your own permission with <a href="https://www.irishimmigration.ie/" target="_blank" rel="noopener noreferrer">irishimmigration.ie</a>.</p>
+          <p class="gh-info-note">General information, not immigration advice. Check your own permission with <a href="https://www.irishimmigration.ie/" target="_blank" rel="noopener noreferrer">irishimmigration.ie</a>.</p>
           <div class="actions">
             <a class="button primary" id="fit-book" href="/book-call">Book free call <span aria-hidden="true">&#8594;</span></a>
             <a class="gh-text-link" href="/services#prices">See all services</a>
@@ -156,9 +155,9 @@
   </main>
   <footer class="footer gh-footer v3-footer">
     <div class="shell v3-foot">
-      <div class="v3-foot-brand"><a class="wordmark" href="/"><img src="/logo-76.png" width="28" height="28" loading="lazy" decoding="async" alt="">GradHarbour</a><p>Career support for graduates in Ireland. No immigration advice.</p></div>
+      <div class="v3-foot-brand"><a class="wordmark" href="/"><img src="/logo-76.png" width="28" height="28" loading="lazy" decoding="async" alt="">GradHarbour</a><p>We apply to jobs for you in Ireland. No immigration advice.</p></div>
       <nav class="v3-foot-links" aria-label="Footer">
-        <div><h2>Explore</h2><a href="/services">Services</a><a href="/#how">How it works</a><a href="/faq">Questions</a><a href="/book-call">Book free call</a><a href="/login" data-account-link>Log in</a></div>
+        <div><h2>Explore</h2><a href="/services">Services</a><a href="/#how">How it works</a><a href="/faq">Questions</a><a href="/book-call">Book free call</a><a href="/login" data-account-link>Log in</a><a href="/login#create" data-signup-link>Create account</a></div>
         <div><h2>Legal</h2><a href="/data-privacy">Privacy</a><a href="/terms">Terms</a><a href="/refunds">Refunds</a></div>
       </nav>
       <p class="v3-foot-contact"><a href="mailto:gradharbour@gmail.com">gradharbour@gmail.com</a><a class="gh-whatsapp" href="/contact" data-public-whatsapp hidden target="_blank" rel="noopener noreferrer">WhatsApp</a></p>
