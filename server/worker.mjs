@@ -19,6 +19,8 @@ async function candidateRoute(request, env, url, user) {
   if (serviceResponse) return serviceResponse;
   const linksResponse = await customerLinksRoute(request, env, url, user);
   if (linksResponse) return linksResponse;
+  const accessResponse = await customerAccessRoute(request, env, url, user);
+  if (accessResponse) return accessResponse;
   if (pathname === '/api/profile') {
     if (method === 'GET') return json({ profile: await getProfile(DB, user.id) });
     if (method === 'PUT') return updateProfile(request, DB, user);

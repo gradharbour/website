@@ -58,7 +58,7 @@ const OPS_READS = ['/api/staff/overview', '/api/staff/progress', '/api/staff/fun
 // The owner can do everything; a teammate starts with no access.
 const ownerSession = await session(owner);
 assert.equal(ownerSession.role, 'owner');
-assert.deepEqual([...ownerSession.can].sort(), ['audit', 'bookings', 'delete', 'export', 'ops', 'service', 'service-control', 'settings', 'tasks', 'tasks-all', 'team']);
+assert.deepEqual([...ownerSession.can].sort(), ['audit', 'bookings', 'delete', 'export', 'ops', 'service', 'service-access', 'service-control', 'settings', 'tasks', 'tasks-all', 'team']);
 const before = await session(mate);
 assert.equal(before.role, null);
 assert.equal(before.isStaff, false);
@@ -160,7 +160,7 @@ env.GRADHARBOUR_OWNER_EMAIL = 'owner@example.com, Second.Owner@example.com';
 const secondOwner = as('second', 'second.owner@example.com');
 const second = await session(secondOwner);
 assert.equal(second.role, 'owner');
-assert.deepEqual([...second.can].sort(), ['audit', 'bookings', 'delete', 'export', 'ops', 'service', 'service-control', 'settings', 'tasks', 'tasks-all', 'team']);
+assert.deepEqual([...second.can].sort(), ['audit', 'bookings', 'delete', 'export', 'ops', 'service', 'service-access', 'service-control', 'settings', 'tasks', 'tasks-all', 'team']);
 assert.equal((await session(owner)).role, 'owner');
 await call('/api/staff/overview', { headers: secondOwner });
 await grant('second.owner@example.com', 'admin', true, owner, 422);

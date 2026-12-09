@@ -86,6 +86,9 @@ async function loadFounderProgress() {
     const [mode, tone] = SERVICE_MODE[row.serviceMode] || ['Off', 'muted'];
     const service = node('td');
     service.append(chip(mode, tone));
+    // Paid services that are live now, each with its expiry date (service-access.mjs).
+    for (const item of (row.services || []).slice(0, 3)) service.append(node('br'), node('span', item.label + ' · to ' + dateLabel(item.expiresOn), 'gh-small'));
+    if ((row.services || []).length > 3) service.append(node('br'), node('span', '+' + (row.services.length - 3) + ' more', 'gh-small'));
     const week = node('td', row.appliedThisWeek + (row.weeklyGoal ? ' of ' + row.weeklyGoal : '') + ' applied');
     if (row.pendingReview) week.append(node('br'), node('span', row.pendingReview + ' to review', 'gh-small'));
     const total = node('td', row.appliedTotal + ' applied');
@@ -145,6 +148,8 @@ byId('candidate-select')?.addEventListener('change', (event) => {
 byId('refresh-progress')?.addEventListener('click', () => loadFounderProgress().catch((error) => tell(feedback, error.message, true)));
 // A link saved in the customer panel (staff-command.js) shows in the table at once.
 document.addEventListener('gh:linkedin-saved', () => loadFounderProgress().catch(() => {}));
+// So does a service given, changed or removed in the customer panel (staff-access.js).
+document.addEventListener('gh:access-changed', () => loadFounderProgress().catch(() => {}));
 
 // Funnel summary for the last 30 days.
 const funnelFeedback = byId('funnel-feedback');

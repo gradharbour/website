@@ -42,6 +42,37 @@ body.customer-page :is(#services, #reports, #support) .gh-small { color: var(--v
 body.customer-page :is(#services, #reports, #support) .gh-small a { color: inherit; }
 
 /* ---------- Services ---------- */
+/* Your services: one glass card per active service (purchase date, expiry date, time left and a bar of the days still
+   to come); past services folded below as hairline rows. */
+body.customer-page #services .vs-access-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+body.customer-page #services .vs-access-list:empty { display: none; }
+.customer-page .vs-access-card { display: grid; gap: 12px; margin: 0; padding: 16px; border: 1px solid var(--vs-tile-edge); border-radius: 18px; background: var(--vs-glass); box-shadow: var(--p-glass-hl, none); }
+.customer-page .vs-access-top { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+.customer-page .vs-access-top h3 { margin: 0; font: 650 16px/1.3 var(--font); letter-spacing: -.01em; }
+.customer-page .vs-access-top .d-chip { flex-shrink: 0; border: 0; padding: 3px 10px 3px 8px; font-size: 12.5px; }
+.customer-page .vs-access-dates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.customer-page .vs-access-dates div { min-width: 0; }
+.customer-page .vs-access-dates dt { margin: 0 0 2px; color: var(--vs-sub); font-size: 12px; }
+.customer-page .vs-access-dates dd { margin: 0; font: 600 14px/1.3 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.customer-page .vs-access-bar { height: 6px; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--vs-teal) 14%, transparent); }
+.customer-page .vs-access-bar span { display: block; height: 100%; width: 100%; border-radius: inherit; background: var(--vs-teal); transform: scaleX(var(--left, 1)); transform-origin: left; }
+.customer-page .vs-access-card[data-state="ending"] { border-color: color-mix(in srgb, var(--vs-warn) 45%, transparent); }
+.customer-page .vs-access-card[data-state="ending"] .vs-access-bar span { background: var(--vs-warn); }
+.customer-page .vs-access-card[data-state="ending"] .vs-access-dates div:last-child dd { color: var(--vs-warn); }
+.customer-page .vs-access-renew { margin: 0; color: var(--vs-sub); font-size: 13.5px; }
+.customer-page .vs-access-renew a { color: var(--ink); font-weight: 600; }
+body.customer-page #services .vs-access-empty { margin: 0; }
+body.customer-page #services .vs-access-empty[hidden] { display: none; }
+body.customer-page #services .vs-access-past { margin: 14px 0 0; }
+body.customer-page #services .vs-access-past[hidden] { display: none; }
+body.customer-page #services .vs-access-past > summary { width: max-content; min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--vs-sub); font: 600 13.5px/1.3 var(--font); }
+body.customer-page #services .vs-access-list.is-past { display: block; }
+.customer-page .vs-access-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--vs-line); }
+.customer-page .vs-access-row:last-child { border-bottom: 0; }
+.customer-page .vs-access-row h3 { margin: 0; font: 600 14.5px/1.3 var(--font); }
+.customer-page .vs-access-row .gh-small { margin: 2px 0 0; }
+.customer-page .vs-access-row .d-chip { flex-shrink: 0; border: 0; font-size: 12.5px; }
+@media (max-width: 420px) { .customer-page .vs-access-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 body.customer-page #services .c-svc-meter { margin: 0 0 6px; }
 body.customer-page #services .c-svc-meter[hidden] { display: none; }
 /* Rows come from the Overview pattern; undo the old boxed list. */

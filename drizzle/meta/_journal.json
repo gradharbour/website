@@ -176,6 +176,13 @@
       "when": 1798041600000,
       "tag": "0024_customer_links_updates",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1798128000000,
+      "tag": "0025_service_access",
+      "breakpoints": true
     }
   ]
 }

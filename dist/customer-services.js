@@ -1,6 +1,7 @@
 import { api, byId, node, tell } from './portal-shared.js';
 
-// My services view: CV and LinkedIn work, 1-on-1 sessions, permission dates and application progress.
+// My services view: the paid services the customer has (purchase date, expiry date, time left), CV and LinkedIn work,
+// 1-on-1 sessions, permission dates and application progress.
 const section = byId('services');
 const stateNames = { not_started: 'Not started', in_progress: 'In progress', delivered: 'Delivered' };
 const stateTones = { not_started: 'muted', in_progress: 'warn', delivered: 'good' };
@@ -18,6 +19,64 @@ function chip(text, tone, className = '') {
   const element = node('span', text, ('d-chip ' + className).trim());
   element.dataset.tone = tone;
   return element;
+}
+
+// Paid services, given by the GradHarbour team (server/service-access.mjs). Active ones as cards with the purchase date,
+// the expiry date and the time left; past ones (expired or ended) folded below.
+const ACCESS_STATE = { active: ['Active', 'good'], ending: ['Ending soon', 'warn'], expired: ['Expired', 'muted'], removed: ['Ended', 'muted'] };
+const dayText = (value) => new Intl.DateTimeFormat('en-IE', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value + 'T12:00:00Z'));
+const daysBetween = (from, to) => Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000);
+
+function accessFact(term, value) {
+  const item = node('div');
+  item.append(node('dt', term), node('dd', value));
+  return item;
+}
+
+function renderAccess(items) {
+  const active = items.filter((item) => item.state === 'active');
+  const past = items.filter((item) => item.state !== 'active');
+  byId('access-count').textContent = active.length ? active.length + ' active' : '';
+  byId('access-empty').hidden = active.length > 0;
+  byId('access-list').replaceChildren(...active.map((item) => {
+    const ending = item.daysLeft <= 14;
+    const card = node('li', null, 'vs-access-card');
+    card.dataset.state = ending ? 'ending' : 'active';
+    const top = node('div', null, 'vs-access-top');
+    top.append(node('h3', item.label), chip(...ACCESS_STATE[ending ? 'ending' : 'active']));
+    const facts = node('dl', null, 'vs-access-dates');
+    facts.append(accessFact('Purchased', dayText(item.purchasedOn)), accessFact('Expires', dayText(item.expiresOn)),
+      accessFact('Time left', item.daysLeft === 0 ? 'Ends today' : item.daysLeft + (item.daysLeft === 1 ? ' day' : ' days')));
+    // Time left as a bar: the share of the days from purchase to expiry (both counted) still to come, today included.
+    const total = daysBetween(item.purchasedOn, item.expiresOn) + 1;
+    const left = Math.min(total, item.daysLeft + 1);
+    const bar = node('div', null, 'vs-access-bar');
+    bar.setAttribute('role', 'img');
+    bar.setAttribute('aria-label', left + ' of ' + total + ' days left');
+    const fill = node('span');
+    fill.style.setProperty('--left', String(left / total));
+    bar.append(fill);
+    card.append(top, facts, bar);
+    if (ending) {
+      const renew = node('p', item.daysLeft === 0 ? 'Ends today. ' : 'Ends in ' + item.daysLeft + (item.daysLeft === 1 ? ' day. ' : ' days. '), 'vs-access-renew');
+      const ask = node('a', 'Ask us about renewing');
+      ask.href = '/contact';
+      renew.append(ask);
+      card.append(renew);
+    }
+    return card;
+  }));
+  const fold = byId('access-past');
+  fold.hidden = !past.length;
+  byId('access-past-title').textContent = 'Past services (' + past.length + ')';
+  byId('access-past-list').replaceChildren(...past.map((item) => {
+    const row = node('li', null, 'vs-access-row');
+    const text = node('div');
+    text.append(node('h3', item.label), node('p', 'Purchased ' + dayText(item.purchasedOn) + ' · '
+      + (item.state === 'expired' ? 'Expired ' : 'Ended ') + dayText(item.endedOn), 'gh-small'));
+    row.append(text, chip(...ACCESS_STATE[item.state]));
+    return row;
+  }));
 }
 
 function renderDeliverables(items) {
@@ -118,6 +177,7 @@ async function loadSlots() {
 async function load() {
   try {
     const progress = await api('/api/progress');
+    renderAccess(progress.services || []);
     renderDeliverables(progress.deliverables);
     renderPermission(progress.permission);
     renderSessions(progress.sessions);
