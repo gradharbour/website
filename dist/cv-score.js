@@ -5,6 +5,17 @@
   var JSZIP = '/jszip-3.10.1.js';
   var MAX_BYTES = 5 * 1024 * 1024;
 
+  // The page requires Trusted Types (server/security.mjs). This default policy lets exactly two files of this site load
+  // as scripts: the PDF reader's worker (started by the reader) and JSZip. Any other script address is refused.
+  if (window.trustedTypes && !window.trustedTypes.defaultPolicy) {
+    window.trustedTypes.createPolicy('default', {
+      createScriptURL: function (value) {
+        var url = new URL(value, location.href);
+        return url.origin === location.origin && !url.search && !url.hash && [PDFJS_WORKER, JSZIP].indexOf(url.pathname) !== -1 ? url.href : null;
+      }
+    });
+  }
+
   var FIELDS = [
     ['Data and analytics', ['sql', 'python', 'tableau', 'power bi', 'excel', 'data analysis', 'analytics', 'statistics', 'dashboard', 'machine learning', 'etl', 'pandas', 'reporting']],
     ['Software engineering', ['javascript', 'java', 'react', 'node', 'api', 'git', 'aws', 'docker', 'typescript', 'c++', 'backend', 'frontend', 'kubernetes', 'software']],

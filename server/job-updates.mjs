@@ -70,8 +70,11 @@ function jobMailCopy(row,origin) {
       'There were no confirmed applications or pending application emails this week.'+(data.reason?' '+data.reason:'');
     const roles=(data.roles || []).map(item=>item.role+' at '+item.company+' · '+item.status);
     const replies=(data.replies || []).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
+    // One average per kind of CV score. A summary queued before scores had a kind has no matchAverage: its one average is a keyword match.
+    const scores=!data.summary ? '' : data.summary.matchAverage===undefined ? 'Average CV keyword match: '+(data.summary.atsAverage===null?'no new tailored CVs':data.summary.atsAverage+'%') :
+      [data.summary.atsAverage===null?'':'Average ATS score: '+data.summary.atsAverage+' out of 100',data.summary.matchAverage===null?'':'Average CV keyword match: '+data.summary.matchAverage+'%'].filter(Boolean).join('. ') || 'No new tailored CVs';
     const summary=data.summary ? [
-      'Interviews this week: '+data.summary.interviews+'. Average CV keyword match: '+(data.summary.atsAverage===null?'no new tailored CVs':data.summary.atsAverage+'%')+'.',
+      'Interviews this week: '+data.summary.interviews+'. '+scores+'.',
       'Next steps:\n'+data.summary.nextSteps.map(step=>'- '+step).join('\n'),
       'Full summary (sign-in required): '+origin+'/api/report/weekly'] : [];
     return ['Your GradHarbour weekly update',[headline,...roles,...replies,...summary,'View your dashboard: '+dashboard].join('\n\n')];

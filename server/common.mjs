@@ -34,10 +34,16 @@ function contentType(request) {
   return request.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase();
 }
 
+// Cross-site request forgery: changes are accepted only from this site's own pages. Browsers send Sec-Fetch-Site and
+// Origin with form posts and fetch calls: Sec-Fetch-Site must be same-origin (not same-site, cross-site or none) and
+// Origin, when sent, must be this site. A request that carries a GradHarbour cookie but neither header is refused too,
+// because current browsers always send at least one of them.
 function checkOrigin(request) {
   const origin = request.headers.get('Origin');
-  if (request.headers.get('Sec-Fetch-Site') === 'cross-site' ||
-      (origin !== null && origin !== new URL(request.url).origin)) {
+  const site = request.headers.get('Sec-Fetch-Site');
+  if ((site !== null && site !== 'same-origin') || (origin !== null && origin !== new URL(request.url).origin) ||
+      (site === null && origin === null && /(?:^|;)\s*__Host-gh_/.test(request.headers.get('Cookie') || ''))) {
+    console.warn('Security: request from another site blocked', { path: new URL(request.url).pathname, site });
     fail(403, 'The request must come from this site.');
   }
 }

@@ -114,7 +114,10 @@ async function publicContact(request, env, booking = false) {
   const confirmation = () => native
     ? contactFormPage(env, 201, successMessage, booking)
     : json({ saved: true }, 201);
-  if (data.website) return confirmation();
+  if (data.website) {
+    await crmCountBlocked(env.DB, 'bot');
+    return confirmation();
+  }
   const message = field(data.message, 'Message', 1500, true);
   if (message.length < 10) fail(422, 'Please enter at least 10 characters.');
   const service = booking ? 'session' : (field(data.service, 'Enquiry type', 40) || 'general');
@@ -139,14 +142,21 @@ async function publicContact(request, env, booking = false) {
   if (requestId && await stmt(env.DB, 'SELECT id FROM public_enquiries WHERE id = ?', enquiryId).first()) {
     return confirmation();
   }
+  // Spam, fake-email and bot checks, and where the person came from (crm.mjs).
+  const screen = await crmScreen(env, { data, email, name, text: [message, availability].join('\n') });
   await limitPublicForm(request, env.DB, env.GRADHARBOUR_CONTACT_KEY, 'contact');
   const createdAt = now();
   const writes = [
-    stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name)
-      VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, enquiryId, email, inboxMessage, createdAt, name || null),
+    stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name, spam_status, spam_reasons, source, source_detail)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, enquiryId, email, inboxMessage, createdAt, name || null,
+    screen.spamStatus, screen.spamReasons, screen.source, screen.sourceDetail),
     stmt(env.DB, "DELETE FROM public_enquiries WHERE created_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-90 days')"),
   ];
-  if (bookingMailAddress(env)) writes.push(booking ? queueBookingEmail(env.DB, enquiryId, createdAt) : queueContactAcknowledgement(env.DB,enquiryId,createdAt));
+  if (bookingMailAddress(env) && !crmBridgeOn(env) && screen.spamStatus !== 'spam') {
+    writes.push(booking ? queueBookingEmail(env.DB, enquiryId, createdAt) : queueContactAcknowledgement(env.DB,enquiryId,createdAt));
+  }
+  const alert = await crmAlertJob(env, booking ? 'session-request' : 'message', enquiryId, createdAt, screen.spamStatus);
+  if (alert) writes.push(alert);
   await batch(env.DB, writes);
   return confirmation();
 }

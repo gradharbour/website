@@ -1,0 +1,895 @@
+// Operations CRM (docs/CRM.md): owner settings, the date filter, where each lead came from, spam and fake-email checks
+// on website forms, new-form alerts, a person's history, and the job queue that the company Gmail bridge
+// (docs/crm-bridge.gs) works through: emails, Google Calendar events with Meet links, busy times and the Google Sheet.
+
+// Website forms by the type the Messages view shows (enquiryDetails in form-details.mjs returns the same keys).
+const CRM_FORMS = new Map([
+  ['message', 'Contact message'], ['session-request', 'Session request'], ['fit-check', 'Fit check'],
+  ['cv-check', 'CV check'], ['intro-call', 'Intro call'], ['session', '1-on-1 session'],
+]);
+// The same type in SQL, for a public_enquiries row named e.
+const CRM_FORM_KIND = `(CASE
+  WHEN EXISTS (SELECT 1 FROM intro_calls k WHERE k.enquiry_id = e.id AND k.kind = 'session') THEN 'session'
+  WHEN EXISTS (SELECT 1 FROM intro_calls k WHERE k.enquiry_id = e.id) THEN 'intro-call'
+  WHEN EXISTS (SELECT 1 FROM funnel_leads k WHERE k.enquiry_id = e.id AND k.source = 'cv-check') THEN 'cv-check'
+  WHEN EXISTS (SELECT 1 FROM funnel_leads k WHERE k.enquiry_id = e.id) THEN 'fit-check'
+  WHEN e.message LIKE ('${FORM_SESSION_TITLE}' || char(10, 10) || '%') THEN 'session-request'
+  ELSE 'message' END)`;
+// One website message with its form's own answers, for a public_enquiries row named e (Messages, alerts, exports).
+const CRM_ENQUIRY_FIELDS = `e.id, e.reply_email AS email, e.message, e.created_at AS createdAt, e.workflow_status AS status,
+  e.replied_by AS repliedBy, e.replied_at AS repliedAt, e.customer_name AS name, e.spam_status AS spamStatus,
+  e.spam_reasons AS spamReasons, e.source, e.source_detail AS sourceDetail, e.gmail_thread AS gmailThread,
+  (SELECT json_object('source', l.source, 'phone', l.phone, 'country', l.country, 'visaType', l.visa_type, 'permissionEnd', l.permission_end,
+    'graduationDate', l.graduation_date, 'targetRole', l.target_role, 'blocker', l.blocker, 'service', l.recommended_service, 'score', l.score,
+    'cvScore', l.cv_score, 'marketingOptIn', l.marketing_opt_in, 'utmSource', l.utm_source, 'utmMedium', l.utm_medium, 'utmCampaign', l.utm_campaign)
+    FROM funnel_leads l WHERE l.enquiry_id = e.id LIMIT 1) AS leadJson,
+  (SELECT json_object('id', c.id, 'kind', c.kind, 'startsAt', c.starts_at, 'minutes', c.duration_min, 'status', c.status, 'phone', c.phone,
+    'meetUrl', c.meet_url, 'leadScore', f.score, 'leadRole', f.target_role)
+    FROM intro_calls c LEFT JOIN funnel_leads f ON f.id = ${FORM_BOOKING_FIT_CHECK} WHERE c.enquiry_id = e.id LIMIT 1) AS callJson`;
+
+// ---------- Owner settings (Operations > Settings) ----------
+const CRM_SETTING_KEYS = ['alerts', 'booking', 'tasks', 'channels', 'sheet', 'templates'];
+const CRM_DEFAULTS = {
+  // New form alerts go to these people (empty: the owners) from the company Gmail.
+  alerts: { enabled: true, recipients: [], forms: Object.fromEntries([...CRM_FORMS.keys()].map((form) => [form, true])), suspect: true, dailyCap: 40 },
+  // When people can book a call. These defaults are the booking hours the site always had.
+  booking: { ...INTRO_CALL_DEFAULTS, calendar: true, reminders: true, busy: true },
+  tasks: { assignMail: true },
+  channels: { linkedin: '', facebook: '', instagram: '', youtube: '', x: '' },
+  sheet: { enabled: false },
+  // Reply templates for Gmail and WhatsApp (Operations > Settings). {first_name}, {name}, {email}, {booking_link},
+  // {fit_check_link}, {site} and the social pages ({linkedin}, {facebook}, {instagram}, {youtube}, {x}) are filled in
+  // when a teammate uses one.
+  templates: { items: [
+    { id: 'reply', name: 'Reply to a message', channel: 'email', subject: 'Your message to GradHarbour',
+      body: 'Hi {first_name},\n\nThanks for getting in touch with GradHarbour.\n\n\n\nIf it helps to talk it through, you can book a short intro call here: {booking_link}\n\nBest wishes,\nGradHarbour' },
+    { id: 'book-call', name: 'Invite to book a call', channel: 'email', subject: 'Pick a time to talk',
+      body: 'Hi {first_name},\n\nThanks for your interest in GradHarbour. The easiest next step is a short intro call on Google Meet. Pick a time that suits you here: {booking_link}\n\nYou get a confirmation email as soon as you book.\n\nBest wishes,\nGradHarbour' },
+    { id: 'fit-check', name: 'Fit check follow-up', channel: 'email', subject: 'Your GradHarbour fit check',
+      body: 'Hi {first_name},\n\nThanks for doing the GradHarbour fit check. We would be glad to go through your results with you on a short call: {booking_link}\n\nBest wishes,\nGradHarbour' },
+    { id: 'whatsapp-hello', name: 'WhatsApp hello', channel: 'whatsapp', subject: '',
+      body: 'Hi {first_name}, this is GradHarbour. Thanks for getting in touch through our website. When suits you for a quick chat? You can also pick a call time here: {booking_link}' },
+  ] },
+};
+const CRM_SOCIAL_NAMES = { linkedin: 'LinkedIn', facebook: 'Facebook', instagram: 'Instagram', youtube: 'YouTube', x: 'X' };
+const CRM_SOCIAL_HOSTS = { linkedin: /(^|\.)linkedin\.com$/, facebook: /(^|\.)facebook\.com$/, instagram: /(^|\.)instagram\.com$/,
+  youtube: /(^|\.)(youtube\.com|youtu\.be)$/, x: /(^|\.)(x\.com|twitter\.com)$/ };
+
+async function crmSetting(db, key) {
+  const base = CRM_DEFAULTS[key] || {};
+  let saved = {};
+  try {
+    const row = await stmt(db, 'SELECT value FROM crm_settings WHERE key = ?', key).first();
+    saved = row ? JSON.parse(row.value) : {};
+  } catch (error) {
+    console.warn('CRM: settings not read', { key, error: error?.name || 'Error' });
+  }
+  const merged = { ...base, ...(saved && typeof saved === 'object' ? saved : {}) };
+  if (base.forms) merged.forms = { ...base.forms, ...(saved?.forms || {}) };
+  return merged;
+}
+
+// Owners and active teammates: the only people alerts and tasks can go to.
+async function crmTeam(env) {
+  const rows = await all(stmt(env.DB, 'SELECT email, enabled, role FROM booking_access'));
+  const off = new Set(rows.filter((row) => row.enabled !== 1).map((row) => row.email));
+  const people = [...ownerEmails(env).map((email) => ({ email, role: 'owner' })),
+    ...rows.filter((row) => row.enabled === 1 && STAFF_ROLES.includes(row.role)).map((row) => ({ email: row.email, role: row.role })),
+    ...legacyBookingAccounts(env).filter((email) => !off.has(email)).map((email) => ({ email, role: 'bookings' }))];
+  const seen = new Set();
+  return people.filter((person) => {
+    if (!person.email || seen.has(person.email) || isRetiredOperator(env, person.email)) return false;
+    seen.add(person.email);
+    return true;
+  });
+}
+
+function crmCleanSetting(key, value, team) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(422, 'Send the settings as an object.');
+  const on = (input, label) => {
+    if (typeof input !== 'boolean') fail(422, `${label} must be on or off.`);
+    return input;
+  };
+  const whole = (input, label, min, max) => {
+    if (!Number.isSafeInteger(input) || input < min || input > max) fail(422, `${label} must be a whole number from ${min} to ${max}.`);
+    return input;
+  };
+  if (key === 'alerts') {
+    const allowed = new Set(team.map((person) => person.email));
+    if (!Array.isArray(value.recipients) || value.recipients.length > 10) fail(422, 'Choose up to 10 people for alerts.');
+    const recipients = [...new Set(value.recipients.map((email) => cleanEmail(email)))];
+    if (recipients.some((email) => !email || !allowed.has(email))) fail(422, 'Alerts can go only to owners and team members.');
+    const forms = {};
+    for (const [form, label] of CRM_FORMS) forms[form] = on(value.forms?.[form] ?? true, label + ' alerts');
+    return { enabled: on(value.enabled, 'Alerts'), recipients, forms, suspect: on(value.suspect, 'Alerts for possible spam'),
+      dailyCap: whole(value.dailyCap, 'Daily alert limit', 1, 80) };
+  }
+  if (key === 'booking') {
+    const days = value.days;
+    if (!Array.isArray(days) || !days.length || days.some((day) => !Number.isSafeInteger(day) || day < 0 || day > 6) || new Set(days).size !== days.length) {
+      fail(422, 'Choose the days people can book.');
+    }
+    const clock = (input, label) => {
+      if (typeof input !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input)) fail(422, `${label} must be a time like 09:30.`);
+      return input;
+    };
+    const start = clock(value.start, 'First call time');
+    const end = clock(value.end, 'End of the last call');
+    if (![15, 20, 30, 45, 60].includes(value.minutes)) fail(422, 'Choose a call length of 15, 20, 30, 45 or 60 minutes.');
+    const buffer = value.buffer ?? 0;
+    if (![0, 5, 10, 15, 30].includes(buffer)) fail(422, 'Choose a break of 0, 5, 10, 15 or 30 minutes between calls.');
+    if (introCallClock(start) < 360 || introCallClock(end) > 1320) fail(422, 'Calls can be booked between 06:00 and 22:00.');
+    if (introCallClock(end) - introCallClock(start) < value.minutes) fail(422, 'The day must be long enough for at least one call.');
+    if (!Array.isArray(value.blocked) || value.blocked.length > 120) fail(422, 'List up to 120 blocked dates.');
+    const blocked = [...new Set(value.blocked.map((day) => crmDay(day, 'Blocked date')))].sort();
+    return { days: [...days].sort((a, b) => a - b), start, end, minutes: value.minutes, buffer, noticeHours: whole(value.noticeHours, 'Notice', 0, 168),
+      bookableDays: whole(value.bookableDays, 'Bookable days', 1, 60), blocked, dailyCap: whole(value.dailyCap, 'Most new bookings in 24 hours', 1, 200),
+      calendar: on(value.calendar, 'Google Calendar events'), reminders: on(value.reminders, 'Reminder emails'), busy: on(value.busy, 'Busy times') };
+  }
+  if (key === 'tasks') return { assignMail: on(value.assignMail, 'Task emails') };
+  if (key === 'sheet') return { enabled: on(value.enabled, 'Google Sheet') };
+  if (key === 'channels') {
+    const links = {};
+    for (const [channel, host] of Object.entries(CRM_SOCIAL_HOSTS)) {
+      const link = httpsUrl(value[channel] ?? '', CRM_SOCIAL_NAMES[channel] + ' link');
+      if (link && !host.test(new URL(link).hostname)) fail(422, `Use a ${CRM_SOCIAL_NAMES[channel]} address for the ${CRM_SOCIAL_NAMES[channel]} link.`);
+      links[channel] = link;
+    }
+    return links;
+  }
+  if (key === 'templates') {
+    if (!Array.isArray(value.items) || value.items.length > 20) fail(422, 'Keep up to 20 reply templates.');
+    const seen = new Set();
+    const items = value.items.map((item) => {
+      if (!item || typeof item !== 'object') fail(422, 'Each template needs a name and text.');
+      if (!['email', 'whatsapp'].includes(item.channel)) fail(422, 'Choose email or WhatsApp for each template.');
+      const id = typeof item.id === 'string' && /^[a-z0-9-]{1,40}$/.test(item.id) && !seen.has(item.id) ? item.id : crypto.randomUUID();
+      seen.add(id);
+      return { id, name: field(item.name, 'Template name', 60, true), channel: item.channel,
+        subject: item.channel === 'email' ? field(item.subject, 'Email subject', 150) : '', body: field(item.body, 'Template text', 2000, true) };
+    });
+    if (JSON.stringify(items).length > 19000) fail(422, 'The templates are too long all together. Shorten some of them.');
+    return { items };
+  }
+  fail(422, 'Choose a listed setting.');
+}
+
+async function crmSettingsView(env) {
+  const db = env.DB;
+  const [team, stored, jobs] = await Promise.all([
+    crmTeam(env),
+    all(stmt(db, "SELECT key, value, updated_by AS updatedBy, updated_at AS updatedAt FROM crm_settings WHERE key IN ('bridge', 'calendar_busy')")),
+    stmt(db, `SELECT SUM(done_at IS NULL) AS waiting, SUM(done_at IS NOT NULL AND error IS NOT NULL AND done_at >= ?) AS failed,
+      SUM(done_at IS NOT NULL AND error IS NULL AND done_at >= ?) AS done FROM crm_jobs`,
+    new Date(Date.now() - 7 * 86400000).toISOString(), new Date(Date.now() - 7 * 86400000).toISOString()).first(),
+  ]);
+  const settings = {};
+  for (const key of CRM_SETTING_KEYS) settings[key] = await crmSetting(db, key);
+  const read = (key) => {
+    try {
+      return JSON.parse(stored.find((row) => row.key === key)?.value || 'null');
+    } catch {
+      return null;
+    }
+  };
+  const bridge = read('bridge');
+  const busy = read('calendar_busy');
+  return json({
+    settings, team, forms: [...CRM_FORMS], owners: ownerEmails(env),
+    bridge: { connected: crmBridgeOn(env), lastSeen: bridge?.lastSeen || null, quota: bridge?.quota ?? null, calendar: bridge?.calendar ?? null,
+      busyUpdatedAt: busy?.updatedAt || null, busyCount: busy?.busy?.length || 0 },
+    jobs: { waiting: jobs?.waiting || 0, failed: jobs?.failed || 0, done: jobs?.done || 0 },
+  });
+}
+
+async function crmSaveSettings(request, env, user) {
+  const input = await readJson(request, 24576);
+  if (!CRM_SETTING_KEYS.includes(input.key)) fail(422, 'Choose a listed setting.');
+  const value = crmCleanSetting(input.key, input.value, input.key === 'alerts' ? await crmTeam(env) : []);
+  const at = now();
+  await batch(env.DB, [
+    stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+    input.key, JSON.stringify(value), user.email, at),
+    auditStaff(env.DB, user, 'Changed CRM settings: ' + input.key, input.key, at),
+  ]);
+  return json({ saved: true, key: input.key, value });
+}
+
+// ---------- Dates (Irish time) ----------
+
+function crmDay(value, label) {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(422, `${label} must be a date.`);
+  const [y, m, d] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (y < 2020 || y > 2100 || date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) fail(422, `${label} must be a real date.`);
+  return value;
+}
+
+function crmNextDay(day, offset = 1) {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + offset)).toISOString().slice(0, 10);
+}
+
+// ?from=YYYY-MM-DD&to=YYYY-MM-DD as whole Irish days. start and end are UTC bounds: start inclusive, end exclusive.
+function crmRange(query) {
+  const from = crmDay(query.get('from'), 'Start date');
+  const to = crmDay(query.get('to'), 'End date');
+  if (from && to && from > to) fail(422, 'The start date must be on or before the end date.');
+  return { from, to, start: from ? dublinToUtc(from, 0, 0).toISOString() : null, end: to ? dublinToUtc(crmNextDay(to), 0, 0).toISOString() : null };
+}
+
+// ---------- Where the person came from ----------
+const CRM_CHANNELS = new Map([
+  ['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['youtube', 'YouTube'], ['x', 'X'],
+  ['whatsapp', 'WhatsApp'], ['tiktok', 'TikTok'], ['reddit', 'Reddit'], ['search', 'Search engine'], ['email', 'Email'],
+  ['ads', 'Paid ads'], ['referral', 'Other website'], ['direct', 'Direct or unknown'],
+]);
+const CRM_CHANNEL_RULES = [
+  ['linkedin', /linkedin|^lnkd\.in$/], ['facebook', /facebook|^fb$|(^|\.)fb\.(com|me)$/], ['instagram', /instagram|^ig$/],
+  ['youtube', /youtube|youtu\.be/], ['x', /^x$|twitter|^t\.co$|(^|\.)x\.com$/], ['whatsapp', /whatsapp|^wa\.me$/],
+  ['tiktok', /tiktok/], ['reddit', /reddit/],
+];
+
+function crmChannelLabel(source) {
+  return CRM_CHANNELS.get(source) || 'Not recorded';
+}
+
+// The campaign tags and referring site the browser kept from the first page of the visit (site-v3.js). Anything odd is
+// dropped instead of failing the form: this is for counting leads by channel, not for checking people.
+function crmSourceOf(data) {
+  const text = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '';
+  const tags = [text(data.utmSource, 120), text(data.utmMedium, 120), text(data.utmCampaign, 120)];
+  const [tag, medium] = tags.map((value) => value.toLowerCase());
+  const raw = text(data.referrer, 253).toLowerCase();
+  const host = /^[a-z0-9.-]+$/.test(raw) ? raw.replace(/^www\./, '').replace(/^(l|lm|m)\.(facebook|instagram)\.com$/, '$2.com') : '';
+  const page = text(data.landingPage, 300).split('?')[0];
+  const landing = /^\/[A-Za-z0-9/_.-]*$/.test(page) ? page : '';
+  let source = CRM_CHANNEL_RULES.find(([, rule]) => rule.test(tag))?.[0] || CRM_CHANNEL_RULES.find(([, rule]) => rule.test(host))?.[0];
+  if (!source && /^(e-?mail|newsletter|mail)$/.test(medium)) source = 'email';
+  if (!source && /^(cpc|ppc|paid|paid[_-]?social|display|ads?)$/.test(medium)) source = 'ads';
+  if (!source && /(^|\.)(google|bing|duckduckgo|yahoo|ecosia|brave|startpage|qwant)\.[a-z.]+$/.test(host)) source = 'search';
+  if (!source && (host && !/(^|\.)gradharbour\.com$/.test(host) || tag)) source = 'referral';
+  const detail = [tags.filter(Boolean).join(' / '), host && 'from ' + host, landing && 'landing ' + landing].filter(Boolean).join(' · ');
+  return { source: source || 'direct', sourceDetail: detail.slice(0, 300) || null };
+}
+
+// ---------- Fake, throwaway and misspelled email addresses ----------
+const CRM_TYPO_DOMAINS = new Map(Object.entries({
+  'gmial.com': 'gmail.com', 'gmal.com': 'gmail.com', 'gmaill.com': 'gmail.com', 'gamil.com': 'gmail.com', 'gnail.com': 'gmail.com',
+  'gmail.co': 'gmail.com', 'gmail.con': 'gmail.com', 'gmail.cm': 'gmail.com', 'gmai.com': 'gmail.com', 'gmail.comm': 'gmail.com',
+  'gmali.com': 'gmail.com', 'gmaul.com': 'gmail.com', 'gmeil.com': 'gmail.com', 'gimail.com': 'gmail.com', 'gmil.com': 'gmail.com',
+  'gmail.cpm': 'gmail.com', 'gmail.vom': 'gmail.com', 'gmailcom.com': 'gmail.com', 'googlemail.con': 'googlemail.com',
+  'hotmial.com': 'hotmail.com', 'hotmal.com': 'hotmail.com', 'hotmai.com': 'hotmail.com', 'hotmail.co': 'hotmail.com',
+  'hotmail.con': 'hotmail.com', 'homail.com': 'hotmail.com', 'hotmil.com': 'hotmail.com', 'hotmaill.com': 'hotmail.com',
+  'hormail.com': 'hotmail.com', 'hotnail.com': 'hotmail.com', 'hotmail.cm': 'hotmail.com',
+  'outlok.com': 'outlook.com', 'outloo.com': 'outlook.com', 'outlook.co': 'outlook.com', 'outlook.con': 'outlook.com',
+  'outllook.com': 'outlook.com', 'otlook.com': 'outlook.com', 'outlookk.com': 'outlook.com', 'outlok.ie': 'outlook.ie',
+  'yaho.com': 'yahoo.com', 'yahooo.com': 'yahoo.com', 'yahoo.con': 'yahoo.com', 'yhaoo.com': 'yahoo.com',
+  'yaoo.com': 'yahoo.com', 'yahho.com': 'yahoo.com', 'yahoo.cm': 'yahoo.com', 'yaho.ie': 'yahoo.ie',
+  'iclod.com': 'icloud.com', 'icloud.co': 'icloud.com', 'icoud.com': 'icloud.com', 'icluod.com': 'icloud.com', 'icloud.con': 'icloud.com',
+  'protonmial.com': 'protonmail.com', 'protonmail.con': 'protonmail.com', 'live.con': 'live.com', 'msn.con': 'msn.com', 'aol.con': 'aol.com',
+  'eircom.com': 'eircom.net',
+}));
+// Well-known throwaway inbox services (their subdomains count too).
+const CRM_DISPOSABLE_DOMAINS = new Set([
+  'mailinator.com', 'mailinator.net', 'mailinator2.com', 'guerrillamail.com', 'guerrillamail.net', 'guerrillamail.org', 'guerrillamail.biz',
+  'guerrillamail.de', 'guerrillamailblock.com', 'grr.la', 'sharklasers.com', 'pokemail.net', 'spam4.me', '10minutemail.com', '10minutemail.net',
+  '20minutemail.com', 'temp-mail.org', 'temp-mail.io', 'tempmail.com', 'tempmailo.com', 'tempail.com', 'tempr.email', 'tmpmail.org', 'tmpmail.net',
+  'yopmail.com', 'yopmail.net', 'yopmail.fr', 'trashmail.com', 'trash-mail.com', 'getnada.com', 'nada.email', 'dispostable.com',
+  'throwawaymail.com', 'maildrop.cc', 'mohmal.com', 'emailondeck.com', 'fakeinbox.com', 'mintemail.com', 'discard.email', 'mailnesia.com',
+  'mytemp.email', 'spamgourmet.com', 'burnermail.io', 'mailcatch.com', 'inboxkitten.com', 'mail.tm', 'moakt.com', 'emailfake.com',
+  'minuteinbox.com', 'mailpoof.com', 'harakirimail.com', 'jetable.org', 'wegwerfmail.de', 'einrot.com', 'spambog.com', 'fakemail.net',
+  'mvrht.com', 'byom.de', 'mailforspam.com', 'tempinbox.com', 'mailtemp.net', 'emltmp.com', 'dropmail.me', '1secmail.com', '1secmail.net',
+  'mailsac.com', 'tempmailaddress.com', 'mail-temp.com', 'luxusmail.org', 'tempemail.co', 'disposablemail.com', 'anonbox.net',
+]);
+// Large mailbox providers: their mail servers are known, so they skip the DNS look-up.
+const CRM_MAIL_PROVIDERS = new Set([
+  'gmail.com', 'googlemail.com', 'outlook.com', 'outlook.ie', 'hotmail.com', 'hotmail.co.uk', 'hotmail.ie', 'live.com', 'live.ie',
+  'live.co.uk', 'msn.com', 'yahoo.com', 'yahoo.co.uk', 'yahoo.ie', 'ymail.com', 'rocketmail.com', 'icloud.com', 'me.com', 'mac.com',
+  'proton.me', 'protonmail.com', 'pm.me', 'aol.com', 'gmx.com', 'gmx.net', 'zoho.com', 'eircom.net',
+]);
+const crmListed = (list, domain) => [...list].some((item) => domain === item || domain.endsWith('.' + item));
+const CRM_DNS_CACHE = new Map();
+
+async function crmDnsQuery(env, name, type) {
+  if (typeof env.CRM_DNS === 'function') return env.CRM_DNS(name, type); // Tests only: the worker's own settings are text.
+  const response = await fetch('https://cloudflare-dns.com/dns-query?name=' + encodeURIComponent(name) + '&type=' + type,
+    { headers: { Accept: 'application/dns-json' }, signal: AbortSignal.timeout(1500) });
+  if (!response.ok) throw new Error('DNS lookup failed');
+  return response.json();
+}
+
+// true: the domain takes email. false: it does not exist, or it says it takes no email. null: the look-up failed, so the
+// form goes through (a slow or broken DNS service never blocks a real person).
+async function crmMailDomainOk(env, domain) {
+  const cached = CRM_DNS_CACHE.get(domain);
+  if (cached && cached.until > Date.now()) return cached.ok;
+  let ok = null;
+  try {
+    const mx = await crmDnsQuery(env, domain, 'MX');
+    if (mx?.Status === 3) ok = false;
+    else if (mx?.Status === 0) {
+      const records = (mx.Answer || []).filter((answer) => answer.type === 15).map((answer) => String(answer.data).trim());
+      if (records.length) ok = !records.every((record) => /^0\s+\.?$/.test(record));
+      else {
+        // No MX record: email goes to the domain's own address, if it has one (RFC 5321).
+        const v4 = await crmDnsQuery(env, domain, 'A');
+        const v6 = v4?.Status === 0 && (v4.Answer || []).some((answer) => answer.type === 1) ? v4 : await crmDnsQuery(env, domain, 'AAAA');
+        const found = [v4, v6].some((reply) => reply?.Status === 0 && (reply.Answer || []).some((answer) => answer.type === 1 || answer.type === 28));
+        ok = found ? true : [v4, v6].every((reply) => reply?.Status === 0 || reply?.Status === 3) ? false : null;
+      }
+    }
+  } catch {
+    ok = null;
+  }
+  if (ok !== null) {
+    if (CRM_DNS_CACHE.size >= 500) CRM_DNS_CACHE.clear();
+    CRM_DNS_CACHE.set(domain, { ok, until: Date.now() + 6 * 3600000 });
+  }
+  return ok;
+}
+
+async function crmCheckEmail(env, email) {
+  const [local, domain] = email.split('@');
+  const typo = CRM_TYPO_DOMAINS.get(domain);
+  if (typo) return { name: 'typo_email', message: `Check your email address. Did you mean ${local}@${typo}?` };
+  if (crmListed(CRM_DISPOSABLE_DOMAINS, domain)) {
+    return { name: 'disposable_email', message: 'Please use an email address you check often. We can not reply to throwaway addresses.' };
+  }
+  if (env.GRADHARBOUR_EMAIL_DNS_CHECK === 'on' && !crmListed(CRM_MAIL_PROVIDERS, domain) && await crmMailDomainOk(env, domain) === false) {
+    return { name: 'fake_email', message: 'This email address can not receive email. Check it and try again.' };
+  }
+  return null;
+}
+
+// ---------- Spam and bot checks ----------
+const CRM_SPAM_WORDS = [
+  ['SEO offer', /\bseo\s+(?:services?|agency|package|expert)|\bbacklinks?\b/i], ['casino', /\bcasino\b|\bbetting\s+site/i],
+  ['pills', /\bviagra\b|\bcialis\b/i], ['crypto', /\bcrypto(?:currency)?\b|\bbitcoin\b|\bforex\b/i],
+  ['adult content', /\bporn|\bescorts?\b|\bsexy\s+(?:girls|singles)|\bdating\s+site/i], ['guest post', /\bguest\s+posts?\b/i],
+  ['Google ranking', /first\s+page\s+(?:of|on)\s+google|rank(?:ing)?\s+(?:your\s+)?(?:website|site)\b/i],
+  ['traffic offer', /increase\s+(?:your\s+)?(?:website\s+)?traffic|more\s+traffic\s+to\s+your/i],
+  ['web design offer', /web\s*(?:site)?\s*design\s+(?:services|company|agency)|redesign\s+your\s+website/i],
+  ['loan offer', /\bloan\s+offer|\bpayday\s+loans?|\bquick\s+loans?\b/i], ['lead offer', /lead\s+generation\s+services|buy\s+(?:followers|likes|reviews)/i],
+  ['earnings promise', /\$\s?\d[\d,]*\s*(?:per|a|\/)\s*(?:day|week)|earn\s+money\s+from\s+home/i],
+  ['mass mail', /\bunsubscribe\b|\bclick\s+here\b|\bdear\s+(?:sir|madam|website\s+owner)/i],
+];
+const CRM_SHORT_LINKS = /\b(?:bit\.ly|tinyurl\.com|t\.ly|goo\.gl|cutt\.ly|rb\.gy|is\.gd|ow\.ly|shorturl\.at|tiny\.cc|s\.id)\//i;
+
+async function crmSign(env, text) {
+  const secret = env.GRADHARBOUR_CONTACT_KEY;
+  if (typeof secret !== 'string' || secret.length < 32) return null;
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(text)));
+  return Array.from(mac.slice(0, 16), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// Contact and session request pages carry a signed opening time, so the server knows how long the form took.
+async function crmStampForm(env, html) {
+  if (!html.includes('name="formStarted" value=""')) return html;
+  const at = String(Date.now());
+  const mac = await crmSign(env, 'form:' + at);
+  return mac ? html.replace('name="formStarted" value=""', 'name="formStarted" value="' + at + '.' + mac + '"') : html;
+}
+
+// Milliseconds from opening the form to sending it: the signed page time, else the browser's own count. null: unknown.
+async function crmElapsed(env, data) {
+  const stamp = /^(\d{13})\.([0-9a-f]{32})$/.exec(typeof data.formStarted === 'string' ? data.formStarted : '');
+  if (stamp && await crmSign(env, 'form:' + stamp[1]) === stamp[2]) return Date.now() - Number(stamp[1]);
+  return Number.isSafeInteger(data.elapsedMs) && data.elapsedMs >= 0 && data.elapsedMs < 7 * 86400000 ? data.elapsedMs : null;
+}
+
+function crmCountStatement(db, name) {
+  return stmt(db, `INSERT INTO crm_daily_counts (day, name, total) VALUES (?, ?, 1)
+    ON CONFLICT(day, name) DO UPDATE SET total = total + 1 WHERE total < 1000000`, todayInDublin(), name);
+}
+
+// Blocked submissions are not saved; only the day's count goes up. A failed count never breaks the form.
+async function crmCountBlocked(db, name) {
+  try {
+    await run(crmCountStatement(db, name));
+  } catch (error) {
+    console.warn('CRM: blocked count not saved', error?.name || 'Error');
+  }
+}
+
+// Every website form calls this once, after its own field checks and before it saves anything. A misspelled, throwaway or
+// non-existent email address is refused with a message the person can act on. Everything else is saved with a result:
+// clean, suspect (saved and alerted, marked for a check) or spam (saved in the Spam view, never alerted or emailed).
+// Names, languages and countries are never part of the check.
+async function crmScreen(env, { data, email, name = '', text = '' }) {
+  const problem = await crmCheckEmail(env, email);
+  if (problem) {
+    await crmCountBlocked(env.DB, problem.name);
+    fail(422, problem.message);
+  }
+  let score = 0;
+  const reasons = [];
+  const add = (points, reason) => {
+    score += points;
+    reasons.push(reason);
+  };
+  const elapsed = await crmElapsed(env, data);
+  if (elapsed === null) add(2, 'sent without opening the form');
+  else if (elapsed < 2000) add(5, 'sent within 2 seconds of opening the form');
+  else if (elapsed < 4000) add(2, 'sent within 4 seconds of opening the form');
+  const words = String(text || '');
+  const links = (words.match(/https?:\/\/|www\./gi) || []).length;
+  if (links >= 3) add(4, links + ' links');
+  else if (links) add(1, links === 1 ? 'a link' : '2 links');
+  if (CRM_SHORT_LINKS.test(words)) add(3, 'a shortened link');
+  const hits = CRM_SPAM_WORDS.filter(([, rule]) => rule.test(words)).map(([label]) => label);
+  if (hits.length) add(Math.min(6, hits.length * 2), 'spam words (' + hits.join(', ') + ')');
+  if (/https?:|www\.|\.(com|net|ru|xyz|top)\b/i.test(name)) add(3, 'a link in the name');
+  if (words.trim().length >= 20) {
+    const repeated = await stmt(env.DB, 'SELECT COUNT(*) AS n FROM public_enquiries WHERE created_at >= ? AND instr(message, ?) > 0',
+      new Date(Date.now() - 86400000).toISOString(), words.trim().slice(0, 200)).first();
+    if (repeated?.n) add(3, 'the same text was sent in the last day');
+  }
+  const found = crmSourceOf(data);
+  // Last non-direct visit, as Google Analytics counts it: someone who comes back by typing the address, or from a link
+  // in our own email, keeps the channel of their latest earlier form (a fit check from LinkedIn, then a booked call).
+  if (found.source === 'direct' && email) {
+    const earlier = await stmt(env.DB, `SELECT source FROM public_enquiries WHERE reply_email = ? AND spam_status <> 'spam'
+      AND source IS NOT NULL AND source NOT IN ('direct', 'unknown') ORDER BY created_at DESC LIMIT 1`, email).first();
+    if (earlier) {
+      found.source = earlier.source;
+      found.sourceDetail = [found.sourceDetail, 'came back directly; channel of their earlier form'].filter(Boolean).join(' · ').slice(0, 300);
+    }
+  }
+  return { spamStatus: score >= 5 ? 'spam' : score >= 2 ? 'suspect' : 'clean', spamReasons: reasons.join('; ').slice(0, 500) || null, ...found };
+}
+
+// ---------- Jobs for the company Gmail bridge ----------
+function crmBridgeOn(env) {
+  return typeof env.GRADHARBOUR_BRIDGE_KEY === 'string' && env.GRADHARBOUR_BRIDGE_KEY.length >= 32;
+}
+
+// One job. dedupe makes it happen once; cap (with capSince) stops a flood of the same topic in one Irish day.
+function crmJob(db, { kind = 'mail', topic, refId, recipient = null, dedupe, notBefore = null, at, cap = 0, capSince = null }) {
+  return stmt(db, `INSERT INTO crm_jobs (id, kind, topic, ref_id, recipient, dedupe, not_before, created_at)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 0 OR (SELECT COUNT(*) FROM crm_jobs WHERE topic = ? AND created_at >= ?) < ?
+    ON CONFLICT(dedupe) DO NOTHING`, crypto.randomUUID(), kind, topic, refId, recipient, dedupe, notBefore || at, at,
+  cap, topic, capSince || at, cap);
+}
+
+// The alert for a new form, or null when alerts are off for it. Spam never alerts.
+async function crmAlertJob(env, form, enquiryId, at, spamStatus) {
+  if (spamStatus === 'spam' || !crmBridgeOn(env)) return null;
+  const alerts = await crmSetting(env.DB, 'alerts');
+  if (!alerts.enabled || alerts.forms?.[form] === false || (spamStatus === 'suspect' && !alerts.suspect)) return null;
+  return crmJob(env.DB, { topic: 'form-alert', refId: enquiryId, dedupe: 'form-alert:' + enquiryId, at,
+    cap: alerts.dailyCap, capSince: dublinToUtc(todayInDublin(), 0, 0).toISOString() });
+}
+
+// Calendar event, confirmation and reminder for a new booking (intro call or 1-on-1 session).
+async function crmBookingJobs(env, callId, startsAt, at) {
+  if (!crmBridgeOn(env)) return [];
+  const booking = await crmSetting(env.DB, 'booking');
+  const db = env.DB;
+  const jobs = [];
+  if (booking.calendar) jobs.push(crmJob(db, { kind: 'calendar', topic: 'calendar-create', refId: callId, dedupe: 'calendar-create:' + callId, at }));
+  jobs.push(crmJob(db, { topic: 'booking-confirmation', refId: callId, dedupe: 'booking-confirmation:' + callId, at }));
+  jobs.push(...crmReminderJob(db, booking, callId, startsAt, at));
+  return jobs;
+}
+
+// The reminder goes 24 hours before the call, only for calls booked more than 26 hours ahead.
+function crmReminderJob(db, booking, callId, startsAt, at) {
+  const remindAt = Date.parse(startsAt) - 86400000;
+  if (!booking.reminders || remindAt < Date.parse(at) + 2 * 3600000) return [];
+  return [crmJob(db, { topic: 'booking-reminder', refId: callId, dedupe: 'booking-reminder:' + callId + ':' + startsAt,
+    notBefore: new Date(remindAt).toISOString(), at })];
+}
+
+// ---------- Website message actions ----------
+async function crmMarkSpam(request, env, user, id) {
+  const { spam } = await readJson(request, 256);
+  if (typeof spam !== 'boolean') fail(422, 'Choose spam or not spam.');
+  const db = env.DB;
+  const status = spam ? 'spam' : 'clean';
+  const [, , current] = await batch(db, [
+    stmt(db, 'UPDATE public_enquiries SET spam_status = ?, spam_reasons = ? WHERE id = ? AND spam_status <> ?',
+      status, (spam ? 'Marked spam by ' : 'Marked not spam by ') + user.email, id, status),
+    auditStaff(db, user, spam ? 'Marked website message as spam' : 'Marked website message as not spam', id, now(), true),
+    stmt(db, 'SELECT spam_status AS spamStatus, spam_reasons AS spamReasons FROM public_enquiries WHERE id = ?', id),
+  ]);
+  const saved = current.results?.[0];
+  if (!saved) fail(404, 'This website message was removed.');
+  return json({ id, ...saved });
+}
+
+// A phone number as a WhatsApp chat link. Irish numbers may be written 08x xxx xxxx; others need their country code.
+function crmWhatsApp(phone) {
+  let number = String(phone || '').replace(/[\s().-]/g, '');
+  if (number.startsWith('00')) number = '+' + number.slice(2);
+  if (/^0\d{8,9}$/.test(number)) number = '+353' + number.slice(1);
+  return /^\+[1-9]\d{7,14}$/.test(number) ? 'https://wa.me/' + number.slice(1) : null;
+}
+
+// Reply templates and the links they use, for everyone who answers website messages. bridge says whether the Gmail
+// bridge sends booking emails (a cancelled call emails the guest only then), so the screens promise no email that never goes.
+async function crmTemplates(env) {
+  const site = crmSite(env);
+  const [{ items }, pages] = await Promise.all([crmSetting(env.DB, 'templates'), crmSetting(env.DB, 'channels')]);
+  return json({ templates: items, mailbox: site.email, bridge: crmBridgeOn(env),
+    links: { booking_link: site.origin + '/book-call', fit_check_link: site.origin + '/fit-check', site: site.origin,
+      ...Object.fromEntries(Object.keys(CRM_SOCIAL_HOSTS).map((key) => [key, pages[key] || ''])) } });
+}
+
+// Everything on record for one email address, newest first: forms, bookings, fit and CV checks, and tasks.
+async function crmPerson(env, user, query) {
+  const email = cleanEmail(query.get('email'));
+  if (!email) fail(422, 'Choose a person with an email address.');
+  const db = env.DB;
+  const can = roleCan(await operationsRole(env, user));
+  const [messages, calls, leads, tasks] = await Promise.all([
+    all(stmt(db, `SELECT e.id, e.created_at AS at, e.workflow_status AS status, e.spam_status AS spamStatus, e.customer_name AS name,
+      e.source, e.replied_by AS repliedBy, e.gmail_thread AS gmailThread, ${CRM_FORM_KIND} AS form
+      FROM public_enquiries e WHERE e.reply_email = ? ORDER BY e.created_at DESC LIMIT 100`, email)),
+    all(stmt(db, `SELECT id, kind, name, starts_at AS startsAt, duration_min AS minutes, status, phone, meet_url AS meetUrl, created_at AS at,
+      enquiry_id AS enquiryId FROM intro_calls WHERE email = ? ORDER BY starts_at DESC LIMIT 50`, email)),
+    can.includes('ops') ? all(stmt(db, `SELECT id, source, name, score, cv_score AS cvScore, status, target_role AS targetRole, phone, created_at AS at,
+      enquiry_id AS enquiryId FROM funnel_leads WHERE email = ? ORDER BY created_at DESC LIMIT 50`, email)) : [],
+    can.includes('tasks') ? all(stmt(db, `SELECT id, title, status, priority, due_on AS dueOn, assignee_email AS assignee, created_at AS at
+      FROM staff_tasks WHERE contact_email = ? AND (? = 1 OR assignee_email = ?) ORDER BY created_at DESC LIMIT 50`,
+    email, can.includes('tasks-all') ? 1 : 0, user.email)) : [],
+  ]);
+  // Where a form came from and who replied ("Direct or unknown" says nothing, so it is left out).
+  const formDetail = (row) => [row.source && row.source !== 'direct' && 'From ' + crmChannelLabel(row.source), row.repliedBy && 'Replied by ' + row.repliedBy];
+  // A fit check, CV check or booking is also a website message (enquiry_id links them), so each form shows once: the lead
+  // or call carries its message's status, source and Gmail thread.
+  const formsById = new Map(messages.map((row) => [row.id, row]));
+  const joined = new Set();
+  const withMessage = (row, item, detail) => {
+    const message = row.enquiryId ? formsById.get(row.enquiryId) : null;
+    if (!message) return { ...item, detail: detail.join(' · ') };
+    joined.add(message.id);
+    return { ...item, message: { id: message.id, status: message.spamStatus === 'spam' ? 'spam' : message.status }, gmailThread: message.gmailThread,
+      detail: [...detail, ...formDetail(message)].filter(Boolean).join(' · ') };
+  };
+  const callItems = calls.map((row) => withMessage(row, { at: row.startsAt, type: 'call', id: row.id,
+    title: row.kind === 'session' ? '1-on-1 session' : 'Intro call', status: row.status, meetUrl: row.meetUrl },
+  [introCallLabel(row.startsAt) + ', ' + row.minutes + ' minutes']));
+  const leadItems = leads.map((row) => withMessage(row, { at: row.at, type: 'lead', id: row.id, title: row.source === 'cv-check' ? 'CV check' : 'Fit check',
+    status: row.status }, [row.source === 'cv-check' ? 'CV score ' + row.cvScore + ' of 100' : 'Score ' + row.score + ' of 100' + (row.targetRole ? ' · ' + row.targetRole : '')]));
+  const items = [
+    ...messages.filter((row) => !joined.has(row.id)).map((row) => ({ at: row.at, type: 'message', id: row.id, title: CRM_FORMS.get(row.form) || 'Message',
+      status: row.spamStatus === 'spam' ? 'spam' : row.status, gmailThread: row.gmailThread, detail: formDetail(row).filter(Boolean).join(' · ') })),
+    ...callItems,
+    ...leadItems,
+    ...tasks.map((row) => ({ at: row.at, type: 'task', id: row.id, title: row.title, status: row.status,
+      detail: [row.assignee && 'For ' + row.assignee, row.dueOn && 'due ' + formDate(row.dueOn)].filter(Boolean).join(', ') })),
+  ].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const phone = [...calls, ...leads].find((row) => row.phone)?.phone || null;
+  return json({ email, name: [...messages, ...calls, ...leads].find((row) => row.name)?.name || null, phone, whatsapp: crmWhatsApp(phone), items });
+}
+
+// Leads by channel for Growth: website forms (not spam) in the chosen dates.
+async function crmChannels(env, query) {
+  const range = crmRange(query);
+  const rows = await all(stmt(env.DB, `SELECT COALESCE(e.source, 'unknown') AS source, COUNT(*) AS total,
+    SUM(${CRM_FORM_KIND} IN ('intro-call', 'session')) AS calls, SUM(${CRM_FORM_KIND} = 'fit-check') AS fitChecks
+    FROM public_enquiries e WHERE e.spam_status <> 'spam' AND (? IS NULL OR e.created_at >= ?) AND (? IS NULL OR e.created_at < ?)
+    GROUP BY 1 ORDER BY total DESC, source`, range.start, range.start, range.end, range.end));
+  return json({ channels: rows.map((row) => ({ ...row, label: crmChannelLabel(row.source) })), from: range.from, to: range.to });
+}
+
+// ---------- The company Gmail bridge (docs/crm-bridge.gs) ----------
+async function crmSameSecret(supplied, expected) {
+  if (supplied.length !== expected.length) return false;
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all([supplied, expected].map((value) => crypto.subtle.digest('SHA-256', encoder.encode(value))));
+  const left = new Uint8Array(a);
+  const right = new Uint8Array(b);
+  let difference = 0;
+  for (let i = 0; i < left.length; i++) difference |= left[i] ^ right[i];
+  return difference === 0;
+}
+
+async function crmBridgeRoute(request, env, url) {
+  if (!crmBridgeOn(env)) fail(404, 'The Gmail bridge is not connected.');
+  if (request.method !== 'POST') fail(405, 'Use POST.');
+  if (!await crmSameSecret(request.headers.get('Authorization') ?? '', 'Bearer ' + env.GRADHARBOUR_BRIDGE_KEY)) fail(401, 'Bridge authorisation is required.');
+  const data = await readJson(request, 65536);
+  if (url.pathname === '/api/bridge/claim') return crmBridgeClaim(env, data);
+  if (url.pathname === '/api/bridge/done') return crmBridgeDone(env, data);
+  if (url.pathname === '/api/bridge/busy') return crmBridgeBusy(env, data);
+  if (url.pathname === '/api/bridge/sheet') return crmBridgeSheet(env, data);
+  if (url.pathname === '/api/bridge/replies') return crmBridgeReplies(env, data);
+  fail(404, 'This page was not found.');
+}
+
+function crmSite(env) {
+  let origin = 'https://gradharbour.com';
+  try {
+    const home = new URL(env.GRADHARBOUR_ACCOUNT_ORIGIN || '');
+    if (home.protocol === 'https:') origin = home.origin;
+  } catch {
+    // The live address is the default.
+  }
+  return { origin, email: siteSettings(env).email || 'gradharbour@gmail.com' };
+}
+
+// The bridge asks for work every few minutes. It reports Gmail's remaining daily sending quota, so emails stop before
+// Gmail's limit, and whether it can use Google Calendar. Each job is leased for 10 minutes and written from the current
+// record, so a moved or cancelled call never gets an out-of-date email.
+async function crmBridgeClaim(env, data) {
+  const db = env.DB;
+  const at = now();
+  const quota = Number.isSafeInteger(data.quota) && data.quota >= 0 ? Math.min(data.quota, 2000) : 20;
+  const calendar = data.calendar === true;
+  const lease = crypto.randomUUID();
+  const leaseUntil = new Date(Date.now() + 10 * 60000).toISOString();
+  const statements = [
+    stmt(db, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('bridge', ?, 'bridge', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+    JSON.stringify({ lastSeen: at, quota, calendar, version: Number.isSafeInteger(data.version) ? data.version : 1 }), at),
+    stmt(db, `UPDATE crm_jobs SET done_at = ?, error = 'Not sent within 2 days', lease_id = NULL, lease_until = NULL
+      WHERE done_at IS NULL AND kind = 'mail' AND not_before < ?`, at, new Date(Date.now() - 2 * 86400000).toISOString()),
+    stmt(db, `UPDATE crm_jobs SET done_at = ?, error = COALESCE(error, 'Stopped after 5 tries'), lease_id = NULL, lease_until = NULL
+      WHERE done_at IS NULL AND attempts >= 5 AND (lease_until IS NULL OR lease_until < ?)`, at, at),
+    stmt(db, 'DELETE FROM crm_jobs WHERE done_at IS NOT NULL AND done_at < ?', new Date(Date.now() - 30 * 86400000).toISOString()),
+  ];
+  if (!calendar) {
+    statements.push(stmt(db, `UPDATE crm_jobs SET done_at = ?, result = 'Google Calendar is off in the bridge', lease_id = NULL, lease_until = NULL
+      WHERE done_at IS NULL AND kind = 'calendar'`, at));
+  }
+  if (quota < 15) {
+    statements.push(stmt(db, `UPDATE crm_jobs SET done_at = ?, error = 'Skipped: the Gmail daily limit was nearly reached', lease_id = NULL
+      WHERE done_at IS NULL AND topic IN ('form-alert', 'task-assigned') AND (lease_until IS NULL OR lease_until < ?)`, at, at));
+  }
+  if (calendar) {
+    statements.push(stmt(db, `UPDATE crm_jobs SET lease_id = ?, lease_until = ?, attempts = attempts + 1
+      WHERE id IN (SELECT j.id FROM crm_jobs j WHERE j.kind = 'calendar' AND j.done_at IS NULL AND j.not_before <= ? AND j.attempts < 5
+        AND (j.lease_until IS NULL OR j.lease_until < ?)
+        AND (j.topic = 'calendar-create' OR NOT EXISTS (SELECT 1 FROM crm_jobs c WHERE c.ref_id = j.ref_id AND c.topic = 'calendar-create' AND c.done_at IS NULL))
+        ORDER BY j.not_before, j.created_at, j.id LIMIT 4)`, lease, leaseUntil, at, at));
+  }
+  // Booking emails wait (at most 15 minutes) for the calendar work queued before them, so they can carry the Meet link.
+  statements.push(stmt(db, `UPDATE crm_jobs SET lease_id = ?, lease_until = ?, attempts = attempts + 1
+    WHERE id IN (SELECT j.id FROM crm_jobs j WHERE j.kind = 'mail' AND j.done_at IS NULL AND j.not_before <= ? AND j.attempts < 5
+      AND (j.lease_until IS NULL OR j.lease_until < ?)
+      AND (j.topic NOT LIKE 'booking-%' OR NOT EXISTS (SELECT 1 FROM crm_jobs c WHERE c.ref_id = j.ref_id AND c.kind = 'calendar'
+        AND c.done_at IS NULL AND c.created_at <= j.created_at AND c.created_at > ?))
+      ORDER BY CASE WHEN j.topic LIKE 'booking-%' THEN 0 ELSE 1 END, j.not_before, j.created_at, j.id LIMIT ?)`,
+  lease, leaseUntil, at, at, new Date(Date.now() - 15 * 60000).toISOString(), Math.max(0, Math.min(6, quota - 5))));
+  statements.push(stmt(db, `SELECT id, kind, topic, ref_id AS refId, recipient, dedupe, attempts FROM crm_jobs WHERE lease_id = ?
+    ORDER BY kind, not_before, created_at, id`, lease));
+  const results = await batch(db, statements);
+  const site = crmSite(env);
+  const jobs = [];
+  const skipped = [];
+  for (const job of results.at(-1).results) {
+    const rendered = await crmRenderJob(env, job, site);
+    if (rendered.skip) skipped.push(stmt(db, `UPDATE crm_jobs SET done_at = ?, result = ?, lease_id = NULL, lease_until = NULL
+      WHERE id = ? AND lease_id = ?`, at, 'Nothing to send: ' + rendered.skip, job.id, lease));
+    else jobs.push({ id: job.id, kind: job.kind, topic: job.topic, ...rendered.payload });
+  }
+  if (skipped.length) await batch(db, skipped);
+  const sheet = await crmSetting(db, 'sheet');
+  // Open website messages from the last 14 days: the bridge looks for the team's replies to these people in Gmail.
+  const watch = await all(stmt(db, `SELECT reply_email AS email, MIN(created_at) AS since FROM public_enquiries
+    WHERE workflow_status = 'new' AND spam_status <> 'spam' AND reply_email IS NOT NULL AND created_at >= ?
+    GROUP BY reply_email ORDER BY since DESC LIMIT 25`, new Date(Date.now() - 14 * 86400000).toISOString()));
+  return json({ lease, jobs, sheet: sheet.enabled === true, watch });
+}
+
+async function crmBridgeDone(env, data) {
+  const db = env.DB;
+  const id = field(data.id, 'Job', 36, true);
+  const lease = field(data.lease, 'Lease', 36, true);
+  const at = now();
+  if (data.ok === true) {
+    const eventId = typeof data.eventId === 'string' && /^[A-Za-z0-9_@.-]{5,200}$/.test(data.eventId) ? data.eventId : null;
+    const meetUrl = typeof data.meetUrl === 'string' && /^https:\/\/meet\.google\.com\/[a-z0-9-]{3,60}$/i.test(data.meetUrl) ? data.meetUrl : null;
+    const [saved] = await batch(db, [
+      stmt(db, `UPDATE crm_jobs SET done_at = ?, result = ?, error = NULL, lease_id = NULL, lease_until = NULL
+        WHERE id = ? AND lease_id = ? AND done_at IS NULL RETURNING id`, at, JSON.stringify({ eventId, meetUrl }), id, lease),
+      stmt(db, `UPDATE intro_calls SET calendar_event_id = ?, meet_url = COALESCE(?, meet_url)
+        WHERE ? IS NOT NULL AND id = (SELECT ref_id FROM crm_jobs WHERE id = ? AND done_at = ? AND topic = 'calendar-create')`,
+      eventId, meetUrl, eventId, id, at),
+    ]);
+    if (!saved.results?.length) fail(409, 'This job lease has expired.');
+    return json({ saved: true });
+  }
+  const error = (typeof data.error === 'string' && data.error.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 500)) || 'The bridge could not finish this job.';
+  const saved = await stmt(db, `UPDATE crm_jobs SET error = ?, lease_id = NULL, lease_until = NULL,
+    not_before = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+' || (attempts * 5) || ' minutes'),
+    done_at = CASE WHEN attempts >= 5 THEN ? END
+    WHERE id = ? AND lease_id = ? AND done_at IS NULL RETURNING id`, error, at, id, lease).first();
+  if (!saved) fail(409, 'This job lease has expired.');
+  return json({ saved: true, retry: true });
+}
+
+// Busy times from the company Google Calendar (at most 300 intervals in the next 120 days). Booking skips these times.
+async function crmBridgeBusy(env, data) {
+  if (!Array.isArray(data.busy) || data.busy.length > 2000) fail(422, 'Send the busy times as a list.');
+  const nowMs = Date.now();
+  const busy = [];
+  for (const item of data.busy) {
+    const start = Date.parse(item?.start);
+    const end = Date.parse(item?.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end < nowMs || start > nowMs + 120 * 86400000) continue;
+    busy.push([new Date(start).toISOString(), new Date(end).toISOString()]);
+  }
+  busy.sort((a, b) => a[0].localeCompare(b[0]));
+  busy.length = Math.min(busy.length, 300);
+  const at = now();
+  await run(stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('calendar_busy', ?, 'bridge', ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+  JSON.stringify({ updatedAt: at, busy }), at));
+  return json({ saved: true, busy: busy.length });
+}
+
+// Replies the team sent from the company Gmail to people with open website messages (the watch list in each claim).
+// The bridge leaves out its own automatic emails (Gmail label gh-automated), so only a person's reply marks a message
+// Replied. The newest thread is kept for an Open in Gmail link.
+async function crmBridgeReplies(env, data) {
+  if (!Array.isArray(data.replies) || data.replies.length > 50) fail(422, 'Send the replies as a list.');
+  const db = env.DB;
+  const updates = [];
+  for (const item of data.replies) {
+    const email = cleanEmail(item?.email);
+    const sentMs = Date.parse(item?.sentAt);
+    const thread = typeof item?.threadId === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(item.threadId) ? item.threadId : null;
+    if (!email || !Number.isFinite(sentMs) || sentMs > Date.now() + 300000) continue;
+    const sent = new Date(sentMs).toISOString();
+    updates.push(stmt(db, `UPDATE public_enquiries SET workflow_status = 'replied', replied_by = 'Gmail', replied_at = ?, gmail_thread = COALESCE(?, gmail_thread)
+      WHERE reply_email = ? AND workflow_status = 'new' AND spam_status <> 'spam' AND created_at <= ? RETURNING id`, sent, thread, email, sent));
+  }
+  if (!updates.length) return json({ updated: 0 });
+  const ids = (await batch(db, updates)).flatMap((result) => result.results || []).map((row) => row.id);
+  if (ids.length) {
+    const at = now();
+    const actor = { id: 'gmail-bridge', email: crmSite(env).email };
+    await batch(db, ids.map((id) => trackActivity(db, 'system', actor, 'Marked website message replied from Gmail', id, at)));
+  }
+  return json({ updated: ids.length });
+}
+
+// ---------- Emails and calendar events, written when the bridge claims them ----------
+async function crmRenderJob(env, job, site) {
+  if (job.topic === 'form-alert') return crmRenderAlert(env, job, site);
+  if (job.topic.startsWith('booking-')) return crmRenderBookingMail(env, job, site);
+  if (job.topic.startsWith('calendar-')) return crmRenderCalendar(env, job, site);
+  if (job.topic === 'task-assigned') return crmRenderTaskMail(env, job, site);
+  return { skip: 'unknown job' };
+}
+
+async function crmAlertRecipients(env, alerts) {
+  const team = new Set((await crmTeam(env)).map((person) => person.email));
+  const chosen = (alerts.recipients || []).filter((email) => team.has(email));
+  return chosen.length ? chosen : ownerEmails(env);
+}
+
+async function crmRenderAlert(env, job, site) {
+  const row = await stmt(env.DB, `SELECT ${CRM_ENQUIRY_FIELDS} FROM public_enquiries e WHERE e.id = ?`, job.refId).first();
+  if (!row) return { skip: 'the message was removed' };
+  if (row.spamStatus === 'spam') return { skip: 'the message is spam' };
+  const alerts = await crmSetting(env.DB, 'alerts');
+  if (!alerts.enabled) return { skip: 'alerts are off' };
+  const to = await crmAlertRecipients(env, alerts);
+  if (!to.length) return { skip: 'no one to alert' };
+  const details = enquiryDetails(row);
+  const label = CRM_FORMS.get(details.type) || details.title;
+  // "Fit check" reads "fit check" mid-sentence; "CV check" and "1-on-1 session" keep their capitals.
+  const named = /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label;
+  const lines = ['New ' + named + ' on GradHarbour', '', 'Received: ' + introCallLabel(row.createdAt)];
+  for (const [name, value] of details.fields || []) lines.push(name + ': ' + value);
+  if (details.list?.length) lines.push('', ...details.list.map((item) => '- ' + item));
+  if (details.text) lines.push('', 'Message:', details.text);
+  lines.push('', 'Came from: ' + crmChannelLabel(row.source) + (row.sourceDetail ? ' (' + row.sourceDetail + ')' : ''));
+  if (row.spamStatus === 'suspect') lines.push('Spam check: possible spam (' + (row.spamReasons || 'see Operations') + ')');
+  lines.push('', 'Open in Operations: ' + site.origin + '/staff#messages', 'Reference: ' + row.id, '',
+    'You get this email because new form alerts are on in Operations > Settings.');
+  const subject = (row.spamStatus === 'suspect' ? '[Check] ' : '') + 'New ' + named + ': ' + (row.name || row.email || 'website visitor');
+  return { payload: { to, replyTo: row.email || site.email, subject: subject.slice(0, 180), text: lines.join('\n') } };
+}
+
+const CRM_CALL_FIELDS = `id, name, email, starts_at AS startsAt, duration_min AS minutes, status, kind, meet_url AS meetUrl,
+  calendar_event_id AS calendarEventId, created_at AS createdAt, moved_from AS movedFrom`;
+
+async function crmManageUrl(env, call, site) {
+  const mac = await crmSign(env, 'manage:' + call.id + ':' + call.createdAt);
+  return mac ? site.origin + '/book-call?manage=' + call.id + '.' + mac : null;
+}
+
+function crmIcs(call, site, title, description, cancelled = false) {
+  const stamp = (iso) => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const text = (value) => String(value).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  const end = new Date(Date.parse(call.startsAt) + call.minutes * 60000).toISOString();
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//GradHarbour//Operations//EN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
+    'UID:' + call.id + '@gradharbour.com', 'DTSTAMP:' + stamp(new Date().toISOString()), 'DTSTART:' + stamp(call.startsAt), 'DTEND:' + stamp(end),
+    'SEQUENCE:' + Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 1000), 'SUMMARY:' + text(title), 'DESCRIPTION:' + text(description),
+    ...(call.meetUrl ? ['LOCATION:' + text(call.meetUrl), 'URL:' + call.meetUrl] : []),
+    'ORGANIZER;CN=GradHarbour:mailto:' + site.email, 'STATUS:' + (cancelled ? 'CANCELLED' : 'CONFIRMED'), 'END:VEVENT', 'END:VCALENDAR'];
+  // Lines longer than 74 characters continue on the next line after one space (RFC 5545).
+  return lines.map((line) => line.length <= 74 ? line : line.match(/.{1,73}/g).join('\r\n ')).join('\r\n') + '\r\n';
+}
+
+async function crmRenderBookingMail(env, job, site) {
+  const call = await stmt(env.DB, `SELECT ${CRM_CALL_FIELDS} FROM intro_calls WHERE id = ?`, job.refId).first();
+  if (!call) return { skip: 'the booking was removed' };
+  const cancelled = job.topic === 'booking-cancelled';
+  if (!cancelled && call.status !== 'booked') return { skip: 'the call is no longer booked' };
+  if (cancelled && call.status !== 'cancelled') return { skip: 'the call was not cancelled' };
+  if (job.topic === 'booking-reminder' && (job.dedupe !== 'booking-reminder:' + call.id + ':' + call.startsAt || Date.parse(call.startsAt) <= Date.now())) {
+    return { skip: 'the call moved or has started' };
+  }
+  if (job.topic === 'booking-moved' && job.dedupe !== 'booking-moved:' + call.id + ':' + call.startsAt) return { skip: 'the call moved again' };
+  const kind = call.kind === 'session' ? '1-on-1 session' : 'intro call';
+  const first = /^[\p{L} .'-]{2,70}$/u.test(call.name || '') ? call.name.trim().split(/\s+/)[0] : '';
+  const when = introCallLabel(call.startsAt);
+  const manage = await crmManageUrl(env, call, site);
+  const where = call.meetUrl ? 'Google Meet: ' + call.meetUrl : 'Online. We will email you the Google Meet link before the call.';
+  const lines = ['Hi' + (first ? ' ' + first : '') + ','];
+  let subject;
+  if (job.topic === 'booking-confirmation') {
+    subject = 'Your GradHarbour ' + kind + ' is booked';
+    lines.push('', 'Your ' + call.minutes + '-minute ' + kind + ' with GradHarbour is booked.');
+  } else if (job.topic === 'booking-reminder') {
+    subject = 'Reminder: your GradHarbour ' + kind + ' is tomorrow';
+    lines.push('', 'This is a reminder of your ' + kind + ' with GradHarbour.');
+  } else if (job.topic === 'booking-moved') {
+    subject = 'Your GradHarbour ' + kind + ' has a new time';
+    lines.push('', 'Your ' + kind + ' with GradHarbour has moved to a new time.');
+  } else {
+    subject = 'Your GradHarbour ' + kind + ' is cancelled';
+    lines.push('', 'Your ' + kind + ' on ' + when + ' is cancelled.', '', 'Book a new time any day: ' + site.origin + '/book-call',
+      '', 'GradHarbour', site.origin);
+    return { payload: { to: [call.email], replyTo: site.email, subject, text: lines.join('\n') } };
+  }
+  lines.push('', 'When: ' + when, 'Where: ' + where);
+  if (manage) lines.push('', 'Need to move or cancel it? Use this private link: ' + manage);
+  lines.push('', 'Questions? Reply to this email.', '', 'GradHarbour', site.origin);
+  const title = 'GradHarbour ' + kind;
+  // Without a Google Calendar invite (Calendar off or not working), the email carries its own calendar file.
+  const ics = call.calendarEventId ? null : crmIcs(call, site, title, [where, manage ? 'Move or cancel: ' + manage : ''].filter(Boolean).join('\n'));
+  return { payload: { to: [call.email], replyTo: site.email, subject, text: lines.join('\n'), ...(ics ? { ics, icsName: 'gradharbour-call.ics' } : {}) } };
+}
+
+async function crmRenderCalendar(env, job, site) {
+  const call = await stmt(env.DB, `SELECT ${CRM_CALL_FIELDS} FROM intro_calls WHERE id = ?`, job.refId).first();
+  if (!call) return { skip: 'the booking was removed' };
+  const end = new Date(Date.parse(call.startsAt) + call.minutes * 60000).toISOString();
+  if (job.topic === 'calendar-create') {
+    if (call.status !== 'booked') return { skip: 'the call is no longer booked' };
+    if (call.calendarEventId) return { skip: 'the event already exists' };
+    const manage = await crmManageUrl(env, call, site);
+    const kind = call.kind === 'session' ? '1-on-1 session' : 'intro call';
+    return { payload: { callId: call.id, summary: 'GradHarbour ' + kind + ' (' + (call.name || call.email) + ')', start: call.startsAt, end,
+      timeZone: 'Europe/Dublin', guest: { email: call.email, name: call.name || '' },
+      description: ['Your ' + call.minutes + '-minute ' + kind + ' with GradHarbour. Join with the Google Meet link in this invite.',
+        manage ? 'Move or cancel: ' + manage : '', 'Booked on ' + site.origin].filter(Boolean).join('\n\n') } };
+  }
+  if (!call.calendarEventId) return { skip: 'there is no calendar event' };
+  if (job.topic === 'calendar-move') {
+    if (call.status !== 'booked') return { skip: 'the call is no longer booked' };
+    return { payload: { eventId: call.calendarEventId, start: call.startsAt, end, timeZone: 'Europe/Dublin' } };
+  }
+  if (call.status !== 'cancelled') return { skip: 'the call was not cancelled' };
+  return { payload: { eventId: call.calendarEventId } };
+}
+
+// ---------- Operations routes (the role check is in worker.mjs, see staffNeed in staff.mjs) ----------
+async function crmStaffRoute(request, env, url, user) {
+  const { pathname, searchParams } = url;
+  const method = request.method;
+  if (pathname === '/api/staff/crm/settings') {
+    if (method === 'GET') return crmSettingsView(env);
+    if (method === 'PUT') return crmSaveSettings(request, env, user);
+    fail(405, 'Use GET or PUT for settings.');
+  }
+  if (pathname === '/api/staff/crm/person' && method === 'GET') return crmPerson(env, user, searchParams);
+  if (pathname === '/api/staff/crm/templates' && method === 'GET') return crmTemplates(env);
+  if (pathname === '/api/staff/crm/channels' && method === 'GET') return crmChannels(env, searchParams);
+  if (pathname === '/api/staff/crm/export' && method === 'GET') return crmExport(env, user, searchParams);
+  const spam = pathname.match(/^\/api\/staff\/contact\/([^/]+)\/spam$/);
+  if (spam && method === 'PATCH') return crmMarkSpam(request, env, user, decodePath(spam[1]));
+  if (/^\/api\/staff\/(tasks|projects)(\/|$)/.test(pathname)) return crmTasksRoute(request, env, url, user);
+  return null;
+}

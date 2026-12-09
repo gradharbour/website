@@ -85,6 +85,12 @@ const INTRO_CALL_END_HOUR = 18;
 const INTRO_CALL_WEEKDAYS = 14;
 const INTRO_CALL_NOTICE_MINUTES = 120;
 const INTRO_CALL_DAILY_CAP = 24;
+// The booking hours when the owner has not changed them in Operations > Settings (crm.mjs keeps the owner's choice).
+// days: 0 is Sunday. noticeHours: the least time between booking and the call. bookableDays: how many open days are offered.
+// buffer: minutes kept free between calls, so slots start every (minutes + buffer) minutes.
+const INTRO_CALL_DEFAULTS = Object.freeze({ days: Object.freeze([1, 2, 3, 4, 5]), start: '10:00', end: '18:00', minutes: INTRO_CALL_MINUTES,
+  noticeHours: INTRO_CALL_NOTICE_MINUTES / 60, bookableDays: INTRO_CALL_WEEKDAYS, blocked: Object.freeze([]), dailyCap: INTRO_CALL_DAILY_CAP, buffer: 0 });
+const INTRO_CALL_DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const dublinClock = new Intl.DateTimeFormat('en-GB', {
   timeZone: INTRO_CALL_ZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -112,34 +118,44 @@ function dublinDay(date) {
   return p.year + '-' + String(p.month).padStart(2, '0') + '-' + String(p.day).padStart(2, '0');
 }
 
-function introCallSlotsForDay(day) {
+const introCallClock = (text) => Number(text.slice(0, 2)) * 60 + Number(text.slice(3, 5));
+
+// Busy times are [start, end] pairs in milliseconds: other bookings and, when the Gmail bridge sends them, the company
+// calendar. A slot is offered only when it overlaps none of them.
+function introCallOverlaps(busy, start, end) {
+  return busy.some(([from, to]) => from < end && to > start);
+}
+
+function introCallSlotsForDay(day, config = INTRO_CALL_DEFAULTS) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
   const [y, m, d] = day.split('-').map(Number);
   const date = new Date(Date.UTC(y, m - 1, d));
   if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return [];
-  if (date.getUTCDay() === 0 || date.getUTCDay() === 6) return [];
+  if (!config.days.includes(date.getUTCDay()) || config.blocked.includes(day)) return [];
   const slots = [];
-  for (let hour = INTRO_CALL_FIRST_HOUR; hour < INTRO_CALL_END_HOUR; hour++) {
-    for (let minute = 0; minute < 60; minute += INTRO_CALL_MINUTES) slots.push(dublinToUtc(day, hour, minute));
+  for (let minute = introCallClock(config.start); minute + config.minutes <= introCallClock(config.end); minute += config.minutes + (config.buffer || 0)) {
+    slots.push(dublinToUtc(day, Math.floor(minute / 60), minute % 60));
   }
   return slots;
 }
 
-function introCallDays(at = new Date()) {
+function introCallDays(at = new Date(), config = INTRO_CALL_DEFAULTS) {
   const days = [];
   const [y, m, d] = dublinDay(at).split('-').map(Number);
-  for (let offset = 0; days.length < INTRO_CALL_WEEKDAYS && offset < 30; offset++) {
+  for (let offset = 0; days.length < config.bookableDays && offset < 120; offset++) {
     const day = new Date(Date.UTC(y, m - 1, d + offset));
-    if (day.getUTCDay() !== 0 && day.getUTCDay() !== 6) days.push(day.toISOString().slice(0, 10));
+    const text = day.toISOString().slice(0, 10);
+    if (config.days.includes(day.getUTCDay()) && !config.blocked.includes(text)) days.push(text);
   }
   return days;
 }
 
-function introCallOpenSlots(at = new Date(), taken = new Set()) {
-  const earliest = at.getTime() + INTRO_CALL_NOTICE_MINUTES * 60000;
-  return introCallDays(at).map((day) => ({
+function introCallOpenSlots(at = new Date(), taken = new Set(), config = INTRO_CALL_DEFAULTS, busy = []) {
+  const earliest = at.getTime() + config.noticeHours * 3600000;
+  return introCallDays(at, config).map((day) => ({
     date: day,
-    slots: introCallSlotsForDay(day).filter((slot) => slot.getTime() >= earliest && !taken.has(slot.toISOString()))
+    slots: introCallSlotsForDay(day, config).filter((slot) => slot.getTime() >= earliest && !taken.has(slot.toISOString())
+      && !introCallOverlaps(busy, slot.getTime(), slot.getTime() + config.minutes * 60000))
       .map((slot) => {
         const p = dublinParts(slot);
         return { startsAt: slot.toISOString(), time: String(p.hour).padStart(2, '0') + ':' + String(p.minute).padStart(2, '0') };
@@ -147,12 +163,23 @@ function introCallOpenSlots(at = new Date(), taken = new Set()) {
   }));
 }
 
-function isBookableIntroCall(startsAt, at = new Date()) {
+function isBookableIntroCall(startsAt, at = new Date(), config = INTRO_CALL_DEFAULTS, busy = []) {
   const slot = new Date(startsAt);
   if (Number.isNaN(slot.getTime()) || slot.toISOString() !== startsAt) return false;
-  if (slot.getTime() < at.getTime() + INTRO_CALL_NOTICE_MINUTES * 60000) return false;
+  if (slot.getTime() < at.getTime() + config.noticeHours * 3600000) return false;
   const day = dublinDay(slot);
-  return introCallDays(at).includes(day) && introCallSlotsForDay(day).some((item) => item.getTime() === slot.getTime());
+  return introCallDays(at, config).includes(day) && introCallSlotsForDay(day, config).some((item) => item.getTime() === slot.getTime())
+    && !introCallOverlaps(busy, slot.getTime(), slot.getTime() + config.minutes * 60000);
+}
+
+// "Monday to Friday, 10:00 to 18:00 Irish time" for the booking page and its messages.
+function introCallHours(config = INTRO_CALL_DEFAULTS) {
+  const days = [...config.days].sort((a, b) => a - b);
+  const run = days.length > 2 && days.every((day, i) => i === 0 || day === days[i - 1] + 1);
+  const names = days.map((day) => INTRO_CALL_DAY_NAMES[day]);
+  const when = days.length === 7 ? 'Every day' : run ? names[0] + ' to ' + names.at(-1)
+    : names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0];
+  return when + ', ' + config.start + ' to ' + config.end + ' Irish time';
 }
 
 function introCallLabel(startsAt) {
@@ -177,8 +204,11 @@ function funnelTracking(value, label) {
 async function saveFunnelLead(request, env) {
   if (request.method !== 'POST') fail(405, 'Use POST to send your answers.');
   if (request.headers.get('Origin') !== new URL(request.url).origin) fail(403, 'Open the fit check on GradHarbour.');
-  const data = await readJson(request, 4096);
-  if (data.website) return json({ saved: true, leadId: null }, 201);
+  const data = await readJson(request, 6144);
+  if (data.website) {
+    await crmCountBlocked(env.DB, 'bot');
+    return json({ saved: true, leadId: null }, 201);
+  }
   const name = field(data.name, 'Your name', 100, true);
   if (name.length < 2) fail(422, 'Enter your name.');
   const email = cleanEmail(field(data.email, 'Email address', 254, true));
@@ -201,6 +231,7 @@ async function saveFunnelLead(request, env) {
   const utm = [funnelTracking(data.utmSource, 'Campaign source'), funnelTracking(data.utmMedium, 'Campaign medium'),
     funnelTracking(data.utmCampaign, 'Campaign name')];
 
+  const screen = await crmScreen(env, { data, email, name, text: targetRole });
   await limitPublicForm(request, env.DB, env.GRADHARBOUR_CONTACT_KEY, 'fit-check');
   const score = scoreFunnelLead({ visaType, permissionEnd, graduationDate, targetRole, phone });
   const service = recommendFunnelService(blocker, graduationDate);
@@ -221,8 +252,8 @@ async function saveFunnelLead(request, env) {
     utm[0] ? 'Source: ' + utm.filter(Boolean).join(' / ') : '',
   ].filter(Boolean).join('\n');
   const writes = [
-    stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name)
-      VALUES (?, ?, ?, ?, ?)`, enquiryId, email, summary, createdAt, name),
+    stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name, spam_status, spam_reasons, source, source_detail)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, enquiryId, email, summary, createdAt, name, screen.spamStatus, screen.spamReasons, screen.source, screen.sourceDetail),
     stmt(env.DB, `INSERT INTO funnel_leads (id, enquiry_id, name, email, phone, country, visa_type, permission_end,
       graduation_date, target_role, blocker, recommended_service, score, consent_version, marketing_opt_in,
       utm_source, utm_medium, utm_campaign, landing_page, created_at, updated_at)
@@ -230,7 +261,9 @@ async function saveFunnelLead(request, env) {
     leadId, enquiryId, name, email, phone || null, country, visaType, permissionEnd, graduationDate, targetRole, blocker,
     service, score, FUNNEL_CONSENT_VERSION, data.marketingOptIn === true ? 1 : 0, ...utm, landingPage, createdAt, createdAt),
   ];
-  if (bookingMailAddress(env)) writes.push(queueContactAcknowledgement(env.DB, enquiryId, createdAt));
+  if (bookingMailAddress(env) && !crmBridgeOn(env) && screen.spamStatus !== 'spam') writes.push(queueContactAcknowledgement(env.DB, enquiryId, createdAt));
+  const alert = await crmAlertJob(env, 'fit-check', enquiryId, createdAt, screen.spamStatus);
+  if (alert) writes.push(alert);
   await batch(env.DB, writes);
   return json({ saved: true, leadId, score, recommendedService: service }, 201);
 }
@@ -238,19 +271,21 @@ async function saveFunnelLead(request, env) {
 async function introCallSlots(request, env) {
   if (request.method !== 'GET') fail(405, 'Use GET to see open times.');
   const at = new Date();
-  const days = introCallDays(at);
-  const rows = await all(stmt(env.DB, `SELECT starts_at AS startsAt FROM intro_calls
-    WHERE status IN ('booked', 'done') AND starts_at >= ? AND starts_at < ?`,
-  dublinToUtc(days[0], 0, 0).toISOString(), dublinToUtc(days.at(-1), 23, 59).toISOString()));
-  return json({ timeZone: INTRO_CALL_ZONE, durationMin: INTRO_CALL_MINUTES,
-    days: introCallOpenSlots(at, new Set(rows.map((row) => row.startsAt))) });
+  const config = await crmBookingConfig(env);
+  const days = introCallDays(at, config);
+  const busy = days.length ? await crmBusy(env, config, at.getTime(), dublinToUtc(crmNextDay(days.at(-1)), 0, 0).getTime()) : [];
+  return json({ timeZone: INTRO_CALL_ZONE, durationMin: config.minutes, hours: introCallHours(config), ...await crmBookingPromise(env, config),
+    days: introCallOpenSlots(at, new Set(), config, busy) });
 }
 
 async function bookIntroCall(request, env) {
   if (request.method !== 'POST') fail(405, 'Use POST to book a call.');
   if (request.headers.get('Origin') !== new URL(request.url).origin) fail(403, 'Open the booking page on GradHarbour.');
-  const data = await readJson(request, 2048);
-  if (data.website) return json({ booked: true, startsAt: String(data.startsAt ?? ''), durationMin: INTRO_CALL_MINUTES }, 201);
+  const data = await readJson(request, 4096);
+  if (data.website) {
+    await crmCountBlocked(env.DB, 'bot');
+    return json({ booked: true, startsAt: String(data.startsAt ?? ''), durationMin: INTRO_CALL_MINUTES }, 201);
+  }
   const name = field(data.name, 'Your name', 100, true);
   if (name.length < 2) fail(422, 'Enter your name.');
   const email = cleanEmail(field(data.email, 'Email address', 254, true));
@@ -258,57 +293,86 @@ async function bookIntroCall(request, env) {
   const startsAt = field(data.startsAt, 'Call time', 30, true);
   const note = field(data.note, 'Note', 500);
   const leadInput = field(data.leadId, 'Fit check reference', 36);
-  if (!isBookableIntroCall(startsAt)) fail(422, 'Pick one of the offered times (Monday to Friday, 10:00 to 18:00 Irish time).');
+  const phone = field(data.phone, 'Phone or WhatsApp number', 30);
+  if (phone && !/^\+?[0-9 ()-]{7,30}$/.test(phone)) fail(422, 'Enter a valid phone number or leave it blank.');
+  const config = await crmBookingConfig(env);
+  if (!isBookableIntroCall(startsAt, new Date(), config)) fail(422, 'Pick one of the offered times (' + introCallHours(config) + ').');
   if (data.consent !== true) fail(422, 'Tick the box so we can contact you about your call.');
+  // Spam is refused here, because a booking takes a real place in the calendar (crm.mjs).
+  const screen = await crmScreen(env, { data, email, name, text: note });
+  if (screen.spamStatus === 'spam') {
+    await crmCountBlocked(env.DB, 'bot');
+    fail(422, 'We could not book this call online. Please email ' + crmSite(env).email + ' and we will find a time.');
+  }
 
   await limitPublicForm(request, env.DB, env.GRADHARBOUR_CONTACT_KEY, 'intro-call');
   const at = now();
   if (await stmt(env.DB, "SELECT 1 FROM intro_calls WHERE email = ? AND status = 'booked' AND starts_at > ?", email, at).first()) {
-    fail(409, 'You already have an intro call booked. Reply to your confirmation email to move it.');
+    fail(409, 'You already have an intro call booked. Use the private link in your booking confirmation to move or cancel it.');
   }
   const recent = await stmt(env.DB, 'SELECT COUNT(*) AS n FROM intro_calls WHERE created_at >= ?',
     new Date(Date.now() - 86400000).toISOString()).first();
-  if (recent.n >= INTRO_CALL_DAILY_CAP) fail(429, 'Online booking is paused for today. Please email us and we will find a time.');
+  if (recent.n >= config.dailyCap) fail(429, 'Online booking is paused for today. Please email us and we will find a time.');
+  const start = Date.parse(startsAt);
+  if (introCallOverlaps(await crmBusy(env, config, start, start + config.minutes * 60000), start, start + config.minutes * 60000)) {
+    fail(409, 'That time has just been taken. Please pick another time.');
+  }
+  // The fit check this booking came from. Without that reference: the person's newest fit check, else their newest CV check.
   const lead = (leadInput ? await stmt(env.DB, 'SELECT id FROM funnel_leads WHERE id = ? AND email = ?', leadInput, email).first() : null)
-    || await stmt(env.DB, 'SELECT id FROM funnel_leads WHERE email = ? ORDER BY created_at DESC LIMIT 1', email).first();
+    || await stmt(env.DB, "SELECT id FROM funnel_leads WHERE email = ? ORDER BY source = 'fit-check' DESC, created_at DESC LIMIT 1", email).first();
 
   const callId = crypto.randomUUID();
   const enquiryId = crypto.randomUUID();
-  const message = ['Intro call booked: ' + introCallLabel(startsAt) + ', 30 minutes', 'Name: ' + name,
+  const message = ['Intro call booked: ' + introCallLabel(startsAt) + ', ' + config.minutes + ' minutes', 'Name: ' + name,
     lead ? 'Fit check lead: ' + lead.id : 'No fit check on file', note ? 'Note: ' + note : ''].filter(Boolean).join('\n');
   const writes = [
-    stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name)
-      VALUES (?, ?, ?, ?, ?)`, enquiryId, email, message, at, name),
-    stmt(env.DB, `INSERT INTO intro_calls (id, enquiry_id, lead_id, name, email, starts_at, duration_min, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, callId, enquiryId, lead?.id ?? null, name, email, startsAt, INTRO_CALL_MINUTES, at),
+    stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name, spam_status, spam_reasons, source, source_detail)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, enquiryId, email, message, at, name, screen.spamStatus, screen.spamReasons, screen.source, screen.sourceDetail),
+    stmt(env.DB, `INSERT INTO intro_calls (id, enquiry_id, lead_id, name, email, starts_at, duration_min, created_at, phone)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, callId, enquiryId, lead?.id ?? null, name, email, startsAt, config.minutes, at, phone || null),
   ];
   if (lead) {
     writes.push(stmt(env.DB, `UPDATE funnel_leads SET status = 'call_booked', updated_at = ?
       WHERE id = ? AND status IN ('new', 'contacted')`, at, lead.id));
   }
-  if (bookingMailAddress(env)) writes.push(queueIntroCallEmail(env.DB, enquiryId, at));
+  if (bookingMailAddress(env) && !crmBridgeOn(env)) writes.push(queueIntroCallEmail(env.DB, enquiryId, at));
+  const alert = await crmAlertJob(env, 'intro-call', enquiryId, at, screen.spamStatus);
+  if (alert) writes.push(alert);
+  writes.push(...await crmBookingJobs(env, callId, startsAt, at));
   try {
     await batch(env.DB, writes);
   } catch (error) {
     if (/UNIQUE/i.test(String(error?.message))) fail(409, 'That time has just been taken. Please pick another time.');
     throw error;
   }
-  return json({ booked: true, id: callId, reference: enquiryId, startsAt, durationMin: INTRO_CALL_MINUTES }, 201);
+  const manage = await crmManageUrl(env, { id: callId, createdAt: at }, crmSite(env));
+  return json({ booked: true, id: callId, reference: enquiryId, startsAt, durationMin: config.minutes, ...await crmBookingPromise(env, config),
+    ...(manage ? { manage } : {}) }, 201);
 }
 
 async function staffLeads(db, query) {
   const offset = Number(query.get('offset') || 0);
   if (!Number.isSafeInteger(offset) || offset < 0) fail(422, 'Choose a valid lead page.');
   const size = 50;
+  const range = crmRange(query);
   const rows = await all(stmt(db, `SELECT l.id, l.name, l.email, l.phone, l.country, l.visa_type AS visaType,
       l.permission_end AS permissionEnd, l.graduation_date AS graduationDate, l.target_role AS targetRole,
       l.blocker, l.recommended_service AS recommendedService, l.score, l.marketing_opt_in AS marketingOptIn,
       l.utm_source AS utmSource, l.utm_medium AS utmMedium, l.utm_campaign AS utmCampaign, l.landing_page AS landingPage,
       l.status, l.created_at AS createdAt, l.source, l.cv_score AS cvScore, l.quote_sent_at AS quoteSentAt,
       (SELECT starts_at FROM intro_calls c WHERE c.lead_id = l.id AND c.status = 'booked' ORDER BY starts_at LIMIT 1) AS callAt,
-      (SELECT id || ' ' || status || ' ' || starts_at FROM intro_calls c WHERE c.lead_id = l.id ORDER BY starts_at DESC LIMIT 1) AS lastCall
-    FROM funnel_leads l ORDER BY l.created_at DESC, l.id LIMIT ? OFFSET ?`, size + 1, offset));
-  return json({ leads: rows.slice(0, size), nextOffset: rows.length > size ? offset + size : null });
+      (SELECT id || ' ' || status || ' ' || starts_at FROM intro_calls c WHERE c.lead_id = l.id ORDER BY starts_at DESC LIMIT 1) AS lastCall,
+      (SELECT message FROM public_enquiries e WHERE e.id = l.enquiry_id AND l.source = 'cv-check') AS message,
+      (SELECT json_object('id', t.id, 'title', t.title, 'dueOn', t.due_on, 'assignee', t.assignee_email) FROM staff_tasks t
+        WHERE t.contact_email = l.email AND t.status <> 'done' ORDER BY t.due_on IS NULL, t.due_on, t.created_at LIMIT 1) AS nextTask
+    FROM funnel_leads l WHERE NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')
+      AND (? IS NULL OR l.created_at >= ?) AND (? IS NULL OR l.created_at < ?)
+    ORDER BY l.created_at DESC, l.id LIMIT ? OFFSET ?`, range.start, range.start, range.end, range.end, size + 1, offset));
+  // A CV check lead also gets the fix list the person asked us to email.
+  // nextTask: the lead's next open task. Every live lead should have a next step (Operations > Pipeline).
+  const leads = rows.slice(0, size).map(({ message, nextTask, ...lead }) => ({ ...lead, nextTask: nextTask ? JSON.parse(nextTask) : null,
+    ...(lead.source === 'cv-check' ? { fixes: cvFixes(message) } : {}) }));
+  return json({ leads, nextOffset: rows.length > size ? offset + size : null });
 }
 
 async function changeLeadStatus(request, db, user, id) {
@@ -323,6 +387,6 @@ async function changeLeadStatus(request, db, user, id) {
   ]);
   const saved = current.results?.[0];
   if (!saved) fail(404, 'This lead was removed.');
-  if (saved.status !== status) fail(409, 'Another founder updated this lead. Refresh and try again.');
+  if (saved.status !== status) fail(409, 'Someone else changed this lead a moment ago. The board now shows where it is.');
   return json(saved);
 }

@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../dist/server/index.js';
+
+// Every answer typed into a website or dashboard form is saved as typed and shown, labelled, in Operations.
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const files = new Map();
+const BUCKET = { put(key, bytes) { files.set(key, new Uint8Array(bytes)); }, get(key) {
+  const bytes = files.get(key);
+  return bytes ? { body: bytes, arrayBuffer: async () => bytes.slice().buffer } : null;
+}, delete(key) { files.delete(key); } };
+const env = { DB, BUCKET, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32),
+  GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com' };
+const origin = 'https://gradharbour.example';
+const owner = { 'oai-authenticated-user-id': 'owner', 'oai-authenticated-user-email': 'owner@example.com' };
+const customer = { 'oai-authenticated-user-id': 'customer-1', 'oai-authenticated-user-email': 'niamh.customer@example.com' };
+const drafter = { 'oai-authenticated-user-id': 'customer-2', 'oai-authenticated-user-email': 'draft.customer@example.com' };
+let ip = 10;
+async function call(path, { method = 'GET', data, body, type, headers = {} } = {}, status = 200) {
+  const response = await worker.fetch(new Request(origin + path, { method, body: data ? JSON.stringify(data) : body,
+    headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++), ...(data ? { 'content-type': 'application/json' } : type ? { 'content-type': type } : {}) } }), env);
+  const text = await response.text();
+  assert.equal(response.status, status, method + ' ' + path + ' ' + text.slice(0, 300));
+  return text ? JSON.parse(text) : null;
+}
+const callLabel = (startsAt) => new Intl.DateTimeFormat('en-IE', { timeZone: 'Europe/Dublin', weekday: 'long', day: 'numeric', month: 'long',
+  year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(startsAt)) + ' (Irish time)';
+const services = { cv: 'CV Rewrite', linkedin: 'LinkedIn Profile Optimisation', 'career-launch-package': 'Career Launch Package', 'application-support': 'Application support' };
+
+// ---------- Website forms, with accents, apostrophes and line breaks as people type them ----------
+const fit = { name: 'Siobhán O’Brien', email: 'siobhan@example.com', phone: '+353 87 123 4567', country: 'IE', visaType: 'Stamp 1G',
+  permissionEnd: '2027-08-01', graduationDate: '2026-10-01', targetRole: 'Data Analyst', blocker: 'no_replies', consent: true,
+  marketingOptIn: true, utmSource: 'linkedin', utmMedium: 'social', utmCampaign: 'spring', landingPage: '/fit-check' };
+const fitResult = await call('/api/fit-check', { method: 'POST', data: fit }, 201);
+const cvLead = { name: 'Tomás Kelly', email: 'tomas@example.com', consent: true, marketingOptIn: false, score: 64,
+  fixes: ['Add a skills section near the top.', 'Use the same date format in every role.'] };
+await call('/api/cv-check-lead', { method: 'POST', data: cvLead }, 201);
+const openTimes = (await call('/api/intro-call/slots')).days.flatMap((day) => day.slots).map((slot) => slot.startsAt);
+const intro = { name: fit.name, email: fit.email, startsAt: openTimes[0], leadId: fitResult.leadId, consent: true,
+  note: 'Can we talk about Stamp 1G?\nMornings suit me best.' };
+await call('/api/intro-call', { method: 'POST', data: intro }, 201);
+const contact = { service: 'pricing', name: 'Aoife Byrne', email: 'aoife@example.com', message: 'How does the CV Rewrite work?\n\nI finish my Masters in May.' };
+await call('/api/contact', { method: 'POST', data: contact }, 201);
+// Typed text that looks like a label stays part of the message.
+const plain = { email: 'nameless@example.com', message: 'Name: not a field, just my question about LinkedIn.' };
+await call('/api/contact', { method: 'POST', data: plain }, 201);
+const request = { name: 'Ciarán Walsh', email: 'ciaran@example.com', availability: 'Weekday mornings', service: 'interview', message: 'I have a final round next week.' };
+await call('/api/book', { method: 'POST', data: request }, 201);
+
+// ---------- Customer dashboard forms ----------
+await call('/api/account', { method: 'POST', headers: customer });
+const profile = { name: 'Niamh Customer', location: 'Galway', educationLevel: "Master's", targetRoles: 'Data Analyst, BI Analyst',
+  skills: 'SQL, Power BI', employmentPreferences: 'Hybrid, full time' };
+await call('/api/profile', { method: 'PUT', data: profile, headers: customer });
+const preferences = { roleFamily: 'Data and analytics', seniority: 'entry', minimumAnnualPay: 38000, currency: 'EUR', keywords: 'SQL',
+  weeklyGoal: 10, permissionType: 'Stamp 1G', permissionEnd: '2027-09-30' };
+await call('/api/search-preferences', { method: 'PUT', data: preferences, headers: customer });
+const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 >>\nstartxref\n29\n%%EOF\n');
+const { cv } = await call('/api/cv', { method: 'POST', body: pdf, type: 'application/pdf', headers: customer }, 201);
+const answers = { name: 'Niamh Customer', experience: 'Graduate analyst.', skills: 'SQL, Power BI',
+  facts: 'MSc Business Analytics, University of Galway.\nBuilt a sales dashboard.', linkedin: 'https://www.linkedin.com/in/niamh-example',
+  roles: 'Data Analyst', locations: 'Galway, Dublin', industries: 'Finance', commute: '45 minutes', workModes: 'Hybrid', seniority: 'Entry',
+  employmentTypes: 'Full time', programmeTypes: 'Graduate programme', availability: 'Tuesday afternoons', availabilityReplies: true,
+  dailyLimit: 4, authorised: 'yes', workRight: 'Stamp 1G until September 2027', sponsorship: 'needs', minimumPay: 38000,
+  exclusions: 'Example Bank', answers: 'Notice period: none.', mail: 'digest' };
+await call('/api/application-service', { method: 'PUT', headers: customer, data: { ...answers, mode: 'active',
+  consent: 'gradharbour-delegated-v1', cvId: cv.id, revision: 0, confirmed: true, tailor: true, apply: true } });
+const sessionTime = (await call('/api/sessions/slots', { headers: customer })).days.flatMap((day) => day.slots)[0].startsAt;
+await call('/api/sessions', { method: 'POST', data: { startsAt: sessionTime, note: 'Please look at my cover letter.' }, headers: customer }, 201);
+await call('/api/support', { method: 'POST', data: { message: 'Can you check my LinkedIn headline?' }, headers: customer }, 201);
+await call('/api/application-service/draft', { method: 'PUT', headers: drafter,
+  data: { name: 'Draft Person', roles: 'QA Analyst', locations: '', sponsorship: '', authorised: '', mail: 'each' } });
+
+// ---------- Saved as typed ----------
+const lead = sql.prepare('SELECT * FROM funnel_leads WHERE id = ?').get(fitResult.leadId);
+for (const [key, column] of [['name', 'name'], ['email', 'email'], ['phone', 'phone'], ['visaType', 'visa_type'], ['permissionEnd', 'permission_end'],
+  ['graduationDate', 'graduation_date'], ['targetRole', 'target_role'], ['blocker', 'blocker'], ['utmSource', 'utm_source'],
+  ['utmMedium', 'utm_medium'], ['utmCampaign', 'utm_campaign'], ['landingPage', 'landing_page']]) assert.equal(lead[column], fit[key], column);
+assert.equal(lead.marketing_opt_in, 1);
+const cvRow = sql.prepare("SELECT * FROM funnel_leads WHERE source = 'cv-check'").get();
+assert.equal(cvRow.name, cvLead.name);
+assert.equal(cvRow.cv_score, 64);
+assert.equal(cvRow.marketing_opt_in, 0);
+const introRow = sql.prepare("SELECT * FROM intro_calls WHERE kind = 'intro'").get();
+assert.deepEqual([introRow.name, introRow.email, introRow.starts_at, introRow.duration_min, introRow.status, introRow.lead_id],
+  [fit.name, fit.email, intro.startsAt, 30, 'booked', fitResult.leadId]);
+const message = (id) => sql.prepare('SELECT message FROM public_enquiries WHERE id = ?').get(id).message;
+assert(message(introRow.enquiry_id).endsWith('\nNote: ' + intro.note));
+const contactRow = sql.prepare('SELECT * FROM public_enquiries WHERE reply_email = ?').get(contact.email);
+assert.equal(contactRow.message, 'Pricing and quotes\n\nName: Aoife Byrne\n\n' + contact.message);
+assert.equal(contactRow.customer_name, contact.name);
+const customerId = sql.prepare('SELECT id FROM candidates WHERE email = ?').get(customer['oai-authenticated-user-email']).id;
+const savedProfile = sql.prepare('SELECT * FROM candidate_profiles WHERE candidate_id = ?').get(customerId);
+assert.deepEqual([savedProfile.name, savedProfile.location, savedProfile.education_level, savedProfile.target_roles, savedProfile.skills,
+  savedProfile.employment_preferences], Object.values(profile));
+const savedSearch = sql.prepare('SELECT * FROM candidate_search_preferences WHERE candidate_id = ?').get(customerId);
+assert.deepEqual([savedSearch.role_family, savedSearch.seniority, savedSearch.minimum_annual_pay, savedSearch.currency, savedSearch.keywords,
+  savedSearch.weekly_goal, savedSearch.permission_type, savedSearch.permission_end], Object.values(preferences));
+const savedService = sql.prepare('SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?').get(customerId);
+assert.equal(savedService.mode, 'active');
+const savedAnswers = JSON.parse(savedService.profile_json);
+for (const [key, value] of Object.entries(answers)) assert.deepEqual(savedAnswers[key], value, key);
+assert.equal(sql.prepare('SELECT id FROM candidate_cvs WHERE candidate_id = ?').get(customerId).id, cv.id);
+assert.deepEqual(Buffer.from(files.get('candidate-cvs/' + cv.id)), pdf);
+assert.equal(sql.prepare('SELECT message FROM support_messages WHERE candidate_id = ?').get(customerId).message, 'Can you check my LinkedIn headline?');
+
+// ---------- Shown, labelled, in Operations ----------
+const inbox = await call('/api/staff/contact?status=all', { headers: owner });
+assert.equal(inbox.waiting, 7);
+const card = (type) => {
+  const found = inbox.enquiries.filter((entry) => entry.details.type === type);
+  assert.equal(found.length, 1, type);
+  return found[0].details;
+};
+assert.deepEqual(card('fit-check'), { type: 'fit-check', title: 'Fit check', fields: [
+  ['Score', fitResult.score + ' of 100'], ['Name', fit.name], ['Email', fit.email], ['Phone', fit.phone], ['Country', 'Ireland'],
+  ['Permission (self-declared)', 'Stamp 1G'], ['Permission ends', '1 Aug 2027'], ['Graduation', '1 Oct 2026'], ['Target role', 'Data Analyst'],
+  ['Biggest blocker', 'I apply and hear nothing back'], ['Suggested service', services[fitResult.recommendedService]],
+  ['Marketing emails', 'Yes'], ['Campaign', 'linkedin / social / spring']] });
+assert.deepEqual(card('cv-check'), { type: 'cv-check', title: 'CV check', list: cvLead.fixes, fields: [
+  ['CV score', '64 of 100'], ['Name', cvLead.name], ['Email', cvLead.email], ['Country', 'Ireland'], ['Marketing emails', 'No']] });
+assert.deepEqual(card('intro-call'), { type: 'intro-call', title: 'Intro call', fields: [
+  ['When', callLabel(intro.startsAt)], ['Length', '30 minutes'], ['Status', 'Booked'], ['Name', fit.name], ['Email', fit.email],
+  ['Fit check', 'Score ' + fitResult.score + ' of 100 · Data Analyst'], ['Note', intro.note]] });
+assert.deepEqual(card('session'), { type: 'session', title: '1-on-1 session', fields: [
+  ['When', callLabel(sessionTime)], ['Length', '30 minutes'], ['Status', 'Booked'], ['Name', profile.name],
+  ['Email', customer['oai-authenticated-user-email']], ['Note', 'Please look at my cover letter.']] });
+assert.deepEqual(card('session-request'), { type: 'session-request', title: 'Session request', text: request.message, fields: [
+  ['Name', request.name], ['Email', request.email], ['Preferred time', request.availability], ['Topic', 'Interview preparation']] });
+const messages = inbox.enquiries.filter((entry) => entry.details.type === 'message').map((entry) => entry.details);
+assert.deepEqual(messages.find((entry) => entry.text === contact.message),
+  { type: 'message', title: 'Message', text: contact.message, fields: [['Enquiry', 'Pricing and quotes'], ['Name', contact.name], ['Email', contact.email]] });
+assert.deepEqual(messages.find((entry) => entry.text === plain.message),
+  { type: 'message', title: 'Message', text: plain.message, fields: [['Email', plain.email]] });
+assert(inbox.enquiries.every((entry) => !('leadJson' in entry) && !('callJson' in entry)));
+
+const { leads } = await call('/api/staff/leads', { headers: owner });
+assert.deepEqual(leads.find((item) => item.source === 'cv-check').fixes, cvLead.fixes);
+assert(leads.every((item) => !('message' in item)));
+const fitLead = leads.find((item) => item.source === 'fit-check');
+assert.deepEqual([fitLead.phone, fitLead.permissionEnd, fitLead.graduationDate, fitLead.utmCampaign, fitLead.marketingOptIn], [fit.phone, fit.permissionEnd, fit.graduationDate, 'spring', 1]);
+
+const { bookings } = await call('/api/staff/overview', { headers: owner });
+const introBooking = bookings.find((item) => item.kind === 'intro');
+assert.deepEqual([introBooking.note, introBooking.durationMin, introBooking.leadScore, introBooking.leadRole, introBooking.phone],
+  [intro.note, 30, fitResult.score, 'Data Analyst', fit.phone]);
+assert.equal(bookings.find((item) => item.kind === 'session').note, 'Please look at my cover letter.');
+assert(bookings.every((item) => !('message' in item)));
+
+const { candidate } = await call('/api/staff/candidates/' + encodeURIComponent(customerId), { headers: owner });
+assert.deepEqual([candidate.preferences.permissionType, candidate.preferences.permissionEnd], ['Stamp 1G', '2027-09-30']);
+assert.equal(candidate.service.status, 'On');
+assert.deepEqual(candidate.service.answers, [
+  ['Full name', answers.name], ['Experience summary', answers.experience], ['Verified skills', answers.skills],
+  ['Verified experience, education and achievements', answers.facts], ['LinkedIn', answers.linkedin], ['Target roles', answers.roles],
+  ['Preferred locations', answers.locations], ['Industries', answers.industries], ['Acceptable commute', answers.commute],
+  ['Work arrangements', answers.workModes], ['Experience level', answers.seniority], ['Employment types', answers.employmentTypes],
+  ['Programme types', answers.programmeTypes], ['Availability to share', answers.availability], ['Share availability with recruiters', 'Yes'],
+  ['Daily application limit', '4'], ['Authorised to work in Ireland', 'Yes'], ['Work authorisation details', answers.workRight],
+  ['Sponsorship', 'Needs sponsorship'], ['Minimum annual salary', '€38,000'], ['Excluded employers', answers.exclusions],
+  ['Reusable application answers', answers.answers], ['Application emails', 'Daily digest']]);
+const draftId = sql.prepare('SELECT id FROM candidates WHERE email = ?').get(drafter['oai-authenticated-user-email']).id;
+const draft = (await call('/api/staff/candidates/' + encodeURIComponent(draftId), { headers: owner })).candidate.service;
+assert.equal(draft.status, 'Draft, not switched on');
+assert.deepEqual(draft.answers.map(([label]) => label), ['Full name', 'Target roles', 'Share availability with recruiters', 'Daily application limit', 'Application emails']);
+assert.equal((await call('/api/staff/support', { headers: owner })).messages[0].message, 'Can you check my LinkedIn headline?');
+
+// A returning visitor: fit check, then CV check, then a booking without the fit check reference. The booking links to
+// the fit check, and a booking saved before that rule (linked to the CV check) still shows the fit check.
+const returning = { ...fit, email: 'returning@example.com', phone: '+353 86 765 4321', targetRole: 'Product Analyst' };
+const returningFit = await call('/api/fit-check', { method: 'POST', data: returning }, 201);
+const returningCv = await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, email: returning.email } }, 201);
+const laterTime = (await call('/api/intro-call/slots')).days.flatMap((day) => day.slots)[0].startsAt;
+const later = await call('/api/intro-call', { method: 'POST', data: { name: returning.name, email: returning.email, startsAt: laterTime, consent: true } }, 201);
+assert.equal(sql.prepare('SELECT lead_id FROM intro_calls WHERE id = ?').get(later.id).lead_id, returningFit.leadId);
+const returningShown = async () => [
+  (await call('/api/staff/contact?status=all', { headers: owner })).enquiries
+    .find((entry) => entry.email === returning.email && entry.details.type === 'intro-call').details.fields.find(([label]) => label === 'Fit check')[1],
+  (await call('/api/staff/overview', { headers: owner })).bookings.filter((item) => item.email === returning.email).map((item) => [item.leadScore, item.leadRole, item.phone])[0]];
+const returningExpected = ['Score ' + returningFit.score + ' of 100 · Product Analyst', [returningFit.score, 'Product Analyst', returning.phone]];
+assert.deepEqual(await returningShown(), returningExpected);
+sql.prepare('UPDATE intro_calls SET lead_id = ? WHERE id = ?').run(returningCv.leadId, later.id);
+assert.deepEqual(await returningShown(), returningExpected);
+
+console.log('Form details checks passed.');

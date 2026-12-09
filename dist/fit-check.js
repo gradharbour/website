@@ -59,16 +59,6 @@
     return skipped(reached) ? reached + 1 : reached;
   }
 
-  // Keep campaign details from the first page of the visit.
-  const query = new URLSearchParams(location.search);
-  let tracking = {};
-  try { tracking = JSON.parse(sessionStorage.getItem('gh-tracking') || '{}'); } catch {}
-  if (query.get('utm_source') || !tracking.landingPage) {
-    tracking = { utmSource: query.get('utm_source') || '', utmMedium: query.get('utm_medium') || '', utmCampaign: query.get('utm_campaign') || '',
-      landingPage: (location.pathname + location.search).slice(0, 300) };
-    try { sessionStorage.setItem('gh-tracking', JSON.stringify(tracking)); } catch {}
-  }
-
   function renderVisas() {
     const box = document.getElementById('fit-visa-options');
     const previous = checked('visaType');
@@ -167,7 +157,9 @@
         name: value('name'), email: value('email'), phone: value('phone'), country: 'IE', visaType: checked('visaType'),
         permissionEnd: citizen() ? '' : value('permissionEnd'), graduationDate: citizen() ? '' : value('graduationDate'),
         targetRole: value('targetRole'), blocker: checked('blocker'),
-        consent: form.elements.consent.checked, marketingOptIn: form.elements.marketingOptIn.checked, website: value('website'), ...tracking,
+        consent: form.elements.consent.checked, marketingOptIn: form.elements.marketingOptIn.checked, website: value('website'),
+        // Where the visit came from and how long the form took (site-v3.js).
+        ...(window.ghFormExtras ? window.ghFormExtras() : {}),
       }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || 'We could not save your answers. Please try again.');

@@ -30,12 +30,15 @@ Secrets, set once with `npx wrangler secret put <NAME>`:
 | `GRADHARBOUR_OWNER_EMAIL` | Owner emails, separated by commas. |
 | `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_ID` | Google sign-in client ID. Its callback URL is `https://gradharbour.com/auth/google/callback`. When `GRADHARBOUR_ACCOUNT_ORIGIN` changes, add the new callback to the client before the deploy, or sign-in stops working. |
 | `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_SECRET` | Google sign-in client secret. |
-| `GRADHARBOUR_CONTACT_KEY` | 32 or more random characters. The public forms stay closed without it. |
+| `GRADHARBOUR_CONTACT_KEY` | 32 or more random characters. The public forms stay closed without it. It also signs the guests' private booking links, so changing it stops the old links. |
+| `GRADHARBOUR_BRIDGE_KEY` | 32 or more random characters, the same value as the Script property `BRIDGE_KEY` of the company Gmail bridge. Set it while setting up the bridge (`docs/CRM.md`, "Connect the company Gmail"): from then on, booking emails and form alerts wait for the bridge. |
 | `GRADHARBOUR_LOGIN_MAIL_URL` | Email accounts only. The web app address of `docs/login-mail.gs`, ending in `/exec`. |
 | `GRADHARBOUR_LOGIN_MAIL_KEY` | Email accounts only. `LOGIN_MAIL_KEY` from that script's Script properties. Keep it out of chat and email. |
 | `GRADHARBOUR_PASSWORD_KEY` | Email accounts only. 32 or more random characters, not the same as the mail key. It seals every stored password hash. Make it with the command in "Email accounts" below, and never change or delete it once accounts exist: every email password would stop working until its owner uses Forgot password. |
 
-Mail, Gmail and background-service keys are listed in `docs/OPERATIONS.md` and `docs/APPLICATION-SERVICE.md`. Add them when those features are turned on. `GRADHARBOUR_ACCOUNT_SIGN_IN` must stay `google` on Cloudflare. Email accounts work next to Google when all three email-account secrets are set. Without them `/login` shows Google only.
+Rate limits (`ratelimits`) and Workers Logs (`observability`) are set in `wrangler.jsonc`. `docs/SECURITY.md` lists every protection and the Cloudflare settings only the owner can change.
+
+Mail, Gmail and background-service keys are listed in `docs/CRM.md`, `docs/OPERATIONS.md` and `docs/APPLICATION-SERVICE.md`. Add them when those features are turned on. `GRADHARBOUR_ACCOUNT_SIGN_IN` must stay `google` on Cloudflare: it is the only sign-in this host can check. Email accounts work next to Google when all three email-account secrets are set. Without them `/login` shows Google only.
 
 ## Email accounts
 

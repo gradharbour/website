@@ -155,7 +155,8 @@ function shortlistCount(count) {
 
 async function refreshMatches() {
   const { matches } = await api('/api/matches');
-  const pending = matches.filter(({ decision }) => decision === 'pending');
+  // A job the employer closed before anyone applied needs nothing from the person, so it is never "to review".
+  const pending = matches.filter(({ decision, closedAt }) => decision === 'pending' && !closedAt);
   byId('review-queue').hidden = !pending.length;
   const queue = pending.slice(0, 3).map((match) => {
     const row = node('li');
@@ -168,11 +169,14 @@ async function refreshMatches() {
   const more = byId('review-queue-more');
   more.hidden = remaining === 0;
   if (remaining) more.textContent = remaining + (remaining === 1 ? ' more role in your shortlist.' : ' more roles in your shortlist.');
-  // Only roles before submission live here: waiting for you, then approved and being prepared.
-  // Submitted roles live in Applications and declined ones are history, so neither is listed again.
-  const prepared = matches.filter((match) => match.decision === 'approved' && !match.applicationRecorded && !match.withdrawnAt);
+  // Only roles before submission live here: waiting for you, then approved and being prepared, then roles the employer
+  // closed before we applied (for 14 days, so the person sees why). Submitted roles live in Applications and declined
+  // ones are history, so neither is listed again.
+  const prepared = matches.filter((match) => match.decision === 'approved' && !match.applicationRecorded && !match.withdrawnAt && !match.closedAt);
+  const closed = matches.filter((match) => match.closedAt && !match.applicationRecorded && match.decision !== 'declined'
+    && Date.now() - Date.parse(match.closedAt) < 14 * 86400000);
   const recorded = matches.filter((match) => match.applicationRecorded).length;
-  const ordered = [...pending, ...prepared];
+  const ordered = [...pending, ...prepared, ...closed];
   shortlistCount(pending.length);
   const pointer = byId('match-recorded');
   if (pointer) {
@@ -185,17 +189,24 @@ async function refreshMatches() {
     const item = node('li', null, 'tracker-row va-row va-match');
     item.id = 'shortlist-' + match.id;
     item.tabIndex = -1;
-    item.dataset.state = match.applicationRecorded ? 'recorded' : match.withdrawnAt ? 'withdrawn' : match.decision;
+    item.dataset.state = match.applicationRecorded ? 'recorded' : match.closedAt ? 'closed' : match.withdrawnAt ? 'withdrawn' : match.decision;
     item.append(monogram(match.company));
     const header = node('div', null, 'tracker-heading');
     const title = node('div');
     title.append(node('h3', match.role), node('p', [match.company, match.location].filter(Boolean).join(' · ')));
     const labels = { approved: 'Approved', declined: 'Declined', pending: 'Ready to review' };
-    header.append(title, match.applicationRecorded ? badge('submitted', 'Applied') :
+    header.append(title, match.applicationRecorded ? badge('submitted', 'Applied') : match.closedAt ? badge('closed', 'Closed before we applied') :
       badge(match.decision, match.withdrawnAt ? 'Approval withdrawn' : labels[match.decision]));
     item.append(header);
     if (match.notes) item.append(node('p', match.notes, 'va-note'));
     const actions = node('div', null, 'portal-actions va-links');
+    if (match.closedAt && !match.applicationRecorded) {
+      // Nothing to decide: the job closed. The tailored CV stays available to the person.
+      item.append(node('p', 'The employer closed this job before we could apply. Nothing is needed from you.', 'va-meta'));
+      if (match.reviewCvId) addLink(actions, 'Review CV: ' + match.reviewCvFilename, cvPath(match.reviewCvId), { buttonStyle: 'secondary' });
+      if (actions.childElementCount) item.append(actions);
+      return item;
+    }
     if (!match.reviewCvId && match.decision === 'pending') item.append(node('p', 'No tailored CV attached yet.', 'va-meta'));
     const feedback = byId('match-feedback');
     async function decide(decision) {

@@ -38,26 +38,68 @@ const DELIVERABLES = new Map([
 const DELIVERABLE_STATES = new Set(['not_started', 'in_progress', 'delivered']);
 
 async function listDeliverables(db, candidateId) {
-  const rows = await all(stmt(db, `SELECT service, status, note, file_url AS fileUrl, updated_at AS updatedAt
+  const rows = await all(stmt(db, `SELECT service, status, note, file_url AS fileUrl, updated_at AS updatedAt,
+      score, score_before AS scoreBefore, detail_json AS detail
     FROM service_deliverables WHERE candidate_id = ?`, candidateId));
-  const saved = new Map(rows.map((row) => [row.service, row]));
-  return [...DELIVERABLES].map(([service, label]) => ({ service, label, status: 'not_started', note: '', fileUrl: null, updatedAt: null, ...saved.get(service) }));
+  const saved = new Map(rows.map((row) => [row.service, { ...row, detail: jsonOr(row.detail, null) }]));
+  return [...DELIVERABLES].map(([service, label]) => ({ service, label, status: 'not_started', note: '', fileUrl: null, updatedAt: null,
+    score: null, scoreBefore: null, detail: null, ...saved.get(service) }));
 }
 
+// A stored JSON value, or the fallback when it is empty or unreadable.
+function jsonOr(text, fallback) {
+  if (!text) return fallback;
+  try { return JSON.parse(text); } catch { return fallback; }
+}
+
+function deliverableScore(value, label) {
+  if (value === undefined || value === null) return null;
+  if (!Number.isInteger(value) || value < 0 || value > 100) fail(422, 'Send the ' + label + ' as a whole number from 0 to 100.');
+  return value;
+}
+
+// The points of each part of a rubric, such as the 12 parts of the LinkedIn profile score.
+function deliverableDetail(value) {
+  if (value === undefined || value === null) return null;
+  const parts = typeof value === 'object' && !Array.isArray(value) ? value.parts : null;
+  if (!Array.isArray(parts) || !parts.length || parts.length > 20) fail(422, 'Send detail as {parts: [...]} with 1 to 20 parts.');
+  const points = (number, max) => number === undefined || number === null || (Number.isInteger(number) && number >= 0 && number <= max);
+  return JSON.stringify({ parts: parts.map((part) => {
+    if (!part || typeof part !== 'object' || typeof part.id !== 'string' || !/^[a-z][a-z0-9_]{0,39}$/.test(part.id)
+      || !Number.isInteger(part.max) || part.max < 1 || part.max > 100 || !points(part.before, part.max) || !points(part.after, part.max)
+      || (part.label !== undefined && (typeof part.label !== 'string' || part.label.length > 60))) {
+      fail(422, 'Each part needs an id, a max from 1 to 100, and before and after points from 0 to that max.');
+    }
+    return { id: part.id, label: part.label?.trim() || part.id, max: part.max, before: part.before ?? null, after: part.after ?? null };
+  }) });
+}
+
+// The team saves a status, note and file link; Apply Desk agents also send scores. A note or file link left out of the
+// request keeps the saved one, and a score left out keeps the saved score.
 async function saveDeliverable(request, db, user, candidateId) {
-  const input = await readJson(request, 4096);
+  const input = await readJson(request, 8192);
   const service = field(input.service, 'Service', 20, true);
   const status = field(input.status, 'Status', 20, true);
   if (!DELIVERABLES.has(service) || !DELIVERABLE_STATES.has(status)) fail(422, 'Choose a listed service and status.');
-  const note = field(input.note, 'Note', 1000);
-  const fileUrl = httpsUrl(input.fileUrl, 'File link') || null;
+  const keepNote = input.note === undefined;
+  const keepFile = input.fileUrl === undefined;
+  const note = keepNote ? '' : field(input.note, 'Note', 1000);
+  const fileUrl = keepFile ? null : httpsUrl(input.fileUrl, 'File link') || null;
+  const score = deliverableScore(input.score, 'score');
+  const scoreBefore = deliverableScore(input.scoreBefore, 'score before');
+  const detail = deliverableDetail(input.detail);
   if (!await candidateExists(db, candidateId)) fail(404, 'This customer was not found.');
   const at = now();
   await batch(db, [
-    stmt(db, `INSERT INTO service_deliverables (candidate_id, service, status, note, file_url, updated_by, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(candidate_id, service) DO UPDATE SET status = excluded.status,
-      note = excluded.note, file_url = excluded.file_url, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-    candidateId, service, status, note, fileUrl, user.email, at),
+    stmt(db, `INSERT INTO service_deliverables (candidate_id, service, status, note, file_url, updated_by, updated_at, score, score_before, detail_json)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT(candidate_id, service) DO UPDATE SET status = excluded.status,
+      note = CASE WHEN ?11 = 1 THEN service_deliverables.note ELSE excluded.note END,
+      file_url = CASE WHEN ?12 = 1 THEN service_deliverables.file_url ELSE excluded.file_url END,
+      score = COALESCE(excluded.score, service_deliverables.score),
+      score_before = COALESCE(excluded.score_before, service_deliverables.score_before),
+      detail_json = COALESCE(excluded.detail_json, service_deliverables.detail_json),
+      updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+    candidateId, service, status, note, fileUrl, user.email, at, score, scoreBefore, detail, keepNote ? 1 : 0, keepFile ? 1 : 0),
     auditStaff(db, user, 'Updated ' + DELIVERABLES.get(service) + ' to ' + status.replace('_', ' '), candidateId, at),
   ]);
   return json({ deliverables: await listDeliverables(db, candidateId) });
@@ -72,13 +114,18 @@ function permissionDaysLeft(end, today) {
 }
 
 // Progress timeline per shortlisted job, using the existing matches, decisions, delegated work, status events and tracked replies.
-const PROGRESS_ORDER = ['shortlisted', 'approved', 'declined', 'submitted', 'reply', 'interview', 'offer', 'rejected', 'withdrawn'];
+const PROGRESS_ORDER = ['shortlisted', 'approved', 'declined', 'closed', 'submitted', 'reply', 'interview', 'offer', 'rejected', 'withdrawn'];
 
-async function customerProgress(db, candidateId) {
+// One row per shortlisted job. The team's view (staff) adds the CV file, the ATS breakdown, Apply Desk's fit, the
+// cover letter, the evidence link and why a job closed; the customer's own view never has those.
+async function customerProgress(db, candidateId, { staff = false } = {}) {
   const rows = await all(stmt(db, `SELECT m.id, m.company, m.role, m.location, m.created_at AS shortlistedAt, m.decision, m.decided_at AS decidedAt,
+      m.closed_at AS closedAt, m.closed_reason AS closedReason, m.fit_json AS fit, m.url,
       a.id AS applicationId, a.status, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn, a.updated_at AS updatedAt,
-      a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, d.state AS workState, d.delivery_day AS deliveryDay,
-      v.ats_score AS atsScore, v.ats_missing_json AS atsMissing
+      a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl,
+      d.state AS workState, d.delivery_day AS deliveryDay,
+      v.id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
+      v.ats_detail_json AS atsDetail
     FROM matches m LEFT JOIN applications a ON a.match_id = m.id
     LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id
     LEFT JOIN application_cv_versions v ON v.id = COALESCE(a.cv_version_id, m.review_cv_id, d.cv_id)
@@ -91,6 +138,7 @@ async function customerProgress(db, candidateId) {
   return rows.map((row) => {
     const timeline = [{ stage: 'shortlisted', date: row.shortlistedAt }];
     if (row.decision !== 'pending') timeline.push({ stage: row.decision === 'approved' ? 'approved' : 'declined', date: row.decidedAt });
+    if (row.closedAt && !row.applicationId) timeline.push({ stage: 'closed', date: row.closedAt });
     if (row.applicationId) timeline.push({ stage: 'submitted', date: row.submittedOn });
     else if (row.workState === 'emailed') timeline.push({ stage: 'submitted', date: row.deliveryDay, note: 'Application email sent, awaiting employer confirmation' });
     for (const reply of replies.filter((item) => item.id === row.id)) {
@@ -101,9 +149,13 @@ async function customerProgress(db, candidateId) {
       timeline.push({ stage: row.status, date: row.status === 'interview' ? row.interviewAt || row.updatedAt : row.status === 'offer' ? row.offerAt || row.updatedAt : row.updatedAt });
     }
     const stage = timeline.reduce((best, item) => PROGRESS_ORDER.indexOf(item.stage) > PROGRESS_ORDER.indexOf(best) ? item.stage : best, 'shortlisted');
-    let missing = [];
-    try { missing = row.atsMissing ? JSON.parse(row.atsMissing) : []; } catch { missing = []; }
-    return { id: row.id, company: row.company, role: row.role, location: row.location, stage, atsScore: row.atsScore, atsMissing: missing, timeline };
+    const missing = jsonOr(row.atsMissing, []);
+    const item = { id: row.id, company: row.company, role: row.role, location: row.location, stage, atsScore: row.atsScore,
+      atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], timeline };
+    if (!staff) return item;
+    return { ...item, url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
+      atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
+      closedAt: row.closedAt, closedReason: row.closedReason };
   });
 }
 
@@ -117,9 +169,9 @@ async function customerPermission(db, candidateId) {
   return { type: saved?.type || '', end: saved?.endDate || null, daysLeft: permissionDaysLeft(saved?.endDate, todayInDublin()) };
 }
 
-async function progressFor(db, candidateId) {
+async function progressFor(db, candidateId, { staff = false } = {}) {
   const [applications, deliverables, sessions, permission] = await Promise.all([
-    customerProgress(db, candidateId), listDeliverables(db, candidateId), customerSessions(db, candidateId), customerPermission(db, candidateId)]);
+    customerProgress(db, candidateId, { staff }), listDeliverables(db, candidateId), customerSessions(db, candidateId), customerPermission(db, candidateId)]);
   return { permission, applications, deliverables, sessions };
 }
 
@@ -128,10 +180,15 @@ async function bookSession(request, env, user) {
   const data = await readJson(request, 2048);
   const startsAt = field(data.startsAt, 'Session time', 30, true);
   const note = field(data.note, 'Note', 500);
-  if (!isBookableIntroCall(startsAt)) fail(422, 'Pick one of the offered times (Monday to Friday, 10:00 to 18:00 Irish time).');
+  const config = await crmBookingConfig(env);
+  if (!isBookableIntroCall(startsAt, new Date(), config)) fail(422, 'Pick one of the offered times (' + introCallHours(config) + ').');
   const at = now();
   if (await stmt(env.DB, "SELECT 1 FROM intro_calls WHERE candidate_id = ? AND kind = 'session' AND status = 'booked' AND starts_at > ?", user.id, at).first()) {
     fail(409, 'You already have a session booked. Reply to your confirmation email to move it.');
+  }
+  const start = Date.parse(startsAt);
+  if (introCallOverlaps(await crmBusy(env, config, start, start + config.minutes * 60000), start, start + config.minutes * 60000)) {
+    fail(409, 'That time has just been taken. Please pick another time.');
   }
   const profile = await getProfile(env.DB, user.id);
   const name = profile?.name || user.name || user.email;
@@ -140,18 +197,21 @@ async function bookSession(request, env, user) {
   const writes = [
     ensureCandidate(env.DB, user),
     stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name) VALUES (?, ?, ?, ?, ?)`, enquiryId, user.email,
-      ['Customer 1-on-1 session booked: ' + introCallLabel(startsAt) + ', 30 minutes', 'Customer: ' + user.email, note ? 'Note: ' + note : ''].filter(Boolean).join('\n'), at, name),
+      ['Customer 1-on-1 session booked: ' + introCallLabel(startsAt) + ', ' + config.minutes + ' minutes', 'Customer: ' + user.email, note ? 'Note: ' + note : ''].filter(Boolean).join('\n'), at, name),
     stmt(env.DB, `INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind, candidate_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'session', ?)`, callId, enquiryId, name, user.email, startsAt, INTRO_CALL_MINUTES, at, user.id),
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'session', ?)`, callId, enquiryId, name, user.email, startsAt, config.minutes, at, user.id),
   ];
-  if (bookingMailAddress(env)) writes.push(queueIntroCallEmail(env.DB, enquiryId, at, 'follow-up'));
+  if (bookingMailAddress(env) && !crmBridgeOn(env)) writes.push(queueIntroCallEmail(env.DB, enquiryId, at, 'follow-up'));
+  const alert = await crmAlertJob(env, 'session', enquiryId, at, 'clean');
+  if (alert) writes.push(alert);
+  writes.push(...await crmBookingJobs(env, callId, startsAt, at));
   try {
     await batch(env.DB, writes);
   } catch (error) {
     if (/UNIQUE/i.test(String(error?.message))) fail(409, 'That time has just been taken. Please pick another time.');
     throw error;
   }
-  return json({ booked: true, id: callId, startsAt, durationMin: INTRO_CALL_MINUTES }, 201);
+  return json({ booked: true, id: callId, startsAt, durationMin: config.minutes }, 201);
 }
 
 // Weekly summary: Monday 00:00 to Monday 00:00 UTC, matching the existing weekly report window.
@@ -169,8 +229,11 @@ async function weeklySummary(db, candidateId, today = todayInDublin()) {
         (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?1 AND a.first_interview_at >= ?2 AND a.first_interview_at < ?3) AS interviews,
         (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?1 AND a.first_offer_at >= ?2 AND a.first_offer_at < ?3) AS offers`,
     candidateId, start, end).first(),
-    stmt(db, 'SELECT ROUND(AVG(ats_score)) AS average, COUNT(ats_score) AS total FROM application_cv_versions WHERE candidate_id = ? AND created_at >= ? AND created_at < ?', candidateId, start, end).first(),
-    stmt(db, "SELECT COUNT(*) AS total FROM matches WHERE candidate_id = ? AND decision = 'pending'", candidateId).first(),
+    // One average per kind of CV score: Apply Desk's ATS Hound score (out of 100) and the engine's requirements found (%).
+    stmt(db, `SELECT ROUND(AVG(CASE WHEN kind = 'ats-hound' THEN score END)) AS atsAvg, ROUND(AVG(CASE WHEN kind = 'requirements' THEN score END)) AS matchAvg
+      FROM (SELECT v.ats_score AS score, ${cvAtsKind('v')} AS kind FROM application_cv_versions v
+        WHERE v.candidate_id = ? AND v.created_at >= ? AND v.created_at < ? AND v.ats_score IS NOT NULL)`, candidateId, start, end).first(),
+    stmt(db, "SELECT COUNT(*) AS total FROM matches WHERE candidate_id = ? AND decision = 'pending' AND closed_at IS NULL", candidateId).first(),
     customerPermission(db, candidateId),
     listDeliverables(db, candidateId),
     customerSessions(db, candidateId),
@@ -184,20 +247,22 @@ async function weeklySummary(db, candidateId, today = todayInDublin()) {
   if (permission.daysLeft !== null && permission.daysLeft >= 0 && permission.daysLeft <= 90) {
     nextSteps.push('You told us your permission ends in ' + permission.daysLeft + ' days. Check your own position with the official source.');
   }
-  return { weekStart: start.slice(0, 10), weekEnd: end.slice(0, 10), ...counts, atsAverage: ats.total ? ats.average : null, nextSteps };
+  return { weekStart: start.slice(0, 10), weekEnd: end.slice(0, 10), ...counts, atsAverage: ats?.atsAvg ?? null, matchAverage: ats?.matchAvg ?? null, nextSteps };
 }
 
 function weeklyReportPage(summary, name) {
   const escape = (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const rows = [['Jobs shortlisted', summary.shortlisted], ['Jobs you approved', summary.approved], ['Applications submitted', summary.submitted],
-    ['Employer replies', summary.replies], ['Interviews', summary.interviews], ['Offers', summary.offers],
-    ['Average CV keyword match', summary.atsAverage === null ? 'No new tailored CVs' : summary.atsAverage + '%']];
+    ['Employer replies', summary.replies], ['Interviews', summary.interviews], ['Offers', summary.offers]];
+  if (summary.atsAverage !== null) rows.push(['Average ATS score', summary.atsAverage + ' out of 100']);
+  if (summary.matchAverage !== null) rows.push(['Average CV keyword match', summary.matchAverage + '%']);
+  if (summary.atsAverage === null && summary.matchAverage === null) rows.push(['Average CV score', 'No new tailored CVs']);
   return new Response(`<!doctype html><html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_FADE}
 <meta name="robots" content="noindex"><title>Weekly summary | GradHarbour</title><script src="/theme.js"></script><link rel="stylesheet" href="/hirebridge.css"></head>
 <body><main class="section shell"><h1>Your weekly summary</h1><p>${escape(name)} · ${escape(summary.weekStart)} to ${escape(summary.weekEnd)} (UTC)</p>
 <table><tbody>${rows.map(([label, value]) => `<tr><th scope="row">${escape(label)}</th><td>${escape(value)}</td></tr>`).join('')}</tbody></table>
 <h2>Next steps</h2><ul>${summary.nextSteps.map((step) => `<li>${escape(step)}</li>`).join('')}</ul>
-<p>The keyword match counts how many of the employer's listed requirements appear in the tailored CV. It is a guide, not a prediction. We cannot promise interviews or offers.</p>
+<p>The ATS score is our applicant tracking system (ATS) check of each tailored CV, out of 100. The keyword match counts how many of the employer's listed requirements appear in the tailored CV. Both are a guide, not a prediction. We cannot promise interviews or offers.</p>
 <p><a href="/dashboard">Back to my dashboard</a></p></main></body></html>`,
   { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
 }
@@ -207,10 +272,11 @@ async function founderProgress(db) {
   const today = todayInDublin();
   const weekStart = new Date(Date.parse(today + 'T00:00:00Z') - ((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7) * 86400000).toISOString();
   const customers = await all(stmt(db, `SELECT c.id, c.email, p.name, s.weekly_goal AS weeklyGoal, s.permission_type AS permissionType, s.permission_end AS permissionEnd,
-      (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = c.id AND m.decision = 'pending') AS pendingReview,
+      (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = c.id AND m.decision = 'pending' AND m.closed_at IS NULL) AS pendingReview,
       (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id AND a.created_at >= ?1)
         + (SELECT COUNT(*) FROM delegated_work d WHERE d.candidate_id = c.id AND d.state = 'emailed' AND d.delivery_day >= substr(?1, 1, 10)) AS appliedThisWeek,
-      (SELECT ROUND(AVG(v.ats_score)) FROM application_cv_versions v WHERE v.candidate_id = c.id) AS atsAverage,
+      (SELECT ROUND(AVG(v.ats_score)) FROM application_cv_versions v WHERE v.candidate_id = c.id AND ${cvAtsKind('v')} = 'ats-hound') AS atsAverage,
+      (SELECT ROUND(AVG(v.ats_score)) FROM application_cv_versions v WHERE v.candidate_id = c.id AND ${cvAtsKind('v')} = 'requirements') AS matchAverage,
       (SELECT COUNT(*) FROM service_deliverables x WHERE x.candidate_id = c.id AND x.status = 'in_progress') AS deliverablesOpen,
       (SELECT MIN(starts_at) FROM intro_calls i WHERE i.candidate_id = c.id AND i.status = 'booked' AND i.starts_at >= ?2) AS nextSession
     FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN candidate_search_preferences s ON s.candidate_id = c.id
@@ -246,8 +312,9 @@ async function founderProgress(db) {
 async function founderOverview(db) {
   const today = todayInDublin();
   const day = Date.parse(today + 'T00:00:00Z');
-  const since = (days) => new Date(day - days * 86400000).toISOString();
-  const sinceDay = (days) => since(days).slice(0, 10);
+  // Each window starts at Irish midnight, as the Operations date filters do (in Irish summer time, 23:00 UTC the day before).
+  const sinceDay = (days) => new Date(day - days * 86400000).toISOString().slice(0, 10);
+  const since = (days) => dublinToUtc(sinceDay(days), 0, 0).toISOString();
   const weekEnd = new Date(day + 8 * 86400000).toISOString();
   const [applied, outcomes, replies, customers, leads, calls, pipeline, bookings, weekly] = await Promise.all([
     stmt(db, `SELECT
@@ -259,17 +326,24 @@ async function founderOverview(db) {
         SUM(CASE WHEN first_offer_at >= ?1 THEN 1 ELSE 0 END) AS offers FROM applications`, since(29)).first(),
     stmt(db, "SELECT COUNT(DISTINCT work_id) AS total FROM job_mail_events WHERE category = 'recruiter-reply' AND received_at >= ?", since(29)).first(),
     stmt(db, 'SELECT COUNT(DISTINCT candidate_id) AS total FROM matches WHERE created_at >= ?', since(29)).first(),
-    stmt(db, 'SELECT COUNT(*) AS total FROM funnel_leads WHERE created_at >= ?', since(6)).first(),
+    // New leads leave out spam, as the leads board does (staffLeads in funnel.mjs).
+    stmt(db, `SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.created_at >= ?
+      AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')`, since(6)).first(),
     stmt(db, "SELECT COUNT(*) AS total FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at < ?",
       dublinToUtc(today, 0, 0).toISOString(), dublinToUtc(today, 23, 59).toISOString()).first(),
     all(stmt(db, `SELECT a.id, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
-        a.notes, a.cv_version_id AS cvVersionId, m.company, m.role, c.id AS candidateId, c.email, p.name,
+        a.notes, a.cv_version_id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
+        v.ats_missing_json AS atsMissing, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl, m.url,
+        m.company, m.role, c.id AS candidateId, c.email, p.name,
         (SELECT l.phone FROM funnel_leads l WHERE lower(l.email) = lower(c.email) AND l.phone IS NOT NULL AND l.phone <> ''
           ORDER BY l.created_at DESC LIMIT 1) AS phone
         FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
-        LEFT JOIN candidate_profiles p ON p.candidate_id = c.id ORDER BY a.updated_at DESC LIMIT 200`)),
-    all(stmt(db, `SELECT id, kind, name, email, starts_at AS startsAt, status FROM intro_calls
-        WHERE starts_at >= ? AND starts_at < ? ORDER BY starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd)),
+        LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN application_cv_versions v ON v.id = a.cv_version_id
+        ORDER BY a.updated_at DESC LIMIT 200`)),
+    all(stmt(db, `SELECT c.id, c.kind, c.name, c.email, c.starts_at AS startsAt, c.status, c.duration_min AS durationMin, c.created_at AS createdAt,
+        l.score AS leadScore, l.target_role AS leadRole, l.phone, e.message
+        FROM intro_calls c LEFT JOIN funnel_leads l ON l.id = ${FORM_BOOKING_FIT_CHECK} LEFT JOIN public_enquiries e ON e.id = c.enquiry_id
+        WHERE c.starts_at >= ? AND c.starts_at < ? ORDER BY c.starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd)),
     stmt(db, "SELECT MAX(sent_at) AS lastSent, SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending FROM service_mail WHERE kind LIKE 'week%'").first(),
   ]);
   const month = applied?.month || 0;
@@ -287,8 +361,8 @@ async function founderOverview(db) {
       newLeads: leads?.total || 0,
       callsToday: calls?.total || 0,
     },
-    pipeline,
-    bookings,
+    pipeline: pipeline.map(({ atsMissing, ...row }) => ({ ...row, atsMissing: jsonOr(atsMissing, []) })),
+    bookings: bookings.map(({ message, ...booking }) => ({ ...booking, note: bookingNote(message) })),
     weekly: { lastSent: weekly?.lastSent || null, pending: weekly?.pending || 0 },
   });
 }
@@ -317,7 +391,7 @@ async function staffServicesRoute(request, env, url, user) {
   if (!match) return null;
   const id = decodePath(match[1]);
   if (!await candidateExists(env.DB, id)) fail(404, 'This customer was not found.');
-  if (match[2] === 'progress' && method === 'GET') return json(await progressFor(env.DB, id));
+  if (match[2] === 'progress' && method === 'GET') return json(await progressFor(env.DB, id, { staff: true }));
   if (match[2] === 'deliverables' && method === 'PUT') return saveDeliverable(request, env.DB, user, id);
   if (match[2] === 'weekly' && method === 'GET') {
     const profile = await getProfile(env.DB, id);

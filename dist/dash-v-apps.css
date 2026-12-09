@@ -65,7 +65,7 @@ body.customer-page .va-mono {
   color: color-mix(in srgb, var(--va-info) 70%, var(--ink)); font: 700 16px/1 var(--font); letter-spacing: -.02em;
 }
 body.customer-page .va-row[data-stage="offer"] .va-mono { background: linear-gradient(150deg, color-mix(in srgb, var(--va-ok) 70%, #9ff0d2), var(--va-ok)); color: #fff; box-shadow: 0 6px 14px -8px var(--va-ok), inset 0 1px 0 rgb(255 255 255 / .35); }
-body.customer-page .va-row:is([data-stage="rejected"], [data-stage="withdrawn"], [data-state="declined"], [data-state="withdrawn"]) .va-mono { background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent); color: var(--va-sub); }
+body.customer-page .va-row:is([data-stage="rejected"], [data-stage="withdrawn"], [data-state="declined"], [data-state="withdrawn"], [data-state="closed"]) .va-mono { background: color-mix(in srgb, var(--ink) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 10%, transparent); color: var(--va-sub); }
 
 /* Title line */
 body.customer-page .va-row .tracker-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 14px; flex-wrap: nowrap; }
@@ -81,16 +81,17 @@ body.customer-page :is(#applications, #matches) .stage-badge::before { content: 
 body.customer-page :is(#applications, #matches) .stage-badge:is(.stage-interview, .stage-pending)::before { background: var(--va-wait); box-shadow: 0 0 0 3px color-mix(in srgb, var(--va-wait) 20%, transparent); }
 body.customer-page :is(#applications, #matches) .stage-badge:is(.stage-offer, .stage-approved)::before { background: var(--va-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--va-ok) 22%, transparent), 0 0 10px color-mix(in srgb, var(--va-ok) 55%, transparent); }
 body.customer-page :is(#applications, #matches) .stage-badge.stage-rejected::before { background: var(--va-bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--va-bad) 16%, transparent); }
-body.customer-page :is(#applications, #matches) .stage-badge:is(.stage-withdrawn, .stage-declined) { color: var(--va-sub); }
-body.customer-page :is(#applications, #matches) .stage-badge:is(.stage-withdrawn, .stage-declined)::before { background: var(--va-off); box-shadow: none; }
+body.customer-page :is(#applications, #matches) .stage-badge:is(.stage-withdrawn, .stage-declined, .stage-closed) { color: var(--va-sub); }
+body.customer-page :is(#applications, #matches) .stage-badge:is(.stage-withdrawn, .stage-declined, .stage-closed)::before { background: var(--va-off); box-shadow: none; }
 body.customer-page #matches .va-row[data-state="withdrawn"] .stage-badge::before { background: var(--va-off); box-shadow: none; }
 
-/* Links and actions: quiet pills */
+/* Links and actions: quiet pills. A long label, such as a CV's file name, wraps inside its pill: a flex pill cannot show
+   an ellipsis, so a single line would be cut off at both ends on a phone. */
 body.customer-page .va-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; }
 body.customer-page .va-links .button.secondary {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 34px; max-width: 100%; padding: 0 13px; border: 1px solid color-mix(in srgb, var(--ink) 11%, transparent); border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 45%, transparent); color: var(--ink); font: 600 13.5px/1 var(--font); text-decoration: none; box-shadow: none;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 34px; max-width: 100%; padding: 6px 13px; border: 1px solid color-mix(in srgb, var(--ink) 11%, transparent); border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 45%, transparent); color: var(--ink); font: 600 13.5px/1.25 var(--font); text-decoration: none; box-shadow: none;
+  overflow: hidden; overflow-wrap: anywhere; text-align: center;
 }
 @media (hover: hover) and (pointer: fine) { body.customer-page .va-links .button.secondary:hover { border-color: color-mix(in srgb, var(--va-info) 45%, transparent); background: color-mix(in srgb, var(--va-info) 9%, transparent); } }
 body.customer-page .va-links a.button[target="_blank"]::after { content: ""; flex: none; width: 11px; height: 11px; background: currentColor; opacity: .6; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M4 2h6v6M10 2L3 9' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M4 2h6v6M10 2L3 9' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat; }
@@ -133,7 +134,7 @@ body.customer-page #matches .va-row:not([data-state="pending"]) > .tracker-headi
 body.customer-page #matches .va-row:not([data-state="pending"]) > :not(.va-mono, .va-links, .tracker-heading) { grid-column: 2 / -1; }
 body.customer-page #matches .va-row:not([data-state="pending"]) .va-links { grid-column: 3; grid-row: 1; margin: 0; justify-content: flex-end; flex-wrap: nowrap; }
 body.customer-page #matches .va-row:not([data-state="pending"]) h3 { font-size: 15px; }
-body.customer-page #matches .va-row:is([data-state="declined"], [data-state="withdrawn"]) h3 { color: var(--va-sub); }
+body.customer-page #matches .va-row:is([data-state="declined"], [data-state="withdrawn"], [data-state="closed"]) h3 { color: var(--va-sub); }
 
 /* Load more */
 body.customer-page #more-applications { display: flex; align-items: center; min-height: 42px; margin: 16px auto 0; padding: 0 20px; border: 1px solid var(--p-glass-edge, var(--line)); border-radius: 999px; background: linear-gradient(180deg, var(--p-glass-top, var(--surface)), var(--p-glass-bottom, var(--surface))); box-shadow: var(--p-glass-hl, none), 0 6px 16px -12px rgb(0 0 0 / .4); font-weight: 650; }

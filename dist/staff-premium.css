@@ -27,6 +27,71 @@ body.staff-page .s-badge {
   body.staff-page .shell.portal-main { width: calc(100% - 24px); padding-bottom: 28px; }
 }
 
+/* ---------- Side menu (staff-side.js) ---------- */
+/* The tabs sit in a menu on the left, open with their names or minimized to icons (the choice is remembered on this
+   device; tablets start minimized), as in HubSpot, Pipedrive and Linear. The top bar keeps the logo and account. Phones,
+   and screens too short for the menu (a phone turned sideways), keep the tabs as one scrolling row under the top bar. */
+body.staff-page .c-top-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "brand . actions"; }
+body.staff-page .s-side svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+body.staff-page .s-side .s-tabs > a { gap: 8px; }
+body.staff-page .s-side-toggle { display: none; }
+body.staff-page .s-frame:has(.s-tabs[hidden]) > .s-side { display: none; }
+
+@media (max-width: 720px), (max-height: 560px) {
+  body.staff-page .s-side {
+    position: sticky; top: var(--s-top-h, 60px); z-index: 2; padding: 2px 12px 8px;
+    background: color-mix(in srgb, var(--canvas) 86%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  }
+  body.staff-page .s-side .s-tabs { justify-self: stretch; }
+  body.staff-page .s-side .s-tabs svg { width: 18px; height: 18px; }
+}
+
+@media (min-width: 721px) and (min-height: 561px) {
+  body.staff-page { --s-side-w: 236px; }
+  html.s-side-min body.staff-page { --s-side-w: 76px; }
+  body.staff-page .c-top-row { width: calc(100% - 32px); }
+  body.staff-page .s-frame { display: grid; grid-template-columns: var(--s-side-w) minmax(0, 1fr); align-items: start; }
+  body.staff-page .s-frame:has(.s-tabs[hidden]) { grid-template-columns: minmax(0, 1fr); }
+  body.staff-page .s-side {
+    position: sticky; top: var(--s-top-h, 64px); z-index: 2; display: flex; flex-direction: column; gap: 10px;
+    height: calc(100dvh - var(--s-top-h, 64px)); padding: 4px 8px 16px 16px;
+  }
+  body.staff-page .s-side .s-tabs {
+    flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 2px; max-width: none; padding: 6px; border-radius: 20px; overflow: visible;
+  }
+  body.staff-page .s-side .s-tabs > a { gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 14px; font-size: 14px; }
+  body.staff-page .s-side .s-tabs > :is(.c-seg-ink, .c-tab-ghost) { width: calc(100% - 12px) !important; border-radius: 14px; }
+  body.staff-page .s-side .s-tabs .s-count { margin-left: auto; }
+  /* On the dark pill of the open tab, the count flips to light so it stays readable. */
+  body.staff-page .s-side .s-tabs > a[aria-current] .s-count { background: var(--canvas); color: var(--ink); }
+  body.staff-page .s-side-toggle {
+    display: flex; align-items: center; gap: 12px; min-height: 40px; margin: auto 6px 0; padding: 0 12px; border: 0; border-radius: 12px;
+    background: transparent; color: var(--muted); font: 600 13px/1 var(--font); cursor: pointer;
+  }
+  body.staff-page .s-side-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  @media (hover: hover) and (pointer: fine) { body.staff-page .s-side-toggle:hover { background: var(--hover-surface); color: var(--ink); } }
+  body.staff-page .s-side-toggle .s-chev { transform-box: fill-box; transform-origin: center; }
+
+  /* Minimized: icons only. A tab's name shows beside it on hover or keyboard focus, and screen readers still read it. */
+  html.s-side-min body.staff-page .s-side { padding-inline: 10px 8px; }
+  html.s-side-min body.staff-page :is(.s-side .s-tabs > a, .s-side-toggle) { justify-content: center; padding: 0; }
+  html.s-side-min body.staff-page .s-side-toggle { margin-inline: 6px; }
+  html.s-side-min body.staff-page .s-side-toggle .s-chev { transform: scaleX(-1); }
+  html.s-side-min body.staff-page .s-side .s-tab-name {
+    position: absolute; top: 50%; left: calc(100% + 12px); z-index: 5; padding: 6px 10px; border-radius: 8px; background: var(--ink); color: var(--canvas);
+    font: 600 13px/1.2 var(--font); white-space: nowrap; transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity .12s ease;
+  }
+  html.s-side-min body.staff-page :is(.s-side .s-tabs > a, .s-side-toggle):is(:hover, :focus-visible) .s-tab-name { opacity: 1; }
+  html.s-side-min body.staff-page .s-side-toggle { position: relative; }
+  html.s-side-min body.staff-page .s-side .s-tabs .s-count {
+    position: absolute; top: 3px; right: 5px; min-width: 16px; margin: 0; padding: 0 4px; font-size: 10px; line-height: 16px;
+    box-shadow: 0 0 0 2px var(--surface);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    body.staff-page .s-frame { transition: grid-template-columns .22s cubic-bezier(.2, .8, .2, 1); }
+  }
+}
+
 /* ---------- Today: head, KPI band, rows ---------- */
 body.staff-page .f-cc { gap: 12px; margin: 0; }
 body.staff-page .f-row { gap: 12px; }
@@ -57,6 +122,10 @@ body.staff-page .s-ops .d-kpi.is-warn .d-num { color: var(--d-warn); }
 body.staff-page .d-card { padding: 16px 18px; }
 body.staff-page .d-card-head { margin-bottom: 10px; }
 body.staff-page #today .f-row :is(.d-rows, .d-feed) { max-height: 380px; overflow-y: auto; overscroll-behavior: contain; }
+/* A folded list (foldList in staff-command.js) shows a few rows and its own "Show all" button, so it never scrolls inside. */
+body.staff-page #today .f-row .d-rows.d-fold { max-height: none; overflow: visible; }
+body.staff-page .d-fold > li[hidden] { display: none; }
+body.staff-page .d-fold-more { margin-top: 10px; }
 
 /* Bookings week: shorter day cells; on phones one line per day. */
 body.staff-page .d-day { min-height: 76px; padding: 6px 8px; }
@@ -71,7 +140,20 @@ body.staff-page .d-day { min-height: 76px; padding: 6px 8px; }
 body.staff-page :is(.s-pipeline, .s-engine) { margin: 0; }
 body.staff-page .s-pipeline .d-table-wrap { max-height: max(360px, calc(100dvh - 250px)); overflow: auto; }
 
-/* Phone: each application is a card (customer and status, role, dates, note, actions) instead of an 8-column table. */
+/* CV used: the file name on one line, then its score chip and the cover-letter mark. */
+body.staff-page .s-pipeline .d-cv { max-width: 220px; }
+body.staff-page .s-pipeline .d-cv-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .s-pipeline .d-cv .d-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; font-size: 13px; }
+
+/* Drill-down: each job's CV, score and fit stay folded until opened; the deliverable score by part too. */
+body.staff-page .f-drill .d-company { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+body.staff-page .f-drill details.d-more > summary { display: flex; align-items: center; min-height: 32px; width: max-content; cursor: pointer; color: var(--d-accent); font-size: 13px; font-weight: 600; }
+body.staff-page .f-drill details.d-more[open] > summary { margin-bottom: 4px; }
+body.staff-page .f-drill details.d-more .d-health b { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+body.staff-page .f-drill details.d-more .d-health span { flex-shrink: 0; }
+
+/* Phone: each application is a card (customer and status, role, CV, dates, note, actions) instead of a 9-column table.
+   The sent and follow-up dates get a row each, so a long follow-up never widens the status column and squeezes the role. */
 @media (max-width: 600px) {
   body.staff-page .s-pipeline .d-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   body.staff-page .s-pipeline .d-toolbar label:has(#cc-search) { grid-column: 1 / -1; }
@@ -85,15 +167,16 @@ body.staff-page .s-pipeline .d-table-wrap { max-height: max(360px, calc(100dvh -
   body.staff-page .s-pipeline .d-table td { min-width: 0; max-width: none; padding: 0; border: 0; text-align: left; }
   body.staff-page .s-pipeline .d-table td:nth-child(1) { grid-area: 1 / 1; }
   body.staff-page .s-pipeline .d-table td:nth-child(2) { grid-area: 1 / 2 / 2 / 4; }
-  body.staff-page .s-pipeline .d-table td:nth-child(3) { grid-area: 2 / 2; }
+  body.staff-page .s-pipeline .d-table td:nth-child(3) { grid-area: 2 / 2; overflow-wrap: anywhere; }
   body.staff-page .s-pipeline .d-table td:nth-child(4) { grid-area: 2 / 3; }
-  body.staff-page .s-pipeline .d-table td:nth-child(5) { grid-area: 3 / 2; }
-  body.staff-page .s-pipeline .d-table td:nth-child(6) { grid-area: 3 / 3; text-align: right; }
-  body.staff-page .s-pipeline .d-table td:nth-child(7) { grid-area: 4 / 2 / 5 / 4; }
-  body.staff-page .s-pipeline .d-table td:nth-child(8) { grid-area: 5 / 1 / 6 / 4; }
+  body.staff-page .s-pipeline .d-table td:nth-child(5) { grid-area: 3 / 2 / 4 / 4; max-width: none; }
+  body.staff-page .s-pipeline .d-table td:nth-child(6) { grid-area: 4 / 2 / 5 / 4; }
+  body.staff-page .s-pipeline .d-table td:nth-child(7) { grid-area: 5 / 2 / 6 / 4; }
+  body.staff-page .s-pipeline .d-table td:nth-child(8) { grid-area: 6 / 2 / 7 / 4; }
+  body.staff-page .s-pipeline .d-table td:nth-child(9) { grid-area: 7 / 1 / 8 / 4; }
   body.staff-page .s-pipeline .d-table td[colspan] { grid-column: 1 / -1; }
-  body.staff-page .s-pipeline .d-table td:nth-child(5)::before { content: 'Sent '; color: var(--d-ink-2); }
-  body.staff-page .s-pipeline .d-table td:nth-child(6)::before { content: 'Follow-up '; color: var(--d-ink-2); }
+  body.staff-page .s-pipeline .d-table td:nth-child(6)::before { content: 'Sent '; color: var(--d-ink-2); }
+  body.staff-page .s-pipeline .d-table td:nth-child(7)::before { content: 'Follow-up '; color: var(--d-ink-2); }
   body.staff-page .s-pipeline .d-notes { min-width: 0; max-width: none; }
   body.staff-page .s-pipeline .d-rowacts { min-width: 0; gap: 6px; }
   body.staff-page .s-pipeline .d-iconbtn { min-height: 40px; padding: 4px 12px; font-size: 13px; }
@@ -172,7 +255,8 @@ body.staff-page .s-fold[open] > summary { margin-bottom: 6px; }
 body.staff-page .s-fold[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 body.staff-page .s-fold > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 /* Candidate facts: label above value, several to a row. */
-body.staff-page .s-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; margin: 8px 0 10px; }
+/* 180px columns fit a usual email address on one line beside the side menu. */
+body.staff-page .s-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 16px; margin: 8px 0 10px; }
 body.staff-page .s-facts > div { min-width: 0; }
 body.staff-page .s-facts dt { color: var(--d-ink-2); font-size: 12px; }
 body.staff-page .s-facts dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
@@ -184,3 +268,11 @@ body.staff-page #candidate-work { container-type: inline-size; }
   body.staff-page #staff-matches > li > .portal-actions { grid-column: 2; grid-row: 1 / span 3; justify-content: flex-end; margin: 0; }
   body.staff-page #staff-matches > li > form { grid-column: 1 / -1; margin-top: 8px; }
 }
+/* Form answers in Operations: long answers take a full row. The Messages tab counts new messages. */
+body.staff-page .s-facts .s-wide { grid-column: 1 / -1; }
+body.staff-page .s-facts .s-wide dd { white-space: pre-wrap; }
+body.staff-page .s-facts dd ul { margin: 2px 0 0; padding-left: 18px; white-space: normal; }
+body.staff-page .s-facts summary { cursor: pointer; color: var(--d-ink-2, var(--muted)); }
+body.staff-page .s-count { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--action); color: var(--action-ink); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
+body.staff-page .s-count[hidden] { display: none; }
+body.staff-page .d-health.s-booking b { text-align: right; white-space: pre-wrap; overflow-wrap: anywhere; }

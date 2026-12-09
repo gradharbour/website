@@ -49,9 +49,13 @@ async function candidateRoute(request, env, url, user) {
 
 async function api(request, env, url) {
   const { pathname } = url;
+  await securityRateLimit(request, env, pathname);
+  if (pathname === SECURITY_REPORT_PATH) return securityReport(request);
   if (!['GET', 'HEAD'].includes(request.method)) checkOrigin(request);
   if (pathname === '/api/site-info' && request.method === 'GET') return json(siteSettings(env));
   if (['/api/booking-mail/claim','/api/booking-mail/sent','/api/booking-mail/pilot-claim','/api/booking-mail/pilot-sent'].includes(pathname)) return bookingMailRoute(request,env,url);
+  // The company Gmail bridge (docs/crm-bridge.gs) signs each call with GRADHARBOUR_BRIDGE_KEY.
+  if (pathname.startsWith('/api/bridge/')) return crmBridgeRoute(request, env, url);
   // Website forms: each accepted submission gets an activity row (no form content is copied into the log).
   const visitor = async (pending) => {
     const response = await pending;
@@ -64,6 +68,8 @@ async function api(request, env, url) {
   if (pathname === '/api/cv-check-lead') return visitor(saveCvCheckLead(request, env));
   if (pathname === '/api/funnel-event') return recordFunnelEvent(request, env);
   if (pathname === '/api/intro-call/slots') return introCallSlots(request, env);
+  // The guest's private link to move or cancel a booked call (crm-booking.mjs).
+  if (pathname === '/api/intro-call/manage') return request.method === 'GET' ? crmManageRoute(request, env, url) : visitor(crmManageRoute(request, env, url));
   if (pathname === '/api/intro-call') return visitor(bookIntroCall(request, env));
   if (pathname === '/api/background/health') return pilotHealthRoute(request,env);
   if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
@@ -85,7 +91,7 @@ async function api(request, env, url) {
     if (!role) fail(403, 'Staff access is required.');
     const need = staffNeed(pathname, request.method);
     if (!roleCan(role).includes(need)) {
-      fail(403, ['team', 'delete', 'service-control'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
+      fail(403, ['team', 'delete', 'service-control', 'settings', 'export'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
     }
     const response = pathname === '/api/staff/application-service' && request.method === 'GET' ? await serviceOperations(env, user, role)
       : pathname === '/api/staff/application-service/deletion' ? await serviceApproveDeletion(request, env, user)
@@ -151,15 +157,22 @@ function siteAddressRedirect(request, env, url) {
 }
 
 export function createWorker(assets) {
-  return {
-    async fetch(request, env) {
-      const url = new URL(request.url);
+  const site = {
+    async answer(request, env, url) {
+      const bad = securityBadAddress(request, url);
+      if (bad) return bad;
+      const insecure = securityHttpsRedirect(request, env, url);
+      if (insecure) return insecure;
       const moved = siteAddressRedirect(request, env, url);
       if (moved) return moved;
+      if (url.pathname === SECURITY_TXT_PATH || url.pathname === '/security.txt') return securitySecurityTxt(request, url);
       const gate=await stageAccess(request,env,url);
       if (gate) return gate;
       if ([ACCOUNT_SIGN_IN,ACCOUNT_CALLBACK,ACCOUNT_SIGN_OUT,...ACCOUNT_EMAIL_ROUTES].includes(url.pathname)) {
-        try { return await accountAuthRoute(request,env,url); }
+        try {
+          await securityRateLimit(request,env,url.pathname);
+          return await accountAuthRoute(request,env,url);
+        }
         catch (error) {
           if (error instanceof ApiError) return accountSignInIssue(error.message,error.status);
           return accountSignInIssue('GradHarbour sign-in is temporarily unavailable. Try again in a moment.');
@@ -205,8 +218,7 @@ export function createWorker(assets) {
       const headers = {
         'Cache-Control': dashboard || path === '/login.html' || env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? 'private, no-store' : enquiryPage ? 'no-store' : 'no-cache',
         ...(env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? {'X-Robots-Tag':'noindex, nofollow'} : {}),
-        'X-Content-Type-Options': 'nosniff',
-        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        // nosniff, the referrer policy and the other security headers are added to every answer by securityHeaders.
       };
       let found = assets.has(path) && path !== '/404.html';
       // A split build (server/build.mjs --external-assets) keeps big files in the host's file store: the ASSETS binding on
@@ -233,11 +245,24 @@ export function createWorker(assets) {
         const range = requestedRange(request);
         if (range) return rangeResponse(body, range, fileHeaders);
       } else if (enquiryPage && request.method === 'GET') {
-        body = renderPublicEnquiryPage(body, url.searchParams.get('service'));
+        body = await crmStampForm(env, renderPublicEnquiryPage(body, url.searchParams.get('service')));
       } else if (path === '/login.html' && found) {
         body = accountLoginPage(body, env, url);
       }
       return new Response(request.method === 'HEAD' ? null : body, { status: found ? 200 : 404, headers: fileHeaders });
+    },
+  };
+  return {
+    // Every answer, redirects and errors included, leaves through securityHeaders (security.mjs).
+    async fetch(request, env) {
+      let response;
+      try {
+        response = await site.answer(request, env, new URL(request.url));
+      } catch (error) {
+        console.error('GradHarbour request failed:', error?.name || 'Error');
+        response = securityText(500, 'GradHarbour is temporarily unavailable. Please try again.');
+      }
+      return securityHeaders(response, new URL(request.url));
     },
   };
 }

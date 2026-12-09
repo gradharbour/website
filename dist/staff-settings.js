@@ -1,0 +1,390 @@
+// Operations > Settings (owners only, docs/CRM.md): the company Gmail bridge's health, then one panel per setting:
+// new-form alerts, call booking hours, reply templates, the company's social pages, task emails and the Google Sheet,
+// and the data export (one Excel workbook, or one sheet as CSV). Each panel shows the setting in one line and folds its
+// form away, so the page stays short. Each form saves one setting with PUT /api/staff/crm/settings, and the server
+// checks every value again. Built with DOM calls only (no HTML strings), like the other Operations screens.
+import { api, byId } from '/portal-shared.js';
+import { whenStaffReady, el, chip, say, answerList, when, dayLabel, dublinDay, dateFilter, templates } from '/staff-crm-kit.js';
+import { buildXlsx, buildCsv, download, XLSX_TYPE } from '/staff-export.js';
+
+const ROLE = { owner: 'Owner', admin: 'Admin', bookings: 'Bookings' };
+const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
+const PAGES = [['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['youtube', 'YouTube'], ['x', 'X']];
+const SHEETS = ['Contact messages', 'Session requests', 'Fit checks', 'CV checks', 'Intro calls', '1-on-1 sessions', 'Tasks'];
+const FILL_INS = ['first_name', 'name', 'email', 'booking_link', 'fit_check_link', 'site', ...PAGES.map(([key]) => key)].map((key) => '{' + key + '}');
+
+const s = { root: byId('settings-root'), bridge: byId('bridge-status'), feedback: byId('settings-feedback'), refresh: byId('refresh-settings'),
+  data: null, me: null, loading: false };
+
+// ---------- Small builders ----------
+const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
+const joined = (items) => items.length <= 2 ? items.join(' and ') : items.slice(0, -1).join(', ') + ' and ' + items.at(-1);
+const status = () => el('p', { class: 'portal-feedback', role: 'status', hidden: true });
+function toggle(text, checked) {
+  const input = el('input', { type: 'checkbox', checked });
+  return { input, label: el('label', { class: 'crm-check' }, input, el('span', { text })) };
+}
+function number(value, min, max) {
+  return el('input', { type: 'number', min: String(min), max: String(max), step: '1', value: String(value), required: true, inputmode: 'numeric' });
+}
+function picker(values, value, text) {
+  return el('select', {}, values.map((item) => el('option', { value: String(item), text: text(item), selected: item === value })));
+}
+const field = (text, control, hint = '') => el('label', {}, text, control, hint ? el('small', { class: 'crm-meta', text: hint }) : null);
+const whole = (input) => Number(input.value);
+
+// One setting: a title, the setting in words, and its form folded away under "Change".
+function panel(id, title, intro, summary, fold, form) {
+  const line = el('p', { class: 'crm-summary', text: summary });
+  const section = el('section', { class: 'portal-panel crm-setting', id: 'setting-' + id, 'aria-labelledby': 'setting-' + id + '-title' },
+    el('h2', { id: 'setting-' + id + '-title', text: title }), el('p', { text: intro }), line,
+    fold ? el('details', { class: 's-fold' }, el('summary', { text: fold }), form) : form);
+  return { section, line };
+}
+
+// Saves one setting. The page keeps the value the server returns, which is the cleaned one it stored.
+async function save(key, value, form, feedback) {
+  const submit = form?.querySelector('button[type="submit"]');
+  if (submit) submit.disabled = true;
+  form?.setAttribute('aria-busy', 'true');
+  say(feedback, 'Saving…');
+  try {
+    const result = await api('/api/staff/crm/settings', { method: 'PUT', data: { key, value } });
+    s.data.settings[key] = result.value;
+    say(feedback, 'Saved at ' + new Date().toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' }) + '.');
+    return result.value;
+  } catch (error) {
+    say(feedback, error.message, true);
+    return null;
+  } finally {
+    if (submit) submit.disabled = false;
+    form?.removeAttribute('aria-busy');
+  }
+}
+
+// ---------- The company Gmail bridge ----------
+function ago(ms) {
+  const minutes = Math.max(1, Math.round(ms / 60000));
+  if (minutes < 120) return plural(minutes, 'minute');
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? plural(hours, 'hour') : plural(Math.round(hours / 24), 'day');
+}
+function paintBridge() {
+  const { bridge, jobs } = s.data;
+  const age = bridge.lastSeen ? Date.now() - Date.parse(bridge.lastSeen) : null;
+  const state = !bridge.connected ? chip('Not set up', 'muted', 'Add the GRADHARBOUR_BRIDGE_KEY secret, then the script in docs/crm-bridge.gs (docs/CRM.md).')
+    : age === null ? chip('Waiting for its first check-in', 'warn', 'Run the script once in Apps Script and turn on its 5-minute trigger.')
+      : age < 20 * 60000 ? chip('Working', 'good', 'Checked in ' + ago(age) + ' ago.')
+        : chip('Not seen for ' + ago(age), 'bad', 'Open the Apps Script project and check its trigger and its log.');
+  const failed = jobs.failed ? chip(plural(jobs.failed, 'job') + ' failed this week', 'warn', 'Each email or event is tried up to 5 times. The Apps Script log says why.') : null;
+  s.bridge.replaceChildren(el('div', { class: 'crm-chips' }, state, failed), answerList([
+    ['Last check-in', bridge.lastSeen ? when(bridge.lastSeen) : 'Never'],
+    ['Gmail sends left today', bridge.quota == null ? 'Not known yet' : String(bridge.quota)],
+    ['Google Calendar and Meet', bridge.calendar == null ? 'Not known yet' : bridge.calendar ? 'On' : 'Off'],
+    ['Busy times from the calendar', bridge.busyUpdatedAt ? plural(bridge.busyCount, 'busy time') + ', read ' + when(bridge.busyUpdatedAt) : 'Not read yet'],
+    ['Emails and events waiting', String(jobs.waiting)],
+    ['Sent in the last 7 days', String(jobs.done)],
+  ]));
+}
+
+// ---------- New form alerts ----------
+function alertsSummary(value) {
+  if (!value.enabled) return 'Off. Nobody gets an email when a form comes in.';
+  const forms = s.data.forms.filter(([key]) => value.forms?.[key] !== false).map(([, label]) => label);
+  const which = forms.length === s.data.forms.length ? 'every form' : forms.length ? joined(forms) : 'no forms';
+  return 'On for ' + which + '. Alerts go to ' + (value.recipients.length ? joined(value.recipients) : 'the owners') + ', up to ' + value.dailyCap
+    + ' a day' + (value.suspect ? ', including possible spam.' : '. Possible spam is left out.');
+}
+function alertsPanel() {
+  const value = s.data.settings.alerts;
+  const enabled = toggle('Email us when someone fills in a website form', value.enabled);
+  const forms = s.data.forms.map(([key, label]) => ({ key, ...toggle(label, value.forms?.[key] !== false) }));
+  const people = s.data.team.map((person) => ({ email: person.email, ...toggle(person.email + ' (' + (ROLE[person.role] || person.role) + ')', value.recipients.includes(person.email)) }));
+  const suspect = toggle('Also alert for messages that might be spam', value.suspect);
+  const cap = number(value.dailyCap, 1, 80);
+  const feedback = status();
+  const form = el('form', { class: 'portal-form', 'aria-label': 'New form alerts' }, enabled.label,
+    el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Forms that send an alert' }), forms.map((item) => item.label)),
+    el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Who gets them' }), el('p', { class: 'crm-meta', text: 'Tick nobody and the owners get them.' }),
+      people.map((item) => item.label)),
+    suspect.label, field('Most alerts in one day', cap, 'Stops a flood of emails if a bot finds the forms.'),
+    el('button', { class: 'button primary', type: 'submit', text: 'Save alerts' }), feedback);
+  const { section, line } = panel('alerts', 'New form alerts', 'An email from the company Gmail as soon as someone sends a website form, with their answers and a link to Operations.',
+    alertsSummary(value), 'Change alerts', form);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const recipients = people.filter((item) => item.input.checked).map((item) => item.email);
+    if (recipients.length > 10) return say(feedback, 'Choose up to 10 people.', true);
+    const saved = await save('alerts', { enabled: enabled.input.checked, recipients, suspect: suspect.input.checked, dailyCap: whole(cap),
+      forms: Object.fromEntries(forms.map((item) => [item.key, item.input.checked])) }, form, feedback);
+    if (saved) line.textContent = alertsSummary(saved);
+  });
+  return section;
+}
+
+// ---------- Call booking hours ----------
+// Mon to Fri, Sun: runs of three or more days read as a range.
+function dayRuns(days) {
+  const on = DAYS.map(([day]) => days.includes(day));
+  const parts = [];
+  for (let start = 0; start < DAYS.length; start++) {
+    if (!on[start]) continue;
+    let end = start;
+    while (end + 1 < DAYS.length && on[end + 1]) end++;
+    parts.push(end - start >= 2 ? DAYS[start][1] + ' to ' + DAYS[end][1] : DAYS.slice(start, end + 1).map(([, label]) => label).join(', '));
+    start = end;
+  }
+  return parts.join(', ');
+}
+function bookingSummary(value) {
+  const blocked = value.blocked.filter((day) => day >= dublinDay());
+  return dayRuns(value.days) + ', ' + value.start + ' to ' + value.end + ' Irish time. ' + value.minutes + '-minute calls'
+    + (value.buffer ? ' with ' + value.buffer + ' minutes between' : '') + ', at least ' + plural(value.noticeHours, 'hour') + ' notice, '
+    + plural(value.bookableDays, 'day') + ' offered, up to ' + plural(value.dailyCap, 'new booking') + ' in 24 hours.' + (blocked.length ? ' ' + plural(blocked.length, 'blocked date') + '.' : '');
+}
+function bookingPanel() {
+  const value = s.data.settings.booking;
+  const days = DAYS.map(([day, label]) => ({ day, ...toggle(label, value.days.includes(day)) }));
+  const clock = (time) => el('input', { type: 'time', min: '06:00', max: '22:00', step: '300', value: time, required: true });
+  const start = clock(value.start);
+  const end = clock(value.end);
+  const minutes = picker([15, 20, 30, 45, 60], value.minutes, (item) => item + ' minutes');
+  const buffer = picker([0, 5, 10, 15, 30], value.buffer ?? 0, (item) => item ? item + ' minutes' : 'No break');
+  const notice = number(value.noticeHours, 0, 168);
+  const ahead = number(value.bookableDays, 1, 60);
+  const cap = number(value.dailyCap, 1, 200);
+  const calendar = toggle('Add each call to Google Calendar with a Meet link', value.calendar);
+  const reminders = toggle('Email the guest a reminder 24 hours before the call', value.reminders);
+  const busy = toggle('Hide times when the company calendar is busy', value.busy);
+  let blocked = value.blocked.filter((day) => day >= dublinDay());
+  const blockedList = el('ul', { class: 'crm-chips crm-blocked', 'aria-label': 'Blocked dates' });
+  const paintBlocked = () => blockedList.replaceChildren(...(blocked.length ? blocked.map((day) => el('li', { class: 'd-chip', 'data-tone': 'muted' },
+    el('span', { text: dayLabel(day) + ' ' + day.slice(0, 4) }),
+    el('button', { type: 'button', class: 'crm-x', 'aria-label': 'Open ' + dayLabel(day) + ' again', text: '×', onclick: () => {
+      blocked = blocked.filter((item) => item !== day);
+      paintBlocked();
+    } }))) : [el('li', { class: 'crm-none', text: 'No blocked dates.' })]));
+  paintBlocked();
+  const blockDay = el('input', { type: 'date', min: dublinDay(), max: '2100-12-31' });
+  const feedback = status();
+  const blockButton = el('button', { type: 'button', class: 'button secondary', text: 'Block this date', onclick: () => {
+    const day = blockDay.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < dublinDay()) return say(feedback, 'Choose today or a later date to block.', true);
+    if (blocked.length >= 120) return say(feedback, 'List up to 120 blocked dates.', true);
+    if (!blocked.includes(day)) blocked = [...blocked, day].sort();
+    blockDay.value = '';
+    say(feedback, '');
+    paintBlocked();
+  } });
+  const form = el('form', { class: 'portal-form', 'aria-label': 'Call booking hours' },
+    el('fieldset', { class: 'crm-fieldset crm-inline' }, el('legend', { text: 'Days people can book' }), days.map((item) => item.label)),
+    el('div', { class: 'fields-2' }, field('First call starts', start), field('Last call ends by', end)),
+    el('div', { class: 'fields-2' }, field('Call length', minutes), field('Break between calls', buffer)),
+    el('div', { class: 'fields-2' }, field('Shortest notice, in hours', notice), field('Days offered to book', ahead, 'Open days only. Blocked dates are skipped.')),
+    // The server counts bookings made in the last 24 hours (funnel.mjs), a guard against floods, not calls held on one day.
+    field('Most new bookings in 24 hours', cap, 'After this many, the booking page asks people to email instead.'),
+    el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Blocked dates (holidays, days off)' }), blockedList,
+      el('div', { class: 'crm-inline' }, field('Date to block', blockDay), blockButton)),
+    calendar.label, reminders.label, busy.label,
+    el('button', { class: 'button primary', type: 'submit', text: 'Save booking hours' }), feedback);
+  const { section, line } = panel('booking', 'Call booking hours', 'When people can book a free Google Meet call on /book-call. Guests see the times in their own time zone. Calls already booked stay as they are.',
+    bookingSummary(value), 'Change booking hours', form);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const chosen = days.filter((item) => item.input.checked).map((item) => item.day);
+    if (!chosen.length) return say(feedback, 'Choose at least one day people can book.', true);
+    const saved = await save('booking', { days: chosen, start: start.value, end: end.value, minutes: whole(minutes), buffer: whole(buffer),
+      noticeHours: whole(notice), bookableDays: whole(ahead), dailyCap: whole(cap), blocked, calendar: calendar.input.checked,
+      reminders: reminders.input.checked, busy: busy.input.checked }, form, feedback);
+    if (saved) line.textContent = bookingSummary(saved);
+  });
+  return section;
+}
+
+// ---------- Reply templates ----------
+const templatesSummary = (items) => items.length ? plural(items.length, 'template') + ': ' + joined(items.map((item) => item.name)) + '.' : 'No templates yet.';
+function templatesPanel() {
+  let items = s.data.settings.templates.items.map((item) => ({ ...item }));
+  const list = el('div', { class: 'crm-template-list' });
+  const feedback = status();
+  const add = el('button', { type: 'button', class: 'button secondary', text: 'Add a template' });
+  const form = el('form', { class: 'portal-form', 'aria-label': 'Reply templates' },
+    el('p', { class: 'crm-meta', text: 'Fill-ins, replaced for the person you write to: ' + FILL_INS.join(', ') + '.' }), list,
+    el('div', { class: 'portal-actions' }, add, el('button', { class: 'button primary', type: 'submit', text: 'Save templates' })), feedback);
+  const editor = (item, open) => {
+    const title = el('span');
+    const name = el('input', { maxlength: '60', required: true, value: item.name, autocomplete: 'off' });
+    const channel = picker(['email', 'whatsapp'], item.channel, (kind) => kind === 'email' ? 'Email' : 'WhatsApp');
+    const subject = el('input', { maxlength: '150', value: item.subject || '', autocomplete: 'off' });
+    const subjectField = field('Email subject', subject);
+    const body = el('textarea', { rows: '8', maxlength: '2000', required: true, value: item.body });
+    const sync = () => {
+      Object.assign(item, { name: name.value, channel: channel.value, subject: subject.value, body: body.value });
+      subjectField.hidden = channel.value !== 'email';
+      title.textContent = (name.value.trim() || 'New template') + ' · ' + (channel.value === 'email' ? 'Email' : 'WhatsApp');
+    };
+    for (const control of [name, channel, subject, body]) control.addEventListener('input', sync);
+    sync();
+    const remove = el('button', { type: 'button', class: 'button secondary', text: 'Remove this template', onclick: () => {
+      if (!window.confirm('Remove "' + (name.value.trim() || 'New template') + '"? It goes once you save the templates.')) return;
+      items = items.filter((other) => other !== item);
+      paint();
+    } });
+    return el('details', { class: 's-fold crm-template', open }, el('summary', {}, title),
+      el('div', { class: 'fields-2' }, field('Name', name), field('Sent by', channel)), subjectField, field('Text', body), remove);
+  };
+  const paint = (openLast = false) => {
+    list.replaceChildren(...(items.length ? items.map((item, index) => editor(item, openLast && index === items.length - 1))
+      : [el('p', { class: 'crm-none', text: 'No templates. Add one.' })]));
+    add.disabled = items.length >= 20;
+  };
+  add.addEventListener('click', () => {
+    items.push({ id: '', name: '', channel: 'email', subject: '', body: '' });
+    paint(true);
+    list.lastElementChild?.querySelector('input')?.focus();
+  });
+  paint();
+  const { section, line } = panel('templates', 'Reply templates', 'Ready-made replies for Gmail and WhatsApp. Everyone with Messages can use them from a message or a person.',
+    templatesSummary(items), 'Edit templates', form);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const saved = await save('templates', { items: items.map((item) => ({ id: item.id, name: item.name.trim(), channel: item.channel,
+      subject: item.channel === 'email' ? item.subject.trim() : '', body: item.body })) }, form, feedback);
+    if (!saved) return;
+    items = saved.items.map((item) => ({ ...item }));
+    paint();
+    line.textContent = templatesSummary(items);
+    templates(true).catch(() => {});
+  });
+  return section;
+}
+
+// ---------- The company's social pages ----------
+function pagesSummary(value) {
+  const set = PAGES.filter(([key]) => value[key]).map(([, label]) => label);
+  return set.length ? 'Saved: ' + joined(set) + '.' : 'None saved yet.';
+}
+function pagesPanel() {
+  const value = s.data.settings.channels;
+  const inputs = PAGES.map(([key, label]) => ({ key, input: el('input', { type: 'url', maxlength: '500', placeholder: 'https://', value: value[key] || '', autocomplete: 'off' }), label }));
+  const feedback = status();
+  const form = el('form', { class: 'portal-form', 'aria-label': 'Company social pages' },
+    el('div', { class: 'fields-2' }, inputs.map((item) => field(item.label + ' page', item.input))),
+    el('button', { class: 'button primary', type: 'submit', text: 'Save pages' }), feedback);
+  const { section, line } = panel('pages', 'Social pages', 'Your company pages. Growth links to them next to the tracked links, and replies can include them with fill-ins like {linkedin}.',
+    pagesSummary(value), 'Change pages', form);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const saved = await save('channels', Object.fromEntries(inputs.map((item) => [item.key, item.input.value.trim()])), form, feedback);
+    if (!saved) return;
+    line.textContent = pagesSummary(saved);
+    templates(true).catch(() => {});
+  });
+  return section;
+}
+
+// ---------- Task emails and the Google Sheet (switches save at once) ----------
+function switchesPanel() {
+  const feedback = status();
+  const assign = toggle('Email a teammate when someone gives them a task', s.data.settings.tasks.assignMail);
+  const sheet = toggle('Keep a Google Sheet of every form up to date', s.data.settings.sheet.enabled);
+  const wire = ({ input }, key, value) => input.addEventListener('change', async () => {
+    input.disabled = true;
+    const saved = await save(key, value(input.checked), null, feedback);
+    if (!saved) input.checked = !input.checked;
+    input.disabled = false;
+  });
+  wire(assign, 'tasks', (on) => ({ assignMail: on }));
+  wire(sheet, 'sheet', (on) => ({ enabled: on }));
+  return el('section', { class: 'portal-panel crm-setting', id: 'setting-switches', 'aria-labelledby': 'setting-switches-title' },
+    el('h2', { id: 'setting-switches-title', text: 'Task emails and Google Sheet' }),
+    el('p', { text: 'Each switch saves as soon as you change it.' }), assign.label,
+    sheet.label, el('p', { class: 'crm-meta', text: 'The company Gmail bridge copies each form into a Google Sheet in the company Drive, one tab per form, every few minutes.' }),
+    feedback);
+}
+
+// ---------- Export ----------
+function exportName(range, extension, sheet = '') {
+  const today = dublinDay();
+  const span = range.from || range.to ? (range.from || 'start') + '-to-' + (range.to || today) : 'all-' + today;
+  return 'gradharbour-' + (sheet ? sheet.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : 'crm') + '-' + span + '.' + extension;
+}
+function exportPanel() {
+  const dates = dateFilter('export', 'all', () => {});
+  const spam = toggle('Include messages marked as spam', false);
+  const sheetPick = el('select', { id: 'export-sheet' }, SHEETS.map((name) => el('option', { value: name, text: name })));
+  const feedback = status();
+  const excel = el('button', { type: 'button', class: 'button primary', text: 'Download Excel file' });
+  const csv = el('button', { type: 'button', class: 'button secondary', text: 'Download CSV' });
+  const busy = (on) => { excel.disabled = csv.disabled = on; };
+  const fetchExport = () => {
+    const query = dates.query(new URLSearchParams());
+    if (spam.input.checked) query.set('spam', 'include');
+    return api('/api/staff/crm/export?' + query);
+  };
+  const range = () => (dates.describe() ? ' ' + dates.describe() : '');
+  excel.addEventListener('click', async () => {
+    busy(true);
+    say(feedback, 'Preparing the file…');
+    try {
+      const data = await fetchExport();
+      const rows = data.sheets.reduce((total, sheet) => total + sheet.rows.length, 0);
+      download(buildXlsx(data.sheets), exportName(dates.value(), 'xlsx'), XLSX_TYPE);
+      say(feedback, 'Downloaded ' + plural(rows, 'row') + ' in ' + plural(data.sheets.length, 'sheet') + range() + '.');
+    } catch (error) {
+      say(feedback, error.message, true);
+    } finally {
+      busy(false);
+    }
+  });
+  csv.addEventListener('click', async () => {
+    busy(true);
+    say(feedback, 'Preparing the file…');
+    try {
+      const data = await fetchExport();
+      const sheet = data.sheets.find((item) => item.name === sheetPick.value);
+      if (!sheet) throw new Error('That sheet is not in the export. Refresh the page and try again.');
+      download(buildCsv(sheet), exportName(dates.value(), 'csv', sheet.name), 'text/csv;charset=utf-8');
+      say(feedback, 'Downloaded ' + plural(sheet.rows.length, 'row') + ' of ' + sheet.name + range() + '.');
+    } catch (error) {
+      say(feedback, error.message, true);
+    } finally {
+      busy(false);
+    }
+  });
+  return el('section', { class: 'portal-panel crm-setting crm-export', id: 'setting-export', 'aria-labelledby': 'setting-export-title' },
+    el('h2', { id: 'setting-export-title', text: 'Export data' }),
+    el('p', { text: 'One Excel file with a sheet for each form and one for tasks: fixed columns, dates in Irish time and a filter on every column. Google Sheets opens it too (File, Import, Upload). Every export is in the activity log.' }),
+    el('div', { class: 'crm-toolbar' }, dates.element), spam.label,
+    el('div', { class: 'portal-actions' }, excel),
+    el('div', { class: 'crm-toolbar' }, el('label', {}, 'Or one sheet as CSV', sheetPick), csv), feedback);
+}
+
+// ---------- Start ----------
+async function load() {
+  if (s.loading) return;
+  s.loading = true;
+  s.refresh.disabled = true;
+  s.root.setAttribute('aria-busy', 'true');
+  try {
+    s.data = await api('/api/staff/crm/settings');
+    paintBridge();
+    const panels = [alertsPanel(), bookingPanel(), templatesPanel(), pagesPanel(), switchesPanel()];
+    if (s.me.can.has('export')) panels.splice(0, 0, exportPanel());
+    s.root.replaceChildren(...panels);
+    say(s.feedback, '');
+  } catch (error) {
+    say(s.feedback, error.message, true);
+  } finally {
+    s.loading = false;
+    s.refresh.disabled = false;
+    s.root.removeAttribute('aria-busy');
+  }
+}
+
+whenStaffReady((session) => {
+  if (!session.can.has('settings') || !s.root) return;
+  s.me = session;
+  s.refresh.addEventListener('click', () => load().then(() => { if (!s.feedback.hasAttribute('data-error')) say(s.feedback, 'Settings refreshed.'); }));
+  load();
+});

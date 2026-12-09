@@ -190,6 +190,10 @@ const cv = await upload(hex(20), {}, 201);
 assert.equal(cv.atsScore, 84);
 assert.deepEqual({ ...sql.prepare('SELECT sha256, ats_score AS score, candidate_id AS person FROM application_cv_versions WHERE id = ?').get(cv.id) },
   { sha256: sha, score: 84, person: 'alice' });
+// A CV sent without a report keeps its score and kind, with no breakdown.
+assert.equal(cv.atsReport, false);
+assert.deepEqual({ ...sql.prepare('SELECT ats_kind AS kind, ats_detail_json AS detail, ats_missing_json AS missing FROM application_cv_versions WHERE id = ?').get(cv.id) },
+  { kind: 'ats-hound', detail: null, missing: null });
 assert.equal((await upload(hex(20), {}, 200)).state, 'duplicate');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM application_cv_versions WHERE candidate_id = 'alice'").get().n, 1);
 
@@ -253,6 +257,190 @@ assert.notEqual(reissued.key, key2);
 await agent('/api/agent/roster', { key: reissued.key });
 console.log('Passed agent link: owner-made hashed keys, 401s, roster, id+email per call, leases, record keys, canonical links per person, engine dedupe, CV hash and ATS score, approval of the exact CV, outcomes, pause and withdrawal, per-person context, revocation.');
 
+// Migration 0022, with Bob's records (the deletion check below covers them too): Apply Desk's fit is kept for the team
+// only; a CV can carry its ATS Hound report; an application records whether a cover letter went; a job can close before
+// anyone applies, which stops approval, tailoring and applying; service deliverables carry their scores; and close and
+// deliverable records have their own ledger while a key is still used once across both ledgers.
+const bobJob = 'https://jobs.example.com/careers/bob-2';
+const bobJob3 = 'https://jobs.example.com/careers/bob-3';
+const bobJob4 = 'https://jobs.example.com/careers/bob-4';
+const bobFitIn = { score: 72, verdict: ' Good fit ', flags: [' Needs 2 years of SQL ', 'Hybrid, 3 days in Dublin'] };
+for (const fit of [{ score: 101 }, { score: 70.5 }, { score: 70, flags: 'one flag' }, { score: 70, flags: [''] }, { score: 70, verdict: 'x'.repeat(41) }, [70]]) {
+  assert.equal((await sync([{ key: hex(60), kind: 'match', ...B, ...job, url: bobJob, fit }]))[0].status, 422, JSON.stringify(fit));
+}
+const [bobFit, bobThird, bobFourth] = await sync([
+  { key: hex(60), kind: 'match', ...B, ...job, url: bobJob, fit: bobFitIn, notes: 'Strong SQL match.' },
+  { key: hex(61), kind: 'match', ...B, ...job, url: bobJob3 },
+  { key: hex(62), kind: 'match', ...B, ...job, url: bobJob4 },
+]);
+assert.deepEqual([bobFit.state, bobThird.state, bobFourth.state], ['created', 'created', 'created'], JSON.stringify([bobFit, bobThird, bobFourth]));
+assert.deepEqual(JSON.parse(sql.prepare('SELECT fit_json FROM matches WHERE id = ?').get(bobFit.id).fit_json),
+  { score: 72, verdict: 'Good fit', flags: ['Needs 2 years of SQL', 'Hybrid, 3 days in Dublin'] });
+assert.equal(sql.prepare('SELECT fit_json FROM matches WHERE id = ?').get(bobThird.id).fit_json, null);
+
+// The ATS report: base64url JSON whose overall equals X-ATS-Score. Only the listed fields are kept; keywords are deduplicated.
+await lease({ ...B, stage: 'tailor' });
+const atsReport = (data) => Buffer.from(JSON.stringify(data)).toString('base64url');
+const bobAts = { overall: 84, technical: { pct: 80, got: 8, total: 10 }, abilities: { pct: 90, got: 9, total: 10 }, other: { pct: 75, got: 3, total: 4 },
+  title: { detected: 'Data Analyst', inCv: true }, degree: { ok: true, note: 'MSc found' }, audit: { score: 88, verdict: 'strong' }, pages: 2,
+  humanize: 0, missing: ['Tableau', 'Tableau', ' dbt ', ''], extra: 'not kept' };
+const bobUpload = (record, extra, status) => agent('/api/agent/cv', { method: 'PUT', body: pdf, headers: cvHeaders(record,
+  { 'x-candidate-id': 'bob', 'x-candidate-email': 'bob@example.com', 'x-job-url': bobJob, 'x-filename': 'bob-cv.pdf', ...extra }) }, status);
+for (const bad of ['not base64!', atsReport({ ...bobAts, overall: 80 }), atsReport({ ...bobAts, technical: { pct: 120, got: 1, total: 1 } }),
+  atsReport({ ...bobAts, missing: 'Tableau' }), atsReport({ ...bobAts, missing: Array.from({ length: 41 }, (_, index) => 'k' + index) }),
+  atsReport({ ...bobAts, pages: 2.5 }), atsReport({ ...bobAts, title: 'Data Analyst' }), atsReport([84]),
+  Buffer.from('{"overall":').toString('base64url'), 'A'.repeat(8001)]) {
+  await bobUpload(hex(63), { 'x-ats-report': bad }, 422);
+}
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM application_cv_versions WHERE candidate_id = 'bob'").get().n, 0);
+const bobCv = await bobUpload(hex(63), { 'x-ats-report': atsReport(bobAts) }, 201);
+assert.deepEqual([bobCv.atsScore, bobCv.atsReport], [84, true]);
+const bobCvRow = sql.prepare('SELECT ats_kind AS kind, ats_detail_json AS detail, ats_missing_json AS missing FROM application_cv_versions WHERE id = ?').get(bobCv.id);
+assert.equal(bobCvRow.kind, 'ats-hound');
+assert.deepEqual(JSON.parse(bobCvRow.detail), { technical: { pct: 80, got: 8, total: 10 }, abilities: { pct: 90, got: 9, total: 10 },
+  other: { pct: 75, got: 3, total: 4 }, title: { detected: 'Data Analyst', inCv: true }, degree: { ok: true, note: 'MSc found' },
+  audit: { score: 88, verdict: 'strong' }, pages: 2, humanize: 0 });
+assert.deepEqual(JSON.parse(bobCvRow.missing), ['Tableau', 'dbt']);
+
+// Cover letter: true, false or left out. Anything else is refused.
+await call(`/api/matches/${bobFit.id}/decision`, { method: 'POST', headers: bob, data: { decision: 'approved', cvVersionId: bobCv.id } });
+await lease({ ...B, stage: 'apply' });
+const bobApplication = (key, extra = {}) => ({ key, kind: 'application', ...B, url: bobJob, cvSha256: sha, ...extra });
+assert.equal((await sync([bobApplication(hex(64), { coverLetter: 'yes' })]))[0].status, 422);
+assert.equal((await sync([bobApplication(hex(64), { coverLetter: 1 })]))[0].status, 422);
+const [bobApplied] = await sync([bobApplication(hex(64), { coverLetter: true, evidenceUrl: 'https://drive.example.com/proof-1' })]);
+assert.equal(bobApplied.state, 'created', JSON.stringify(bobApplied));
+assert.equal(sql.prepare('SELECT cover_letter FROM applications WHERE id = ?').get(bobApplied.id).cover_letter, 1);
+assert.equal(sql.prepare('SELECT cover_letter FROM applications WHERE id = ?').get(applied.id).cover_letter, null);
+
+// Closing a job: the track lease; never after an application. A closed job cannot be approved or given a CV.
+await lease({ ...B, stage: 'track' });
+const closeJob = (key, extra = {}) => ({ key, kind: 'close', ...B, url: bobJob3, reason: 'Advert taken down before we applied', ...extra });
+assert.equal((await sync([closeJob(hex(65), { reason: 'x'.repeat(201) })]))[0].status, 422);
+assert.equal((await sync([closeJob(hex(65), { url: 'https://jobs.example.com/careers/none' })]))[0].status, 404);
+assert.match((await sync([closeJob(hex(65))], reissued.key))[0].error, /track lease/);
+const [bobClosed] = await sync([closeJob(hex(65))]);
+assert.deepEqual([bobClosed.state, bobClosed.id], ['updated', bobThird.id]);
+assert.equal((await sync([closeJob(hex(65))]))[0].state, 'duplicate');
+assert.equal((await sync([closeJob(hex(66), { reason: 'Another reason' })]))[0].state, 'duplicate');
+const bobThirdRow = sql.prepare('SELECT closed_at AS closedAt, closed_reason AS reason FROM matches WHERE id = ?').get(bobThird.id);
+assert.match(bobThirdRow.closedAt, /^\d{4}-\d{2}-\d{2}T/);
+assert.equal(bobThirdRow.reason, 'Advert taken down before we applied');
+assert.match((await sync([closeJob(hex(67), { url: bobJob })]))[0].error, /already has an application/);
+assert.equal(sql.prepare('SELECT closed_at FROM matches WHERE id = ?').get(bobFit.id).closed_at, null);
+for (const decision of ['approved', 'declined']) {
+  assert.match((await call(`/api/matches/${bobThird.id}/decision`, { method: 'POST', headers: bob, data: { decision, cvVersionId: '' } }, 409)).error, /closed before we applied/);
+}
+await bobUpload(hex(68), { 'x-job-url': bobJob3 }, 409);
+
+// Paused: a job's closing is still recorded; new work and deliverables are not. A closed job cannot be applied to.
+const cv4 = await bobUpload(hex(69), { 'x-job-url': bobJob4 }, 201);
+await call(`/api/matches/${bobFourth.id}/decision`, { method: 'POST', headers: bob, data: { decision: 'approved', cvVersionId: cv4.id } });
+sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'bob'").run();
+assert.equal((await sync([closeJob(hex(70), { url: bobJob4, reason: '' })]))[0].state, 'updated');
+assert.equal(sql.prepare('SELECT closed_reason FROM matches WHERE id = ?').get(bobFourth.id).closed_reason, null);
+assert.match((await sync([{ key: hex(71), kind: 'deliverable', ...B, service: 'linkedin', status: 'in_progress' }]))[0].error, /not on/);
+assert.match((await sync([{ key: hex(72), kind: 'match', ...B, ...job, url: 'https://jobs.example.com/careers/bob-5' }]))[0].error, /not on/);
+sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'bob'").run();
+assert.match((await sync([bobApplication(hex(73), { url: bobJob4 })]))[0].error, /was closed/);
+assert.match((await call('/api/staff/applications', { method: 'POST', headers: owner, data: { matchId: bobFourth.id, cvVersionId: cv4.id } }, 409)).error,
+  /closed before anyone applied/);
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applications WHERE match_id IN (?, ?)').get(bobThird.id, bobFourth.id).n, 0);
+
+// Deliverables: the tailor lease and the service on; scores from 0 to 100 and the rubric's parts are checked. A later
+// update without a note or file link keeps the saved ones, and a score left out keeps the saved score.
+const linkedinRecord = (key, extra = {}) => ({ key, kind: 'deliverable', ...B, service: 'linkedin', status: 'delivered', score: 86, scoreBefore: 52,
+  detail: { parts: [{ id: 'headline', label: 'Headline', max: 12, before: 4, after: 11 }, { id: 'about_open', max: 10, before: 3, after: 9 }] },
+  note: 'Headline and About rewritten.', fileUrl: 'https://drive.example.com/linkedin-bob', ...extra });
+assert.match((await sync([linkedinRecord(hex(74))], reissued.key))[0].error, /tailor lease/);
+for (const bad of [{ detail: { parts: [{ id: 'headline', max: 12, after: 13 }] } }, { detail: { parts: [] } }, { detail: { parts: [{ id: 'Bad Id', max: 5 }] } },
+  { detail: [1] }, { score: 101 }, { scoreBefore: -1 }, { score: '86' }, { service: 'website' }, { status: 'done' }, { fileUrl: 'http://drive.example.com/x' }]) {
+  assert.equal((await sync([linkedinRecord(hex(74), bad)]))[0].status, 422, JSON.stringify(bad));
+}
+const [delivered] = await sync([linkedinRecord(hex(74))]);
+assert.deepEqual([delivered.state, delivered.id], ['updated', 'bob:linkedin']);
+assert.equal((await sync([linkedinRecord(hex(74), { score: 10 })]))[0].state, 'duplicate');
+assert.equal((await sync([{ key: hex(75), kind: 'deliverable', ...B, service: 'linkedin', status: 'delivered', score: 90 }]))[0].state, 'updated');
+const linkedinSaved = (await call('/api/deliverables', { headers: bob })).deliverables.find((item) => item.service === 'linkedin');
+assert.deepEqual([linkedinSaved.score, linkedinSaved.scoreBefore, linkedinSaved.note, linkedinSaved.fileUrl],
+  [90, 52, 'Headline and About rewritten.', 'https://drive.example.com/linkedin-bob']);
+assert.deepEqual(linkedinSaved.detail.parts, [{ id: 'headline', label: 'Headline', max: 12, before: 4, after: 11 },
+  { id: 'about_open', label: 'about_open', max: 10, before: 3, after: 9 }]);
+
+// One key, one record, across both ledgers.
+assert.match((await sync([{ key: hex(65), kind: 'match', ...B, ...job, url: 'https://jobs.example.com/careers/bob-5' }]))[0].error, /already used/);
+assert.match((await sync([closeJob(hex(60))]))[0].error, /already used/);
+assert.match((await sync([linkedinRecord(hex(64))]))[0].error, /already used/);
+assert.match((await sync([{ key: hex(74), kind: 'deliverable', ...A, service: 'linkedin', status: 'delivered' }]))[0].error, /already used/);
+
+// The person sees closed jobs as closed and the CV's score with its kind, never the fit, the cover-letter flag or why
+// a job closed.
+const bobMatches = (await call('/api/matches', { headers: bob })).matches;
+assert.equal(bobMatches.find((match) => match.id === bobThird.id).closedAt, bobThirdRow.closedAt);
+const bobProgress = await call('/api/progress', { headers: bob });
+const bobApplications = (await call('/api/applications', { headers: bob })).applications;
+for (const shown of [JSON.stringify(bobMatches), JSON.stringify(bobProgress), JSON.stringify(bobApplications)]) {
+  for (const secret of ['Good fit', 'Needs 2 years', 'Advert taken down', '"fit"', 'fit_json', 'closedReason', 'atsDetail', 'coverLetter']) assert(!shown.includes(secret), secret);
+}
+assert.deepEqual(['cvFilename', 'atsScore', 'atsKind', 'evidenceUrl'].map((name) => bobApplications.find((row) => row.id === bobApplied.id)[name]),
+  ['bob-cv.pdf', 84, 'ats-hound', 'https://drive.example.com/proof-1']);
+assert(bobProgress.applications.every((item) => Object.keys(item).sort().join() === 'atsKind,atsMissing,atsScore,company,id,location,role,stage,timeline'));
+const progressOf = (list, id) => list.find((item) => item.id === id);
+assert.deepEqual([bobThird.id, bobFourth.id].map((id) => progressOf(bobProgress.applications, id).stage), ['closed', 'closed']);
+assert.deepEqual(progressOf(bobProgress.applications, bobThird.id).timeline.map((item) => item.stage), ['shortlisted', 'closed']);
+assert.deepEqual(['atsScore', 'atsKind', 'atsMissing'].map((name) => progressOf(bobProgress.applications, bobFit.id)[name]), [84, 'ats-hound', ['Tableau', 'dbt']]);
+assert.deepEqual(['score', 'scoreBefore'].map((name) => bobProgress.deliverables.find((item) => item.service === 'linkedin')[name]), [90, 52]);
+
+// The team sees all of it: progress per job, the pipeline, pending reviews without closed jobs, and the agent's context.
+const staffProgress = await call('/api/staff/candidates/bob/progress', { headers: mate });
+await call('/api/staff/candidates/bob/progress', { headers: bookings }, 403);
+const staffFit = progressOf(staffProgress.applications, bobFit.id);
+assert.deepEqual({ fit: staffFit.fit, cv: staffFit.cvFilename, cvId: staffFit.cvVersionId, application: staffFit.applicationId, cover: staffFit.coverLetter,
+  evidence: staffFit.evidenceUrl, technical: staffFit.atsDetail.technical, url: staffFit.url, closed: staffFit.closedAt },
+  { fit: { score: 72, verdict: 'Good fit', flags: ['Needs 2 years of SQL', 'Hybrid, 3 days in Dublin'] }, cv: 'bob-cv.pdf', cvId: bobCv.id,
+    application: bobApplied.id, cover: 1, evidence: 'https://drive.example.com/proof-1', technical: { pct: 80, got: 8, total: 10 }, url: bobJob, closed: null });
+const staffThird = progressOf(staffProgress.applications, bobThird.id);
+assert.deepEqual([staffThird.stage, staffThird.closedAt, staffThird.closedReason, staffThird.fit], ['closed', bobThirdRow.closedAt, 'Advert taken down before we applied', null]);
+assert.equal((await call('/api/staff/applications?candidateId=bob', { headers: mate })).applications.find((row) => row.id === bobApplied.id).coverLetter, 1);
+const bobPipeline = (await call('/api/staff/overview', { headers: owner })).pipeline.find((row) => row.id === bobApplied.id);
+assert.deepEqual(['cvFilename', 'atsScore', 'atsKind', 'atsMissing', 'coverLetter', 'evidenceUrl', 'url'].map((name) => bobPipeline[name]),
+  ['bob-cv.pdf', 84, 'ats-hound', ['Tableau', 'dbt'], 1, 'https://drive.example.com/proof-1', bobJob]);
+assert.equal((await call('/api/staff/progress', { headers: owner })).customers.find((row) => row.id === 'bob').pendingReview, 1);
+const bobLater = await agent('/api/agent/people/bob', { headers: { 'x-candidate-email': 'bob@example.com' } });
+assert.equal(bobLater.deliverables.find((item) => item.service === 'linkedin').score, 90);
+assert.equal(bobLater.matches.find((match) => match.id === bobThird.id).closedAt, bobThirdRow.closedAt);
+assert.equal(bobLater.matches.find((match) => match.id === bobFit.id).reviewCvAtsScore, 84);
+assert.deepEqual(['coverLetter', 'atsKind', 'atsScore'].map((name) => bobLater.applications.find((row) => row.id === bobApplied.id)[name]), [1, 'ats-hound', 84]);
+
+// Records this week count both ledgers; closing and deliverables are in the activity log, once per change.
+const ledgerCount = (table) => sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE agent = 'desk-1'`).get().n;
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM agent_records_extra WHERE candidate_id = 'bob'").get().n, 5);
+assert.equal((await call('/api/staff/agents', { headers: owner })).agents.find((row) => row.name === 'desk-1').recordsThisWeek,
+  ledgerCount('agent_records') + ledgerCount('agent_records_extra'));
+const logged = (action) => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = ? AND actor_email = 'agent:desk-1' AND candidate_id = 'bob'").get(action).n;
+assert.equal(logged('Job closed'), 2);
+assert.equal(logged('Updated LinkedIn Profile Optimisation to delivered'), 2);
+
+// Exports: an Applications sheet with the CV used and its score, and a Service deliverables sheet with the scores.
+const exportSheets = (await call('/api/staff/crm/export', { headers: owner })).sheets;
+const sheetOf = (name) => exportSheets.find((sheet) => sheet.name === name);
+const cellOf = (sheet, row, label) => row[sheet.columns.findIndex((column) => column.label === label)];
+const applicationsSheet = sheetOf('Applications');
+const bobExport = applicationsSheet.rows.find((row) => cellOf(applicationsSheet, row, 'Reference') === bobApplied.id);
+assert.deepEqual(['CV used', 'CV score', 'Score type', 'Missing keywords', 'Cover letter', 'Evidence link', 'Job link', 'Email', 'Status']
+  .map((label) => cellOf(applicationsSheet, bobExport, label)),
+  ['bob-cv.pdf', 84, 'ATS Hound (out of 100)', 'Tableau, dbt', 'Yes', 'https://drive.example.com/proof-1', bobJob, 'bob@example.com', 'Submitted']);
+const aliceExport = applicationsSheet.rows.find((row) => cellOf(applicationsSheet, row, 'Reference') === applied.id);
+assert.deepEqual(['CV score', 'Score type', 'Missing keywords', 'Cover letter', 'Status'].map((label) => cellOf(applicationsSheet, aliceExport, label)),
+  [84, 'ATS Hound (out of 100)', '', 'Not recorded', 'Offer']);
+const deliverablesSheet = sheetOf('Service deliverables');
+const linkedinExport = deliverablesSheet.rows.find((row) => cellOf(deliverablesSheet, row, 'Email') === 'bob@example.com');
+assert.deepEqual(['Service', 'Status', 'Score before', 'Score after', 'Note', 'File link', 'Updated by'].map((label) => cellOf(deliverablesSheet, linkedinExport, label)),
+  ['LinkedIn Profile Optimisation', 'Delivered', 52, 90, 'Headline and About rewritten.', 'https://drive.example.com/linkedin-bob', 'agent:desk-1']);
+assert(exportSheets.every((sheet) => sheet.rows.every((row) => row.length === sheet.columns.length)));
+await call('/api/staff/crm/export', { headers: mate }, 403);
+console.log('Passed migration 0022: team-only fit, the checked ATS report, cover letters, closing jobs (track lease, while paused, never after an application, then no approval, CV or application), deliverable scores (tailor lease, notes kept), one key across both ledgers, customer and team views, records this week, the log and the exports.');
+
 // One email, one person: a second sign-in method with the same verified email opens the same record.
 const aliceGoogle = as('google:' + 'a'.repeat(64), 'Alice@Example.com');
 await call('/api/account', { method: 'POST', headers: aliceGoogle });
@@ -309,7 +497,7 @@ assert(sql.prepare("SELECT tracking_id FROM staff_activity WHERE action = 'Fille
 // Deleting a person removes their agent records and leases and takes their identity out of the log.
 sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run('bob', new Date().toISOString());
 await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'bob' } });
-for (const table of ['agent_records', 'agent_leases', 'matches']) assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE candidate_id = 'bob'`).get().n, 0, table);
+for (const table of ['agent_records', 'agent_records_extra', 'agent_leases', 'matches', 'service_deliverables']) assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE candidate_id = 'bob'`).get().n, 0, table);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_email = 'bob@example.com' OR candidate_id = 'bob' OR actor_id = 'bob' OR subject_id = 'bob'").get().n, 0);
 assert(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_email = 'deleted account'").get().n >= 2);
 console.log('Passed one email per person (unique index, second sign-in method) and the activity log: tracking ids, sign-ins, customer, staff, agent and visitor rows, search, paging, deletion.');

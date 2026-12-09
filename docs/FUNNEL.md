@@ -8,7 +8,7 @@ This adds to the existing site and engine. Nothing here sends employer applicati
 | --- | --- | --- | --- |
 | Fit check (6 questions, result from the person's own dates) | `dist/fit-check.*`, `server/funnel.mjs` | `funnel_leads`, plus a `public_enquiries` row for Website messages | `check-funnel.mjs` |
 | Resume a part-finished fit check | `dist/fit-check.js` (answers in `localStorage` on the device only, cleared on completion) | none on the server | `check-funnel-growth.mjs` |
-| Intro-call booking, Mon to Fri 10:00 to 18:00 Europe/Dublin, next 14 weekdays, 2 hours notice, 24 a day | `dist/book-call.*`, `server/funnel.mjs` | `intro_calls` (unique index stops double booking) | `check-funnel.mjs` |
+| Intro-call booking. By default Mon to Fri 10:00 to 18:00 Europe/Dublin, next 14 weekdays, 2 hours notice, 24 a day; the owner changes the hours in Operations > Settings (`docs/CRM.md`) | `dist/book-call.*`, `server/funnel.mjs`, `server/crm-booking.mjs` | `intro_calls` (unique index stops double booking) | `check-funnel.mjs`, `check-crm.mjs` |
 | Next three free times, WhatsApp button, next steps after booking | `dist/book-call.*`, `dist/funnel-config.js` | none | `check-funnel-growth.mjs` |
 | CV checker results by email | `dist/cv-lead.js`, `server/funnel-growth.mjs` | `funnel_leads` with `source='cv-check'` and `cv_score`. Only the score and the fix sentences are sent; the CV stays in the browser | `check-funnel-growth.mjs` |
 | Anonymous step counts | `POST /api/funnel-event` | `funnel_events` (day, event, total). No personal data, no cookies, no third-party analytics | `check-funnel-growth.mjs` |
@@ -23,7 +23,9 @@ This adds to the existing site and engine. Nothing here sends employer applicati
 
 ## Mail
 
-Every lead and booking uses the existing `booking_mail` queue and `docs/booking-mail.gs`:
+With the company Gmail bridge on (`GRADHARBOUR_BRIDGE_KEY` set), the website queues its emails and calendar events in `crm_jobs` and `docs/crm-bridge.gs` sends them: booking confirmations with Google Meet links, reminders, move and cancel emails, form alerts and task emails (`docs/CRM.md`). The rest of this section is the older path, used while the bridge is off.
+
+Without the bridge, every lead and booking uses the existing `booking_mail` queue and `docs/booking-mail.gs`:
 
 - Fit check: the existing contact acknowledgement (`enquiry_kind='contact'`).
 - CV check: the same `contact` row, sent as "Your GradHarbour CV check results" with the person's score and fix list. The claim reads them back from the request (`cvCheckResults` in `server/mail.mjs`) and keeps only the fix sentences the CV check can show (`CV_CHECK_FIXES`, compared with `dist/cv-score.js` by `check-funnel-growth.mjs`). With no known fix the person gets the plain acknowledgement.

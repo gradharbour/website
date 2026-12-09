@@ -1,5 +1,40 @@
 (() => {
   'use strict';
+  // Where this visit came from, for the website forms (crmSourceOf in server/crm.mjs counts leads by channel): the
+  // campaign tags of the link, the name of the website that sent the person here and the first page they saw. It lasts
+  // as long as the browser tab; a new campaign link or another website starts a new record, our own pages keep it.
+  // Each page also notes when it was first opened in the tab, so a form can say how long the person took to send it
+  // (the bot check). The forms add both with window.ghFormExtras(). Nothing here leaves the browser except with a form.
+  try {
+    const query = new URLSearchParams(location.search);
+    let referrer = '';
+    try {
+      const host = document.referrer ? new URL(document.referrer).hostname : '';
+      if (host && host !== location.hostname) referrer = host.slice(0, 253);
+    } catch {}
+    const saved = JSON.parse(sessionStorage.getItem('gh-tracking') || 'null');
+    if (!saved || !saved.landingPage || query.get('utm_source') || referrer) {
+      const tag = (name) => (query.get(name) || '').slice(0, 120);
+      sessionStorage.setItem('gh-tracking', JSON.stringify({ utmSource: tag('utm_source'), utmMedium: tag('utm_medium'),
+        utmCampaign: tag('utm_campaign'), referrer, landingPage: (location.pathname + location.search).slice(0, 300) }));
+    }
+    const opened = 'gh-opened:' + location.pathname;
+    if (!sessionStorage.getItem(opened)) sessionStorage.setItem(opened, String(Date.now()));
+  } catch {}
+  window.ghFormExtras = () => {
+    let tracking = {};
+    let opened = NaN;
+    try {
+      tracking = JSON.parse(sessionStorage.getItem('gh-tracking') || '{}') || {};
+      opened = Number(sessionStorage.getItem('gh-opened:' + location.pathname));
+    } catch {}
+    const pick = (name, max) => (typeof tracking[name] === 'string' ? tracking[name].slice(0, max) : '');
+    const elapsed = Number.isFinite(opened) && opened > 0 ? Date.now() - opened : Math.round(performance.now());
+    return { utmSource: pick('utmSource', 120), utmMedium: pick('utmMedium', 120), utmCampaign: pick('utmCampaign', 120),
+      referrer: pick('referrer', 253), landingPage: pick('landingPage', 300) || (location.pathname + location.search).slice(0, 300),
+      elapsedMs: Math.max(0, Math.min(elapsed, 6 * 86400000)) };
+  };
+
   // Public pages only. Fills the footer company block from window.GH_FUNNEL.company.
   // Empty fields stay hidden on the live site; on a local preview they show as TODO so they get filled before launch.
   const run = () => {

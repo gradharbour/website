@@ -275,6 +275,8 @@ img { display: block; }
 }
 @media (max-width: 520px) {
   .theme-label { display: none; }
+  /* The account menu's "Dark mode" item keeps its word; only the header icon button hides it. */
+  [role="menuitem"] .theme-label { display: inline; }
   .nav-row { gap: 8px; }
   .nav-actions { gap: 6px; }
   .wordmark { font-size: 18px; gap: 6px; }

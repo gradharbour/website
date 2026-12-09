@@ -201,7 +201,8 @@ body.customer-page .d-card, body.customer-page .customer-content .portal-panel {
 
 /* Header at mid and small widths: avatar only, then tabs on their own scrolling row */
 @media (max-width: 1379px) {
-  .customer-page .c-user-text { display: none; }
+  /* Hidden from sight only: screen readers still need the name, or the button reads as "Account menu for". */
+  .customer-page .c-user-text { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
   body.customer-page .c-user { padding: 4px; }
 }
 @media (max-width: 1199px) {

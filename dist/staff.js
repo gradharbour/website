@@ -1,7 +1,13 @@
 // The tab router must be listening before init() announces the role (gh:staff-ready), however the modules load.
+// The CRM screens (Messages, the Growth pipeline and channels, Tasks and Settings, docs/CRM.md) start once staffReady
+// hands them the signed-in teammate.
 import '/staff-views.js';
 import '/staff-agents.js';
+import '/staff-crm.js';
+import '/staff-tasks.js';
+import '/staff-settings.js';
 import { api, node, button, addLink, byId, tell, run, showList, dateLabel, applicationLabels } from './portal-shared.js';
+import { answerList, staffReady } from '/staff-crm-kit.js';
 
 const candidateSelect = byId('candidate-select');
 const matchForm = byId('match-form');
@@ -38,6 +44,8 @@ function renderCandidate(candidate) {
       ['Keywords', search.keywords], ['Weekly application goal', search.weeklyGoal],
     ].filter(([, value]) => value);
     for (const [label, value] of preferences) fact(label, value);
+    fact('Permission (self-declared)', search.permissionType);
+    fact('Permission ends', dateLabel(search.permissionEnd));
   }
   if (facts.childElementCount) box.append(facts);
   if (candidate.cv) {
@@ -45,6 +53,11 @@ function renderCandidate(candidate) {
     addLink(box, 'Download candidate CV', '/api/staff/candidates/' + encodeURIComponent(candidate.id) + '/cv/' + encodeURIComponent(candidate.cv.id), { buttonStyle: 'secondary' });
   } else {
     box.append(node('p', 'No CV uploaded yet.'));
+  }
+  const service = candidate.service;
+  if (service) {
+    box.append(node('h4', 'Application service answers'), node('p', service.status + (service.updatedAt ? ' · Updated ' + dateLabel(service.updatedAt) : '')));
+    if (service.answers.length) box.append(answerList(service.answers));
   }
 }
 
@@ -261,118 +274,20 @@ candidateRefresh.addEventListener('click', async () => {
   } catch (error) { tell(candidateFeedback, error.message, true); }
 });
 
-const enquiryFilter = byId('enquiry-status');
-const earlierEnquiries = byId('more-enquiries');
-const enquiryFeedback = byId('enquiry-feedback');
-const enquiryRefresh = byId('refresh-enquiries');
-const enquiryLabels = { new: 'New', replied: 'Replied', closed: 'Closed' };
-let enquiryCursor = null;
-let enquiryLoading = false;
-let enquiryUpdating = false;
-
-function enquiryRow(entry) {
-  const row = node('li');
-  row.append(node('h3', entry.email || 'Website visitor'));
-  row.append(node('p', enquiryLabels[entry.status] + ' · ' + dateLabel(entry.createdAt)));
-  if (entry.repliedBy) row.append(node('p','Marked replied by '+entry.repliedBy+(entry.repliedAt?' on '+dateLabel(entry.repliedAt):'')+'.'));
-  row.append(node('p', entry.message, 'enquiry-body'));
-  const actions = node('div', null, 'portal-actions');
-  const path = '/api/staff/contact/' + encodeURIComponent(entry.id);
-  if (entry.email) {
-    const booking = entry.message.startsWith('Career session request\n\n');
-    const subject = booking ? 'Your GradHarbour session request' : 'Your GradHarbour enquiry';
-    const draft = booking
-      ? 'Hi,\n\nThanks for getting in touch. Could you send two times that work for you, along with your time zone? We can then confirm a time and talk through what you want to focus on.\n\nThanks,\nGradHarbour'
-      : 'Hi,\n\nThanks for getting in touch with GradHarbour.\n\n\nThanks,\nGradHarbour';
-    const address = encodeURIComponent(entry.email).replace('%40', '@');
-    if (entry.replyThread) {
-      addLink(actions,'Open original Gmail conversation','https://mail.google.com/mail/u/?authuser=gradharbour%40gmail.com#all/'+encodeURIComponent(entry.replyThread),{external:true,buttonStyle:'secondary'});
-    } else {
-      addLink(actions, 'Reply by email', 'mailto:' + address + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(draft), { buttonStyle: 'secondary' });
-    }
-  }
-  function action(label, changes, confirmation) {
-    return button(label, async () => {
-      if (enquiryUpdating || enquiryLoading || (confirmation && !window.confirm(confirmation))) return;
-      enquiryUpdating = true;
-      enquiryFilter.disabled = enquiryRefresh.disabled = earlierEnquiries.disabled = true;
-      for (const control of actions.querySelectorAll('button')) control.disabled = true;
-      try {
-        await api(path, changes);
-        if (await refreshEnquiries()) {
-          tell(enquiryFeedback, 'Message ' + (changes.method === 'DELETE' ? 'deleted.' : 'updated.'));
-          enquiryFeedback.focus();
-        }
-      } catch (error) {
-        tell(enquiryFeedback, error.message, true);
-        enquiryFeedback.focus();
-      } finally {
-        enquiryUpdating = false;
-        enquiryFilter.disabled = enquiryRefresh.disabled = earlierEnquiries.disabled = false;
-        for (const control of actions.querySelectorAll('button')) control.disabled = false;
-      }
-    });
-  }
-  function statusAction(label, status) {
-    return action(label, { method: 'PATCH', data: { status, previousStatus: entry.status } });
-  }
-  if (entry.status === 'new') actions.append(statusAction('Mark replied', 'replied'));
-  if (entry.status === 'closed') actions.append(statusAction('Reopen', 'new'));
-  else actions.append(statusAction('Close', 'closed'));
-  if (can.has('delete')) actions.append(action('Delete message', { method: 'DELETE' }, 'Permanently delete this website message?'));
-  row.append(actions);
-  return row;
-}
-
-async function refreshEnquiries(append = false) {
-  if (enquiryLoading || (append && !enquiryCursor)) return false;
-  const list = byId('staff-enquiries');
-  const query = new URLSearchParams({ status: enquiryFilter.value });
-  if (append) for (const [key, value] of Object.entries(enquiryCursor)) query.set(key, value);
-  enquiryFeedback.hidden = true;
-  enquiryLoading = true;
-  list.setAttribute('aria-busy', 'true');
-  enquiryFilter.disabled = enquiryRefresh.disabled = earlierEnquiries.disabled = true;
-  try {
-    const { enquiries, next } = await api('/api/staff/contact?' + query);
-    const rows = enquiries.map(enquiryRow);
-    if (append) {
-      list.append(...rows);
-      tell(enquiryFeedback, rows.length ? rows.length + ' older messages loaded.' : 'No older messages.');
-    } else {
-      showList(list, rows, 'No website messages in this view.');
-    }
-    enquiryCursor = next;
-    earlierEnquiries.hidden = !next;
-    return true;
-  } catch (error) {
-    if (!append) {
-      list.replaceChildren();
-      enquiryCursor = null;
-      earlierEnquiries.hidden = true;
-    }
-    tell(enquiryFeedback, error.message, true);
-    return false;
-  } finally {
-    list.removeAttribute('aria-busy');
-    enquiryLoading = false;
-    enquiryFilter.disabled = enquiryRefresh.disabled = earlierEnquiries.disabled = enquiryUpdating;
-  }
-}
-enquiryFilter.addEventListener('change', () => refreshEnquiries());
-enquiryRefresh.addEventListener('click', () => refreshEnquiries());
-earlierEnquiries.addEventListener('click', () => refreshEnquiries(true));
-
 // Activity log: newest first, 50 at a time. Each row: what, for whom, tracking ID, who did it, Dublin date and time.
 const ACTIVITY_KIND = { customer: 'Customer', staff: 'Team', agent: 'Agent', system: 'System', visitor: 'Website' };
 const activityTime = new Intl.DateTimeFormat('en-IE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Dublin' });
 const activitySearch = byId('activity-search');
 const moreActivity = byId('more-activity');
 let activityBefore = null;
+let activityTicket = 0;
 async function loadAudit(append = false) {
+  const ticket = ++activityTicket;
   const query = new URLSearchParams({ q: activitySearch.elements.q.value.trim(), kind: activitySearch.elements.kind.value });
   if (append && activityBefore) query.set('before', activityBefore);
   const { activity, nextBefore } = await api('/api/staff/activity?' + query);
+  // A newer search started while this one loaded (say, Who changed twice): only the newest one shows.
+  if (ticket !== activityTicket) return;
   const rows = activity.map((event) => {
     const row = node('li', '', 's-log');
     // What the event was about: the person whose data it is, else the subject id when it is not the actor themself.
@@ -402,6 +317,8 @@ activitySearch.addEventListener('submit', (event) => {
   event.preventDefault();
   refreshAudit();
 });
+// Picking whose activity to see shows it at once, as the filters on the other tabs do.
+activitySearch.elements.kind.addEventListener('change', () => refreshAudit());
 
 const inboxFeedback = byId('inbox-feedback');
 const moreSupport = byId('more-support');
@@ -614,12 +531,11 @@ async function init() {
   for (const element of document.querySelectorAll('[data-need]')) element.hidden = !can.has(element.dataset.need);
   byId('staff-workspace').hidden = false;
   byId('staff-loading').hidden = true;
+  staffReady({ role: user.role, email: user.email, can: user.can });
   document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: user.role } }));
-  if (can.has('bookings')) refreshEnquiries();
   if (can.has('team')) renderStaffAccess().catch((error) => tell(accessFeedback, error.message, true));
   if (can.has('audit')) refreshAudit();
   if (!can.has('ops')) return;
-  loadLeads().catch((error) => tell(leadFeedback, error.message, true));
   loadInbox();
   await loadCandidates();
 }
@@ -672,60 +588,4 @@ candidateSearch.addEventListener('submit', (event) => {
 moreCandidates.addEventListener('click', () => {
   loadCandidates(true).catch((error) => tell(candidateFeedback, error.message, true));
 });
-const leadFeedback = byId('lead-feedback');
-const leadList = byId('staff-leads');
-const moreLeads = byId('more-leads');
-const leadStates = { new: 'New', contacted: 'Contacted', call_booked: 'Call booked', converted: 'Customer', closed: 'Closed' };
-const leadBlockers = { no_replies: 'No replies', sponsorship: 'Sponsorship', resume: 'CV not getting through', no_time: 'No time', other: 'Other' };
-const leadServices = { cv: 'CV Rewrite', linkedin: 'LinkedIn Profile Optimisation', 'career-launch-package': 'Career Launch Package', 'application-support': 'Application support' };
-let leadOffset = 0;
-
-function leadItem(lead) {
-  const item = node('li', null, 'portal-item');
-  item.append(node('h3', lead.name + (lead.source === 'cv-check' ? ' · CV check ' + lead.cvScore + '/100' : ' · score ' + lead.score)));
-  const facts = [
-    ['Email', lead.email], ['Phone', lead.phone], ['Status', leadStates[lead.status] || lead.status],
-    ['Country', lead.country === 'IE' ? 'Ireland' : 'United Kingdom'], ['Permission (self-declared)', lead.visaType],
-    ['Permission ends', lead.permissionEnd], ['Graduation', lead.graduationDate], ['Target role', lead.targetRole],
-    ['Biggest blocker', leadBlockers[lead.blocker]], ['Suggested service', leadServices[lead.recommendedService]],
-    ['Intro call', lead.callAt ? new Date(lead.callAt).toLocaleString('en-IE', { timeZone: 'Europe/Dublin', dateStyle: 'medium', timeStyle: 'short' }) + ' Irish time' : ''],
-    ['Source', [lead.utmSource, lead.utmMedium, lead.utmCampaign].filter(Boolean).join(' / ')], ['Landing page', lead.landingPage],
-    ['Marketing emails', lead.marketingOptIn ? 'Opted in' : 'Not opted in'], ['Received', dateLabel(lead.createdAt)],
-    ['Quote sent', dateLabel(lead.quoteSentAt)],
-  ];
-  for (const [label, value] of facts) if (value) item.append(node('p', label + ': ' + value));
-  const actions = node('div', null, 'portal-actions');
-  for (const [status, label] of Object.entries(leadStates)) {
-    if (status === lead.status) continue;
-    actions.append(button('Mark ' + label.toLowerCase(), async () => {
-      try {
-        await api('/api/staff/leads/' + encodeURIComponent(lead.id), { method: 'PATCH', data: { status, previousStatus: lead.status } });
-        await loadLeads();
-        tell(leadFeedback, lead.name + ' marked ' + label.toLowerCase() + '.');
-      } catch (error) { tell(leadFeedback, error.message, true); }
-    }));
-  }
-  if (!lead.quoteSentAt) {
-    actions.append(button('Mark quote sent', async () => {
-      try {
-        await api('/api/staff/leads/' + encodeURIComponent(lead.id) + '/quote', { method: 'POST', data: {} });
-        await loadLeads();
-        tell(leadFeedback, 'Quote recorded for ' + lead.name + '. They appear in follow-ups after 3 days.');
-      } catch (error) { tell(leadFeedback, error.message, true); }
-    }));
-  }
-  item.append(actions);
-  return item;
-}
-
-async function loadLeads(append = false) {
-  const { leads, nextOffset } = await api('/api/staff/leads?offset=' + (append ? leadOffset : 0));
-  const rows = leads.map(leadItem);
-  if (append) leadList.append(...rows); else showList(leadList, rows, 'No fit check leads yet.');
-  leadOffset = nextOffset ?? 0;
-  moreLeads.hidden = nextOffset === null;
-}
-
-byId('refresh-leads').addEventListener('click', () => loadLeads().catch((error) => tell(leadFeedback, error.message, true)));
-moreLeads.addEventListener('click', () => loadLeads(true).catch((error) => tell(leadFeedback, error.message, true)));
 init().catch((error) => tell(can.has('ops') ? candidateFeedback : byId('staff-loading'), error.message, true));

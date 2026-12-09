@@ -8,7 +8,7 @@ const ORDER = ['shortlisted', 'approved', 'submitted', 'reply', 'interview', 'of
 const STAGE = {
   shortlisted: ['Shortlisted', 'muted'], approved: ['Approved', 'info'], submitted: ['Submitted', 'info'], reply: ['Employer replied', 'good'],
   interview: ['Interview', 'warn'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'],
-  declined: ['Skipped', 'muted'],
+  declined: ['Skipped', 'muted'], closed: ['Closed before we applied', 'muted'],
 };
 const SERVICE = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
 const DAY = 86400000;
@@ -20,6 +20,7 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const [key, value] of Object.entries(attrs)) {
     if (value == null || value === false) continue;
     if (key === 'class') element.className = value; else if (key === 'text') element.textContent = value;
+    else if (key === 'style') for (const [name, setting] of Object.entries(value)) element.style.setProperty(name, String(setting));
     else if (key.startsWith('on') && typeof value === 'function') element.addEventListener(key.slice(2), value); else element.setAttribute(key, value === true ? '' : value);
   }
   element.append(...kids.flat().filter((kid) => kid != null && kid !== false));
@@ -31,7 +32,15 @@ const STAGE_TIP = {
   submitted: 'The team submitted this application to the employer.', reply: 'The employer replied to this application.',
   interview: 'This application reached the interview stage.', offer: 'The employer made an offer.', rejected: 'The employer did not go ahead with this application.',
   withdrawn: 'This application was withdrawn.', declined: 'You skipped this role.',
+  closed: 'The employer closed this job before we could apply. Nothing is needed from you.',
 };
+// A CV's score is either its ATS check out of 100 or, for CVs from the application engine, the share of the advert's
+// listed requirements found in the CV. The label says which, so the two are never read as the same number.
+const scoreOf = (item) => item.atsKind === 'requirements'
+  ? { value: item.atsScore + '%', label: 'CV match', tip: 'Share of the job advert’s listed requirements found in the CV tailored for this job',
+    text: item.atsScore + '% of the advert’s listed requirements found in the tailored CV', tone: item.atsScore >= 75 ? 'good' : item.atsScore >= 60 ? 'warn' : 'bad' }
+  : { value: String(item.atsScore), label: 'ATS score', tip: 'ATS check of the CV tailored for this job, out of 100',
+    text: item.atsScore + ' out of 100 on the ATS check of the tailored CV', tone: item.atsScore >= 80 ? 'good' : item.atsScore >= 65 ? 'warn' : 'bad' };
 const SERVICE_TIP = { not_started: 'Work on this has not started yet.', in_progress: 'The team is working on this now.', delivered: 'Finished and delivered to you.' };
 const chip = (key, map = STAGE) => {
   const [label, tone] = map[key] || [key, 'muted'];
@@ -53,7 +62,7 @@ function odometer(value, from) {
   const text = String(value);
   const start = String(Math.max(0, from)).padStart(text.length, '0').slice(-text.length);
   return el('span', { class: 'c-odo' }, el('span', { class: 'c-sr', text }),
-    [...text].map((digit, index) => el('span', { class: 'c-odo-col', 'aria-hidden': 'true', 'data-to': digit, style: '--d:' + start[index] },
+    [...text].map((digit, index) => el('span', { class: 'c-odo-col', 'aria-hidden': 'true', 'data-to': digit, style: { '--d': start[index] } },
       [...'0123456789'].map((cell) => el('span', { text: cell })))));
 }
 // The start digits must be on screen before the move, so the roll runs on the next frame.
@@ -156,7 +165,7 @@ function render({ progress, matches, applications, profile, cv, animate = true }
   const apps = progress.applications;
   const byMatch = new Map(applications.map((row) => [row.matchId, row]));
   detail = { byMatch, profile, apps };
-  const pending = matches.filter((match) => match.decision === 'pending' && !match.withdrawnAt);
+  const pending = matches.filter((match) => match.decision === 'pending' && !match.withdrawnAt && !match.closedAt);
   const thisWeek = weekStart(now).valueOf();
   const accountName = user?.name && user.name !== user.email ? user.name : '';
   const firstName = ((profile && profile.name) || accountName).trim().split(/\s+/)[0];
@@ -223,11 +232,12 @@ function appSheet(item) {
   const why = whyTable(item, detail?.profile);
   const body = openSheet({ kicker: item.company + (item.location ? ' · ' + item.location : ''), title: item.role, body: [
     el('div', { class: 'c-sheet-facts' }, chip(item.stage), last ? el('span', { class: 'd-sub' }, 'Updated ', time(last.date)) : null,
-      Number.isFinite(item.atsScore) ? el('span', { class: 'd-score', tabindex: '0', 'data-tip': 'Keyword match on the CV tailored for this job' }, el('span', { text: item.atsScore + '%' }), el('small', { text: 'CV match' })) : null),
+      Number.isFinite(item.atsScore) ? el('span', { class: 'd-score', tabindex: '0', 'data-tip': scoreOf(item).tip }, el('span', { text: scoreOf(item).value }), el('small', { text: scoreOf(item).label })) : null),
     el('div', { class: 'd-actions' },
       record?.cvVersionId ? el('a', { class: 'button secondary compact', href: '/api/cv/' + encodeURIComponent(record.cvVersionId), text: 'Tailored CV' }) : null,
       /^https:\/\//.test(record?.url || '') ? el('a', { class: 'd-link', href: record.url, target: '_blank', rel: 'noopener noreferrer', text: 'Job advert' }) : null,
-      item.stage === 'shortlisted' ? el('a', { class: 'd-link', href: '#matches', text: 'Approve or skip', onclick: close }) : el('a', { class: 'd-link', href: '#applications', text: 'Open tracker', onclick: close })),
+      item.stage === 'closed' ? null : item.stage === 'shortlisted' ? el('a', { class: 'd-link', href: '#matches', text: 'Approve or skip', onclick: close })
+        : el('a', { class: 'd-link', href: '#applications', text: 'Open tracker', onclick: close })),
     el('section', {}, el('h3', { text: 'Timeline' }), el('ol', { class: 'd-timeline', 'aria-label': 'Timeline for ' + item.role }, item.timeline.map((step) => el('li', {}, el('span', { text: STAGE[step.stage]?.[0] || step.stage }), time(step.date))))),
     why ? el('details', { class: 'c-howto' }, el('summary', { text: 'Why this job' }), why) : null,
   ] });
@@ -235,7 +245,15 @@ function appSheet(item) {
 }
 
 // ---------- Monitor: one range (Week, Month, So far) drives the four numbers and the chart ----------
-const ARROW = '<svg viewBox="0 0 24 24"><path d="M8 16 16 8M9 8h7v7"/></svg>';
+// The arrow icon is built as SVG elements: the page never turns text into HTML (Trusted Types, see server/security.mjs).
+function arrowIcon() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M8 16 16 8M9 8h7v7');
+  svg.append(path);
+  return svg;
+}
 const sentAt = (item) => firstReach(item, 'submitted');
 const shortDay = (value) => new Date(value).toLocaleDateString('en-IE', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const longDay = (value) => new Date(value).toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -324,8 +342,7 @@ function monitor(apps, now, thisWeek, animate) {
       const sub = stage === 'submitted'
         ? (key === 'all' ? (sent.length ? 'since ' + shortDay(first) : 'none yet') : before == null ? range.words : (hot ? 'up from ' : count < before ? 'down from ' : 'same as ') + before + (key === 'week' ? ' last week' : ' the 30 days before'))
         : key === 'all' && sentCount && count ? Math.round((count / sentCount) * 100) + '% of applications sent' : range.words;
-      const arrow = el('span', { class: 'c-stat-go', 'aria-hidden': 'true' });
-      arrow.innerHTML = ARROW;
+      const arrow = el('span', { class: 'c-stat-go', 'aria-hidden': 'true' }, arrowIcon());
       const tile = el('div', { class: 'c-stat' + (stage === 'submitted' ? ' is-lead' : ''), 'data-stage': stage, 'data-tip': title + ' ' + range.words + ': ' + count + '. Click to see them.' },
         el('div', { class: 'c-stat-top' }, el('span', { class: 'c-emoji c-stat-emoji', 'aria-hidden': 'true', text: icon }), el('span', { class: 'c-stat-label', text: title }), arrow),
         el('p', { class: 'c-stat-num' }, odometer(count, from)),
@@ -344,7 +361,7 @@ function monitor(apps, now, thisWeek, animate) {
     chart.dataset.range = key;
     chartTitle.textContent = key === 'week' ? 'Sent each day' : list.length && list[0].to - list[0].from > 8 * DAY ? 'Sent each month' : 'Sent each week';
     chartBody.replaceChildren(!sent.length && key !== 'week' ? empty('No applications sent yet', 'They appear here as the team submits them.') :
-      el('ol', { class: 'c-bars' + (list.length > 8 ? ' is-dense' : ''), style: '--n:' + list.length, 'aria-label': 'Applications sent ' + RANGES[key].words },
+      el('ol', { class: 'c-bars' + (list.length > 8 ? ' is-dense' : ''), style: { '--n': list.length }, 'aria-label': 'Applications sent ' + RANGES[key].words },
         list.map((bucket, index) => {
           const count = bucket.rows.length;
           const text = bucket.name + ': ' + (bucket.later ? 'still to come' : plural(count, 'application') + ' sent');
@@ -356,7 +373,7 @@ function monitor(apps, now, thisWeek, animate) {
           ];
           const cell = count ? el('button', { type: 'button', class: 'c-bar-btn', 'data-tip': text + '. Click to see them.', onclick: () => stageSheet('Applications sent', bucket.name, bucket.rows.map((item) => ({ item, at: sentAt(item) })), '', '') }, parts)
             : el('span', { class: 'c-bar-btn', 'data-tip': text }, parts);
-          return el('li', { class: [bucket.now ? 'is-now' : '', bucket.later ? 'is-later' : '', count ? 'has-n' : ''].filter(Boolean).join(' ') || null, style: '--h:' + Math.round((count / max) * 100) + '%;--i:' + index }, cell);
+          return el('li', { class: [bucket.now ? 'is-now' : '', bucket.later ? 'is-later' : '', count ? 'has-n' : ''].filter(Boolean).join(' ') || null, style: { '--h': Math.round((count / max) * 100) + '%', '--i': index } }, cell);
         })));
     goalSlot.replaceChildren();
     if (key !== 'week') return;
@@ -368,7 +385,7 @@ function monitor(apps, now, thisWeek, animate) {
       const left = Math.max(0, goal - done);
       goalSlot.replaceChildren(el('div', { class: 'd-goal' },
         el('div', { class: 'd-goal-row' }, el('span', {}, el('span', { class: 'c-emoji', 'aria-hidden': 'true', text: left ? '🎯 ' : '😎 ' }), 'Weekly goal'), el('span', { text: done + ' of ' + goal + (left ? ' · ' + left + ' to go' : ' · reached') })),
-        el('div', { class: 'd-track', role: 'progressbar', 'aria-label': 'Weekly goal', 'aria-valuemin': '0', 'aria-valuemax': String(goal), 'aria-valuenow': String(Math.min(done, goal)) }, el('span', { style: 'width:' + share + '%' }))));
+        el('div', { class: 'd-track', role: 'progressbar', 'aria-label': 'Weekly goal', 'aria-valuemin': '0', 'aria-valuemax': String(goal), 'aria-valuenow': String(Math.min(done, goal)) }, el('span', { style: { width: share + '%' } }))));
     });
   }
 
@@ -443,7 +460,7 @@ function whyTable(item, profile) {
     const near = words(item.location).some((word) => words(profile.location).includes(word)) || /remote|hybrid/i.test(item.location);
     rows.push(['Location', item.location + (near ? ' · fits ' + profile.location : ' · not ' + profile.location), near ? 'good' : 'warn']);
   }
-  if (Number.isFinite(item.atsScore)) rows.push(['CV match', item.atsScore + '% keyword match on the tailored CV', item.atsScore >= 75 ? 'good' : item.atsScore >= 60 ? 'warn' : 'bad']);
+  if (Number.isFinite(item.atsScore)) rows.push([scoreOf(item).label, scoreOf(item).text, scoreOf(item).tone]);
   if (item.atsMissing?.length) rows.push(['Gaps', 'Not found in the CV: ' + item.atsMissing.join(', '), 'warn']);
   else if (Number.isFinite(item.atsScore)) rows.push(['Gaps', 'No missing keywords found', 'good']);
   if (!rows.length) return null;

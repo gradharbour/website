@@ -69,7 +69,9 @@ const document = runInNewContext(await readFile(new URL('./common.mjs', import.m
 assert.deepEqual(copy(document.ats), { score: 67, missing: ['Tableau'] });
 assert.ok(document.pdf.byteLength > 0);
 const saveSource = await readFile(new URL('./application-jobs.mjs', import.meta.url), 'utf8');
-assert.match(saveSource, /ats_score,ats_missing_json\) VALUES \(\?,\?,\?,\?,\?,\?,\?,\?\)/);
+assert.match(saveSource, /ats_score,ats_missing_json,ats_kind\) VALUES \(\?,\?,\?,\?,\?,\?,\?,\?,\?\)/);
+// The engine's score is the share of the employer's listed requirements found, stored as that kind (migration 0022).
+assert.match(saveSource, /ats \? JSON\.stringify\(ats\.missing\) : null,ats \? 'requirements' : null\)/);
 console.log('Passed CV keyword match: whole-phrase rule, duplicate terms, tailored CV score and storage with each CV version.');
 
 // Synthetic customers and engine rows, shaped like the application service writes them.
@@ -84,8 +86,8 @@ match('m-applied', 'alice', 'Data Analyst <script>', 'approved');
 match('m-emailed', 'alice', 'Junior Analyst', 'approved');
 match('m-pending', 'alice', 'BI Analyst', 'pending');
 match('m-bob', 'bob', 'Bob Role', 'approved');
-insert(`INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_missing_json)
-  VALUES ('cv-1', 'alice', 'm-applied', 'a.pdf', 10, ?, 80, '["Tableau"]'), ('cv-2', 'alice', 'm-emailed', 'b.pdf', 10, ?, 60, '[]')`, at, at);
+insert(`INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_missing_json, ats_kind)
+  VALUES ('cv-1', 'alice', 'm-applied', 'a.pdf', 10, ?, 80, '["Tableau"]', 'requirements'), ('cv-2', 'alice', 'm-emailed', 'b.pdf', 10, ?, 60, '[]', 'requirements')`, at, at);
 insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, cv_version_id, submitted_on, follow_up_on)
   VALUES ('a-1', 'm-applied', 'submitted', '', '', ?, ?, 'cv-1', ?, ?)`, at, at, today, today);
 sql.prepare("UPDATE applications SET status = 'interview', updated_at = ?, first_interview_at = ? WHERE id = 'a-1'").run(at, at);
@@ -165,13 +167,18 @@ const script = await readFile(new URL('../docs/booking-mail.gs', import.meta.url
 assert.match(script, /mail\.enquiryKind === 'follow-up'/);
 console.log('Passed 1-on-1 sessions: signed-in only, offered times only, one open session, shared double-booking refusal and the existing booking mail queue.');
 
+// An Apply Desk CV (ATS Hound, out of 100) next to the engine's: each kind keeps its own average.
+insert(`INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_kind)
+  VALUES ('cv-3', 'alice', 'm-pending', 'c.pdf', 10, ?, 84, 'ats-hound')`, at);
+
 // 6. Founder view across customers: behind reasons and today's actions, owner only.
 await call('/api/staff/progress', { headers: bookingStaff }, 403);
 await call('/api/staff/progress', { headers: alice }, 403);
 const founder = await call('/api/staff/progress', { headers: owner });
 const aliceRow = founder.customers.find((row) => row.id === 'alice');
 assert.equal(aliceRow.appliedThisWeek, 2);
-assert.equal(aliceRow.atsAverage, 70);
+assert.deepEqual([aliceRow.atsAverage, aliceRow.matchAverage], [84, 70]);
+assert.deepEqual([founder.customers.find((row) => row.id === 'bob').atsAverage, founder.customers.find((row) => row.id === 'bob').matchAverage], [null, null]);
 assert.equal(aliceRow.deliverablesOpen, 1);
 assert.ok(aliceRow.behind.some((reason) => reason.startsWith('Below weekly goal (2 of 5)')));
 assert.ok(aliceRow.behind.some((reason) => reason === '1 job waiting for the customer'));
@@ -190,6 +197,9 @@ const html = await page.text();
 assert.match(html, /Applications submitted<\/th><td>2</);
 assert.match(html, /Interviews<\/th><td>1</);
 assert.match(html, /Average CV keyword match<\/th><td>70%</);
+assert.match(html, /Average ATS score<\/th><td>84 out of 100</);
+assert.doesNotMatch(html, /Average CV score/);
+assert.match(await (await request('/api/staff/candidates/bob/weekly', { headers: owner })).text(), /Average CV score<\/th><td>No new tailored CVs</);
 assert.match(html, /Review 1 suggested job in your dashboard/);
 assert.match(html, /We are working on your CV Rewrite/);
 assert.match(html, /Your next session is/);
@@ -205,6 +215,13 @@ assert.doesNotMatch(without, /keyword match/);
 const enriched = { ...plain, payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [], summary: { interviews: 1, atsAverage: 70, nextSteps: ['Review 1 suggested job in your dashboard.'] } }) };
 const [, withSummary] = updates.jobMailCopy(enriched, origin);
 assert.match(withSummary, /Interviews this week: 1\. Average CV keyword match: 70%\./);
+// Summaries with one average per kind.
+const summaryCopy = (summary) => updates.jobMailCopy({ ...plain, payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [],
+  summary: { interviews: 0, nextSteps: [], ...summary } }) }, origin)[1];
+assert.match(summaryCopy({ atsAverage: 84, matchAverage: 70 }), /Interviews this week: 0\. Average ATS score: 84 out of 100\. Average CV keyword match: 70%\./);
+assert.match(summaryCopy({ atsAverage: 84, matchAverage: null }), /Interviews this week: 0\. Average ATS score: 84 out of 100\.\n/);
+assert.match(summaryCopy({ atsAverage: null, matchAverage: 70 }), /Interviews this week: 0\. Average CV keyword match: 70%\.\n/);
+assert.match(summaryCopy({ atsAverage: null, matchAverage: null }), /Interviews this week: 0\. No new tailored CVs\.\n/);
 assert.match(withSummary, /- Review 1 suggested job/);
 const jobs = await readFile(new URL('./application-jobs.mjs', import.meta.url), 'utf8');
 assert.match(jobs, /jobScheduleCustomerUpdates\(db,pilot\?\.candidate,env\.GRADHARBOUR_WEEKLY_SUMMARY_ENABLED==='true'\)/);

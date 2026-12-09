@@ -167,7 +167,10 @@ async function accountAuthRoute(request,env,url) {
       if (row) await trackSignIn(env,await canonicalUser(env,accountIdentity(env,row.account_id,row.email,row.name)),
         row.account_id.startsWith('email:') ? 'email' : 'google','Signed out');
     }
-    return accountRedirect('/?signed_out=1',[accountCookie(ACCOUNT_SESSION_COOKIE,'',0),accountCookie(ACCOUNT_STATE_COOKIE,'',0)]);
+    const signedOut=accountRedirect('/?signed_out=1',[accountCookie(ACCOUNT_SESSION_COOKIE,'',0),accountCookie(ACCOUNT_STATE_COOKIE,'',0)]);
+    // The browser also drops every cookie and file it keeps for this site. The theme and fit-check answers stay (storage).
+    signedOut.headers.set('clear-site-data','"cache", "cookies"');
+    return signedOut;
   }
   if (request.method!=='GET') fail(405,'Use GET to sign in.');
   if (!usesDirectAccountSignIn(env)) return url.pathname===ACCOUNT_SIGN_IN ?

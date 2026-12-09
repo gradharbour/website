@@ -74,10 +74,10 @@
       <div class="gh-prose gh-book-copy gh-photo-card ph-call">
         <nav class="gh-crumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><span aria-current="page">Book an intro call</span></nav>
         <h1 id="call-title">Book a free intro call</h1>
-        <p class="v3-lead">Pick a 30-minute time. We go through your goals and CV, and tell you plainly which service fits.</p>
+        <p class="v3-lead">Pick a <span id="call-minutes">30</span>-minute time. We go through your goals and CV, and tell you plainly which service fits.</p>
         <ul class="v3-list">
-          <li>Monday to Friday, 10:00 to 18:00 Irish time</li>
-          <li>Confirmed straight away by email</li>
+          <li id="call-hours">Monday to Friday, 10:00 to 18:00 Irish time</li>
+          <li id="call-confirm-note">Confirmed straight away by email</li>
           <li>No payment is taken on the call</li>
         </ul>
         <p class="v3-fine">Not sure yet? <a href="/fit-check">Start fit check</a> first.</p>
@@ -108,7 +108,7 @@
         <section id="call-confirmed" hidden aria-labelledby="call-confirmed-title">
           <h2 id="call-confirmed-title" tabindex="-1">Your intro call is booked</h2>
           <p id="call-confirmed-time"></p>
-          <p>We will email you the call link before the call. To move or cancel it, reply to that email or <a href="/contact">contact us</a>.</p>
+          <p id="call-next">We will email you the call link before the call. To move or cancel it, reply to that email or <a href="/contact">contact us</a>.</p>
           <h3>Before the call</h3>
           <ul>
             <li>Have your latest CV to hand, even if it is rough. You can also upload it to your account.</li>
@@ -126,6 +126,38 @@
             <a class="button primary" id="call-ics" download="gradharbour-intro-call.ics">Add to my calendar</a>
             <a class="gh-text-link" href="/login#create" data-signup-link>Create your account <span aria-hidden="true">&#8594;</span></a>
           </div>
+        </section>
+        <section id="call-manage" hidden aria-labelledby="call-manage-title">
+          <h2 id="call-manage-title" tabindex="-1">Your intro call</h2>
+          <p id="call-manage-time">Loading your call.</p>
+          <p id="call-manage-note" hidden></p>
+          <div class="actions" id="call-manage-actions" hidden>
+            <a class="button primary" id="call-manage-join" target="_blank" rel="noopener noreferrer" hidden>Join Google Meet</a>
+            <button type="button" class="button secondary" id="call-manage-move">Move to another time</button>
+            <button type="button" class="button secondary" id="call-manage-cancel">Cancel this call</button>
+          </div>
+          <div id="call-manage-picker" hidden>
+            <h3 id="manage-soonest-title">Next free times</h3>
+            <div class="gh-slot-grid gh-soonest" id="manage-soonest" role="group" aria-labelledby="manage-soonest-title"></div>
+            <h3>Or choose a day</h3>
+            <div class="gh-slot-days" id="manage-days" role="group" aria-label="Days"></div>
+            <h3 id="manage-times-title">Choose a time</h3>
+            <div class="gh-slot-grid" id="manage-times" role="group" aria-labelledby="manage-times-title"></div>
+            <div class="actions">
+              <button type="button" class="button primary" id="call-manage-save">Move my call to this time</button>
+              <button type="button" class="button secondary" id="call-manage-back">Keep the current time</button>
+            </div>
+          </div>
+          <div id="call-manage-sure" hidden>
+            <p id="call-manage-sure-text"></p>
+            <div class="actions">
+              <button type="button" class="button primary" id="call-manage-yes">Yes, cancel my call</button>
+              <button type="button" class="button secondary" id="call-manage-no">Keep my call</button>
+            </div>
+          </div>
+          <p class="gh-quiz-error" id="call-manage-error" role="alert"></p>
+          <p id="call-manage-done" role="status" tabindex="-1" hidden></p>
+          <p class="v3-fine">Questions about your call? <a href="/contact">Contact us</a>.</p>
         </section>
       </div>
     </section>

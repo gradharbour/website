@@ -30,11 +30,23 @@
   "r2_buckets": [
     { "binding": "BUCKET", "bucket_name": "gradharbour-uploads" }
   ],
+  // Edge rate limits per client network (Workers Rate Limiting, included in the Free plan). Each one counts requests in
+  // 60-second windows in each Cloudflare location. server/security.mjs picks one for each sign-in, form or API request.
+  "ratelimits": [
+    { "name": "RATE_LIMIT_SIGN_IN", "namespace_id": "70411", "simple": { "limit": 20, "period": 60 } },
+    { "name": "RATE_LIMIT_FORMS", "namespace_id": "70412", "simple": { "limit": 20, "period": 60 } },
+    { "name": "RATE_LIMIT_API", "namespace_id": "70413", "simple": { "limit": 300, "period": 60 } }
+  ],
+  // Workers Logs keep the security events from server/security.mjs (rate limits, blocked requests, content policy
+  // reports) for seven days. The Free plan stops logging at its daily allowance and never bills. Request lines are not
+  // logged: sign-in callback addresses carry one-time codes.
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
   // Plain settings only. Secrets and owner emails are set with `npx wrangler secret put <NAME>`.
   "vars": {
     "GRADHARBOUR_ACCOUNT_SIGN_IN": "google",
     "GRADHARBOUR_ACCOUNT_ORIGIN": "https://gradharbour.com",
-    "GRADHARBOUR_SUBMISSIONS_ENABLED": "false"
+    "GRADHARBOUR_SUBMISSIONS_ENABLED": "false",
+    "GRADHARBOUR_EMAIL_DNS_CHECK": "on"
   },
   // A deploy keeps settings that were added in the Cloudflare dashboard.
   "keep_vars": true,

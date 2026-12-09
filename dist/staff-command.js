@@ -14,7 +14,7 @@ const pipelineRoot = byId('pipeline-root');
 const engineRoot = byId('engine-root');
 const STATUS = { submitted: ['Submitted', 'info'], interview: ['Interview', 'warn'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'] };
 const SERVICE = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
-const STAGE = { shortlisted: 'Shortlisted', approved: 'Approved', submitted: 'Submitted', reply: 'Employer replied', interview: 'Interview', offer: 'Offer', rejected: 'Unsuccessful', withdrawn: 'Withdrawn' };
+const STAGE = { shortlisted: 'Shortlisted', approved: 'Approved', declined: 'Declined', closed: 'Job closed', submitted: 'Submitted', reply: 'Employer replied', interview: 'Interview', offer: 'Offer', rejected: 'Unsuccessful', withdrawn: 'Withdrawn' };
 const DAY = 86400000;
 const REFRESH_MS = 60000;
 const UNDO_MS = 6000;
@@ -38,12 +38,21 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const [key, value] of Object.entries(attrs)) {
     if (value == null || value === false) continue;
     if (key === 'class') element.className = value; else if (key === 'text') element.textContent = value;
+    else if (key === 'style') for (const [name, setting] of Object.entries(value)) element.style.setProperty(name, String(setting));
     else if (key.startsWith('on')) element.addEventListener(key.slice(2), value); else element.setAttribute(key, value === true ? '' : value);
   }
   element.append(...kids.flat().filter((kid) => kid != null && kid !== false));
   return element;
 };
 const chip = (key, map = STATUS) => { const [label, tone] = map[key] || [key, 'muted']; return el('span', { class: 'd-chip', 'data-tone': tone, text: label }); };
+// A CV's score is either ATS Hound's score out of 100 (Apply Desk agents) or the share of the advert's listed
+// requirements found in the CV (the application engine). The label says which, so the two are never read as one number.
+const ATS_KIND = { 'ats-hound': ['ATS', 'ATS Hound score out of 100', 'ATS Hound (out of 100)'],
+  requirements: ['Match', 'Share of the advert’s listed requirements found in the CV', 'Requirements found (%)'] };
+const scoreText = (score, kind) => (ATS_KIND[kind]?.[0] || 'Score') + ' ' + score + (kind === 'requirements' ? '%' : '');
+const scoreChip = (score, kind) => Number.isFinite(score)
+  ? el('span', { class: 'd-chip', 'data-tone': score >= 80 ? 'good' : score >= 65 ? 'warn' : 'bad', text: scoreText(score, kind) }) : null;
+const coverText = (value) => value === 1 ? 'Sent' : value === 0 ? 'Not sent' : 'Not recorded';
 const head = (id, title, extra) => el('div', { class: 'd-card-head' }, el('h2', { id, text: title }), extra || null);
 const card = (id, title, extra, ...body) => el('section', { class: 'd-card', id: 'cc-' + id.replace('-title', ''), 'aria-labelledby': id, tabindex: '-1' }, head(id, title, extra), ...body);
 const empty = (strong, text) => el('div', { class: 'd-empty' }, el('strong', { text: strong }), text ? el('span', { text }) : null);
@@ -85,7 +94,7 @@ function withUndo(message, { apply, revert, save }) {
     entry.done = true; pending.delete(entry); clearTimeout(entry.timer);
     undo.remove();
     try { await save(); toast.firstChild.textContent = message + ' · saved'; }
-    catch (error) { revert(); toast.classList.add('is-error'); toast.firstChild.textContent = 'Not saved: ' + error.message; }
+    catch (error) { revert(error.rows); toast.classList.add('is-error'); toast.firstChild.textContent = 'Not saved: ' + error.message; }
     setTimeout(() => toast.remove(), 3000);
   };
   entry.flush = finish;
@@ -129,11 +138,22 @@ function changeRows(rows, changes, message) {
   const before = rows.map((row) => ({ row, status: row.status, notes: row.notes, followUpOn: row.followUpOn }));
   withUndo(message, {
     apply: () => { for (const row of rows) Object.assign(row, changes); pipelineApi?.paint(); },
-    revert: () => { for (const item of before) Object.assign(item.row, { status: item.status, notes: item.notes, followUpOn: item.followUpOn }); pipelineApi?.paint(); },
+    // only: the rows to put back (a save that failed for some rows); without it, every row (Undo).
+    revert: (only) => {
+      for (const item of before) if (!only || only.has(item.row)) Object.assign(item.row, { status: item.status, notes: item.notes, followUpOn: item.followUpOn });
+      pipelineApi?.paint();
+    },
     save: async () => {
       const failed = [];
-      for (const row of rows) { try { await patchApplication(row, changes); } catch (error) { failed.push(row.role + ': ' + error.message); } }
-      if (failed.length) throw new Error(failed.join('; '));
+      for (const row of rows) { try { await patchApplication(row, changes); } catch (error) { failed.push([row, row.role + ': ' + error.message]); } }
+      if (failed.length) {
+        // The rows that saved keep the change; only the others go back.
+        const error = new Error(failed.map(([, text]) => text).join('; '));
+        error.rows = new Set(failed.map(([row]) => row));
+        // Show what changed meanwhile (say, a teammate's edit), unless another change still waits for its undo.
+        setTimeout(() => { if (!pending.size) load({ quiet: true }); }, 0);
+        throw error;
+      }
     },
   });
 }
@@ -225,7 +245,7 @@ function render() {
     kpi('Active customers', t.activeCustomers, null, '', { tip: t.activeCustomers + ' customers with roles in the last 30 days. Click for the list.', open: () => customersSheet(progress), action: 'Show the list' }),
     kpi('Approvals waiting', approvals ?? '—', null, approvals ? 'is-warn' : '', progress ? { tip: approvals + ' roles shortlisted and waiting for the customer to approve or skip. Click for today’s actions.', open: () => goTo('actions'), action: 'Go to today’s actions' } : {}),
     kpi('Behind plan', progress ? progress.behind + ' of ' + progress.customers.length : '—', null, progress?.behind ? 'is-warn' : '', progress ? { tip: progress.behind + ' of ' + progress.customers.length + ' customers are below their weekly goal or have roles waiting. Click for the list.', open: () => goTo('customers'), action: 'Go to customers behind' } : {}),
-    kpi('New leads · 7 days', t.newLeads, null, '', { tip: t.newLeads + ' new leads in the last 7 days. Click for leads.', open: () => goTo('leads'), action: 'Go to leads' }),
+    kpi('New leads · 7 days', t.newLeads, null, '', { tip: t.newLeads + ' new leads in the last 7 days. Click for leads.', open: () => leadsFrom('7d'), action: 'Go to leads' }),
     kpi('Calls today', t.callsToday, null, '', { tip: t.callsToday + ' intro calls and 1-on-1 sessions today. Click for the week.', open: () => goTo('bookings'), action: 'Go to bookings' }),
     kpi('Engine', engine ? (issues ? issues + ' issue' + (issues === 1 ? '' : 's') : 'Healthy') : '—', null, issues ? 'is-warn' : '', engine ? { tip: (issues ? engine.health.issues.join(' · ') : 'No open issues.') + ' Last run ' + (engine.health.lastRun ? ago(engine.health.lastRun) : 'not recorded') + '. Click for the engine.', open: () => goTo('engine'), action: 'Go to the engine' } : {}));
 
@@ -258,7 +278,7 @@ function behindCard(progress) {
             el('button', { class: 'button secondary compact', type: 'button', text: 'Applications', onclick: () => setFilters({ customer: row.id }, true) }),
             el('button', { class: 'button secondary compact', type: 'button', text: 'Open', onclick: () => drill(row.id, row.email) }))),
         row.weeklyGoal ? el('div', { class: 'f-gap' },
-          el('div', { class: 'd-track', role: 'img', 'aria-label': row.appliedThisWeek + ' of ' + row.weeklyGoal + ' applications this week' }, el('span', { style: 'width:' + share + '%' })),
+          el('div', { class: 'd-track', role: 'img', 'aria-label': row.appliedThisWeek + ' of ' + row.weeklyGoal + ' applications this week' }, el('span', { style: { width: share + '%' } })),
           el('span', { class: 'd-sub', text: row.appliedThisWeek + ' of ' + row.weeklyGoal }), el('b', { text: row.gap ? '−' + row.gap : '0' })) : null),
       () => drill(row.id, row.email), 'Open ' + (row.name || row.email) + ': ' + row.behind.join(', '));
     })) : empty('Everyone is on plan'));
@@ -273,17 +293,34 @@ function actionsCard(progress, funnel) {
   if (due.length) items.push(['Follow-up', 'info', due.length + ' application follow-up' + (due.length === 1 ? '' : 's') + ' due', () => setFilters({ due: '1' }, true)]);
   for (const text of progress?.actions || []) if (!/^Follow up/.test(text)) {
     const label = /^Finish/.test(text) ? 'Delivery' : /call|Session/i.test(text) ? 'Call' : 'Lead';
-    items.push([label, 'muted', text, () => goTo(label === 'Delivery' ? 'customers' : label === 'Call' ? 'bookings' : 'leads')]);
+    items.push([label, 'muted', text, () => (label === 'Lead' ? leadsFrom('all') : goTo(label === 'Delivery' ? 'customers' : 'bookings'))]);
   }
-  for (const item of funnel?.followUps || []) items.push([item.reason === 'No-show' ? 'No-show' : /quote/i.test(item.reason) ? 'Quote' : 'Lead', item.reason === 'No-show' ? 'bad' : 'warn', item.reason + ': ' + (item.name || item.email || ''), () => goTo('leads')]);
-  for (const call of funnel?.callsAwaitingOutcome || []) items.push(['Outcome', 'warn', 'Record the outcome of the call with ' + (call.name || call.email || 'a lead'), () => goTo('leads')]);
+  for (const item of funnel?.followUps || []) items.push([item.reason === 'No-show' ? 'No-show' : /quote/i.test(item.reason) ? 'Quote' : 'Lead', item.reason === 'No-show' ? 'bad' : 'warn', item.reason + ': ' + (item.name || item.email || ''), () => leadsFrom('all')]);
+  for (const call of funnel?.callsAwaitingOutcome || []) items.push(['Outcome', 'warn', 'Record the outcome of the call with ' + (call.name || call.email || 'a lead'), () => leadsFrom('all')]);
   const stale = (data.leads || []).filter((lead) => lead.quoteSentAt && Date.now() - Date.parse(lead.quoteSentAt) > 3 * DAY && !['customer', 'closed', 'lost'].includes(lead.status));
-  for (const lead of stale) items.push(['Quote', 'warn', 'Quote older than 3 days: ' + (lead.name || lead.email), () => goTo('leads')]);
+  for (const lead of stale) items.push(['Quote', 'warn', 'Quote older than 3 days: ' + (lead.name || lead.email), () => leadsFrom('all')]);
   return card('actions-title', 'Today’s actions', el('span', { class: 'd-sub', text: items.length + ' open' }),
-    items.length ? el('ul', { class: 'd-rows' }, items.slice(0, 12).map(([label, tone, text, go]) => el('li', {}, el('div', { class: 'd-row-main' },
+    items.length ? foldList(el('ul', { class: 'd-rows d-fold' }, items.map(([label, tone, text, go]) => el('li', {}, el('div', { class: 'd-row-main' },
       el('button', { class: 'd-linkish d-action-link', type: 'button', text, 'data-tip': ACTION_TIP[label] || null, onclick: go }),
-      chip(label, { [label]: [label, tone] }))))) :
+      chip(label, { [label]: [label, tone] }))))), 5) :
       empty('Nothing waiting today'));
+}
+
+// A list that shows its first rows and a "Show all N" button (compact.js does the same for lists in the page).
+// One row over the limit shows in full: hiding a single row saves no space.
+function foldList(list, limit) {
+  const rows = [...list.children];
+  if (rows.length <= limit + 1) return list;
+  rows.forEach((row, index) => { if (index >= limit) row.hidden = true; });
+  const more = el('button', { class: 'button secondary compact d-fold-more', type: 'button', 'aria-expanded': 'false', text: 'Show all ' + rows.length });
+  more.addEventListener('click', () => {
+    const open = more.getAttribute('aria-expanded') !== 'true';
+    rows.forEach((row, index) => { if (index >= limit) row.hidden = !open; });
+    more.setAttribute('aria-expanded', String(open));
+    more.textContent = open ? 'Show fewer' : 'Show all ' + rows.length;
+    if (open) rows[limit].querySelector('button')?.focus({ preventScroll: true });
+  });
+  return el('div', { class: 'd-fold-wrap' }, list, more);
 }
 
 // ---------- Saved views ----------
@@ -318,7 +355,7 @@ function pipelineCard(overview) {
 
   const shown = () => overview.pipeline.filter((row) => (!filters.status || row.status === filters.status) && (!filters.customer || row.candidateId === filters.customer)
     && (!filters.due || (row.followUpOn && row.followUpOn <= overview.today && ['submitted', 'interview'].includes(row.status)))
-    && (!filters.q || [row.company, row.role, row.email, row.name, row.notes].join(' ').toLowerCase().includes(filters.q.toLowerCase())));
+    && (!filters.q || [row.company, row.role, row.email, row.name, row.notes, row.cvFilename].join(' ').toLowerCase().includes(filters.q.toLowerCase())));
 
   function fillViews() {
     const saved = savedViews();
@@ -330,8 +367,9 @@ function pipelineCard(overview) {
   }
   views.addEventListener('change', () => {
     const value = views.value; views.value = '';
-    if (value.startsWith('p')) setFilters(PRESET_VIEWS[Number(value.slice(1))].filters);
-    else if (value.startsWith('s')) setFilters(savedViews()[Number(value.slice(1))].filters);
+    // Built-in views are p0, p1…; saved ones s0, s1…. "save" also starts with an s, so only a letter and a number is a view.
+    const chosen = /^p\d+$/.test(value) ? PRESET_VIEWS[Number(value.slice(1))] : /^s\d+$/.test(value) ? savedViews()[Number(value.slice(1))] : null;
+    if (chosen) setFilters(chosen.filters);
     else if (value === 'save') {
       const name = prompt('Name this view')?.trim().slice(0, 40);
       if (!name) return;
@@ -340,6 +378,7 @@ function pipelineCard(overview) {
     } else if (value === 'delete') {
       const name = prompt('Type the name of the saved view to delete', savedViews()[0]?.name || '')?.trim();
       if (!name) return;
+      if (!savedViews().some((view) => view.name === name)) return announce('No saved view is called “' + name + '”');
       localStorage.setItem('gh-cc-views', JSON.stringify(savedViews().filter((view) => view.name !== name)));
       fillViews(); announce('Deleted view “' + name + '”');
     }
@@ -354,6 +393,15 @@ function pipelineCard(overview) {
       el('a', { class: 'd-iconbtn', 'data-mail': '', href: 'mailto:' + row.email + '?subject=' + encodeURIComponent(row.role + ' at ' + row.company) + '&body=' + encodeURIComponent(message), text: 'Email', 'data-tip': 'Email ' + row.email + ' (e)' }),
       el('button', { class: 'd-iconbtn', type: 'button', text: 'Followed up', 'data-tip': 'Mark followed up, next check in 7 days (f)', onclick: () => changeRows([row], { followUpOn: isoDay(7) }, 'Followed up: ' + row.role) }),
       el('button', { class: 'd-iconbtn', type: 'button', text: 'Snooze', 'data-tip': 'Snooze the follow-up to tomorrow (z)', onclick: () => changeRows([row], { followUpOn: isoDay(1) }, 'Snoozed to tomorrow: ' + row.role) }));
+  }
+
+  // The CV sent with the application: its file name, its score and whether a cover letter went. The tip lists the
+  // keywords the CV is missing; the cell takes keyboard focus, so the tip also shows (and is read out) from the keyboard.
+  function cvCell(row) {
+    if (!row.cvVersionId) return el('td', { class: 'd-cv', 'data-tip': 'No tailored CV recorded for this application', text: '—' });
+    const tip = [ATS_KIND[row.atsKind]?.[1], row.atsMissing?.length ? 'Missing: ' + row.atsMissing.join(', ') : '', 'Cover letter: ' + coverText(row.coverLetter).toLowerCase()];
+    return el('td', { class: 'd-cv', tabindex: '0', 'data-tip': tip.filter(Boolean).join(' · ') }, el('span', { class: 'd-cv-name', text: row.cvFilename || 'Tailored CV' }),
+      el('span', { class: 'd-sub' }, scoreChip(row.atsScore, row.atsKind), row.coverLetter === 1 ? el('span', { text: '+ cover letter' }) : null));
   }
 
   function notesCell(row) {
@@ -400,13 +448,14 @@ function pipelineCard(overview) {
         el('td', { class: 'd-who' }, el('button', { class: 'd-linkish', type: 'button', text: row.name || row.email, onclick: () => drill(row.candidateId, row.email) }), row.name ? el('span', { class: 'd-sub', text: row.email }) : null),
         el('td', {}, el('strong', { text: row.role }), el('span', { class: 'd-sub', text: row.company })),
         el('td', {}, el('span', { class: 'd-status-cell' }, chip(row.status), statusSelect)),
+        cvCell(row),
         el('td', { class: 'num', text: row.submittedOn ? dateLabel(row.submittedOn) : '—' }),
         el('td', {}, row.followUpOn ? el('span', { class: 'd-due' }, dateLabel(row.followUpOn), overdue ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Due' }) : null) : '—'),
         notesCell(row),
         el('td', {}, rowActions(row)));
       tr.addEventListener('click', (event) => { if (!event.target.closest('button,a,input,select')) { cursor = index; paint(); } });
       return tr;
-    }) : [el('tr', {}, el('td', { colspan: '8' }, empty('No applications match these filters', 'Clear the filters or pick another view.')))]));
+    }) : [el('tr', {}, el('td', { colspan: '9' }, empty('No applications match these filters', 'Clear the filters or pick another view.')))]));
     if (hadRowFocus) tbody.querySelector('tr.is-cursor')?.focus({ preventScroll: true });
   }
   function sync() {
@@ -430,8 +479,10 @@ function pipelineCard(overview) {
     // Leading =, +, - or @ are prefixed so spreadsheet apps never run a cell as a formula.
     const cell = (value) => { let text = String(value ?? ''); if (/^[=+\-@\t\r]/.test(text)) text = "'" + text; return '"' + text.replace(/"/g, '""') + '"'; };
     const rows = shown();
-    const lines = [['Customer', 'Email', 'Company', 'Role', 'Status', 'Submitted', 'Follow-up', 'Note'].map(cell).join(',')]
-      .concat(rows.map((row) => [row.name, row.email, row.company, row.role, STATUS[row.status]?.[0] || row.status, row.submittedOn, row.followUpOn, row.notes].map(cell).join(',')));
+    const lines = [['Customer', 'Email', 'Company', 'Role', 'Status', 'Submitted', 'Follow-up', 'Note', 'CV used', 'CV score', 'Score type', 'Missing keywords',
+      'Cover letter', 'Evidence link', 'Job link'].map(cell).join(',')]
+      .concat(rows.map((row) => [row.name, row.email, row.company, row.role, STATUS[row.status]?.[0] || row.status, row.submittedOn, row.followUpOn, row.notes,
+        row.cvFilename, row.atsScore, ATS_KIND[row.atsKind]?.[2] || '', (row.atsMissing || []).join(', '), coverText(row.coverLetter), row.evidenceUrl, row.url].map(cell).join(',')));
     const link = el('a', { href: URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' })), download: 'gradharbour-applications-' + overview.today + '.csv' });
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -454,7 +505,7 @@ function pipelineCard(overview) {
     bulk,
     el('div', { class: 'd-table-wrap', id: 'cc-pipeline-scroll' }, el('table', { class: 'd-table' },
       el('caption', { class: 'signup-trap', text: 'Applications across all customers, newest change first. Use j and k to move, x to select, s for status, n for a note.' }),
-      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, all), ...['Customer', 'Role', 'Status', 'Submitted', 'Follow-up', 'Note', 'Quick actions'].map((text) => el('th', { scope: 'col', text })))),
+      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, all), ...['Customer', 'Role', 'Status', 'CV used', 'Submitted', 'Follow-up', 'Note', 'Quick actions'].map((text) => el('th', { scope: 'col', text })))),
       tbody)));
 }
 
@@ -473,8 +524,8 @@ function engineCard(engine) {
       ['Switches', integrations.map(([key, on]) => key + (on ? ' on' : ' off')).join(', '), 'Which integrations are switched on.'],
     ].map(([label, value, tip]) => clickable(el('li', { 'data-tip': tip + ' Click for service controls.' }, el('span', { text: label }), el('b', { text: value })),
       () => goTo('service-operations'), label + ': ' + value + '. Open service controls'))),
-    h.issues.length ? el('ul', { class: 'd-rows', style: 'margin-top:12px' }, h.issues.map((issue) => el('li', {}, el('div', { class: 'd-row-main' }, el('p', { style: 'color:var(--ink)', text: issue }), chip('Issue', { Issue: ['Issue', 'warn'] }))))) : null,
-    el('p', { class: 'd-sub', style: 'margin-top:12px' }, el('a', { class: 'd-link', href: '#service-operations', text: 'Open application service controls' })));
+    h.issues.length ? el('ul', { class: 'd-rows', style: { 'margin-top': '12px' } }, h.issues.map((issue) => el('li', {}, el('div', { class: 'd-row-main' }, el('p', { style: { color: 'var(--ink)' }, text: issue }), chip('Issue', { Issue: ['Issue', 'warn'] }))))) : null,
+    el('p', { class: 'd-sub', style: { 'margin-top': '12px' } }, el('a', { class: 'd-link', href: '#service-operations', text: 'Open application service controls' })));
 }
 
 function weeklyCard(overview) {
@@ -508,7 +559,7 @@ function bookingsCard(overview) {
   const start = Date.parse(overview.today + 'T00:00:00Z');
   const days = Array.from({ length: 7 }, (_, index) => new Date(start + index * DAY));
   const dayKey = (value) => new Date(value).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
-  return card('bookings-title', 'Bookings, next 7 days', el('span', { class: 'd-sub', text: overview.bookings.length + ' booked' }),
+  return card('bookings-title', 'Bookings, next 7 days', el('span', { class: 'd-sub', text: overview.bookings.filter((item) => item.status === 'booked').length + ' booked' }),
     el('div', { class: 'd-week' }, days.map((date, index) => {
       const key = date.toISOString().slice(0, 10);
       const events = overview.bookings.filter((item) => dayKey(item.startsAt) === key);
@@ -526,14 +577,16 @@ function bookingsCard(overview) {
 }
 
 function bookingSheet(item, kind) {
+  // Everything the person gave when booking. Answers they left empty are not shown.
+  const facts = [['When', fmtTime(item.startsAt) + ' Irish time'], ['Length', (item.durationMin || 30) + ' minutes'], ['Status', item.status.replace('_', ' ')],
+    ['Email', item.email], ['Phone', item.phone],
+    item.kind === 'session' ? null : ['Fit check', item.leadScore == null ? 'None on file' : 'Score ' + item.leadScore + ' of 100' + (item.leadRole ? ' · ' + item.leadRole : '')],
+    ['Note', item.note], ['Booked', item.createdAt ? fmtTime(item.createdAt) : '']].filter((fact) => fact && fact[1]);
   openSheet({ kicker: kind, title: item.name || item.email || 'Booking', body: [
-    el('ul', { class: 'd-health' },
-      el('li', {}, el('span', { text: 'When' }), el('b', { text: fmtTime(item.startsAt) + ' Irish time' })),
-      el('li', {}, el('span', { text: 'Status' }), el('b', { text: item.status.replace('_', ' ') })),
-      item.email ? el('li', {}, el('span', { text: 'Email' }), el('b', { text: item.email })) : null),
-    el('div', { class: 'd-actions', style: 'margin-top:12px' },
+    el('ul', { class: 'd-health s-booking' }, facts.map(([label, value]) => el('li', {}, el('span', { text: label }), el('b', { text: value })))),
+    el('div', { class: 'd-actions', style: { 'margin-top': '12px' } },
       item.email ? el('a', { class: 'button secondary compact', href: 'mailto:' + item.email, text: 'Email' }) : null,
-      el('button', { class: 'button secondary compact', type: 'button', text: item.kind === 'session' ? 'Go to bookings' : 'Go to leads', onclick: () => { closeSheet(); goTo(item.kind === 'session' ? 'bookings' : 'leads'); } })),
+      el('button', { class: 'button secondary compact', type: 'button', text: item.kind === 'session' ? 'Go to bookings' : 'Go to leads', onclick: () => { closeSheet(); if (item.kind === 'session') goTo('bookings'); else leadsFrom('all'); } })),
   ] });
 }
 
@@ -557,7 +610,41 @@ function deliverableRow(id, item) {
       save: () => api('/api/staff/candidates/' + encodeURIComponent(id) + '/deliverables', { method: 'PUT', data: { service: item.service, status: next, note: item.note || '', fileUrl: item.fileUrl || '' } }),
     });
   });
-  return el('li', {}, el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.label }), item.note ? el('p', { text: item.note }) : null), el('div', { class: 'd-actions' }, badge, select)));
+  // Scores an Apply Desk agent sent, such as the LinkedIn profile out of 100 before and after, and the points per part.
+  const score = Number.isFinite(item.score) ? el('p', { class: 'd-sub', text: 'Score ' + (Number.isFinite(item.scoreBefore) ? item.scoreBefore + ' → ' : '') + item.score + ' of 100' }) : null;
+  const parts = item.detail?.parts?.length ? el('details', { class: 'd-more' }, el('summary', { text: 'Score by part' }),
+    el('ul', { class: 'd-health' }, item.detail.parts.map((part) => el('li', {}, el('span', { text: part.label }),
+      el('b', { text: (part.before ?? '—') + ' → ' + (part.after ?? '—') + ' of ' + part.max }))))) : null;
+  return el('li', {}, el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.label }), item.note ? el('p', { text: item.note }) : null, score),
+    el('div', { class: 'd-actions' }, badge, select)), parts);
+}
+
+// One job in the drill-down, folded: the CV used and its score by part, the keywords it misses, Apply Desk's fit, the
+// cover letter, the evidence, and when and why the job closed. Only the team's view of progress has these fields.
+function applicationFacts(id, item) {
+  const ats = item.atsDetail || {};
+  const part = (name, label) => Number.isFinite(ats[name]?.pct) ? [label, ats[name].pct + '% · ' + ats[name].got + ' of ' + ats[name].total] : null;
+  const link = (href, text) => el('a', { class: 'd-link', href, target: '_blank', rel: 'noopener noreferrer', text });
+  const facts = [
+    ['CV used', item.cvVersionId ? el('a', { class: 'd-link', href: '/api/staff/candidates/' + encodeURIComponent(id) + '/cv/' + encodeURIComponent(item.cvVersionId),
+      target: '_blank', rel: 'noopener', text: item.cvFilename || 'Tailored CV', 'data-tip': 'Open the tailored CV (the download is logged)' }) : 'None yet'],
+    Number.isFinite(item.atsScore) ? [ATS_KIND[item.atsKind]?.[2] || 'CV score', String(item.atsScore)] : null,
+    part('technical', 'Technical skills'), part('abilities', 'Abilities'), part('other', 'Other keywords'),
+    ats.title ? ['Job title', (ats.title.detected || 'Not found in the advert') + (ats.title.inCv ? ' · in the CV' : ' · not in the CV')] : null,
+    ats.degree ? ['Degree', (ats.degree.ok ? 'Meets it' : 'Check it') + (ats.degree.note ? ' · ' + ats.degree.note : '')] : null,
+    Number.isFinite(ats.audit?.score) ? ['CV audit', ats.audit.score + ' of 100' + (ats.audit.verdict ? ' · ' + ats.audit.verdict : '')] : null,
+    Number.isFinite(ats.pages) ? ['Pages', String(ats.pages)] : null,
+    Number.isFinite(ats.humanize) ? ['Phrases to humanise', String(ats.humanize)] : null,
+    item.atsMissing?.length ? ['Missing keywords', item.atsMissing.join(', ')] : null,
+    item.fit ? ['Apply Desk fit', item.fit.score + ' of 100' + (item.fit.verdict ? ' · ' + item.fit.verdict : '')] : null,
+    item.fit?.flags?.length ? ['Fit flags', item.fit.flags.join(' · ')] : null,
+    item.applicationId ? ['Cover letter', coverText(item.coverLetter)] : null,
+    item.evidenceUrl ? ['Evidence', link(item.evidenceUrl, 'Open')] : null,
+    item.closedAt ? ['Job closed', dateLabel(item.closedAt) + (item.closedReason ? ' · ' + item.closedReason : '')] : null,
+    item.url ? ['Job advert', link(item.url, 'Open')] : null,
+  ].filter(Boolean);
+  return el('details', { class: 'd-more' }, el('summary', { text: 'CV, score and fit' }),
+    el('ul', { class: 'd-health' }, facts.map(([label, value]) => el('li', {}, el('span', { text: label }), el('b', {}, value)))));
 }
 
 async function drill(id, email) {
@@ -582,15 +669,18 @@ async function drill(id, email) {
         el('li', {}, el('span', { text: 'Name' }), el('b', { text: row?.name || '—' })),
         el('li', {}, el('span', { text: 'This week' }), el('b', { text: row ? row.appliedThisWeek + ' of ' + (row.weeklyGoal || '—') : '—' })),
         el('li', {}, el('span', { text: 'Waiting for approval' }), el('b', { text: row?.pendingReview ?? '—' })),
-        el('li', {}, el('span', { text: 'Average CV match' }), el('b', { text: row?.atsAverage != null ? row.atsAverage + '%' : '—' })),
+        el('li', {}, el('span', { text: 'Average CV score' }), el('b', { text: [row?.atsAverage != null ? scoreText(row.atsAverage, 'ats-hound') : '',
+          row?.matchAverage != null ? scoreText(row.matchAverage, 'requirements') : ''].filter(Boolean).join(' · ') || '—' })),
         el('li', {}, el('span', { text: 'Permission (self-declared)' }), el('b', { text: p?.end ? (p.type || 'Permission') + ' · ' + p.daysLeft + ' days left' : 'Not given' })))),
       el('section', {}, el('div', { class: 'd-actions' },
         el('button', { class: 'button secondary compact', type: 'button', text: 'Show their applications', onclick: () => { closeDrill(); setFilters({ customer: id }, true); } }),
         el('a', { class: 'button secondary compact', href: 'mailto:' + email, text: 'Email' }))),
       el('section', {}, el('h3', { text: 'Deliverables' }), el('ul', { class: 'd-rows' }, detail.deliverables.map((item) => deliverableRow(id, item)))),
       el('section', {}, el('h3', { text: 'Applications and timeline' }), detail.applications.length ? el('ul', { class: 'd-rows' }, detail.applications.map((item) => el('li', {},
-        el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.role }), el('p', { text: item.company + (Number.isFinite(item.atsScore) ? ' · CV match ' + item.atsScore + '%' : '') })), el('span', { class: 'd-chip', text: STAGE[item.stage] || item.stage })),
-        el('ol', { class: 'd-timeline' }, item.timeline.map((step) => el('li', {}, el('span', { text: STAGE[step.stage] || step.stage }), el('time', { datetime: step.date, text: dateLabel(step.date) }))))))) : empty('No applications yet')),
+        el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.role }), el('p', { class: 'd-company' }, el('span', { text: item.company }), scoreChip(item.atsScore, item.atsKind))),
+          el('span', { class: 'd-chip', 'data-tone': item.stage === 'closed' ? 'muted' : null, text: STAGE[item.stage] || item.stage })),
+        el('ol', { class: 'd-timeline' }, item.timeline.map((step) => el('li', {}, el('span', { text: STAGE[step.stage] || step.stage }), el('time', { datetime: step.date, text: dateLabel(step.date) })))),
+        applicationFacts(id, item)))) : empty('No applications yet')),
       el('section', {}, el('h3', { text: 'Sessions' }), detail.sessions.length ? el('ul', { class: 'd-rows' }, detail.sessions.map((s) => el('li', { text: fmtTime(s.startsAt) + ' · ' + s.status }))) : el('p', { class: 'd-sub', text: 'No sessions booked' })),
       el('section', {}, el('div', { class: 'd-actions' }, tools, el('a', { class: 'd-link', href: '/api/staff/candidates/' + encodeURIComponent(id) + '/weekly', target: '_blank', rel: 'noopener', text: 'Weekly summary' }))));
   } catch (error) {
@@ -602,6 +692,17 @@ async function drill(id, email) {
 // Shows the view that holds the target (Today, Pipeline, Customers...), then scrolls to it. The address keeps the
 // view's name, so a reload opens the same view.
 const TARGETS = { pipeline: 'cc-pipeline', customers: 'cc-behind', bookings: 'cc-bookings', leads: 'leads', actions: 'cc-actions', engine: 'engine' };
+// The leads board keeps its own date filter (staff-crm.js). A jump to leads first sets the days the click is about, so
+// the board shows what was counted: the last 7 days for the New leads tile, every date for one lead's action.
+function leadsFrom(choice) {
+  const select = byId('leads')?.querySelector('.crm-dates select');
+  if (select && select.value !== choice) {
+    select.value = choice;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  goTo('leads');
+}
+
 function goTo(key) {
   const target = byId(TARGETS[key] || key);
   if (!target) return;
@@ -630,7 +731,7 @@ function commands() {
     items.push({ group: 'Customer', label: person.name + ': show applications', hint: person.email, run: () => setFilters({ customer: id }, true) });
   }
   for (const lead of data.leads || []) {
-    items.push({ group: 'Lead', label: lead.name || lead.email, hint: lead.email + ' · ' + lead.status.replace('_', ' '), run: () => goTo('leads') });
+    items.push({ group: 'Lead', label: lead.name || lead.email, hint: lead.email + ' · ' + lead.status.replace('_', ' '), run: () => leadsFrom('all') });
     if (lead.status === 'new') items.push({ group: 'Lead', label: 'Mark ' + (lead.name || lead.email) + ' contacted', hint: 'with undo', run: () => {
       withUndo((lead.name || lead.email) + ' marked contacted', {
         apply: () => { lead.status = 'contacted'; }, revert: () => { lead.status = 'new'; },
@@ -638,7 +739,9 @@ function commands() {
       });
     } });
   }
-  for (const link of document.querySelectorAll('#staff-tabs a:not([hidden])')) items.push({ group: 'Page', label: link.textContent.trim(), hint: 'Tab', run: () => link.click() });
+  for (const link of document.querySelectorAll('#staff-tabs a:not([hidden])')) {
+    items.push({ group: 'Page', label: (link.querySelector('.s-tab-name') || link).textContent.trim(), hint: 'Tab', run: () => link.click() });
+  }
   for (const [key, label] of [['customers', 'Customers behind'], ['actions', 'Today’s actions'], ['bookings', 'Bookings this week']]) items.push({ group: 'Page', label, hint: 'Today', run: () => goTo(key) });
   for (const view of [...PRESET_VIEWS, ...savedViews()]) items.push({ group: 'View', label: view.name, hint: 'Filter the pipeline', run: () => setFilters(view.filters, true) });
   items.push({ group: 'Action', label: 'Refresh now', hint: 'r', run: () => load({ quiet: true }) });

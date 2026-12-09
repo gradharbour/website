@@ -9,11 +9,15 @@ const PROFILE_FIELDS = [
 const PROFILE_COLUMNS = `name, location, education_level AS educationLevel, target_roles AS targetRoles,
   skills, employment_preferences AS employmentPreferences, updated_at AS updatedAt`;
 const MATCH_COLUMNS = `id, candidate_id AS candidateId, company, role, location, url, notes, decision, created_at AS createdAt,
-  decided_at AS decidedAt, withdrawn_at AS withdrawnAt, review_cv_id AS reviewCvId`;
+  decided_at AS decidedAt, withdrawn_at AS withdrawnAt, review_cv_id AS reviewCvId, closed_at AS closedAt`;
+// Which score a tailored CV carries (migration 0022). CVs stored before it have no kind: the engine's CVs (ids
+// starting auto-) carry the share of the employer's requirements found, and agents' CVs the ATS Hound score.
+const cvAtsKind = (v) => `COALESCE(${v}.ats_kind, CASE WHEN ${v}.ats_score IS NULL THEN NULL WHEN ${v}.id LIKE 'auto-%' THEN 'requirements' ELSE 'ats-hound' END)`;
 const APPLICATION_COLUMNS = `a.id, a.match_id AS matchId, m.company, m.role, m.location, m.url,
   a.status, a.notes, a.evidence_url AS evidenceUrl, a.created_at AS createdAt, a.updated_at AS updatedAt,
   COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn, a.follow_up_on AS followUpOn,
-  a.cv_version_id AS cvVersionId, v.filename AS cvFilename`;
+  a.cv_version_id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
+  a.cover_letter AS coverLetter`;
 const APPLICATION_SOURCE = 'FROM applications a JOIN matches m ON a.match_id = m.id LEFT JOIN application_cv_versions v ON v.id = a.cv_version_id';
 const APPLICATION_STATUSES = new Set(['submitted', 'interview', 'offer', 'rejected', 'withdrawn']);
 
@@ -60,7 +64,7 @@ async function decideMatch(request, db, user, matchId, retired) {
   if (decision !== 'approved' && decision !== 'declined') fail(422, 'Choose approve or decline.');
   const versionId = field(data.cvVersionId, 'CV version', 36);
   const match = await stmt(db, `UPDATE matches SET decision = ?, decided_at = ?
-    WHERE id = ? AND candidate_id = ? AND decision = 'pending'
+    WHERE id = ? AND candidate_id = ? AND decision = 'pending' AND closed_at IS NULL
       AND (? = 'declined' OR COALESCE(review_cv_id, '') = ?) RETURNING ${MATCH_COLUMNS}`,
     decision, now(), matchId, user.id, decision, versionId).first();
   if (match) return json({ match });
@@ -68,6 +72,7 @@ async function decideMatch(request, db, user, matchId, retired) {
   const saved = await stmt(db, `SELECT ${MATCH_COLUMNS} FROM matches WHERE id = ? AND candidate_id = ?`,
     matchId, user.id).first();
   if (!saved) fail(404, 'This match was not found.');
+  if (saved.closedAt && saved.decision === 'pending') fail(409, 'This job closed before we applied, so there is nothing to decide.');
   if (decision === 'approved' && (saved.reviewCvId || '') !== versionId) fail(409, 'The tailored CV changed. Reload and review the current version.');
   if (saved.decision !== decision) fail(409, 'A decision has already been recorded for this match.');
   return json({ match: saved });
