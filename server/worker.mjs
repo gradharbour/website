@@ -286,8 +286,11 @@ export function createWorker(assets) {
       }
       return securityHeaders(response, new URL(request.url));
     },
-    // Cron trigger (wrangler.jsonc): the Monday weekly updates (customer-links.mjs).
+    // Cron trigger (wrangler.jsonc), every day at 08:00 UTC: the cleanup of old website records (public.mjs) every day,
+    // and on Mondays the weekly updates (customer-links.mjs).
     async scheduled(controller, env, ctx) {
+      ctx.waitUntil(publicCleanup(env).catch((error) => console.error('Daily cleanup failed:', error?.name || 'Error')));
+      if (new Date(controller.scheduledTime).getUTCDay() !== 1) return;
       ctx.waitUntil(customerScheduled(env).catch((error) => console.error('Weekly run failed:', error?.name || 'Error')));
     },
   };

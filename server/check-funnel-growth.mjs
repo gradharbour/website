@@ -322,7 +322,47 @@ const tour = await page('dashboard-tour.html');
 assert.ok((tour.match(/class="v3-pin"/g) || []).length >= 3, 'tour hotspots');
 assert.match(tour, /Example data/);
 assert.doesNotMatch(tour, /<iframe|\/api\//, 'the tour shows screenshots, not a live dashboard');
-assert.match(await page('data-privacy.html'), /Draft, to be reviewed by a solicitor[\s\S]*dataprotection\.ie/);
+// Legal pages (Akshay's QA, 9 Dec 2026): no draft notices, About agrees with Privacy, the same interview refund sentence
+// on Refunds, Terms and both question lists, and the retention periods in the privacy notice match the daily cleanup.
+const legal = {};
+for (const name of ['terms.html', 'refunds.html', 'privacy.html', 'data-privacy.html', 'faq.html', 'index.html', 'about.html']) legal[name] = await page(name);
+for (const [name, html] of Object.entries(legal)) assert.doesNotMatch(html, /v3-draft|Draft for review|Draft, to be reviewed|content="Draft/, name);
+for (const name of ['privacy.html', 'data-privacy.html']) assert.match(legal[name], /href="https:\/\/www\.dataprotection\.ie\/"/, name);
+const interviewRefund = 'If you receive no interview invitation during your support period from any job we applied to for you, we refund 100% of your Application Support fee.';
+for (const name of ['terms.html', 'refunds.html', 'faq.html', 'index.html']) assert.ok(legal[name].includes(interviewRefund), name + ' interview refund');
+assert.match(legal['refunds.html'], /<h2 id="interview-refund">[\s\S]*What counts as an interview invitation[\s\S]*How to ask:[\s\S]*When you get it:[\s\S]*<h2>How to cancel/);
+assert.match(legal['terms.html'], /href="\/refunds#interview-refund">Refunds and cancellation<\/a> explains/);
+assert.doesNotMatch(legal['refunds.html'] + legal['faq.html'] + legal['index.html'], /do not (give )?refunds? based on/);
+// The search-engine copy of each question says what the page shows (the page adds a link at the end).
+for (const name of ['faq.html', 'index.html']) {
+  const data = [...legal[name].matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/g)].map((match) => JSON.parse(match[1]))
+    .flatMap((item) => item['@graph'] || [item]).find((item) => item['@type'] === 'FAQPage');
+  for (const question of data.mainEntity) {
+    const shown = new RegExp('<summary>' + question.name.replace(/[?()]/g, '\\$&') + '</summary><p>(.*?)</p>').exec(legal[name]);
+    assert.ok(shown && shown[1].replace(/<[^>]+>/g, '').startsWith(question.acceptedAnswer.text), name + ': ' + question.name);
+  }
+}
+assert.doesNotMatch(legal['about.html'], /share your data/i);
+assert.match(legal['about.html'], /<li>Sell your data<\/li>/);
+assert.match(legal['privacy.html'], /with the employer, or the employer's application provider, for a job you approve/);
+for (const id of ['who-we-are', 'contact-privacy', 'fit-check-privacy', 'marketing', 'sharing', 'legal-basis', 'retention', 'your-rights']) {
+  assert.match(legal['privacy.html'], new RegExp('<section id="' + id + '">'), id);
+}
+assert.match(legal['privacy.html'], /Why we ask about your visa and dates:/);
+for (const name of ['terms.html', 'privacy.html']) assert.match(legal[name], /<p class="v3-company-line" data-company-line hidden><\/p>/, name);
+for (const name of ['index.html', 'fit-check.html', 'book-call.html']) assert.match(await page(name), /href="\/privacy#fit-check-privacy">privacy notice</, name);
+const publicSource = await readFile(new URL('./public.mjs', import.meta.url), 'utf8');
+assert.match(publicSource, /const KEEP_MESSAGES_DAYS = 90;/);
+assert.match(publicSource, /const KEEP_LEADS_DAYS = 365;/);
+assert.match(legal['privacy.html'], /<li>Website messages: 90 days\.<\/li>[\s\S]*12 months after the last update[\s\S]*<li>Call bookings: 12 months after the call\.<\/li>/);
+assert.match(legal['data-privacy.html'], /Website messages: 90 days\. Fit check, call bookings and emailed CV results: 12 months after the last update/);
+// Contact topics for refund claims and data requests, chosen from the link.
+for (const [topic, label] of [['refund', 'Refund or cancellation'], ['data', 'Your data: copy or deletion']]) {
+  const contactPage = await (await request('/contact?service=' + topic)).text();
+  assert.ok(contactPage.includes('<option value="' + topic + '" selected>' + label + '</option>'), topic);
+}
+assert.match(legal['refunds.html'], /href="\/contact\?service=refund"/);
+assert.match(legal['privacy.html'], /href="\/contact\?service=data"/);
 for (const name of ['index.html', 'about.html', 'services.html', 'fit-check.html', 'book.html', 'book-call.html', 'contact.html', 'faq.html', 'dashboard-tour.html', 'data-privacy.html', 'privacy.html', 'terms.html', 'refunds.html', '404.html']) {
   const html = await page(name);
   assert.match(html, /<meta property="og:image" content="https:\/\/[^"]+\/og-image\.png">/, name);

@@ -28,6 +28,31 @@ async function earlyAccess(request, env) {
   return json({ saved: true });
 }
 
+// Daily cron (wrangler.jsonc, 08:00 UTC), so old records go on time even when no form arrives. The periods are the ones
+// in the privacy notice, "How long we keep it" (dist/privacy.html and dist/data-privacy.html): change them together.
+// - Website messages: 90 days.
+// - Fit-check and CV-result leads: 12 months after their last update, unless the person became a customer.
+// - Free call bookings: 12 months after the call, unless their lead became a customer or was updated in the last 12
+//   months. Customers' sessions (candidate_id set) stay with the account, and go when it is deleted (ON DELETE CASCADE).
+// - Rate-limit entries: everything before the current 15-minute window (limitPublicForm reads only that window).
+const KEEP_MESSAGES_DAYS = 90;
+const KEEP_LEADS_DAYS = 365;
+async function publicCleanup(env) {
+  const at = Date.now();
+  const before = (days) => new Date(at - days * 86400000).toISOString();
+  const leads = before(KEEP_LEADS_DAYS);
+  const results = await batch(env.DB, [
+    stmt(env.DB, 'DELETE FROM public_enquiries WHERE created_at < ?', before(KEEP_MESSAGES_DAYS)),
+    stmt(env.DB, `DELETE FROM intro_calls WHERE starts_at < ? AND candidate_id IS NULL AND NOT EXISTS (SELECT 1 FROM funnel_leads l
+      WHERE l.id = intro_calls.lead_id AND (l.status = 'converted' OR l.updated_at >= ?))`, leads, leads),
+    stmt(env.DB, "DELETE FROM funnel_leads WHERE status <> 'converted' AND updated_at < ?", leads),
+    stmt(env.DB, 'DELETE FROM signup_rate_limits WHERE window < ?', Math.floor(at / 900000)),
+  ]);
+  const [messages, calls, oldLeads, rateLimits] = results.map((result) => result.meta?.changes ?? 0);
+  console.log('Daily cleanup:', JSON.stringify({ messages, calls, leads: oldLeads, rateLimits }));
+  return { messages, calls, leads: oldLeads, rateLimits };
+}
+
 async function limitPublicForm(request, db, secret, form, limit = 5) {
   const ip = request.headers.get('CF-Connecting-IP');
   if (!ip || ip.length > 64 || typeof secret !== 'string' || secret.length < 32) {
@@ -57,6 +82,9 @@ const CONTACT_SERVICES = new Map([
   ['linkedin', 'LinkedIn Profile Optimisation'],
   ['career-launch-package', 'Career Launch Package'],
   ['interview', 'Interview preparation'],
+  // Linked from the Refunds page (interview refund claims) and the privacy pages (copies and deletion of data).
+  ['refund', 'Refund or cancellation'],
+  ['data', 'Your data: copy or deletion'],
 ]);
 
 function renderPublicEnquiryPage(html, topic) {

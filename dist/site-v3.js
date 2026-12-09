@@ -35,7 +35,8 @@
       elapsedMs: Math.max(0, Math.min(elapsed, 6 * 86400000)) };
   };
 
-  // Public pages only. Fills the footer company block from window.GH_FUNNEL.company.
+  // Public pages only. Fills the footer company block, and the company line under "Who we are" on Terms and Privacy
+  // ([data-company-line]), from window.GH_FUNNEL.company.
   // Empty fields stay hidden on the live site; on a local preview they show as TODO so they get filled before launch.
   const run = () => {
     const box = document.querySelector('[data-company]');
@@ -69,6 +70,15 @@
       shown.splice(0, shown.length, term, detail);
     }
     if (shown.length) { box.replaceChildren(...shown); box.hidden = false; }
+    // Terms and Privacy, "Who we are": the same details as one line, e.g. "Company: ... CRO number: ...".
+    const filledRows = rows.filter(([, value]) => typeof value === 'string' && value.trim() !== '');
+    const line = filledRows.map(([label, value]) => label + ': ' + value.trim() + '.').join(' ');
+    for (const slot of document.querySelectorAll('[data-company-line]')) {
+      if (!line && !local) continue;
+      slot.textContent = line || 'Company details: TODO: add in funnel-config.js';
+      slot.classList.toggle('v3-todo', !line);
+      slot.hidden = false;
+    }
   };
 
   // Header: "Log in" for visitors; "My dashboard" once a valid session exists. Fails quietly.

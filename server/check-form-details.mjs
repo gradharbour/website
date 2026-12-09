@@ -68,6 +68,11 @@ await call('/api/contact', { method: 'POST', data: contact }, 201);
 // Typed text that looks like a label stays part of the message.
 const plain = { email: 'nameless@example.com', message: 'Name: not a field, just my question about LinkedIn.' };
 await call('/api/contact', { method: 'POST', data: plain }, 201);
+// Refund claims and data requests have their own topics, linked from the Refunds and privacy pages (9 Dec 2026).
+const refundClaim = { service: 'refund', name: 'Sean Example', email: 'sean@example.com', message: 'Interview refund: my support period ended last week.' };
+const dataRequest = { service: 'data', email: 'mary@example.com', message: 'Please send me a copy of my data, then delete it.' };
+for (const data of [refundClaim, dataRequest]) await call('/api/contact', { method: 'POST', data }, 201);
+await call('/api/contact', { method: 'POST', data: { ...dataRequest, service: 'refunds' } }, 422);
 const request = { name: 'Ciarán Walsh', email: 'ciaran@example.com', availability: 'Weekday mornings', service: 'interview', message: 'I have a final round next week.' };
 await call('/api/book', { method: 'POST', data: request }, 201);
 
@@ -130,7 +135,7 @@ assert.equal(sql.prepare('SELECT message FROM support_messages WHERE candidate_i
 
 // ---------- Shown, labelled, in Operations ----------
 const inbox = await call('/api/staff/contact?status=all', { headers: owner });
-assert.equal(inbox.waiting, 7);
+assert.equal(inbox.waiting, 9);
 const card = (type) => {
   const found = inbox.enquiries.filter((entry) => entry.details.type === type);
   assert.equal(found.length, 1, type);
@@ -156,6 +161,10 @@ assert.deepEqual(messages.find((entry) => entry.text === contact.message),
   { type: 'message', title: 'Message', text: contact.message, fields: [['Enquiry', 'Pricing and quotes'], ['Name', contact.name], ['Email', contact.email]] });
 assert.deepEqual(messages.find((entry) => entry.text === plain.message),
   { type: 'message', title: 'Message', text: plain.message, fields: [['Email', plain.email]] });
+assert.deepEqual(messages.find((entry) => entry.text === refundClaim.message), { type: 'message', title: 'Message', text: refundClaim.message,
+  fields: [['Enquiry', 'Refund or cancellation'], ['Name', refundClaim.name], ['Email', refundClaim.email]] });
+assert.deepEqual(messages.find((entry) => entry.text === dataRequest.message), { type: 'message', title: 'Message', text: dataRequest.message,
+  fields: [['Enquiry', 'Your data: copy or deletion'], ['Email', dataRequest.email]] });
 assert(inbox.enquiries.every((entry) => !('leadJson' in entry) && !('callJson' in entry)));
 
 const { leads } = await call('/api/staff/leads', { headers: owner });

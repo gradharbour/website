@@ -41,9 +41,11 @@
   // reports) for seven days. The Free plan stops logging at its daily allowance and never bills. Request lines are not
   // logged: sign-in callback addresses carry one-time codes.
   "observability": { "enabled": true, "logs": { "invocation_logs": false } },
-  // Monday 08:00 UTC: each active customer's weekly update is queued and, once a mail sender is set up, sent
-  // (customerScheduled in server/customer-links.mjs; docs/HOSTING.md, Weekly updates).
-  "triggers": { "crons": ["0 8 * * 1"] },
+  // Every day at 08:00 UTC: old website messages, leads, call bookings and rate-limit entries are deleted on the
+  // schedule in the privacy notice (publicCleanup in server/public.mjs). On Mondays, each active customer's weekly
+  // update is also queued and, once a mail sender is set up, sent (customerScheduled in server/customer-links.mjs;
+  // docs/HOSTING.md, Weekly updates). One trigger: the Free plan allows five per account.
+  "triggers": { "crons": ["0 8 * * *"] },
   // Plain settings only. Secrets and owner emails are set with `npx wrangler secret put <NAME>`.
   "vars": {
     "GRADHARBOUR_ACCOUNT_SIGN_IN": "google",
