@@ -183,7 +183,7 @@ function bookingPanel() {
     el('div', { class: 'fields-2' }, field('Shortest notice, in hours', notice), field('Days offered to book', ahead, 'Open days only. Blocked dates are skipped.')),
     // The server counts bookings made in the last 24 hours (funnel.mjs), a guard against floods, not calls held on one day.
     field('Most new bookings in 24 hours', cap, 'After this many, the booking page asks people to email instead.'),
-    el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Blocked dates (holidays, days off)' }), blockedList,
+    el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Blocked dates (days off; Irish public holidays are always closed)' }), blockedList,
       el('div', { class: 'crm-inline' }, field('Date to block', blockDay), blockButton)),
     calendar.label, reminders.label, busy.label,
     el('button', { class: 'button primary', type: 'submit', text: 'Save booking hours' }), feedback);

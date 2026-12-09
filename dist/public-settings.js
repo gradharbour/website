@@ -5,8 +5,11 @@
   const defaultEmail = 'gradharbour@gmail.com';
   let publicEmail = defaultEmail;
 
-  if (section || document.querySelector('[data-public-github], [data-public-whatsapp], [data-waitlist-privacy]')) fetch('/api/site-info')
-    .then((response) => response.ok ? response.json() : null)
+  // One request for the public settings. Other page scripts (book-call.js) wait on window.GH_SITE_INFO instead of asking again.
+  const siteInfo = section || document.querySelector('[data-public-github], [data-public-whatsapp], [data-waitlist-privacy]')
+    ? fetch('/api/site-info').then((response) => response.ok ? response.json() : null).catch(() => null) : Promise.resolve(null);
+  window.GH_SITE_INFO = siteInfo;
+  siteInfo
     .then((info) => {
       if (!info) return;
       for (const link of document.querySelectorAll('[data-public-github]')) {

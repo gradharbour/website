@@ -218,13 +218,23 @@ import { mountBridge } from './bridge.js';
 
   const paste = byId('cv-paste');
   const pasteText = byId('cv-paste-text');
+  // The 40-word minimum shows next to the box, with a running count, so nobody learns it only after pressing Check.
+  const pasteCount = byId('cv-paste-count');
+  const countWords = () => {
+    if (!pasteCount) return;
+    const words = (pasteText.value.match(/[\p{L}]{2,}/gu) || []).length;
+    pasteCount.textContent = words >= 40 ? words + ' words' : words + ' of 40 words';
+    pasteCount.classList.toggle('is-ready', words >= 40);
+  };
   if (paste) {
     paste.hidden = false;
+    pasteText.addEventListener('input', countWords);
     byId('cv-paste-check').addEventListener('click', () => {
       if (fileInput.disabled) return;
       try {
         showScore(pasteText.value, 'Checked the text you pasted');
         pasteText.value = '';
+        countWords();
       } catch (error) {
         setMessage(errors[error.message] || 'The text could not be checked. Try copying it again.', true);
       }

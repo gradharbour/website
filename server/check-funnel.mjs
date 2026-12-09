@@ -64,20 +64,30 @@ const winter = funnel.introCallSlotsForDay('2027-03-26');
 assert.equal(winter.length, 16);
 assert.equal(winter[0].toISOString(), '2027-03-26T10:00:00.000Z');
 assert.equal(winter.at(-1).toISOString(), '2027-03-26T17:30:00.000Z');
-assert.equal(funnel.introCallSlotsForDay('2027-03-29')[0].toISOString(), '2027-03-29T09:00:00.000Z');
+assert.equal(funnel.introCallSlotsForDay('2027-03-30')[0].toISOString(), '2027-03-30T09:00:00.000Z');
 assert.equal(funnel.introCallSlotsForDay('2026-10-23')[0].toISOString(), '2026-10-23T09:00:00.000Z');
-assert.equal(funnel.introCallSlotsForDay('2026-10-26')[0].toISOString(), '2026-10-26T10:00:00.000Z');
+assert.equal(funnel.introCallSlotsForDay('2026-10-27')[0].toISOString(), '2026-10-27T10:00:00.000Z');
+assert.equal(funnel.introCallSlotsForDay('2026-10-26').length, 0, 'October bank holiday');
 assert.equal(funnel.introCallSlotsForDay('2027-03-27').length, 0);
 assert.equal(funnel.introCallSlotsForDay('2027-02-30').length, 0);
 const window = funnel.introCallDays(new Date('2027-03-25T12:00:00Z'));
 assert.equal(window.length, 14);
-assert(window.includes('2027-03-29') && !window.includes('2027-03-27') && !window.includes('2027-03-28'));
+assert(window.includes('2027-03-30') && !window.includes('2027-03-27') && !window.includes('2027-03-28'));
+// Irish public holidays are closed: Easter Monday 2027 is 29 March.
+assert(!window.includes('2027-03-29'));
 const open = funnel.introCallOpenSlots(new Date('2027-03-26T10:10:00Z'), new Set(['2027-03-26T13:00:00.000Z']));
 assert.equal(open[0].slots[0].startsAt, '2027-03-26T12:30:00.000Z');
 assert(!open[0].slots.some((slot) => slot.startsAt === '2027-03-26T13:00:00.000Z'));
 assert.equal(open[1].slots[0].time, '10:00');
-assert.equal(funnel.isBookableIntroCall('2027-03-29T09:00:00.000Z', new Date('2027-03-25T12:00:00Z')), true);
-assert.equal(funnel.isBookableIntroCall('2027-03-29T09:15:00.000Z', new Date('2027-03-25T12:00:00Z')), false);
+assert.equal(funnel.isBookableIntroCall('2027-03-30T09:00:00.000Z', new Date('2027-03-25T12:00:00Z')), true);
+assert.equal(funnel.isBookableIntroCall('2027-03-30T09:15:00.000Z', new Date('2027-03-25T12:00:00Z')), false);
+assert.equal(funnel.isBookableIntroCall('2027-03-29T09:00:00.000Z', new Date('2027-03-25T12:00:00Z')), false, 'Easter Monday');
+// Christmas: 25 and 26 Dec 2026, with St Stephen's Day on a Saturday, so Monday 28 Dec is closed too.
+for (const day of ['2026-12-25', '2026-12-28', '2027-01-01', '2027-02-01', '2027-03-17', '2027-05-03', '2027-06-07', '2027-08-02', '2027-10-25', '2027-12-27', '2027-12-28', '2030-02-01', '2030-03-18']) {
+  assert.equal(funnel.introCallSlotsForDay(day).length, 0, day + ' is an Irish public holiday');
+}
+for (const day of ['2026-12-24', '2026-12-29', '2027-02-02', '2027-12-29', '2030-02-04']) assert.equal(funnel.introCallSlotsForDay(day).length, 16, day);
+assert.deepEqual([...funnel.introCallDays(new Date('2026-12-21T09:00:00Z')).slice(0, 5)], ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-29']);
 assert.equal(funnel.isBookableIntroCall('2027-03-27T10:00:00.000Z', new Date('2027-03-25T12:00:00Z')), false);
 assert.equal(funnel.isBookableIntroCall('2027-05-03T09:00:00.000Z', new Date('2027-03-25T12:00:00Z')), false);
 console.log('Passed lead scoring, service suggestion and Europe/Dublin slot generation across both summer-time changes.');

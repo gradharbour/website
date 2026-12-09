@@ -126,12 +126,49 @@ function introCallOverlaps(busy, start, end) {
   return busy.some(([from, to]) => from < end && to > start);
 }
 
+// Irish public holidays as YYYY-MM-DD: New Year's Day, St Brigid's Day (the first Monday in February, or 1 February
+// when that is a Friday), St Patrick's Day, Easter Monday, the first Mondays of May, June and August, the last Monday
+// of October, Christmas Day and St Stephen's Day. When one of the fixed dates falls on a weekend, the next weekday that
+// is not already a holiday is closed too, as banks do. Calls and 1-on-1 sessions are never offered on these days,
+// whatever the booking settings say; the owner's own blocked dates (Operations > Settings) come on top.
+const irishHolidayYears = new Map();
+function irishPublicHolidays(year) {
+  if (irishHolidayYears.has(year)) return irishHolidayYears.get(year);
+  const iso = (month, day) => new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
+  const weekday = (month, day) => new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  const firstMonday = (month) => 1 + (8 - weekday(month, 1)) % 7;
+  const lastMonday = (month) => { const last = new Date(Date.UTC(year, month, 0)).getUTCDate(); return last - (weekday(month, last) + 6) % 7; };
+  // Easter Sunday (anonymous Gregorian algorithm); Easter Monday is the day after.
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const easterMonth = Math.floor((h + l - 7 * m + 114) / 31), easterDay = (h + l - 7 * m + 114) % 31 + 1;
+  const days = new Set([
+    iso(2, weekday(2, 1) === 5 ? 1 : firstMonday(2)), iso(easterMonth, easterDay + 1),
+    iso(5, firstMonday(5)), iso(6, firstMonday(6)), iso(8, firstMonday(8)), iso(10, lastMonday(10)),
+  ]);
+  for (const [month, day] of [[1, 1], [3, 17], [12, 25], [12, 26]]) {
+    days.add(iso(month, day));
+    if (weekday(month, day) % 6 !== 0) continue;
+    let next = day + 1;
+    while (weekday(month, next) % 6 === 0 || days.has(iso(month, next))) next++;
+    days.add(iso(month, next));
+  }
+  irishHolidayYears.set(year, days);
+  return days;
+}
+
+// A day with no calls: the owner's blocked dates and the Irish public holidays.
+function introCallClosed(day, config) {
+  return config.blocked.includes(day) || irishPublicHolidays(Number(day.slice(0, 4))).has(day);
+}
+
 function introCallSlotsForDay(day, config = INTRO_CALL_DEFAULTS) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return [];
   const [y, m, d] = day.split('-').map(Number);
   const date = new Date(Date.UTC(y, m - 1, d));
   if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return [];
-  if (!config.days.includes(date.getUTCDay()) || config.blocked.includes(day)) return [];
+  if (!config.days.includes(date.getUTCDay()) || introCallClosed(day, config)) return [];
   const slots = [];
   for (let minute = introCallClock(config.start); minute + config.minutes <= introCallClock(config.end); minute += config.minutes + (config.buffer || 0)) {
     slots.push(dublinToUtc(day, Math.floor(minute / 60), minute % 60));
@@ -145,7 +182,7 @@ function introCallDays(at = new Date(), config = INTRO_CALL_DEFAULTS) {
   for (let offset = 0; days.length < config.bookableDays && offset < 120; offset++) {
     const day = new Date(Date.UTC(y, m - 1, d + offset));
     const text = day.toISOString().slice(0, 10);
-    if (config.days.includes(day.getUTCDay()) && !config.blocked.includes(text)) days.push(text);
+    if (config.days.includes(day.getUTCDay()) && !introCallClosed(text, config)) days.push(text);
   }
   return days;
 }

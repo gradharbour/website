@@ -1,14 +1,56 @@
 # GradHarbour release
 
+## How an approved change goes live
+
+https://gradharbour.com runs the Cloudflare worker `www` (`docs/HOSTING.md`). Only an approved commit on `main` of https://github.com/gradharbour/website goes live. Nothing publishes by itself: merging a pull request does not change the live site until someone runs the deploy in step 5.
+
+1. **Pull request.** Work on a short branch and open a pull request against `main`. GitHub runs `node server/build.mjs` and every `server/check-*.mjs` (`.github/workflows/checks.yml`). All must pass.
+2. **Approval.** Deepak (@shebanideepak) approves the pull request in writing. Changes to access, owners, deleting, engine switches or real employer submissions always need his written OK in the pull request (`AGENTS.md`).
+3. **Merge.** Squash-merge into `main` and note the new `main` commit.
+4. **Database.** If the release adds a file in `drizzle/`, export the live database first and keep the file outside the repository, then apply the migrations (`docs/HOSTING.md`, steps 2 and 3).
+5. **Deploy from a clean copy of that commit,** signed in to Wrangler as gradharbour@gmail.com:
+
+   ```sh
+   git fetch origin
+   git worktree add --detach ../gradharbour-release origin/main
+   cd ../gradharbour-release
+   npx wrangler deploy --message "main $(git rev-parse --short HEAD)"
+   ```
+
+   `wrangler deploy` runs the build itself (`build.command` in `wrangler.jsonc`), so the worker is built from exactly that folder. Never deploy from a folder with changes that are not committed.
+6. **Check.** `npx wrangler deployments status` shows the version that is now live and its message. https://gradharbour.com/api/version must show the `main` commit from step 3 and `"dirty": false`. Then open the pages the change touched.
+7. **Record.** Write the commit and the site version in the pull request.
+
+To go back, `npx wrangler deployments list` lists the earlier versions and `npx wrangler rollback <version-id>` makes one live again. A rollback does not undo migrations. Migrations only add tables and columns, so the older code keeps working on the newer database.
+
+### Which commit is live
+
+- https://gradharbour.com/api/version: `commit` is the GitHub commit the live worker was built from. `"dirty": true` means the build had changes that were not committed, so the live site matches no commit.
+- `npx wrangler deployments status`: the live version and the message given at deploy time.
+- The pull request of each release names its commit and site version.
+
+On 9 Dec 2026, before `/api/version` existed, the live site was version 7829355d-6257-4843-bc69-4a1c5784e9ff, deployed from `main` 38e53f5 (pull request 21).
+
+### The old address
+
+Before gradharbour.com, the site ran as a ChatGPT Sites project in Akshay's account: https://hirebridge-ireland.akshaykumardbs1.chatgpt.site. That project has its own database, and GitHub does not publish there, so it still shows an older copy of the site with different wording.
+
+To retire it, Akshay exports anything still needed from its database, builds the current `main` (`node server/build.mjs`) and publishes `dist/server/index.js` to that Sites project once, the way he published it before. No migrations are needed. From then on (`SITE_OLD_HOSTS` in `server/worker.mjs`):
+
+- every page there moves to the same path on https://gradharbour.com with a permanent redirect;
+- its forms and `/api/` calls get `410 Gone` with the new address, so nothing new is saved in the old database.
+
+Other places that used the old address: the canonical, social and sitemap addresses in `dist/` (now https://gradharbour.com), the booking mail script (`docs/booking-mail.gs`, fixed in pull request 18: the copy pasted into Apps Script must be updated from it) and the Gmail mailbox callback in `docs/APPLICATION-SERVICE.md`. The pilot test site (https://gradharbour-ireland-pilot.akshaykumardbs1.chatgpt.site) is a separate test copy and keeps its own address.
+
 ## Public customer website
 
-Website visitors can access Contact and Booking or choose My dashboard and sign in with their ChatGPT account. Customers can update their profile and search preferences, upload an original CV, review shortlisted roles and tailored materials, and track confirmed applications. They can also contact the team within their account. The separate structure and role keyword checks read files locally in the browser. The primary owner can manage candidates and log confirmed submissions in Operations. Authorised booking staff can manage the booking inbox. The activity log records staff changes, support replies and CV downloads.
+Website visitors can access Contact and Booking or choose My dashboard and sign in with Google, or with an email and password. Customers can update their profile and search preferences, upload an original CV, review shortlisted roles and tailored materials, and track confirmed applications. They can also contact the team within their account. The separate structure and role keyword checks read files locally in the browser. The primary owner can manage candidates and log confirmed submissions in Operations. Authorised booking staff can manage the booking inbox. The activity log records staff changes, support replies and CV downloads.
 
 ## Company accounts
 
 | Item | Proposed value or action |
 | --- | --- |
-| Public domain | `gradharbour.ie`, subject to brand and registrar clearance |
+| Public domain | `gradharbour.com`, live on Cloudflare (`docs/HOSTING.md`) |
 | Business inbox | `hello@gradharbour.ie`, created after verifying the domain |
 | Support alias | `support@gradharbour.ie`, routed to the monitored inbox |
 | Company GitHub | `gradharbour` organisation and private `platform` repository, subject to handle availability |
@@ -19,7 +61,7 @@ For this site, `HIREBRIDGE_STAFF_EMAILS` remains the existing host setting for a
 
 ## Website enquiries
 
-The Contact form is accessible without sign-in. The host needs a private `GRADHARBOUR_CONTACT_KEY` of at least 32 characters and must supply a trusted `CF-Connecting-IP` to the worker. Authorised staff can read and delete submissions in Operations → Website messages and reply using a monitored account if the sender supplies an email. The form purges enquiries over 90 days old when a new enquiry arrives. Session requests appear in the same inbox and include the selected topic when provided. Filter messages by New, Replied or Closed and use Load older messages for earlier results. Existing messages start as New. Record Replied only after sending the email from your business mailbox. Agree availability by email before confirming a session. Set GRADHARBOUR_WHATSAPP_NUMBER to the verified company number in international format to show WhatsApp links. Monitor the inbox and verify the operator's public contact details before full onboarding.
+The Contact form is accessible without sign-in. The host needs a private `GRADHARBOUR_CONTACT_KEY` of at least 32 characters and must supply a trusted `CF-Connecting-IP` to the worker. Authorised staff can read and delete submissions in Operations → Website messages and reply using a monitored account if the sender supplies an email. The form purges enquiries over 90 days old when a new enquiry arrives. Session requests appear in the same inbox and include the selected topic when provided. Filter messages by New, Replied or Closed and use Load older messages for earlier results. Existing messages start as New. Record Replied only after sending the email from your business mailbox. Agree availability by email before confirming a session. `GRADHARBOUR_WHATSAPP_NUMBER` in `wrangler.jsonc` is the company WhatsApp number in international format (the number the old ChatGPT Sites copy showed). It shows WhatsApp links in the footer, on Contact and on the booking page. Leave it empty to hide them. Monitor the inbox and verify the operator's public contact details before full onboarding.
 
 ## Public links and signup settings
 
