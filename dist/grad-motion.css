@@ -853,7 +853,6 @@
   .gh-home .v6-copy > :nth-child(3) { animation-delay: .46s; }
   .gh-home .v6-copy > :nth-child(4) { animation-delay: .54s; }
   .gh-home .v6-copy > :nth-child(5) { animation-delay: .62s; }
-  .gh-home .v6-stat { animation: gh-home-pop .6s cubic-bezier(.2, .7, .2, 1) .75s backwards; }
 }
 /* On phones the video is not clipped by the stage, so it only fades. */
 @media (prefers-reduced-motion: no-preference) and (max-width: 720px) {
