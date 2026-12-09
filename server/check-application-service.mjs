@@ -457,9 +457,24 @@ await jsonCall('/api/application-service/deletion',{...post,data:{confirm:true}}
 assert.equal((await jsonCall('/api/application-service')).permission.mode,'withdrawn');
 assert.equal((await request('/api/application-service/export')).status,200);
 await jsonCall('/api/staff/application-service/deletion',{...post,data:{candidateId:'candidate'}},403);
+// The customer also made an email account (password, a pending code, a wrong-password count, an email session) and has a
+// Google session. Deletion removes them all, so the person cannot sign in or show as having an account. Others stay.
+{
+  const at=new Date().toISOString(), later=new Date(Date.now()+3600000).toISOString();
+  for (const email of ['candidate@example.com','other.person@example.com']) {
+    sql.prepare('INSERT INTO account_passwords (email,name,password_hash,created_at,updated_at) VALUES (?,?,?,?,?)').run(email,'Test','pbkdf2-sha256$20000$x$y',at,at);
+    sql.prepare('INSERT INTO account_password_failures (email,failures,paused_until,updated_at) VALUES (?,1,NULL,?)').run(email,at);
+    sql.prepare('INSERT INTO account_email_codes (token_hash,email,code_hash,tries,created_at,expires_at,purpose,name,password_hash) VALUES (?,?,?,0,?,?,?,?,?)').run('t-'+email,email,'c',at,later,'reset',null,'h');
+    sql.prepare('INSERT INTO account_sessions VALUES (?,?,?,?,?)').run('s-'+email,'email:'+email,email,'Test',later);
+  }
+  sql.prepare('INSERT INTO account_sessions VALUES (?,?,?,?,?)').run('s-google','candidate','candidate@example.com','Test',later);
+}
 assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'candidate'}}),{removed:true,pendingFiles:0});
 assert.equal(files.size,0);
 assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM candidates').get().n,0);
+for (const table of ['account_passwords','account_password_failures','account_email_codes','account_sessions']) {
+  assert.deepEqual(sql.prepare('SELECT email FROM '+table).all().map(row=>row.email),['other.person@example.com'],table+' keeps only the other person');
+}
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM agent_records WHERE candidate_id='candidate'").get().n,0);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_id='candidate' OR candidate_id='candidate' OR actor_email='candidate@example.com'").get().n,0);
 env.GRADHARBOUR_BOOKING_MAIL_KEY='b'.repeat(32);

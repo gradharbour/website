@@ -83,9 +83,9 @@
     if (field) field.focus();
   }
 
-  // Create account with an email that already has an account: the message gets the ways in, Log in (email accounts only;
-  // a Google account uses the Google button above) and Reset password, both with the email already filled in.
-  function taken(form, message, kind) {
+  // Create account with an email that already has an account: the message gets the ways in, Log in and Reset password,
+  // both with the email already filled in. Someone who joined with Google uses the Google button above.
+  function taken(form, message) {
     say(form, message, form.elements.email);
     const email = form.elements.email.value.trim();
     for (const step of ['sign-in', 'forgot']) panels[step].elements.email.value = email;
@@ -93,7 +93,6 @@
     const ways = document.createElement('span');
     ways.className = 'gh-login-ways';
     for (const [step, text] of [['sign-in', 'Log in'], ['forgot', 'Reset password']]) {
-      if (step === 'sign-in' && kind !== 'password') continue;
       const link = document.createElement('a');
       link.className = 'gh-login-link';
       link.href = '#' + step;
@@ -205,7 +204,7 @@
       if (!passwordOk(password.value)) { refuse(form, password.value.length > 200 ? 'Use a shorter password (200 characters at most).' : RULE, password); return; }
       setBusy(form, true);
       try { await sendCode(form, false); } catch (error) {
-        if (error.taken) taken(form, error.message, error.taken); else refuse(form, error.message, null);
+        if (error.taken) taken(form, error.message); else refuse(form, error.message, null);
       } finally { setBusy(form, false); }
     });
   }

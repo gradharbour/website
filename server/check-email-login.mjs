@@ -48,7 +48,6 @@ const TEAM = 'Team members log in with Google.';
 const EXPIRED = 'This code has expired. Ask for a new one.';
 const PILOT = 'This account has no access to the private GradHarbour pilot.';
 const TAKEN = 'This email already has a GradHarbour account. Log in, or reset your password.';
-const TAKEN_GOOGLE = 'This email already has a GradHarbour account. Continue with Google, or reset your password to log in with email.';
 const HASH = /^pbkdf2-sha256\$20000\$[\w-]{22}\$[\w-]{43}$/;
 const typed = new Set();
 
@@ -366,7 +365,7 @@ const aoifeBefore = accountOf(aoife.email);
 for (const email of [aoife.email, ' ' + aoife.email.toUpperCase() + ' ', 'new.person@example.com']) {
   response = await call('/auth/email/create', { data: { name: 'Aoife B.', email, password: 'thirdPass33' } });
   assert.equal(response.status, 409);
-  assert.deepEqual(await response.json(), { error: TAKEN, taken: 'password' });
+  assert.deepEqual(await response.json(), { error: TAKEN, taken: true });
   assert.equal(response.headers.getSetCookie().length, 0, 'no code cookie');
 }
 assert.equal(sent.length, sentBefore, 'no code email');
@@ -379,6 +378,16 @@ for (let attempt = 1; attempt <= 5; attempt++) {
 }
 assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: 'probe.next@example.com', password: 'harbour2026' }, ip: '203.0.113.77' })).status, 429);
 assert.equal(codesFor('probe.next@example.com'), 0);
+// IPv6 counts per /64: new last groups do not reset the limit, another /64 is counted on its own, and an IPv4 address
+// written the IPv6 way still counts on its own.
+for (const ip of ['2001:db8:5:6::1', '2001:0db8:0005:0006:aaaa::2', '2001:db8:5:6:ffff:1:2:3', '2001:DB8:5:6::4', '2001:db8:5:6::5']) {
+  assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: aoife.email, password: 'harbour2026' }, ip })).status, 409, ip);
+}
+assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: aoife.email, password: 'harbour2026' }, ip: '2001:db8:5:6::9' })).status, 429);
+assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: aoife.email, password: 'harbour2026' }, ip: '2001:db8:5:7::9' })).status, 409);
+for (let n = 1; n <= 5; n++) {
+  assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: aoife.email, password: 'harbour2026' }, ip: '::ffff:203.0.113.' + (100 + n) })).status, 409);
+}
 console.log('Passed Forgot password, and Create account for an email that already has an account or none.');
 
 // Five wrong codes end a code, an old code stops after 10 minutes, and a code from another browser does not work.
@@ -487,10 +496,11 @@ console.log('Passed the account forms without JavaScript.');
 // An email that already has a customer record opens that record. Someone who joins the team later must use Google, and a
 // wrong password still gets the usual answer. The private pilot lets in only invited people.
 sql.prepare('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)').run('google-123', 'Returning@Example.com', new Date().toISOString());
-// Create account says the email has an account from Google and offers no Log in; Reset password adds a password to it.
+// Create account gets the same answer as for an email account (it does not show how the person signs in); Reset password
+// adds a password to the customer record.
 response = await call('/auth/email/create', { data: { name: 'Returning Person', email: 'returning@example.com', password: 'harbour2026' } });
 assert.equal(response.status, 409);
-assert.deepEqual(await response.json(), { error: TAKEN_GOOGLE, taken: 'google' });
+assert.deepEqual(await response.json(), { error: TAKEN, taken: true });
 assert.equal(accountOf('returning@example.com'), undefined);
 assert.equal((await sessionUser(await opened(await finish(await askReset('returning@example.com', 'harbour2026'))))).id, 'google-123');
 assert.equal((await sessionUser(await opened(await signIn('returning@example.com', 'harbour2026')))).id, 'google-123');
