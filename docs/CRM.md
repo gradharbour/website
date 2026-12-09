@@ -12,7 +12,7 @@ The menu on the left opens with names or folds to icons; the choice is kept on e
 | --- | --- | --- | --- | --- |
 | Today | Numbers for the day, today's actions, who is behind, recent activity and bookings | Yes | Yes | No |
 | Pipeline | Applications across customers, with the CV each one used and its score | Yes | Yes | No |
-| Customers | Customer progress with LinkedIn links, the customer panel (jobs, CVs and scores, employer emails, weekly update) and candidate records | Yes | Yes | No |
+| Customers | Customer progress with LinkedIn links, service access (owners give and remove paid services), the customer panel (jobs, CVs and scores, employer emails, weekly update) and candidate records | Yes | Yes | No |
 | Messages | Every website form, the person sheet, reply templates; the support inbox for owners and admins | Yes | Yes | Yes |
 | Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
 | Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No |
@@ -171,3 +171,14 @@ Every Monday at 08:00 UTC (`triggers` in `wrangler.jsonc`) the website queues on
 With no sender, updates wait in the queue for up to 8 days and go out once one is added. A failed send is tried again, five tries in all, and the panel shows why it has not gone out.
 
 Migration `0024_customer_links_updates` adds `candidate_links`, `application_updates` and the bridge's columns on `service_mail`. Code: `server/customer-links.mjs`, with screens in `dist/staff-services.js`, `dist/staff-command.js` and `dist/customer-linkedin.js`. `node server/check-customer-tracking.mjs` tests the links, employer emails, the weekly email with each sender and the Monday run; docs/AGENT-LINK.md has the agent side.
+
+## Customers: paid services
+
+Owners give each customer access to the services they paid for, with the purchase date and the expiry date. Customers see the same dates in My services. Dates are Irish days, and access runs to the end of the expiry date.
+
+- **Customer panel, Paid services.** Each purchase with its dates, the days left and its status: Active, Ending soon (14 days or less), Expired or Removed. It also shows the team note and who gave, changed or removed it. Owners use **Give a service** (the service, the purchase date, and the expiry date or 1 month, 3 months, 6 months or 1 year, with an optional team note), **Change dates** (**Renew or change dates** once it has expired) and **Remove access**, which asks first. Admins see the list without the buttons.
+- **Rules.** A customer has one live purchase of each service: a second is refused until the first ends or is removed, so a renewal changes the dates. A past purchase that has already ended can be recorded at any time. The purchase date cannot be after today, and access runs for up to 3 years. Removing access keeps the record, with who removed it and when, and the customer sees it as ended that day. Every give, change and removal is in the activity log.
+- **Customers view, Service access.** Every customer's services: Active (the soonest to end first), Ending in 30 days, Expired, Removed and All, each with a count. A name opens the customer panel. The Customers table lists each customer's live services, and Today lists services ending within 7 days.
+- **What the customer sees.** My services, Your services: each active service with the purchase date, the expiry date, the days left and a bar. In the last 14 days it says so and links to Contact. Past services are folded underneath. Customers never see the team note or who gave the access.
+
+Migration `0025_service_access` adds `customer_services`. Code: `server/service-access.mjs`, with screens in `dist/staff-access.js`, `dist/staff-services.js` and `dist/customer-services.js`. `node server/check-service-access.mjs` tests the roles, the rules, the lists and the activity log.

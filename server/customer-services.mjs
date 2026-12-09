@@ -174,9 +174,10 @@ async function customerPermission(db, candidateId) {
 }
 
 async function progressFor(db, candidateId, { staff = false } = {}) {
-  const [applications, deliverables, sessions, permission] = await Promise.all([
-    customerProgress(db, candidateId, { staff }), listDeliverables(db, candidateId), customerSessions(db, candidateId), customerPermission(db, candidateId)]);
-  return { permission, applications, deliverables, sessions };
+  const [applications, deliverables, sessions, permission, services] = await Promise.all([
+    customerProgress(db, candidateId, { staff }), listDeliverables(db, candidateId), customerSessions(db, candidateId), customerPermission(db, candidateId),
+    serviceAccessFor(db, candidateId, { staff })]);
+  return { permission, applications, deliverables, sessions, services };
 }
 
 // 1-on-1 sessions use the intro-call slot engine and the same one-booking-per-slot index.
@@ -293,8 +294,10 @@ async function founderProgress(db) {
     FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN candidate_search_preferences s ON s.candidate_id = c.id
     LEFT JOIN application_permissions ap ON ap.candidate_id = c.id LEFT JOIN candidate_links l ON l.candidate_id = c.id
     ORDER BY c.created_at DESC LIMIT 200`, weekStart, now()));
+  const access = await liveAccessByCustomer(db, today);
   const rows = customers.map(({ linkedinSaved, linkedinSavedAt, linkedinGiven, ...row }) => {
     row.linkedin = linkedinSavedAt ? linkedinSaved || null : linkedinOrNull(linkedinGiven);
+    row.services = access.get(row.id) || [];
     const daysLeft = permissionDaysLeft(row.permissionEnd, today);
     const behind = [];
     if (row.weeklyGoal && row.appliedThisWeek < row.weeklyGoal) behind.push('Below weekly goal (' + row.appliedThisWeek + ' of ' + row.weeklyGoal + ')');
@@ -315,6 +318,9 @@ async function founderProgress(db) {
     ...calls.map((call) => (call.kind === 'session' ? 'Session' : 'Intro call') + ' with ' + call.name + ' at ' + introCallLabel(call.startsAt)),
     ...followUps.map((item) => 'Follow up ' + item.role + ' at ' + item.company + ' for ' + item.email),
     ...deliverables.map((item) => 'Finish ' + DELIVERABLES.get(item.service) + ' for ' + item.email),
+    // Paid services that end within a week, so the team can offer a renewal in time.
+    ...rows.flatMap((row) => row.services.filter((item) => item.daysLeft <= 7).map((item) => item.label + ' for ' + row.email
+      + (item.daysLeft === 0 ? ' ends today' : ' ends in ' + item.daysLeft + ' day' + (item.daysLeft === 1 ? '' : 's')))),
     ...(leads.total ? ['Contact ' + leads.total + ' new fit check lead' + (leads.total === 1 ? '' : 's')] : []),
   ];
   return json({ today, customers: rows, behind: rows.filter((row) => row.behind.length).length, actions });

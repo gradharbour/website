@@ -10,12 +10,12 @@ function legacyBookingAccounts(env) {
 // Operations roles. Owners come from GRADHARBOUR_OWNER_EMAIL (one email, or several separated by commas) and are never changed here.
 // The owner grants each teammate one role, stored in booking_access (the table is older than the admin role):
 //   admin    : the whole operations dashboard and every task, except team access, permanent deletion, engine switches,
-//              CRM settings and exports
+//              CRM settings, exports and giving or removing a customer's paid services (admins see them)
 //   bookings : website messages and booking enquiries, their own tasks, plus engine status
 // The role is read again on every request, so a change or removal applies to the person's next request.
 const STAFF_ROLES = ['admin', 'bookings'];
 const ROLE_CAN = {
-  owner: ['ops', 'bookings', 'service', 'audit', 'team', 'delete', 'service-control', 'settings', 'export', 'tasks', 'tasks-all'],
+  owner: ['ops', 'bookings', 'service', 'audit', 'team', 'delete', 'service-control', 'settings', 'export', 'tasks', 'tasks-all', 'service-access'],
   admin: ['ops', 'bookings', 'service', 'audit', 'tasks', 'tasks-all'],
   bookings: ['bookings', 'service', 'tasks'],
 };
@@ -39,6 +39,8 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/tasks' || pathname.startsWith('/api/staff/tasks/')) return method === 'DELETE' ? 'delete' : 'tasks';
   if (pathname === '/api/staff/projects' || pathname.startsWith('/api/staff/projects/')) return method === 'DELETE' ? 'delete' : 'tasks-all';
   if (/^\/api\/staff\/application-updates\/[^/]+$/.test(pathname)) return 'delete';
+  // A customer's paid services (service-access.mjs): the team sees them; only owners give, change or remove them.
+  if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
   return 'ops';
 }
 
@@ -402,6 +404,8 @@ async function staffRoute(request, env, url, user) {
   if (servicesResponse) return servicesResponse;
   const linksResponse = await staffLinksRoute(request, env, url, user);
   if (linksResponse) return linksResponse;
+  const accessResponse = await staffAccessRoute(request, env, url, user);
+  if (accessResponse) return accessResponse;
   const candidate = pathname.match(/^\/api\/staff\/candidates\/([^/]+)$/);
   if (candidate && method === 'GET') return staffCandidate(DB, decodePath(candidate[1]));
   if (pathname === '/api/staff/contact' && method === 'GET') return listEnquiries(DB, searchParams);

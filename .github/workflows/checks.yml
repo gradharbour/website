@@ -46,3 +46,4 @@ jobs:
           node server/check-email-login.mjs
           node server/check-google-first-login.mjs
           node server/check-customer-tracking.mjs
+          node server/check-service-access.mjs

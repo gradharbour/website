@@ -8,6 +8,7 @@
 import { api, byId, dateLabel } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
 import { showViewFor } from '/staff-views.js';
+import { accessSection, accessReady } from '/staff-access.js';
 
 const root = byId('command-centre');
 const pipelineRoot = byId('pipeline-root');
@@ -660,10 +661,11 @@ const linkedinBy = (by) => by === 'customer' ? 'added by the customer' : by === 
 // customer's own Profile show the same link.
 function linkedinValue(id, link) {
   const value = el('b', { class: 'd-li' });
-  const paint = () => value.replaceChildren(
+  // replaceChildren writes a null as the text "null", so leave out the "added by" part when nobody added the link.
+  const paint = () => value.replaceChildren(...[
     link.url ? el('a', { class: 'd-link', href: link.url, target: '_blank', rel: 'noopener noreferrer', text: link.url.replace(/^https:\/\/www\./, '') }) : el('span', { text: 'Not added' }),
     link.by ? el('span', { class: 'd-sub', text: ' · ' + linkedinBy(link.by) }) : null, ' ',
-    el('button', { class: 'd-linkish', type: 'button', text: link.url ? 'Edit' : 'Add', onclick: edit }));
+    el('button', { class: 'd-linkish', type: 'button', text: link.url ? 'Edit' : 'Add', onclick: edit })].filter((kid) => kid != null));
   function edit() {
     const input = el('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', value: link.url || '', placeholder: 'linkedin.com/in/…', maxlength: '300', 'aria-label': 'LinkedIn profile link' });
     const save = el('button', { class: 'button primary compact', type: 'submit', text: 'Save' });
@@ -782,9 +784,9 @@ async function drill(id, email) {
     el('span', { class: 'd-skel is-block' }));
   panel.hidden = false; scrim.hidden = false; panel.focus();
   try {
-    const [detail, linkedin, weekly] = await Promise.all([api(personPath(id, 'progress')),
+    const [detail, linkedin, weekly, access] = await Promise.all([api(personPath(id, 'progress')),
       api(personPath(id, 'linkedin')).then((result) => result.linkedin).catch(() => ({ url: null, by: null })),
-      api(personPath(id, 'weekly-email')).catch(() => null)]);
+      api(personPath(id, 'weekly-email')).catch(() => null), api(personPath(id, 'services')).catch(() => null), accessReady]);
     const row = data.progress?.customers.find((item) => item.id === id);
     const [mode, modeTone] = MODE[row?.serviceMode] || ['Service off', 'muted'];
     const results = row ? [row.appliedTotal + ' applied', row.interviews ? row.interviews + ' interview' + (row.interviews === 1 ? '' : 's') : '',
@@ -812,6 +814,8 @@ async function drill(id, email) {
       el('section', {}, el('div', { class: 'd-actions' },
         el('button', { class: 'button secondary compact', type: 'button', text: 'Show their applications', onclick: () => { closeDrill(); setFilters({ customer: id }, true); } }),
         el('a', { class: 'button secondary compact', href: 'mailto:' + email, text: 'Email' }))),
+      // Paid services with the purchase and expiry dates; owners give, change and remove access here (staff-access.js).
+      access ? accessSection(id, access.services, access.catalogue) : null,
       el('section', {}, el('h3', { text: 'Deliverables' }), el('ul', { class: 'd-rows' }, detail.deliverables.map((item) => deliverableRow(id, item)))),
       el('section', {}, el('h3', { text: 'Applications and timeline' }), detail.applications.length ? el('ul', { class: 'd-rows' }, detail.applications.map((item) => el('li', {},
         el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.role }), el('p', { class: 'd-company' }, el('span', { text: item.company }), scoreChip(item.atsScore, item.atsKind))),
