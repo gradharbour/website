@@ -146,7 +146,7 @@ async function accountOpenSession(request,env,user,method) {
     stmt(env.DB,'DELETE FROM account_sessions WHERE expires_at<=? OR token_hash=?',now(),previous ? await serviceHex(jobEncoder.encode(previous)) : ''),
     stmt(env.DB,'INSERT INTO account_sessions VALUES (?,?,?,?,?)',await serviceHex(jobEncoder.encode(session)),user.id,user.email,user.name,serviceFuture(ACCOUNT_SESSION_MINUTES)),
   ]);
-  await trackSignIn(env,await canonicalUser(env,accountIdentity(env,user.id,user.email,user.name)),method);
+  await trackSignIn(env,await canonicalUser(env,accountIdentity(env,user.id,user.email,user.name)),method,'Signed in',request);
   return accountCookie(ACCOUNT_SESSION_COOKIE,session,ACCOUNT_SESSION_MINUTES*60);
 }
 
@@ -157,7 +157,7 @@ async function accountAuthRoute(request,env,url) {
     if (request.method!=='POST') fail(405,'Use POST to sign out.');
     checkOrigin(request);
     if (!usesDirectAccountSignIn(env)) {
-      await trackSignIn(env,await canonicalUser(env,getUser(request,env)),'platform','Signed out');
+      await trackSignIn(env,await canonicalUser(env,getUser(request,env)),'platform','Signed out',request);
       return accountRedirect('/signout-with-chatgpt?return_to='+encodeURIComponent('/?signed_out=1'));
     }
     const session=accountCookieToken(request,ACCOUNT_SESSION_COOKIE);
@@ -165,7 +165,7 @@ async function accountAuthRoute(request,env,url) {
       const [ended]=await batch(env.DB,[stmt(env.DB,'DELETE FROM account_sessions WHERE token_hash=? RETURNING account_id,email,name',await serviceHex(jobEncoder.encode(session)))]);
       const row=ended.results?.[0];
       if (row) await trackSignIn(env,await canonicalUser(env,accountIdentity(env,row.account_id,row.email,row.name)),
-        row.account_id.startsWith('email:') ? 'email' : 'google','Signed out');
+        row.account_id.startsWith('email:') ? 'email' : 'google','Signed out',request);
     }
     const signedOut=accountRedirect('/?signed_out=1',[accountCookie(ACCOUNT_SESSION_COOKIE,'',0),accountCookie(ACCOUNT_STATE_COOKIE,'',0)]);
     // The browser also drops every cookie and file it keeps for this site. The theme and fit-check answers stay (storage).

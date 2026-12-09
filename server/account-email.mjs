@@ -237,6 +237,9 @@ async function accountEmailStart(request,env,settings,purpose,asJson) {
     console.warn('Account code email failed',{reason:error?.name==='TimeoutError' ? 'timeout' : String(error?.message||'error').slice(0,80)});
     fail(503,'We could not send the email just now. Try again, or continue with Google.');
   }
+  // On the person's file: a reset code sent for an existing account. A code for a new account waits until the account
+  // exists ("Account created with email and password"), so an email typed by someone who never finishes is not kept.
+  if (purpose==='reset' && await accountEmailTaken(env,email)) await trackAccountEvent(env,request,email,'Password reset code emailed');
   return accountEmailReply(asJson,{sent:true,email,minutes:ACCOUNT_EMAIL_MINUTES},
     [accountCookie(ACCOUNT_EMAIL_COOKIE,token,ACCOUNT_EMAIL_MINUTES*60)],'/login#code');
 }
@@ -248,30 +251,41 @@ async function accountEmailFinish(request,env,url,settings,asJson) {
   const token=accountCookieToken(request,ACCOUNT_EMAIL_COOKIE);
   if (!token) fail(400,ACCOUNT_EMAIL_EXPIRED);
   const tokenHash=await serviceHex(jobEncoder.encode(token));
-  const row=await stmt(env.DB,'SELECT email,code_hash,tries FROM account_email_codes WHERE token_hash=? AND expires_at>?',tokenHash,now()).first();
+  const row=await stmt(env.DB,'SELECT email,code_hash,tries,purpose FROM account_email_codes WHERE token_hash=? AND expires_at>?',tokenHash,now()).first();
   if (!row || row.tries>=ACCOUNT_EMAIL_TRIES) fail(400,ACCOUNT_EMAIL_EXPIRED);
   const code=String(data.code??'').replace(/\s+/g,'');
   if (!/^\d{6}$/.test(code)) fail(422,'Enter the 6-digit code from the email.');
   if (!accountEmailSame(await accountEmailCodeHash(settings.key,token,code),row.code_hash)) {
     const [counted]=await batch(env.DB,[stmt(env.DB,'UPDATE account_email_codes SET tries=tries+1 WHERE token_hash=? RETURNING tries',tokenHash)]);
-    if ((counted.results?.[0]?.tries ?? ACCOUNT_EMAIL_TRIES)>=ACCOUNT_EMAIL_TRIES) fail(429,'Too many wrong codes. Ask for a new one.');
+    if ((counted.results?.[0]?.tries ?? ACCOUNT_EMAIL_TRIES)>=ACCOUNT_EMAIL_TRIES) {
+      if (await accountEmailTaken(env,row.email)) {
+        await trackAccountEvent(env,request,row.email,'Emailed code locked after wrong tries',{details:{purpose:row.purpose==='reset' ? 'reset' : 'create',tries:ACCOUNT_EMAIL_TRIES}});
+      }
+      fail(429,'Too many wrong codes. Ask for a new one.');
+    }
     fail(400,'That code is not right. Check the email and try again.');
   }
   // One use only: of two requests with the right code, only the one that deletes the row goes on.
-  const [used]=await batch(env.DB,[stmt(env.DB,'DELETE FROM account_email_codes WHERE token_hash=? AND tries<? AND expires_at>? RETURNING email,name,password_hash',
+  const [used]=await batch(env.DB,[stmt(env.DB,'DELETE FROM account_email_codes WHERE token_hash=? AND tries<? AND expires_at>? RETURNING email,name,password_hash,purpose',
     tokenHash,ACCOUNT_EMAIL_TRIES,now())]);
   const pending=used.results?.[0];
   if (!pending?.password_hash) fail(400,ACCOUNT_EMAIL_EXPIRED);
   const user=await accountEmailIdentity(env,pending.email);
   await accountTeamOrClosed(env,user);
   const at=now();
-  const [saved]=await batch(env.DB,[
+  const hadPassword=await stmt(env.DB,'SELECT 1 AS found FROM account_passwords WHERE email=?',pending.email).first();
+  const [saved,,ended]=await batch(env.DB,[
     stmt(env.DB,`INSERT INTO account_passwords (email,name,password_hash,created_at,updated_at) VALUES (?,?,?,?,?)
       ON CONFLICT(email) DO UPDATE SET name=COALESCE(excluded.name,account_passwords.name),password_hash=excluded.password_hash,updated_at=excluded.updated_at
       RETURNING name`,pending.email,pending.name,pending.password_hash,at,at),
     stmt(env.DB,'DELETE FROM account_password_failures WHERE email=?',pending.email),
-    stmt(env.DB,'DELETE FROM account_sessions WHERE account_id=?',user.id),
+    stmt(env.DB,'DELETE FROM account_sessions WHERE account_id=? RETURNING expires_at',user.id),
   ]);
+  // On the person's file before the sign-in row: a new account, or a password changed (or added to a Google account)
+  // with the emailed code, with how many other email sign-ins that ended.
+  await trackAccountEvent(env,request,pending.email,pending.purpose!=='reset' ? 'Account created with email and password'
+    : hadPassword ? 'Password changed with emailed code' : 'Password added with emailed code',
+  {signedIn:true,details:pending.purpose==='reset' ? {signedOutSessions:ended.results?.length||0} : null});
   const session=await accountOpenSession(request,env,{...user,name:saved.results?.[0]?.name||pending.email},'email');
   const destination=ACCOUNT_DESTINATIONS.customer;
   return accountEmailReply(asJson,{signedIn:true,redirect:destination},[accountCookie(ACCOUNT_EMAIL_COOKIE,'',0),session],url.origin+destination);
@@ -301,6 +315,12 @@ async function accountPasswordSignIn(request,env,url,settings,asJson) {
         RETURNING paused_until`,email,at,ACCOUNT_PASSWORD_PAUSE_AFTER,ACCOUNT_PASSWORD_PAUSE_AFTER,serviceFuture(ACCOUNT_PASSWORD_PAUSE_MINUTES)),
     ]);
     const until=counted.results?.[0]?.paused_until;
+    // Only an existing account's file gets the wrong password (whether an email has an account already shows at Create
+    // account); an email with no account is not kept.
+    if (account) {
+      await trackAccountEvent(env,request,email,'Wrong password entered');
+      if (until && until>at) await trackAccountEvent(env,request,email,'Sign-in paused after wrong passwords',{details:{minutes:ACCOUNT_PASSWORD_PAUSE_MINUTES}});
+    }
     if (until && until>at) fail(429,ACCOUNT_PASSWORD_PAUSE);
     fail(401,ACCOUNT_PASSWORD_WRONG);
   }
