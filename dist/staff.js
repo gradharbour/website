@@ -4,6 +4,7 @@
 import '/staff-views.js';
 import '/staff-agents.js';
 import '/staff-crm.js';
+import '/staff-contacts.js';
 import '/staff-tasks.js';
 import '/staff-settings.js';
 import '/staff-canvas.js';
