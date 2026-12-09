@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,10 +24,10 @@ const mime = new Map([
   ['.webmanifest', 'application/manifest+json; charset=utf-8'],
   ['.zip', 'application/zip'],
 ]);
-// One place for the public origin used in canonical, OG, sitemap, robots and llms.txt.
-// TODO (company): set GRADHARBOUR_SITE_ORIGIN to the purchased GradHarbour domain before launch.
-const LEGACY_ORIGIN = 'https://hirebridge-ireland.akshaykumardbs1.chatgpt.site';
-const SITE_ORIGIN = (option('site-origin') || process.env.GRADHARBOUR_SITE_ORIGIN || LEGACY_ORIGIN).replace(/\/+$/, '');
+// One place for the public origin used in canonical, OG, sitemap, robots and llms.txt. The pages are written with the
+// live address; a build for another address (a test copy) swaps it for --site-origin or GRADHARBOUR_SITE_ORIGIN.
+const HOME_ORIGIN = 'https://gradharbour.com';
+const SITE_ORIGIN = (option('site-origin') || process.env.GRADHARBOUR_SITE_ORIGIN || HOME_ORIGIN).replace(/\/+$/, '');
 const EXTERNAL_MIN_BYTES = 100 * 1024;
 const externalFolder = option('external-assets') && resolve(option('external-assets'));
 if (externalFolder) {
@@ -42,7 +43,7 @@ for (const file of (await readdir(output, { withFileTypes: true })).sort((a, b) 
   const bytes = await readFile(new URL(file.name, output));
   const binary = (type.startsWith('image/') && type !== 'image/svg+xml' || type === 'video/mp4') || type === 'application/zip';
   let content = bytes.toString(binary ? 'base64' : 'utf8');
-  if (!binary && SITE_ORIGIN !== LEGACY_ORIGIN) content = content.split(LEGACY_ORIGIN).join(SITE_ORIGIN);
+  if (!binary && SITE_ORIGIN !== HOME_ORIGIN) content = content.split(HOME_ORIGIN).join(SITE_ORIGIN);
   if (externalFolder && type !== mime.get('.html') && (binary || bytes.length >= EXTERNAL_MIN_BYTES)) {
     await writeFile(join(externalFolder, file.name), binary ? bytes : content);
     assets.push([`/${file.name}`, { type, external: true }]);
@@ -55,8 +56,20 @@ if (!assets.some(([path]) => path === '/index.html')) throw new Error('Missing s
 // Keep the source separated by purpose, with one self-contained deploy entry.
 const modules = ['common', 'candidates', 'tracking', 'search-preferences', 'support-history', 'cvs', 'public', 'funnel', 'staff', 'mail', 'application-service', 'application-jobs', 'application-admin', 'job-mailbox', 'job-messages', 'job-updates', 'public-job-sources', 'pilot-operations', 'pilot-availability', 'pilot-identity', 'pilot-controlled', 'pilot-notices', 'account-auth', 'account-email', 'stage-access', 'security', 'customer-services', 'customer-links', 'funnel-growth', 'form-details', 'crm', 'crm-booking', 'crm-export', 'crm-tasks', 'agents', 'activity', 'worker'];
 const source = await Promise.all(modules.map((name) => readFile(new URL(`./${name}.mjs`, import.meta.url), 'utf8')));
+// The commit this build comes from, served at /api/version (docs/RELEASE.md). dirty: tracked files had changes that were
+// not committed, so the site would not match any commit. Both are null where git is not available.
+const git = (...args) => {
+  try {
+    return execFileSync('git', args, { cwd: fileURLToPath(new URL('../', import.meta.url)), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
+};
+const commit = git('rev-parse', 'HEAD');
+const build = /^[0-9a-f]{40}$/.test(commit) ? { commit, dirty: git('status', '--porcelain', '--untracked-files=no') !== '' } : { commit: null, dirty: null };
 await mkdir(new URL('server/', output), { recursive: true });
 await writeFile(new URL('server/index.js', output), [
+  `const SITE_BUILD = Object.freeze(${JSON.stringify(build)});\n`,
   ...source,
   `export default createWorker(new Map(${JSON.stringify(assets)}));\n`,
 ].join('\n'));

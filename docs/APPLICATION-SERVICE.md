@@ -9,8 +9,8 @@ Application data export is a JSON record. Original and tailored documents are av
 ## Connect a dedicated Gmail mailbox
 
 Enable Gmail API in a GradHarbour-owned Google Cloud project. Create a Web OAuth client, set the exact published callback to
-`https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/api/application-service/mailbox/callback` and add a controlled test mailbox.
-Set Sites runtime secrets GRADHARBOUR_GOOGLE_CLIENT_ID, GRADHARBOUR_GOOGLE_CLIENT_SECRET and GRADHARBOUR_JOB_MAILBOX_KEY
+`https://gradharbour.com/api/application-service/mailbox/callback` and add a controlled test mailbox.
+Set the host secrets GRADHARBOUR_GOOGLE_CLIENT_ID, GRADHARBOUR_GOOGLE_CLIENT_SECRET and GRADHARBOUR_JOB_MAILBOX_KEY
 (the last is a stable random encryption secret of at least 32 characters). Complete Google's consent and verification requirements before letting customers connect.
 The site requests gmail.send and gmail.readonly. It reads only tracked application threads or searches Sent for an exact message ID when delivery is uncertain.
 Refresh tokens are encrypted at rest and removed from the local grant on disconnect. Employer-sent Gmail updates need a tracked thread, the employer-listed recipient

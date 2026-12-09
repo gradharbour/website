@@ -21,7 +21,7 @@ Publish an approved `main` commit:
 1. `npx wrangler login` (once per computer, as gradharbour@gmail.com).
 2. If the release adds a migration, export the database first and keep the file outside the repository: `npx wrangler d1 export gradharbour --remote --output=../gradharbour-backup.sql`
 3. `npx wrangler d1 migrations apply gradharbour --remote`
-4. `npx wrangler deploy`
+4. From a clean copy of that commit: `npx wrangler deploy --message "main <short commit>"`. Then check https://gradharbour.com/api/version (`docs/RELEASE.md`, "How an approved change goes live").
 
 Secrets, set once with `npx wrangler secret put <NAME>`:
 

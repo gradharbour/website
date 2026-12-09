@@ -11,12 +11,12 @@
 
 ## Key pages
 
-- [Home](https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/): what GradHarbour does and how it works
-- [Services](https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/services): what each service includes
-- [Fit check](https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/fit-check): a few short questions that suggest the right service
-- [Book a free intro call](https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/book-call): Monday to Friday, 10:00 to 18:00 Irish time
-- [Dashboard tour](https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/dashboard-tour): what customers see, with example data
-- [Questions](https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/faq): answers on cost, refunds, data, visas and approvals
-- [Data and privacy](https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/data-privacy): what is stored, who sees it, how long, how to delete it
-- [About](https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/about): how the team works
-- [Contact](https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/contact)
+- [Home](https://gradharbour.com/): what GradHarbour does and how it works
+- [Services](https://gradharbour.com/services): what each service includes
+- [Fit check](https://gradharbour.com/fit-check): a few short questions that suggest the right service
+- [Book a free intro call](https://gradharbour.com/book-call): Monday to Friday, 10:00 to 18:00 Irish time
+- [Dashboard tour](https://gradharbour.com/dashboard-tour): what customers see, with example data
+- [Questions](https://gradharbour.com/faq): answers on cost, refunds, data, visas and approvals
+- [Data and privacy](https://gradharbour.com/data-privacy): what is stored, who sees it, how long, how to delete it
+- [About](https://gradharbour.com/about): how the team works
+- [Contact](https://gradharbour.com/contact)

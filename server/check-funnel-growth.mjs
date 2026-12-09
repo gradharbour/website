@@ -251,6 +251,23 @@ const bookScript = await page('book-call.js');
 assert.match(bookPage, /id="call-soonest"/);
 assert.match(bookScript, /flatMap\(\(day\) => day\.slots\)\.slice\(0, 3\)/);
 assert.match(bookScript, /'https:\/\/wa\.me\/' \+ whatsapp/);
+assert.match(bookScript, /window\.GH_SITE_INFO/, 'the booking page uses the same WhatsApp number as the footer');
+assert.match(bookPage, /<li>Closed on Irish public holidays<\/li>/);
+// The example stats card left the homepage hero (9 Dec 2026); examples stay in the dashboard tour.
+assert.doesNotMatch(index, /roles to approve|v6-stat/);
+// The CV checker says its 40-word minimum next to the box, before anyone presses Check.
+assert.match(index, /id="cv-paste-hint">At least 40 words\./);
+assert.match(index, /aria-describedby="cv-paste-hint cv-paste-count"/);
+// The running count uses the same rule as the check itself: words of two letters or more (\p{L}, any alphabet).
+const previewScript = await page('preview.js');
+assert.equal(previewScript.split('.match(/[\\p{L}]{2,}/gu)').length - 1, 2, 'the check and the running count use one word rule');
+assert.doesNotMatch(previewScript, /\[p\{L\}\]/, 'a lost backslash would count no words at all');
+// Fit check: one date or the tick box is needed, and the step says so before Continue.
+const fitPage = await page('fit-check.html');
+assert.match(fitPage, /id="fit-dates-help">Give at least one date, or tick the box/);
+assert.doesNotMatch(fitPage.slice(fitPage.indexOf('data-step="1"'), fitPage.indexOf('data-step="2"')), /\(optional\)/);
+// Pages name the live address, so a build without --site-origin is the live one.
+for (const name of ['index.html', 'sitemap.xml', 'robots.txt', 'llms.txt']) assert.doesNotMatch(await page(name), /chatgpt\.site/, name);
 assert.match(bookPage, /Before the call[\s\S]*On the call[\s\S]*href="\/services#ninety-days"/);
 assert.match(await page('services.html'), /id="ninety-days"/);
 for (const question of ['How much does it cost?', 'Can I cancel, and do you give refunds?', 'Is GradHarbour a real company I can trust?', 'What do you do with my data?', 'Do I approve each application?']) {
@@ -311,11 +328,14 @@ for (const name of ['index.html', 'about.html', 'services.html', 'fit-check.html
   assert.match(html, /<meta property="og:image" content="https:\/\/[^"]+\/og-image\.png">/, name);
   assert.match(html, /<meta name="twitter:card" content="summary_large_image">/, name);
   assert.match(html, /<link rel="manifest" href="\/site\.webmanifest">/, name);
-  // Slim footer: one Privacy link, two link groups, no duplicate CTAs.
+  // Footer (9 Dec 2026): three groups, Explore, Legal and Contact, with the full page names. WhatsApp shows only when a
+  // number is set (public-settings.js).
   const footer = /<footer class="footer gh-footer v3-footer">([\s\S]*?)<\/footer>/.exec(html)?.[1] || '';
-  assert.match(footer, /href="\/data-privacy">Privacy<\/a>/, name + ' footer privacy link');
-  assert.equal([...footer.matchAll(/<h2>/g)].length, 2, name + ' footer groups');
-  assert.doesNotMatch(footer, /About us|Free intro call|Privacy notice/, name + ' footer extras');
+  assert.deepEqual([...footer.matchAll(/<h2>([^<]+)<\/h2>/g)].map((match) => match[1]), ['Explore', 'Legal', 'Contact'], name + ' footer groups');
+  for (const link of ['href="/privacy">Privacy Notice<', 'href="/data-privacy">Data and Privacy<', 'href="/terms">Terms of Service<',
+    'href="/refunds">Refunds and Cancellation<', 'href="mailto:gradharbour@gmail.com">', 'href="/contact">Contact form<']) assert.ok(footer.includes(link), name + ' footer ' + link);
+  assert.match(footer, /<a class="gh-whatsapp" href="\/contact" data-public-whatsapp hidden /, name + ' footer WhatsApp waits for a number');
+  assert.doesNotMatch(footer, /About us|Free intro call|v3-foot-contact/, name + ' footer extras');
   assert.doesNotMatch(html, /href="\/dashboard(?:\.html)?"/, name + ' shows a dashboard link to logged-out visitors');
   assert.equal([...html.matchAll(/<title>/g)].length, 1, name);
 }
