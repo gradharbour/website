@@ -721,7 +721,6 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 .gh-v3 .gh-login-input { width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--control-line); border-radius: 14px; background: rgb(255 255 255 / .9); color: var(--ink); font: inherit; font-size: 16px; }
 .gh-v3 .gh-login-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .gh-v3 .gh-login-digits { padding-left: calc(14px + .35em); text-align: center; font-size: 22px; font-weight: 650; letter-spacing: .35em; font-variant-numeric: tabular-nums; }
-.gh-v3 .gh-login-digits::placeholder { color: var(--muted); opacity: .45; }
 :root[data-theme="dark"] .gh-v3 .gh-login-input { border-color: rgb(255 255 255 / .2); background: rgb(255 255 255 / .07); }
 .gh-v3 .gh-login-go { position: relative; overflow: hidden; width: 100%; justify-content: center; gap: 8px; min-height: 48px; border-radius: 999px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .25), 0 12px 26px -14px rgb(15 77 68 / .8); }
 .gh-v3 .gh-login-go::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / .35) 50%, transparent 70%); transform: translateX(-120%); }

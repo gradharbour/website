@@ -90,7 +90,7 @@
         <div class="gh-login-views" data-login-views>
           <form id="sign-in" class="gh-login-panel" method="post" action="/auth/email/sign-in" data-login-panel="sign-in" novalidate>
             <label class="gh-login-label" for="signin-email">Email</label>
-            <input class="gh-login-input" id="signin-email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="254" placeholder="you@example.com" required>
+            <input class="gh-login-input" id="signin-email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="254" required>
             <label class="gh-login-label" for="signin-password">Password</label>
             <div class="gh-login-secret"><input class="gh-login-input" id="signin-password" name="password" type="password" autocomplete="current-password" maxlength="200" required><button class="gh-login-eye" type="button" aria-label="Show password" aria-pressed="false" data-reveal hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path class="gh-eye-slash" d="M4 4l16 16"/></svg></button></div>
             <a class="gh-login-link gh-login-forgot" href="#forgot" data-login-go="forgot">Forgot password?</a>
@@ -98,10 +98,10 @@
             <p class="gh-login-error" role="alert" data-login-error hidden></p>
           </form>
           <form id="create" class="gh-login-panel" method="post" action="/auth/email/create" data-login-panel="create" novalidate>
-            <label class="gh-login-label" for="create-name">Your name</label>
+            <label class="gh-login-label" for="create-name">Name</label>
             <input class="gh-login-input" id="create-name" name="name" type="text" autocomplete="name" autocapitalize="words" maxlength="80" required>
             <label class="gh-login-label" for="create-email">Email</label>
-            <input class="gh-login-input" id="create-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" placeholder="you@example.com" required>
+            <input class="gh-login-input" id="create-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" required>
             <label class="gh-login-label" for="create-password">Password</label>
             <div class="gh-login-secret"><input class="gh-login-input" id="create-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" aria-describedby="create-rule" required><button class="gh-login-eye" type="button" aria-label="Show password" aria-pressed="false" data-reveal hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path class="gh-eye-slash" d="M4 4l16 16"/></svg></button></div>
             <p class="gh-login-rule" id="create-rule"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M5.2 8.3l1.9 1.9 3.8-4.1"/></svg><span>At least 8 characters, with a letter and a number.</span></p>
@@ -112,7 +112,7 @@
           <form id="forgot" class="gh-login-panel" method="post" action="/auth/email/reset" data-login-panel="forgot" novalidate>
             <p class="gh-login-sub gh-login-intro">Enter your email and a new password. We'll email you a code to make sure it's you.</p>
             <label class="gh-login-label" for="forgot-email">Email</label>
-            <input class="gh-login-input" id="forgot-email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="254" placeholder="you@example.com" required>
+            <input class="gh-login-input" id="forgot-email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="254" required>
             <label class="gh-login-label" for="forgot-password">New password</label>
             <div class="gh-login-secret"><input class="gh-login-input" id="forgot-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" aria-describedby="forgot-rule" required><button class="gh-login-eye" type="button" aria-label="Show password" aria-pressed="false" data-reveal hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path class="gh-eye-slash" d="M4 4l16 16"/></svg></button></div>
             <p class="gh-login-rule" id="forgot-rule"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M5.2 8.3l1.9 1.9 3.8-4.1"/></svg><span>At least 8 characters, with a letter and a number.</span></p>
@@ -124,7 +124,7 @@
           <form id="code" class="gh-login-panel" method="post" action="/auth/email/finish" data-login-panel="code" novalidate>
             <p class="gh-login-sub gh-login-intro" data-code-note>We emailed you a 6-digit code. It works for 10 minutes.</p>
             <label class="gh-login-label" for="login-code">6-digit code</label>
-            <input class="gh-login-input gh-login-digits" id="login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="123456" required>
+            <input class="gh-login-input gh-login-digits" id="login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required>
             <button class="button primary gh-login-go" type="submit">Confirm</button>
             <p class="gh-login-error" role="alert" data-login-error hidden></p>
             <p class="gh-login-links"><button class="gh-login-link" type="button" data-resend hidden>Send a new code</button><a class="gh-login-link" href="#create" data-other-email>Use another email</a></p>

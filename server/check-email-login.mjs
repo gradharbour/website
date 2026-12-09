@@ -149,6 +149,7 @@ assert.match(html, /Your first log-in creates your account\./);
 assert.equal((html.match(/<a href="\/login" data-account-link>Log in<\/a>/g) || []).length, 3, 'menu, mobile menu and footer say Log in');
 assert.doesNotMatch(html, />[^<]*\b(?:Sign in|Sign up|sign-in)\b[^<]*</i);
 assert.doesNotMatch(html, /gh-login-hint/, 'Google only: the line above the button already says it');
+assert.doesNotMatch(html, /placeholder=/, 'no example inside any box');
 assert.match(html, /<meta name="description" content="Log in to follow every job GradHarbour applies to for you\. New here\? Google creates your account\.">/);
 assert.doesNotMatch(html, /data-login-views|data-login-switch|id="sign-in"|id="code"|email-sign-in/);
 const anyStep = { name: 'Some One', email: 'someone@example.com', password: 'harbour2026', code: '123456' };
@@ -193,6 +194,11 @@ for (const part of ['data-login-go="sign-in">Log in</a>', 'type="submit">Log in<
   assert(html.includes(part), 'the log-in page has ' + part);
 }
 assert.doesNotMatch(html, />[^<]*\b(?:Sign in|Sign up|sign-in)\b[^<]*</i);
+// No example inside the boxes (Deepak, 9 Dec 2026): each box has only its label, Name, Email, Password.
+assert.doesNotMatch(html, /placeholder=/);
+for (const label of ['for="create-name">Name<', 'for="signin-email">Email<', 'for="create-email">Email<', 'for="forgot-email">Email<']) {
+  assert(html.includes(label), 'the log-in page has the label ' + label);
+}
 const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
 assert.equal(new Set(ids).size, ids.length, 'every id on the log-in page is unique');
 for (const [, target] of html.matchAll(/\s(?:for|aria-describedby)="([^"]+)"/g)) assert(ids.includes(target), target + ' points at an element');
