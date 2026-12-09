@@ -99,6 +99,7 @@ async function crmExportSheets(db, { start = null, end = null, includeSpam = fal
       ['Score before', 'number'], ['Score after', 'number'], ['Note'], ['File link'], ['Updated by']]),
     rows: deliverables.map((row) => [row.updatedAt, row.name, row.email, DELIVERABLES.get(row.service) || row.service,
       CRM_DELIVERABLE_STATUS.get(row.status) || row.status, row.scoreBefore, row.score, row.note, row.fileUrl, row.updatedBy].map(crmCell)) },
+    ...await recExportSheets(db, { start, end }),
   ];
 }
 

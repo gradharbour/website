@@ -183,6 +183,13 @@
       "when": 1798128000000,
       "tag": "0025_service_access",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1798214400000,
+      "tag": "0026_crm_records",
+      "breakpoints": true
     }
   ]
 }

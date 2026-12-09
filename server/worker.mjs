@@ -62,6 +62,8 @@ async function api(request, env, url) {
   if (['/api/booking-mail/claim','/api/booking-mail/sent','/api/booking-mail/pilot-claim','/api/booking-mail/pilot-sent'].includes(pathname)) return bookingMailRoute(request,env,url);
   // The company Gmail bridge (docs/crm-bridge.gs) signs each call with GRADHARBOUR_BRIDGE_KEY.
   if (pathname.startsWith('/api/bridge/')) return crmBridgeRoute(request, env, url);
+  // A scraper or other GradHarbour tool sends prospects to Contacts with GRADHARBOUR_FEED_KEY (crm-records.mjs).
+  if (pathname.startsWith('/api/feed/')) return recFeedRoute(request, env, url);
   // Website forms: each accepted submission gets an activity row (no form content is copied into the log).
   const visitor = async (pending) => {
     const response = await pending;

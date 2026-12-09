@@ -904,7 +904,8 @@ console.log('Passed the person timeline, reply templates, leads by channel and t
 const exported = await call('/api/staff/crm/export', { headers: owner });
 assert.equal(exported.timeZone, 'Europe/Dublin');
 assert.deepEqual(exported.sheets.map((sheet) => sheet.name), ['Contact messages', 'Session requests', 'Fit checks', 'CV checks', 'Intro calls',
-  '1-on-1 sessions', 'Tasks', 'Applications', 'Service deliverables']);
+  '1-on-1 sessions', 'Tasks', 'Applications', 'Service deliverables',
+  'People', 'Companies', 'Deals']);
 for (const sheet of exported.sheets) assert(sheet.rows.every((row) => row.length === sheet.columns.length), sheet.name);
 const contactSheet = exported.sheets[0];
 assert.deepEqual(contactSheet.columns[0], { label: 'Received', type: 'datetime' });
@@ -1020,7 +1021,7 @@ console.log('Passed the Excel workbook and CSV files: Irish dates, escaping, no 
 {
   const dist = new URL('../dist/', import.meta.url);
   const page = await readFile(new URL('staff.html', dist), 'utf8');
-  for (const file of ['staff.js', 'staff-crm.js', 'staff-tasks.js', 'staff-settings.js', 'staff-crm-kit.js', 'staff-export.js']) {
+  for (const file of ['staff.js', 'staff-crm.js', 'staff-contacts.js', 'staff-tasks.js', 'staff-settings.js', 'staff-crm-kit.js', 'staff-export.js']) {
     const code = await readFile(new URL(file, dist), 'utf8');
     for (const [, id] of code.matchAll(/byId\('([a-z0-9-]+)'\)/g)) assert(page.includes(`id="${id}"`), `${file} looks up #${id}, which staff.html does not have`);
     for (const [, names, from] of code.matchAll(/import\s*\{([^}]+)\}\s*from\s*'\.?\/([a-z0-9-]+\.js)'/g)) {

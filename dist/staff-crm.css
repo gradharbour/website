@@ -212,3 +212,197 @@ body.staff-page #utm-link { flex: 1 1 260px; font: 13px/1.4 ui-monospace, SFMono
   body.staff-page .crm-cards { transition: none; }
   body.staff-page .crm-board { scroll-snap-type: none; }
 }
+
+/* ---------- Contacts (staff-contacts.js, docs/CRM.md "Contacts") ---------- */
+/* People in segments, companies, deals and imports. One colour per segment, from the same status tokens. */
+body.staff-page #contacts.is-active { grid-template-columns: minmax(0, 1fr); }
+body.staff-page [data-segment="customers"] { --ct-tone: var(--d-good); }
+body.staff-page [data-segment="past"] { --ct-tone: var(--d-ink-2); }
+body.staff-page [data-segment="leads"] { --ct-tone: var(--d-warn); }
+body.staff-page [data-segment="prospects"] { --ct-tone: var(--d-info); }
+body.staff-page [data-segment="employers"] { --ct-tone: var(--action); }
+body.staff-page [data-segment="other"] { --ct-tone: transparent; }
+body.staff-page .ct-head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 10px 16px; }
+body.staff-page .ct-head > div:first-child { flex: 1 1 320px; min-width: 0; }
+body.staff-page .customer-content .ct-head p { max-width: 72ch; margin: 4px 0 0; color: var(--d-ink-2); font-size: 14px; }
+body.staff-page .ct-head .portal-actions { margin: 0; }
+body.staff-page .ct-objects { margin: 14px 0 10px; }
+body.staff-page :is(.ct-body, .ct-people-view, .ct-company-view, .ct-imports) { display: grid; gap: 10px; min-width: 0; }
+body.staff-page :is(.ct-people-view, .ct-company-view, .ct-body) > :is(.crm-toolbar, .crm-counts, .portal-actions) { margin: 0; }
+/* Forms sit on their card or sheet: no second background behind the boxes. */
+body.staff-page :is(.ct-grid, .ct-bulk-form, .ct-import, .ct-toolbar) { background: none; }
+
+/* Segment counts: one sideways row of buttons, each a count with its name. */
+body.staff-page .ct-segments { display: flex; gap: 8px; margin: 0; padding: 0 0 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+body.staff-page .ct-seg {
+  display: grid; flex: 0 0 auto; gap: 2px; min-width: 104px; padding: 8px 12px; border: 1px solid var(--d-line); border-radius: 10px;
+  background: var(--d-card, var(--surface)); color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+  transition: border-color .15s, background-color .15s;
+}
+body.staff-page .ct-seg:hover { border-color: var(--control-line); }
+body.staff-page .ct-seg[aria-pressed="true"] { border-color: var(--action); background: var(--d-accent-soft); box-shadow: inset 0 0 0 1px var(--action); }
+body.staff-page .ct-seg-name { color: var(--d-ink-2); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+body.staff-page .ct-seg[aria-pressed="true"] .ct-seg-name { color: var(--ink); }
+body.staff-page .ct-seg-count { font-size: 20px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+/* A segment's dot: filled for the segment's colour, a ring for Other. */
+body.staff-page :is(.ct-seg[data-segment]:not([data-segment="all"]) .ct-seg-name, .ct-seg-label)::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border: 1.5px solid var(--ct-tone, var(--d-ink-2));
+  border-radius: 50%; background: var(--ct-tone, transparent); vertical-align: 0;
+}
+body.staff-page [data-segment="other"] :is(.ct-seg-name, .ct-seg-label)::before { border-color: var(--d-ink-2); }
+
+/* Review and do-not-contact switches, and saved lists. */
+body.staff-page .ct-quality { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 10px; }
+body.staff-page .ct-flag {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 14px; border: 1px solid var(--d-line); border-radius: 999px;
+  background: var(--d-card, var(--surface)); color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+}
+body.staff-page .ct-flag strong { font-variant-numeric: tabular-nums; }
+body.staff-page .ct-flag[data-tone="warn"][aria-pressed="true"] { border-color: var(--d-warn); background: var(--d-warn-soft); color: var(--d-warn); }
+body.staff-page .ct-flag[data-tone="bad"][aria-pressed="true"] { border-color: var(--d-bad); background: var(--d-bad-soft); color: var(--d-bad); }
+body.staff-page .ct-lists { display: grid; gap: 4px; margin: 0 0 0 auto; color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
+body.staff-page .ct-inline-form {
+  display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: end; gap: 8px 10px; padding: 10px 12px; border: 1px solid var(--d-line);
+  border-radius: 10px; background: var(--d-bg);
+}
+body.staff-page .ct-inline-form .ct-field { flex: 1 1 220px; }
+body.staff-page .ct-inline-form .portal-actions { margin: 0; }
+body.staff-page .ct-inline-form .portal-feedback { flex-basis: 100%; margin: 0; }
+
+/* Form boxes: a label above each box and nothing inside it. */
+body.staff-page .ct-field { display: grid; align-content: start; gap: 4px; min-width: 0; }
+body.staff-page .ct-field[hidden] { display: none; }
+body.staff-page :is(.ct-field > label, .ct-label) { margin: 0; color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
+body.staff-page .ct-field > .crm-meta { margin: 0; font-size: 12.5px; }
+body.staff-page :is(.ct-field, .ct-lists, .ct-map-row) :is(input:not([type="checkbox"]):not([type="file"]), select, textarea) {
+  width: 100%; min-width: 0; min-height: 40px; margin: 0; padding: 7px 10px; border: 1px solid var(--control-line); border-radius: 8px;
+  background: var(--canvas); color: var(--ink); font-family: inherit; font-size: 14px; font-weight: 500; line-height: 1.3;
+}
+body.staff-page .ct-field textarea { min-height: 84px; resize: vertical; }
+body.staff-page .ct-field input[type="file"] { max-width: 100%; color: var(--ink); font: inherit; font-size: 14px; }
+body.staff-page :is(.ct-field, .ct-lists, .ct-map-row) :is(input, select, textarea):disabled { opacity: .65; cursor: not-allowed; }
+body.staff-page .ct-fixed {
+  display: flex; align-items: center; min-height: 40px; margin: 0; padding: 0 10px; border: 1px dashed var(--d-line); border-radius: 8px;
+  color: var(--ink); font-size: 14px;
+}
+body.staff-page .ct-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px 14px; margin: 0; }
+body.staff-page .ct-grid > :is(.is-wide, .portal-actions, .portal-feedback) { grid-column: 1 / -1; }
+body.staff-page .ct-grid > .portal-actions { margin: 2px 0 0; }
+body.staff-page .ct-check-line { display: flex; align-items: center; gap: 8px; min-height: 40px; margin: 0; font-size: 14px; font-weight: 600; cursor: pointer; }
+body.staff-page :is(.ct-check-line, .ct-check) input { width: 18px; height: 18px; margin: 0; accent-color: var(--action); }
+body.staff-page :is(.ct-seg, .ct-flag, .ct-mini-row, .ct-open):focus-visible,
+body.staff-page :is(.ct-field, .ct-lists, .ct-map-row, .ct-check-line, .ct-check) :is(input, select, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Lists of people, companies and imports. */
+body.staff-page .ct-scroll { min-width: 0; }
+body.staff-page .ct-table { min-width: 680px; }
+body.staff-page .ct-table tbody tr:hover { background: var(--hover-surface); }
+body.staff-page .ct-table .ct-check { width: 40px; }
+body.staff-page .ct-name { min-width: 180px; }
+body.staff-page .ct-open { font-weight: 650; text-align: left; overflow-wrap: anywhere; }
+body.staff-page .ct-email { display: block; color: var(--d-ink-2); overflow-wrap: anywhere; }
+body.staff-page .ct-seg-label { display: block; margin-bottom: 4px; font-weight: 600; white-space: nowrap; }
+body.staff-page .ct-import-list { min-width: 760px; }
+
+/* Changing many people at once. */
+body.staff-page .ct-bulk { padding: 10px 12px; border: 1px solid var(--action); border-radius: 12px; background: var(--d-accent-soft); }
+body.staff-page .ct-bulk[hidden] { display: none; }
+body.staff-page .ct-bulk-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; }
+body.staff-page .ct-bulk-form .ct-field { flex: 0 1 220px; }
+body.staff-page .ct-bulk-form .portal-actions { margin: 0; }
+body.staff-page .ct-bulk-value { display: contents; }
+body.staff-page .ct-bulk-count { align-self: center; min-height: 40px; line-height: 40px; font-variant-numeric: tabular-nums; }
+body.staff-page .ct-bulk > .portal-feedback { margin: 8px 0 0; }
+
+/* The person and company sheets. */
+body.staff-page .ct-sheet > h3 { margin: 10px 0 0; }
+body.staff-page .ct-fold { padding: 10px 12px; border: 1px solid var(--d-line); border-radius: 12px; background: var(--d-card, var(--surface)); }
+body.staff-page .ct-fold > .crm-meta { margin-top: 0; }
+body.staff-page .ct-fold > .ct-mini { margin-bottom: 10px; }
+body.staff-page .ct-erase { border-color: color-mix(in srgb, var(--d-bad) 40%, var(--d-line)); }
+body.staff-page .button.ct-danger { border-color: var(--d-bad); color: var(--d-bad); }
+body.staff-page .button.ct-danger:hover { background: var(--d-bad-soft); }
+body.staff-page .ct-review { padding: 10px 12px; border: 1px solid var(--d-warn); border-radius: 12px; background: var(--d-warn-soft); }
+body.staff-page .ct-review > p { margin: 0 0 8px; }
+body.staff-page .ct-review .portal-actions { margin: 0; }
+body.staff-page .ct-mini { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+body.staff-page .ct-mini > .crm-meta { margin: 0; }
+body.staff-page .ct-mini > .button { justify-self: start; }
+body.staff-page .ct-mini-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; width: 100%; min-height: 44px; margin: 0;
+  padding: 8px 12px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-card, var(--surface)); color: var(--ink);
+  font: inherit; font-size: 14px; text-align: left; transition: border-color .15s, background-color .15s;
+}
+body.staff-page button.ct-mini-row { cursor: pointer; }
+body.staff-page button.ct-mini-row:hover { border-color: var(--control-line); background: var(--hover-surface); }
+body.staff-page .ct-mini-row > :first-child { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+body.staff-page .ct-mini-row .gh-small { color: var(--d-ink-2); }
+body.staff-page .ct-pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+body.staff-page .ct-timeline { margin-top: 4px; }
+body.staff-page .ct-timeline > li[data-type="note"]::before { background: transparent; border: 1.5px solid var(--d-ink-2); }
+body.staff-page .ct-timeline > li:is([data-type="meeting"], [data-type="service"])::before { background: var(--d-good); }
+body.staff-page .ct-timeline > li:is([data-type="linkedin"], [data-type="social"])::before { background: var(--action); }
+body.staff-page .ct-timeline > li:is([data-type="stage"], [data-type="edit"], [data-type="merge"], [data-type="import"], [data-type="added"])::before { background: var(--d-ink-2); }
+
+/* Deals board: each column shows its total value under the title. */
+body.staff-page .ct-deals .ct-col-value { margin: -4px 4px 8px; font-variant-numeric: tabular-nums; }
+body.staff-page .ct-deals .crm-col[data-stage="proposal"] > h3::before { background: var(--d-warn); }
+body.staff-page .ct-deals .crm-col[data-stage="won"] > h3::before { background: var(--d-good); }
+body.staff-page .ct-deals .crm-col[data-stage="lost"] > h3::before { background: transparent; border: 1.5px solid var(--d-ink-2); }
+
+/* Imports: the CSV card, the column matching and past imports. */
+body.staff-page .ct-imports > h3 { margin: 8px 0 0; }
+body.staff-page .ct-card { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--d-line); border-radius: 12px; background: var(--d-card, var(--surface)); }
+body.staff-page .customer-content .ct-card > h3 { margin: 0; }
+body.staff-page .ct-card > .crm-meta { max-width: 72ch; margin: 0; }
+body.staff-page .ct-card > .ct-field { max-width: 420px; }
+body.staff-page .ct-import-area:empty { display: none; }
+body.staff-page .ct-import { display: grid; gap: 10px; }
+body.staff-page .customer-content .ct-import > h3 { margin: 8px 0 0; }
+body.staff-page .ct-import > :is(.crm-counts, .portal-actions) { margin: 0; }
+body.staff-page .ct-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 8px; }
+body.staff-page .ct-map-row { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-bg); }
+body.staff-page .ct-map-head { display: grid; gap: 2px; min-width: 0; }
+body.staff-page .ct-map-head > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .ct-map-head .gh-small { color: var(--d-ink-2); }
+body.staff-page .ct-result { padding: 10px 12px; border: 1px solid var(--d-good); border-radius: 12px; background: var(--d-good-soft); }
+body.staff-page .ct-result:empty { display: none; }
+body.staff-page .ct-result > p { margin: 0 0 6px; }
+body.staff-page .ct-problems { margin: 0 0 6px; padding-left: 20px; font-size: 13.5px; }
+body.staff-page .ct-feed { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; }
+body.staff-page .ct-feed .crm-meta { margin: 0; }
+
+@media (max-width: 720px) {
+  /* Phones: the four object buttons share the row, and the counts and switches stay one tap tall. */
+  body.staff-page .ct-head .portal-actions { width: 100%; }
+  body.staff-page .ct-objects { display: flex; width: 100%; }
+  body.staff-page .ct-objects button { flex: 1 1 auto; min-width: 0; padding-inline: 8px; font-size: 14px; }
+  body.staff-page .ct-seg { min-width: 92px; padding: 6px 10px; }
+  body.staff-page .ct-seg-count { font-size: 17px; }
+  body.staff-page .ct-lists { flex: 1 1 100%; margin-left: 0; }
+  body.staff-page .ct-bulk-form .ct-field { flex: 1 1 100%; }
+  /* People and companies: each row becomes a small card (name on top, then labelled facts two to a row) instead of a
+     wide table to scroll sideways. The column headings stay for screen readers only. */
+  body.staff-page :is(.ct-people, .ct-companies), body.staff-page :is(.ct-people, .ct-companies) :is(thead, tbody) { display: block; min-width: 0; }
+  body.staff-page :is(.ct-people, .ct-companies) thead th:not(.ct-check) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  body.staff-page :is(.ct-people, .ct-companies) thead tr { display: flex; align-items: center; gap: 10px; padding: 4px 4px 8px; }
+  body.staff-page .ct-people thead .ct-check { display: flex; align-items: center; gap: 10px; width: auto; padding: 0; border: 0; }
+  body.staff-page .ct-people thead .ct-check::after { content: "Choose everyone shown"; color: var(--d-ink-2); font-size: 13px; font-weight: 600; }
+  body.staff-page .ct-companies thead tr { display: none; }
+  body.staff-page :is(.ct-people, .ct-companies) tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; padding: 12px 4px; }
+  body.staff-page .ct-people tbody tr { grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr); }
+  body.staff-page :is(.ct-people, .ct-companies) tbody tr + tr { border-top: 1px solid var(--d-line); }
+  body.staff-page :is(.ct-people, .ct-companies) tbody td { display: block; min-width: 0; padding: 0; border: 0; }
+  body.staff-page .ct-people tbody .ct-check { grid-row: 1; grid-column: 1; width: auto; }
+  body.staff-page .ct-people tbody :is(.ct-name, td:nth-child(3)) { grid-column: 2 / -1; }
+  body.staff-page .ct-people tbody td:is(:nth-child(4), :nth-child(6)) { grid-column: 2; }
+  body.staff-page .ct-companies tbody .ct-name, body.staff-page :is(.ct-people, .ct-companies) tbody td[colspan] { grid-column: 1 / -1; }
+  body.staff-page :is(.ct-people, .ct-companies) td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; color: var(--d-ink-2); font-size: 12px; font-weight: 500; }
+  body.staff-page :is(.ct-people, .ct-companies) .ct-name { min-width: 0; }
+}
+@media (max-width: 520px) {
+  body.staff-page .ct-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.staff-page :is(.ct-seg, .ct-mini-row) { transition: none; }
+}
