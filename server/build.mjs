@@ -8,6 +8,12 @@ import { fileURLToPath } from 'node:url';
 // ASSETS binding, see docs/HOSTING.md): images, video and other files of 100 KB or more go to that folder instead of
 // into the worker, which keeps the worker under the Cloudflare Workers Free plan size limit. Pages always stay inside.
 const option = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+
+// Local checks and the GitHub checks (.github/workflows/checks.yml) run on the Node version in .nvmrc.
+const wantedNode = (await readFile(new URL('../.nvmrc', import.meta.url), 'utf8').catch(() => '')).trim();
+if (wantedNode && process.versions.node.split('.')[0] !== wantedNode.split('.')[0]) {
+  console.warn(`Warning: this is Node ${process.versions.node}, but .nvmrc and the GitHub checks use Node ${wantedNode}.`);
+}
 const output = new URL('../dist/', import.meta.url);
 const mime = new Map([
   ['.html', 'text/html; charset=utf-8'],

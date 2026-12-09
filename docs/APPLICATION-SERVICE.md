@@ -67,7 +67,7 @@ An unknown form field, unverifiable fact, declaration, captcha or login step nee
 
 ## Verify locally
 
-Run `node server/build.mjs`, then `node server/check-application-service.mjs` with Node 22. The tests use in-memory SQLite, object storage and a mock HTTP provider. They do not contact employers or real mailboxes.
+Run `node server/build.mjs`, then `node server/check-application-service.mjs` with the Node version in `.nvmrc` (24), the same one the GitHub checks use. The tests use in-memory SQLite, object storage and a mock HTTP provider. They do not contact employers or real mailboxes.
 
 ## Booking and enquiry sender
 
