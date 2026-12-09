@@ -27,7 +27,7 @@ GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone i
    person for approval. An application must send the SHA-256 of the CV it
    used, and it must equal the approved version's hash.
 7. **Consent.** New work (`find`, `tailor`, `apply`, deliverables) needs the person's application service on
-   (`active`). Outcomes (`track`: statuses and closed jobs) may still be synced while it is paused. Nothing is accepted
+   (`active`). Outcomes (`track`: statuses, employer emails and closed jobs) may still be synced while it is paused. Nothing is accepted
    for a person who withdrew or asked for deletion. Deleting a person removes their agent records (both ledgers),
    leases and deliverables and takes their identity out of the activity log.
 8. **Closed jobs.** A job the employer closed before anyone applied is sent as `close`. The person then sees it as
@@ -59,7 +59,7 @@ access gate (they check their own key).
 | Route | Body | Answer |
 | --- | --- | --- |
 | `GET /api/agent/roster` | | `{weekStart, people:[{candidateId,email,name,weeklyGoal,appliedThisWeek}], leases:[{candidateId,stage,agent,expiresAt}]}`. Only people with the service on and no deletion request. |
-| `GET /api/agent/people/:candidateId` + header `X-Candidate-Email` | | `{person:{candidateId,email,name,mode,deleting}, profile, preferences, matches, applications}`. `matches` has the `approvals.json` shape plus `reviewCvSha256` and `reviewCvAtsScore`. For a person asking for deletion only `person` is returned. |
+| `GET /api/agent/people/:candidateId` + header `X-Candidate-Email` | | `{person:{candidateId,email,name,mode,deleting,linkedin}, profile, preferences, matches, applications}`. `linkedin` is the person's saved LinkedIn profile link or null. Each application has `updates`, the employer emails already recorded for it, newest first: `[{category,sender,subject,receivedAt,source}]`. `matches` has the `approvals.json` shape plus `reviewCvSha256` and `reviewCvAtsScore`. For a person asking for deletion only `person` is returned. |
 | `POST /api/agent/leases` | `{candidateId,email,stage,seconds?}` | `{lease:{candidateId,stage,agent,acquiredAt,expiresAt}}`, or `409` naming the holder and expiry. |
 | `POST /api/agent/leases/release` | `{candidateId,email,stage}` | `{released:true}` (only your own lease is removed). |
 | `POST /api/agent/sync` | `{schema:"gradharbour.applydesk.push.v2", records:[...]}`, 1 to 50 records | `{schema, results:[{key,kind,state,id?,status?,error?}]}`, one result per record, in order. |
@@ -79,8 +79,9 @@ https).
 | `match` | find | `company`, `role`, `location` (required), `notes` (the person reads them), `fit` |
 | `application` | apply | `cvSha256` (required), `submittedOn` (YYYY-MM-DD, default today), `evidenceUrl` (https), `notes`, `followUpOn`, `coverLetter` (`true` or `false`; left out means not recorded) |
 | `status` | track | `status` (`submitted`, `interview`, `offer`, `rejected`, `withdrawn`), `notes` (added under the existing notes with the date), `followUpOn` |
+| `email` | track | An email from the employer about an application, read in the person's job-search mailbox. `category` (`received`, `assessment`, `interview`, `offer`, `rejection`, `info`; required), `from` (the sender, up to 200 characters), `subject` (up to 200 characters), `receivedOn` (YYYY-MM-DD, required, not in the future and not before 2020). `404` when the person has no application for `url`. Answers `created` with the update's id, or `duplicate` for a key already used. A change of stage, such as an interview, is sent apart as a `status`. |
 | `close` | track | `reason` (up to 200 characters, for the team). Answers `updated`, or `duplicate` when the job is already closed; `404` without a match, `409` when the job has an application. |
-| `deliverable` | tailor | `service` (`cv`, `linkedin`, `cover-letter`, `interview`), `status` (`not_started`, `in_progress`, `delivered`), `score` and `scoreBefore` (whole numbers, 0 to 100), `detail`, `note` (up to 1000 characters), `fileUrl` (https). No `url`. Answers `updated` with id `<candidateId>:<service>`. |
+| `deliverable` | tailor | `service` (`cv`, `linkedin`, `cover-letter`, `interview`), `status` (`not_started`, `in_progress`, `delivered`), `score` and `scoreBefore` (whole numbers, 0 to 100), `detail`, `note` (up to 1000 characters), `fileUrl` (https), `profileUrl` (`linkedin` only: the person's LinkedIn profile link, such as `https://www.linkedin.com/in/name`; saved as their link, which the person and the team see). No `url`. Answers `updated` with id `<candidateId>:<service>`. |
 
 `fit` is Apply Desk's own view of a match, for the team: `{score, verdict, flags}`, with `score` a whole number from 0
 to 100, `verdict` up to 40 characters and `flags` up to 10 strings of up to 160 characters.
@@ -114,7 +115,7 @@ synced as a match for that person), `X-Content-SHA256` (of the exact file), `X-A
 ### Record keys (Apply Desk)
 
 `sha256("v2|" + candidateId + "|" + kind + "|" + canonical link + extra)[:32]`, where extra is `|<cv sha256>` for a CV
-and `|<status>` for a status, and empty for a match, an application or a closed job. A deliverable has no link:
+`|<status>` for a status and `|<Message-ID>` for an employer email (the email's own Message-ID header), and empty for a match, an application or a closed job. A deliverable has no link:
 `sha256("v2|" + candidateId + "|deliverable|" + service + "|" + content)[:32]`, where content is the SHA-256 of the
 record's JSON without its key (keys sorted, no spaces), so a new score gets a new key. Any stable 32-hex key works;
 these make re-runs land on the same keys.
@@ -123,7 +124,7 @@ these make re-runs land on the same keys.
 
 1. Read the person's context (checks id + email, mode, approvals).
 2. Take the leases needed. Keep each lease shorter than the work and renew it for long runs.
-3. Push in order: matches, CVs, applications, statuses, closed jobs. Deliverables can go in any sync. Update the
+3. Push in order: matches, CVs, applications, statuses, employer emails, closed jobs. Deliverables can go in any sync. Update the
    local tracker only from `created`, `updated` and `duplicate` results.
 4. Release the leases.
 

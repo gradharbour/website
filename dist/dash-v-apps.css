@@ -2,7 +2,7 @@
    Applications (#applications) and Shortlist (#matches): one glass card per row, a company initial,
    stage shown as a small dot, quiet pill links, a glass search bar. Light + dark via the --p-glass tokens. */
 
-body.customer-page :is(#applications, #matches) {
+body.customer-page :is(#applications, #matches, #cv, #overview) {
   --va-ok: var(--d-good, #1d7a5f);
   --va-wait: #d08a1e;
   --va-info: rgb(var(--p-teal, 42 138 114));
@@ -10,7 +10,7 @@ body.customer-page :is(#applications, #matches) {
   --va-bad: #b4534a;
   --va-sub: var(--d-ink-2, var(--muted));
 }
-:root[data-theme="dark"] body.customer-page :is(#applications, #matches) { --va-wait: #e8ad4f; --va-bad: #e08a80; }
+:root[data-theme="dark"] body.customer-page :is(#applications, #matches, #cv, #overview) { --va-wait: #e8ad4f; --va-bad: #e08a80; }
 
 /* View titles are focused by script on navigation (tabindex -1, not in the tab order): no ring box. */
 body.customer-page :is(#applications-title, #matches-title):focus { outline: none; }
@@ -174,3 +174,24 @@ body.customer-page :is(#tracker-feedback, #match-feedback)[data-error] { backgro
   body.customer-page #matches .va-row:not([data-state="pending"]) .va-mono { grid-row: 1 / span 2; }
   body.customer-page #matches .va-row:not([data-state="pending"]) .va-links { grid-column: 2; grid-row: auto; justify-content: flex-start; margin-top: 4px; }
 }
+
+/* A tailored CV's score (Applications and CVs) and the newest email from the employer under a job. Colour follows the
+   score or the kind of email; the words carry the meaning on their own. */
+body.customer-page .va-score {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 3px 11px; border-radius: 999px;
+  background: color-mix(in srgb, var(--tone, var(--va-info)) 12%, transparent); color: color-mix(in srgb, var(--tone, var(--va-info)) 78%, var(--ink));
+  font: 650 13px/1.2 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+body.customer-page .va-score::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--tone, var(--va-info)); }
+body.customer-page :is(.va-score, .va-update)[data-tone="good"] { --tone: var(--va-ok); }
+body.customer-page :is(.va-score, .va-update)[data-tone="warn"] { --tone: var(--va-wait); }
+body.customer-page :is(.va-score, .va-update)[data-tone="bad"] { --tone: var(--va-bad); }
+body.customer-page :is(.va-score, .va-update)[data-tone="info"] { --tone: var(--va-info); }
+body.customer-page .va-update {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 6px 0 0; padding: 7px 12px;
+  border-left: 3px solid var(--tone, var(--va-info)); border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--tone, var(--va-info)) 8%, transparent); font-size: 14px; line-height: 1.4;
+}
+body.customer-page .va-update strong { font-weight: 650; }
+body.customer-page .va-update span { min-width: 0; color: var(--va-sub); overflow-wrap: anywhere; }
+body.customer-page .va-update time { margin-left: auto; color: var(--va-sub); font-size: 13px; font-variant-numeric: tabular-nums; }

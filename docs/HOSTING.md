@@ -36,7 +36,7 @@ Secrets, set once with `npx wrangler secret put <NAME>`:
 | `GRADHARBOUR_LOGIN_MAIL_KEY` | Email accounts only. `LOGIN_MAIL_KEY` from that script's Script properties. Keep it out of chat and email. |
 | `GRADHARBOUR_PASSWORD_KEY` | Email accounts only. 32 or more random characters, not the same as the mail key. It seals every stored password hash. Make it with the command in "Email accounts" below, and never change or delete it once accounts exist: every email password would stop working until its owner uses Forgot password. |
 
-Rate limits (`ratelimits`) and Workers Logs (`observability`) are set in `wrangler.jsonc`. `docs/SECURITY.md` lists every protection and the Cloudflare settings only the owner can change.
+Rate limits (`ratelimits`), Workers Logs (`observability`) and the Monday 08:00 UTC run of customers' weekly updates (`triggers`) are set in `wrangler.jsonc`. Weekly updates need a sender: the company Gmail bridge (free, `GRADHARBOUR_BRIDGE_KEY`), or Cloudflare Email Sending, which reaches customers only on the Workers Paid plan (`docs/CRM.md`, "Customers: LinkedIn, employer emails and the weekly update"). `docs/SECURITY.md` lists every protection and the Cloudflare settings only the owner can change.
 
 Mail, Gmail and background-service keys are listed in `docs/CRM.md`, `docs/OPERATIONS.md` and `docs/APPLICATION-SERVICE.md`. Add them when those features are turned on. `GRADHARBOUR_ACCOUNT_SIGN_IN` must stay `google` on Cloudflare: it is the only sign-in this host can check. Email accounts work next to Google when all three email-account secrets are set. Without them `/login` shows Google only.
 

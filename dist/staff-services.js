@@ -10,19 +10,94 @@ function permissionText(row) {
   return (row.permissionType || 'Type not given') + (row.daysLeft === null ? '' : ' · ' + row.daysLeft + ' days left');
 }
 
+const SERVICE_MODE = { active: ['On', 'good'], paused: ['Paused', 'warn'], withdrawn: ['Withdrawn', 'bad'] };
+
+function chip(text, tone) {
+  const element = node('span', text, 'd-chip');
+  if (tone) element.dataset.tone = tone;
+  return element;
+}
+
+function plural(count, word) {
+  return count + ' ' + word + (count === 1 ? '' : 's');
+}
+
+// The customer's LinkedIn profile: a link to open it and a small form to add or change it. A saved link shows to the
+// customer in Profile and My services.
+function linkedinCell(row) {
+  const cell = node('td', null, 'gh-li-cell');
+  const who = row.name || row.email;
+  const show = () => {
+    cell.replaceChildren();
+    if (row.linkedin) {
+      const open = node('a', 'Open profile', 'd-link');
+      Object.assign(open, { href: row.linkedin, target: '_blank', rel: 'noopener noreferrer', title: row.linkedin });
+      cell.append(open, ' ');
+    }
+    const edit = node('button', row.linkedin ? 'Edit' : 'Add link', 'gh-link-button');
+    edit.type = 'button';
+    edit.setAttribute('aria-label', (row.linkedin ? 'Edit' : 'Add') + ' the LinkedIn link for ' + who);
+    edit.addEventListener('click', () => {
+      const form = node('form', null, 'gh-li-form');
+      const input = node('input');
+      // Plain text, not type=url: people type links without https://, and the server adds it.
+      Object.assign(input, { type: 'text', inputMode: 'url', autocomplete: 'off', spellcheck: false, name: 'url', value: row.linkedin || '', placeholder: 'linkedin.com/in/…', maxLength: 300 });
+      input.setAttribute('aria-label', 'LinkedIn link for ' + who);
+      const save = node('button', 'Save', 'button primary');
+      save.type = 'submit';
+      const cancel = node('button', 'Cancel', 'button secondary');
+      cancel.type = 'button';
+      cancel.addEventListener('click', () => { show(); cell.querySelector('button')?.focus(); });
+      form.append(input, save, cancel);
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        save.disabled = true;
+        try {
+          const result = await api('/api/staff/candidates/' + encodeURIComponent(row.id) + '/linkedin', { method: 'PUT', data: { url: input.value.trim() } });
+          row.linkedin = result.linkedin.url;
+          show();
+          tell(feedback, row.linkedin ? 'LinkedIn link saved for ' + who + '.' : 'LinkedIn link removed for ' + who + '.');
+        } catch (error) {
+          save.disabled = false;
+          tell(feedback, error.message, true);
+          input.focus();
+        }
+      });
+      cell.replaceChildren(form);
+      input.focus();
+    });
+    cell.append(edit);
+  };
+  show();
+  return cell;
+}
+
 async function loadFounderProgress() {
   const data = await api('/api/staff/progress');
   showList(byId('founder-actions'), data.actions.map((text) => node('li', text)), 'Nothing scheduled for today.');
   byId('founder-customers').replaceChildren(...data.customers.map((row) => {
     const tr = node('tr');
     const who = node('td');
-    who.append(node('strong', row.name || row.email), node('br'), node('span', row.email, 'gh-small'));
-    tr.append(who,
-      node('td', row.appliedThisWeek + (row.weeklyGoal ? ' of ' + row.weeklyGoal : '') + ' applied' + (row.pendingReview ? ' · ' + row.pendingReview + ' to review' : '')),
-      node('td', [row.atsAverage === null ? '' : 'ATS ' + row.atsAverage + ' of 100', row.matchAverage === null ? '' : 'Match ' + row.matchAverage + '%']
-        .filter(Boolean).join(' · ') || 'No tailored CVs'),
-      node('td', permissionText(row)),
-      node('td', row.behind.length ? row.behind.join('; ') : 'On track'));
+    // The name opens the customer's panel: profile, every job with its CV and score, employer updates and the weekly email.
+    const open = node('button', row.name || row.email, 'gh-link-button gh-row-open');
+    open.type = 'button';
+    open.addEventListener('click', () => document.dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: row.id, email: row.email } })));
+    who.append(open, node('br'), node('span', row.email, 'gh-small'));
+    const [mode, tone] = SERVICE_MODE[row.serviceMode] || ['Off', 'muted'];
+    const service = node('td');
+    service.append(chip(mode, tone));
+    const week = node('td', row.appliedThisWeek + (row.weeklyGoal ? ' of ' + row.weeklyGoal : '') + ' applied');
+    if (row.pendingReview) week.append(node('br'), node('span', row.pendingReview + ' to review', 'gh-small'));
+    const total = node('td', row.appliedTotal + ' applied');
+    const results = [row.interviews ? plural(row.interviews, 'interview') : '', row.offers ? plural(row.offers, 'offer') : ''].filter(Boolean).join(' · ');
+    if (results) total.append(node('br'), node('span', results, 'gh-small'));
+    const scores = node('td', [row.atsAverage === null ? '' : 'ATS ' + row.atsAverage + ' of 100', row.matchAverage === null ? '' : 'Match ' + row.matchAverage + '%']
+      .filter(Boolean).join(' · ') || 'No tailored CVs');
+    const needs = node('td');
+    if (row.behind.length) needs.append(node('span', row.behind.join('; ')));
+    else needs.append(chip('On track', 'good'));
+    needs.append(node('br'), node('span', 'Permission: ' + permissionText(row), 'gh-small'));
+    tr.append(who, linkedinCell(row), service, week, total, scores, node('td', row.lastUpdate ? dateLabel(row.lastUpdate) : 'None yet'), needs);
     return tr;
   }));
   tell(feedback, data.behind + ' of ' + data.customers.length + ' customers need attention.');
@@ -68,6 +143,8 @@ byId('candidate-select')?.addEventListener('change', (event) => {
   loadCandidateServices().catch((error) => tell(byId('deliverable-feedback'), error.message, true));
 });
 byId('refresh-progress')?.addEventListener('click', () => loadFounderProgress().catch((error) => tell(feedback, error.message, true)));
+// A link saved in the customer panel (staff-command.js) shows in the table at once.
+document.addEventListener('gh:linkedin-saved', () => loadFounderProgress().catch(() => {}));
 
 // Funnel summary for the last 30 days.
 const funnelFeedback = byId('funnel-feedback');

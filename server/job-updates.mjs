@@ -45,16 +45,29 @@ async function jobScheduleCustomerUpdates(db,candidateEmail=null,withSummary=fal
   for (const {candidate_id:id} of accounts) {
     const key='weekly-'+id+'-'+today;
     if (await stmt(db,'SELECT id FROM service_mail WHERE id=?',key).first()) continue;
-    const records=await all(stmt(db,"SELECT m.company,m.role,a.status FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=? AND a.created_at>=? ORDER BY a.created_at DESC",id,cutoff));
-    const emails=await all(stmt(db,"SELECT vacancy_json FROM delegated_work WHERE candidate_id=? AND state='emailed' AND delivery_day>=? ORDER BY delivery_day DESC",id,cutoff.slice(0,10)));
-    const replies=await all(stmt(db,"SELECT d.vacancy_json,e.category,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? AND e.received_at>=? AND category NOT IN ('receipt','review') ORDER BY e.received_at DESC LIMIT 10",id,cutoff));
-    const skip=await stmt(db,"SELECT reason,COUNT(*) AS total FROM delegated_work WHERE candidate_id=? AND state='skipped' AND next_at>=? GROUP BY reason ORDER BY total DESC LIMIT 1",id,cutoff).first();
-    const snapshot={total:records.length,emailTotal:emails.length,roles:records.slice(0,8),
-      replies:replies.map(row=>({ ...JSON.parse(row.vacancy_json),category:row.category })),reason:skip?.reason || ''};
-    // Off unless GRADHARBOUR_WEEKLY_SUMMARY_ENABLED is 'true': adds keyword match, interviews and next steps.
-    if (withSummary) snapshot.summary=await weeklySummary(db,id,today);
+    const snapshot=await weeklySnapshot(db,id,cutoff,today,withSummary);
     await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at,payload_json) VALUES (?,?,'weekly',?,?)",key,id,at,JSON.stringify(snapshot)));
   }
+}
+
+
+// What a weekly update says: confirmed applications, application emails awaiting confirmation, employer replies (the
+// engine's mailbox and the employer updates Apply Desk or the team recorded) and, with the summary, interviews, the
+// average CV scores and next steps. Used by the Monday run and by Operations' "Send weekly update now".
+async function weeklySnapshot(db,id,cutoff,today,withSummary=false) {
+  // Each role with the ATS Hound score of the CV used (the engine's keyword match is a percentage and is left out here).
+  const records=await all(stmt(db,`SELECT m.company,m.role,a.status,CASE WHEN ${cvAtsKind('v')}='ats-hound' THEN v.ats_score END AS ats FROM applications a JOIN matches m ON m.id=a.match_id LEFT JOIN application_cv_versions v ON v.id=a.cv_version_id WHERE m.candidate_id=? AND a.created_at>=? ORDER BY a.created_at DESC`,id,cutoff));
+  const emails=await all(stmt(db,"SELECT vacancy_json FROM delegated_work WHERE candidate_id=? AND state='emailed' AND delivery_day>=? ORDER BY delivery_day DESC",id,cutoff.slice(0,10)));
+  const replies=await all(stmt(db,"SELECT d.vacancy_json,e.category,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? AND e.received_at>=? AND category NOT IN ('receipt','review') ORDER BY e.received_at DESC LIMIT 10",id,cutoff));
+  const updates=await all(stmt(db,"SELECT m.company,m.role,u.category FROM application_updates u JOIN applications a ON a.id=u.application_id JOIN matches m ON m.id=a.match_id WHERE u.candidate_id=? AND u.received_at>=? AND u.category<>'received' ORDER BY u.received_at DESC LIMIT 10",id,cutoff));
+  const skip=await stmt(db,"SELECT reason,COUNT(*) AS total FROM delegated_work WHERE candidate_id=? AND state='skipped' AND next_at>=? GROUP BY reason ORDER BY total DESC LIMIT 1",id,cutoff).first();
+  const snapshot={total:records.length,emailTotal:emails.length,roles:records.slice(0,8),
+    replies:[...replies.map(row=>({ ...JSON.parse(row.vacancy_json),category:row.category })),
+      ...updates.map(row=>({ company:row.company,role:row.role,category:(UPDATE_CATEGORIES.get(row.category)||'employer update').toLowerCase() }))],reason:skip?.reason || ''};
+  // The summary adds interviews, the average CV scores and next steps. The background worker's Monday run adds it only
+  // when GRADHARBOUR_WEEKLY_SUMMARY_ENABLED is 'true'; the site's own Monday run and Operations always add it.
+  if (withSummary) snapshot.summary=await weeklySummary(db,id,today);
+  return snapshot;
 }
 
 function jobMailCopy(row,origin) {
@@ -68,7 +81,7 @@ function jobMailCopy(row,origin) {
   if (row.kind==='weekly') {
     const headline=data.total || data.emailTotal ? 'Confirmed applications: '+data.total+'. Application emails awaiting employer confirmation: '+data.emailTotal+'.' :
       'There were no confirmed applications or pending application emails this week.'+(data.reason?' '+data.reason:'');
-    const roles=(data.roles || []).map(item=>item.role+' at '+item.company+' · '+item.status);
+    const roles=(data.roles || []).map(item=>item.role+' at '+item.company+' · '+item.status+(Number.isInteger(item.ats)?' · CV ATS score '+item.ats+' out of 100':''));
     const replies=(data.replies || []).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
     // One average per kind of CV score. A summary queued before scores had a kind has no matchAverage: its one average is a keyword match.
     const scores=!data.summary ? '' : data.summary.matchAverage===undefined ? 'Average CV keyword match: '+(data.summary.atsAverage===null?'no new tailored CVs':data.summary.atsAverage+'%') :

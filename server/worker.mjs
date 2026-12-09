@@ -17,6 +17,8 @@ async function candidateRoute(request, env, url, user) {
   if (pathname === '/api/application-service' || pathname.startsWith('/api/application-service/')) return servicePrivateRoute(request, env, url, user);
   const serviceResponse = await customerServicesRoute(request, env, url, user);
   if (serviceResponse) return serviceResponse;
+  const linksResponse = await customerLinksRoute(request, env, url, user);
+  if (linksResponse) return linksResponse;
   if (pathname === '/api/profile') {
     if (method === 'GET') return json({ profile: await getProfile(DB, user.id) });
     if (method === 'PUT') return updateProfile(request, DB, user);
@@ -263,6 +265,10 @@ export function createWorker(assets) {
         response = securityText(500, 'GradHarbour is temporarily unavailable. Please try again.');
       }
       return securityHeaders(response, new URL(request.url));
+    },
+    // Cron trigger (wrangler.jsonc): the Monday weekly updates (customer-links.mjs).
+    async scheduled(controller, env, ctx) {
+      ctx.waitUntil(customerScheduled(env).catch((error) => console.error('Weekly run failed:', error?.name || 'Error')));
     },
   };
 }

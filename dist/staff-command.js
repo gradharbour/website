@@ -647,15 +647,148 @@ function applicationFacts(id, item) {
     el('ul', { class: 'd-health' }, facts.map(([label, value]) => el('li', {}, el('span', { text: label }), el('b', {}, value)))));
 }
 
+// ---------- LinkedIn, employer updates and the weekly email in the drill-down ----------
+const UPDATE_KIND = { received: ['Application received', 'info'], assessment: ['Assessment', 'warn'], interview: ['Interview invitation', 'good'],
+  offer: ['Offer', 'good'], rejection: ['Not progressing', 'bad'], info: ['Employer update', 'muted'] };
+const MODE = { active: ['Service on', 'good'], paused: ['Paused', 'warn'], withdrawn: ['Withdrawn', 'bad'] };
+let canDelete = false;
+const personPath = (id, rest) => '/api/staff/candidates/' + encodeURIComponent(id) + '/' + rest;
+const linkedinBy = (by) => by === 'customer' ? 'added by the customer' : by === 'application-service' ? 'from their application form'
+  : String(by).startsWith('agent:') ? 'added by Apply Desk' : 'added by ' + by;
+
+// The person's LinkedIn profile: open it, see who added it, add, change or remove it. The Customers table and the
+// customer's own Profile show the same link.
+function linkedinValue(id, link) {
+  const value = el('b', { class: 'd-li' });
+  const paint = () => value.replaceChildren(
+    link.url ? el('a', { class: 'd-link', href: link.url, target: '_blank', rel: 'noopener noreferrer', text: link.url.replace(/^https:\/\/www\./, '') }) : el('span', { text: 'Not added' }),
+    link.by ? el('span', { class: 'd-sub', text: ' · ' + linkedinBy(link.by) }) : null, ' ',
+    el('button', { class: 'd-linkish', type: 'button', text: link.url ? 'Edit' : 'Add', onclick: edit }));
+  function edit() {
+    const input = el('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', value: link.url || '', placeholder: 'linkedin.com/in/…', maxlength: '300', 'aria-label': 'LinkedIn profile link' });
+    const save = el('button', { class: 'button primary compact', type: 'submit', text: 'Save' });
+    const form = el('form', { class: 'd-inline-form' }, input, save, el('button', { class: 'button secondary compact', type: 'button', text: 'Cancel', onclick: paint }));
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      save.disabled = true;
+      try {
+        link = (await api(personPath(id, 'linkedin'), { method: 'PUT', data: { url: input.value.trim() } })).linkedin;
+        const row = data.progress?.customers.find((item) => item.id === id);
+        if (row) row.linkedin = link.url;
+        document.dispatchEvent(new CustomEvent('gh:linkedin-saved', { detail: { id, url: link.url } }));
+        paint();
+        announce(link.url ? 'LinkedIn link saved' : 'LinkedIn link removed');
+      } catch (error) { save.disabled = false; announce('Not saved: ' + error.message); input.focus(); }
+    });
+    value.replaceChildren(form);
+    input.focus();
+  }
+  paint();
+  return value;
+}
+
+// Emails from the employer about one application: read in the person's mailbox by Apply Desk, or added here.
+function updatesBlock(item) {
+  const updates = item.updates || [];
+  const list = el('ul', { class: 'd-updates' });
+  const paint = () => list.replaceChildren(...(updates.length ? updates.map((update) => el('li', {},
+    chip(update.category, UPDATE_KIND),
+    el('span', { class: 'd-update-text', text: [update.sender, update.subject].filter(Boolean).join(' · ') || 'No sender or subject' }),
+    el('time', { datetime: update.receivedAt, text: dateLabel(update.receivedAt) }),
+    el('span', { class: 'd-sub', text: update.source === 'email' ? 'from their mailbox' : 'added by the team' }),
+    canDelete ? el('button', { class: 'd-linkish', type: 'button', text: 'Delete', 'aria-label': 'Delete this employer update', onclick: () => {
+      const index = updates.indexOf(update);
+      withUndo('Employer update deleted', {
+        apply: () => { updates.splice(updates.indexOf(update), 1); paint(); },
+        revert: () => { updates.splice(Math.min(index, updates.length), 0, update); paint(); },
+        save: () => api('/api/staff/application-updates/' + encodeURIComponent(update.id), { method: 'DELETE' }),
+      });
+    } }) : null)) : [el('li', { class: 'd-sub', text: 'No employer emails yet.' })]));
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
+  const kind = el('select', { name: 'category', 'aria-label': 'Kind of update' }, Object.entries(UPDATE_KIND).map(([key, [label]]) => el('option', { value: key, text: label })));
+  const from = el('input', { name: 'from', maxlength: '200', placeholder: 'From, such as careers@company.ie', 'aria-label': 'From' });
+  const subject = el('input', { name: 'subject', maxlength: '200', placeholder: 'Email subject', 'aria-label': 'Subject' });
+  const day = el('input', { name: 'receivedOn', type: 'date', value: today, max: today, required: true, 'aria-label': 'Date received' });
+  const save = el('button', { class: 'button primary compact', type: 'submit', text: 'Save update' });
+  const form = el('form', { class: 'd-update-form' }, kind, day, from, subject, save);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    try {
+      const { update } = await api('/api/staff/applications/' + encodeURIComponent(item.applicationId) + '/updates', { method: 'POST',
+        data: { category: kind.value, from: from.value.trim(), subject: subject.value.trim(), receivedOn: day.value } });
+      updates.push(update);
+      updates.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
+      paint();
+      from.value = ''; subject.value = ''; day.value = today;
+      announce('Employer update saved. The customer sees it under this job.');
+    } catch (error) { announce('Not saved: ' + error.message); }
+    save.disabled = false;
+    save.focus();
+  });
+  paint();
+  return el('div', { class: 'd-updates-box' }, el('h4', { text: 'Employer emails' }), list,
+    el('details', { class: 'd-more' }, el('summary', { text: 'Add an employer email' }), form));
+}
+
+const WEEKLY_SAID = { sent: 'Weekly update sent.', queued: 'Weekly update queued: no email sender is set up yet.',
+  handed: 'Weekly update queued for the company Gmail. It goes out on the bridge’s next run, within a few minutes.',
+  failed: 'The email did not go out. It will be tried again on the next run.', 'already-sent': 'Today’s weekly update was already sent.' };
+const WEEKLY_FROM = { gateway: 'Weekly updates go out every Monday morning through the application service.',
+  cloudflare: 'Weekly updates go out every Monday morning by Cloudflare Email Sending.',
+  gmail: 'Weekly updates go out every Monday morning from the company Gmail, through the Operations bridge.' };
+// One weekly update's state: sent, waiting for the company Gmail, or why it has not gone out.
+function weeklyState(mail, sender) {
+  if (mail.sentAt) return 'Sent ' + dateLabel(mail.sentAt);
+  const tries = mail.attempts ? ' · ' + mail.attempts + (mail.attempts === 1 ? ' try' : ' tries') : '';
+  if (mail.gmailError) return 'Not sent yet' + tries + ' · ' + mail.gmailError;
+  if (sender === 'gmail') return 'Waiting for the company Gmail' + tries;
+  return mail.attempts ? 'Not sent yet' + tries : 'Waiting to send';
+}
+// The weekly update email: whether email can go out, the last five updates and a button to send this week's now.
+function weeklySection(id, row, state) {
+  const status = el('p', { class: 'd-sub' });
+  const list = el('ul', { class: 'd-health' });
+  const paint = (next) => {
+    status.textContent = next.ready ? WEEKLY_FROM[next.sender] || 'Email is set up. Weekly updates go out every Monday morning.'
+      : 'No email sender is set up yet, so weekly updates wait in the queue and go out once one is added.';
+    list.replaceChildren(...(next.recent.length ? next.recent.map((mail) => el('li', {}, el('span', { text: 'Week of ' + dateLabel(mail.queuedAt) }),
+      el('b', { text: weeklyState(mail, next.sender) })))
+      : [el('li', {}, el('span', { text: 'No weekly updates yet' }))]));
+  };
+  const active = row?.serviceMode === 'active';
+  const send = el('button', { class: 'button primary compact', type: 'button', text: 'Send this week’s update now', disabled: !active });
+  send.addEventListener('click', async () => {
+    send.disabled = true;
+    try {
+      const result = await api(personPath(id, 'weekly-email'), { method: 'POST', data: {} });
+      paint(result);
+      announce(WEEKLY_SAID[result.state] || 'Weekly update saved');
+    } catch (error) { announce('Not sent: ' + error.message); }
+    send.disabled = false;
+    send.focus();
+  });
+  paint(state || { ready: false, recent: [] });
+  return el('section', {}, el('h3', { text: 'Weekly update email' }), status, list,
+    active ? null : el('p', { class: 'd-sub', text: 'Their application service is not on, so they get no weekly update.' }),
+    el('div', { class: 'd-actions' }, send, el('a', { class: 'd-link', href: personPath(id, 'weekly'), target: '_blank', rel: 'noopener', text: 'Preview this week’s summary' })));
+}
+
 async function drill(id, email) {
+  if (!panel.isConnected) document.body.append(scrim, panel, toastRegion);
   returnFocus = document.activeElement;
   const close = el('button', { class: 'button secondary compact', type: 'button', text: 'Close', onclick: closeDrill });
   panel.replaceChildren(el('div', { class: 'f-drill-head' }, el('div', {}, el('p', { class: 'd-sub', text: 'Customer' }), el('h2', { id: 'drill-title', text: email })), close),
     el('span', { class: 'd-skel is-block' }));
   panel.hidden = false; scrim.hidden = false; panel.focus();
   try {
-    const detail = await api('/api/staff/candidates/' + encodeURIComponent(id) + '/progress');
+    const [detail, linkedin, weekly] = await Promise.all([api(personPath(id, 'progress')),
+      api(personPath(id, 'linkedin')).then((result) => result.linkedin).catch(() => ({ url: null, by: null })),
+      api(personPath(id, 'weekly-email')).catch(() => null)]);
     const row = data.progress?.customers.find((item) => item.id === id);
+    const [mode, modeTone] = MODE[row?.serviceMode] || ['Service off', 'muted'];
+    const results = row ? [row.appliedTotal + ' applied', row.interviews ? row.interviews + ' interview' + (row.interviews === 1 ? '' : 's') : '',
+      row.offers ? row.offers + ' offer' + (row.offers === 1 ? '' : 's') : ''].filter(Boolean).join(' · ') : '—';
     const tools = el('button', { class: 'button primary compact', type: 'button', text: 'Open full candidate tools' });
     tools.addEventListener('click', () => {
       closeDrill();
@@ -667,7 +800,11 @@ async function drill(id, email) {
     panel.replaceChildren(panel.firstChild,
       el('section', {}, el('h3', { text: 'Profile' }), el('ul', { class: 'd-health' },
         el('li', {}, el('span', { text: 'Name' }), el('b', { text: row?.name || '—' })),
+        el('li', {}, el('span', { text: 'LinkedIn' }), linkedinValue(id, linkedin)),
+        el('li', {}, el('span', { text: 'Application service' }), el('b', {}, el('span', { class: 'd-chip', 'data-tone': modeTone, text: mode }))),
         el('li', {}, el('span', { text: 'This week' }), el('b', { text: row ? row.appliedThisWeek + ' of ' + (row.weeklyGoal || '—') : '—' })),
+        el('li', {}, el('span', { text: 'All time' }), el('b', { text: results })),
+        el('li', {}, el('span', { text: 'Last update' }), el('b', { text: row?.lastUpdate ? dateLabel(row.lastUpdate) : '—' })),
         el('li', {}, el('span', { text: 'Waiting for approval' }), el('b', { text: row?.pendingReview ?? '—' })),
         el('li', {}, el('span', { text: 'Average CV score' }), el('b', { text: [row?.atsAverage != null ? scoreText(row.atsAverage, 'ats-hound') : '',
           row?.matchAverage != null ? scoreText(row.matchAverage, 'requirements') : ''].filter(Boolean).join(' · ') || '—' })),
@@ -679,10 +816,12 @@ async function drill(id, email) {
       el('section', {}, el('h3', { text: 'Applications and timeline' }), detail.applications.length ? el('ul', { class: 'd-rows' }, detail.applications.map((item) => el('li', {},
         el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.role }), el('p', { class: 'd-company' }, el('span', { text: item.company }), scoreChip(item.atsScore, item.atsKind))),
           el('span', { class: 'd-chip', 'data-tone': item.stage === 'closed' ? 'muted' : null, text: STAGE[item.stage] || item.stage })),
-        el('ol', { class: 'd-timeline' }, item.timeline.map((step) => el('li', {}, el('span', { text: STAGE[step.stage] || step.stage }), el('time', { datetime: step.date, text: dateLabel(step.date) })))),
-        applicationFacts(id, item)))) : empty('No applications yet')),
+        el('ol', { class: 'd-timeline' }, item.timeline.map((step) => el('li', {}, el('span', { text: (STAGE[step.stage] || step.stage) + (step.note ? ' · ' + step.note : '') }),
+          el('time', { datetime: step.date, text: dateLabel(step.date) })))),
+        applicationFacts(id, item), item.applicationId ? updatesBlock(item) : null))) : empty('No applications yet')),
+      weeklySection(id, row, weekly),
       el('section', {}, el('h3', { text: 'Sessions' }), detail.sessions.length ? el('ul', { class: 'd-rows' }, detail.sessions.map((s) => el('li', { text: fmtTime(s.startsAt) + ' · ' + s.status }))) : el('p', { class: 'd-sub', text: 'No sessions booked' })),
-      el('section', {}, el('div', { class: 'd-actions' }, tools, el('a', { class: 'd-link', href: '/api/staff/candidates/' + encodeURIComponent(id) + '/weekly', target: '_blank', rel: 'noopener', text: 'Weekly summary' }))));
+      el('section', {}, el('div', { class: 'd-actions' }, tools)));
   } catch (error) {
     panel.replaceChildren(panel.firstChild, el('div', { class: 'd-error', role: 'alert', text: error.message }));
   }
@@ -796,6 +935,8 @@ help.addEventListener('click', (event) => { if (event.target === help) help.clos
 
 let goPending = 0;
 document.addEventListener('keydown', (event) => {
+  // Escape closes the customer panel even when focus left it (a button that was busy loses focus while disabled).
+  if (event.key === 'Escape' && !panel.hidden && !document.querySelector('dialog[open]')) { closeDrill(); return; }
   if (root.hidden || !data.overview) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); palette.open ? palette.close() : openPalette(); return; }
   if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || document.querySelector('dialog[open]') || !panel.hidden || sheetIsOpen()) return;
@@ -822,6 +963,9 @@ async function start() {
   let user;
   try { user = (await api('/api/session')).user; } catch { return; }
   if (!user?.can?.includes('ops')) return;
+  canDelete = user.can.includes('delete');
+  // A customer's name in the Customers table (staff-services.js) opens the same panel.
+  document.addEventListener('gh:open-customer', (event) => drill(event.detail.id, event.detail.email));
   root.hidden = false;
   document.body.append(scrim, panel, palette, help, toastRegion);
   byId('s-search')?.addEventListener('click', openPalette);

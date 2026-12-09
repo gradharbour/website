@@ -1,0 +1,283 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../dist/server/index.js';
+
+// Synthetic checks for customer tracking (migration 0024): LinkedIn profile links, employer updates about applications,
+// the weekly update email (send now, the mail sender, failures) and the Monday cron run. Fictional example.com people.
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', HIREBRIDGE_STAFF_EMAILS: 'bookings@example.com',
+  GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com',
+  GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example' };
+const origin = 'https://gradharbour.example';
+const person = (id) => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' });
+const owner = person('owner');
+const bookings = person('bookings');
+const mate = person('mate');
+const [alice, bob, carol, dan] = ['alice', 'bob', 'carol', 'dan'].map(person);
+let ip = 10;
+async function request(path, { method = 'GET', data, headers = {} } = {}, useEnv = env) {
+  return worker.fetch(new Request(origin + path, { method, headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250),
+    ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), useEnv);
+}
+async function call(path, options = {}, status = 200, useEnv = env) {
+  const response = await request(path, options, useEnv);
+  const body = response.status === 204 ? null : await response.json();
+  assert.equal(response.status, status, path + ' ' + JSON.stringify(body));
+  return body;
+}
+const insert = (query, ...args) => sql.prepare(query).run(...args);
+const at = new Date().toISOString();
+const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
+
+for (const headers of [alice, bob, dan]) await call('/api/account', { method: 'POST', headers });
+await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'mate@example.com', role: 'admin', enabled: true } });
+const permit = (id, mode, profile = {}) => insert(`INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at)
+  VALUES (?, ?, 1, '', ?, ?)`, id, mode, JSON.stringify(profile), at);
+permit('alice', 'active', { linkedin: 'linkedin.com/in/alice-given' });
+permit('bob', 'active', {});
+permit('dan', 'paused', {});
+
+// ---------- 1. LinkedIn links ----------
+// Until someone saves a link, the one given with the application service shows (cleaned), for the person and the team.
+assert.deepEqual((await call('/api/linkedin', { headers: alice })).linkedin, { url: 'https://www.linkedin.com/in/alice-given', updatedAt: null, by: 'you' });
+assert.deepEqual((await call('/api/staff/candidates/alice/linkedin', { headers: owner })).linkedin,
+  { url: 'https://www.linkedin.com/in/alice-given', updatedAt: null, by: 'application-service' });
+assert.equal((await call('/api/staff/progress', { headers: owner })).customers.find((row) => row.id === 'alice').linkedin, 'https://www.linkedin.com/in/alice-given');
+// Only linkedin.com profile links (/in/<name>), with or without https:// or www, a country subdomain or a trailing slash.
+for (const [input, saved] of [['linkedin.com/in/alice-1', 'https://www.linkedin.com/in/alice-1'], ['https://ie.linkedin.com/in/Alice_Smith/', 'https://www.linkedin.com/in/Alice_Smith'],
+  ['http://www.linkedin.com/in/alice-2?trk=x#y', 'https://www.linkedin.com/in/alice-2']]) {
+  assert.equal((await call('/api/linkedin', { method: 'PUT', headers: alice, data: { url: input } })).linkedin.url, saved, input);
+}
+for (const bad of ['https://www.linkedin.com/company/acme', 'https://linkedin.com.evil.example/in/alice', 'https://evil.example/linkedin.com/in/alice',
+  'javascript:alert(1)', 'ftp://linkedin.com/in/alice', 'https://u:p@linkedin.com/in/alice', 'https://linkedin.com:8443/in/alice',
+  'https://www.linkedin.com/in/', 'https://www.linkedin.com/in/a', 'https://www.linkedin.com/in/alice/details', 'x'.repeat(301), 42]) {
+  assert.match((await call('/api/linkedin', { method: 'PUT', headers: alice, data: { url: bad } }, 422)).error, /LinkedIn profile link/, String(bad));
+}
+const savedByAlice = (await call('/api/staff/candidates/alice/linkedin', { headers: owner })).linkedin;
+assert.deepEqual([savedByAlice.url, savedByAlice.by], ['https://www.linkedin.com/in/alice-2', 'customer']);
+// The team saves (owner and admins); the person then sees it as the team's. Booking staff and other people cannot.
+await call('/api/staff/candidates/alice/linkedin', { method: 'PUT', headers: mate, data: { url: 'linkedin.com/in/alice-team' } });
+assert.deepEqual([(await call('/api/linkedin', { headers: alice })).linkedin.url, (await call('/api/linkedin', { headers: alice })).linkedin.by],
+  ['https://www.linkedin.com/in/alice-team', 'team']);
+assert.equal(sql.prepare("SELECT updated_by AS by FROM candidate_links WHERE candidate_id = 'alice'").get().by, 'mate@example.com');
+await call('/api/staff/candidates/alice/linkedin', { headers: bookings }, 403);
+await call('/api/staff/candidates/alice/linkedin', { method: 'PUT', headers: bookings, data: { url: '' } }, 403);
+await call('/api/staff/candidates/alice/linkedin', { headers: bob }, 403);
+await call('/api/staff/candidates/nobody/linkedin', { headers: owner }, 404);
+await call('/api/staff/candidates/alice/linkedin', { method: 'DELETE', headers: owner }, 405);
+await call('/api/linkedin', { headers: carol }, 409);
+await call('/api/linkedin', {}, 401);
+// An empty link removes it, and the application-form link does not come back.
+assert.equal((await call('/api/staff/candidates/alice/linkedin', { method: 'PUT', headers: owner, data: { url: '' } })).linkedin.url, null);
+assert.equal((await call('/api/linkedin', { headers: alice })).linkedin.url, null);
+assert.equal((await call('/api/staff/progress', { headers: owner })).customers.find((row) => row.id === 'alice').linkedin, null);
+await call('/api/staff/candidates/alice/linkedin', { method: 'PUT', headers: owner, data: { url: 'linkedin.com/in/alice-final' } });
+assert.equal((await call('/api/staff/candidates/alice', { headers: owner })).candidate.linkedin.url, 'https://www.linkedin.com/in/alice-final');
+const linkLog = sql.prepare("SELECT action, actor_email AS actor FROM staff_activity WHERE action LIKE 'LinkedIn link%' AND candidate_id = 'alice' ORDER BY id").all().map((row) => row.action + ' by ' + row.actor);
+assert.deepEqual(linkLog, [...Array(3).fill('LinkedIn link saved by alice@example.com'), 'LinkedIn link saved by mate@example.com', 'LinkedIn link removed by owner@example.com', 'LinkedIn link saved by owner@example.com']);
+console.log('Passed LinkedIn links: application-form fallback, profile links only, customer and team saves, who saved it, roles, removal and the log.');
+
+// ---------- 2. Employer updates ----------
+insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
+  VALUES ('m-a', 'alice', 'Synthetic Bank', 'Data Analyst', 'Dublin', 'https://jobs.example.com/a', '', 'approved', ?, ?),
+         ('m-b', 'bob', 'Synthetic Media', 'Sales Rep', 'Dublin', 'https://jobs.example.com/b', '', 'approved', ?, ?)`, at, at, at, at);
+insert(`INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_missing_json, ats_kind)
+  VALUES ('cv-a', 'alice', 'm-a', 'alice-bank.pdf', 10, ?, 87, '["dbt"]', 'ats-hound')`, at);
+insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, cv_version_id, submitted_on)
+  VALUES ('a-a', 'm-a', 'submitted', '', '', ?, ?, 'cv-a', ?), ('a-b', 'm-b', 'submitted', '', '', ?, ?, NULL, ?)`, at, at, today, at, at, today);
+const add = (id, data, headers = owner, status = 201) => call(`/api/staff/applications/${id}/updates`, { method: 'POST', headers, data }, status);
+const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+const received = (await add('a-a', { category: 'received', from: 'noreply@bank.example.com', subject: 'Thanks for applying', receivedOn: yesterday })).update;
+assert.deepEqual([received.label, received.source, received.receivedAt], ['Application received', 'team', yesterday + 'T12:00:00.000Z']);
+const invite = (await add('a-a', { category: 'interview', sender: 'talent@bank.example.com', subject: 'Interview <b>invite</b>', receivedAt: at }, mate)).update;
+assert.equal(invite.addedBy, 'mate@example.com');
+for (const [data, why] of [[{ category: 'hired', receivedOn: today }, 'category'], [{ category: 'info' }, 'date'], [{ category: 'info', receivedOn: 'soon' }, 'date'],
+  [{ category: 'info', receivedOn: '2099-01-01' }, 'future'], [{ category: 'info', receivedOn: '2019-12-31' }, 'old'], [{ category: 'info', receivedOn: today, subject: 's'.repeat(201) }, 'subject'],
+  [{ category: 'info', receivedOn: today, from: { a: 1 } }, 'sender']]) await add('a-a', data, owner, 422);
+await add('missing', { category: 'info', receivedOn: today }, owner, 404);
+await add('a-a', { category: 'info', receivedOn: today }, bookings, 403);
+await add('a-a', { category: 'info', receivedOn: today }, alice, 403);
+// The person sees the newest one on the job, every one in its history, and a reply step in their progress.
+const aliceRow = (await call('/api/applications', { headers: alice })).applications.find((row) => row.id === 'a-a');
+assert.deepEqual(aliceRow.latestUpdate, { category: 'interview', label: 'Interview invitation', sender: 'talent@bank.example.com', subject: 'Interview <b>invite</b>', receivedAt: at, source: 'team' });
+assert.deepEqual([aliceRow.atsScore, aliceRow.atsKind], [87, 'ats-hound']);
+assert.equal((await call('/api/applications', { headers: bob })).applications.find((row) => row.id === 'a-b').latestUpdate, null);
+const history = (await call('/api/applications/a-a/history', { headers: alice })).history;
+assert.deepEqual(history.map((item) => item.status || item.update.category), ['received', 'submitted', 'interview']);
+assert.deepEqual(history[0], { date: yesterday + 'T12:00:00.000Z', update: { category: 'received', label: 'Application received', sender: 'noreply@bank.example.com', subject: 'Thanks for applying', source: 'team' } });
+assert(history.some((item) => item.update?.label === 'Application received') && history.some((item) => item.update?.label === 'Interview invitation'));
+for (let index = 1; index < history.length; index++) assert(String(history[index - 1].date) <= String(history[index].date), 'history is in date order');
+await call('/api/applications/a-a/history', { headers: bob }, 404);
+const team = (await call('/api/staff/candidates/alice/progress', { headers: owner })).applications.find((row) => row.applicationId === 'a-a');
+assert.deepEqual(team.updates.map((row) => row.category), ['interview', 'received']);
+assert.deepEqual([team.status, team.submittedOn], ['submitted', today]);
+assert(team.timeline.some((step) => step.stage === 'reply' && step.note === 'Interview invitation'));
+const tailored = (await call('/api/cv-versions', { headers: alice })).versions.find((row) => row.id === 'cv-a');
+assert.deepEqual([tailored.atsScore, tailored.atsKind, tailored.atsMissing], [87, 'ats-hound', ['dbt']]);
+const progressRow = (await call('/api/staff/progress', { headers: owner })).customers.find((row) => row.id === 'alice');
+assert.deepEqual([progressRow.serviceMode, progressRow.appliedTotal, progressRow.interviews, progressRow.offers, progressRow.lastUpdate], ['active', 1, 0, 0, at]);
+// Only owners delete, and the log keeps who did each.
+await call(`/api/staff/application-updates/${received.id}`, { method: 'DELETE', headers: mate }, 403);
+await call(`/api/staff/application-updates/${received.id}`, { method: 'DELETE', headers: owner }, 204);
+await call(`/api/staff/application-updates/${received.id}`, { method: 'DELETE', headers: owner }, 404);
+assert.deepEqual((await call('/api/staff/candidates/alice/progress', { headers: owner })).applications.find((row) => row.applicationId === 'a-a').updates.map((row) => row.category), ['interview']);
+assert.deepEqual(sql.prepare("SELECT action, actor_email AS actor FROM staff_activity WHERE action LIKE 'Employer update%' AND candidate_id = 'alice' ORDER BY id").all().map((row) => row.action + ' by ' + row.actor),
+  ['Employer update recorded: application received by owner@example.com', 'Employer update recorded: interview invitation by mate@example.com', 'Employer update deleted by owner@example.com']);
+console.log('Passed employer updates: team adds (owner and admins), checked kind, date and lengths, the person\'s tracker, history and progress, the team panel, owner-only delete and the log.');
+
+// ---------- 3. Weekly update email ----------
+const sent = [];
+const failFor = new Set();
+const MAIL = { async send(message) { if (failFor.has(message.to)) throw Object.assign(new Error('rejected'), { code: 'E_DELIVERY_FAILED' }); sent.push(message); return { messageId: 'm-' + sent.length }; } };
+const mailEnv = { ...env, MAIL, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example' };
+// No sender: the update is queued, and Operations says so.
+const queued = await call('/api/staff/candidates/alice/weekly-email', { method: 'POST', headers: owner, data: {} });
+assert.deepEqual([queued.state, queued.ready, queued.recent.length, queued.recent[0].sentAt], ['queued', false, 1, null]);
+const key = 'weekly-alice-' + today + '-team';
+const snapshot = JSON.parse(sql.prepare('SELECT payload_json AS p FROM service_mail WHERE id = ?').get(key).p);
+assert.deepEqual(snapshot.roles, [{ company: 'Synthetic Bank', role: 'Data Analyst', status: 'submitted', ats: 87 }]);
+assert.deepEqual(snapshot.replies.map((item) => item.category), ['interview invitation']);
+assert.equal(snapshot.summary.atsAverage, 87);
+// A sender with only one of its two settings is not a sender.
+assert.equal((await call('/api/staff/candidates/alice/weekly-email', { headers: owner }, 200, { ...env, MAIL })).ready, false);
+assert.equal((await call('/api/staff/candidates/alice/weekly-email', { headers: owner }, 200, { ...env, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example' })).ready, false);
+// With the sender: the same day's update goes out once, from GradHarbour, with replies to the public address.
+const out = await call('/api/staff/candidates/alice/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv);
+assert.deepEqual([out.state, out.ready, sent.length], ['sent', true, 1]);
+assert.deepEqual({ to: sent[0].to, from: sent[0].from, subject: sent[0].subject, replyTo: sent[0].replyTo },
+  { to: 'alice@example.com', from: { email: 'updates@gradharbour.example', name: 'GradHarbour' }, subject: 'Your GradHarbour weekly update', replyTo: 'gradharbour@example.com' });
+assert.match(sent[0].text, /Data Analyst at Synthetic Bank · submitted · CV ATS score 87 out of 100/);
+assert.match(sent[0].text, /Data Analyst at Synthetic Bank · interview invitation/);
+assert.match(sent[0].text, /Average ATS score: 87 out of 100/);
+assert.match(sent[0].text, /Thanks,\nThe GradHarbour team$/);
+assert.doesNotMatch(sent[0].text, /<b>|guarantee|automated/i);
+assert.equal((await call('/api/staff/candidates/alice/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'already-sent');
+assert.equal(sent.length, 1);
+assert(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Weekly update queued' AND candidate_id = 'alice'").get().n >= 2);
+// A refused message is counted and tried again; the service off means no weekly update at all.
+failFor.add('bob@example.com');
+const refused = await call('/api/staff/candidates/bob/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv);
+assert.equal(refused.state, 'failed');
+assert.equal(sql.prepare("SELECT attempts FROM service_mail WHERE id = ?").get('weekly-bob-' + today + '-team').attempts, 1);
+failFor.clear();
+assert.equal((await call('/api/staff/candidates/bob/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'sent');
+assert.match((await call('/api/staff/candidates/dan/weekly-email', { method: 'POST', headers: owner, data: {} }, 409, mailEnv)).error, /not on/);
+await call('/api/staff/candidates/alice/weekly-email', { method: 'POST', headers: bookings, data: {} }, 403, mailEnv);
+await call('/api/staff/candidates/nobody/weekly-email', { method: 'POST', headers: owner, data: {} }, 404, mailEnv);
+await call('/api/staff/candidates/alice/weekly-email', { method: 'PUT', headers: owner, data: {} }, 405, mailEnv);
+console.log('Passed weekly email: queued without a sender, both sender settings needed, sent once a day from GradHarbour with scores and employer updates, failures retried, service off refused, roles.');
+
+// ---------- 3b. Weekly email through the company Gmail bridge ----------
+// With no Cloudflare sender but the Operations bridge on, the update is handed to the company Gmail, which sends it on
+// its next run; the row is marked sent only when the bridge reports back.
+const bridgeEnv = { ...env, GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40) };
+const bridge = (path, data, status = 200) => call('/api/bridge/' + path, { method: 'POST', data, headers: { Authorization: 'Bearer ' + 'k'.repeat(40) } }, status, bridgeEnv);
+const erin = person('erin');
+await call('/api/account', { method: 'POST', headers: erin });
+permit('erin', 'active', {});
+const erinKey = 'weekly-erin-' + today + '-team';
+assert.deepEqual([(await call('/api/staff/candidates/erin/weekly-email', { headers: owner }, 200, bridgeEnv)).sender, (await call('/api/staff/candidates/erin/weekly-email', { headers: owner }, 200, mailEnv)).sender],
+  ['gmail', 'cloudflare']);
+const handed = await call('/api/staff/candidates/erin/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, bridgeEnv);
+assert.deepEqual([handed.state, handed.ready, handed.sender, handed.recent[0].id, handed.recent[0].sentAt, handed.recent[0].gmailError], ['handed', true, 'gmail', erinKey, null, null]);
+assert.equal((await call('/api/staff/candidates/erin/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, bridgeEnv)).state, 'handed');
+// Without the bridge key the bridge gets nothing; with it, the update comes after the team's emails, written from the saved week.
+await call('/api/bridge/claim', { method: 'POST', data: {}, headers: { Authorization: 'Bearer ' + 'k'.repeat(40) } }, 404);
+let claim = await bridge('claim', { quota: 50 });
+let job = claim.jobs.find((item) => item.topic === 'weekly-update');
+assert.match(job.id, /^w-[0-9a-f]{32}$/);
+const firstId = job.id;
+assert.deepEqual({ kind: job.kind, to: job.to, subject: job.subject, replyTo: job.replyTo }, { kind: 'mail', to: ['erin@example.com'], subject: 'Your GradHarbour weekly update', replyTo: 'gradharbour@example.com' });
+assert.match(job.text, /\n\nThanks,\nThe GradHarbour team$/);
+// Leased for 10 minutes: a second claim does not get it.
+assert.equal((await bridge('claim', { quota: 50 })).jobs.filter((item) => item.topic === 'weekly-update').length, 0);
+// A failed send is kept with its reason and tried again later under the same job id; a low Gmail quota holds it.
+assert.deepEqual(await bridge('done', { id: job.id, lease: claim.lease, ok: false, error: 'Service invoked too many times' }), { saved: true, retry: true });
+await bridge('done', { id: job.id, lease: claim.lease, ok: true }, 409);
+const waiting = await call('/api/staff/candidates/erin/weekly-email', { headers: owner }, 200, bridgeEnv);
+assert.deepEqual([waiting.recent[0].sentAt, waiting.recent[0].attempts, waiting.recent[0].gmailError], [null, 1, 'Service invoked too many times']);
+sql.prepare('UPDATE service_mail SET next_at = ? WHERE id = ?').run(new Date(Date.now() - 1000).toISOString(), erinKey);
+assert.equal((await bridge('claim', { quota: 5 })).jobs.length, 0);
+claim = await bridge('claim', { quota: 50 });
+job = claim.jobs.find((item) => item.topic === 'weekly-update');
+assert.equal(job.id, firstId);
+assert.deepEqual(await bridge('done', { id: job.id, lease: claim.lease, ok: true }), { saved: true });
+await bridge('done', { id: job.id, lease: claim.lease, ok: true }, 409);
+await bridge('done', { id: 'w-' + '0'.repeat(32), lease: claim.lease, ok: true }, 409);
+const erinSent = sql.prepare('SELECT sent_at FROM service_mail WHERE id = ?').get(erinKey).sent_at;
+assert.ok(erinSent);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Weekly update sent' AND candidate_id = 'erin'").get().n, 1);
+const after = await call('/api/staff/candidates/erin/weekly-email', { headers: owner }, 200, bridgeEnv);
+assert.deepEqual([after.recent[0].sentAt, after.recent[0].attempts, after.recent[0].gmailError], [erinSent, 2, null]);
+assert.equal((await call('/api/staff/candidates/erin/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, bridgeEnv)).state, 'already-sent');
+assert.equal((await bridge('claim', { quota: 50 })).jobs.length, 0);
+// A Cloudflare sender, when set, goes first: nothing more is handed to the bridge.
+sql.prepare("DELETE FROM service_mail WHERE id = ?").run(erinKey);
+sent.length = 0;
+assert.equal((await call('/api/staff/candidates/erin/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, { ...mailEnv, GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40) })).state, 'sent');
+assert.deepEqual(sent.map((message) => message.to), ['erin@example.com']);
+sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'erin'").run();
+console.log('Passed weekly email through the company Gmail bridge: leased after the team\'s emails, written from the saved week, one job id across tries, held on a low quota, errors shown, marked sent with the log, and Cloudflare first when set.');
+
+// ---------- 4. The Monday run (cron) ----------
+// On a Monday the run queues one update per active customer and sends it; a second run sends nothing more.
+const RealDate = Date;
+const monday = RealDate.parse('2026-12-14T08:00:00Z');
+const waits = [];
+const ctx = { waitUntil: (promise) => waits.push(promise) };
+globalThis.Date = class extends RealDate {
+  constructor(...args) { super(...(args.length ? args : [monday])); }
+  static now() { return monday; }
+};
+try {
+  sent.length = 0;
+  await worker.scheduled({ cron: '0 8 * * 1', scheduledTime: monday }, mailEnv, ctx);
+  await Promise.all(waits.splice(0));
+  assert.deepEqual(sent.map((message) => message.to).sort(), ['alice@example.com', 'bob@example.com']);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id LIKE 'weekly-%-2026-12-14' AND sent_at IS NOT NULL").get().n, 2);
+  await worker.scheduled({ cron: '0 8 * * 1', scheduledTime: monday }, mailEnv, ctx);
+  await Promise.all(waits.splice(0));
+  assert.equal(sent.length, 2);
+  // Without a sender the run still queues, and nothing is lost: the rows wait.
+  sql.prepare("DELETE FROM service_mail WHERE id LIKE 'weekly-%-2026-12-14'").run();
+  await worker.scheduled({ cron: '0 8 * * 1', scheduledTime: monday }, env, ctx);
+  await Promise.all(waits.splice(0));
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id LIKE 'weekly-%-2026-12-14' AND sent_at IS NULL").get().n, 2);
+  // With only the company Gmail bridge, the same run leaves them for the bridge, which sends both on its next run.
+  await worker.scheduled({ cron: '0 8 * * 1', scheduledTime: monday }, bridgeEnv, ctx);
+  await Promise.all(waits.splice(0));
+  const mondayClaim = await bridge('claim', { quota: 50 });
+  const weekly = mondayClaim.jobs.filter((item) => item.topic === 'weekly-update');
+  assert.deepEqual(weekly.map((item) => item.to[0]).sort(), ['alice@example.com', 'bob@example.com']);
+  for (const item of weekly) await bridge('done', { id: item.id, lease: mondayClaim.lease, ok: true });
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id LIKE 'weekly-%-2026-12-14' AND sent_at IS NOT NULL").get().n, 2);
+} finally {
+  globalThis.Date = RealDate;
+}
+const config = await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+assert.match(config, /"triggers": \{ "crons": \["0 8 \* \* 1"\] \}/);
+console.log('Passed the Monday run: one update per active customer, sent once, queued when no sender is set up, sent by the company Gmail bridge when it is the sender, and the cron trigger in wrangler.jsonc.');

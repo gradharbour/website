@@ -12,7 +12,7 @@ The menu on the left opens with names or folds to icons; the choice is kept on e
 | --- | --- | --- | --- | --- |
 | Today | Numbers for the day, today's actions, who is behind, recent activity and bookings | Yes | Yes | No |
 | Pipeline | Applications across customers, with the CV each one used and its score | Yes | Yes | No |
-| Customers | Customer progress and candidate records (profile, CV, job activity) | Yes | Yes | No |
+| Customers | Customer progress with LinkedIn links, the customer panel (jobs, CVs and scores, employer emails, weekly update) and candidate records | Yes | Yes | No |
 | Messages | Every website form, the person sheet, reply templates; the support inbox for owners and admins | Yes | Yes | Yes |
 | Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
 | Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No |
@@ -128,7 +128,7 @@ From step 7, website forms stop adding rows to the older `booking_mail` queue. L
 What the bridge does on each run:
 
 - Claims up to 6 emails and 4 calendar jobs. Each job has a 10-minute lease, and an email is sent at most once even if a run is cut short. A job that fails 5 times stops, and Settings counts it under failed this week.
-- Sends booking emails, form alerts and task emails from the company Gmail with the label `gh-automated`. A booking email waits up to 15 minutes for its calendar event, so it can carry the Meet link.
+- Sends booking emails, form alerts and task emails from the company Gmail with the label `gh-automated`, then customers' weekly updates when no other sender is set up ("Customers: LinkedIn, employer emails and the weekly update" below), within the same 6 emails a run. A booking email waits up to 15 minutes for its calendar event, so it can carry the Meet link.
 - Every 15 minutes, sends the company calendar's busy times for the next 60 days. Booking hides those times when "Hide times when the company calendar is busy" is on.
 - Looks in Sent mail for the team's replies to people with open website messages from the last 14 days, and marks those messages Replied. Its own automatic emails never count.
 - Once an hour, updates the Google Sheet when it is on, and clears old entries from Script properties.
@@ -151,3 +151,23 @@ The Pipeline view has a **CV used** column: the file name of the tailored CV, it
 A score is one of two kinds, and each label says which: **ATS** is ATS Hound's score out of 100 for CVs Apply Desk tailors (Apply Desk sends 80 or more); **Match** is the share of the advert's listed requirements found in the CV, for CVs the application engine writes. Older CVs without a kind count as ATS Hound, except the engine's, which count as Match. The two kinds are never averaged together: the Customers table, the drill-down, the weekly page and the weekly email show one average per kind, such as "ATS 90 of 100 · Match 72%".
 
 Open a customer (Customers, or a name in Pipeline) and each job has a folded **CV, score and fit** list: the CV (download link), technical skills, abilities and other keywords found, the job title and degree checks, the CV audit, pages, phrases to rewrite, the missing keywords, Apply Desk's fit and flags, the cover letter, the evidence link, when and why the job closed, and the job advert. Deliverables show the score before and after, with a folded score by part. Customers see the score with its label and the missing keywords, never the fit, the breakdown, the cover-letter flag or why a job closed. Migration `0023_apply_desk_detail` adds these columns and the `agent_records_extra` ledger; docs/AGENT-LINK.md has the agent side.
+
+## Customers: LinkedIn, employer emails and the weekly update
+
+The Customers table has one row per customer: the name (it opens the customer panel), LinkedIn (Open profile, with Add link or Edit in the row), the application service (On, Paused or Withdrawn), this week (jobs applied against their weekly goal, and jobs waiting for their review), all time (applied, interviews and offers), the average CV score of each kind, the last update, and what needs doing with their permission.
+
+The customer panel adds three things:
+
+- **LinkedIn.** The saved profile link and who added it: the customer, the team, Apply Desk (with the LinkedIn deliverable) or the application form. Owners and admins add or change it; an empty link removes it. Only `linkedin.com/in/<name>` links are kept, cleaned to `https://www.linkedin.com/in/<name>`. Customers see and change the same link in Profile and see it in My services.
+- **Employer emails** under each job: the kind (application received, assessment, interview invitation, offer, not progressing, update), the sender, the subject and the date, and whether Apply Desk read it in their job-search mailbox or the team added it. "Add an employer email" records one by hand. Only owners delete one, with Undo for a few seconds. The customer sees the newest under the job in Applications and every one in its history. A change of stage is still a status.
+- **Weekly update email.** Who sends it, the last five weeks (sent, waiting, or why it has not gone out), "Send this week's update now" (once a day, only while their application service is on) and a preview of this week's summary.
+
+Every Monday at 08:00 UTC (`triggers` in `wrangler.jsonc`) the website queues one weekly update for each customer whose application service is on, and sends it. It lists the week's applications with each CV's ATS score, the employer emails of the week, interviews and the average scores, and replies go to the public address. The sender is the first one set up of:
+
+1. the application-service gateway (`docs/APPLICATION-SERVICE.md`);
+2. Cloudflare Email Sending: a `send_email` binding named `MAIL` in `wrangler.jsonc` and the plain setting `GRADHARBOUR_MAIL_FROM` (an address on an onboarded domain, such as updates@gradharbour.com). On the Workers Free plan Cloudflare sends only to verified addresses in the account, so customers need the Workers Paid plan;
+3. the company Gmail through the bridge, free, from gradharbour@gmail.com. The bridge picks updates up on its next run, after the team's own emails, and never sends one twice.
+
+With no sender, updates wait in the queue for up to 8 days and go out once one is added. A failed send is tried again, five tries in all, and the panel shows why it has not gone out.
+
+Migration `0024_customer_links_updates` adds `candidate_links`, `application_updates` and the bridge's columns on `service_mail`. Code: `server/customer-links.mjs`, with screens in `dist/staff-services.js`, `dist/staff-command.js` and `dist/customer-linkedin.js`. `node server/check-customer-tracking.mjs` tests the links, employer emails, the weekly email with each sender and the Monday run; docs/AGENT-LINK.md has the agent side.
