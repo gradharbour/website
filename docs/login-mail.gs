@@ -1,5 +1,6 @@
 // GradHarbour account codes. The website asks this Apps Script web app to email a 6-digit code from the company Gmail
-// when someone creates an account or sets a new password. Set-up: docs/HOSTING.md, "Email accounts". LOGIN_MAIL_KEY lives
+// when someone creates an account or sets a new password and Resend (noreply@gradharbour.com) is not set up or refuses
+// the code. Set-up: docs/HOSTING.md, "Email accounts". LOGIN_MAIL_KEY lives
 // in Script properties and in the site secret GRADHARBOUR_LOGIN_MAIL_KEY only. Never paste it into this file, chat or email.
 const MAILBOX = 'gradharbour@gmail.com';
 
