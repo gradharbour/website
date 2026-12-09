@@ -50,18 +50,19 @@ function accountEmailSettings(env,url) {
     typeof passwordKey==='string' && passwordKey.length>=32 && passwordKey!==key ? {key,sender,passwordKey} : null;
 }
 
-// The log-in page. With email accounts set up, customers get the Sign in / Create account switch, the email forms and the
-// code step, and the page opens on "Welcome back". Until then they get Google with "Your first log-in creates your
-// account". The team log-in (?area=staff) offers Google only.
+// The log-in page. With email accounts set up, customers get the Log in / Create account switch, the email forms and the
+// code step, the page opens on "Welcome back", and under the Google button "New here? Google creates your account".
+// Until then they get "Log in" and Google with "Your first log-in creates your account". The team log-in
+// (?area=staff) offers Google only.
 function accountLoginPage(html,env,url) {
   const staff=url.searchParams.get('area')==='staff';
   const email=!staff && Boolean(accountEmailSettings(env,url));
   let page=email ? html.replace(/<!-- google-only -->[\s\S]*?<!-- \/google-only -->/g,'')
-      .replace('data-login-title>Log in or create account<','data-login-title>Welcome back<')
+      .replace('data-login-title>Log in<','data-login-title>Welcome back<')
     : html.replace(/<!-- email-sign-in -->[\s\S]*?<!-- \/email-sign-in -->/g,'');
   if (staff) {
     page=page.replace(/<!-- customer-only -->[\s\S]*?<!-- \/customer-only -->/g,'')
-      .replace('data-login-title>Log in or create account<','data-login-title>Team log-in<')
+      .replace('data-login-title>Log in<','data-login-title>Team log-in<')
       .replace('href="'+ACCOUNT_SIGN_IN+'"','href="'+ACCOUNT_SIGN_IN+'?area=staff"');
   }
   return page;

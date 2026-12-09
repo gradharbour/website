@@ -143,8 +143,13 @@ async function refused(response, status, message) {
 // keep email accounts off.
 let html = await page('/login');
 assert.match(html, /<a class="gh-google" href="\/auth\/sign-in">/);
-assert.match(html, /data-login-title>Log in or create account</);
+assert.match(html, /data-login-title>Log in</);
 assert.match(html, /Your first log-in creates your account\./);
+// One word for the way in (Deepak, 9 Dec 2026): the menu and the page say "Log in", never "Sign in" or "Sign up".
+assert.equal((html.match(/<a href="\/login" data-account-link>Log in<\/a>/g) || []).length, 3, 'menu, mobile menu and footer say Log in');
+assert.doesNotMatch(html, />[^<]*\b(?:Sign in|Sign up|sign-in)\b[^<]*</i);
+assert.doesNotMatch(html, /gh-login-hint/, 'Google only: the line above the button already says it');
+assert.match(html, /<meta name="description" content="Log in to follow every job GradHarbour applies to for you\. New here\? Google creates your account\.">/);
 assert.doesNotMatch(html, /data-login-views|data-login-switch|id="sign-in"|id="code"|email-sign-in/);
 const anyStep = { name: 'Some One', email: 'someone@example.com', password: 'harbour2026', code: '123456' };
 for (const path of ['/auth/email/create', '/auth/email/reset', '/auth/email/finish', '/auth/email/sign-in']) {
@@ -172,7 +177,7 @@ assert.equal(await emailPage(), true);
 assert.equal(sent.length, 0);
 console.log('Passed email accounts staying off until the sender, both keys and the site origin are set.');
 
-// Set up: customers get Sign in / Create account, the four email steps and "Welcome back"; the team log-in keeps Google only.
+// Set up: customers get Log in / Create account, the four email steps and "Welcome back"; the team log-in keeps Google only.
 html = await page('/login');
 assert.match(html, /data-login-title>Welcome back</);
 for (const part of ['<a class="gh-google" href="/auth/sign-in">', 'data-login-switch', '<form id="sign-in"', '<form id="create"',
@@ -182,6 +187,12 @@ for (const part of ['<a class="gh-google" href="/auth/sign-in">', 'data-login-sw
   assert(html.includes(part), 'the log-in page has ' + part);
 }
 assert.doesNotMatch(html, /Your first log-in creates your account|google-only|strong password|password strength/i);
+// Under the Google button a new person reads that Google makes the account; every button and link says Log in.
+assert(html.includes('<p class="gh-login-sub gh-login-hint">New here? Google creates your account.</p>'));
+for (const part of ['data-login-go="sign-in">Log in</a>', 'type="submit">Log in</button>', 'data-login-go="sign-in">Back to log in</a>']) {
+  assert(html.includes(part), 'the log-in page has ' + part);
+}
+assert.doesNotMatch(html, />[^<]*\b(?:Sign in|Sign up|sign-in)\b[^<]*</i);
 const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
 assert.equal(new Set(ids).size, ids.length, 'every id on the log-in page is unique');
 for (const [, target] of html.matchAll(/\s(?:for|aria-describedby)="([^"]+)"/g)) assert(ids.includes(target), target + ' points at an element');

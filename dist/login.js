@@ -1,5 +1,5 @@
-// Log-in page: Sign in, Create account, Forgot password and the 6-digit code step, without reloading the page.
-// The switch slides between Sign in and Create account. Each step slides in from the side it comes from while the card
+// Log-in page: Log in, Create account, Forgot password and the 6-digit code step, without reloading the page.
+// The switch slides between Log in and Create account. Each step slides in from the side it comes from while the card
 // eases to its new height, and a wrong password or code shakes the card. With reduced motion nothing moves.
 // Without JavaScript the same forms post to the server, and #create, #forgot and #code open those steps.
 (() => {
@@ -257,7 +257,7 @@
     email.select(); // typing replaces the old address
   });
 
-  // The switch and the links between steps (Forgot password?, Back to sign in).
+  // The switch and the links between steps (Forgot password?, Back to log in).
   card.addEventListener('click', (event) => {
     const link = event.target.closest('[data-login-go]');
     if (!link) return;
@@ -266,9 +266,9 @@
     show(link.dataset.loginGo, { focus: !tabs.includes(link) });
   });
 
-  // The switch works as tabs: arrow keys, Home and End move between Sign in and Create account.
+  // The switch works as tabs: arrow keys, Home and End move between Log in and Create account.
   switcher.setAttribute('role', 'tablist');
-  switcher.setAttribute('aria-label', 'Sign in or create an account');
+  switcher.setAttribute('aria-label', 'Log in or create an account');
   for (const tab of tabs) {
     tab.setAttribute('role', 'tab');
     tab.setAttribute('aria-controls', panels[tab.dataset.loginGo].id);

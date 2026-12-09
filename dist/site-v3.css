@@ -674,7 +674,7 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 @media (prefers-reduced-motion: reduce) { .gh-v3 .gh-nav .gh-links a { transition: none; } .gh-v3 .gh-nav .gh-links a:active { transform: none; } }
 @media (prefers-reduced-transparency: reduce) { .gh-v3 .gh-nav .gh-links { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--v3-card); } }
 
-/* Login (5 Dec 2026; email accounts 7 Dec 2026): compact frosted card over the campus photo, phone first. A Sign in /
+/* Login (5 Dec 2026; email accounts 7 Dec 2026): compact frosted card over the campus photo, phone first. A Log in /
    Create account switch with a sliding pill, the Google button as Google's branding asks (white with the colour G, dark
    in dark mode), "or", then the email forms. login.js slides each step in from the side it comes from, eases the card
    to its new height and shakes it on a wrong password or code; with reduced motion nothing moves. Without JavaScript,
@@ -698,21 +698,23 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 .gh-v3 .gh-login-glass:not(.is-js):has(#create:target) .gh-login-switch a[href="#create"] { color: var(--ink); }
 :root[data-theme="dark"] .gh-v3 .gh-login-switch { background: rgb(255 255 255 / .07); box-shadow: inset 0 1px 2px rgb(0 0 0 / .35); }
 :root[data-theme="dark"] .gh-v3 .gh-login-switch::before { background: rgb(255 255 255 / .15); box-shadow: 0 6px 16px -8px rgb(0 0 0 / .8); }
-/* One step at a time: Sign in first; with JavaScript the open step has .is-on, without it the #target step shows. */
+/* One step at a time: Log in first; with JavaScript the open step has .is-on, without it the #target step shows. */
 .gh-v3 .gh-login-panel { display: grid; gap: 8px; text-align: left; }
 .gh-v3 .gh-login-panel:not([data-login-panel="sign-in"]) { display: none; }
 .gh-v3 .gh-login-glass:not(.is-js) .gh-login-panel:target { display: grid; }
 .gh-v3 .gh-login-glass:not(.is-js):has(.gh-login-panel:target) .gh-login-panel[data-login-panel="sign-in"]:not(:target) { display: none; }
 .gh-v3 .gh-login-glass.is-js .gh-login-panel { display: none; }
 .gh-v3 .gh-login-glass.is-js .gh-login-panel.is-on { display: grid; }
-.gh-v3 .gh-login-glass:is([data-login-view="forgot"], [data-login-view="code"]) :is(.gh-login-switch, .gh-google, .gh-login-or),
-.gh-v3 .gh-login-glass:not(.is-js):has(#forgot:target, #code:target) :is(.gh-login-switch, .gh-google, .gh-login-or) { display: none; }
+.gh-v3 .gh-login-glass:is([data-login-view="forgot"], [data-login-view="code"]) :is(.gh-login-switch, .gh-google, .gh-login-hint, .gh-login-or),
+.gh-v3 .gh-login-glass:not(.is-js):has(#forgot:target, #code:target) :is(.gh-login-switch, .gh-google, .gh-login-hint, .gh-login-or) { display: none; }
 .gh-v3 .gh-login-intro { margin-bottom: 2px; text-align: center; }
 .gh-v3 .gh-google { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 0 16px; border: 1px solid #747775; border-radius: 999px; background: #fff; color: #1f1f1f; font: 500 15px/1.2 Roboto, var(--font); text-decoration: none; transition: background-color .2s ease, box-shadow .2s ease; }
 .gh-v3 .gh-google:hover { background: #eee; box-shadow: 0 1px 3px rgb(60 64 67 / .25); text-decoration: none; }
 .gh-v3 .gh-google svg { width: 20px; height: 20px; flex: none; }
 :root[data-theme="dark"] .gh-v3 .gh-google { border-color: #8e918f; background: #131314; color: #e3e3e3; }
 :root[data-theme="dark"] .gh-v3 .gh-google:hover { background: #242425; }
+/* Email accounts on: the line under the Google button tells a new person that Google makes the account by itself. */
+.gh-v3 .gh-login-hint { margin-top: -4px; font-size: 13px; text-wrap: balance; }
 .gh-v3 .gh-login-or { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--muted); font-size: 13px; }
 .gh-v3 .gh-login-or::before, .gh-v3 .gh-login-or::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .3; }
 .gh-v3 .gh-login-label { margin-bottom: -2px; font-size: 13px; font-weight: 650; }
