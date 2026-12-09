@@ -55,6 +55,8 @@ async function api(request, env, url) {
   if (pathname === SECURITY_REPORT_PATH) return securityReport(request);
   if (!['GET', 'HEAD'].includes(request.method)) checkOrigin(request);
   if (pathname === '/api/site-info' && request.method === 'GET') return json(siteSettings(env));
+  // Which GitHub commit this copy of the site was built from (server/build.mjs writes SITE_BUILD; docs/RELEASE.md).
+  if (pathname === '/api/version' && request.method === 'GET') return json(typeof SITE_BUILD === 'object' ? SITE_BUILD : { commit: null, dirty: null });
   if (['/api/booking-mail/claim','/api/booking-mail/sent','/api/booking-mail/pilot-claim','/api/booking-mail/pilot-sent'].includes(pathname)) return bookingMailRoute(request,env,url);
   // The company Gmail bridge (docs/crm-bridge.gs) signs each call with GRADHARBOUR_BRIDGE_KEY.
   if (pathname.startsWith('/api/bridge/')) return crmBridgeRoute(request, env, url);
@@ -145,11 +147,29 @@ function rangeResponse(bytes, range, headers) {
   return new Response(bytes.subarray(start, end + 1), { status: 206, headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}` } });
 }
 
+// The address the site had before gradharbour.com: a ChatGPT Sites project in Akshay's account, with its own database.
+// GitHub does not publish there. Once that project is published with this code (docs/RELEASE.md, "The old address"),
+// every page on it moves to https://gradharbour.com with the same path and query, and its forms and /api/ calls get 410
+// Gone with the new address, so nothing new is saved in the old database. The pilot site keeps its own address.
+const SITE_OLD_HOSTS = ['hirebridge-ireland.akshaykumardbs1.chatgpt.site'];
+const SITE_HOME = 'https://gradharbour.com';
+
+function siteOldAddress(request, url) {
+  if (!SITE_OLD_HOSTS.includes(url.hostname)) return null;
+  if ((request.method === 'GET' || request.method === 'HEAD') && !url.pathname.startsWith('/api/')) {
+    return new Response(null, { status: 301, headers: { Location: SITE_HOME + url.pathname + url.search, 'Cache-Control': 'public, max-age=3600' } });
+  }
+  return Response.json({ error: 'GradHarbour has moved to ' + SITE_HOME + '. Please use that address.', movedTo: SITE_HOME },
+    { status: 410, headers: { 'Cache-Control': 'no-store' } });
+}
+
 // The site's own address is GRADHARBOUR_ACCOUNT_ORIGIN, for example https://gradharbour.com. A page or file opened on
 // www.<that domain> or on a workers.dev address gets a permanent redirect there, with the same path and query.
 // /api/ calls and other methods are answered where they arrive, so scripts and agents that still use the old address
 // keep working until they are switched over. The redirect is cached for an hour only, so it can be changed later.
 function siteAddressRedirect(request, env, url) {
+  const old = siteOldAddress(request, url);
+  if (old) return old;
   let home;
   try { home = new URL(env.GRADHARBOUR_ACCOUNT_ORIGIN || ''); } catch { return null; }
   if (home.protocol !== 'https:' || home.origin !== env.GRADHARBOUR_ACCOUNT_ORIGIN || url.hostname === home.hostname) return null;

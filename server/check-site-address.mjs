@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import worker from '../dist/server/index.js';
 
 // The site's own address (docs/HOSTING.md). A page or file opened on www.<domain> or on the workers.dev address moves
@@ -62,6 +63,57 @@ for (const origin of [undefined, '', 'http://gradharbour.example', 'https://grad
   'gradharbour.example', 'not a url', 'http://127.0.0.1:8787']) {
   assert.equal(await movedTo(old + '/', {}, settings(origin)), null, String(origin));
   assert.equal(await movedTo('https://www.gradharbour.example/', {}, settings(origin)), null, String(origin));
+}
+
+// The old ChatGPT Sites address (SITE_OLD_HOSTS in server/worker.mjs, docs/RELEASE.md): once that project runs this
+// code, its pages move to https://gradharbour.com with the same path and query, whatever the host settings say.
+const oldSite = 'https://hirebridge-ireland.akshaykumardbs1.chatgpt.site';
+const live = 'https://gradharbour.com';
+for (const env of [settings(home), settings(undefined), settings('https://hirebridge-ireland.akshaykumardbs1.chatgpt.site')]) {
+  assert.equal(await movedTo(oldSite + '/services?plan=launch', {}, env), live + '/services?plan=launch');
+  assert.equal(await movedTo(oldSite + '/', { method: 'HEAD' }, env), live + '/');
+  assert.equal(await movedTo(oldSite + '/fit-check', {}, env), live + '/fit-check');
+  const path = await movedTo(oldSite + '//evil.example/page', {}, env);
+  assert.equal(new URL(path).origin, live);
+}
+// Its forms and /api/ calls get 410 Gone with the new address, so nothing new is saved in the old database.
+for (const [path, init] of [
+  ['/api/site-info', {}],
+  ['/api/version', {}],
+  ['/api/contact', { method: 'POST', headers: { origin: oldSite, 'content-type': 'application/json' }, body: '{}' }],
+  ['/api/fit-check', { method: 'POST', headers: { origin: oldSite, 'content-type': 'application/json' }, body: '{}' }],
+  ['/contact', { method: 'POST' }],
+  ['/', { method: 'OPTIONS' }],
+]) {
+  response = await send(oldSite + path, init);
+  assert.equal(response.status, 410, oldSite + path);
+  assert.equal(response.headers.get('location'), null);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual({ ...(await response.json()) }, { error: 'GradHarbour has moved to https://gradharbour.com. Please use that address.', movedTo: live });
+}
+// Only that exact host: the pilot test site and look-alike hosts keep their own address.
+for (const url of ['https://gradharbour-ireland-pilot.akshaykumardbs1.chatgpt.site/', 'https://hirebridge-ireland.akshaykumardbs1.chatgpt.site.example/',
+  'https://evil-hirebridge-ireland.akshaykumardbs1.chatgpt.site/', 'https://other.chatgpt.site/']) {
+  assert.equal(await movedTo(url), null, url);
+}
+
+// /api/version names the GitHub commit this build came from (server/build.mjs), so anyone can check what is live.
+response = await send(home + '/api/version');
+assert.equal(response.status, 200);
+const version = { ...(await response.json()) };
+assert.deepEqual(Object.keys(version).sort(), ['commit', 'dirty']);
+assert.ok(version.commit === null ? version.dirty === null : /^[0-9a-f]{40}$/.test(version.commit) && typeof version.dirty === 'boolean', JSON.stringify(version));
+response = await send(old + '/api/version');
+assert.equal(response.status, 200, '/api/version answers on workers.dev too.');
+
+// The company WhatsApp number (GRADHARBOUR_WHATSAPP_NUMBER in wrangler.jsonc) becomes the wa.me link that the footer,
+// the Contact page and the booking page show. Anything that is not a number in international format hides them.
+const configured = /"GRADHARBOUR_WHATSAPP_NUMBER": "([^"]*)"/.exec(await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8'))?.[1];
+assert.match(configured || '', /^\+353\d{9}$/, 'wrangler.jsonc sets the company WhatsApp number in international format');
+for (const [number, link] of [[configured, 'https://wa.me/' + configured.slice(1)], ['+353 89 407 2044', 'https://wa.me/353894072044'],
+  ['', null], [undefined, null], ['call us', null], ['+0123456789', null], ['12345', null]]) {
+  response = await send(home + '/api/site-info', {}, { ...settings(home), GRADHARBOUR_WHATSAPP_NUMBER: number });
+  assert.equal((await response.json()).whatsappUrl, link, String(number));
 }
 
 console.log('Site address checks passed.');

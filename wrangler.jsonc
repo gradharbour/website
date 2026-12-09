@@ -49,7 +49,10 @@
     "GRADHARBOUR_ACCOUNT_SIGN_IN": "google",
     "GRADHARBOUR_ACCOUNT_ORIGIN": "https://gradharbour.com",
     "GRADHARBOUR_SUBMISSIONS_ENABLED": "false",
-    "GRADHARBOUR_EMAIL_DNS_CHECK": "on"
+    "GRADHARBOUR_EMAIL_DNS_CHECK": "on",
+    // The company WhatsApp number (the one the old ChatGPT Sites copy showed). The footer, the Contact page and the
+    // booking page show a WhatsApp link to it; leave it empty to hide them.
+    "GRADHARBOUR_WHATSAPP_NUMBER": "+353894072044"
   },
   // A deploy keeps settings that were added in the Cloudflare dashboard.
   "keep_vars": true,

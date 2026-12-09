@@ -92,21 +92,21 @@
 .v3-price { display: block; margin-top: auto; padding-top: 20px; font-weight: 650; }
 .v3-plan .gh-text-link { min-height: 36px; font-size: 15px; }
 
-/* Footer: slim, two link groups, one contact line */
+/* Footer (9 Dec 2026): three link groups, Explore, Legal and Contact, with the full page names. Columns next to the
+   brand on wide screens, under it on tablets; on phones each group is a heading over wrapping links, so it stays short. */
 .gh-v3 .v3-footer { padding: 0; background: var(--v3-card); border-top: 1px solid var(--v3-line); }
 .gh-v3 .v3-foot p { max-width: none; }
-.v3-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "brand links contact" "base base base" "company company company"; align-items: center; gap: 4px 40px; padding-block: 16px 8px; }
-.v3-foot-brand { grid-area: brand; display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+.gh-v3 .v3-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "brand links" "base base" "company company"; align-items: start; gap: 8px 48px; padding-block: 28px 12px; }
+.v3-foot-brand { grid-area: brand; display: grid; gap: 4px; align-content: start; }
 .v3-foot-brand .wordmark { min-height: 44px; font-size: 16px; }
 .v3-foot-brand p { margin: 0; color: var(--muted); font-size: 14px; }
-.v3-foot-links { grid-area: links; display: grid; gap: 0; }
-.v3-foot-links > div { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
-.v3-foot-links h2 { margin: 0; min-width: 48px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: 0; }
-.gh-v3 .v3-foot a:not(.wordmark) { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; font-size: 14px; font-weight: 500; color: var(--ink); text-decoration: none; }
+.gh-v3 .v3-foot-links { grid-area: links; display: grid; grid-template-columns: repeat(3, auto); gap: 0 48px; justify-items: start; }
+.gh-v3 .v3-foot-links > div { display: grid; align-content: start; justify-items: start; }
+.gh-v3 .v3-foot-links h2 { margin: 0 0 4px; font-size: 13px; font-weight: 650; line-height: 1.4; color: var(--muted); letter-spacing: 0; }
+.gh-v3 .v3-foot a:not(.wordmark) { display: inline-flex; align-items: center; justify-content: flex-start; min-height: 36px; min-width: 0; font-size: 14px; font-weight: 500; color: var(--ink); text-decoration: none; }
 .gh-v3 .v3-foot a:not(.wordmark):is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
-.v3-foot-contact { grid-area: contact; margin: 0; display: flex; gap: 16px; }
-.v3-foot-base span { display: none; }
-.v3-foot-base { grid-area: base; margin: 0; padding-top: 12px; border-top: 1px solid var(--v3-line); color: var(--muted); font-size: 13px; }
+.gh-v3 .v3-foot a[hidden] { display: none; }
+.v3-foot-base { grid-area: base; margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--v3-line); color: var(--muted); font-size: 13px; }
 .v3-foot-company { grid-area: company; display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 0; font-size: 12px; color: var(--muted); }
 .v3-foot-company dd { margin: 0 8px 0 0; }
 .v3-foot-company[hidden] { display: none; }
@@ -236,7 +236,8 @@
   .v3-trust li:nth-child(3) { border-left: 0; }
   .v3-trust li:nth-child(n+3) { border-top: 1px solid var(--v3-line); }
   .v3-get-grid { grid-template-columns: minmax(0, 1fr); }
-  .v3-foot { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "brand contact" "links links" "base base" "company company"; }
+  .gh-v3 .v3-foot { grid-template-columns: minmax(0, 1fr); grid-template-areas: "brand" "links" "base" "company"; gap: 12px; }
+  .gh-v3 .v3-foot-links { gap: 0 40px; }
 }
 @media (max-width: 767px) {
   .v3-tour-grid, .v3-facts, .v3-report-grid { grid-template-columns: minmax(0, 1fr); }
@@ -250,14 +251,13 @@
   .v3-compare, .v3-steps, .v3-plan-grid { grid-template-columns: minmax(0, 1fr); }
   .v3-card { padding: 20px; }
   .v3-get-copy .actions { flex-direction: column; align-items: stretch; }
-  .v3-foot { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "brand brand" "links links" "base contact" "company company"; gap: 0; padding-block: 12px 8px; }
-  .v3-foot-contact { margin-top: 4px; padding-top: 0; border-top: 1px solid var(--v3-line); padding-left: 6px; }
-  .v3-foot-brand { display: grid; gap: 0; }
-  .v3-foot-brand .wordmark { min-height: 44px; }
-  .v3-foot-base span { display: inline; margin-left: 6px; }
-  .v3-foot-base, .v3-foot-contact { align-self: stretch; align-items: center; }
-  .v3-foot-links h2 { min-width: 44px; }
-  .v3-foot-base { margin-top: 4px; padding-top: 0; min-height: 44px; display: flex; align-items: center; font-size: 13px; }
+  .gh-v3 .v3-foot { gap: 4px; padding-block: 16px 8px; }
+  .v3-foot-brand { gap: 0; }
+  .gh-v3 .v3-foot-links { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .gh-v3 .v3-foot-links > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; }
+  .gh-v3 .v3-foot-links h2 { flex-basis: 100%; margin: 0; }
+  .gh-v3 .v3-foot a:not(.wordmark) { min-height: 40px; }
+  .v3-foot-base { margin-top: 8px; padding-top: 0; min-height: 44px; display: flex; align-items: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   .gh-v3 *, .gh-v3 *::before, .gh-v3 *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
@@ -448,11 +448,6 @@ html.gh-menu-open .gh-sticky-cta { display: none; }
 .gh-v3 .v5-hero-photo::before { content: ""; position: absolute; inset: -10% -8%; z-index: -1; border-radius: 50%; background: radial-gradient(closest-side, rgb(16 140 118 / .22), rgb(222 186 132 / .12) 60%, transparent); pointer-events: none; }
 .gh-v3 .v5-hero-photo picture { position: relative; display: block; overflow: hidden; border: 1px solid var(--v3-line); border-radius: 24px; box-shadow: var(--card-shadow); aspect-ratio: 4 / 3; }
 .gh-v3 .v5-hero-photo picture::after { content: ""; position: absolute; inset: 0; background: linear-gradient(160deg, rgb(255 255 255 / .1), transparent 45%); pointer-events: none; }
-.v5-hero-stat { position: absolute; left: 16px; bottom: 16px; display: grid; gap: 2px; max-width: min(260px, calc(100% - 32px)); margin: 0; padding: 12px 16px; border-radius: 16px; color: var(--ink); }
-.v5-hero-stat .v3-tag { position: static; justify-self: start; margin-bottom: 4px; }
-.v5-hero-stat strong { font-size: 20px; line-height: 1.2; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-.v5-hero-stat span:last-child { color: var(--muted); font-size: 14px; line-height: 1.35; }
-@media (max-width: 359px) { .v5-hero-stat { display: none; } }
 
 /* How it works: one compact card, four numbered rows */
 .v5-step-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 24px; margin: 0; padding: 8px 24px; list-style: none; }
@@ -517,14 +512,11 @@ html.gh-menu-open .gh-sticky-cta { display: none; }
 .v6-copy h1 { font-size: clamp(34px, 5vw, 60px); line-height: 1.04; letter-spacing: -.04em; margin: 8px 0 0; max-width: 14ch; }
 .v6-copy .hero-lead { margin: 14px 0 0; font-size: clamp(16px, 1.6vw, 19px); color: var(--muted); max-width: 40ch; }
 .gh-v3 .v6-copy .actions { margin-top: 20px; align-items: center; }
-.v6-stat { left: auto; right: clamp(16px, 3vw, 40px); bottom: auto; top: clamp(16px, 3vw, 40px); background: rgb(250 252 251 / .82); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); border: 1px solid rgb(255 255 255 / .6); }
-:root[data-theme="dark"] .v6-copy, :root[data-theme="dark"] .v6-stat { background: rgb(10 26 23 / .72); border-color: rgb(255 255 255 / .12); }
+:root[data-theme="dark"] .v6-copy { background: rgb(10 26 23 / .72); border-color: rgb(255 255 255 / .12); }
 @media (max-width: 720px) {
   .v6-stage { min-height: 0; flex-direction: column; justify-content: flex-end; padding: 12px; padding-top: 56vw; border-radius: 22px; }
   .v6-media img, .v6-media video { object-position: 40% 40%; }
   .v6-copy { max-width: none; }
-  .v6-stat { top: 12px; right: 12px; padding: 8px 12px; }
-  .v6-stat strong { font-size: 16px; }
   .gh-v3 .v6-copy .actions { flex-direction: column; align-items: stretch; }
   .gh-v3 .v6-copy .actions .gh-text-link { justify-content: center; }
 }
@@ -535,7 +527,6 @@ html.gh-menu-open .gh-sticky-cta { display: none; }
   .v6-media { position: relative; z-index: 0; aspect-ratio: 4 / 3; border-radius: 22px; overflow: hidden; }
   .v6-media img, .v6-media video { position: absolute; inset: 0; z-index: 0; object-position: 55% 60%; }
   .v6-copy { position: relative; z-index: 1; margin: -48px 10px 0; box-shadow: 0 20px 40px -24px rgb(8 40 34 / .5); }
-  .v6-stat { position: absolute; z-index: 2; }
 }
 /* hero video sits over the still photo; hidden for reduced motion so the photo shows */
 .v6-video { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: 50% 45%; }
@@ -570,17 +561,10 @@ html.gh-menu-open body::after { content: ""; position: fixed; inset: 0; z-index:
   .gh-v3 .v3-how .v3-head .gh-text-link { display: none; }
   .gh-v3 .v3-get-copy .actions { flex-direction: column; align-items: flex-start; gap: 0; }
   .gh-v3 .v3-get-copy .actions .gh-text-link { min-height: 40px; padding-block: 8px; }
-  .gh-v3 .v3-foot-links > div { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px 16px; align-items: baseline; }
-  .gh-v3 .v3-foot-links > div h2 { grid-row: span 3; margin: 0; }
 }
 .gh-v3 .v6-copy.glass { background: rgb(255 255 255 / .9) !important; }
 :root[data-theme="dark"] .gh-v3 .v6-copy.glass { background: rgb(10 26 23 / .78) !important; }
 .gh-v3 .v6-hero { padding-bottom: 4px; }
-@media (max-width: 720px) {
-  .gh-v3 .v3-foot-links > div { display: flex; flex-wrap: wrap; gap: 0 18px; align-items: center; }
-  .gh-v3 .v3-foot-links > div h2 { flex-basis: 100%; grid-row: auto; margin: 10px 0 0; }
-  .gh-v3 .v3-foot-links > div a { min-height: 40px; display: inline-flex; align-items: center; padding: 0; }
-}
 
 /* No nav jump on page load: the account link keeps one width whether it reads "Log in" or "My dashboard" */
 @media (min-width: 981px) { .gh-v3 .gh-links a[data-account-link] { min-width: 7.2em; } }
@@ -883,10 +867,6 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 :root:has(> body.gh-v3) { background: #fff; overscroll-behavior-y: none; }
 :root[data-theme="dark"]:has(> body.gh-v3) { background: var(--surface); }
 
-/* Footer links start on the text edge and keep even gaps: a 44px minimum width centred short words such as
-   "Log in" and left extra space after "Terms". The links stay 40px or more tall. */
-.gh-v3 .v3-foot a:not(.wordmark) { justify-content: flex-start; min-width: 0; }
-
 /* Copy email sits on the same edge and in the same colour as its sibling link. */
 .gh-v3 button.gh-text-link { padding-inline: 0; color: var(--blue); }
 
@@ -915,3 +895,29 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 
 /* Leads wrap without a lone last word. */
 .gh-v3 :is(.hero-lead, .v3-lead) { text-wrap: pretty; }
+
+/* Consistency pass (9 Dec 2026, from Akshay's QA). Body text stays on the system font.
+   Page titles: every h1 uses the display font at weight 600, in two sizes only. The hero size is for the home page and
+   the page heroes. The document size is for the legal pages, the sample report and the not-found page. */
+.gh-v3 main h1 { font-family: var(--font-display); font-weight: 600; }
+.gh-v3 main :is(.v6-copy, .gh-inner-hero, .gh-book-copy, .contact-intro) h1 { font-size: clamp(34px, 5vw, 60px); }
+.gh-v3 :is(.v3-doc, .v3-report-head, .v3-404-card) h1 { font-size: clamp(32px, 4vw, 48px); }
+/* Legal page sections: smaller than the title (they were 40 px, as big as a page section heading), same font. */
+.gh-v3 .v3-doc > h2, .gh-v3 .v3-doc > section:not(.v3-card) > h2 { margin: 32px 0 8px; font-family: var(--font-display); font-weight: 600; font-size: clamp(22px, 2.4vw, 28px); line-height: 1.2; letter-spacing: -0.01em; }
+.gh-v3 .v3-doc > h1 + :is(.v3-draft, .v3-lead) { margin-top: 16px; }
+/* One top rhythm. Pages that open with a card (home, Services, Questions, About, Contact, Book free call) start it
+   24 px under the header, 12 px on phones, with 48 px inside it, 28 px on phones. Pages that open with plain text
+   (Fit check, Written request, Dashboard tour, the legal pages and the sample report) put their breadcrumb where the
+   card pages have theirs: 72 px under the header, 40 px on phones. Text pages end with the same space as sections. */
+.gh-v3 { --gh-top-gap: clamp(12px, 2vw, 24px); --gh-top-text: clamp(40px, 5.6vw, 72px); --gh-card-pad: clamp(28px, 4vw, 48px); }
+.gh-v3 main > .gh-photo-hero:first-child { margin-top: var(--gh-top-gap); padding-block: 0; }
+.gh-v3 main > .gh-photo-hero:first-child > .shell { padding-block: var(--gh-card-pad); }
+.gh-v3 main.section:has(> .gh-motion-card) { padding-top: var(--gh-top-gap); }
+.gh-v3 main.section > .contact-intro.gh-motion-card:first-child { padding-block: var(--gh-card-pad); }
+.gh-v3 main > .gh-book-layout:first-child:has(> .gh-photo-card) { padding-top: var(--gh-top-gap); }
+.gh-v3 main > .gh-book-layout:first-child > .gh-photo-card { padding: var(--gh-card-pad); }
+.gh-v3 main > .gh-book-layout:first-child:not(:has(> .gh-photo-card)), .gh-v3 main > .gh-inner-hero:not(.gh-photo-hero):first-child { padding-top: var(--gh-top-text); }
+.gh-v3 main:is(.v3-doc, .v3-report) { padding-block: var(--gh-top-text) var(--v5-section); }
+/* One button size: 48 px high, 15 px text at weight 680, 12 px corners. The header keeps its 44 px compact pair. */
+.gh-v3 .gh-main-cta { min-height: 48px; }
+.gh-v3 .gh-mobile-nav nav.gh-menu-sheet a.gh-menu-cta { min-height: 48px; font-size: 15px; font-weight: 680; border-radius: 12px; }

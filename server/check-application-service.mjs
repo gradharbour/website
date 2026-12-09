@@ -195,6 +195,27 @@ await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDr
 assert.equal((await jsonCall('/api/application-service')).permission,null);
 const tinyPdf=Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 >>\nstartxref\n29\n%%EOF\n');
 const {cv}=await jsonCall('/api/cv',{...post,headers:{...user,'content-type':'application/pdf'},body:tinyPdf},201);
+// Akshay's QA, 9 Dec 2026: a CV that is not a PDF, is over 5 MB or is a broken PDF is refused, with a plain message,
+// and nothing is stored. The CV already saved stays.
+{
+  const stored=files.size;
+  const rows=sql.prepare('SELECT id FROM candidate_cvs ORDER BY id').all().map(row=>row.id);
+  const reserved=sql.prepare('SELECT COUNT(*) AS n FROM cv_cleanup').get().n;
+  const upload=async(type,body,status,message)=>{
+    const response=await request('/api/cv',{...post,headers:{...user,'content-type':type},body});
+    const text=await response.text();
+    assert.equal(response.status,status,text);
+    assert.match(text,message);
+  };
+  await upload('application/vnd.openxmlformats-officedocument.wordprocessingml.document',Buffer.from('PK Word CV'),415,/Upload a PDF CV/);
+  await upload('image/png',tinyPdf,415,/Upload a PDF CV/);
+  await upload('application/pdf',Buffer.concat([tinyPdf,Buffer.alloc(5*1024*1024)]),413,/too large/);
+  await upload('application/pdf',Buffer.from('%PDF-1.4 cut short'),422,/complete PDF/);
+  assert.equal(files.size,stored);
+  assert.deepEqual(sql.prepare('SELECT id FROM candidate_cvs ORDER BY id').all().map(row=>row.id),rows);
+  assert(rows.includes(cv.id));
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM cv_cleanup').get().n,reserved);
+}
 const profile={mode:'active',consent:'gradharbour-delegated-v1',cvId:cv.id,revision:0,confirmed:true,tailor:true,apply:true,
   name:'Test Candidate',roles:'QA Analyst',locations:'Dublin',workRight:'Authorized',facts:'Built Python test suites.\nMSc in computing.',
   skills:'Python',experience:'Testing graduate.',sponsorship:'no',authorised:'yes',mail:'each',availability:'Tuesday from 14:00 Dublin time.',availabilityReplies:true};
@@ -213,6 +234,17 @@ assert.equal((await request(callback)).status,303);
 assert.match((await request(callback)).headers.get('location'),/mailbox=expired/);
 assert.equal((await jsonCall('/api/application-service/mailbox')).mailbox.address,'jobsearch@example.com');
 assert(!sql.prepare("SELECT encrypted_token FROM job_mailboxes").get().encrypted_token.includes('refresh-token'));
+// Real employer submissions stay off unless GRADHARBOUR_SUBMISSIONS_ENABLED is exactly 'true'. The live setting in
+// wrangler.jsonc is 'false'; this check turns it on only to test the sending path with a mock provider.
+assert.match(await readFile(new URL('../wrangler.jsonc',import.meta.url),'utf8'),/"GRADHARBOUR_SUBMISSIONS_ENABLED": "false"/);
+for (const value of ['false','','TRUE',undefined]) {
+  env.GRADHARBOUR_SUBMISSIONS_ENABLED=value;
+  sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='matched'");
+  await tick();
+  assert.equal(submitted,0,'sent with GRADHARBOUR_SUBMISSIONS_ENABLED='+value);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM delegated_work WHERE state='submitted'").get().n,0);
+}
+env.GRADHARBOUR_SUBMISSIONS_ENABLED='true';
 sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='matched'");
 await tick();
 assert.equal(submitted,1);

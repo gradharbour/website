@@ -5,4 +5,4 @@ Disallow: /staff
 Disallow: /dashboard$
 Disallow: /dashboard.html
 
-Sitemap: https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/sitemap.xml
+Sitemap: https://gradharbour.com/sitemap.xml
