@@ -1,6 +1,9 @@
 // Email accounts next to Google. A person creates an account with their name, email and a password, confirms the email
 // with a 6-digit code, and then signs in with the email and password. "Forgot password?" sets a new password the same
-// way. Codes come from the company Gmail through an Apps Script web app (docs/login-mail.gs, set up in docs/HOSTING.md).
+// way. Codes come from GradHarbour <noreply@ the site's domain> through Resend when GRADHARBOUR_RESEND_KEY is set (Deepak,
+// 9 Dec 2026: not from the company Gmail, until the company mail service is bought). When Resend refuses a code (100 a
+// day on its free plan) or is not set, the company Gmail sends it through an Apps Script web app (docs/login-mail.gs, set
+// up in docs/HOSTING.md), so nobody is locked out.
 // Signing in opens the same account_sessions row and cookie as Google, and canonicalUser() opens the customer record that
 // already has this email, so one email is one account whichever way the person signs in.
 // - Passwords: at least 8 characters with a letter and a number (Deepak, 7 Dec 2026: a medium rule, no strength meter).
@@ -30,6 +33,8 @@ const ACCOUNT_EMAIL_COOKIE = '__Host-gh_email';
 const ACCOUNT_EMAIL_MINUTES = 10;
 const ACCOUNT_EMAIL_TRIES = 5;
 const ACCOUNT_EMAIL_SENDER = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]{20,200}\/exec$/;
+const ACCOUNT_EMAIL_RESEND = 'https://api.resend.com/emails';
+const ACCOUNT_EMAIL_RESEND_KEY = /^re_\w{20,200}$/;
 const ACCOUNT_EMAIL_TEAM = 'Team members log in with Google.';
 const ACCOUNT_EMAIL_EXPIRED = 'This code has expired. Ask for a new one.';
 const ACCOUNT_PASSWORD_ROUNDS = 20000;
@@ -45,9 +50,12 @@ function accountEmailSettings(env,url) {
   const key=env.GRADHARBOUR_LOGIN_MAIL_KEY;
   const sender=env.GRADHARBOUR_LOGIN_MAIL_URL;
   const passwordKey=env.GRADHARBOUR_PASSWORD_KEY;
+  const resendKey=typeof env.GRADHARBOUR_RESEND_KEY==='string' && ACCOUNT_EMAIL_RESEND_KEY.test(env.GRADHARBOUR_RESEND_KEY) ?
+    env.GRADHARBOUR_RESEND_KEY : null;
   return usesDirectAccountSignIn(env) && accountSignInSettings(env,url) && typeof key==='string' && key.length>=32 &&
     typeof sender==='string' && ACCOUNT_EMAIL_SENDER.test(sender) &&
-    typeof passwordKey==='string' && passwordKey.length>=32 && passwordKey!==key ? {key,sender,passwordKey} : null;
+    typeof passwordKey==='string' && passwordKey.length>=32 && passwordKey!==key ?
+    {key,sender,passwordKey,resendKey,from:'GradHarbour <noreply@'+url.hostname.replace(/^www\./,'')+'>'} : null;
 }
 
 // The log-in page. With email accounts set up, customers get the Log in / Create account switch, the email forms and the
@@ -138,11 +146,39 @@ async function accountPasswordCheck(passwordKey,password,stored) {
   return {matches,stale:matches && rounds<ACCOUNT_PASSWORD_ROUNDS};
 }
 
+// The code email. The same words as docs/login-mail.gs, so both senders send the same email.
+function accountEmailMessage(code,purpose) {
+  const ask=purpose==='reset' ? 'Enter this code on the GradHarbour page to set your new password:' :
+    'Enter this code on the GradHarbour page to confirm your email:';
+  const note='It works for '+ACCOUNT_EMAIL_MINUTES+' minutes. '+(purpose==='reset' ?
+    'If you did not ask for a new password, you can ignore this email. Your password stays the same.' :
+    'If you did not ask for it, you can ignore this email. Nothing changes until the code is used.');
+  return {subject:code+' is your GradHarbour code',text:ask+' '+code+'\n\n'+note+'\n\nThe GradHarbour team',
+    html:'<p>'+ask+'</p><h2>'+code+'</h2><p>'+note+
+      '</p><p>The GradHarbour team</p>'};
+}
+
+// Resend first, from noreply@ the site's domain; the company Gmail when Resend is not set or refuses. The log line names
+// the reason only, never the address or the code.
 async function accountEmailSend(settings,email,code,purpose) {
+  if (settings.resendKey) {
+    try {
+      const response=await fetch(ACCOUNT_EMAIL_RESEND,{method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),
+        headers:{authorization:'Bearer '+settings.resendKey,'content-type':'application/json','user-agent':'gradharbour-site'},
+        body:JSON.stringify({from:settings.from,to:[email],...accountEmailMessage(code,purpose)})});
+      if (response.ok) return 'resend';
+      const result=await response.json().catch(()=>null);
+      throw new Error('resend answered '+response.status+' '+String(result?.name||'').slice(0,40));
+    } catch (error) {
+      console.warn('Resend did not take a code email; the company Gmail sends it',
+        {reason:error?.name==='TimeoutError' ? 'timeout' : String(error?.message||'error').slice(0,80)});
+    }
+  }
   const response=await fetch(settings.sender,{method:'POST',headers:{'content-type':'application/json'},redirect:'follow',
-    body:JSON.stringify({key:settings.key,to:email,code,minutes:ACCOUNT_EMAIL_MINUTES,purpose}),signal:AbortSignal.timeout(10000)});
+    body:JSON.stringify({key:settings.key,to:email,code,minutes:ACCOUNT_EMAIL_MINUTES,purpose}),signal:AbortSignal.timeout(8000)});
   const result=await response.json().catch(()=>null);
   if (!response.ok || result?.ok!==true) throw new Error('sender answered '+response.status+' '+String(result?.error||'').slice(0,40));
+  return 'gmail';
 }
 
 function accountEmailReply(asJson,body,cookies,location) {

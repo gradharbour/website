@@ -35,6 +35,7 @@ Secrets, set once with `npx wrangler secret put <NAME>`:
 | `GRADHARBOUR_LOGIN_MAIL_URL` | Email accounts only. The web app address of `docs/login-mail.gs`, ending in `/exec`. |
 | `GRADHARBOUR_LOGIN_MAIL_KEY` | Email accounts only. `LOGIN_MAIL_KEY` from that script's Script properties. Keep it out of chat and email. |
 | `GRADHARBOUR_PASSWORD_KEY` | Email accounts only. 32 or more random characters, not the same as the mail key. It seals every stored password hash. Make it with the command in "Email accounts" below, and never change or delete it once accounts exist: every email password would stop working until its owner uses Forgot password. |
+| `GRADHARBOUR_RESEND_KEY` | Optional, email accounts only. A Resend API key with Sending access for gradharbour.com only; it starts with `re_`. With it, codes come from `GradHarbour <noreply@gradharbour.com>`. Without it, or when Resend refuses a code, gradharbour@gmail.com sends it. Store it from the clipboard (step 10 of "Email accounts"). |
 
 Rate limits (`ratelimits`), Workers Logs (`observability`) and the Monday 08:00 UTC run of customers' weekly updates (`triggers`) are set in `wrangler.jsonc`. Weekly updates need a sender: the company Gmail bridge (free, `GRADHARBOUR_BRIDGE_KEY`), or Cloudflare Email Sending, which reaches customers only on the Workers Paid plan (`docs/CRM.md`, "Customers: LinkedIn, employer emails and the weekly update"). `docs/SECURITY.md` lists every protection and the Cloudflare settings only the owner can change.
 
@@ -42,7 +43,9 @@ Mail, Gmail and background-service keys are listed in `docs/CRM.md`, `docs/OPERA
 
 ## Email accounts
 
-Customers can create an account with their name, email and a password, or continue with Google. A 6-digit code from gradharbour@gmail.com confirms the email when an account is made and when a password is reset with "Forgot password?". After that they sign in with the email and password. Owners and staff always log in with Google.
+Customers can create an account with their name, email and a password, or continue with Google. A 6-digit code confirms the email when an account is made and when a password is reset with "Forgot password?". After that they sign in with the email and password. Owners and staff always log in with Google.
+
+The code comes from `GradHarbour <noreply@gradharbour.com>` through Resend (Deepak, 9 Dec 2026: not from the company Gmail, until the company mail service is bought). When Resend is not set up, or refuses a code (its free plan sends 100 a day and 3,000 a month), the company Gmail script below sends the same code from gradharbour@gmail.com, so nobody is locked out. Keep that script set up: email accounts need it either way.
 
 Passwords are never stored. The database keeps only a salted PBKDF2-SHA256 hash, sealed with `GRADHARBOUR_PASSWORD_KEY`, so a copy of the database alone is no use for guessing passwords. Five wrong passwords in a row pause sign-in for that email for 15 minutes.
 
@@ -51,12 +54,17 @@ Passwords are never stored. The database keeps only a salted PBKDF2-SHA256 hash,
 3. Run `prepareLoginMail` once and allow what it asks for: sending email as gradharbour@gmail.com.
 4. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone. Copy the web app address.
 5. `npx wrangler secret put GRADHARBOUR_LOGIN_MAIL_URL` and paste the address.
-6. Project Settings > Script properties: copy `LOGIN_MAIL_KEY`, then `npx wrangler secret put GRADHARBOUR_LOGIN_MAIL_KEY` and paste it.
+6. Project Settings > Script properties: copy `LOGIN_MAIL_KEY`, then store it straight from the clipboard, and clear the clipboard afterwards (on 9 Dec 2026 a key pasted into the terminal prompt arrived damaged, and every code failed with "We could not send the email just now"):
+   `node -e "process.stdout.write(require('child_process').execSync('powershell -NoProfile -Command Get-Clipboard -Raw').toString().trim())" | npx wrangler secret put GRADHARBOUR_LOGIN_MAIL_KEY`
 7. Make the password key and store it without showing it:
    `node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64url'))" | npx wrangler secret put GRADHARBOUR_PASSWORD_KEY`
 8. The release needs migrations `0020_email_sign_in.sql` and `0021_password_accounts.sql`. Export the database first, as above.
+9. Codes from noreply@gradharbour.com: sign up at https://resend.com as gradharbour@gmail.com. Domains > Add domain: `gradharbour.com`, region Ireland (eu-west-1). Add the DNS records it lists (Auto configure with Cloudflare does it) and wait until the domain shows Verified.
+10. API Keys > Create API key: name `gradharbour-site`, permission Sending access, domain `gradharbour.com`. Copy it, then store it straight from the clipboard and clear the clipboard:
+    `node -e "process.stdout.write(require('child_process').execSync('powershell -NoProfile -Command Get-Clipboard -Raw').toString().trim())" | npx wrangler secret put GRADHARBOUR_RESEND_KEY`
+11. Make one test account with an email you can open. The code should come from GradHarbour <noreply@gradharbour.com>, and Resend > Emails shows it as Delivered.
 
-After any change to the script, use Manage deployments > Edit > New version, so the address stays the same. A free Gmail account sends to at most 100 people a day (Google Workspace: 1,500). When the quota runs out, the log-in page asks people to try again or continue with Google.
+After any change to the script, use Manage deployments > Edit > New version, so the address stays the same. A free Gmail account sends to at most 100 people a day (Google Workspace: 1,500), on top of Resend's 100. When both run out, the log-in page asks people to try again or continue with Google. If codes stop arriving, open the script's Executions: a doPost of about 0.6 seconds with no log means the site's `GRADHARBOUR_LOGIN_MAIL_KEY` does not match `LOGIN_MAIL_KEY`; about 1.4 seconds means Gmail sent it. Resend > Emails shows Resend's sends.
 
 ## Moving to another host
 

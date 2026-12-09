@@ -37,6 +37,7 @@ const origin = 'https://gradharbour.example';
 const sender = 'https://script.google.com/macros/s/' + 'x'.repeat(40) + '/exec';
 const mailKey = 'k'.repeat(32);
 const passwordKey = 'p'.repeat(32);
+const resendKey = 're_' + 'r'.repeat(36);
 const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', HIREBRIDGE_STAFF_EMAILS: 'staff@example.com',
   GRADHARBOUR_ACCOUNT_SIGN_IN: 'google', GRADHARBOUR_ACCOUNT_ORIGIN: origin,
   GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_ID: 'email-check-client', GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_SECRET: 'email-check-secret' };
@@ -52,10 +53,25 @@ const HASH = /^pbkdf2-sha256\$20000\$[\w-]{22}\$[\w-]{43}$/;
 const typed = new Set();
 
 // The code sender gets the email, the code, the minutes and what the code is for, never a name or a password.
+// Resend gets the sender, the address, the subject and the text, with its key in the Authorization header.
 const sent = [];
+const resent = [];
 let senderAnswer = 'ok';
+let resendAnswer = 'ok';
 globalThis.fetch = async (url, options) => {
-  assert.equal(url, sender, 'email accounts only call the code sender');
+  if (url === 'https://api.resend.com/emails') {
+    assert.equal(options.method, 'POST');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.authorization, 'Bearer ' + resendKey);
+    const body = JSON.parse(options.body);
+    assert.deepEqual(Object.keys(body).sort(), ['from', 'html', 'subject', 'text', 'to']);
+    assert.equal(body.from, 'GradHarbour <noreply@gradharbour.example>');
+    if (resendAnswer === 'throw') throw new TypeError('network down');
+    if (resendAnswer === 'refuse') return Response.json({ name: 'daily_quota_exceeded', message: 'Daily quota reached.' }, { status: 429 });
+    resent.push(body);
+    return Response.json({ id: 'email-' + resent.length });
+  }
+  assert.equal(url, sender, 'email accounts only call the code senders');
   assert.equal(options.method, 'POST');
   assert.equal(options.redirect, 'follow');
   const body = JSON.parse(options.body);
@@ -474,6 +490,59 @@ assert.equal(codesFor('fail.test@example.com'), 0);
 assert.equal(warnings.length, 2);
 assert(!JSON.stringify(warnings).includes('fail.test'), 'the warning names no email address');
 console.log('Passed refused and failed code emails.');
+
+// Resend (Deepak, 9 Dec 2026: codes come from GradHarbour <noreply@ the site's domain>, not the company Gmail). A key in
+// another format is ignored. When Resend refuses or fails, the company Gmail sends the same code; when both fail, no code
+// is left behind. The email carries the code and what it is for, never the name or the password.
+env.GRADHARBOUR_RESEND_KEY = 'not-a-resend-key';
+await askCreate('Gmail Still', 'gmail.still@example.com', 'harbour2026');
+assert.equal(resent.length, 0, 'a key in another format is not used');
+env.GRADHARBOUR_RESEND_KEY = resendKey;
+try {
+  let gmailBefore = sent.length;
+  response = await call('/auth/email/create', { data: { name: 'Resend Test', email: ' Resend.Test@example.com ', password: 'harbour2026' } });
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal(sent.length, gmailBefore, 'the company Gmail sends nothing when Resend takes the code');
+  assert.equal(resent.length, 1);
+  let mail = resent.at(-1);
+  assert.deepEqual(mail.to, ['resend.test@example.com']);
+  assert.match(mail.subject, /^\d{6} is your GradHarbour code$/);
+  const resendCode = mail.subject.slice(0, 6);
+  assert(mail.text.includes(resendCode) && mail.html.includes(resendCode));
+  assert.match(mail.text, /to confirm your email: \d{6}\n\nIt works for 10 minutes\./);
+  assert(!JSON.stringify(mail).includes('Resend Test') && !JSON.stringify(mail).includes('harbour2026'), 'no name or password in the email');
+  await opened(await finish({ cookie: pair(setCookie(response, '__Host-gh_email')) }, resendCode));
+  response = await call('/auth/email/reset', { data: { email: 'resend.test@example.com', password: 'harbour2027' } });
+  assert.equal(response.status, 200);
+  assert.equal(resent.length, 2);
+  mail = resent.at(-1);
+  assert.match(mail.text, /to set your new password: \d{6}\n\nIt works for 10 minutes\. If you did not ask for a new password/);
+  await opened(await finish({ cookie: pair(setCookie(response, '__Host-gh_email')) }, mail.subject.slice(0, 6)));
+  await opened(await signIn('resend.test@example.com', 'harbour2027'));
+  for (const answer of ['refuse', 'throw']) {
+    resendAnswer = answer;
+    gmailBefore = sent.length;
+    const resentBefore = resent.length;
+    const asked = await askCreate('Fallback Test', 'fallback.' + answer + '@example.com', 'harbour2026');
+    assert.equal(resent.length, resentBefore);
+    assert.equal(sent.length, gmailBefore + 1, 'the company Gmail sends the code instead');
+    await opened(await finish(asked));
+  }
+  assert(!JSON.stringify(logs).includes('fallback.'), 'the log names no email address');
+  assert(!JSON.stringify(logs).includes(resendKey), 'the Resend key is never logged');
+  resendAnswer = 'refuse';
+  senderAnswer = 'refuse';
+  response = await call('/auth/email/create', { data: { name: 'Both Fail', email: 'both.fail@example.com', password: 'harbour2026' } });
+  await refused(response, 503, 'We could not send the email just now. Try again, or continue with Google.');
+  assert.equal(response.headers.getSetCookie().length, 0);
+  assert.equal(codesFor('both.fail@example.com'), 0);
+} finally {
+  resendAnswer = 'ok';
+  senderAnswer = 'ok';
+  delete env.GRADHARBOUR_RESEND_KEY;
+}
+assert(!stored(resendKey), 'the Resend key is never in the database');
+console.log('Passed code emails from noreply@ through Resend, with the company Gmail when Resend refuses or fails.');
 
 // Without JavaScript the forms post normally: redirects on success, a page with a way back to the same step on errors.
 let before = sent.length;
