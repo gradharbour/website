@@ -78,6 +78,11 @@ for (const [headers, name] of [[alice, 'Alice'], [bob, 'Bob'], [carol, 'Carol'],
 const permit = sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, ?, 1, 'cv', '{}', ?)");
 for (const [id, mode] of [['alice', 'active'], ['bob', 'active'], ['carol', 'paused'], ['dave', 'active']]) permit.run(id, mode, new Date().toISOString());
 sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run('dave', new Date().toISOString());
+// Paid services (migration 0025): everyone bought Application support; Alice and Bob also the Career Launch Package.
+const grantService = sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+  VALUES (?, ?, ?, '2025-01-01', '2099-12-31', 'owner@example.com', ?, 'owner@example.com', ?)`);
+for (const [id, service] of [['alice', 'application-support'], ['alice', 'career-launch'], ['bob', 'application-support'], ['bob', 'career-launch'],
+  ['carol', 'application-support'], ['dave', 'application-support']]) grantService.run(id + ':' + service, id, service, new Date().toISOString(), new Date().toISOString());
 await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'mate@example.com', role: 'admin', enabled: true } });
 
 // Agent keys: only the owner makes or revokes them; only the SHA-256 is stored; the key is shown once.
@@ -481,6 +486,137 @@ assert.deepEqual(['Service', 'Status', 'Score before', 'Score after', 'Note', 'F
 assert(exportSheets.every((sheet) => sheet.rows.every((row) => row.length === sheet.columns.length)));
 await call('/api/staff/crm/export', { headers: mate }, 403);
 console.log('Passed migration 0022: team-only fit, the checked ATS report, cover letters, closing jobs (track lease, while paused, never after an application, then no approval, CV or application), deliverable scores (tailor lease, notes kept), one key across both ledgers, customer and team views, records this week, the log and the exports.');
+
+// Paid services stop new work when they end. Erin turned the application service on but bought nothing yet: she is
+// not on the roster and no new work can start. Job search covers finding jobs only; tailoring and applying need
+// Application support; each deliverable needs its own service. When an owner removes a service, or it expires, new work
+// stops at once, while outcomes (status, close, email) are still recorded.
+const erin = as('erin', 'erin@example.com');
+const E = { candidateId: 'erin', email: 'erin@example.com' };
+await call('/api/account', { method: 'POST', headers: erin });
+await call('/api/profile', { method: 'PUT', headers: erin, data: { name: 'Erin', location: 'Cork', educationLevel: 'BA', targetRoles: 'Marketing', skills: 'SEO', employmentPreferences: '' } });
+permit.run('erin', 'active', new Date().toISOString());
+const dublinDay = (offset = 0) => {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date(Date.now() + offset * 86400000)).map(({ type, value }) => [type, value]));
+  return parts.year + '-' + parts.month + '-' + parts.day;
+};
+// Erin joined ten days ago.
+sql.prepare("UPDATE candidates SET created_at = ? WHERE id = 'erin'").run(dublinDay(-10) + 'T10:00:00.000Z');
+assert(!(await agent('/api/agent/roster')).people.some((person) => person.candidateId === 'erin'));
+const erinContext = await agent('/api/agent/people/erin', { headers: { 'x-candidate-email': 'erin@example.com' } });
+assert.deepEqual([erinContext.person.joinedOn, erinContext.person.services], [dublinDay(-10), []]);
+for (const stage of ['find', 'tailor', 'apply']) assert.match((await lease({ ...E, stage }, key1, 409)).error, /no live paid service/);
+assert.match((await lease({ ...E, stage: 'find' }, key1, 409)).error, /Application support or Job search/);
+await lease({ ...E, stage: 'track' });
+const erinServices = (data) => call('/api/staff/candidates/erin/services', { method: 'POST', headers: owner, data }, 201);
+let erinGrant = (await erinServices({ service: 'job-search', purchasedOn: dublinDay(-1), expiresOn: dublinDay(30) })).services[0];
+const erinRoster = (await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'erin');
+assert.deepEqual(erinRoster.services.map(({ service, expiresOn, daysLeft }) => [service, expiresOn, daysLeft]), [['job-search', dublinDay(30), 30]]);
+await lease({ ...E, stage: 'find' });
+for (const stage of ['tailor', 'apply']) assert.match((await lease({ ...E, stage }, key1, 409)).error, /Application support/);
+const erinJob = (n) => 'https://jobs.example.com/careers/erin-' + n;
+const erinMatch = (key, n) => ({ key, kind: 'match', ...E, company: 'Example Media ' + n, role: 'Marketing Executive', location: 'Cork', url: erinJob(n) });
+const erinMade = await sync([1, 2, 3, 4, 5].map((n) => erinMatch(hex(200 + n), n)));
+assert(erinMade.every((result) => result.state === 'created'), JSON.stringify(erinMade));
+// Removed by an owner: the find lease and new matches are refused at once; the record stays, marked removed.
+await call(`/api/staff/candidates/erin/services/${erinGrant.id}`, { method: 'DELETE', headers: owner });
+assert.match((await sync([erinMatch(hex(206), 6)]))[0].error, /no live paid service/);
+assert.match((await lease({ ...E, stage: 'find' }, key1, 409)).error, /no live paid service/);
+assert(!(await agent('/api/agent/roster')).people.some((person) => person.candidateId === 'erin'));
+assert.equal((await call('/api/services', { headers: erin })).services[0].state, 'removed');
+// Expired: a purchase that ended yesterday covers nothing; moving its expiry date forward renews it.
+erinGrant = (await erinServices({ service: 'application-support', purchasedOn: dublinDay(-40), expiresOn: dublinDay(-1) })).services
+  .find((item) => item.service === 'application-support');
+assert.equal(erinGrant.state, 'expired');
+assert.match((await lease({ ...E, stage: 'apply' }, key1, 409)).error, /no live paid service/);
+await call(`/api/staff/candidates/erin/services/${erinGrant.id}`, { method: 'PATCH', headers: owner, data: { purchasedOn: dublinDay(-40), expiresOn: dublinDay(60) } });
+for (const stage of ['find', 'tailor', 'apply']) await lease({ ...E, stage });
+// Deliverables: Application support covers a cover letter, not the LinkedIn rewrite.
+assert.match((await sync([{ key: hex(207), kind: 'deliverable', ...E, service: 'linkedin', status: 'in_progress' }]))[0].error, /LinkedIn Profile Optimisation or Career Launch Package/);
+assert.equal((await sync([{ key: hex(208), kind: 'deliverable', ...E, service: 'cover-letter', status: 'in_progress' }]))[0].state, 'updated');
+assert.equal((await sync([{ key: hex(209), kind: 'deliverable', ...E, service: 'website', status: 'in_progress' }]))[0].status, 422);
+console.log('Passed paid services for agents: no service no roster or new work, job search finds only, removal and expiry stop new work at once, renewal, deliverables per service.');
+
+// Past applications (past: true): sent on or before the day the person joined, with the CV that was sent when Apply
+// Desk kept it. Dates, the status and its date go in as they happened; the job counts as approved on the day it was sent.
+const erinPdf = Buffer.concat([pdf, Buffer.from('\n\n')]);
+const erinSha = createHash('sha256').update(erinPdf).digest('hex');
+const erinCv = await agent('/api/agent/cv', { method: 'PUT', body: erinPdf, headers: { 'content-type': 'application/pdf', 'x-record-key': hex(210),
+  'x-candidate-id': 'erin', 'x-candidate-email': 'erin@example.com', 'x-job-url': erinJob(1), 'x-content-sha256': erinSha, 'x-ats-score': '77',
+  'x-filename': 'erin-cv-example-media.pdf' } }, 201);
+const past = (key, n, extra = {}) => ({ key, kind: 'application', past: true, ...E, url: erinJob(n), submittedOn: dublinDay(-20), ...extra });
+for (const [bad, expected] of [
+  [{ submittedOn: dublinDay(-9), cvSha256: erinSha }, /on or before .*the day this person joined/],
+  [{ submittedOn: dublinDay(1), cvSha256: erinSha }, /from 2020-01-01 to today/],
+  [{ submittedOn: '2019-12-31', cvSha256: erinSha }, /from 2020-01-01 to today/],
+  [{ submittedOn: '2026-02-30', cvSha256: erinSha }, /real date/],
+  [{ submittedOn: undefined, cvSha256: erinSha }, /submittedOn/],
+  [{ status: 'hired', cvSha256: erinSha }, /valid application status/],
+  [{ status: 'interview', cvSha256: erinSha }, /statusOn/],
+  [{ status: 'interview', statusOn: dublinDay(-21), cvSha256: erinSha }, /cannot be before submittedOn/],
+  [{ status: 'interview', statusOn: dublinDay(1), cvSha256: erinSha }, /to today/],
+  [{ statusOn: dublinDay(-12), cvSha256: erinSha }, /only with a later status/],
+  [{ past: 'yes', cvSha256: erinSha }, /past as true/],
+  [{ coverLetter: 'yes', cvSha256: erinSha }, /coverLetter/],
+  [{}, /SHA-256 of the CV uploaded/],
+]) assert.match((await sync([past(hex(211), 1, bad)]))[0].error, expected, JSON.stringify(bad));
+assert.match((await sync([past(hex(211), 1, { cvSha256: 'c'.repeat(64) })]))[0].error, /not the one uploaded/);
+assert.match((await sync([past(hex(211), 9, { cvSha256: erinSha })]))[0].error, /no match for this job/);
+assert.match((await sync([past(hex(211), 2, { cvSha256: erinSha })]))[0].error, /no CV uploaded/);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = 'erin'").get().n, 0);
+assert.equal(sql.prepare("SELECT decision FROM matches WHERE candidate_id = 'erin' AND url = ?").get(erinJob(1)).decision, 'pending');
+const sentAt = dublinDay(-20) + 'T12:00:00.000Z';
+const heardAt = dublinDay(-12) + 'T12:00:00.000Z';
+const [erinPast] = await sync([past(hex(211), 1, { cvSha256: erinSha.toUpperCase(), status: 'interview', statusOn: dublinDay(-12), coverLetter: true,
+  notes: 'Applied on the employer portal.', evidenceUrl: 'https://drive.example.com/erin-proof-1' })]);
+assert.equal(erinPast.state, 'created', JSON.stringify(erinPast));
+assert.deepEqual({ ...sql.prepare(`SELECT status, submitted_on AS submittedOn, created_at AS createdAt, updated_at AS updatedAt, first_interview_at AS interviewAt,
+    first_offer_at AS offerAt, cv_version_id AS cv, cover_letter AS cover, notes, evidence_url AS evidence FROM applications WHERE id = ?`).get(erinPast.id) },
+  { status: 'interview', submittedOn: dublinDay(-20), createdAt: sentAt, updatedAt: heardAt, interviewAt: heardAt, offerAt: null, cv: erinCv.id, cover: 1,
+    notes: 'Applied on the employer portal.', evidence: 'https://drive.example.com/erin-proof-1' });
+assert.deepEqual({ ...sql.prepare('SELECT decision, decided_at AS decidedAt, created_at AS createdAt FROM matches WHERE id = ?').get(erinMade[0].id) },
+  { decision: 'approved', decidedAt: sentAt, createdAt: sentAt });
+assert.deepEqual(sql.prepare('SELECT status, occurred_at AS at FROM application_status_events WHERE application_id = ? ORDER BY id').all(erinPast.id).map((row) => ({ ...row })),
+  [{ status: 'interview', at: heardAt }]);
+assert.deepEqual(sql.prepare('SELECT decision, occurred_at AS at FROM match_decision_events WHERE match_id = ?').all(erinMade[0].id).map((row) => ({ ...row })),
+  [{ decision: 'approved', at: sentAt }]);
+assert.equal((await sync([past(hex(211), 1, { cvSha256: erinSha })]))[0].state, 'duplicate');
+assert.deepEqual([(await sync([past(hex(212), 1, { cvSha256: erinSha })]))[0].state, (await sync([past(hex(212), 1, { cvSha256: erinSha })]))[0].id],
+  ['duplicate', erinPast.id]);
+// Without a CV (Apply Desk did not keep it), rejected later; the person declined job 3; job 4 closed before anyone applied.
+const [erinNoCv] = await sync([past(hex(213), 2, { submittedOn: dublinDay(-25), status: 'rejected', statusOn: dublinDay(-15) })]);
+assert.equal(erinNoCv.state, 'created', JSON.stringify(erinNoCv));
+assert.deepEqual({ ...sql.prepare('SELECT status, cv_version_id AS cv, cover_letter AS cover FROM applications WHERE id = ?').get(erinNoCv.id) },
+  { status: 'rejected', cv: null, cover: null });
+await call(`/api/matches/${erinMade[2].id}/decision`, { method: 'POST', headers: erin, data: { decision: 'declined', cvVersionId: '' } });
+assert.match((await sync([past(hex(214), 3)]))[0].error, /declined this job/);
+assert.equal((await sync([{ key: hex(215), kind: 'close', ...E, url: erinJob(4), reason: 'Advert expired' }]))[0].state, 'updated');
+assert.match((await sync([past(hex(216), 4)]))[0].error, /was closed/);
+// The person sees each past application with its dates, the CV that was sent and its score; the team sees it too.
+const erinApplications = (await call('/api/applications', { headers: erin })).applications;
+const shownPast = erinApplications.find((row) => row.id === erinPast.id);
+assert.deepEqual(['status', 'submittedOn', 'cvFilename', 'atsScore', 'atsKind', 'evidenceUrl'].map((name) => shownPast[name]),
+  ['interview', dublinDay(-20), 'erin-cv-example-media.pdf', 77, 'ats-hound', 'https://drive.example.com/erin-proof-1']);
+assert.equal(erinApplications.find((row) => row.id === erinNoCv.id).status, 'rejected');
+const erinProgress = await call('/api/progress', { headers: erin });
+assert.deepEqual(progressOf(erinProgress.applications, erinMade[0].id).timeline.map((item) => [item.stage, String(item.date).slice(0, 10)]),
+  [['shortlisted', dublinDay(-20)], ['approved', dublinDay(-20)], ['submitted', dublinDay(-20)], ['interview', dublinDay(-12)]]);
+assert.equal(progressOf(erinProgress.applications, erinMade[0].id).stage, 'interview');
+assert.equal(progressOf(erinProgress.applications, erinMade[1].id).stage, 'rejected');
+assert.equal((await call('/api/staff/applications?candidateId=erin', { headers: mate })).applications.length, 2);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Past application imported (sent %)' AND actor_email = 'agent:desk-1' AND candidate_id = 'erin'").get().n, 2);
+// Outcomes and employer emails still go in after the service ends; new past applications do not.
+await call(`/api/staff/candidates/erin/services/${erinGrant.id}`, { method: 'DELETE', headers: owner });
+assert.match((await sync([past(hex(217), 5)]))[0].error, /no live paid service/);
+assert.equal((await sync([{ key: hex(218), kind: 'status', ...E, url: erinJob(1), status: 'offer' }]))[0].state, 'updated');
+assert.equal((await sync([{ key: hex(219), kind: 'email', ...E, url: erinJob(1), category: 'offer', from: 'hr@example.com', subject: 'Offer', receivedOn: dublinDay() }]))[0].state, 'created');
+sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'erin'").run();
+await erinServices({ service: 'application-support', purchasedOn: dublinDay(), expiresOn: dublinDay(90) });
+assert.match((await sync([past(hex(217), 5)]))[0].error, /not on/);
+sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'erin'").run();
+assert.equal((await sync([past(hex(217), 5)]))[0].state, 'created');
+console.log('Passed past applications: on or before the join day, checked dates and status, the CV that was sent or none, real dates in the timeline, duplicates, declined and closed jobs, the person and team views, the log, and only with the service live and on.');
 
 // One email, one person: a second sign-in method with the same verified email opens the same record.
 const aliceGoogle = as('google:' + 'a'.repeat(64), 'Alice@Example.com');
