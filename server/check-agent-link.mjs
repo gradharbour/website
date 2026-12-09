@@ -616,6 +616,23 @@ await erinServices({ service: 'application-support', purchasedOn: dublinDay(), e
 assert.match((await sync([past(hex(217), 5)]))[0].error, /not on/);
 sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'erin'").run();
 assert.equal((await sync([past(hex(217), 5)]))[0].state, 'created');
+// Each customer is kept apart: nobody else sees Erin's applications, history, services or agent context; the bookings
+// role sees no paid services; an admin sees them but only an owner changes them; another person's id never pairs
+// with her email.
+const aliceOwn = JSON.stringify([await call('/api/applications', { headers: alice }), await call('/api/progress', { headers: alice }),
+  await call('/api/services', { headers: alice }), await call('/api/matches', { headers: alice })]);
+for (const secret of [erinPast.id, erinNoCv.id, erinMade[0].id, 'erin', 'Example Media', erinGrant.id]) assert(!aliceOwn.includes(secret), secret);
+await call(`/api/applications/${erinPast.id}/history`, { headers: alice }, 404);
+await call(`/api/applications/${erinPast.id}/history`, { headers: erin });
+const erinOwn = JSON.stringify([await call('/api/applications', { headers: erin }), await call('/api/services', { headers: erin }),
+  await agent('/api/agent/people/erin', { headers: { 'x-candidate-email': 'erin@example.com' } })]);
+for (const secret of ['alice', 'bob@example.com', applied.id, made.id]) assert(!erinOwn.includes(secret), secret);
+await agent('/api/agent/people/erin', { headers: { 'x-candidate-email': 'alice@example.com' } }, 404);
+assert.equal((await sync([past(hex(220), 5, { candidateId: 'alice' })]))[0].status, 404);
+await call('/api/staff/candidates/erin/services', { headers: bookings }, 403);
+await call('/api/staff/candidates/erin/services', { headers: alice }, 403);
+assert((await call('/api/staff/candidates/erin/services', { headers: mate })).services.length >= 3);
+await call('/api/staff/candidates/erin/services', { method: 'POST', headers: mate, data: { service: 'job-search', purchasedOn: dublinDay(), expiresOn: dublinDay(30) } }, 403);
 console.log('Passed past applications: on or before the join day, checked dates and status, the CV that was sent or none, real dates in the timeline, duplicates, declined and closed jobs, the person and team views, the log, and only with the service live and on.');
 
 // One email, one person: a second sign-in method with the same verified email opens the same record.
