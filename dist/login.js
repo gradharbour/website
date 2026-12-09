@@ -1,5 +1,5 @@
-// Log-in page: Sign in, Create account, Forgot password and the 6-digit code step, without reloading the page.
-// The switch slides between Sign in and Create account. Each step slides in from the side it comes from while the card
+// Log-in page: Log in, Create account, Forgot password and the 6-digit code step, without reloading the page.
+// The switch slides between Log in and Create account. Each step slides in from the side it comes from while the card
 // eases to its new height, and a wrong password or code shakes the card. With reduced motion nothing moves.
 // Without JavaScript the same forms post to the server, and #create, #forgot and #code open those steps.
 (() => {
@@ -83,6 +83,26 @@
     if (field) field.focus();
   }
 
+  // Create account with an email that already has an account: the message gets the ways in, Log in and Reset password,
+  // both with the email already filled in. Someone who joined with Google uses the Google button above.
+  function taken(form, message) {
+    say(form, message, form.elements.email);
+    const email = form.elements.email.value.trim();
+    for (const step of ['sign-in', 'forgot']) panels[step].elements.email.value = email;
+    const box = form.querySelector('[data-login-error]');
+    const ways = document.createElement('span');
+    ways.className = 'gh-login-ways';
+    for (const [step, text] of [['sign-in', 'Log in'], ['forgot', 'Reset password']]) {
+      const link = document.createElement('a');
+      link.className = 'gh-login-link';
+      link.href = '#' + step;
+      link.dataset.loginGo = step;
+      link.textContent = text;
+      ways.append(link);
+    }
+    box.append(ways);
+  }
+
   // A wrong password or code: the card shakes, the field turns red and is selected, so typing replaces it.
   function wrong(form, message, field) {
     refuse(form, message, field);
@@ -113,7 +133,7 @@
       throw Object.assign(new Error('We could not reach GradHarbour. Check your connection and try again.'), { status: 0 });
     }
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(new Error(body.error || 'Something went wrong. Try again, or continue with Google.'), { status: response.status });
+    if (!response.ok) throw Object.assign(new Error(body.error || 'Something went wrong. Try again, or continue with Google.'), { status: response.status, taken: body.taken });
     return body;
   }
 
@@ -183,7 +203,9 @@
       if (!emailOk(email)) { refuse(form, 'Enter a valid email address.', email); return; }
       if (!passwordOk(password.value)) { refuse(form, password.value.length > 200 ? 'Use a shorter password (200 characters at most).' : RULE, password); return; }
       setBusy(form, true);
-      try { await sendCode(form, false); } catch (error) { refuse(form, error.message, null); } finally { setBusy(form, false); }
+      try { await sendCode(form, false); } catch (error) {
+        if (error.taken) taken(form, error.message); else refuse(form, error.message, null);
+      } finally { setBusy(form, false); }
     });
   }
 
@@ -235,7 +257,7 @@
     email.select(); // typing replaces the old address
   });
 
-  // The switch and the links between steps (Forgot password?, Back to sign in).
+  // The switch and the links between steps (Forgot password?, Back to log in).
   card.addEventListener('click', (event) => {
     const link = event.target.closest('[data-login-go]');
     if (!link) return;
@@ -244,9 +266,9 @@
     show(link.dataset.loginGo, { focus: !tabs.includes(link) });
   });
 
-  // The switch works as tabs: arrow keys, Home and End move between Sign in and Create account.
+  // The switch works as tabs: arrow keys, Home and End move between Log in and Create account.
   switcher.setAttribute('role', 'tablist');
-  switcher.setAttribute('aria-label', 'Sign in or create an account');
+  switcher.setAttribute('aria-label', 'Log in or create an account');
   for (const tab of tabs) {
     tab.setAttribute('role', 'tab');
     tab.setAttribute('aria-controls', panels[tab.dataset.loginGo].id);

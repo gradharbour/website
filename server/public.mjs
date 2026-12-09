@@ -28,6 +28,15 @@ async function earlyAccess(request, env) {
   return json({ saved: true });
 }
 
+// The first four groups of an IPv6 address, written out in full ('2001:db8::1' -> '2001:db8:0:0').
+function ipv6Prefix64(ip) {
+  const [head, tail = ''] = ip.toLowerCase().split('%')[0].split('::');
+  const left = head ? head.split(':') : [];
+  const right = ip.includes('::') && tail ? tail.split(':') : [];
+  const groups = ip.includes('::') ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right] : left;
+  return groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, '')).join(':');
+}
+
 async function limitPublicForm(request, db, secret, form, limit = 5) {
   const ip = request.headers.get('CF-Connecting-IP');
   if (!ip || ip.length > 64 || typeof secret !== 'string' || secret.length < 32) {
@@ -36,7 +45,10 @@ async function limitPublicForm(request, db, secret, form, limit = 5) {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey('raw', encoder.encode(secret),
     { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = await crypto.subtle.sign('HMAC', key, encoder.encode(form + ':' + ip));
+  // IPv6 counts per /64: one home or phone usually holds a whole /64, so changing the last part does not reset the limit.
+  // An IPv4 address (also written as ::ffff:1.2.3.4) counts on its own.
+  const source = ip.includes('.') ? ip.slice(ip.lastIndexOf(':') + 1) : ip.includes(':') ? ipv6Prefix64(ip) : ip;
+  const mac = await crypto.subtle.sign('HMAC', key, encoder.encode(form + ':' + source));
   const bucket = Array.from(new Uint8Array(mac), (byte) => byte.toString(16).padStart(2, '0')).join('');
   const window = Math.floor(Date.now() / 900000);
   const [usage] = await batch(db, [

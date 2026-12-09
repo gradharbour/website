@@ -47,6 +47,7 @@ const PAUSE = 'Too many wrong passwords. Wait 15 minutes, or reset your password
 const TEAM = 'Team members log in with Google.';
 const EXPIRED = 'This code has expired. Ask for a new one.';
 const PILOT = 'This account has no access to the private GradHarbour pilot.';
+const TAKEN = 'This email already has a GradHarbour account. Log in, or reset your password.';
 const HASH = /^pbkdf2-sha256\$20000\$[\w-]{22}\$[\w-]{43}$/;
 const typed = new Set();
 
@@ -142,8 +143,14 @@ async function refused(response, status, message) {
 // keep email accounts off.
 let html = await page('/login');
 assert.match(html, /<a class="gh-google" href="\/auth\/sign-in">/);
-assert.match(html, /data-login-title>Log in or create account</);
+assert.match(html, /data-login-title>Log in</);
 assert.match(html, /Your first log-in creates your account\./);
+// One word for the way in (Deepak, 9 Dec 2026): the menu and the page say "Log in", never "Sign in" or "Sign up".
+assert.equal((html.match(/<a href="\/login" data-account-link>Log in<\/a>/g) || []).length, 3, 'menu, mobile menu and footer say Log in');
+assert.doesNotMatch(html, />[^<]*\b(?:Sign in|Sign up|sign-in)\b[^<]*</i);
+assert.doesNotMatch(html, /gh-login-hint/, 'Google only: the line above the button already says it');
+assert.doesNotMatch(html, /placeholder=/, 'no example inside any box');
+assert.match(html, /<meta name="description" content="Log in to follow every job GradHarbour applies to for you\. New here\? Google creates your account\.">/);
 assert.doesNotMatch(html, /data-login-views|data-login-switch|id="sign-in"|id="code"|email-sign-in/);
 const anyStep = { name: 'Some One', email: 'someone@example.com', password: 'harbour2026', code: '123456' };
 for (const path of ['/auth/email/create', '/auth/email/reset', '/auth/email/finish', '/auth/email/sign-in']) {
@@ -171,7 +178,7 @@ assert.equal(await emailPage(), true);
 assert.equal(sent.length, 0);
 console.log('Passed email accounts staying off until the sender, both keys and the site origin are set.');
 
-// Set up: customers get Sign in / Create account, the four email steps and "Welcome back"; the team log-in keeps Google only.
+// Set up: customers get Log in / Create account, the four email steps and "Welcome back"; the team log-in keeps Google only.
 html = await page('/login');
 assert.match(html, /data-login-title>Welcome back</);
 for (const part of ['<a class="gh-google" href="/auth/sign-in">', 'data-login-switch', '<form id="sign-in"', '<form id="create"',
@@ -181,6 +188,17 @@ for (const part of ['<a class="gh-google" href="/auth/sign-in">', 'data-login-sw
   assert(html.includes(part), 'the log-in page has ' + part);
 }
 assert.doesNotMatch(html, /Your first log-in creates your account|google-only|strong password|password strength/i);
+// Under the Google button a new person reads that Google makes the account; every button and link says Log in.
+assert(html.includes('<p class="gh-login-sub gh-login-hint">New here? Google creates your account.</p>'));
+for (const part of ['data-login-go="sign-in">Log in</a>', 'type="submit">Log in</button>', 'data-login-go="sign-in">Back to log in</a>']) {
+  assert(html.includes(part), 'the log-in page has ' + part);
+}
+assert.doesNotMatch(html, />[^<]*\b(?:Sign in|Sign up|sign-in)\b[^<]*</i);
+// No example inside the boxes (Deepak, 9 Dec 2026): each box has only its label, Name, Email, Password.
+assert.doesNotMatch(html, /placeholder=/);
+for (const label of ['for="create-name">Name<', 'for="signin-email">Email<', 'for="create-email">Email<', 'for="forgot-email">Email<']) {
+  assert(html.includes(label), 'the log-in page has the label ' + label);
+}
 const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
 assert.equal(new Set(ids).size, ids.length, 'every id on the log-in page is unique');
 for (const [, target] of html.matchAll(/\s(?:for|aria-describedby)="([^"]+)"/g)) assert(ids.includes(target), target + ' points at an element');
@@ -356,15 +374,38 @@ assert.deepEqual(stranger.body, { sent: true, email: 'new.person@example.com', m
 assert.equal((await sessionUser(await opened(await finish(stranger)))).name, 'new.person@example.com');
 assert.equal(accountOf('new.person@example.com').name, null);
 await opened(await signIn('new.person@example.com', 'firstPass9'));
-// Create account for an email that already has one gets the same answers, and the code sets the new password and name.
-const again = await askCreate('Aoife B.', aoife.email, 'thirdPass33');
-assert.deepEqual(again.body, created.body);
-await opened(await finish(again));
-assert.equal(accountOf(aoife.email).name, 'Aoife B.');
-await refused(await signIn(aoife.email, aoife.password), 401, WRONG);
-aoife.password = 'thirdPass33';
+// Create account for an email that already has one says so (in any letter case), sends no code and changes nothing: the
+// person logs in or resets the password (Deepak, 9 Dec 2026).
+const sentBefore = sent.length;
+const codesBefore = codesFor(aoife.email);
+const aoifeBefore = accountOf(aoife.email);
+for (const email of [aoife.email, ' ' + aoife.email.toUpperCase() + ' ', 'new.person@example.com']) {
+  response = await call('/auth/email/create', { data: { name: 'Aoife B.', email, password: 'thirdPass33' } });
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: TAKEN, taken: true });
+  assert.equal(response.headers.getSetCookie().length, 0, 'no code cookie');
+}
+assert.equal(sent.length, sentBefore, 'no code email');
+assert.equal(codesFor(aoife.email), codesBefore);
+assert.deepEqual(accountOf(aoife.email), aoifeBefore);
 await opened(await signIn(aoife.email, aoife.password));
-console.log('Passed Forgot password, and creating an account for an email that already has one or none.');
+// The IP limit counts these answers too, so nobody can test many emails from one address.
+for (let attempt = 1; attempt <= 5; attempt++) {
+  assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: aoife.email, password: 'harbour2026' }, ip: '203.0.113.77' })).status, 409);
+}
+assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: 'probe.next@example.com', password: 'harbour2026' }, ip: '203.0.113.77' })).status, 429);
+assert.equal(codesFor('probe.next@example.com'), 0);
+// IPv6 counts per /64: new last groups do not reset the limit, another /64 is counted on its own, and an IPv4 address
+// written the IPv6 way still counts on its own.
+for (const ip of ['2001:db8:5:6::1', '2001:0db8:0005:0006:aaaa::2', '2001:db8:5:6:ffff:1:2:3', '2001:DB8:5:6::4', '2001:db8:5:6::5']) {
+  assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: aoife.email, password: 'harbour2026' }, ip })).status, 409, ip);
+}
+assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: aoife.email, password: 'harbour2026' }, ip: '2001:db8:5:6::9' })).status, 429);
+assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: aoife.email, password: 'harbour2026' }, ip: '2001:db8:5:7::9' })).status, 409);
+for (let n = 1; n <= 5; n++) {
+  assert.equal((await call('/auth/email/create', { data: { name: 'Probe', email: aoife.email, password: 'harbour2026' }, ip: '::ffff:203.0.113.' + (100 + n) })).status, 409);
+}
+console.log('Passed Forgot password, and Create account for an email that already has an account or none.');
 
 // Five wrong codes end a code, an old code stops after 10 minutes, and a code from another browser does not work.
 const locked = await askCreate('Niamh Test', 'niamh.test@example.com', 'harbour2026');
@@ -455,6 +496,7 @@ for (const [path, form, status, message, retry] of [
   ['/auth/email/create', { name: '', email: 'form.test@example.com', password: 'harbour2026' }, 422, 'Enter your name\\.', '/login#create'],
   ['/auth/email/reset', { email: 'form.test@example.com', password: 'short' }, 422, 'Use at least 8 characters, with a letter and a number\\.', '/login#forgot'],
   ['/auth/email/sign-in', { email: 'form.test@example.com', password: 'wrong-pass-1' }, 401, 'Email or password is not right\\.', '/login'],
+  ['/auth/email/create', { name: 'Form Test', email: 'form.test@example.com', password: 'harbour2026' }, 409, 'This email already has a GradHarbour account\\. Log in, or reset your password\\.', '/login'],
 ]) {
   response = await call(path, { form, json: false });
   assert.equal(response.status, status);
@@ -470,8 +512,14 @@ console.log('Passed the account forms without JavaScript.');
 
 // An email that already has a customer record opens that record. Someone who joins the team later must use Google, and a
 // wrong password still gets the usual answer. The private pilot lets in only invited people.
-sql.prepare('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)').run('google-123', 'returning@example.com', new Date().toISOString());
-assert.equal((await sessionUser(await makeAccount('Returning Person', 'returning@example.com', 'harbour2026'))).id, 'google-123');
+sql.prepare('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)').run('google-123', 'Returning@Example.com', new Date().toISOString());
+// Create account gets the same answer as for an email account (it does not show how the person signs in); Reset password
+// adds a password to the customer record.
+response = await call('/auth/email/create', { data: { name: 'Returning Person', email: 'returning@example.com', password: 'harbour2026' } });
+assert.equal(response.status, 409);
+assert.deepEqual(await response.json(), { error: TAKEN, taken: true });
+assert.equal(accountOf('returning@example.com'), undefined);
+assert.equal((await sessionUser(await opened(await finish(await askReset('returning@example.com', 'harbour2026'))))).id, 'google-123');
 assert.equal((await sessionUser(await opened(await signIn('returning@example.com', 'harbour2026')))).id, 'google-123');
 await makeAccount('Later Staff', 'later.staff@example.com', 'harbour2026');
 const pendingStaff = await askReset('later.staff@example.com', 'harbour2027');
