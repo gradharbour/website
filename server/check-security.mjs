@@ -296,6 +296,8 @@ for (const name of (await readdir(new URL('server/', root))).filter((file) => fi
   const code = await readFile(new URL('server/' + name, root), 'utf8');
   assert.doesNotMatch(code, /<script>|<script(?![^>]*\bsrc=)[^>]*>/i, name + ': no inline scripts');
   assert.doesNotMatch(code, /\sstyle=\\?["']/i, name + ': no style attributes');
+  // Workers fetch accepts redirect 'follow' or 'manual' only: 'error' passes the Node checks but throws on the live site.
+  assert.doesNotMatch(code, /redirect\s*:\s*['"]error['"]/, name + ": fetch redirect is 'follow' or 'manual'");
   for (const [, css] of code.matchAll(/<style>(.*?)<\/style>/g)) assert.ok(allowedStyles.has(sha256(css)), name + ': inline style matches a policy hash');
 }
 

@@ -159,11 +159,12 @@ function accountEmailMessage(code,purpose) {
 }
 
 // Resend first, from noreply@ the site's domain; the company Gmail when Resend is not set or refuses. The log line names
-// the reason only, never the address or the code.
+// the reason only, never the address or the code. Workers fetch takes only redirect 'follow' or 'manual' ('error' throws
+// before anything is sent), so a redirect comes back as a 3xx answer here and counts as a refusal.
 async function accountEmailSend(settings,email,code,purpose) {
   if (settings.resendKey) {
     try {
-      const response=await fetch(ACCOUNT_EMAIL_RESEND,{method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),
+      const response=await fetch(ACCOUNT_EMAIL_RESEND,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(6000),
         headers:{authorization:'Bearer '+settings.resendKey,'content-type':'application/json','user-agent':'gradharbour-site'},
         body:JSON.stringify({from:settings.from,to:[email],...accountEmailMessage(code,purpose)})});
       if (response.ok) return 'resend';

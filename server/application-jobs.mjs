@@ -3,7 +3,7 @@ async function serviceGateway(env, action, payload) {
   const base = new URL(env.GRADHARBOUR_SERVICE_GATEWAY);
   if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) throw new Error('Invalid gateway configuration');
   const response = await fetch(base.href.replace(/\/$/, '') + '/' + action, {
-    method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
+    method:'POST', redirect:'manual', signal:AbortSignal.timeout(12000), // Workers fetch has no 'error'; a 3xx is not ok
     headers:{ authorization:'Bearer ' + env.GRADHARBOUR_SERVICE_GATEWAY_KEY, 'content-type':'application/json' },
     body:JSON.stringify(payload),
   });

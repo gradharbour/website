@@ -61,7 +61,7 @@ let resendAnswer = 'ok';
 globalThis.fetch = async (url, options) => {
   if (url === 'https://api.resend.com/emails') {
     assert.equal(options.method, 'POST');
-    assert.equal(options.redirect, 'error');
+    assert.equal(options.redirect, 'manual');
     assert.equal(options.headers.authorization, 'Bearer ' + resendKey);
     const body = JSON.parse(options.body);
     assert.deepEqual(Object.keys(body).sort(), ['from', 'html', 'subject', 'text', 'to']);
