@@ -20,6 +20,17 @@ function svgNode(tag, attrs, value) {
   return part;
 }
 
+const UPDATE_TONE = { received: 'info', assessment: 'warn', interview: 'good', offer: 'good', rejection: 'bad', info: 'info' };
+
+// A tailored CV's score: ATS Hound's score out of 100, or the share of the advert's listed requirements found in the CV.
+export function cvScore(score, kind) {
+  if (!Number.isFinite(score)) return null;
+  const chip = node('span', kind === 'requirements' ? 'CV match ' + score + '%' : 'ATS score ' + score + ' of 100', 'va-score');
+  chip.dataset.tone = score >= 80 ? 'good' : score >= 65 ? 'warn' : 'bad';
+  chip.title = kind === 'requirements' ? 'Share of the job advert’s listed requirements found in this CV' : 'How well this CV matches the job advert, scored by ATS Hound';
+  return chip;
+}
+
 export function badge(stage, label = applicationLabels[stage]) {
   return node('span', label, 'stage-badge stage-' + stage);
 }
@@ -177,6 +188,16 @@ function applicationRow(application, expandHistory = false) {
   header.append(title, badge(application.status));
   item.append(header);
   if (application.followUpOn) item.append(node('p', 'Follow-up ' + dateLabel(application.followUpOn), 'va-meta'));
+  // The newest email from the employer about this job, read in the job-search mailbox or added by the team.
+  const update = application.latestUpdate;
+  if (update) {
+    const line = node('p', null, 'va-update');
+    line.dataset.tone = UPDATE_TONE[update.category] || 'info';
+    line.append(node('strong', update.label), node('span', [update.sender, update.subject].filter(Boolean).join(' · ')),
+      node('time', dateLabel(update.receivedAt)));
+    line.querySelector('time').dateTime = update.receivedAt;
+    item.append(line);
+  }
   if (application.notes) item.append(node('p', application.notes, 'va-note'));
   const links = node('div', null, 'portal-actions va-links');
   addLink(links, 'Job advert', application.url, { external: true, buttonStyle: 'secondary' });
@@ -184,6 +205,8 @@ function applicationRow(application, expandHistory = false) {
   if (application.cvVersionId && application.cvFilename) {
     addLink(links, 'CV used: ' + application.cvFilename, '/api/cv/' + encodeURIComponent(application.cvVersionId), { buttonStyle: 'secondary' });
   }
+  const score = cvScore(application.atsScore, application.atsKind);
+  if (score) links.append(score);
   if (links.childElementCount) item.append(links);
   const detail = node('details', null, 'tracker-details');
   const history = node('div');
@@ -197,7 +220,11 @@ function applicationRow(application, expandHistory = false) {
     try {
       const result = await api('/api/applications/' + encodeURIComponent(application.id) + '/history');
       const events = node('ol');
-      for (const event of result.history) events.append(node('li', dateLabel(event.date) + ' · ' + applicationLabels[event.status]));
+      for (const event of result.history) {
+        events.append(node('li', dateLabel(event.date) + ' · ' + (event.update
+          ? 'Email: ' + event.update.label + ([event.update.sender, event.update.subject].some(Boolean) ? ' (' + [event.update.sender, event.update.subject].filter(Boolean).join(', ') + ')' : '')
+          : applicationLabels[event.status])));
+      }
       history.replaceChildren(events);
     } catch (error) {
       requested = false;

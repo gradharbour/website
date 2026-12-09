@@ -16,9 +16,10 @@ const AGENT_RECORD_KEY = /^[0-9a-f]{32}$/;
 const AGENT_SHA256 = /^[0-9a-f]{64}$/;
 const AGENT_SCHEMA = 'gradharbour.applydesk.push.v2';
 const AGENT_STAGE_KIND = { find: 'match', tailor: 'cv', apply: 'application', track: 'status' };
-const AGENT_KIND_STAGE = { match: 'find', cv: 'tailor', application: 'apply', status: 'track', close: 'track', deliverable: 'tailor' };
-const AGENT_SYNC_KINDS = ['match', 'application', 'status', 'close', 'deliverable'];
+const AGENT_KIND_STAGE = { match: 'find', cv: 'tailor', application: 'apply', status: 'track', close: 'track', email: 'track', deliverable: 'tailor' };
+const AGENT_SYNC_KINDS = ['match', 'application', 'status', 'close', 'email', 'deliverable'];
 // agent_records keeps the first four kinds; its kind list cannot change, so the later kinds have their own ledger.
+// An employer email (kind email) is its own ledger: application_updates keeps its record key (migration 0024).
 const AGENT_EXTRA_KINDS = new Set(['close', 'deliverable']);
 const AGENT_SYNC_LIMIT = 50;
 // Tracking parameters only. Parameters that can carry a job id (gh_jid, id, jobId, ref, ...) are always kept.
@@ -78,7 +79,7 @@ async function agentPerson(db, candidateId, email) {
 function agentAllowed(person, kind) {
   if (person.deleting) fail(409, 'This person asked for their data to be deleted. Stop all work for them.');
   if (person.mode === 'withdrawn') fail(409, 'This person withdrew their application permission. Stop all work for them.');
-  if (kind !== 'status' && kind !== 'close' && person.mode !== 'active') fail(409, 'This person’s application service is not on. Do no new work for them.');
+  if (!['status', 'close', 'email'].includes(kind) && person.mode !== 'active') fail(409, 'This person’s application service is not on. Do no new work for them.');
 }
 
 async function agentHoldsLease(db, agent, candidateId, stage) {
@@ -90,7 +91,8 @@ async function agentHoldsLease(db, agent, candidateId, stage) {
 // A key is used once across both ledgers.
 async function agentLedger(db, key, person, kind) {
   const prior = await stmt(db, `SELECT candidate_id AS candidateId, kind, result_id AS resultId FROM agent_records WHERE key = ?1
-    UNION ALL SELECT candidate_id, kind, result_id FROM agent_records_extra WHERE key = ?1`, key).first();
+    UNION ALL SELECT candidate_id, kind, result_id FROM agent_records_extra WHERE key = ?1
+    UNION ALL SELECT candidate_id, 'email', id FROM application_updates WHERE record_key = ?1`, key).first();
   if (prior && (prior.candidateId !== person.candidateId || prior.kind !== kind)) fail(409, 'This record key was already used for another record.');
   return prior?.resultId || null;
 }
@@ -221,10 +223,14 @@ async function agentSyncClose(db, agent, person, record, urlKey, cache) {
 // A service deliverable, such as the LinkedIn profile rewrite with its score out of 100 before and after and the
 // points of each part of the rubric. A note or file link left out keeps the one the team saved.
 async function agentSyncDeliverable(db, agent, person, record) {
+  // The LinkedIn deliverable can carry the person's profile link (profileUrl), checked before anything is saved.
+  if (record.profileUrl !== undefined && record.service !== 'linkedin') fail(422, 'Send profileUrl only with the linkedin deliverable.');
+  if (record.profileUrl !== undefined) linkedinProfileUrl(record.profileUrl);
   const body = { service: record.service, status: record.status, score: record.score, scoreBefore: record.scoreBefore, detail: record.detail };
   if (record.note !== undefined) body.note = record.note;
   if (record.fileUrl !== undefined) body.fileUrl = record.fileUrl;
   await saveDeliverable(agentInternal(body), db, agent, person.candidateId);
+  if (record.profileUrl !== undefined) await saveLinkedin(db, agent, person.candidateId, record.profileUrl, 'agent:' + agent.name);
   return { state: 'updated', id: person.candidateId + ':' + record.service };
 }
 
@@ -243,10 +249,21 @@ async function agentSyncStatus(db, agent, person, record, urlKey) {
   return { state: 'updated', id: application.id };
 }
 
+// An email from the employer about an application, read in the person's job-search mailbox: its kind (received,
+// assessment, interview, offer, rejection or info), sender, subject and the date it arrived. A stage change is a status.
+async function agentSyncEmail(db, agent, person, record, urlKey) {
+  const rows = await all(stmt(db, 'SELECT a.id, m.url FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?', person.candidateId));
+  const application = rows.find((row) => agentUrlKey(row.url) === urlKey);
+  if (!application) fail(404, 'This person has no application for this job. Sync the application first.');
+  const id = await addApplicationUpdate(db, agent, { id: application.id, candidateId: person.candidateId },
+    { category: record.category, from: record.from, subject: record.subject, receivedOn: record.receivedOn }, { source: 'email', key: record.key });
+  return id ? { state: 'created', id } : { state: 'duplicate', id: application.id };
+}
+
 async function agentSyncRecord(db, agent, record, cache) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) fail(422, 'Each record must be an object.');
   if (typeof record.key !== 'string' || !AGENT_RECORD_KEY.test(record.key)) fail(422, 'Each record needs a 32-character lowercase hex key.');
-  if (!AGENT_SYNC_KINDS.includes(record.kind)) fail(422, 'Record kind must be match, application, status, close or deliverable. Send CVs to /api/agent/cv.');
+  if (!AGENT_SYNC_KINDS.includes(record.kind)) fail(422, 'Record kind must be match, application, status, close, email or deliverable. Send CVs to /api/agent/cv.');
   const person = await agentPerson(db, record.candidateId, record.email);
   const previous = await agentLedger(db, record.key, person, record.kind);
   if (previous) return { state: 'duplicate', id: previous };
@@ -261,9 +278,10 @@ async function agentSyncRecord(db, agent, record, cache) {
     result = record.kind === 'match' ? await agentSyncMatch(db, agent, person, record, url, urlKey, cache)
       : record.kind === 'application' ? await agentSyncApplication(db, agent, person, record, urlKey, cache)
         : record.kind === 'status' ? await agentSyncStatus(db, agent, person, record, urlKey)
-          : await agentSyncClose(db, agent, person, record, urlKey, cache);
+          : record.kind === 'email' ? await agentSyncEmail(db, agent, person, record, urlKey)
+            : await agentSyncClose(db, agent, person, record, urlKey, cache);
   }
-  await run(agentRecord(db, record.key, person, record.kind, agent, result.id));
+  if (record.kind !== 'email') await run(agentRecord(db, record.key, person, record.kind, agent, result.id));
   return result;
 }
 
@@ -344,14 +362,18 @@ async function agentContext(request, env, candidateId) {
   const person = await agentPerson(db, candidateId, request.headers.get('X-Candidate-Email'));
   const summary = { candidateId: person.candidateId, email: person.email, name: person.name || '', mode: person.mode || 'off', deleting: Boolean(person.deleting) };
   if (person.deleting) return json({ person: summary });
-  const [profile, preferences, matches, versions, applications, deliverables] = await Promise.all([
+  const [profile, preferences, matches, versions, applications, deliverables, linkedin, updates] = await Promise.all([
     getProfile(db, person.candidateId), getSearchPreferences(db, person.candidateId), listMatches(db, person.candidateId),
     all(stmt(db, 'SELECT id, sha256, ats_score AS atsScore FROM application_cv_versions WHERE candidate_id = ?', person.candidateId)),
     all(stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE m.candidate_id = ? ORDER BY a.created_at DESC LIMIT 500`, person.candidateId)),
-    listDeliverables(db, person.candidateId),
+    listDeliverables(db, person.candidateId), linkedinFor(db, person.candidateId), updatesFor(db, person.candidateId),
   ]);
   const cvs = new Map(versions.map((version) => [version.id, version]));
-  return json({ person: summary, profile: profile || null, preferences, applications, deliverables,
+  // Each application's employer updates, newest first, so the tracking step can skip emails it already sent.
+  const byApplication = Map.groupBy(updates, (update) => update.applicationId);
+  return json({ person: { ...summary, linkedin: linkedin.url }, profile: profile || null, preferences, deliverables,
+    applications: applications.map((application) => ({ ...application, updates: (byApplication.get(application.id) || [])
+      .map(({ category, sender, subject, receivedAt, source }) => ({ category, sender, subject, receivedAt, source })) })),
     matches: matches.map((match) => ({ ...match, reviewCvSha256: cvs.get(match.reviewCvId)?.sha256 || null, reviewCvAtsScore: cvs.get(match.reviewCvId)?.atsScore ?? null })) });
 }
 

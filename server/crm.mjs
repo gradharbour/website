@@ -670,6 +670,9 @@ async function crmBridgeClaim(env, data) {
     else jobs.push({ id: job.id, kind: job.kind, topic: job.topic, ...rendered.payload });
   }
   if (skipped.length) await batch(db, skipped);
+  // Weekly updates to customers, when the company Gmail is their sender: after the team's emails, within the same limit.
+  const mailed = jobs.filter((job) => job.kind === 'mail').length;
+  jobs.push(...await crmBridgeWeekly(env, lease, leaseUntil, at, Math.max(0, Math.min(6, quota - 5) - mailed), site));
   const sheet = await crmSetting(db, 'sheet');
   // Open website messages from the last 14 days: the bridge looks for the team's replies to these people in Gmail.
   const watch = await all(stmt(db, `SELECT reply_email AS email, MIN(created_at) AS since FROM public_enquiries
@@ -683,6 +686,7 @@ async function crmBridgeDone(env, data) {
   const id = field(data.id, 'Job', 36, true);
   const lease = field(data.lease, 'Lease', 36, true);
   const at = now();
+  if (id.startsWith('w-')) return crmWeeklyDone(env, id.slice(2), lease, data, at);
   if (data.ok === true) {
     const eventId = typeof data.eventId === 'string' && /^[A-Za-z0-9_@.-]{5,200}$/.test(data.eventId) ? data.eventId : null;
     const meetUrl = typeof data.meetUrl === 'string' && /^https:\/\/meet\.google\.com\/[a-z0-9-]{3,60}$/i.test(data.meetUrl) ? data.meetUrl : null;

@@ -54,6 +54,13 @@ async function applicationPage(db, candidateId, params, { team = false } = {}) {
   const applications = page.slice(0, TRACKER_PAGE_SIZE);
   // Whether a cover letter went is team-only detail (docs/AGENT-LINK.md, rule 9): the person's own tracker leaves it out.
   if (!team) for (const row of applications) delete row.coverLetter;
+  // The newest employer update of each application (an email Apply Desk read, or one the team recorded).
+  const latest = await latestUpdates(db, candidateId, applications.map((row) => row.id));
+  for (const row of applications) {
+    const update = latest.get(row.id);
+    row.latestUpdate = update ? { category: update.category, label: update.label, sender: update.sender, subject: update.subject,
+      receivedAt: update.receivedAt, source: update.source } : null;
+  }
   const last = applications.at(-1);
   const next = page.length > TRACKER_PAGE_SIZE ? { before: last.createdAt, after: last.id } : null;
   if (next && followUpsOnly) next.on = last.followUpOn;
@@ -70,6 +77,11 @@ async function applicationHistory(db, candidateId, id) {
   if (!updates.length && application.status !== 'submitted') {
     history.push({ status: application.status, date: application.updatedAt });
   }
+  // Employer emails sit in the same list by date: { update: { category, label, sender, subject }, date }.
+  const emails = (await updatesFor(db, candidateId, [id])).map((update) => ({ date: update.receivedAt,
+    update: { category: update.category, label: update.label, sender: update.sender, subject: update.subject, source: update.source } }));
+  history.push(...emails);
+  history.sort((a, b) => String(a.date).localeCompare(String(b.date)));
   return json({ history });
 }
 

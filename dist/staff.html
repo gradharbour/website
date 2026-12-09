@@ -76,13 +76,14 @@
 </div>
 <div class="s-view" id="customers" data-need="ops" hidden>
 <section class="portal-panel" id="customer-progress" data-need="ops" hidden>
-  <h2>Customer progress</h2><p>Who is behind and what needs doing today. Permission dates are as the customer told us.</p>
+  <h2>Customer progress</h2><p>Every customer at a glance: their LinkedIn, the service, jobs applied, CV scores and what needs doing. Open a name for the full record.</p>
   <button class="button secondary" id="refresh-progress" type="button">Refresh progress</button>
   <p id="progress-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <h3>Today</h3><ul id="founder-actions" class="portal-list" data-compact="5"></ul>
   <h3>Customers</h3>
-  <div class="gh-table-scroll"><table class="gh-founder-table">
-    <thead><tr><th scope="col">Customer</th><th scope="col">This week</th><th scope="col">CV score</th><th scope="col">Permission</th><th scope="col">Behind</th></tr></thead>
+  <div class="gh-table-scroll"><table class="gh-founder-table gh-customer-table">
+    <thead><tr><th scope="col">Customer</th><th scope="col">LinkedIn</th><th scope="col">Service</th><th scope="col">This week</th><th scope="col">All time</th>
+      <th scope="col">CV score</th><th scope="col">Last update</th><th scope="col">Needs</th></tr></thead>
     <tbody id="founder-customers" data-compact="8"></tbody></table></div>
 </section>
 <section class="portal-panel" id="candidates" data-need="ops" hidden>

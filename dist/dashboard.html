@@ -27,6 +27,7 @@
   <script type="module" src="/application-service.js"></script>
   <script type="module" src="/customer-cv-keywords.js"></script>
 <script type="module" src="/customer-services.js"></script>
+<script type="module" src="/customer-linkedin.js"></script>
 <script type="module" src="/customer-home.js"></script>
 <script type="module" src="/dash-premium.js"></script>
 <script type="module" src="/compact.js"></script>
@@ -245,6 +246,17 @@
         </form>
         </section>
         </div>
+        <section class="portal-panel c-pf-card c-pf-li" id="linkedin-card" aria-labelledby="linkedin-title">
+          <div class="c-pf-li-head">
+            <h2 id="linkedin-title">LinkedIn profile</h2>
+            <p class="c-pf-sub" id="linkedin-state">Add your profile link so the team can review it and use it with your applications.</p>
+          </div>
+          <form id="linkedin-form" class="portal-form c-pf-li-form">
+            <label>Profile link<input name="url" type="text" inputmode="url" autocomplete="url" maxlength="300" spellcheck="false" placeholder="https://www.linkedin.com/in/your-name"></label>
+            <button class="button primary" type="submit">Save link</button>
+          </form>
+          <p class="portal-feedback" id="linkedin-feedback" role="status" hidden></p>
+        </section>
         <section class="portal-panel c-pf-card c-pf-perm" id="application-permission" aria-labelledby="application-permission-title">
           <div class="c-pf-head">
             <h2 id="application-permission-title">Applications on your behalf</h2>
@@ -344,6 +356,7 @@
           <div class="vs-head"><h2 id="deliverables-title">CV and LinkedIn work</h2><span class="vs-sub" id="deliverables-count"></span></div>
           <div class="c-svc-meter" id="deliverables-meter" role="img" hidden></div>
           <ul class="gh-deliverables c-svc-list" id="deliverables-list"></ul>
+          <p class="c-svc-li" id="services-linkedin" hidden></p>
         </section>
         <div class="vs-grid">
         <section class="portal-panel vs-book" aria-labelledby="session-title">

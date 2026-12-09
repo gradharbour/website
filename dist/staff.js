@@ -47,6 +47,15 @@ function renderCandidate(candidate) {
     fact('Permission (self-declared)', search.permissionType);
     fact('Permission ends', dateLabel(search.permissionEnd));
   }
+  if (candidate.linkedin?.url) {
+    const pair = node('div');
+    const link = node('a', candidate.linkedin.url.replace(/^https:\/\/www\./, ''), 'd-link');
+    Object.assign(link, { href: candidate.linkedin.url, target: '_blank', rel: 'noopener noreferrer' });
+    const value = node('dd');
+    value.append(link);
+    pair.append(node('dt', 'LinkedIn'), value);
+    facts.prepend(pair);
+  }
   if (facts.childElementCount) box.append(facts);
   if (candidate.cv) {
     box.append(node('p', candidate.cv.filename + ' · Uploaded ' + dateLabel(candidate.cv.createdAt)));

@@ -1,5 +1,5 @@
 import { api, node, button, addLink, byId, tell, run, showList, dateLabel } from './portal-shared.js';
-import { badge, monogram, refreshOverview, refreshApplications } from './customer-tracker.js';
+import { badge, monogram, cvScore, refreshOverview, refreshApplications } from './customer-tracker.js';
 import { bindSearchPreferences } from './customer-preferences.js';
 // Tell the overview that something it counts has changed (a decision, a CV, the profile), so it reloads quietly.
 const changed = () => document.dispatchEvent(new CustomEvent('gh:changed'));
@@ -135,6 +135,18 @@ async function refreshCVs() {
     const meta = node('p', cv.filename + ' · ' + dateLabel(cv.createdAt));
     if (cv.submitted) meta.append(node('span', ' · Used in application', 'c-cv-used'));
     text.append(node('h3', cv.role + ' · ' + cv.company), meta);
+    // The CV's score against the job advert, and the advert's keywords it still misses (folded).
+    const score = cvScore(cv.atsScore, cv.atsKind);
+    if (score) {
+      const line = node('p', null, 'c-cv-score');
+      line.append(score);
+      text.append(line);
+    }
+    if (cv.atsMissing?.length) {
+      const missing = node('details', null, 'c-cv-missing');
+      missing.append(node('summary', 'Keywords not in this CV (' + cv.atsMissing.length + ')'), node('p', cv.atsMissing.join(', ')));
+      text.append(missing);
+    }
     row.append(icon, text);
     addLink(row, 'Download tailored CV', cvPath(cv.id), { buttonStyle: 'secondary' });
     return row;

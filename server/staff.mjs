@@ -38,6 +38,7 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/crm/export') return 'export';
   if (pathname === '/api/staff/tasks' || pathname.startsWith('/api/staff/tasks/')) return method === 'DELETE' ? 'delete' : 'tasks';
   if (pathname === '/api/staff/projects' || pathname.startsWith('/api/staff/projects/')) return method === 'DELETE' ? 'delete' : 'tasks-all';
+  if (/^\/api\/staff\/application-updates\/[^/]+$/.test(pathname)) return 'delete';
   return 'ops';
 }
 
@@ -198,7 +199,7 @@ async function staffCandidate(db, id) {
     stmt(db, 'SELECT profile_json AS profile, updated_at AS updatedAt FROM onboarding_drafts WHERE candidate_id = ?', id).first()]);
   // The application service answers: the saved permission, or the unfinished draft when the service was never switched on.
   const saved = service || draft;
-  return json({ candidate: { ...staffCandidateRecord(candidate), preferences, service: saved ? {
+  return json({ candidate: { ...staffCandidateRecord(candidate), preferences, linkedin: await linkedinFor(db, id), service: saved ? {
     status: service ? FORM_SERVICE_MODES.get(service.mode) || service.mode : 'Draft, not switched on',
     updatedAt: saved.updatedAt, answers: serviceAnswers(JSON.parse(saved.profile || '{}')),
   } : null } });
@@ -399,6 +400,8 @@ async function staffRoute(request, env, url, user) {
   if (funnelResponse) return funnelResponse;
   const servicesResponse = await staffServicesRoute(request, env, url, user);
   if (servicesResponse) return servicesResponse;
+  const linksResponse = await staffLinksRoute(request, env, url, user);
+  if (linksResponse) return linksResponse;
   const candidate = pathname.match(/^\/api\/staff\/candidates\/([^/]+)$/);
   if (candidate && method === 'GET') return staffCandidate(DB, decodePath(candidate[1]));
   if (pathname === '/api/staff/contact' && method === 'GET') return listEnquiries(DB, searchParams);

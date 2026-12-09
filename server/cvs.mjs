@@ -103,14 +103,21 @@ async function saveCv(request, env, user) {
   return json({ cv }, 201);
 }
 
+// Each tailored CV with its score and the kind of score (ATS Hound out of 100, or the engine's keyword match in %), and
+// the advert keywords it lacks. The score's breakdown stays with the team (docs/AGENT-LINK.md, rule 9).
 async function listTailoredCvs(db, candidateId) {
-  return all(stmt(db, `SELECT v.id, v.filename, v.created_at AS createdAt, m.role, m.company, a.status,
+  const rows = await all(stmt(db, `SELECT v.id, v.filename, v.created_at AS createdAt, m.role, m.company, a.status,
+      v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
       CASE WHEN a.id IS NULL THEN 0 ELSE 1 END AS submitted,
       CASE WHEN a.first_interview_at IS NOT NULL OR a.status = 'interview' THEN 1 ELSE 0 END AS interviewed,
       CASE WHEN a.first_offer_at IS NOT NULL OR a.status = 'offer' THEN 1 ELSE 0 END AS offered
     FROM application_cv_versions v JOIN matches m ON m.id = v.match_id
     LEFT JOIN applications a ON a.cv_version_id = v.id
     WHERE v.candidate_id = ? ORDER BY offered DESC, interviewed DESC, v.created_at DESC, v.id`, candidateId));
+  return rows.map(({ atsMissing, ...row }) => {
+    const missing = jsonOr(atsMissing, []);
+    return { ...row, atsMissing: Array.isArray(missing) ? missing.filter((item) => typeof item === 'string').slice(0, 20) : [] };
+  });
 }
 
 // Every tailored CV is stored with the SHA-256 of its exact file, so an application can prove which file it used.

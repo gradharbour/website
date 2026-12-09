@@ -135,6 +135,7 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
     JOIN applications a ON a.id = e.application_id JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ? ORDER BY e.id`, candidateId)) : [];
   const replies = ids.length ? await all(stmt(db, `SELECT e.work_id AS id, e.category, e.received_at AS date FROM job_mail_events e
     JOIN delegated_work d ON d.id = e.work_id WHERE d.candidate_id = ? AND e.category NOT IN ('receipt', 'review') ORDER BY e.received_at`, candidateId)) : [];
+  const employer = ids.length ? await updatesFor(db, candidateId) : [];
   return rows.map((row) => {
     const timeline = [{ stage: 'shortlisted', date: row.shortlistedAt }];
     if (row.decision !== 'pending') timeline.push({ stage: row.decision === 'approved' ? 'approved' : 'declined', date: row.decidedAt });
@@ -144,6 +145,8 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
     for (const reply of replies.filter((item) => item.id === row.id)) {
       timeline.push({ stage: reply.category === 'interview' ? 'interview' : 'reply', date: reply.date, note: reply.category.replaceAll('-', ' ') });
     }
+    const updates = row.applicationId ? employer.filter((item) => item.applicationId === row.applicationId) : [];
+    for (const update of [...updates].reverse()) timeline.push({ stage: 'reply', date: update.receivedAt, note: update.label });
     for (const event of events.filter((item) => item.id === row.applicationId && item.status !== 'submitted')) timeline.push({ stage: event.status, date: event.date });
     if (row.applicationId && row.status !== 'submitted' && !timeline.some((item) => item.stage === row.status)) {
       timeline.push({ stage: row.status, date: row.status === 'interview' ? row.interviewAt || row.updatedAt : row.status === 'offer' ? row.offerAt || row.updatedAt : row.updatedAt });
@@ -155,7 +158,8 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
     if (!staff) return item;
     return { ...item, url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
-      closedAt: row.closedAt, closedReason: row.closedReason };
+      closedAt: row.closedAt, closedReason: row.closedReason, status: row.status || null, submittedOn: row.applicationId ? row.submittedOn : null,
+      updates: updates.map(({ id, category, label, sender, subject, receivedAt, source, addedBy }) => ({ id, category, label, sender, subject, receivedAt, source, addedBy })) };
   });
 }
 
@@ -225,7 +229,8 @@ async function weeklySummary(db, candidateId, today = todayInDublin()) {
         (SELECT COUNT(*) FROM matches WHERE candidate_id = ?1 AND decision = 'approved' AND decided_at >= ?2 AND decided_at < ?3) AS approved,
         (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?1 AND a.created_at >= ?2 AND a.created_at < ?3)
           + (SELECT COUNT(*) FROM delegated_work WHERE candidate_id = ?1 AND state = 'emailed' AND delivery_day >= substr(?2, 1, 10) AND delivery_day < substr(?3, 1, 10)) AS submitted,
-        (SELECT COUNT(*) FROM job_mail_events e JOIN delegated_work d ON d.id = e.work_id WHERE d.candidate_id = ?1 AND e.category NOT IN ('receipt', 'review') AND e.received_at >= ?2 AND e.received_at < ?3) AS replies,
+        (SELECT COUNT(*) FROM job_mail_events e JOIN delegated_work d ON d.id = e.work_id WHERE d.candidate_id = ?1 AND e.category NOT IN ('receipt', 'review') AND e.received_at >= ?2 AND e.received_at < ?3)
+          + (SELECT COUNT(*) FROM application_updates u WHERE u.candidate_id = ?1 AND u.category <> 'received' AND u.received_at >= ?2 AND u.received_at < ?3) AS replies,
         (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?1 AND a.first_interview_at >= ?2 AND a.first_interview_at < ?3) AS interviews,
         (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?1 AND a.first_offer_at >= ?2 AND a.first_offer_at < ?3) AS offers`,
     candidateId, start, end).first(),
@@ -272,6 +277,12 @@ async function founderProgress(db) {
   const today = todayInDublin();
   const weekStart = new Date(Date.parse(today + 'T00:00:00Z') - ((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7) * 86400000).toISOString();
   const customers = await all(stmt(db, `SELECT c.id, c.email, p.name, s.weekly_goal AS weeklyGoal, s.permission_type AS permissionType, s.permission_end AS permissionEnd,
+      ap.mode AS serviceMode, l.linkedin_url AS linkedinSaved, l.updated_at AS linkedinSavedAt, json_extract(ap.profile_json, '$.linkedin') AS linkedinGiven,
+      (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id) AS appliedTotal,
+      (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id AND a.status = 'interview') AS interviews,
+      (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id AND a.status = 'offer') AS offers,
+      (SELECT MAX(x) FROM (SELECT MAX(a.updated_at) AS x FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id
+        UNION ALL SELECT MAX(u.received_at) FROM application_updates u WHERE u.candidate_id = c.id)) AS lastUpdate,
       (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = c.id AND m.decision = 'pending' AND m.closed_at IS NULL) AS pendingReview,
       (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id AND a.created_at >= ?1)
         + (SELECT COUNT(*) FROM delegated_work d WHERE d.candidate_id = c.id AND d.state = 'emailed' AND d.delivery_day >= substr(?1, 1, 10)) AS appliedThisWeek,
@@ -280,8 +291,10 @@ async function founderProgress(db) {
       (SELECT COUNT(*) FROM service_deliverables x WHERE x.candidate_id = c.id AND x.status = 'in_progress') AS deliverablesOpen,
       (SELECT MIN(starts_at) FROM intro_calls i WHERE i.candidate_id = c.id AND i.status = 'booked' AND i.starts_at >= ?2) AS nextSession
     FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN candidate_search_preferences s ON s.candidate_id = c.id
+    LEFT JOIN application_permissions ap ON ap.candidate_id = c.id LEFT JOIN candidate_links l ON l.candidate_id = c.id
     ORDER BY c.created_at DESC LIMIT 200`, weekStart, now()));
-  const rows = customers.map((row) => {
+  const rows = customers.map(({ linkedinSaved, linkedinSavedAt, linkedinGiven, ...row }) => {
+    row.linkedin = linkedinSavedAt ? linkedinSaved || null : linkedinOrNull(linkedinGiven);
     const daysLeft = permissionDaysLeft(row.permissionEnd, today);
     const behind = [];
     if (row.weeklyGoal && row.appliedThisWeek < row.weeklyGoal) behind.push('Below weekly goal (' + row.appliedThisWeek + ' of ' + row.weeklyGoal + ')');

@@ -236,6 +236,38 @@ assert.match((await sync([{ key: hex(44), kind: 'status', ...A, url, status: 're
 assert.equal((await sync([{ key: hex(1), kind: 'match', ...A, ...job, url }]))[0].state, 'duplicate');
 sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'alice'").run();
 
+// Employer emails (kind "email", track lease): one row per key, checked kind and date, only for the person's own
+// applications; allowed while paused, never after withdrawal. The person sees them; the key is used across ledgers.
+const today = new Date().toISOString().slice(0, 10);
+const email = (key, extra = {}) => ({ key, kind: 'email', ...A, url, category: 'interview', from: 'careers@example.com', subject: 'Interview: Data Analyst', receivedOn: today, ...extra });
+await lease({ ...A, stage: 'track' }, key2, 409);
+assert.match((await sync([email(hex(45))], key2))[0].error, /track lease/);
+for (const bad of [{ category: 'party' }, { receivedOn: '2099-01-01' }, { receivedOn: '2019-12-31' }, { receivedOn: '' }, { subject: 's'.repeat(201) }, { from: 'f'.repeat(201) }]) {
+  assert.equal((await sync([email(hex(45), bad)]))[0].status, 422, JSON.stringify(bad));
+}
+assert.equal((await sync([email(hex(45), { url: 'https://jobs.example.com/never-applied' })]))[0].status, 404);
+const [mailed] = await sync([email(hex(45))]);
+assert.equal(mailed.state, 'created', JSON.stringify(mailed));
+assert.deepEqual((await sync([email(hex(45), { subject: 'Changed' })]))[0], { key: hex(45), kind: 'email', state: 'duplicate', id: mailed.id });
+assert.match((await sync([{ key: hex(45), kind: 'status', ...A, url, status: 'offer' }]))[0].error, /already used/);
+assert.match((await sync([email(hex(40))]))[0].error, /already used/);
+sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'alice'").run();
+const twoDaysAgo = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+assert.equal((await sync([email(hex(46), { category: 'received', subject: null, from: null, receivedOn: twoDaysAgo })]))[0].state, 'created');
+sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'alice'").run();
+assert.match((await sync([email(hex(47))]))[0].error, /withdrew/);
+sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'alice'").run();
+const mailRow = sql.prepare('SELECT source, category, sender, record_key AS recordKey, added_by AS addedBy, application_id AS applicationId FROM application_updates WHERE id = ?').get(mailed.id);
+assert.deepEqual({ ...mailRow }, { source: 'email', category: 'interview', sender: 'careers@example.com', recordKey: hex(45), addedBy: 'agent:desk-1', applicationId: applied.id });
+const aliceTracker = (await call('/api/applications', { headers: alice })).applications.find((row) => row.id === applied.id);
+assert.deepEqual([aliceTracker.latestUpdate.category, aliceTracker.latestUpdate.label], ['interview', 'Interview invitation']);
+assert((await call(`/api/applications/${applied.id}/history`, { headers: alice })).history.some((item) => item.update?.category === 'received'));
+await call(`/api/applications/${applied.id}/history`, { headers: bob }, 404);
+const mailContext = await agent('/api/agent/people/alice', { headers: { 'x-candidate-email': 'alice@example.com' } });
+assert.deepEqual(mailContext.applications.find((row) => row.id === applied.id).updates.map((row) => row.category).sort(), ['interview', 'received']);
+assert.equal(mailContext.person.linkedin, null);
+console.log('Passed employer emails from Apply Desk: track lease, checked kind and date, own applications only, one key across ledgers, while paused, not after withdrawal, tracker, history and agent context.');
+
 // Each person's context holds only their own data.
 const bobContext = await agent('/api/agent/people/bob', { headers: { 'x-candidate-email': 'bob@example.com' } });
 assert.deepEqual(bobContext.matches.map((match) => match.candidateId), ['bob']);
@@ -366,6 +398,15 @@ assert.deepEqual([linkedinSaved.score, linkedinSaved.scoreBefore, linkedinSaved.
   [90, 52, 'Headline and About rewritten.', 'https://drive.example.com/linkedin-bob']);
 assert.deepEqual(linkedinSaved.detail.parts, [{ id: 'headline', label: 'Headline', max: 12, before: 4, after: 11 },
   { id: 'about_open', label: 'about_open', max: 10, before: 3, after: 9 }]);
+// The LinkedIn deliverable may carry the profile link the agent worked on: it becomes the person's saved link.
+assert.equal((await sync([{ key: hex(76), kind: 'deliverable', ...B, service: 'linkedin', status: 'delivered', profileUrl: 'https://example.com/in/bob' }]))[0].status, 422);
+assert.equal((await sync([{ key: hex(77), kind: 'deliverable', ...B, service: 'cv', status: 'delivered', profileUrl: 'https://www.linkedin.com/in/bob' }]))[0].status, 422);
+assert.equal((await sync([{ key: hex(78), kind: 'deliverable', ...B, service: 'linkedin', status: 'delivered', profileUrl: 'ie.linkedin.com/in/bob-example/' }]))[0].state, 'updated');
+assert.deepEqual({ ...sql.prepare("SELECT linkedin_url AS url, updated_by AS by FROM candidate_links WHERE candidate_id = 'bob'").get() },
+  { url: 'https://www.linkedin.com/in/bob-example', by: 'agent:desk-1' });
+assert.deepEqual([(await call('/api/linkedin', { headers: bob })).linkedin.url, (await call('/api/linkedin', { headers: bob })).linkedin.by], ['https://www.linkedin.com/in/bob-example', 'team']);
+assert.equal((await agent('/api/agent/people/bob', { headers: { 'x-candidate-email': 'bob@example.com' } })).person.linkedin, 'https://www.linkedin.com/in/bob-example');
+console.log('Passed LinkedIn link from the LinkedIn deliverable: checked, linkedin service only, saved as the person\'s link by the agent.');
 
 // One key, one record, across both ledgers.
 assert.match((await sync([{ key: hex(65), kind: 'match', ...B, ...job, url: 'https://jobs.example.com/careers/bob-5' }]))[0].error, /already used/);
@@ -414,12 +455,12 @@ assert.deepEqual(['coverLetter', 'atsKind', 'atsScore'].map((name) => bobLater.a
 
 // Records this week count both ledgers; closing and deliverables are in the activity log, once per change.
 const ledgerCount = (table) => sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE agent = 'desk-1'`).get().n;
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM agent_records_extra WHERE candidate_id = 'bob'").get().n, 5);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM agent_records_extra WHERE candidate_id = 'bob'").get().n, 6);
 assert.equal((await call('/api/staff/agents', { headers: owner })).agents.find((row) => row.name === 'desk-1').recordsThisWeek,
   ledgerCount('agent_records') + ledgerCount('agent_records_extra'));
 const logged = (action) => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = ? AND actor_email = 'agent:desk-1' AND candidate_id = 'bob'").get(action).n;
 assert.equal(logged('Job closed'), 2);
-assert.equal(logged('Updated LinkedIn Profile Optimisation to delivered'), 2);
+assert.equal(logged('Updated LinkedIn Profile Optimisation to delivered'), 3);
 
 // Exports: an Applications sheet with the CV used and its score, and a Service deliverables sheet with the scores.
 const exportSheets = (await call('/api/staff/crm/export', { headers: owner })).sheets;
@@ -495,9 +536,10 @@ assert(pageTwo.activity.length && pageTwo.activity.every((row) => row.id < pageO
 assert(sql.prepare("SELECT tracking_id FROM staff_activity WHERE action = 'Filler' LIMIT 1").get().tracking_id.includes('-L'));
 
 // Deleting a person removes their agent records and leases and takes their identity out of the log.
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidate_links WHERE candidate_id = 'bob'").get().n, 1);
 sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run('bob', new Date().toISOString());
 await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'bob' } });
-for (const table of ['agent_records', 'agent_records_extra', 'agent_leases', 'matches', 'service_deliverables']) assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE candidate_id = 'bob'`).get().n, 0, table);
+for (const table of ['agent_records', 'agent_records_extra', 'agent_leases', 'matches', 'service_deliverables', 'candidate_links', 'application_updates']) assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE candidate_id = 'bob'`).get().n, 0, table);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_email = 'bob@example.com' OR candidate_id = 'bob' OR actor_id = 'bob' OR subject_id = 'bob'").get().n, 0);
 assert(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_email = 'deleted account'").get().n >= 2);
 console.log('Passed one email per person (unique index, second sign-in method) and the activity log: tracking ids, sign-ins, customer, staff, agent and visitor rows, search, paging, deletion.');
