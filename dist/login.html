@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#f5faf8">
   <meta name="robots" content="noindex">
   <title>Log in | GradHarbour</title>
-  <meta name="description" content="Sign in or create your GradHarbour account to follow every job we apply to for you.">
+  <meta name="description" content="Log in to follow every job GradHarbour applies to for you. New here? Google creates your account.">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -16,15 +16,15 @@
   <meta property="og:site_name" content="GradHarbour">
   <meta property="og:locale" content="en_IE">
   <meta property="og:title" content="Log in | GradHarbour">
-  <meta property="og:description" content="Sign in or create your GradHarbour account to follow every job we apply to for you.">
-  <meta property="og:image" content="https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/og-image.png">
+  <meta property="og:description" content="Log in to follow every job GradHarbour applies to for you. New here? Google creates your account.">
+  <meta property="og:image" content="https://gradharbour.com/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="GradHarbour: your job search in Ireland, with a team behind you">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Log in | GradHarbour">
-  <meta name="twitter:description" content="Sign in or create your GradHarbour account to follow every job we apply to for you.">
-  <meta name="twitter:image" content="https://hirebridge-ireland.akshaykumardbs1.chatgpt.site/og-image.png">
+  <meta name="twitter:description" content="Log in to follow every job GradHarbour applies to for you. New here? Google creates your account.">
+  <meta name="twitter:image" content="https://gradharbour.com/og-image.png">
   <script src="/theme.js"></script>
   <script defer src="/funnel-config.js"></script>
   <link rel="stylesheet" href="/hirebridge.css">
@@ -66,41 +66,42 @@
     </div>
   </header>
 
-  <!-- The server fills this page in (accountLoginPage). With email accounts set up, customers get the Sign in / Create
+  <!-- The server fills this page in (accountLoginPage). With email accounts set up, customers get the Log in / Create
        account switch, the email forms, Forgot password and the 6-digit code step; until then, and on the team log-in
        (?area=staff), Google only. Without JavaScript the forms still post, and #create, #forgot and #code open those steps. -->
   <main id="main" class="shell gh-login-stage" tabindex="-1">
     <div class="gh-login-glass" data-login-card>
       <img class="gh-login-mark" src="/logo-76.png" width="40" height="40" alt="">
-      <h1 data-login-title>Log in or create account</h1>
+      <h1 data-login-title>Log in</h1>
       <div class="gh-login-body">
         <!-- customer-only --><!-- google-only -->
         <p class="gh-login-sub">Your first log-in creates your account.</p>
         <!-- /google-only --><!-- /customer-only -->
         <!-- email-sign-in -->
         <div class="gh-login-switch" data-login-switch>
-          <a href="#sign-in" data-login-go="sign-in">Sign in</a>
+          <a href="#sign-in" data-login-go="sign-in">Log in</a>
           <a href="#create" data-login-go="create">Create account</a>
         </div>
         <!-- /email-sign-in -->
         <a class="gh-google" href="/auth/sign-in"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span>Continue with Google</span></a>
         <!-- email-sign-in -->
+        <p class="gh-login-sub gh-login-hint">New here? Google creates your account.</p>
         <p class="gh-login-or" aria-hidden="true">or</p>
         <div class="gh-login-views" data-login-views>
           <form id="sign-in" class="gh-login-panel" method="post" action="/auth/email/sign-in" data-login-panel="sign-in" novalidate>
             <label class="gh-login-label" for="signin-email">Email</label>
-            <input class="gh-login-input" id="signin-email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="254" placeholder="you@example.com" required>
+            <input class="gh-login-input" id="signin-email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="254" required>
             <label class="gh-login-label" for="signin-password">Password</label>
             <div class="gh-login-secret"><input class="gh-login-input" id="signin-password" name="password" type="password" autocomplete="current-password" maxlength="200" required><button class="gh-login-eye" type="button" aria-label="Show password" aria-pressed="false" data-reveal hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path class="gh-eye-slash" d="M4 4l16 16"/></svg></button></div>
             <a class="gh-login-link gh-login-forgot" href="#forgot" data-login-go="forgot">Forgot password?</a>
-            <button class="button primary gh-login-go" type="submit">Sign in</button>
+            <button class="button primary gh-login-go" type="submit">Log in</button>
             <p class="gh-login-error" role="alert" data-login-error hidden></p>
           </form>
           <form id="create" class="gh-login-panel" method="post" action="/auth/email/create" data-login-panel="create" novalidate>
-            <label class="gh-login-label" for="create-name">Your name</label>
+            <label class="gh-login-label" for="create-name">Name</label>
             <input class="gh-login-input" id="create-name" name="name" type="text" autocomplete="name" autocapitalize="words" maxlength="80" required>
             <label class="gh-login-label" for="create-email">Email</label>
-            <input class="gh-login-input" id="create-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" placeholder="you@example.com" required>
+            <input class="gh-login-input" id="create-email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" required>
             <label class="gh-login-label" for="create-password">Password</label>
             <div class="gh-login-secret"><input class="gh-login-input" id="create-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" aria-describedby="create-rule" required><button class="gh-login-eye" type="button" aria-label="Show password" aria-pressed="false" data-reveal hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path class="gh-eye-slash" d="M4 4l16 16"/></svg></button></div>
             <p class="gh-login-rule" id="create-rule"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M5.2 8.3l1.9 1.9 3.8-4.1"/></svg><span>At least 8 characters, with a letter and a number.</span></p>
@@ -111,19 +112,19 @@
           <form id="forgot" class="gh-login-panel" method="post" action="/auth/email/reset" data-login-panel="forgot" novalidate>
             <p class="gh-login-sub gh-login-intro">Enter your email and a new password. We'll email you a code to make sure it's you.</p>
             <label class="gh-login-label" for="forgot-email">Email</label>
-            <input class="gh-login-input" id="forgot-email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="254" placeholder="you@example.com" required>
+            <input class="gh-login-input" id="forgot-email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="254" required>
             <label class="gh-login-label" for="forgot-password">New password</label>
             <div class="gh-login-secret"><input class="gh-login-input" id="forgot-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" aria-describedby="forgot-rule" required><button class="gh-login-eye" type="button" aria-label="Show password" aria-pressed="false" data-reveal hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path class="gh-eye-slash" d="M4 4l16 16"/></svg></button></div>
             <p class="gh-login-rule" id="forgot-rule"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="M5.2 8.3l1.9 1.9 3.8-4.1"/></svg><span>At least 8 characters, with a letter and a number.</span></p>
             <div class="signup-trap" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
             <button class="button primary gh-login-go" type="submit">Email me a code</button>
             <p class="gh-login-error" role="alert" data-login-error hidden></p>
-            <p class="gh-login-links"><a class="gh-login-link" href="#sign-in" data-login-go="sign-in">Back to sign in</a></p>
+            <p class="gh-login-links"><a class="gh-login-link" href="#sign-in" data-login-go="sign-in">Back to log in</a></p>
           </form>
           <form id="code" class="gh-login-panel" method="post" action="/auth/email/finish" data-login-panel="code" novalidate>
             <p class="gh-login-sub gh-login-intro" data-code-note>We emailed you a 6-digit code. It works for 10 minutes.</p>
             <label class="gh-login-label" for="login-code">6-digit code</label>
-            <input class="gh-login-input gh-login-digits" id="login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="123456" required>
+            <input class="gh-login-input gh-login-digits" id="login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required>
             <button class="button primary gh-login-go" type="submit">Confirm</button>
             <p class="gh-login-error" role="alert" data-login-error hidden></p>
             <p class="gh-login-links"><button class="gh-login-link" type="button" data-resend hidden>Send a new code</button><a class="gh-login-link" href="#create" data-other-email>Use another email</a></p>
@@ -131,7 +132,7 @@
         </div>
         <!-- /email-sign-in -->
       </div>
-      <p class="gh-login-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Secure sign-in<span aria-hidden="true">&middot;</span><a href="/privacy">Privacy</a></p>
+      <p class="gh-login-note"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Secure log-in<span aria-hidden="true">&middot;</span><a href="/privacy">Privacy</a></p>
       <!-- customer-only -->
       <p class="gh-login-tour"><a class="gh-text-link" href="/dashboard-tour">See an example dashboard <span aria-hidden="true">&#8594;</span></a></p>
       <!-- /customer-only -->
@@ -141,11 +142,11 @@
     <div class="shell v3-foot">
       <div class="v3-foot-brand"><a class="wordmark" href="/"><img src="/logo-76.png" width="28" height="28" loading="lazy" decoding="async" alt="">GradHarbour</a><p>We apply to jobs for you in Ireland. No immigration advice.</p></div>
       <nav class="v3-foot-links" aria-label="Footer">
-        <div><h2>Explore</h2><a href="/services">Services</a><a href="/#how">How it works</a><a href="/faq">Questions</a><a href="/book-call">Book free call</a><a href="/login" data-account-link>Log in</a></div>
-        <div><h2>Legal</h2><a href="/data-privacy">Privacy</a><a href="/terms">Terms</a><a href="/refunds">Refunds</a></div>
+        <div><h2>Explore</h2><a href="/services">Services</a><a href="/#how">How it works</a><a href="/fit-check">Fit check</a><a href="/faq">Questions</a><a href="/about">About</a><a href="/login" data-account-link>Log in</a></div>
+        <div><h2>Legal</h2><a href="/privacy">Privacy Notice</a><a href="/data-privacy">Data and Privacy</a><a href="/terms">Terms of Service</a><a href="/refunds">Refunds and Cancellation</a></div>
+        <div><h2>Contact</h2><a href="mailto:gradharbour@gmail.com">gradharbour@gmail.com</a><a class="gh-whatsapp" href="/contact" data-public-whatsapp hidden target="_blank" rel="noopener noreferrer">WhatsApp</a><a href="/contact">Contact form</a><a href="/book-call">Book free call</a></div>
       </nav>
-      <p class="v3-foot-contact"><a href="mailto:gradharbour@gmail.com">gradharbour@gmail.com</a><a class="gh-whatsapp" href="/contact" data-public-whatsapp hidden target="_blank" rel="noopener noreferrer">WhatsApp</a></p>
-      <p class="v3-foot-base">&copy; 2026 GradHarbour<span aria-hidden="true"> &middot;</span></p>
+      <p class="v3-foot-base">&copy; 2026 GradHarbour</p>
       <dl class="v3-foot-company" data-company hidden></dl>
     </div>
   </footer>

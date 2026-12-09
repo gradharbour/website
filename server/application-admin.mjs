@@ -146,7 +146,12 @@ async function serviceApproveDeletion(request,env,user) {
     try { await jobGoogleRevoke(await jobDecrypt(env,mailbox)); } catch { /* Local deletion also removes the stored grant. */ }
   }
   const queries = [
-    stmt(db,'DELETE FROM account_sessions WHERE account_id=?',id),
+    // Sign-in data goes too: Google sessions by account id, and the email account (password, codes, wrong-password count
+    // and its sessions) by the customer's email, so a deleted customer can no longer sign in or show as having an account.
+    stmt(db,'DELETE FROM account_sessions WHERE account_id=?1 OR email=(SELECT lower(email) FROM candidates WHERE id=?1)',id),
+    stmt(db,'DELETE FROM account_passwords WHERE email=(SELECT lower(email) FROM candidates WHERE id=?)',id),
+    stmt(db,'DELETE FROM account_password_failures WHERE email=(SELECT lower(email) FROM candidates WHERE id=?)',id),
+    stmt(db,'DELETE FROM account_email_codes WHERE email=(SELECT lower(email) FROM candidates WHERE id=?)',id),
     // The activity log keeps what happened and who on the team did it, without this person's identity.
     stmt(db,`UPDATE staff_activity SET actor_id=CASE WHEN actor_id=?1 THEN 'deleted-account' ELSE actor_id END,
       actor_email=CASE WHEN actor_id=?1 THEN 'deleted account' ELSE actor_email END,
