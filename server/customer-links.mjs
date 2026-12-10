@@ -152,6 +152,8 @@ function serviceMailReady(env) {
 }
 
 const WEEKLY_SIGN_OFF = '\n\nThanks,\nThe GradHarbour team';
+// The customer emails this sender handles: the weekly update and the service emails (service-access.mjs).
+const CUSTOMER_MAIL_KINDS = "'weekly', 'access', 'service-mode'";
 
 async function serviceMailSend(env, { idempotencyKey, to, subject, body }) {
   if (env.GRADHARBOUR_SERVICE_GATEWAY) {
@@ -167,15 +169,16 @@ async function serviceMailSend(env, { idempotencyKey, to, subject, body }) {
   await env.MAIL.send(message);
 }
 
-// Sends queued weekly updates from the last 8 days (older ones are left: a stale week is no update). One row at a time;
-// a failure tries again on the next run, up to five times.
+// Sends queued weekly updates and service emails from the last 8 days (older ones are left: a stale week is no update).
+// One row at a time; a failure tries again on the next run, up to five times. Nothing goes to an account being deleted.
 async function deliverWeekly(env, origin, onlyId = null) {
   const db = env.DB;
   const sender = serviceMailSender(env);
   if (!sender) return { sent: 0, failed: 0, ready: false };
   const rows = await all(stmt(db, `SELECT m.*, c.email FROM service_mail m JOIN candidates c ON c.id = m.candidate_id
-    WHERE m.kind = 'weekly' AND m.sent_at IS NULL AND m.attempts < 5 AND m.next_at >= ?1 AND m.next_at <= ?2 AND (?3 IS NULL OR m.id = ?3)
-      AND (m.bridge_until IS NULL OR m.bridge_until < ?2) ORDER BY m.next_at LIMIT 50`, new Date(Date.now() - 8 * 86400000).toISOString(), now(), onlyId));
+    WHERE m.kind IN (${CUSTOMER_MAIL_KINDS}) AND m.sent_at IS NULL AND m.attempts < 5 AND m.next_at >= ?1 AND m.next_at <= ?2 AND (?3 IS NULL OR m.id = ?3)
+      AND (m.bridge_until IS NULL OR m.bridge_until < ?2)
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = m.candidate_id) ORDER BY m.next_at LIMIT 50`, new Date(Date.now() - 8 * 86400000).toISOString(), now(), onlyId));
   // The company Gmail picks these up on its next run, every few minutes (crmBridgeWeekly).
   if (sender === 'gmail') return { sent: 0, failed: 0, handed: rows.length, ready: true, sender };
   let sent = 0;
@@ -188,7 +191,7 @@ async function deliverWeekly(env, origin, onlyId = null) {
       await batch(db, [stmt(db, 'UPDATE service_mail SET sent_at = ? WHERE id = ? AND sent_at IS NULL', at, row.id), mailActivity(db, row, at)]);
       sent += 1;
     } catch (error) {
-      console.error('Weekly update not sent:', error?.code || error?.name || 'Error');
+      console.error('Customer email not sent (' + row.kind + '):', error?.code || error?.name || 'Error');
       await run(stmt(db, 'UPDATE service_mail SET attempts = attempts + 1, next_at = ? WHERE id = ?', serviceFuture(60), row.id));
       failed += 1;
     }
@@ -205,14 +208,15 @@ async function crmBridgeWeekly(env, lease, leaseUntil, at, limit, site) {
   const [, leased] = await batch(db, [
     stmt(db, `UPDATE service_mail SET bridge_job = COALESCE(bridge_job, lower(hex(randomblob(16)))), bridge_lease = ?, bridge_until = ?,
         attempts = attempts + 1
-      WHERE id IN (SELECT id FROM service_mail WHERE kind = 'weekly' AND sent_at IS NULL AND attempts < 5 AND next_at <= ? AND next_at >= ?
-        AND (bridge_until IS NULL OR bridge_until < ?) ORDER BY next_at LIMIT ?)`,
+      WHERE id IN (SELECT id FROM service_mail WHERE kind IN (${CUSTOMER_MAIL_KINDS}) AND sent_at IS NULL AND attempts < 5 AND next_at <= ? AND next_at >= ?
+        AND (bridge_until IS NULL OR bridge_until < ?)
+        AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = service_mail.candidate_id) ORDER BY next_at LIMIT ?)`,
     lease, leaseUntil, at, new Date(Date.now() - 8 * 86400000).toISOString(), at, limit),
     stmt(db, `SELECT m.*, c.email FROM service_mail m JOIN candidates c ON c.id = m.candidate_id WHERE m.bridge_lease = ? ORDER BY m.next_at`, lease),
   ]);
   return leased.results.map((row) => {
     const [subject, body] = jobMailCopy(row, site.origin);
-    return { id: 'w-' + row.bridge_job, kind: 'mail', topic: 'weekly-update', to: [row.email], replyTo: site.email,
+    return { id: 'w-' + row.bridge_job, kind: 'mail', topic: row.kind === 'weekly' ? 'weekly-update' : 'service-update', to: [row.email], replyTo: site.email,
       subject: subject.slice(0, 180), text: body + WEEKLY_SIGN_OFF };
   });
 }
