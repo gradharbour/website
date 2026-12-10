@@ -49,7 +49,7 @@ const ago = (hours) => new Date(Date.now() - hours * 3600000).toISOString();
 // 1. Empty database: every step listed in order, every light grey.
 const empty = await steps();
 assert.deepEqual(empty.steps.map((item) => item.id), ['enquiries', 'fit-checks', 'intro-calls', 'sign-ups', 'cv-uploads', 'paid-services',
-  'job-search', 'matches', 'applications', 'replies', 'interviews', 'support', 'mail', 'knowledge']);
+  'job-search', 'cv-tailoring', 'matches', 'applications', 'replies', 'interviews', 'support', 'mail', 'knowledge']);
 for (const item of empty.steps) {
   assert.equal(item.light, 'grey', item.id + ' is grey with nothing to measure');
   for (const key of ['name', 'week', 'waiting', 'oldestAt', 'lastAt', 'errors', 'opens']) assert(key in item, item.id + ' has ' + key);
@@ -141,6 +141,16 @@ sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url
 const review = step(await steps(), 'matches');
 assert.equal(review.waiting, 1, 'a pending match waits for the customer');
 assert.equal(review.light, 'amber');
+const tailor = step(await steps(), 'cv-tailoring');
+assert.equal(tailor.waiting, 1, 'a pending match with no tailored CV waits for the resume creator');
+assert.equal(tailor.light, 'red');
+assert.equal(tailor.name, 'Resume creator');
+assert.equal(step(await steps(), 'job-search').name, 'Job scraper');
+sql.prepare("INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at) VALUES ('v1', 'c1', 'm1', 'cv.pdf', 1000, ?)").run(ago(2));
+const tailored = step(await steps(), 'cv-tailoring');
+assert.equal(tailored.waiting, 0);
+assert.equal(tailored.week, 1);
+assert.equal(tailored.light, 'green');
 sql.prepare("UPDATE matches SET decision = 'declined', decided_at = ? WHERE id = 'm1'").run(ago(1));
 assert.equal(step(await steps(), 'matches').waiting, 0);
 assert.equal(step(await steps(), 'replies').waiting, null, 'employer replies are not measured');

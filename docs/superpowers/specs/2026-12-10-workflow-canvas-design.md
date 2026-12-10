@@ -8,7 +8,8 @@ Deepak asked for the Workflow tab to "look like n8n, with animation and hover, e
 
 Two needs:
 
-1. **See the process as a live map.** The 14 steps become nodes on an n8n-style canvas, joined by animated lines, with the same lights as the table. You hover to read and click to act.
+0. **Main aim: auto-apply.** The engine lane is the heart of the map and is highlighted: the job scraper finds roles, the resume creator makes a tailored CV for each match, the customer reviews it, we apply, and replies lead to interviews. (Added 10 Dec at Deepak's request.)
+1. **See the process as a live map.** The 15 steps become nodes on an n8n-style canvas, joined by animated lines, with the same lights as the table. You hover to read and click to act.
 2. **Connect steps to actions.** You drag a line from a step to an action, and the action runs on its own when that step has an event:
    - create a task;
    - email the team;
@@ -79,7 +80,7 @@ The Workflow tab gets a **Canvas | Table** switch. Canvas is the default at 768 
  Leads      [Enquiries 3 ●]──▶[Fit checks ●]──▶[Intro calls ●]
                  │ ⚡──▶[Email team]
  Customers  [Sign-ups ●]──▶[CV uploads ●]──▶[Paid services ●]
- Engine     [Job search ●]──▶[Matches ●]──▶[Applications ●]──▶[Replies ○]──▶[Interviews ●]
+ Auto-apply [Job scraper ●]──▶[Resume creator ●]──▶[Matches ●]──▶[Applications ●]──▶[Replies ○]──▶[Interviews ●]
  Comms      [Support ●]   [Outgoing mail ●]──⚡──▶[Webhook: Slack]   [Knowledge ●]
 ```
 
@@ -216,7 +217,7 @@ Every action runs at most 5 times, with backoff of 5 min, 15 min, 1 h and 6 h, t
 
 | Route | Permission | Does |
 |---|---|---|
-| `GET /api/automation/steps` | steps:read | the 14 step counts and lights |
+| `GET /api/automation/steps` | steps:read | the 15 step counts and lights |
 | `POST /api/automation/tasks` | tasks:write | create a staff task (title, note, due, assignee from the staff list), with a record key so repeats are safe |
 
 **Rules.**

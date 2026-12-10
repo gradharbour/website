@@ -6,16 +6,18 @@ import worker from '../dist/server/index.js';
 // Operations > Workflow > Canvas (docs/superpowers/specs/2026-12-10-workflow-canvas-design.md, section 5.1).
 // Part 1: the layout model in dist/staff-canvas-model.js, which has no imports and no DOM so node can test it.
 const {
-  CANVAS_NODE, CANVAS_LANES, CANVAS_EDGES, canvasDefaults, canvasMerge, canvasDots, canvasPath, canvasFit, canvasClamp,
+  CANVAS_NODE, CANVAS_LANES, CANVAS_MAIN_LANE, CANVAS_EDGES, canvasDefaults, canvasMerge, canvasDots, canvasPath, canvasFit, canvasClamp,
 } = await import(new URL('../dist/staff-canvas-model.js', import.meta.url));
 
 assert.deepEqual({ ...CANVAS_NODE }, { w: 190, h: 64 });
 assert.deepEqual(CANVAS_LANES.map(([id]) => id), ['leads', 'customers', 'engine', 'comms']);
 const d = canvasDefaults();
-assert.equal(Object.keys(d).length, 14);
+assert.equal(Object.keys(d).length, 15);
+assert.equal(CANVAS_MAIN_LANE, 'engine', 'the auto-apply engine is the main lane');
+assert.deepEqual([...CANVAS_LANES[2][2]], ['job-search', 'cv-tailoring', 'matches', 'applications', 'replies', 'interviews'], 'scraper, resume creator, review, apply, replies, interviews');
 assert.deepEqual({ ...d.enquiries }, { x: 40, y: 60 });
-assert.deepEqual({ ...d.matches }, { x: 290, y: 360 });
-assert.equal(CANVAS_EDGES.filter((e) => !e.dashed).length, 10);
+assert.deepEqual({ ...d.matches }, { x: 540, y: 360 });
+assert.equal(CANVAS_EDGES.filter((e) => !e.dashed).length, 11);
 assert.deepEqual(CANVAS_EDGES.filter((e) => e.dashed).map((e) => `${e.from}>${e.to}`), ['support>sign-ups', 'mail>enquiries', 'knowledge>support']);
 for (const edge of CANVAS_EDGES) assert(edge.from in d && edge.to in d, `edge ${edge.from}>${edge.to} uses known steps`);
 
@@ -44,7 +46,7 @@ assert.equal(canvasClamp(9), 2);
 assert.equal(canvasClamp(0.01), 0.3);
 assert.equal(canvasClamp(NaN), 1);
 
-console.log('Passed: canvas model (lanes, 13 lines, defaults, bad saved layout, moving dots, line paths, fit and zoom limits).');
+console.log('Passed: canvas model (lanes, 14 lines, defaults, bad saved layout, moving dots, line paths, fit and zoom limits).');
 
 // Part 2: one shared team layout in crm_settings key workflow_canvas, versioned so a stale save is refused.
 const sql = new DatabaseSync(':memory:');

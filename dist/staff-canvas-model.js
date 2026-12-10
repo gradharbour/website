@@ -6,11 +6,14 @@ export const CANVAS_NODE = Object.freeze({ w: 190, h: 64 });
 export const CANVAS_LANES = Object.freeze([
   ['leads', 'Leads', ['enquiries', 'fit-checks', 'intro-calls']],
   ['customers', 'Customers', ['sign-ups', 'cv-uploads', 'paid-services']],
-  ['engine', 'Job engine', ['job-search', 'matches', 'applications', 'replies', 'interviews']],
+  ['engine', 'Auto-apply engine', ['job-search', 'cv-tailoring', 'matches', 'applications', 'replies', 'interviews']],
   ['comms', 'Support and mail', ['support', 'mail', 'knowledge']],
 ]);
 
-const CHAIN = ['enquiries', 'fit-checks', 'intro-calls', 'sign-ups', 'cv-uploads', 'paid-services', 'job-search', 'matches', 'applications', 'replies', 'interviews'];
+// The main aim: scrape jobs, create a tailored resume, review, apply, follow replies to interviews.
+export const CANVAS_MAIN_LANE = 'engine';
+
+const CHAIN = ['enquiries', 'fit-checks', 'intro-calls', 'sign-ups', 'cv-uploads', 'paid-services', 'job-search', 'cv-tailoring', 'matches', 'applications', 'replies', 'interviews'];
 
 export const CANVAS_EDGES = Object.freeze([
   ...CHAIN.slice(1).map((to, index) => ({ from: CHAIN[index], to, dashed: false })),

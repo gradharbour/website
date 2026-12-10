@@ -15,6 +15,7 @@ const WORKFLOW_AGES = {
   'cv-uploads': { amber: 1, red: 24 },      // replaced or deleted CV files leave storage within 15 minutes
   'paid-services': { amber: 72, red: 168 }, // a paid service not delivered after three days
   'job-search': { amber: 168, red: 336 },   // the job search runs weekly; two missed weeks is red
+  'cv-tailoring': { amber: 24, red: 48 },   // the resume creator tailors a CV for each new match within a day
   matches: { amber: 48, red: 120 },         // a role waiting for the customer's decision
   applications: { amber: 24, red: 72 },     // an approved role not yet applied to
   replies: { amber: 24, red: 48 },
@@ -31,7 +32,8 @@ const WORKFLOW_STEPS = [
   ['sign-ups', 'Sign-ups', '#customers'],
   ['cv-uploads', 'CV uploads', '#customers'],
   ['paid-services', 'Paid services', '#customers'],
-  ['job-search', 'Job search runs', '#engine'],
+  ['job-search', 'Job scraper', '#engine'],
+  ['cv-tailoring', 'Resume creator', '#today'],
   ['matches', 'Matches to review', '#today'],
   ['applications', 'Applications sent', '#engine'],
   ['replies', 'Employer replies', '#customers'],
@@ -59,7 +61,7 @@ function workflowLight({ rows, waiting, oldestAt, errors }, ages, at) {
 const WORKFLOW_TABLES = {
   enquiries: ['public_enquiries'], 'fit-checks': ['funnel_leads'], 'intro-calls': ['intro_calls'],
   'sign-ups': ['candidates', 'candidate_cvs'], 'cv-uploads': ['candidate_cvs', 'cv_cleanup'],
-  'paid-services': ['customer_services', 'service_deliverables'], 'job-search': ['service_control'], matches: ['matches'],
+  'paid-services': ['customer_services', 'service_deliverables'], 'job-search': ['service_control'], 'cv-tailoring': ['matches', 'application_cv_versions'], matches: ['matches'],
   applications: ['applications', 'matches'], replies: ['application_updates', 'job_mail_events'],
   interviews: ['application_status_events'], support: ['support_messages'], mail: ['crm_jobs', 'booking_mail'],
   knowledge: ['kb_entries'],
@@ -98,6 +100,14 @@ const WORKFLOW_SQL = {
     MAX(COALESCE((SELECT MAX(updated_at) FROM service_deliverables), ''), COALESCE((SELECT MAX(granted_at) FROM customer_services), '')) AS lastAt,
     0 AS errors`,
   'job-search': `SELECT key, value FROM service_control WHERE key IN ('last_run', 'previous_run')`,
+  // Resume creator: one tailored CV per match. Waiting: an open match still pending with no tailored CV yet.
+  'cv-tailoring': `SELECT (SELECT COUNT(*) FROM application_cv_versions) + (SELECT COUNT(*) FROM matches) AS rows,
+    (SELECT COUNT(*) FROM application_cv_versions WHERE created_at >= ?2) AS week,
+    (SELECT COUNT(*) FROM matches m WHERE m.decision = 'pending' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id)) AS waiting,
+    (SELECT MIN(m.created_at) FROM matches m WHERE m.decision = 'pending' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id)) AS oldestAt,
+    (SELECT MAX(created_at) FROM application_cv_versions) AS lastAt, 0 AS errors`,
   matches: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week,
     SUM(decision = 'pending' AND withdrawn_at IS NULL AND closed_at IS NULL) AS waiting,
     MIN(CASE WHEN decision = 'pending' AND withdrawn_at IS NULL AND closed_at IS NULL THEN created_at END) AS oldestAt,

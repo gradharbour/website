@@ -87,7 +87,7 @@
 
 ```js
 const d = canvasDefaults();
-assert.equal(Object.keys(d).length, 14);
+assert.equal(Object.keys(d).length, 15);
 assert.deepEqual(d.enquiries, { x: 40, y: 60 });
 assert.deepEqual(d.matches, { x: 290, y: 360 });
 assert.equal(CANVAS_EDGES.filter((e) => !e.dashed).length, 10);
@@ -190,7 +190,7 @@ assert.equal(canvasClamp(0.01), 0.3);
   - **View switch:** the default view is chosen at start from `matchMedia('(min-width: 768px)')`, and the choice is kept in `sessionStorage` key `gh-wf-view`.
 - [ ] **Step 2:** `node server/build.mjs`, then `node server/check-static-assets.mjs && node server/check-security.mjs && node server/check-crm.mjs`. Expected: PASS.
 - [ ] **Step 3: Browser check, twice**, on the `gh-wf` preview (restart it after the build):
-  - the canvas shows 14 nodes and 13 lines;
+  - the canvas shows 15 nodes and 14 lines;
   - the stuck enquiry fixture is red with the word Stuck, and its line pulses;
   - hover text, sheet and Open link work;
   - drag, zoom, Fit and Arrange with arrow keys work;

@@ -36,7 +36,7 @@ Use an approved AI environment for any customer data. Never paste CVs into unapp
 
 Operations > Workflow is for owners and admins (bookings teammates do not see it). It has two parts.
 
-**Steps.** One row per major step, from website enquiries to interviews, plus outgoing mail and the knowledge library. Each row shows how many arrived in the last 7 days, how many are waiting, how long the oldest has waited, and an Open link to the screen that works that step. The status is a word and a colour:
+**Steps.** One row per major step, from website enquiries to interviews, plus outgoing mail and the knowledge library. The main aim is the auto-apply engine: Job scraper (the weekly job search), Resume creator (a tailored CV for each new match; waiting means a pending match with no tailored CV yet), Matches to review, Applications sent, Employer replies and Interviews. Each row shows how many arrived in the last 7 days, how many are waiting, how long the oldest has waited, and an Open link to the screen that works that step. The status is a word and a colour:
 
 | Status | Means |
 |---|---|
