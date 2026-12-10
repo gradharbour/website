@@ -328,11 +328,17 @@ const legal = {};
 for (const name of ['terms.html', 'refunds.html', 'privacy.html', 'data-privacy.html', 'faq.html', 'index.html', 'about.html']) legal[name] = await page(name);
 for (const [name, html] of Object.entries(legal)) assert.doesNotMatch(html, /v3-draft|Draft for review|Draft, to be reviewed|content="Draft/, name);
 for (const name of ['privacy.html', 'data-privacy.html']) assert.match(legal[name], /href="https:\/\/www\.dataprotection\.ie\/"/, name);
-const interviewRefund = 'If you receive no interview invitation during your support period from any job we applied to for you, we refund 100% of your Application Support fee.';
-for (const name of ['terms.html', 'refunds.html', 'faq.html', 'index.html']) assert.ok(legal[name].includes(interviewRefund), name + ' interview refund');
-assert.match(legal['refunds.html'], /<h2 id="interview-refund">[\s\S]*What counts as an interview invitation[\s\S]*How to ask:[\s\S]*When you get it:[\s\S]*<h2>How to cancel/);
-assert.match(legal['terms.html'], /href="\/refunds#interview-refund">Refunds and cancellation<\/a> explains/);
-assert.doesNotMatch(legal['refunds.html'] + legal['faq.html'] + legal['index.html'], /do not (give )?refunds? based on/);
+// Our Interview Guarantee (Akshay's QA round 2, 10 Dec 2026): his exact two sentences on Refunds, Terms and both question
+// lists. The Refunds page opens with it, then says how to find the support period, what counts, how to ask and what happens next.
+const interviewGuarantee = "We guarantee you'll receive at least one interview invitation during your agreed Application Support period from the jobs we apply to on your behalf. If you receive zero interview invitations during that period, we'll refund 100% of the amount you paid for Application Support.";
+for (const name of ['terms.html', 'refunds.html', 'faq.html', 'index.html']) assert.ok(legal[name].includes(interviewGuarantee), name + ' interview guarantee');
+assert.match(legal['refunds.html'], /<h1>Refunds and cancellation<\/h1>\s*<section class="v3-guarantee" id="interview-guarantee"[^>]*>\s*<h2 id="interview-refund">Our Interview Guarantee<\/h2>/);
+assert.match(legal['refunds.html'], /id="support-period">Find your agreed support period[\s\S]*href="\/dashboard#services">My services[\s\S]*id="what-counts">What counts as an interview invitation[\s\S]*id="request-refund">How to ask for your refund[\s\S]*href="\/contact\?service=refund"[\s\S]*id="after-request">What happens next/);
+assert.match(legal['terms.html'], /<h2 id="interview-refund">Our Interview Guarantee<\/h2>[\s\S]*href="\/refunds#interview-refund">Refunds and cancellation<\/a> explains/);
+// Nothing customer-facing may contradict it: no "no refund based on interviews", no promise-free interviews line.
+const contradiction = /do not (give )?refunds? based on|not (depend|based) on (the )?interview|cannot promise interviews|no refund.{0,40}interview/i;
+for (const [name, html] of Object.entries(legal)) assert.doesNotMatch(html, contradiction, name);
+assert.doesNotMatch(await readFile(new URL('./funnel-emails.mjs', import.meta.url), 'utf8'), contradiction, 'funnel emails');
 // The search-engine copy of each question says what the page shows (the page adds a link at the end).
 for (const name of ['faq.html', 'index.html']) {
   const data = [...legal[name].matchAll(/<script type="application\/ld\+json">([^<]+)<\/script>/g)].map((match) => JSON.parse(match[1]))

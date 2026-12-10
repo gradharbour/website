@@ -132,7 +132,7 @@ const drafts = [
     subject: 'What working with GradHarbour looks like', subjectB: 'A week with GradHarbour', preheader: 'From the intro call to your first tailored CV.',
     blocks: ['Hi {{firstName}},', 'Here is what happens after an intro call.',
       { steps: ['We agree the roles and locations you want to target.', 'You sign in, set your preferences and upload your CV.', 'We send you the work you chose, such as a rewritten CV or LinkedIn copy, for you to review.', 'You follow progress in your dashboard.'] },
-      'We cannot promise interviews or job offers. Hiring decisions are made by employers alone. What we can promise is clear work you can check before anything is used.', BOOK, SIGN_OFF] },
+      'Hiring decisions are made by employers alone, so we cannot promise a job offer. What we do promise: if Application Support brings you zero interview invitations in your agreed support period, we refund what you paid for it. And you check every piece of work before anything is used.', BOOK, SIGN_OFF] },
   { id: 'fit-nurture-3-timeline', sequence: 'fit-check', kind: 'marketing', trigger: FIT, delayHours: 168,
     subject: 'Plan your search backwards from your end date', subjectB: 'Your dates, week by week', preheader: 'A simple way to plan the months you have.',
     blocks: ['Hi {{firstName}},', 'A useful way to plan is to start from the date your current permission ends, as you know it, and work backwards.',

@@ -253,10 +253,13 @@
   .v3-get-copy .actions { flex-direction: column; align-items: stretch; }
   .gh-v3 .v3-foot { gap: 4px; padding-block: 16px 8px; }
   .v3-foot-brand { gap: 0; }
-  .gh-v3 .v3-foot-links { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .gh-v3 .v3-foot-links > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; }
-  .gh-v3 .v3-foot-links h2 { flex-basis: 100%; margin: 0; }
-  .gh-v3 .v3-foot a:not(.wordmark) { min-height: 40px; }
+  /* Phones: Explore, Legal and Contact as three ruled blocks, links in two aligned columns, 44 px touch rows, so Refunds,
+     Terms, Privacy and Contact are each one clear tap (Akshay's QA round 2, 10 Dec 2026). */
+  .gh-v3 .v3-foot-links { grid-template-columns: minmax(0, 1fr); justify-items: stretch; gap: 0; margin-top: 8px; }
+  .gh-v3 .v3-foot-links > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; padding-block: 12px; border-top: 1px solid var(--v3-line); }
+  .gh-v3 .v3-foot-links h2 { grid-column: 1 / -1; margin: 0 0 2px; }
+  .gh-v3 .v3-foot-links a[href^="mailto:"] { grid-column: 1 / -1; }
+  .gh-v3 .v3-foot a:not(.wordmark) { min-height: 44px; }
   .v3-foot-base { margin-top: 8px; padding-top: 0; min-height: 44px; display: flex; align-items: center; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -905,6 +908,10 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 /* Legal page sections: smaller than the title (they were 40 px, as big as a page section heading), same font. */
 .gh-v3 .v3-doc > h2, .gh-v3 .v3-doc > section:not(.v3-card) > h2 { margin: 32px 0 8px; font-family: var(--font-display); font-weight: 600; font-size: clamp(22px, 2.4vw, 28px); line-height: 1.2; letter-spacing: -0.01em; }
 .gh-v3 .v3-doc > h1 + :is(.v3-draft, .v3-lead) { margin-top: 16px; }
+/* Refunds: Our Interview Guarantee opens the page as one quiet card (Akshay's QA round 2, 10 Dec 2026). */
+.gh-v3 .v3-doc > .v3-guarantee { margin: 24px 0 8px; padding: clamp(18px, 2.4vw, 24px); border: 1px solid var(--v3-line); border-left: 4px solid var(--v3-teal); border-radius: 16px; background: var(--v3-card); }
+.gh-v3 .v3-doc > section.v3-guarantee > h2 { margin-top: 0; }
+.gh-v3 .v3-doc > .v3-guarantee > p { margin: 0; color: var(--ink); }
 /* One top rhythm. Pages that open with a card (home, Services, Questions, About, Contact, Book free call) start it
    24 px under the header, 12 px on phones, with 48 px inside it, 28 px on phones. Pages that open with plain text
    (Fit check, Written request, Dashboard tour, the legal pages and the sample report) put their breadcrumb where the
