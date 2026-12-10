@@ -398,6 +398,7 @@ async function staffRoute(request, env, url, user) {
   const method = request.method;
   const crmResponse = await crmStaffRoute(request, env, url, user);
   if (crmResponse) return crmResponse;
+  if (pathname === '/api/staff/workflow' && method === 'GET') return workflowSteps(env);
   if (pathname === '/api/staff/access') {
     if (method === 'GET') return listStaffAccess(env, user);
     if (method === 'PUT') return updateStaffAccess(request, env, user);
