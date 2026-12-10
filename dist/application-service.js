@@ -16,6 +16,7 @@ const settings = ['name','roles','locations','workRight','facts','skills','exper
 async function loadService(fill = false) {
   const [overview,mail,draftResponse] = await Promise.all([api('/api/application-service'),api('/api/application-service/mailbox'),api('/api/application-service/draft')]);
   draftAt=draftResponse.draft?.updatedAt||'';
+  byId('application-draft-discard').hidden=!draftAt;
   mailboxState.textContent=mail.mailbox?.connected ? 'Connected: '+mail.mailbox.address : mail.available ? 'No mailbox connected. Documents can be prepared while email submission waits.' : 'Google mailbox connectivity is waiting for setup.';
   byId('application-mailbox-connect').hidden=!mail.available || Boolean(mail.mailbox?.connected);
   byId('application-mailbox-disconnect').hidden=!mail.mailbox?.connected;
@@ -153,7 +154,20 @@ byId('application-draft-save').addEventListener('click',async event=>{
   try {
     const {updatedAt}=await api('/api/application-service/draft',{method:'PUT',data:{...Object.fromEntries(new FormData(form)),previous:draftAt,availabilityReplies:form.elements.availabilityReplies.checked}});
     draftAt=updatedAt;
+    byId('application-draft-discard').hidden=false;
     tell(feedback,'Progress saved. Your application permission has not changed.');
+  } catch(error) {tell(feedback,error.message,true);} finally {button.disabled=false;}
+});
+// Deletes the saved draft from GradHarbour. The answers on screen stay until the page is reloaded; a confirmed
+// profile and permission are not changed.
+byId('application-draft-discard').addEventListener('click',async event=>{
+  const button=event.currentTarget;
+  button.disabled=true;
+  try {
+    await api('/api/application-service/draft',{method:'DELETE'});
+    draftAt='';
+    button.hidden=true;
+    tell(feedback,'Saved progress deleted. Your application permission has not changed.');
   } catch(error) {tell(feedback,error.message,true);} finally {button.disabled=false;}
 });
 showStep(0);

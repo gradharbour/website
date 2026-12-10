@@ -190,7 +190,13 @@ const savedDraft=await jsonCall('/api/application-service/draft',{method:'PUT',d
 assert((await jsonCall('/api/application-service/draft')).draft.profile.name==='Candidate Draft');
 assert.equal((await jsonCall('/api/application-service',{headers:owner})).permission,null);
 await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:'other tab'}},409);
-await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:savedDraft.updatedAt,roles:'QA Analyst'}});
+const editedDraft=await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:savedDraft.updatedAt,roles:'QA Analyst'}});
+// The customer can delete a saved draft; it is gone for them, a second delete is harmless, and saving starts afresh.
+assert.deepEqual(await jsonCall('/api/application-service/draft',{method:'DELETE'}),{deleted:true});
+assert.equal((await jsonCall('/api/application-service/draft')).draft,null);
+assert.deepEqual(await jsonCall('/api/application-service/draft',{method:'DELETE'}),{deleted:true});
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM onboarding_drafts').get().n,0);
+await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:editedDraft.updatedAt,roles:'QA Analyst'}});
 
 assert.equal((await jsonCall('/api/application-service')).permission,null);
 const tinyPdf=Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 >>\nstartxref\n29\n%%EOF\n');

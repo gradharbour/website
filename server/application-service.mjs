@@ -37,6 +37,11 @@ async function serviceDraft(request,env,user) {
     const row=await stmt(db,'SELECT cv_id,profile_json,updated_at FROM onboarding_drafts WHERE candidate_id=?',user.id).first();
     return json({draft:row?{cvId:row.cv_id,profile:JSON.parse(row.profile_json),updatedAt:row.updated_at}:null});
   }
+  // The customer can throw a saved draft away (Profile, "Discard saved progress"). The confirmed permission is not touched.
+  if (request.method==='DELETE') {
+    await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=?',user.id));
+    return json({deleted:true});
+  }
   if (request.method!=='PUT') fail(405,'Use PUT to save a draft.');
   if (await stmt(db,'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id=?',user.id).first()) fail(409,'This account has requested deletion.');
   const input=await readJson(request,30000);
