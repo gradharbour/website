@@ -156,12 +156,16 @@ function crmCleanSetting(key, value, team) {
 
 async function crmSettingsView(env) {
   const db = env.DB;
-  const [team, stored, jobs] = await Promise.all([
+  const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+  const [team, stored, jobs, problems] = await Promise.all([
     crmTeam(env),
     all(stmt(db, "SELECT key, value, updated_by AS updatedBy, updated_at AS updatedAt FROM crm_settings WHERE key IN ('bridge', 'calendar_busy')")),
     stmt(db, `SELECT SUM(done_at IS NULL) AS waiting, SUM(done_at IS NOT NULL AND error IS NOT NULL AND done_at >= ?) AS failed,
       SUM(done_at IS NOT NULL AND error IS NULL AND done_at >= ?) AS done FROM crm_jobs`,
     new Date(Date.now() - 7 * 86400000).toISOString(), new Date(Date.now() - 7 * 86400000).toISOString()).first(),
+    // The latest emails and calendar events that failed, were skipped or are being retried, so staff can see what did not go.
+    all(stmt(db, `SELECT topic, dedupe, error, COALESCE(done_at, created_at) AS at, done_at IS NULL AS retrying FROM crm_jobs
+      WHERE error IS NOT NULL AND created_at >= ? ORDER BY COALESCE(done_at, created_at) DESC, id LIMIT 8`, weekAgo)),
   ]);
   const settings = {};
   for (const key of CRM_SETTING_KEYS) settings[key] = await crmSetting(db, key);
@@ -179,7 +183,17 @@ async function crmSettingsView(env) {
     bridge: { connected: crmBridgeOn(env), lastSeen: bridge?.lastSeen || null, quota: bridge?.quota ?? null, calendar: bridge?.calendar ?? null,
       busyUpdatedAt: busy?.updatedAt || null, busyCount: busy?.busy?.length || 0 },
     jobs: { waiting: jobs?.waiting || 0, failed: jobs?.failed || 0, done: jobs?.done || 0 },
+    problems: problems.map((row) => ({ what: crmJobLabel(row.topic, row.dedupe), at: row.at, error: row.error, retrying: row.retrying === 1 })),
   });
+}
+
+// What a queued email or calendar event is, in words for Settings. No names or addresses.
+function crmJobLabel(topic, dedupe = '') {
+  if (dedupe.startsWith(CRM_RECEIPT)) return 'Customer receipt';
+  if (dedupe.startsWith(CRM_SUPPORT_ALERT)) return 'Help message alert';
+  if (topic.startsWith('calendar-')) return 'Calendar event';
+  return { 'form-alert': 'New form alert', 'booking-confirmation': 'Booking confirmation', 'booking-reminder': 'Booking reminder',
+    'booking-moved': 'Booking moved email', 'booking-cancelled': 'Booking cancelled email', 'task-assigned': 'Task email' }[topic] || 'Email';
 }
 
 async function crmSaveSettings(request, env, user) {

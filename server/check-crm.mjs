@@ -347,7 +347,10 @@ assert.equal(retried.error, 'Gmail said: try later second line');
 assert.equal(retried.doneAt, null);
 assert(Date.parse(retried.notBefore) > Date.now() + 4 * 60000);
 assert.deepEqual((await bridge('claim', { quota: 100, calendar: true })).jobs, []);
-const seen = (await call('/api/staff/crm/settings', { headers: owner })).bridge;
+const settingsView = await call('/api/staff/crm/settings', { headers: owner });
+assert.deepEqual(settingsView.problems.map(({ what, error, retrying }) => ({ what, error, retrying })),
+  [{ what: 'New form alert', error: 'Gmail said: try later second line', retrying: true }]);
+const seen = settingsView.bridge;
 assert.equal(seen.quota, 100);
 assert.equal(seen.calendar, true);
 assert.match(seen.lastSeen, /^\d{4}-\d{2}-\d{2}T/);

@@ -85,6 +85,12 @@ function paintBridge() {
     ['Emails and events waiting', String(jobs.waiting)],
     ['Sent in the last 7 days', String(jobs.done)],
   ]));
+  // The latest that did not go: what it was, when, why, and whether it is still being tried.
+  const problems = s.data.problems || [];
+  if (problems.length) {
+    s.bridge.append(el('h4', { text: 'Recent problems' }), el('ul', { class: 'crm-meta' }, problems.map((item) =>
+      el('li', { text: item.what + ' · ' + when(item.at) + ' · ' + item.error + (item.retrying ? ' (trying again)' : '') }))));
+  }
 }
 
 // ---------- New form alerts ----------
