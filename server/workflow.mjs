@@ -160,27 +160,127 @@ function workflowJobSearch(rows, week, day, at) {
   };
 }
 
-async function workflowSteps(env) {
+// One customer's workflow (the switcher above the canvas). Leads and the library are team-wide, so they have no
+// customer query. Each query has ?4 = the customer's id; the job scraper step counts the jobs found for them and waits
+// when an ongoing search (application-support or job-search) has no search settings, because it cannot start without them.
+const WORKFLOW_CUSTOMER_TABLES = {
+  'sign-ups': ['candidates', 'candidate_cvs'], 'cv-uploads': ['candidate_cvs', 'cv_cleanup'],
+  'paid-services': ['customer_services', 'service_deliverables'],
+  'job-search': ['matches', 'customer_services', 'candidate_search_preferences'], 'cv-tailoring': ['matches', 'application_cv_versions'],
+  matches: ['matches'], applications: ['applications', 'matches'], replies: ['application_updates'],
+  interviews: ['application_status_events', 'applications', 'matches'], support: ['support_messages'], mail: ['service_mail'],
+};
+const WORKFLOW_SEARCH_OPEN = `SELECT granted_at FROM customer_services WHERE candidate_id = ?4 AND removed_at IS NULL
+  AND expires_on >= substr(?1, 1, 10) AND service IN ('application-support', 'job-search')
+  AND NOT EXISTS (SELECT 1 FROM candidate_search_preferences WHERE candidate_id = ?4)`;
+const WORKFLOW_CUSTOMER_SQL = {
+  'sign-ups': `SELECT 1 AS rows, c.created_at >= ?2 AS week, NOT EXISTS (SELECT 1 FROM candidate_cvs v WHERE v.candidate_id = c.id) AS waiting,
+    c.created_at AS oldestAt, c.created_at AS lastAt, 0 AS errors FROM candidates c WHERE c.id = ?4`,
+  'cv-uploads': `SELECT (SELECT COUNT(*) FROM candidate_cvs WHERE candidate_id = ?4) + (SELECT COUNT(*) FROM cv_cleanup WHERE candidate_id = ?4) AS rows,
+    (SELECT COUNT(*) FROM candidate_cvs WHERE candidate_id = ?4 AND created_at >= ?2) AS week,
+    (SELECT COUNT(*) FROM cv_cleanup WHERE candidate_id = ?4) AS waiting, (SELECT MIN(created_at) FROM cv_cleanup WHERE candidate_id = ?4) AS oldestAt,
+    (SELECT MAX(created_at) FROM candidate_cvs WHERE candidate_id = ?4) AS lastAt, 0 AS errors`,
+  'paid-services': `WITH parts(service, deliverable) AS (VALUES ('cv-rewrite', 'cv'), ('linkedin', 'linkedin'),
+      ('interview-prep', 'interview'), ('career-launch', 'cv'), ('career-launch', 'linkedin'), ('career-launch', 'cover-letter'),
+      ('career-launch', 'interview')),
+    open AS (SELECT g.granted_at FROM customer_services g WHERE g.candidate_id = ?4 AND g.removed_at IS NULL AND g.expires_on >= substr(?1, 1, 10)
+      AND EXISTS (SELECT 1 FROM parts p WHERE p.service = g.service AND NOT EXISTS (SELECT 1 FROM service_deliverables d
+        WHERE d.candidate_id = g.candidate_id AND d.service = p.deliverable AND d.status = 'delivered')))
+    SELECT (SELECT COUNT(*) FROM customer_services WHERE candidate_id = ?4) + (SELECT COUNT(*) FROM service_deliverables WHERE candidate_id = ?4) AS rows,
+    (SELECT COUNT(*) FROM customer_services WHERE candidate_id = ?4 AND granted_at >= ?2) AS week,
+    (SELECT COUNT(*) FROM open) AS waiting, (SELECT MIN(granted_at) FROM open) AS oldestAt,
+    MAX(COALESCE((SELECT MAX(updated_at) FROM service_deliverables WHERE candidate_id = ?4), ''),
+      COALESCE((SELECT MAX(granted_at) FROM customer_services WHERE candidate_id = ?4), '')) AS lastAt, 0 AS errors`,
+  'job-search': `SELECT (SELECT COUNT(*) FROM matches WHERE candidate_id = ?4) + (SELECT COUNT(*) FROM (${WORKFLOW_SEARCH_OPEN})) AS rows,
+    (SELECT COUNT(*) FROM matches WHERE candidate_id = ?4 AND created_at >= ?2) AS week,
+    (SELECT COUNT(*) > 0 FROM (${WORKFLOW_SEARCH_OPEN})) AS waiting, (SELECT MIN(granted_at) FROM (${WORKFLOW_SEARCH_OPEN})) AS oldestAt,
+    (SELECT MAX(created_at) FROM matches WHERE candidate_id = ?4) AS lastAt, 0 AS errors`,
+  'cv-tailoring': `SELECT (SELECT COUNT(*) FROM application_cv_versions WHERE candidate_id = ?4) + (SELECT COUNT(*) FROM matches WHERE candidate_id = ?4) AS rows,
+    (SELECT COUNT(*) FROM application_cv_versions WHERE candidate_id = ?4 AND created_at >= ?2) AS week,
+    (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'pending' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id)) AS waiting,
+    (SELECT MIN(m.created_at) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'pending' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id)) AS oldestAt,
+    (SELECT MAX(created_at) FROM application_cv_versions WHERE candidate_id = ?4) AS lastAt, 0 AS errors`,
+  matches: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week,
+    SUM(decision = 'pending' AND withdrawn_at IS NULL AND closed_at IS NULL) AS waiting,
+    MIN(CASE WHEN decision = 'pending' AND withdrawn_at IS NULL AND closed_at IS NULL THEN created_at END) AS oldestAt,
+    MAX(created_at) AS lastAt, 0 AS errors FROM matches WHERE candidate_id = ?4`,
+  applications: `SELECT (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4) AS rows,
+    (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4 AND a.created_at >= ?2) AS week,
+    (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'approved' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)) AS waiting,
+    (SELECT MIN(m.decided_at) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'approved' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)) AS oldestAt,
+    (SELECT MAX(a.created_at) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4) AS lastAt, 0 AS errors`,
+  replies: `SELECT COUNT(*) AS rows, SUM(received_at >= ?2) AS week, NULL AS waiting, NULL AS oldestAt, MAX(received_at) AS lastAt,
+    0 AS errors FROM application_updates WHERE candidate_id = ?4`,
+  interviews: `SELECT COUNT(*) AS rows, SUM(e.occurred_at >= ?2) AS week, 0 AS waiting, NULL AS oldestAt, MAX(e.occurred_at) AS lastAt, 0 AS errors
+    FROM application_status_events e JOIN applications a ON a.id = e.application_id JOIN matches m ON m.id = a.match_id
+    WHERE m.candidate_id = ?4 AND e.status IN ('interview', 'offer')`,
+  support: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(reply IS NULL) AS waiting,
+    MIN(CASE WHEN reply IS NULL THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
+    FROM support_messages WHERE candidate_id = ?4`,
+  // A customer's service emails: waiting once due and unsent; a bridge error on an unsent one is an error.
+  mail: `SELECT COUNT(*) AS rows, SUM(sent_at >= ?2) AS week, SUM(sent_at IS NULL AND next_at <= ?1) AS waiting,
+    MIN(CASE WHEN sent_at IS NULL AND next_at <= ?1 THEN next_at END) AS oldestAt, MAX(sent_at) AS lastAt,
+    SUM(sent_at IS NULL AND bridge_error IS NOT NULL) AS errors FROM service_mail WHERE candidate_id = ?4`,
+};
+
+// A customer's journey, in order. Their stage now is the furthest journey step they reached (sign-ups for a new
+// account). Earlier steps with something waiting are held up. Each journey step is marked now, waiting, done (reached,
+// nothing waiting) or not-yet. Support and mail are not journey steps.
+const WORKFLOW_JOURNEY = ['sign-ups', 'cv-uploads', 'paid-services', 'job-search', 'cv-tailoring', 'matches', 'applications', 'replies', 'interviews'];
+
+function workflowStage(steps) {
+  const journey = WORKFLOW_JOURNEY.map((id) => steps.find((step) => step.id === id));
+  const reached = journey.map((step) => step.rows > 0);
+  const held = (step) => step.waiting > 0 || step.errors > 0;
+  const nowAt = Math.max(0, reached.lastIndexOf(true));
+  journey.forEach((step, index) => {
+    step.progress = index === nowAt ? 'now' : held(step) ? 'waiting' : reached[index] ? 'done' : 'not-yet';
+  });
+  return { now: journey[nowAt].id, next: journey[nowAt + 1]?.id || null, waiting: held(journey[nowAt]),
+    heldUp: journey.filter((step) => step.progress === 'waiting').map((step) => step.id) };
+}
+
+// Customers with a live paid service, newest grant first, for the switcher. Staff already see customers by name.
+async function workflowCustomers(env) {
+  const rows = await all(stmt(env.DB, `SELECT c.id, COALESCE(NULLIF(trim(p.name), ''), c.email) AS label,
+      group_concat(DISTINCT g.service) AS services, MAX(g.granted_at) AS grantedAt
+    FROM customer_services g JOIN candidates c ON c.id = g.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
+    WHERE g.removed_at IS NULL AND g.expires_on >= ? GROUP BY c.id ORDER BY grantedAt DESC, c.id LIMIT 500`, now().slice(0, 10)));
+  return json({ customers: rows.map(({ id, label, services }) => ({ id, label, services: String(services || '').split(',').filter(Boolean) })) });
+}
+
+async function workflowSteps(env, customer = null) {
   const atMs = Date.now();
   const at = new Date(atMs).toISOString();
   const week = new Date(atMs - 7 * 86400000).toISOString();
   const day = new Date(atMs - 86400000).toISOString();
   const today = at.slice(0, 10);
-  const ids = WORKFLOW_STEPS.map(([id]) => id);
+  if (customer !== null && !(typeof customer === 'string' && customer.length <= 200
+    && await stmt(env.DB, 'SELECT 1 AS found FROM candidates WHERE id = ?', customer).first())) fail(404, 'This customer was not found.');
+  const sqlFor = customer ? WORKFLOW_CUSTOMER_SQL : WORKFLOW_SQL;
+  const tablesFor = customer ? WORKFLOW_CUSTOMER_TABLES : WORKFLOW_TABLES;
+  const ids = WORKFLOW_STEPS.map(([id]) => id).filter((id) => sqlFor[id]);
   const tables = new Set((await all(stmt(env.DB, "SELECT name FROM sqlite_master WHERE type = 'table'"))).map((row) => row.name));
-  const held = tables.has('mail_held_counts');
-  const ready = ids.filter((id) => WORKFLOW_TABLES[id].every((name) => tables.has(name)));
+  const held = !customer && tables.has('mail_held_counts');
+  const ready = ids.filter((id) => tablesFor[id].every((name) => tables.has(name)));
   const queries = [
     // Each query binds only up to the highest ?N it uses (a D1 query refuses extra values).
-    ...ready.map((id) => stmt(env.DB, WORKFLOW_SQL[id], ...[at, week, day].slice(0, Math.max(0, ...[...WORKFLOW_SQL[id].matchAll(/\?(\d)/g)].map((m) => Number(m[1])))))),
+    ...ready.map((id) => stmt(env.DB, sqlFor[id], ...[at, week, day, customer].slice(0, Math.max(0, ...[...sqlFor[id].matchAll(/\?(\d)/g)].map((m) => Number(m[1])))))),
     ...(held ? [stmt(env.DB, 'SELECT COALESCE(SUM(total), 0) AS held FROM mail_held_counts WHERE day = ?', today)] : []),
   ];
   const found = queries.length ? await batch(env.DB, queries) : [];
   const heldToday = held ? Number(found.at(-1).results?.[0]?.held || 0) : 0;
   const rowsFor = Object.fromEntries(ready.map((id, index) => [id, found[index].results || []]));
-  const steps = WORKFLOW_STEPS.map(([id, name, opens]) => {
+  const full = WORKFLOW_STEPS.map(([id, name, opens]) => {
+    if (customer && !WORKFLOW_CUSTOMER_SQL[id]) {
+      return { id, name, team: true, rows: 0, week: 0, waiting: null, oldestAt: null, lastAt: null, errors: 0, light: 'grey', opens };
+    }
     const rowsFound = rowsFor[id] || [];
-    const raw = id === 'job-search' ? workflowJobSearch(rowsFound, week, day, atMs) : rowsFound[0] || {};
+    const raw = id === 'job-search' && !customer ? workflowJobSearch(rowsFound, week, day, atMs) : rowsFound[0] || {};
     const counts = {
       rows: Number(raw.rows || 0), week: Number(raw.week || 0),
       waiting: WORKFLOW_UNMEASURED.has(id) ? null : Number(raw.waiting || 0),
@@ -188,8 +288,10 @@ async function workflowSteps(env) {
       errors: Number(raw.errors || 0) + (id === 'mail' ? heldToday : 0),
     };
     return { id, name, ...counts, light: workflowLight(counts, WORKFLOW_AGES[id], atMs), opens };
-  }).map(({ rows, ...step }) => step);
-  return json({ at, steps });
+  });
+  const stage = customer ? workflowStage(full) : null;
+  const steps = full.map(({ rows, ...step }) => step);
+  return json({ at, customer, ...(stage ? { stage } : {}), steps });
 }
 
 // Canvas layout (docs/superpowers/specs/2026-12-10-workflow-canvas-design.md, 5.1): one shared team layout in crm_settings

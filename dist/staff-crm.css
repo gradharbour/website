@@ -233,6 +233,10 @@ body.staff-page .kb-history[hidden] { display: none; }
 
 /* Operations > Workflow > Canvas (staff-canvas.js): an n8n-style map of the steps. Every light is a word as well as a colour. */
 body.staff-page .wf-head { justify-content: space-between; }
+body.staff-page .wf-customer { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; color: var(--d-ink-2); font: 600 14px/1 var(--font); }
+body.staff-page .wf-customer select { min-height: 36px; max-width: min(320px, 60vw); padding: 0 10px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--surface); color: var(--ink); font: 500 14px/1 var(--font); }
+body.staff-page .wf-customer select:focus-visible { outline: 2px solid var(--d-accent); outline-offset: 2px; }
+body.staff-page .wf-node.is-team { opacity: .5; }
 body.staff-page .wf-switch { display: inline-flex; padding: 3px; border: 1px solid var(--d-line); border-radius: 999px; background: var(--d-bg); }
 body.staff-page .wf-switch button { min-height: 34px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--d-ink-2); font: 600 14px/1 var(--font); cursor: pointer; transition: background-color .2s, color .2s, box-shadow .2s; }
 body.staff-page .wf-switch button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .08), 0 4px 10px -6px rgb(0 0 0 / .3); }
@@ -242,6 +246,11 @@ body.staff-page .wf-canvas { position: relative; margin-top: 12px; border: 1px s
 body.staff-page .wf-tools { position: absolute; z-index: 2; inset: 10px 10px auto; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
 body.staff-page .wf-tools > * { pointer-events: auto; }
 body.staff-page .wf-tools .wf-gap { flex: 1; pointer-events: none; }
+body.staff-page .wf-canvas.is-full { position: fixed; inset: 0; z-index: 25; display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; }
+body.staff-page .wf-canvas.is-full .wf-stage { flex: 1; height: auto; min-height: 0; }
+html.wf-full-open, html.wf-full-open body { overflow: hidden; }
+body.staff-page .wf-full-title { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border: 1px solid var(--d-line); border-radius: 999px; background: var(--surface); color: var(--ink); font: 700 14px/1 var(--font); pointer-events: auto; }
+body.staff-page .wf-full-title[hidden] { display: none; }
 body.staff-page .wf-tool { min-width: 36px; min-height: 36px; padding: 0 12px; border: 1px solid var(--d-line); border-radius: 10px; background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(6px); color: var(--ink); font: 600 13.5px/1 var(--font); cursor: pointer; box-shadow: 0 2px 8px -4px rgb(0 0 0 / .25); transition: transform .16s var(--ease-out, ease), background-color .2s, border-color .2s; }
 body.staff-page .wf-tool:hover:not(:disabled) { background: var(--hover-surface); transform: translateY(-1px); }
 body.staff-page .wf-tool:active:not(:disabled) { transform: scale(.96); }
@@ -305,11 +314,36 @@ body.staff-page .wf-tip dt, body.staff-page .wf-facts dt { color: var(--d-ink-2)
 body.staff-page .wf-tip dd, body.staff-page .wf-facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
 body.staff-page .wf-tip-foot { margin: 8px 0 0; color: var(--d-ink-2); font-size: 12px; }
 body.staff-page .wf-facts { margin: 12px 0 16px; padding: 12px 14px; border: 1px solid var(--d-line); border-radius: 12px; }
+body.staff-page .wf-journey { margin: 4px 0 14px; padding: 14px 16px; border: 1.5px solid var(--d-accent); border-radius: 14px; background: var(--d-accent-soft); }
+body.staff-page .wf-journey-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; color: var(--ink); font: 600 18px/1.3 var(--font); }
+body.staff-page .wf-journey-head strong { font-weight: 800; }
+body.staff-page .wf-journey-detail { margin: 4px 0 12px; color: var(--d-ink-2); }
+body.staff-page .wf-journey-held { margin: -4px 0 12px; padding: 0 0 0 18px; color: var(--ink); }
+body.staff-page .wf-journey-held li::marker { color: var(--d-warn); }
+body.staff-page .wf-journey-held::before { content: "Also held up"; display: block; margin: 0 0 4px -18px; color: var(--d-warn); font-weight: 700; }
+body.staff-page .wf-journey-steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+body.staff-page .wf-journey-steps li { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border: 1px solid var(--d-line); border-radius: 999px; background: var(--surface); color: var(--ink); font: 600 13px/1 var(--font); }
+body.staff-page .wf-journey-word { color: var(--d-ink-2); font-weight: 500; }
+body.staff-page .wf-journey-steps li.is-done::before { content: "\2713"; color: var(--d-good); font-weight: 800; }
+body.staff-page .wf-journey-steps li.is-waiting { border-color: var(--d-warn); }
+body.staff-page .wf-journey-steps li.is-waiting::before { content: "!"; color: var(--d-warn); font-weight: 800; }
+body.staff-page .wf-journey-steps li.is-now { border: 2px solid var(--d-accent); box-shadow: 0 0 0 3px var(--d-accent-soft); font-weight: 800; }
+body.staff-page .wf-journey-steps li.is-now::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--d-accent); }
+body.staff-page .wf-journey-steps li.is-not-yet { border-style: dashed; opacity: .65; }
+body.staff-page .wf-node.is-now .wf-card { stroke: var(--d-accent); stroke-width: 3.5; animation: wf-now 1.8s ease-in-out infinite; }
+body.staff-page .wf-node.is-not-yet { opacity: .5; }
+body.staff-page .wf-now-flag rect { fill: var(--d-accent); }
+body.staff-page .wf-now-flag text { fill: var(--d-bg); font: 800 11px/1 var(--font); letter-spacing: .06em; text-anchor: middle; }
+body.staff-page .wf-done-mark circle { fill: var(--d-good); }
+body.staff-page .wf-done-mark path { fill: none; stroke: var(--d-bg); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+body.staff-page .wf-steps th[class^="wf-at-"] .chip, body.staff-page .wf-steps th[class^="wf-at-"] > span { margin-left: 8px; }
+body.staff-page .wf-steps th.wf-at-now { box-shadow: inset 4px 0 0 var(--d-accent); }
+@keyframes wf-now { 50% { stroke-width: 6; stroke-opacity: .55; } }
 @keyframes wf-pulse { 50% { stroke-opacity: .35; stroke-width: 3; } }
 @keyframes wf-in { from { opacity: 0; transform: translateY(8px) scale(.97); } }
 @keyframes wf-fade { from { opacity: 0; } }
 @media (max-width: 767px) { body.staff-page .wf-stage { height: 460px; } body.staff-page .wf-tool { min-height: 40px; } }
 @media (prefers-reduced-motion: reduce) {
-  body.staff-page :is(.wf-edge.is-stuck .wf-edge-line, .wf-node.is-new .wf-node-body, .wf-tip) { animation: none; }
+  body.staff-page :is(.wf-edge.is-stuck .wf-edge-line, .wf-node.is-new .wf-node-body, .wf-tip, .wf-node.is-now .wf-card) { animation: none; }
   body.staff-page :is(.wf-node-body, .wf-tool, .wf-port, .wf-edge-line, .wf-switch button) { transition: none; }
 }
