@@ -37,11 +37,20 @@ assert.equal(d.enquiries.x, 40, 'merging never changes the defaults it was given
 assert.deepEqual([0, -2, 1, 3, 8, 500].map(canvasDots), [0, 0, 1, 2, 4, 5]);
 assert.equal(canvasPath({ x: 0, y: 0 }, { x: 300, y: 0 }), 'M 190 32 C 245 32, 245 32, 300 32');
 assert.equal(canvasPath({ x: 0, y: 0 }, { x: 200, y: 100 }), 'M 190 32 C 230 32, 160 132, 200 132');
+// A line back to an earlier column runs through the gap between lanes, never diagonally across the steps.
+assert.equal(canvasPath({ x: 300, y: 0 }, { x: 0, y: 150 }), 'M 490 32 L 504 32 Q 518 32 518 46 L 518 93 Q 518 107 504 107 L -14 107 Q -28 107 -28 121 L -28 168 Q -28 182 -14 182 L 0 182');
+assert.match(canvasPath({ x: 500, y: 450 }, { x: 0, y: 150 }), / 257 /, 'going up, it runs in the gap below the target lane');
+assert.match(canvasPath({ x: 500, y: 450 }, { x: 0, y: 450 }), / 557 /, 'same lane, it runs below the lane');
 
 const fit = canvasFit({ a: { x: 0, y: 0 }, b: { x: 1000, y: 400 } }, 600, 400);
 assert(fit.scale >= 0.3 && fit.scale <= 1, `fit scale ${fit.scale}`);
 assert(Math.abs(fit.tx + (1190 * fit.scale) / 2 - 300) < 1, 'fit centres the box across');
 assert.equal(canvasFit({}, 600, 400).scale, 1);
+// On a phone the map cannot fit even at the smallest zoom: it starts at its top left (the first step), not centred.
+const phone = canvasFit(canvasDefaults(), 312, 460);
+assert.equal(phone.scale, 0.3);
+assert.equal(phone.tx, 24 - 40 * 0.3);
+assert.equal(phone.ty, 24 - 60 * 0.3);
 assert.equal(canvasClamp(9), 2);
 assert.equal(canvasClamp(0.01), 0.3);
 assert.equal(canvasClamp(NaN), 1);

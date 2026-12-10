@@ -203,12 +203,24 @@
 <div class="s-view" id="workflow" data-need="workflow" hidden>
 <section class="portal-panel" id="workflow-steps">
   <h2>Workflow</h2><p>Every major step from first enquiry to interview, and how long the oldest item has waited. Grey means there is nothing to measure yet.</p>
-  <div class="crm-row"><button class="button secondary" id="refresh-workflow" type="button">Refresh steps</button></div>
+  <div class="crm-row wf-head"><button class="button secondary" id="refresh-workflow" type="button">Refresh steps</button>
+    <div class="wf-switch" role="group" aria-label="Show the steps as"><button type="button" id="wf-view-canvas" aria-pressed="true">Canvas</button><button type="button" id="wf-view-table" aria-pressed="false">Table</button></div></div>
   <p id="workflow-counts" class="crm-counts" aria-live="polite"></p>
   <p id="workflow-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div class="gh-table-scroll"><table class="gh-founder-table wf-steps">
+  <div class="wf-canvas" id="workflow-canvas">
+    <div class="wf-tools" role="toolbar" aria-label="Map tools">
+      <button class="wf-tool" id="wf-zoom-out" type="button" aria-label="Zoom out">−</button><button class="wf-tool" id="wf-zoom-in" type="button" aria-label="Zoom in">+</button><button class="wf-tool" id="wf-fit" type="button">Fit</button><button class="wf-tool" id="wf-arrange" type="button" aria-pressed="false">Arrange</button>
+      <span class="wf-gap"></span><button class="wf-tool" id="wf-reset-layout" type="button">Reset layout</button><button class="wf-tool is-primary" id="wf-save-layout" type="button" disabled>Save layout</button>
+    </div>
+    <div class="wf-stage" id="wf-stage">
+      <svg id="wf-svg" role="group" aria-label="Workflow map. Each step is a button; press Enter for details."><defs><marker id="wf-arrow" class="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker><marker id="wf-arrow-bad" class="wf-arrow is-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker></defs><g id="wf-world"></g></svg>
+      <div class="wf-tip" id="wf-tip" role="tooltip" hidden></div>
+    </div>
+    <p class="wf-note" id="wf-canvas-note" role="status" hidden></p>
+  </div>
+  <div id="workflow-table"><div class="gh-table-scroll"><table class="gh-founder-table wf-steps">
     <thead><tr><th scope="col">Step</th><th scope="col">Status</th><th scope="col">Last 7 days</th><th scope="col">Waiting</th><th scope="col">Oldest wait</th><th scope="col">Go to</th></tr></thead>
-    <tbody id="workflow-rows"></tbody></table></div>
+    <tbody id="workflow-rows"></tbody></table></div></div>
 </section>
 <section class="portal-panel" id="workflow-library" data-need="knowledge" hidden>
   <h2>Knowledge library</h2><p>One place for what we tell customers: FAQ answers, facts, policies, services and reply templates. Anyone here can edit a draft; an owner checks and publishes it. Publishing does not change the website, emails or replies yet.</p>

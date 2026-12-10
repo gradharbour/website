@@ -6,6 +6,7 @@ import '/staff-agents.js';
 import '/staff-crm.js';
 import '/staff-tasks.js';
 import '/staff-settings.js';
+import '/staff-canvas.js';
 import '/staff-workflow.js';
 import { api, node, button, addLink, byId, tell, run, showList, dateLabel, applicationLabels } from './portal-shared.js';
 import { answerList, staffReady } from '/staff-crm-kit.js';

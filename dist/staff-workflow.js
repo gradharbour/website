@@ -50,6 +50,7 @@ function paintSteps() {
   const count = (light) => steps.filter((step) => step.light === light).length;
   const parts = [[count('red'), 'stuck'], [count('amber'), 'slow'], [count('green'), 'moving'], [count('grey'), 'not measured']]
     .filter(([n]) => n).map(([n, word]) => n + ' ' + word);
+  document.dispatchEvent(new CustomEvent('gh:workflow-steps', { detail: wf.steps }));
   byId('workflow-counts').textContent = steps.length ? parts.join(', ') + '. Checked ' + when(wf.steps.at) + '.' : '';
 }
 
