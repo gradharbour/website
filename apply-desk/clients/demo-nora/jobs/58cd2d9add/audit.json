@@ -1,0 +1,88 @@
+{
+ "score": 66,
+ "sections": {
+  "top_third": 8.8,
+  "keywords": 8.0,
+  "bullets": 18.0,
+  "language": 10,
+  "format": 6.0,
+  "truth": 15
+ },
+ "red_flags": [],
+ "fixes": [
+  "Add your LinkedIn URL to the contact line (recruiters check it next).",
+  "Put the exact job title \"Recruiting Coordinator (12 Month FTC)\" in the headline or first summary line (title match = biggest interview lever).",
+  "Missing JD terms (add only where true): fin, salesforce, customer, crm, support, future, benefits, training, customer service, attention to detail, microsoft office, ftc",
+  "Only 22% of bullets carry a number; aim for 60%+ (true numbers only).",
+  "182 words: thin for 5+ years; Irish CVs run to 2 pages."
+ ],
+ "keywords": {
+  "top": [
+   "fin",
+   "recruiting",
+   "salesforce",
+   "hiring",
+   "customer",
+   "scheduling",
+   "recruitment",
+   "crm",
+   "coordinator",
+   "support",
+   "future",
+   "benefits",
+   "interview",
+   "training",
+   "recruiting coordinator",
+   "customer service",
+   "attention to detail",
+   "microsoft office",
+   "ftc",
+   "sales",
+   "ecommerce",
+   "innovation",
+   "passionate",
+   "partner",
+   "coordination"
+  ],
+  "found": [
+   "recruiting",
+   "hiring",
+   "scheduling",
+   "recruitment",
+   "coordinator",
+   "interview",
+   "recruiting coordinator",
+   "coordination"
+  ],
+  "missing": [
+   "fin",
+   "salesforce",
+   "customer",
+   "crm",
+   "support",
+   "future",
+   "benefits",
+   "training",
+   "customer service",
+   "attention to detail",
+   "microsoft office",
+   "ftc",
+   "sales",
+   "ecommerce",
+   "innovation",
+   "passionate",
+   "partner"
+  ],
+  "coverage": 32
+ },
+ "stats": {
+  "bullets": 9,
+  "with_numbers_pct": 22,
+  "avg_words": 12.3,
+  "words": 182,
+  "official_titles_missing": []
+ },
+ "verdict": "NEEDS WORK",
+ "pages": null,
+ "humanize": []
+}
