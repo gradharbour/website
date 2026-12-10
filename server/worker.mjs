@@ -288,9 +288,14 @@ export function createWorker(assets) {
       }
       return securityHeaders(response, new URL(request.url));
     },
-    // Cron trigger (wrangler.jsonc): the Monday weekly updates (customer-links.mjs).
+    // Cron triggers (wrangler.jsonc): the Monday weekly updates (customer-links.mjs) and the daily service emails
+    // (service-access.mjs).
     async scheduled(controller, env, ctx) {
-      ctx.waitUntil(customerScheduled(env).catch((error) => console.error('Weekly run failed:', error?.name || 'Error')));
+      if (controller.cron === '0 8 * * 1') {
+        ctx.waitUntil(customerScheduled(env).catch((error) => console.error('Weekly run failed:', error?.name || 'Error')));
+        return;
+      }
+      ctx.waitUntil(accessScheduled(env).catch((error) => console.error('Service email run failed:', error?.name || 'Error')));
     },
   };
 }
