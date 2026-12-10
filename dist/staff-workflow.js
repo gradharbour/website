@@ -38,7 +38,7 @@ function stepRow(step) {
     el('th', { scope: 'row', text: step.name }),
     el('td', {}, chip(word, tone), failed),
     el('td', { text: String(step.week ?? 0) }),
-    el('td', { text: String(step.waiting ?? 0) }),
+    el('td', { text: step.waiting === null ? '–' : String(step.waiting ?? 0) }),
     el('td', { text: step.waiting ? age(step.oldestAt) : '–' }),
     el('td', {}, el('a', { href: step.opens, text: 'Open', 'aria-label': 'Open ' + step.name })));
 }
@@ -300,8 +300,11 @@ function editor(start) {
   }));
 
   const rollBack = (to) => act(async () => {
-    if (dirty && !window.confirm('Roll back and lose the changes you have not saved?')) return;
-    const { ok, body } = await send(entryPath(entry.id, 'rollback'), { version: entry.version, to, checkedTerms: tick.checked });
+    const discardDraft = Boolean(entry.has_changes);
+    if ((dirty || discardDraft) && !window.confirm(discardDraft
+      ? 'This entry has saved changes that are not published. Roll back and discard them?'
+      : 'Roll back and lose the changes you have not saved?')) return;
+    const { ok, body } = await send(entryPath(entry.id, 'rollback'), { version: entry.version, to, checkedTerms: tick.checked, discardDraft });
     if (!ok) {
       showEntry(body.problems);
       say(feedback, refused(body), true);

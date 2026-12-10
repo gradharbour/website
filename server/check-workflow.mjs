@@ -114,4 +114,35 @@ assert.equal(workflowLight({ rows: 3, waiting: 1, oldestAt: hoursBefore(7), erro
 assert.equal(workflowLight({ rows: 3, waiting: 0, oldestAt: null, errors: 2 }, ages, at), 'red');
 assert.equal(workflowLight({ rows: 0, waiting: 0, oldestAt: null, errors: 1 }, ages, at), 'red', 'errors show even with no rows');
 
+// 8. Review fixes. Mail that gave up in the last day is failed mail; a paid package nobody has delivered waits from the day
+// it was granted (ongoing support never waits); employer replies have no "shown to the customer" mark, so they are not
+// measured (grey); a missing table greys only its own step.
+sql.exec('DROP TABLE mail_held_counts');
+sql.prepare("INSERT INTO crm_jobs (id, kind, topic, ref_id, dedupe, not_before, created_at, attempts, error, done_at) VALUES ('j2', 'mail', 'booking-confirmation', 'e1', 'd2', ?, ?, 5, 'gave up after 5 tries', ?)").run(ago(3), ago(3), ago(1));
+const gaveUp = step(await steps(), 'mail');
+assert.equal(gaveUp.errors, 1);
+assert.equal(gaveUp.light, 'red');
+sql.prepare("UPDATE crm_jobs SET done_at = ? WHERE id = 'j2'").run(ago(30));
+assert.equal(step(await steps(), 'mail').light, 'green', 'a failure older than a day no longer counts');
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c1', 'paid@example.com', ?)").run(ago(100));
+const today = new Date().toISOString().slice(0, 10);
+const grant = sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+  VALUES (?, 'c1', ?, ?, '2099-01-01', 'owner@example.com', ?, 'owner@example.com', ?)`);
+grant.run('g1', 'career-launch', today, ago(96), ago(96));
+grant.run('g2', 'application-support', today, ago(400), ago(400));
+const unopened = step(await steps(), 'paid-services');
+assert.equal(unopened.waiting, 1, 'a paid package nobody opened is waiting; ongoing support is not');
+assert.equal(unopened.light, 'amber');
+for (const service of ['cv', 'linkedin', 'cover-letter', 'interview']) {
+  sql.prepare("INSERT INTO service_deliverables (candidate_id, service, status, updated_by, updated_at) VALUES ('c1', ?, 'delivered', 'owner@example.com', ?)").run(service, ago(1));
+}
+assert.equal(step(await steps(), 'paid-services').waiting, 0);
+assert.equal(step(await steps(), 'replies').waiting, null, 'employer replies are not measured');
+assert.equal(workflowLight({ rows: 3, waiting: null, oldestAt: null, errors: 0 }, ages, at), 'grey');
+sql.exec('DROP TABLE kb_versions');
+sql.exec('DROP TABLE kb_entries');
+const partial = await steps();
+assert.equal(step(partial, 'knowledge').light, 'grey', 'a missing table greys its own step');
+assert.equal(step(partial, 'enquiries').light, 'green', 'and the other steps still load');
+
 console.log('Passed: workflow steps in order, grey when empty, red when stuck or failing, green when moving, no personal data, owners and admins only.');

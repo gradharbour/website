@@ -41,15 +41,29 @@ const WORKFLOW_STEPS = [
   ['knowledge', 'Knowledge library', '#workflow-library'],
 ];
 
+// Steps whose waiting items have no "done" mark in the data yet. Employer replies needing a manual match
+// (job_mail_events category 'review') are never marked handled, so a count would stay red for ever: not measured.
+const WORKFLOW_UNMEASURED = new Set(['replies']);
+
 function workflowLight({ rows, waiting, oldestAt, errors }, ages, at) {
   if (errors > 0) return 'red';
-  if (!rows) return 'grey';
+  if (!rows || waiting === null) return 'grey';
   if (!waiting || !oldestAt) return 'green';
   const hours = (at - Date.parse(oldestAt)) / 3600000;
   if (hours > ages.red) return 'red';
   if (hours > ages.amber) return 'amber';
   return 'green';
 }
+
+// The tables each step reads. A step whose table is missing (code deployed before its migration) is grey; the rest load.
+const WORKFLOW_TABLES = {
+  enquiries: ['public_enquiries'], 'fit-checks': ['funnel_leads'], 'intro-calls': ['intro_calls'],
+  'sign-ups': ['candidates', 'candidate_cvs'], 'cv-uploads': ['candidate_cvs', 'cv_cleanup'],
+  'paid-services': ['customer_services', 'service_deliverables'], 'job-search': ['service_control'], matches: ['matches'],
+  applications: ['applications', 'matches'], replies: ['application_updates', 'job_mail_events'],
+  interviews: ['application_status_events'], support: ['support_messages'], mail: ['crm_jobs', 'booking_mail'],
+  knowledge: ['kb_entries'],
+};
 
 // One SELECT per step, each answering rows, week, waiting, oldestAt, lastAt, errors (?1 now, ?2 a week ago, ?3 a day ago).
 const WORKFLOW_SQL = {
@@ -70,11 +84,19 @@ const WORKFLOW_SQL = {
     (SELECT COUNT(*) FROM candidate_cvs WHERE created_at >= ?2) AS week, (SELECT COUNT(*) FROM cv_cleanup) AS waiting,
     (SELECT MIN(created_at) FROM cv_cleanup) AS oldestAt, (SELECT MAX(created_at) FROM candidate_cvs) AS lastAt, 0 AS errors
    `,
-  'paid-services': `SELECT (SELECT COUNT(*) FROM customer_services) + (SELECT COUNT(*) FROM service_deliverables) AS rows,
+  // A paid package waits from the day it was granted until every part of it is delivered. Ongoing services
+  // (application-support, job-search) have no deliverable; the job-search and application steps measure them.
+  'paid-services': `WITH parts(service, deliverable) AS (VALUES ('cv-rewrite', 'cv'), ('linkedin', 'linkedin'),
+      ('interview-prep', 'interview'), ('career-launch', 'cv'), ('career-launch', 'linkedin'), ('career-launch', 'cover-letter'),
+      ('career-launch', 'interview')),
+    open AS (SELECT g.granted_at FROM customer_services g WHERE g.removed_at IS NULL AND g.expires_on >= substr(?1, 1, 10)
+      AND EXISTS (SELECT 1 FROM parts p WHERE p.service = g.service AND NOT EXISTS (SELECT 1 FROM service_deliverables d
+        WHERE d.candidate_id = g.candidate_id AND d.service = p.deliverable AND d.status = 'delivered')))
+    SELECT (SELECT COUNT(*) FROM customer_services) + (SELECT COUNT(*) FROM service_deliverables) AS rows,
     (SELECT COUNT(*) FROM customer_services WHERE granted_at >= ?2) AS week,
-    (SELECT COUNT(*) FROM service_deliverables WHERE status <> 'delivered') AS waiting,
-    (SELECT MIN(updated_at) FROM service_deliverables WHERE status <> 'delivered') AS oldestAt,
-    (SELECT MAX(updated_at) FROM service_deliverables) AS lastAt, 0 AS errors`,
+    (SELECT COUNT(*) FROM open) AS waiting, (SELECT MIN(granted_at) FROM open) AS oldestAt,
+    MAX(COALESCE((SELECT MAX(updated_at) FROM service_deliverables), ''), COALESCE((SELECT MAX(granted_at) FROM customer_services), '')) AS lastAt,
+    0 AS errors`,
   'job-search': `SELECT key, value FROM service_control WHERE key IN ('last_run', 'previous_run')`,
   matches: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week,
     SUM(decision IS NULL AND withdrawn_at IS NULL AND closed_at IS NULL) AS waiting,
@@ -88,7 +110,7 @@ const WORKFLOW_SQL = {
     (SELECT MAX(created_at) FROM applications) AS lastAt, 0 AS errors`,
   replies: `SELECT (SELECT COUNT(*) FROM application_updates) + (SELECT COUNT(*) FROM job_mail_events) AS rows,
     (SELECT COUNT(*) FROM application_updates WHERE received_at >= ?2) + (SELECT COUNT(*) FROM job_mail_events WHERE received_at >= ?2) AS week,
-    0 AS waiting, NULL AS oldestAt,
+    NULL AS waiting, NULL AS oldestAt,
     MAX(COALESCE((SELECT MAX(received_at) FROM application_updates), ''), COALESCE((SELECT MAX(received_at) FROM job_mail_events), '')) AS lastAt,
     0 AS errors`,
   interviews: `SELECT COUNT(*) AS rows, SUM(occurred_at >= ?2) AS week, 0 AS waiting, NULL AS oldestAt, MAX(occurred_at) AS lastAt,
@@ -102,8 +124,8 @@ const WORKFLOW_SQL = {
     MIN(COALESCE((SELECT MIN(created_at) FROM crm_jobs WHERE kind = 'mail' AND done_at IS NULL), ?1),
       COALESCE((SELECT MIN(created_at) FROM booking_mail WHERE sent_at IS NULL), ?1)) AS oldestAt,
     MAX(COALESCE((SELECT MAX(done_at) FROM crm_jobs WHERE kind = 'mail'), ''), COALESCE((SELECT MAX(sent_at) FROM booking_mail), '')) AS lastAt,
-    (SELECT COUNT(*) FROM crm_jobs WHERE kind = 'mail' AND done_at IS NULL AND error IS NOT NULL
-      AND COALESCE(lease_until, not_before, created_at) >= ?3) AS errors`,
+    (SELECT COUNT(*) FROM crm_jobs WHERE kind = 'mail' AND error IS NOT NULL AND ((done_at IS NULL
+      AND COALESCE(lease_until, not_before, created_at) >= ?3) OR done_at >= ?3)) AS errors`, // retrying, or gave up in the last day
   knowledge: `SELECT COUNT(*) AS rows, SUM(updated_at >= ?2) AS week, SUM(state = 'draft' OR has_changes = 1) AS waiting,
     MIN(CASE WHEN state = 'draft' OR has_changes = 1 THEN updated_at END) AS oldestAt, MAX(published_at) AS lastAt, 0 AS errors
     FROM kb_entries`,
@@ -135,19 +157,24 @@ async function workflowSteps(env) {
   const day = new Date(atMs - 86400000).toISOString();
   const today = at.slice(0, 10);
   const ids = WORKFLOW_STEPS.map(([id]) => id);
-  const held = await stmt(env.DB, "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = 'mail_held_counts'").first();
-  const results = await batch(env.DB, [
+  const tables = new Set((await all(stmt(env.DB, "SELECT name FROM sqlite_master WHERE type = 'table'"))).map((row) => row.name));
+  const held = tables.has('mail_held_counts');
+  const ready = ids.filter((id) => WORKFLOW_TABLES[id].every((name) => tables.has(name)));
+  const queries = [
     // Each query binds only up to the highest ?N it uses (a D1 query refuses extra values).
-    ...ids.map((id) => stmt(env.DB, WORKFLOW_SQL[id], ...[at, week, day].slice(0, Math.max(0, ...[...WORKFLOW_SQL[id].matchAll(/\?(\d)/g)].map((m) => Number(m[1])))))),
+    ...ready.map((id) => stmt(env.DB, WORKFLOW_SQL[id], ...[at, week, day].slice(0, Math.max(0, ...[...WORKFLOW_SQL[id].matchAll(/\?(\d)/g)].map((m) => Number(m[1])))))),
     ...(held ? [stmt(env.DB, 'SELECT COALESCE(SUM(total), 0) AS held FROM mail_held_counts WHERE day = ?', today)] : []),
-  ]);
-  const heldToday = held ? Number(results.at(-1).results?.[0]?.held || 0) : 0;
-  const steps = WORKFLOW_STEPS.map(([id, name, opens], index) => {
-    const found = results[index].results || [];
-    const raw = id === 'job-search' ? workflowJobSearch(found, week, day, atMs) : found[0] || {};
+  ];
+  const found = queries.length ? await batch(env.DB, queries) : [];
+  const heldToday = held ? Number(found.at(-1).results?.[0]?.held || 0) : 0;
+  const rowsFor = Object.fromEntries(ready.map((id, index) => [id, found[index].results || []]));
+  const steps = WORKFLOW_STEPS.map(([id, name, opens]) => {
+    const rowsFound = rowsFor[id] || [];
+    const raw = id === 'job-search' ? workflowJobSearch(rowsFound, week, day, atMs) : rowsFound[0] || {};
     const counts = {
-      rows: Number(raw.rows || 0), week: Number(raw.week || 0), waiting: Number(raw.waiting || 0),
-      oldestAt: Number(raw.waiting || 0) ? raw.oldestAt || null : null, lastAt: raw.lastAt || null,
+      rows: Number(raw.rows || 0), week: Number(raw.week || 0),
+      waiting: WORKFLOW_UNMEASURED.has(id) ? null : Number(raw.waiting || 0),
+      oldestAt: !WORKFLOW_UNMEASURED.has(id) && Number(raw.waiting || 0) ? raw.oldestAt || null : null, lastAt: raw.lastAt || null,
       errors: Number(raw.errors || 0) + (id === 'mail' ? heldToday : 0),
     };
     return { id, name, ...counts, light: workflowLight(counts, WORKFLOW_AGES[id], atMs), opens };

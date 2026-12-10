@@ -150,9 +150,22 @@ assert(faqPerson.entry.problems.includes('Unknown placeholder {first_name}'));
 
 // 10. The gate on its own: money patterns.
 const source = await readFile(new URL('./knowledge.mjs', import.meta.url), 'utf8');
-const { knowledgeProblems } = runInNewContext(source + '\n;({ knowledgeProblems });', { SERVICE_ACCESS: new Map([['cv-rewrite', 'CV Rewrite']]) });
+const { knowledgeProblems } = runInNewContext(source + '\n;({ knowledgeProblems });', { SERVICE_ACCESS: new Map([['cv-rewrite', 'CV Rewrite']]), URL });
 const gate = (answer) => knowledgeProblems({ kind: 'faq', topic: 'other', title: 'T', answer }, { hosts: ['gradharbour.example'] });
 for (const text of ['€49', '£ 20', '$5', '49 EUR', '120 euros', 'EUR 300', '30usd']) assert(gate(text).includes('Prices stay off the site'), text);
 for (const text of ['A 30-minute call', 'Up to 90 days', '2 rounds of revisions', 'https://gradharbour.example/book-call']) assert.deepEqual([...gate(text)], [], text);
+
+// 11. Review fixes: a price written after the number; a backslash link (browsers read it as a slash); a roll back over a
+// saved draft needs the owner to say the draft may go.
+for (const text of ['Now only 49€', '49 €.', '49,00 €']) assert(gate(text).includes('Prices stay off the site'), text);
+assert(gate('https://evil.example\\.gradharbour.example/x').includes('Link not allowed: evil.example'));
+const pending = await save('who-for', { ...(await entry('who-for')), answer: 'An unpublished draft.' });
+assert.equal(pending.entry.has_changes, true);
+const kept = await act('who-for', 'rollback', { version: pending.entry.version, to: first }, owner, 409);
+assert.match(kept.error, /unpublished changes/);
+assert.equal((await entry('who-for')).answer, 'An unpublished draft.');
+const discarded = await act('who-for', 'rollback', { version: pending.entry.version, to: first, discardDraft: true });
+assert.equal(discarded.entry.published.answer, v1);
+assert.equal(discarded.entry.has_changes, false);
 
 console.log('Passed: knowledge library seed, drafts, owner-only publish, gate, stale versions, history, rollback, archive and export.');

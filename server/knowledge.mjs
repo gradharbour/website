@@ -17,7 +17,7 @@ const KB_PLACEHOLDERS = ['whatsapp_number', 'whatsapp_link', 'call_minutes', 'bo
   'linkedin', 'facebook', 'instagram', 'youtube', 'x', 'company_email', 'reply_time', 'support_hours', 'retention_days'];
 const KB_PERSON = ['first_name', 'name', 'email'];
 // A currency sign, code or word next to a number. Prices stay off the site (AGENTS.md).
-const KB_MONEY = /[€£$]\s?\d|\d\s?(?:€|eur|euros?|gbp|usd)\b|\b(?:eur|gbp|usd)\s?\d/i;
+const KB_MONEY = /[€£$]\s?\d|\d\s?(?:€|(?:eur|euros?|gbp|usd)\b)|\b(?:eur|gbp|usd)\s?\d/i;
 const KB_PROMISE = /\bguarantee|we will refund|we will find you\b/i;
 const KB_FIELDS = ['kind', 'topic', 'service_id', 'channel', 'subject', 'surfaces', 'bot_mode', 'title', 'question', 'answer', 'short',
   'legal_anchor', 'also_on', 'match'];
@@ -43,7 +43,9 @@ function knowledgeProblems(entry, { hosts = [], checkedTerms = false } = {}) {
   }
   if (KB_MONEY.test(text)) problems.push('Prices stay off the site');
   if (kind !== 'policy' && KB_PROMISE.test(text)) problems.push('Remove the promise ("guarantee", "we will refund", "we will find you"): only a policy may state one');
-  for (const host of new Set([...text.matchAll(/https?:\/\/([^\s/?#)"'<>]+)/gi)].map((found) => found[1].toLowerCase().replace(/:\d+$/, '')))) {
+  // Read each link's host the way a browser does (a backslash counts as a slash, user@ is not the host).
+  const linkHost = (link) => { try { return new URL(link).hostname.toLowerCase(); } catch { return link.toLowerCase(); } };
+  for (const host of new Set([...text.matchAll(/https?:\/\/[^\s)"'<>]+/gi)].map((found) => linkHost(found[0])))) {
     if (!hosts.some((ok) => host === ok || host.endsWith('.' + ok))) problems.push('Link not allowed: ' + host);
   }
   if (kind === 'policy') {
@@ -183,6 +185,8 @@ async function kbChange(request, env, user, id, action) {
   }
   let draft = kbDraft(row);
   if (action === 'rollback') {
+    // Saved drafts are not versioned: rolling back over one loses it, so the owner must say it may go.
+    if (row.has_changes && body.discardDraft !== true) fail(409, 'This entry has unpublished changes. Roll back anyway to discard them.');
     const to = kbVersion(body.to);
     const old = await stmt(env.DB, "SELECT snapshot FROM kb_versions WHERE entry_id = ? AND version = ? AND action IN ('publish', 'rollback') ORDER BY at DESC LIMIT 1", id, to).first();
     if (!old) fail(404, 'That version was not found.');
