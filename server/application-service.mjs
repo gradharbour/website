@@ -64,7 +64,8 @@ async function serviceLinkedInCopy(env,user) {
   const skills=serviceList(profile.skills,'Verified skills',1500).slice(0,3).join(' · ');
   const headline=['Seeking '+role+' opportunities',skills].filter(Boolean).join(' | ').slice(0,220);
   return json({headline,about:[profile.experience,'I’m looking for '+role.toLowerCase()+' opportunities where I can build on this experience.'].join('\n\n'),
-    steps:'Open your LinkedIn profile. Edit the headline in your profile introduction, then edit the About section. Review both drafts before saving.'});
+    // Review and paste only: GradHarbour never signs in to LinkedIn, posts, messages or applies there (Akshay's QA, 10 Dec 2026).
+    steps:'Review both drafts and change anything that is not right. Then open your own LinkedIn profile and paste the headline into your profile introduction and the About text into the About section. GradHarbour never signs in to your LinkedIn and never posts, messages or applies there for you.'});
 }
 
 async function serviceAccount(request, env, user) {

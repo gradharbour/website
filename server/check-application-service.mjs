@@ -227,6 +227,13 @@ const profile={mode:'active',consent:'gradharbour-delegated-v1',cvId:cv.id,revis
   skills:'Python',experience:'Testing graduate.',sponsorship:'no',authorised:'yes',mail:'each',availability:'Tuesday from 14:00 Dublin time.',availabilityReplies:true};
 await jsonCall('/api/application-service',{method:'PUT',data:{...profile,apply:false}},422);
 await jsonCall('/api/application-service',{method:'PUT',data:profile});
+// Akshay's QA, 10 Dec 2026: LinkedIn help is review-and-paste. The steps and the Profile card say we never sign in,
+// post, message or apply on LinkedIn.
+const linkedinCopy=await jsonCall('/api/application-service/linkedin-copy');
+assert(linkedinCopy.headline && linkedinCopy.about);
+assert.match(linkedinCopy.steps,/paste the headline/);
+assert.match(linkedinCopy.steps,/never signs in to your LinkedIn and never posts, messages or applies there/);
+assert.match(await readFile(new URL('../dist/dashboard.html',import.meta.url),'utf8'),/We never sign in to your LinkedIn, and never post, message or apply there for you\./);
 await tick();
 assert.equal(submitted,0);
 const first=await jsonCall('/api/application-service');
@@ -249,7 +256,18 @@ for (const value of ['false','','TRUE',undefined]) {
   await tick();
   assert.equal(submitted,0,'sent with GRADHARBOUR_SUBMISSIONS_ENABLED='+value);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM delegated_work WHERE state='submitted'").get().n,0);
+  // Akshay's QA, 10 Dec 2026: a row that waits only because sending is off goes to the back of the queue, so it is
+  // not picked first on every run ahead of newer matches.
+  assert(sql.prepare("SELECT MIN(next_at) AS n FROM delegated_work WHERE state='matched'").get().n>new Date().toISOString(),'waiting rows move back');
 }
+// The same when sending is paused from Operations (integration switch), with sending otherwise on.
+env.GRADHARBOUR_SUBMISSIONS_ENABLED='true';
+sql.exec("INSERT INTO service_control(key,value) VALUES ('integration:submission','paused')");
+sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='matched'");
+await tick();
+assert.equal(submitted,0,'nothing is sent while Operations has sending paused');
+assert(sql.prepare("SELECT MIN(next_at) AS n FROM delegated_work WHERE state='matched'").get().n>new Date().toISOString(),'paused rows move back');
+sql.exec("DELETE FROM service_control WHERE key='integration:submission'");
 env.GRADHARBOUR_SUBMISSIONS_ENABLED='true';
 sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='matched'");
 await tick();
@@ -496,6 +514,29 @@ assert.equal(publicRecords[0].state,'action');
 assert.equal(publicRecords[0].deliveryMethod,null);
 assert.match(publicRecords[0].actionUrl,/greenhouse/);
 assert(publicRecords[0].cvId);
+// Akshay's QA, 10 Dec 2026: two runs never overlap. While another run holds the lease, a second run answers 202 busy
+// and changes nothing; a lease left by a run that died expires after 12 minutes and the next run takes over.
+const runs=()=>sql.prepare("SELECT value FROM service_control WHERE key='last_run'").get().value;
+const beforeBusy=runs();
+sql.prepare("INSERT INTO service_control(key,value) VALUES ('lease',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(new Date(Date.now()+10*60000).toISOString()+'/other-run');
+assert.deepEqual(await jsonCall('/api/background/application-service',{...post,headers:{},secret:env.GRADHARBOUR_SERVICE_RUN_KEY},202),{busy:true});
+assert.equal(runs(),beforeBusy,'a busy run records nothing');
+assert.equal(sql.prepare("SELECT value FROM service_control WHERE key='lease'").get().value.endsWith('/other-run'),true,'the other run keeps its lease');
+sql.prepare("UPDATE service_control SET value=? WHERE key='lease'").run(new Date(Date.now()-60000).toISOString()+'/dead-run');
+await tick();
+assert.notEqual(runs(),beforeBusy,'an expired lease is taken over');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_control WHERE key='lease'").get().n,0,'the lease is released after the run');
+// A source that fails is named in the last run and in the engine health, not only "a source did not complete".
+pilotFeedFailed=true;
+await tick();
+const failedRun=JSON.parse(runs());
+assert.equal(failedRun.discovery,'partial');
+assert.deepEqual(failedRun.failedSources,['Greenhouse · Pilot Public Board']);
+const failedHealth=await (await request('/api/background/health',{headers:{},secret:env.GRADHARBOUR_HEALTH_KEY})).json();
+assert(failedHealth.issues.includes('Vacancy source(s) that did not complete on the last run: Greenhouse · Pilot Public Board.'),JSON.stringify(failedHealth.issues));
+pilotFeedFailed=false;
+await tick();
+assert.equal(JSON.parse(runs()).failedSources,undefined,'a clean run clears the names');
 
 await jsonCall('/api/application-service/deletion',{...post,data:{confirm:true}},202);
 assert.equal((await jsonCall('/api/application-service')).permission.mode,'withdrawn');

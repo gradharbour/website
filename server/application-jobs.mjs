@@ -39,7 +39,17 @@ async function serviceDiscover(env) {
   const controlledAvailable=Boolean(pilot && trial.status==='fulfilled');
   if(trial.status==='fulfilled' && trial.value) raw.push(trial.value);
   if (pilot && !gatewayAvailable && !completed.size && trial.status==='rejected') throw trial.reason;
-  if(!gatewayAvailable && !completed.size && !controlledAvailable) throw new Error('No approved vacancy feed could be reached');
+  // The sources that did not answer this run, by name, for the engine status (Akshay's QA, 10 Dec 2026).
+  const failedSources=[
+    ...(jobGatewayReady(env) && !controlledPilotMode(env) && !gatewayAvailable ? ['Partner job feed'] : []),
+    ...(pilot && trial.status==='rejected' ? ['Controlled pilot board'] : []),
+    ...feeds.flatMap((feed,index)=>feed.status==='rejected' ? [boards[index].source] : []),
+  ].slice(0,6);
+  if(!gatewayAvailable && !completed.size && !controlledAvailable) {
+    const error=new Error('No approved vacancy feed could be reached');
+    error.sources=failedSources;
+    throw error;
+  }
   const accounts = await all(stmt(db, "SELECT p.*,u.email FROM application_permissions p JOIN candidates u ON u.id=p.candidate_id JOIN candidate_cvs c ON c.candidate_id=p.candidate_id AND c.id=p.cv_id WHERE mode='active' AND (? IS NULL OR u.email=?) ORDER BY p.candidate_id LIMIT 100",pilot?.candidate||null,pilot?.candidate||null));
   // Jobs the team or an agent already added for each person, by canonical link (agentUrlKey: tracking tags, www,
   // case and trailing slash ignored), so the engine never starts a second application for the same job.
@@ -77,11 +87,15 @@ async function serviceDiscover(env) {
     if ((job.pilotBoard ? controlledAvailable : job.publicBoard ? completed.has(job.publicBoard) : gatewayAvailable) && !seen.has(row.vacancy_key))
       await serviceSetState(db,row.id,'skipped','Vacancy is no longer listed by the provider.');
   }
-  return {seen,gatewayAvailable,controlledAvailable,completed,partial:feeds.some(feed=>feed.status==='rejected') || (pilot ? !controlledAvailable : jobGatewayReady(env) && !gatewayAvailable)};
+  return {seen,gatewayAvailable,controlledAvailable,completed,failedSources,partial:feeds.some(feed=>feed.status==='rejected') || (pilot ? !controlledAvailable : jobGatewayReady(env) && !gatewayAvailable)};
 }
 
 async function serviceSetState(db, id, state, reason, actionUrl = null) {
   await run(stmt(db, 'UPDATE delegated_work SET state=?,reason=?,action_url=?,next_at=? WHERE id=?', state, reason, actionUrl, now(), id));
+}
+
+function serviceWait(db,id,minutes) {
+  return run(stmt(db,'UPDATE delegated_work SET next_at=? WHERE id=?',serviceFuture(minutes),id));
 }
 
 async function serviceSaveDocument(env, row, job, profile) {
@@ -166,9 +180,12 @@ async function serviceProcess(env, row, fresh) {
   }
   const unknown=(job.questions||[]).find(question=>!['name','email','workAuthorisation','sponsorship'].includes(question.key));
   if (unknown) return serviceCustomerAction(db,row,job.url,'Complete this required employer question: '+unknown.label);
-  if (!(await jobSwitches(db)).submission) return;
+  // Sending is paused (Operations switch) or not turned on for this site: the documents stay ready, and the row waits
+  // its turn again later instead of being picked first on every run, which kept newer matches out of each batch of 8.
+  // Akshay's QA, 10 Dec 2026.
+  if (!(await jobSwitches(db)).submission) return serviceWait(db,row.id,15);
   if (job.pilotBoard ? !pilot || env.GRADHARBOUR_PILOT_DELIVERY_ENABLED!=='true' :
-    controlledPilotMode(env) || env.GRADHARBOUR_SUBMISSIONS_ENABLED!=='true') return;
+    controlledPilotMode(env) || env.GRADHARBOUR_SUBMISSIONS_ENABLED!=='true') return serviceWait(db,row.id,60);
   const mailbox=await jobMailboxAccess(env,row.candidate_id);
   if (!mailbox) {
     await run(stmt(db,"UPDATE delegated_work SET reason='Connect your job-search mailbox to continue. Your documents are ready.',next_at=? WHERE id=?",serviceFuture(15),row.id));
@@ -347,6 +364,7 @@ async function serviceTick(request,env,url) {
   if (!claimed.results.length) return json({busy:true},202);
   let discovery='completed';
   let discoveryFailure;
+  let failedSources=[];
   let fresh=null;
   try {
     const switches=await jobSwitches(db);
@@ -355,6 +373,7 @@ async function serviceTick(request,env,url) {
       try { fresh=await serviceDiscover(env); }
       catch (error) {
         discovery='retry';
+        failedSources=Array.isArray(error?.sources) ? error.sources : [];
         if (pilot) {
           const code = error?.code;
           discoveryFailure = /^feed-(?:timeout|transport|response|format|http-[1-5][0-9]{2})$/.test(code) ? code :
@@ -380,12 +399,13 @@ async function serviceTick(request,env,url) {
       if(!pilot) await serviceDeliver(env,url.origin);
     }
     const discoveryResult=fresh?.partial?'partial':discovery;
+    if (fresh?.failedSources) failedSources=fresh.failedSources;
     if (pilot?.companyMail) await pilotSourceIncident(env,pilot,discoveryResult,outcomes);
     await serviceRemoveFiles(env);
     await batch(db,[
       stmt(db,"INSERT INTO service_control(key,value) SELECT 'previous_run',value FROM service_control WHERE key='last_run' ON CONFLICT(key) DO UPDATE SET value=excluded.value"),
       stmt(db,"INSERT INTO service_control(key,value) VALUES ('last_run',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",JSON.stringify({
-        at:now(),discovery:discoveryResult,discoveryFailure,outcomes,trigger:request.headers.get('x-gradharbour-trigger')==='scheduled'?'scheduled':'manual',
+        at:now(),discovery:discoveryResult,discoveryFailure,failedSources:failedSources.length?failedSources:undefined,outcomes,trigger:request.headers.get('x-gradharbour-trigger')==='scheduled'?'scheduled':'manual',
       })),
     ]);
     return json({processed:rows.length,discovery});
