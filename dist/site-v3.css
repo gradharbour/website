@@ -116,7 +116,7 @@
 /* Draft legal pages */
 .v3-draft { margin: 0 0 24px; padding: 12px 16px; border: 1px dashed #b4581f; border-radius: 12px; background: #fff4ea; color: #6b2f0c; font-size: 14px; }
 .v3-doc { max-width: none; }
-.v3-doc > :is(p, h1, h2, section:not(.v3-card), nav) { max-width: 72ch; }
+.v3-doc > :is(p, h1, h2, ul, ol, section:not(.v3-card), nav) { max-width: 72ch; }
 .v3-doc > :is(.v3-facts, .v3-rights, .v3-draft) { max-width: 880px; }
 .gh-v3 .v3-doc h2 { margin: 32px 0 8px; font-size: 20px; letter-spacing: -0.01em; }
 .gh-v3 .v3-doc h1 { font-size: clamp(34px, 4vw, 48px); }
