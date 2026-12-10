@@ -537,6 +537,14 @@ assert(failedHealth.issues.includes('Vacancy source(s) that did not complete on 
 pilotFeedFailed=false;
 await tick();
 assert.equal(JSON.parse(runs()).failedSources,undefined,'a clean run clears the names');
+// A missed run shows: when the last run is more than 45 minutes old, the engine health says so, and the next run clears it.
+const missed=JSON.parse(runs());
+sql.prepare("UPDATE service_control SET value=? WHERE key='last_run'").run(JSON.stringify({...missed,at:new Date(Date.now()-2*3600000).toISOString()}));
+const missedHealth=await (await request('/api/background/health',{headers:{},secret:env.GRADHARBOUR_HEALTH_KEY})).json();
+assert(missedHealth.issues.includes('No successful worker checkpoint in the last 45 minutes.'));
+await tick();
+const caughtUp=await (await request('/api/background/health',{headers:{},secret:env.GRADHARBOUR_HEALTH_KEY})).json();
+assert(!caughtUp.issues.includes('No successful worker checkpoint in the last 45 minutes.'));
 
 await jsonCall('/api/application-service/deletion',{...post,data:{confirm:true}},202);
 assert.equal((await jsonCall('/api/application-service')).permission.mode,'withdrawn');
