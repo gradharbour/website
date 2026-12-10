@@ -290,6 +290,11 @@ export function createWorker(assets) {
     },
     // Cron trigger (wrangler.jsonc): the Monday weekly updates (customer-links.mjs).
     async scheduled(controller, env, ctx) {
+      // Two crons (wrangler.jsonc): every 5 minutes the automations scan and run; Monday 08:00 the weekly customer run.
+      if (controller?.cron === '*/5 * * * *') {
+        ctx.waitUntil(automationTick(env).catch((error) => console.error('Automation tick failed:', error?.name || 'Error')));
+        return;
+      }
       ctx.waitUntil(customerScheduled(env).catch((error) => console.error('Weekly run failed:', error?.name || 'Error')));
     },
   };

@@ -279,5 +279,6 @@ try {
   globalThis.Date = RealDate;
 }
 const config = await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
-assert.match(config, /"triggers": \{ "crons": \["0 8 \* \* 1"\] \}/);
+// Monday 08:00 is the weekly run; the 5-minute cron is the automations tick (server/automations.mjs), which never starts it.
+assert.match(config, /"triggers": \{ "crons": \["0 8 \* \* 1", "\*\/5 \* \* \* \*"\] \}/);
 console.log('Passed the Monday run: one update per active customer, sent once, queued when no sender is set up, sent by the company Gmail bridge when it is the sender, and the cron trigger in wrangler.jsonc.');

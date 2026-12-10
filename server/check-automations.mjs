@@ -131,3 +131,179 @@ for (const action of ['Automation rule created', 'Automation rule changed', 'Aut
 }
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Automation rule%' AND subject_id = ?").get(first.id).n, 2);
 console.log('Passed: automation rules (owners only, test mode first, staff-only email, public https webhooks, stale save refused, no backfill, delete, activity).');
+
+// Part 2: the engine, driven the way production drives it (the 5-minute cron) with fetch stubbed per address.
+const { createHmac } = await import('node:crypto');
+const calls = [];
+const answers = new Map();
+globalThis.fetch = async (input, init = {}) => {
+  const url = String(input?.url || input);
+  calls.push({ url, init });
+  return (answers.get(url) || (() => new Response('{}', { status: 200 })))(init);
+};
+const sent = (url) => calls.filter((item) => item.url === url);
+async function tick(cron = '*/5 * * * *') {
+  const waits = [];
+  await worker.scheduled({ cron }, env, { waitUntil: (promise) => waits.push(promise) });
+  await Promise.all(waits);
+}
+const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+const later = () => new Promise((resolve) => setTimeout(resolve, 5));
+const runsOf = (ruleId) => sql.prepare('SELECT * FROM automation_runs WHERE rule_id = ? ORDER BY created_at, id').all(ruleId);
+const enquiry = sql.prepare("INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name) VALUES (?, 'secret.person@example.com', 'Secret message text', ?, 'Secret Name')");
+const body = (rule) => ({ name: rule.name, step: rule.step, event: rule.event, filterField: rule.filterField, filterValue: rule.filterValue, action: rule.action, config: rule.config });
+const edit = async (rule, patch) => (await change(rule.id, { ...body(rule), version: rule.version, ...patch })).rule;
+sql.exec('DELETE FROM automation_rules; DELETE FROM automation_runs; DELETE FROM automation_state;');
+env.AUTOMATION_SIGNING_SECRET = 's'.repeat(40);
+
+// A. A new enquiry runs an enabled test-mode task rule once: "[Test] ..." for the owner. Older enquiries are never replayed.
+enquiry.run('e-old', minutesAgo(60));
+let taskR = (await create({ ...taskRule, config: { title: 'Reply to {event} {id}', assignee: 'mate@example.com', dueDays: 2 }, enabled: true })).rule;
+await later();
+enquiry.run('e-new', new Date().toISOString());
+await tick();
+let made = sql.prepare("SELECT title, assignee_email AS assignee, due_on AS due FROM staff_tasks WHERE created_by = 'automation'").all();
+assert.deepEqual(made.map((task) => [task.title, task.assignee]), [['[Test] Reply to enquiry.created e-new', 'owner@example.com']]);
+assert.deepEqual(runsOf(taskR.id).map((run) => [run.event_id, run.status]), [['enquiry.created:e-new', 'ok']], 'the older enquiry is not replayed');
+assert(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Automation: created task'").get().n === 1);
+taskR = await edit(taskR, { test: false });
+await later();
+enquiry.run('e-live', new Date().toISOString());
+await tick();
+made = sql.prepare("SELECT title, assignee_email AS assignee, due_on AS due FROM staff_tasks WHERE created_by = 'automation' ORDER BY created_at DESC LIMIT 1").get();
+assert.deepEqual([made.title, made.assignee], ['Reply to enquiry.created e-live', 'mate@example.com'], 'test mode off: the real assignee');
+assert.equal(made.due, new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10));
+taskR = await edit(taskR, { enabled: false });
+
+// B. A webhook gets ids only, signed with AUTOMATION_SIGNING_SECRET, never following a redirect.
+const hookUrl = 'https://hooks.example.org/gradharbour';
+let hookR = (await create({ name: 'Zap', step: 'enquiries', event: 'enquiry.created', action: 'webhook', config: { url: hookUrl }, enabled: true })).rule;
+await later();
+enquiry.run('e-hook', new Date().toISOString());
+await tick();
+assert.equal(sent(hookUrl).length, 1);
+const delivery = sent(hookUrl)[0].init;
+const raw = delivery.body;
+const headers = new Headers(delivery.headers);
+assert.doesNotMatch(raw, /secret|reply_email|message|customer_name/i, 'no personal data in a webhook');
+assert.equal(headers.get('x-gradharbour-signature'), 'sha256=' + createHmac('sha256', env.AUTOMATION_SIGNING_SECRET).update(raw).digest('hex'));
+assert.equal(headers.get('x-gradharbour-event'), 'enquiry.created');
+assert.equal(headers.get('x-gradharbour-delivery'), runsOf(hookR.id)[0].id);
+assert.equal(delivery.redirect, 'manual');
+const payload = JSON.parse(raw);
+assert.deepEqual([payload.id, payload.type, payload.step, payload.test, payload.data.id], ['enquiry.created:e-hook', 'enquiry.created', 'enquiries', true, 'e-hook']);
+
+// C. A redirect is a failed attempt: retried after 5 minutes, then 15, 60 and 360, and failed after the fifth.
+answers.set(hookUrl, () => new Response(null, { status: 302, headers: { location: 'https://elsewhere.example.org/' } }));
+await later();
+enquiry.run('e-302', new Date().toISOString());
+await tick();
+let redirected = runsOf(hookR.id).find((run) => run.event_id === 'enquiry.created:e-302');
+assert.deepEqual([redirected.status, redirected.attempts], ['queued', 1]);
+assert(Math.abs(Date.parse(redirected.next_at) - Date.now() - 5 * 60000) < 20000, 'next try in 5 minutes');
+assert.match(redirected.note, /302/);
+for (let attempt = 2; attempt <= 5; attempt += 1) {
+  sql.prepare('UPDATE automation_runs SET next_at = ? WHERE id = ?').run(minutesAgo(1), redirected.id);
+  await tick();
+}
+redirected = runsOf(hookR.id).find((run) => run.event_id === 'enquiry.created:e-302');
+assert.deepEqual([redirected.status, redirected.attempts], ['failed', 5]);
+assert(redirected.done_at);
+answers.delete(hookUrl);
+
+// D. A run uses the rule as it is when it runs; a run whose rule is gone fails "Rule deleted".
+const queueRun = sql.prepare("INSERT INTO automation_runs (id, rule_id, event_id, event_json, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?)");
+const madeUp = (id) => JSON.stringify({ id, type: 'enquiry.created', at: new Date().toISOString(), step: 'enquiries', test: false, data: { id: 'x' } });
+queueRun.run('q-edit', hookR.id, 'enquiry.created:q-edit', madeUp('enquiry.created:q-edit'), minutesAgo(1), minutesAgo(1));
+const hookUrl2 = 'https://hooks.example.org/edited';
+hookR = await edit(hookR, { config: { url: hookUrl2 } });
+await tick();
+assert.equal(sent(hookUrl2).length, 1, 'the edited address is used');
+queueRun.run('q-gone', 'rgone0000000000000000', 'enquiry.created:q-gone', madeUp('enquiry.created:q-gone'), minutesAgo(1), minutesAgo(1));
+await tick();
+assert.deepEqual({ ...sql.prepare("SELECT status, note FROM automation_runs WHERE id = 'q-gone'").get() }, { status: 'failed', note: 'Rule deleted' });
+
+// E. Two ticks at once never run one action twice.
+answers.set(hookUrl2, () => new Promise((resolve) => setTimeout(() => resolve(new Response('{}', { status: 200 })), 150)));
+queueRun.run('q-race', hookR.id, 'enquiry.created:q-race', madeUp('enquiry.created:q-race'), minutesAgo(1), minutesAgo(1));
+const before = sent(hookUrl2).length;
+await Promise.all([tick(), tick()]);
+assert.equal(sent(hookUrl2).length - before, 1, 'one delivery for two overlapping ticks');
+answers.delete(hookUrl2);
+
+// F. A burst is spread over ticks: 25 runs a tick, each event once.
+await later();
+const burstAt = Date.now();
+for (let i = 0; i < 60; i += 1) enquiry.run('b' + String(i).padStart(2, '0'), new Date(burstAt + i).toISOString());
+const done = () => sql.prepare("SELECT COUNT(*) AS n FROM automation_runs WHERE rule_id = ? AND event_id LIKE 'enquiry.created:b%' AND status = 'ok'").get(hookR.id).n;
+await tick();
+assert.equal(done(), 25);
+await tick();
+assert.equal(done(), 50);
+await tick();
+assert.equal(done(), 60);
+assert.equal(sql.prepare("SELECT COUNT(DISTINCT event_id) AS n FROM automation_runs WHERE event_id LIKE 'enquiry.created:b%'").get().n, 60);
+hookR = await edit(hookR, { enabled: false });
+
+// G. Email goes through Resend to team members only; without Resend the run fails.
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c-s', 'customer.s@example.com', ?)").run(minutesAgo(10));
+const support = sql.prepare("INSERT INTO support_messages (id, candidate_id, message, created_at) VALUES (?, 'c-s', 'Private question', ?)");
+let mailR = (await create({ ...emailRule, enabled: true })).rule;
+await later();
+support.run('s1', new Date().toISOString());
+await tick();
+assert.deepEqual([runsOf(mailR.id)[0].status, runsOf(mailR.id)[0].note], ['failed', 'Email needs Resend']);
+assert.equal(runsOf(mailR.id)[0].candidate_id, 'c-s', 'the run keeps the customer id so deleting them deletes it');
+env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30);
+mailR = await edit(mailR, { test: false });
+await later();
+support.run('s2', new Date().toISOString());
+await tick();
+const mail = sent('https://api.resend.com/emails');
+assert.equal(mail.length, 1);
+const letter = JSON.parse(mail[0].init.body);
+assert.deepEqual(letter.to, ['mate@example.com']);
+assert.match(letter.from, /^GradHarbour <noreply@/);
+assert.doesNotMatch(mail[0].init.body, /Private question|customer\.s@example\.com/);
+mailR = await edit(mailR, { enabled: false });
+
+// H. step.stuck fires once when a step turns red, not on every scan while it stays red.
+const stuckR = (await create({ name: 'Enquiries stuck', step: 'enquiries', event: 'step.stuck', action: 'task', config: { title: '{step} is stuck', assignee: 'owner@example.com' }, enabled: true })).rule;
+enquiry.run('e-stuck', minutesAgo(72 * 60));
+await tick();
+assert.equal(runsOf(stuckR.id).length, 1);
+assert.match(runsOf(stuckR.id)[0].event_id, /^step\.stuck:enquiries:/);
+await tick();
+assert.equal(runsOf(stuckR.id).length, 1, 'still red: no second event');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE title = '[Test] Website enquiries is stuck'").get().n, 1);
+
+// I. mail.failed counts final failures only.
+const failedR = (await create({ name: 'Mail failed', step: 'mail', event: 'mail.failed', action: 'task', config: { title: 'Mail {id} failed', assignee: 'owner@example.com' }, enabled: true })).rule;
+await later();
+const job = sql.prepare("INSERT INTO crm_jobs (id, kind, topic, ref_id, dedupe, not_before, created_at, attempts, error, done_at) VALUES (?, 'mail', 'form-alert', 'e-new', ?, ?, ?, 2, 'bridge answered 500', ?)");
+job.run('j-retry', 'd-retry', new Date().toISOString(), new Date().toISOString(), null);
+job.run('j-final', 'd-final', new Date().toISOString(), new Date().toISOString(), new Date().toISOString());
+await tick();
+assert.deepEqual(runsOf(failedR.id).map((run) => run.event_id), ['mail.failed:j-final']);
+
+// J. "Run test" queues and runs one made-up test event at once; admins may run it.
+const testHook = 'https://hooks.example.org/test';
+const tested = (await create({ name: 'Test me', step: 'matches', event: 'match.approved', action: 'webhook', config: { url: testHook } })).rule;
+const trial = await call('/api/staff/automations/' + tested.id + '/test', { method: 'POST', data: {}, headers: admin });
+assert.equal(trial.run.status, 'ok');
+assert.match(trial.run.eventId, /^test:/);
+assert.equal(JSON.parse(sent(testHook)[0].init.body).test, true);
+assert.equal((await call('/api/staff/automations/' + tested.id + '/runs', { headers: admin })).runs.length, 1);
+
+// K. The 5-minute cron never starts the weekly run; the weekly cron never runs automations.
+sql.prepare("INSERT INTO service_control (key, value) VALUES ('last_run', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ at: '2026-12-01T08:00:00.000Z' }));
+await tick();
+assert.equal(JSON.parse(sql.prepare("SELECT value FROM service_control WHERE key = 'last_run'").get().value).at, '2026-12-01T08:00:00.000Z');
+
+// L. Runs older than 90 days are cleared once a day.
+queueRun.run('q-old', stuckR.id, 'step.stuck:old', madeUp('step.stuck:old'), minutesAgo(91 * 1440), minutesAgo(91 * 1440));
+sql.prepare("UPDATE automation_runs SET status = 'ok', done_at = created_at WHERE id = 'q-old'").run();
+sql.prepare("UPDATE automation_state SET value = '2000-01-01' WHERE key = 'cleanup_day'").run();
+await tick();
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_runs WHERE id = 'q-old'").get().n, 0);
+console.log('Passed: automation engine (no backfill, test mode, signed webhooks without personal data, redirects retried then failed, rule as it is now, overlapping ticks, 25 a tick, staff-only Resend email, step.stuck once, final mail failures only, run test, cron split, 90-day clean-up).');
