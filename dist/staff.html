@@ -207,11 +207,12 @@
     <label class="wf-customer" for="wf-customer">Workflow for <select id="wf-customer"><option value="">Whole team</option></select></label>
     <div class="wf-switch" role="group" aria-label="Show the steps as"><button type="button" id="wf-view-canvas" aria-pressed="true">Canvas</button><button type="button" id="wf-view-table" aria-pressed="false">Table</button></div></div>
   <p id="workflow-counts" class="crm-counts" aria-live="polite"></p>
+  <section class="wf-journey" id="wf-journey" aria-label="Where this customer is now" hidden></section>
   <p id="workflow-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="wf-canvas" id="workflow-canvas">
     <div class="wf-tools" role="toolbar" aria-label="Map tools">
-      <button class="wf-tool" id="wf-zoom-out" type="button" aria-label="Zoom out">−</button><button class="wf-tool" id="wf-zoom-in" type="button" aria-label="Zoom in">+</button><button class="wf-tool" id="wf-fit" type="button">Fit</button><button class="wf-tool" id="wf-arrange" type="button" aria-pressed="false">Arrange</button>
-      <span class="wf-gap"></span><button class="wf-tool" id="wf-reset-layout" type="button">Reset layout</button><button class="wf-tool is-primary" id="wf-save-layout" type="button" disabled>Save layout</button>
+      <button class="wf-tool" id="wf-zoom-out" type="button" aria-label="Zoom out">−</button><button class="wf-tool" id="wf-zoom-in" type="button" aria-label="Zoom in">+</button><button class="wf-tool" id="wf-fit" type="button">Fit</button><button class="wf-tool" id="wf-arrange" type="button" aria-pressed="false">Arrange</button><button class="wf-tool" id="wf-full" type="button" aria-pressed="false" aria-keyshortcuts="Escape">Full screen</button>
+      <span class="wf-full-title" id="wf-full-title" hidden></span><span class="wf-gap"></span><button class="wf-tool" id="wf-reset-layout" type="button">Reset layout</button><button class="wf-tool is-primary" id="wf-save-layout" type="button" disabled>Save layout</button>
     </div>
     <div class="wf-stage" id="wf-stage">
       <svg id="wf-svg" role="group" aria-label="Workflow map. Each step is a button; press Enter for details."><defs><marker id="wf-arrow" class="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker><marker id="wf-arrow-bad" class="wf-arrow is-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker></defs><g id="wf-world"></g></svg>

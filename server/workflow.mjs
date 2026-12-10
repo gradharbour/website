@@ -227,6 +227,23 @@ const WORKFLOW_CUSTOMER_SQL = {
     SUM(sent_at IS NULL AND bridge_error IS NOT NULL) AS errors FROM service_mail WHERE candidate_id = ?4`,
 };
 
+// A customer's journey, in order. Their stage now is the furthest journey step they reached (sign-ups for a new
+// account). Earlier steps with something waiting are held up. Each journey step is marked now, waiting, done (reached,
+// nothing waiting) or not-yet. Support and mail are not journey steps.
+const WORKFLOW_JOURNEY = ['sign-ups', 'cv-uploads', 'paid-services', 'job-search', 'cv-tailoring', 'matches', 'applications', 'replies', 'interviews'];
+
+function workflowStage(steps) {
+  const journey = WORKFLOW_JOURNEY.map((id) => steps.find((step) => step.id === id));
+  const reached = journey.map((step) => step.rows > 0);
+  const held = (step) => step.waiting > 0 || step.errors > 0;
+  const nowAt = Math.max(0, reached.lastIndexOf(true));
+  journey.forEach((step, index) => {
+    step.progress = index === nowAt ? 'now' : held(step) ? 'waiting' : reached[index] ? 'done' : 'not-yet';
+  });
+  return { now: journey[nowAt].id, next: journey[nowAt + 1]?.id || null, waiting: held(journey[nowAt]),
+    heldUp: journey.filter((step) => step.progress === 'waiting').map((step) => step.id) };
+}
+
 // Customers with a live paid service, newest grant first, for the switcher. Staff already see customers by name.
 async function workflowCustomers(env) {
   const rows = await all(stmt(env.DB, `SELECT c.id, COALESCE(NULLIF(trim(p.name), ''), c.email) AS label,
@@ -258,7 +275,7 @@ async function workflowSteps(env, customer = null) {
   const found = queries.length ? await batch(env.DB, queries) : [];
   const heldToday = held ? Number(found.at(-1).results?.[0]?.held || 0) : 0;
   const rowsFor = Object.fromEntries(ready.map((id, index) => [id, found[index].results || []]));
-  const steps = WORKFLOW_STEPS.map(([id, name, opens]) => {
+  const full = WORKFLOW_STEPS.map(([id, name, opens]) => {
     if (customer && !WORKFLOW_CUSTOMER_SQL[id]) {
       return { id, name, team: true, rows: 0, week: 0, waiting: null, oldestAt: null, lastAt: null, errors: 0, light: 'grey', opens };
     }
@@ -271,8 +288,10 @@ async function workflowSteps(env, customer = null) {
       errors: Number(raw.errors || 0) + (id === 'mail' ? heldToday : 0),
     };
     return { id, name, ...counts, light: workflowLight(counts, WORKFLOW_AGES[id], atMs), opens };
-  }).map(({ rows, ...step }) => step);
-  return json({ at, customer, steps });
+  });
+  const stage = customer ? workflowStage(full) : null;
+  const steps = full.map(({ rows, ...step }) => step);
+  return json({ at, customer, ...(stage ? { stage } : {}), steps });
 }
 
 // Canvas layout (docs/superpowers/specs/2026-12-10-workflow-canvas-design.md, 5.1): one shared team layout in crm_settings

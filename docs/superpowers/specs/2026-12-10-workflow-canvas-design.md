@@ -127,6 +127,8 @@ Like n8n, each node has port circles on the left and right. Nodes are `<button>`
 - `GET /api/staff/workflow?customer=<id>` answers the same 15 steps for that customer only (404 for an unknown id). Leads and the library are team-wide: `team: true`, grey, shown as "Team-wide" and dimmed on the canvas.
 - The customer's Job scraper step counts jobs found for them and waits when ongoing job search or application support has no search settings.
 - Same access as the steps (owners and admins). The choice lives in sessionStorage; a customer no longer listed falls back to the whole team. Automations stay team-wide.
+- Where the customer is now (Deepak: "make sure everything is clearly visible which step the customer is at now"): the answer has `stage: {now, next, waiting, heldUp}`; `now` is the furthest journey step reached (sign-ups for a new account); each journey step gets `progress` now, waiting, done or not-yet. Shown as a banner (is at / next / also held up with plain reasons), a NOW HERE flag and ticks on the map, and a mark per table row.
+- Full screen button on the map (Deepak's ask): the map fills the window; Escape, the button, the table or an Open link leaves it.
 
 ### 5.2 Automations on the canvas
 

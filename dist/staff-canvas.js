@@ -191,15 +191,30 @@ function nodeBody({ id, name, tone, word, detail, icon }) {
 // The entrance stagger is set through CSSOM (the site's CSP refuses style attributes).
 const staggered = (node, index) => { node.style.setProperty('--i', String(index)); return node; };
 
+// A customer's journey marks on a node: a "Now here" flag above the current step, a tick on steps already done.
+function progressMark(progress) {
+  if (progress === 'now') {
+    return svg('g', { class: 'wf-now-flag', transform: `translate(${W - 92} -26)`, 'aria-hidden': 'true' },
+      svg('rect', { width: 92, height: 20, rx: 10 }), svg('text', { x: 46, y: 14 }, 'NOW HERE'));
+  }
+  if (progress === 'done') {
+    return svg('g', { class: 'wf-done-mark', transform: `translate(${W - 12} 12)`, 'aria-hidden': 'true' },
+      svg('circle', { r: 8 }), svg('path', { d: 'M-3.5 0l2.5 2.5 4.5-5' }));
+  }
+  return null;
+}
+
 function stepNode(step, index) {
   const [word, tone] = lightOf(step);
   const at = cv.positions[step.id];
   const detail = step.errors ? step.errors + ' failed' : step.waiting ? step.waiting + ' waiting' : step.waiting === 0 ? 'none waiting' : '';
   const label = step.team ? `${step.name}: team-wide, not counted per customer`
     : `${step.name}: ${word}, ${step.waiting === null ? 'waiting not measured' : (step.waiting || 0) + ' waiting'}${step.errors ? ', ' + step.errors + ' failed' : ''}`;
-  return staggered(svg('g', { class: 'wf-node' + (cv.painted ? '' : ' is-new') + (step.team ? ' is-team' : ''), 'data-id': step.id, 'data-tone': tone, 'data-light': step.light,
-    transform: `translate(${at.x} ${at.y})`, tabindex: '0', role: 'button', 'aria-label': label },
-  nodeBody({ id: step.id, name: step.name, tone, word, detail, icon: step.id })), index);
+  const where = { now: ', current stage', waiting: ', waiting', done: ', done', 'not-yet': ', not reached yet' }[step.progress] || '';
+  return staggered(svg('g', { class: 'wf-node' + (cv.painted ? '' : ' is-new') + (step.team ? ' is-team' : '') + (step.progress ? ' is-' + step.progress : ''),
+    'data-id': step.id, 'data-tone': tone, 'data-light': step.light,
+    transform: `translate(${at.x} ${at.y})`, tabindex: '0', role: 'button', 'aria-label': label + where, 'aria-current': step.progress === 'now' ? 'step' : null },
+  nodeBody({ id: step.id, name: step.name, tone, word, detail, icon: step.id }), progressMark(step.progress)), index);
 }
 
 function extraNode(node, index) {
@@ -225,6 +240,26 @@ function render() {
     if (text.getComputedTextLength?.() > W - 62) text.classList.add('is-long');
   }
   if (!cv.fitted) fit();
+  applyView();
+  centreNow();
+}
+
+// In one customer's workflow the map moves to their current step once per customer, so it is in view even on a phone.
+// Back on the whole team it fits the map again.
+function centreNow() {
+  const id = cv.stage?.now || null;
+  if (id === cv.centredOn) return;
+  const box = stage()?.getBoundingClientRect();
+  if (!box || !box.width || !box.height) return;
+  cv.centredOn = id;
+  if (!id || !cv.positions[id]) { fit(); return; }
+  const tools = Math.ceil(byId('workflow-canvas').querySelector('.wf-tools').getBoundingClientRect().height) + 12;
+  const at = cv.positions[id];
+  // Already fully in view (for example the whole map fits in full screen): leave the view as it is.
+  const x = at.x * cv.view.s + cv.view.tx; const y = at.y * cv.view.s + cv.view.ty;
+  if (cv.view.s >= 0.5 && x >= 8 && y >= tools && x + W * cv.view.s <= box.width - 8 && y + H * cv.view.s <= box.height - 8) return;
+  const s = Math.max(cv.view.s, 0.6);
+  cv.view = { s, tx: box.width / 2 - (at.x + W / 2) * s, ty: tools + (box.height - tools) / 2 - (at.y + H / 2) * s };
   applyView();
 }
 
@@ -427,20 +462,61 @@ function resetLayout() {
 }
 
 // ---------- View switch ----------
+// Full screen: the map fills the window (the page itself goes full screen where the browser allows it, so the step
+// sheet still opens on top). Escape, the button or switching to the table leaves it. A title names whose workflow it is.
+function paintFullTitle() {
+  const title = byId('wf-full-title');
+  if (!title) return;
+  const now = cv.stage && cv.byId[cv.stage.now];
+  title.textContent = cv.customerLabel ? cv.customerLabel + (now ? ' · at ' + now.name : '') : 'Whole team';
+  title.hidden = !cv.full;
+}
+
+function setFull(on) {
+  if (Boolean(cv.full) === on) return;
+  cv.full = on;
+  const box = byId('workflow-canvas');
+  // A parent of the map is transformed (the view entrance), which would trap a fixed overlay inside it: while full, the
+  // map moves to <body> and a placeholder keeps its place.
+  if (on) {
+    cv.fullSpot = document.createComment('workflow map');
+    box.before(cv.fullSpot);
+    document.body.append(box);
+  } else if (cv.fullSpot) {
+    cv.fullSpot.replaceWith(box);
+    cv.fullSpot = null;
+  }
+  box.classList.toggle('is-full', on);
+  document.documentElement.classList.toggle('wf-full-open', on);
+  const button = byId('wf-full');
+  button.setAttribute('aria-pressed', String(on));
+  button.textContent = on ? 'Exit full screen' : 'Full screen';
+  paintFullTitle();
+  try {
+    if (on) document.documentElement.requestFullscreen?.()?.catch?.(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {});
+  } catch { /* the overlay alone still fills the window */ }
+  requestAnimationFrame(() => { cv.fitted = false; cv.centredOn = undefined; fit(); centreNow(); button.focus({ preventScroll: true }); });
+  if (!on) box.scrollIntoView({ block: 'nearest' });
+}
+
 function setView(view, remember = true) {
   const canvas = view === 'canvas';
+  if (!canvas) setFull(false);
   byId('workflow-canvas').hidden = !canvas;
   byId('workflow-table').hidden = canvas;
   byId('wf-view-canvas').setAttribute('aria-pressed', String(canvas));
   byId('wf-view-table').setAttribute('aria-pressed', String(!canvas));
   if (remember) sessionStorage.setItem(VIEW_KEY, view);
-  if (canvas) requestAnimationFrame(() => { if (!cv.fitted) fit(); });
+  if (canvas) requestAnimationFrame(() => { if (!cv.fitted) fit(); centreNow(); });
 }
 
 document.addEventListener('gh:workflow-steps', (event) => {
   cv.steps = event.detail?.steps || [];
   cv.at = event.detail?.at || null;
   cv.customerLabel = event.detail?.customerLabel || '';
+  cv.stage = event.detail?.stage || null;
+  paintFullTitle();
   cv.byId = Object.fromEntries(cv.steps.map((step) => [step.id, step]));
   if (cv.loaded) render();
 });
@@ -455,6 +531,10 @@ whenStaffReady((session) => {
   byId('wf-zoom-in').addEventListener('click', () => zoomCentre(1.2));
   byId('wf-zoom-out').addEventListener('click', () => zoomCentre(1 / 1.2));
   byId('wf-fit').addEventListener('click', fit);
+  byId('wf-full').addEventListener('click', () => setFull(!cv.full));
+  window.addEventListener('hashchange', () => setFull(false)); // an Open link goes to another screen
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && cv.full) setFull(false); });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && cv.full && !event.defaultPrevented) setFull(false); });
   const arrange = byId('wf-arrange');
   arrange.addEventListener('click', () => {
     cv.arrange = !cv.arrange;

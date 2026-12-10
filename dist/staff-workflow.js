@@ -23,6 +23,17 @@ const wf = { me: null, steps: null, loadedAt: 0, entries: [], library: 0, loaded
 // The customer switcher (Workflow for): whole team, or one paying customer's own workflow. Kept for this browser tab.
 const CUSTOMER_KEY = 'gh-wf-customer';
 const TEAM_WIDE = ['Team-wide', 'muted'];
+// A customer's journey marks (GET /api/staff/workflow?customer= adds progress to each journey step and a stage).
+// What a waiting item means at each journey step, in the customer's terms.
+const HELD_UP = {
+  'sign-ups': () => 'No CV uploaded yet', 'cv-uploads': () => 'Old CV files are still being removed',
+  'paid-services': (n) => n === 1 ? 'A paid service is not delivered yet' : n + ' paid services are not delivered yet',
+  'job-search': () => 'No job search settings yet, so the job scraper cannot start',
+  'cv-tailoring': (n) => n === 1 ? '1 match needs a tailored CV' : n + ' matches need a tailored CV',
+  matches: (n) => n === 1 ? '1 match is waiting for approval' : n + ' matches are waiting for approval',
+  applications: (n) => n === 1 ? '1 approved match is not applied for yet' : n + ' approved matches are not applied for yet',
+};
+const PROGRESS = { now: ['Now here', 'info'], waiting: ['Waiting', 'warn'], done: ['Done', 'good'], 'not-yet': ['Not yet', 'muted'] };
 
 // ---------- Steps ----------
 function age(value) {
@@ -38,7 +49,8 @@ function stepRow(step) {
   const [word, tone] = step.team ? TEAM_WIDE : LIGHTS[step.light] || LIGHTS.grey;
   const failed = step.errors ? el('span', { class: 'crm-meta wf-failed', text: step.errors + ' failed' }) : null;
   return el('tr', { 'data-light': step.light },
-    el('th', { scope: 'row', text: step.name }),
+    el('th', { scope: 'row', class: step.progress ? 'wf-at-' + step.progress : null }, step.name,
+      step.progress ? chip(...PROGRESS[step.progress]) : null),
     el('td', {}, chip(word, tone), failed),
     el('td', { text: String(step.week ?? 0) }),
     el('td', { text: step.waiting === null ? '–' : String(step.waiting ?? 0) }),
@@ -54,9 +66,35 @@ function paintSteps() {
   const parts = [[count('red'), 'stuck'], [count('amber'), 'slow'], [count('green'), 'moving'], [count('grey'), 'not measured']]
     .filter(([n]) => n).map(([n, word]) => n + ' ' + word);
   const label = wf.steps?.customer ? customerLabel(wf.steps.customer) : '';
+  paintJourney(label);
   document.dispatchEvent(new CustomEvent('gh:workflow-steps', { detail: { ...wf.steps, customerLabel: label } }));
   byId('workflow-counts').textContent = steps.length
     ? (label ? label + '’s workflow: ' : '') + parts.join(', ') + '. Checked ' + when(wf.steps.at) + '.' : '';
+}
+
+// The banner says plainly where the customer is now, then shows the whole journey as one row of marked steps.
+function paintJourney(label) {
+  const box = byId('wf-journey');
+  const stage = wf.steps?.stage;
+  const steps = wf.steps?.steps || [];
+  const now = stage && steps.find((step) => step.id === stage.now);
+  box.hidden = !now;
+  if (!now) { box.replaceChildren(); return; }
+  const byStep = Object.fromEntries(steps.map((step) => [step.id, step]));
+  const why = (step) => (step.errors ? step.errors + ' failed' + (step.waiting ? '; ' : '') : '')
+    + (step.waiting ? (HELD_UP[step.id] ? HELD_UP[step.id](step.waiting) : step.waiting + ' waiting') + ', for ' + age(step.oldestAt).toLowerCase() : '');
+  const next = byStep[stage.next];
+  const detail = (stage.waiting ? why(now) + '.' : 'Nothing is waiting here.') + (next ? ' Next: ' + next.name + '.' : '');
+  const heldUp = stage.heldUp.map((id) => byStep[id]).filter(Boolean);
+  box.replaceChildren(
+    el('p', { class: 'wf-journey-head' }, el('span', { text: label + ' is at' }), el('strong', { text: now.name }),
+      chip(...(stage.waiting ? [now.light === 'red' ? 'Stuck' : 'Waiting', now.light === 'red' ? 'bad' : 'warn'] : ['Up to date', 'good']))),
+    el('p', { class: 'wf-journey-detail', text: detail }),
+    heldUp.length ? el('ul', { class: 'wf-journey-held', 'aria-label': 'Also held up' }, heldUp.map((step) => el('li', {},
+      el('strong', { text: step.name + ': ' }), why(step) + '.'))) : null,
+    el('ol', { class: 'wf-journey-steps' }, steps.filter((step) => step.progress).map((step) => el('li', {
+      class: 'is-' + step.progress, 'aria-current': step.progress === 'now' ? 'step' : null,
+    }, el('span', { text: step.name }), el('span', { class: 'wf-journey-word', text: PROGRESS[step.progress][0] })))));
 }
 
 function customerLabel(id) {

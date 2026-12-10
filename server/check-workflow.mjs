@@ -191,6 +191,24 @@ assert.equal(step(second, 'matches').waiting, 1);
 assert.equal(step(second, 'paid-services').waiting, 1, 'c2 cv rewrite not delivered yet');
 assert.equal(step(second, 'job-search').waiting, 0, 'no ongoing search, nothing to start');
 assert.doesNotMatch(JSON.stringify(second), /second@example\.com|Second Customer/, 'steps carry counts only');
+// Where each customer is now: the furthest journey step they reached. Earlier steps with something waiting are held
+// up; reached steps with nothing waiting are done; the rest are not yet.
+assert.deepEqual(mine.stage, { now: 'matches', next: 'applications', waiting: false, heldUp: ['sign-ups', 'job-search'] }, 'c1 reached matches; no CV and no search settings hold them up');
+assert.deepEqual(['sign-ups', 'cv-uploads', 'paid-services', 'job-search', 'cv-tailoring', 'matches', 'applications', 'interviews'].map((id) => step(mine, id).progress),
+  ['waiting', 'not-yet', 'done', 'waiting', 'done', 'now', 'not-yet', 'not-yet']);
+assert.equal(step(mine, 'support').progress, undefined, 'support and mail are not journey steps');
+assert.equal(step(mine, 'enquiries').progress, undefined);
+assert.equal((await steps()).stage, undefined, 'the whole team has no single stage');
+sql.prepare("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('c2', 'cv2', 'cv.pdf', 900, ?)").run(ago(40));
+assert.deepEqual((await call('/api/staff/workflow?customer=c2', owner)).body.stage, { now: 'matches', next: 'applications', waiting: true, heldUp: ['paid-services', 'cv-tailoring'] });
+sql.prepare("INSERT INTO service_deliverables (candidate_id, service, status, updated_by, updated_at) VALUES ('c2', 'cv', 'delivered', 'owner@example.com', ?)").run(ago(1));
+sql.prepare("UPDATE matches SET decision = 'declined', decided_at = ? WHERE id = 'm2'").run(ago(1));
+const nextUp = (await call('/api/staff/workflow?customer=c2', owner)).body;
+assert.deepEqual(nextUp.stage, { now: 'matches', next: 'applications', waiting: false, heldUp: [] }, 'nothing waiting: up to date, next is applications');
+assert.equal(step(nextUp, 'applications').progress, 'not-yet');
+assert.equal(step(nextUp, 'matches').progress, 'now');
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c4', 'new@example.com', ?)").run(ago(1));
+assert.deepEqual((await call('/api/staff/workflow?customer=c4', owner)).body.stage, { now: 'sign-ups', next: 'cv-uploads', waiting: true, heldUp: [] }, 'a new account is at sign-ups');
 await call('/api/staff/workflow?customer=nope', owner, 404);
 await call('/api/staff/workflow?customer=c1', bookingStaff, 403);
 
