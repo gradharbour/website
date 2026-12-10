@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../dist/server/index.js';
 
 // Operations > Workflow > Canvas (docs/superpowers/specs/2026-12-10-workflow-canvas-design.md, section 5.1).
 // Part 1: the layout model in dist/staff-canvas-model.js, which has no imports and no DOM so node can test it.
@@ -42,3 +45,84 @@ assert.equal(canvasClamp(0.01), 0.3);
 assert.equal(canvasClamp(NaN), 1);
 
 console.log('Passed: canvas model (lanes, 13 lines, defaults, bad saved layout, moving dots, line paths, fit and zoom limits).');
+
+// Part 2: one shared team layout in crm_settings key workflow_canvas, versioned so a stale save is refused.
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example' };
+const origin = 'https://gradharbour.example';
+const as = (id, email) => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });
+const owner = as('owner', 'owner@example.com');
+const admin = as('mate', 'mate@example.com');
+let ip = 0;
+async function request(path, { method = 'GET', data, headers = owner } = {}) {
+  return worker.fetch(new Request(origin + path, { method, body: data ? JSON.stringify(data) : undefined,
+    headers: { origin, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1), ...(data ? { 'content-type': 'application/json' } : {}), ...headers } }), env);
+}
+async function call(path, options = {}, status = 200) {
+  const response = await request(path, options);
+  const text = await response.text();
+  assert.equal(response.status, status, path + ' ' + text);
+  return text ? JSON.parse(text) : {};
+}
+const bookingStaff = as('staff', 'bookings@example.com');
+env.HIREBRIDGE_STAFF_EMAILS = 'bookings@example.com';
+await call('/api/staff/access', { method: 'PUT', data: { email: 'mate@example.com', role: 'admin', enabled: true } });
+const layoutPath = '/api/staff/workflow/layout';
+const saveLayout = (data, headers = owner, status = 200) => call(layoutPath, { method: 'PUT', data, headers }, status);
+
+const empty = await call(layoutPath);
+assert.equal(empty.version, 0);
+assert.deepEqual({ ...empty.nodes }, {});
+await saveLayout({ version: 3, nodes: {} }, owner, 409);
+assert.equal((await call(layoutPath)).version, 0, 'a save from an unknown version never creates the layout');
+const first = await saveLayout({ version: 0, nodes: { enquiries: { x: 100, y: 80 }, 'rule:r0a1b2c3d4e5f6a7b8c9d': { x: 10, y: 400 } } });
+assert.equal(first.version, 1);
+assert.equal(first.updatedBy, 'owner@example.com');
+const second = await saveLayout({ version: 1, nodes: { enquiries: { x: 120, y: 90 } } }, admin);
+assert.equal(second.version, 2);
+assert.equal(second.updatedBy, 'mate@example.com');
+const stale = await request(layoutPath, { method: 'PUT', data: { version: 1, nodes: { enquiries: { x: 1, y: 1 } } } });
+assert.equal(stale.status, 409);
+assert.match(await stale.text(), /Someone else saved the layout\. Reload to see it\./);
+assert.deepEqual({ ...(await call(layoutPath, { headers: admin })).nodes.enquiries }, { x: 120, y: 90 }, 'the stale save changed nothing');
+assert.equal((await call(layoutPath)).version, 2);
+await saveLayout({ version: 5, nodes: {} }, owner, 409);
+
+await call(layoutPath, { headers: bookingStaff }, 403);
+await saveLayout({ version: 2, nodes: {} }, bookingStaff, 403);
+
+const badText = /Layout: up to 200 positions, each a known node with x and y between -5000 and 5000\./;
+for (const nodes of [{ enquiries: { x: 'a', y: 1 } }, { enquiries: { x: 1, y: 6000 } }, { 'Bad Id': { x: 1, y: 1 } }, { 'rule:r-1': { x: 1, y: 1 } }, [], 'x', null,
+  Object.fromEntries(Array.from({ length: 201 }, (_, i) => ['rule:r' + i, { x: i, y: i }]))]) {
+  const refused = await request(layoutPath, { method: 'PUT', data: { version: 2, nodes } });
+  assert.equal(refused.status, 422, JSON.stringify(nodes).slice(0, 60));
+  assert.match(await refused.text(), badText);
+}
+await saveLayout({ version: 'x', nodes: {} }, owner, 422);
+assert.equal((await call(layoutPath)).version, 2, 'refused saves changed nothing');
+assert(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Saved workflow layout'").get().n >= 2, 'each save is in the activity log');
+
+console.log('Passed: shared layout (empty, owner and admin saves, stale save refused, bookings refused, bad positions refused, activity).');

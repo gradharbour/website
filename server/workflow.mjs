@@ -181,3 +181,41 @@ async function workflowSteps(env) {
   }).map(({ rows, ...step }) => step);
   return json({ at, steps });
 }
+
+// Canvas layout (docs/superpowers/specs/2026-12-10-workflow-canvas-design.md, 5.1): one shared team layout in crm_settings
+// key workflow_canvas, stored as {version, nodes}. A save names the version it started from, so a stale save is refused
+// instead of overwriting a teammate's arrangement. Positions only: no names, counts or customer data.
+const WORKFLOW_LAYOUT_ID = /^(?:[a-z][a-z-]{1,19}|rule:[a-z0-9]{1,40})$/;
+const WORKFLOW_LAYOUT_BAD = 'Layout: up to 200 positions, each a known node with x and y between -5000 and 5000.';
+const workflowLayoutPoint = (at) => Boolean(at) && typeof at === 'object' && !Array.isArray(at) && Object.keys(at).length === 2
+  && ['x', 'y'].every((key) => typeof at[key] === 'number' && Number.isFinite(at[key]) && Math.abs(at[key]) <= 5000);
+
+async function workflowLayout(env) {
+  const row = await stmt(env.DB, "SELECT value, updated_by AS updatedBy, updated_at AS updatedAt FROM crm_settings WHERE key = 'workflow_canvas'").first();
+  let saved = {};
+  try { saved = row ? JSON.parse(row.value) : {}; } catch { saved = {}; }
+  const nodes = saved && saved.nodes && typeof saved.nodes === 'object' && !Array.isArray(saved.nodes) ? saved.nodes : {};
+  return json({ version: Number(saved?.version) || 0, nodes, updatedBy: row?.updatedBy || null, updatedAt: row?.updatedAt || null });
+}
+
+async function workflowSaveLayout(request, env, user) {
+  const input = await readJson(request, 24576);
+  if (!Number.isInteger(input.version) || input.version < 0) fail(422, 'Layout: send the version you started from.');
+  const nodes = input.nodes;
+  if (!nodes || typeof nodes !== 'object' || Array.isArray(nodes)) fail(422, WORKFLOW_LAYOUT_BAD);
+  const entries = Object.entries(nodes);
+  if (entries.length > 200 || entries.some(([id, at]) => !WORKFLOW_LAYOUT_ID.test(id) || !workflowLayoutPoint(at))) fail(422, WORKFLOW_LAYOUT_BAD);
+  const clean = Object.fromEntries(entries.map(([id, at]) => [id, { x: Math.round(at.x), y: Math.round(at.y) }]));
+  const at = now();
+  // Insert only when starting from version 0 or when the row exists; update only when the stored version still matches.
+  const [saved] = await batch(env.DB, [
+    stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at)
+      SELECT 'workflow_canvas', ?1, ?2, ?3 WHERE ?4 = 0 OR EXISTS (SELECT 1 FROM crm_settings WHERE key = 'workflow_canvas')
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at
+        WHERE json_extract(crm_settings.value, '$.version') = ?4`,
+    JSON.stringify({ version: input.version + 1, nodes: clean }), user.email, at, input.version),
+    auditStaff(env.DB, user, 'Saved workflow layout', 'workflow_canvas', at, true),
+  ]);
+  if (!(saved?.meta?.changes > 0)) fail(409, 'Someone else saved the layout. Reload to see it.');
+  return json({ version: input.version + 1, nodes: clean, updatedBy: user.email, updatedAt: at });
+}
