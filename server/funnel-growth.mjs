@@ -58,7 +58,8 @@ async function saveCvCheckLead(request, env) {
     leadId, enquiryId, name, email, country, scoreFunnelLead({ visaType: '', targetRole: '' }), CV_LEAD_CONSENT_VERSION,
     data.marketingOptIn === true ? 1 : 0, at, at, cvScore),
   ];
-  if (bookingMailAddress(env) && !crmBridgeOn(env) && screen.spamStatus !== 'spam') writes.push(queueContactAcknowledgement(env.DB, enquiryId, at));
+  const receipt = await formReceipt(env, enquiryId, email, at, screen.spamStatus);
+  if (receipt) writes.push(receipt);
   const alert = await crmAlertJob(env, 'cv-check', enquiryId, at, screen.spamStatus);
   if (alert) writes.push(alert);
   await batch(env.DB, writes);

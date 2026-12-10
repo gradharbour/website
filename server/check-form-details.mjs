@@ -215,4 +215,28 @@ assert.deepEqual(await returningShown(), returningExpected);
 sql.prepare('UPDATE intro_calls SET lead_id = ? WHERE id = ?').run(returningCv.leadId, later.id);
 assert.deepEqual(await returningShown(), returningExpected);
 
+// A signed-in customer's help question that gets no automatic answer goes to the team: one alert email through the
+// company Gmail bridge, "[Refund]" first in the subject for a refund or billing complaint, and the answer says so.
+env.GRADHARBOUR_BRIDGE_KEY = 'k'.repeat(40);
+sql.exec('DELETE FROM crm_jobs');
+const refundHelp = await call('/api/support', { method: 'POST', headers: customer,
+  data: { message: 'I had no interviews in my support period. Can I get my refund?' } }, 201);
+assert.deepEqual(refundHelp, { saved: true, answered: false, toTeam: true, refund: true });
+const plainHelp = await call('/api/support', { method: 'POST', headers: customer, data: { message: 'Can you look at my cover letter?' } }, 201);
+assert.deepEqual(plainHelp, { saved: true, answered: false, toTeam: true, refund: false });
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM crm_jobs WHERE dedupe LIKE 'support-alert:%'").get().n, 2);
+const routine = await call('/api/support', { method: 'POST', headers: customer, data: { message: 'How many applications have you submitted?' } }, 201);
+assert.equal(routine.answered, true);
+assert.equal(routine.toTeam, false);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM crm_jobs WHERE dedupe LIKE 'support-alert:%'").get().n, 2);
+const helpClaim = await call('/api/bridge/claim', { method: 'POST', data: { quota: 100, calendar: false },
+  headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_BRIDGE_KEY } });
+const helpSubjects = helpClaim.jobs.map((job) => job.subject).sort();
+assert.deepEqual(helpSubjects, ['Customer help message: niamh.customer@example.com', '[Refund] Customer help message: niamh.customer@example.com']);
+const refundMail = helpClaim.jobs.find((job) => job.subject.startsWith('[Refund]'));
+assert.deepEqual(refundMail.to, ['owner@example.com']);
+assert(refundMail.text.includes('I had no interviews in my support period. Can I get my refund?'));
+assert(refundMail.text.includes('/staff#customers'));
+delete env.GRADHARBOUR_BRIDGE_KEY;
+
 console.log('Form details checks passed.');

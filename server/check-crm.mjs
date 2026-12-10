@@ -114,6 +114,7 @@ const closeJobs = (except = '') => sql.prepare(`UPDATE crm_jobs SET done_at = ?,
 const activity = (action) => sql.prepare(`SELECT actor_kind AS kind, actor_email AS actor, subject_id AS subject, details FROM staff_activity
   WHERE action = ? ORDER BY id`).all(action).map((row) => ({ ...row }));
 const counts = () => Object.fromEntries(sql.prepare('SELECT name, SUM(total) AS total FROM crm_daily_counts GROUP BY name').all().map((row) => [row.name, row.total]));
+const held = () => Object.fromEntries(sql.prepare('SELECT name, SUM(total) AS total FROM mail_held_counts GROUP BY name').all().map((row) => [row.name, row.total]));
 const answers = { name: 'Test Lead', email: 'lead@example.com', phone: '', country: 'IE', visaType: 'Stamp 1G', permissionEnd: '2027-09-01',
   graduationDate: '2026-11-01', targetRole: 'Data Analyst', blocker: 'no_replies', consent: true, marketingOptIn: false, elapsedMs: 40000 };
 const cvLead = { name: 'CV Person', email: 'cv@example.com', country: 'IE', consent: true, score: 62, elapsedMs: 40000,
@@ -261,7 +262,7 @@ console.log('Passed lead sources from campaign tags and referring sites, and the
 
 // 5. New form alerts: on and off, per form, possible spam, the daily limit and who gets them. Spam never alerts.
 clearJobs();
-const alerts = (email) => jobs(`topic = 'form-alert' AND ref_id = '${message(email).id}'`).length;
+const alerts = (email) => jobs(`topic = 'form-alert' AND dedupe LIKE 'form-alert:%' AND ref_id = '${message(email).id}'`).length;
 assert.equal(alerts(await contact({ name: 'Ana Murphy' })), 1);
 const spamAlert = await contact({ formStarted: undefined, elapsedMs: 50 });
 assert.equal(message(spamAlert).spam, 'spam');
@@ -353,14 +354,16 @@ assert.match(seen.lastSeen, /^\d{4}-\d{2}-\d{2}T/);
 // The alert goes to the owners when no one is chosen, and only to people still on the team.
 await put('alerts', alertsOn);
 clearJobs();
-await contact({ name: 'Owners Only' });
+const ownersOnly = await contact({ name: 'Owners Only' });
 claim = await bridge('claim', { quota: 100, calendar: true });
-assert.deepEqual(claim.jobs[0].to, ['owner@example.com', 'akshay@example.com']);
+assert.deepEqual(claim.jobs.map((job) => job.to).sort(), [['owner@example.com', 'akshay@example.com'], [ownersOnly]]);
 // Near Gmail's daily limit, alerts are skipped (people's own emails go first); old and failing jobs stop.
+// The customer's own "we have your message" receipt still goes.
 clearJobs();
-await contact();
-assert.deepEqual((await bridge('claim', { quota: 10, calendar: true })).jobs, []);
-assert.equal(jobs()[0].error, 'Skipped: the Gmail daily limit was nearly reached');
+const lowQuota = await contact();
+assert.deepEqual((await bridge('claim', { quota: 10, calendar: true })).jobs.map((job) => job.to), [[lowQuota]]);
+assert.equal(jobs("dedupe LIKE 'form-alert:%'")[0].error, 'Skipped: the Gmail daily limit was nearly reached');
+assert.equal(jobs("dedupe LIKE 'form-receipt:%'")[0].error, null);
 clearJobs();
 await contact();
 sql.exec("UPDATE crm_jobs SET not_before = '2020-01-01T00:00:00.000Z', created_at = '2020-01-01T00:00:00.000Z'");
@@ -375,17 +378,94 @@ assert.equal(jobs()[0].error, 'Stopped after 5 tries');
 clearJobs();
 for (let i = 0; i < 8; i++) await contact();
 assert.equal((await bridge('claim', { quota: 100, calendar: true })).jobs.length, 6);
-assert.equal(jobs('done_at IS NULL AND lease_id IS NULL').length, 2);
+// Each contact queues two emails: the team alert and the customer's receipt.
+assert.equal(jobs('done_at IS NULL AND lease_id IS NULL').length, 10);
 // Alert subjects name the form as it reads mid-sentence: "fit check" and "session request" in lower case, "CV check" as written.
 clearJobs();
 await call('/api/fit-check', { method: 'POST', data: { ...answers, email: 'fit.subject@example.com', name: 'Fiona Walsh' } }, 201);
 await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, email: 'cv.subject@example.com', name: 'Cara Byrne' } }, 201);
 await call('/api/book', { method: 'POST', data: { name: 'Sean Doyle', email: 'session.subject@example.com', availability: 'Friday afternoons',
   message: 'Could we talk about interview practice for analyst roles?', elapsedMs: 30000 } }, 201);
-assert.deepEqual((await bridge('claim', { quota: 100, calendar: true })).jobs.map((job) => job.subject).sort(),
-  ['New CV check: Cara Byrne', 'New fit check: Fiona Walsh', 'New session request: Sean Doyle']);
+const subjects = (await bridge('claim', { quota: 100, calendar: true })).jobs.map((job) => job.to.join() + ' | ' + job.subject).sort();
+assert.deepEqual(subjects, [
+  'cv.subject@example.com | Your GradHarbour CV check results',
+  'fit.subject@example.com | Your GradHarbour fit check',
+  'owner@example.com,akshay@example.com | New CV check: Cara Byrne',
+  'owner@example.com,akshay@example.com | New fit check: Fiona Walsh',
+  'owner@example.com,akshay@example.com | New session request: Sean Doyle',
+  'session.subject@example.com | We received your GradHarbour session request']);
+clearJobs();
+// One enquiry, one customer receipt and one team alert per contact message, however often the browser retries the post,
+// and also when two copies arrive at the same moment.
+const retryData = { email: 'retry.person@example.com', name: 'Rita Kelly', formStarted: stamp(), requestId: 'c'.repeat(32),
+  message: 'Hello, could you help me with my CV for marketing roles in Cork?' };
+await call('/api/contact', { method: 'POST', data: retryData }, 201);
+await call('/api/contact', { method: 'POST', data: retryData }, 201);
+const pairData = { ...retryData, email: 'pair.person@example.com', requestId: 'e'.repeat(32) };
+await Promise.all([call('/api/contact', { method: 'POST', data: pairData }, 201), call('/api/contact', { method: 'POST', data: pairData }, 201)]);
+for (const email of ['retry.person@example.com', 'pair.person@example.com']) {
+  const rows = sql.prepare('SELECT id FROM public_enquiries WHERE reply_email = ?').all(email);
+  assert.equal(rows.length, 1, email);
+  assert.equal(jobs(`ref_id = '${rows[0].id}' AND dedupe LIKE 'form-receipt:%'`).length, 1, email);
+  assert.equal(jobs(`ref_id = '${rows[0].id}' AND dedupe LIKE 'form-alert:%'`).length, 1, email);
+}
+// The receipt goes to the customer, replies reach the company inbox, and it names the request.
+const refundAsk = await contact({ name: 'Ruth Daly', service: 'refund' });
+const spamReceipt = await contact({ formStarted: undefined, elapsedMs: 50 });
+assert.equal(jobs(`ref_id = '${message(spamReceipt).id}'`).length, 0);
+claim = await bridge('claim', { quota: 100, calendar: true });
+const receiptTo = (email) => claim.jobs.find((job) => job.to.length === 1 && job.to[0] === email);
+const rita = receiptTo('retry.person@example.com');
+assert.equal(rita.subject, 'We received your GradHarbour enquiry');
+assert.equal(rita.replyTo, 'gradharbour@example.com');
+assert(rita.text.startsWith('Hi Rita,\n'));
+assert(rita.text.includes('We will reply by email within two working days.'));
+assert(rita.text.endsWith('Request reference: ' + message('retry.person@example.com').id.slice(0, 8).toUpperCase()));
+assert(receiptTo(refundAsk).text.includes('replies within 5 working days'));
+assert.equal(claim.jobs.filter((job) => job.to.includes(spamReceipt)).length, 0);
+// A receipt is not sent when the enquiry's address no longer matches the one it was queued for.
+clearJobs();
+const moved = await contact();
+sql.prepare('UPDATE public_enquiries SET reply_email = ? WHERE id = ?').run('someone.else@example.com', message(moved).id);
+claim = await bridge('claim', { quota: 100, calendar: true });
+assert.equal(claim.jobs.filter((job) => job.to.length === 1 && job.to[0] !== 'owner@example.com').length, 0);
+// Without the bridge, booking mail sends the receipt: one per enquiry, at most 30 a day, and a held receipt is counted.
+clearJobs();
+delete env.GRADHARBOUR_BRIDGE_KEY;
+env.GRADHARBOUR_BOOKING_MAIL_KEY = 'm'.repeat(32);
+const viaBookingMail = { ...retryData, email: 'booking.mail@example.com', requestId: 'f'.repeat(32) };
+await call('/api/contact', { method: 'POST', data: viaBookingMail }, 201);
+await call('/api/contact', { method: 'POST', data: viaBookingMail }, 201);
+const contactReceipts = () => sql.prepare("SELECT COUNT(*) AS n FROM booking_mail WHERE enquiry_kind = 'contact'").get().n;
+assert.equal(contactReceipts(), 1);
+const today = new Date().toISOString();
+const fillEnquiry = sql.prepare("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES (?, 'filler@example.com', 'Filler message for the daily limit.', ?)");
+const fillDay = sql.prepare("INSERT INTO booking_mail (id, enquiry_id, kind, created_at, enquiry_kind) VALUES (?, ?, 'customer', ?, 'contact')");
+for (let i = 0; i < 29; i++) {
+  const id = crypto.randomUUID();
+  fillEnquiry.run(id, today);
+  fillDay.run(crypto.randomUUID(), id, today);
+}
+const heldBefore = held().receipt_capped || 0;
+await contact();
+assert.equal(contactReceipts(), 30);
+assert.equal(held().receipt_capped, heldBefore + 1);
+assert.equal((await call('/api/staff/contact', { headers: owner })).held.receipt_capped, heldBefore + 1);
+assert.equal(jobs().length, 0);
+sql.exec("DELETE FROM booking_mail WHERE enquiry_kind = 'contact'");
+sql.exec("DELETE FROM public_enquiries WHERE reply_email = 'filler@example.com'");
+delete env.GRADHARBOUR_BOOKING_MAIL_KEY;
+env.GRADHARBOUR_BRIDGE_KEY = BRIDGE_KEY;
+// An alert held back by the daily alert limit is counted for Operations too.
+await put('alerts', { ...alertsOn, dailyCap: 1 });
+const alertHeldBefore = held().alert_capped || 0;
+await contact();
+await contact();
+assert.equal(held().alert_capped, alertHeldBefore + 1);
+await put('alerts', alertsOn);
 clearJobs();
 console.log('Passed the bridge key, alert emails, job leases, retries and Gmail limits.');
+console.log('Passed one receipt and one alert per enquiry on retries, receipt text and address checks, and held-mail counts.');
 
 // 7. Booking hours from Settings: call length, a break between calls, days, blocked dates and calendar busy times.
 const slotDays = async () => (await call('/api/intro-call/slots')).days;

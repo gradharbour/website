@@ -451,7 +451,7 @@ function crmBridgeOn(env) {
 // One job. dedupe makes it happen once; cap (with capSince) stops a flood of the same topic in one Irish day.
 function crmJob(db, { kind = 'mail', topic, refId, recipient = null, dedupe, notBefore = null, at, cap = 0, capSince = null }) {
   return stmt(db, `INSERT INTO crm_jobs (id, kind, topic, ref_id, recipient, dedupe, not_before, created_at)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 0 OR (SELECT COUNT(*) FROM crm_jobs WHERE topic = ? AND created_at >= ?) < ?
+    SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 0 OR (SELECT COUNT(*) FROM crm_jobs WHERE topic = ? AND recipient IS NULL AND created_at >= ?) < ?
     ON CONFLICT(dedupe) DO NOTHING`, crypto.randomUUID(), kind, topic, refId, recipient, dedupe, notBefore || at, at,
   cap, topic, capSince || at, cap);
 }
@@ -461,8 +461,69 @@ async function crmAlertJob(env, form, enquiryId, at, spamStatus) {
   if (spamStatus === 'spam' || !crmBridgeOn(env)) return null;
   const alerts = await crmSetting(env.DB, 'alerts');
   if (!alerts.enabled || alerts.forms?.[form] === false || (spamStatus === 'suspect' && !alerts.suspect)) return null;
-  return crmJob(env.DB, { topic: 'form-alert', refId: enquiryId, dedupe: 'form-alert:' + enquiryId, at,
-    cap: alerts.dailyCap, capSince: dublinToUtc(todayInDublin(), 0, 0).toISOString() });
+  const capSince = dublinToUtc(todayInDublin(), 0, 0).toISOString();
+  await crmCountCapped(env.DB, 'alert_capped', `SELECT COUNT(*) AS n FROM crm_jobs WHERE topic = 'form-alert' AND recipient IS NULL
+    AND created_at >= ? AND dedupe <> ?`, [capSince, 'form-alert:' + enquiryId], alerts.dailyCap);
+  return crmJob(env.DB, { topic: 'form-alert', refId: enquiryId, dedupe: 'form-alert:' + enquiryId, at, cap: alerts.dailyCap, capSince });
+}
+
+// Emails held back, by kind: a customer receipt or a team alert over its daily limit, or a sign-in code Resend refused.
+const CRM_HELD_MAIL = new Set(['receipt_capped', 'alert_capped', 'code_mail_resend_failed']);
+
+// Count a held-back email for today, so Operations shows it (Messages, "not emailed"). A failed count never breaks a form.
+async function crmCountHeld(db, name) {
+  if (!CRM_HELD_MAIL.has(name)) throw new Error('Unknown held mail kind');
+  try {
+    await run(stmt(db, `INSERT INTO mail_held_counts (day, name, total) VALUES (?, ?, 1)
+      ON CONFLICT(day, name) DO UPDATE SET total = total + 1 WHERE total < 1000000`, todayInDublin(), name));
+  } catch (error) {
+    console.warn('CRM: held mail count not saved', error?.name || 'Error');
+  }
+}
+
+// A daily cap stops an email: count it, so Operations shows how many were held back.
+async function crmCountCapped(db, name, countSql, args, cap) {
+  try {
+    const row = await stmt(db, countSql, ...args).first();
+    if ((row?.n ?? 0) >= cap) await crmCountHeld(db, name);
+  } catch (error) {
+    console.warn('CRM: cap check failed', error?.name || 'Error');
+  }
+}
+
+// Customer receipts and help-message alerts ride on the 'form-alert' topic: the topic list of crm_jobs is fixed by its
+// CHECK constraint and migrations only add (AGENTS.md). The dedupe prefix tells them apart. A receipt carries the
+// customer's address in recipient, is never skipped for a low Gmail quota and goes out before team alerts.
+const CRM_RECEIPT = 'form-receipt:';
+const CRM_SUPPORT_ALERT = 'support-alert:';
+
+// The "we have your message" email for a website form (contact, session request, fit check, CV check results):
+// through the company Gmail bridge when it is on, otherwise through booking mail when that is set. Spam gets none.
+// One per form: both queues are keyed on the enquiry id, so a retried or repeated post adds nothing.
+async function formReceipt(env, enquiryId, email, at, spamStatus) {
+  if (spamStatus === 'spam' || !email) return null;
+  if (crmBridgeOn(env)) return crmJob(env.DB, { topic: 'form-alert', refId: enquiryId, recipient: email, dedupe: CRM_RECEIPT + enquiryId, at });
+  if (!bookingMailAddress(env)) return null;
+  await crmCountCapped(env.DB, 'receipt_capped', `SELECT COUNT(*) AS n FROM booking_mail WHERE enquiry_kind = 'contact' AND created_at >= ?
+    AND enquiry_id <> ?`, [at.slice(0, 10), enquiryId], 30);
+  return queueContactAcknowledgement(env.DB, enquiryId, at);
+}
+
+// Without the bridge, a session request is emailed through booking mail as a pair (the team's copy and the customer's),
+// at most 30 pairs a day. A pair held back by that limit is counted, so Operations sees it.
+async function sessionRequestMail(env, enquiryId, at) {
+  await crmCountCapped(env.DB, 'receipt_capped', `SELECT COUNT(*) AS n FROM booking_mail WHERE kind = 'staff' AND created_at >= ?
+    AND enquiry_id <> ?`, [at.slice(0, 10), enquiryId], 30);
+  return queueBookingEmail(env.DB, enquiryId, at);
+}
+
+// A signed-in customer's help message that got no automatic answer: one alert to the team (the same people as form
+// alerts), "[Refund]" first in the subject when it asks for a refund or raises a billing complaint.
+async function crmSupportAlertJob(env, messageId, at) {
+  if (!crmBridgeOn(env)) return null;
+  const alerts = await crmSetting(env.DB, 'alerts');
+  if (!alerts.enabled || alerts.forms?.support === false) return null;
+  return crmJob(env.DB, { topic: 'form-alert', refId: messageId, dedupe: CRM_SUPPORT_ALERT + messageId, at });
 }
 
 // Calendar event, confirmation and reminder for a new booking (intro call or 1-on-1 session).
@@ -640,7 +701,7 @@ async function crmBridgeClaim(env, data) {
   }
   if (quota < 15) {
     statements.push(stmt(db, `UPDATE crm_jobs SET done_at = ?, error = 'Skipped: the Gmail daily limit was nearly reached', lease_id = NULL
-      WHERE done_at IS NULL AND topic IN ('form-alert', 'task-assigned') AND (lease_until IS NULL OR lease_until < ?)`, at, at));
+      WHERE done_at IS NULL AND topic IN ('form-alert', 'task-assigned') AND (topic = 'task-assigned' OR recipient IS NULL) AND (lease_until IS NULL OR lease_until < ?)`, at, at));
   }
   if (calendar) {
     statements.push(stmt(db, `UPDATE crm_jobs SET lease_id = ?, lease_until = ?, attempts = attempts + 1
@@ -655,7 +716,7 @@ async function crmBridgeClaim(env, data) {
       AND (j.lease_until IS NULL OR j.lease_until < ?)
       AND (j.topic NOT LIKE 'booking-%' OR NOT EXISTS (SELECT 1 FROM crm_jobs c WHERE c.ref_id = j.ref_id AND c.kind = 'calendar'
         AND c.done_at IS NULL AND c.created_at <= j.created_at AND c.created_at > ?))
-      ORDER BY CASE WHEN j.topic LIKE 'booking-%' THEN 0 ELSE 1 END, j.not_before, j.created_at, j.id LIMIT ?)`,
+      ORDER BY CASE WHEN j.topic LIKE 'booking-%' THEN 0 WHEN j.dedupe LIKE 'form-receipt:%' THEN 1 ELSE 2 END, j.not_before, j.created_at, j.id LIMIT ?)`,
   lease, leaseUntil, at, at, new Date(Date.now() - 15 * 60000).toISOString(), Math.max(0, Math.min(6, quota - 5))));
   statements.push(stmt(db, `SELECT id, kind, topic, ref_id AS refId, recipient, dedupe, attempts FROM crm_jobs WHERE lease_id = ?
     ORDER BY kind, not_before, created_at, id`, lease));
@@ -757,6 +818,8 @@ async function crmBridgeReplies(env, data) {
 
 // ---------- Emails and calendar events, written when the bridge claims them ----------
 async function crmRenderJob(env, job, site) {
+  if (job.topic === 'form-alert' && job.dedupe?.startsWith(CRM_RECEIPT)) return crmRenderReceipt(env, job, site);
+  if (job.topic === 'form-alert' && job.dedupe?.startsWith(CRM_SUPPORT_ALERT)) return crmRenderSupportAlert(env, job, site);
   if (job.topic === 'form-alert') return crmRenderAlert(env, job, site);
   if (job.topic.startsWith('booking-')) return crmRenderBookingMail(env, job, site);
   if (job.topic.startsWith('calendar-')) return crmRenderCalendar(env, job, site);
@@ -792,6 +855,63 @@ async function crmRenderAlert(env, job, site) {
     'You get this email because new form alerts are on in Operations > Settings.');
   const subject = (row.spamStatus === 'suspect' ? '[Check] ' : '') + 'New ' + named + ': ' + (row.name || row.email || 'website visitor');
   return { payload: { to, replyTo: row.email || site.email, subject: subject.slice(0, 180), text: lines.join('\n') } };
+}
+
+// The customer's copy: what we received and when we reply. The reference matches the one in the team's alert.
+async function crmRenderReceipt(env, job, site) {
+  const row = await stmt(env.DB, `SELECT ${CRM_ENQUIRY_FIELDS} FROM public_enquiries e WHERE e.id = ?`, job.refId).first();
+  if (!row) return { skip: 'the message was removed' };
+  if (row.spamStatus === 'spam') return { skip: 'the message is spam' };
+  const to = cleanEmail(row.email || '');
+  if (!to || to !== job.recipient) return { skip: 'no reply address' };
+  const details = enquiryDetails(row);
+  const lead = row.leadJson ? JSON.parse(row.leadJson) : null;
+  const first = String(row.name || '').trim().split(/\s+/)[0];
+  const lines = [first ? 'Hi ' + first + ',' : 'Hi,', ''];
+  let subject;
+  const enquiry = (details.fields || []).find(([name]) => name === 'Enquiry')?.[1] || '';
+  const results = details.type === 'cv-check' ? cvCheckResults(lead?.cvScore, row.message).results : null;
+  if (results) {
+    subject = 'Your GradHarbour CV check results';
+    lines.push('Thanks for using the GradHarbour CV check. Your CV structure score is ' + results.score + ' out of 100.', '',
+      'Your top fixes, biggest first:', ...results.fixes.map((fix, index) => (index + 1) + '. ' + fix), '',
+      'When you have made the changes, check your CV again: ' + site.origin + '/#cv',
+      'To see which GradHarbour service suits you, start the fit check: ' + site.origin + '/fit-check');
+  } else if (details.type === 'fit-check') {
+    subject = 'Your GradHarbour fit check';
+    lines.push('Thanks for taking the GradHarbour fit check. Based on your answers, the service that fits best is '
+      + (FUNNEL_SERVICES.get(lead?.service) || 'Application Support') + '.', '',
+      'The next step is a free intro call. Book a time that suits you: ' + site.origin + '/book-call');
+  } else if (details.type === 'session-request') {
+    subject = 'We received your GradHarbour session request';
+    lines.push('Thanks for requesting a session with GradHarbour. We will email you within two working days to arrange a time.');
+  } else {
+    subject = 'We received your GradHarbour enquiry';
+    lines.push(enquiry === 'Refund or cancellation'
+      ? 'Thanks for your message. Our team checks your request and the jobs we applied to for you, and replies within 5 working days.'
+      : 'Thanks for contacting GradHarbour. We will reply by email within two working days.');
+  }
+  lines.push('', 'You can reply to this email to add anything.', '', 'Thanks,', 'The GradHarbour team', '',
+    'Request reference: ' + row.id.slice(0, 8).toUpperCase());
+  return { payload: { to: [to], replyTo: site.email, subject, text: lines.join('\n') } };
+}
+
+async function crmRenderSupportAlert(env, job, site) {
+  const row = await stmt(env.DB, `SELECT s.id, s.message, s.created_at AS createdAt, s.reply, c.email FROM support_messages s
+    JOIN candidates c ON c.id = s.candidate_id WHERE s.id = ?`, job.refId).first();
+  if (!row) return { skip: 'the message was removed' };
+  if (row.reply) return { skip: 'already answered' };
+  const alerts = await crmSetting(env.DB, 'alerts');
+  if (!alerts.enabled) return { skip: 'alerts are off' };
+  const to = await crmAlertRecipients(env, alerts);
+  if (!to.length) return { skip: 'no one to alert' };
+  const refund = SUPPORT_REFUND_PATTERN.test(row.message);
+  const lines = ['A customer asked for help in their dashboard.', '', 'Received: ' + introCallLabel(row.createdAt), 'Customer: ' + row.email,
+    ...(refund ? ['Looks like: a refund request or billing complaint. A founder decides; do not promise an outcome in the first reply.'] : []),
+    '', 'Message:', row.message, '', 'Answer in Operations: ' + site.origin + '/staff#customers', 'Reference: ' + row.id, '',
+    'You get this email because new form alerts are on in Operations > Settings.'];
+  const subject = (refund ? '[Refund] ' : '') + 'Customer help message: ' + row.email;
+  return { payload: { to, replyTo: site.email, subject: subject.slice(0, 180), text: lines.join('\n') } };
 }
 
 const CRM_CALL_FIELDS = `id, name, email, starts_at AS startsAt, duration_min AS minutes, status, kind, meet_url AS meetUrl,

@@ -22,6 +22,9 @@ const ENQUIRY_STATUS = { new: ['New', 'info'], replied: ['Replied', 'good'], clo
 // Refused before saving, so only their daily counts exist (crmScreen in server/crm.mjs).
 const BLOCKED = [['bot', 'bot', 'bots'], ['fake_email', 'fake email', 'fake emails'], ['disposable_email', 'throwaway email', 'throwaway emails'],
   ['typo_email', 'misspelled email', 'misspelled emails']];
+// Saved, but an email was held back by a daily limit or refused by the sender (crmCountCapped in server/crm.mjs).
+const NOT_EMAILED = [['receipt_capped', 'customer receipt (daily limit)', 'customer receipts (daily limit)'],
+  ['alert_capped', 'team alert (daily limit)', 'team alerts (daily limit)'], ['code_mail_resend_failed', 'sign-in code Resend refused', 'sign-in codes Resend refused']];
 const messages = {
   list: byId('staff-enquiries'), more: byId('more-enquiries'), feedback: byId('enquiry-feedback'), counts: byId('enquiry-counts'),
   refresh: byId('refresh-enquiries'), filters: byId('enquiry-filters'), status: byId('enquiry-status'), form: byId('enquiry-form'),
@@ -40,12 +43,14 @@ function showWaiting(total) {
   tab.setAttribute('aria-label', total ? 'Messages, ' + total + ' new' : 'Messages');
 }
 
-function showCounts({ total, waiting, spam, blocked = {} }) {
+function showCounts({ total, waiting, spam, blocked = {}, held: heldMail = {} }) {
   const m = messages;
   const range = m.dates.describe();
   const parts = [plural(total, 'message') + (range ? ' ' + range : ''), waiting ? plural(waiting, 'new message') + ' waiting for a reply' : 'nothing new waiting'];
   const stopped = BLOCKED.filter(([key]) => blocked[key]).map(([key, one, many]) => blocked[key] + ' ' + (blocked[key] === 1 ? one : many));
   if (stopped.length) parts.push('blocked before saving: ' + stopped.join(', '));
+  const held = NOT_EMAILED.filter(([key]) => heldMail[key]).map(([key, one, many]) => heldMail[key] + ' ' + (heldMail[key] === 1 ? one : many));
+  if (held.length) parts.push('not emailed: ' + held.join(', '));
   m.counts.replaceChildren(parts.join(' · '));
   if (spam && m.spam.value === 'hide') {
     m.counts.append(' · ', el('button', { type: 'button', class: 'crm-link', text: plural(spam, 'spam message') + ' hidden', onclick: () => {

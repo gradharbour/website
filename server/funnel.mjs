@@ -298,7 +298,8 @@ async function saveFunnelLead(request, env) {
     leadId, enquiryId, name, email, phone || null, country, visaType, permissionEnd, graduationDate, targetRole, blocker,
     service, score, FUNNEL_CONSENT_VERSION, data.marketingOptIn === true ? 1 : 0, ...utm, landingPage, createdAt, createdAt),
   ];
-  if (bookingMailAddress(env) && !crmBridgeOn(env) && screen.spamStatus !== 'spam') writes.push(queueContactAcknowledgement(env.DB, enquiryId, createdAt));
+  const receipt = await formReceipt(env, enquiryId, email, createdAt, screen.spamStatus);
+  if (receipt) writes.push(receipt);
   const alert = await crmAlertJob(env, 'fit-check', enquiryId, createdAt, screen.spamStatus);
   if (alert) writes.push(alert);
   await batch(env.DB, writes);

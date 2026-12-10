@@ -43,7 +43,7 @@ async function candidateRoute(request, env, url, user) {
   if (pathname === '/api/cv-versions' && method === 'GET') return json({ versions: await listTailoredCvs(DB, user.id) });
   if (pathname === '/api/report' && method === 'GET') return weeklyReport(DB, user.id, url.searchParams);
   if (pathname === '/api/support') {
-    if (method === 'POST') return saveSupport(request, DB, user);
+    if (method === 'POST') return saveSupport(request, DB, user, env);
     if (method === 'GET') return candidateSupportPage(DB, user.id, url.searchParams);
   }
   const supportReplies = pathname.match(/^\/api\/support\/([^/]+)\/replies$/);

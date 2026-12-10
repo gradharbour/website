@@ -192,9 +192,12 @@ async function publicContact(request, env, booking = false) {
     screen.spamStatus, screen.spamReasons, screen.source, screen.sourceDetail),
     stmt(env.DB, "DELETE FROM public_enquiries WHERE created_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-90 days')"),
   ];
-  if (bookingMailAddress(env) && !crmBridgeOn(env) && screen.spamStatus !== 'spam') {
-    writes.push(booking ? queueBookingEmail(env.DB, enquiryId, createdAt) : queueContactAcknowledgement(env.DB,enquiryId,createdAt));
-  }
+  // The customer's receipt (formReceipt, crm.mjs). Without the bridge, a session request keeps the booking-mail pair
+  // (the team's copy and the customer's), as before.
+  const receipt = booking && !crmBridgeOn(env)
+    ? (bookingMailAddress(env) && screen.spamStatus !== 'spam' ? await sessionRequestMail(env, enquiryId, createdAt) : null)
+    : await formReceipt(env, enquiryId, email, createdAt, screen.spamStatus);
+  if (receipt) writes.push(receipt);
   const alert = await crmAlertJob(env, booking ? 'session-request' : 'message', enquiryId, createdAt, screen.spamStatus);
   if (alert) writes.push(alert);
   await batch(env.DB, writes);

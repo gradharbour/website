@@ -208,3 +208,7 @@ function ensureCandidate(db, user) {
   return stmt(db, `INSERT INTO candidates(id, email, created_at) VALUES (?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET email = excluded.email WHERE candidates.email <> excluded.email`, user.id, user.email, now());
 }
+
+// A customer message that asks for a refund or raises a billing complaint: a founder decides (Operations support inbox,
+// the team's help-message alert, crm.mjs).
+const SUPPORT_REFUND_PATTERN = /\b(?:refunds?|complaint|charged|chargeback|cancel my plan)\b/i;

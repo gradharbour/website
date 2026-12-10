@@ -161,7 +161,7 @@ function accountEmailMessage(code,purpose) {
 // Resend first, from noreply@ the site's domain; the company Gmail when Resend is not set or refuses. The log line names
 // the reason only, never the address or the code. Workers fetch takes only redirect 'follow' or 'manual' ('error' throws
 // before anything is sent), so a redirect comes back as a 3xx answer here and counts as a refusal.
-async function accountEmailSend(settings,email,code,purpose) {
+async function accountEmailSend(settings,email,code,purpose,db=null) {
   if (settings.resendKey) {
     try {
       const response=await fetch(ACCOUNT_EMAIL_RESEND,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(6000),
@@ -173,6 +173,8 @@ async function accountEmailSend(settings,email,code,purpose) {
     } catch (error) {
       console.warn('Resend did not take a code email; the company Gmail sends it',
         {reason:error?.name==='TimeoutError' ? 'timeout' : String(error?.message||'error').slice(0,80)});
+      // Counted for Operations (Messages, "not emailed"), so a Resend problem is seen before the Gmail fallback runs out.
+      if (db) await crmCountHeld(db,'code_mail_resend_failed');
     }
   }
   const response=await fetch(settings.sender,{method:'POST',headers:{'content-type':'application/json'},redirect:'follow',
@@ -231,7 +233,7 @@ async function accountEmailStart(request,env,settings,purpose,asJson) {
       new Date(asked+ACCOUNT_EMAIL_MINUTES*60000).toISOString(),purpose,name,await accountPasswordHash(settings.passwordKey,password)),
   ]);
   try {
-    await accountEmailSend(settings,email,code,purpose);
+    await accountEmailSend(settings,email,code,purpose,env.DB);
   } catch (error) {
     await run(stmt(env.DB,'DELETE FROM account_email_codes WHERE token_hash=?',tokenHash));
     console.warn('Account code email failed',{reason:error?.name==='TimeoutError' ? 'timeout' : String(error?.message||'error').slice(0,80)});
