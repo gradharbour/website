@@ -250,6 +250,8 @@ const index = await page('index.html');
 const heroStart = index.indexOf('class="hero-copy');
 const hero = index.slice(heroStart, index.indexOf('</div>', index.indexOf('<div class="actions">', heroStart)));
 assert.equal([...hero.matchAll(/<a [^>]+>/g)].length, 2);
+// Akshay's QA, 10 Dec 2026: the made-up example numbers stay off the homepage.
+assert.doesNotMatch(index, /four applications|three roles to approve/i);
 // The sticky mobile button bar was removed on request (5 Dec 2026): each page keeps its own in-page buttons.
 for (const name of ['index.html', 'about.html', 'services.html', 'contact.html', 'privacy.html', '404.html']) assert.doesNotMatch(await page(name), /class="gh-sticky-cta"/, name);
 const bookPage = await page('book-call.html');
