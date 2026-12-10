@@ -1,0 +1,388 @@
+// Operations > Workflow (docs/superpowers/specs/2026-12-10-workflow-tab-design.md). Two parts:
+// 1. Steps: one light per major step from first enquiry to interview (GET /api/staff/workflow). The light is always a
+//    word as well as a colour: Moving, Slow, Stuck or Not measured.
+// 2. Knowledge library: what we tell customers (GET /api/staff/knowledge). Owners and admins edit drafts; only owners
+//    publish, archive, roll back and load the starter library. In this build nothing reads the library yet.
+// Built with DOM calls only (no HTML strings), so entry text always shows as text. The server checks every request.
+import { api, byId } from '/portal-shared.js';
+import { openSheet, clickable } from '/dash-detail.js';
+import { whenStaffReady, el, chip, say, when } from '/staff-crm-kit.js';
+
+const LIGHTS = { green: ['Moving', 'good'], amber: ['Slow', 'warn'], red: ['Stuck', 'bad'], grey: ['Not measured', 'muted'] };
+const KINDS = { faq: 'FAQ answer', fact: 'Fact', policy: 'Policy', service: 'Service', template: 'Reply template' };
+const TOPICS = [['services', 'Services'], ['booking', 'Booking a call'], ['how-it-works', 'How it works'], ['data', 'Data and privacy'],
+  ['refunds', 'Refunds and cancelling'], ['prices', 'Prices and quotes'], ['visa', 'Visa questions'], ['complaint', 'Complaints'],
+  ['account', 'Account'], ['greeting', 'Greeting'], ['other', 'Other']];
+const SURFACES = [['bot', 'WhatsApp replies'], ['bot-system', 'Bot system messages'], ['faq', 'FAQ page'], ['home', 'Home page'],
+  ['site', 'Other site pages'], ['llms', 'llms.txt'], ['templates', 'Reply templates'], ['agents', 'Agent notes']];
+// Which fields each kind uses. Hidden fields keep their saved value.
+const USES = { question: ['faq', 'policy'], legal_anchor: ['policy'], service_id: ['service'], channel: ['template'], subject: ['template'],
+  bot_mode: ['faq', 'fact', 'policy', 'service'], match: ['faq', 'fact', 'policy', 'service'] };
+
+const wf = { me: null, steps: null, loadedAt: 0, entries: [], library: 0, loaded: false };
+
+// ---------- Steps ----------
+function age(value) {
+  const ms = Date.now() - Date.parse(value || '');
+  if (!Number.isFinite(ms)) return '–';
+  const hours = Math.max(0, Math.floor(ms / 3600000));
+  if (hours < 1) return 'Under an hour';
+  if (hours < 48) return hours + (hours === 1 ? ' hour' : ' hours');
+  return Math.floor(hours / 24) + ' days';
+}
+
+function stepRow(step) {
+  const [word, tone] = LIGHTS[step.light] || LIGHTS.grey;
+  const failed = step.errors ? el('span', { class: 'crm-meta wf-failed', text: step.errors + ' failed' }) : null;
+  return el('tr', { 'data-light': step.light },
+    el('th', { scope: 'row', text: step.name }),
+    el('td', {}, chip(word, tone), failed),
+    el('td', { text: String(step.week ?? 0) }),
+    el('td', { text: String(step.waiting ?? 0) }),
+    el('td', { text: step.waiting ? age(step.oldestAt) : '–' }),
+    el('td', {}, el('a', { href: step.opens, text: 'Open', 'aria-label': 'Open ' + step.name })));
+}
+
+function paintSteps() {
+  const rows = byId('workflow-rows');
+  const steps = wf.steps?.steps || [];
+  rows.replaceChildren(...steps.map(stepRow));
+  const count = (light) => steps.filter((step) => step.light === light).length;
+  const parts = [[count('red'), 'stuck'], [count('amber'), 'slow'], [count('green'), 'moving'], [count('grey'), 'not measured']]
+    .filter(([n]) => n).map(([n, word]) => n + ' ' + word);
+  byId('workflow-counts').textContent = steps.length ? parts.join(', ') + '. Checked ' + when(wf.steps.at) + '.' : '';
+}
+
+async function loadSteps() {
+  const feedback = byId('workflow-feedback');
+  const refresh = byId('refresh-workflow');
+  refresh.disabled = true;
+  try {
+    wf.steps = await api('/api/staff/workflow');
+    wf.loadedAt = Date.now();
+    say(feedback, '');
+    paintSteps();
+  } catch (error) {
+    say(feedback, error.message, true);
+  } finally {
+    refresh.disabled = false;
+  }
+}
+
+// ---------- Knowledge library ----------
+const canPublish = () => Boolean(wf.me?.can.has('knowledge-publish'));
+const entryPath = (id, action = '') => '/api/staff/knowledge/' + encodeURIComponent(id) + (action ? '/' + action : '');
+
+function stateChip(entry) {
+  if (entry.state === 'archived') return chip('Archived', 'muted');
+  if (entry.state === 'published') return entry.has_changes ? chip('Changes waiting', 'warn') : chip('Published', 'good');
+  return chip('Draft', 'muted');
+}
+
+function matches(entry) {
+  const kind = byId('kb-kind').value;
+  const state = byId('kb-state').value;
+  const words = byId('kb-search').value.trim().toLowerCase();
+  if (kind && entry.kind !== kind) return false;
+  if (state === 'changes' && !(entry.state === 'published' && entry.has_changes)) return false;
+  if (state === 'problems' && !entry.problems.length) return false;
+  if (state && !['changes', 'problems'].includes(state) && entry.state !== state) return false;
+  return !words || [entry.id, entry.title, entry.question, entry.answer].some((text) => String(text || '').toLowerCase().includes(words));
+}
+
+function paintLibrary() {
+  const rows = byId('kb-rows');
+  const shown = wf.entries.filter(matches);
+  rows.replaceChildren(...(shown.length ? shown.map((entry) => clickable(el('tr', { 'data-id': entry.id },
+    el('th', { scope: 'row', text: entry.title }),
+    el('td', { text: KINDS[entry.kind] || entry.kind }),
+    el('td', {}, stateChip(entry)),
+    el('td', {}, entry.problems.length ? chip(entry.problems.length + ' to fix', 'bad', entry.problems.join(' · ')) : '–'),
+    el('td', { text: when(entry.updated_at) })), () => openEntry(entry.id), 'Open ' + entry.title))
+    : [el('tr', {}, el('td', { colspan: '5', class: 'empty', text: wf.entries.length ? 'No entries match these filters.' : 'The library is empty.' }))]));
+  const live = wf.entries.filter((entry) => entry.state === 'published').length;
+  byId('kb-counts').textContent = wf.entries.length
+    ? wf.entries.length + ' entries, ' + live + ' published. Library version ' + wf.library + '.' + (shown.length < wf.entries.length ? ' Showing ' + shown.length + '.' : '')
+    : '';
+  byId('kb-seed').hidden = !(canPublish() && wf.loaded && !wf.entries.length);
+}
+
+async function loadLibrary() {
+  const feedback = byId('kb-feedback');
+  try {
+    const data = await api('/api/staff/knowledge');
+    wf.entries = data.entries;
+    wf.library = data.library;
+    wf.loaded = true;
+    paintLibrary();
+  } catch (error) {
+    say(feedback, error.message, true);
+  }
+}
+
+function keep(entry) {
+  const index = wf.entries.findIndex((item) => item.id === entry.id);
+  if (index >= 0) wf.entries[index] = entry; else wf.entries.push(entry);
+  paintLibrary();
+}
+
+// Publish and roll back answer 422 with the list of problems; api() keeps only the message, so these read the body.
+async function send(path, data) {
+  let response;
+  try {
+    response = await fetch(path, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(data), signal: AbortSignal.timeout(20000) });
+  } catch { throw new Error('We couldn’t complete that request. Please try again.'); }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok && !Array.isArray(body.problems)) throw new Error(body.error || 'This request could not be completed.');
+  return { ok: response.ok, body };
+}
+
+const field = (label, input, key) => el('label', { 'data-field': key || null }, label, input);
+
+function selectFrom(name, choices, value) {
+  const input = el('select', { name }, choices.map(([key, label]) => el('option', { value: key, text: label })));
+  input.value = choices.some(([key]) => key === value) ? value : choices[0][0];
+  return input;
+}
+
+// "Fix these before publishing: Link not allowed: evil.example." The list also shows at the top of the sheet.
+const refused = (body) => body.problems.length ? body.error.replace(/\.$/, '') + ': ' + body.problems.join('; ') + '.' : body.error;
+
+function openEntry(id) {
+  const entry = wf.entries.find((item) => item.id === id);
+  if (entry) editor(entry);
+}
+
+function editor(start) {
+  let entry = start;
+  let dirty = false;
+  const owner = canPublish();
+  const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
+  const problemList = el('ul', { class: 'kb-problems', 'aria-label': 'To fix before publishing' });
+  const meta = el('p', { class: 'crm-meta' });
+
+  const id = el('input', { name: 'id', type: 'text', maxlength: '60', pattern: '[a-z0-9-]{2,60}', required: true, autocomplete: 'off', value: entry?.id || '' });
+  const kind = selectFrom('kind', Object.entries(KINDS), entry?.kind || byId('kb-kind').value || 'faq');
+  const topic = selectFrom('topic', TOPICS, entry?.topic || 'other');
+  const title = el('input', { name: 'title', type: 'text', maxlength: '120', required: true, value: entry?.title || '' });
+  const question = el('input', { name: 'question', type: 'text', maxlength: '300', value: entry?.question || '' });
+  const answer = el('textarea', { name: 'answer', rows: '7', maxlength: '4000' });
+  answer.value = entry?.answer || '';
+  const short = el('textarea', { name: 'short', rows: '2', maxlength: '400' });
+  short.value = entry?.short || '';
+  const legal = el('input', { name: 'legal_anchor', type: 'text', maxlength: '120', value: entry?.legal_anchor || '' });
+  const service = el('input', { name: 'service_id', type: 'text', maxlength: '40', value: entry?.service_id || '' });
+  const channel = selectFrom('channel', [['email', 'Email'], ['whatsapp', 'WhatsApp']], entry?.channel || 'email');
+  const subject = el('input', { name: 'subject', type: 'text', maxlength: '200', value: entry?.subject || '' });
+  const botMode = selectFrom('bot_mode', [['answer', 'Answer it'], ['handoff', 'Hand it to a person']], entry?.bot_mode || 'answer');
+  const match = el('input', { name: 'match', type: 'text', maxlength: '400', value: entry?.match || '' });
+  const chosen = new Set(entry?.surfaces || []);
+  const surfaces = el('fieldset', { class: 'kb-surfaces' }, el('legend', { text: 'Where it is meant to show' }),
+    SURFACES.map(([key, label]) => el('label', {}, el('input', { type: 'checkbox', name: 'surface', value: key, checked: chosen.has(key) }), label)));
+  const tick = el('input', { type: 'checkbox', name: 'checkedTerms' });
+  const tickRow = el('label', { class: 'kb-tick' }, tick, 'I checked this against the Terms');
+
+  const save = el('button', { type: 'submit', class: 'button primary', text: 'Save draft' });
+  const publish = owner ? el('button', { type: 'button', class: 'button secondary', text: 'Publish' }) : null;
+  const archive = owner ? el('button', { type: 'button', class: 'button secondary', text: 'Archive' }) : null;
+  const historyButton = el('button', { type: 'button', class: 'button secondary', text: 'History' });
+  const history = el('ul', { class: 'kb-history', hidden: true, 'aria-label': 'Versions' });
+  const live = el('details', { class: 'kb-live' });
+
+  const form = el('form', { class: 'portal-form kb-form', novalidate: true },
+    field('Id (lowercase letters, digits and dashes)', id, 'id'),
+    field('Kind', kind), field('Topic', topic), field('Title', title),
+    field('Question a customer asks', question, 'question'), field('Answer', answer),
+    el('p', { class: 'crm-meta', text: 'Placeholders are filled in for every reader: {booking_link}, {fit_check_link}, {company_email}, {site}, {call_minutes}, '
+      + '{booking_hours}, {whatsapp_link}, {reply_time}, {support_hours}, {retention_days}. Templates may also use {first_name}.' }),
+    field('Short form (for small spaces)', short), field('Legal page it follows (for example /refunds)', legal, 'legal_anchor'),
+    field('Service id (for example cv-rewrite)', service, 'service_id'), field('Channel', channel, 'channel'), field('Email subject', subject, 'subject'),
+    field('On WhatsApp', botMode, 'bot_mode'), field('Words that bring this answer up', match, 'match'), surfaces,
+    owner ? tickRow : null,
+    el('div', { class: 'portal-actions' }, save, publish, archive, historyButton),
+    owner ? null : el('p', { class: 'crm-meta', text: 'An owner checks and publishes each entry.' }),
+    feedback);
+
+  const showFields = () => {
+    for (const [key, kinds] of Object.entries(USES)) {
+      const wrap = form.querySelector('[data-field="' + key + '"]');
+      if (wrap) wrap.hidden = !kinds.includes(kind.value);
+    }
+    tickRow.hidden = kind.value !== 'policy';
+    form.querySelector('[data-field="id"]').hidden = Boolean(entry);
+  };
+
+  const showEntry = (problems) => {
+    const list = problems || entry?.problems || [];
+    problemList.replaceChildren(...list.map((text) => el('li', { text })));
+    problemList.hidden = !list.length;
+    meta.textContent = entry
+      ? [KINDS[entry.kind], entry.state === 'published' ? (entry.has_changes ? 'published, with changes waiting' : 'published') : entry.state,
+        'version ' + entry.version, 'updated ' + when(entry.updated_at) + (entry.updated_by ? ' by ' + entry.updated_by : '')].join(' · ')
+      : 'A new entry is saved as a draft.';
+    if (entry?.published) {
+      live.replaceChildren(el('summary', { text: 'Live version (published ' + when(entry.published_at) + ')' }),
+        el('p', { class: 'kb-live-text', text: entry.published.answer || '' }));
+      live.hidden = false;
+    } else {
+      live.hidden = true;
+    }
+    if (archive) archive.hidden = !entry || entry.state === 'archived';
+    historyButton.hidden = !entry;
+  };
+
+  const collect = () => ({
+    version: entry ? entry.version : 0, kind: kind.value, topic: topic.value, title: title.value, question: question.value, answer: answer.value,
+    short: short.value, legal_anchor: legal.value, service_id: service.value, channel: kind.value === 'template' ? channel.value : null,
+    subject: subject.value, bot_mode: botMode.value, match: match.value, sort: entry?.sort ?? (wf.entries.length + 1) * 10, also_on: entry?.also_on || [],
+    surfaces: [...surfaces.querySelectorAll('input:checked')].map((box) => box.value),
+  });
+
+  const busy = (on) => { for (const button of [save, publish, archive, historyButton]) if (button) button.disabled = on; };
+
+  const saveDraft = async () => {
+    const key = entry ? entry.id : id.value.trim();
+    if (!entry && !/^[a-z0-9-]{2,60}$/.test(key)) throw new Error('Use 2 to 60 lowercase letters, digits or dashes for the id.');
+    const result = await api(entryPath(key), { method: 'PUT', data: collect() });
+    entry = result.entry;
+    dirty = false;
+    keep(entry);
+    document.getElementById('d-sheet-title').textContent = entry.title;
+    showFields();
+    showEntry();
+  };
+
+  // Buttons are disabled while a request runs, which drops keyboard focus; it comes back to the same button, or to the
+  // status line when that button was redrawn (Roll back) or hidden (Archive), so Escape and Tab keep working in the sheet.
+  const act = async (work) => {
+    const from = document.activeElement;
+    busy(true);
+    say(feedback, '');
+    try { await work(); } catch (error) { say(feedback, error.message, true); } finally {
+      busy(false);
+      const sheet = form.closest('.d-sheet');
+      if (sheet && !sheet.contains(document.activeElement)) (from?.isConnected && sheet.contains(from) && from.offsetParent !== null ? from : feedback.hidden ? save : feedback).focus();
+    }
+  };
+
+  form.addEventListener('input', () => { dirty = true; });
+  kind.addEventListener('change', showFields);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    act(async () => { await saveDraft(); say(feedback, 'Draft saved.'); });
+  });
+  publish?.addEventListener('click', () => act(async () => {
+    if (!entry || dirty) await saveDraft();
+    const { ok, body } = await send(entryPath(entry.id, 'publish'), { version: entry.version, checkedTerms: tick.checked });
+    if (!ok) {
+      showEntry(body.problems);
+      say(feedback, refused(body), true);
+      return;
+    }
+    entry = body.entry;
+    tick.checked = false;
+    keep(entry);
+    showEntry();
+    if (!history.hidden) await showHistory();
+    say(feedback, 'Published.');
+    loadLibrary();
+  }));
+  archive?.addEventListener('click', () => act(async () => {
+    if (!window.confirm('Archive "' + entry.title + '"? It stops being used until an owner publishes it again.')) return;
+    const result = await api(entryPath(entry.id, 'archive'), { method: 'POST', data: { version: entry.version } });
+    entry = result.entry;
+    keep(entry);
+    showEntry();
+    if (!history.hidden) await showHistory();
+    say(feedback, 'Archived.');
+    loadLibrary();
+  }));
+
+  const rollBack = (to) => act(async () => {
+    if (dirty && !window.confirm('Roll back and lose the changes you have not saved?')) return;
+    const { ok, body } = await send(entryPath(entry.id, 'rollback'), { version: entry.version, to, checkedTerms: tick.checked });
+    if (!ok) {
+      showEntry(body.problems);
+      say(feedback, refused(body), true);
+      return;
+    }
+    entry = body.entry;
+    dirty = false;
+    sheetValues(entry);
+    keep(entry);
+    showEntry();
+    await showHistory();
+    say(feedback, 'Rolled back to version ' + to + '.');
+    loadLibrary();
+  });
+
+  const showHistory = async () => {
+    const { versions } = await api(entryPath(entry.id, 'history'));
+    const names = { publish: 'Published', archive: 'Archived', rollback: 'Rolled back' };
+    history.replaceChildren(...(versions.length ? versions.map((row, index) => el('li', {},
+      el('span', { text: names[row.action] + ' · version ' + row.version + ' · ' + when(row.at) + ' by ' + row.actor + (row.note ? ' · ' + row.note : '') }),
+      owner && index > 0 && row.action !== 'archive'
+        ? el('button', { type: 'button', class: 'button secondary compact', text: 'Roll back to this', onclick: () => rollBack(row.version) }) : null))
+      : [el('li', { class: 'empty', text: 'Not published yet.' })]));
+    history.hidden = false;
+  };
+  historyButton.addEventListener('click', () => act(showHistory));
+
+  // After a roll back the form shows the restored text.
+  const sheetValues = (item) => {
+    kind.value = item.kind; topic.value = item.topic; title.value = item.title || ''; question.value = item.question || '';
+    answer.value = item.answer || ''; short.value = item.short || ''; legal.value = item.legal_anchor || ''; service.value = item.service_id || '';
+    channel.value = item.channel || 'email'; subject.value = item.subject || ''; botMode.value = item.bot_mode || 'answer'; match.value = item.match || '';
+    const on = new Set(item.surfaces || []);
+    for (const box of surfaces.querySelectorAll('input')) box.checked = on.has(box.value);
+    showFields();
+  };
+
+  // The list is redrawn after each change, so closing the sheet returns focus to this entry's new row.
+  const closed = () => setTimeout(() => {
+    const now = document.activeElement;
+    if (now && now !== document.body && now.isConnected && !form.closest('.d-sheet')?.contains(now)) return; // focus already went somewhere
+    const row = entry && [...byId('kb-rows').children].find((item) => item.dataset.id === entry.id);
+    (row || byId('kb-new')).focus();
+  });
+  openSheet({ kicker: entry ? KINDS[entry.kind] : 'Knowledge library', title: entry ? entry.title : 'New entry', body: [meta, problemList, live, form, history], closed });
+  showFields();
+  showEntry();
+  (entry ? title : id).focus();
+}
+
+function startLibrary() {
+  for (const input of ['kb-kind', 'kb-state']) byId(input).addEventListener('change', paintLibrary);
+  byId('kb-search').addEventListener('input', paintLibrary);
+  byId('kb-filters').addEventListener('submit', (event) => event.preventDefault());
+  byId('kb-refresh').addEventListener('click', () => { say(byId('kb-feedback'), ''); loadLibrary(); });
+  byId('kb-new').addEventListener('click', () => editor(null));
+  const seed = byId('kb-seed');
+  seed.addEventListener('click', async () => {
+    seed.disabled = true;
+    try {
+      const { added } = await api('/api/staff/knowledge/seed', { method: 'POST', data: {} });
+      say(byId('kb-feedback'), added ? 'Added ' + added + ' entries as drafts. Check each one, then publish it.' : 'The starter library was already loaded.');
+      await loadLibrary();
+    } catch (error) {
+      say(byId('kb-feedback'), error.message, true);
+    } finally {
+      seed.disabled = false;
+    }
+  });
+  loadLibrary();
+}
+
+whenStaffReady((session) => {
+  wf.me = session;
+  if (!session.can.has('workflow')) return;
+  const view = byId('workflow');
+  byId('refresh-workflow').addEventListener('click', loadSteps);
+  loadSteps();
+  // Opening the tab again refreshes the lights when they are more than a minute old.
+  new MutationObserver(() => {
+    if (view.classList.contains('is-active') && Date.now() - wf.loadedAt > 60000) loadSteps();
+  }).observe(view, { attributes: true, attributeFilter: ['class'] });
+  if (session.can.has('knowledge')) startLibrary();
+});
