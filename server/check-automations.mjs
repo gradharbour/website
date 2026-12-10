@@ -17,18 +17,24 @@ class Statement {
     const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
     return new Statement(query, indexed.length ? indexed : args);
   }
-  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  first() { if (!inBatch) dbCalls += 1; return sql.prepare(this.query).get(...this.args) || null; }
   all() {
+    if (!inBatch) dbCalls += 1;
     const prepared = sql.prepare(this.query);
     if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
     return { success: true, results: [], meta: prepared.run(...this.args) };
   }
   run() { return this.all(); }
 }
+let dbCalls = 0;
+let inBatch = false;
 const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  dbCalls += 1;
+  inBatch = true;
   sql.exec('BEGIN');
   try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
   catch (error) { sql.exec('ROLLBACK'); throw error; }
+  finally { inBatch = false; }
 } };
 const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example' };
 const origin = 'https://gradharbour.example';
@@ -143,10 +149,16 @@ globalThis.fetch = async (input, init = {}) => {
   return (answers.get(url) || (() => new Response('{}', { status: 200 })))(init);
 };
 const sent = (url) => calls.filter((item) => item.url === url);
+// Workers Free allows 50 subrequests (D1 calls and fetches) per invocation: every tick must stay within them.
+const TICK_LIMIT = 50;
+let lastTickCost = 0;
 async function tick(cron = '*/5 * * * *') {
   const waits = [];
+  const [d1Before, fetchBefore] = [dbCalls, calls.length];
   await worker.scheduled({ cron }, env, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
+  lastTickCost = dbCalls - d1Before + calls.length - fetchBefore;
+  assert(lastTickCost <= TICK_LIMIT, 'one tick made ' + lastTickCost + ' D1 calls and fetches; Workers Free allows ' + TICK_LIMIT);
 }
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const later = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -232,19 +244,41 @@ await Promise.all([tick(), tick()]);
 assert.equal(sent(hookUrl2).length - before, 1, 'one delivery for two overlapping ticks');
 answers.delete(hookUrl2);
 
-// F. A burst is spread over ticks: 25 runs a tick, each event once.
+// F. A burst is spread over ticks within the per-invocation limit: each event runs once, none is lost.
 await later();
 const burstAt = Date.now();
 for (let i = 0; i < 60; i += 1) enquiry.run('b' + String(i).padStart(2, '0'), new Date(burstAt + i).toISOString());
 const done = () => sql.prepare("SELECT COUNT(*) AS n FROM automation_runs WHERE rule_id = ? AND event_id LIKE 'enquiry.created:b%' AND status = 'ok'").get(hookR.id).n;
-await tick();
-assert.equal(done(), 25);
-await tick();
-assert.equal(done(), 50);
-await tick();
-assert.equal(done(), 60);
+const burstSent = sent(hookUrl2).length;
+let burstTicks = 0;
+for (let last = -1; done() < 60 && burstTicks < 20; burstTicks += 1) {
+  await tick();
+  assert(done() > last, 'every tick makes progress');
+  last = done();
+}
+assert.equal(done(), 60, 'all 60 ran');
+assert(burstTicks >= 2 && burstTicks <= 10, 'spread over ' + burstTicks + ' ticks');
+assert.equal(sent(hookUrl2).length - burstSent, 60, 'each event delivered once');
 assert.equal(sql.prepare("SELECT COUNT(DISTINCT event_id) AS n FROM automation_runs WHERE event_id LIKE 'enquiry.created:b%'").get().n, 60);
 hookR = await edit(hookR, { enabled: false });
+
+// F2. Every event type with a rule at once: the scan also stays within the limit, and every type is read within a few ticks.
+const everyType = [];
+for (const [event, spec] of Object.entries((await list()).events)) {
+  everyType.push((await create({ name: 'Every ' + event, step: spec.step === '*' ? 'enquiries' : spec.step, event, action: 'task', config: { title: 'Every {id}', assignee: 'owner@example.com' }, enabled: true })).rule);
+}
+for (let i = 0; i < 6; i += 1) await tick();
+const unread = Object.keys((await list()).events).filter((event) => event !== 'step.stuck' && event !== 'scrape.finished'
+  && !sql.prepare('SELECT 1 FROM automation_state WHERE key = ?').get('cursor:' + event));
+assert.deepEqual(unread, [], 'every event type got its cursor');
+// With every cursor set, a scan reads only some types a tick; the types read last still come round within a few ticks.
+await later();
+const lateAt = new Date().toISOString();
+sql.prepare("INSERT INTO crm_jobs (id, kind, topic, ref_id, dedupe, not_before, created_at, attempts, error, done_at) VALUES ('j-every', 'mail', 'form-alert', 'x', 'd-every', ?1, ?1, 5, 'bridge answered 500', ?1)").run(lateAt);
+for (let i = 0; i < 6; i += 1) await tick();
+const ranFor = (event, id) => sql.prepare('SELECT COUNT(*) AS n FROM automation_runs WHERE rule_id = ? AND event_id = ?').get(everyType.find((rule) => rule.event === event).id, event + ':' + id).n;
+assert.equal(ranFor('mail.failed', 'j-every'), 1, 'a type read late in the order is still read');
+for (const rule of everyType) await edit(rule, { enabled: false });
 
 // G. Email goes through Resend to team members only; without Resend the run fails.
 sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c-s', 'customer.s@example.com', ?)").run(minutesAgo(10));
@@ -307,7 +341,50 @@ sql.prepare("UPDATE automation_runs SET status = 'ok', done_at = created_at WHER
 sql.prepare("UPDATE automation_state SET value = '2000-01-01' WHERE key = 'cleanup_day'").run();
 await tick();
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_runs WHERE id = 'q-old'").get().n, 0);
-console.log('Passed: automation engine (no backfill, test mode, signed webhooks without personal data, redirects retried then failed, rule as it is now, overlapping ticks, 25 a tick, staff-only Resend email, step.stuck once, final mail failures only, run test, cron split, 90-day clean-up).');
+// M. An application recorded hours after it was sent (the engine dates it by when it was sent) still fires application.sent.
+const appR = (await create({ name: 'Sent', step: 'applications', event: 'application.sent', action: 'task', config: { title: 'Sent {id}', assignee: 'owner@example.com' }, enabled: true })).rule;
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c-a', 'customer.a@example.com', ?)").run(minutesAgo(600));
+const match = sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?, 'c-a', 'Co', 'Role', 'Dublin', 'https://jobs.example.org/1', '', 'approved', ?, ?)");
+const application = sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES (?, ?, 'submitted', '', '', ?, ?)");
+await tick();
+await later();
+match.run('m-new', minutesAgo(30), minutesAgo(30));
+application.run('a-new', 'm-new', new Date().toISOString(), new Date().toISOString());
+await tick();
+await later();
+match.run('m-late', minutesAgo(300), minutesAgo(300));
+application.run('a-late', 'm-late', minutesAgo(180), new Date().toISOString());
+await tick();
+assert.deepEqual(runsOf(appR.id).map((run) => run.event_id).sort(), ['application.sent:a-late', 'application.sent:a-new'], 'the late-recorded application fires');
+await edit(appR, { enabled: false });
+
+// N. A task rule whose assignee has left the team fails and makes no task.
+let leftR = (await create({ name: 'Left', step: 'support', event: 'support.created', action: 'task', config: { title: 'Q {id}', assignee: 'mate@example.com' }, enabled: true })).rule;
+leftR = await edit(leftR, { test: false });
+await call('/api/staff/access', { method: 'PUT', data: { email: 'mate@example.com', role: 'admin', enabled: false } });
+await tick();
+await later();
+support.run('s-left', new Date().toISOString());
+await tick();
+assert.deepEqual(runsOf(leftR.id).map((run) => [run.status, run.note]), [['failed', 'Assignee is no longer on the team']]);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE assignee_email = 'mate@example.com' AND title = 'Q s-left'").get().n, 0);
+await call('/api/staff/access', { method: 'PUT', data: { email: 'mate@example.com', role: 'admin', enabled: true } });
+await edit(leftR, { enabled: false });
+
+// O. A task made for a failed email queues no assignment email, so a broken mail bridge cannot feed itself.
+env.GRADHARBOUR_BRIDGE_KEY = 'b'.repeat(40);
+let loopR = await edit(failedR, { config: { title: 'Mail {id} failed', assignee: 'mate@example.com' }, test: false });
+await tick();
+await later();
+const loopAt = new Date().toISOString();
+job.run('j-loop', 'd-loop', loopAt, loopAt, loopAt);
+await tick();
+const loopTask = sql.prepare("SELECT id FROM staff_tasks WHERE title = 'Mail j-loop failed'").get();
+assert(loopTask, 'the task is made');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM crm_jobs WHERE topic = 'task-assigned' AND ref_id = ?").get(loopTask.id).n, 0);
+loopR = await edit(loopR, { enabled: false });
+delete env.GRADHARBOUR_BRIDGE_KEY;
+console.log('Passed: automation engine (no backfill, test mode, signed webhooks without personal data, redirects retried then failed, rule as it is now, overlapping ticks, bursts within 50 calls a tick, every event type read, staff-only Resend email, step.stuck once, final mail failures only, run test, cron split, 90-day clean-up, late-recorded applications, assignee left, no mail loop).');
 
 // Part 3: keys for outside tools (spec 5.6). Owners make keys; a key is shown once and stored as SHA-256 only.
 const { createHash } = await import('node:crypto');

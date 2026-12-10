@@ -203,6 +203,36 @@ const AUTOMATION_PER_TICK = 25;
 const AUTOMATION_LEASE_MS = 120000;
 const AUTOMATION_KEEP_DAYS = 90;
 const AUTOMATION_ACTOR = Object.freeze({ id: 'automation', email: 'automation' });
+// Workers Free allows 50 subrequests (D1 calls and fetches) per invocation. A tick counts its own and starts no more work
+// than fits in 45: the scan stops reading event types at 20, and each run is budgeted at its worst case (a task: team read,
+// settings read, write batch, result write). What does not fit waits for the next tick.
+const AUTOMATION_TICK_CALLS = 45;
+const AUTOMATION_SCAN_CALLS = 20;
+const AUTOMATION_RUN_CALLS = 4;
+
+// Wraps env.DB for one tick so every D1 call (a batch counts once) adds to meter.used; fetches are added by the runner.
+function automationMeter(env) {
+  const meter = { used: 0 };
+  const real = new WeakMap();
+  const wrap = (statement) => {
+    const proxy = new Proxy(statement, {
+      get(target, name) {
+        if (name === 'bind') return (...args) => wrap(target.bind(...args));
+        if (name === 'first' || name === 'all' || name === 'run' || name === 'raw') return (...args) => { meter.used += 1; return target[name](...args); };
+        const value = Reflect.get(target, name);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    real.set(proxy, statement);
+    return proxy;
+  };
+  const db = env.DB;
+  meter.env = Object.create(env, { DB: { value: {
+    prepare: (query) => wrap(db.prepare(query)),
+    batch: (list) => { meter.used += 1; return db.batch(list.map((item) => real.get(item) || item)); },
+  } } });
+  return meter;
+}
 
 // Where each event comes from: the tables it needs and one query returning id, ts (the time it happened), candidate and the
 // filter fields, oldest first, from the cursor (?1). Ids and categories only: never names, emails, messages or files.
@@ -222,8 +252,10 @@ const AUTOMATION_SOURCES = {
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
   'match.approved': [['matches'], `SELECT id, decided_at AS ts, candidate_id AS candidate FROM matches
     WHERE decision = 'approved' AND decided_at >= ?1 ORDER BY decided_at, id LIMIT 100`],
-  'application.sent': [['applications', 'matches'], `SELECT a.id, a.created_at AS ts, m.candidate_id AS candidate FROM applications a
-    JOIN matches m ON m.id = a.match_id WHERE a.created_at >= ?1 ORDER BY a.created_at, a.id LIMIT 100`],
+  // The engine dates an application by when it was sent, often hours before the row is written, so the cursor follows
+  // updated_at (written with the row). A later status change reads it again; the one-run-per-rule-and-event index drops it.
+  'application.sent': [['applications', 'matches'], `SELECT a.id, a.updated_at AS ts, m.candidate_id AS candidate FROM applications a
+    JOIN matches m ON m.id = a.match_id WHERE a.updated_at >= ?1 ORDER BY a.updated_at, a.id LIMIT 100`],
   'reply.received': [['application_updates'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM application_updates
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
   'support.created': [['support_messages'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM support_messages
@@ -284,34 +316,46 @@ async function automationStuck(env, at, writes) {
 const automationMatches = (rule, event) => rule.event === event.type && rule.step === event.step
   && (!rule.filterField || String(event.data[rule.filterField] ?? '') === rule.filterValue);
 
+// A run made with a lease (Run test) is claimed at once, so its first attempt is already counted.
 function automationQueue(db, rule, event, at, extra = {}) {
   const { candidate, ...stored } = event;
   return stmt(db, `INSERT INTO automation_runs (id, rule_id, event_id, event_json, candidate_id, status, attempts, next_at, lease_until, test, created_at)
-    SELECT ?1, ?2, ?3, ?4, ?5, 'queued', 0, ?6, ?7, ?8, ?6
+    SELECT ?1, ?2, ?3, ?4, ?5, 'queued', CASE WHEN ?7 IS NULL THEN 0 ELSE 1 END, ?6, ?7, ?8, ?6
     WHERE ?5 IS NULL OR EXISTS (SELECT 1 FROM candidates WHERE id = ?5)
     ON CONFLICT(rule_id, event_id) DO NOTHING`,
   extra.runId || crypto.randomUUID(), rule.id, event.id, JSON.stringify(stored), candidate, at, extra.leaseUntil || null, rule.test ? 1 : 0);
 }
 
 // Queues one run per new event and matching enabled rule, then moves each cursor to the newest event seen. Two scans at
-// once queue nothing twice (one run per rule and event) and never move a cursor back.
-async function automationScan(env, at) {
+// once queue nothing twice (one run per rule and event) and never move a cursor back. Within the tick's budget (meter) it
+// reads event types from where the last scan stopped (scan_next), so a type left out now is read in a later tick.
+async function automationScan(env, at, meter = { used: 0 }) {
   const rules = (await all(stmt(env.DB, 'SELECT * FROM automation_rules WHERE enabled = 1'))).map(automationRuleOut);
   if (!rules.length) return 0;
   const tables = new Set((await all(stmt(env.DB, "SELECT name FROM sqlite_master WHERE type = 'table'"))).map((row) => row.name));
   const writes = [];
   const events = [];
-  for (const type of new Set(rules.map((rule) => rule.event))) {
+  const listened = new Set(rules.map((rule) => rule.event));
+  const types = Object.keys(AUTOMATION_EVENTS).filter((type) => listened.has(type));
+  const state = new Map((await all(stmt(env.DB, "SELECT key, value FROM automation_state WHERE key LIKE 'cursor:%' OR key = 'scan_next'")))
+    .map((row) => [row.key, row.value]));
+  // Start where the last scan stopped, so every type is read within a few ticks however many there are.
+  const first = Math.max(0, types.indexOf(state.get('scan_next')));
+  let read = 0;
+  for (const type of [...types.slice(first), ...types.slice(0, first)]) {
+    if (read && (meter.used >= AUTOMATION_SCAN_CALLS || events.length >= 100)) break;
+    read += 1;
     if (type === 'step.stuck') { events.push(...await automationStuck(env, at, writes)); continue; }
     if (!AUTOMATION_SOURCES[type][0].every((name) => tables.has(name))) continue;
     const key = 'cursor:' + type;
-    const cursor = (await stmt(env.DB, 'SELECT value FROM automation_state WHERE key = ?', key).first())?.value;
+    const cursor = state.get(key);
     if (!cursor) { writes.push(automationStateSet(env.DB, key, at, at, true)); continue; }
     const rows = await automationSourceRows(env, type, cursor);
     events.push(...rows.map((row) => automationEvent(env, type, AUTOMATION_EVENTS[type].step, row, at)));
     const newest = rows.reduce((latest, row) => (row.ts > latest ? row.ts : latest), cursor);
     if (newest > cursor) writes.push(automationStateSet(env.DB, key, newest, at, true));
   }
+  writes.push(automationStateSet(env.DB, 'scan_next', types[(first + read) % types.length], at));
   const queued = events.flatMap((event) => rules.filter((rule) => automationMatches(rule, event)).map((rule) => automationQueue(env.DB, rule, event, at)));
   let count = 0;
   const statements = [...queued, ...writes];
@@ -328,6 +372,7 @@ const automationFill = (text, event) => String(text).replace(/\{(event|step|id)\
 async function automationTask(env, rule, event, at) {
   const assignee = event.test ? ownerEmails(env)[0] : rule.config.assignee;
   if (!assignee) return { ok: false, final: true, note: 'Task needs an owner email (GRADHARBOUR_OWNER_EMAIL).' };
+  if (!(await crmTeam(env)).some((person) => person.email === assignee)) return { ok: false, final: true, note: 'Assignee is no longer on the team' };
   const dueDays = Number.isInteger(rule.config.dueDays) ? rule.config.dueDays : 1;
   const task = { id: crypto.randomUUID(), title: ((event.test ? '[Test] ' : '') + automationFill(rule.config.title, event)).slice(0, 200),
     status: 'todo', priority: 'normal', assignee, dueOn: automationLater(at, dueDays * 86400000).slice(0, 10) };
@@ -337,7 +382,8 @@ async function automationTask(env, rule, event, at) {
       checklist, position, created_by, created_at, updated_at, done_at) VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, '[]', ?8, 'automation', ?9, ?9, NULL)`,
     task.id, task.title, notes.slice(0, 2000), task.status, task.priority, task.assignee, task.dueOn, Date.now(), at),
     trackActivity(env.DB, 'system', { ...AUTOMATION_ACTOR }, 'Automation: created task', task.id, at),
-    ...await crmTaskMailJob(env, task, AUTOMATION_ACTOR, at),
+    // An email about a failed email would fail too while mail is down, and fire mail.failed again.
+    ...(event.type === 'mail.failed' ? [] : await crmTaskMailJob(env, task, AUTOMATION_ACTOR, at)),
   ]);
   return { ok: true, note: 'Task created' + (event.test ? ' for the owner (test mode)' : '') };
 }
@@ -380,12 +426,11 @@ async function automationWebhook(env, rule, event, deliveryId) {
   return { ok: response.status >= 200 && response.status < 300, note: 'Webhook answered ' + response.status };
 }
 
-// Runs one claimed run with its rule as it is now. A failure is tried again after 5, 15, 60 and 360 minutes and fails for
-// good after the fifth attempt; a missing setting fails at once. A test run gets one attempt.
-async function automationRunOne(env, id, at) {
-  const run = await stmt(env.DB, 'SELECT * FROM automation_runs WHERE id = ?', id).first();
-  if (!run) return null;
-  const row = await stmt(env.DB, 'SELECT * FROM automation_rules WHERE id = ?', run.rule_id).first();
+// Runs one claimed run (its attempt already counted by the claim) with its rule as it is now (row; null when deleted). A
+// failure is tried again after 5, 15, 60 and 360 minutes and fails for good after the fifth attempt; a missing setting fails
+// at once. A test run gets one attempt. Counting the attempt at the claim means a tick that stops after the action but
+// before this write repeats the action at most until the fifth attempt, never forever.
+async function automationRunOne(env, run, row, at, meter = { used: 0 }) {
   let event = null;
   try { event = JSON.parse(run.event_json); } catch { event = null; }
   const trial = String(run.event_id).startsWith('test:');
@@ -396,6 +441,7 @@ async function automationRunOne(env, id, at) {
   const rule = row ? automationRuleOut(row) : null;
   const sent = event && rule ? { ...event, test: event.test === true || rule.test } : event;
   if (!result) {
+    if (rule.action !== 'task') meter.used += 1;
     try {
       result = rule.action === 'task' ? await automationTask(env, rule, sent, at)
         : rule.action === 'email' ? await automationEmail(env, rule, sent) : await automationWebhook(env, rule, sent, run.id);
@@ -403,36 +449,41 @@ async function automationRunOne(env, id, at) {
       result = { ok: false, note: 'The action stopped: ' + String(error?.name || 'Error').slice(0, 60) };
     }
   }
-  const attempts = run.attempts + 1;
+  const attempts = Math.max(1, run.attempts);
   const done = result.ok || result.final || trial || attempts >= AUTOMATION_ATTEMPTS;
   const status = result.ok ? 'ok' : done ? 'failed' : 'queued';
   const nextAt = done ? run.next_at : automationLater(at, AUTOMATION_BACKOFF_MINUTES[attempts - 1] * 60000);
   await stmt(env.DB, `UPDATE automation_runs SET status = ?1, attempts = ?2, next_at = ?3, note = ?4, test = ?5, done_at = ?6, lease_until = NULL
-    WHERE id = ?7`, status, attempts, nextAt, String(result.note || '').slice(0, 300), sent?.test ? 1 : run.test, done ? at : null, id).run();
+    WHERE id = ?7`, status, attempts, nextAt, String(result.note || '').slice(0, 300), sent?.test ? 1 : run.test, done ? at : null, run.id).run();
   return status;
 }
 
-// Claims up to 25 due runs one by one: a claim another tick holds (its lease is live) is skipped, so no action runs twice.
-async function automationRunDue(env, at) {
-  const due = await all(stmt(env.DB, `SELECT id FROM automation_runs WHERE status = 'queued' AND next_at <= ?1
-    AND (lease_until IS NULL OR lease_until < ?1) ORDER BY next_at, created_at, id LIMIT ?2`, at, AUTOMATION_PER_TICK));
-  let handled = 0;
-  for (const { id } of due) {
-    const claimAt = now();
-    const claim = await stmt(env.DB, `UPDATE automation_runs SET lease_until = ?1 WHERE id = ?2 AND status = 'queued'
-      AND (lease_until IS NULL OR lease_until < ?3)`, automationLater(claimAt, AUTOMATION_LEASE_MS), id, claimAt).run();
-    if (!(claim?.meta?.changes > 0)) continue;
-    handled += 1;
-    await automationRunOne(env, id, claimAt);
-  }
-  return handled;
+// Claims as many due runs as the tick's budget allows (at most 25) in one statement, which also counts their attempt: a
+// claim another tick holds (its lease is live) is skipped, so no action runs twice. Then loads their rules in one read.
+async function automationRunDue(env, at, meter = { used: 0 }) {
+  const room = Math.min(AUTOMATION_PER_TICK, Math.floor((AUTOMATION_TICK_CALLS - meter.used - 4) / AUTOMATION_RUN_CALLS));
+  if (room < 1) return 0;
+  const claimAt = now();
+  const claimed = (await all(stmt(env.DB, `UPDATE automation_runs SET lease_until = ?1, attempts = attempts + 1
+    WHERE id IN (SELECT id FROM automation_runs WHERE status = 'queued' AND next_at <= ?2 AND (lease_until IS NULL OR lease_until < ?3)
+      ORDER BY next_at, created_at, id LIMIT ?4)
+    AND status = 'queued' AND (lease_until IS NULL OR lease_until < ?3) RETURNING *`,
+  automationLater(claimAt, AUTOMATION_LEASE_MS), at, claimAt, room)))
+    .sort((a, b) => (a.next_at + a.created_at + a.id < b.next_at + b.created_at + b.id ? -1 : 1));
+  if (!claimed.length) return 0;
+  const rules = new Map((await all(stmt(env.DB, 'SELECT * FROM automation_rules WHERE id IN (SELECT value FROM json_each(?1))',
+    JSON.stringify([...new Set(claimed.map((run) => run.rule_id))])))).map((row) => [row.id, row]));
+  for (const run of claimed) await automationRunOne(env, run, rules.get(run.rule_id) || null, claimAt, meter);
+  return claimed.length;
 }
 
-// The 5-minute cron. Once a day it also clears finished runs older than 90 days.
+// The 5-minute cron, within the Free plan's 50 calls (automationMeter). Once a day it also clears finished runs older than
+// 90 days.
 async function automationTick(env) {
   const at = now();
-  try { await automationScan(env, at); } catch (error) { console.error('Automation scan failed:', error?.name || 'Error'); }
-  await automationRunDue(env, at);
+  const meter = automationMeter(env);
+  try { await automationScan(meter.env, at, meter); } catch (error) { console.error('Automation scan failed:', error?.name || 'Error'); }
+  await automationRunDue(meter.env, at, meter);
   const day = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <> excluded.value`,
   at.slice(0, 10), at).run();
@@ -458,7 +509,8 @@ async function automationTest(env, user, id) {
     automationQueue(env.DB, { ...rule, test: true }, event, at, { runId, leaseUntil: automationLater(at, AUTOMATION_LEASE_MS) }),
     auditStaff(env.DB, user, 'Automation test run', id, at),
   ]);
-  await automationRunOne(env, runId, at);
+  const run = await stmt(env.DB, 'SELECT * FROM automation_runs WHERE id = ?', runId).first();
+  await automationRunOne(env, run, await stmt(env.DB, 'SELECT * FROM automation_rules WHERE id = ?', id).first(), at);
   return json({ run: automationRunOut(await stmt(env.DB, 'SELECT * FROM automation_runs WHERE id = ?', runId).first()) });
 }
 

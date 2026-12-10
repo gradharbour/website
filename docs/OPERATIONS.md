@@ -71,7 +71,7 @@ Owners add automations on the Workflow map. Drag from the small dot on the right
 - **Email the team**: 1 to 5 team members, through Resend from noreply@ the site's domain. It needs `GRADHARBOUR_RESEND_KEY`; without it a run fails with "Email needs Resend". An automation never emails a customer.
 - **Call a webhook**: a POST to an https address on a public host (never our own site or a private name). It needs `AUTOMATION_SIGNING_SECRET`.
 
-A check runs every 5 minutes (the `*/5 * * * *` cron). It queues one run per new event and matching rule that is On. A failed run is tried again after 5, 15, 60 and 360 minutes and fails for good after the fifth try; a missing setting fails at once. The rule's sheet lists its last runs.
+A check runs every 5 minutes (the `*/5 * * * *` cron). It queues one run per new event and matching rule that is On. A failed run is tried again after 5, 15, 60 and 360 minutes and fails for good after the fifth try; a missing setting fails at once. Each check stays within the 50 database calls and fetches the Workers free plan allows per run, so a burst of events is spread over several checks (about 10 runs a check). A task whose assignee has left the team fails, and a task made for a failed email sends no assignment email. The rule's sheet lists its last runs.
 
 **Test mode.** Every new automation starts in test mode. In test mode a task goes to the owner with "[Test]" in its title, an email goes only to the owner, and a webhook call is marked `"test": true`. Run test sends one made-up event right away and shows the result. The Test mode count in the map toolbar shows how many automations are still in test mode. Turn test mode off only after a test did what you expected.
 
