@@ -118,11 +118,11 @@ async function staffCustomerFile(env, user, id) {
     list(`SELECT s.message, s.created_at AS sentAt, s.replied_at AS repliedAt,
         (SELECT COUNT(*) FROM support_replies r WHERE r.message_id = s.id) AS replies
       FROM support_messages s WHERE s.candidate_id = ? ORDER BY s.created_at DESC LIMIT ?`, id, FILE_LIST),
-    list(`SELECT kind, starts_at AS startsAt, duration_min AS minutes, status, cancelled_at AS cancelledAt, created_at AS bookedAt
+    list(`SELECT kind, starts_at AS startsAt, duration_min AS minutes, status, cancelled_at AS cancelledAt, created_at AS bookedAt, phone
       FROM intro_calls WHERE candidate_id = ? OR email = ? COLLATE NOCASE ORDER BY starts_at DESC LIMIT ?`, id, email, FILE_LIST),
     list(`SELECT source, status, score, cv_score AS cvScore, recommended_service AS recommendedService, target_role AS targetRole,
         utm_source AS utmSource, utm_campaign AS utmCampaign, landing_page AS landingPage, marketing_opt_in AS marketingOptIn,
-        quote_sent_at AS quoteSentAt, created_at AS createdAt
+        quote_sent_at AS quoteSentAt, created_at AS createdAt, phone
       FROM funnel_leads WHERE email = ? COLLATE NOCASE ORDER BY created_at DESC LIMIT 20`, email),
     list(`SELECT source, workflow_status AS status, message, created_at AS sentAt, replied_at AS repliedAt
       FROM public_enquiries WHERE reply_email = ? COLLATE NOCASE ORDER BY created_at DESC LIMIT 20`, email),
@@ -152,9 +152,13 @@ async function staffCustomerFile(env, user, id) {
   if (password) signInMethods.add('password');
   const sessionMinutes = ACCOUNT_SESSION_MINUTES * 60000;
   const counts = Object.fromEntries(kinds.map((row) => [row.kind, row.n]));
+  // The phone (WhatsApp) number the person last gave, on a booking or a website form; none is asked for elsewhere.
+  const phones = [...calls.map((row) => ({ phone: row.phone, at: row.bookedAt, from: 'booking' })),
+    ...leads.map((row) => ({ phone: row.phone, at: row.createdAt, from: row.source === 'cv-check' ? 'CV check' : 'fit check' }))]
+    .filter((row) => row.phone && String(row.phone).trim()).sort((a, b) => String(b.at).localeCompare(String(a.at)));
   const file = {
     customer: { id, email, name: person.name || null, joinedAt: person.joinedAt, lastSeenAt: lastSeen?.at || null,
-      lastSeenAction: lastSeen?.action || null },
+      lastSeenAction: lastSeen?.action || null, phone: phones[0]?.phone.trim() || null, phoneFrom: phones[0]?.from || null },
     profile: { location: person.location, educationLevel: person.educationLevel, targetRoles: person.targetRoles, skills: person.skills,
       employmentPreferences: person.employmentPreferences, updatedAt: person.profileUpdatedAt, preferences: preferences || null,
       answers: answers ? serviceAnswers(jsonOr(answers.profile, {})) : [] },

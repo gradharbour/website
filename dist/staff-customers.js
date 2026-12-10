@@ -32,7 +32,23 @@ const SORTS = [
 ];
 const GROUP_LIMIT = 6;
 const LIST_LIMIT = 10;
-const TABS = [['overview', 'Overview'], ['plan', 'Plan & access'], ['resume', 'Resume & CVs'], ['workflow', 'Workflow']];
+const TABS = [['overview', 'Overview'], ['plan', 'Plan & access'], ['resume', 'Resume & CVs'], ['workflow', 'Workflow'],
+  ['account', 'Account & sign-ins'], ['emails', 'Emails & reports'], ['timeline', 'Timeline']];
+// The customer file (customer-file.mjs): sign-in methods, timeline groups and the steps worth flagging.
+const METHOD = { google: 'Google', password: 'Email and password', email: 'Emailed code', platform: 'Hosting sign-in' };
+const KIND = { customer: 'Customer', staff: 'Team', agent: 'Agent', system: 'System', visitor: 'Website' };
+const TIMELINE = [['all', 'All'], ['account', 'Sign-in and security'], ['customer', 'Customer'], ['team', 'Team'], ['agent', 'Agents'], ['system', 'System'], ['website', 'Website']];
+const ALERT = new Set(['Wrong password entered', 'Sign-in paused after wrong passwords', 'Emailed code locked after wrong tries']);
+const MAIL = { weekly: 'Weekly report', welcome: 'Welcome email', onboarding: 'Finish setting up reminder', reconnect: 'Reconnect mailbox',
+  'sent-email': 'Application email sent' };
+const words = (text) => String(text || '').replace(/[-_]+/g, ' ').replace(/^./, (first) => first.toUpperCase());
+const moment = new Intl.DateTimeFormat('en-IE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Dublin' });
+const when = (value) => value ? moment.format(new Date(value)) : '—';
+const regions = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
+const where = (details) => [details?.method ? METHOD[details.method] || details.method : '',
+  details?.country ? (regions?.of(details.country) || details.country) : '', details?.device].filter(Boolean).join(' · ');
+// Digits only, for a wa.me link; an Irish number written 087... becomes 35387...
+const waDigits = (phone) => { const digits = String(phone).replace(/\D/g, ''); return digits.startsWith('0') && !digits.startsWith('00') ? '353' + digits.slice(1) : digits.replace(/^00/, ''); };
 // What each paid service lets the Apply Desk agents do (server/agents.mjs, AGENT_*_SERVICES).
 const COVERS = {
   'application-support': 'Finds jobs, tailors a CV and cover letter for each, and applies.',
@@ -359,7 +375,8 @@ function paintList() {
 }
 
 // ---------- The customer workspace ----------
-const ws = { dialog: null, row: null, tab: 'overview', stage: 'all', focusApp: null, detail: null, access: null, error: '', returnTo: null, token: 0, listAll: false };
+const ws = { dialog: null, row: null, tab: 'overview', stage: 'all', focusApp: null, detail: null, access: null, file: null, error: '', returnTo: null, token: 0,
+  listAll: false, group: 'all', events: [], before: null };
 
 function dialog() {
   if (ws.dialog) return ws.dialog;
@@ -391,13 +408,14 @@ async function openWorkspace(row, tab = 'overview', { stage = 'all', app = null 
   paintTabs();
   wsSay('');
   if (same && ws.detail) { paintBody(); return; }
-  ws.detail = null; ws.access = null; ws.error = '';
+  Object.assign(ws, { detail: null, access: null, file: null, error: '', group: 'all', events: [], before: null, timelineLoaded: false });
   byId('cd-ws-body').replaceChildren(el('p', { class: 'cd-ws-loading', text: 'Loading ' + nameOf(row) + '…' }));
   const token = ++ws.token;
   try {
-    const [detail, access] = await Promise.all([api(person(row.id, 'progress')), api(person(row.id, 'services')).catch(() => null), accessReady]);
+    const [detail, access, file] = await Promise.all([api(person(row.id, 'progress')), api(person(row.id, 'services')).catch(() => null),
+      api(person(row.id, 'file')).then((result) => result.file).catch(() => null), accessReady]);
     if (token !== ws.token) return;
-    ws.detail = detail; ws.access = access;
+    Object.assign(ws, { detail, access, file });
   } catch (error) {
     if (token !== ws.token) return;
     ws.error = error.message;
@@ -413,11 +431,12 @@ function paintHead() {
     el('div', { class: 'cd-ws-who' },
       el('h2', { id: 'cd-ws-title', text: nameOf(row) }),
       el('p', {}, el('span', { text: row.email }), row.joinedAt ? el('span', { text: ' · joined ' + dateLabel(row.joinedAt) }) : null),
-      el('div', { class: 'cd-chips' }, chip(...STATUS[statusOf(row)]), chip(mode, modeTone), ...(row.services || []).map((item) => chip(item.label + ' · ' + plural(item.daysLeft, 'day') + ' left', item.daysLeft <= 7 ? 'warn' : 'info')))),
+      el('div', { class: 'cd-chips' }, chip(...STATUS[statusOf(row)]), chip(mode, modeTone), ...(row.services || []).map((item) => chip(item.label + ' · ' + (item.daysLeft > 365 ? 'to ' + dateLabel(item.expiresOn) : plural(item.daysLeft, 'day') + ' left'), item.daysLeft <= 7 ? 'warn' : 'info')))),
     el('button', { type: 'button', class: 'button secondary compact cd-ws-close', text: 'Close', onclick: () => ws.dialog.close() }));
 }
 
 function setTab(tab, options = {}) {
+  if (tab === 'timeline' && ws.tab !== 'timeline') ws.timelineLoaded = false;
   Object.assign(ws, { tab, stage: options.stage || ws.stage, focusApp: options.app ?? null, listAll: false });
   if (!options.stage && tab !== 'workflow') ws.stage = 'all';
   paintTabs();
@@ -443,7 +462,7 @@ function paintBody() {
   const body = byId('cd-ws-body');
   if (ws.error) { body.replaceChildren(el('p', { class: 'cd-ws-error', role: 'alert', text: 'Could not load this customer: ' + ws.error })); return; }
   if (!ws.detail) return;
-  const paint = { overview: overviewTab, plan: planTab, resume: resumeTab, workflow: workflowTab }[ws.tab] || overviewTab;
+  const paint = { overview: overviewTab, plan: planTab, resume: resumeTab, workflow: workflowTab, account: accountTab, emails: emailsTab, timeline: timelineTab }[ws.tab] || overviewTab;
   body.replaceChildren(...paint());
   if (ws.focusApp) {
     const target = body.querySelector('[data-app="' + CSS.escape(ws.focusApp) + '"]');
@@ -508,6 +527,7 @@ function overviewTab() {
   const p = detail.permission;
   return [
     card2('From CV to offer', journey(detail)),
+    contactCard(),
     el('div', { class: 'cd-ws-grid' },
       card2('This week',
         el('p', { class: 'cd-ws-big', text: goal ? row.appliedThisWeek + ' of ' + goal + ' applied' : row.appliedThisWeek + ' applied' }),
@@ -526,7 +546,7 @@ function overviewTab() {
       fact('Next 1-on-1 session', next ? dateLabel(next.startsAt) : 'None booked'),
       fact('Last update', row.lastUpdate ? dateLabel(row.lastUpdate) : 'None yet'),
       fact('Joined', row.joinedAt ? dateLabel(row.joinedAt) : '—'),
-      fact('LinkedIn', linkedinControl(row, 'span')))),
+      ws.file ? null : fact('LinkedIn', linkedinControl(row, 'span')))),
     el('div', { class: 'cd-ws-actions' },
       el('a', { class: 'button secondary compact', href: 'mailto:' + row.email, text: 'Email ' + (row.name ? row.name.split(' ')[0] : 'customer') }),
       el('a', { class: 'button secondary compact', href: person(row.id, 'weekly'), target: '_blank', rel: 'noopener', text: 'Weekly summary' }),
@@ -545,7 +565,7 @@ function planSummary() {
     const total = Math.max(1, Math.round((Date.parse(item.expiresOn) - Date.parse(item.purchasedOn)) / 86400000) + 1);
     const left = (item.daysLeft ?? 0) + 1;
     return el('li', { class: 'cd-plan', 'data-tone': item.daysLeft <= 14 ? 'warn' : null },
-      el('div', { class: 'cd-plan-head' }, el('strong', { text: item.label }), chip(item.daysLeft === 0 ? 'Ends today' : plural(item.daysLeft, 'day') + ' left', item.daysLeft <= 14 ? 'warn' : 'good')),
+      el('div', { class: 'cd-plan-head' }, el('strong', { text: item.label }), chip(item.daysLeft === 0 ? 'Ends today' : item.daysLeft > 365 ? 'Over a year left' : plural(item.daysLeft, 'day') + ' left', item.daysLeft <= 14 ? 'warn' : 'good')),
       el('p', { class: 'cd-ws-sub', text: COVERS[item.service] || '' }),
       meter(left / total, item.label + ', time left', item.daysLeft <= 14 ? 'warn' : ''),
       el('p', { class: 'cd-plan-dates' }, el('span', { text: 'Bought ' + dateLabel(item.purchasedOn) }), el('span', { text: 'Expires ' + dateLabel(item.expiresOn) })));
@@ -637,16 +657,27 @@ function resumeTab() {
       el('div', {}, el('strong', { text: String(average(silent)) }), el('span', { text: 'average score of ' + plural(silent.length, 'application') + ' with no reply yet' }))),
     el('p', { class: 'cd-ws-sub', text: average(answered) > average(silent) ? 'Higher-scoring CVs are getting more replies for this customer.' : 'Score is not what is holding replies back here: look at the roles and timing too.' })) : null;
 
-  const list = tailored.length ? el('ul', { class: 'cd-cv-list' }, (ws.listAll ? tailored : tailored.slice(0, LIST_LIMIT)).map((app) => el('li', {},
+  const versions = ws.file?.resumes?.tailored;
+  const appByCv = new Map(apps.filter((app) => app.cvVersionId).map((app) => [app.cvVersionId, app]));
+  const cvRows = versions ? versions.map((cv) => ({ ...(appByCv.get(cv.id) || { stage: cv.sent ? 'submitted' : 'shortlisted', timeline: [] }), cvVersionId: cv.id,
+    cvFilename: cv.filename, atsScore: cv.atsScore, atsKind: cv.atsKind, atsMissing: cv.atsMissing, role: cv.role || 'CV version', company: cv.company || '',
+    location: appByCv.get(cv.id)?.location || '', sent: cv.sent, current: cv.current, createdAt: cv.createdAt })) : tailored;
+  const list = cvRows.length ? el('ul', { class: 'cd-cv-list' }, (ws.listAll ? cvRows : cvRows.slice(0, LIST_LIMIT)).map((app) => el('li', {},
     el('div', { class: 'cd-cv-main' }, el('strong', { text: app.role }), el('span', { class: 'cd-ws-sub', text: app.company + (app.location ? ' · ' + app.location : '') }),
       app.cvVersionId ? el('a', { class: 'd-link', href: person(ws.row.id, 'cv/' + encodeURIComponent(app.cvVersionId)), target: '_blank', rel: 'noopener',
         text: app.cvFilename || 'Tailored CV', title: 'Opening the CV is logged' }) : el('span', { class: 'cd-ws-sub', text: 'CV file not recorded' }),
-      app.atsMissing?.length ? el('span', { class: 'cd-ws-sub', text: 'Missing: ' + app.atsMissing.slice(0, 6).join(', ') + (app.atsMissing.length > 6 ? '…' : '') }) : null),
+      app.atsMissing?.length ? el('span', { class: 'cd-ws-sub', text: 'Missing: ' + app.atsMissing.slice(0, 6).join(', ') + (app.atsMissing.length > 6 ? '…' : '') }) : null,
+      app.createdAt ? el('span', { class: 'cd-ws-sub', text: 'Made ' + when(app.createdAt) + (app.sent ? ' · sent with the application' : app.current ? ' · waiting for the customer' : ' · not sent') }) : null),
     el('div', { class: 'cd-cv-side' }, scoreChip(app.atsScore, app.atsKind),
-      el('button', { type: 'button', class: 'cd-stage-link', onclick: () => setTab('workflow', { stage: 'all', app: app.id }), 'aria-label': (STAGE[app.stage]?.[0] || app.stage) + '. See ' + app.role + ' in the workflow' },
+      !app.id ? null : el('button', { type: 'button', class: 'cd-stage-link', onclick: () => setTab('workflow', { stage: 'all', app: app.id }), 'aria-label': (STAGE[app.stage]?.[0] || app.stage) + '. See ' + app.role + ' in the workflow' },
         stageChip(app.stage)))))) : el('p', { class: 'cd-ws-sub', text: 'No tailored CVs yet. They appear here as the agents tailor a CV for each job.' });
 
+  const uploaded = ws.file?.resumes?.uploaded || [];
   return [
+    card2('CVs they uploaded', uploaded.length ? el('ul', { class: 'cd-cv-list' }, uploaded.map((cv, index) => el('li', {},
+      el('div', { class: 'cd-cv-main' }, el('a', { class: 'd-link', href: person(ws.row.id, 'cv/' + encodeURIComponent(cv.id)), target: '_blank', rel: 'noopener',
+        text: cv.filename, title: 'Opening the CV is logged' }), el('span', { class: 'cd-ws-sub', text: 'Uploaded ' + when(cv.createdAt) + ' · ' + Math.max(1, Math.round(cv.bytes / 1024)) + ' KB' })),
+      index === 0 ? chip('Base CV now', 'info') : null))) : el('p', { class: 'cd-ws-sub', text: ws.file ? 'No CV uploaded yet.' : 'Only owners and admins see uploaded CVs.' })),
     card2('CV, LinkedIn and interview work', el('ul', { class: 'cd-delivs' }, detail.deliverables.map((item) => deliverableRow(item, live)))),
     el('div', { class: 'cd-kpis is-inner' },
       kpi('Tailored CVs', String(tailored.length), plural(apps.length, 'job') + ' shortlisted'),
@@ -658,8 +689,8 @@ function resumeTab() {
       el('li', {}, word, el('b', { text: '×' + count })))),
     el('p', { class: 'cd-ws-sub', text: 'Asked for by the adverts but not found in the tailored CV. Add the ones that are true to the base CV so every next CV starts stronger.' })) : null,
     link,
-    card2('Every tailored CV', list, tailored.length > LIST_LIMIT ? el('button', { type: 'button', class: 'button secondary compact', 'aria-expanded': String(ws.listAll),
-      text: ws.listAll ? 'Show fewer' : 'Show all ' + tailored.length, onclick: () => { ws.listAll = !ws.listAll; paintBody(); } }) : null),
+    card2('Every tailored CV · ' + cvRows.length, list, cvRows.length > LIST_LIMIT ? el('button', { type: 'button', class: 'button secondary compact', 'aria-expanded': String(ws.listAll),
+      text: ws.listAll ? 'Show fewer' : 'Show all ' + cvRows.length, onclick: () => { ws.listAll = !ws.listAll; paintBody(); } }) : null),
   ];
 }
 
@@ -692,7 +723,7 @@ function workflowTab() {
       app.url ? el('a', { class: 'd-link', href: app.url, target: '_blank', rel: 'noopener noreferrer', text: 'Advert' }) : null,
       app.evidenceUrl ? el('a', { class: 'd-link', href: app.evidenceUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Proof of sending' }) : null),
     el('details', { class: 'cd-app-time' }, el('summary', { text: 'Timeline · ' + plural(app.timeline.length, 'step') }),
-      el('ol', {}, app.timeline.map((step) => el('li', {}, el('span', { text: (STAGE[step.stage]?.[0] || step.stage) + (step.note ? ' · ' + step.note : '') }),
+      el('ol', {}, app.timeline.map((step) => el('li', {}, el('span', { text: (step.stage === 'shortlisted' ? 'Shortlisted' : STAGE[step.stage]?.[0] || step.stage) + (step.note ? ' · ' + step.note : '') }),
         el('time', { datetime: step.date || '', text: step.date ? dateLabel(step.date) : '—' })))))))) : el('p', { class: 'cd-ws-sub', text: apps.length ? 'No applications at this step.' : 'No jobs shortlisted yet.' });
   return [
     card2('Pipeline', el('p', { class: 'cd-ws-sub' }, chip(mode, modeTone), ' ', row.weeklyGoal ? 'Weekly goal: ' + row.weeklyGoal + ' applications.' : 'No weekly goal set.'), funnel,
@@ -701,6 +732,143 @@ function workflowTab() {
       'aria-pressed': String(ws.stage === id), text: label + ' ' + apps.filter((app) => stageMatch(app, id)).length, onclick: () => setTab('workflow', { stage: id }) }))),
     card2(null, list, !ws.listAll && !ws.focusApp && shown.length > LIST_LIMIT ? el('button', { type: 'button', class: 'button secondary compact', 'aria-expanded': 'false',
       text: 'Show all ' + shown.length, onclick: () => { ws.listAll = true; paintBody(); } }) : null),
+  ];
+}
+
+// ---------- Contact, account, emails and timeline (the customer file) ----------
+const noFile = () => card2(null, el('p', { class: 'cd-ws-sub', text: 'The customer file did not load. Only owners and admins can open it.' }));
+
+function contactCard() {
+  const row = ws.row;
+  const file = ws.file;
+  if (!file) return null;
+  const { customer, profile } = file;
+  const prefs = profile.preferences || {};
+  const phone = customer.phone ? el('span', { class: 'cd-contact' }, el('a', { class: 'd-link', href: 'tel:' + customer.phone.replace(/[^\d+]/g, ''), text: customer.phone }),
+    el('a', { class: 'button secondary compact', href: 'https://wa.me/' + waDigits(customer.phone), target: '_blank', rel: 'noopener noreferrer', text: 'WhatsApp' }),
+    el('small', { class: 'cd-ws-sub', text: 'from their ' + customer.phoneFrom })) : 'Not given';
+  const pay = prefs.minimumAnnualPay ? prefs.currency + ' ' + Number(prefs.minimumAnnualPay).toLocaleString('en-IE') + ' a year or more' : '';
+  return card2('Contact and profile', el('ul', { class: 'cd-ws-facts' },
+    fact('Email', el('span', { class: 'cd-contact' }, el('a', { class: 'd-link', href: 'mailto:' + customer.email, text: customer.email }))),
+    fact('Phone · WhatsApp', phone),
+    fact('LinkedIn', linkedinControl(row, 'span')),
+    fact('Location', profile.location || '—'),
+    fact('Education', profile.educationLevel || '—'),
+    fact('Target roles', profile.targetRoles || prefs.roleFamily || '—'),
+    fact('Skills', profile.skills || '—'),
+    fact('Work preferences', profile.employmentPreferences || '—'),
+    fact('Job search', [prefs.roleFamily, prefs.seniority ? words(prefs.seniority) + ' level' : '', prefs.keywords ? 'keywords: ' + prefs.keywords : '', pay].filter(Boolean).join(' · ') || '—'),
+    fact('Last seen', customer.lastSeenAt ? when(customer.lastSeenAt) + (customer.lastSeenAction ? ' · ' + customer.lastSeenAction : '') : 'Not yet'),
+    fact('Profile updated', profile.updatedAt ? when(profile.updatedAt) : '—')),
+  profile.answers?.length ? el('details', { class: 'cd-app-time' }, el('summary', { text: 'Application service answers · ' + profile.answers.length }),
+    el('ul', { class: 'cd-ws-facts' }, profile.answers.map(([label, value]) => fact(label, value)))) : null);
+}
+
+function accountTab() {
+  const file = ws.file;
+  if (!file) return [noFile()];
+  const account = file.account;
+  const wrong = account.wrongPasswords;
+  const lines = (items, render, empty) => items.length ? el('ul', { class: 'cd-cv-list' }, items.map(render)) : el('p', { class: 'cd-ws-sub', text: empty });
+  return [
+    el('div', { class: 'cd-kpis is-inner' },
+      kpi('Sign-ins, 30 days', String(account.signIns30Days), account.lastSignIn ? 'Last ' + when(account.lastSignIn.at) : 'No sign-in recorded', { tone: account.signIns30Days ? 'good' : 'warn' }),
+      kpi('Signed in now', String(account.sessions.length), account.sessions.length ? 'Open sessions' : 'Not signed in anywhere'),
+      kpi('Security steps', String(account.events), 'Sign-ins, sign-outs, resets', { onclick: () => { ws.group = 'account'; ws.events = []; ws.before = null; setTab('timeline'); } }),
+      kpi('Wrong passwords', wrong ? String(wrong.count) : '0', wrong?.pausedUntil ? 'Paused until ' + when(wrong.pausedUntil) : wrong ? 'Last ' + when(wrong.lastAt) : 'None now', { tone: wrong ? 'warn' : '' })),
+    card2('How they sign in', el('ul', { class: 'cd-ws-facts' },
+      fact('Methods', account.methods.map((method) => METHOD[method] || method).join(', ') || 'Not recorded yet'),
+      fact('Last sign-in', account.lastSignIn ? when(account.lastSignIn.at) + (where(account.lastSignIn) ? ' · ' + where(account.lastSignIn) : '') : '—'),
+      fact('Email password set', account.password ? when(account.password.setAt) : 'No email password'),
+      fact('Password last changed', account.password && account.password.changedAt !== account.password.setAt ? when(account.password.changedAt) : '—'),
+      fact('Account opened', when(file.customer.joinedAt)))),
+    card2('Signed in now', lines(account.sessions, (item) => el('li', {}, el('div', { class: 'cd-cv-main' }, el('strong', { text: METHOD[item.method] || item.method }),
+      el('span', { class: 'cd-ws-sub', text: 'Since ' + when(item.startedAt) + ' · ends ' + when(item.expiresAt) }))), 'Not signed in anywhere now.')),
+    card2('Emailed codes, last 24 hours', lines(account.codes, (item) => el('li', {}, el('div', { class: 'cd-cv-main' },
+      el('strong', { text: item.purpose === 'reset' ? 'Password reset code' : 'New account code' }), el('span', { class: 'cd-ws-sub', text: 'Sent ' + when(item.sentAt) })),
+    chip(item.live ? 'Still valid' : item.wrongTries >= 5 ? 'Locked' : 'Expired', item.live ? 'info' : item.wrongTries >= 5 ? 'bad' : 'muted')), 'No code emailed in the last 24 hours.')),
+    el('div', { class: 'cd-ws-actions' }, el('button', { type: 'button', class: 'button secondary compact', text: 'See every sign-in in the timeline',
+      onclick: () => { ws.group = 'account'; ws.events = []; ws.before = null; setTab('timeline'); } })),
+  ];
+}
+
+async function sendWeekly(button) {
+  button.disabled = true;
+  try {
+    const result = await api(person(ws.row.id, 'weekly-email'), { method: 'POST', data: {} });
+    wsSay(result.state === 'already-sent' ? 'This week’s report was already sent ' + when(result.sentAt) + '.' : result.state === 'sent' ? 'Weekly report sent.' : 'Weekly report queued; it goes out when the mail sender is ready.');
+    ws.file = (await api(person(ws.row.id, 'file'))).file;
+    paintBody();
+  } catch (error) {
+    wsSay('Not sent: ' + error.message, true);
+    button.disabled = false;
+  }
+}
+
+function emailsTab() {
+  const file = ws.file;
+  if (!file) return [noFile()];
+  const items = file.mail.items;
+  const weekly = items.filter((item) => item.kind === 'weekly');
+  const mailRow = (item) => el('li', {}, el('div', { class: 'cd-cv-main' }, el('strong', { text: MAIL[item.kind] || words(item.kind) }),
+    el('span', { class: 'cd-ws-sub', text: item.sentAt ? 'Sent ' + when(item.sentAt) : 'Queued for ' + when(item.queuedFor) + (item.attempts ? ' · ' + plural(item.attempts, 'try') + ' so far' : '') })),
+  chip(item.sentAt ? 'Sent' : 'Waiting', item.sentAt ? 'good' : 'warn'));
+  const list = (rows, empty) => rows.length ? el('ul', { class: 'cd-cv-list' }, rows) : el('p', { class: 'cd-ws-sub', text: empty });
+  return [
+    el('div', { class: 'cd-kpis is-inner' },
+      kpi('Emails sent', String(file.mail.sent), plural(items.length - file.mail.sent, 'waiting')),
+      kpi('Weekly reports', String(weekly.filter((item) => item.sentAt).length), weekly[0]?.sentAt ? 'Last ' + when(weekly[0].sentAt) : 'None sent yet'),
+      kpi('Employer emails', String(file.mail.employerUpdates.length), 'Replies to their applications', { tone: file.mail.employerUpdates.length ? 'info' : '' }),
+      kpi('Support messages', String(file.support.length), file.support.some((item) => !item.repliedAt) ? 'Some waiting for a reply' : 'All answered', { tone: file.support.some((item) => !item.repliedAt) ? 'warn' : '' })),
+    card2('Weekly reports', list(weekly.map(mailRow), 'No weekly report sent yet.'),
+      el('div', { class: 'cd-ws-actions' },
+        el('a', { class: 'button secondary compact', href: person(ws.row.id, 'weekly'), target: '_blank', rel: 'noopener', text: 'See this week’s report' }),
+        el('button', { type: 'button', class: 'button primary compact', text: 'Send weekly report now', onclick: (event) => sendWeekly(event.currentTarget) }))),
+    card2('Every email GradHarbour sent them', list(items.filter((item) => item.kind !== 'weekly').map(mailRow), 'No other email sent yet.')),
+    card2('Emails from employers', list(file.mail.employerUpdates.map((item) => el('li', {}, el('div', { class: 'cd-cv-main' },
+      el('strong', { text: item.subject || words(item.category) }), el('span', { class: 'cd-ws-sub', text: [item.sender, when(item.receivedAt)].filter(Boolean).join(' · ') })),
+    chip(words(item.category), item.category === 'interview' || item.category === 'offer' ? 'good' : item.category === 'rejection' ? 'bad' : 'info'))), 'No employer email recorded.')),
+    card2('Support messages', list(file.support.map((item) => el('li', {}, el('div', { class: 'cd-cv-main' }, el('strong', { text: item.message }),
+      el('span', { class: 'cd-ws-sub', text: 'Sent ' + when(item.sentAt) + ' · ' + plural(item.replies, 'reply') })),
+    chip(item.repliedAt ? 'Answered' : 'Waiting', item.repliedAt ? 'good' : 'warn'))), 'No support message.')),
+    card2('Calls and sessions', list(file.calls.map((item) => el('li', {}, el('div', { class: 'cd-cv-main' },
+      el('strong', { text: (item.kind === 'session' ? '1-on-1 session' : 'Intro call') + ' · ' + when(item.startsAt) }), el('span', { class: 'cd-ws-sub', text: item.minutes + ' minutes · booked ' + when(item.bookedAt) })),
+    chip(words(item.status), item.status === 'done' ? 'good' : item.status === 'booked' ? 'info' : 'muted'))), 'No call booked.')),
+  ];
+}
+
+async function loadTimeline(append = false) {
+  const token = ws.token;
+  const query = new URLSearchParams({ group: ws.group });
+  if (append && ws.before) query.set('before', ws.before);
+  try {
+    const data = await api(person(ws.row.id, 'timeline') + '?' + query);
+    if (token !== ws.token || ws.tab !== 'timeline') return;
+    ws.events = append ? [...ws.events, ...data.events] : data.events;
+    ws.before = data.nextBefore;
+    ws.timelineLoaded = true;
+  } catch (error) {
+    wsSay('Timeline did not load: ' + error.message, true);
+    ws.timelineLoaded = true;
+  }
+  paintBody();
+}
+
+function timelineTab() {
+  if (!ws.file) return [noFile()];
+  if (!ws.timelineLoaded) { loadTimeline(); return [el('p', { class: 'cd-ws-loading', text: 'Loading the timeline…' })]; }
+  const pick = (group) => { ws.group = group; ws.events = []; ws.before = null; ws.timelineLoaded = false; paintBody(); };
+  const counts = ws.file.activity.byKind || {};
+  return [
+    el('div', { class: 'cd-seg cd-stage-filter', role: 'group', 'aria-label': 'Which steps to show' }, TIMELINE.map(([id, label]) => el('button', { type: 'button',
+      'aria-pressed': String(ws.group === id), onclick: () => pick(id),
+      text: label + (id === 'all' ? ' ' + ws.file.activity.total : id === 'account' ? ' ' + ws.file.activity.account : counts[{ team: 'staff', website: 'visitor' }[id] || id] ? ' ' + counts[{ team: 'staff', website: 'visitor' }[id] || id] : '') }))),
+    card2(null, ws.events.length ? el('ol', { class: 'cd-timeline' }, ws.events.map((item) => el('li', { 'data-kind': item.kind, 'data-alert': ALERT.has(item.action) ? 'true' : null },
+      el('span', { class: 'cd-dot', 'aria-hidden': 'true' }),
+      el('div', { class: 'cd-cv-main' }, el('strong', { text: item.action }),
+        el('span', { class: 'cd-ws-sub', text: [item.kind === 'customer' ? 'Customer' : [KIND[item.kind] || item.kind, item.actorEmail].filter(Boolean).join(' · '), where(item.details)].filter(Boolean).join(' · ') })),
+      el('time', { datetime: item.occurredAt, text: when(item.occurredAt) })))) : el('p', { class: 'cd-ws-sub', text: 'Nothing recorded for this filter.' }),
+    ws.before ? el('button', { type: 'button', class: 'button secondary compact', text: 'Load older steps', onclick: () => loadTimeline(true) }) : null),
   ];
 }
 
