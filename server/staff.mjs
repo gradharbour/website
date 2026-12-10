@@ -44,7 +44,7 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
   // Workflow tab (workflow.mjs, knowledge.mjs): admins read the steps and edit library drafts; only owners publish,
   // archive, roll back or load the starter library.
-  if (pathname === '/api/staff/workflow' || pathname === '/api/staff/workflow/layout') return 'workflow';
+  if (['/api/staff/workflow', '/api/staff/workflow/layout', '/api/staff/workflow/customers'].includes(pathname)) return 'workflow';
   if (pathname === '/api/staff/knowledge/seed' || /^\/api\/staff\/knowledge\/[^/]+\/(publish|archive|rollback)$/.test(pathname)) return 'knowledge-publish';
   if (pathname === '/api/staff/knowledge' || pathname.startsWith('/api/staff/knowledge/')) return 'knowledge';
   return 'ops';
@@ -398,7 +398,8 @@ async function staffRoute(request, env, url, user) {
   const method = request.method;
   const crmResponse = await crmStaffRoute(request, env, url, user);
   if (crmResponse) return crmResponse;
-  if (pathname === '/api/staff/workflow' && method === 'GET') return workflowSteps(env);
+  if (pathname === '/api/staff/workflow' && method === 'GET') return workflowSteps(env, searchParams.has('customer') ? searchParams.get('customer') : null);
+  if (pathname === '/api/staff/workflow/customers' && method === 'GET') return workflowCustomers(env);
   if (pathname === '/api/staff/workflow/layout') {
     if (method === 'GET') return workflowLayout(env);
     if (method === 'PUT') return workflowSaveLayout(request, env, user);

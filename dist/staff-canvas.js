@@ -74,7 +74,7 @@ function age(value) {
 
 const stage = () => byId('wf-stage');
 const world = () => byId('wf-world');
-const lightOf = (step) => LIGHTS[step?.light] || LIGHTS.grey;
+const lightOf = (step) => (step?.team ? ['Team-wide', 'muted'] : LIGHTS[step?.light] || LIGHTS.grey);
 const screenName = (hash) => document.querySelector(`.s-tabs a[href="${hash}"] .s-tab-name, nav a[href="${hash}"] .s-tab-name`)?.textContent?.trim()
   || (hash === '#workflow-library' ? 'Knowledge library' : 'screen');
 
@@ -195,8 +195,9 @@ function stepNode(step, index) {
   const [word, tone] = lightOf(step);
   const at = cv.positions[step.id];
   const detail = step.errors ? step.errors + ' failed' : step.waiting ? step.waiting + ' waiting' : step.waiting === 0 ? 'none waiting' : '';
-  const label = `${step.name}: ${word}, ${step.waiting === null ? 'waiting not measured' : (step.waiting || 0) + ' waiting'}${step.errors ? ', ' + step.errors + ' failed' : ''}`;
-  return staggered(svg('g', { class: 'wf-node' + (cv.painted ? '' : ' is-new'), 'data-id': step.id, 'data-tone': tone, 'data-light': step.light,
+  const label = step.team ? `${step.name}: team-wide, not counted per customer`
+    : `${step.name}: ${word}, ${step.waiting === null ? 'waiting not measured' : (step.waiting || 0) + ' waiting'}${step.errors ? ', ' + step.errors + ' failed' : ''}`;
+  return staggered(svg('g', { class: 'wf-node' + (cv.painted ? '' : ' is-new') + (step.team ? ' is-team' : ''), 'data-id': step.id, 'data-tone': tone, 'data-light': step.light,
     transform: `translate(${at.x} ${at.y})`, tabindex: '0', role: 'button', 'aria-label': label },
   nodeBody({ id: step.id, name: step.name, tone, word, detail, icon: step.id })), index);
 }
@@ -280,7 +281,7 @@ function openStep(id) {
     .flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
   const open = el('a', { class: 'button primary', href: step.opens, text: 'Open ' + screenName(step.opens), onclick: () => closeSheet() });
   const extra = cv.sheetFns.map((fn) => { try { return fn(step); } catch (error) { console.error(error); return null; } });
-  openSheet({ kicker: 'Workflow step', title: step.name, body: [el('p', {}, chip(word, tone)), facts, el('p', { class: 'crm-row' }, open), ...extra],
+  openSheet({ kicker: cv.customerLabel ? 'Workflow step · ' + cv.customerLabel : 'Workflow step', title: step.name, body: [el('p', {}, chip(word, tone)), facts, el('p', { class: 'crm-row' }, open), ...extra],
     closed: () => world()?.querySelector(`.wf-node[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }) });
 }
 
@@ -439,6 +440,7 @@ function setView(view, remember = true) {
 document.addEventListener('gh:workflow-steps', (event) => {
   cv.steps = event.detail?.steps || [];
   cv.at = event.detail?.at || null;
+  cv.customerLabel = event.detail?.customerLabel || '';
   cv.byId = Object.fromEntries(cv.steps.map((step) => [step.id, step]));
   if (cv.loaded) render();
 });

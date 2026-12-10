@@ -19,7 +19,10 @@ const SURFACES = [['bot', 'WhatsApp replies'], ['bot-system', 'Bot system messag
 const USES = { question: ['faq', 'policy'], legal_anchor: ['policy'], service_id: ['service'], channel: ['template'], subject: ['template'],
   bot_mode: ['faq', 'fact', 'policy', 'service'], match: ['faq', 'fact', 'policy', 'service'] };
 
-const wf = { me: null, steps: null, loadedAt: 0, entries: [], library: 0, loaded: false };
+const wf = { me: null, steps: null, loadedAt: 0, entries: [], library: 0, loaded: false, customer: '', load: 0 };
+// The customer switcher (Workflow for): whole team, or one paying customer's own workflow. Kept for this browser tab.
+const CUSTOMER_KEY = 'gh-wf-customer';
+const TEAM_WIDE = ['Team-wide', 'muted'];
 
 // ---------- Steps ----------
 function age(value) {
@@ -32,7 +35,7 @@ function age(value) {
 }
 
 function stepRow(step) {
-  const [word, tone] = LIGHTS[step.light] || LIGHTS.grey;
+  const [word, tone] = step.team ? TEAM_WIDE : LIGHTS[step.light] || LIGHTS.grey;
   const failed = step.errors ? el('span', { class: 'crm-meta wf-failed', text: step.errors + ' failed' }) : null;
   return el('tr', { 'data-light': step.light },
     el('th', { scope: 'row', text: step.name }),
@@ -47,26 +50,59 @@ function paintSteps() {
   const rows = byId('workflow-rows');
   const steps = wf.steps?.steps || [];
   rows.replaceChildren(...steps.map(stepRow));
-  const count = (light) => steps.filter((step) => step.light === light).length;
+  const count = (light) => steps.filter((step) => step.light === light && !step.team).length;
   const parts = [[count('red'), 'stuck'], [count('amber'), 'slow'], [count('green'), 'moving'], [count('grey'), 'not measured']]
     .filter(([n]) => n).map(([n, word]) => n + ' ' + word);
-  document.dispatchEvent(new CustomEvent('gh:workflow-steps', { detail: wf.steps }));
-  byId('workflow-counts').textContent = steps.length ? parts.join(', ') + '. Checked ' + when(wf.steps.at) + '.' : '';
+  const label = wf.steps?.customer ? customerLabel(wf.steps.customer) : '';
+  document.dispatchEvent(new CustomEvent('gh:workflow-steps', { detail: { ...wf.steps, customerLabel: label } }));
+  byId('workflow-counts').textContent = steps.length
+    ? (label ? label + '’s workflow: ' : '') + parts.join(', ') + '. Checked ' + when(wf.steps.at) + '.' : '';
+}
+
+function customerLabel(id) {
+  return [...byId('wf-customer').options].find((option) => option.value === id)?.textContent || 'This customer';
 }
 
 async function loadSteps() {
   const feedback = byId('workflow-feedback');
   const refresh = byId('refresh-workflow');
+  const load = ++wf.load; // a slower answer for an earlier choice never paints over a newer one
   refresh.disabled = true;
   try {
-    wf.steps = await api('/api/staff/workflow');
+    const steps = await api('/api/staff/workflow' + (wf.customer ? '?customer=' + encodeURIComponent(wf.customer) : ''));
+    if (load !== wf.load) return;
+    wf.steps = steps;
     wf.loadedAt = Date.now();
     say(feedback, '');
     paintSteps();
   } catch (error) {
-    say(feedback, error.message, true);
+    if (load === wf.load) say(feedback, error.message, true);
   } finally {
-    refresh.disabled = false;
+    if (load === wf.load) refresh.disabled = false;
+  }
+}
+
+function chooseCustomer(id) {
+  wf.customer = id;
+  try { if (id) sessionStorage.setItem(CUSTOMER_KEY, id); else sessionStorage.removeItem(CUSTOMER_KEY); } catch { /* storage off: still switches */ }
+  loadSteps();
+}
+
+// Fills the switcher with customers who have a live paid service. A remembered customer no longer listed falls back
+// to the whole team.
+async function loadCustomers() {
+  const select = byId('wf-customer');
+  try {
+    const { customers } = await api('/api/staff/workflow/customers');
+    select.replaceChildren(el('option', { value: '', text: 'Whole team' }),
+      ...customers.map((customer) => el('option', { value: customer.id, text: customer.label })));
+    const listed = customers.some((customer) => customer.id === wf.customer);
+    select.value = listed ? wf.customer : '';
+    if (wf.customer && !listed) chooseCustomer('');
+    else if (wf.steps) paintSteps(); // the counts line can now name the customer
+  } catch (error) {
+    select.value = wf.customer = '';
+    say(byId('workflow-feedback'), error.message, true);
   }
 }
 
@@ -383,7 +419,10 @@ whenStaffReady((session) => {
   if (!session.can.has('workflow')) return;
   const view = byId('workflow');
   byId('refresh-workflow').addEventListener('click', loadSteps);
+  try { wf.customer = sessionStorage.getItem(CUSTOMER_KEY) || ''; } catch { wf.customer = ''; }
+  byId('wf-customer').addEventListener('change', (event) => chooseCustomer(event.target.value));
   loadSteps();
+  loadCustomers();
   // Opening the tab again refreshes the lights when they are more than a minute old.
   new MutationObserver(() => {
     if (view.classList.contains('is-active') && Date.now() - wf.loadedAt > 60000) loadSteps();

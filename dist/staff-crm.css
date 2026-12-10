@@ -233,6 +233,10 @@ body.staff-page .kb-history[hidden] { display: none; }
 
 /* Operations > Workflow > Canvas (staff-canvas.js): an n8n-style map of the steps. Every light is a word as well as a colour. */
 body.staff-page .wf-head { justify-content: space-between; }
+body.staff-page .wf-customer { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; color: var(--d-ink-2); font: 600 14px/1 var(--font); }
+body.staff-page .wf-customer select { min-height: 36px; max-width: min(320px, 60vw); padding: 0 10px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--surface); color: var(--ink); font: 500 14px/1 var(--font); }
+body.staff-page .wf-customer select:focus-visible { outline: 2px solid var(--d-accent); outline-offset: 2px; }
+body.staff-page .wf-node.is-team { opacity: .5; }
 body.staff-page .wf-switch { display: inline-flex; padding: 3px; border: 1px solid var(--d-line); border-radius: 999px; background: var(--d-bg); }
 body.staff-page .wf-switch button { min-height: 34px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--d-ink-2); font: 600 14px/1 var(--font); cursor: pointer; transition: background-color .2s, color .2s, box-shadow .2s; }
 body.staff-page .wf-switch button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .08), 0 4px 10px -6px rgb(0 0 0 / .3); }

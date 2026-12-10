@@ -47,6 +47,8 @@ Operations > Workflow is for owners and admins (bookings teammates do not see it
 
 The limits are in `WORKFLOW_AGES` in `server/workflow.mjs` (for example a website enquiry is slow after 24 hours and stuck after 48). The tab shows counts and ages only, never a name, email address or message. Refresh steps reloads it; opening the tab again after a minute also reloads it.
 
+**Workflow for (one customer).** The switcher above the steps shows the whole team, or the workflow of one customer with a live paid service (newest first). For a customer, every step counts only that customer's rows: their sign-up and CV, paid services not yet delivered, jobs found for them (Job scraper; it waits when they have ongoing job search or application support but no search settings, because the search cannot start without them), tailored CVs, matches, applications, replies, interviews, support questions and service emails. Website enquiries, fit checks, intro calls and the knowledge library are team-wide and show as Team-wide. The choice is kept for the browser tab. The steps still hold counts only; the switcher shows the customer's name.
+
 **Knowledge library.** One place for what we tell customers: FAQ answers, facts, policies, services and reply templates.
 
 - Owners and admins edit drafts. Two people editing one entry cannot overwrite each other: the second save is refused with "Someone else changed this entry".

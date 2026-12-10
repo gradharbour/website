@@ -119,6 +119,15 @@ Like n8n, each node has port circles on the left and right. Nodes are `<button>`
 
 **Refresh.** On open, and when the tab is shown again after 60 s. Same rules as the table.
 
+### 5.1b One customer's workflow (added 10 Dec on Deepak's ask)
+
+"Each customer who has taken our service has their own workflow; I can switch the customer on top to check their workflow."
+
+- A "Workflow for" switcher above the Canvas/Table switch: Whole team, then each customer with a live paid service (`GET /api/staff/workflow/customers`, newest grant first, label = profile name or email).
+- `GET /api/staff/workflow?customer=<id>` answers the same 15 steps for that customer only (404 for an unknown id). Leads and the library are team-wide: `team: true`, grey, shown as "Team-wide" and dimmed on the canvas.
+- The customer's Job scraper step counts jobs found for them and waits when ongoing job search or application support has no search settings.
+- Same access as the steps (owners and admins). The choice lives in sessionStorage; a customer no longer listed falls back to the whole team. Automations stay team-wide.
+
 ### 5.2 Automations on the canvas
 
 - **Make a rule.** Drag from a step's right port to empty space, or use "Add automation" in its sheet. A menu offers:

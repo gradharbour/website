@@ -204,6 +204,7 @@
 <section class="portal-panel" id="workflow-steps">
   <h2>Workflow</h2><p>Every major step from first enquiry to interview, and how long the oldest item has waited. Grey means there is nothing to measure yet.</p>
   <div class="crm-row wf-head"><button class="button secondary" id="refresh-workflow" type="button">Refresh steps</button>
+    <label class="wf-customer" for="wf-customer">Workflow for <select id="wf-customer"><option value="">Whole team</option></select></label>
     <div class="wf-switch" role="group" aria-label="Show the steps as"><button type="button" id="wf-view-canvas" aria-pressed="true">Canvas</button><button type="button" id="wf-view-table" aria-pressed="false">Table</button></div></div>
   <p id="workflow-counts" class="crm-counts" aria-live="polite"></p>
   <p id="workflow-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>

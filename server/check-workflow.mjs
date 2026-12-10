@@ -155,10 +155,49 @@ sql.prepare("UPDATE matches SET decision = 'declined', decided_at = ? WHERE id =
 assert.equal(step(await steps(), 'matches').waiting, 0);
 assert.equal(step(await steps(), 'replies').waiting, null, 'employer replies are not measured');
 assert.equal(workflowLight({ rows: 3, waiting: null, oldestAt: null, errors: 0 }, ages, at), 'grey');
+// Per customer: each paying customer has their own workflow. The switcher lists customers with a live paid service;
+// ?customer=<id> counts only that customer's rows, and team-wide steps (leads, the library) show as team-only.
+const customers = (await call('/api/staff/workflow/customers', owner)).body.customers;
+assert.deepEqual(customers.map((item) => [item.id, item.label]), [['c1', 'paid@example.com']]);
+assert.deepEqual([...customers[0].services].sort(), ['application-support', 'career-launch']);
+await call('/api/staff/workflow/customers', bookingStaff, 403);
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c2', 'second@example.com', ?)").run(ago(50));
+sql.prepare("INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at) VALUES ('c2', 'Second Customer', '', '', '', '', '', ?)").run(ago(50));
+grant.run('g3', 'cv-rewrite', today, ago(5), ago(5));
+sql.prepare("UPDATE customer_services SET candidate_id = 'c2' WHERE id = 'g3'").run();
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c3', 'free@example.com', ?)").run(ago(10));
+sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m2', 'c2', 'Beta', 'Sales', 'Cork', 'https://jobs.example/2', '', ?)").run(ago(30));
+const listed = (await call('/api/staff/workflow/customers', owner)).body.customers;
+assert.deepEqual(listed.map((item) => [item.id, item.label]), [['c2', 'Second Customer'], ['c1', 'paid@example.com']], 'newest grant first; a free account is not listed');
+assert.equal(step(await steps(), 'matches').waiting, 1, 'the whole team still counts every customer');
+const mine = (await call('/api/staff/workflow?customer=c1', owner)).body;
+assert.equal(mine.customer, 'c1');
+assert.deepEqual(mine.steps.map((item) => item.id), empty.steps.map((item) => item.id), 'same steps, same order');
+for (const id of ['enquiries', 'fit-checks', 'intro-calls', 'knowledge']) {
+  const item = step(mine, id);
+  assert.deepEqual([item.team, item.light, item.waiting], [true, 'grey', null], id + ' is team-wide');
+}
+assert.equal(step(mine, 'matches').waiting, 0, 'c1 has no pending match');
+assert.equal(step(mine, 'cv-tailoring').week, 1);
+assert.equal(step(mine, 'sign-ups').waiting, 1, 'c1 has not uploaded a CV');
+const scraper = step(mine, 'job-search');
+assert.equal(scraper.rows, undefined);
+assert.equal(scraper.waiting, 1, 'ongoing job search with no search settings: the scraper cannot start');
+assert.equal(scraper.light, 'red');
+sql.prepare("INSERT INTO candidate_search_preferences (candidate_id, role_family, seniority, keywords) VALUES ('c1', 'sales', 'entry', 'sdr')").run();
+assert.equal(step((await call('/api/staff/workflow?customer=c1', owner)).body, 'job-search').waiting, 0);
+const second = (await call('/api/staff/workflow?customer=c2', owner)).body;
+assert.equal(step(second, 'matches').waiting, 1);
+assert.equal(step(second, 'paid-services').waiting, 1, 'c2 cv rewrite not delivered yet');
+assert.equal(step(second, 'job-search').waiting, 0, 'no ongoing search, nothing to start');
+assert.doesNotMatch(JSON.stringify(second), /second@example\.com|Second Customer/, 'steps carry counts only');
+await call('/api/staff/workflow?customer=nope', owner, 404);
+await call('/api/staff/workflow?customer=c1', bookingStaff, 403);
+
 sql.exec('DROP TABLE kb_versions');
 sql.exec('DROP TABLE kb_entries');
 const partial = await steps();
 assert.equal(step(partial, 'knowledge').light, 'grey', 'a missing table greys its own step');
 assert.equal(step(partial, 'enquiries').light, 'green', 'and the other steps still load');
 
-console.log('Passed: workflow steps in order, grey when empty, red when stuck or failing, green when moving, no personal data, owners and admins only.');
+console.log('Passed: workflow steps in order, grey when empty, red when stuck or failing, green when moving, no personal data, owners and admins only, per customer.');
