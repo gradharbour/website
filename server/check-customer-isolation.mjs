@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../dist/server/index.js';
+
+// Akshay's QA, 10 Dec 2026 (section 4): two synthetic customers, Aoife and Brian. Each one's CV, support questions,
+// forms and export stay theirs; a replaced or deleted CV is gone from storage; Brian can neither read nor delete
+// Aoife's CV by its id. Also: database migrations only ever add (no DROP, no RENAME), and the journal lists every file.
+const migrations = new URL('../drizzle/', import.meta.url);
+const sqlFiles = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+for (const name of sqlFiles) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+
+// 1. Migrations only add. A live database is never changed by removing or renaming a table or column.
+for (const name of sqlFiles) {
+  const text = (await readFile(new URL(name, migrations), 'utf8')).replace(/--[^\n]*/g, '');
+  assert.doesNotMatch(text, /\bDROP\s+(TABLE|COLUMN|INDEX|VIEW|TRIGGER)\b/i, name + ' drops something');
+  assert.doesNotMatch(text, /\bRENAME\b/i, name + ' renames something');
+}
+const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migrations), 'utf8')).entries;
+assert.deepEqual(journal.map((entry) => entry.tag + '.sql'), sqlFiles, 'the journal lists every migration, in order');
+journal.forEach((entry, index) => assert.equal(entry.idx, index, entry.tag + ' has the next number'));
+assert.equal(new Set(sqlFiles.map((name) => name.slice(0, 4))).size, sqlFiles.length, 'no two migrations share a number');
+
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const files = new Map();
+const BUCKET = { put(key, bytes) { files.set(key, new Uint8Array(bytes)); }, get(key) { const bytes = files.get(key); return bytes ? { body: bytes } : null; },
+  delete(key) { files.delete(key); } };
+const env = { DB, BUCKET, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32) };
+const origin = 'https://gradharbour.example';
+const aoife = { 'oai-authenticated-user-id': 'iso-aoife', 'oai-authenticated-user-email': 'aoife.iso@example.com' };
+const brian = { 'oai-authenticated-user-id': 'iso-brian', 'oai-authenticated-user-email': 'brian.iso@example.com' };
+
+async function request(path, { method = 'GET', headers = {}, body, data } = {}) {
+  const init = { method, headers: { origin, 'cf-connecting-ip': '203.0.113.7', ...headers } };
+  if (data !== undefined) { init.body = JSON.stringify(data); init.headers['content-type'] = 'application/json'; }
+  else if (body !== undefined) init.body = body;
+  return worker.fetch(new Request(origin + path, init), env);
+}
+async function call(path, options, status = 200) {
+  const response = await request(path, options);
+  const text = await response.text();
+  assert.equal(response.status, status, path + ' ' + text);
+  return text ? JSON.parse(text) : null;
+}
+// A small synthetic PDF, different per call so each upload is a new file.
+const pdf = (label) => Buffer.from(`%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 /ID [(${label})] >>\nstartxref\n29\n%%EOF\n`);
+const upload = (who, label) => call('/api/cv', { method: 'POST', headers: { ...who, 'content-type': 'application/pdf', 'x-filename': label + '.pdf' },
+  body: pdf(label) }, 201).then((result) => result.cv);
+const key = (id) => 'candidate-cvs/' + id;
+
+await call('/api/account', { method: 'POST', headers: aoife });
+await call('/api/account', { method: 'POST', headers: brian });
+
+// 2. Each customer uploads a CV. Brian cannot read or delete Aoife's, even with its exact id.
+const aoifeFirst = await upload(aoife, 'aoife-first');
+const brianCv = await upload(brian, 'brian-cv');
+assert.equal((await request('/api/cv/' + encodeURIComponent(aoifeFirst.id), { headers: brian })).status, 404);
+assert.equal((await request('/api/cv/' + encodeURIComponent(aoifeFirst.id), { method: 'DELETE', headers: brian })).status, 404);
+assert.equal((await call('/api/cv', { headers: aoife })).cv.id, aoifeFirst.id, 'Brian’s delete did not touch Aoife’s CV');
+assert(files.has(key(aoifeFirst.id)));
+assert.equal((await call('/api/cv', { headers: brian })).cv.id, brianCv.id, 'Brian sees only his own CV');
+
+// 3. Aoife replaces her CV: the new one is hers, the old file is gone from storage, Brian's is untouched.
+const aoifeSecond = await upload(aoife, 'aoife-second');
+assert.notEqual(aoifeSecond.id, aoifeFirst.id);
+assert.equal((await call('/api/cv', { headers: aoife })).cv.id, aoifeSecond.id);
+assert.equal((await request('/api/cv/' + encodeURIComponent(aoifeFirst.id), { headers: aoife })).status, 404, 'the replaced CV no longer downloads');
+assert(!files.has(key(aoifeFirst.id)), 'the replaced CV file is removed from storage');
+assert(files.has(key(brianCv.id)));
+const downloaded = await request('/api/cv/' + encodeURIComponent(aoifeSecond.id), { headers: aoife });
+assert.equal(downloaded.status, 200);
+assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), pdf('aoife-second'), 'the download is the exact file uploaded');
+
+// 4. Aoife deletes her CV: it stops downloading, the file leaves storage, a second delete says not found.
+assert.equal((await request('/api/cv/' + encodeURIComponent(aoifeSecond.id), { method: 'DELETE', headers: aoife })).status, 204);
+assert.equal((await call('/api/cv', { headers: aoife })).cv, null);
+assert.equal((await request('/api/cv/' + encodeURIComponent(aoifeSecond.id), { headers: aoife })).status, 404);
+assert(!files.has(key(aoifeSecond.id)));
+assert.equal((await request('/api/cv/' + encodeURIComponent(aoifeSecond.id), { method: 'DELETE', headers: aoife })).status, 404);
+assert.equal((await request('/api/cv/' + encodeURIComponent(brianCv.id), { headers: brian })).status, 200, 'Brian’s CV still downloads');
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM cv_cleanup').get().n, 0, 'no cleanup left waiting');
+
+// 5. Support questions, forms and the data export stay with their owner.
+const aoifeQuestion = 'Aoife private question about my visa dates';
+await call('/api/support', { method: 'POST', headers: aoife, data: { message: aoifeQuestion } }, 201);
+await call('/api/contact', { method: 'POST', data: { service: 'pricing', name: 'Aoife Iso', email: 'aoife.iso@example.com',
+  message: 'Aoife contact form message about pricing.' } }, 201);
+const brianSupport = JSON.stringify(await call('/api/support', { headers: brian }));
+assert.doesNotMatch(brianSupport, /Aoife private question/);
+const aoifeTicket = sql.prepare('SELECT id FROM support_messages WHERE candidate_id = ?').get('iso-aoife');
+assert(aoifeTicket, 'Aoife’s support question was saved');
+{
+  const replies = await request('/api/support/' + encodeURIComponent(aoifeTicket.id) + '/replies', { headers: brian });
+  const text = await replies.text();
+  assert(replies.status === 404 || !/visa dates/.test(text), 'Brian cannot read replies to Aoife’s question');
+}
+const brianExport = await request('/api/application-service/export', { headers: brian });
+assert.equal(brianExport.status, 200);
+const brianText = await brianExport.text();
+assert.doesNotMatch(brianText, /aoife|iso-aoife/i, 'Brian’s export holds nothing of Aoife’s');
+const aoifeText = await (await request('/api/application-service/export', { headers: aoife })).text();
+assert.match(aoifeText, /Aoife contact form message/, 'Aoife’s export includes her own contact form');
+assert.doesNotMatch(aoifeText, /brian/i, 'Aoife’s export holds nothing of Brian’s');
+
+console.log('Passed: migrations only add, CV upload/replace/delete per customer, no cross-customer CV read or delete, support and export isolation.');
