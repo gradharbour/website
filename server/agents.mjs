@@ -22,6 +22,16 @@ const AGENT_SYNC_KINDS = ['match', 'application', 'status', 'close', 'email', 'd
 // An employer email (kind email) is its own ledger: application_updates keeps its record key (migration 0024).
 const AGENT_EXTRA_KINDS = new Set(['close', 'deliverable']);
 const AGENT_SYNC_LIMIT = 50;
+// The paid services (server/service-access.mjs) that cover new work. Finding jobs is Job search or Application support;
+// tailoring a CV for one job and applying are Application support; each deliverable has its own services. When the
+// last service that covers a piece of work expires, or an owner removes it in Operations, agents stop that work for the
+// person. Outcomes (status, close, email) are still recorded, so nothing already sent is lost.
+const AGENT_KIND_SERVICES = { match: ['application-support', 'job-search'], cv: ['application-support'], application: ['application-support'] };
+const AGENT_DELIVERABLE_SERVICES = { cv: ['cv-rewrite', 'career-launch'], linkedin: ['linkedin', 'career-launch'],
+  'cover-letter': ['application-support', 'career-launch'], interview: ['interview-prep', 'career-launch'] };
+const AGENT_STAGE_SERVICES = { find: AGENT_KIND_SERVICES.match, apply: AGENT_KIND_SERVICES.application,
+  tailor: [...new Set([...AGENT_KIND_SERVICES.cv, ...Object.values(AGENT_DELIVERABLE_SERVICES).flat()])] };
+const AGENT_ANY_SERVICE = [...new Set(Object.values(AGENT_STAGE_SERVICES).flat())];
 // Tracking parameters only. Parameters that can carry a job id (gh_jid, id, jobId, ref, ...) are always kept.
 const AGENT_TRACKING = /^(utm_[a-z_]+|gh_src|lever-[a-z]+|source|src|trid|trk|trkinfo|trackingid|refid|fbclid|gclid|msclkid|mc_cid|mc_eid|_hsenc|_hsmi)$/i;
 
@@ -64,22 +74,39 @@ function agentUrlKey(href) {
 async function agentPerson(db, candidateId, email) {
   const id = typeof candidateId === 'string' ? candidateId.trim() : '';
   const address = cleanEmail(email);
-  const person = id && id.length <= 200 && address ? await stmt(db, `SELECT c.id AS candidateId, c.email, p.name, s.mode,
+  const person = id && id.length <= 200 && address ? await stmt(db, `SELECT c.id AS candidateId, c.email, c.created_at AS createdAt, p.name, s.mode,
       EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting
     FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
     LEFT JOIN application_permissions s ON s.candidate_id = c.id
     WHERE c.id = ? AND c.email = ? COLLATE NOCASE`, id, address).first() : null;
   if (!person) fail(404, 'No person with this candidate id and email.');
+  person.joinedOn = accessIrishDay(person.createdAt);
+  person.services = await agentLiveServices(db, person.candidateId);
   return person;
 }
 
-// New work (find, tailor, apply, deliverables) needs the person's application service on. Outcomes of past
-// applications, and jobs that closed, can still be recorded while it is paused. Nothing happens for a person who
-// withdrew permission or asked for deletion.
-function agentAllowed(person, kind) {
+// The person's paid services that are live today (given, not removed, not past their expiry date), soonest end first.
+async function agentLiveServices(db, candidateId) {
+  const today = todayInDublin();
+  const rows = await all(stmt(db, `SELECT service, purchased_on AS purchasedOn, expires_on AS expiresOn FROM customer_services
+    WHERE candidate_id = ? AND removed_at IS NULL AND expires_on >= ? ORDER BY expires_on, service`, candidateId, today));
+  return rows.map((row) => ({ service: row.service, label: SERVICE_ACCESS.get(row.service) || row.service, purchasedOn: row.purchasedOn,
+    expiresOn: row.expiresOn, daysLeft: accessDayCount(today, row.expiresOn) }));
+}
+
+// New work (find, tailor, apply, deliverables) needs the person's application service on AND a live paid service that
+// covers it. Outcomes of past applications, and jobs that closed, can still be recorded while either is off. Nothing
+// happens for a person who withdrew permission or asked for deletion. services: the paid services that cover this
+// work; null skips that check (a deliverable of an unknown kind, which its own check then refuses).
+function agentAllowed(person, kind, services = AGENT_KIND_SERVICES[kind] || null) {
   if (person.deleting) fail(409, 'This person asked for their data to be deleted. Stop all work for them.');
   if (person.mode === 'withdrawn') fail(409, 'This person withdrew their application permission. Stop all work for them.');
-  if (!['status', 'close', 'email'].includes(kind) && person.mode !== 'active') fail(409, 'This person’s application service is not on. Do no new work for them.');
+  if (['status', 'close', 'email'].includes(kind)) return;
+  if (person.mode !== 'active') fail(409, 'This person’s application service is not on. Do no new work for them.');
+  if (services && !person.services.some((live) => services.includes(live.service))) {
+    fail(409, 'This person has no live paid service for this work (it ended, was removed or was never given): it needs '
+      + services.map((service) => SERVICE_ACCESS.get(service) || service).join(' or ') + '. Do no new work for them.');
+  }
 }
 
 async function agentHoldsLease(db, agent, candidateId, stage) {
@@ -182,7 +209,74 @@ async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   return { state: 'created', id: match.id };
 }
 
+// A calendar date for a past application, from 1 January 2020 to today (Irish date).
+function agentPastDate(value, name) {
+  if (typeof value !== 'string') fail(422, 'Send ' + name + ' as a date (YYYY-MM-DD).');
+  calendarDate(value, 'Send ' + name + ' as a real date (YYYY-MM-DD).');
+  if (value < '2020-01-01' || value > todayInDublin()) fail(422, 'Send ' + name + ' from 2020-01-01 to today.');
+  return value;
+}
+
+// An application sent before the person joined GradHarbour: Apply Desk's own records, or a job hunt the team ran for
+// them before their account existed. It needs the match first, and the CV that was sent with its ATS Hound score when
+// Apply Desk kept it (then cvSha256 must name it). It must be dated on or before the day the person joined, so it can
+// never stand in for the approval every later application needs. The job counts as approved on the day it was sent;
+// status and statusOn are the latest known outcome and its date, so the person's timeline shows the real dates; the
+// activity log marks it as imported.
+async function agentSyncPastApplication(db, agent, person, record, urlKey, cache) {
+  const matchId = await agentMatchId(db, person.candidateId, urlKey, cache);
+  if (!matchId) fail(404, 'This person has no match for this job. Sync the match first.');
+  const applied = (await all(stmt(db, 'SELECT a.id, m.url FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?',
+    person.candidateId))).find((row) => agentUrlKey(row.url) === urlKey);
+  if (applied) return { state: 'duplicate', id: applied.id };
+  const submittedOn = agentPastDate(record.submittedOn, 'submittedOn');
+  if (submittedOn > person.joinedOn) {
+    fail(422, 'A past application must be sent on or before ' + person.joinedOn + ', the day this person joined. Send a later one without past, after they approve it.');
+  }
+  const status = record.status ?? 'submitted';
+  if (!APPLICATION_STATUSES.has(status)) fail(422, 'Choose a valid application status.');
+  if (status === 'submitted' && record.statusOn != null) fail(422, 'Send statusOn only with a later status than submitted.');
+  const statusOn = status === 'submitted' ? submittedOn : agentPastDate(record.statusOn, 'statusOn');
+  if (statusOn < submittedOn) fail(422, 'statusOn cannot be before submittedOn.');
+  const match = await getMatch(db, matchId);
+  if (match.closedAt) fail(409, 'This job was closed. Nothing can be applied to it.');
+  if (match.decision === 'declined') fail(409, 'The person declined this job.');
+  const version = match.reviewCvId ? await stmt(db, 'SELECT id, sha256 FROM application_cv_versions WHERE id = ? AND match_id = ? AND candidate_id = ?',
+    match.reviewCvId, match.id, person.candidateId).first() : null;
+  const sha256 = record.cvSha256 == null ? '' : typeof record.cvSha256 === 'string' ? record.cvSha256.toLowerCase() : 'x';
+  if (version) {
+    if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the SHA-256 of the CV uploaded for this job as cvSha256.');
+    if (version.sha256 && version.sha256 !== sha256) fail(409, 'This CV is not the one uploaded for this job.');
+  } else if (sha256) fail(409, 'This job has no CV uploaded. Upload the CV that was sent first, or leave cvSha256 out.');
+  const notes = field(record.notes, 'Notes', 1000);
+  const evidenceUrl = httpsUrl(record.evidenceUrl, 'Evidence URL');
+  if (record.coverLetter != null && typeof record.coverLetter !== 'boolean') fail(422, 'Send coverLetter as true or false.');
+  const coverLetter = typeof record.coverLetter === 'boolean' ? Number(record.coverLetter) : null;
+  // Midday UTC is the same calendar day in Ireland all year.
+  const sentAt = submittedOn + 'T12:00:00.000Z';
+  const statusAt = statusOn + 'T12:00:00.000Z';
+  const id = crypto.randomUUID();
+  const at = now();
+  const [, inserted] = await batch(db, [
+    stmt(db, `UPDATE matches SET decision = 'approved', decided_at = ?1, created_at = min(created_at, ?1) WHERE id = ?2 AND decision = 'pending'
+      AND closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?2)`, sentAt, matchId),
+    stmt(db, `INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, cv_version_id, cover_letter)
+      SELECT ?1, m.id, 'submitted', ?2, ?3, ?4, ?4, ?5, ?6, ?7 FROM matches m
+      WHERE m.id = ?8 AND m.decision = 'approved' AND m.closed_at IS NULL AND COALESCE(m.review_cv_id, '') = COALESCE(?6, '')
+        AND NOT EXISTS (SELECT 1 FROM applications a JOIN matches e ON e.id = a.match_id WHERE e.candidate_id = m.candidate_id AND e.url = m.url)
+      ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, sentAt, submittedOn, version?.id ?? null, coverLetter, matchId),
+    auditStaff(db, agent, 'Past application imported (sent ' + submittedOn + ')', id, at, true),
+    // The status trigger (migration 0006) records the change with updated_at, which is the outcome's own date here.
+    stmt(db, `UPDATE applications SET status = ?1, updated_at = ?2, first_interview_at = CASE WHEN ?1 = 'interview' THEN ?2 END,
+      first_offer_at = CASE WHEN ?1 = 'offer' THEN ?2 END WHERE id = ?3 AND status = 'submitted' AND ?1 <> 'submitted'`, status, statusAt, id),
+  ]);
+  if (!inserted.results?.length) fail(409, 'This application could not be imported. Check the job and its CV, then send it again.');
+  return { state: 'created', id };
+}
+
 async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
+  if (record.past != null && typeof record.past !== 'boolean') fail(422, 'Send past as true, or leave it out.');
+  if (record.past) return agentSyncPastApplication(db, agent, person, record, urlKey, cache);
   const matchId = await agentMatchId(db, person.candidateId, urlKey, cache);
   if (!matchId) fail(404, 'This person has no match for this job. Sync the match first.');
   const applied = (await all(stmt(db, 'SELECT a.id, m.url FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?',
@@ -267,7 +361,8 @@ async function agentSyncRecord(db, agent, record, cache) {
   const person = await agentPerson(db, record.candidateId, record.email);
   const previous = await agentLedger(db, record.key, person, record.kind);
   if (previous) return { state: 'duplicate', id: previous };
-  agentAllowed(person, record.kind);
+  agentAllowed(person, record.kind, record.kind === 'deliverable'
+    ? (Object.hasOwn(AGENT_DELIVERABLE_SERVICES, record.service) ? AGENT_DELIVERABLE_SERVICES[record.service] : null) : undefined);
   await agentHoldsLease(db, agent, person.candidateId, AGENT_KIND_STAGE[record.kind]);
   let result;
   if (record.kind === 'deliverable') result = await agentSyncDeliverable(db, agent, person, record);
@@ -353,14 +448,20 @@ async function agentRoster(env) {
       ORDER BY c.email`, weekStart)),
     all(stmt(db, 'SELECT candidate_id AS candidateId, stage, agent, expires_at AS expiresAt FROM agent_leases WHERE expires_at > ? ORDER BY candidate_id, stage', at)),
   ]);
-  return json({ weekStart, people, leases });
+  // Only people with a live paid service are on the roster, each with their services and the day each one ends.
+  const services = await liveAccessByCustomer(db, todayInDublin());
+  const working = people.map((person) => ({ ...person, services: (services.get(person.candidateId) || [])
+    .filter((item) => AGENT_ANY_SERVICE.includes(item.service)) })).filter((person) => person.services.length);
+  return json({ weekStart, people: working, leases });
 }
 
 // Everything an agent needs for one person, and nothing about anyone else. matches has the approvals.json shape.
 async function agentContext(request, env, candidateId) {
   const db = env.DB;
   const person = await agentPerson(db, candidateId, request.headers.get('X-Candidate-Email'));
-  const summary = { candidateId: person.candidateId, email: person.email, name: person.name || '', mode: person.mode || 'off', deleting: Boolean(person.deleting) };
+  // joinedOn: past applications (past: true) must be sent on or before it. services: the live paid services and their ends.
+  const summary = { candidateId: person.candidateId, email: person.email, name: person.name || '', mode: person.mode || 'off', deleting: Boolean(person.deleting),
+    joinedOn: person.joinedOn, services: person.services };
   if (person.deleting) return json({ person: summary });
   const [profile, preferences, matches, versions, applications, deliverables, linkedin, updates] = await Promise.all([
     getProfile(db, person.candidateId), getSearchPreferences(db, person.candidateId), listMatches(db, person.candidateId),
@@ -387,7 +488,7 @@ async function agentLease(request, env, agent, release) {
     await run(stmt(db, 'DELETE FROM agent_leases WHERE candidate_id = ? AND stage = ? AND agent = ?', person.candidateId, data.stage, agent.name));
     return json({ released: true });
   }
-  agentAllowed(person, kind);
+  agentAllowed(person, kind, AGENT_STAGE_SERVICES[data.stage]);
   const seconds = data.seconds ?? 900;
   if (!Number.isInteger(seconds) || seconds < 60 || seconds > 3600) fail(422, 'Hold a lease for 60 to 3600 seconds.');
   const at = now();

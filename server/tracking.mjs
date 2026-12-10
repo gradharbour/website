@@ -52,7 +52,7 @@ async function applicationPage(db, candidateId, params, { team = false } = {}) {
   }
 
   const applications = page.slice(0, TRACKER_PAGE_SIZE);
-  // Whether a cover letter went is team-only detail (docs/AGENT-LINK.md, rule 9): the person's own tracker leaves it out.
+  // Whether a cover letter went is team-only detail (docs/AGENT-LINK.md, rule 11): the person's own tracker leaves it out.
   if (!team) for (const row of applications) delete row.coverLetter;
   // The newest employer update of each application (an email Apply Desk read, or one the team recorded).
   const latest = await latestUpdates(db, candidateId, applications.map((row) => row.id));

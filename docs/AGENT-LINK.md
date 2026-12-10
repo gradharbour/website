@@ -30,10 +30,26 @@ GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone i
    (`active`). Outcomes (`track`: statuses, employer emails and closed jobs) may still be synced while it is paused. Nothing is accepted
    for a person who withdrew or asked for deletion. Deleting a person removes their agent records (both ledgers),
    leases and deliverables and takes their identity out of the activity log.
-8. **Closed jobs.** A job the employer closed before anyone applied is sent as `close`. The person then sees it as
+8. **Paid services.** New work also needs a live paid service that covers it (Operations > a customer > Services,
+   `customer_services`, server/service-access.mjs): live means given, not removed, and not past its expiry date (Irish
+   dates). Finding jobs (`find`, `match`) needs Application support or Job search. Tailoring a CV for a job and applying
+   (`cv`, `application`, the `apply` lease) need Application support. Deliverables: `cv` needs CV Rewrite or the Career
+   Launch Package, `linkedin` LinkedIn Profile Optimisation or the Career Launch Package, `cover-letter` Application
+   support or the Career Launch Package, `interview` Interview preparation or the Career Launch Package. The `tailor`
+   lease needs any of these. When the last covering service expires, or an owner removes it, new work stops at once
+   with a `409` that names the services it needs; outcomes (`status`, `email`, `close`) are still accepted, so nothing
+   already sent is lost. The roster lists only people with a live service, and the roster and context give each live
+   service with its end date.
+9. **Past applications.** An application sent before the person joined (Apply Desk's own records, or a job hunt the
+   team ran before their account existed) is an `application` with `past: true`. It must be dated on or before the day
+   the person joined (`joinedOn` in the context), so it can never replace the approval later applications need. It
+   needs the match, the person's service on and Application support live. The job counts as approved on the day it was
+   sent; the status and its date go in as they happened, so the person's timeline shows real dates. The activity log
+   marks it `Past application imported (sent YYYY-MM-DD)`.
+10. **Closed jobs.** A job the employer closed before anyone applied is sent as `close`. The person then sees it as
    closed for 14 days, with nothing to do. Nobody can approve or decline it, upload a CV for it or record an
    application for it. A job that already has an application stays open: send its outcome as a status.
-9. **Team-only detail.** Apply Desk's fit, the ATS breakdown, the cover-letter flag and the reason a job closed are
+11. **Team-only detail.** Apply Desk's fit, the ATS breakdown, the cover-letter flag and the reason a job closed are
    shown to the team only (the Operations pipeline, the person's drill-down and the CRM export). The person's own view
    has the CV used, its score with its type, the missing keywords and the evidence link, never the rest. Never put the
    fit in `notes`: the person reads notes.
@@ -58,8 +74,8 @@ access gate (they check their own key).
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `GET /api/agent/roster` | | `{weekStart, people:[{candidateId,email,name,weeklyGoal,appliedThisWeek}], leases:[{candidateId,stage,agent,expiresAt}]}`. Only people with the service on and no deletion request. |
-| `GET /api/agent/people/:candidateId` + header `X-Candidate-Email` | | `{person:{candidateId,email,name,mode,deleting,linkedin}, profile, preferences, matches, applications}`. `linkedin` is the person's saved LinkedIn profile link or null. Each application has `updates`, the employer emails already recorded for it, newest first: `[{category,sender,subject,receivedAt,source}]`. `matches` has the `approvals.json` shape plus `reviewCvSha256` and `reviewCvAtsScore`. For a person asking for deletion only `person` is returned. |
+| `GET /api/agent/roster` | | `{weekStart, people:[{candidateId,email,name,weeklyGoal,appliedThisWeek,services}], leases:[{candidateId,stage,agent,expiresAt}]}`. Only people with the service on, a live paid service and no deletion request. `services` is `[{service,label,expiresOn,daysLeft}]`, the soonest end first. |
+| `GET /api/agent/people/:candidateId` + header `X-Candidate-Email` | | `{person:{candidateId,email,name,mode,deleting,joinedOn,services,linkedin}, profile, preferences, matches, applications}`. `joinedOn` is the Irish date the person's account was made; `services` is their live paid services, `[{service,label,purchasedOn,expiresOn,daysLeft}]`. `linkedin` is the person's saved LinkedIn profile link or null. Each application has `updates`, the employer emails already recorded for it, newest first: `[{category,sender,subject,receivedAt,source}]`. `matches` has the `approvals.json` shape plus `reviewCvSha256` and `reviewCvAtsScore`. For a person asking for deletion only `person` is returned. |
 | `POST /api/agent/leases` | `{candidateId,email,stage,seconds?}` | `{lease:{candidateId,stage,agent,acquiredAt,expiresAt}}`, or `409` naming the holder and expiry. |
 | `POST /api/agent/leases/release` | `{candidateId,email,stage}` | `{released:true}` (only your own lease is removed). |
 | `POST /api/agent/sync` | `{schema:"gradharbour.applydesk.push.v2", records:[...]}`, 1 to 50 records | `{schema, results:[{key,kind,state,id?,status?,error?}]}`, one result per record, in order. |
@@ -78,6 +94,7 @@ https).
 | --- | --- | --- |
 | `match` | find | `company`, `role`, `location` (required), `notes` (the person reads them), `fit` |
 | `application` | apply | `cvSha256` (required), `submittedOn` (YYYY-MM-DD, default today), `evidenceUrl` (https), `notes`, `followUpOn`, `coverLetter` (`true` or `false`; left out means not recorded) |
+| `application` with `past: true` | apply | A past application (data rule 9). `submittedOn` (required, from 2020-01-01 to the person's `joinedOn`), `status` (default `submitted`), `statusOn` (required with any other status: the date of that outcome, from `submittedOn` to today), `cvSha256` (required when a CV was uploaded for the job, and must be that CV; left out when none was kept), `evidenceUrl`, `notes`, `coverLetter`. `409` when the job was declined or closed. Answers `created`, or `duplicate` when the job already has an application. |
 | `status` | track | `status` (`submitted`, `interview`, `offer`, `rejected`, `withdrawn`), `notes` (added under the existing notes with the date), `followUpOn` |
 | `email` | track | An email from the employer about an application, read in the person's job-search mailbox. `category` (`received`, `assessment`, `interview`, `offer`, `rejection`, `info`; required), `from` (the sender, up to 200 characters), `subject` (up to 200 characters), `receivedOn` (YYYY-MM-DD, required, not in the future and not before 2020). `404` when the person has no application for `url`. Answers `created` with the update's id, or `duplicate` for a key already used. A change of stage, such as an interview, is sent apart as a `status`. |
 | `close` | track | `reason` (up to 200 characters, for the team). Answers `updated`, or `duplicate` when the job is already closed; `404` without a match, `409` when the job has an application. |
@@ -124,7 +141,7 @@ these make re-runs land on the same keys.
 
 1. Read the person's context (checks id + email, mode, approvals).
 2. Take the leases needed. Keep each lease shorter than the work and renew it for long runs.
-3. Push in order: matches, CVs, applications, statuses, employer emails, closed jobs. Deliverables can go in any sync. Update the
+3. Push in order: matches, CVs, applications (past ones too), statuses, employer emails, closed jobs. Deliverables can go in any sync. Update the
    local tracker only from `created`, `updated` and `duplicate` results.
 4. Release the leases.
 

@@ -88,10 +88,10 @@ export function accessSection(id, services, catalogue) {
       const remove = el('button', { class: 'button primary compact s-paid-confirm', type: 'button', text: 'Remove now' });
       remove.addEventListener('click', async () => {
         remove.disabled = true;
-        try { saved(await api(path(item.id), { method: 'DELETE' }), item.label + ' access removed. The customer sees it as ended today.'); }
+        try { saved(await api(path(item.id), { method: 'DELETE' }), item.label + ' access removed. The customer sees it as ended today, and agents stop new work it covered.'); }
         catch (error) { remove.disabled = false; say('Not removed: ' + error.message, true); }
       });
-      li.querySelector('.s-paid-actions').replaceChildren(el('p', { class: 'd-sub s-paid-ask', text: 'Remove ' + item.label + ' now? It stays on record.' }), remove, keep);
+      li.querySelector('.s-paid-actions').replaceChildren(el('p', { class: 'd-sub s-paid-ask', text: 'Remove ' + item.label + ' now? Agents stop new work it covers at once. It stays on record.' }), remove, keep);
       remove.focus();
     }
     function edit() {
@@ -149,6 +149,7 @@ export function accessSection(id, services, catalogue) {
   paint();
   return el('section', { class: 's-paid', 'aria-labelledby': 'access-title-' + id },
     el('div', { class: 's-paid-head' }, el('h3', { id: 'access-title-' + id, text: 'Paid services' }), count),
+    el('p', { class: 'd-sub', text: 'Apply Desk agents work for this customer only while a service that covers the work is live.' }),
     list, give, canEdit ? null : el('p', { class: 'd-sub', text: 'Only an owner can give, change or remove access.' }), status);
 }
 

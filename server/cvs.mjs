@@ -171,7 +171,7 @@ async function saveCv(request, env, user) {
 }
 
 // Each tailored CV with its score and the kind of score (ATS Hound out of 100, or the engine's keyword match in %), and
-// the advert keywords it lacks. The score's breakdown stays with the team (docs/AGENT-LINK.md, rule 9).
+// the advert keywords it lacks. The score's breakdown stays with the team (docs/AGENT-LINK.md, rule 11).
 async function listTailoredCvs(db, candidateId) {
   const rows = await all(stmt(db, `SELECT v.id, v.filename, v.created_at AS createdAt, m.role, m.company, a.status,
       v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
