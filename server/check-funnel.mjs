@@ -200,3 +200,23 @@ for (const email of FUNNEL_EMAILS) {
   else assert(!/unsubscribe/i.test(email.bodyText), email.id);
 }
 console.log(`Passed ${FUNNEL_EMAILS.length} funnel emails: HTML escaping, missing-variable and unsafe-link errors, and copy rules.`);
+
+// One lead per fit check: a retry after a lost response and a second click at the same moment both get the saved
+// result back. Changed answers are a new submission. A broken reference is refused.
+const retried = { ...answers, email: 'retry.fit@example.com', requestId: '1a'.repeat(16) };
+const firstTry = await call('/api/fit-check', { method: 'POST', data: retried }, 201);
+assert.deepEqual(await call('/api/fit-check', { method: 'POST', data: retried }, 201), firstTry);
+const leadsFor = (email) => sql.prepare('SELECT COUNT(*) AS n FROM funnel_leads WHERE email = ?').get(email).n;
+const enquiriesFor = (email) => sql.prepare('SELECT COUNT(*) AS n FROM public_enquiries WHERE reply_email = ?').get(email).n;
+const receiptsFor = (email) => sql.prepare(`SELECT COUNT(*) AS n FROM booking_mail b JOIN public_enquiries e ON e.id = b.enquiry_id
+  WHERE e.reply_email = ?`).get(email).n;
+assert.deepEqual([leadsFor('retry.fit@example.com'), enquiriesFor('retry.fit@example.com'), receiptsFor('retry.fit@example.com')], [1, 1, 1]);
+const pair = { ...answers, email: 'pair.fit@example.com', requestId: '2b'.repeat(16) };
+const [pairA, pairB] = await Promise.all([call('/api/fit-check', { method: 'POST', data: pair }, 201), call('/api/fit-check', { method: 'POST', data: pair }, 201)]);
+assert.equal(pairA.leadId, pairB.leadId);
+assert.deepEqual([leadsFor('pair.fit@example.com'), enquiriesFor('pair.fit@example.com'), receiptsFor('pair.fit@example.com')], [1, 1, 1]);
+const edited = await call('/api/fit-check', { method: 'POST', data: { ...retried, targetRole: 'Business Analyst' } }, 201);
+assert.notEqual(edited.leadId, firstTry.leadId);
+assert.equal(leadsFor('retry.fit@example.com'), 2);
+await call('/api/fit-check', { method: 'POST', data: { ...answers, requestId: 'not-a-reference' } }, 422);
+console.log('Passed one fit-check lead per submission on retries and double clicks; changed answers make a new one.');

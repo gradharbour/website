@@ -175,6 +175,12 @@ console.log('Passed CV check results email: score and known fix sentences only, 
 // 3. Quiz recovery: answers kept on the device; leads who did not book are flagged for follow-up after an hour.
 const quiz = await page('fit-check.js');
 assert.match(quiz, /localStorage\.setItem\(saveKey/);
+// Contact and visa answers stay in this tab only; the page offers "Clear my answers"; one reference per submission.
+assert.match(quiz, /const sensitive = \['visaType', 'permissionEnd', 'name', 'email', 'phone'\];/);
+assert.match(quiz, /sessionStorage\.setItem\(saveKey, JSON\.stringify\(tab\)\)/);
+assert.match(quiz, /requestId \|\|= /);
+assert.match(await page('fit-check.html'), /id="fit-restart">Clear my answers<\/button>/);
+assert.match(await page('account-menu.js'), /\^gh-\(seen-\|cc-\|fit-\)/);
 assert.match(quiz, /forget\(\);\s+count\('quiz_complete'\)/);
 assert.match(quiz, /body: JSON\.stringify\(\{ event \}\)/);
 const waiting = await call('/api/fit-check', { method: 'POST', data: answers }, 201);

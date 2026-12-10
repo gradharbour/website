@@ -20,8 +20,12 @@
   const skipped = (index) => index === 1 && citizen();
   const total = () => steps.length - (citizen() ? 1 : 0);
   let step = 0;
+  // One reference per submission, kept until the answers are saved, so a retry after a lost response does not make a
+  // second lead (the server returns the saved result).
+  let requestId = '';
   const saveKey = 'gh-fit-progress-ie';
   const saved = ['visaType', 'permissionEnd', 'graduationDate', 'targetRole', 'blocker', 'name', 'email', 'phone'];
+  const sensitive = ['visaType', 'permissionEnd', 'name', 'email', 'phone'];
 
   // Anonymous step counts for the founders. No answers or contact details are sent.
   const counted = new Set();
@@ -33,18 +37,42 @@
     fetch('/api/funnel-event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event }), keepalive: true }).catch(() => {});
   }
 
-  // Keep answers on this device only, so a returning visitor can carry on where they stopped.
+  // Keep answers on this device only, so a returning visitor can carry on where they stopped. Contact and immigration
+  // details (name, email, phone, visa status, permission end date) never go in localStorage: they stay in this tab's
+  // sessionStorage and are gone when the tab closes (Akshay's QA round 2, 10 Dec 2026). "Clear my answers" removes both.
   function remember() {
-    const answers = { step };
-    for (const name of saved) answers[name] = ['visaType', 'blocker'].includes(name) ? checked(name) : value(name);
-    answers.datesUnknown = form.elements.datesUnknown.checked;
-    try { localStorage.setItem(saveKey, JSON.stringify(answers)); } catch {}
+    const kept = { step }, tab = {};
+    for (const name of saved) (sensitive.includes(name) ? tab : kept)[name] = ['visaType', 'blocker'].includes(name) ? checked(name) : value(name);
+    kept.datesUnknown = form.elements.datesUnknown.checked;
+    try { localStorage.setItem(saveKey, JSON.stringify(kept)); } catch {}
+    try { sessionStorage.setItem(saveKey, JSON.stringify(tab)); } catch {}
+    draftNote(true);
   }
-  function forget() { try { localStorage.removeItem(saveKey); } catch {} }
+  function forget() {
+    try { localStorage.removeItem(saveKey); } catch {}
+    try { sessionStorage.removeItem(saveKey); } catch {}
+    draftNote(false);
+  }
+  // While answers are kept in this browser, say so and offer "Clear my answers".
+  function draftNote(on) {
+    const note = document.getElementById('fit-resumed');
+    if (note) note.hidden = !on;
+  }
+  function readDraft(store) {
+    try { const value = JSON.parse(store.getItem(saveKey) || 'null'); return value && typeof value === 'object' ? value : null; } catch { return null; }
+  }
   function restore() {
-    let answers;
-    try { answers = JSON.parse(localStorage.getItem(saveKey) || 'null'); } catch { answers = null; }
-    if (!answers || typeof answers !== 'object') return 0;
+    let kept = null, tab = null;
+    try { kept = readDraft(localStorage); } catch {}
+    try { tab = readDraft(sessionStorage); } catch {}
+    // Drafts saved before 10 Dec 2026 held contact and visa answers in localStorage: drop them from there now.
+    if (kept && sensitive.some((name) => name in kept)) {
+      for (const name of sensitive) delete kept[name];
+      try { localStorage.setItem(saveKey, JSON.stringify(kept)); } catch {}
+    }
+    if (!kept && !tab) return 0;
+    draftNote(true);
+    const answers = { ...(kept || {}), ...(tab || {}) };
     const pick = (name) => { const input = form.querySelector('input[name="' + name + '"][value="' + CSS.escape(String(answers[name] || '')) + '"]'); if (input) input.checked = true; };
     renderVisas();
     pick('visaType');
@@ -144,7 +172,7 @@
   form.addEventListener('change', (event) => { if (event.target.name === 'visaType') mark(); remember(); });
   form.addEventListener('input', remember);
   back.addEventListener('click', () => { const to = Math.max(0, step - 1); show(skipped(to) ? to - 1 : to); remember(); });
-  document.getElementById('fit-restart')?.addEventListener('click', () => { forget(); form.reset(); renderVisas(); show(0); document.getElementById('fit-resumed').hidden = true; });
+  document.getElementById('fit-restart')?.addEventListener('click', () => { forget(); requestId = ''; form.reset(); renderVisas(); show(0); });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const issue = problem(step);
@@ -152,9 +180,10 @@
     if (step < steps.length - 1) { count('quiz_start'); show(skipped(step + 1) ? step + 2 : step + 1); remember(); return; }
     next.disabled = true;
     error.textContent = '';
+    requestId ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
     try {
       const response = await fetch('/api/fit-check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-        name: value('name'), email: value('email'), phone: value('phone'), country: 'IE', visaType: checked('visaType'),
+        requestId, name: value('name'), email: value('email'), phone: value('phone'), country: 'IE', visaType: checked('visaType'),
         permissionEnd: citizen() ? '' : value('permissionEnd'), graduationDate: citizen() ? '' : value('graduationDate'),
         targetRole: value('targetRole'), blocker: checked('blocker'),
         consent: form.elements.consent.checked, marketingOptIn: form.elements.marketingOptIn.checked, website: value('website'),
@@ -163,6 +192,7 @@
       }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || 'We could not save your answers. Please try again.');
+      requestId = '';
       forget();
       count('quiz_complete');
       showResult(body);
@@ -175,8 +205,5 @@
   form.hidden = false;
   renderVisas();
   const resumeAt = restore();
-  if (resumeAt > 0) {
-    document.getElementById('fit-resumed').hidden = false;
-    show(resumeAt);
-  }
+  if (resumeAt > 0) show(resumeAt);
 })();

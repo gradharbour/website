@@ -268,12 +268,22 @@ async function saveFunnelLead(request, env) {
   const utm = [funnelTracking(data.utmSource, 'Campaign source'), funnelTracking(data.utmMedium, 'Campaign medium'),
     funnelTracking(data.utmCampaign, 'Campaign name')];
 
+  // The page sends one submission reference per fit check and keeps it until the answers are saved. A retry after a
+  // lost response, or a second click, gets the saved result back: one lead, one enquiry, one receipt and one alert.
+  // Changed answers make a new submission. The ids come from the reference and the answers (enquiryIdFor, public.mjs).
+  const requestId = field(data.requestId, 'Submission reference', 32);
+  if (requestId && !/^[0-9a-f]{32}$/.test(requestId)) fail(422, 'Reload the page and try again.');
+  const answered = JSON.stringify([name, phone, country, visaType, permissionEnd, graduationDate, targetRole, blocker]);
+  const leadId = requestId ? await enquiryIdFor(requestId, 'fit-check-lead', email, answered) : crypto.randomUUID();
+  const enquiryId = requestId ? await enquiryIdFor(requestId, 'fit-check', email, answered) : crypto.randomUUID();
+  if (requestId) {
+    const saved = await stmt(env.DB, 'SELECT id, score, recommended_service AS service FROM funnel_leads WHERE id = ?', leadId).first();
+    if (saved) return json({ saved: true, leadId: saved.id, score: saved.score, recommendedService: saved.service }, 201);
+  }
   const screen = await crmScreen(env, { data, email, name, text: targetRole });
   await limitPublicForm(request, env.DB, env.GRADHARBOUR_CONTACT_KEY, 'fit-check');
   const score = scoreFunnelLead({ visaType, permissionEnd, graduationDate, targetRole, phone });
   const service = recommendFunnelService(blocker, graduationDate);
-  const leadId = crypto.randomUUID();
-  const enquiryId = crypto.randomUUID();
   const createdAt = now();
   const summary = [
     'Fit check lead (score ' + score + ')',
@@ -290,11 +300,12 @@ async function saveFunnelLead(request, env) {
   ].filter(Boolean).join('\n');
   const writes = [
     stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name, spam_status, spam_reasons, source, source_detail)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, enquiryId, email, summary, createdAt, name, screen.spamStatus, screen.spamReasons, screen.source, screen.sourceDetail),
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, enquiryId, email, summary, createdAt, name, screen.spamStatus, screen.spamReasons,
+    screen.source, screen.sourceDetail),
     stmt(env.DB, `INSERT INTO funnel_leads (id, enquiry_id, name, email, phone, country, visa_type, permission_end,
       graduation_date, target_role, blocker, recommended_service, score, consent_version, marketing_opt_in,
       utm_source, utm_medium, utm_campaign, landing_page, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
     leadId, enquiryId, name, email, phone || null, country, visaType, permissionEnd, graduationDate, targetRole, blocker,
     service, score, FUNNEL_CONSENT_VERSION, data.marketingOptIn === true ? 1 : 0, ...utm, landingPage, createdAt, createdAt),
   ];
