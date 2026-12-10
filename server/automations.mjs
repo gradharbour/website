@@ -465,6 +465,7 @@ async function automationTest(env, user, id) {
 async function automationsRoute(request, env, user, url) {
   const { pathname } = url;
   const method = request.method;
+  if (pathname.startsWith('/api/staff/automation-keys')) return automationKeysRoute(request, env, user, url);
   if (pathname === '/api/staff/automations') {
     if (method === 'GET') {
       const rows = await all(stmt(env.DB, `${AUTOMATION_RULE_SQL} ORDER BY r.created_at, r.id`));
