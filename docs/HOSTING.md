@@ -23,6 +23,19 @@ Publish an approved `main` commit:
 3. `npx wrangler d1 migrations apply gradharbour --remote`
 4. From a clean copy of that commit: `npx wrangler deploy --message "main <short commit>"`. Then check https://gradharbour.com/api/version (`docs/RELEASE.md`, "How an approved change goes live").
 
+### Backup and restore
+
+Restoring live data changes or replaces customer records, so it needs Deepak's written OK first, like any change to live records.
+
+**Database (D1).** Two ways back:
+
+- **Time Travel**, for "undo the last hours or days". Cloudflare keeps every change for 7 days on Workers Free (30 on Paid). Find the point with `npx wrangler d1 time-travel info gradharbour --timestamp=<RFC3339 time>`, then `npx wrangler d1 time-travel restore gradharbour --timestamp=<RFC3339 time>`. This rewrites the live database in place. Write down the bookmark it prints: restoring to that bookmark undoes the restore.
+- **An export file** (step 2 above), for anything older or for a copy kept off Cloudflare. Restore it only into a new, empty database: `npx wrangler d1 create gradharbour-restore`, then `npx wrangler d1 execute gradharbour-restore --remote --file=../gradharbour-backup.sql`, check it, and point the `DB` binding in `wrangler.jsonc` at the new database id in an approved release. Running the file against a database that already has data fails at once (`UNIQUE constraint failed: d1_migrations.id`) and changes nothing, so it cannot double up records.
+
+Practise on a local copy first; nothing here touches Cloudflare. Copy `wrangler.jsonc` and `drizzle/` into two empty folders A and B, then: `npx wrangler d1 migrations apply gradharbour --local --cwd A`, add test rows with `d1 execute --local --cwd A --file ...`, `npx wrangler d1 export gradharbour --local --cwd A --output backup.sql`, `npx wrangler d1 execute gradharbour --local --cwd B --file backup.sql`, and compare the same `SELECT` on A and B. Akshay's QA drill on 10 Dec 2026 did this twice: rows, text with quotes, accents and line breaks, the 27 migration records and all 176 tables, indexes and triggers came back identical, and `d1 migrations list --local` on the copy showed nothing left to apply.
+
+**CV files (R2).** Not backed up. The `gradharbour-uploads` bucket has no copy anywhere and R2 has no undo, so a deleted CV file is gone. Founder decision: accept that (customers can upload again), or add a scheduled copy to a second bucket.
+
 Secrets, set once with `npx wrangler secret put <NAME>`:
 
 | Name | Value |
