@@ -40,6 +40,10 @@ async function flushCvCleanup(env, candidateId = null) {
   return { removed, retrying: pending.length - removed };
 }
 
+// How far the PDF check reads: one cross-reference section, and the earlier sections it points to.
+const PDF_XREF_WINDOW = 1024 * 1024;
+const PDF_XREF_HOPS = 8;
+
 function hasPdfStructure(data) {
   const header = /%PDF-\d\.\d(?=[\x00\t\n\f\r ])/.exec(String.fromCharCode(...data.subarray(0, 1032)));
   if (!header || header.index >= 1024) return false;
@@ -56,20 +60,83 @@ function hasPdfStructure(data) {
   const xref = Number(trailer[1]);
   if (!Number.isSafeInteger(xref) || xref < 1 || xref >= trailerStart) return false;
 
-  const offsets = new Set([xref, xref + header.index]);
-  for (const offset of offsets) {
-    if (offset >= trailerStart) continue;
-    const section = pdfDecoder.decode(data.subarray(offset, trailerStart));
-    if (/^[\x00\t\n\f\r ]*xref[\x00\t\n\f\r ]+\d+[\x00\t\n\f\r ]+\d+[\x00\t\n\f\r ]+\d{10}[\x00\t\n\f\r ]+\d{5}[\x00\t\n\f\r ]+[nf]\b/.test(section)
-      && /\btrailer[\x00\t\n\f\r ]*<</.test(section)) return true;
+  // Offsets count from the file start, or from the %PDF header when bytes come before it.
+  return [...new Set([0, header.index])].some((shift) => pdfXrefChain(data, xref + shift, shift, trailerStart));
+}
 
-    const object = /^[\x00\t\n\f\r ]*\d+[\x00\t\n\f\r ]+\d+[\x00\t\n\f\r ]+obj[\x00\t\n\f\r ]*<</.exec(section);
-    if (!object) continue;
-    const stream = />>[\x00\t\n\f\r ]*stream(?:\r\n|\n|\r)/.exec(section);
-    if (stream && /\/Type[\x00\t\n\f\r ]*\/XRef\b/.test(section.slice(object[0].length, stream.index))
-      && /\bendstream[\x00\t\n\f\r ]+endobj\b/.test(section.slice(stream.index))) return true;
+// Word saves PDFs with a final update whose table lists no objects ("xref 0 0") and points back with /Prev (and
+// /XRefStm) to the full table. So when the last section lists nothing, follow those links, a few steps at most and
+// never in a loop. Every section reached must be whole, and one of them must list objects.
+function pdfXrefChain(data, first, shift, end) {
+  const seen = new Set();
+  const pending = [first];
+  for (let hops = 0; pending.length && hops < PDF_XREF_HOPS; hops += 1) {
+    const offset = pending.shift();
+    if (!Number.isSafeInteger(offset) || offset < 1 || offset >= end) return false;
+    if (seen.has(offset)) continue;
+    seen.add(offset);
+    const section = pdfXrefSection(data, offset, end);
+    if (!section) return false;
+    if (section.entries > 0) return true;
+    for (const link of [section.prev, section.stream]) if (link !== null) pending.push(link + shift);
   }
   return false;
+}
+
+// One cross-reference section: a classic table (every subsection with exactly the rows it declares) and its trailer,
+// or a cross-reference stream object. Returns how many objects it lists and the earlier sections it points to.
+function pdfXrefSection(data, offset, end) {
+  const section = pdfDecoder.decode(data.subarray(offset, Math.min(end, offset + PDF_XREF_WINDOW)));
+  const table = /^[\x00\t\n\f\r ]*xref(?=[\x00\t\n\f\r ])/.exec(section);
+  if (table) {
+    const subsection = /[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+(\d+)(?=[\x00\t\n\f\r ])/y;
+    const row = /[\x00\t\n\f\r ]+\d{10}[\x00\t\n\f\r ]+\d{5}[\x00\t\n\f\r ]+[nf](?=[\x00\t\n\f\r ])/y;
+    let at = table[0].length;
+    let entries = 0;
+    for (;;) {
+      subsection.lastIndex = at;
+      const found = subsection.exec(section);
+      if (!found) break;
+      at = subsection.lastIndex;
+      const count = Number(found[2]);
+      for (let n = 0; n < count; n += 1) {
+        row.lastIndex = at;
+        if (!row.exec(section)) return null;
+        at = row.lastIndex;
+      }
+      entries += count;
+    }
+    const trailer = /[\x00\t\n\f\r ]*trailer[\x00\t\n\f\r ]*<</y;
+    trailer.lastIndex = at;
+    if (!trailer.exec(section)) return null;
+    return { entries, ...pdfXrefLinks(section.slice(trailer.lastIndex)) };
+  }
+
+  const object = /^[\x00\t\n\f\r ]*\d+[\x00\t\n\f\r ]+\d+[\x00\t\n\f\r ]+obj[\x00\t\n\f\r ]*<</.exec(section);
+  if (!object) return null;
+  const stream = />>[\x00\t\n\f\r ]*stream(?:\r\n|\n|\r)/.exec(section);
+  if (!stream || stream.index < object[0].length) return null;
+  const dictionary = section.slice(object[0].length, stream.index);
+  if (!/\/Type[\x00\t\n\f\r ]*\/XRef\b/.test(dictionary)
+    || !/\bendstream[\x00\t\n\f\r ]+endobj\b/.test(section.slice(stream.index))) return null;
+  return { entries: 1, prev: null, stream: null };
+}
+
+// /Prev and /XRefStm from a trailer dictionary (the text just after its opening "<<").
+function pdfXrefLinks(text) {
+  let depth = 1;
+  let at = 0;
+  while (depth && at < text.length && at < 65536) {
+    if (text.startsWith('<<', at)) { depth += 1; at += 2; }
+    else if (text.startsWith('>>', at)) { depth -= 1; at += 2; }
+    else at += 1;
+  }
+  const dictionary = text.slice(0, at);
+  const link = (key) => {
+    const found = new RegExp('/' + key + '[\\x00\\t\\n\\f\\r ]+(\\d+)(?![\\d.])').exec(dictionary);
+    return found ? Number(found[1]) : null;
+  };
+  return { prev: link('Prev'), stream: link('XRefStm') };
 }
 
 async function readCvUpload(request, env) {
