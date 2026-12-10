@@ -87,7 +87,7 @@
   }
 
   async function load() {
-    const response = await fetch('/api/intro-call/slots', { cache: 'no-store' });
+    const response = await fetch('/api/intro-call/slots', { signal: AbortSignal.timeout(30000), cache: 'no-store' });
     if (!response.ok) throw new Error('We could not load open times. Please try again or send a written request instead.');
     const data = await response.json();
     applyInfo(data);
@@ -138,7 +138,7 @@
     submit.disabled = true;
     requestId ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
     try {
-      const response = await fetch('/api/intro-call', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      const response = await fetch('/api/intro-call', { signal: AbortSignal.timeout(30000), method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
         requestId, name: form.elements.name.value.trim(), email: form.elements.email.value.trim(), note: form.elements.note.value.trim(),
         startsAt: chosenSlot, leadId: lead.email && lead.email === form.elements.email.value.trim() ? lead.leadId || '' : '',
         consent: true, website: form.elements.website.value,
@@ -162,7 +162,7 @@
       byId('call-confirmed').hidden = false;
       byId('call-confirmed-title').focus();
     } catch (failure) {
-      error.textContent = failure.message === 'Failed to fetch' ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
+      error.textContent = (failure instanceof TypeError || failure.name === 'TimeoutError') ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
       // A taken time shows fresh times; anything else also offers the contact page (the server's own "contact us"
       // becomes the link, so it is not said twice).
       if (!/taken/.test(failure.message)) {
@@ -192,14 +192,14 @@
     let call = null;
 
     const post = async (data) => {
-      const response = await fetch('/api/intro-call/manage', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, ...data }) });
+      const response = await fetch('/api/intro-call/manage', { signal: AbortSignal.timeout(30000), method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, ...data }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) { const problem = new Error(body.error || 'That did not work. Please try again.'); problem.status = response.status; throw problem; }
       return body;
     };
 
     async function show() {
-      const response = await fetch('/api/intro-call/manage?token=' + encodeURIComponent(token), { cache: 'no-store' });
+      const response = await fetch('/api/intro-call/manage?token=' + encodeURIComponent(token), { signal: AbortSignal.timeout(30000), cache: 'no-store' });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'We could not load your call. Please try again.');
       applyInfo(data);
@@ -255,7 +255,7 @@
       } catch (failure) {
         // A taken time: show the fresh times again. A call cancelled or started elsewhere: show its new state only.
         if (failure.status === 409) await show().then(() => { if (call.canChange) { actions.hidden = true; pickerBox.hidden = false; } }).catch(() => {});
-        say.textContent = failure.message === 'Failed to fetch' ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
+        say.textContent = (failure instanceof TypeError || failure.name === 'TimeoutError') ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
       } finally {
         busy(false);
       }
@@ -278,7 +278,7 @@
         finished(['Your call is cancelled.' + (promise.changes === 'email' ? ' We are emailing you to confirm.' : '')]);
       } catch (failure) {
         if (failure.status === 409) await show().catch(() => {});
-        say.textContent = failure.message === 'Failed to fetch' ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
+        say.textContent = (failure instanceof TypeError || failure.name === 'TimeoutError') ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
       } finally {
         busy(false);
       }
@@ -287,7 +287,7 @@
     try {
       await show();
     } catch (failure) {
-      byId('call-manage-time').textContent = failure.message === 'Failed to fetch' ? 'We could not reach GradHarbour. Check your connection and reload the page.' : failure.message;
+      byId('call-manage-time').textContent = (failure instanceof TypeError || failure.name === 'TimeoutError') ? 'We could not reach GradHarbour. Check your connection and reload the page.' : failure.message;
       finished(['Or ', link('book a new call', '/book-call'), '.']);
     }
   }

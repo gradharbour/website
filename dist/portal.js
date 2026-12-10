@@ -272,7 +272,8 @@ cvForm.addEventListener('submit', (event) => {
     if (!file || !file.name.toLowerCase().endsWith('.pdf')) throw new Error('Choose a PDF file.');
     if (file.size > 5 * 1024 * 1024) throw new Error('Choose a PDF no larger than 5 MB.');
     if (hasCv && !window.confirm('Replace your original CV with this PDF?')) return;
-    const result = await api('/api/cv', { method: 'POST', headers: { 'content-type': 'application/pdf', 'x-filename': encodeURIComponent(file.name) }, body: file });
+    const result = await api('/api/cv', { method: 'POST', headers: { 'content-type': 'application/pdf', 'x-filename': encodeURIComponent(file.name) }, body: file,
+      timeout: 120000 });
     cvRequest++;
     displayCV(result.cv);
     cvForm.reset();

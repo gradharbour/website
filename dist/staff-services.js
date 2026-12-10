@@ -188,7 +188,7 @@ async function loadFunnel() {
 byId('refresh-funnel')?.addEventListener('click', () => loadFunnel().catch((error) => tell(funnelFeedback, error.message, true)));
 
 // The panel is founder-only; booking staff get 403 and the panel stays hidden.
-fetch('/api/staff/progress', { credentials: 'same-origin', cache: 'no-store' }).then((response) => {
+fetch('/api/staff/progress', { signal: AbortSignal.timeout(30000), credentials: 'same-origin', cache: 'no-store' }).then((response) => {
   if (!response.ok) return;
   loadFounderProgress().catch((error) => tell(feedback, error.message, true));
   loadFunnel().catch((error) => tell(funnelFeedback, error.message, true));

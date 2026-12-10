@@ -205,7 +205,7 @@ byId('application-extract').addEventListener('click', async event => {
   try {
     const { cv } = await api('/api/cv');
     if (!cv) throw new Error('Upload your original PDF in CVs first.');
-    const response = await fetch('/api/cv/'+encodeURIComponent(cv.id),{credentials:'same-origin',cache:'no-store'});
+    const response = await fetch('/api/cv/'+encodeURIComponent(cv.id),{signal:AbortSignal.timeout(30000),credentials:'same-origin',cache:'no-store'});
     if (!response.ok) throw new Error('The saved CV could not be opened.');
     const parsed = await globalThis.HBScore.readFile(new File([await response.blob()],cv.filename,{type:'application/pdf'}));
     if (!parsed.text.trim()) throw new Error('This PDF has no selectable text.');

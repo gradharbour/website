@@ -182,7 +182,7 @@
     error.textContent = '';
     requestId ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
     try {
-      const response = await fetch('/api/fit-check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      const response = await fetch('/api/fit-check', { signal: AbortSignal.timeout(30000), method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
         requestId, name: value('name'), email: value('email'), phone: value('phone'), country: 'IE', visaType: checked('visaType'),
         permissionEnd: citizen() ? '' : value('permissionEnd'), graduationDate: citizen() ? '' : value('graduationDate'),
         targetRole: value('targetRole'), blocker: checked('blocker'),
@@ -197,7 +197,7 @@
       count('quiz_complete');
       showResult(body);
     } catch (failure) {
-      error.textContent = failure.message === 'Failed to fetch' ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
+      error.textContent = (failure instanceof TypeError || failure.name === 'TimeoutError') ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
     } finally {
       next.disabled = false;
     }

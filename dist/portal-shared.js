@@ -29,8 +29,9 @@ export function addLink(parent, text, url, options) {
   if (element) parent.append(element);
 }
 
-export async function api(path, { method = 'GET', data, body, headers = {} } = {}) {
-  const request = { method, headers, body, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(20000) };
+// timeout: milliseconds before giving up (20 seconds; a CV upload passes longer, as a slow phone connection needs it).
+export async function api(path, { method = 'GET', data, body, headers = {}, timeout = 20000 } = {}) {
+  const request = { method, headers, body, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(timeout) };
   if (data !== undefined) {
     request.body = JSON.stringify(data);
     request.headers = { ...headers, 'content-type': 'application/json' };

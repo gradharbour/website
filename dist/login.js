@@ -125,7 +125,7 @@
     let response;
     try {
       response = await fetch(form.action, {
-        method: 'POST', credentials: 'same-origin',
+        method: 'POST', credentials: 'same-origin', signal: AbortSignal.timeout(30000),
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(data),
       });

@@ -7,15 +7,42 @@ async function servicePrivateRoute(request, env, url, user) {
   if (path === '/api/application-service/linkedin-copy' && request.method==='GET') return serviceLinkedInCopy(env,user);
   if (path === '/api/application-service') return serviceAccount(request,env,user);
   if (path === '/api/application-service/export' && request.method === 'GET') {
-    const [profile, cv, cvs, work, permission, permissionEvents, applications, support] = await Promise.all([
+    // Everything GradHarbour keeps about this person (their copy of their data). Sign-in secrets (password hash,
+    // session and mailbox tokens) and staff-only notes are left out. Website forms are matched on the account email.
+    const email = cleanEmail(user.email || '');
+    const mine = (sql) => all(stmt(db, sql, user.id));
+    const byEmail = (sql) => email ? all(stmt(db, sql, email)) : [];
+    const [profile, cv, cvs, work, permission, permissionEvents, applications, support, supportReplies, searchPreferences, matches,
+      decisionEvents, applicationUpdates, jobMail, feedback, availabilityReplies, mailbox, draft, deliverables, sessions, links, services,
+      enquiries, leads, introCalls] = await Promise.all([
       getProfile(db,user.id),getCv(db,user.id),listTailoredCvs(db,user.id),
       all(stmt(db,'SELECT * FROM delegated_work WHERE candidate_id=?',user.id)),
       stmt(db,'SELECT * FROM application_permissions WHERE candidate_id=?',user.id).first(),
       all(stmt(db,'SELECT * FROM application_permission_events WHERE candidate_id=? ORDER BY revision',user.id)),
       all(stmt(db,'SELECT a.* FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?',user.id)),
       all(stmt(db,'SELECT id,message,created_at,reply,replied_at FROM support_messages WHERE candidate_id=?',user.id)),
+      mine('SELECT r.message_id,r.reply,r.created_at FROM support_replies r JOIN support_messages s ON s.id=r.message_id WHERE s.candidate_id=? ORDER BY r.created_at'),
+      stmt(db,'SELECT * FROM candidate_search_preferences WHERE candidate_id=?',user.id).first(),
+      mine('SELECT id,company,role,location,url,notes,decision,created_at,decided_at FROM matches WHERE candidate_id=? ORDER BY created_at'),
+      mine('SELECT match_id,decision,occurred_at FROM match_decision_events WHERE candidate_id=? ORDER BY occurred_at'),
+      mine('SELECT application_id,source,category,sender,subject,received_at,added_by,created_at FROM application_updates WHERE candidate_id=? ORDER BY received_at'),
+      mine('SELECT e.work_id,e.category,e.subject,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? ORDER BY e.received_at'),
+      mine('SELECT work_id,value,at FROM job_feedback WHERE candidate_id=?'),
+      mine('SELECT work_id,address,reply_to,subject,availability,status,created_at FROM availability_replies WHERE candidate_id=?'),
+      stmt(db,'SELECT address,connected_at,disconnected_at FROM job_mailboxes WHERE candidate_id=?',user.id).first(),
+      stmt(db,'SELECT cv_id,profile_json,updated_at FROM onboarding_drafts WHERE candidate_id=?',user.id).first(),
+      mine('SELECT service,status,note,file_url,updated_at FROM service_deliverables WHERE candidate_id=?'),
+      mine("SELECT id,starts_at,duration_min,status,created_at FROM intro_calls WHERE candidate_id=? AND kind='session' ORDER BY starts_at"),
+      stmt(db,'SELECT linkedin_url,updated_at FROM candidate_links WHERE candidate_id=?',user.id).first(),
+      mine('SELECT service,purchased_on,expires_on,removed_at FROM customer_services WHERE candidate_id=? ORDER BY purchased_on'),
+      byEmail('SELECT id,message,created_at FROM public_enquiries WHERE reply_email=? ORDER BY created_at'),
+      byEmail(`SELECT id,name,email,phone,country,visa_type,permission_end,graduation_date,target_role,blocker,recommended_service,score,
+        marketing_opt_in,status,created_at FROM funnel_leads WHERE email=? ORDER BY created_at`),
+      byEmail("SELECT id,name,email,phone,starts_at,duration_min,status,created_at FROM intro_calls WHERE email=? AND kind<>'session' ORDER BY starts_at"),
     ]);
-    return new Response(JSON.stringify({profile,permission,permissionEvents,cv,cvs,work,applications,support},null,2),{headers:{
+    return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},profile,searchPreferences,links,permission,
+      permissionEvents,draft,cv,cvs,matches,decisionEvents,work,applications,applicationUpdates,jobMail,feedback,availabilityReplies,mailbox,
+      services,deliverables,sessions,support,supportReplies,forms:{enquiries,leads,introCalls}},null,2),{headers:{
       'content-type':'application/json','content-disposition':'attachment; filename="GradHarbour-account.json"','cache-control':'private, no-store',
     }});
   }

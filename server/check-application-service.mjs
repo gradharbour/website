@@ -499,7 +499,16 @@ assert(publicRecords[0].cvId);
 
 await jsonCall('/api/application-service/deletion',{...post,data:{confirm:true}},202);
 assert.equal((await jsonCall('/api/application-service')).permission.mode,'withdrawn');
-assert.equal((await request('/api/application-service/export')).status,200);
+const exported=await request('/api/application-service/export');
+assert.equal(exported.status,200);
+const exportText=await exported.text();
+const exportData=JSON.parse(exportText);
+// The copy covers every kind of record kept about the person, and never a sign-in secret or mailbox token.
+for (const key of ['account','profile','searchPreferences','permission','permissionEvents','cv','cvs','matches','decisionEvents','work',
+  'applications','applicationUpdates','jobMail','feedback','availabilityReplies','mailbox','services','deliverables','sessions','support',
+  'supportReplies','forms']) assert(key in exportData,'export has '+key);
+assert(exportData.matches.length>0 && exportData.work.length>0 && exportData.applications.length>0);
+assert.doesNotMatch(exportText,/encrypted_token|password_hash|token_hash|verifier/);
 await jsonCall('/api/staff/application-service/deletion',{...post,data:{candidateId:'candidate'}},403);
 // The customer also made an email account (password, a pending code, a wrong-password count, an email session) and has a
 // Google session. Deletion removes them all, so the person cannot sign in or show as having an account. Others stay.
