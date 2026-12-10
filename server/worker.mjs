@@ -97,7 +97,7 @@ async function api(request, env, url) {
     if (!role) fail(403, 'Staff access is required.');
     const need = staffNeed(pathname, request.method);
     if (!roleCan(role).includes(need)) {
-      fail(403, ['team', 'delete', 'service-control', 'settings', 'export'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
+      fail(403, ['team', 'delete', 'service-control', 'settings', 'export', 'knowledge-publish'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
     }
     const response = pathname === '/api/staff/application-service' && request.method === 'GET' ? await serviceOperations(env, user, role)
       : pathname === '/api/staff/application-service/deletion' ? await serviceApproveDeletion(request, env, user)
