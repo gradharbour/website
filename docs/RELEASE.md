@@ -21,6 +21,7 @@ https://gradharbour.com runs the Cloudflare worker `www` (`docs/HOSTING.md`). On
 6. **Check.** `npx wrangler deployments status` shows the version that is now live and its message. https://gradharbour.com/api/version must show the `main` commit from step 3 and `"dirty": false`. Then open the pages the change touched.
 7. **Record.** Write the commit and the site version in the pull request.
 8. **Knowledge library.** If the release changes what customers are told (a service, a policy, booking times, a reply template), list in the pull request the library entries an owner must update and publish in Operations > Workflow (`docs/OPERATIONS.md`, Workflow tab).
+9. **Crons.** The worker has two crons (`0 8 * * 1` and `*/5 * * * *` in `wrangler.jsonc`). Before a release that adds a cron, Deepak confirms the account's total stays within the 5 the Workers free plan allows (`docs/OPERATIONS.md`, Automations).
 
 To go back, `npx wrangler deployments list` lists the earlier versions and `npx wrangler rollback <version-id>` makes one live again. A rollback does not undo migrations. Migrations only add tables and columns, so the older code keeps working on the newer database.
 

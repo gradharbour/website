@@ -75,6 +75,7 @@ const seen = await list(admin);
 assert.equal(seen.rules.length, 1);
 for (const type of ['enquiry.created', 'scrape.finished', 'resume.created', 'step.stuck', 'mail.failed']) assert(type in seen.events, type + ' is offered');
 assert.equal(seen.events['resume.created'].step, 'cv-tailoring');
+assert.deepEqual(seen.team.slice().sort(), ['bookings@example.com', 'mate@example.com', 'owner@example.com'], 'the people a task or email may go to');
 await call('/api/staff/automations', { headers: bookingStaff }, 403);
 
 // 3. What a rule may not do.

@@ -223,7 +223,7 @@ Every action runs at most 5 times, with backoff of 5 min, 15 min, 1 h and 6 h, t
 
 **Keys.**
 
-- An owner creates a key in Operations > Settings > Automations. It is shown once (`gha_…`) and stored as SHA-256, like agent keys. Deepak copies it into the outside tool.
+- An owner creates a key in Operations > Settings > Automations. It is shown once (`gau_…`) and stored as SHA-256, like agent keys. Deepak copies it into the outside tool.
 - Permissions: `steps:read` and `tasks:write`.
 
 **Routes:**

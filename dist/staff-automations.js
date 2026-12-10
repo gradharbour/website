@@ -1,0 +1,319 @@
+// Operations > Workflow > Canvas: built-in automations (docs/superpowers/specs/2026-12-10-workflow-canvas-design.md, 5.2-5.6).
+// Each rule is an action node under its step ("Task: reply to enquiry"), with its last run as a word and a colour. Owners
+// drag from a step's right port (or use "Add automation" in its sheet) to make one, and edit, turn on and delete rules;
+// admins see rules read-only and may run tests. Settings > Automation keys makes keys for outside tools (owners only).
+// Presentation only: the server checks every permission (server/automations.mjs, server/automation-api.mjs).
+import { api, byId } from '/portal-shared.js';
+import { openSheet, closeSheet } from '/dash-detail.js';
+import { whenStaffReady, el, chip, say, when } from '/staff-crm-kit.js';
+import { canvasSetExtras, canvasPorts, canvasOnSheet } from '/staff-canvas.js';
+
+const ACTIONS = { task: ['Task', 'Create task'], email: ['Email team', 'Email the team'], webhook: ['Webhook', 'Call a webhook'] };
+const LAST = { ok: ['OK', 'good'], failed: ['Failed', 'bad'], queued: ['Waiting', 'warn'] };
+const WEEK = 7 * 86400000;
+const au = { me: null, owner: false, rules: [], events: {}, team: [], steps: {}, loading: null };
+
+const select = (name, choices, value) => {
+  const input = el('select', { name }, choices.map(([key, label]) => el('option', { value: key, text: label })));
+  input.value = choices.some(([key]) => key === value) ? value : choices[0]?.[0] ?? '';
+  return input;
+};
+const stepName = (id) => au.steps[id]?.name || id;
+const ruleById = (id) => au.rules.find((rule) => rule.id === id);
+const lastWord = (rule) => LAST[rule.lastRun?.status] || ['Never run', 'muted'];
+
+// ---------- Canvas nodes ----------
+function paint() {
+  const nodes = au.rules.map((rule) => {
+    const [word, tone] = rule.enabled ? lastWord(rule) : ['Off', 'off'];
+    const detail = [rule.test ? 'Test' : '', !rule.enabled && rule.lastRun ? 'last ' + lastWord(rule)[0] : ''].filter(Boolean).join(' · ');
+    return { id: 'rule:' + rule.id, label: ACTIONS[rule.action][0] + ': ' + rule.name, tone, word, detail, anchor: rule.step };
+  });
+  const edges = au.rules.map((rule) => ({ from: rule.step, to: 'rule:' + rule.id,
+    active: Boolean(rule.enabled && rule.lastRun && Date.now() - Date.parse(rule.lastRun.at) < WEEK) }));
+  canvasSetExtras(nodes, edges);
+  const testing = au.rules.filter((rule) => rule.test).length;
+  const badge = byId('wf-test-badge');
+  badge.hidden = !testing;
+  badge.textContent = 'Test mode · ' + testing;
+  badge.setAttribute('data-tip', testing + (testing === 1 ? ' automation is' : ' automations are') + ' in test mode: tasks and emails go to the owner, webhooks are marked test.');
+}
+
+async function load() {
+  au.loading ??= api('/api/staff/automations').then((data) => {
+    au.rules = data.rules || [];
+    au.events = data.events || {};
+    au.team = data.team || [];
+    paint();
+  }).catch((error) => say(byId('wf-canvas-note'), 'Automations: ' + error.message, true)).finally(() => { au.loading = null; });
+  return au.loading;
+}
+
+// ---------- New rule menu ----------
+function menu(step) {
+  if (!au.owner) return;
+  openSheet({ kicker: 'New automation', title: 'After ' + stepName(step), body: [
+    el('p', { text: 'Choose what happens when something happens at this step. You set the event next.' }),
+    el('div', { class: 'wf-menu' }, Object.entries(ACTIONS).map(([action, [, label]]) =>
+      el('button', { type: 'button', class: 'button secondary', text: label, onclick: () => ruleSheet(null, { step, action }) }))),
+  ] });
+  document.querySelector('.wf-menu button')?.focus();
+}
+
+// ---------- Rule sheet ----------
+function eventChoices(step) {
+  const own = Object.entries(au.events).filter(([, spec]) => spec.step === step).map(([type, spec]) => [type, spec.label]);
+  return [...own, ['step.stuck', 'Step turns Stuck']];
+}
+
+function actionFields(action, config, readOnly) {
+  if (action === 'task') {
+    const people = au.team.map((email) => [email, email]);
+    if (config.assignee && !au.team.includes(config.assignee)) people.push([config.assignee, config.assignee + ' (no access now)']);
+    return [
+      el('label', {}, 'Task title', el('input', { name: 'title', type: 'text', maxlength: '160', required: true, value: config.title || '' }),
+        el('small', { class: 'crm-meta', text: 'You can add {event}, {step} or {id}.' })),
+      el('div', { class: 'fields-2' }, el('label', {}, 'Assign to', select('assignee', people, config.assignee || au.me)),
+        el('label', {}, 'Due in days', el('input', { name: 'dueDays', type: 'number', min: '0', max: '30', step: '1', value: String(config.dueDays ?? 1) }))),
+    ];
+  }
+  if (action === 'email') {
+    const picked = new Set(config.to || []);
+    return [
+      el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Send to (1 to 5 team members)' }),
+        au.team.map((email) => el('label', { class: 'wf-check' }, el('input', { type: 'checkbox', name: 'to', value: email, checked: picked.has(email), disabled: readOnly }), email))),
+      el('label', {}, 'Subject', el('input', { name: 'subject', type: 'text', maxlength: '120', required: true, value: config.subject || '' })),
+      el('label', {}, 'Text', Object.assign(el('textarea', { name: 'text', rows: '4', maxlength: '1000', required: true }), { value: config.text || '' }),
+        el('small', { class: 'crm-meta', text: 'You can add {event}, {step} or {id}. A link to this map is added.' })),
+    ];
+  }
+  return [el('label', {}, 'Webhook address', el('input', { name: 'url', type: 'url', maxlength: '500', required: true, autocomplete: 'off', value: config.url || '' }),
+    el('small', { class: 'crm-meta', text: 'https on a public host. Each call is signed (x-gradharbour-signature); see docs/OPERATIONS.md.' }))];
+}
+
+function runRow(run) {
+  const [word, tone] = LAST[run.status] || ['Waiting', 'warn'];
+  return el('li', { class: 'wf-run' }, chip(word, tone), ' ', el('span', { text: when(run.doneAt || run.createdAt) }),
+    run.test ? el('span', { class: 'crm-meta', text: ' · test' }) : null,
+    el('span', { class: 'crm-meta', text: ' · ' + run.event.type + (run.attempts > 1 ? ' · ' + run.attempts + ' tries' : '') }),
+    run.note ? el('p', { class: 'crm-meta', text: run.note }) : null);
+}
+
+async function loadRuns(id, list) {
+  try {
+    const { runs } = await api('/api/staff/automations/' + encodeURIComponent(id) + '/runs');
+    if (!list.isConnected) return;
+    list.replaceChildren(...(runs.length ? runs.map(runRow) : [el('li', { class: 'crm-meta', text: 'No runs yet. Run a test to see what it does.' })]));
+  } catch (error) {
+    if (list.isConnected) list.replaceChildren(el('li', { class: 'portal-feedback', 'data-error': true, text: error.message }));
+  }
+}
+
+function readForm(form, action) {
+  const field = (name) => form.elements[name]?.value?.trim() ?? '';
+  const ticked = (name) => Boolean(form.elements[name]?.checked);
+  const config = action === 'task' ? { title: field('title'), assignee: field('assignee'), dueDays: Number(field('dueDays')) }
+    : action === 'email' ? { to: [...form.querySelectorAll('input[name="to"]:checked')].map((box) => box.value), subject: field('subject'), text: field('text') }
+      : { url: field('url') };
+  const filterField = field('filterField');
+  return { name: field('name'), step: form.dataset.step, event: field('event'), filterField: filterField || null,
+    filterValue: filterField ? field('filterValue') : null, action, config, enabled: ticked('enabled'), test: ticked('test') };
+}
+
+function ruleSheet(rule, fresh = {}) {
+  const readOnly = !au.owner;
+  const step = rule?.step || fresh.step;
+  const action = rule?.action || fresh.action;
+  const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
+  const event = select('event', eventChoices(step), rule?.event || eventChoices(step)[0][0]);
+  const filterField = el('select', { name: 'filterField' });
+  const filterValue = el('input', { name: 'filterValue', type: 'text', maxlength: '80', autocomplete: 'off', value: rule?.filterValue || '' });
+  const filterRow = el('div', { class: 'fields-2' }, el('label', {}, 'Only when', filterField), el('label', {}, 'is', filterValue));
+  const drawFilter = () => {
+    const fields = au.events[event.value]?.fields || [];
+    filterField.replaceChildren(el('option', { value: '', text: 'Always (no filter)' }), ...fields.map((name) => el('option', { value: name, text: name.replaceAll('_', ' ') })));
+    filterField.value = fields.includes(rule?.filterField) ? rule.filterField : '';
+    filterRow.hidden = !fields.length;
+    filterValue.disabled = readOnly || !filterField.value;
+  };
+  event.addEventListener('change', drawFilter);
+  filterField.addEventListener('change', () => { filterValue.disabled = readOnly || !filterField.value; });
+  drawFilter();
+  const test = el('input', { type: 'checkbox', name: 'test', checked: rule ? rule.test : true, disabled: !rule });
+  const on = el('input', { type: 'checkbox', name: 'enabled', checked: rule ? rule.enabled : false });
+  const fields = el('fieldset', { class: 'wf-rule-fields', disabled: readOnly },
+    el('label', {}, 'Name', el('input', { name: 'name', type: 'text', maxlength: '80', required: true, value: rule?.name || '' })),
+    el('label', {}, 'When', event),
+    filterRow,
+    ...actionFields(action, rule?.config || {}, readOnly),
+    // Read-only: the state in words (a disabled checkbox's tick is hard to see, above all in dark mode).
+    readOnly ? el('p', { class: 'crm-row' }, chip(rule.test ? 'Test mode on' : 'Test mode off', rule.test ? 'warn' : 'muted'), ' ',
+      chip(rule.enabled ? 'On' : 'Off', rule.enabled ? 'good' : 'muted')) : null,
+    readOnly ? null : el('label', { class: 'wf-check' }, test, rule ? 'Test mode: tasks and emails go to the owner, webhooks are marked test' : 'Test mode (a new automation always starts in test mode)'),
+    readOnly ? null : el('label', { class: 'wf-check' }, on, 'On: run it for new events'));
+  const form = el('form', { class: 'portal-form wf-rule-form', novalidate: true, 'data-step': step }, fields);
+  const buttons = [];
+  if (!readOnly) buttons.push(el('button', { type: 'submit', class: 'button primary', text: rule ? 'Save changes' : 'Create automation' }));
+  if (rule) buttons.push(el('button', { type: 'button', class: 'button secondary', text: 'Run test', onclick: (e) => runTest(rule, e.currentTarget, feedback, runs) }));
+  if (rule && !readOnly) buttons.push(el('button', { type: 'button', class: 'button secondary wf-danger', text: 'Delete', onclick: (e) => remove(rule, e.currentTarget, feedback) }));
+  form.append(el('div', { class: 'portal-actions' }, buttons), feedback);
+  form.addEventListener('submit', async (submitEvent) => {
+    submitEvent.preventDefault();
+    if (readOnly) return;
+    const save = form.querySelector('button[type="submit"]');
+    save.disabled = true;
+    say(feedback, '');
+    try {
+      const data = readForm(form, action);
+      const { rule: saved } = rule
+        ? await api('/api/staff/automations/' + encodeURIComponent(rule.id), { method: 'PUT', data: { ...data, version: rule.version } })
+        : await api('/api/staff/automations', { method: 'POST', data });
+      await load();
+      ruleSheet(ruleById(saved.id) || saved);
+      say(document.querySelector('.wf-rule-form .portal-feedback'), rule ? 'Saved.' : 'Automation created in test mode. Run a test to see what it does.');
+    } catch (error) {
+      save.disabled = false;
+      say(feedback, error.message, true);
+      feedback.focus();
+    }
+  });
+  const runs = el('ul', { class: 'portal-list wf-runs', 'aria-label': 'Last 20 runs' });
+  const status = () => (rule ? (rule.enabled ? lastWord(rule) : ['Off', 'muted']) : ['New', 'info']);
+  const badge = chip(...status());
+  badge.classList.add('wf-rule-status');
+  const body = [el('p', {}, badge,
+    readOnly ? el('span', { class: 'crm-meta', text: ' · only an owner can change automations' }) : null), form];
+  if (rule) {
+    body.push(el('h3', { class: 'wf-runs-head', text: 'Last 20 runs' }), runs);
+    loadRuns(rule.id, runs);
+  }
+  openSheet({ kicker: 'Automation · ' + stepName(step) + ' · ' + ACTIONS[action][1], title: rule?.name || 'New automation', body,
+    closed: () => document.querySelector(`.wf-node[data-id="${CSS.escape('rule:' + (rule?.id || ''))}"]`)?.focus({ preventScroll: true }) });
+  if (!readOnly && !rule) form.elements.name.focus();
+}
+
+async function runTest(rule, button, feedback, runs) {
+  button.disabled = true;
+  say(feedback, 'Running a test…');
+  try {
+    const { run } = await api('/api/staff/automations/' + encodeURIComponent(rule.id) + '/test', { method: 'POST', data: {} });
+    say(feedback, (run.status === 'ok' ? 'Test OK: ' : 'Test failed: ') + (run.note || ''), run.status !== 'ok');
+    await Promise.all([loadRuns(rule.id, runs), load()]);
+    // The status chip at the top of the sheet follows the latest run.
+    const fresh = ruleById(rule.id);
+    const badge = document.querySelector('.d-sheet .wf-rule-status');
+    if (fresh && badge?.isConnected) {
+      const [word, tone] = fresh.enabled ? lastWord(fresh) : ['Off', 'muted'];
+      badge.textContent = word;
+      badge.dataset.tone = tone;
+    }
+  } catch (error) {
+    say(feedback, error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function remove(rule, button, feedback) {
+  if (!window.confirm('Delete the automation "' + rule.name + '"? Runs still waiting are cancelled. This cannot be undone.')) return;
+  button.disabled = true;
+  try {
+    await api('/api/staff/automations/' + encodeURIComponent(rule.id), { method: 'DELETE' });
+    closeSheet();
+    await load();
+    say(byId('wf-canvas-note'), 'Automation deleted.');
+  } catch (error) {
+    button.disabled = false;
+    say(feedback, error.message, true);
+  }
+}
+
+// ---------- Settings > Automation keys (owners) ----------
+const keys = { list: byId('automation-key-list'), form: byId('automation-key-form'), feedback: byId('automation-key-feedback'),
+  reveal: byId('automation-key'), value: byId('automation-key-value') };
+const PERMISSION_WORDS = { 'steps:read': 'reads step counts', 'tasks:write': 'adds staff tasks' };
+
+async function loadKeys() {
+  try {
+    const data = await api('/api/staff/automation-keys');
+    keys.list.replaceChildren(...(data.keys.length ? data.keys.map((key) => {
+      const row = el('li', { class: 's-member' }, el('h3', { text: key.name + (key.revokedAt ? ' · revoked' : '') }),
+        el('p', { text: key.permissions.map((permission) => PERMISSION_WORDS[permission] || permission).join(' and ') + ' · '
+          + (key.revokedAt ? 'revoked ' + when(key.revokedAt) : 'last used ' + (key.lastSeenAt ? when(key.lastSeenAt) : 'never')) }));
+      if (!key.revokedAt) {
+        row.append(el('div', { class: 'portal-actions' }, el('button', { type: 'button', class: 'button secondary', text: 'Revoke key', onclick: async (e) => {
+          const control = e.currentTarget;
+          if (!window.confirm('Revoke the key "' + key.name + '"? It stops working at once.')) return;
+          control.disabled = true;
+          try {
+            await api('/api/staff/automation-keys/' + encodeURIComponent(key.id), { method: 'DELETE' });
+            say(keys.feedback, 'Key revoked: ' + key.name + '.');
+            await loadKeys();
+          } catch (error) { control.disabled = false; say(keys.feedback, error.message, true); }
+        } })));
+      }
+      return row;
+    }) : [el('li', { class: 'crm-meta', text: 'No keys yet.' })]));
+  } catch (error) {
+    say(keys.feedback, error.message, true);
+  }
+}
+
+function startKeys() {
+  keys.form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submit = keys.form.querySelector('button[type="submit"]');
+    const name = keys.form.elements.name.value.trim();
+    const permissions = [...keys.form.querySelectorAll('input[name="perm"]:checked')].map((box) => box.value);
+    submit.disabled = true;
+    say(keys.feedback, '');
+    try {
+      const made = await api('/api/staff/automation-keys', { method: 'POST', data: { name, permissions } });
+      keys.form.reset();
+      byId('automation-key-name').textContent = made.name;
+      keys.value.value = made.key;
+      keys.reveal.hidden = false;
+      keys.value.focus();
+      keys.value.select();
+      await loadKeys();
+    } catch (error) {
+      say(keys.feedback, error.message, true);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  byId('automation-key-copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(keys.value.value);
+      say(keys.feedback, 'Key copied. Paste it into the outside tool as a Bearer token.');
+    } catch {
+      keys.value.select();
+      say(keys.feedback, 'Select the key and copy it.', true);
+    }
+  });
+  byId('automation-key-done').addEventListener('click', () => { keys.value.value = ''; keys.reveal.hidden = true; });
+  loadKeys();
+}
+
+// ---------- Start ----------
+document.addEventListener('gh:workflow-steps', (event) => {
+  au.steps = Object.fromEntries((event.detail?.steps || []).map((step) => [step.id, step]));
+});
+document.addEventListener('gh:canvas-port', (event) => menu(event.detail?.step));
+document.addEventListener('gh:canvas-open', (event) => {
+  const rule = ruleById(String(event.detail?.id || '').slice(5));
+  if (rule) ruleSheet(rule);
+});
+
+whenStaffReady((session) => {
+  au.me = session.email;
+  au.owner = session.can.has('automations');
+  if (au.owner) startKeys();
+  if (!session.can.has('workflow')) return;
+  canvasPorts(au.owner);
+  canvasOnSheet((step) => (au.owner && !step.team
+    ? el('p', { class: 'crm-row' }, el('button', { type: 'button', class: 'button secondary', text: 'Add automation', onclick: () => menu(step.id) }))
+    : null));
+  byId('refresh-workflow').addEventListener('click', load);
+  load();
+});

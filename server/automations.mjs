@@ -469,7 +469,9 @@ async function automationsRoute(request, env, user, url) {
   if (pathname === '/api/staff/automations') {
     if (method === 'GET') {
       const rows = await all(stmt(env.DB, `${AUTOMATION_RULE_SQL} ORDER BY r.created_at, r.id`));
-      return json({ rules: rows.map(automationRuleOut), events: AUTOMATION_EVENTS, steps: WORKFLOW_STEPS.map(([id]) => id) });
+      // team: who a task or email may go to (the same list the server checks on save).
+      return json({ rules: rows.map(automationRuleOut), events: AUTOMATION_EVENTS, steps: WORKFLOW_STEPS.map(([id]) => id),
+        team: (await crmTeam(env)).map((person) => person.email) });
     }
     if (method === 'POST') return automationCreate(request, env, user);
     fail(405, 'Use GET or POST for automations.');
