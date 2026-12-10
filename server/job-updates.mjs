@@ -71,7 +71,7 @@ async function weeklySnapshot(db,id,cutoff,today,withSummary=false) {
 }
 
 function jobMailCopy(row,origin) {
-  if (row.kind==='access' || row.kind==='service-mode') return serviceNoticeCopy(row,origin);
+  if (row.kind==='access' || row.kind==='service-mode' || row.kind==='account-setup') return serviceNoticeCopy(row,origin);
   const job=JSON.parse(row.vacancy_json || '{}');
   const data=JSON.parse(row.payload_json || '{}');
   const role=job.role+' at '+job.company;

@@ -183,6 +183,13 @@
       "when": 1798128000000,
       "tag": "0025_service_access",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "6",
+      "when": 1798387200000,
+      "tag": "0028_customer_setup",
+      "breakpoints": true
     }
   ]
 }

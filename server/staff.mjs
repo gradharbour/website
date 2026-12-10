@@ -406,6 +406,8 @@ async function staffRoute(request, env, url, user) {
   if (linksResponse) return linksResponse;
   const accessResponse = await staffAccessRoute(request, env, url, user);
   if (accessResponse) return accessResponse;
+  const setupResponse = await customerSetupRoute(request, env, url, user);
+  if (setupResponse) return setupResponse;
   const candidate = pathname.match(/^\/api\/staff\/candidates\/([^/]+)$/);
   if (candidate && method === 'GET') return staffCandidate(DB, decodePath(candidate[1]));
   if (pathname === '/api/staff/contact' && method === 'GET') return listEnquiries(DB, searchParams);

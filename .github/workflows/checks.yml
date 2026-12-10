@@ -49,3 +49,4 @@ jobs:
           node server/check-service-access.mjs
           node server/check-cv-pdf.mjs
           node server/check-service-emails.mjs
+          node server/check-customer-setup.mjs

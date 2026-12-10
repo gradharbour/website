@@ -153,7 +153,7 @@ function serviceMailReady(env) {
 
 const WEEKLY_SIGN_OFF = '\n\nThanks,\nThe GradHarbour team';
 // The customer emails this sender handles: the weekly update and the service emails (service-access.mjs).
-const CUSTOMER_MAIL_KINDS = "'weekly', 'access', 'service-mode'";
+const CUSTOMER_MAIL_KINDS = "'weekly', 'access', 'service-mode', 'account-setup'";
 
 async function serviceMailSend(env, { idempotencyKey, to, subject, body }) {
   if (env.GRADHARBOUR_SERVICE_GATEWAY) {
