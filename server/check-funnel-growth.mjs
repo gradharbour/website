@@ -350,6 +350,9 @@ for (const name of ['faq.html', 'index.html']) {
 }
 assert.doesNotMatch(legal['about.html'], /share your data/i);
 assert.match(legal['about.html'], /<li>Sell your data<\/li>/);
+assert.match(legal['about.html'], /<li>Send your CV and answers only to the employer of a job you approve<\/li>/);
+assert.match(legal['privacy.html'], /Resend delivers account emails/);
+assert.doesNotMatch(legal['privacy.html'], /acknowledge your session request/);
 assert.match(legal['privacy.html'], /with the employer, or the employer's application provider, for a job you approve/);
 for (const id of ['who-we-are', 'contact-privacy', 'fit-check-privacy', 'marketing', 'sharing', 'legal-basis', 'retention', 'your-rights']) {
   assert.match(legal['privacy.html'], new RegExp('<section id="' + id + '">'), id);
