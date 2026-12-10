@@ -99,8 +99,8 @@ const WORKFLOW_SQL = {
     0 AS errors`,
   'job-search': `SELECT key, value FROM service_control WHERE key IN ('last_run', 'previous_run')`,
   matches: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week,
-    SUM(decision IS NULL AND withdrawn_at IS NULL AND closed_at IS NULL) AS waiting,
-    MIN(CASE WHEN decision IS NULL AND withdrawn_at IS NULL AND closed_at IS NULL THEN created_at END) AS oldestAt,
+    SUM(decision = 'pending' AND withdrawn_at IS NULL AND closed_at IS NULL) AS waiting,
+    MIN(CASE WHEN decision = 'pending' AND withdrawn_at IS NULL AND closed_at IS NULL THEN created_at END) AS oldestAt,
     MAX(created_at) AS lastAt, 0 AS errors FROM matches`,
   applications: `SELECT (SELECT COUNT(*) FROM applications) AS rows, (SELECT COUNT(*) FROM applications WHERE created_at >= ?2) AS week,
     (SELECT COUNT(*) FROM matches m WHERE m.decision = 'approved' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL

@@ -137,6 +137,12 @@ for (const service of ['cv', 'linkedin', 'cover-letter', 'interview']) {
   sql.prepare("INSERT INTO service_deliverables (candidate_id, service, status, updated_by, updated_at) VALUES ('c1', ?, 'delivered', 'owner@example.com', ?)").run(service, ago(1));
 }
 assert.equal(step(await steps(), 'paid-services').waiting, 0);
+sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m1', 'c1', 'Acme', 'Analyst', 'Dublin', 'https://jobs.example/1', '', ?)").run(ago(72));
+const review = step(await steps(), 'matches');
+assert.equal(review.waiting, 1, 'a pending match waits for the customer');
+assert.equal(review.light, 'amber');
+sql.prepare("UPDATE matches SET decision = 'declined', decided_at = ? WHERE id = 'm1'").run(ago(1));
+assert.equal(step(await steps(), 'matches').waiting, 0);
 assert.equal(step(await steps(), 'replies').waiting, null, 'employer replies are not measured');
 assert.equal(workflowLight({ rows: 3, waiting: null, oldestAt: null, errors: 0 }, ages, at), 'grey');
 sql.exec('DROP TABLE kb_versions');
