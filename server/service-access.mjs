@@ -118,6 +118,9 @@ function accessNotice(db, id, candidateId, at, payload, written, ...writtenArgs)
 function serviceNoticeCopy(row, origin) {
   const data = JSON.parse(row.payload_json || '{}');
   const services = origin + '/dashboard#services';
+  // Set up or changed by the team on the customer's instruction (customer-setup.mjs).
+  const team = setupNoticeCopy(row, origin);
+  if (team) return team;
   if (row.kind === 'service-mode') {
     if (data.mode === 'active') return ['Your GradHarbour application service is on', 'You turned on the GradHarbour application service. '
       + 'You approve each role and CV before we apply, and you can pause it at any time in your dashboard.\n\n' + origin + '/dashboard'];
