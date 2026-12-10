@@ -42,6 +42,8 @@ function deliverBookingMail() {
       const followUp = mail.enquiryKind === 'follow-up';
       const introCall = (mail.enquiryKind === 'intro-call' || followUp) && typeof mail.startsAt === 'string';
       const callName = followUp ? '1-on-1 session' : 'intro call';
+      // The call length set in Operations > Settings (older servers send none: 30 minutes).
+      const minutes = Number(mail.durationMin) || 30;
       const callTime = introCall ? Utilities.formatDate(new Date(mail.startsAt), 'Europe/Dublin', "EEEE d MMMM yyyy 'at' HH:mm") + ' (Irish time)' : '';
       const ref = mail.reference.toUpperCase();
       // A CV check request carries its score and fix list; every other contact gets the plain acknowledgement.
@@ -57,7 +59,7 @@ function deliverBookingMail() {
           const greeting = mail.name ? 'Hi ' + mail.name + ',\n\n' : 'Hi,\n\n';
           const body = introCall
             ? (customer
-              ? greeting + 'Your ' + (followUp ? '30-minute 1-on-1 session' : 'free 30-minute intro call') + ' with GradHarbour is booked for ' + callTime + '. We will email you the call link before the call. To move or cancel it, reply to this email.\n\nThanks,\nThe GradHarbour team\n\nBooking reference: ' + ref
+              ? greeting + 'Your ' + (followUp ? minutes + '-minute 1-on-1 session' : 'free ' + minutes + '-minute intro call') + ' with GradHarbour is booked for ' + callTime + '. We will email you the call link before the call. To move or cancel it, reply to this email.\n\nThanks,\nThe GradHarbour team\n\nBooking reference: ' + ref
               : 'A new ' + callName + ' is booked for ' + callTime + '. Details are in Website messages.\n\nBooking reference: ' + ref + '\n' + SITE + '/staff#enquiries')
             : results
             ? greeting + 'Thanks for using the GradHarbour CV check. Your CV structure score is ' + results.score + ' out of 100.\n\n'

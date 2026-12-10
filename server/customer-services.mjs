@@ -188,8 +188,18 @@ async function bookSession(request, env, user) {
   const config = await crmBookingConfig(env);
   if (!isBookableIntroCall(startsAt, new Date(), config)) fail(422, 'Pick one of the offered times (' + introCallHours(config) + ').');
   const at = now();
+  // A retry after a lost response, or a double click, finds the session this customer already booked at this time.
+  const sameSession = async () => {
+    const row = await stmt(env.DB, `SELECT id FROM intro_calls WHERE candidate_id = ? AND kind = 'session' AND status = 'booked' AND starts_at = ?`,
+      user.id, startsAt).first();
+    return row ? crmBookedReply(env, config, row.id, { manage: false }) : null;
+  };
+  const earlier = await sameSession();
+  if (earlier) return earlier;
   if (await stmt(env.DB, "SELECT 1 FROM intro_calls WHERE candidate_id = ? AND kind = 'session' AND status = 'booked' AND starts_at > ?", user.id, at).first()) {
-    fail(409, 'You already have a session booked. Reply to your confirmation email to move it.');
+    const same = await sameSession();
+    if (same) return same;
+    fail(409, 'You already have a session booked. To move it, reply to your confirmation email or contact us.');
   }
   const start = Date.parse(startsAt);
   if (introCallOverlaps(await crmBusy(env, config, start, start + config.minutes * 60000), start, start + config.minutes * 60000)) {
@@ -199,6 +209,7 @@ async function bookSession(request, env, user) {
   const name = profile?.name || user.name || user.email;
   const callId = crypto.randomUUID();
   const enquiryId = crypto.randomUUID();
+  const promise = await crmBookingPromise(env, config);
   const writes = [
     ensureCandidate(env.DB, user),
     stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name) VALUES (?, ?, ?, ?, ?)`, enquiryId, user.email,
@@ -206,17 +217,22 @@ async function bookSession(request, env, user) {
     stmt(env.DB, `INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind, candidate_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'session', ?)`, callId, enquiryId, name, user.email, startsAt, config.minutes, at, user.id),
   ];
-  if (bookingMailAddress(env) && !crmBridgeOn(env)) writes.push(queueIntroCallEmail(env.DB, enquiryId, at, 'follow-up'));
+  const confirmation = await bookingConfirmationMail(env, enquiryId, at, 'follow-up');
+  if (confirmation) writes.push(confirmation);
   const alert = await crmAlertJob(env, 'session', enquiryId, at, 'clean');
   if (alert) writes.push(alert);
   writes.push(...await crmBookingJobs(env, callId, startsAt, at));
   try {
     await batch(env.DB, writes);
   } catch (error) {
-    if (/UNIQUE/i.test(String(error?.message))) fail(409, 'That time has just been taken. Please pick another time.');
+    if (/UNIQUE/i.test(String(error?.message))) {
+      const same = await sameSession();
+      if (same) return same;
+      fail(409, 'That time has just been taken. Please pick another time.');
+    }
     throw error;
   }
-  return json({ booked: true, id: callId, startsAt, durationMin: config.minutes }, 201);
+  return json({ booked: true, id: callId, startsAt, durationMin: config.minutes, ...promise }, 201);
 }
 
 // Weekly summary: Monday 00:00 to Monday 00:00 UTC, matching the existing weekly report window.

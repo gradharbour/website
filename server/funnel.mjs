@@ -345,6 +345,16 @@ async function bookIntroCall(request, env) {
   const phone = field(data.phone, 'Phone or WhatsApp number', 30);
   if (phone && !/^\+?[0-9 ()-]{7,30}$/.test(phone)) fail(422, 'Enter a valid phone number or leave it blank.');
   const config = await crmBookingConfig(env);
+  // One reference per booking attempt, kept by the page until the booking is confirmed. A retry after a lost response
+  // or a double click gets the booking back (with its private link) instead of "already booked" or "time taken".
+  const requestId = field(data.requestId, 'Booking reference', 32);
+  if (requestId && !/^[0-9a-f]{32}$/.test(requestId)) fail(422, 'Reload the page and try again.');
+  const callId = requestId ? await enquiryIdFor(requestId, 'intro-call', email, startsAt) : crypto.randomUUID();
+  const enquiryId = requestId ? await enquiryIdFor(requestId, 'intro-call-enquiry', email, startsAt) : crypto.randomUUID();
+  if (requestId) {
+    const earlier = await crmBookedReply(env, config, callId);
+    if (earlier) return earlier;
+  }
   if (!isBookableIntroCall(startsAt, new Date(), config)) fail(422, 'Pick one of the offered times (' + introCallHours(config) + ').');
   if (data.consent !== true) fail(422, 'Tick the box so we can contact you about your call.');
   // Spam is refused here, because a booking takes a real place in the calendar (crm.mjs).
@@ -357,7 +367,10 @@ async function bookIntroCall(request, env) {
   await limitPublicForm(request, env.DB, env.GRADHARBOUR_CONTACT_KEY, 'intro-call');
   const at = now();
   if (await stmt(env.DB, "SELECT 1 FROM intro_calls WHERE email = ? AND status = 'booked' AND starts_at > ?", email, at).first()) {
-    fail(409, 'You already have an intro call booked. Use the private link in your booking confirmation to move or cancel it.');
+    // The other copy of this same booking may have just been saved.
+    const same = requestId ? await crmBookedReply(env, config, callId) : null;
+    if (same) return same;
+    fail(409, 'You already have an intro call booked. Use the private link from your booking to move or cancel it, or contact us.');
   }
   const recent = await stmt(env.DB, 'SELECT COUNT(*) AS n FROM intro_calls WHERE created_at >= ?',
     new Date(Date.now() - 86400000).toISOString()).first();
@@ -370,8 +383,7 @@ async function bookIntroCall(request, env) {
   const lead = (leadInput ? await stmt(env.DB, 'SELECT id FROM funnel_leads WHERE id = ? AND email = ?', leadInput, email).first() : null)
     || await stmt(env.DB, "SELECT id FROM funnel_leads WHERE email = ? ORDER BY source = 'fit-check' DESC, created_at DESC LIMIT 1", email).first();
 
-  const callId = crypto.randomUUID();
-  const enquiryId = crypto.randomUUID();
+  const promise = await crmBookingPromise(env, config);
   const message = ['Intro call booked: ' + introCallLabel(startsAt) + ', ' + config.minutes + ' minutes', 'Name: ' + name,
     lead ? 'Fit check lead: ' + lead.id : 'No fit check on file', note ? 'Note: ' + note : ''].filter(Boolean).join('\n');
   const writes = [
@@ -384,18 +396,24 @@ async function bookIntroCall(request, env) {
     writes.push(stmt(env.DB, `UPDATE funnel_leads SET status = 'call_booked', updated_at = ?
       WHERE id = ? AND status IN ('new', 'contacted')`, at, lead.id));
   }
-  if (bookingMailAddress(env) && !crmBridgeOn(env)) writes.push(queueIntroCallEmail(env.DB, enquiryId, at));
+  const confirmation = await bookingConfirmationMail(env, enquiryId, at, 'intro-call');
+  if (confirmation) writes.push(confirmation);
   const alert = await crmAlertJob(env, 'intro-call', enquiryId, at, screen.spamStatus);
   if (alert) writes.push(alert);
   writes.push(...await crmBookingJobs(env, callId, startsAt, at));
   try {
     await batch(env.DB, writes);
   } catch (error) {
-    if (/UNIQUE/i.test(String(error?.message))) fail(409, 'That time has just been taken. Please pick another time.');
+    if (/UNIQUE/i.test(String(error?.message))) {
+      // Two copies of one booking at the same moment: the first saved it, so answer with that booking.
+      const same = requestId ? await crmBookedReply(env, config, callId) : null;
+      if (same) return same;
+      fail(409, 'That time has just been taken. Please pick another time.');
+    }
     throw error;
   }
   const manage = await crmManageUrl(env, { id: callId, createdAt: at }, crmSite(env));
-  return json({ booked: true, id: callId, reference: enquiryId, startsAt, durationMin: config.minutes, ...await crmBookingPromise(env, config),
+  return json({ booked: true, id: callId, reference: enquiryId, startsAt, durationMin: config.minutes, ...promise,
     ...(manage ? { manage } : {}) }, 201);
 }
 

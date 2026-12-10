@@ -10,6 +10,8 @@
   let days = [];
   let chosenDay = '';
   let chosenSlot = '';
+  // One reference per booking, kept until it is confirmed, so a retry after a lost response returns the same booking.
+  let requestId = '';
   let minutes = 30;
   // What the server says we may promise about emails (crmBookingPromise in server/crm-booking.mjs).
   let promise = { confirmation: 'email', meet: false, changes: 'none' };
@@ -134,9 +136,10 @@
     if (!form.elements.consent.checked) { error.textContent = 'Tick the box so we can contact you about your call.'; return; }
     const submit = form.querySelector('button[type=submit]');
     submit.disabled = true;
+    requestId ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
     try {
       const response = await fetch('/api/intro-call', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-        name: form.elements.name.value.trim(), email: form.elements.email.value.trim(), note: form.elements.note.value.trim(),
+        requestId, name: form.elements.name.value.trim(), email: form.elements.email.value.trim(), note: form.elements.note.value.trim(),
         startsAt: chosenSlot, leadId: lead.email && lead.email === form.elements.email.value.trim() ? lead.leadId || '' : '',
         consent: true, website: form.elements.website.value,
         // Where the visit came from and how long the booking took (site-v3.js).
@@ -148,6 +151,7 @@
         throw new Error(body.error);
       }
       if (!response.ok) throw new Error(body.error || 'We could not book that time. Please try again.');
+      requestId = '';
       if (typeof body.confirmation === 'string') applyInfo(body);
       const manage = manageHref(body.manage);
       byId('call-confirmed-time').textContent = 'Your free ' + minutes + '-minute intro call is on ' + fullLabel(chosenSlot) + '.';
@@ -159,6 +163,13 @@
       byId('call-confirmed-title').focus();
     } catch (failure) {
       error.textContent = failure.message === 'Failed to fetch' ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
+      // A taken time shows fresh times; anything else also offers the contact page (the server's own "contact us"
+      // becomes the link, so it is not said twice).
+      if (!/taken/.test(failure.message)) {
+        const [before, after] = error.textContent.split(/contact us/i);
+        if (after !== undefined) error.replaceChildren(before, link('contact us', '/contact'), after);
+        else error.append(' ', link('Contact us', '/contact'), ' if it keeps happening.');
+      }
     } finally {
       submit.disabled = false;
     }

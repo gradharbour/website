@@ -611,7 +611,22 @@ await call('/api/intro-call/manage', { method: 'POST', data: { token: 'nonsense'
 await call('/api/intro-call/manage', { method: 'POST', data: { token, action: 'cancel' }, from: 'https://evil.example' }, 403);
 const other = await book({ startsAt: slotC, name: 'Other Person', email: 'other@example.com' });
 await book({ startsAt: slotC, name: 'Late Person', email: 'late@example.com' }, 409);
-assert.match((await book({ startsAt: slotD }, 409)).error, /Use the private link in your booking confirmation to move or cancel it/);
+assert.match((await book({ startsAt: slotD }, 409)).error, /Use the private link from your booking to move or cancel it, or contact us/);
+// A retry after a lost response, and two copies at the same moment, get the same booking back with its private link.
+const retryBooking = { startsAt: slotD, name: 'Retry Person', email: 'retry.booking@example.com', requestId: '3c'.repeat(16) };
+const firstBooking = await book(retryBooking);
+const again = await book(retryBooking);
+assert.deepEqual([again.id, again.reference, again.manage, again.startsAt], [firstBooking.id, firstBooking.reference, firstBooking.manage, slotD]);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM intro_calls WHERE email = 'retry.booking@example.com'").get().n, 1);
+assert.equal(jobs(`topic = 'booking-confirmation' AND ref_id = '${firstBooking.id}'`).length, 1);
+const pairBooking = { startsAt: slotE, name: 'Pair Person', email: 'pair.booking@example.com', requestId: '4d'.repeat(16) };
+const [pairOne, pairTwo] = await Promise.all([book(pairBooking), book(pairBooking)]);
+assert.equal(pairOne.id, pairTwo.id);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM intro_calls WHERE email = 'pair.booking@example.com'").get().n, 1);
+// The reference only recovers the booking it made: another person's reference for this time is refused as taken.
+await book({ ...pairBooking, email: 'someone.else@example.com', requestId: '5e'.repeat(16) }, 409);
+await book({ ...retryBooking, requestId: 'not-a-reference' }, 422);
+for (const id of [firstBooking.id, pairOne.id]) sql.prepare("UPDATE intro_calls SET status = 'cancelled' WHERE id = ?").run(id);
 // "Most new bookings in 24 hours" counts the calls booked in the last 24 hours, whatever day they are for.
 const bookedLastDay = sql.prepare('SELECT COUNT(*) AS n FROM intro_calls WHERE created_at >= ?').get(new Date(Date.now() - 86400000).toISOString()).n;
 await put('booking', { ...bookingDefaults, dailyCap: bookedLastDay });
