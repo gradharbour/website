@@ -58,7 +58,7 @@ const OPS_READS = ['/api/staff/overview', '/api/staff/progress', '/api/staff/fun
 // The owner can do everything; a teammate starts with no access.
 const ownerSession = await session(owner);
 assert.equal(ownerSession.role, 'owner');
-assert.deepEqual([...ownerSession.can].sort(), ['audit', 'bookings', 'delete', 'export', 'ops', 'service', 'service-access', 'service-control', 'settings', 'tasks', 'tasks-all', 'team']);
+assert.deepEqual([...ownerSession.can].sort(), ['audit', 'bookings', 'delete', 'export', 'knowledge', 'knowledge-publish', 'ops', 'service', 'service-access', 'service-control', 'settings', 'tasks', 'tasks-all', 'team', 'workflow']);
 const before = await session(mate);
 assert.equal(before.role, null);
 assert.equal(before.isStaff, false);
@@ -72,7 +72,7 @@ assert.deepEqual(granted.member, { email: 'mate@example.com', role: 'admin', ena
 const admin = await session(mate);
 assert.equal(admin.role, 'admin');
 assert.equal(admin.isStaff, true);
-assert.deepEqual([...admin.can].sort(), ['audit', 'bookings', 'ops', 'service', 'tasks', 'tasks-all']);
+assert.deepEqual([...admin.can].sort(), ['audit', 'bookings', 'knowledge', 'ops', 'service', 'tasks', 'tasks-all', 'workflow']);
 for (const path of OPS_READS) await call(path, { headers: mate });
 await call('/api/staff/contact', { headers: mate });
 await call('/api/staff/activity', { headers: mate });
@@ -94,6 +94,11 @@ assert.notEqual((await request('/api/staff/contact/any-id', { method: 'PATCH', d
 await call('/api/staff/application-service/integrations', { method: 'POST', data: { integration: 'discovery', enabled: false }, headers: mate }, 403);
 await call('/api/staff/application-service/deletion', { method: 'POST', data: {}, headers: mate }, 403);
 await call('/api/staff/cv-cleanup', { method: 'POST', data: {}, headers: mate }, 403);
+// Workflow tab (10 Dec 2026): admins edit knowledge drafts, but only owners publish, archive, roll back or seed.
+for (const path of ['/api/staff/knowledge/seed', '/api/staff/knowledge/any-entry/publish', '/api/staff/knowledge/any-entry/archive', '/api/staff/knowledge/any-entry/rollback']) {
+  const refused = await call(path, { method: 'POST', data: {}, headers: mate }, 403);
+  assert.equal(refused.error, 'Primary owner access is required.');
+}
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_control WHERE key LIKE 'integration:%' AND value='paused'").get().n, 0);
 
 // Changing the role to bookings narrows access on the very next request.
@@ -101,6 +106,8 @@ assert.equal((await grant('mate@example.com', 'bookings')).member.role, 'booking
 assert.equal((await session(mate)).role, 'bookings');
 for (const path of OPS_READS) await call(path, { headers: mate }, 403);
 await call('/api/staff/activity', { headers: mate }, 403);
+await call('/api/staff/workflow', { headers: mate }, 403);
+await call('/api/staff/knowledge', { headers: mate }, 403);
 await call('/api/staff/contact', { headers: mate });
 await call('/api/staff/application-service', { headers: mate });
 assert.equal(audit().at(-1).action, 'Granted booking access');
@@ -160,7 +167,7 @@ env.GRADHARBOUR_OWNER_EMAIL = 'owner@example.com, Second.Owner@example.com';
 const secondOwner = as('second', 'second.owner@example.com');
 const second = await session(secondOwner);
 assert.equal(second.role, 'owner');
-assert.deepEqual([...second.can].sort(), ['audit', 'bookings', 'delete', 'export', 'ops', 'service', 'service-access', 'service-control', 'settings', 'tasks', 'tasks-all', 'team']);
+assert.deepEqual([...second.can].sort(), ['audit', 'bookings', 'delete', 'export', 'knowledge', 'knowledge-publish', 'ops', 'service', 'service-access', 'service-control', 'settings', 'tasks', 'tasks-all', 'team', 'workflow']);
 assert.equal((await session(owner)).role, 'owner');
 await call('/api/staff/overview', { headers: secondOwner });
 await grant('second.owner@example.com', 'admin', true, owner, 422);

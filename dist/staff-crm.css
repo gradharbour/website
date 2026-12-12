@@ -212,3 +212,21 @@ body.staff-page #utm-link { flex: 1 1 260px; font: 13px/1.4 ui-monospace, SFMono
   body.staff-page .crm-cards { transition: none; }
   body.staff-page .crm-board { scroll-snap-type: none; }
 }
+
+/* Operations > Workflow: the step lights and the knowledge library editor (staff-workflow.js). */
+body.staff-page .wf-steps td .wf-failed { display: block; margin: 4px 0 0; }
+body.staff-page .wf-steps tr[data-light="red"] > th { box-shadow: inset 3px 0 var(--d-bad); }
+body.staff-page #kb-rows tr[role="button"]:hover { background: var(--hover-surface); }
+body.staff-page .kb-problems { margin: 0 0 12px; padding: 10px 12px 10px 30px; border-radius: 10px; background: var(--d-bad-soft); color: var(--d-bad); font-size: 14px; }
+body.staff-page .kb-problems[hidden], body.staff-page .kb-live[hidden], body.staff-page .kb-form [data-field][hidden] { display: none; }
+body.staff-page .kb-live { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--d-line); border-radius: 10px; }
+body.staff-page .kb-live summary { cursor: pointer; font-weight: 600; }
+body.staff-page .kb-live-text { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+body.staff-page .kb-surfaces { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 12px; margin: 0; padding: 10px 12px; border: 1px solid var(--d-line); border-radius: 10px; }
+body.staff-page .kb-surfaces legend { padding: 0 4px; font-weight: 600; }
+body.staff-page .kb-form :is(.kb-surfaces label, .kb-tick) { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+body.staff-page .kb-form :is(.kb-surfaces, .kb-tick) input[type="checkbox"] { width: auto; margin: 0; }
+body.staff-page .kb-tick[hidden] { display: none; }
+body.staff-page .kb-history { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+body.staff-page .kb-history li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--d-line); border-radius: 10px; font-size: 14px; }
+body.staff-page .kb-history[hidden] { display: none; }

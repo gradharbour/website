@@ -32,6 +32,29 @@ Use an approved AI environment for any customer data. Never paste CVs into unapp
 6. Use the portal’s weekly report and the customer’s email preferences. Keep job-search mailbox consent separate from account sign-in.
 7. Draft LinkedIn and Indeed profile text for the customer to review and apply themselves unless the platform provides a suitable authorised integration.
 
+## Workflow tab
+
+Operations > Workflow is for owners and admins (bookings teammates do not see it). It has two parts.
+
+**Steps.** One row per major step, from website enquiries to interviews, plus outgoing mail and the knowledge library. Each row shows how many arrived in the last 7 days, how many are waiting, how long the oldest has waited, and an Open link to the screen that works that step. The status is a word and a colour:
+
+| Status | Means |
+|---|---|
+| Moving | Nothing is waiting longer than the step's slow limit. |
+| Slow | The oldest waiting item is past the slow limit. |
+| Stuck | The oldest item is past the stuck limit, or something failed (mail that did not send or was held back today, a job search that failed). The row shows how many failed. |
+| Not measured | Nothing has happened at this step yet, or the step cannot tell what is waiting. Employer replies are always grey for now: a reply that needs a manual match has no "handled" mark yet, so its Waiting column shows "–" (the Engine issue list still shows those replies). Grey is never "fine". |
+
+The limits are in `WORKFLOW_AGES` in `server/workflow.mjs` (for example a website enquiry is slow after 24 hours and stuck after 48). The tab shows counts and ages only, never a name, email address or message. Refresh steps reloads it; opening the tab again after a minute also reloads it.
+
+**Knowledge library.** One place for what we tell customers: FAQ answers, facts, policies, services and reply templates.
+
+- Owners and admins edit drafts. Two people editing one entry cannot overwrite each other: the second save is refused with "Someone else changed this entry".
+- Only owners publish, archive, roll back and load the starter library. Every publish, archive and roll back keeps a version (History) and an activity row in Team that names the entry, not its text. Saved drafts are not versioned, so rolling back an entry with unpublished changes asks first and then discards them.
+- Before publishing, the library checks each entry and lists what to fix: no prices on the site, only known placeholders such as `{booking_link}` or `{company_email}`, links only to our site, irishimmigration.ie, WhatsApp or our social pages, and no promises ("guarantee", "we will refund", "we will find you") outside a policy. A policy must name the legal page it follows (for example `/refunds`) and the owner must tick "I checked this against the Terms".
+- Export published downloads the published entries as `gradharbour-knowledge.json`.
+- **The library does not change any live page, email or WhatsApp reply yet.** Publishing only marks the entry ready. Reading it into pages and the WhatsApp assistant is later work (stages 1b and 2 of `docs/superpowers/specs/2026-12-10-whatsapp-agent-design.md` on the `whatsapp-agent` branch).
+
 ## Release evidence
 
 Record the build commit, staging URL, job source and vacancy ID, scheduler execution timestamps, PDF hashes, alert delivery count and booking reference. Verify profile access and revocation as separate users. Keep synthetic accounts in staging. Reconcile uncertain sends before changes that would invalidate receipts.

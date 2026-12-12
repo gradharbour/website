@@ -15,8 +15,9 @@ function legacyBookingAccounts(env) {
 // The role is read again on every request, so a change or removal applies to the person's next request.
 const STAFF_ROLES = ['admin', 'bookings'];
 const ROLE_CAN = {
-  owner: ['ops', 'bookings', 'service', 'audit', 'team', 'delete', 'service-control', 'settings', 'export', 'tasks', 'tasks-all', 'service-access'],
-  admin: ['ops', 'bookings', 'service', 'audit', 'tasks', 'tasks-all'],
+  owner: ['ops', 'bookings', 'service', 'audit', 'team', 'delete', 'service-control', 'settings', 'export', 'tasks', 'tasks-all', 'service-access',
+    'workflow', 'knowledge', 'knowledge-publish'],
+  admin: ['ops', 'bookings', 'service', 'audit', 'tasks', 'tasks-all', 'workflow', 'knowledge'],
   bookings: ['bookings', 'service', 'tasks'],
 };
 function roleCan(role) {
@@ -41,6 +42,11 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/application-updates\/[^/]+$/.test(pathname)) return 'delete';
   // A customer's paid services (service-access.mjs): the team sees them; only owners give, change or remove them.
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
+  // Workflow tab (workflow.mjs, knowledge.mjs): admins read the steps and edit library drafts; only owners publish,
+  // archive, roll back or load the starter library.
+  if (pathname === '/api/staff/workflow') return 'workflow';
+  if (pathname === '/api/staff/knowledge/seed' || /^\/api\/staff\/knowledge\/[^/]+\/(publish|archive|rollback)$/.test(pathname)) return 'knowledge-publish';
+  if (pathname === '/api/staff/knowledge' || pathname.startsWith('/api/staff/knowledge/')) return 'knowledge';
   return 'ops';
 }
 
@@ -392,6 +398,9 @@ async function staffRoute(request, env, url, user) {
   const method = request.method;
   const crmResponse = await crmStaffRoute(request, env, url, user);
   if (crmResponse) return crmResponse;
+  if (pathname === '/api/staff/workflow' && method === 'GET') return workflowSteps(env);
+  const knowledgeResponse = await knowledgeRoute(request, env, url, user);
+  if (knowledgeResponse) return knowledgeResponse;
   if (pathname === '/api/staff/access') {
     if (method === 'GET') return listStaffAccess(env, user);
     if (method === 'PUT') return updateStaffAccess(request, env, user);
