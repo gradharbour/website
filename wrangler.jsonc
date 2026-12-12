@@ -43,7 +43,7 @@
   "observability": { "enabled": true, "logs": { "invocation_logs": false } },
   // Monday 08:00 UTC: each active customer's weekly update is queued and, once a mail sender is set up, sent
   // (customerScheduled in server/customer-links.mjs; docs/HOSTING.md, Weekly updates).
-  "triggers": { "crons": ["0 8 * * 1"] },
+  "triggers": { "crons": ["0 8 * * 1", "0 7 * * *"] },
   // Plain settings only. Secrets and owner emails are set with `npx wrangler secret put <NAME>`.
   "vars": {
     "GRADHARBOUR_ACCOUNT_SIGN_IN": "google",

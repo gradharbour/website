@@ -6,3 +6,10 @@ dist/server/
 .dev.vars.*
 *.pem
 *.key
+# Apply Desk (apply-desk/): real client folders, sync logs and agent keys never go in git.
+# What lives where: docs/DATA-STORAGE.md. server/check-apply-desk-data.mjs fails the checks if one slips in.
+apply-desk/clients/*
+!apply-desk/clients/demo-*/
+*.env
+__pycache__/
+.pytest_cache/
