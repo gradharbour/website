@@ -231,8 +231,10 @@ assert.equal(routine.toTeam, false);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM crm_jobs WHERE dedupe LIKE 'support-alert:%'").get().n, 2);
 const helpClaim = await call('/api/bridge/claim', { method: 'POST', data: { quota: 100, calendar: false },
   headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_BRIDGE_KEY } });
-const helpSubjects = helpClaim.jobs.map((job) => job.subject).sort();
+// The same claim also carries the "service is on" email queued when this customer switched the service on above.
+const helpSubjects = helpClaim.jobs.map((job) => job.subject).filter((subject) => subject.includes('Customer help message')).sort();
 assert.deepEqual(helpSubjects, ['Customer help message: niamh.customer@example.com', '[Refund] Customer help message: niamh.customer@example.com']);
+assert.deepEqual(helpClaim.jobs.map((job) => job.subject).filter((subject) => !subject.includes('Customer help message')), ['Your GradHarbour application service is on']);
 const refundMail = helpClaim.jobs.find((job) => job.subject.startsWith('[Refund]'));
 assert.deepEqual(refundMail.to, ['owner@example.com']);
 assert(refundMail.text.includes('I had no interviews in my support period. Can I get my refund?'));

@@ -91,10 +91,10 @@ const broken = step(await steps(), 'job-search');
 assert.equal(broken.errors, 1);
 assert.equal(broken.light, 'red');
 
-// 6. Mail held back today (daily caps, on branches that have mail_held_counts) counts as failed mail.
+// 6. Mail held back today (daily caps, mail_held_counts from migration 0030) counts as failed mail.
 sql.prepare("UPDATE crm_jobs SET done_at = ?, error = NULL WHERE id = 'j1'").run(ago(0.5));
 assert.equal(step(await steps(), 'mail').light, 'green');
-sql.exec("CREATE TABLE mail_held_counts (day TEXT NOT NULL, name TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, name))");
+sql.exec("CREATE TABLE IF NOT EXISTS mail_held_counts (day TEXT NOT NULL, name TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, name))");
 sql.prepare("INSERT INTO mail_held_counts (day, name, total) VALUES (?, 'receipt_capped', 2)").run(new Date().toISOString().slice(0, 10));
 const heldMail = step(await steps(), 'mail');
 assert.equal(heldMail.errors, 2);
