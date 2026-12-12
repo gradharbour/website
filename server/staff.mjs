@@ -15,8 +15,9 @@ function legacyBookingAccounts(env) {
 // The role is read again on every request, so a change or removal applies to the person's next request.
 const STAFF_ROLES = ['admin', 'bookings'];
 const ROLE_CAN = {
-  owner: ['ops', 'bookings', 'service', 'audit', 'team', 'delete', 'service-control', 'settings', 'export', 'tasks', 'tasks-all', 'service-access'],
-  admin: ['ops', 'bookings', 'service', 'audit', 'tasks', 'tasks-all'],
+  owner: ['ops', 'bookings', 'service', 'audit', 'team', 'delete', 'service-control', 'settings', 'export', 'tasks', 'tasks-all', 'service-access',
+    'workflow', 'knowledge', 'knowledge-publish', 'automations'],
+  admin: ['ops', 'bookings', 'service', 'audit', 'tasks', 'tasks-all', 'workflow', 'knowledge'],
   bookings: ['bookings', 'service', 'tasks'],
 };
 function roleCan(role) {
@@ -36,11 +37,24 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/contact\/[^/]+\/spam$/.test(pathname) || ['/api/staff/crm/person', '/api/staff/crm/templates'].includes(pathname)) return 'bookings';
   if (pathname === '/api/staff/crm/settings') return 'settings';
   if (pathname === '/api/staff/crm/export') return 'export';
+  // Contacts (crm-records.mjs): the owner and admins; removing a person, company or deal is for owners.
+  if (/^\/api\/staff\/crm\/(people|companies|deals)\/[^/]+$/.test(pathname) && method === 'DELETE') return 'delete';
   if (pathname === '/api/staff/tasks' || pathname.startsWith('/api/staff/tasks/')) return method === 'DELETE' ? 'delete' : 'tasks';
   if (pathname === '/api/staff/projects' || pathname.startsWith('/api/staff/projects/')) return method === 'DELETE' ? 'delete' : 'tasks-all';
   if (/^\/api\/staff\/application-updates\/[^/]+$/.test(pathname)) return 'delete';
   // A customer's paid services (service-access.mjs): the team sees them; only owners give, change or remove them.
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
+  // A customer's whole file and timeline, sign-ins and account security included (customer-file.mjs): owners and admins.
+  if (/^\/api\/staff\/candidates\/[^/]+\/(file|timeline)$/.test(pathname)) return 'audit';
+  // Workflow tab (workflow.mjs, knowledge.mjs): admins read the steps and edit library drafts; only owners publish,
+  // archive, roll back or load the starter library.
+  if (['/api/staff/workflow', '/api/staff/workflow/layout', '/api/staff/workflow/customers'].includes(pathname)) return 'workflow';
+  // Automations (automations.mjs): admins see rules, their runs and run tests; only owners make, change or delete rules and keys.
+  if (pathname === '/api/staff/automations' && method === 'GET') return 'workflow';
+  if (/^\/api\/staff\/automations\/[^/]+\/(runs|test)$/.test(pathname)) return 'workflow';
+  if (pathname.startsWith('/api/staff/automations') || pathname.startsWith('/api/staff/automation-keys')) return 'automations';
+  if (pathname === '/api/staff/knowledge/seed' || /^\/api\/staff\/knowledge\/[^/]+\/(publish|archive|rollback)$/.test(pathname)) return 'knowledge-publish';
+  if (pathname === '/api/staff/knowledge' || pathname.startsWith('/api/staff/knowledge/')) return 'knowledge';
   return 'ops';
 }
 
@@ -396,12 +410,25 @@ async function staffRoute(request, env, url, user) {
   const method = request.method;
   const crmResponse = await crmStaffRoute(request, env, url, user);
   if (crmResponse) return crmResponse;
+  if (pathname === '/api/staff/workflow' && method === 'GET') return workflowSteps(env, searchParams.has('customer') ? searchParams.get('customer') : null);
+  if (pathname === '/api/staff/workflow/customers' && method === 'GET') return workflowCustomers(env);
+  if (pathname === '/api/staff/workflow/layout') {
+    if (method === 'GET') return workflowLayout(env);
+    if (method === 'PUT') return workflowSaveLayout(request, env, user);
+    fail(405, 'Use GET or PUT for the workflow layout.');
+  }
+  const automationsResponse = await automationsRoute(request, env, user, url);
+  if (automationsResponse) return automationsResponse;
+  const knowledgeResponse = await knowledgeRoute(request, env, url, user);
+  if (knowledgeResponse) return knowledgeResponse;
   if (pathname === '/api/staff/access') {
     if (method === 'GET') return listStaffAccess(env, user);
     if (method === 'PUT') return updateStaffAccess(request, env, user);
     fail(405, 'Use GET or PUT to manage team access.');
   }
   if (pathname === '/api/staff/candidates' && method === 'GET') return staffCandidates(DB, searchParams);
+  const fileResponse = await staffCustomerFileRoute(request, env, url, user);
+  if (fileResponse) return fileResponse;
   const funnelResponse = await staffFunnelRoute(request, env, url, user);
   if (funnelResponse) return funnelResponse;
   const servicesResponse = await staffServicesRoute(request, env, url, user);
@@ -410,6 +437,8 @@ async function staffRoute(request, env, url, user) {
   if (linksResponse) return linksResponse;
   const accessResponse = await staffAccessRoute(request, env, url, user);
   if (accessResponse) return accessResponse;
+  const setupResponse = await customerSetupRoute(request, env, url, user);
+  if (setupResponse) return setupResponse;
   const candidate = pathname.match(/^\/api\/staff\/candidates\/([^/]+)$/);
   if (candidate && method === 'GET') return staffCandidate(DB, decodePath(candidate[1]));
   if (pathname === '/api/staff/contact' && method === 'GET') return listEnquiries(DB, searchParams);

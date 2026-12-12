@@ -190,12 +190,18 @@ insert(`INSERT INTO application_cv_versions (id, candidate_id, match_id, filenam
 // 6. Founder view across customers: behind reasons and today's actions, owner only.
 await call('/api/staff/progress', { headers: bookingStaff }, 403);
 await call('/api/staff/progress', { headers: alice }, 403);
+// A team member's own account (made at a Google sign-in) is marked, so the Customers dashboard leaves it out.
+insert("INSERT INTO candidates (id, email, created_at) VALUES ('team-own', 'bookings@example.com', ?)", at);
 const founder = await call('/api/staff/progress', { headers: owner });
+assert.equal(founder.customers.find((row) => row.id === 'team-own').team, true);
+assert.equal(founder.customers.find((row) => row.id === 'alice').team, false);
 const aliceRow = founder.customers.find((row) => row.id === 'alice');
 assert.equal(aliceRow.appliedThisWeek, 2);
 assert.deepEqual([aliceRow.atsAverage, aliceRow.matchAverage], [84, 70]);
 assert.deepEqual([founder.customers.find((row) => row.id === 'bob').atsAverage, founder.customers.find((row) => row.id === 'bob').matchAverage], [null, null]);
 assert.equal(aliceRow.deliverablesOpen, 1);
+// The Customers dashboard sorts and labels by when each account was made.
+assert.match(aliceRow.joinedAt, /^\d{4}-\d{2}-\d{2}T/);
 assert.ok(aliceRow.behind.some((reason) => reason.startsWith('Below weekly goal (2 of 5)')));
 assert.ok(aliceRow.behind.some((reason) => reason === '1 job waiting for the customer'));
 assert.ok(aliceRow.behind.some((reason) => /^Permission ends in 4[456] days \(self-declared\)$/.test(reason)));

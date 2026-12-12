@@ -282,8 +282,10 @@ assert.equal(downloaded.status,200);
 assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),Buffer.from(payload.cv.base64,'base64'));
 assert.equal((await request('/api/cv/'+successful.cvId,{headers:owner})).status,404);
 assert.equal((await request('/api/application-service/'+successful.id+'/cover')).status,200);
-assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).email.accepted,4);
+// Five: the four service emails and the email that the customer turned the application service on.
+assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).email.accepted,5);
 assert([...mail.values()].some(entry=>entry.subject==='Welcome to GradHarbour'));
+assert.equal([...mail.values()].filter(entry=>entry.subject==='Your GradHarbour application service is on').length,1);
 assert([...mail.values()].some(entry=>entry.subject.includes('QA Analyst') && entry.body.includes(successful.cvId)));
 assert.equal(sql.prepare('SELECT status FROM applications').get().status,'interview');
 assert.equal((await jsonCall('/api/application-service/draft')).draft,null);

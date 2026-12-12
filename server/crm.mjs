@@ -599,6 +599,11 @@ async function crmTemplates(env) {
 async function crmPerson(env, user, query) {
   const email = cleanEmail(query.get('email'));
   if (!email) fail(422, 'Choose a person with an email address.');
+  return json(await crmPersonData(env, user, email));
+}
+
+// The same for the Contacts timeline (crm-records.mjs), which merges it with notes, deals and paid services.
+async function crmPersonData(env, user, email) {
   const db = env.DB;
   const can = roleCan(await operationsRole(env, user));
   const [messages, calls, leads, tasks] = await Promise.all([
@@ -640,7 +645,7 @@ async function crmPerson(env, user, query) {
       detail: [row.assignee && 'For ' + row.assignee, row.dueOn && 'due ' + formDate(row.dueOn)].filter(Boolean).join(', ') })),
   ].sort((a, b) => String(b.at).localeCompare(String(a.at)));
   const phone = [...calls, ...leads].find((row) => row.phone)?.phone || null;
-  return json({ email, name: [...messages, ...calls, ...leads].find((row) => row.name)?.name || null, phone, whatsapp: crmWhatsApp(phone), items });
+  return { email, name: [...messages, ...calls, ...leads].find((row) => row.name)?.name || null, phone, whatsapp: crmWhatsApp(phone), items };
 }
 
 // Leads by channel for Growth: website forms (not spam) in the chosen dates.
@@ -1029,5 +1034,7 @@ async function crmStaffRoute(request, env, url, user) {
   const spam = pathname.match(/^\/api\/staff\/contact\/([^/]+)\/spam$/);
   if (spam && method === 'PATCH') return crmMarkSpam(request, env, user, decodePath(spam[1]));
   if (/^\/api\/staff\/(tasks|projects)(\/|$)/.test(pathname)) return crmTasksRoute(request, env, url, user);
+  // The contacts database: people, companies, deals, lists and imports (crm-records.mjs).
+  if (pathname.startsWith('/api/staff/crm/')) return recRoute(request, env, url, user);
   return null;
 }

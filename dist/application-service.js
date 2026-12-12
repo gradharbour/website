@@ -33,7 +33,10 @@ async function loadService(fill = false) {
   byId('application-permission-state').textContent = deletion ? 'Deletion requested. Applications are paused.' :
     (loadedMode === 'active' ? (permission.cvId === cvId ? 'Permission is active.' : 'Confirm your replacement CV before applications resume.') :
       loadedMode === 'withdrawn' ? 'Permission withdrawn.' : 'Applications are paused.') +
-    (connected ? '' : ' Job search and submission are waiting for a provider connection.');
+    (connected ? '' : ' Job search and submission are waiting for a provider connection.') +
+    // Set by the team on the customer's instruction (customer-setup.mjs): say so, so the customer can undo it here.
+    (permission?.setBy && !deletion ? ' Set by the GradHarbour team on your instruction (' + permission.setBy.channelLabel + ', ' +
+      new Intl.DateTimeFormat('en-IE', { dateStyle: 'long', timeZone: 'Europe/Dublin' }).format(new Date(permission.setBy.at)) + '). You can change it here.' : '');
   const list = byId('delegated-work-list');
   list.replaceChildren();
   for (const row of work) {

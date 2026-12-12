@@ -58,19 +58,21 @@ function systemActivity(db, actor, action, subjectId, candidateId, at, details =
   return trackActivity(db, 'system', actor, action, subjectId, at, { candidateId, details, afterWrite: true });
 }
 function mailActivity(db, row, at) {
-  return systemActivity(db, ACTIVITY_MAILER, row.kind === 'weekly' ? 'Weekly update sent' : 'Email sent: ' + String(row.kind).replace(/-/g, ' '),
+  const label = { weekly: 'Weekly update sent', access: 'Service email sent', 'service-mode': 'Application service email sent', 'account-setup': 'Account set-up email sent' }[row.kind];
+  return systemActivity(db, ACTIVITY_MAILER, label || 'Email sent: ' + String(row.kind).replace(/-/g, ' '),
     row.id, row.candidate_id, at);
 }
 
 // Sign-ins. With Google sign-in each sign-in and sign-out is logged when it happens. With the hosting platform's sign-in
-// there is no sign-in request, so the first visit in 12 hours is logged as the sign-in.
-async function trackSignIn(env, user, method, action = 'Signed in') {
+// there is no sign-in request, so the first visit in 12 hours is logged as the sign-in. With the request, the row also
+// keeps the country and the browser and system family (signInPlace in customer-file.mjs), never the IP address.
+async function trackSignIn(env, user, method, action = 'Signed in', request = null) {
   if (!user) return;
   try {
     const role = await operationsRole(env, user);
     const at = now();
     await run(trackActivity(env.DB, role ? 'staff' : 'customer', user, action, user.id, at, {
-      candidateId: role ? null : user.id, details: { method, ...(role ? { role } : {}) },
+      candidateId: role ? null : user.id, details: { method, ...signInPlace(request), ...(role ? { role } : {}) },
       onceSince: method === 'platform' && action === 'Signed in' ? new Date(Date.parse(at) - 12 * 3600000).toISOString() : null,
     }));
   } catch (error) {

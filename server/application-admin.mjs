@@ -172,7 +172,13 @@ async function serviceApproveDeletion(request,env,user) {
   if (mailbox && !mailbox.disconnected_at) {
     try { await jobGoogleRevoke(await jobDecrypt(env,mailbox)); } catch { /* Local deletion also removes the stored grant. */ }
   }
+  // Contacts forgets them too. A hash of the email stops an import or the scraper feed adding them again (crm-records.mjs).
+  const contactEmail = (await stmt(db,'SELECT lower(email) AS email FROM candidates WHERE id=?',id).first())?.email;
   const queries = [
+    stmt(db,'DELETE FROM crm_activities WHERE person_id IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2 OR merged_into IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2))',id,contactEmail||''),
+    stmt(db,'DELETE FROM crm_people WHERE merged_into IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2)',id,contactEmail||''),
+    stmt(db,'DELETE FROM crm_people WHERE candidate_id=?1 OR email=?2',id,contactEmail||''),
+    ...(contactEmail ? [stmt(db,"INSERT OR IGNORE INTO crm_suppressions (email_hash,reason,created_by,created_at) VALUES (?,'erased',?,?)",await recHash(contactEmail),user.email,now())] : []),
     // Sign-in data goes too: Google sessions by account id, and the email account (password, codes, wrong-password count
     // and its sessions) by the customer's email, so a deleted customer can no longer sign in or show as having an account.
     stmt(db,'DELETE FROM account_sessions WHERE account_id=?1 OR email=(SELECT lower(email) FROM candidates WHERE id=?1)',id),
@@ -194,7 +200,7 @@ async function serviceApproveDeletion(request,env,user) {
     stmt(db,'DELETE FROM support_replies WHERE message_id IN (SELECT id FROM support_messages WHERE candidate_id=?)',id),
     stmt(db,'DELETE FROM early_access_signups WHERE email=(SELECT email FROM candidates WHERE id=?)',id),
   ];
-  for (const table of ['candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches']) {
+  for (const table of ['candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs']) {
     queries.push(stmt(db,'DELETE FROM '+table+' WHERE candidate_id=?',id));
   }
   queries.push(stmt(db,'DELETE FROM candidates WHERE id=?',id));

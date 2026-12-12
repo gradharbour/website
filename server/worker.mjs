@@ -62,6 +62,8 @@ async function api(request, env, url) {
   if (['/api/booking-mail/claim','/api/booking-mail/sent','/api/booking-mail/pilot-claim','/api/booking-mail/pilot-sent'].includes(pathname)) return bookingMailRoute(request,env,url);
   // The company Gmail bridge (docs/crm-bridge.gs) signs each call with GRADHARBOUR_BRIDGE_KEY.
   if (pathname.startsWith('/api/bridge/')) return crmBridgeRoute(request, env, url);
+  // A scraper or other GradHarbour tool sends prospects to Contacts with GRADHARBOUR_FEED_KEY (crm-records.mjs).
+  if (pathname.startsWith('/api/feed/')) return recFeedRoute(request, env, url);
   // Website forms: each accepted submission gets an activity row (no form content is copied into the log).
   const visitor = async (pending) => {
     const response = await pending;
@@ -81,11 +83,13 @@ async function api(request, env, url) {
   if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
   // Apply Desk agents sign each call with their own key and never use a person's session (agents.mjs).
   if (pathname.startsWith('/api/agent/')) return agentRoute(request, env, url);
+  // Outside tools (Zapier, Make) sign each call with an owner-made automation key (automation-api.mjs).
+  if (pathname.startsWith('/api/automation/')) return automationApiRoute(request, env, url);
   const user = await canonicalUser(env, await accountUser(request, env, url));
   if (pathname === '/api/session') {
     if (request.method !== 'GET') fail(405, 'Use GET to check your session.');
     if (!user) return json({ user: null });
-    if (!usesDirectAccountSignIn(env)) await trackSignIn(env, user, 'platform');
+    if (!usesDirectAccountSignIn(env)) await trackSignIn(env, user, 'platform', 'Signed in', request);
     const role = await operationsRole(env, user);
     return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email) } });
   }
@@ -97,7 +101,7 @@ async function api(request, env, url) {
     if (!role) fail(403, 'Staff access is required.');
     const need = staffNeed(pathname, request.method);
     if (!roleCan(role).includes(need)) {
-      fail(403, ['team', 'delete', 'service-control', 'settings', 'export'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
+      fail(403, ['team', 'delete', 'service-control', 'settings', 'export', 'knowledge-publish'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
     }
     const response = pathname === '/api/staff/application-service' && request.method === 'GET' ? await serviceOperations(env, user, role)
       : pathname === '/api/staff/application-service/deletion' ? await serviceApproveDeletion(request, env, user)
@@ -288,9 +292,19 @@ export function createWorker(assets) {
       }
       return securityHeaders(response, new URL(request.url));
     },
-    // Cron trigger (wrangler.jsonc), every day at 08:00 UTC: the cleanup of old website records (public.mjs) every day,
-    // and on Mondays the weekly updates (customer-links.mjs).
+    // Cron triggers (wrangler.jsonc), each running only its own jobs: every 5 minutes the automations tick
+    // (automations.mjs); 07:00 UTC daily the service emails (service-access.mjs); 08:00 UTC daily the cleanup of old
+    // website records (public.mjs) and, on Mondays, the weekly updates (customer-links.mjs).
     async scheduled(controller, env, ctx) {
+      if (controller?.cron === '*/5 * * * *') {
+        ctx.waitUntil(automationTick(env).catch((error) => console.error('Automation tick failed:', error?.name || 'Error')));
+        return;
+      }
+      if (controller?.cron === '0 7 * * *') {
+        ctx.waitUntil(accessScheduled(env).catch((error) => console.error('Service email run failed:', error?.name || 'Error')));
+        return;
+      }
+      if (controller?.cron !== '0 8 * * *') return;
       ctx.waitUntil(publicCleanup(env).catch((error) => console.error('Daily cleanup failed:', error?.name || 'Error')));
       if (new Date(controller.scheduledTime).getUTCDay() !== 1) return;
       ctx.waitUntil(customerScheduled(env).catch((error) => console.error('Weekly run failed:', error?.name || 'Error')));

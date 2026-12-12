@@ -1,4 +1,4 @@
-// Operations views: one tab at a time (Today, Pipeline, Customers, Messages, Growth, Team, Engine).
+// Operations views: one tab at a time (Today, Pipeline, Customers, Messages, Tasks, Workflow, Growth, Team, Settings, Engine).
 // The hash names a view (#today) or any element inside one (#enquiries, #cc-pipeline). With no usable hash the
 // first tab the signed-in role can see opens. Views and tabs a role cannot use stay hidden: staff.js shows each
 // [data-need] element the role allows and then fires gh:staff-ready. Presentation only; the server checks every request.

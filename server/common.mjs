@@ -174,7 +174,7 @@ const now = () => new Date().toISOString();
 
 // Activity log (table staff_activity): one row per major change or sign-in, with a tracking id (T<yymmdd>-<8 characters>),
 // who did it (customer, staff, agent, system or website visitor), what, on whose data and when (UTC). The person is taken
-// from the subject (match, application, CV version, support message or candidate) when it is not given.
+// from the subject (match, application, CV version, uploaded CV, support message or candidate) when it is not given.
 // Options: afterWrite logs only when the statement before it in the batch changed a row; onceSince logs only when the
 // same actor has no row with the same action after that time; newCandidate logs only before that candidate exists.
 const TRACKING_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -200,6 +200,7 @@ function trackActivity(db, kind, actor, action, subjectId, at, { candidateId = n
     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, (SELECT candidate_id FROM matches WHERE id = ?6),
       (SELECT m.candidate_id FROM applications a JOIN matches m ON m.id = a.match_id WHERE a.id = ?6),
       (SELECT candidate_id FROM application_cv_versions WHERE id = ?6), (SELECT candidate_id FROM support_messages WHERE id = ?6),
+      (SELECT candidate_id FROM candidate_cvs WHERE id = ?6 LIMIT 1),
       (SELECT id FROM candidates WHERE id = ?6)), ?9
     WHERE ${conditions.join(' AND ')}`, ...params);
 }

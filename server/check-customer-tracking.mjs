@@ -255,20 +255,20 @@ globalThis.Date = class extends RealDate {
 };
 try {
   sent.length = 0;
-  await worker.scheduled({ cron: '0 8 * * 1', scheduledTime: monday }, mailEnv, ctx);
+  await worker.scheduled({ cron: '0 8 * * *', scheduledTime: monday }, mailEnv, ctx);
   await Promise.all(waits.splice(0));
   assert.deepEqual(sent.map((message) => message.to).sort(), ['alice@example.com', 'bob@example.com']);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id LIKE 'weekly-%-2026-12-14' AND sent_at IS NOT NULL").get().n, 2);
-  await worker.scheduled({ cron: '0 8 * * 1', scheduledTime: monday }, mailEnv, ctx);
+  await worker.scheduled({ cron: '0 8 * * *', scheduledTime: monday }, mailEnv, ctx);
   await Promise.all(waits.splice(0));
   assert.equal(sent.length, 2);
   // Without a sender the run still queues, and nothing is lost: the rows wait.
   sql.prepare("DELETE FROM service_mail WHERE id LIKE 'weekly-%-2026-12-14'").run();
-  await worker.scheduled({ cron: '0 8 * * 1', scheduledTime: monday }, env, ctx);
+  await worker.scheduled({ cron: '0 8 * * *', scheduledTime: monday }, env, ctx);
   await Promise.all(waits.splice(0));
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id LIKE 'weekly-%-2026-12-14' AND sent_at IS NULL").get().n, 2);
   // With only the company Gmail bridge, the same run leaves them for the bridge, which sends both on its next run.
-  await worker.scheduled({ cron: '0 8 * * 1', scheduledTime: monday }, bridgeEnv, ctx);
+  await worker.scheduled({ cron: '0 8 * * *', scheduledTime: monday }, bridgeEnv, ctx);
   await Promise.all(waits.splice(0));
   const mondayClaim = await bridge('claim', { quota: 50 });
   const weekly = mondayClaim.jobs.filter((item) => item.topic === 'weekly-update');
@@ -348,5 +348,8 @@ try {
 }
 console.log('Passed the daily cleanup: website messages after 90 days, leads and free call bookings after 12 months unless the person became a customer, customer sessions kept, stale rate-limit entries, twice with the same result, no weekly update on a weekday, and a failed cleanup logged.');
 const config = await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
-assert.match(config, /"triggers": \{ "crons": \["0 8 \* \* \*"\] \}/);
+// 08:00 daily is the cleanup plus, on Mondays, the weekly run; 07:00 daily the service emails
+// (server/check-service-emails.mjs); the 5-minute cron the automations tick (server/automations.mjs), which never starts
+// the weekly run.
+assert.match(config, /"triggers": \{ "crons": \["0 8 \* \* \*", "0 7 \* \* \*", "\*\/5 \* \* \* \*"\] \}/);
 console.log('Passed the Monday run: one update per active customer, sent once, queued when no sender is set up, sent by the company Gmail bridge when it is the sender, and the cron trigger in wrangler.jsonc.');

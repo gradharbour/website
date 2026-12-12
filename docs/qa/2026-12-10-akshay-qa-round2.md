@@ -93,6 +93,6 @@ Status: **Fixed** (changed in this branch), **Verified** (already right, now che
 
 ## Before merging
 
-- Migration `0026_mail_held_counts` uses the same number as a migration in the open crm-records PR: renumber whichever lands second.
+- Migration `0026_mail_held_counts` used the same number as the crm-records migration; on release it became `0030_mail_held_counts` (crm-records is `0029`).
 - `docs/booking-mail.gs` changed (call length from Settings): paste it into the company Apps Script project by hand.
 - This branch includes PR 25's legal wording (2312557, via 74f304a), which needs Deepak's written OK.
