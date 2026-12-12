@@ -81,6 +81,8 @@ async function api(request, env, url) {
   if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
   // Apply Desk agents sign each call with their own key and never use a person's session (agents.mjs).
   if (pathname.startsWith('/api/agent/')) return agentRoute(request, env, url);
+  // Outside tools (Zapier, Make) sign each call with an owner-made automation key (automation-api.mjs).
+  if (pathname.startsWith('/api/automation/')) return automationApiRoute(request, env, url);
   const user = await canonicalUser(env, await accountUser(request, env, url));
   if (pathname === '/api/session') {
     if (request.method !== 'GET') fail(405, 'Use GET to check your session.');
@@ -288,14 +290,22 @@ export function createWorker(assets) {
       }
       return securityHeaders(response, new URL(request.url));
     },
-    // Cron triggers (wrangler.jsonc): the Monday weekly updates (customer-links.mjs) and the daily service emails
-    // (service-access.mjs).
+    // Cron triggers (wrangler.jsonc): the Monday weekly updates (customer-links.mjs), the daily service emails
+    // (service-access.mjs) and the automations tick (automations.mjs).
     async scheduled(controller, env, ctx) {
-      if (controller.cron === '0 8 * * 1') {
+      // Three crons (wrangler.jsonc): every 5 minutes the automations scan and run, Monday 08:00 the weekly customer
+      // run, 07:00 daily the service emails. Each cron runs only its own job.
+      if (controller?.cron === '*/5 * * * *') {
+        ctx.waitUntil(automationTick(env).catch((error) => console.error('Automation tick failed:', error?.name || 'Error')));
+        return;
+      }
+      if (controller?.cron === '0 8 * * 1') {
         ctx.waitUntil(customerScheduled(env).catch((error) => console.error('Weekly run failed:', error?.name || 'Error')));
         return;
       }
-      ctx.waitUntil(accessScheduled(env).catch((error) => console.error('Service email run failed:', error?.name || 'Error')));
+      if (controller?.cron === '0 7 * * *') {
+        ctx.waitUntil(accessScheduled(env).catch((error) => console.error('Service email run failed:', error?.name || 'Error')));
+      }
     },
   };
 }

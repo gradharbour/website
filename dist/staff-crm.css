@@ -303,7 +303,8 @@ body.staff-page .wf-name.is-long { font-size: 11.5px; }
 body.staff-page .wf-line { fill: var(--d-ink-2); font: 500 12px var(--font); }
 body.staff-page .wf-port { fill: var(--surface); stroke: color-mix(in srgb, var(--ink) 38%, transparent); stroke-width: 1.4; transform-box: fill-box; transform-origin: center; transition: transform .15s, fill .15s; }
 body.staff-page .wf-port.is-live { cursor: crosshair; stroke: var(--d-accent); }
-body.staff-page .wf-port.is-live:is(:hover, :focus-visible) { transform: scale(1.6); fill: var(--d-accent); outline: none; }
+body.staff-page .wf-port.is-live:is(:hover, :focus-visible), body.staff-page .wf-node-body:has(.wf-port.is-hit:hover) .wf-port.is-live:not(.is-hit) { transform: scale(1.6); fill: var(--d-accent); outline: none; }
+body.staff-page .wf-port.is-hit, body.staff-page .wf-port.is-hit:hover { fill: transparent; stroke: none; transform: none; }
 body.staff-page .wf-wire { fill: none; stroke: var(--d-accent); stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
 body.staff-page .wf-node.is-new .wf-node-body { animation: wf-in .45s var(--ease-out, ease) both; animation-delay: calc(var(--i, 0) * 30ms); }
 body.staff-page .wf-tip { position: absolute; z-index: 3; width: max-content; min-width: 190px; max-width: 260px; padding: 10px 12px; border: 1px solid var(--d-line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: 0 18px 40px -18px rgb(0 0 0 / .45); font-size: 13px; pointer-events: none; transform: translate(-50%, calc(-100% - 10px)); animation: wf-fade .14s ease-out; }
@@ -347,3 +348,23 @@ body.staff-page .wf-steps th.wf-at-now { box-shadow: inset 4px 0 0 var(--d-accen
   body.staff-page :is(.wf-edge.is-stuck .wf-edge-line, .wf-node.is-new .wf-node-body, .wf-tip, .wf-node.is-now .wf-card) { animation: none; }
   body.staff-page :is(.wf-node-body, .wf-tool, .wf-port, .wf-edge-line, .wf-switch button) { transition: none; }
 }
+
+/* Automations on the canvas (staff-automations.js): action nodes, the test-mode badge, the rule sheet and its runs. */
+body.staff-page .wf-node.wf-extra[data-tone="off"] { opacity: .55; }
+body.staff-page .wf-node.wf-extra[data-tone="off"] .wf-card { stroke-dasharray: 2 4; }
+body.staff-page .wf-test-badge { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border: 1px solid var(--d-warn); border-radius: 999px; background: var(--d-warn-soft); color: var(--ink); font: 700 13px/1 var(--font); pointer-events: auto; }
+body.staff-page .wf-test-badge[hidden] { display: none; }
+body.staff-page .wf-test-badge:focus-visible { outline: 2px solid var(--d-accent); outline-offset: 2px; }
+body.staff-page .wf-menu { display: grid; gap: 8px; }
+body.staff-page .wf-menu .button { justify-content: flex-start; width: 100%; }
+body.staff-page .wf-rule-fields { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+body.staff-page .wf-rule-fields[disabled] :is(input, select, textarea) { opacity: .8; }
+body.staff-page .wf-rule-form small { display: block; margin-top: 4px; font-weight: 400; }
+body.staff-page .wf-check { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+body.staff-page .wf-check input { width: auto; min-height: 0; margin: 0; }
+body.staff-page .wf-perms { margin-bottom: 4px; }
+body.staff-page .wf-danger { color: var(--d-bad); border-color: color-mix(in srgb, var(--d-bad) 45%, var(--d-line)); }
+body.staff-page .wf-runs-head { margin: 18px 0 6px; font-size: 1rem; }
+body.staff-page .wf-runs { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+body.staff-page .wf-run { padding: 8px 10px; border: 1px solid var(--d-line); border-radius: 10px; overflow-wrap: anywhere; }
+body.staff-page .wf-run p { margin: 4px 0 0; }

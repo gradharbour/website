@@ -59,6 +59,44 @@ The limits are in `WORKFLOW_AGES` in `server/workflow.mjs` (for example a websit
 - Export published downloads the published entries as `gradharbour-knowledge.json`.
 - **The library does not change any live page, email or WhatsApp reply yet.** Publishing only marks the entry ready. Reading it into pages and the WhatsApp assistant is later work (stages 1b and 2 of `docs/superpowers/specs/2026-12-10-whatsapp-agent-design.md` on the `whatsapp-agent` branch).
 
+## Automations
+
+Owners add automations on the Workflow map. Drag from the small dot on the right of a step (or open the step and press Add automation), pick what should happen, then pick the event. An automation shows on the map as its own node after the step. Admins see every automation and its last runs and may press Run test, but only owners create, change or delete them.
+
+**Events.** Each step has its own: New website enquiry, New fit check, Intro call booked, New sign-up, Paid service given, Job scraper finished, Tailored resume created, Match approved, Application sent, Employer reply received, New support question, Email failed for good, Library entry published, and Step turned red (any step). The list is `AUTOMATION_EVENTS` in `server/automations.mjs`. An event carries ids and a few plain fields (for example the enquiry's source), never a name, email address or message. A filter ("Only when source is website") narrows a rule to one field value.
+
+**Actions.**
+
+- **Create task**: a staff task for a team member, due after a number of days.
+- **Email the team**: 1 to 5 team members, through Resend from noreply@ the site's domain. It needs `GRADHARBOUR_RESEND_KEY`; without it a run fails with "Email needs Resend". An automation never emails a customer.
+- **Call a webhook**: a POST to an https address on a public host (never our own site or a private name). It needs `AUTOMATION_SIGNING_SECRET`.
+
+A check runs every 5 minutes (the `*/5 * * * *` cron). It queues one run per new event and matching rule that is On. A failed run is tried again after 5, 15, 60 and 360 minutes and fails for good after the fifth try; a missing setting fails at once. Each check stays within the 50 database calls and fetches the Workers free plan allows per run, so a burst of events is spread over several checks (about 10 runs a check). A task whose assignee has left the team fails, and a task made for a failed email sends no assignment email. The rule's sheet lists its last runs.
+
+**Test mode.** Every new automation starts in test mode. In test mode a task goes to the owner with "[Test]" in its title, an email goes only to the owner, and a webhook call is marked `"test": true`. Run test sends one made-up event right away and shows the result. The Test mode count in the map toolbar shows how many automations are still in test mode. Turn test mode off only after a test did what you expected.
+
+**Keys for outside tools.** Owners make keys in Operations > Settings > Automation keys, for tools like Zapier or Make. A key looks like `gau_` and 43 more characters, is shown once, and GradHarbour keeps only its SHA-256. Choose what it may do: read the step counts (`steps:read`, `GET /api/automation/steps`) and add staff tasks (`tasks:write`, `POST /api/automation/tasks` with `title`, `assignee`, optional `notes` and `dueOn`, and a `recordKey` of 32 hex characters so a repeat is safe). The tool sends it as `Authorization: Bearer gau_…`. A key adds at most 60 tasks an hour and can never delete, look up contacts or send mail. Revoke a key that is no longer used or may have leaked.
+
+**Checking a webhook signature.** Each call has the headers `x-gradharbour-event`, `x-gradharbour-delivery` (the same for every retry of one run) and `x-gradharbour-signature: sha256=<hex>`, the HMAC-SHA256 of the raw body with `AUTOMATION_SIGNING_SECRET`. The receiver checks it before trusting the body:
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+// rawBody: the request body exactly as received, as a Buffer, before any JSON parsing.
+function fromGradHarbour(rawBody, signatureHeader, secret) {
+  const expected = Buffer.from('sha256=' + createHmac('sha256', secret).update(rawBody).digest('hex'));
+  const given = Buffer.from(String(signatureHeader || ''));
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+```
+
+**Settings.** Deepak sets both secrets himself; neither goes in the repository or in chat:
+
+- `AUTOMATION_SIGNING_SECRET`: 32 or more random characters (`npx wrangler secret put AUTOMATION_SIGNING_SECRET`). Give the same value to the webhook receiver. Changing it breaks every receiver until they get the new value.
+- `GRADHARBOUR_RESEND_KEY`: as in `docs/HOSTING.md`.
+
+**Before deploy.** The worker now has two crons (`0 8 * * 1` and `*/5 * * * *`). The Workers free plan allows 5 crons for the whole account, and other workers on it use some. Deepak confirms the account's cron count before deploy.
+
 ## Release evidence
 
 Record the build commit, staging URL, job source and vacancy ID, scheduler execution timestamps, PDF hashes, alert delivery count and booking reference. Verify profile access and revocation as separate users. Keep synthetic accounts in staging. Reconcile uncertain sends before changes that would invalidate receipts.

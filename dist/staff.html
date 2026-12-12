@@ -212,7 +212,7 @@
   <div class="wf-canvas" id="workflow-canvas">
     <div class="wf-tools" role="toolbar" aria-label="Map tools">
       <button class="wf-tool" id="wf-zoom-out" type="button" aria-label="Zoom out">−</button><button class="wf-tool" id="wf-zoom-in" type="button" aria-label="Zoom in">+</button><button class="wf-tool" id="wf-fit" type="button">Fit</button><button class="wf-tool" id="wf-arrange" type="button" aria-pressed="false">Arrange</button><button class="wf-tool" id="wf-full" type="button" aria-pressed="false" aria-keyshortcuts="Escape">Full screen</button>
-      <span class="wf-full-title" id="wf-full-title" hidden></span><span class="wf-gap"></span><button class="wf-tool" id="wf-reset-layout" type="button">Reset layout</button><button class="wf-tool is-primary" id="wf-save-layout" type="button" disabled>Save layout</button>
+      <span class="wf-full-title" id="wf-full-title" hidden></span><span class="wf-test-badge" id="wf-test-badge" tabindex="0" hidden>Test mode</span><span class="wf-gap"></span><button class="wf-tool" id="wf-reset-layout" type="button">Reset layout</button><button class="wf-tool is-primary" id="wf-save-layout" type="button" disabled>Save layout</button>
     </div>
     <div class="wf-stage" id="wf-stage">
       <svg id="wf-svg" role="group" aria-label="Workflow map. Each step is a button; press Enter for details."><defs><marker id="wf-arrow" class="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker><marker id="wf-arrow-bad" class="wf-arrow is-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker></defs><g id="wf-world"></g></svg>
@@ -339,6 +339,24 @@
   <div id="bridge-status"></div>
 </section>
 <div id="settings-root"></div>
+<section class="portal-panel" id="automation-keys" data-need="automations" hidden aria-labelledby="automation-keys-title">
+  <h2 id="automation-keys-title">Automation keys</h2>
+  <p>Keys for outside tools such as Zapier or Make. A key may read the workflow step counts, add staff tasks, or both. It cannot delete anything, look up contacts or send mail. A key is shown once.</p>
+  <form class="portal-form s-agent-form" id="automation-key-form">
+    <label>Key name<input name="name" autocomplete="off" maxlength="60" required></label>
+    <fieldset class="crm-fieldset wf-perms"><legend>It may</legend>
+      <label class="wf-check"><input type="checkbox" name="perm" value="steps:read" checked>Read the step counts</label>
+      <label class="wf-check"><input type="checkbox" name="perm" value="tasks:write">Add staff tasks</label>
+    </fieldset>
+    <button class="button primary" type="submit">Create key</button>
+  </form>
+  <div class="s-agent-key" id="automation-key" hidden>
+    <p>Key for <b id="automation-key-name"></b>. Copy it now. It is not shown again.</p>
+    <div class="portal-actions"><input id="automation-key-value" readonly aria-label="New automation key"><button class="button primary" id="automation-key-copy" type="button">Copy</button><button class="button secondary" id="automation-key-done" type="button">Done</button></div>
+  </div>
+  <p class="portal-feedback" id="automation-key-feedback" role="status" tabindex="-1" hidden></p>
+  <ul id="automation-key-list" class="portal-list" data-compact="5"></ul>
+</section>
 </div>
 <div class="s-view" id="engine">
 <section class="f-cc s-engine" id="engine-root" aria-label="Engine health" data-need="ops" hidden></section>

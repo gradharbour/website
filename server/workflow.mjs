@@ -253,7 +253,8 @@ async function workflowCustomers(env) {
   return json({ customers: rows.map(({ id, label, services }) => ({ id, label, services: String(services || '').split(',').filter(Boolean) })) });
 }
 
-async function workflowSteps(env, customer = null) {
+// The step counts behind the Workflow tab, for the team or one customer. Automations read them too (step.stuck).
+async function workflowStepData(env, customer = null) {
   const atMs = Date.now();
   const at = new Date(atMs).toISOString();
   const week = new Date(atMs - 7 * 86400000).toISOString();
@@ -291,7 +292,11 @@ async function workflowSteps(env, customer = null) {
   });
   const stage = customer ? workflowStage(full) : null;
   const steps = full.map(({ rows, ...step }) => step);
-  return json({ at, customer, ...(stage ? { stage } : {}), steps });
+  return { at, customer, ...(stage ? { stage } : {}), steps };
+}
+
+async function workflowSteps(env, customer = null) {
+  return json(await workflowStepData(env, customer));
 }
 
 // Canvas layout (docs/superpowers/specs/2026-12-10-workflow-canvas-design.md, 5.1): one shared team layout in crm_settings

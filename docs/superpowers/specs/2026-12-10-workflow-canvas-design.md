@@ -164,6 +164,8 @@ A scanner runs every 5 minutes. For each event type it reads rows newer than a t
 | `call.booked` | Intro calls | `intro_calls.created_at` | each booking; a moved call is not new |
 | `signup.created` | Sign-ups | `candidates.created_at` | each account |
 | `service.granted` | Paid services | `customer_services.granted_at` | each grant |
+| `scrape.finished` | Job scraper | `service_control` key `last_run` (its `at`) | each job-scraper run; data says whether discovery failed |
+| `resume.created` | Resume creator | `application_cv_versions.created_at` | each tailored CV |
 | `match.approved` | Matches | `matches.decided_at`, decision `approved` | each approval |
 | `application.sent` | Applications | `applications.created_at` | each application |
 | `reply.received` | Replies | `job_mail_events.received_at` (not receipts), `application_updates.received_at` | each reply |
@@ -221,7 +223,7 @@ Every action runs at most 5 times, with backoff of 5 min, 15 min, 1 h and 6 h, t
 
 **Keys.**
 
-- An owner creates a key in Operations > Settings > Automations. It is shown once (`gha_…`) and stored as SHA-256, like agent keys. Deepak copies it into the outside tool.
+- An owner creates a key in Operations > Settings > Automations. It is shown once (`gau_…`) and stored as SHA-256, like agent keys. Deepak copies it into the outside tool.
 - Permissions: `steps:read` and `tasks:write`.
 
 **Routes:**

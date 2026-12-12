@@ -230,6 +230,8 @@ assert.equal(canvasClamp(0.01), 0.3);
   - `fitcheck.created`: `source`, `recommended_service`;
   - `call.booked`: `kind`;
   - `service.granted`: `service`;
+  - `scrape.finished` (step `job-search`, source `service_control` `last_run`, event id `scrape.finished:<at>`): `result` (`ok` or `failed`);
+  - `resume.created` (step `cv-tailoring`, source `application_cv_versions.created_at`, has `candidate_id`): none;
   - all other events: none.
   - `step.stuck` is allowed on every step. It matches only events whose `step` equals the rule's step, so it has no filter field.
 - Routes:

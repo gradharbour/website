@@ -279,6 +279,7 @@ try {
   globalThis.Date = RealDate;
 }
 const config = await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
-// The Monday weekly updates, and the daily service emails (server/check-service-emails.mjs).
-assert.match(config, /"triggers": \{ "crons": \["0 8 \* \* 1", "0 7 \* \* \*"\] \}/);
+// Monday 08:00 is the weekly run, 07:00 daily the service emails (server/check-service-emails.mjs), and the 5-minute
+// cron the automations tick (server/automations.mjs), which never starts the weekly run.
+assert.match(config, /"triggers": \{ "crons": \["0 8 \* \* 1", "0 7 \* \* \*", "\*\/5 \* \* \* \*"\] \}/);
 console.log('Passed the Monday run: one update per active customer, sent once, queued when no sender is set up, sent by the company Gmail bridge when it is the sender, and the cron trigger in wrangler.jsonc.');

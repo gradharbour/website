@@ -1020,7 +1020,7 @@ console.log('Passed the Excel workbook and CSV files: Irish dates, escaping, no 
 {
   const dist = new URL('../dist/', import.meta.url);
   const page = await readFile(new URL('staff.html', dist), 'utf8');
-  for (const file of ['staff.js', 'staff-crm.js', 'staff-tasks.js', 'staff-settings.js', 'staff-crm-kit.js', 'staff-export.js', 'staff-workflow.js', 'staff-canvas.js']) {
+  for (const file of ['staff.js', 'staff-crm.js', 'staff-tasks.js', 'staff-settings.js', 'staff-crm-kit.js', 'staff-export.js', 'staff-workflow.js', 'staff-canvas.js', 'staff-automations.js']) {
     const code = await readFile(new URL(file, dist), 'utf8');
     for (const [, id] of code.matchAll(/byId\('([a-z0-9-]+)'\)/g)) assert(page.includes(`id="${id}"`), `${file} looks up #${id}, which staff.html does not have`);
     for (const [, names, from] of code.matchAll(/import\s*\{([^}]+)\}\s*from\s*'\.?\/([a-z0-9-]+\.js)'/g)) {

@@ -185,7 +185,9 @@ function nodeBody({ id, name, tone, word, detail, icon }) {
     svg('circle', { class: 'wf-port is-in', cx: 0, cy: H / 2, r: 5 }),
     svg('circle', { class: 'wf-port is-out' + (cv.ports && !id.startsWith('rule:') ? ' is-live' : ''), cx: W, cy: H / 2, r: 5,
       tabindex: cv.ports && !id.startsWith('rule:') ? '0' : null, role: cv.ports && !id.startsWith('rule:') ? 'button' : null,
-      'aria-label': cv.ports && !id.startsWith('rule:') ? 'Add an automation after ' + name : null }));
+      'aria-label': cv.ports && !id.startsWith('rule:') ? 'Add an automation after ' + name : null }),
+    // The port is a few pixels wide at fit zoom: an invisible ring around it is what the pointer grabs.
+    cv.ports && !id.startsWith('rule:') ? svg('circle', { class: 'wf-port is-out is-live is-hit', cx: W, cy: H / 2, r: 16, 'aria-hidden': 'true' }) : null);
 }
 
 // The entrance stagger is set through CSSOM (the site's CSP refuses style attributes).
