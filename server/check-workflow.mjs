@@ -49,7 +49,7 @@ const ago = (hours) => new Date(Date.now() - hours * 3600000).toISOString();
 // 1. Empty database: every step listed in order, every light grey.
 const empty = await steps();
 assert.deepEqual(empty.steps.map((item) => item.id), ['enquiries', 'fit-checks', 'intro-calls', 'sign-ups', 'cv-uploads', 'paid-services',
-  'job-search', 'matches', 'applications', 'replies', 'interviews', 'support', 'mail', 'knowledge']);
+  'job-search', 'cv-tailoring', 'matches', 'applications', 'replies', 'interviews', 'support', 'mail', 'knowledge']);
 for (const item of empty.steps) {
   assert.equal(item.light, 'grey', item.id + ' is grey with nothing to measure');
   for (const key of ['name', 'week', 'waiting', 'oldestAt', 'lastAt', 'errors', 'opens']) assert(key in item, item.id + ' has ' + key);
@@ -141,14 +141,81 @@ sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url
 const review = step(await steps(), 'matches');
 assert.equal(review.waiting, 1, 'a pending match waits for the customer');
 assert.equal(review.light, 'amber');
+const tailor = step(await steps(), 'cv-tailoring');
+assert.equal(tailor.waiting, 1, 'a pending match with no tailored CV waits for the resume creator');
+assert.equal(tailor.light, 'red');
+assert.equal(tailor.name, 'Resume creator');
+assert.equal(step(await steps(), 'job-search').name, 'Job scraper');
+sql.prepare("INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at) VALUES ('v1', 'c1', 'm1', 'cv.pdf', 1000, ?)").run(ago(2));
+const tailored = step(await steps(), 'cv-tailoring');
+assert.equal(tailored.waiting, 0);
+assert.equal(tailored.week, 1);
+assert.equal(tailored.light, 'green');
 sql.prepare("UPDATE matches SET decision = 'declined', decided_at = ? WHERE id = 'm1'").run(ago(1));
 assert.equal(step(await steps(), 'matches').waiting, 0);
 assert.equal(step(await steps(), 'replies').waiting, null, 'employer replies are not measured');
 assert.equal(workflowLight({ rows: 3, waiting: null, oldestAt: null, errors: 0 }, ages, at), 'grey');
+// Per customer: each paying customer has their own workflow. The switcher lists customers with a live paid service;
+// ?customer=<id> counts only that customer's rows, and team-wide steps (leads, the library) show as team-only.
+const customers = (await call('/api/staff/workflow/customers', owner)).body.customers;
+assert.deepEqual(customers.map((item) => [item.id, item.label]), [['c1', 'paid@example.com']]);
+assert.deepEqual([...customers[0].services].sort(), ['application-support', 'career-launch']);
+await call('/api/staff/workflow/customers', bookingStaff, 403);
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c2', 'second@example.com', ?)").run(ago(50));
+sql.prepare("INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at) VALUES ('c2', 'Second Customer', '', '', '', '', '', ?)").run(ago(50));
+grant.run('g3', 'cv-rewrite', today, ago(5), ago(5));
+sql.prepare("UPDATE customer_services SET candidate_id = 'c2' WHERE id = 'g3'").run();
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c3', 'free@example.com', ?)").run(ago(10));
+sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m2', 'c2', 'Beta', 'Sales', 'Cork', 'https://jobs.example/2', '', ?)").run(ago(30));
+const listed = (await call('/api/staff/workflow/customers', owner)).body.customers;
+assert.deepEqual(listed.map((item) => [item.id, item.label]), [['c2', 'Second Customer'], ['c1', 'paid@example.com']], 'newest grant first; a free account is not listed');
+assert.equal(step(await steps(), 'matches').waiting, 1, 'the whole team still counts every customer');
+const mine = (await call('/api/staff/workflow?customer=c1', owner)).body;
+assert.equal(mine.customer, 'c1');
+assert.deepEqual(mine.steps.map((item) => item.id), empty.steps.map((item) => item.id), 'same steps, same order');
+for (const id of ['enquiries', 'fit-checks', 'intro-calls', 'knowledge']) {
+  const item = step(mine, id);
+  assert.deepEqual([item.team, item.light, item.waiting], [true, 'grey', null], id + ' is team-wide');
+}
+assert.equal(step(mine, 'matches').waiting, 0, 'c1 has no pending match');
+assert.equal(step(mine, 'cv-tailoring').week, 1);
+assert.equal(step(mine, 'sign-ups').waiting, 1, 'c1 has not uploaded a CV');
+const scraper = step(mine, 'job-search');
+assert.equal(scraper.rows, undefined);
+assert.equal(scraper.waiting, 1, 'ongoing job search with no search settings: the scraper cannot start');
+assert.equal(scraper.light, 'red');
+sql.prepare("INSERT INTO candidate_search_preferences (candidate_id, role_family, seniority, keywords) VALUES ('c1', 'sales', 'entry', 'sdr')").run();
+assert.equal(step((await call('/api/staff/workflow?customer=c1', owner)).body, 'job-search').waiting, 0);
+const second = (await call('/api/staff/workflow?customer=c2', owner)).body;
+assert.equal(step(second, 'matches').waiting, 1);
+assert.equal(step(second, 'paid-services').waiting, 1, 'c2 cv rewrite not delivered yet');
+assert.equal(step(second, 'job-search').waiting, 0, 'no ongoing search, nothing to start');
+assert.doesNotMatch(JSON.stringify(second), /second@example\.com|Second Customer/, 'steps carry counts only');
+// Where each customer is now: the furthest journey step they reached. Earlier steps with something waiting are held
+// up; reached steps with nothing waiting are done; the rest are not yet.
+assert.deepEqual(mine.stage, { now: 'matches', next: 'applications', waiting: false, heldUp: ['sign-ups', 'job-search'] }, 'c1 reached matches; no CV and no search settings hold them up');
+assert.deepEqual(['sign-ups', 'cv-uploads', 'paid-services', 'job-search', 'cv-tailoring', 'matches', 'applications', 'interviews'].map((id) => step(mine, id).progress),
+  ['waiting', 'not-yet', 'done', 'waiting', 'done', 'now', 'not-yet', 'not-yet']);
+assert.equal(step(mine, 'support').progress, undefined, 'support and mail are not journey steps');
+assert.equal(step(mine, 'enquiries').progress, undefined);
+assert.equal((await steps()).stage, undefined, 'the whole team has no single stage');
+sql.prepare("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('c2', 'cv2', 'cv.pdf', 900, ?)").run(ago(40));
+assert.deepEqual((await call('/api/staff/workflow?customer=c2', owner)).body.stage, { now: 'matches', next: 'applications', waiting: true, heldUp: ['paid-services', 'cv-tailoring'] });
+sql.prepare("INSERT INTO service_deliverables (candidate_id, service, status, updated_by, updated_at) VALUES ('c2', 'cv', 'delivered', 'owner@example.com', ?)").run(ago(1));
+sql.prepare("UPDATE matches SET decision = 'declined', decided_at = ? WHERE id = 'm2'").run(ago(1));
+const nextUp = (await call('/api/staff/workflow?customer=c2', owner)).body;
+assert.deepEqual(nextUp.stage, { now: 'matches', next: 'applications', waiting: false, heldUp: [] }, 'nothing waiting: up to date, next is applications');
+assert.equal(step(nextUp, 'applications').progress, 'not-yet');
+assert.equal(step(nextUp, 'matches').progress, 'now');
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c4', 'new@example.com', ?)").run(ago(1));
+assert.deepEqual((await call('/api/staff/workflow?customer=c4', owner)).body.stage, { now: 'sign-ups', next: 'cv-uploads', waiting: true, heldUp: [] }, 'a new account is at sign-ups');
+await call('/api/staff/workflow?customer=nope', owner, 404);
+await call('/api/staff/workflow?customer=c1', bookingStaff, 403);
+
 sql.exec('DROP TABLE kb_versions');
 sql.exec('DROP TABLE kb_entries');
 const partial = await steps();
 assert.equal(step(partial, 'knowledge').light, 'grey', 'a missing table greys its own step');
 assert.equal(step(partial, 'enquiries').light, 'green', 'and the other steps still load');
 
-console.log('Passed: workflow steps in order, grey when empty, red when stuck or failing, green when moving, no personal data, owners and admins only.');
+console.log('Passed: workflow steps in order, grey when empty, red when stuck or failing, green when moving, no personal data, owners and admins only, per customer.');

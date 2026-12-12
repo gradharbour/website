@@ -36,7 +36,7 @@ Use an approved AI environment for any customer data. Never paste CVs into unapp
 
 Operations > Workflow is for owners and admins (bookings teammates do not see it). It has two parts.
 
-**Steps.** One row per major step, from website enquiries to interviews, plus outgoing mail and the knowledge library. Each row shows how many arrived in the last 7 days, how many are waiting, how long the oldest has waited, and an Open link to the screen that works that step. The status is a word and a colour:
+**Steps.** One row per major step, from website enquiries to interviews, plus outgoing mail and the knowledge library. The main aim is the auto-apply engine: Job scraper (the weekly job search), Resume creator (a tailored CV for each new match; waiting means a pending match with no tailored CV yet), Matches to review, Applications sent, Employer replies and Interviews. Each row shows how many arrived in the last 7 days, how many are waiting, how long the oldest has waited, and an Open link to the screen that works that step. The status is a word and a colour:
 
 | Status | Means |
 |---|---|
@@ -46,6 +46,10 @@ Operations > Workflow is for owners and admins (bookings teammates do not see it
 | Not measured | Nothing has happened at this step yet, or the step cannot tell what is waiting. Employer replies are always grey for now: a reply that needs a manual match has no "handled" mark yet, so its Waiting column shows "–" (the Engine issue list still shows those replies). Grey is never "fine". |
 
 The limits are in `WORKFLOW_AGES` in `server/workflow.mjs` (for example a website enquiry is slow after 24 hours and stuck after 48). The tab shows counts and ages only, never a name, email address or message. Refresh steps reloads it; opening the tab again after a minute also reloads it.
+
+**Workflow for (one customer).** The switcher above the steps shows the whole team, or the workflow of one customer with a live paid service (newest first). For a customer, every step counts only that customer's rows: their sign-up and CV, paid services not yet delivered, jobs found for them (Job scraper; it waits when they have ongoing job search or application support but no search settings, because the search cannot start without them), tailored CVs, matches, applications, replies, interviews, support questions and service emails. Website enquiries, fit checks, intro calls and the knowledge library are team-wide and show as Team-wide. The choice is kept for the browser tab. The steps still hold counts only; the switcher shows the customer's name. A banner above the map says where the customer is now: the furthest step of their journey they reached (sign-up, CV upload, paid services, job scraper, resume creator, matches, applications, replies, interviews), with what is waiting there and the next step. Earlier steps that still have something waiting are listed as "Also held up", each with a plain reason (for example "No CV uploaded yet" or "No job search settings yet, so the job scraper cannot start"). On the map the current step has a NOW HERE flag and a pulsing outline, done steps a tick, and steps not reached yet are faded; the table marks each step Now here, Waiting, Done or Not yet. The map moves to the current step when it is off screen.
+
+**Full screen.** The Full screen button on the map fills the window with it (the title names whose workflow it is). Escape, Exit full screen, switching to the table or following an Open link leaves it.
 
 **Knowledge library.** One place for what we tell customers: FAQ answers, facts, policies, services and reply templates.
 

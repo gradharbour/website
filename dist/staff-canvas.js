@@ -1,0 +1,570 @@
+// Operations > Workflow > Canvas (docs/superpowers/specs/2026-12-10-workflow-canvas-design.md, section 5.1).
+// An n8n-style map of the workflow steps: one node per step with its light (always a word as well as a colour),
+// animated lines whose moving dots follow last week's volume, hover cards, a click-through sheet, drag, pan, zoom
+// and one shared team layout (GET/PUT /api/staff/workflow/layout). The steps come from staff-workflow.js through the
+// gh:workflow-steps event, so the canvas and the table always show the same numbers. Built with DOM calls only.
+// Stage 2 (staff-automations.js) adds automation nodes through canvasSetExtras, canvasPorts and canvasOnSheet.
+import { api, byId } from '/portal-shared.js';
+import { openSheet, closeSheet } from '/dash-detail.js';
+import { whenStaffReady, el, chip, say, when } from '/staff-crm-kit.js';
+import {
+  CANVAS_NODE, CANVAS_LANES, CANVAS_MAIN_LANE, CANVAS_EDGES, canvasDefaults, canvasMerge, canvasDots, canvasPath, canvasFit, canvasClamp,
+} from '/staff-canvas-model.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+const { w: W, h: H } = CANVAS_NODE;
+const LIGHTS = { green: ['Moving', 'good'], amber: ['Slow', 'warn'], red: ['Stuck', 'bad'], grey: ['Not measured', 'muted'] };
+const VIEW_KEY = 'gh-wf-view';
+const STEP = 16;
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+// 24 x 24 stroke icons, one per step.
+const ICONS = {
+  enquiries: 'M4 5h16v11H8l-4 3V5z M8 9h8 M8 12h5',
+  'fit-checks': 'M9 4h6v3H9z M7 5H5v15h14V5h-2 M9 13l2 2 4-4',
+  'intro-calls': 'M3 7h12v10H3z M15 11l6-3v8l-6-3',
+  'sign-ups': 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6 M18 8v6 M15 11h6',
+  'cv-uploads': 'M6 3h8l4 4v14H6z M14 3v4h4 M12 17v-6 M9.5 13.5 12 11l2.5 2.5',
+  'paid-services': 'M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z',
+  'job-search': 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20 20l-4-4',
+  'cv-tailoring': 'M5 21V3h9l4 4v5 M14 3v4h4 M8 11h6 M8 15h3 M14 21l6-6-2-2-6 6v2z',
+  matches: 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M12 12h.01',
+  applications: 'M21 3L3 10.5l7 2.5 2.5 7z M21 3L10 13',
+  replies: 'M10 8V4L3 11l7 7v-4c5 0 8 1.5 11 5-1-5.5-4-10-11-11z',
+  interviews: 'M4 6h16v14H4z M4 10h16 M8 3v4 M16 3v4 M9 15l2 2 4-4',
+  support: 'M4 5h16v11H9l-5 4z M10 9a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.2 M12 14h.01',
+  mail: 'M3 6h18v12H3z M3 7l9 6 9-6',
+  knowledge: 'M4 19a2 2 0 0 1 2-2h13V3H6a2 2 0 0 0-2 2z M4 19a2 2 0 0 0 2 2h13v-4 M8 7h7',
+  extra: 'M13 3L5 14h6l-1 7 8-11h-6z',
+};
+
+const cv = {
+  me: null, steps: [], byId: {}, at: null, loaded: false,
+  saved: {}, version: 0, positions: canvasDefaults(), dirty: false,
+  view: { s: 1, tx: 0, ty: 0 }, fitted: false, arrange: false, ports: false,
+  extras: { nodes: [], edges: [] }, sheetFns: [], gesture: null, pointers: new Map(), pending: false, painted: false,
+};
+
+// ---------- Stage 2 hooks ----------
+export function canvasCan() { return { save: Boolean(cv.me?.can.has('workflow')) }; }
+// nodes: [{ id: 'rule:<id>', label, tone, word, anchor: '<step id>' }], edges: [{ from, to, dashed, active }]
+export function canvasSetExtras(nodes = [], edges = []) {
+  cv.extras = { nodes, edges };
+  placeExtras();
+  render();
+}
+export function canvasPorts(on) { cv.ports = Boolean(on); render(); }
+export function canvasOnSheet(fn) { cv.sheetFns.push(fn); }
+
+// ---------- Helpers ----------
+function svg(tag, attrs = {}, ...kids) {
+  const node = document.createElementNS(NS, tag);
+  for (const [key, value] of Object.entries(attrs)) if (value != null && value !== false) node.setAttribute(key, String(value));
+  node.append(...kids.flat().filter((kid) => kid != null && kid !== false));
+  return node;
+}
+
+function age(value) {
+  const ms = Date.now() - Date.parse(value || '');
+  if (!Number.isFinite(ms)) return '–';
+  const hours = Math.max(0, Math.floor(ms / 3600000));
+  if (hours < 1) return 'Under an hour';
+  if (hours < 48) return hours + (hours === 1 ? ' hour' : ' hours');
+  return Math.floor(hours / 24) + ' days';
+}
+
+const stage = () => byId('wf-stage');
+const world = () => byId('wf-world');
+const lightOf = (step) => (step?.team ? ['Team-wide', 'muted'] : LIGHTS[step?.light] || LIGHTS.grey);
+const screenName = (hash) => document.querySelector(`.s-tabs a[href="${hash}"] .s-tab-name, nav a[href="${hash}"] .s-tab-name`)?.textContent?.trim()
+  || (hash === '#workflow-library' ? 'Knowledge library' : 'screen');
+
+// A new automation node sits just below its step, staggered when a step has several.
+function extraDefault(node) {
+  const anchor = cv.positions[node.anchor] || { x: 40, y: 60 };
+  const k = Math.max(0, cv.extras.nodes.filter((item) => item.anchor === node.anchor).indexOf(node));
+  return { x: anchor.x + 30 + k * 26, y: anchor.y + 84 + k * 26 };
+}
+
+function placeExtras() {
+  const ids = new Set(cv.extras.nodes.map((node) => node.id));
+  for (const id of Object.keys(cv.positions)) if (id.startsWith('rule:') && !ids.has(id)) delete cv.positions[id];
+  for (const node of cv.extras.nodes) {
+    if (cv.positions[node.id]) continue;
+    const saved = canvasMerge({}, { nodes: cv.saved }, [node.id])[node.id];
+    cv.positions[node.id] = saved || extraDefault(node);
+  }
+}
+
+function applyView() {
+  const { s, tx, ty } = cv.view;
+  world()?.setAttribute('transform', `translate(${tx} ${ty}) scale(${s})`);
+  const box = stage();
+  if (!box) return;
+  box.style.setProperty('--wf-s', String(s));
+  box.style.setProperty('--wf-x', tx + 'px');
+  box.style.setProperty('--wf-y', ty + 'px');
+}
+
+function fit() {
+  const box = stage()?.getBoundingClientRect();
+  if (!box || !box.width || !box.height) return false;
+  const shown = Object.fromEntries(Object.entries(cv.positions).filter(([id]) => cv.byId[id] || id.startsWith('rule:')));
+  const tools = Math.ceil(byId('workflow-canvas').querySelector('.wf-tools').getBoundingClientRect().height) + 12;
+  const { scale, tx, ty } = canvasFit(shown, box.width, box.height - tools, 24);
+  cv.view = { s: scale, tx, ty: ty + tools };
+  applyView();
+  cv.fitted = true;
+  return true;
+}
+
+function zoomAt(clientX, clientY, next) {
+  const box = stage().getBoundingClientRect();
+  const s = canvasClamp(next);
+  const px = clientX - box.left; const py = clientY - box.top;
+  const wx = (px - cv.view.tx) / cv.view.s; const wy = (py - cv.view.ty) / cv.view.s;
+  cv.view = { s, tx: px - wx * s, ty: py - wy * s };
+  applyView();
+}
+const zoomCentre = (factor) => {
+  const box = stage().getBoundingClientRect();
+  zoomAt(box.left + box.width / 2, box.top + box.height / 2, cv.view.s * factor);
+};
+
+function markDirty() {
+  cv.dirty = true;
+  byId('wf-save-layout').disabled = !canvasCan().save;
+  say(byId('wf-canvas-note'), 'Layout changed. Save it to share it with the team.');
+}
+
+// ---------- Drawing ----------
+function lane([id, label, steps], index) {
+  const y = 60 + index * 150;
+  const width = (steps.length - 1) * 250 + W + 48;
+  const main = id === CANVAS_MAIN_LANE;
+  return svg('g', { class: 'wf-lane' + (main ? ' is-main' : ''), 'aria-hidden': 'true' },
+    svg('rect', { x: 16, y: y - 36, width, height: H + 58, rx: 18 }),
+    svg('text', { x: 32, y: y - 14 }, main ? label + ' · main aim' : label));
+}
+
+function edgeTip(edge) {
+  const from = cv.byId[edge.from]; const to = cv.byId[edge.to];
+  if (!from || !to) return '';
+  if (edge.dashed) return `${from.name} supports ${to.name}`;
+  return `${from.name} → ${to.name}: ${to.week ?? 0} in the last 7 days`;
+}
+
+function edgeNode(edge, index) {
+  const a = cv.positions[edge.from]; const b = cv.positions[edge.to];
+  if (!a || !b) return null;
+  const to = cv.byId[edge.to];
+  const extra = edge.from.startsWith('rule:') || edge.to.startsWith('rule:');
+  const stuck = !extra && to?.light === 'red';
+  const d = canvasPath(a, b);
+  const pathId = 'wf-e-' + index;
+  const week = extra ? (edge.active ? 1 : 0) : (edge.dashed ? 0 : Number(to?.week || 0));
+  const dots = reduceMotion.matches ? 0 : canvasDots(week);
+  const length = Math.hypot(b.x - a.x - W, b.y - a.y) + 60;
+  const dur = Math.min(6, Math.max(2, length / 90));
+  return svg('g', { class: 'wf-edge' + (edge.dashed ? ' is-dashed' : '') + (stuck ? ' is-stuck' : '') + (extra ? ' is-extra' : ''),
+    'data-from': edge.from, 'data-to': edge.to, 'data-tip-text': extra ? null : edgeTip(edge) },
+  svg('path', { class: 'wf-edge-line', id: pathId, d, 'marker-end': stuck ? 'url(#wf-arrow-bad)' : 'url(#wf-arrow)' }),
+  svg('path', { class: 'wf-edge-hit', d }),
+  Array.from({ length: dots }, (_, k) => svg('circle', { class: 'wf-dot', r: 3.2 },
+    svg('animateMotion', { dur: dur.toFixed(2) + 's', repeatCount: 'indefinite', begin: (-(k / dots) * dur).toFixed(2) + 's' },
+      svg('mpath', { href: '#' + pathId })))));
+}
+
+function nodeBody({ id, name, tone, word, detail, icon }) {
+  const label = svg('text', { class: 'wf-name', x: 52, y: 28 }, name);
+  return svg('g', { class: 'wf-node-body' },
+    svg('rect', { class: 'wf-card', width: W, height: H, rx: 12 }),
+    svg('rect', { class: 'wf-icon-tile', x: 10, y: 16, width: 32, height: 32, rx: 9 }),
+    svg('path', { class: 'wf-icon', d: ICONS[icon] || ICONS.extra, transform: 'translate(17 23) scale(0.75)' }),
+    label,
+    svg('text', { class: 'wf-line', x: 52, y: 47 }, svg('tspan', { class: 'wf-word' }, word), detail ? ' · ' + detail : ''),
+    svg('circle', { class: 'wf-port is-in', cx: 0, cy: H / 2, r: 5 }),
+    svg('circle', { class: 'wf-port is-out' + (cv.ports && !id.startsWith('rule:') ? ' is-live' : ''), cx: W, cy: H / 2, r: 5,
+      tabindex: cv.ports && !id.startsWith('rule:') ? '0' : null, role: cv.ports && !id.startsWith('rule:') ? 'button' : null,
+      'aria-label': cv.ports && !id.startsWith('rule:') ? 'Add an automation after ' + name : null }));
+}
+
+// The entrance stagger is set through CSSOM (the site's CSP refuses style attributes).
+const staggered = (node, index) => { node.style.setProperty('--i', String(index)); return node; };
+
+// A customer's journey marks on a node: a "Now here" flag above the current step, a tick on steps already done.
+function progressMark(progress) {
+  if (progress === 'now') {
+    return svg('g', { class: 'wf-now-flag', transform: `translate(${W - 92} -26)`, 'aria-hidden': 'true' },
+      svg('rect', { width: 92, height: 20, rx: 10 }), svg('text', { x: 46, y: 14 }, 'NOW HERE'));
+  }
+  if (progress === 'done') {
+    return svg('g', { class: 'wf-done-mark', transform: `translate(${W - 12} 12)`, 'aria-hidden': 'true' },
+      svg('circle', { r: 8 }), svg('path', { d: 'M-3.5 0l2.5 2.5 4.5-5' }));
+  }
+  return null;
+}
+
+function stepNode(step, index) {
+  const [word, tone] = lightOf(step);
+  const at = cv.positions[step.id];
+  const detail = step.errors ? step.errors + ' failed' : step.waiting ? step.waiting + ' waiting' : step.waiting === 0 ? 'none waiting' : '';
+  const label = step.team ? `${step.name}: team-wide, not counted per customer`
+    : `${step.name}: ${word}, ${step.waiting === null ? 'waiting not measured' : (step.waiting || 0) + ' waiting'}${step.errors ? ', ' + step.errors + ' failed' : ''}`;
+  const where = { now: ', current stage', waiting: ', waiting', done: ', done', 'not-yet': ', not reached yet' }[step.progress] || '';
+  return staggered(svg('g', { class: 'wf-node' + (cv.painted ? '' : ' is-new') + (step.team ? ' is-team' : '') + (step.progress ? ' is-' + step.progress : ''),
+    'data-id': step.id, 'data-tone': tone, 'data-light': step.light,
+    transform: `translate(${at.x} ${at.y})`, tabindex: '0', role: 'button', 'aria-label': label + where, 'aria-current': step.progress === 'now' ? 'step' : null },
+  nodeBody({ id: step.id, name: step.name, tone, word, detail, icon: step.id }), progressMark(step.progress)), index);
+}
+
+function extraNode(node, index) {
+  const at = cv.positions[node.id];
+  if (!at) return null;
+  return staggered(svg('g', { class: 'wf-node wf-extra' + (cv.painted ? '' : ' is-new'), 'data-id': node.id, 'data-tone': node.tone || 'muted',
+    transform: `translate(${at.x} ${at.y})`, tabindex: '0', role: 'button', 'aria-label': `${node.label}: ${node.word}` },
+  nodeBody({ id: node.id, name: node.label, tone: node.tone, word: node.word, detail: node.detail || '', icon: 'extra' })), index + 15);
+}
+
+function render() {
+  const root = world();
+  if (!root || !cv.steps.length) return;
+  if (cv.gesture) { cv.pending = true; return; }
+  const edges = [...CANVAS_EDGES, ...cv.extras.edges];
+  root.replaceChildren(
+    svg('g', { class: 'wf-lanes' }, CANVAS_LANES.map(lane)),
+    svg('g', { class: 'wf-edges' }, edges.map(edgeNode)),
+    svg('g', { class: 'wf-nodes' }, CANVAS_LANES.flatMap(([, , ids]) => ids).map((id) => cv.byId[id]).filter(Boolean).map(stepNode),
+      cv.extras.nodes.map(extraNode)));
+  cv.painted = true;
+  for (const text of root.querySelectorAll('.wf-name')) {
+    if (text.getComputedTextLength?.() > W - 62) text.classList.add('is-long');
+  }
+  if (!cv.fitted) fit();
+  applyView();
+  centreNow();
+}
+
+// In one customer's workflow the map moves to their current step once per customer, so it is in view even on a phone.
+// Back on the whole team it fits the map again.
+function centreNow() {
+  const id = cv.stage?.now || null;
+  if (id === cv.centredOn) return;
+  const box = stage()?.getBoundingClientRect();
+  if (!box || !box.width || !box.height) return;
+  cv.centredOn = id;
+  if (!id || !cv.positions[id]) { fit(); return; }
+  const tools = Math.ceil(byId('workflow-canvas').querySelector('.wf-tools').getBoundingClientRect().height) + 12;
+  const at = cv.positions[id];
+  // Already fully in view (for example the whole map fits in full screen): leave the view as it is.
+  const x = at.x * cv.view.s + cv.view.tx; const y = at.y * cv.view.s + cv.view.ty;
+  if (cv.view.s >= 0.5 && x >= 8 && y >= tools && x + W * cv.view.s <= box.width - 8 && y + H * cv.view.s <= box.height - 8) return;
+  const s = Math.max(cv.view.s, 0.6);
+  cv.view = { s, tx: box.width / 2 - (at.x + W / 2) * s, ty: tools + (box.height - tools) / 2 - (at.y + H / 2) * s };
+  applyView();
+}
+
+function moveEdges(id) {
+  for (const group of world().querySelectorAll(`.wf-edge[data-from="${CSS.escape(id)}"], .wf-edge[data-to="${CSS.escape(id)}"]`)) {
+    const d = canvasPath(cv.positions[group.dataset.from], cv.positions[group.dataset.to]);
+    for (const path of group.querySelectorAll('path')) path.setAttribute('d', d);
+  }
+}
+
+function moveNode(id, x, y) {
+  cv.positions[id] = { x: Math.round(Math.max(-5000, Math.min(5000, x))), y: Math.round(Math.max(-5000, Math.min(5000, y))) };
+  world().querySelector(`.wf-node[data-id="${CSS.escape(id)}"]`)?.setAttribute('transform', `translate(${cv.positions[id].x} ${cv.positions[id].y})`);
+  moveEdges(id);
+}
+
+// ---------- Hover card ----------
+function showTip(target, lines, clientX, clientY) {
+  const tip = byId('wf-tip');
+  const box = stage().getBoundingClientRect();
+  let x; let y;
+  if (target) {
+    const r = target.getBoundingClientRect();
+    x = r.left + r.width / 2 - box.left; y = r.top - box.top;
+  } else { x = clientX - box.left; y = clientY - box.top - 6; }
+  tip.replaceChildren(...lines);
+  tip.hidden = false;
+  const below = y < 150;
+  tip.classList.toggle('is-below', below);
+  if (below && target) y = target.getBoundingClientRect().bottom - box.top;
+  tip.style.left = Math.round(Math.max(120, Math.min(box.width - 120, x))) + 'px';
+  tip.style.top = Math.round(y) + 'px';
+}
+const hideTip = () => { const tip = byId('wf-tip'); if (tip) tip.hidden = true; };
+
+function stepTip(step) {
+  const [word, tone] = lightOf(step);
+  const rows = [['Last 7 days', String(step.week ?? 0)], ['Waiting', step.waiting === null ? 'Not measured' : String(step.waiting ?? 0)],
+    ['Oldest wait', step.waiting ? age(step.oldestAt) : '–'], ['Failed in 24 h', String(step.errors || 0)], ['Last activity', step.lastAt ? when(step.lastAt) : '–']];
+  return [el('p', { class: 'wf-tip-head' }, el('strong', { text: step.name }), chip(word, tone)),
+    el('dl', {}, rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })])),
+    el('p', { class: 'wf-tip-foot', text: 'Click for details' })];
+}
+
+// ---------- Sheet ----------
+function openStep(id) {
+  const step = cv.byId[id];
+  if (!step) return;
+  hideTip();
+  const [word, tone] = lightOf(step);
+  const facts = el('dl', { class: 'wf-facts' }, [['Last 7 days', String(step.week ?? 0)],
+    ['Waiting', step.waiting === null ? 'Not measured' : String(step.waiting ?? 0)], ['Oldest wait', step.waiting ? age(step.oldestAt) : '–'],
+    ['Failed in the last 24 hours', String(step.errors || 0)], ['Last activity', step.lastAt ? when(step.lastAt) : '–']]
+    .flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
+  const open = el('a', { class: 'button primary', href: step.opens, text: 'Open ' + screenName(step.opens), onclick: () => closeSheet() });
+  const extra = cv.sheetFns.map((fn) => { try { return fn(step); } catch (error) { console.error(error); return null; } });
+  openSheet({ kicker: cv.customerLabel ? 'Workflow step · ' + cv.customerLabel : 'Workflow step', title: step.name, body: [el('p', {}, chip(word, tone)), facts, el('p', { class: 'crm-row' }, open), ...extra],
+    closed: () => world()?.querySelector(`.wf-node[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }) });
+}
+
+function openNode(id) {
+  if (id.startsWith('rule:')) document.dispatchEvent(new CustomEvent('gh:canvas-open', { detail: { id } }));
+  else openStep(id);
+}
+const port = (step) => document.dispatchEvent(new CustomEvent('gh:canvas-port', { detail: { step } }));
+
+// ---------- Pointer and keyboard ----------
+function toWorld(clientX, clientY) {
+  const box = stage().getBoundingClientRect();
+  return { x: (clientX - box.left - cv.view.tx) / cv.view.s, y: (clientY - box.top - cv.view.ty) / cv.view.s };
+}
+
+function pointerDown(event) {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  const svgEl = byId('wf-svg');
+  cv.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  svgEl.setPointerCapture(event.pointerId);
+  hideTip();
+  if (cv.pointers.size === 2) {
+    const [p, q] = [...cv.pointers.values()];
+    cv.gesture = { kind: 'pinch', d0: Math.hypot(p.x - q.x, p.y - q.y) || 1, s0: cv.view.s };
+    return;
+  }
+  const target = event.target instanceof Element ? event.target : null;
+  const live = target?.closest('.wf-port.is-live');
+  const node = target?.closest('.wf-node');
+  if (live && node) {
+    const at = cv.positions[node.dataset.id];
+    cv.gesture = { kind: 'wire', id: node.dataset.id, x0: event.clientX, y0: event.clientY, from: { x: at.x + W, y: at.y + H / 2 }, moved: false };
+  } else if (node) {
+    node.focus({ preventScroll: true });
+    cv.gesture = { kind: 'node', id: node.dataset.id, x0: event.clientX, y0: event.clientY, origin: { ...cv.positions[node.dataset.id] }, moved: false, node };
+  } else {
+    cv.gesture = { kind: 'pan', x0: event.clientX, y0: event.clientY, tx0: cv.view.tx, ty0: cv.view.ty, moved: false };
+    stage().classList.add('is-panning');
+  }
+}
+
+function pointerMove(event) {
+  if (!cv.pointers.has(event.pointerId)) return;
+  cv.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  const g = cv.gesture;
+  if (!g) return;
+  if (g.kind === 'pinch' && cv.pointers.size === 2) {
+    const [p, q] = [...cv.pointers.values()];
+    zoomAt((p.x + q.x) / 2, (p.y + q.y) / 2, g.s0 * (Math.hypot(p.x - q.x, p.y - q.y) / g.d0));
+    return;
+  }
+  const dx = event.clientX - g.x0; const dy = event.clientY - g.y0;
+  if (!g.moved && Math.hypot(dx, dy) < 4) return;
+  g.moved = true;
+  if (g.kind === 'pan') {
+    cv.view = { ...cv.view, tx: g.tx0 + dx, ty: g.ty0 + dy };
+    applyView();
+  } else if (g.kind === 'node') {
+    g.node.classList.add('is-dragging');
+    moveNode(g.id, g.origin.x + dx / cv.view.s, g.origin.y + dy / cv.view.s);
+  } else if (g.kind === 'wire') {
+    const to = toWorld(event.clientX, event.clientY);
+    if (!g.wire) { g.wire = svg('path', { class: 'wf-wire' }); world().append(g.wire); }
+    g.wire.setAttribute('d', canvasPath({ x: g.from.x - W, y: g.from.y - H / 2 }, { x: to.x, y: to.y - H / 2 }));
+  }
+}
+
+function pointerUp(event) {
+  cv.pointers.delete(event.pointerId);
+  const g = cv.gesture;
+  if (!g || cv.pointers.size) { if (g?.kind === 'pinch') cv.gesture = null; return; }
+  cv.gesture = null;
+  stage().classList.remove('is-panning');
+  if (g.kind === 'node') {
+    g.node.classList.remove('is-dragging');
+    if (g.moved) { markDirty(); render(); } else if (event.type === 'pointerup') openNode(g.id);
+  } else if (g.kind === 'wire') {
+    g.wire?.remove();
+    if (event.type === 'pointerup') port(g.id);
+  }
+  if (cv.pending) { cv.pending = false; render(); }
+}
+
+function keyDown(event) {
+  const node = event.target instanceof Element ? event.target.closest('.wf-node') : null;
+  if (!node) return;
+  if (event.target.classList?.contains('is-live') && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); port(node.dataset.id); return; }
+  if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openNode(node.dataset.id); return; }
+  const move = { ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0], ArrowUp: [0, -STEP], ArrowDown: [0, STEP] }[event.key];
+  if (!move || !cv.arrange) return;
+  event.preventDefault();
+  const at = cv.positions[node.dataset.id];
+  moveNode(node.dataset.id, at.x + move[0], at.y + move[1]);
+  markDirty();
+}
+
+function hover(event) {
+  if (cv.gesture) return;
+  const target = event.target instanceof Element ? event.target : null;
+  const node = target?.closest('.wf-node');
+  if (node && !node.dataset.id.startsWith('rule:')) { showTip(node, stepTip(cv.byId[node.dataset.id])); return; }
+  const edge = target?.closest('.wf-edge');
+  if (edge?.dataset.tipText && target.classList.contains('wf-edge-hit')) { showTip(null, [el('strong', { text: edge.dataset.tipText })], event.clientX, event.clientY); return; }
+  hideTip();
+}
+
+// ---------- Layout ----------
+async function loadLayout() {
+  try {
+    const data = await api('/api/staff/workflow/layout');
+    cv.saved = data.nodes || {};
+    cv.version = data.version || 0;
+  } catch (error) {
+    say(byId('wf-canvas-note'), error.message, true);
+  }
+  cv.positions = canvasMerge(canvasDefaults(), { nodes: cv.saved });
+  placeExtras();
+  cv.loaded = true;
+  render();
+}
+
+async function saveLayout() {
+  const button = byId('wf-save-layout');
+  button.disabled = true;
+  try {
+    const data = await api('/api/staff/workflow/layout', { method: 'PUT', data: { version: cv.version, nodes: cv.positions } });
+    cv.version = data.version;
+    cv.saved = data.nodes;
+    cv.dirty = false;
+    say(byId('wf-canvas-note'), 'Layout saved for the whole team.');
+  } catch (error) {
+    button.disabled = false;
+    say(byId('wf-canvas-note'), error.message, true);
+  }
+}
+
+function resetLayout() {
+  cv.positions = canvasDefaults();
+  placeExtras();
+  cv.fitted = false;
+  render();
+  markDirty();
+}
+
+// ---------- View switch ----------
+// Full screen: the map fills the window (the page itself goes full screen where the browser allows it, so the step
+// sheet still opens on top). Escape, the button or switching to the table leaves it. A title names whose workflow it is.
+function paintFullTitle() {
+  const title = byId('wf-full-title');
+  if (!title) return;
+  const now = cv.stage && cv.byId[cv.stage.now];
+  title.textContent = cv.customerLabel ? cv.customerLabel + (now ? ' · at ' + now.name : '') : 'Whole team';
+  title.hidden = !cv.full;
+}
+
+function setFull(on) {
+  if (Boolean(cv.full) === on) return;
+  cv.full = on;
+  const box = byId('workflow-canvas');
+  // A parent of the map is transformed (the view entrance), which would trap a fixed overlay inside it: while full, the
+  // map moves to <body> and a placeholder keeps its place.
+  if (on) {
+    cv.fullSpot = document.createComment('workflow map');
+    box.before(cv.fullSpot);
+    document.body.append(box);
+  } else if (cv.fullSpot) {
+    cv.fullSpot.replaceWith(box);
+    cv.fullSpot = null;
+  }
+  box.classList.toggle('is-full', on);
+  document.documentElement.classList.toggle('wf-full-open', on);
+  const button = byId('wf-full');
+  button.setAttribute('aria-pressed', String(on));
+  button.textContent = on ? 'Exit full screen' : 'Full screen';
+  paintFullTitle();
+  try {
+    if (on) document.documentElement.requestFullscreen?.()?.catch?.(() => {});
+    else if (document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {});
+  } catch { /* the overlay alone still fills the window */ }
+  requestAnimationFrame(() => { cv.fitted = false; cv.centredOn = undefined; fit(); centreNow(); button.focus({ preventScroll: true }); });
+  if (!on) box.scrollIntoView({ block: 'nearest' });
+}
+
+function setView(view, remember = true) {
+  const canvas = view === 'canvas';
+  if (!canvas) setFull(false);
+  byId('workflow-canvas').hidden = !canvas;
+  byId('workflow-table').hidden = canvas;
+  byId('wf-view-canvas').setAttribute('aria-pressed', String(canvas));
+  byId('wf-view-table').setAttribute('aria-pressed', String(!canvas));
+  if (remember) sessionStorage.setItem(VIEW_KEY, view);
+  if (canvas) requestAnimationFrame(() => { if (!cv.fitted) fit(); centreNow(); });
+}
+
+document.addEventListener('gh:workflow-steps', (event) => {
+  cv.steps = event.detail?.steps || [];
+  cv.at = event.detail?.at || null;
+  cv.customerLabel = event.detail?.customerLabel || '';
+  cv.stage = event.detail?.stage || null;
+  paintFullTitle();
+  cv.byId = Object.fromEntries(cv.steps.map((step) => [step.id, step]));
+  if (cv.loaded) render();
+});
+
+whenStaffReady((session) => {
+  cv.me = session;
+  if (!session.can.has('workflow')) return;
+  const saved = sessionStorage.getItem(VIEW_KEY);
+  setView(saved === 'canvas' || saved === 'table' ? saved : matchMedia('(min-width: 768px)').matches ? 'canvas' : 'table', false);
+  byId('wf-view-canvas').addEventListener('click', () => setView('canvas'));
+  byId('wf-view-table').addEventListener('click', () => setView('table'));
+  byId('wf-zoom-in').addEventListener('click', () => zoomCentre(1.2));
+  byId('wf-zoom-out').addEventListener('click', () => zoomCentre(1 / 1.2));
+  byId('wf-fit').addEventListener('click', fit);
+  byId('wf-full').addEventListener('click', () => setFull(!cv.full));
+  window.addEventListener('hashchange', () => setFull(false)); // an Open link goes to another screen
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && cv.full) setFull(false); });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && cv.full && !event.defaultPrevented) setFull(false); });
+  const arrange = byId('wf-arrange');
+  arrange.addEventListener('click', () => {
+    cv.arrange = !cv.arrange;
+    arrange.setAttribute('aria-pressed', String(cv.arrange));
+    say(byId('wf-canvas-note'), cv.arrange ? 'Arrange: select a step, then move it with the arrow keys.' : '');
+  });
+  byId('wf-save-layout').addEventListener('click', saveLayout);
+  byId('wf-reset-layout').addEventListener('click', resetLayout);
+  byId('wf-save-layout').hidden = !canvasCan().save;
+  byId('wf-reset-layout').hidden = !canvasCan().save;
+  const svgEl = byId('wf-svg');
+  svgEl.addEventListener('pointerdown', pointerDown);
+  svgEl.addEventListener('pointermove', pointerMove);
+  svgEl.addEventListener('pointerup', pointerUp);
+  svgEl.addEventListener('pointercancel', pointerUp);
+  svgEl.addEventListener('keydown', keyDown);
+  svgEl.addEventListener('pointerover', hover);
+  svgEl.addEventListener('pointerleave', hideTip);
+  svgEl.addEventListener('focusin', (event) => {
+    const node = event.target instanceof Element ? event.target.closest('.wf-node') : null;
+    if (node && !node.dataset.id.startsWith('rule:') && event.target === node) showTip(node, stepTip(cv.byId[node.dataset.id]));
+  });
+  svgEl.addEventListener('focusout', hideTip);
+  // The page scrolls with the wheel; Ctrl or a trackpad pinch zooms the map.
+  svgEl.addEventListener('wheel', (event) => {
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    zoomAt(event.clientX, event.clientY, cv.view.s * Math.exp(-event.deltaY * 0.0025));
+  }, { passive: false });
+  new ResizeObserver(() => { if (!cv.fitted && cv.steps.length) fit(); }).observe(stage());
+  reduceMotion.addEventListener('change', render);
+  loadLayout();
+});
