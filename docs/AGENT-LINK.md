@@ -1,6 +1,6 @@
 # Agent link and activity log
 
-Apply Desk agents (Claude Code on a team computer, repo `03_ApplyDesk`) find jobs, tailor CVs with an ATS Hound score,
+Apply Desk agents (Claude Code on a team computer, folder `apply-desk/` in this repo) find jobs, tailor CVs with an ATS Hound score,
 apply on employer portals, track outcomes and score LinkedIn profile rewrites for each person. They sync every step to
 GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone is in the activity log with a tracking ID.
 

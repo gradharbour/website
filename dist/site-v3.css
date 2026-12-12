@@ -846,19 +846,51 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
   .gh-v3 .cv-result .cv-score { width: 128px; }
   .gh-v3 .cv-result .cv-score strong { font-size: 44px; }
 }
+/* One column, below 900 px: a shorter result. Each part is one line (name, bar, points; subgrid lines the bars up),
+   and the fix list shows the top three until "Show all" is tapped (preview.js adds that button). */
+.gh-v3 .cv-fixes-more { display: none; }
+@media (max-width: 899px) {
+  .gh-v3 .cv-result .cv-result-title { gap: 5px; }
+  .gh-v3 .cv-result .cv-result-note { margin-top: 10px; font-size: 13px; line-height: 1.45; }
+  .gh-v3 .cv-result .cv-sub { margin: 16px 0 8px; font-size: 15px; }
+  .gh-v3 .cv-result .cv-sub span { font-size: 12.5px; }
+  .gh-v3 .cv-result .cv-parts { grid-template-columns: max-content minmax(0, 1fr) auto; column-gap: 12px; padding: 3px 14px; border-radius: 14px; }
+  .gh-v3 .cv-part { grid-column: 1 / -1; grid-template-columns: 9.5em minmax(0, 1fr) 3.4em; grid-template-columns: subgrid; align-items: center; row-gap: 0; column-gap: normal; padding: 8px 0; }
+  .gh-v3 .cv-part-name { font-size: 13.5px; }
+  .gh-v3 .cv-part-bar { grid-column: 2; grid-row: 1; height: 6px; }
+  .gh-v3 .cv-part-pts { grid-column: 3; grid-row: 1; text-align: right; font-size: 12px; }
+  .gh-v3 .cv-part-pts b { font-size: 14px; }
+  .gh-v3 .cv-chips li { padding: 4px 10px; font-size: 13px; }
+  .gh-v3 .cv-fixes li { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 9px; padding: 9px 0; font-size: 14px; line-height: 1.4; }
+  .gh-v3 .cv-fixes li:first-child { padding-top: 0; }
+  .gh-v3 .cv-fixes li::before { width: 24px; height: 24px; font-size: 12px; }
+  .gh-v3 .cv-fixes:not(.is-open) li:nth-child(n+4) { display: none; }
+  .gh-v3 .cv-fixes-more:not([hidden]) { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; min-height: 44px; margin-top: 6px; padding: 8px 14px; border: 1px solid var(--v3-line); border-radius: 12px; background: var(--v3-card); color: var(--v3-teal); font: inherit; font-size: 14px; font-weight: 650; cursor: pointer; }
+  .gh-v3 .cv-fixes-more::after { content: ""; width: 7px; height: 7px; margin-top: -4px; border: solid currentColor; border-width: 0 2px 2px 0; rotate: 45deg; transition: rotate .2s var(--ease), margin .2s var(--ease); }
+  .gh-v3 .cv-fixes-more[aria-expanded="true"]::after { margin-top: 4px; rotate: 225deg; }
+  .gh-v3 .cv-fixes-more:focus-visible { outline: 2px solid var(--v3-teal); outline-offset: 2px; }
+  .gh-v3 .cv-result .gh-cv-lead { margin-top: 12px; padding-top: 14px; }
+}
 @media (max-width: 600px) {
   .gh-v3 .v5-cv-more > summary { padding: 16px 56px 16px 16px; }
   .gh-v3 .v5-cv-more > summary::after { right: 14px; }
   .gh-v3 .v5-cv-more .v5-cv { padding: 0; }
   .gh-v3 .v5-cv-more .cv-tool { padding: 14px 14px 18px; border: 0; border-radius: 0; background: transparent; }
-  .gh-v3 .cv-result-head { gap: 14px; padding: 14px; }
-  .gh-v3 .cv-result .cv-score { width: 96px; }
-  .gh-v3 .cv-result .cv-score strong { font-size: 33px; }
+  .gh-v3 .cv-result-head { gap: 12px; padding: 12px; }
+  .gh-v3 .cv-result .cv-score { width: 80px; }
+  .gh-v3 .cv-result .cv-score strong { font-size: 28px; }
+  .gh-v3 .cv-result .cv-score > span { margin-top: 2px; font-size: 10.5px; }
+  .gh-v3 .cv-result h3 { font-size: 18px; }
+  .gh-v3 .cv-result .cv-verdict { min-height: 24px; font-size: 12.5px; }
+  .gh-v3 .cv-result .cv-goal { font-size: 13px; }
+  .gh-v3 .cv-result .cv-file { font-size: 12px; }
   .gh-v3 .cv-result :is(.gh-cv-lead button[type="submit"], #cv-reset) { width: 100%; }
 }
 @media (max-width: 360px) {
-  .gh-v3 .cv-result .cv-score { width: 84px; }
-  .gh-v3 .cv-result .cv-score strong { font-size: 29px; }
+  .gh-v3 .cv-result .cv-score { width: 72px; }
+  .gh-v3 .cv-result .cv-score strong { font-size: 25px; }
+  .gh-v3 .cv-result .cv-parts { column-gap: 8px; padding: 3px 12px; }
+  .gh-v3 .cv-part-name { font-size: 13px; }
 }
 /* ===== Phone polish (7 Dec 2026): end-of-page bounce, tighter cards, straight edges ===== */
 /* On an iPhone, pulling past the end showed the grey page backdrop under the white footer, so the page seemed
