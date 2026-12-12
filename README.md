@@ -2,6 +2,8 @@
 
 The site provides a private candidate workspace and staff dashboard. The homepage, CV checker and illustrative dashboard assets live in `dist/`. Run `node server/build.mjs` to build the self-contained Sites Worker at `dist/server/index.js`. This file is generated; make source changes in `server/` and `dist/`. `docs/HOSTING.md` covers the Cloudflare site and moving to another host. `docs/CRM.md` covers Operations, the team's CRM, and `docs/BOOKINGS.md` covers call bookings.
 
+`apply-desk/` is Apply Desk, the team's Claude Code toolkit for doing job applications for customers (`apply-desk/README.md`). `docs/DATA-STORAGE.md` says where every kind of data lives: code here, customer data only on the website and the agent computer, keys only in secret settings.
+
 The hosted Worker uses Sites sign-in and requires the dispatch-owned `oai-authenticated-user-id` and `oai-authenticated-user-email` headers on account routes. Set the runtime secret `HIREBRIDGE_STAFF_EMAILS` to a comma-separated list of approved staff email addresses. Staff access is denied if that setting is empty. The public preview is separate from candidate portal sign-in and founder permissions. See docs/RELEASE.md for launch configuration.
 
 D1 binding `DB` stores profiles, CV metadata, matches, decisions, applications, signup records, and portal support messages. The SQL in `drizzle/` is applied before serving traffic. R2 binding `BUCKET` stores PDFs privately. Only a candidate and authorized staff can download the candidate's current CV through the Worker. The app accepts a single current PDF of up to 5 MB, and successful replacements remove access to the prior copy. Staff can retry interrupted storage cleanup with an authenticated POST to `/api/staff/cv-cleanup`.
