@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../dist/server/index.js';
+
+// Customer set-up by the team (Deepak, 10 Dec 2026): a lead becomes a customer on a WhatsApp call and asks the team to
+// do it for them. From Operations the team creates the customer's account by email (linked to the CRM lead), fills the
+// application form, uploads the CV and turns the application service on, each step recorded with how the customer
+// asked, the date and the staff member. It is one shared record: when the customer signs in with that email they see
+// the same data, and an edit on either side shows on the other. The customer gets an email for the account and for
+// every on, pause or withdraw, with a way to undo it. Synthetic people only.
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const files = new Map();
+const BUCKET = { put(key, bytes) { files.set(key, new Uint8Array(bytes)); }, get(key) { const bytes = files.get(key); return bytes ? { body: bytes } : null; }, delete(key) { files.delete(key); } };
+const sent = [];
+const MAIL = { async send(message) { sent.push(message); return { messageId: 'm-' + sent.length }; } };
+const env = { DB, BUCKET, MAIL, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
+const origin = 'https://gradharbour.example';
+const person = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });
+const owner = person('owner');
+const admin = person('akshay');
+const bookings = person('desk');
+let ip = 10;
+async function call(path, { method = 'GET', data, body, type, headers = {} } = {}, status = 200) {
+  const response = await worker.fetch(new Request(origin + path, { method, headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1),
+    ...(data ? { 'content-type': 'application/json' } : type ? { 'content-type': type } : {}) }, body: data ? JSON.stringify(data) : body }), env);
+  const result = await response.json();
+  assert.equal(response.status, status, method + ' ' + path + ' ' + JSON.stringify(result));
+  return result;
+}
+const take = () => sent.splice(0).map((message) => ({ to: message.to, subject: message.subject, text: message.text }));
+const dayWords = new Intl.DateTimeFormat('en-IE', { timeZone: 'Europe/Dublin', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+const tinyPdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 >>\nstartxref\n29\n%%EOF\n');
+const form = { name: 'Riya Test', roles: 'Data Analyst', locations: 'Dublin', workRight: 'Stamp 1G until 2027', facts: 'MSc Data Analytics, 2026',
+  experience: 'Two years of analytics work', skills: 'SQL, Python', sponsorship: 'no', authorised: 'yes', mail: 'each' };
+const agreed = { consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true };
+
+for (const id of ['owner', 'akshay', 'desk']) await call('/api/account', { method: 'POST', headers: person(id) });
+await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'akshay@example.com', role: 'admin', enabled: true } });
+await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'desk@example.com', role: 'bookings', enabled: true } });
+const at = new Date().toISOString();
+sql.prepare(`INSERT INTO funnel_leads (id, name, email, phone, country, visa_type, target_role, blocker, recommended_service, score, consent_version, created_at, updated_at)
+  VALUES ('lead-riya', 'Riya Test', 'Riya@Example.com', '+353 85 000 0000', 'IE', 'stamp1g', 'Data Analyst', 'no_replies', 'application-support', 70, 'v1', ?, ?)`).run(at, at);
+
+// ---------- 1. The lead becomes a customer ----------
+// Only the team can set up a customer; bookings staff and customers cannot. The channel must be one we know.
+await call('/api/staff/customers', { method: 'POST', headers: bookings, data: { email: 'riya@example.com', name: 'Riya Test', channel: 'whatsapp-call' } }, 403);
+await call('/api/staff/customers', { method: 'POST', headers: person('stranger'), data: { email: 'riya@example.com', name: 'Riya Test', channel: 'whatsapp-call' } }, 403);
+await call('/api/staff/customers', { method: 'POST', headers: admin, data: { email: 'riya@example.com', name: 'Riya Test', channel: 'carrier-pigeon' } }, 422);
+await call('/api/staff/customers', { method: 'POST', headers: admin, data: { email: 'not-an-email', name: 'Riya Test', channel: 'whatsapp-call' } }, 422);
+assert.equal(take().length, 0);
+
+const created = await call('/api/staff/customers', { method: 'POST', headers: admin,
+  data: { email: ' Riya@Example.com ', name: 'Riya Test', channel: 'whatsapp-call', note: 'Paid on the call, wants Data Analyst roles' } }, 201);
+assert.equal(created.created, true);
+assert.match(created.id, /^gh-[0-9a-f-]{36}$/);
+const riya = created.id;
+assert.equal(sql.prepare('SELECT email FROM candidates WHERE id = ?').get(riya).email, 'riya@example.com');
+assert.equal(sql.prepare("SELECT status FROM funnel_leads WHERE id = 'lead-riya'").get().status, 'converted');
+let mail = take();
+assert.equal(mail.length, 1);
+assert.deepEqual([mail[0].to, mail[0].subject], ['riya@example.com', 'Your GradHarbour account is ready']);
+assert.match(mail[0].text, new RegExp('on your instruction \\(WhatsApp call, ' + dayWords + '\\)'));
+assert.match(mail[0].text, /https:\/\/gradharbour\.example\/dashboard/);
+assert.match(mail[0].text, /If you did not ask for this, reply to this email/);
+assert.doesNotMatch(mail[0].text, /Paid on the call|akshay/);
+
+// Setting up the same email again opens the same customer: no second account, no second email.
+const again = await call('/api/staff/customers', { method: 'POST', headers: admin, data: { email: 'riya@example.com', name: 'Riya Test', channel: 'phone' } });
+assert.deepEqual(again, { id: riya, created: false });
+assert.equal(take().length, 0);
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM candidates WHERE email = ? COLLATE NOCASE').get('riya@example.com').n, 1);
+
+// ---------- 2. The team fills the form; the customer sees it and edits it ----------
+const staffPath = `/api/staff/candidates/${riya}/application-service`;
+let view = await call(staffPath, { headers: admin });
+assert.equal(view.email, 'riya@example.com');
+assert.equal(view.permission, null);
+assert.equal(view.draft.profile.name, 'Riya Test');
+assert.deepEqual(view.setups.map((row) => [row.action, row.channel, row.staffEmail]), [['account', 'whatsapp-call', 'akshay@example.com']]);
+assert.equal(view.setups[0].note, 'Paid on the call, wants Data Analyst roles');
+await call(staffPath, { headers: bookings }, 403);
+
+// A save needs a channel. A draft can be partial.
+await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'draft', previous: view.draft.updatedAt, ...form } }, 422);
+const draft = await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'draft', previous: view.draft.updatedAt, channel: 'whatsapp-call', ...form, workRight: '' } });
+assert(draft.updatedAt);
+
+// The customer signs in later with that email (a new sign-in id): they open the same record and see the team's draft.
+await call('/api/account', { method: 'POST', headers: person('riya-google', 'riya@example.com') });
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM candidates WHERE email = ? COLLATE NOCASE').get('riya@example.com').n, 1);
+const customer = person('riya-google', 'riya@example.com');
+let mine = await call('/api/application-service/draft', { headers: customer });
+assert.equal(mine.draft.profile.roles, 'Data Analyst');
+assert.equal(mine.draft.profile.workRight, '');
+assert.equal(mine.draft.updatedAt, draft.updatedAt);
+
+// The customer adds their work authorisation; the team sees it. A stale team save is refused, not overwritten.
+const edited = await call('/api/application-service/draft', { method: 'PUT', headers: customer, data: { ...form, previous: mine.draft.updatedAt } });
+view = await call(staffPath, { headers: admin });
+assert.equal(view.draft.profile.workRight, 'Stamp 1G until 2027');
+assert.equal(view.draft.updatedAt, edited.updatedAt);
+await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'draft', previous: draft.updatedAt, channel: 'whatsapp-call', ...form } }, 409);
+
+// ---------- 3. The team uploads the CV and turns the service on ----------
+await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'whatsapp-call', ...form, ...agreed } }, 422);
+await call(`/api/staff/candidates/${riya}/cv?channel=whatsapp`, { method: 'POST', headers: bookings, body: tinyPdf, type: 'application/pdf' }, 403);
+await call(`/api/staff/candidates/${riya}/cv`, { method: 'POST', headers: admin, body: tinyPdf, type: 'application/pdf' }, 422);
+const { cv } = await call(`/api/staff/candidates/${riya}/cv?channel=whatsapp`, { method: 'POST', headers: { ...admin, 'X-Filename': 'Riya-CV.pdf' }, body: tinyPdf, type: 'application/pdf' }, 201);
+mine = await call('/api/application-service', { headers: customer });
+assert.deepEqual([mine.cv.id, mine.cv.filename], [cv.id, 'Riya-CV.pdf']);
+
+// Turning it on needs the customer's agreement to each permission, recorded by the team, and the current CV.
+await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'whatsapp-call', cvId: cv.id, ...form, ...agreed, apply: false } }, 422);
+await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'whatsapp-call', cvId: 'old-cv', ...form, ...agreed } }, 422);
+const on = await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'whatsapp-call', cvId: cv.id, ...form, ...agreed,
+  note: 'Agreed on the call to applications and tailored CVs' } });
+assert.deepEqual(on, { mode: 'active', revision: 1 });
+mail = take();
+assert.deepEqual(mail.map((item) => [item.to, item.subject]), [['riya@example.com', 'Your GradHarbour application service is on']]);
+assert.match(mail[0].text, new RegExp('The GradHarbour team turned on the application service for you on your instruction \\(WhatsApp call, ' + dayWords + '\\)\\.'));
+assert.match(mail[0].text, /pause or withdraw it in your dashboard/);
+assert.doesNotMatch(mail[0].text, /Agreed on the call/);
+
+// The customer sees it on, and who turned it on.
+mine = await call('/api/application-service', { headers: customer });
+assert.equal(mine.permission.mode, 'active');
+assert.equal(mine.permission.profile.roles, 'Data Analyst');
+assert.deepEqual([mine.permission.setBy.by, mine.permission.setBy.channel], ['team', 'whatsapp-call']);
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM onboarding_drafts WHERE candidate_id = ?').get(riya).n, 0);
+assert.deepEqual(sql.prepare('SELECT revision, mode FROM application_permission_events WHERE candidate_id = ?').all(riya).map((row) => ({ ...row })), [{ revision: 1, mode: 'active' }]);
+
+// The customer pauses it themselves: the team sees it, the "set by the team" line goes, and a stale team change is refused.
+await call('/api/application-service', { method: 'PUT', headers: customer, data: { mode: 'paused', revision: 1 } });
+assert.deepEqual(take().map((item) => item.subject), ['Your GradHarbour application service is paused']);
+view = await call(staffPath, { headers: admin });
+assert.deepEqual([view.permission.mode, view.permission.revision], ['paused', 2]);
+mine = await call('/api/application-service', { headers: customer });
+assert.equal(mine.permission.setBy, null);
+await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 1, channel: 'whatsapp-call', cvId: cv.id, ...form, ...agreed } }, 409);
+assert.equal(take().length, 0);
+
+// The customer asks on WhatsApp to withdraw: the team does it, the profile stays, the customer is told.
+await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'withdrawn', revision: 2, channel: 'whatsapp' } });
+mail = take();
+assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour application service is off']);
+assert.match(mail[0].text, new RegExp('The GradHarbour team withdrew your application permission on your instruction \\(WhatsApp message, ' + dayWords + '\\)\\.'));
+view = await call(staffPath, { headers: admin });
+assert.deepEqual([view.permission.mode, view.permission.profile.roles], ['withdrawn', 'Data Analyst']);
+assert.deepEqual(view.setups.map((row) => row.action), ['withdrawn', 'active', 'cv', 'profile', 'account']);
+assert.equal(view.setups[1].note, 'Agreed on the call to applications and tailored CVs');
+assert.equal(view.setups[1].revision, 1);
+
+// Every team step is in the activity log.
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_email = 'akshay@example.com' AND action LIKE 'Customer set-up:%'").get().n, 5);
+
+// ---------- 4. Deletion requested: the team cannot change the record ----------
+await call('/api/application-service/deletion', { method: 'POST', headers: customer, data: { confirm: true } }, 202);
+take();
+await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'draft', previous: '', channel: 'phone', ...form } }, 409);
+await call(`/api/staff/candidates/${riya}/cv?channel=phone`, { method: 'POST', headers: admin, body: tinyPdf, type: 'application/pdf' }, 409);
+await call('/api/staff/candidates/nobody/application-service', { headers: admin }, 404);
+assert.equal(take().length, 0);
+
+console.log('Customer set-up checks passed.');

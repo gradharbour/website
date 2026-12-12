@@ -76,7 +76,8 @@ async function serviceAccount(request, env, user) {
     const pilot=controlledPilot(env);
     const pilotMember=pilot?.candidate===user.email;
     return json({pilotMember,runnerRecent:Boolean(run?.at && Date.parse(run.at)>Date.now()-60*60000),discovery:run?.discovery || null,
-      permission: previous ? { mode: previous.mode, revision: previous.revision, cvId: previous.cv_id, profile: JSON.parse(previous.profile_json), updatedAt: previous.updated_at } : null,
+      permission: previous ? { mode: previous.mode, revision: previous.revision, cvId: previous.cv_id, profile: JSON.parse(previous.profile_json), updatedAt: previous.updated_at,
+        setBy: await setupSetBy(db, user.id, previous.revision) } : null,
       cv, submissionsEnabled:controlledPilotMode(env)?pilotMember && env.GRADHARBOUR_PILOT_DELIVERY_ENABLED==='true':env.GRADHARBOUR_SUBMISSIONS_ENABLED==='true', connected: controlledPilotMode(env) ? pilotMember : Boolean(env.GRADHARBOUR_SERVICE_GATEWAY && env.GRADHARBOUR_SERVICE_GATEWAY_KEY && env.GRADHARBOUR_SERVICE_RUN_KEY),
       deletion: Boolean(await stmt(db, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', user.id).first()),
       work: work.map(row => ({ id:row.id, ...JSON.parse(row.vacancy_json), state:row.state, reason:row.reason, actionUrl:row.action_url,

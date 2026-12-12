@@ -10,6 +10,7 @@
 <script type="module" src="staff.js"></script>
 <script type="module" src="application-operations.js"></script>
 <script type="module" src="staff-services.js"></script>
+<script type="module" src="staff-setup.js"></script>
 <script type="module" src="staff-command.js"></script>
 <script type="module" src="/staff-views.js"></script>
 <script type="module" src="/dash-premium.js"></script>
@@ -98,6 +99,16 @@
 </section>
 <section class="portal-panel" id="candidates" data-need="ops" hidden>
   <h2>Candidates</h2><p>Choose an account to review the person’s profile, CV and job activity.</p>
+  <details class="portal-item s-fold" id="setup-new"><summary><h3>Set up a new customer</h3></summary>
+    <p>For a lead who asked us, on a call or in a message, to set up their account. They get an email saying we did it on their instruction, and they see the same record when they sign in with this email.</p>
+    <form class="portal-form" id="setup-new-form">
+      <div class="fields-2"><label>Customer email<input name="email" type="email" maxlength="254" autocomplete="off" required></label>
+        <label>Full name<input name="name" maxlength="120" autocomplete="off" required></label></div>
+      <div class="fields-2"><label>How they asked<select name="channel" required><option value="whatsapp-call">WhatsApp call</option><option value="whatsapp">WhatsApp message</option><option value="phone">Phone call</option><option value="email">Email</option><option value="in-person">In person</option></select></label>
+        <label>Note for the team<input name="note" maxlength="300" autocomplete="off"></label></div>
+      <button class="button primary" type="submit">Set up customer</button><p class="portal-feedback" id="setup-new-feedback" role="status" tabindex="-1" hidden></p>
+    </form>
+  </details>
   <form class="portal-form" id="candidate-search" role="search" aria-label="Find customer accounts">
     <label>Find a customer<input type="search" name="q" maxlength="160" placeholder="Name or email"></label>
     <button class="button secondary" type="submit">Search accounts</button>
@@ -108,6 +119,62 @@
   <p id="candidate-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="candidate-work" hidden>
     <div class="portal-item" id="candidate-profile"></div>
+    <details class="portal-item s-fold" id="setup-service"><summary><h3>Applications on their behalf</h3></summary>
+      <p>Fill the customer’s application form and turn the service on, pause it or withdraw it when they ask. It is the same form the customer sees in Profile: their edits show here and yours show there. Each save is recorded with how they asked, and they get an email for every on, pause or withdraw.</p>
+      <p id="setup-state" role="status"></p>
+      <form class="portal-form" id="setup-form" novalidate>
+        <fieldset><legend>Their instruction</legend>
+          <div class="fields-2"><label>How they asked<select name="channel" required><option value="whatsapp-call">WhatsApp call</option><option value="whatsapp">WhatsApp message</option><option value="phone">Phone call</option><option value="email">Email</option><option value="in-person">In person</option></select></label>
+            <label>Note for the team<input name="note" maxlength="300" autocomplete="off"></label></div>
+        </fieldset>
+        <fieldset><legend>CV</legend>
+          <p id="setup-cv"></p>
+          <label>Upload their CV (PDF)<input type="file" name="cvFile" accept="application/pdf,.pdf"></label>
+          <button class="button secondary" type="button" id="setup-cv-upload">Upload CV</button>
+        </fieldset>
+        <fieldset><legend>CV and experience</legend>
+          <label>Full name<input name="name" maxlength="120"></label>
+          <label>Experience summary<textarea name="experience" maxlength="500" rows="2"></textarea></label>
+          <label>Verified skills<textarea name="skills" maxlength="1500" rows="2"></textarea></label>
+          <label>Verified experience, education and achievements<textarea name="facts" maxlength="12000" rows="6"></textarea></label>
+          <label>LinkedIn profile URL<input name="linkedin" type="url" maxlength="2048"></label>
+        </fieldset>
+        <fieldset><legend>Job preferences</legend>
+          <div class="fields-2"><label>Target roles, separated by commas<input name="roles" maxlength="400"></label>
+            <label>Preferred locations in Ireland<input name="locations" maxlength="400"></label></div>
+          <div class="fields-2"><label>Industries<input name="industries" maxlength="400"></label>
+            <label>Acceptable commute<input name="commute" maxlength="300"></label></div>
+          <div class="fields-2"><label>Work arrangements<input name="workModes" maxlength="100"></label>
+            <label>Experience level<input name="seniority" maxlength="80"></label></div>
+          <div class="fields-2"><label>Employment types<input name="employmentTypes" maxlength="120"></label>
+            <label>Programme types<input name="programmeTypes" maxlength="120"></label></div>
+          <label>Availability they are happy to share<input name="availability" maxlength="500"></label>
+          <label><input type="checkbox" name="availabilityReplies"> Reply with this availability when an employer asks</label>
+          <div class="fields-2"><label>Daily application limit<input name="dailyLimit" type="number" min="1" max="20" value="5"></label>
+            <label>Minimum annual salary in euro, if any<input name="minimumPay" type="number" min="1" max="10000000"></label></div>
+          <div class="fields-2"><label>Authorised to work in Ireland<select name="authorised"><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+            <label>Sponsorship<select name="sponsorship"><option value="">Choose one</option><option value="needs">Needs sponsorship</option><option value="no">Does not need sponsorship</option></select></label></div>
+          <label>Work authorisation details<textarea name="workRight" maxlength="600" rows="2"></textarea></label>
+          <label>Excluded employers, separated by commas<textarea name="exclusions" maxlength="1500" rows="2"></textarea></label>
+          <label>Reusable application answers<textarea name="answers" maxlength="4000" rows="3"></textarea></label>
+          <label>Application emails<select name="mail"><option value="each">Each submitted application</option><option value="digest">Daily digest</option><option value="none">Weekly summary only</option></select></label>
+        </fieldset>
+        <fieldset><legend>What the customer agreed to</legend>
+          <label><input type="checkbox" name="confirmed"> They checked these details and confirmed they are accurate.</label>
+          <label><input type="checkbox" name="tailor"> They gave GradHarbour permission to tailor documents from these details.</label>
+          <label><input type="checkbox" name="apply"> They gave GradHarbour permission to submit eligible applications for them within these preferences.</label>
+        </fieldset>
+        <div class="portal-actions">
+          <button class="button secondary" type="button" id="setup-save-draft">Save form</button>
+          <button class="button primary" type="button" id="setup-turn-on">Save and turn on</button>
+          <button class="button secondary" type="button" id="setup-pause">Pause applications</button>
+          <button class="button secondary" type="button" id="setup-withdraw">Withdraw permission</button>
+        </div>
+        <p class="portal-feedback" id="setup-feedback" role="status" tabindex="-1" hidden></p>
+      </form>
+      <h4>Set-up history</h4>
+      <ul id="setup-history" class="portal-list" data-compact="5"></ul>
+    </details>
     <details class="portal-item s-fold"><summary><h3>Add a job match</h3></summary>
       <form class="portal-form" id="match-form">
         <div class="fields-2"><label>Employer<input name="company" maxlength="160" required></label><label>Role title<input name="role" maxlength="160" required></label></div>

@@ -54,6 +54,7 @@ jobs:
           node server/check-automations.mjs
           node server/check-service-emails.mjs
           node server/check-apply-desk-data.mjs
+          node server/check-customer-setup.mjs
 
   apply-desk:
     runs-on: ubuntu-latest
