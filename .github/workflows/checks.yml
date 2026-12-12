@@ -48,6 +48,7 @@ jobs:
           node server/check-customer-tracking.mjs
           node server/check-service-access.mjs
           node server/check-cv-pdf.mjs
+          node server/check-customer-file.mjs
           node server/check-workflow.mjs
           node server/check-knowledge.mjs
           node server/check-canvas.mjs

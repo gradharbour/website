@@ -87,7 +87,7 @@ async function api(request, env, url) {
   if (pathname === '/api/session') {
     if (request.method !== 'GET') fail(405, 'Use GET to check your session.');
     if (!user) return json({ user: null });
-    if (!usesDirectAccountSignIn(env)) await trackSignIn(env, user, 'platform');
+    if (!usesDirectAccountSignIn(env)) await trackSignIn(env, user, 'platform', 'Signed in', request);
     const role = await operationsRole(env, user);
     return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email) } });
   }

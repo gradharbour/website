@@ -64,14 +64,15 @@ function mailActivity(db, row, at) {
 }
 
 // Sign-ins. With Google sign-in each sign-in and sign-out is logged when it happens. With the hosting platform's sign-in
-// there is no sign-in request, so the first visit in 12 hours is logged as the sign-in.
-async function trackSignIn(env, user, method, action = 'Signed in') {
+// there is no sign-in request, so the first visit in 12 hours is logged as the sign-in. With the request, the row also
+// keeps the country and the browser and system family (signInPlace in customer-file.mjs), never the IP address.
+async function trackSignIn(env, user, method, action = 'Signed in', request = null) {
   if (!user) return;
   try {
     const role = await operationsRole(env, user);
     const at = now();
     await run(trackActivity(env.DB, role ? 'staff' : 'customer', user, action, user.id, at, {
-      candidateId: role ? null : user.id, details: { method, ...(role ? { role } : {}) },
+      candidateId: role ? null : user.id, details: { method, ...signInPlace(request), ...(role ? { role } : {}) },
       onceSince: method === 'platform' && action === 'Signed in' ? new Date(Date.parse(at) - 12 * 3600000).toISOString() : null,
     }));
   } catch (error) {

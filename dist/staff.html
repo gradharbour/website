@@ -6,10 +6,12 @@
 <meta name="robots" content="noindex"><meta name="theme-color" content="#fffdf7">
 <title>GradHarbour operations</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><script src="theme.js"></script><script src="/staff-side.js"></script>
 <link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css"><link rel="stylesheet" href="/dash.css"><link rel="stylesheet" href="/customer-v2.css"><link rel="stylesheet" href="/dash-premium.css"><link rel="stylesheet" href="/dash-polish.css"><link rel="stylesheet" href="/staff-premium.css"><link rel="stylesheet" href="/staff-crm.css">
+<link rel="stylesheet" href="/staff-file.css">
 <script defer src="/account-menu.js"></script>
 <script type="module" src="staff.js"></script>
 <script type="module" src="application-operations.js"></script>
 <script type="module" src="staff-services.js"></script>
+<script type="module" src="/staff-file.js"></script>
 <script type="module" src="staff-setup.js"></script>
 <script type="module" src="staff-command.js"></script>
 <script type="module" src="/staff-views.js"></script>
@@ -98,7 +100,7 @@
     <tbody id="service-access-rows" data-compact="8"></tbody></table></div>
 </section>
 <section class="portal-panel" id="candidates" data-need="ops" hidden>
-  <h2>Candidates</h2><p>Choose an account to review the person’s profile, CV and job activity.</p>
+  <h2>Candidates</h2><p>Choose a customer to open their whole file: account and sign-ins, services, job work, emails, support and every recorded step.</p>
   <details class="portal-item s-fold" id="setup-new"><summary><h3>Set up a new customer</h3></summary>
     <p>For a lead who asked us, on a call or in a message, to set up their account. They get an email saying we did it on their instruction, and they see the same record when they sign in with this email.</p>
     <form class="portal-form" id="setup-new-form">
@@ -118,6 +120,7 @@
   <button class="button secondary" id="refresh-candidate" type="button" disabled>Refresh candidate</button>
   <p id="candidate-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="candidate-work" hidden>
+    <div class="portal-item s-file" id="customer-file" aria-label="Customer file" hidden></div>
     <div class="portal-item" id="candidate-profile"></div>
     <details class="portal-item s-fold" id="setup-service"><summary><h3>Applications on their behalf</h3></summary>
       <p>Fill the customer’s application form and turn the service on, pause it or withdraw it when they ask. It is the same form the customer sees in Profile: their edits show here and yours show there. Each save is recorded with how they asked, and they get an email for every on, pause or withdraw.</p>
