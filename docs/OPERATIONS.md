@@ -95,7 +95,7 @@ function fromGradHarbour(rawBody, signatureHeader, secret) {
 - `AUTOMATION_SIGNING_SECRET`: 32 or more random characters (`npx wrangler secret put AUTOMATION_SIGNING_SECRET`). Give the same value to the webhook receiver. Changing it breaks every receiver until they get the new value.
 - `GRADHARBOUR_RESEND_KEY`: as in `docs/HOSTING.md`.
 
-**Before deploy.** The worker now has two crons (`0 8 * * 1` and `*/5 * * * *`). The Workers free plan allows 5 crons for the whole account, and other workers on it use some. Deepak confirms the account's cron count before deploy.
+**Before deploy.** The worker has three crons (`0 8 * * *`, `0 7 * * *` and `*/5 * * * *`). The Workers free plan allows 5 crons for the whole account, and other workers on it use some. Deepak confirms the account's cron count before deploy.
 
 ## Release evidence
 

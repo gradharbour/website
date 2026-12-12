@@ -37,6 +37,11 @@ async function serviceDraft(request,env,user) {
     const row=await stmt(db,'SELECT cv_id,profile_json,updated_at FROM onboarding_drafts WHERE candidate_id=?',user.id).first();
     return json({draft:row?{cvId:row.cv_id,profile:JSON.parse(row.profile_json),updatedAt:row.updated_at}:null});
   }
+  // The customer can throw a saved draft away (Profile, "Discard saved progress"). The confirmed permission is not touched.
+  if (request.method==='DELETE') {
+    await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=?',user.id));
+    return json({deleted:true});
+  }
   if (request.method!=='PUT') fail(405,'Use PUT to save a draft.');
   if (await stmt(db,'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id=?',user.id).first()) fail(409,'This account has requested deletion.');
   const input=await readJson(request,30000);
@@ -59,7 +64,8 @@ async function serviceLinkedInCopy(env,user) {
   const skills=serviceList(profile.skills,'Verified skills',1500).slice(0,3).join(' · ');
   const headline=['Seeking '+role+' opportunities',skills].filter(Boolean).join(' | ').slice(0,220);
   return json({headline,about:[profile.experience,'I’m looking for '+role.toLowerCase()+' opportunities where I can build on this experience.'].join('\n\n'),
-    steps:'Open your LinkedIn profile. Edit the headline in your profile introduction, then edit the About section. Review both drafts before saving.'});
+    // Review and paste only: GradHarbour never signs in to LinkedIn, posts, messages or applies there (Akshay's QA, 10 Dec 2026).
+    steps:'Review both drafts and change anything that is not right. Then open your own LinkedIn profile and paste the headline into your profile introduction and the About text into the About section. GradHarbour never signs in to your LinkedIn and never posts, messages or applies there for you.'});
 }
 
 async function serviceAccount(request, env, user) {

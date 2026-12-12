@@ -43,7 +43,7 @@ async function candidateRoute(request, env, url, user) {
   if (pathname === '/api/cv-versions' && method === 'GET') return json({ versions: await listTailoredCvs(DB, user.id) });
   if (pathname === '/api/report' && method === 'GET') return weeklyReport(DB, user.id, url.searchParams);
   if (pathname === '/api/support') {
-    if (method === 'POST') return saveSupport(request, DB, user);
+    if (method === 'POST') return saveSupport(request, DB, user, env);
     if (method === 'GET') return candidateSupportPage(DB, user.id, url.searchParams);
   }
   const supportReplies = pathname.match(/^\/api\/support\/([^/]+)\/replies$/);
@@ -292,22 +292,22 @@ export function createWorker(assets) {
       }
       return securityHeaders(response, new URL(request.url));
     },
-    // Cron triggers (wrangler.jsonc): the Monday weekly updates (customer-links.mjs), the daily service emails
-    // (service-access.mjs) and the automations tick (automations.mjs).
+    // Cron triggers (wrangler.jsonc), each running only its own jobs: every 5 minutes the automations tick
+    // (automations.mjs); 07:00 UTC daily the service emails (service-access.mjs); 08:00 UTC daily the cleanup of old
+    // website records (public.mjs) and, on Mondays, the weekly updates (customer-links.mjs).
     async scheduled(controller, env, ctx) {
-      // Three crons (wrangler.jsonc): every 5 minutes the automations scan and run, Monday 08:00 the weekly customer
-      // run, 07:00 daily the service emails. Each cron runs only its own job.
       if (controller?.cron === '*/5 * * * *') {
         ctx.waitUntil(automationTick(env).catch((error) => console.error('Automation tick failed:', error?.name || 'Error')));
         return;
       }
-      if (controller?.cron === '0 8 * * 1') {
-        ctx.waitUntil(customerScheduled(env).catch((error) => console.error('Weekly run failed:', error?.name || 'Error')));
-        return;
-      }
       if (controller?.cron === '0 7 * * *') {
         ctx.waitUntil(accessScheduled(env).catch((error) => console.error('Service email run failed:', error?.name || 'Error')));
+        return;
       }
+      if (controller?.cron !== '0 8 * * *') return;
+      ctx.waitUntil(publicCleanup(env).catch((error) => console.error('Daily cleanup failed:', error?.name || 'Error')));
+      if (new Date(controller.scheduledTime).getUTCDay() !== 1) return;
+      ctx.waitUntil(customerScheduled(env).catch((error) => console.error('Weekly run failed:', error?.name || 'Error')));
     },
   };
 }

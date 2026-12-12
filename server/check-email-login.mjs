@@ -66,7 +66,10 @@ globalThis.fetch = async (url, options) => {
     const body = JSON.parse(options.body);
     assert.deepEqual(Object.keys(body).sort(), ['from', 'html', 'subject', 'text', 'to']);
     assert.equal(body.from, 'GradHarbour <noreply@gradharbour.example>');
+    assert(options.signal instanceof AbortSignal, 'a Resend call that hangs is given up');
     if (resendAnswer === 'throw') throw new TypeError('network down');
+    if (resendAnswer === 'timeout') throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    if (resendAnswer === 'redirect') return new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/emails' } });
     if (resendAnswer === 'refuse') return Response.json({ name: 'daily_quota_exceeded', message: 'Daily quota reached.' }, { status: 429 });
     resent.push(body);
     return Response.json({ id: 'email-' + resent.length });
@@ -519,7 +522,10 @@ try {
   assert.match(mail.text, /to set your new password: \d{6}\n\nIt works for 10 minutes\. If you did not ask for a new password/);
   await opened(await finish({ cookie: pair(setCookie(response, '__Host-gh_email')) }, mail.subject.slice(0, 6)));
   await opened(await signIn('resend.test@example.com', 'harbour2027'));
-  for (const answer of ['refuse', 'throw']) {
+  // Akshay's QA, 10 Dec 2026: a Resend call that times out or answers with a redirect also falls back to Gmail,
+  // and each fallback is counted for Operations (Messages, "not emailed").
+  const heldBefore = sql.prepare("SELECT COALESCE(SUM(total), 0) AS n FROM mail_held_counts WHERE name = 'code_mail_resend_failed'").get().n;
+  for (const answer of ['refuse', 'throw', 'timeout', 'redirect']) {
     resendAnswer = answer;
     gmailBefore = sent.length;
     const resentBefore = resent.length;
@@ -528,6 +534,8 @@ try {
     assert.equal(sent.length, gmailBefore + 1, 'the company Gmail sends the code instead');
     await opened(await finish(asked));
   }
+  assert.equal(sql.prepare("SELECT COALESCE(SUM(total), 0) AS n FROM mail_held_counts WHERE name = 'code_mail_resend_failed'").get().n, heldBefore + 4);
+  assert(JSON.stringify(logs).includes('timeout'), 'a timeout is logged as a timeout');
   assert(!JSON.stringify(logs).includes('fallback.'), 'the log names no email address');
   assert(!JSON.stringify(logs).includes(resendKey), 'the Resend key is never logged');
   resendAnswer = 'refuse';

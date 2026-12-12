@@ -145,7 +145,10 @@ async function weeklyReport(db, candidateId, params) {
   return json({ report: { weekStart, weekEnd, currentDate: today, counts: { ...counts, submitted }, days } });
 }
 
-async function saveSupport(request, db, user) {
+// A help message from the dashboard. Two routine questions get an automatic answer (jobRoutineSupport); anything else,
+// refund requests included, goes to the team: it waits in the Operations support inbox and, when form alerts are on,
+// the team gets an email (crmSupportAlertJob). The answer says which happened, so the customer knows a person will reply.
+async function saveSupport(request, db, user, env = null) {
   const data = await readJson(request);
   const message = field(data.message, 'Message', 2000, true);
   const id=crypto.randomUUID();
@@ -154,6 +157,8 @@ async function saveSupport(request, db, user) {
   const writes=[ensureCandidate(db,user),stmt(db,'INSERT INTO support_messages(id,candidate_id,message,created_at,reply,replied_at) VALUES (?,?,?,?,?,?)',
     id,user.id,message,at,reply,reply?at:null)];
   if (reply) writes.push(stmt(db,'INSERT INTO support_replies(message_id,reply,created_at) VALUES (?,?,?)',id,reply,at));
+  const alert = !reply && env ? await crmSupportAlertJob(env, id, at) : null;
+  if (alert) writes.push(alert);
   await batch(db,writes);
-  return json({ saved: true }, 201);
+  return json({ saved: true, answered: Boolean(reply), toTeam: !reply, refund: !reply && SUPPORT_REFUND_PATTERN.test(message) }, 201);
 }

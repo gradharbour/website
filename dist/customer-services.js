@@ -212,14 +212,23 @@ byId('session-form')?.addEventListener('submit', async (event) => {
   const submit = event.currentTarget.querySelector('button[type=submit]');
   submit.disabled = true;
   try {
-    await api('/api/sessions', { method: 'POST', data: { startsAt: chosenSlot, note: event.currentTarget.elements.note.value.trim() } });
-    tell(feedback, 'Booked for ' + timeLabel(chosenSlot) + '. We will email you a confirmation.');
+    const booked = await api('/api/sessions', { method: 'POST', data: { startsAt: chosenSlot, note: event.currentTarget.elements.note.value.trim() } });
+    // Promise only the email the server will really send (crmBookingPromise): none when mail is off or at its daily limit.
+    tell(feedback, 'Booked for ' + timeLabel(chosenSlot) + '. ' + (booked.confirmation === 'email'
+      ? 'We will email you a confirmation.' : 'It is in your sessions list below. We will email you the call link before the session.'));
     document.dispatchEvent(new CustomEvent('gh:changed'));
     chosenSlot = '';
     renderSessions((await api('/api/sessions')).sessions);
     await loadSlots();
   } catch (error) {
     tell(feedback, error.message, true);
+    // Anything but a taken time: offer the contact page as a way out.
+    if (!/taken/.test(error.message)) {
+      const [before, after] = error.message.split(/contact us/i);
+      const contact = (text) => Object.assign(node('a', text), { href: '/contact' });
+      if (after !== undefined) feedback.replaceChildren(before, contact('contact us'), after);
+      else feedback.append(' ', contact('Contact us'), ' if it keeps happening.');
+    }
     if (/taken/.test(error.message)) await loadSlots().catch(() => {});
   } finally {
     submit.disabled = false;

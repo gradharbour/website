@@ -272,7 +272,8 @@ cvForm.addEventListener('submit', (event) => {
     if (!file || !file.name.toLowerCase().endsWith('.pdf')) throw new Error('Choose a PDF file.');
     if (file.size > 5 * 1024 * 1024) throw new Error('Choose a PDF no larger than 5 MB.');
     if (hasCv && !window.confirm('Replace your original CV with this PDF?')) return;
-    const result = await api('/api/cv', { method: 'POST', headers: { 'content-type': 'application/pdf', 'x-filename': encodeURIComponent(file.name) }, body: file });
+    const result = await api('/api/cv', { method: 'POST', headers: { 'content-type': 'application/pdf', 'x-filename': encodeURIComponent(file.name) }, body: file,
+      timeout: 120000 });
     cvRequest++;
     displayCV(result.cv);
     cvForm.reset();
@@ -333,7 +334,7 @@ function supportRow(message) {
     reply.append(node('h3', 'GradHarbour reply · ' + dateLabel(message.repliedAt)), node('p', message.reply));
     item.append(reply);
   } else {
-    item.append(node('p', 'Awaiting a reply.', 'vs-wait'));
+    item.append(node('p', 'With the GradHarbour team. Awaiting a reply.', 'vs-wait'));
   }
   return item;
 }
@@ -370,9 +371,12 @@ byId('more-support').addEventListener('click', () => refreshSupport(true).catch(
 supportForm.addEventListener('submit', (event) => {
   event.preventDefault();
   run(supportForm, byId('support-feedback'), async () => {
-    await api('/api/support', { method: 'POST', data: { message: supportForm.elements.message.value } });
+    const sent = await api('/api/support', { method: 'POST', data: { message: supportForm.elements.message.value } });
     supportForm.reset();
-    tell(byId('support-feedback'), 'Message saved for GradHarbour support.');
+    // Say who answers: an automatic answer shows below; anything else went to the team, who reply here.
+    tell(byId('support-feedback'), sent && sent.answered ? 'Answered below.'
+      : sent && sent.refund ? 'Sent to the GradHarbour team. A founder reviews refund requests and replies here within 5 working days.'
+      : 'Sent to the GradHarbour team. We reply here within two working days.');
     await refreshSupport().catch(() => {});
   });
 });

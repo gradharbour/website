@@ -23,6 +23,19 @@ Publish an approved `main` commit:
 3. `npx wrangler d1 migrations apply gradharbour --remote`
 4. From a clean copy of that commit: `npx wrangler deploy --message "main <short commit>"`. Then check https://gradharbour.com/api/version (`docs/RELEASE.md`, "How an approved change goes live").
 
+### Backup and restore
+
+Restoring live data changes or replaces customer records, so it needs Deepak's written OK first, like any change to live records.
+
+**Database (D1).** Two ways back:
+
+- **Time Travel**, for "undo the last hours or days". Cloudflare keeps every change for 7 days on Workers Free (30 on Paid). Find the point with `npx wrangler d1 time-travel info gradharbour --timestamp=<RFC3339 time>`, then `npx wrangler d1 time-travel restore gradharbour --timestamp=<RFC3339 time>`. This rewrites the live database in place. Write down the bookmark it prints: restoring to that bookmark undoes the restore.
+- **An export file** (step 2 above), for anything older or for a copy kept off Cloudflare. Restore it only into a new, empty database: `npx wrangler d1 create gradharbour-restore`, then `npx wrangler d1 execute gradharbour-restore --remote --file=../gradharbour-backup.sql`, check it, and point the `DB` binding in `wrangler.jsonc` at the new database id in an approved release. Running the file against a database that already has data fails at once (`UNIQUE constraint failed: d1_migrations.id`) and changes nothing, so it cannot double up records.
+
+Practise on a local copy first; nothing here touches Cloudflare. Copy `wrangler.jsonc` and `drizzle/` into two empty folders A and B, then: `npx wrangler d1 migrations apply gradharbour --local --cwd A`, add test rows with `d1 execute --local --cwd A --file ...`, `npx wrangler d1 export gradharbour --local --cwd A --output backup.sql`, `npx wrangler d1 execute gradharbour --local --cwd B --file backup.sql`, and compare the same `SELECT` on A and B. Akshay's QA drill on 10 Dec 2026 did this twice: rows, text with quotes, accents and line breaks, the 27 migration records and all 176 tables, indexes and triggers came back identical, and `d1 migrations list --local` on the copy showed nothing left to apply.
+
+**CV files (R2).** Not backed up. The `gradharbour-uploads` bucket has no copy anywhere and R2 has no undo, so a deleted CV file is gone. Founder decision: accept that (customers can upload again), or add a scheduled copy to a second bucket.
+
 Secrets, set once with `npx wrangler secret put <NAME>`:
 
 | Name | Value |
@@ -38,7 +51,7 @@ Secrets, set once with `npx wrangler secret put <NAME>`:
 | `AUTOMATION_SIGNING_SECRET` | Optional, webhook automations only. 32 or more random characters; it signs every webhook call (`docs/OPERATIONS.md`, Automations). Without it a webhook run fails and says so. |
 | `GRADHARBOUR_RESEND_KEY` | Optional, email accounts only. A Resend API key with Sending access for gradharbour.com only; it starts with `re_`. With it, codes come from `GradHarbour <noreply@gradharbour.com>`. Without it, or when Resend refuses a code, gradharbour@gmail.com sends it. Store it from the clipboard (step 10 of "Email accounts"). |
 
-Rate limits (`ratelimits`), Workers Logs (`observability`) the Monday 08:00 UTC run of customers' weekly updates and the daily 07:00 UTC run of service emails (`triggers`) are set in `wrangler.jsonc`. Weekly updates and service emails need a sender: the company Gmail bridge (free, `GRADHARBOUR_BRIDGE_KEY`), or Cloudflare Email Sending, which reaches customers only on the Workers Paid plan (`docs/CRM.md`, "Customers: LinkedIn, employer emails and the weekly update"). `docs/SECURITY.md` lists every protection and the Cloudflare settings only the owner can change.
+Rate limits (`ratelimits`), Workers Logs (`observability`) and the runs (`triggers`) are set in `wrangler.jsonc`. The daily 08:00 UTC run deletes old website records on the schedule in the privacy notice (`publicCleanup` in `server/public.mjs`), and on Mondays it also runs customers' weekly updates. The daily 07:00 UTC run sends service emails, and every 5 minutes the automations run. Weekly updates and service emails need a sender: the company Gmail bridge (free, `GRADHARBOUR_BRIDGE_KEY`), or Cloudflare Email Sending, which reaches customers only on the Workers Paid plan (`docs/CRM.md`, "Customers: LinkedIn, employer emails and the weekly update"). `docs/SECURITY.md` lists every protection and the Cloudflare settings only the owner can change.
 
 Mail, Gmail and background-service keys are listed in `docs/CRM.md`, `docs/OPERATIONS.md` and `docs/APPLICATION-SERVICE.md`. Add them when those features are turned on. `GRADHARBOUR_ACCOUNT_SIGN_IN` must stay `google` on Cloudflare: it is the only sign-in this host can check. Email accounts work next to Google when all three email-account secrets are set. Without them `/login` shows Google only.
 

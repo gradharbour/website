@@ -255,20 +255,20 @@ globalThis.Date = class extends RealDate {
 };
 try {
   sent.length = 0;
-  await worker.scheduled({ cron: '0 8 * * 1', scheduledTime: monday }, mailEnv, ctx);
+  await worker.scheduled({ cron: '0 8 * * *', scheduledTime: monday }, mailEnv, ctx);
   await Promise.all(waits.splice(0));
   assert.deepEqual(sent.map((message) => message.to).sort(), ['alice@example.com', 'bob@example.com']);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id LIKE 'weekly-%-2026-12-14' AND sent_at IS NOT NULL").get().n, 2);
-  await worker.scheduled({ cron: '0 8 * * 1', scheduledTime: monday }, mailEnv, ctx);
+  await worker.scheduled({ cron: '0 8 * * *', scheduledTime: monday }, mailEnv, ctx);
   await Promise.all(waits.splice(0));
   assert.equal(sent.length, 2);
   // Without a sender the run still queues, and nothing is lost: the rows wait.
   sql.prepare("DELETE FROM service_mail WHERE id LIKE 'weekly-%-2026-12-14'").run();
-  await worker.scheduled({ cron: '0 8 * * 1', scheduledTime: monday }, env, ctx);
+  await worker.scheduled({ cron: '0 8 * * *', scheduledTime: monday }, env, ctx);
   await Promise.all(waits.splice(0));
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id LIKE 'weekly-%-2026-12-14' AND sent_at IS NULL").get().n, 2);
   // With only the company Gmail bridge, the same run leaves them for the bridge, which sends both on its next run.
-  await worker.scheduled({ cron: '0 8 * * 1', scheduledTime: monday }, bridgeEnv, ctx);
+  await worker.scheduled({ cron: '0 8 * * *', scheduledTime: monday }, bridgeEnv, ctx);
   await Promise.all(waits.splice(0));
   const mondayClaim = await bridge('claim', { quota: 50 });
   const weekly = mondayClaim.jobs.filter((item) => item.topic === 'weekly-update');
@@ -278,8 +278,78 @@ try {
 } finally {
   globalThis.Date = RealDate;
 }
+
+// ---------- 5. The daily cleanup (the same cron, every day) ----------
+// Old website messages, leads, call bookings and rate-limit entries go on the privacy notice's schedule even when no form
+// arrives. Customers' leads and calls stay, and so do calls of a lead updated in the last 12 months. A weekday run sends
+// no weekly update.
+const tuesday = RealDate.parse('2026-12-15T08:00:00Z');
+const day = 86400000;
+const stamp = (ms) => new RealDate(ms).toISOString();
+const addEnquiry = (id, ageDays) => sql.prepare('INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES (?, ?, ?, ?)')
+  .run(id, id + '@example.com', 'Synthetic message', stamp(tuesday - ageDays * day));
+const addLead = (id, ageDays, status, enquiryId = null) => sql.prepare(`INSERT INTO funnel_leads (id, enquiry_id, name, email, country,
+  visa_type, target_role, blocker, recommended_service, score, consent_version, status, created_at, updated_at)
+  VALUES (?, ?, ?, ?, 'IE', 'Stamp 2', 'Data Analyst', 'no_replies', 'cv', 50, 'fit-check-v1', ?, ?, ?)`)
+  .run(id, enquiryId, 'Synthetic ' + id, id + '@example.com', status, stamp(tuesday - (ageDays + 5) * day), stamp(tuesday - ageDays * day));
+const addCall = (id, ageDays, leadId = null) => sql.prepare('INSERT INTO intro_calls (id, lead_id, name, email, starts_at, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+  .run(id, leadId, 'Synthetic ' + id, id + '@example.com', stamp(tuesday - ageDays * day), stamp(tuesday - (ageDays + 2) * day));
+addEnquiry('enq-old', 91);
+addEnquiry('enq-new', 89);
+addLead('lead-old', 366, 'contacted', 'enq-old');
+addLead('lead-old-customer', 400, 'converted');
+addLead('lead-recent', 200, 'new', 'enq-new');
+addLead('lead-closed-364', 364, 'closed');
+addCall('call-old', 370);
+addCall('call-of-old-lead', 380, 'lead-old');
+addCall('call-of-customer', 420, 'lead-old-customer');
+addCall('call-of-recent-lead', 381, 'lead-recent');
+sql.prepare("INSERT INTO intro_calls (id, name, email, starts_at, created_at, kind, candidate_id) SELECT 'call-session', 'Synthetic session', 'session@example.com', ?, ?, 'session', id FROM candidates ORDER BY id LIMIT 1")
+  .run(stamp(tuesday - 500 * day), stamp(tuesday - 502 * day));
+addCall('call-new', 30);
+const windowNow = Math.floor(tuesday / 900000);
+sql.prepare('INSERT INTO signup_rate_limits (bucket, window, attempts) VALUES (?, ?, 1), (?, ?, 1), (?, ?, 1)')
+  .run('a'.repeat(64), windowNow - 96, 'b'.repeat(64), windowNow - 1, 'c'.repeat(64), windowNow);
+const left = (table, prefix) => sql.prepare(`SELECT id FROM ${table} WHERE id LIKE ? ORDER BY id`).all(prefix + '%').map((row) => row.id);
+globalThis.Date = class extends RealDate {
+  constructor(...args) { super(...(args.length ? args : [tuesday])); }
+  static now() { return tuesday; }
+};
+try {
+  sent.length = 0;
+  const weeklyRows = () => sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE kind = 'weekly'").get().n;
+  const weeklyBefore = weeklyRows();
+  for (let run = 0; run < 2; run++) {
+    await worker.scheduled({ cron: '0 8 * * *', scheduledTime: tuesday }, mailEnv, ctx);
+    await Promise.all(waits.splice(0));
+    assert.deepEqual(left('public_enquiries', 'enq-'), ['enq-new']);
+    assert.deepEqual(left('funnel_leads', 'lead-'), ['lead-closed-364', 'lead-old-customer', 'lead-recent']);
+    assert.deepEqual(left('intro_calls', 'call-'), ['call-new', 'call-of-customer', 'call-of-recent-lead', 'call-session']);
+    assert.deepEqual(sql.prepare("SELECT bucket FROM signup_rate_limits WHERE bucket IN (?, ?, ?)").all('a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64))
+      .map((row) => row.bucket[0]), ['c']);
+    assert.equal(sql.prepare("SELECT enquiry_id FROM funnel_leads WHERE id = 'lead-recent'").get().enquiry_id, 'enq-new');
+    assert.equal(sent.length, 0, 'no weekly update on a Tuesday');
+    assert.equal(weeklyRows(), weeklyBefore);
+  }
+  // A cleanup error is logged and does not stop the Monday updates.
+  const broken = { ...mailEnv, DB: { ...mailEnv.DB, batch: () => { throw new Error('Synthetic cleanup failure'); } } };
+  const errors = [];
+  const realError = console.error;
+  console.error = (...args) => errors.push(args.join(' '));
+  try {
+    await worker.scheduled({ cron: '0 8 * * *', scheduledTime: tuesday }, broken, ctx);
+    await Promise.all(waits.splice(0));
+  } finally {
+    console.error = realError;
+  }
+  assert.deepEqual(errors, ['Daily cleanup failed: Error']);
+} finally {
+  globalThis.Date = RealDate;
+}
+console.log('Passed the daily cleanup: website messages after 90 days, leads and free call bookings after 12 months unless the person became a customer, customer sessions kept, stale rate-limit entries, twice with the same result, no weekly update on a weekday, and a failed cleanup logged.');
 const config = await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
-// Monday 08:00 is the weekly run, 07:00 daily the service emails (server/check-service-emails.mjs), and the 5-minute
-// cron the automations tick (server/automations.mjs), which never starts the weekly run.
-assert.match(config, /"triggers": \{ "crons": \["0 8 \* \* 1", "0 7 \* \* \*", "\*\/5 \* \* \* \*"\] \}/);
+// 08:00 daily is the cleanup plus, on Mondays, the weekly run; 07:00 daily the service emails
+// (server/check-service-emails.mjs); the 5-minute cron the automations tick (server/automations.mjs), which never starts
+// the weekly run.
+assert.match(config, /"triggers": \{ "crons": \["0 8 \* \* \*", "0 7 \* \* \*", "\*\/5 \* \* \* \*"\] \}/);
 console.log('Passed the Monday run: one update per active customer, sent once, queued when no sender is set up, sent by the company Gmail bridge when it is the sender, and the cron trigger in wrangler.jsonc.');

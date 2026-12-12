@@ -11,11 +11,41 @@ async function crmBookingConfig(env) {
 // booking mail) sends a confirmation, else 'none'. meet: that confirmation will carry a Google Meet link, because the
 // bridge is on, Calendar is on in the booking settings, and the bridge said at its last check-in that it can use Calendar.
 // changes: 'email' when a move or cancel made with the private link is emailed too (only the bridge does that).
-async function crmBookingPromise(env, config) {
+// queued: for a booking already made, whether booking mail queued its confirmation (null: a new booking now).
+async function crmBookingPromise(env, config, queued = null) {
   const bridge = crmBridgeOn(env);
   const seen = bridge ? await crmSetting(env.DB, 'bridge') : {};
-  return { confirmation: bridge || bookingMailAddress(env) ? 'email' : 'none', meet: bridge && config.calendar === true && seen.calendar === true,
+  // Booking mail sends at most 30 confirmation pairs a day (queueIntroCallEmail). Past that nothing is sent, so the
+  // page must not promise an email.
+  const mailed = !bridge && bookingMailAddress(env) && (queued ?? await bookingMailOpen(env.DB));
+  return { confirmation: bridge || mailed ? 'email' : 'none', meet: bridge && config.calendar === true && seen.calendar === true,
     changes: bridge ? 'email' : 'none' };
+}
+
+async function bookingMailOpen(db) {
+  const row = await stmt(db, "SELECT COUNT(*) AS n FROM booking_mail WHERE kind = 'staff' AND created_at >= ?", now().slice(0, 10)).first();
+  return (row?.n ?? 0) < 30;
+}
+
+// Without the bridge, a booking's confirmation pair goes through booking mail; a pair held back by the daily limit is
+// counted for Operations.
+async function bookingConfirmationMail(env, enquiryId, at, kind) {
+  if (!bookingMailAddress(env) || crmBridgeOn(env)) return null;
+  await crmCountCapped(env.DB, 'receipt_capped', `SELECT COUNT(*) AS n FROM booking_mail WHERE kind = 'staff' AND created_at >= ?
+    AND enquiry_id <> ?`, [at.slice(0, 10), enquiryId], 30);
+  return queueIntroCallEmail(env.DB, enquiryId, at, kind);
+}
+
+// A booking already saved under this id, answered as when it was made (with the private move-or-cancel link). For a
+// retry after a lost response or a double click, so the person gets their booking back instead of an error.
+async function crmBookedReply(env, config, callId, extra = {}) {
+  const call = await stmt(env.DB, `SELECT id, enquiry_id AS reference, starts_at AS startsAt, duration_min AS minutes, created_at AS createdAt
+    FROM intro_calls WHERE id = ? AND status = 'booked'`, callId).first();
+  if (!call) return null;
+  const queued = Boolean(await stmt(env.DB, "SELECT 1 FROM booking_mail WHERE enquiry_id = ? AND kind = 'customer'", call.reference).first());
+  const manage = extra.manage === false ? null : await crmManageUrl(env, { id: call.id, createdAt: call.createdAt }, crmSite(env));
+  return json({ booked: true, id: call.id, ...(extra.manage === false ? {} : { reference: call.reference }), startsAt: call.startsAt,
+    durationMin: call.minutes, ...await crmBookingPromise(env, config, queued), ...(manage ? { manage } : {}) }, 201);
 }
 
 // Busy times between two moments: other booked calls (with their own length) and, when the Gmail bridge sent them in the

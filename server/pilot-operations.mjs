@@ -9,7 +9,10 @@ async function pilotHealth(env) {
   const last=checkpoints[0]?JSON.parse(checkpoints[0].value):null;
   const issues=[];
   if (!last || Date.parse(last.at)<Date.now()-45*60000) issues.push('No successful worker checkpoint in the last 45 minutes.');
-  if (last && ['retry','partial'].includes(last.discovery)) issues.push('A vacancy source did not complete on the last run.');
+  if (last && ['retry','partial'].includes(last.discovery)) {
+    const names=Array.isArray(last.failedSources) ? last.failedSources.filter(name=>typeof name==='string').slice(0,6) : [];
+    issues.push(names.length ? 'Vacancy source(s) that did not complete on the last run: '+names.join(', ')+'.' : 'A vacancy source did not complete on the last run.');
+  }
   if (last?.outcomes==='retry') issues.push('Recruiter reply processing needs a retry.');
   if (queue.total) issues.push(queue.total+' message(s) overdue or repeatedly failing.');
   if (uncertain.total) issues.push(uncertain.total+' application attempt(s) need confirmation.');

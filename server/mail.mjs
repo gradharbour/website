@@ -62,6 +62,7 @@ async function bookingMailRoute(request, env, url) {
         ORDER BY created_at, id LIMIT 4)`, lease, leaseUntil, data.version===2?2:1, now()),
     stmt(env.DB, `SELECT mail.id, mail.enquiry_id AS enquiryId, mail.kind, mail.enquiry_kind AS enquiryKind, enquiry.reply_email AS replyEmail,enquiry.customer_name AS customerName,
       (SELECT ic.starts_at FROM intro_calls ic WHERE ic.enquiry_id = enquiry.id) AS startsAt,
+      (SELECT ic.duration_min FROM intro_calls ic WHERE ic.enquiry_id = enquiry.id) AS durationMin,
       (SELECT fl.cv_score FROM funnel_leads fl WHERE fl.enquiry_id = enquiry.id AND fl.source = 'cv-check') AS cvScore, enquiry.message
       FROM booking_mail mail JOIN public_enquiries enquiry ON enquiry.id = mail.enquiry_id
       WHERE mail.lease_id = ?
@@ -73,7 +74,7 @@ async function bookingMailRoute(request, env, url) {
     name:row.kind==='customer' && /^[\p{L} .'-]{2,70}$/u.test(row.customerName||'') ? row.customerName.split(/\s+/)[0] : '',
     to: row.kind === 'staff' ? staffEmail : row.replyEmail,
     copies:row.kind==='staff'?copies:[],
-    ...(row.startsAt ? { startsAt: row.startsAt } : {}),
+    ...(row.startsAt ? { startsAt: row.startsAt, durationMin: row.durationMin || 30 } : {}),
     ...(row.kind === 'customer' && row.enquiryKind === 'contact' ? cvCheckResults(row.cvScore, row.message) : {}),
   })) });
 }

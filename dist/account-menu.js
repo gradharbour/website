@@ -71,10 +71,10 @@
     else if (event.key === 'End') { event.preventDefault(); items.at(-1)?.focus(); }
   });
 
-  // Sign out: forget dashboard state on this device (seen markers, filters, tabs, saved views, paused state).
-  // The theme choice and the public fit-check answers stay.
+  // Sign out: forget dashboard state on this device (seen markers, filters, tabs, saved views, paused state) and any
+  // unfinished fit-check answers. The theme choice stays.
   function clearDashboardData() {
-    try { for (const key of Object.keys(localStorage)) if (/^gh-(seen-|cc-)/.test(key)) localStorage.removeItem(key); } catch {}
+    try { for (const key of Object.keys(localStorage)) if (/^gh-(seen-|cc-|fit-)/.test(key)) localStorage.removeItem(key); } catch {}
     try { for (const key of Object.keys(sessionStorage)) if (/^gh-/.test(key)) sessionStorage.removeItem(key); } catch {}
   }
   document.addEventListener('submit', (event) => {

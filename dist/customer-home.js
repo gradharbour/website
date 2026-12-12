@@ -474,7 +474,11 @@ const when = (value) => new Date(value).toLocaleString('en-IE', { weekday: 'shor
 
 async function start() {
   if (!root) return;
-  try { user = (await api('/api/session')).user; } catch { user = null; }
+  try { user = (await api('/api/session')).user; } catch {
+    // The dashboard shows the error and a "Try again" button (portal.js); the home view starts again with it.
+    byId('retry-session')?.addEventListener('click', () => start(), { once: true });
+    return;
+  }
   if (!user) return;
   shell();
   bindTips();

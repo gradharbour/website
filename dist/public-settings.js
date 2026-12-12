@@ -114,7 +114,7 @@
     try {
       const data = new FormData(form);
       const response = await fetch('/api/signup', {
-        method: 'POST',
+        method: 'POST', signal: AbortSignal.timeout(30000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: data.get('email'), website: data.get('website'), consent: data.has('consent') }),
       });
@@ -123,7 +123,7 @@
       feedback.textContent = 'Thanks. Your email is on the early access list.';
       form.reset();
     } catch (error) {
-      feedback.textContent = error instanceof SyntaxError || error instanceof TypeError
+      feedback.textContent = error instanceof SyntaxError || error instanceof TypeError || error?.name === 'TimeoutError'
         ? 'Could not save your signup. Please try again.' : error.message;
     } finally {
       submit.disabled = false;

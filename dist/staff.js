@@ -601,4 +601,11 @@ candidateSearch.addEventListener('submit', (event) => {
 moreCandidates.addEventListener('click', () => {
   loadCandidates(true).catch((error) => tell(candidateFeedback, error.message, true));
 });
-init().catch((error) => tell(can.has('ops') ? candidateFeedback : byId('staff-loading'), error.message, true));
+init().catch((error) => {
+  const box = can.has('ops') ? candidateFeedback : byId('staff-loading');
+  tell(box, error.message, true);
+  // A failed first load (connection, timeout) gets a way back without hunting for the browser's reload.
+  const again = Object.assign(document.createElement('button'), { type: 'button', className: 'button secondary', textContent: 'Try again' });
+  again.addEventListener('click', () => location.reload());
+  box.append(' ', again);
+});

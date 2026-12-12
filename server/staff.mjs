@@ -139,7 +139,7 @@ async function listEnquiries(db, query) {
     AND (?6 = '' OR instr(lower(COALESCE(e.customer_name, '') || ' ' || COALESCE(e.reply_email, '') || ' ' || e.message), ?6) > 0)`;
   const filters = `${others} AND (?4 = 'all' OR (?4 = 'only' AND e.spam_status = 'spam') OR (?4 = 'hide' AND e.spam_status <> 'spam'))`;
   const params = [state, range.start, range.end, spam, form, search];
-  const [rows, counts, blocked] = await Promise.all([
+  const [rows, counts, blocked, held] = await Promise.all([
     all(stmt(db, `SELECT ${CRM_ENQUIRY_FIELDS}, ${CRM_FORM_KIND} AS form,
       (SELECT thread_id FROM booking_mail b WHERE b.enquiry_id = e.id AND b.kind = 'customer') AS replyThread
       FROM public_enquiries e WHERE ${filters} AND (?7 IS NULL OR e.created_at < ?7 OR (e.created_at = ?7 AND e.id > ?8))
@@ -151,6 +151,9 @@ async function listEnquiries(db, query) {
     // Bots and fake, throwaway or misspelled email addresses are refused, so only their daily counts exist.
     all(stmt(db, 'SELECT name, SUM(total) AS total FROM crm_daily_counts WHERE (? IS NULL OR day >= ?) AND (? IS NULL OR day <= ?) GROUP BY name',
       range.from, range.from, range.to, range.to)),
+    // Emails a daily limit or a failed send held back (crmCountHeld): saved forms whose email did not go.
+    all(stmt(db, 'SELECT name, SUM(total) AS total FROM mail_held_counts WHERE (? IS NULL OR day >= ?) AND (? IS NULL OR day <= ?) GROUP BY name',
+      range.from, range.from, range.to, range.to)),
   ]);
   const enquiries = rows.slice(0, ENQUIRY_PAGE_SIZE).map(({ leadJson, callJson, ...row }) => {
     const lead = leadJson ? JSON.parse(leadJson) : null;
@@ -161,7 +164,8 @@ async function listEnquiries(db, query) {
   });
   const last = enquiries.at(-1);
   return json({ enquiries, total: counts?.total || 0, waiting: counts?.waiting || 0, spam: counts?.spam || 0,
-    blocked: Object.fromEntries(blocked.map((row) => [row.name, row.total])), from: range.from, to: range.to,
+    blocked: Object.fromEntries(blocked.map((row) => [row.name, row.total])), held: Object.fromEntries(held.map((row) => [row.name, row.total])),
+    from: range.from, to: range.to,
     next: rows.length > ENQUIRY_PAGE_SIZE ? { before: last.createdAt, after: last.id } : null });
 }
 
@@ -325,7 +329,7 @@ async function staffSupport(db, query) {
     ORDER BY s.created_at DESC, s.id LIMIT ?3`, before, after, STAFF_SUPPORT_PAGE_SIZE + 1));
   const messages = rows.slice(0, STAFF_SUPPORT_PAGE_SIZE).map(message=>{
     if(message.reply) return message;
-    const complaint=/\b(?:refund|complaint|charged|chargeback|cancel my plan)\b/i.test(message.message);
+    const complaint=SUPPORT_REFUND_PATTERN.test(message.message);
     return {...message,reviewKind:complaint?'Complaint or billing decision':'Needs a founder reply',
       suggestedReply:complaint
         ? 'Thanks for telling us what happened. The GradHarbour team will review your request and follow up here with the next step.'

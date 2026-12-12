@@ -190,7 +190,13 @@ const savedDraft=await jsonCall('/api/application-service/draft',{method:'PUT',d
 assert((await jsonCall('/api/application-service/draft')).draft.profile.name==='Candidate Draft');
 assert.equal((await jsonCall('/api/application-service',{headers:owner})).permission,null);
 await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:'other tab'}},409);
-await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:savedDraft.updatedAt,roles:'QA Analyst'}});
+const editedDraft=await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:savedDraft.updatedAt,roles:'QA Analyst'}});
+// The customer can delete a saved draft; it is gone for them, a second delete is harmless, and saving starts afresh.
+assert.deepEqual(await jsonCall('/api/application-service/draft',{method:'DELETE'}),{deleted:true});
+assert.equal((await jsonCall('/api/application-service/draft')).draft,null);
+assert.deepEqual(await jsonCall('/api/application-service/draft',{method:'DELETE'}),{deleted:true});
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM onboarding_drafts').get().n,0);
+await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:editedDraft.updatedAt,roles:'QA Analyst'}});
 
 assert.equal((await jsonCall('/api/application-service')).permission,null);
 const tinyPdf=Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 >>\nstartxref\n29\n%%EOF\n');
@@ -221,6 +227,13 @@ const profile={mode:'active',consent:'gradharbour-delegated-v1',cvId:cv.id,revis
   skills:'Python',experience:'Testing graduate.',sponsorship:'no',authorised:'yes',mail:'each',availability:'Tuesday from 14:00 Dublin time.',availabilityReplies:true};
 await jsonCall('/api/application-service',{method:'PUT',data:{...profile,apply:false}},422);
 await jsonCall('/api/application-service',{method:'PUT',data:profile});
+// Akshay's QA, 10 Dec 2026: LinkedIn help is review-and-paste. The steps and the Profile card say we never sign in,
+// post, message or apply on LinkedIn.
+const linkedinCopy=await jsonCall('/api/application-service/linkedin-copy');
+assert(linkedinCopy.headline && linkedinCopy.about);
+assert.match(linkedinCopy.steps,/paste the headline/);
+assert.match(linkedinCopy.steps,/never signs in to your LinkedIn and never posts, messages or applies there/);
+assert.match(await readFile(new URL('../dist/dashboard.html',import.meta.url),'utf8'),/We never sign in to your LinkedIn, and never post, message or apply there for you\./);
 await tick();
 assert.equal(submitted,0);
 const first=await jsonCall('/api/application-service');
@@ -243,7 +256,18 @@ for (const value of ['false','','TRUE',undefined]) {
   await tick();
   assert.equal(submitted,0,'sent with GRADHARBOUR_SUBMISSIONS_ENABLED='+value);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM delegated_work WHERE state='submitted'").get().n,0);
+  // Akshay's QA, 10 Dec 2026: a row that waits only because sending is off goes to the back of the queue, so it is
+  // not picked first on every run ahead of newer matches.
+  assert(sql.prepare("SELECT MIN(next_at) AS n FROM delegated_work WHERE state='matched'").get().n>new Date().toISOString(),'waiting rows move back');
 }
+// The same when sending is paused from Operations (integration switch), with sending otherwise on.
+env.GRADHARBOUR_SUBMISSIONS_ENABLED='true';
+sql.exec("INSERT INTO service_control(key,value) VALUES ('integration:submission','paused')");
+sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='matched'");
+await tick();
+assert.equal(submitted,0,'nothing is sent while Operations has sending paused');
+assert(sql.prepare("SELECT MIN(next_at) AS n FROM delegated_work WHERE state='matched'").get().n>new Date().toISOString(),'paused rows move back');
+sql.exec("DELETE FROM service_control WHERE key='integration:submission'");
 env.GRADHARBOUR_SUBMISSIONS_ENABLED='true';
 sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='matched'");
 await tick();
@@ -492,10 +516,50 @@ assert.equal(publicRecords[0].state,'action');
 assert.equal(publicRecords[0].deliveryMethod,null);
 assert.match(publicRecords[0].actionUrl,/greenhouse/);
 assert(publicRecords[0].cvId);
+// Akshay's QA, 10 Dec 2026: two runs never overlap. While another run holds the lease, a second run answers 202 busy
+// and changes nothing; a lease left by a run that died expires after 12 minutes and the next run takes over.
+const runs=()=>sql.prepare("SELECT value FROM service_control WHERE key='last_run'").get().value;
+const beforeBusy=runs();
+sql.prepare("INSERT INTO service_control(key,value) VALUES ('lease',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(new Date(Date.now()+10*60000).toISOString()+'/other-run');
+assert.deepEqual(await jsonCall('/api/background/application-service',{...post,headers:{},secret:env.GRADHARBOUR_SERVICE_RUN_KEY},202),{busy:true});
+assert.equal(runs(),beforeBusy,'a busy run records nothing');
+assert.equal(sql.prepare("SELECT value FROM service_control WHERE key='lease'").get().value.endsWith('/other-run'),true,'the other run keeps its lease');
+sql.prepare("UPDATE service_control SET value=? WHERE key='lease'").run(new Date(Date.now()-60000).toISOString()+'/dead-run');
+await tick();
+assert.notEqual(runs(),beforeBusy,'an expired lease is taken over');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_control WHERE key='lease'").get().n,0,'the lease is released after the run');
+// A source that fails is named in the last run and in the engine health, not only "a source did not complete".
+pilotFeedFailed=true;
+await tick();
+const failedRun=JSON.parse(runs());
+assert.equal(failedRun.discovery,'partial');
+assert.deepEqual(failedRun.failedSources,['Greenhouse · Pilot Public Board']);
+const failedHealth=await (await request('/api/background/health',{headers:{},secret:env.GRADHARBOUR_HEALTH_KEY})).json();
+assert(failedHealth.issues.includes('Vacancy source(s) that did not complete on the last run: Greenhouse · Pilot Public Board.'),JSON.stringify(failedHealth.issues));
+pilotFeedFailed=false;
+await tick();
+assert.equal(JSON.parse(runs()).failedSources,undefined,'a clean run clears the names');
+// A missed run shows: when the last run is more than 45 minutes old, the engine health says so, and the next run clears it.
+const missed=JSON.parse(runs());
+sql.prepare("UPDATE service_control SET value=? WHERE key='last_run'").run(JSON.stringify({...missed,at:new Date(Date.now()-2*3600000).toISOString()}));
+const missedHealth=await (await request('/api/background/health',{headers:{},secret:env.GRADHARBOUR_HEALTH_KEY})).json();
+assert(missedHealth.issues.includes('No successful worker checkpoint in the last 45 minutes.'));
+await tick();
+const caughtUp=await (await request('/api/background/health',{headers:{},secret:env.GRADHARBOUR_HEALTH_KEY})).json();
+assert(!caughtUp.issues.includes('No successful worker checkpoint in the last 45 minutes.'));
 
 await jsonCall('/api/application-service/deletion',{...post,data:{confirm:true}},202);
 assert.equal((await jsonCall('/api/application-service')).permission.mode,'withdrawn');
-assert.equal((await request('/api/application-service/export')).status,200);
+const exported=await request('/api/application-service/export');
+assert.equal(exported.status,200);
+const exportText=await exported.text();
+const exportData=JSON.parse(exportText);
+// The copy covers every kind of record kept about the person, and never a sign-in secret or mailbox token.
+for (const key of ['account','profile','searchPreferences','permission','permissionEvents','cv','cvs','matches','decisionEvents','work',
+  'applications','applicationUpdates','jobMail','feedback','availabilityReplies','mailbox','services','deliverables','sessions','support',
+  'supportReplies','forms']) assert(key in exportData,'export has '+key);
+assert(exportData.matches.length>0 && exportData.work.length>0 && exportData.applications.length>0);
+assert.doesNotMatch(exportText,/encrypted_token|password_hash|token_hash|verifier/);
 await jsonCall('/api/staff/application-service/deletion',{...post,data:{candidateId:'candidate'}},403);
 // The customer also made an email account (password, a pending code, a wrong-password count, an email session) and has a
 // Google session. Deletion removes them all, so the person cannot sign in or show as having an account. Others stay.

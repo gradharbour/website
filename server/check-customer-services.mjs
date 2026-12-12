@@ -154,6 +154,11 @@ assert.equal(days.length, 14);
 const slot = days.find((day) => day.slots.length).slots[0].startsAt;
 await call('/api/sessions', { method: 'POST', data: { startsAt: '2027-01-02T10:00:00.000Z' }, headers: alice }, 422);
 const booked = await call('/api/sessions', { method: 'POST', data: { startsAt: slot, note: 'CV questions' }, headers: alice }, 201);
+// A retry of the same booking (lost response, double click) returns that session, not an error; one session is saved.
+assert.equal(booked.confirmation, 'email');
+const retriedSession = await call('/api/sessions', { method: 'POST', data: { startsAt: slot, note: 'CV questions' }, headers: alice }, 201);
+assert.deepEqual([retriedSession.id, retriedSession.startsAt, retriedSession.manage], [booked.id, slot, undefined]);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM intro_calls WHERE kind = 'session'").get().n, 1);
 await call('/api/sessions', { method: 'POST', data: { startsAt: days.find((day) => day.slots.length > 1).slots[1].startsAt }, headers: alice }, 409);
 await call('/api/sessions', { method: 'POST', data: { startsAt: slot }, headers: bob }, 409);
 await call('/api/intro-call', { method: 'POST', data: { name: 'Visitor', email: 'visitor@example.com', startsAt: slot, consent: true } }, 409);
@@ -163,6 +168,17 @@ const claim = await call('/api/booking-mail/claim', { method: 'POST', data: { ve
 const sessionMail = claim.messages.filter((item) => item.enquiryKind === 'follow-up');
 assert.deepEqual(sessionMail.map((item) => item.kind).sort(), ['customer', 'staff']);
 assert.ok(sessionMail.every((item) => item.startsAt === slot));
+assert.ok(sessionMail.every((item) => item.durationMin === 30));
+// At the booking-mail daily limit (30 pairs) nothing more is emailed, so the booking pages promise no email.
+const fill = sql.prepare("INSERT INTO booking_mail (id, enquiry_id, kind, created_at, enquiry_kind) VALUES (?, ?, 'staff', ?, 'intro-call')");
+const fillEnquiry = sql.prepare("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES (?, 'filler@example.com', 'Filler.', ?)");
+const filledAt = new Date().toISOString();
+for (let i = 0; i < 30; i++) { const id = crypto.randomUUID(); fillEnquiry.run(id, filledAt); fill.run(crypto.randomUUID(), id, filledAt); }
+assert.equal((await call('/api/intro-call/slots')).confirmation, 'none');
+assert.equal((await call('/api/sessions/slots', { headers: alice })).confirmation, 'none');
+sql.exec("DELETE FROM booking_mail WHERE enquiry_id IN (SELECT id FROM public_enquiries WHERE reply_email = 'filler@example.com')");
+sql.exec("DELETE FROM public_enquiries WHERE reply_email = 'filler@example.com'");
+assert.equal((await call('/api/intro-call/slots')).confirmation, 'email');
 const script = await readFile(new URL('../docs/booking-mail.gs', import.meta.url), 'utf8');
 assert.match(script, /mail\.enquiryKind === 'follow-up'/);
 console.log('Passed 1-on-1 sessions: signed-in only, offered times only, one open session, shared double-booking refusal and the existing booking mail queue.');

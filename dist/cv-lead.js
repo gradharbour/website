@@ -34,7 +34,7 @@
     const submit = form.querySelector('button[type=submit]');
     submit.disabled = true;
     try {
-      const response = await fetch('/api/cv-check-lead', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      const response = await fetch('/api/cv-check-lead', { signal: AbortSignal.timeout(30000), method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
         name, email, country: form.querySelector('input[name=country]:checked')?.value || 'IE', consent: true,
         marketingOptIn: form.elements.marketingOptIn.checked, score, fixes, website: form.elements.website.value,
         ...(window.ghFormExtras ? window.ghFormExtras() : {}),
@@ -45,7 +45,7 @@
       [...form.elements].forEach((element) => { if (element.type !== 'hidden') element.disabled = true; });
       done.hidden = false;
     } catch (failure) {
-      error.textContent = failure.message === 'Failed to fetch' ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
+      error.textContent = (failure instanceof TypeError || failure.name === 'TimeoutError') ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
       submit.disabled = false;
     }
   });
