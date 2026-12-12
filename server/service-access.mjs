@@ -92,10 +92,84 @@ function accessTaken(label, live) {
   fail(409, 'This customer already has ' + label + ' until ' + live.expiresOn + '. Change those dates instead.');
 }
 
+// ---------- Service emails ----------
+// The customer gets an email when a service is given, renewed, has its dates changed, ends or is removed, and when it
+// expires (accessScheduled, daily). Each email is a row in service_mail (kind 'access'), queued in the same batch as
+// the change and only if the change was written, then sent at once when a sender is set up (customer-links.mjs:
+// deliverWeekly, the gateway, Cloudflare or the company Gmail). A service that ends, by a date change or by expiry,
+// shares one row id, so it is told once. The team note is never in an email.
+const ACCESS_EXPIRY_DAYS = 2;
+
+function accessDayWords(day) {
+  return new Intl.DateTimeFormat('en-IE', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(day + 'T00:00:00Z'));
+}
+
+function accessEndedId(grantId, expiresOn) {
+  return 'access-' + grantId + '-ended-' + expiresOn;
+}
+
+// Queues one email, only when `written` (SQL that finds the changed row) is true at the end of the batch.
+function accessNotice(db, id, candidateId, at, payload, written, ...writtenArgs) {
+  return stmt(db, `INSERT OR IGNORE INTO service_mail (id, candidate_id, kind, next_at, payload_json)
+    SELECT ?, ?, 'access', ?, ? WHERE EXISTS (${written})`, id, candidateId, at, JSON.stringify(payload), ...writtenArgs);
+}
+
+// The customer's email for one service event: [subject, body], or null for another kind of mail.
+function serviceNoticeCopy(row, origin) {
+  const data = JSON.parse(row.payload_json || '{}');
+  const services = origin + '/dashboard#services';
+  // Set up or changed by the team on the customer's instruction (customer-setup.mjs).
+  const team = setupNoticeCopy(row, origin);
+  if (team) return team;
+  if (row.kind === 'service-mode') {
+    if (data.mode === 'active') return ['Your GradHarbour application service is on', 'You turned on the GradHarbour application service. '
+      + 'You approve each role and CV before we apply, and you can pause it at any time in your dashboard.\n\n' + origin + '/dashboard'];
+    if (data.mode === 'paused') return ['Your GradHarbour application service is paused', 'You paused the GradHarbour application service. '
+      + 'No new applications go out while it is paused. Turn it back on in your dashboard when you are ready.\n\n' + origin + '/dashboard'];
+    return ['Your GradHarbour application service is off', 'You withdrew your application permission. We have stopped all applications for you. '
+      + 'If this was a mistake, reply to this email or turn it back on in your dashboard.\n\n' + origin + '/dashboard'];
+  }
+  if (row.kind !== 'access') return null;
+  const label = SERVICE_ACCESS.get(data.service) || data.service;
+  const span = 'from ' + accessDayWords(data.purchasedOn) + ' to ' + accessDayWords(data.expiresOn) + '.';
+  const end = 'Access runs to the end of that day. See your services: ' + services;
+  if (data.event === 'given') return ['Your GradHarbour service is on: ' + label, label + ' is now on for your GradHarbour account, ' + span + '\n\n' + end];
+  if (data.event === 'renewed') return ['Your GradHarbour service is on again: ' + label, label + ' is on again for your GradHarbour account. It runs ' + span + '\n\n' + end];
+  if (data.event === 'changed') return ['Your GradHarbour service dates changed: ' + label, label + ' now runs ' + span + '\n\n' + end];
+  if (data.event === 'removed') return ['Your GradHarbour service has ended: ' + label, label + ' was turned off for your GradHarbour account today. '
+    + 'If you think this is a mistake, reply to this email.\n\nSee your services: ' + services];
+  return ['Your GradHarbour service has ended: ' + label, label + ' ended on ' + accessDayWords(data.expiresOn) + '. To keep it going, reply to this email.'
+    + '\n\nSee your services: ' + services];
+}
+
+// Sends a queued service email now when a sender is set up. A staff change never fails because of email: a failure
+// stays queued and is tried again by the daily run.
+async function accessSendNow(env, origin, id) {
+  if (!id) return;
+  try { await deliverWeekly(env, origin, id); } catch (error) { console.error('Service email not sent:', error?.name || 'Error'); }
+}
+
+// Daily (wrangler.jsonc triggers): an email for each service that ended in the last two days and was not removed,
+// given again or already told, then send what is queued.
+async function accessScheduled(env) {
+  const db = env.DB;
+  const today = todayInDublin();
+  await run(stmt(db, `INSERT OR IGNORE INTO service_mail (id, candidate_id, kind, next_at, payload_json)
+    SELECT 'access-' || x.id || '-ended-' || x.expires_on, x.candidate_id, 'access', ?1,
+      json_object('event', 'expired', 'service', x.service, 'purchasedOn', x.purchased_on, 'expiresOn', x.expires_on)
+    FROM customer_services x WHERE x.removed_at IS NULL AND x.expires_on < ?2 AND x.expires_on >= ?3
+      AND NOT EXISTS (SELECT 1 FROM customer_services o WHERE o.candidate_id = x.candidate_id AND o.service = x.service
+        AND o.removed_at IS NULL AND o.expires_on >= ?2)
+    LIMIT 500`, now(), today, accessAddDays(today, -ACCESS_EXPIRY_DAYS)));
+  const origin = String(env.GRADHARBOUR_ACCOUNT_ORIGIN || 'https://gradharbour.com').replace(/\/$/, '');
+  console.log('Service emails:', JSON.stringify(await deliverWeekly(env, origin)));
+}
+
 // Give a service. One live purchase per service: two at once would show the customer two end dates. The check is in the
 // insert itself, so two clicks at the same moment still make one row. A past purchase that has already ended can be
 // recorded at any time.
-async function grantServiceAccess(request, db, user, candidateId) {
+async function grantServiceAccess(request, env, origin, user, candidateId) {
+  const db = env.DB;
   const input = await readJson(request, 2048);
   const service = field(input.service, 'Service', 40, true);
   if (!SERVICE_ACCESS.has(service)) fail(422, 'Choose a listed service.');
@@ -115,16 +189,21 @@ async function grantServiceAccess(request, db, user, candidateId) {
         WHERE candidate_id = ?2 AND service = ?3 AND removed_at IS NULL AND expires_on >= ?9)`,
     id, candidateId, service, purchasedOn, expiresOn, note, user.email, at, today),
     auditStaff(db, user, 'Gave ' + label + ' access (bought ' + purchasedOn + ', expires ' + expiresOn + ')', candidateId, at, true),
+    // A past purchase recorded after it ended is history, not a change the customer needs to hear about.
+    ...(expiresOn >= today ? [accessNotice(db, 'access-' + id + '-given', candidateId, at, { event: 'given', service, purchasedOn, expiresOn },
+      'SELECT 1 FROM customer_services WHERE id = ?', id)] : []),
   ]);
   if (!await stmt(db, 'SELECT 1 FROM customer_services WHERE id = ?', id).first()) {
     accessTaken(label, await liveAccess(db, candidateId, service, today) || { expiresOn });
   }
+  if (expiresOn >= today) await accessSendNow(env, origin, 'access-' + id + '-given');
   return json({ services: await serviceAccessFor(db, candidateId, { staff: true }) }, 201);
 }
 
 // Change the dates or the note. Moving an expired purchase's expiry date forward renews it, as long as no other
 // purchase of the same service is live. Only a real change writes a row and an audit entry.
-async function changeServiceAccess(request, db, user, candidateId, grantId) {
+async function changeServiceAccess(request, env, origin, user, candidateId, grantId) {
+  const db = env.DB;
   const input = await readJson(request, 2048);
   const row = await accessRecord(db, candidateId, grantId);
   if (row.removedAt) fail(409, 'This access was removed. Give the service again instead.');
@@ -137,6 +216,13 @@ async function changeServiceAccess(request, db, user, candidateId, grantId) {
     if (live) accessTaken(label, live);
   }
   const at = now();
+  // What the customer hears: on again (an ended purchase moved forward), ended (moved into the past), new dates, or
+  // nothing (a note, or a correction to a purchase that had already ended).
+  const wasLive = row.expiresOn >= today;
+  const isLive = expiresOn >= today;
+  const datesChanged = row.purchasedOn !== purchasedOn || row.expiresOn !== expiresOn;
+  const event = !datesChanged ? null : isLive ? (wasLive ? 'changed' : 'renewed') : wasLive ? 'ended' : null;
+  const noticeId = !event ? null : event === 'ended' ? accessEndedId(grantId, expiresOn) : 'access-' + grantId + '-' + event + '-' + at;
   await batch(db, [
     stmt(db, `UPDATE customer_services SET purchased_on = ?1, expires_on = ?2, note = ?3, updated_by = ?4, updated_at = ?5
       WHERE id = ?6 AND candidate_id = ?7 AND removed_at IS NULL AND (purchased_on <> ?1 OR expires_on <> ?2 OR note <> ?3)
@@ -144,20 +230,29 @@ async function changeServiceAccess(request, db, user, candidateId, grantId) {
           AND o.id <> ?6 AND o.removed_at IS NULL AND o.expires_on >= ?8))`,
     purchasedOn, expiresOn, note, user.email, at, grantId, candidateId, today),
     auditStaff(db, user, 'Changed ' + label + ' access (bought ' + purchasedOn + ', expires ' + expiresOn + ')', candidateId, at, true),
+    ...(event ? [accessNotice(db, noticeId, candidateId, at, { event, service: row.service, purchasedOn, expiresOn },
+      'SELECT 1 FROM customer_services WHERE id = ? AND updated_at = ? AND expires_on = ?', grantId, at, expiresOn)] : []),
   ]);
+  await accessSendNow(env, origin, noticeId);
   return json({ services: await serviceAccessFor(db, candidateId, { staff: true }) });
 }
 
 // Remove access now. The record stays, marked removed, with who did it and when.
-async function removeServiceAccess(db, user, candidateId, grantId) {
+async function removeServiceAccess(env, origin, user, candidateId, grantId) {
+  const db = env.DB;
   const row = await accessRecord(db, candidateId, grantId);
   if (row.removedAt) fail(409, 'This access was already removed.');
   const at = now();
+  // Removing a purchase that had already ended takes nothing away from the customer: no email.
+  const noticeId = row.expiresOn >= todayInDublin() ? 'access-' + grantId + '-removed' : null;
   await batch(db, [
     stmt(db, `UPDATE customer_services SET removed_by = ?1, removed_at = ?2, updated_by = ?1, updated_at = ?2
       WHERE id = ?3 AND candidate_id = ?4 AND removed_at IS NULL`, user.email, at, grantId, candidateId),
     auditStaff(db, user, 'Removed ' + (SERVICE_ACCESS.get(row.service) || row.service) + ' access', candidateId, at, true),
+    ...(noticeId ? [accessNotice(db, noticeId, candidateId, at, { event: 'removed', service: row.service, purchasedOn: row.purchasedOn, expiresOn: row.expiresOn },
+      'SELECT 1 FROM customer_services WHERE id = ? AND removed_at = ?', grantId, at)] : []),
   ]);
+  await accessSendNow(env, origin, noticeId);
   return json({ services: await serviceAccessFor(db, candidateId, { staff: true }) });
 }
 
@@ -222,11 +317,11 @@ async function staffAccessRoute(request, env, url, user) {
   if (!await candidateExists(env.DB, id)) fail(404, 'This customer was not found.');
   if (!match[2]) {
     if (method === 'GET') return json({ services: await serviceAccessFor(env.DB, id, { staff: true }), catalogue: serviceAccessList() });
-    if (method === 'POST') return grantServiceAccess(request, env.DB, user, id);
+    if (method === 'POST') return grantServiceAccess(request, env, url.origin, user, id);
     fail(405, 'Use GET or POST for a customer’s services.');
   }
   const grantId = decodePath(match[2]);
-  if (method === 'PATCH') return changeServiceAccess(request, env.DB, user, id, grantId);
-  if (method === 'DELETE') return removeServiceAccess(env.DB, user, id, grantId);
+  if (method === 'PATCH') return changeServiceAccess(request, env, url.origin, user, id, grantId);
+  if (method === 'DELETE') return removeServiceAccess(env, url.origin, user, id, grantId);
   fail(405, 'Use PATCH to change or DELETE to remove this service.');
 }

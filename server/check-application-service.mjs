@@ -258,8 +258,10 @@ assert.equal(downloaded.status,200);
 assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),Buffer.from(payload.cv.base64,'base64'));
 assert.equal((await request('/api/cv/'+successful.cvId,{headers:owner})).status,404);
 assert.equal((await request('/api/application-service/'+successful.id+'/cover')).status,200);
-assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).email.accepted,4);
+// Five: the four service emails and the email that the customer turned the application service on.
+assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).email.accepted,5);
 assert([...mail.values()].some(entry=>entry.subject==='Welcome to GradHarbour'));
+assert.equal([...mail.values()].filter(entry=>entry.subject==='Your GradHarbour application service is on').length,1);
 assert([...mail.values()].some(entry=>entry.subject.includes('QA Analyst') && entry.body.includes(successful.cvId)));
 assert.equal(sql.prepare('SELECT status FROM applications').get().status,'interview');
 assert.equal((await jsonCall('/api/application-service/draft')).draft,null);
@@ -388,6 +390,12 @@ assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).
 const agentKey=(await jsonCall('/api/staff/agents',{...post,headers:owner,data:{name:'desk-1'}},201)).key;
 const agentPost=(path,data,status=200)=>jsonCall(path,{...post,headers:{},secret:agentKey,data},status);
 const agentPerson={candidateId:'candidate',email:'candidate@example.com'};
+// Agents work only while a paid service covers the work (docs/AGENT-LINK.md, rule 8): no service, no lease.
+assert.match((await agentPost('/api/agent/leases',{...agentPerson,stage:'find'},409)).error,/no live paid service/);
+const irishToday=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Dublin'}).format(new Date());
+await jsonCall('/api/staff/candidates/candidate/services',{...post,headers:owner,data:{service:'application-support',purchasedOn:irishToday,expiresOn:'2099-12-31'}},422);
+await jsonCall('/api/staff/candidates/candidate/services',{...post,headers:owner,data:{service:'application-support',purchasedOn:irishToday,
+  expiresOn:new Date(Date.parse(irishToday+'T00:00:00Z')+90*86400000).toISOString().slice(0,10)}},201);
 for (const stage of ['find','tailor','apply']) await agentPost('/api/agent/leases',{...agentPerson,stage});
 const agentJob='https://careers.example.com/jobs/agent-42?utm_source=board';
 const agentKeyHex=index=>index.toString(16).padStart(32,'0');
