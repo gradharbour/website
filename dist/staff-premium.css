@@ -579,3 +579,11 @@ body.staff-page .cd-app-time time { color: var(--d-ink-2); white-space: nowrap; 
 @media (prefers-reduced-motion: reduce) {
   body.staff-page :is(.cd-meter > span, .cd-kpi, .cd-card, .cd-today summary::after) { transition: none; }
 }
+
+/* Customer set-up by the team (staff-setup.js): tick boxes sit beside their sentence, as in the customer's Profile,
+   and a button that cannot be used now looks it. */
+body.staff-page #setup-service label:has(> input[type="checkbox"]) { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; font-weight: 500; line-height: 1.45; cursor: pointer; }
+body.staff-page #setup-service label:has(> input[type="checkbox"]) > input { margin-top: 3px; flex: none; }
+body.staff-page #setup-service fieldset { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
+body.staff-page #setup-service legend { font-weight: 650; margin-bottom: 6px; }
+body.staff-page :is(#setup-service, #setup-new) .button:disabled { opacity: .45; cursor: not-allowed; }

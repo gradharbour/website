@@ -47,4 +47,30 @@ jobs:
           node server/check-google-first-login.mjs
           node server/check-customer-tracking.mjs
           node server/check-service-access.mjs
+          node server/check-cv-pdf.mjs
           node server/check-customer-file.mjs
+          node server/check-workflow.mjs
+          node server/check-knowledge.mjs
+          node server/check-canvas.mjs
+          node server/check-automations.mjs
+          node server/check-service-emails.mjs
+          node server/check-apply-desk-data.mjs
+          node server/check-customer-setup.mjs
+
+  apply-desk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: apply-desk
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Apply Desk tests
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pytest -q tests

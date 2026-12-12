@@ -76,7 +76,8 @@ async function serviceAccount(request, env, user) {
     const pilot=controlledPilot(env);
     const pilotMember=pilot?.candidate===user.email;
     return json({pilotMember,runnerRecent:Boolean(run?.at && Date.parse(run.at)>Date.now()-60*60000),discovery:run?.discovery || null,
-      permission: previous ? { mode: previous.mode, revision: previous.revision, cvId: previous.cv_id, profile: JSON.parse(previous.profile_json), updatedAt: previous.updated_at } : null,
+      permission: previous ? { mode: previous.mode, revision: previous.revision, cvId: previous.cv_id, profile: JSON.parse(previous.profile_json), updatedAt: previous.updated_at,
+        setBy: await setupSetBy(db, user.id, previous.revision) } : null,
       cv, submissionsEnabled:controlledPilotMode(env)?pilotMember && env.GRADHARBOUR_PILOT_DELIVERY_ENABLED==='true':env.GRADHARBOUR_SUBMISSIONS_ENABLED==='true', connected: controlledPilotMode(env) ? pilotMember : Boolean(env.GRADHARBOUR_SERVICE_GATEWAY && env.GRADHARBOUR_SERVICE_GATEWAY_KEY && env.GRADHARBOUR_SERVICE_RUN_KEY),
       deletion: Boolean(await stmt(db, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', user.id).first()),
       work: work.map(row => ({ id:row.id, ...JSON.parse(row.vacancy_json), state:row.state, reason:row.reason, actionUrl:row.action_url,
@@ -93,14 +94,22 @@ async function serviceAccount(request, env, user) {
     data.confirmed !== true || data.apply !== true || data.tailor !== true)) fail(422, 'Upload your CV, confirm your facts and grant both permissions.');
   const profile = data.mode === 'active' ? serviceProfile(data) : JSON.parse(previous?.profile_json || '{}');
   const at = now();
+  // The customer's email when the service goes on, is paused or is withdrawn (service-access.mjs). A first save while
+  // paused, or a save that keeps the mode, is not a change.
+  const modeChanged = previous ? previous.mode !== data.mode : data.mode === 'active';
+  const modeNotice = modeChanged ? 'mode-' + user.id + '-' + data.mode + '-' + at : null;
   const [,_updated] = await batch(db, [
     ensureCandidate(db, user),
     stmt(db, "INSERT INTO application_permissions(candidate_id,mode,revision,cv_id,profile_json,updated_at) VALUES (?,?,1,?,?,?) " +
       "ON CONFLICT(candidate_id) DO UPDATE SET mode=excluded.mode,revision=application_permissions.revision+1,cv_id=excluded.cv_id,profile_json=excluded.profile_json,updated_at=excluded.updated_at WHERE application_permissions.revision=? RETURNING revision",
       user.id, data.mode, data.mode === 'active' ? cv.id : previous?.cv_id || '', JSON.stringify(profile), at, data.revision),
     stmt(db, 'INSERT OR IGNORE INTO application_permission_events SELECT candidate_id, revision, mode, updated_at FROM application_permissions WHERE candidate_id=? AND updated_at=?', user.id, at),
+    ...(modeNotice ? [stmt(db, `INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at,payload_json) SELECT ?,?,'service-mode',?,?
+      WHERE EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id=? AND updated_at=? AND mode=?)`,
+      modeNotice, user.id, at, JSON.stringify({ mode: data.mode }), user.id, at, data.mode)] : []),
   ]);
   if (!_updated.results?.length) fail(409, 'Reload the page and try again.');
+  await accessSendNow(env, new URL(request.url).origin, modeNotice);
   if (data.mode==='active') await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=? AND updated_at<=?',user.id,at));
   return json({ mode: data.mode, revision: _updated.results[0].revision });
 }
