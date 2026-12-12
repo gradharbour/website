@@ -12,6 +12,7 @@
 <script type="module" src="application-operations.js"></script>
 <script type="module" src="staff-services.js"></script>
 <script type="module" src="/staff-file.js"></script>
+<script type="module" src="staff-customers.js"></script>
 <script type="module" src="staff-setup.js"></script>
 <script type="module" src="staff-command.js"></script>
 <script type="module" src="/staff-views.js"></script>
@@ -79,16 +80,27 @@
 <section class="f-cc s-pipeline" id="pipeline-root" aria-label="Application pipeline"></section>
 </div>
 <div class="s-view" id="customers" data-need="ops" hidden>
-<section class="portal-panel" id="customer-progress" data-need="ops" hidden>
-  <h2>Customer progress</h2><p>Every customer at a glance: their LinkedIn, the service, jobs applied, CV scores and what needs doing. Open a name for the full record.</p>
-  <button class="button secondary" id="refresh-progress" type="button">Refresh progress</button>
+<section class="portal-panel cd" id="customer-progress" data-need="ops" hidden aria-labelledby="customer-progress-title">
+  <div class="cd-head"><div><h2 id="customer-progress-title">Customers</h2><p>Every customer's progress, plan, CVs and applications. Press a customer to manage them.</p></div>
+    <button class="button secondary" id="refresh-progress" type="button">Refresh</button></div>
   <p id="progress-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <h3>Today</h3><ul id="founder-actions" class="portal-list" data-compact="5"></ul>
-  <h3>Customers</h3>
-  <div class="gh-table-scroll"><table class="gh-founder-table gh-customer-table">
+  <div class="cd-kpis" id="cd-kpis" role="group" aria-label="Customer totals"></div>
+  <details class="cd-today" open><summary><h3>Today</h3><span class="cd-today-count" id="cd-today-count"></span></summary>
+    <ul id="founder-actions" class="cd-today-list"></ul></details>
+  <form class="cd-tools" id="cd-tools" role="search" aria-label="Find and sort customers">
+    <label class="cd-search">Search<input type="search" id="cd-search" maxlength="120" autocomplete="off"></label>
+    <div class="cd-seg" id="cd-show" role="group" aria-label="Show"></div>
+    <label>Service<select id="cd-service"><option value="">Any service</option></select></label>
+    <label>Auto-apply<select id="cd-mode"><option value="">Any</option><option value="active">On</option><option value="paused">Paused</option><option value="withdrawn">Withdrawn</option><option value="off">Off</option></select></label>
+    <label>Sort<select id="cd-sort"></select></label>
+    <div class="cd-seg cd-view" role="group" aria-label="View"><button type="button" id="cd-view-cards" aria-pressed="true">Cards</button><button type="button" id="cd-view-table" aria-pressed="false">Table</button></div>
+  </form>
+  <p class="cd-count"><span id="cd-count" aria-live="polite"></span> <button class="gh-link-button" id="cd-clear" type="button" hidden>Clear filters</button></p>
+  <div id="cd-cards-box"><div class="cd-groups" id="cd-cards"></div></div>
+  <div id="cd-table-box" hidden><div class="gh-table-scroll"><table class="gh-founder-table gh-customer-table">
     <thead><tr><th scope="col">Customer</th><th scope="col">LinkedIn</th><th scope="col">Services</th><th scope="col">This week</th><th scope="col">All time</th>
       <th scope="col">CV score</th><th scope="col">Last update</th><th scope="col">Needs</th></tr></thead>
-    <tbody id="founder-customers" data-compact="8"></tbody></table></div>
+    <tbody id="founder-customers" data-compact="8"></tbody></table></div></div>
 </section>
 <section class="portal-panel s-paid-panel" id="service-access" data-need="ops" hidden aria-labelledby="service-access-title">
   <h2 id="service-access-title">Service access</h2><p>Every paid service with its purchase and expiry dates, the soonest to end first. Open a name to give, change or remove access.</p>

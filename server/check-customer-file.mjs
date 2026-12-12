@@ -154,9 +154,9 @@ const seed = (person, tag) => {
   sql.prepare(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, cv_version_id, submitted_on, cover_letter)
     VALUES (?, ?, 'submitted', '', ?, ?, ?, ?, ?, 1)`).run(tag + '-a1', tag + '-m1', 'https://proof.example/' + tag, at(-44), at(-44), tag + '-v1', at(-44).slice(0, 10));
   sql.prepare('INSERT INTO support_messages (id, candidate_id, message, created_at) VALUES (?, ?, ?, ?)').run(tag + '-s1', person, tag + ' needs help with the CV', at(-43));
-  sql.prepare(`INSERT INTO funnel_leads (id, name, email, country, visa_type, target_role, blocker, recommended_service, status, source, score, created_at, updated_at, consent_version)
-    VALUES (?, ?, ?, 'IE', 'stamp-1g', ?, 'no_replies', 'application-support', 'new', 'fit-check', 72, ?, ?, 'v1')`)
-    .run(tag + '-lead', tag, tag.toLowerCase() + '@example.com', tag + ' Analyst', at(-60), at(-60));
+  sql.prepare(`INSERT INTO funnel_leads (id, name, email, country, visa_type, target_role, blocker, recommended_service, status, source, score, created_at, updated_at, consent_version, phone)
+    VALUES (?, ?, ?, 'IE', 'stamp-1g', ?, 'no_replies', 'application-support', 'new', 'fit-check', 72, ?, ?, 'v1', ?)`)
+    .run(tag + '-lead', tag, tag.toLowerCase() + '@example.com', tag + ' Analyst', at(-60), at(-60), tag === 'Alice' ? '+353 87 111 1111' : '+353 87 222 2222');
   sql.prepare("INSERT INTO service_mail (id, candidate_id, kind, next_at, sent_at, attempts) VALUES (?, ?, 'welcome', ?, ?, 1)").run(tag + '-mail', person, at(-42), at(-42));
   sql.prepare("INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at) VALUES (?, ?, 'application-support', '2026-12-01', '2027-03-01', 'owner@example.com', ?, 'owner@example.com', ?)")
     .run(tag + '-svc', person, at(-41), at(-41));
@@ -168,6 +168,8 @@ const path = (id, part) => '/api/staff/candidates/' + encodeURIComponent(id) + '
 const { file } = await staff(path(alice, 'file'), ownerCookie);
 assert.equal(file.customer.email, 'alice@example.com');
 assert.equal(file.customer.name, 'Alice Person');
+// The phone (WhatsApp) number the person gave on a form or a booking, newest first, never another customer's.
+assert.deepEqual([file.customer.phone, file.customer.phoneFrom], ['+353 87 111 1111', 'fit check']);
 assert.deepEqual(file.account.methods, ['password']);
 assert.ok(file.account.password.changedAt > file.account.password.setAt);
 assert.equal(file.account.sessions.length, 1);

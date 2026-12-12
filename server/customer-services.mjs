@@ -274,10 +274,12 @@ function weeklyReportPage(summary, name) {
 }
 
 // Founder view across customers: who is behind and what needs doing today.
-async function founderProgress(db) {
+// team: emails of owners and teammates. Their own accounts (made at a Google sign-in) are marked team, so the Customers
+// dashboard can leave them out of its counts.
+async function founderProgress(db, team = new Set()) {
   const today = todayInDublin();
   const weekStart = new Date(Date.parse(today + 'T00:00:00Z') - ((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7) * 86400000).toISOString();
-  const customers = await all(stmt(db, `SELECT c.id, c.email, p.name, s.weekly_goal AS weeklyGoal, s.permission_type AS permissionType, s.permission_end AS permissionEnd,
+  const customers = await all(stmt(db, `SELECT c.id, c.email, c.created_at AS joinedAt, p.name, s.weekly_goal AS weeklyGoal, s.permission_type AS permissionType, s.permission_end AS permissionEnd,
       ap.mode AS serviceMode, l.linkedin_url AS linkedinSaved, l.updated_at AS linkedinSavedAt, json_extract(ap.profile_json, '$.linkedin') AS linkedinGiven,
       (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id) AS appliedTotal,
       (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id AND a.status = 'interview') AS interviews,
@@ -303,7 +305,7 @@ async function founderProgress(db) {
     if (row.weeklyGoal && row.appliedThisWeek < row.weeklyGoal) behind.push('Below weekly goal (' + row.appliedThisWeek + ' of ' + row.weeklyGoal + ')');
     if (row.pendingReview) behind.push(row.pendingReview + ' job' + (row.pendingReview === 1 ? '' : 's') + ' waiting for the customer');
     if (daysLeft !== null && daysLeft <= 60) behind.push('Permission ends in ' + daysLeft + ' days (self-declared)');
-    return { ...row, daysLeft, behind };
+    return { ...row, daysLeft, behind, team: team.has(row.email) };
   });
   const dayStart = dublinToUtc(today, 0, 0).toISOString();
   const dayEnd = dublinToUtc(today, 23, 59).toISOString();
@@ -323,7 +325,7 @@ async function founderProgress(db) {
       + (item.daysLeft === 0 ? ' ends today' : ' ends in ' + item.daysLeft + ' day' + (item.daysLeft === 1 ? '' : 's')))),
     ...(leads.total ? ['Contact ' + leads.total + ' new fit check lead' + (leads.total === 1 ? '' : 's')] : []),
   ];
-  return json({ today, customers: rows, behind: rows.filter((row) => row.behind.length).length, actions });
+  return json({ today, customers: rows, behind: rows.filter((row) => !row.team && row.behind.length).length, actions });
 }
 
 // Founder command centre: totals, the application pipeline across customers, this week's bookings and the weekly mail run.
@@ -404,7 +406,7 @@ async function customerServicesRoute(request, env, url, user) {
 async function staffServicesRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
-  if (pathname === '/api/staff/progress' && method === 'GET') return founderProgress(env.DB);
+  if (pathname === '/api/staff/progress' && method === 'GET') return founderProgress(env.DB, new Set((await crmTeam(env)).map((person) => person.email)));
   if (pathname === '/api/staff/overview' && method === 'GET') return founderOverview(env.DB);
   const match = pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/(progress|deliverables|weekly)$/);
   if (!match) return null;
