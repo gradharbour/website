@@ -37,6 +37,8 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/contact\/[^/]+\/spam$/.test(pathname) || ['/api/staff/crm/person', '/api/staff/crm/templates'].includes(pathname)) return 'bookings';
   if (pathname === '/api/staff/crm/settings') return 'settings';
   if (pathname === '/api/staff/crm/export') return 'export';
+  // Contacts (crm-records.mjs): the owner and admins; removing a person, company or deal is for owners.
+  if (/^\/api\/staff\/crm\/(people|companies|deals)\/[^/]+$/.test(pathname) && method === 'DELETE') return 'delete';
   if (pathname === '/api/staff/tasks' || pathname.startsWith('/api/staff/tasks/')) return method === 'DELETE' ? 'delete' : 'tasks';
   if (pathname === '/api/staff/projects' || pathname.startsWith('/api/staff/projects/')) return method === 'DELETE' ? 'delete' : 'tasks-all';
   if (/^\/api\/staff\/application-updates\/[^/]+$/.test(pathname)) return 'delete';

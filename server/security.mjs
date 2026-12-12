@@ -37,7 +37,7 @@ const SECURITY_HEADERS = {
 const SECURITY_FORMS = new Set(['/api/signup', '/api/contact', '/api/book', '/api/fit-check', '/api/cv-check-lead',
   '/api/funnel-event', '/api/intro-call', '/api/intro-call/manage']);
 // These routes check their own service keys and are called by GradHarbour's own scripts and agents.
-const SECURITY_SERVICE_ROUTES = /^\/api\/(?:agent|booking-mail|background|bridge)\//;
+const SECURITY_SERVICE_ROUTES = /^\/api\/(?:agent|booking-mail|background|bridge|feed)\//;
 
 function securityText(status, message, headers = {}) {
   return new Response(message, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...headers } });

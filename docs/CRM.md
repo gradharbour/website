@@ -13,6 +13,7 @@ The menu on the left opens with names or folds to icons; the choice is kept on e
 | Today | Numbers for the day, today's actions, who is behind, recent activity and bookings | Yes | Yes | No |
 | Pipeline | Applications across customers, with the CV each one used and its score | Yes | Yes | No |
 | Customers | Customer progress with LinkedIn links, service access (owners give and remove paid services), the customer panel (jobs, CVs and scores, employer emails, weekly update) and candidate records | Yes | Yes | No |
+| Contacts | Everyone GradHarbour knows in segments, companies, deals, imports and the scraper feed | Yes | Yes | No |
 | Messages | Every website form, the person sheet, reply templates; the support inbox for owners and admins | Yes | Yes | Yes |
 | Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
 | Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No |
@@ -184,3 +185,37 @@ Owners give each customer access to the services they paid for, with the purchas
 - **What the customer sees.** My services, Your services: each active service with the purchase date, the expiry date, the days left and a bar. In the last 14 days it says so and links to Contact. Past services are folded underneath. Customers never see the team note or who gave the access.
 
 Migration `0025_service_access` adds `customer_services`. Code: `server/service-access.mjs`, with screens in `dist/staff-access.js`, `dist/staff-services.js` and `dist/customer-services.js`. `node server/check-service-access.mjs` tests the roles, the rules, the lists and the activity log.
+
+## Contacts
+
+Contacts is the database of everyone GradHarbour knows: graduates, customers, employer contacts and partners. It keeps one record per email address, so nobody appears twice, and puts each person in exactly one segment. Owners and admins use it; only owners erase people or remove companies and deals.
+
+- **Segments.** Customers (at least one live paid service), Past customers (every paid service has ended or been removed), Employers and partners, Prospects, Leads and Other, checked in that order. Customers and past customers come only from the paid services an owner gives in the customer panel, so nobody can be typed into those two. Each segment shows its count; Everyone shows all of them.
+- **Where people come from.** Website forms (fit checks, CV checks, contact messages, intro calls and 1-on-1 sessions) and new customer accounts arrive on their own each time the list opens, at most every 20 seconds. A new email becomes a person; a known person gets blank fields filled, their stage moved forward (never back) and their latest source. Spam messages are left out. The team can also add people by hand, import a CSV or connect the scraper feed.
+- **People.** Search, filter by owner, stage, source and tag, and sort by latest activity, name or newest. **Needs review** lists people from forms, imports and the feed who share a phone number, or a full name and company, with someone already in Contacts. **Do not contact** lists people the team must not email or call. **Save this view** keeps the current filters as a list the whole team sees. Tick people to change many at once: owner, stage, type, lead status, tags or do not contact.
+- **A person.** The sheet holds the details (each form box has a label only), the person's deals and paid services, a timeline with every form, call, email, note, stage change and edit, and buttons for Gmail, WhatsApp and LinkedIn. **Log a note, call or email** adds to the timeline; only the writer or the primary owner removes an entry. Two people editing at once cannot overwrite each other: the second save is refused and the sheet reloads.
+- **Duplicates and merging.** The sheet suggests people with the same phone number, full name or LinkedIn page, or finds one by email. A merge keeps the open record, fills its blank fields from the other, and moves the other's timeline and deals across. The other email keeps pointing to the kept person.
+- **Companies and deals.** A company groups its people and deals, with type, industry, size, city and owner. Deals sit on a board (New, Qualified, Proposal sent, Won and Lost) with an amount in euro and a close date; drag a card to change its stage. Won and lost deals stay on the board for 180 days.
+- **Consent.** Each person carries a marketing consent: none, agreed to marketing emails (with where they agreed), customer (service emails only) or legitimate interest (business contacts). Feed people start with no consent. An import starts with none unless the team picks one; pick it only when you can show where they agreed.
+- **Erase.** An owner can erase a person who asks to be forgotten. Their record, timeline and website forms go, and a one-way hash of their email is kept so an import or the feed never brings them back. Customers are deleted from Customers, which erases their Contacts record too.
+- **Export.** The Excel, CSV and Google Sheet exports add People, Companies and Deals sheets.
+
+### Importing a CSV
+
+Imports, **Import a CSV**: a file of up to 5 MB and 20,000 people, with a header row and one person per row. Contacts guesses which column is which (email, names, phone, job title, company, domain, website, LinkedIn, city, tags and email status) and shows the first five rows before anything is saved. Choose the type, the stage, where the list came from and the marketing consent. Rows are sent in parts of 500.
+
+Known emails only get their blank fields filled: nothing the team typed is overwritten. Rows without a valid email, and erased people, are left out and listed. **Past imports** shows each import with its counts. **Undo** removes the people and companies it added, except people the team has since worked on or who came back through the website.
+
+### Connecting the scraper feed
+
+A GradHarbour scraper can send prospects straight to Contacts.
+
+1. Make a random key of 32 or more characters and store it as the Worker secret `GRADHARBOUR_FEED_KEY` (`npx wrangler secret put GRADHARBOUR_FEED_KEY`). Without it the feed is off and its address answers 404.
+2. The scraper sends `POST https://gradharbour.com/api/feed/people` with the header `Authorization: Bearer <the key>` and a JSON body: `{ "source": "Where the list came from", "kind": "employer", "people": [ { "email": "…", "firstName": "…", "lastName": "…", "jobTitle": "…", "company": "…", "domain": "…", "linkedinUrl": "…", "city": "…", "tags": ["…"], "emailStatus": "valid" } ] }`. Only `email` is required. `kind` is `graduate`, `employer` (the default), `partner` or `other`.
+3. Each call takes 1 to 200 people and answers with the import's id and how many were added, filled in or left out. Feed people join as prospects with no marketing consent.
+
+Every call appears in Past imports as Scraper feed and can be undone like a CSV. Imports shows whether the feed is connected. To turn it off, delete the secret.
+
+### Data and checks
+
+Migration `0029_crm_records` adds `crm_people`, `crm_companies`, `crm_deals`, `crm_activities`, `crm_lists`, `crm_imports` and `crm_suppressions`. It only adds tables and indexes. Code: `server/crm-records.mjs`, with the screen in `dist/staff-contacts.js`. `node server/check-crm-records.mjs` tests the segments, form and account sync, imports and undo, the feed, merging, erasing, roles and the export.
