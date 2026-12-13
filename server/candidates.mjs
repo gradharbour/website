@@ -112,8 +112,8 @@ function dublinMidnight(day) {
   return new Date(instant.valueOf() - offsetMs).toISOString();
 }
 
-function todayInDublin() {
-  const parts = Object.fromEntries(dublinDate.formatToParts(new Date()).map(({ type, value }) => [type, value]));
+function todayInDublin(ms = Date.now()) {
+  const parts = Object.fromEntries(dublinDate.formatToParts(new Date(ms)).map(({ type, value }) => [type, value]));
   return parts.year + '-' + parts.month + '-' + parts.day;
 }
 

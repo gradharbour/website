@@ -496,11 +496,11 @@ async function automationTick(env) {
   // tick never starves them; how many roles they handle depends on the calls left (1 to 10, about 8 calls each at worst).
   const reminderRoles = Math.min(APPLYDESK_TICK_ITEMS, Math.max(1, Math.floor((AUTOMATION_TICK_CALLS - meter.used - 12) / 8)));
   try { await applydeskReminders(meter.env, at, { limit: reminderRoles }); } catch (error) { console.error('Apply Desk reminders failed:', error?.name || 'Error'); }
-  // Email tracking and follow-ups, an hour apart per mailbox, inside what the tick has left (rule runs keep 20 calls).
-  const mailBoxes = Math.min(APPLYDESK_MAIL_BOXES, Math.floor((AUTOMATION_TICK_CALLS - meter.used - 20) / APPLYDESK_MAIL_CALLS));
-  if (mailBoxes < 1) console.error('Apply Desk mail tick skipped: no room left in this tick (' + meter.used + ' calls used)');
+  // Email tracking and follow-ups: D1 and Gmail calls are counted on the meter and stop at the cap, so rule runs keep 20 calls.
+  const mailCap = AUTOMATION_TICK_CALLS - 20;
+  if (mailCap - meter.used < APPLYDESK_MAIL_CALLS) console.error('Apply Desk mail tick skipped: no room left in this tick (' + meter.used + ' calls used)');
   else {
-    try { meter.used += (await applydeskMailTick(meter.env, at, { limit: mailBoxes })).read * APPLYDESK_MAIL_CALLS; }
+    try { await applydeskMailTick(meter.env, at, { meter, cap: mailCap }); }
     catch (error) { console.error('Apply Desk mail tick failed:', error?.name || 'Error'); }
   }
   await automationRunDue(meter.env, at, meter);
