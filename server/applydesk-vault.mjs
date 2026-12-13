@@ -105,7 +105,9 @@ async function vaultReveal(env, user, candidateId, accountId) {
   }
   queries.push(stmt(db, 'UPDATE applydesk_portal_accounts SET last_revealed_at = ? WHERE id = ?', at, row.id),
     vaultAudit(db, user, board ? 'Signed in to ' + board + ' for ' + name : 'Portal password viewed', candidateId, row.host, at));
-  await batch(db, queries);
+  const results = await batch(db, queries);
+  // The row was deleted (staff delete or the purge) after we read it: no audit row was written, so no password goes out.
+  if (!results[queries.length - 2]?.meta?.changes) fail(404, 'No portal account has this ID.');
   return json({ password });
 }
 
@@ -160,4 +162,22 @@ async function applydeskVaultPurge(env, at = now(), { limit = VAULT_PURGE_PER_TI
       trackActivity(db, 'system', actor, 'Portal password deleted (service ended)', row.candidateId, at, { candidateId: row.candidateId, details: { host: row.host }, afterWrite: true })]);
   }
   return due.length;
+}
+
+// The 5-minute tick: a few rows still sealed with the previous key are sealed again with the current one, so GRADHARBOUR_PORTAL_VAULT_KEY_OLD
+// can be dropped without every row being revealed first. Nothing secret is logged. Returns how many rows it re-sealed.
+async function applydeskVaultReseal(env, { limit = 3 } = {}) {
+  const keys = vaultKeys(env);
+  if (!keys?.old) return 0;
+  const db = env.DB;
+  const rows = await all(stmt(db, 'SELECT * FROM applydesk_portal_accounts WHERE key_version = ? ORDER BY updated_at, id LIMIT ?', keys.old.version, limit));
+  let done = 0;
+  for (const row of rows) {
+    try {
+      const sealed = await vaultEncrypt(keys.current, row.id, row.candidate_id, row.host, await vaultDecrypt(keys, row));
+      const [result] = await batch(db, [stmt(db, 'UPDATE applydesk_portal_accounts SET secret_enc = ?, key_version = ? WHERE id = ? AND secret_enc = ?', sealed, keys.current.version, row.id, row.secret_enc)]);
+      done += result.meta?.changes ? 1 : 0;
+    } catch { console.error('Portal vault re-seal skipped a row it cannot read'); }
+  }
+  return done;
 }

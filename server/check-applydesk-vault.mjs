@@ -23,7 +23,9 @@ class Statement {
   }
   run() { return this.all(); }
 }
+let beforeBatch = null;
 const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  if (beforeBatch) { const hook = beforeBatch; beforeBatch = null; hook(); }
   sql.exec('BEGIN');
   try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
   catch (error) { sql.exec('ROLLBACK'); throw error; }
@@ -215,7 +217,7 @@ await save(del, { host: 'careers.del.example', loginEmail: 'c-del.jobs@mail.exam
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_portal_accounts WHERE candidate_id = 'c-del'").get().n, 1);
 sql.prepare('INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, ?)').run('c-del', at);
 const rm = await worker.fetch(new Request(origin + '/api/staff/application-service/deletion', { method: 'POST', headers: { origin, ...owner, 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.200' }, body: JSON.stringify({ candidateId: 'c-del' }) }), env);
-if (rm.status !== 200) console.error('delete route status', rm.status, await rm.text());
+if (rm.status !== 200) console.error('delete route status', rm.status);
 assert.equal(rm.status, 200);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_portal_accounts WHERE candidate_id = 'c-del'").get().n, 0);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'c-del'").get().n, 0);
@@ -244,6 +246,36 @@ await tick();
 assert.equal(left(), 0);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_portal_accounts WHERE candidate_id IN ('c-recent', 'c-live')").get().n, 2, 'recent and live customers keep their accounts');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Portal password deleted (service ended)'").get().n, 5);
+assert.ok(!allText().includes('Sup3r-Secret'));
+
+// Race: the row is deleted between the reveal's read and its write -> 404, no password, no audit row.
+env.GRADHARBOUR_PORTAL_VAULT_KEY = KEY2; env.GRADHARBOUR_PORTAL_VAULT_KEY_VERSION = '2'; delete env.GRADHARBOUR_PORTAL_VAULT_KEY_OLD;
+const liveRow = sql.prepare("SELECT id FROM applydesk_portal_accounts WHERE candidate_id = 'c-live'").get();
+const viewed = () => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Portal password viewed'").get().n;
+const viewsBefore = viewed();
+beforeBatch = () => sql.prepare('DELETE FROM applydesk_portal_accounts WHERE id = ?').run(liveRow.id);
+const raced = await reveal(live, liveRow.id, owner, 404);
+assert.ok(!JSON.stringify(raced).includes(PW));
+assert.equal(viewed(), viewsBefore, 'no audit row for a reveal that returned nothing');
+// A normal reveal writes exactly one audit row.
+await save(live, { host: 'careers.live.example', loginEmail: 'c-live.jobs@mail.example', password: PW });
+const liveAgain = sql.prepare("SELECT id FROM applydesk_portal_accounts WHERE candidate_id = 'c-live'").get();
+assert.equal((await reveal(live, liveAgain.id, owner)).password, PW);
+assert.equal(viewed(), viewsBefore + 1);
+
+// Re-seal sweep: rows never revealed move to the current key on the tick, so the old key can be dropped.
+env.GRADHARBOUR_PORTAL_VAULT_KEY = KEY1; delete env.GRADHARBOUR_PORTAL_VAULT_KEY_VERSION;
+for (const host of ['a.seal.example', 'b.seal.example', 'c.seal.example']) await save(live, { host, loginEmail: 'c-live.jobs@mail.example', password: PW + host });
+env.GRADHARBOUR_PORTAL_VAULT_KEY = KEY2; env.GRADHARBOUR_PORTAL_VAULT_KEY_OLD = KEY1; env.GRADHARBOUR_PORTAL_VAULT_KEY_VERSION = '2';
+const oldRows = () => sql.prepare("SELECT COUNT(*) AS n FROM applydesk_portal_accounts WHERE key_version = 1 AND candidate_id = 'c-live'").get().n;
+assert.equal(oldRows(), 3);
+await tick();
+assert.ok(oldRows() < 3, 'a tick re-seals some old-version rows');
+await tick(); await tick();
+assert.equal(oldRows(), 0, 'a few ticks re-seal them all');
+delete env.GRADHARBOUR_PORTAL_VAULT_KEY_OLD;
+const sealed = sql.prepare("SELECT id FROM applydesk_portal_accounts WHERE host = 'b.seal.example'").get();
+assert.equal((await reveal(live, sealed.id, owner)).password, PW + 'b.seal.example');
 assert.ok(!allText().includes('Sup3r-Secret'));
 
 console.log('Apply Desk vault checks passed.');

@@ -506,8 +506,14 @@ async function automationTick(env) {
   // Portal passwords of customers whose service ended over 30 days ago (applydesk-vault.mjs): a few per tick, after the mail tick, from
   // calls the rule runs do not need (1 read and 1 delete batch a row).
   const purgeRoom = mailCap - meter.used;
-  if (purgeRoom >= 2) {
+  if (purgeRoom < 2) console.error('Portal vault purge skipped: no room left in this tick (' + meter.used + ' calls used)');
+  else {
     try { await applydeskVaultPurge(meter.env, at, { limit: Math.min(3, purgeRoom - 1) }); } catch (error) { console.error('Portal vault purge failed:', error?.name || 'Error'); }
+    // Rows still sealed with the old vault key are sealed again with the current one, from what is left (1 read and 1 write a row).
+    const resealRoom = mailCap - meter.used;
+    if (resealRoom >= 2) {
+      try { await applydeskVaultReseal(meter.env, { limit: Math.min(3, resealRoom - 1) }); } catch (error) { console.error('Portal vault re-seal failed:', error?.name || 'Error'); }
+    }
   }
   await automationRunDue(meter.env, at, meter);
   const day = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
