@@ -59,3 +59,20 @@ CREATE TABLE applydesk_runs (
 );
 --> statement-breakpoint
 CREATE INDEX applydesk_runs_candidate ON applydesk_runs (candidate_id, finished_at);
+--> statement-breakpoint
+-- Portal accounts vault (applydesk-vault.mjs): one encrypted portal password per customer and host. secret_enc is AES-GCM
+-- (iv.ciphertext, additional data [id, candidate_id, host]); key_version says which vault key sealed it (rotation).
+CREATE TABLE applydesk_portal_accounts (
+  id TEXT PRIMARY KEY NOT NULL,
+  candidate_id TEXT NOT NULL REFERENCES candidates(id),
+  host TEXT NOT NULL CHECK (length(host) <= 200),
+  login_email TEXT NOT NULL,
+  secret_enc TEXT NOT NULL,
+  key_version INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  last_revealed_at TEXT,
+  UNIQUE (candidate_id, host)
+);

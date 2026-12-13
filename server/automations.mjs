@@ -503,6 +503,12 @@ async function automationTick(env) {
     try { await applydeskMailTick(meter.env, at, { meter, cap: mailCap }); }
     catch (error) { console.error('Apply Desk mail tick failed:', error?.name || 'Error'); }
   }
+  // Portal passwords of customers whose service ended over 30 days ago (applydesk-vault.mjs): a few per tick, after the mail tick, from
+  // calls the rule runs do not need (1 read and 1 delete batch a row).
+  const purgeRoom = mailCap - meter.used;
+  if (purgeRoom >= 2) {
+    try { await applydeskVaultPurge(meter.env, at, { limit: Math.min(3, purgeRoom - 1) }); } catch (error) { console.error('Portal vault purge failed:', error?.name || 'Error'); }
+  }
   await automationRunDue(meter.env, at, meter);
   const day = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <> excluded.value`,

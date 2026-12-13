@@ -46,6 +46,10 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
   // Apply Desk autopilot Start / Pause (applydesk-autopilot.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/autopilot$/.test(pathname)) return 'ops';
+  // Portal accounts vault (applydesk-vault.mjs): list, save and delete are 'ops'; the reveal route is open to any team role and
+  // the handler decides (owner, admin, or a live take on the customer).
+  if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts\/[^/]+\/reveal$/.test(pathname)) return 'bookings';
+  if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts(\/[^/]+)?$/.test(pathname)) return 'ops';
   // Apply queue (list, take, release, move, decide): 'ops'.
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
   // Apply Desk settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
@@ -454,6 +458,8 @@ async function staffRoute(request, env, url, user) {
   if (setupResponse) return setupResponse;
   const autopilotResponse = await applydeskAutopilotRoute(request, env, url, user);
   if (autopilotResponse) return autopilotResponse;
+  const vaultResponse = await applydeskVaultRoute(request, env, url, user);
+  if (vaultResponse) return vaultResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);
   if (whatsappResponse) return whatsappResponse;
   const candidate = pathname.match(/^\/api\/staff\/candidates\/([^/]+)$/);
