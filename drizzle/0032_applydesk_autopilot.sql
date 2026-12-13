@@ -7,6 +7,7 @@ CREATE TABLE applydesk_autopilot (
   team_consent_by TEXT,
   team_consent_channel TEXT CHECK (team_consent_channel IS NULL OR team_consent_channel IN ('form', 'email', 'call')),
   team_consent_note TEXT CHECK (team_consent_note IS NULL OR length(team_consent_note) <= 500),
+  started_at TEXT,
   version INTEGER NOT NULL DEFAULT 1,
   updated_by TEXT NOT NULL,
   updated_at TEXT NOT NULL

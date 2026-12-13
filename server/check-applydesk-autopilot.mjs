@@ -119,6 +119,31 @@ assert.equal((await call(ready, { headers: admin })).autopilot.state, 'service-e
 sql.prepare("INSERT INTO job_mailboxes (candidate_id, address, encrypted_token, connected_at) VALUES ('c-ready', 'riya@mail.example', 'x', ?)").run(at);
 assert.equal((await call(ready, { headers: admin })).autopilot.mailbox, true);
 
+// Fix round 1: cap leaves the stored switch alone, paused comes from started_at, running is exposed, deletion ends the service.
+const blocked = customer('c-blocked');
+assert.equal((await put(blocked, { action: 'start', version: 0 })).autopilot.running, true);
+sql.prepare("DELETE FROM candidate_cvs WHERE candidate_id = 'c-blocked'").run();
+const blockedView = (await call(blocked, { headers: admin })).autopilot;
+assert.deepEqual([blockedView.state, blockedView.running], ['missing-cv', true]);
+const blockedCap = await put(blocked, { action: 'cap', version: 1, dailyCap: 5 });
+assert.deepEqual([blockedCap.autopilot.running, blockedCap.autopilot.dailyCap], [true, 5]);
+assert.equal(sql.prepare("SELECT running FROM applydesk_autopilot WHERE candidate_id = 'c-blocked'").get().running, 1);
+const capFirst = customer('c-capfirst');
+const capOnly = await put(capFirst, { action: 'cap', version: 0, dailyCap: 4 });
+assert.deepEqual([capOnly.autopilot.state, capOnly.autopilot.running], ['ready', false]);
+assert.equal(sql.prepare("SELECT started_at FROM applydesk_autopilot WHERE candidate_id = 'c-capfirst'").get().started_at, null);
+await put(capFirst, { action: 'start', version: 1 });
+assert.notEqual(sql.prepare("SELECT started_at FROM applydesk_autopilot WHERE candidate_id = 'c-capfirst'").get().started_at, null);
+assert.deepEqual(await put(capFirst, { action: 'pause', version: 2 }).then((r) => [r.autopilot.state, r.autopilot.running]), ['paused', false]);
+sql.prepare("DELETE FROM staff_activity WHERE subject_id = 'c-capfirst'").run();
+assert.equal((await call(capFirst, { headers: admin })).autopilot.state, 'paused');
+const deleting = customer('c-deleting');
+sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c-deleting', ?)").run(at);
+const deletingView = (await call(deleting, { headers: admin })).autopilot;
+assert.equal(deletingView.state, 'service-ended');
+assert(deletingView.missing.some((text) => /deleted/.test(text)));
+await put(deleting, { action: 'start', version: 0 }, admin, 409);
+
 // Queue accepts the Reply state (a later task moves rows there).
 sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m1', 'c-ready', 'Acme', 'Analyst', 'Dublin', 'https://example.com/j', '', ?)").run(at);
 sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES ('m1', 'c-ready', 'reply', ?, ?)").run(at, at);
