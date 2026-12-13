@@ -357,6 +357,10 @@ Outreach (referral asks, recruiter emails) is not part of the autopilot.
   deny-list), `every method file and vendored tool listed above exists`, `vendored keyword_score extracts 25 keywords
   from a sample advert`.
 - [ ] **Step 2–4:** run (FAIL), port the agents, run (PASS).
+- Test customer (Deepak, 13 Dec 2026: "use me as a customer as example"): the local dry run also seeds Deepak as a
+  customer on the local preview only, from `C:/Users/DAS/Documents/GradHarbour Project/_test-customers/deepak-shebani/details.json`
+  and his current resume from `Documents/JobApps` (copied into the temp folder at run time). Never committed, never
+  sent to the live site; checks in the repo use made-up people only.
 - [ ] **Step 5:** Local dry run against the local preview with a test agent key and seeded customers `demo` and
   `wf-c2` in parallel (`--dry-run` for find); Expected: one run summary row per customer, each customer's queue rows
   only under their own id, both temp folders gone. Repeat once with a needs-person route; Expected: one task, one
