@@ -40,7 +40,13 @@ Python 3 + pytest in `apply-desk/`.
   (Task 13). Software never types a password or a code: the apply-assistant stops, and the team member signs in,
   creates the account or enters the code. Email codes are read from the customer's connected mailbox and shown to
   that team member (Task 14); SMS codes go to Waiting on customer.
-- Execution order: Tasks 1-6, then 13 and 14, then 7-12.
+- Job email (Deepak, 13 Dec 2026): each customer creates a NEW Gmail just for job applications and connects it
+  (one per customer, the existing `job_mailboxes`). Every application, portal account and code uses that address;
+  both the customer and the team track replies there. The backend reads the connected mailboxes of ALL customers,
+  not one. Apply Desk shows "Connect job email" until it is connected.
+- Our inbox (Deepak, 13 Dec 2026): customer queries emailed to support@gradharbour.com are read by the backend
+  (Task 15).
+- Execution order: Tasks 1-6, then 13, 14, 15, then 7-12.
 - Languages (Deepak, 13 Dec 2026): never apply to a role that requires a European or other non-English language
   (German, French, Spanish, Italian, Dutch, Portuguese, Polish, Nordic languages, and the rest of `LANGS`) unless the
   customer names that language in their form or CV. Such roles are dropped with reason `language`. The customer's
@@ -202,7 +208,8 @@ Python 3 + pytest in `apply-desk/`.
 
 **Interfaces:**
 - Produces: `applydeskMailTick(env, at)`: runs at most every 60 min (key `applydesk_mail_at` in `automation_state`; Deepak's process checks mail every 30-60 min),
-  calls `jobReadReplies(env, email)` for each running customer with `mailbox: true`, and also matches Apply Desk
+  calls `jobReadReplies(env, email)` for every customer with a connected job mailbox (all customers, not only
+  running ones; at most 25 mailboxes per tick, oldest-read first, so every mailbox is read at least hourly), and also matches Apply Desk
   applications (by employer domain + thread) — recorded through `addApplicationUpdate` with `source:'email'`.
   Interview and information-request replies move the queue row to Reply and create a task due in 4 h.
 - Produces: follow-up: an application 7 days old with no update → one task "Follow up: <company>" (dedupe key
@@ -394,8 +401,8 @@ Outreach (referral asks, recruiter emails) is not part of the autopilot.
   `jobEncrypt` in `server/job-mailbox.mjs`; reuse its base64 helpers.
 - Produces: `GET /api/staff/candidates/:id/portal-accounts` → `{accounts:[{id, host, loginEmail, createdAt, updatedAt, lastRevealedAt}]}`
   (never the secret); `PUT /api/staff/candidates/:id/portal-accounts` body `{host, loginEmail, password}` (password
-  8..200 chars; host = bare hostname; loginEmail must equal the customer's application email, else 422 "Use the
-  customer's own email for portal accounts."); `POST /api/staff/candidates/:id/portal-accounts/:accountId/reveal`
+  8..200 chars; host = bare hostname; loginEmail must equal the customer's connected job mailbox address, else 422 "Use the
+  customer's job email for portal accounts."; no connected job mailbox → 409 "Connect the customer's job email first."); `POST /api/staff/candidates/:id/portal-accounts/:accountId/reveal`
   → `{password}` with `cache-control: no-store`; `DELETE` same path.
 - Who: list and save need `ops`; reveal needs role owner or admin, or a team member who holds the `apply` lease for
   that customer; everyone else 403. Every save, reveal and delete writes `auditStaff` ("Portal password saved /
@@ -432,4 +439,37 @@ Outreach (referral asks, recruiter emails) is not part of the autopilot.
 - [ ] **Step 2–4:** run (FAIL), implement (Gmail calls mocked at the fetch boundary as existing mailbox checks do),
   run (PASS), full suite.
 - [ ] **Step 5: Commit** `feat(applydesk): email codes for the team member`.
+
+### Task 15: support@gradharbour.com read into Operations
+
+(Deepak, 13 Dec 2026: "any queries sent to us as well".)
+
+**Files:**
+- Create: `server/support-inbox.mjs`; Modify: `server/index.mjs` (Worker `email(message, env, ctx)` handler next to
+  `fetch` and `scheduled`), `server/build.mjs`, `wrangler.jsonc` (no binding is needed to receive; note the Email
+  Routing rule in docs), `docs/OPERATIONS.md`
+- Modify: `drizzle/0032_applydesk_autopilot.sql` (add table)
+- Create: `server/check-support-inbox.mjs`; Modify: `.github/workflows/checks.yml`
+
+**Interfaces:**
+- Produces: table `inbound_mail(id TEXT PK, message_id TEXT UNIQUE, from_address TEXT NOT NULL, subject TEXT, body TEXT CHECK (body IS NULL OR length(body) <= 20000), candidate_id TEXT REFERENCES candidates(id), support_message_id TEXT, enquiry_id TEXT, attachments INTEGER NOT NULL DEFAULT 0, received_at TEXT NOT NULL)`.
+- Produces: `supportInbound(message, env) -> Promise<void>`: reads the raw stream once, parses headers and the
+  text/plain part (quoted-printable and base64; HTML-only mail → tags stripped), drops attachments (count kept).
+  No npm package (the repo has none): a small parser in this file.
+- Matching: sender = a customer's sign-in email or connected job mailbox address → a `support_messages` row on that
+  customer (shows in their dashboard support thread and Operations); otherwise a new public enquiry (existing
+  `public_enquiries` path) marked source `email`. Duplicate `Message-ID` → ignored.
+- Forward a copy to the owner email (`ownerEmails(env)[0]`) with `message.forward` only when that address is a
+  verified Email Routing destination; failures are logged, never thrown.
+- Spam guard: messages failing SPF/DKIM per `Authentication-Results` (header present and fail) or over 1 MB are
+  stored as `rejected` (no thread, no enquiry).
+- Deletion: rows go with the customer.
+- What Deepak does: turn on Email Routing for gradharbour.com and add the rule support@ → Worker `www`.
+
+- [ ] **Step 1: Failing checks**: `customer email → support thread`, `job mailbox address → same customer`,
+  `unknown sender → enquiry`, `duplicate Message-ID ignored`, `quoted-printable and base64 decoded`, `HTML-only
+  stripped`, `attachment counted not stored`, `SPF fail → rejected`, `forward failure does not throw`,
+  `customer deletion removes inbound rows`.
+- [ ] **Step 2–4:** run (FAIL), implement, run (PASS), full suite.
+- [ ] **Step 5: Commit** `feat(support): read support@ mail into Operations`.
 

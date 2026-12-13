@@ -196,6 +196,14 @@ is never stored). Codes by SMS go to Waiting on customer. Software never types a
 The customer's standing OK and the public wording (Terms, Data privacy) must say we make portal accounts in their
 name with their email and keep those passwords encrypted.
 
+### One job email per customer, and our own inbox (Deepak, 13 Dec 2026)
+
+Each customer creates a new Gmail just for job applications and connects it. Every application, portal account and
+code uses that address, and both the customer and the team track replies there. The backend reads the connected
+mailboxes of all customers. Customer queries emailed to support@gradharbour.com reach the Worker through Cloudflare
+Email Routing and become a support thread on the right customer (matched by sign-in or job email), or a new enquiry
+for unknown senders; a copy goes to Deepak's Gmail.
+
 ### Email tracking
 
 The website already reads replies from a customer's connected application Gmail (`server/job-messages.mjs`,
