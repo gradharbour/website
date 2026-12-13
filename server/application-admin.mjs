@@ -196,6 +196,8 @@ async function serviceApproveDeletion(request,env,user) {
       OR substr(key,1,length('details-ask:'||?1||':'))='details-ask:'||?1||':'
       OR key IN ('applydesk-weekly:'||?1,'applydesk-mbox:'||?1,'applydesk-mail:'||?1,'applydesk-mail-cursor:'||?1,'applydesk-run-fail:'||?1)
       OR substr(key,1,length('applydesk-mbox-task:'||?1||':'))='applydesk-mbox-task:'||?1||':'
+      OR substr(key,1,length('applydesk-mbox-try:'||?1||':'))='applydesk-mbox-try:'||?1||':'
+      OR substr(key,1,length('applydesk-weekly-try:'||?1||':'))='applydesk-weekly-try:'||?1||':'
       OR key IN (SELECT 'applydesk-open:'||id FROM matches WHERE candidate_id=?1) OR key IN (SELECT 'applydesk-proof:'||id FROM matches WHERE candidate_id=?1)`,id),
     stmt(db,'DELETE FROM application_updates WHERE candidate_id=?',id),
     stmt(db,'DELETE FROM application_status_events WHERE application_id IN (SELECT a.id FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?)',id),

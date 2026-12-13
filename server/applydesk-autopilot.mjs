@@ -1341,6 +1341,18 @@ async function applydeskWatchdog(env, at = now()) {
   return true;
 }
 
+// A customer email that did not go is counted per customer and period; after 3 tries the period is stamped as done, so one
+// customer whose mail keeps failing never holds the front of the list (one customer is handled per tick).
+async function applydeskTried(db, key, at) {
+  const tried = await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, '1', ?2)
+    ON CONFLICT(key) DO UPDATE SET value = CAST(automation_state.value AS INTEGER) + 1, updated_at = excluded.updated_at RETURNING value`, key, at).first();
+  if (Number(tried?.value) < APPLYDESK_TRIES) return false;
+  await stmt(db, 'DELETE FROM automation_state WHERE key = ?', key).run();
+  return true;
+}
+const applydeskStampState = (db, key, value, at) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, key, value, at).run();
+
 // Customers whose Apply Desk is running and whose job mailbox is disconnected. Returns how many were handled.
 async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
   const db = env.DB;
@@ -1359,10 +1371,14 @@ async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
       const send = !(row.noticed && !row.mailed);
       if (send && !await applydeskCustomerMail(env, 'applydesk-mbox:' + row.candidateId + ':' + at, row.email, 'Reconnect your job email for Apply Desk',
         'Apply Desk cannot read your job email any more, so it cannot see replies from employers.\n\nPlease reconnect it in your GradHarbour dashboard (Profile): ' + automationOrigin(env) + '/dashboard#profile'
-        + '\n\nIt takes about a minute. We never ask for your password.' + WEEKLY_SIGN_OFF)) continue;
-      await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-        'applydesk-mbox:' + row.candidateId, at).run();
-    } catch (error) { console.error('Apply Desk mailbox health failed:', error?.name || 'Error'); }
+        + '\n\nIt takes about a minute. We never ask for your password.' + WEEKLY_SIGN_OFF)) {
+        if (await applydeskTried(db, 'applydesk-mbox-try:' + row.candidateId + ':' + row.disconnectedAt, at)) await applydeskStampState(db, 'applydesk-mbox:' + row.candidateId, at, at);
+        continue;
+      }
+      await applydeskStampState(db, 'applydesk-mbox:' + row.candidateId, at, at);
+    } catch (error) { console.error('Apply Desk mailbox health failed:', error?.name || 'Error');
+      if (await applydeskTried(db, 'applydesk-mbox-try:' + row.candidateId + ':' + row.disconnectedAt, at).catch(() => false)) await applydeskStampState(db, 'applydesk-mbox:' + row.candidateId, at, at).catch(() => {});
+    }
   }
   return rows.length;
 }
@@ -1432,11 +1448,15 @@ async function applydeskWeeklyDigests(env, at = now(), { limit = 2 } = {}) {
         + 'These are real counts of roles we applied for. A reply is any message from the employer after the automatic receipt. '
         + 'Many employers take weeks to answer, so the numbers can change.\n\n'
         + 'See your roles in your dashboard: ' + automationOrigin(env) + '/dashboard\nYou can stop any role that has not been applied for yet with "Not for me" there.' + WEEKLY_SIGN_OFF;
-      if (!await applydeskCustomerMail(env, 'applydesk-weekly:' + row.candidateId + ':' + clock.date, row.email, 'Your Apply Desk week', text)) continue;
-      await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-        'applydesk-weekly:' + row.candidateId, clock.date, at).run();
+      if (!await applydeskCustomerMail(env, 'applydesk-weekly:' + row.candidateId + ':' + clock.date, row.email, 'Your Apply Desk week', text)) {
+        if (await applydeskTried(db, 'applydesk-weekly-try:' + row.candidateId + ':' + clock.date, at)) await applydeskStampState(db, 'applydesk-weekly:' + row.candidateId, clock.date, at);
+        continue;
+      }
+      await applydeskStampState(db, 'applydesk-weekly:' + row.candidateId, clock.date, at);
       sent += 1;
-    } catch (error) { console.error('Apply Desk weekly email failed:', error?.name || 'Error'); }
+    } catch (error) { console.error('Apply Desk weekly email failed:', error?.name || 'Error');
+      if (await applydeskTried(db, 'applydesk-weekly-try:' + row.candidateId + ':' + clock.date, at).catch(() => false)) await applydeskStampState(db, 'applydesk-weekly:' + row.candidateId, clock.date, at).catch(() => {});
+    }
   }
   return sent;
 }

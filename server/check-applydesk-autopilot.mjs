@@ -32,7 +32,8 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
 const mails = [];
 const codeMailBox = []; // the 'Sign-in code needed' emails (Task 14) are kept apart so the older counts of customer emails stay as they were
 let mailFail = false;
-const env = { DB, BUCKET: { put() {}, get() { return null; }, delete() {} }, MAIL: { async send(message) { if (mailFail) throw new Error('mail down'); (/^Sign-in code needed/.test(message.subject) ? codeMailBox : mails).push(message); return { messageId: 'm' }; } },
+let mailFailTo = null;
+const env = { DB, BUCKET: { put() {}, get() { return null; }, delete() {} }, MAIL: { async send(message) { if (mailFail || (mailFailTo && message.to === mailFailTo)) throw new Error('mail down'); (/^Sign-in code needed/.test(message.subject) ? codeMailBox : mails).push(message); return { messageId: 'm' }; } },
   GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
 const origin = 'https://gradharbour.example';
 const person = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });
@@ -1916,6 +1917,20 @@ assert.equal(t19Tasks('Apply Desk: reconnect job email%').length, 2);
 sql.exec("UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = 'c-mb19b'");
 await t19.health(env, t19Min(60 * 60));
 assert.equal(mbMails().length, 2);
+// One customer whose mail keeps failing must not block the next customer (limit 1 per tick).
+for (const id of ['c-mbx19', 'c-mby19']) {
+  customer(id);
+  await put('/api/staff/candidates/' + id + '/autopilot', { action: 'start', version: 0 });
+  await connect(id);
+}
+sql.prepare("UPDATE job_mailboxes SET disconnected_at = ?, encrypted_token = '' WHERE candidate_id = 'c-mbx19'").run(t19Min(70 * 60));
+sql.prepare("UPDATE job_mailboxes SET disconnected_at = ?, encrypted_token = '' WHERE candidate_id = 'c-mby19'").run(t19Min(70 * 60 + 1));
+mails.length = 0;
+mailFailTo = 'c-mbx19@example.com';
+for (let i = 0; i < 6; i += 1) { try { await t19.health(env, t19Min(71 * 60 + i), { limit: 1 }); } catch {} }
+mailFailTo = null;
+assert.equal(mails.filter((letter) => letter.to === 'c-mby19@example.com').length, 1, 'a failing first mailbox customer does not block the next');
+assert.equal(mails.filter((letter) => letter.to === 'c-mbx19@example.com').length, 0);
 sql.exec('DELETE FROM job_mailboxes');
 
 // Needs a person: the task per item stays; the team gets one digest an hour, with code items flagged live.
@@ -2014,6 +2029,17 @@ await t19.weekly(env, monday('09:40'), { limit: 50 });
 assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 1, 'once a week');
 await t19.weekly(env, monday('10:00', '2026-12-21'), { limit: 50 });
 assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 2, 'and again the next Monday');
+
+// One customer whose weekly mail keeps failing must not block the next customer (limit 1 per tick).
+customer('c-wk19x'); customer('c-wk19y');
+await put('/api/staff/candidates/c-wk19x/autopilot', { action: 'start', version: 0 });
+await put('/api/staff/candidates/c-wk19y/autopilot', { action: 'start', version: 0 });
+mails.length = 0;
+mailFailTo = 'c-wk19x@example.com';
+for (let i = 0; i < 30; i += 1) await t19.weekly(env, monday('11:' + String(10 + i), '2026-12-28'), { limit: 1 });
+mailFailTo = null;
+assert.equal(mails.filter((letter) => letter.to === 'c-wk19y@example.com').length, 1, 'a failing first customer does not block the next weekly email');
+assert.equal(mails.filter((letter) => letter.to === 'c-wk19x@example.com').length, 0);
 
 // Started / paused notices when Apply Desk is switched on or off.
 customer('c-sw19');
