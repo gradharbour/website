@@ -589,13 +589,13 @@ assert.deepEqual([task1.assignee_email, task1.status, task1.due_on], ['owner@exa
 for (const part of ['Nora Notify', 'Acme', 'Analyst', 'CAPTCHA', origin + '/staff#apply-queue?match=' + np]) assert.ok(task1.notes.includes(part), 'task notes name ' + part);
 assert.ok(!/@|c-note/.test(task1.notes), 'no customer email in the task');
 assert.equal(queueRow(np).task_id, task1.id);
-assert.deepEqual(taskJobs(task1.id).map((job) => job.recipient), ['owner@example.com'], 'one task-assigned email');
+assert.equal(taskJobs(task1.id).length, 0, 'no email per item: the team gets one digest an hour (Task 19)');
 
 // Marked twice: back through Waiting on customer to Needs a person while the task is open makes nothing new.
 await move(np, 'waiting-customer', {});
 await move(np, 'needs-person', { reason: 'code' });
 assert.equal(tasksOf(np).length, 1, 'marked twice, still one task');
-assert.equal(taskJobs(task1.id).length, 1, 'and one email');
+assert.equal(taskJobs(task1.id).length, 0, 'and still no email per item');
 assert.equal(queueRow(np).task_id, task1.id);
 // A finished task is not an open one: coming back again makes a new task.
 sql.prepare("UPDATE staff_tasks SET status = 'done', done_at = ? WHERE id = ?").run(at, task1.id);
@@ -609,7 +609,7 @@ const np2 = inState('ready-to-apply', { candidateId: 'c-note' });
 await take(np2);
 await move(np2, 'needs-person', { reason: 'account' });
 assert.equal(tasksOf(np2)[0].assignee_email, 'akshay@example.com');
-assert.deepEqual(taskJobs(tasksOf(np2)[0].id).map((job) => job.recipient), ['akshay@example.com']);
+assert.equal(taskJobs(tasksOf(np2)[0].id).length, 0);
 await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: 4 } });
 
 // Ask the customer: one email to the sign-in address (not the job mailbox) and a notice on their dashboard.
@@ -714,8 +714,8 @@ assert.equal(teamMails().length, 1);
 // Waiting on customer: a reminder to the customer after 24 hours, once; after 72 hours the role goes back to the team.
 sql.exec('DELETE FROM applydesk_queue');
 mails.length = 0; fetched.length = 0;
-const wait25 = inState('waiting-customer', { candidateId: 'c-note', ageHours: 25, reason: 'code' });
-const wait23 = inState('waiting-customer', { candidateId: 'c-note', ageHours: 23, reason: 'code' });
+const wait25 = inState('waiting-customer', { candidateId: 'c-note', ageHours: 25, reason: 'account' });
+const wait23 = inState('waiting-customer', { candidateId: 'c-note', ageHours: 23, reason: 'account' });
 await remind();
 assert.equal(mails.length, 1);
 assert.equal(mails[0].to, 'c-note@example.com');
@@ -1228,7 +1228,7 @@ for (const [name, block] of Object.entries(blockers)) {
   const held = inState('ready-to-apply', { candidateId: id });
   const free = inState('ready-to-apply', { candidateId: id });
   const toDecide = inState('ready-to-decide', { candidateId: id });
-  const waiting = inState('waiting-customer', { candidateId: id, ageHours: 73, reason: 'code' });
+  const waiting = inState('waiting-customer', { candidateId: id, ageHours: 73, reason: 'sign-in' });
   // Eligible: take and the queue list show nothing blocked.
   await take(held);
   assert.ok((await call(QUEUE, { headers: admin })).items.filter((item) => item.candidateId === id).every((item) => item.blocked === null), name + ': nothing blocked yet');
@@ -1816,5 +1816,258 @@ sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) 
 await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'c-erase' } });
 for (const key of eraseKeys) assert.equal(stateKey(key), null, key + ' removed');
 assert.notEqual(stateKey('details-tick:c-erase-other:x'), null, 'another customer\'s key stays');
+
+// ---------- Task 19: watchdog, mailbox health, digests and honest numbers ----------
+const probe19 = new URL('../dist/server/_task19-probe.mjs', import.meta.url);
+await writeFile(probe19, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
+  "const __fn = (name) => ({ applydeskWatchdog: typeof applydeskWatchdog === 'function' ? applydeskWatchdog : null, applydeskMailboxHealth: typeof applydeskMailboxHealth === 'function' ? applydeskMailboxHealth : null, applydeskNeedsDigest: typeof applydeskNeedsDigest === 'function' ? applydeskNeedsDigest : null, applydeskWeeklyDigests: typeof applydeskWeeklyDigests === 'function' ? applydeskWeeklyDigests : null, applydeskReminders, automationTick }[name]);\n"
+  + "export const __probe = { watchdog: __fn('applydeskWatchdog'), health: __fn('applydeskMailboxHealth'), digest: __fn('applydeskNeedsDigest'), weekly: __fn('applydeskWeeklyDigests'), reminders: __fn('applydeskReminders'), tick: __fn('automationTick') };\nexport default createWorker("));
+const { __probe: t19 } = await import(probe19.href);
+await unlink(probe19);
+for (const name of ['watchdog', 'health', 'digest', 'weekly']) assert.equal(typeof t19[name], 'function', 'Task 19 ' + name + ' exists');
+
+const t19Resend = [];
+let t19TokenFail = false;
+globalThis.fetch = async (input, init = {}) => {
+  const url = String(input?.url || input);
+  if (url === 'https://api.resend.com/emails') { t19Resend.push(JSON.parse(init.body)); return new Response('{}', { status: 200 }); }
+  if (t19TokenFail && url === 'https://oauth2.googleapis.com/token') return Response.json({ error: 'invalid_grant' }, { status: 400 });
+  return gmailFetch(input, init);
+};
+env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30);
+await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: 4 } });
+sql.exec("UPDATE applydesk_queue SET state = 'closed'");
+sql.exec('DELETE FROM staff_tasks');
+sql.exec('DELETE FROM applydesk_runs');
+sql.exec('DELETE FROM job_mailboxes');
+sql.exec("UPDATE applydesk_autopilot SET running = 0");
+const t19Tasks = (like) => sql.prepare("SELECT * FROM staff_tasks WHERE title LIKE ? ORDER BY created_at, id").all(like);
+const t19Min = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
+const t19Start = async (id) => { const path = customer(id); await put(path, { action: 'start', version: 0 }); return path; };
+
+// Watchdog: no cloud run summary for 6 hours while a customer is running makes one owner task, one open at a time.
+const WATCH = 'Apply Desk cloud run has stopped';
+await t19Start('c-w19');
+await t19.watchdog(env, t19Min(60));
+assert.equal(t19Tasks(WATCH).length, 0, 'a run is not overdue after 1 hour');
+await t19.watchdog(env, t19Min(7 * 60));
+assert.equal(t19Tasks(WATCH).length, 1, 'nothing for 6 hours: one task');
+assert.equal(t19Tasks(WATCH)[0].assignee_email, 'owner@example.com');
+await t19.watchdog(env, t19Min(8 * 60));
+assert.equal(t19Tasks(WATCH).length, 1, 'one open at a time');
+sql.prepare("UPDATE staff_tasks SET status = 'done', done_at = ? WHERE title = ?").run(at, WATCH);
+sql.prepare("INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, built, errors_json) VALUES ('run-w19', 'c-w19', 'a', ?, ?, 1, 1, '[]')").run(t19Min(8 * 60 - 5), t19Min(8 * 60));
+await t19.watchdog(env, t19Min(8 * 60 + 30));
+assert.equal(t19Tasks(WATCH).length, 1, 'a fresh run summary keeps the watchdog quiet');
+await t19.watchdog(env, t19Min(8 * 60 + 361));
+assert.equal(t19Tasks(WATCH).length, 2, 'silent for 6 hours again: a new task once the old one is done');
+sql.exec("UPDATE staff_tasks SET status = 'done'");
+sql.exec("UPDATE applydesk_autopilot SET running = 0");
+await t19.watchdog(env, t19Min(40 * 60));
+assert.equal(t19Tasks(WATCH).length, 2, 'nobody running: nothing to watch');
+// The 5-minute tick runs it.
+sql.exec("UPDATE applydesk_autopilot SET running = 1, updated_at = '2020-01-01T00:00:00.000Z' WHERE candidate_id = 'c-w19'");
+sql.exec("UPDATE applydesk_runs SET finished_at = '2020-01-01T00:00:00.000Z'");
+await t19.tick(env);
+assert.equal(t19Tasks(WATCH).filter((task) => task.status !== 'done').length, 1, 'the automations tick runs the watchdog');
+sql.exec("UPDATE staff_tasks SET status = 'done'");
+sql.exec("UPDATE applydesk_autopilot SET running = 0");
+
+// Mailbox health: a read that fails with an auth error marks the mailbox disconnected; the control says "Reconnect job email";
+// the customer gets one email asking to reconnect (once per 24 hours) and the owner one task.
+const mbPath = await t19Start('c-mb19');
+await connect('c-mb19');
+appliedRole('c-mb19', { company: 'Mailco', host: 'careers.mailco.example' });
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'");
+assert.equal((await call(mbPath, { headers: admin })).autopilot.mailboxReconnect, false);
+t19TokenFail = true;
+await mailProbe.mailTick(env, t19Min(0));
+t19TokenFail = false;
+assert.ok(sql.prepare("SELECT disconnected_at FROM job_mailboxes WHERE candidate_id = 'c-mb19'").get().disconnected_at, 'an auth error marks it disconnected');
+const mbState = (await call(mbPath, { headers: admin })).autopilot;
+assert.deepEqual([mbState.mailbox, mbState.mailboxReconnect, mbState.mailboxAction], [false, true, 'Reconnect job email']);
+mails.length = 0;
+await t19.health(env, t19Min(1));
+const mbTitle = (id) => 'Apply Desk: reconnect job email for ' + id;
+assert.equal(t19Tasks('Apply Desk: reconnect job email%').length, 1, 'one owner task');
+assert.equal(t19Tasks('Apply Desk: reconnect job email%')[0].assignee_email, 'owner@example.com');
+// The customer's existing reconnect notice (service_mail) counts as the first email: no second one right away.
+assert.equal(mails.filter((letter) => letter.to === 'c-mb19@example.com').length, 0);
+// A mailbox disconnected with no notice yet: one email, then not again for 24 hours.
+await connect('c-mb19b').catch(() => {});
+customer('c-mb19b');
+await put('/api/staff/candidates/c-mb19b/autopilot', { action: 'start', version: 0 });
+await connect('c-mb19b');
+sql.prepare("UPDATE job_mailboxes SET disconnected_at = ?, encrypted_token = '' WHERE candidate_id = 'c-mb19b'").run(t19Min(0));
+mails.length = 0;
+await t19.health(env, t19Min(2));
+const mbMails = () => mails.filter((letter) => letter.to === 'c-mb19b@example.com');
+assert.equal(mbMails().length, 1, 'one email asking to reconnect');
+assert.match(mbMails()[0].subject, /Reconnect your job email/);
+assert.ok(!/refresh|token|c-mb19b\.jobs/.test(mbMails()[0].text), 'no secrets in it');
+await t19.health(env, t19Min(120));
+assert.equal(mbMails().length, 1, 'once per 24 hours');
+await t19.health(env, t19Min(25 * 60));
+assert.equal(mbMails().length, 2, 'and again after 24 hours');
+assert.equal(t19Tasks('Apply Desk: reconnect job email%').length, 2, 'the owner task is made once for each disconnect');
+await t19.health(env, t19Min(26 * 60));
+assert.equal(t19Tasks('Apply Desk: reconnect job email%').length, 2);
+// A paused customer is not chased.
+sql.exec("UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = 'c-mb19b'");
+await t19.health(env, t19Min(60 * 60));
+assert.equal(mbMails().length, 2);
+sql.exec('DELETE FROM job_mailboxes');
+
+// Needs a person: the task per item stays; the team gets one digest an hour, with code items flagged live.
+const dg = customer('c-dg19');
+sql.prepare("INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at) VALUES ('c-dg19', 'Dana Digest', 'Dublin', '', '', '', '', ?)").run(at);
+await put(dg, { action: 'start', version: 0 });
+const t19Np = async (reason, company) => {
+  const id = inState('ready-to-apply', { candidateId: 'c-dg19' });
+  sql.prepare('UPDATE matches SET company = ? WHERE id = ?').run(company, id);
+  await take(id);
+  await move(id, 'needs-person', { reason });
+  return id;
+};
+sql.exec("DELETE FROM automation_state WHERE key = 'applydesk-digest-at'");
+t19Resend.length = 0;
+const dgA = await t19Np('captcha', 'Alphaco');
+const dgB = await t19Np('code', 'Betaco');
+const dgC = await t19Np('sign-in', 'Gammaco');
+assert.equal([dgA, dgB, dgC].filter((id) => tasksOf(id).length === 1).length, 3, 'a task for each item stays');
+assert.equal(t19Resend.length, 0, 'no email per item');
+await t19.digest(env, t19Min(1));
+assert.equal(t19Resend.length, 1, 'one digest');
+assert.deepEqual(t19Resend[0].to, ['owner@example.com']);
+for (const part of ['Alphaco', 'Betaco', 'Gammaco', 'Dana Digest']) assert.ok(t19Resend[0].text.includes(part), 'the digest lists ' + part);
+assert.match(t19Resend[0].text, /Betaco[^\n]*Live: call the customer now/, 'code items are flagged');
+assert.equal((t19Resend[0].text.match(/Live: call the customer now/g) || []).length, 1, 'only the code item');
+assert.ok(!/@(?!example\.com)|c-dg19@/.test(t19Resend[0].text.replace(/\S*owner@example\.com\S*/g, '')), 'no customer email in it');
+await t19.digest(env, t19Min(5));
+assert.equal(t19Resend.length, 1, 'nothing new: no email');
+const dgD = await t19Np('unreadable', 'Deltaco');
+await t19.digest(env, t19Min(30));
+assert.equal(t19Resend.length, 1, 'new items wait for the hourly digest');
+await t19.digest(env, t19Min(62));
+assert.equal(t19Resend.length, 2);
+assert.ok(t19Resend[1].text.includes('Deltaco') && !t19Resend[1].text.includes('Alphaco'), 'only the new items');
+await t19.digest(env, t19Min(130));
+assert.equal(t19Resend.length, 2, 'then quiet');
+// Code items skip the 24 h / 72 h Waiting on customer timers.
+const t19Wait = (reason, hours) => { const id = inState('waiting-customer', { candidateId: 'c-dg19', ageHours: hours, reason }); return id; };
+const waitCode = t19Wait('code', 80);
+const waitCaptcha = t19Wait('captcha', 80);
+mails.length = 0;
+await t19.reminders(env, t19Min(0));
+assert.equal(queueRow(waitCode).state, 'waiting-customer', 'a code item is not moved back after 72 hours');
+assert.equal(mails.filter((letter) => /Reminder: quick step/.test(letter.subject)).length, 0, 'and gets no 24 hour customer reminder');
+assert.equal(queueRow(waitCaptcha).state, 'needs-person', 'other reasons still go back after 72 hours');
+
+// A code in a customer's message is never saved into support messages.
+const supportCount = () => sql.prepare("SELECT COUNT(*) AS n FROM support_messages WHERE candidate_id = 'c-dg19'").get().n;
+const dgPerson = person('c-dg19');
+const before19 = supportCount();
+for (const text of ['My LinkedIn code is 482913', 'verification code: 4829', 'otp 91ab27', '482913', 'here you go 482 913, the passcode']) {
+  const refusedCode = await call('/api/support', { method: 'POST', headers: dgPerson, data: { message: text } }, 422);
+  assert.match(msg(refusedCode), /dashboard/, text);
+  assert.ok(!JSON.stringify(refusedCode).includes('482'), 'the code is not echoed');
+}
+assert.equal(supportCount(), before19, 'nothing saved');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM support_messages WHERE message LIKE '%482913%' OR message LIKE '%91ab27%'").get().n, 0);
+await call('/api/support', { method: 'POST', headers: dgPerson, data: { message: 'Hello, I had 2 interviews in 2026 and my phone is on.' } }, 201);
+await call('/api/support', { method: 'POST', headers: dgPerson, data: { message: 'Can you send my CV again? Thanks' } }, 201);
+assert.equal(supportCount(), before19 + 2, 'ordinary messages are saved');
+
+// Customer weekly digest: Monday 09:00 Dublin, once a week.
+const monday = (hhmm, day = '2026-12-14') => day + 'T' + hhmm + ':00.000Z'; // December: Dublin is UTC
+customer('c-wk19');
+sql.prepare("INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at) VALUES ('c-wk19', 'Wren Weekly', 'Dublin', '', '', '', '', ?)").run(at);
+await put('/api/staff/candidates/c-wk19/autopilot', { action: 'start', version: 0 });
+customer('c-wkoff');
+const t19Applied = (days, kinds = []) => {
+  const { applicationId } = appliedRole('c-wk19', { company: 'W' + (++appSeq), host: 'w' + appSeq + '.example' });
+  const created = new Date(Date.parse(monday('09:00')) - days * 86400000).toISOString();
+  sql.prepare('UPDATE applications SET created_at = ?, updated_at = ? WHERE id = ?').run(created, created, applicationId);
+  kinds.forEach((kind, index) => sql.prepare("INSERT INTO application_updates (id, application_id, candidate_id, source, category, sender, subject, received_at, record_key, added_by, created_at) VALUES (?, ?, 'c-wk19', 'email', ?, NULL, NULL, ?, NULL, 'applydesk', ?)")
+    .run('wku-' + applicationId + index, applicationId, kind, new Date(Date.parse(created) + 3600000).toISOString(), created));
+  return applicationId;
+};
+sql.exec("UPDATE applications SET created_at = '2020-01-01T00:00:00.000Z' WHERE match_id IN (SELECT match_id FROM applydesk_queue WHERE candidate_id = 'c-wk19')");
+t19Applied(1); t19Applied(2, ['received']); t19Applied(3, ['interview']); // this week: 3 applied, 1 interview
+t19Applied(12, ['rejection']); t19Applied(20); t19Applied(25); t19Applied(27); t19Applied(28, ['info']); // earlier this month: 5 more
+mails.length = 0;
+await t19.weekly(env, monday('08:59'), { limit: 50 });
+assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 0, 'not before 09:00');
+await t19.weekly(env, '2026-12-15T09:30:00.000Z', { limit: 50 });
+assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 0, 'only on Mondays');
+await t19.weekly(env, monday('09:05'), { limit: 50 });
+const weekly = mails.filter((letter) => letter.to === 'c-wk19@example.com');
+assert.equal(weekly.length, 1, 'one weekly email');
+assert.equal(weekly[0].subject, 'Your Apply Desk week');
+assert.match(weekly[0].text, /Roles applied this week: 3/);
+assert.match(weekly[0].text, /Replies this week: 1/);
+assert.match(weekly[0].text, /Interviews this week: 1/);
+assert.match(weekly[0].text, /Replies \(last 30 days\): 3 of 8 roles/);
+assert.match(weekly[0].text, /Interviews \(last 30 days\): 1 of 8 roles/);
+assert.equal(mails.filter((letter) => letter.to === 'c-wkoff@example.com').length, 0, 'a customer who is not running gets none');
+await t19.weekly(env, monday('09:40'), { limit: 50 });
+assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 1, 'once a week');
+await t19.weekly(env, monday('10:00', '2026-12-21'), { limit: 50 });
+assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 2, 'and again the next Monday');
+
+// Started / paused notices when Apply Desk is switched on or off.
+customer('c-sw19');
+const swPath = '/api/staff/candidates/c-sw19/autopilot';
+const swMails = () => mails.filter((letter) => letter.to === 'c-sw19@example.com');
+mails.length = 0;
+await put(swPath, { action: 'start', version: 0 });
+assert.equal(swMails().length, 1);
+assert.equal(swMails()[0].subject, 'Apply Desk has started for you');
+await put(swPath, { action: 'cap', version: 1, dailyCap: 5 });
+assert.equal(swMails().length, 1, 'a cap change is not announced');
+await put(swPath, { action: 'pause', version: 2, });
+assert.equal(swMails().length, 2);
+assert.equal(swMails()[1].subject, 'Apply Desk is paused for you');
+await put(swPath, { action: 'start', version: 1 }, admin, 409);
+assert.equal(swMails().length, 2, 'a refused change sends nothing');
+
+// A customer can stop a role before it is applied: "Not for me" closes it.
+customer('c-nf19');
+customer('c-nf19b');
+const stopPath = '/api/me/applydesk/stop';
+const stop = (headers, matchId, status = 200) => call(stopPath, { method: 'POST', headers, data: { matchId } }, status);
+const nfReady = inState('ready-to-apply', { candidateId: 'c-nf19' });
+sql.prepare("UPDATE applydesk_queue SET taken_by = 'akshay@example.com', taken_at = ? WHERE match_id = ?").run(new Date().toISOString(), nfReady);
+const stoppableList = (await call('/api/matches', { headers: person('c-nf19') })).stoppable;
+assert.ok(Array.isArray(stoppableList) && stoppableList.includes(nfReady), '/api/matches says which roles can be stopped');
+await stop(person('c-nf19b'), nfReady, 404);
+assert.equal(queueRow(nfReady).state, 'ready-to-apply', 'another customer cannot stop it');
+await stop(person('c-nf19'), nfReady);
+assert.equal(queueRow(nfReady).state, 'closed');
+assert.equal(queueRow(nfReady).taken_by, null, 'the hold is released');
+assert.equal(auditCount('Customer said not for me', nfReady), 1);
+await stop(person('c-nf19'), nfReady, 409);
+const nfDecide = inState('ready-to-decide', { candidateId: 'c-nf19' });
+assert.match(msg(await stop(person('c-nf19'), nfDecide, 409)), /Decline role/, 'a role still to decide is declined, not stopped');
+for (const state of ['needs-person', 'waiting-customer']) {
+  const roleId = inState(state, { candidateId: 'c-nf19', reason: 'captcha' });
+  await stop(person('c-nf19'), roleId);
+  assert.equal(queueRow(roleId).state, 'closed', state + ' can be stopped');
+}
+const nfApplied = appliedRole('c-nf19').matchId;
+assert.match(msg(await stop(person('c-nf19'), nfApplied, 409)), /already applied/i);
+assert.equal(queueRow(nfApplied).state, 'applied');
+await stop(person('c-nf19'), 'nope', 404);
+await call(stopPath, { method: 'GET', headers: person('c-nf19') }, 405);
+
+// Customer data deletion also removes this task's markers.
+customer('c-er19');
+const erKeys = ['applydesk-weekly:c-er19', 'applydesk-mbox:c-er19', 'applydesk-mail:c-er19', 'applydesk-mail-cursor:c-er19', 'applydesk-run-fail:c-er19'];
+for (const key of [...erKeys, 'applydesk-weekly:c-er19-other']) sql.prepare("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES (?, '1', ?)").run(key, at);
+sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c-er19', ?)").run(at);
+await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'c-er19' } });
+for (const key of erKeys) assert.equal(stateKey(key), null, key + ' removed');
+assert.notEqual(stateKey('applydesk-weekly:c-er19-other'), null);
+delete env.GRADHARBOUR_RESEND_KEY;
 
 console.log('Apply Desk autopilot checks passed.');

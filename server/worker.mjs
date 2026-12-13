@@ -33,7 +33,7 @@ async function candidateRoute(request, env, url, user) {
   const cv = pathname.match(/^\/api\/cv\/([^/]+)$/);
   if (cv && method === 'GET') return downloadCv(env, user.id, decodePath(cv[1]));
   if (cv && method === 'DELETE') return deleteCv(env, user.id, decodePath(cv[1]));
-  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id), teamDecides: await candidateTeamDecides(DB, user.id), teamConfirmPending: await candidateTeamConfirmPending(DB, user.id), codeRequests: await applydeskCodeRequests(DB, user.id) });
+  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id), teamDecides: await candidateTeamDecides(DB, user.id), teamConfirmPending: await candidateTeamConfirmPending(DB, user.id), codeRequests: await applydeskCodeRequests(DB, user.id), stoppable: await applydeskStoppable(DB, user.id) });
   if (pathname === '/api/me/applydesk/confirm-team') {
     if (method !== 'POST') fail(405, 'Use POST to confirm.');
     return applydeskConfirmTeam(DB, user, isRetiredOperator(env, user.email));
@@ -49,6 +49,10 @@ async function candidateRoute(request, env, url, user) {
   if (pathname === '/api/me/applydesk/account-access') {
     if (method !== 'POST') fail(405, 'Use POST to give or withdraw this permission.');
     return detailsAccountAccess(request, env, user);
+  }
+  if (pathname === '/api/me/applydesk/stop') {
+    if (method !== 'POST') fail(405, 'Use POST to stop a role.');
+    return applydeskCustomerStop(request, env, user, isRetiredOperator(env, user.email));
   }
   if (pathname === '/api/me/applydesk/code') {
     if (method !== 'POST') fail(405, 'Use POST to send a code.');

@@ -149,7 +149,7 @@ async function autopilotState(db, env, candidateId) {
   return { state, running: row?.running === 1, missing, visaExpired, teamRecorded, teamDecides: teamRecorded && Boolean(row.team_consent_at && row.team_confirmed_at) && settings.teamDecidesLive,
     teamConsent: teamRecorded ? { id: TEAM_CONSENT, at: row.team_consent_at, by: row.team_consent_by, channel: row.team_consent_channel, note: row.team_consent_note,
       confirmedAt: row.team_confirmed_at, confirmedBy: row.team_confirmed_by } : null, dailyCap: row?.daily_cap ?? AUTOPILOT_DEFAULT_CAP, version: row?.version ?? 0,
-    mailbox: Boolean(mailbox && !mailbox.disconnected_at) };
+    mailbox: Boolean(mailbox && !mailbox.disconnected_at), mailboxReconnect: Boolean(mailbox?.disconnected_at), mailboxAction: mailbox?.disconnected_at ? APPLYDESK_RECONNECT : null };
 }
 
 async function autopilotSave(request, env, user, id) {
@@ -208,6 +208,15 @@ async function autopilotSave(request, env, user, id) {
     auditStaff(db, user, label, id, at, true),
   ]);
   if (!saved.results?.length) fail(409, AUTOPILOT_STALE);
+  // The customer is told when Apply Desk is switched on or off (not for a cap change); a mail that fails is logged and never undoes it.
+  if ((data.action === 'start' && !before.running) || (data.action === 'pause' && before.running)) {
+    const customer = await stmt(db, 'SELECT email FROM candidates WHERE id = ?', id).first();
+    const on = data.action === 'start';
+    if (customer) await applydeskCustomerMail(env, 'applydesk-switch:' + id + ':' + saved.results[0].version, customer.email, on ? 'Apply Desk has started for you' : 'Apply Desk is paused for you',
+      (on ? 'Apply Desk is now on for you. It looks for roles that fit and prepares applications, and you can see them in your dashboard.\n\nIf a role is not for you, choose "Not for me" on your dashboard before it is applied.'
+        : 'Apply Desk is paused for you. No new roles are prepared or applied for until it is switched on again. Applications already sent stay as they are.')
+      + '\n\nYour dashboard: ' + automationOrigin(env) + '/dashboard' + WEEKLY_SIGN_OFF);
+  }
   return json({ autopilot: await autopilotState(db, env, id) });
 }
 
@@ -601,8 +610,7 @@ async function applydeskNotifyNeedsPerson(db, env, row, entry) {
       checklist, position, created_by, created_at, updated_at, done_at) VALUES (?1, NULL, ?2, ?3, 'todo', 'high', ?4, ?5, NULL, NULL, '[]', ?6, 'applydesk', ?7, ?7, NULL)`,
     taskId, task.title, notes.slice(0, 2000), owner, todayInDublin(), Date.now(), at),
     trackActivity(db, 'system', actor, 'Apply Desk: created a needs-a-person task', taskId, at, { candidateId: row.candidate_id }),
-    ...(await crmTaskMailJob(env, task, actor, at)),
-  ]);
+  ]); // no email per item: the team gets one digest an hour (applydeskNeedsDigest)
   return taskId;
 }
 
@@ -678,7 +686,7 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
       (q.state = 'needs-person' AND (NOT EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id)
         OR (q.state_at <= ?1 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at) AND NOT (q.taken_by IS NOT NULL AND q.taken_at > ?4))
         OR (q.state_at <= ?2 AND (q.escalated_at IS NULL OR q.escalated_at < q.state_at))))
-      OR (q.state = 'waiting-customer' AND ((q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)) OR q.state_at <= ?3))
+      OR (q.state = 'waiting-customer' AND COALESCE(q.reason, '') <> 'code' AND ((q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)) OR q.state_at <= ?3))
       OR (q.state IN ('ready-to-decide', 'ready-to-apply') AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)))
     ORDER BY tr.key IS NOT NULL, q.state_at, q.match_id LIMIT ?5`, h4, h24, h72, held, limit));
   const owner = rows.length ? await applydeskNotifyOwner(db, env) : null;
@@ -1304,3 +1312,170 @@ async function applydeskAskCode(db, env, row) {
   }
   return true;
 }
+
+// ---------- Health, digests and honest numbers (hardening G5, G7, G10, G11, G20) ----------
+// All of it rides on the 5-minute automations tick (automations.mjs) and keeps its state in automation_state:
+//   watchdog       no cloud run summary for 6 hours while a customer is running: one owner task, one open at a time.
+//   mailbox health a disconnected job mailbox (an auth error on read marks it): the control shows "Reconnect job email", the customer
+//                  gets an email at most every 24 hours (applydesk-mbox:<customer>), the owner one task for each disconnect.
+//   needs digest   one team email an hour listing the new Needs a person items (the per-item staff tasks stay, without their own email);
+//                  a code item says "Live: call the customer now" and has no 24 h / 72 h Waiting on customer timers.
+//   weekly digest  Monday from 09:00 Dublin time, once a week (applydesk-weekly:<customer>): roles applied, replies, interviews, with counts.
+//   Not for me     the customer closes a role that is not applied yet (POST /api/me/applydesk/stop).
+const APPLYDESK_WATCH_HOURS = 6;
+const APPLYDESK_WATCH_TITLE = 'Apply Desk cloud run has stopped';
+const APPLYDESK_MBOX_HOURS = 24;
+const APPLYDESK_DIGEST_HOURS = 1;
+const APPLYDESK_DIGEST_ITEMS = 25;
+const APPLYDESK_RECONNECT = 'Reconnect job email';
+
+async function applydeskWatchdog(env, at = now()) {
+  const db = env.DB;
+  const state = await stmt(db, `SELECT COUNT(*) AS running, MAX(a.updated_at) AS switched, (SELECT MAX(finished_at) FROM applydesk_runs) AS lastRun
+    FROM applydesk_autopilot a WHERE a.running = 1 AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = a.candidate_id)`).first();
+  if (!state?.running) return false;
+  const newest = [state.switched, state.lastRun].filter(Boolean).sort().pop();
+  if (newest > applydeskHoursAgo(at, APPLYDESK_WATCH_HOURS)) return false;
+  await applydeskOwnerTask(env, db, at, APPLYDESK_WATCH_TITLE, `No Apply Desk run summary has arrived for ${APPLYDESK_WATCH_HOURS} hours while ${state.running} customer${state.running === 1 ? ' is' : 's are'} running. `
+    + 'Check that the cloud run is working and restart it. Then close this task. Roles still wait in the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue');
+  return true;
+}
+
+// Customers whose Apply Desk is running and whose job mailbox is disconnected. Returns how many were handled.
+async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
+  const db = env.DB;
+  const rows = await all(stmt(db, `SELECT b.candidate_id AS candidateId, b.connected_at AS connectedAt, b.disconnected_at AS disconnectedAt, c.email, COALESCE(NULLIF(p.name, ''), 'A customer') AS customer,
+      s.value AS mailed, EXISTS (SELECT 1 FROM service_mail m WHERE m.id = 'reconnect-' || b.candidate_id || '-' || b.connected_at) AS noticed
+    FROM job_mailboxes b JOIN applydesk_autopilot a ON a.candidate_id = b.candidate_id AND a.running = 1 JOIN candidates c ON c.id = b.candidate_id
+    LEFT JOIN candidate_profiles p ON p.candidate_id = b.candidate_id LEFT JOIN automation_state s ON s.key = 'applydesk-mbox:' || b.candidate_id
+    WHERE b.disconnected_at IS NOT NULL AND (s.value IS NULL OR s.value <= ?1)
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = b.candidate_id)
+    ORDER BY b.disconnected_at, b.candidate_id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_MBOX_HOURS), limit));
+  for (const row of rows) {
+    try {
+      await applydeskKeyedTask(env, db, at, 'applydesk-mbox-task:' + row.candidateId + ':' + row.disconnectedAt, ('Apply Desk: reconnect job email for ' + row.customer).slice(0, 160),
+        `The job email of ${row.customer} (customer ID ${row.candidateId}) is disconnected, so Apply Desk cannot read employer replies. Ask them to reconnect it in their profile.`, todayInDublin());
+      // The first email of a disconnect is the one the mailbox code already queued (service_mail 'reconnect'); later ones come from here.
+      const send = !(row.noticed && !row.mailed);
+      if (send && !await applydeskCustomerMail(env, 'applydesk-mbox:' + row.candidateId + ':' + at, row.email, 'Reconnect your job email for Apply Desk',
+        'Apply Desk cannot read your job email any more, so it cannot see replies from employers.\n\nPlease reconnect it in your GradHarbour dashboard (Profile): ' + automationOrigin(env) + '/dashboard#profile'
+        + '\n\nIt takes about a minute. We never ask for your password.' + WEEKLY_SIGN_OFF)) continue;
+      await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        'applydesk-mbox:' + row.candidateId, at).run();
+    } catch (error) { console.error('Apply Desk mailbox health failed:', error?.name || 'Error'); }
+  }
+  return rows.length;
+}
+
+// One email an hour to the owner listing the Needs a person items that arrived since the last one. The tasks are made as each item
+// arrives (applydeskNotifyNeedsPerson); this is the only team email for them. Returns the number of items listed.
+async function applydeskNeedsDigest(env, at = now()) {
+  const db = env.DB;
+  const sent = await stmt(db, "SELECT value FROM automation_state WHERE key = 'applydesk-digest-at'").first();
+  if (sent && sent.value > applydeskHoursAgo(at, APPLYDESK_DIGEST_HOURS)) return 0;
+  const seen = await stmt(db, "SELECT value FROM automation_state WHERE key = 'applydesk-digest-seen'").first();
+  const rows = await all(stmt(db, `SELECT q.match_id, q.reason, q.needs_person_at AS arrived, m.company, m.role, COALESCE(NULLIF(p.name, ''), 'A customer') AS customer
+    FROM applydesk_queue q JOIN matches m ON m.id = q.match_id LEFT JOIN candidate_profiles p ON p.candidate_id = q.candidate_id
+    WHERE q.state = 'needs-person' AND q.needs_person_at > ?1 AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)
+    ORDER BY q.needs_person_at, q.match_id LIMIT ?2`, seen?.value ?? applydeskHoursAgo(at, 24), APPLYDESK_DIGEST_ITEMS));
+  if (!rows.length) return 0;
+  const owner = await applydeskNotifyOwner(db, env);
+  if (!owner) return 0;
+  const lines = rows.map((row) => `- ${row.company}: ${row.role} for ${row.customer} (${APPLYDESK_REASON_TEXT[row.reason] || row.reason})`
+    + (row.reason === 'code' ? ' - Live: call the customer now' : ''));
+  const last = rows[rows.length - 1].arrived;
+  const text = `${rows.length} new ${rows.length === 1 ? 'item needs' : 'items need'} a person:\n\n${lines.join('\n')}\n\n`
+    + (rows.length >= APPLYDESK_DIGEST_ITEMS ? 'There may be more: the rest come in the next digest.\n\n' : '') + 'Open the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue';
+  const result = await applydeskTeamMail(env, owner, `Apply Desk: ${rows.length} ${rows.length === 1 ? 'item needs' : 'items need'} a person`, text, 'applydesk-digest:' + last);
+  if (result === 'failed') return 0;
+  await batch(db, ['applydesk-digest-at', 'applydesk-digest-seen'].map((key) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, key, key === 'applydesk-digest-at' ? at : last, at)));
+  return rows.length;
+}
+
+// ---- The customer's weekly email (Monday from 09:00 Dublin, once a week) ----
+const applydeskClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', weekday: 'short', hour: '2-digit', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit' });
+function applydeskDublinNow(at) {
+  const parts = Object.fromEntries(applydeskClock.formatToParts(new Date(at)).map(({ type, value }) => [type, value]));
+  return { weekday: parts.weekday, hour: Number(parts.hour), date: parts.year + '-' + parts.month + '-' + parts.day };
+}
+const applydeskPercent = (part, whole) => (whole ? ' (' + Math.round(100 * part / whole) + '%)' : '');
+
+async function applydeskWeeklyFigures(db, candidateId, at) {
+  const [week, month] = [applydeskHoursAgo(at, 7 * 24), applydeskHoursAgo(at, 30 * 24)];
+  const roles = `FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id WHERE m.candidate_id = ?1`;
+  const reply = (category, since) => `EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id AND ${category} AND u.received_at > ${since} AND u.received_at <= ?2)`;
+  const [rates, recent] = await Promise.all([
+    stmt(db, `SELECT COUNT(*) AS applied30, COALESCE(SUM(a.created_at > ?4), 0) AS applied7, COALESCE(SUM(${reply("u.category <> 'received'", '?3')}), 0) AS replies30,
+      COALESCE(SUM(${reply("u.category = 'interview'", '?3')}), 0) AS interviews30 ${roles} AND a.created_at > ?3 AND a.created_at <= ?2`, candidateId, at, month, week).first(),
+    stmt(db, `SELECT COALESCE(SUM(${reply("u.category <> 'received'", '?3')}), 0) AS replies7, COALESCE(SUM(${reply("u.category = 'interview'", '?3')}), 0) AS interviews7 ${roles}`, candidateId, at, week).first(),
+  ]);
+  return { ...rates, ...recent };
+}
+
+async function applydeskWeeklyDigests(env, at = now(), { limit = 2 } = {}) {
+  const clock = applydeskDublinNow(at);
+  if (clock.weekday !== 'Mon' || clock.hour < 9) return 0;
+  const db = env.DB;
+  const rows = await all(stmt(db, `SELECT a.candidate_id AS candidateId, c.email, COALESCE(NULLIF(p.name, ''), '') AS name FROM applydesk_autopilot a JOIN candidates c ON c.id = a.candidate_id
+    LEFT JOIN candidate_profiles p ON p.candidate_id = a.candidate_id LEFT JOIN automation_state s ON s.key = 'applydesk-weekly:' || a.candidate_id
+    WHERE a.running = 1 AND (s.value IS NULL OR s.value <> ?1) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = a.candidate_id)
+    ORDER BY a.candidate_id LIMIT ?2`, clock.date, limit));
+  let sent = 0;
+  for (const row of rows) {
+    try {
+      const f = await applydeskWeeklyFigures(db, row.candidateId, at);
+      const text = `Hello${row.name ? ' ' + row.name.split(/\s+/)[0] : ''},\n\nHere is your Apply Desk week.\n\n`
+        + `Roles applied this week: ${f.applied7}\nReplies this week: ${f.replies7}\nInterviews this week: ${f.interviews7}\n\n`
+        + `Replies (last 30 days): ${f.replies30} of ${f.applied30} roles${applydeskPercent(f.replies30, f.applied30)}\n`
+        + `Interviews (last 30 days): ${f.interviews30} of ${f.applied30} roles${applydeskPercent(f.interviews30, f.applied30)}\n\n`
+        + 'These are real counts of roles we applied for. A reply is any message from the employer after the automatic receipt. '
+        + 'Many employers take weeks to answer, so the numbers can change.\n\n'
+        + 'See your roles in your dashboard: ' + automationOrigin(env) + '/dashboard\nYou can stop any role that has not been applied for yet with "Not for me" there.' + WEEKLY_SIGN_OFF;
+      if (!await applydeskCustomerMail(env, 'applydesk-weekly:' + row.candidateId + ':' + clock.date, row.email, 'Your Apply Desk week', text)) continue;
+      await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        'applydesk-weekly:' + row.candidateId, clock.date, at).run();
+      sent += 1;
+    } catch (error) { console.error('Apply Desk weekly email failed:', error?.name || 'Error'); }
+  }
+  return sent;
+}
+
+// ---- "Not for me": the customer closes a role before it is applied ----
+const APPLYDESK_STOPPABLE = ['ready-to-apply', 'needs-person', 'waiting-customer'];
+async function applydeskStoppable(db, candidateId) {
+  return (await all(stmt(db, `SELECT match_id FROM applydesk_queue WHERE candidate_id = ? AND state IN ('ready-to-apply', 'needs-person', 'waiting-customer')
+    AND ${NOT_DELETING} ORDER BY state_at DESC LIMIT 200`, candidateId))).map((row) => row.match_id);
+}
+
+async function applydeskCustomerStop(request, env, user, retired) {
+  if (retired) fail(403, 'Contact GradHarbour for help with this account.');
+  const db = env.DB;
+  const data = await readJson(request, 500);
+  if (typeof data.matchId !== 'string' || !data.matchId || data.matchId.length > 200) fail(422, 'Choose the role to stop.');
+  const row = await queueRowLive(db, data.matchId);
+  if (!row || row.candidate_id !== user.id) fail(404, 'This role is not in your list.');
+  if (row.state === 'ready-to-decide') fail(409, 'Use Decline role for a role that is waiting for your decision.');
+  if (row.state === 'closed') fail(409, 'This role is already closed.');
+  if (!APPLYDESK_STOPPABLE.includes(row.state)) fail(409, 'This role is already applied, so it cannot be stopped here.');
+  const at = now();
+  const [moved] = await batch(db, [
+    stmt(db, `UPDATE applydesk_queue SET state = 'closed', taken_by = NULL, taken_at = NULL, note = 'The customer said not for me', state_at = ?1, updated_at = ?1
+      WHERE match_id = ?2 AND state = ?3 AND ${NOT_DELETING} RETURNING match_id`, at, row.match_id, row.state),
+    trackActivity(db, 'customer', user, 'Customer said not for me', row.match_id, at, { candidateId: user.id }),
+  ]);
+  if (!moved.results?.length) fail(409, 'This role changed while you were closing it. Reload and try again.');
+  return json({ closed: true, matchId: row.match_id });
+}
+
+// ---- Codes never go into messages ----
+// A sign-in code belongs in the dashboard box only (kept 10 minutes, never in D1). A support message that looks like one is refused, not saved.
+const APPLYDESK_CODE_WORDS = /\b(?:code|otp|passcode|pin|2fa|verification|one[- ]time)\b/i;
+const APPLYDESK_CODE_TOKEN = /(?<![\w-])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,10}(?![\w-])|(?<!\d)\d{3}[ -]\d{3}(?!\d)/g;
+const applydeskYear = (value) => /^(?:19|20)\d\d$/.test(value);
+function applydeskLooksLikeCode(text) {
+  const value = String(text || '');
+  const tokens = [...value.matchAll(APPLYDESK_CODE_TOKEN)].map((found) => found[0]).filter((token) => !applydeskYear(token));
+  return (tokens.length > 0 && APPLYDESK_CODE_WORDS.test(value)) || /^\s*(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,10}\s*$/.test(value) && !applydeskYear(value.trim());
+}
+const APPLYDESK_NO_CODES_IN_MESSAGES = 'Please do not send sign-in codes in messages. Use the code box on your dashboard instead: it keeps the code for 10 minutes and only our team member working on your application can see it. Your message was not saved.';

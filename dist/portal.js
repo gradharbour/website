@@ -232,7 +232,8 @@ function showCodeRequests(requests) {
 }
 
 async function refreshMatches() {
-  const { matches, teamDecides, teamConfirmPending, codeRequests } = await api('/api/matches');
+  const { matches, teamDecides, teamConfirmPending, codeRequests, stoppable } = await api('/api/matches');
+  const stoppableIds = new Set(Array.isArray(stoppable) ? stoppable : []);
   showTeamConfirm(Boolean(teamConfirmPending));
   showCodeRequests(Array.isArray(codeRequests) ? codeRequests : []);
   // A job the employer closed before anyone applied needs nothing from the person, so it is never "to review".
@@ -309,6 +310,20 @@ async function refreshMatches() {
       }
     }
     if (!match.applicationRecorded && match.decision === 'approved') actions.append(button('Withdraw approval', () => decide('withdraw')));
+    // Apply Desk has not applied yet: the person can close the role here ("Not for me").
+    if (stoppableIds.has(match.id) && user.canManageAccount !== false) actions.append(button('Not for me', async () => {
+      for (const control of actions.querySelectorAll('button')) control.disabled = true;
+      const feedback = byId('match-feedback');
+      try {
+        await api('/api/me/applydesk/stop', { method: 'POST', data: { matchId: match.id } });
+        await Promise.allSettled([refreshMatches(), refreshOverview()]);
+        changed();
+        tell(feedback, 'Closed. We will not apply for this role.');
+      } catch (error) {
+        tell(feedback, error.message, true);
+        for (const control of actions.querySelectorAll('button')) control.disabled = false;
+      }
+    }));
     if (match.decision === 'pending' && teamDecides) item.append(node('p', 'Our team is reviewing this role', 'va-meta'));
     else if (match.decision === 'pending' && user.canManageAccount !== false) actions.append(button(match.reviewCvId ? 'Approve role and CV' : 'Approve role', () => decide('approved'), true), button('Decline role', () => decide('declined')));
     if (match.reviewCvId) addLink(actions, 'Review CV: ' + match.reviewCvFilename, cvPath(match.reviewCvId), { buttonStyle: 'secondary' });
