@@ -516,7 +516,27 @@ Rules:
 - The language rule (Task 9) uses `languages` first, then languages named in the CV.
 - `prepare` writes every field into `answers.md` under the labels above, which the apply-assistant reads.
 
-- [ ] **Step 1: Failing checks**: `each new field validated (bad visa type, expiry missing for stamp-1g, expected
+**Details checklist (Deepak, 13 Dec 2026: "make a check list of information we need to ask customers, and it can be
+updated with new info"):**
+- `GET /api/me/details-checklist` (customer) and `GET /api/staff/candidates/:id/details-checklist` ('ops') return
+  `{items:[{key, label, group, status:'done'|'missing'|'out-of-date', why}], complete, required, updatedAt}`.
+- Groups and items, in this order: **Contact** (phone, city, job email connected), **Right to work** (visa type,
+  permission valid until, sponsorship), **Job wanted** (target roles, locations, work modes, seniority, minimum pay,
+  expected pay, notice period, start date, exclusions), **Background** (CV uploaded, experience, confirmed facts,
+  skills, education level/subject/school/year, current title/employer, languages), **Links** (LinkedIn, portfolio),
+  **Extras** (relocate, driving licence, diversity answers), **Consents** (the three application consents, team
+  decides OK).
+- `out-of-date` rules: permission valid until is in the past or within 30 days; CV older than 180 days; start date
+  in the past; target roles or locations unchanged for 120 days (prompt to confirm). `why` says which rule.
+- The customer sees it on their dashboard Profile as a tick list with an Edit link per group (it opens the existing
+  form at that section); every save is versioned as today (revision) and audited, and the next cloud run uses the new
+  answers.
+- Staff see the same list on the customer file with **Ask the customer to update**: one email listing only the
+  missing and out-of-date items (idempotency key per customer per day), and a dashboard notice.
+
+- [ ] **Step 1: Failing checks**: `checklist marks missing and done`, `visa expiring in 20 days → out-of-date`,
+  `CV 200 days old → out-of-date`, `update an answer → item done and revision +1`, `ask to update emails only open
+  items, once a day`, `each new field validated (bad visa type, expiry missing for stamp-1g, expected
   below minimum, bad phone, year out of range → 422)`, `start refused until required answers are filled`,
   `answers.md has every field`, `visa never written into base_resume.md or CV text`.
 - [ ] **Step 2–4:** run (FAIL), implement, run (PASS), full suite.
