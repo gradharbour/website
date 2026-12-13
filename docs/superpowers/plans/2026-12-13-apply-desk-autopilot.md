@@ -24,7 +24,10 @@ Python 3 + pytest in `apply-desk/`.
 - `GRADHARBOUR_SUBMISSIONS_ENABLED` stays `false`; the server engine's sending is untouched.
 - Nothing solves, skips or outsources CAPTCHAs, one-time codes, sign-ins or account creation. "Needs a person" items
   are only ever done by a team member.
-- No job-board auto-apply (LinkedIn Easy Apply, Indeed Apply); job-board-only roles are dropped with reason `job-board`.
+- No software submits on job boards. Changed by Deepak 13 Dec: LinkedIn Easy Apply / Indeed Apply roles get route
+  `job-board` and a team member applies by hand in the customer's own account after consent
+  `gradharbour-account-access-v1`; without it the customer clicks (Waiting on customer). Max 5 job-board a day per
+  customer inside the daily cap. See "Job boards" at the end.
 - The cloud run never approves. Approval is the customer's own, or a named team member's under the standing OK.
 - Team approval requires consent `gradharbour-team-decides-v1` on record; without it the customer approves each job.
 - The team-decides switch is refused for everyone while setting `applydesk.teamDecidesLive` is false. It becomes true
@@ -278,7 +281,7 @@ ported in Task 10; this task is only the glue around them.)
   never from a title or company name alone, so "Irish market" or "Irish Life" do not drop a role).
 - Dropped reason `language` is counted in the run summary (`dropped.language`); the server accepts it (Task 2).
 - Produces: `python autopilot.py route <url>` → one of `none|captcha|sign-in|account|code|unreadable|job-board`
-  from the advert page (form markers, known ATS hosts); `job-board` drops the role.
+  from the advert page (form markers, known ATS hosts); `job-board` is a route to the team (not dropped).
 - Produces: `python autopilot.py guard <folder> <records.json>`: exit 1 if any record's candidate id or CV path is not
   this folder's own customer (folder holds `.candidate` with its id).
 - Produces: `python autopilot.py report <candidate_id> <summary.json>`.
@@ -287,7 +290,7 @@ ported in Task 10; this task is only the glue around them.)
 
 - [ ] **Step 1: Failing tests**: `prepare refuses repo path`, `prepare refuses non-empty folder`, `prepare builds
   record from form and CV text`, `roster filters cap`, `route detects recaptcha/hcaptcha/turnstile markup as captcha`,
-  `route linkedin easy apply → job-board`, `report posts summary` (requests mocked at the HTTP boundary only),
+  `route linkedin easy apply → job-board (kept, not dropped)`, `report posts summary` (requests mocked at the HTTP boundary only),
   `two workers get separate folders`, `guard rejects a record with another customer id`, `guard rejects a CV path
   from another folder`, `German required + no German in form or CV → dropped language`, `German required + CV says
   German (B2) → kept`, `"Irish market" in advert → kept`, `"fluent Irish speaker required" → dropped language`.
@@ -634,3 +637,18 @@ Competitor failures we design against: invented screening answers, low-fit spam,
 2. Google OAuth verification for Gmail read/send scopes: needed before more than 100 users; testing-mode tokens
    expire after 7 days. Start the verification (privacy policy, demo video, security assessment for restricted scopes).
 3. Billing: plain pricing, renewal email 7 days ahead, one-click cancel, pro-rata refund (competitor billing traps).
+
+### Job boards (Deepak, 13 Dec 2026): team member applies by hand
+
+- Task 2 follow-up (in Task 18): match sync with route `job-board` creates a queue row like other routes; the
+  dropped reason `job-board` stays only for boards we cannot reach at all.
+- Task 9/10: the run prepares job-board roles (CV, answers) but never opens LinkedIn/Indeed apply forms; the
+  coordinator counts job-board roles against a per-customer cap of 5 a day inside the daily cap.
+- Task 13: vault allows host linkedin.com and indeed.com with the customer's own login email for that site;
+  "Signed in to LinkedIn for <customer>" / "Signed in to Indeed for <customer>" audit on reveal.
+- Task 16: consents group gains `gradharbour-account-access-v1` (customer's written OK for the team to sign in to
+  their LinkedIn/Indeed, with the risk text); missing → job-board roles go to Waiting on customer with "Apply now".
+- Task 17: take/move/applied for a job-board role without that consent → 409 "The customer has not allowed the team
+  to use their LinkedIn or Indeed account."
+- Task 8: queue row shows "LinkedIn Easy Apply" or "Indeed Apply" and a button "Open the job" (no automation).
+- Task 11: wording states the account use and its risk.

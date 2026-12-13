@@ -42,8 +42,9 @@ for every paying customer, started with one button, running on its own.
 - **No getting past human checks.** Nothing solves, skips or outsources CAPTCHAs, one-time codes, sign-ins or account
   creation. Those stay with a person. This is a hard line: it breaks portal terms and puts customers' applications
   and details at risk.
-- **No job-board auto-apply** (LinkedIn Easy Apply, Indeed Apply and similar): their terms forbid it. Employer
-  portals only, as Apply Desk already rules.
+- **No software submitting on job boards** (LinkedIn Easy Apply, Indeed Apply and similar): their terms forbid bots
+  and extensions. Changed by Deepak 13 Dec 2026: job-board roles ARE applied, but by a team member by hand, signed in
+  to the customer's own LinkedIn or Indeed account, after the customer's written OK (see "Job boards").
 - **No sending without an approval on record** of the role and that exact CV (the platform ties approval to a CV
   version): either the customer's own, or a named team member's under the customer's standing OK. No approval is ever
   made by the cloud run itself; a person in the team presses Approve.
@@ -217,7 +218,7 @@ tracking; the button state says so.
 
 Employer boards Apply Desk already reads (Greenhouse, Lever, Ashby, Workday where public), the Dublin Startup Map job
 feed, Indeed (connector), and LinkedIn job listings found through Firecrawl search (search only: Firecrawl refuses to
-scrape linkedin.com, and we never sign in). Roles that only offer job-board apply are skipped.
+scrape linkedin.com, and we never sign in). Roles that only offer job-board apply go to the team with route `job-board` (see "Job boards").
 
 ### Human checks
 
@@ -256,3 +257,24 @@ duplicate rule, a cloud-run watchdog, mailbox health alerts, an hourly team dige
 weekly customer digest with honest numbers, and safeguards against instructions hidden in job adverts. Details:
 plan Tasks 17-19 and the "Hardening" section. Open questions for Deepak: employment agency licence, Google OAuth
 verification, billing terms.
+
+## Job boards: LinkedIn Easy Apply and Indeed Apply (Deepak, 13 Dec 2026)
+
+Deepak: "we use linkedin apply (easy apply) and indeed apply and everywhere possible". He chose that a team member
+clicks, not the customer.
+
+- The cloud run finds the role, tailors the CV and prepares the answers exactly as for a company portal. The route is
+  `job-board` (not dropped). It moves to Ready to apply / Needs a person like any other role and counts in the daily cap.
+- Software never clicks Easy Apply or Indeed Apply, never fills those forms and never signs in. A team member signs
+  in to the customer's own LinkedIn or Indeed account, with the password from the vault, and submits by hand.
+- Before the team may sign in to a customer's LinkedIn or Indeed, the customer gives a separate written OK
+  (consent `gradharbour-account-access-v1`, in the details checklist, with the risk stated: LinkedIn and Indeed may
+  ask for extra checks or restrict an account used from another device). Without it, job-board roles go to Waiting
+  on customer with an "Apply now" card so the customer clicks themselves.
+- Vault rows for linkedin.com and indeed.com use the customer's own login email for that site (the one exception
+  to "job email only"). New-device and two-step checks are Needs a person reason `code`: email codes come through
+  Task 14 when they arrive in a connected mailbox, otherwise the team calls the customer live.
+- Limits: at most 8 applications a day in total (job boards included) and no more than 5 job-board applications a
+  day per customer, to keep account activity normal. Each sign-in is audited ("Signed in to LinkedIn for <customer>").
+- Public wording (Task 11) tells customers plainly that we use their LinkedIn/Indeed account by hand with their OK,
+  and what the risk is. Needs Deepak's written OK like the rest of the wording.
