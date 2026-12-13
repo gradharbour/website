@@ -58,9 +58,29 @@ function inboundSplit(binary) {
   return found ? [binary.slice(0, found.index), binary.slice(found.index + found[0].length)] : [binary, ''];
 }
 
-function inboundStrip(html) {
-  return html.replace(/<(script|style|head)[\s\S]*?<\/\1\s*>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|tr|li|h[1-6])\s*>/gi, '\n').replace(/<[^>]*>/g, '')
-    .replace(/&(nbsp|amp|lt|gt|quot|#39);/g, (_, entity) => ({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[entity])
+// One linear pass, no backtracking: tags are cut with indexOf, script/style/head content is skipped, input capped at 100 KB.
+function inboundStrip(source) {
+  const html = source.slice(0, 100000);
+  const lower = html.toLowerCase();
+  let out = '';
+  let at = 0;
+  while (at < html.length) {
+    const open = html.indexOf('<', at);
+    if (open < 0) { out += html.slice(at); break; }
+    out += html.slice(at, open);
+    const close = html.indexOf('>', open);
+    if (close < 0) break;
+    const name = /^(\/?)([a-z0-9]+)/.exec(lower.slice(open + 1, Math.min(close, open + 20)));
+    at = close + 1;
+    if (!name) continue;
+    if (!name[1] && (name[2] === 'script' || name[2] === 'style' || name[2] === 'head')) {
+      const end = lower.indexOf('</' + name[2], at);
+      if (end < 0) break;
+      const after = html.indexOf('>', end);
+      at = after < 0 ? html.length : after + 1;
+    } else if (name[2] === 'br' || (name[1] && /^(p|div|tr|li|h[1-6])$/.test(name[2]))) out += '\n';
+  }
+  return out.replace(/&(nbsp|amp|lt|gt|quot|#39);/g, (_, entity) => ({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" })[entity])
     .replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
@@ -91,15 +111,19 @@ function inboundWalk(headers, binary, state, depth) {
   state.attachments++;
 }
 
+// Headers first, so cheap rejections happen before the body is touched.
 function inboundParse(bytes) {
   let binary = '';
   for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
   const [head, rest] = inboundSplit(binary);
-  const headers = inboundHeaders(head);
+  return { headers: inboundHeaders(head), rest };
+}
+
+function inboundBody(parsed) {
   const state = { text: null, html: null, attachments: 0 };
-  inboundWalk(headers, rest, state, 0);
+  inboundWalk(parsed.headers, parsed.rest, state, 0);
   const body = (state.text !== null ? state.text : state.html !== null ? inboundStrip(state.html) : '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '').trim();
-  return { headers, body: body.slice(0, INBOUND_MAX_BODY), attachments: state.attachments };
+  return { body: body.slice(0, INBOUND_MAX_BODY), attachments: state.attachments };
 }
 
 async function inboundRead(stream, limit) {
@@ -122,19 +146,32 @@ async function inboundRead(stream, limit) {
 const inboundAddress = (value) => cleanEmail((/<([^<>]+)>/.exec(String(value || '')) || [, String(value || '')])[1].trim().replace(/^"|"$/g, ''));
 const inboundOwnDomain = (address) => Boolean(address) && (address.endsWith('@' + INBOUND_DOMAIN) || address.endsWith('.' + INBOUND_DOMAIN));
 
-// Whether the sender's address is proven: DMARC passed, or DKIM or SPF passed for the From domain itself. The topmost
-// Authentication-Results line is the one our own receiver added.
-function inboundProven(results, from) {
-  const text = String(results || '').toLowerCase();
-  const domain = from.split('@')[1];
-  if (/\bdmarc=pass\b/.test(text)) return true;
-  const aligned = (found) => Boolean(found) && (found === domain || found.endsWith('.' + domain));
-  const dkim = /\bdkim=pass\b[^;]*?header\.(?:d|i)=@?([a-z0-9.-]+)/.exec(text);
-  const spf = /\bspf=pass\b[^;]*?smtp\.mailfrom=(?:[^@\s;]*@)?([a-z0-9.-]+)/.exec(text);
-  return aligned(dkim?.[1]) || aligned(spf?.[1]);
+// Only our own receiver's result counts: the topmost Authentication-Results header, and only when its authserv-id is
+// mx.cloudflare.net. Returns the method results (comments removed), or null.
+function inboundTrusted(headers) {
+  const value = headers.list.find(([key]) => key === 'authentication-results')?.[1];
+  if (typeof value !== 'string' || value.length > 2000) return null;
+  const [id, ...results] = value.toLowerCase().replace(/\([^)]*\)/g, ' ').split(';');
+  return id.trim().split(/\s+/)[0] === 'mx.cloudflare.net' ? results.map((result) => result.trim()) : null;
 }
 
-const inboundFailed = (results) => /\b(spf|dkim|dmarc)=fail\b/i.test(String(results || ''));
+// Whether the sender's address is proven: a DMARC pass for the From domain (or its organisational parent), or DKIM or SPF
+// passing for the From domain itself. More than one From header is never proven.
+function inboundProven(headers, from) {
+  const results = inboundTrusted(headers);
+  if (!results || headers.list.filter(([key]) => key === 'from').length !== 1) return false;
+  const domain = from.split('@')[1];
+  const parent = (found) => Boolean(found) && found.includes('.') && (found === domain || domain.endsWith('.' + found));
+  const child = (found) => Boolean(found) && (found === domain || found.endsWith('.' + domain));
+  return results.some((result) => {
+    if (/^dmarc=pass\b/.test(result)) return parent(/\bheader\.from=@?([a-z0-9.-]+)/.exec(result)?.[1]);
+    if (/^dkim=pass\b/.test(result)) return child(/\bheader\.d=@?([a-z0-9.-]+)/.exec(result)?.[1]);
+    if (/^spf=pass\b/.test(result)) return child(/\bsmtp\.mailfrom=(?:[^@\s;]*@)?([a-z0-9.-]+)/.exec(result)?.[1]);
+    return false;
+  });
+}
+
+const inboundFailed = (headers) => (inboundTrusted(headers) || []).some((result) => /^(spf|dkim|dmarc)=fail\b/.test(result));
 
 // One message. Never throws: the sender already got "accepted" by the time we run, so a failure is logged by name only.
 async function supportInbound(message, env) {
@@ -148,47 +185,50 @@ async function supportInbound(message, env) {
     if (bytes) parsed = inboundParse(bytes); else oversized = true;
   }
   const header = (name) => parsed ? parsed.headers.first(name) : (message.headers?.get?.(name) ?? null);
-  const from = inboundAddress(header('from')) || envelope || 'unknown@invalid.example';
+  const from = inboundAddress(String(header('from') || '').slice(0, 1000)) || envelope || 'unknown@invalid.example';
   const messageId = String(header('message-id') || '').trim().slice(0, 250) || null;
-  const subject = inboundWords(header('subject')).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 300) || null;
-  const results = header('authentication-results');
-  const row = { id: crypto.randomUUID(), messageId, from, subject, body: parsed ? parsed.body : null, attachments: parsed ? parsed.attachments : 0, at };
+  const subject = inboundWords(String(header('subject') || '').slice(0, 1000)).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 300) || null;
+  const row = { id: crypto.randomUUID(), messageId, from, subject, body: null, attachments: 0, at };
   const store = (status, links = [null, null, null]) => stmt(env.DB, `INSERT INTO inbound_mail (id, message_id, from_address, subject, body, candidate_id,
     support_message_id, enquiry_id, attachments, status, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(message_id) DO NOTHING`,
   row.id, row.messageId, row.from.slice(0, 254), row.subject, row.body, links[0], links[1], links[2], row.attachments, status, at);
 
-  if (oversized || recipient !== INBOUND_ADDRESS || inboundFailed(results)) { row.body = null; await batch(env.DB, [store('rejected')]); return; }
+  // Cheap checks on the headers alone, before the body is parsed.
+  if (messageId && await stmt(env.DB, 'SELECT 1 FROM inbound_mail WHERE message_id = ?', messageId).first()) return;
+  if (oversized || recipient !== INBOUND_ADDRESS || (parsed && inboundFailed(parsed.headers))) { await batch(env.DB, [store('rejected')]); return; }
   const auto = String(header('auto-submitted') || 'no').trim().toLowerCase();
   const precedence = String(header('precedence') || '').trim().toLowerCase();
-  if ((auto && auto !== 'no') || /^(bulk|list|junk)$/.test(precedence) || header('list-id') !== null || inboundOwnDomain(from) || inboundOwnDomain(envelope)) {
-    await batch(env.DB, [store('accepted')]);
-    return;
-  }
-  if (messageId && await stmt(env.DB, 'SELECT 1 FROM inbound_mail WHERE message_id = ?', messageId).first()) return;
+  const loop = (auto && auto !== 'no') || /^(bulk|list|junk)$/.test(precedence) || header('list-id') !== null || inboundOwnDomain(from) || inboundOwnDomain(envelope);
+  const content = inboundBody(parsed);
+  row.body = content.body;
+  row.attachments = content.attachments;
+  if (loop) { await batch(env.DB, [store('accepted')]); return; }
 
   const text = (subject ? subject + '\n\n' : '') + row.body;
-  const customer = inboundProven(results, from)
-    ? await stmt(env.DB, `SELECT id FROM candidates WHERE email = ? COLLATE NOCASE
-        UNION SELECT candidate_id FROM job_mailboxes WHERE address = ? COLLATE NOCASE AND disconnected_at IS NULL LIMIT 1`, from, from).first()
-    : null;
+  // A sender who matches more than one customer (one's sign-in email, another's job mailbox) is never matched.
+  const matches = inboundProven(parsed.headers, from)
+    ? await all(stmt(env.DB, `SELECT id FROM candidates WHERE email = ? COLLATE NOCASE
+        UNION SELECT candidate_id FROM job_mailboxes WHERE address = ? COLLATE NOCASE AND disconnected_at IS NULL`, from, from))
+    : [];
+  const customer = matches.length === 1 ? matches[0] : null;
   const guard = messageId ? 'AND NOT EXISTS (SELECT 1 FROM inbound_mail WHERE message_id = ?)' : '';
   const guardArgs = messageId ? [messageId] : [];
-  let writes;
-  if (customer) {
-    const id = crypto.randomUUID();
-    const alert = await crmSupportAlertJob(env, id, at);
-    writes = [stmt(env.DB, `INSERT INTO support_messages (id, candidate_id, message, created_at, reply, replied_at) SELECT ?, ?, ?, ?, NULL, NULL WHERE 1 = 1 ${guard}`,
-      id, customer.id, text.slice(0, INBOUND_MAX_THREAD) || '(empty email)', at, ...guardArgs), ...(alert ? [alert] : []), store('accepted', [customer.id, id, null])];
-  } else {
-    const id = crypto.randomUUID();
-    const alert = await crmAlertJob(env, 'email', id, at, 'clean');
-    writes = [stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name, spam_status, spam_reasons, source, source_detail)
+  const id = crypto.randomUUID();
+  const links = customer ? [customer.id, id, null] : [null, null, id];
+  const insert = customer
+    ? stmt(env.DB, `INSERT INTO support_messages (id, candidate_id, message, created_at, reply, replied_at) SELECT ?, ?, ?, ?, NULL, NULL WHERE 1 = 1 ${guard}`,
+      id, customer.id, text.slice(0, INBOUND_MAX_THREAD) || '(empty email)', at, ...guardArgs)
+    : stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name, spam_status, spam_reasons, source, source_detail)
       SELECT ?, ?, ?, ?, ?, 'clean', NULL, 'email', 'support@ mail' WHERE 1 = 1 ${guard}`,
-    id, from, text.slice(0, INBOUND_MAX_THREAD) || '(empty email)', at, inboundWords(parsed?.headers.first('from') || '').replace(/<[^>]*>/g, '').replace(/["]/g, '').trim().slice(0, 120) || null, ...guardArgs),
-    ...(alert ? [alert] : []), store('accepted', [null, null, id])];
-  }
-  const results2 = await batch(env.DB, writes);
-  if (!(results2[0].meta?.changes > 0)) return;
+    id, from, text.slice(0, INBOUND_MAX_THREAD) || '(empty email)', at,
+    inboundWords(String(parsed.headers.first('from') || '').slice(0, 1000)).replace(/<[^>]*>/g, '').replace(/"/g, '').trim().slice(0, 120) || null, ...guardArgs);
+  const saved = await batch(env.DB, [insert, store('accepted', links)]);
+  if (!(saved[0].meta?.changes > 0)) return;
+  // The team alert only follows a thread or enquiry that was really saved.
+  try {
+    const alert = customer ? await crmSupportAlertJob(env, id, at) : await crmAlertJob(env, 'email', id, at, 'clean');
+    if (alert) await run(alert);
+  } catch (error) { console.error('Support mail alert failed:', error?.name || 'Error'); }
   const owner = ownerEmails(env)[0];
   if (!owner) return;
   try { await message.forward(owner); } catch (error) { console.error('Support mail forward failed:', error?.name || 'Error'); }
