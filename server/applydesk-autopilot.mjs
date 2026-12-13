@@ -1485,11 +1485,12 @@ async function applydeskCustomerStop(request, env, user, retired) {
     trackActivity(db, 'customer', user, 'Customer said not for me', row.match_id, at, { candidateId: user.id }),
   ]);
   if (!moved.results?.length) fail(409, 'This role changed while you were closing it. Reload and try again.');
+  try { await applydeskCodeDelete(env, row.match_id); } catch { /* an open code request expires on its own */ }
   return json({ closed: true, matchId: row.match_id });
 }
 
 // ---- Codes never go into messages ----
-// A sign-in code belongs in the dashboard box only (kept 10 minutes, never in D1). A support message that looks like one is refused, not saved.
+// A sign-in code belongs in the dashboard box only (kept 10 minutes, never in D1). A support message that looks like one is refused, not saved; an inbound email from a customer (server/support-inbox.mjs) is kept as rejected with no body.
 const APPLYDESK_CODE_WORDS = /\b(?:code|otp|passcode|pin|2fa|verification|one[- ]time)\b/i;
 const APPLYDESK_CODE_TOKEN = /(?<![\w-])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,10}(?![\w-])|(?<!\d)\d{3}[ -]\d{3}(?!\d)/g;
 const applydeskYear = (value) => /^(?:19|20)\d\d$/.test(value);

@@ -218,6 +218,17 @@ assert.ok(logged.length && !logged.join('').includes('Hello team') && !logged.jo
 m = await send(mail({ id: '<noowner@example.com>' }), { DB });
 assert.equal(m.forwards.length, 0);
 
+// a customer replying with a sign-in code: not saved, not forwarded, body not stored
+{
+  const threadsBefore = count('support_messages');
+  m = await send(mail({ id: '<code@example.com>', subject: 'Re: code needed', body: 'My verification code is 482913' }));
+  row = inbound("message_id = '<code@example.com>'")[0];
+  assert.equal(row.status, 'rejected');
+  assert.ok(!row.support_message_id && !row.enquiry_id && row.body === null, 'code mail keeps no body');
+  assert.equal(count('support_messages'), threadsBefore, 'code mail is not saved as a support message');
+  assert.equal(m.forwards.length, 0, 'code mail is not forwarded');
+}
+
 // a bad parse never throws and nothing breaks
 await send(mail({ id: '<garbage@example.com>', raw: new Uint8Array([0xff, 0xfe, 0x00, 0x41]) }));
 await send(mail({ id: '<nofrom@example.com>', raw: 'Subject: nothing\r\n\r\nbody' }));

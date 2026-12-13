@@ -211,6 +211,8 @@ async function supportInbound(message, env) {
         UNION SELECT candidate_id FROM job_mailboxes WHERE address = ? COLLATE NOCASE AND disconnected_at IS NULL`, from, from))
     : [];
   const customer = matches.length === 1 ? matches[0] : null;
+  // A sign-in code never goes into a thread: the mail is kept as rejected with no body, not forwarded (applydeskLooksLikeCode).
+  if (customer && applydeskLooksLikeCode(text)) { row.body = null; await batch(env.DB, [store('rejected')]); return; }
   const guard = messageId ? 'AND NOT EXISTS (SELECT 1 FROM inbound_mail WHERE message_id = ?)' : '';
   const guardArgs = messageId ? [messageId] : [];
   const id = crypto.randomUUID();
