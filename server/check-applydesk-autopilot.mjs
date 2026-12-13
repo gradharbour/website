@@ -30,8 +30,9 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
   catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
 const mails = [];
+const codeMailBox = []; // the 'Sign-in code needed' emails (Task 14) are kept apart so the older counts of customer emails stay as they were
 let mailFail = false;
-const env = { DB, BUCKET: { put() {}, get() { return null; }, delete() {} }, MAIL: { async send(message) { if (mailFail) throw new Error('mail down'); mails.push(message); return { messageId: 'm' }; } },
+const env = { DB, BUCKET: { put() {}, get() { return null; }, delete() {} }, MAIL: { async send(message) { if (mailFail) throw new Error('mail down'); (/^Sign-in code needed/.test(message.subject) ? codeMailBox : mails).push(message); return { messageId: 'm' }; } },
   GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
 const origin = 'https://gradharbour.example';
 const person = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });
@@ -871,6 +872,7 @@ globalThis.fetch = async (input, init = {}) => {
   }
   return plainFetch(input, init);
 };
+const gmailFetch = globalThis.fetch; // the Gmail mock, put back for Task 14
 async function connect(candidateId) {
   const address = candidateId + '.jobs@example.com';
   sql.prepare('INSERT INTO job_mailboxes (candidate_id, address, encrypted_token, connected_at) VALUES (?, ?, ?, ?)')
@@ -1297,5 +1299,271 @@ assert.equal((await decide(soRole, 'approve')).match.decision, 'approved');
 // The confirm route needs a sign-in.
 const anon = await worker.fetch(new Request(origin + CONFIRM, { method: 'POST', headers: { origin, 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.77' }, body: '{}' }), env);
 assert.ok([401, 403].includes(anon.status), 'confirm needs a signed-in customer: ' + anon.status);
+
+// ---------- Task 14: sign-in codes for the team member ----------
+const probe14 = new URL('../dist/server/_task14-probe.mjs', import.meta.url);
+await writeFile(probe14, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
+  "export const __probe = { askCode: typeof applydeskAskCode === 'function' ? applydeskAskCode : null };\nexport default createWorker("));
+const { __probe: codeProbe } = await import(probe14.href);
+await unlink(probe14);
+// The Cloudflare Cache API is the only place a code lives (wrangler.jsonc has no KV binding). This copy keeps the put headers
+// and an expiry; cacheSkew moves "now" forward for the 10-minute check.
+const cacheStore = new Map();
+const cachePuts = [];
+let cacheSkew = 0;
+globalThis.caches = { default: {
+  async put(request, response) {
+    const body = await response.text();
+    const maxAge = /max-age=(\d+)/.exec(response.headers.get('cache-control') || '')?.[1];
+    cachePuts.push({ url: String(request.url ?? request), cacheControl: response.headers.get('cache-control') });
+    cacheStore.set(String(request.url ?? request), { body, expires: maxAge ? Date.now() + Number(maxAge) * 1000 : Infinity });
+  },
+  async match(request) {
+    const entry = cacheStore.get(String(request.url ?? request));
+    return !entry || entry.expires <= Date.now() + cacheSkew ? undefined : new Response(entry.body);
+  },
+  async delete(request) { return cacheStore.delete(String(request.url ?? request)); },
+} };
+// The first table (if any) in the whole database whose rows contain the text.
+function inDatabase(needle) {
+  for (const { name } of sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()) {
+    for (const row of sql.prepare('SELECT * FROM "' + name + '"').all()) if (JSON.stringify(row, (key, value) => (typeof value === 'bigint' ? String(value) : value)).includes(needle)) return name;
+  }
+  return null;
+}
+globalThis.fetch = gmailFetch;
+const CODE = '739415';
+const CUSTOMER_CODE = '/api/me/applydesk/code';
+const codeRoute = (matchId) => QUEUE + '/' + matchId + '/code';
+const sendCode = (headers, data, status = 200) => call(CUSTOMER_CODE, { method: 'POST', headers, data }, status);
+const seeCode = (matchId, headers = admin, status = 200) => call(codeRoute(matchId), { method: 'POST', headers, data: {} }, status);
+// A role that needs a person for a code, held by the team member unless takenBy is null.
+function codeRole(candidateId, { host = 'www.linkedin.com', reason = 'code', state = 'needs-person', takenBy = 'akshay@example.com', company = 'Acme' } = {}) {
+  const id = inState(state, { candidateId, reason });
+  sql.prepare('UPDATE matches SET url = ?, company = ? WHERE id = ?').run('https://' + host + '/jobs/' + id, company, id);
+  if (takenBy) sql.prepare('UPDATE applydesk_queue SET taken_by = ?, taken_at = ? WHERE match_id = ?').run(takenBy, new Date().toISOString(), id);
+  return id;
+}
+const auditCount = (action, subject) => sql.prepare('SELECT COUNT(*) AS n FROM staff_activity WHERE action = ? AND subject_id = ?').get(action, subject).n;
+const NO_CODE = 'No code yet. Try again in a minute.';
+sql.exec('DELETE FROM job_mailboxes');
+inbox.clear();
+
+// Dashboard code: kept in the cache only, for 10 minutes, seen once by the team member who holds the role.
+customer('c-code');
+customer('c-code2');
+const lin = codeRole('c-code');
+assert.deepEqual(await sendCode(person('c-code'), { matchId: lin, code: CODE }), { sent: true, minutes: 10 }, 'the customer sends the code');
+assert.equal(cachePuts.length, 1, 'stored once');
+assert.match(cachePuts[0].cacheControl, /max-age=600/, 'ten minutes');
+assert.ok(!cachePuts[0].url.includes(CODE), 'the code is not in the cache key');
+assert.equal(inDatabase(CODE), null, 'the code is in no D1 table');
+assert.equal(auditCount('Customer sent a sign-in code', 'c-code'), 1, 'audited');
+assert.equal(inDatabase(CODE), null, 'not in the audit text either');
+// Others cannot see it: a team member who does not hold the role, a role without a take, a stranger.
+await seeCode(lin, ben, 403);
+await seeCode(lin, bookings, 403);
+await seeCode(lin, person('stranger'), 403);
+assert.equal(cacheStore.size, 1, 'a refused view does not use the code up');
+const seen = await seeCode(lin, admin);
+assert.equal(seen.code, CODE);
+assert.equal(seen.from, 'customer dashboard');
+assert.ok(Math.abs(Date.parse(seen.receivedAt) - Date.now()) < 60000, 'receivedAt is when the customer sent it');
+await seeCode(lin, admin, 404).then((result) => assert.equal(msg(result), NO_CODE));
+assert.equal(cacheStore.size, 0, 'one view, then it is gone');
+assert.equal(auditCount('LinkedIn code shown to akshay@example.com', 'c-code'), 1, 'LinkedIn view is audited with the member and no code');
+assert.equal(inDatabase(CODE), null, 'the view left no code in D1');
+assert.ok(!JSON.stringify([mails, codeMailBox]).includes(CODE) && !JSON.stringify(fetched).includes(CODE), 'the code is in no email or outgoing call');
+// The owner may see it too (a new code).
+await sendCode(person('c-code'), { matchId: lin, code: 'AB12CD' });
+assert.equal((await seeCode(lin, owner)).code, 'AB12CD', 'owner sees the dashboard code');
+assert.equal(auditCount('LinkedIn code shown to owner@example.com', 'c-code'), 1);
+// A newer code replaces the older one.
+await sendCode(person('c-code'), { matchId: lin, code: '111111' });
+await sendCode(person('c-code'), { matchId: lin, code: '222222' });
+assert.equal((await seeCode(lin)).code, '222222');
+// It expires after 10 minutes.
+await sendCode(person('c-code'), { matchId: lin, code: '333333' });
+cacheSkew = 9 * 60000;
+assert.equal((await seeCode(lin)).code, '333333', 'still there at 9 minutes');
+await sendCode(person('c-code'), { matchId: lin, code: '444444' });
+cacheSkew = 10 * 60000 + 5000;
+assert.equal(msg(await seeCode(lin, admin, 404)), NO_CODE, 'gone after 10 minutes');
+cacheSkew = 0;
+// Even if the cache kept it longer, an entry older than 10 minutes is not given out.
+await sendCode(person('c-code'), { matchId: lin, code: '555555' });
+const key555 = [...cacheStore.keys()][0];
+const old555 = JSON.parse(cacheStore.get(key555).body);
+cacheStore.set(key555, { body: JSON.stringify({ ...old555, receivedAt: new Date(Date.now() - 11 * 60000).toISOString() }), expires: Infinity });
+assert.equal(msg(await seeCode(lin, admin, 404)), NO_CODE, 'a stale entry is ignored');
+cacheStore.clear();
+
+// Who can send: only the customer's own role, only in needs-person for a code or account, only while a team member holds it.
+await sendCode(person('c-code2'), { matchId: lin, code: CODE }, 404);
+assert.equal(cacheStore.size, 0, 'another customer stores nothing for this role');
+await sendCode(person('stranger'), { matchId: lin, code: CODE }, 404);
+await sendCode(person('c-code'), { matchId: 'no-such-role', code: CODE }, 404);
+const loose = codeRole('c-code', { takenBy: null });
+assert.match(msg(await sendCode(person('c-code'), { matchId: loose, code: CODE }, 409)), /not ready|working on/i, 'nobody holds it');
+const expiredTake = codeRole('c-code', { takenBy: 'akshay@example.com' });
+sql.prepare('UPDATE applydesk_queue SET taken_at = ? WHERE match_id = ?').run(new Date(Date.now() - 3 * 3600000).toISOString(), expiredTake);
+await sendCode(person('c-code'), { matchId: expiredTake, code: CODE }, 409);
+await sendCode(person('c-code'), { matchId: codeRole('c-code', { reason: 'captcha' }), code: CODE }, 409);
+await sendCode(person('c-code'), { matchId: codeRole('c-code', { state: 'ready-to-apply', reason: null }), code: CODE }, 409);
+const acct = codeRole('c-code', { reason: 'account', host: 'careers.acme.example' });
+await sendCode(person('c-code'), { matchId: acct, code: 'ZZ9988' });
+assert.equal((await seeCode(acct)).code, 'ZZ9988', 'an account step takes a code too');
+assert.equal(auditCount('Portal code viewed', 'c-code'), 1, 'a portal other than LinkedIn is audited as a portal code view');
+assert.equal(cacheStore.size, 0);
+// The code is 4 to 10 letters or digits.
+for (const bad of ['', '123', '12345678901', '12 345', '12-345', 'ab,cd1', 123456, null, undefined, ['123456']]) await sendCode(person('c-code'), { matchId: lin, code: bad }, 422);
+await sendCode(person('c-code'), { code: CODE }, 422);
+assert.equal(cacheStore.size, 0, 'a refused code is not kept');
+assert.equal((await call(CUSTOMER_CODE, { method: 'POST', headers: person('c-code'), data: { matchId: lin, code: 'abcd' } })).sent, true, '4 letters is fine');
+cacheStore.clear();
+assert.equal((await call(CUSTOMER_CODE, { method: 'POST', headers: person('c-code'), data: { matchId: lin, code: 'Ab12Cd34Ef' } })).sent, true, '10 characters is fine');
+cacheStore.clear();
+// Needs a method and a sign-in; the customer must be allowed to be worked for.
+await call(CUSTOMER_CODE, { headers: person('c-code') }, 405);
+const anonCode = await worker.fetch(new Request(origin + CUSTOMER_CODE, { method: 'POST', headers: { origin, 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.78' }, body: JSON.stringify({ matchId: lin, code: CODE }) }), env);
+assert.ok([401, 403].includes(anonCode.status), 'sending a code needs a signed-in customer: ' + anonCode.status);
+customer('c-code-ended', { service: false });
+const endedRole = codeRole('c-code-ended');
+assert.equal(msg(await sendCode(person('c-code-ended'), { matchId: endedRole, code: CODE }, 409)), REASON.ended, 'eligibility gate: the same reason text');
+assert.equal(cacheStore.size, 0);
+// Responses are never cached by browsers.
+const noStore = await worker.fetch(new Request(origin + CUSTOMER_CODE, { method: 'POST', headers: { origin, ...person('c-code'), 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.79' }, body: JSON.stringify({ matchId: lin, code: CODE }) }), env);
+assert.equal(noStore.headers.get('cache-control'), 'no-store');
+cacheStore.clear();
+const noStoreStaff = await worker.fetch(new Request(origin + codeRoute(lin), { method: 'POST', headers: { origin, ...admin, 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.80' }, body: '{}' }), env);
+assert.equal(noStoreStaff.headers.get('cache-control'), 'no-store');
+
+// Reading the customer's job mailbox: only the last 30 minutes, a verified sender from the portal or a known system.
+customer('c-gm');
+await connect('c-gm');
+const gmRole = codeRole('c-gm', { host: 'careers.acme.example', takenBy: 'akshay@example.com' });
+// No mail: 404 with the message, and the 404 is not an audit row.
+assert.equal(msg(await seeCode(gmRole, admin, 404)), NO_CODE);
+assert.equal(auditCount('Portal code viewed', 'c-gm'), 0, 'nothing viewed, nothing audited');
+mailIn('c-gm', 'g-spoof', 'jobs@acme.example', 'Your verification code', { verified: false, snippet: 'Your verification code is 999111' });
+mailIn('c-gm', 'g-other', 'noreply@unrelated.example', 'Your verification code', { snippet: 'Your verification code is 888222' });
+mailIn('c-gm', 'g-old', 'jobs@acme.example', 'Your verification code', { minutesAgo: 40, snippet: 'Your verification code is 777333' });
+mailIn('c-gm', 'g-nocode', 'jobs@acme.example', 'Welcome to Acme careers', { snippet: 'Thanks for joining. Order 5551234 is ready.' });
+assert.equal(msg(await seeCode(gmRole, admin, 404)), NO_CODE, 'unverified, wrong sender, too old and codeless mail are all ignored');
+mailIn('c-gm', 'g-ok', 'no-reply@acme.example', 'Your verification code', { minutesAgo: 5, snippet: 'Use the code 482913 to verify your email.' });
+gmailCalls = 0;
+const fromMail = await seeCode(gmRole);
+assert.equal(fromMail.code, '482913');
+assert.equal(fromMail.from, 'acme.example', 'from names the sender domain');
+assert.ok(Math.abs(Date.parse(fromMail.receivedAt) - (Date.now() - 5 * 60000)) < 5000, 'receivedAt is when the mail arrived');
+assert.ok(gmailCalls <= 8, 'a code read is a handful of Gmail calls: ' + gmailCalls);
+assert.equal(auditCount('Portal code viewed', 'c-gm'), 1, 'view audited, host only');
+assert.equal(inDatabase('482913'), null, 'a code read from mail is not stored');
+const hostAudit = sql.prepare("SELECT * FROM staff_activity WHERE action = 'Portal code viewed' AND subject_id = 'c-gm'").get();
+assert.ok(!JSON.stringify(hostAudit).includes('482913'), 'audit has no code');
+assert.ok(JSON.stringify(hostAudit).includes('acme.example'), 'audit names the host');
+// A known application system works for any portal; the newest valid mail wins; a code in the subject works; letters and digits.
+mailIn('c-gm', 'g-wd', 'no-reply@wd5.myworkday.com', 'One-time passcode', { minutesAgo: 2, snippet: 'Your one-time passcode is K7M2Q9X4. It expires soon.' });
+assert.equal((await seeCode(gmRole)).code, 'K7M2Q9X4', 'a Workday sender is on the known list; letters and digits; newest first');
+mailIn('c-gm', 'g-subject', 'no-reply@greenhouse-mail.io', 'Security code: 246810', { minutesAgo: 1, snippet: 'Confirm your account.' });
+assert.equal((await seeCode(gmRole)).code, '246810', 'greenhouse-mail.io; code in the subject');
+mailIn('c-gm', 'g-lever', 'no-reply@hire.lever.co', 'Verification', { minutesAgo: 0.5, snippet: 'Your verification code is 135790' });
+assert.equal((await seeCode(gmRole)).code, '135790', 'hire.lever.co');
+// Lookalike domains do not count; a plain number is not a code.
+sql.exec('DELETE FROM job_mailboxes');
+inbox.clear();
+await connect('c-gm');
+mailIn('c-gm', 'g-evil', 'jobs@acme.example.evil.com', 'Your verification code', { snippet: 'Your verification code is 112233' });
+mailIn('c-gm', 'g-evil2', 'jobs@notmyworkday.com', 'Your verification code', { snippet: 'Your verification code is 445566' });
+mailIn('c-gm', 'g-bare', 'jobs@acme.example', 'Your application', { snippet: 'We received your application on 2026 and will reply in 5 days.' });
+assert.equal(msg(await seeCode(gmRole, admin, 404)), NO_CODE, 'lookalike senders and unrelated numbers are ignored');
+// LinkedIn mail (the customer made the job Gmail the primary address) is read, and the audit names the member.
+const linGm = codeRole('c-gm', { host: 'www.linkedin.com' });
+mailIn('c-gm', 'g-li', 'security-noreply@linkedin.com', 'Your security verification code', { minutesAgo: 1, snippet: 'Your verification code is 606060.' });
+assert.equal((await seeCode(linGm)).code, '606060', 'LinkedIn is on the known list');
+assert.equal(auditCount('LinkedIn code shown to akshay@example.com', 'c-gm'), 1);
+assert.ok(!sql.prepare("SELECT group_concat(action) AS a FROM staff_activity WHERE subject_id = 'c-gm'").get().a.includes('606060'));
+// A dashboard code is looked at first, so no mailbox call is made for it.
+await sendCode(person('c-gm'), { matchId: linGm, code: 'QQ8877' });
+gmailCalls = 0;
+assert.equal((await seeCode(linGm)).from, 'customer dashboard');
+assert.equal(gmailCalls, 0, 'the dashboard code needs no mailbox call');
+// Wrong state and no mailbox.
+assert.match(msg(await seeCode(codeRole('c-gm', { reason: 'captcha' }), admin, 409)), /code|account/i);
+await seeCode(codeRole('c-gm', { state: 'ready-to-apply', reason: null }), admin, 409);
+await seeCode(codeRole('c-gm', { state: 'waiting-customer', reason: 'code' }), admin, 409);
+await seeCode('no-such-role', admin, 404);
+await call(codeRoute(gmRole), { headers: admin }, 405);
+assert.equal(msg(await seeCode(codeRole('c-code', { host: 'careers.acme.example' }), admin, 404)), NO_CODE, 'no mailbox: the same message');
+const pausedBlock = codeRole('c-code', { host: 'careers.acme.example' });
+sql.prepare("INSERT INTO applydesk_autopilot (candidate_id, running, started_at, updated_by, updated_at) VALUES ('c-code', 0, ?1, 'x', ?1)").run(at);
+assert.equal(msg(await seeCode(pausedBlock, admin, 409)), REASON.paused, 'a paused customer: the gate text');
+assert.equal(msg(await sendCode(person('c-code'), { matchId: pausedBlock, code: CODE }, 409)), REASON.paused);
+sql.prepare("DELETE FROM applydesk_autopilot WHERE candidate_id = 'c-code'").run();
+
+// Ask the customer: when the job mailbox cannot receive that portal's codes (LinkedIn, or no mailbox) one email says to open
+// the dashboard. No code in it; once for each time the role needs a person.
+customer('c-ask');
+sql.exec("DELETE FROM job_mailboxes WHERE candidate_id = 'c-ask'");
+const askLi = inState('ready-to-apply', { candidateId: 'c-ask' });
+sql.prepare('UPDATE matches SET url = ?, company = ? WHERE id = ?').run('https://www.linkedin.com/jobs/view/1', 'Globex', askLi);
+await take(askLi);
+codeMailBox.length = 0;
+await move(askLi, 'needs-person', { reason: 'code' });
+const codeMails = () => codeMailBox;
+assert.equal(codeMails().length, 1, 'one email for the LinkedIn code');
+assert.equal(codeMails()[0].to, 'c-ask@example.com');
+assert.match(codeMails()[0].text, /Open your GradHarbour dashboard to send our team a sign-in code for Globex\./);
+assert.ok(!/\b\d{4,8}\b/.test(codeMails()[0].text.replace(/https?:\/\/\S+/g, '')), 'no code or number in the email');
+// The same entry never mails twice.
+const askRow = () => sql.prepare('SELECT * FROM applydesk_queue WHERE match_id = ?').get(askLi);
+await codeProbe.askCode(DB, env, askRow());
+await codeProbe.askCode(DB, env, askRow());
+assert.equal(codeMails().length, 1, 'one email per entry into the state');
+// Going round again is a new entry.
+await move(askLi, 'waiting-customer', {});
+await move(askLi, 'needs-person', { reason: 'code' });
+assert.equal(codeMails().length, 2, 'a new entry mails again');
+// The dashboard shows the code card for that role (and only to its customer).
+const cardView = await call('/api/matches', { headers: person('c-ask') });
+assert.deepEqual(cardView.codeRequests.map((item) => [item.matchId, item.company]), [[askLi, 'Globex']], 'the dashboard card lists the role');
+assert.deepEqual((await call('/api/matches', { headers: person('c-code2') })).codeRequests, [], 'another customer sees nothing');
+// A portal whose mailbox is connected: no email. Without a mailbox: an email. A reason other than code: none.
+customer('c-ask-gm');
+await connect('c-ask-gm');
+const askGm = inState('ready-to-apply', { candidateId: 'c-ask-gm' });
+sql.prepare('UPDATE matches SET url = ?, company = ? WHERE id = ?').run('https://careers.initech.example/job/1', 'Initech', askGm);
+await take(askGm);
+codeMailBox.length = 0;
+await move(askGm, 'needs-person', { reason: 'code' });
+assert.equal(codeMails().length, 0, 'the job mailbox gets this portal\'s codes: no email');
+assert.deepEqual((await call('/api/matches', { headers: person('c-ask-gm') })).codeRequests, [], 'and no card');
+sql.exec("DELETE FROM job_mailboxes WHERE candidate_id = 'c-ask-gm'");
+const askNoBox = inState('ready-to-apply', { candidateId: 'c-ask-gm' });
+sql.prepare('UPDATE matches SET url = ?, company = ? WHERE id = ?').run('https://careers.initech.example/job/2', 'Initech', askNoBox);
+await take(askNoBox);
+await move(askNoBox, 'needs-person', { reason: 'code' });
+assert.equal(codeMails().length, 1, 'no mailbox at all: an email');
+const askSignIn = inState('ready-to-apply', { candidateId: 'c-ask' });
+sql.prepare('UPDATE matches SET url = ? WHERE id = ?').run('https://www.linkedin.com/jobs/view/2', askSignIn);
+await take(askSignIn);
+await move(askSignIn, 'needs-person', { reason: 'sign-in' });
+assert.equal(codeMails().length, 1, 'only a code makes the email');
+// An email that cannot be sent does not undo the move.
+mailFail = true;
+const askFail = inState('ready-to-apply', { candidateId: 'c-ask' });
+sql.prepare('UPDATE matches SET url = ? WHERE id = ?').run('https://www.linkedin.com/jobs/view/3', askFail);
+await take(askFail);
+const quietErrors = console.error; console.error = () => {};
+await move(askFail, 'needs-person', { reason: 'code' });
+console.error = quietErrors;
+mailFail = false;
+assert.equal(queueRow(askFail).state, 'needs-person', 'the move is saved');
+// No code, ever, in any row, email or call after all of this.
+for (const secret of [CODE, 'AB12CD', '222222', '333333', '444444', '555555', 'ZZ9988', 'QQ8877']) {
+  assert.equal(inDatabase(secret), null, 'D1 never holds ' + secret);
+  assert.ok(!JSON.stringify([mails, codeMailBox]).includes(secret) && !JSON.stringify(fetched).includes(secret), 'no email or call carries ' + secret);
+}
+for (const row of sql.prepare("SELECT * FROM support_messages WHERE message LIKE '%code%' OR reply LIKE '%code%'").all()) assert.ok(!/\b\d{6}\b/.test(JSON.stringify(row)), 'no support message holds a code');
 
 console.log('Apply Desk autopilot checks passed.');

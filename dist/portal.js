@@ -188,9 +188,53 @@ function showTeamConfirm(pending) {
   });
 }
 
+// Roles where our team is waiting for a one-time sign-in code from the customer: one labelled box and a Send button each.
+// The code goes to the server and nowhere else: it is not kept on the page after it is sent.
+function showCodeRequests(requests) {
+  const card = byId('code-requests');
+  if (!card) return;
+  const open = new Set([...document.querySelectorAll('#code-request-list form')].map((form) => form.dataset.match));
+  const same = requests.length === open.size && requests.every((request) => open.has(request.matchId));
+  card.hidden = !requests.length;
+  if (same) return;
+  byId('code-request-list').replaceChildren(...requests.map((request) => {
+    const form = node('form', null, 'portal-form');
+    form.dataset.match = request.matchId;
+    form.append(node('p', request.company + (request.role ? ' · ' + request.role : '')));
+    const label = node('label', 'Code');
+    const input = node('input');
+    input.name = 'code';
+    input.type = 'text';
+    input.required = true;
+    input.minLength = 4;
+    input.maxLength = 10;
+    input.pattern = '[A-Za-z0-9]{4,10}';
+    input.autocomplete = 'one-time-code';
+    input.autocapitalize = 'off';
+    input.spellcheck = false;
+    label.append(input);
+    const send = node('button', 'Send', 'button primary');
+    send.type = 'submit';
+    const feedback = node('p', null, 'portal-feedback');
+    feedback.setAttribute('role', 'status');
+    feedback.hidden = true;
+    form.append(label, send, feedback);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      run(form, feedback, async () => {
+        await api('/api/me/applydesk/code', { method: 'POST', data: { matchId: request.matchId, code: input.value.trim() } });
+        input.value = '';
+        tell(feedback, 'Sent. Our team member can see it for 10 minutes.');
+      });
+    });
+    return form;
+  }));
+}
+
 async function refreshMatches() {
-  const { matches, teamDecides, teamConfirmPending } = await api('/api/matches');
+  const { matches, teamDecides, teamConfirmPending, codeRequests } = await api('/api/matches');
   showTeamConfirm(Boolean(teamConfirmPending));
+  showCodeRequests(Array.isArray(codeRequests) ? codeRequests : []);
   // A job the employer closed before anyone applied needs nothing from the person, so it is never "to review".
   const pending = matches.filter(({ decision, closedAt }) => decision === 'pending' && !closedAt);
   byId('review-queue').hidden = !pending.length;

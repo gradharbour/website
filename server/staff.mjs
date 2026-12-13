@@ -50,6 +50,8 @@ function staffNeed(pathname, method) {
   // the handler decides (owner, admin, or a live take on the customer).
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts\/[^/]+\/reveal$/.test(pathname)) return 'bookings';
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts(\/[^/]+)?$/.test(pathname)) return 'ops';
+  // Sign-in code for a role (applydesk-autopilot.mjs): any team role may ask; the handler allows only the person who holds the role, or an owner.
+  if (/^\/api\/staff\/apply-queue\/[^/]+\/code$/.test(pathname)) return 'bookings';
   // Apply queue (list, take, release, move, decide): 'ops'.
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
   // Apply Desk settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
