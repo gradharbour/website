@@ -46,7 +46,7 @@ Python 3 + pytest in `apply-desk/`.
   not one. Apply Desk shows "Connect job email" until it is connected.
 - Our inbox (Deepak, 13 Dec 2026): customer queries emailed to support@gradharbour.com are read by the backend
   (Task 15).
-- Execution order: Tasks 1-6, then 13, 14, 15, then 7-12.
+- Execution order: Tasks 1-6, then 13, 14, 15, 16, then 7-12.
 - Languages (Deepak, 13 Dec 2026): never apply to a role that requires a European or other non-English language
   (German, French, Spanish, Italian, Dutch, Portuguese, Polish, Nordic languages, and the rest of `LANGS`) unless the
   customer names that language in their form or CV. Such roles are dropped with reason `language`. The customer's
@@ -472,4 +472,53 @@ Outreach (referral asks, recruiter emails) is not part of the autopilot.
   `customer deletion removes inbound rows`.
 - [ ] **Step 2–4:** run (FAIL), implement, run (PASS), full suite.
 - [ ] **Step 5: Commit** `feat(support): read support@ mail into Operations`.
+
+### Task 16: Application answers (what portal forms ask)
+
+(Deepak, 13 Dec 2026: "what more info you need for new columns like visa status or salary expected or notice
+period". Today's form has name, roles, locations, work authorisation text, authorised yes/no, sponsorship, minimum
+salary, availability text, experience, facts, skills, exclusions, reusable answers, industries, commute, work modes,
+seniority, employment types, LinkedIn, daily limit. Portals also ask the fields below.)
+
+**Files:**
+- Modify: `server/application-service.mjs` (`serviceProfile`), the customer setup form in `dist/application-service.js`
+  (new section "Application answers"), staff customer file edit if it edits the same profile, `apply-desk/autopilot.py`
+  `prepare` (writes them into `answers.md`), `server/form-details.mjs` (labels for Operations)
+- Test: `server/check-customer-setup.mjs` (or the check covering `serviceProfile`), `apply-desk/tests/test_autopilot.py`
+
+**New fields (all in `profile_json`, so no migration; labels only in the form, no example text):**
+
+| Key | Label | Type / allowed values | Required to start Apply Desk |
+|---|---|---|---|
+| `phone` | Phone | +353… or international, 7–20 digits | yes |
+| `city` | City or county | text ≤ 80 | yes |
+| `visaType` | Visa or residence status | `eu-eea-uk`, `stamp-4`, `stamp-1g`, `stamp-2`, `critical-skills`, `general-employment`, `other` | yes |
+| `visaExpiry` | Permission valid until | date, required unless `eu-eea-uk` or `stamp-4` | if shown |
+| `noticePeriod` | Notice period | `immediate`, `1-week`, `2-weeks`, `1-month`, `2-months`, `3-months` | yes |
+| `startDate` | Earliest start date | date, optional | no |
+| `expectedPay` | Expected salary (EUR per year) | integer 1–10,000,000, must be ≥ `minimumPay` when both set | yes |
+| `currentTitle` | Current job title | text ≤ 120 (blank if not working) | no |
+| `currentEmployer` | Current employer | text ≤ 120 | no |
+| `educationLevel` | Highest education | `secondary`, `certificate`, `bachelor`, `master`, `phd`, `other` | yes |
+| `educationSubject` | Subject | text ≤ 120 | yes |
+| `educationSchool` | College or university | text ≤ 160 | yes |
+| `educationYear` | Year finished | 1960–2035 | yes |
+| `languages` | Languages and level | list of {language, level `A1`…`C2` or `native`} ≤ 10 | no (English assumed) |
+| `relocate` | Willing to relocate | `yes`, `no` | no |
+| `drivingLicence` | Full driving licence | `yes`, `no` | no |
+| `portfolio` | Portfolio or website | https URL | no |
+| `diversity` | Diversity questions | `prefer-not` (default) or `answer-own` (team asks the customer each time) | no |
+
+Rules:
+- Visa fields are for portal questions only; never on a CV or cover letter (Global Constraints).
+- Expected salary is what the team types when a form asks; minimum salary stays the filter.
+- `autopilotState` adds `missing` item "Application answers" (state `no-facts`) until the required fields are filled.
+- The language rule (Task 9) uses `languages` first, then languages named in the CV.
+- `prepare` writes every field into `answers.md` under the labels above, which the apply-assistant reads.
+
+- [ ] **Step 1: Failing checks**: `each new field validated (bad visa type, expiry missing for stamp-1g, expected
+  below minimum, bad phone, year out of range → 422)`, `start refused until required answers are filled`,
+  `answers.md has every field`, `visa never written into base_resume.md or CV text`.
+- [ ] **Step 2–4:** run (FAIL), implement, run (PASS), full suite.
+- [ ] **Step 5: Commit** `feat(applydesk): application answers on the customer form`.
 
