@@ -12,6 +12,7 @@
 import { api, byId, dateLabel } from './portal-shared.js';
 import { el, chip, say } from '/staff-crm-kit.js';
 import { accessSection, accessReady } from '/staff-access.js';
+import { cvView } from '/staff-cv-view.js';
 
 const KEY = 'gh-customers-view';
 const MODE = { active: ['Auto-apply on', 'good'], paused: ['Auto-apply paused', 'warn'], withdrawn: ['Auto-apply withdrawn', 'bad'] };
@@ -664,8 +665,8 @@ function resumeTab() {
     location: appByCv.get(cv.id)?.location || '', sent: cv.sent, current: cv.current, createdAt: cv.createdAt })) : tailored;
   const list = cvRows.length ? el('ul', { class: 'cd-cv-list' }, (ws.listAll ? cvRows : cvRows.slice(0, LIST_LIMIT)).map((app) => el('li', {},
     el('div', { class: 'cd-cv-main' }, el('strong', { text: app.role }), el('span', { class: 'cd-ws-sub', text: app.company + (app.location ? ' · ' + app.location : '') }),
-      app.cvVersionId ? el('a', { class: 'd-link', href: person(ws.row.id, 'cv/' + encodeURIComponent(app.cvVersionId)), target: '_blank', rel: 'noopener',
-        text: app.cvFilename || 'Tailored CV', title: 'Opening the CV is logged' }) : el('span', { class: 'cd-ws-sub', text: 'CV file not recorded' }),
+      app.cvVersionId ? cvView(person(ws.row.id, 'cv/' + encodeURIComponent(app.cvVersionId)), app.cvFilename || 'Tailored CV.pdf')
+        : el('span', { class: 'cd-ws-sub', text: 'CV file not recorded' }),
       app.atsMissing?.length ? el('span', { class: 'cd-ws-sub', text: 'Missing: ' + app.atsMissing.slice(0, 6).join(', ') + (app.atsMissing.length > 6 ? '…' : '') }) : null,
       app.createdAt ? el('span', { class: 'cd-ws-sub', text: 'Made ' + when(app.createdAt) + (app.sent ? ' · sent with the application' : app.current ? ' · waiting for the customer' : ' · not sent') }) : null),
     el('div', { class: 'cd-cv-side' }, scoreChip(app.atsScore, app.atsKind),
@@ -675,8 +676,7 @@ function resumeTab() {
   const uploaded = ws.file?.resumes?.uploaded || [];
   return [
     card2('CVs they uploaded', uploaded.length ? el('ul', { class: 'cd-cv-list' }, uploaded.map((cv, index) => el('li', {},
-      el('div', { class: 'cd-cv-main' }, el('a', { class: 'd-link', href: person(ws.row.id, 'cv/' + encodeURIComponent(cv.id)), target: '_blank', rel: 'noopener',
-        text: cv.filename, title: 'Opening the CV is logged' }), el('span', { class: 'cd-ws-sub', text: 'Uploaded ' + when(cv.createdAt) + ' · ' + Math.max(1, Math.round(cv.bytes / 1024)) + ' KB' })),
+      el('div', { class: 'cd-cv-main' }, cvView(person(ws.row.id, 'cv/' + encodeURIComponent(cv.id)), cv.filename), el('span', { class: 'cd-ws-sub', text: 'Uploaded ' + when(cv.createdAt) + ' · ' + Math.max(1, Math.round(cv.bytes / 1024)) + ' KB' })),
       index === 0 ? chip('Base CV now', 'info') : null))) : el('p', { class: 'cd-ws-sub', text: ws.file ? 'No CV uploaded yet.' : 'Only owners and admins see uploaded CVs.' })),
     card2('CV, LinkedIn and interview work', el('ul', { class: 'cd-delivs' }, detail.deliverables.map((item) => deliverableRow(item, live)))),
     el('div', { class: 'cd-kpis is-inner' },
