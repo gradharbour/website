@@ -122,26 +122,50 @@ export function accessSection(id, services, catalogue) {
     list.replaceChildren(...(services.length ? services.map(row) : [el('li', { class: 'd-sub', text: 'No paid services yet.' })]));
   }
 
-  // Owners: give a service. Purchase date today by default; the expiry date is required.
+  // Owners: give one or more services at once, with the same dates. Purchase date today by default; the expiry date is
+  // required. Each service is saved on its own, so one that fails (for example already live) does not stop the rest.
   let give = null;
   if (canEdit) {
-    const service = el('select', { name: 'service', required: true }, catalogue.map((item) => el('option', { value: item.service, text: item.label })));
+    const picks = catalogue.map((item) => el('input', { type: 'checkbox', name: 'service', value: item.service, 'data-label': item.label }));
+    const choose = el('fieldset', { class: 's-paid-picks' }, el('legend', { text: 'Services' }),
+      ...catalogue.map((item, index) => el('label', { class: 's-paid-pick' }, picks[index], el('span', { text: item.label }))));
     const { bought, expires, lengths, fields } = dateFields(irishToday(), '');
     const note = el('input', { type: 'text', name: 'note', maxlength: '300' });
     const save = el('button', { class: 'button primary compact', type: 'submit', text: 'Give access' });
-    const form = el('form', { class: 's-paid-form' }, el('label', {}, 'Service', service), fields, lengths, el('label', {}, 'Team note (optional)', note), el('div', { class: 'd-actions' }, save));
+    const sync = () => {
+      const n = picks.filter((box) => box.checked).length;
+      save.textContent = n > 1 ? 'Give ' + n + ' services' : 'Give access';
+    };
+    for (const box of picks) box.addEventListener('change', sync);
+    const form = el('form', { class: 's-paid-form' }, choose, fields, lengths, el('label', {}, 'Team note (optional)', note), el('div', { class: 'd-actions' }, save));
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
+      const chosen = picks.filter((box) => box.checked);
+      if (!chosen.length) { say('Choose at least one service.', true); picks[0]?.focus(); return; }
       save.disabled = true;
-      const label = service.selectedOptions[0]?.textContent || 'Service';
-      try {
-        saved(await api(path(), { method: 'POST', data: { service: service.value, purchasedOn: bought.value, expiresOn: expires.value, note: note.value.trim() } }),
-          label + ' given until ' + dateLabel(expires.value) + '. The customer sees it in My services.');
+      const given = [];
+      const failed = [];
+      let last = null;
+      for (const box of chosen) {
+        try {
+          last = await api(path(), { method: 'POST', data: { service: box.value, purchasedOn: bought.value, expiresOn: expires.value, note: note.value.trim() } });
+          given.push(box.dataset.label);
+          box.checked = false;
+        } catch (error) { failed.push(box.dataset.label + ' (' + error.message + ')'); }
+      }
+      if (last) {
+        saved(last, (given.length === 1 ? given[0] : given.length + ' services: ' + given.join(', ')) + ' given until ' + dateLabel(expires.value)
+          + '. The customer sees ' + (given.length === 1 ? 'it' : 'them') + ' in My services.' + (failed.length ? ' Not given: ' + failed.join('; ') + '.' : ''));
+      } else {
+        say('Not given: ' + failed.join('; ') + '.', true);
+      }
+      if (!failed.length) {
         form.reset();
         bought.value = irishToday();
         expires.min = bought.value;
         give.open = false;
-      } catch (error) { say('Not given: ' + error.message, true); }
+      }
+      sync();
       save.disabled = false;
     });
     give = el('details', { class: 'd-more s-paid-give' }, el('summary', { text: 'Give a service' }), form);
