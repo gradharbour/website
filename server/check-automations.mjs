@@ -426,6 +426,16 @@ assert.equal(apMail.length, 1, 'the tick sends the reminder once');
 assert.deepEqual(apMail[0].to, ['owner@example.com']);
 sql.exec('DELETE FROM applydesk_queue');
 
+// Q. A busy tick (a rule on every event type) still runs the Apply Desk reminders, within the call limit.
+let busy = [];
+for (const rule of (await list()).rules.filter((item) => item.name.startsWith('Every '))) busy.push(await edit(rule, { enabled: true }));
+apRole('needs-person', 'code', 6);
+const busyBefore = sent('https://api.resend.com/emails').length;
+for (let i = 0; i < 3; i += 1) await tick();
+assert.equal(sent('https://api.resend.com/emails').slice(busyBefore).map((item) => JSON.parse(item.init.body)).filter((letter) => /Acme/.test(letter.subject)).length, 1, 'reminders run on a busy tick');
+for (const rule of busy) await edit(rule, { enabled: false });
+sql.exec('DELETE FROM applydesk_queue');
+
 console.log('Passed: automation engine (no backfill, test mode, signed webhooks without personal data, redirects retried then failed, rule as it is now, overlapping ticks, bursts within 50 calls a tick, every event type read, staff-only Resend email, step.stuck once, final mail failures only, run test, cron split, 90-day clean-up, late-recorded applications, assignee left, no mail loop).');
 
 // Part 3: keys for outside tools (spec 5.6). Owners make keys; a key is shown once and stored as SHA-256 only.

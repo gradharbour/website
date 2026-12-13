@@ -509,7 +509,8 @@ await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default 
 const { __probe: internals } = await import(probe.href);
 await unlink(probe);
 const fetched = [];
-globalThis.fetch = async (input, init = {}) => { fetched.push({ url: String(input?.url || input), init }); return new Response('{"state":"accepted"}', { status: 200 }); };
+let resendStatus = 200;
+globalThis.fetch = async (input, init = {}) => { const url = String(input?.url || input); fetched.push({ url, init }); return new Response('{"state":"accepted"}', { status: url === 'https://api.resend.com/emails' ? resendStatus : 200 }); };
 env.GRADHARBOUR_ACCOUNT_ORIGIN = origin;
 env.GRADHARBOUR_BRIDGE_KEY = 'b'.repeat(40);
 env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30);
@@ -747,5 +748,62 @@ customer('c-run2');
 for (const hours of [9, 8]) sql.prepare("INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, errors_json) VALUES (?, 'c-run2', 'scout', ?, ?, '[\"x\"]')").run('r2-' + hours, at, new Date(Date.now() - hours * 3600000).toISOString());
 await remind();
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE title LIKE 'Apply Desk run failing for %'").get().n, 2, 'two failed runs are not three');
+
+// ---------- Task 5 fix round 1 ----------
+// The internal note never reaches the customer; customerNote is the customer-facing field.
+const noteRole = inState('ready-to-apply', { candidateId: 'c-note' });
+await take(noteRole);
+await move(noteRole, 'needs-person', { reason: 'code' });
+mails.length = 0;
+await move(noteRole, 'waiting-customer', { askCustomer: true, note: 'INTERNAL-SECRET pasted code 123456', customerNote: 'Please look in your inbox.' });
+assert.equal(mails.length, 1);
+assert.ok(!/INTERNAL-SECRET|123456/.test(mails[0].text), 'internal note not in the customer email');
+assert.ok(mails[0].text.includes('Please look in your inbox.'), 'customerNote is in the customer email');
+assert.ok(!/INTERNAL-SECRET|123456/.test(sql.prepare("SELECT reply FROM support_messages WHERE candidate_id = 'c-note' ORDER BY created_at DESC, id LIMIT 1").get().reply), 'nor in the dashboard notice');
+assert.equal(queueRow(noteRole).note, 'INTERNAL-SECRET pasted code 123456');
+const badNote = inState('ready-to-apply', { candidateId: 'c-note' });
+await take(badNote);
+await move(badNote, 'needs-person', { reason: 'code' });
+await move(badNote, 'waiting-customer', { askCustomer: true, customerNote: 'x'.repeat(501) }, admin, 422);
+await move(badNote, 'waiting-customer', { askCustomer: true, customerNote: 5 }, admin, 422);
+
+// A reminder that keeps failing does not block the others: failed roles go last, and after 3 tries one is given up with one task.
+sql.exec('DELETE FROM applydesk_queue');
+fetched.length = 0;
+const stuckA = inState('needs-person', { candidateId: 'c-note', ageHours: 40, reason: 'code' });
+const stuckB = inState('needs-person', { candidateId: 'c-note', ageHours: 39, reason: 'code' });
+const freshC = inState('ready-to-apply', { candidateId: 'c-note', ageHours: 25 });
+const two = () => internals.reminders(env, new Date().toISOString(), { limit: 2 });
+resendStatus = 500;
+await two();
+assert.deepEqual([stamp(stuckA), stamp(stuckB), stamp(freshC)], [[false, false], [false, false], [false, false]], 'a failed send is not stamped');
+resendStatus = 200;
+fetched.length = 0;
+await two();
+assert.deepEqual(stamp(freshC), [true, false], 'a role that has not failed goes before the ones that did');
+// Always failing: after 3 tries a role is stamped, logged, and one owner task is made (not one per role or tick).
+sql.exec('DELETE FROM applydesk_queue');
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-try:%'");
+const doomed = inState('needs-person', { candidateId: 'c-note', ageHours: 30, reason: 'code' });
+const doomed2 = inState('ready-to-apply', { candidateId: 'c-note', ageHours: 30 });
+resendStatus = 500;
+for (let i = 0; i < 5; i += 1) await two();
+resendStatus = 200;
+assert.deepEqual([stamp(doomed)[0], stamp(doomed2)[0]], [true, true], 'given up after 3 tries');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE title = 'Apply Desk reminders failing'").get().n, 1);
+assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Apply Desk: reminder not sent%'").get().n >= 2, 'logged');
+// Team mail carries an idempotency key; mail off is logged.
+sql.exec('DELETE FROM applydesk_queue');
+fetched.length = 0;
+const keyed = inState('ready-to-apply', { candidateId: 'c-note', ageHours: 26 });
+await two();
+assert.equal(fetched.find((item) => item.url === 'https://api.resend.com/emails').init.headers['idempotency-key'], 'applydesk-remind:' + keyed + ':' + queueRow(keyed).state_at + ':ready');
+delete env.GRADHARBOUR_RESEND_KEY;
+const offMailRole = inState('ready-to-decide', { candidateId: 'c-note', ageHours: 26 });
+const offLogs = () => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Apply Desk: reminder not sent (mail is off)%'").get().n;
+const offBefore = offLogs();
+await two();
+assert.ok(offLogs() > offBefore, 'a reminder skipped because mail is off is logged');
+env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30);
 
 console.log('Apply Desk autopilot checks passed.');

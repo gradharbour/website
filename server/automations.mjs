@@ -492,11 +492,11 @@ async function automationTick(env) {
   const at = now();
   const meter = automationMeter(env);
   try { await automationScan(meter.env, at, meter); } catch (error) { console.error('Automation scan failed:', error?.name || 'Error'); }
+  // Apply Desk reminders and run-problem tasks ride on this tick (no cron of their own). They run before the rule runs, so a busy
+  // tick never starves them; how many roles they handle depends on the calls left (1 to 10, about 8 calls each at worst).
+  const reminderRoles = Math.min(APPLYDESK_TICK_ITEMS, Math.max(1, Math.floor((AUTOMATION_TICK_CALLS - meter.used - 12) / 8)));
+  try { await applydeskReminders(meter.env, at, { limit: reminderRoles }); } catch (error) { console.error('Apply Desk reminders failed:', error?.name || 'Error'); }
   await automationRunDue(meter.env, at, meter);
-  // Apply Desk reminders and run-problem tasks ride on this tick (no cron of their own); skipped when the tick is already busy.
-  if (meter.used <= APPLYDESK_TICK_MAX_USED) {
-    try { await applydeskReminders(meter.env, at, { limit: APPLYDESK_TICK_ITEMS }); } catch (error) { console.error('Apply Desk reminders failed:', error?.name || 'Error'); }
-  }
   const day = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <> excluded.value`,
   at.slice(0, 10), at).run();
