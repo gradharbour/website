@@ -496,6 +496,13 @@ async function automationTick(env) {
   // tick never starves them; how many roles they handle depends on the calls left (1 to 10, about 8 calls each at worst).
   const reminderRoles = Math.min(APPLYDESK_TICK_ITEMS, Math.max(1, Math.floor((AUTOMATION_TICK_CALLS - meter.used - 12) / 8)));
   try { await applydeskReminders(meter.env, at, { limit: reminderRoles }); } catch (error) { console.error('Apply Desk reminders failed:', error?.name || 'Error'); }
+  // Email tracking and follow-ups, an hour apart per mailbox, inside what the tick has left (rule runs keep 20 calls).
+  const mailBoxes = Math.min(APPLYDESK_MAIL_BOXES, Math.floor((AUTOMATION_TICK_CALLS - meter.used - 20) / APPLYDESK_MAIL_CALLS));
+  if (mailBoxes < 1) console.error('Apply Desk mail tick skipped: no room left in this tick (' + meter.used + ' calls used)');
+  else {
+    try { meter.used += (await applydeskMailTick(meter.env, at, { limit: mailBoxes })).read * APPLYDESK_MAIL_CALLS; }
+    catch (error) { console.error('Apply Desk mail tick failed:', error?.name || 'Error'); }
+  }
   await automationRunDue(meter.env, at, meter);
   const day = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <> excluded.value`,

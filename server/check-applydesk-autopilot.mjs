@@ -806,4 +806,185 @@ await two();
 assert.ok(offLogs() > offBefore, 'a reminder skipped because mail is off is logged');
 env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30);
 
+// ---------- Task 6: email tracking and the 7-day follow-up ----------
+const probe6 = new URL('../dist/server/_task6-probe.mjs', import.meta.url);
+await writeFile(probe6, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
+  "export const __probe = { mailTick: typeof applydeskMailTick === 'function' ? applydeskMailTick : null, encrypt: jobEncrypt };\nexport default createWorker("));
+const { __probe: mailProbe } = await import(probe6.href);
+await unlink(probe6);
+assert.equal(typeof mailProbe.mailTick, 'function', 'applydeskMailTick exists');
+Object.assign(env, { GRADHARBOUR_GOOGLE_CLIENT_ID: 'client-id', GRADHARBOUR_GOOGLE_CLIENT_SECRET: 'client-secret', GRADHARBOUR_JOB_MAILBOX_KEY: 'k'.repeat(40) });
+const inbox = new Map(); // candidate id -> Gmail messages (made-up)
+let gmailCalls = 0;
+const plainFetch = globalThis.fetch;
+globalThis.fetch = async (input, init = {}) => {
+  const url = String(input?.url || input);
+  if (url === 'https://oauth2.googleapis.com/token') { gmailCalls += 1; return Response.json({ access_token: 'access-' + new URLSearchParams(init.body).get('refresh_token').slice(8) }); }
+  if (url.startsWith('https://gmail.googleapis.com/')) {
+    gmailCalls += 1;
+    const owner = init.headers.authorization.slice('Bearer access-'.length);
+    const list = inbox.get(owner) || [];
+    const path = new URL(url).pathname.split('/').pop();
+    if (path === 'messages') return Response.json({ messages: list.map((m) => ({ id: m.id, threadId: m.threadId })) });
+    return Response.json(list.find((m) => m.id === path) || {}, { status: list.some((m) => m.id === path) ? 200 : 404 });
+  }
+  return plainFetch(input, init);
+};
+async function connect(candidateId) {
+  const address = candidateId + '.jobs@example.com';
+  sql.prepare('INSERT INTO job_mailboxes (candidate_id, address, encrypted_token, connected_at) VALUES (?, ?, ?, ?)')
+    .run(candidateId, address, await mailProbe.encrypt(env, candidateId, address, 'refresh-' + candidateId), at);
+}
+const mailIn = (candidateId, id, from, subject, { verified = true, minutesAgo = 30 } = {}) => {
+  const domain = from.split('@')[1];
+  const message = { id, threadId: 't-' + id, internalDate: String(Date.now() - minutesAgo * 60000), labelIds: ['INBOX'], payload: { headers: [
+    { name: 'From', value: 'Recruiter <' + from + '>' }, { name: 'Subject', value: subject },
+    { name: 'Authentication-Results', value: verified ? 'mx.google.com; dmarc=pass header.from=' + domain : 'mx.google.com; dmarc=fail header.from=' + domain }] } };
+  inbox.set(candidateId, [...(inbox.get(candidateId) || []), message]);
+};
+let appSeq = 0;
+// An applied role with a recorded application created ageHours ago, at a company with its own site.
+function appliedRole(candidateId, { company = 'Acme', host = 'careers.acme.example', ageHours = 3 } = {}) {
+  const matchId = inState('ready-to-apply', { candidateId });
+  const created = new Date(Date.now() - ageHours * 3600000).toISOString();
+  sql.prepare('UPDATE matches SET company = ?, url = ? WHERE id = ?').run(company, 'https://' + host + '/jobs/' + matchId, matchId);
+  const applicationId = 'app-t6-' + (++appSeq);
+  sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, cv_version_id) VALUES (?, ?, 'submitted', '', 'https://example.com/proof', ?, ?, ?)")
+    .run(applicationId, matchId, created, created, 'v-' + matchId);
+  sql.prepare("UPDATE applydesk_queue SET state = 'applied', state_at = ? WHERE match_id = ?").run(created, matchId);
+  return { matchId, applicationId };
+}
+const updatesOf = (applicationId) => sql.prepare('SELECT * FROM application_updates WHERE application_id = ? ORDER BY created_at').all(applicationId);
+const later = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
+const taskTitles = (like) => sql.prepare('SELECT title, due_on FROM staff_tasks WHERE title LIKE ? ORDER BY title').all(like);
+sql.exec('DELETE FROM staff_tasks');
+sql.exec('DELETE FROM job_mailboxes');
+
+// An interview reply moves the role to Reply, records one email update, and makes one task due in 4 hours. Fully audited.
+customer('c-mail');
+await connect('c-mail');
+const ivRole = appliedRole('c-mail');
+mailIn('c-mail', 'm-interview', 'hr@acme.example', 'Invitation to interview - Analyst');
+mailIn('c-mail', 'm-spoof', 'hr@acme.example', 'Documents requested', { verified: false });
+mailIn('c-mail', 'm-other', 'jobs@elsewhere.example', 'Invitation to interview - Someone');
+const firstTick = await mailProbe.mailTick(env, later(0));
+assert.equal(firstTick.read, 1, 'one mailbox read');
+assert.equal(queueRow(ivRole.matchId).state, 'reply', 'interview reply -> Reply');
+const ivUpdates = updatesOf(ivRole.applicationId);
+assert.deepEqual(ivUpdates.map((u) => [u.source, u.category, u.sender]), [['email', 'interview', 'hr@acme.example']], 'one email update; unverified and other-employer mail ignored');
+const replyTasks = taskTitles('Reply needed:%');
+assert.deepEqual(replyTasks.map((t) => t.title), ['Reply needed: Acme']);
+const inFourHours = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date(Date.now() + 4 * 3600000));
+assert.equal(replyTasks[0].due_on, inFourHours, 'due 4 hours from now');
+assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Employer update recorded:%' AND subject_id = ?").get(ivRole.applicationId).n >= 1, 'update audited');
+assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk moved a role to Reply'").get().n >= 1, 'move audited');
+// Reading the same mail again (an hour later) adds nothing.
+await mailProbe.mailTick(env, later(61));
+assert.equal(updatesOf(ivRole.applicationId).length, 1, 'same message is recorded once');
+assert.equal(taskTitles('Reply needed:%').length, 1, 'one task');
+
+// An information request (documents) also moves to Reply; a receipt only records.
+customer('c-info');
+await connect('c-info');
+const infoRole = appliedRole('c-info', { company: 'Globex', host: 'globex.example' });
+const rec = appliedRole('c-info', { company: 'Initech', host: 'initech.example' });
+mailIn('c-info', 'm-docs', 'talent@globex.example', 'Documents requested');
+mailIn('c-info', 'm-receipt', 'no-reply@initech.example', 'Application received');
+await mailProbe.mailTick(env, later(0));
+assert.equal(queueRow(infoRole.matchId).state, 'reply');
+assert.equal(updatesOf(infoRole.applicationId)[0].category, 'info');
+assert.deepEqual([queueRow(rec.matchId).state, updatesOf(rec.applicationId)[0].category], ['applied', 'received'], 'a receipt is recorded but the role stays Applied');
+assert.deepEqual(taskTitles('Reply needed:%').map((t) => t.title), ['Reply needed: Acme', 'Reply needed: Globex']);
+
+// A mailbox is read once per 60 minutes.
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'");
+gmailCalls = 0;
+const t0 = later(0);
+await mailProbe.mailTick(env, t0);
+assert.ok(gmailCalls > 0, 'the first tick reads');
+gmailCalls = 0;
+await mailProbe.mailTick(env, later(10));
+await mailProbe.mailTick(env, later(59));
+assert.equal(gmailCalls, 0, 'mail tick runs once per 60 min: no read inside the hour');
+await mailProbe.mailTick(env, later(61));
+assert.ok(gmailCalls > 0, 'read again after the hour');
+
+// A customer with no mailbox is skipped without error; a disconnected one too.
+customer('c-nobox');
+const nb = appliedRole('c-nobox', { host: 'nobox.example' });
+mailIn('c-nobox', 'm-nb', 'hr@nobox.example', 'Invitation to interview');
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%'");
+gmailCalls = 0;
+await mailProbe.mailTick(env, later(0));
+assert.equal(queueRow(nb.matchId).state, 'applied', 'no mailbox -> untouched');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key = 'applydesk-mail:c-nobox'").get().n, 0, 'no mailbox -> not even stamped');
+customer('c-t6off');
+await connect('c-t6off');
+sql.prepare("UPDATE job_mailboxes SET disconnected_at = ?, encrypted_token = '' WHERE candidate_id = 'c-t6off'").run(at);
+await mailProbe.mailTick(env, later(0));
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key = 'applydesk-mail:c-t6off'").get().n, 0, 'disconnected -> skipped');
+// A mailbox that fails is stamped and does not stop the others.
+customer('c-bad');
+await connect('c-bad');
+sql.prepare("UPDATE job_mailboxes SET encrypted_token = 'broken' WHERE candidate_id = 'c-bad'").run();
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%'");
+const errors = console.error; console.error = () => {};
+await mailProbe.mailTick(env, later(0));
+console.error = errors;
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key = 'applydesk-mail:c-bad'").get().n, 1, 'a failing mailbox is stamped (no retry for an hour)');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key = 'applydesk-mail:c-mail'").get().n, 1, 'the others still ran');
+
+// At most 25 mailboxes a tick, oldest read first; the rest follow on the next tick.
+const tick25 = later(0);
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%'");
+for (let i = 0; i < 30; i += 1) { customer('c-many' + i); await connect('c-many' + i); }
+sql.exec("DELETE FROM job_mailboxes WHERE candidate_id NOT LIKE 'c-many%'");
+// c-many29 was read longest ago, c-many0 most recently (all long ago enough to be due).
+for (let i = 0; i < 30; i += 1) sql.prepare('INSERT INTO automation_state (key, value, updated_at) VALUES (?, ?, ?)').run('applydesk-mail:c-many' + i, new Date(Date.UTC(2020, 0, 1, 0, 0, 30 - i)).toISOString(), at);
+const stamped = () => sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'applydesk-mail:c-many%' AND value >= ?").get(tick25).n;
+const big = await mailProbe.mailTick(env, tick25);
+assert.equal(big.read, 25, 'at most 25 mailboxes per tick');
+const stampOf = (id) => sql.prepare('SELECT value FROM automation_state WHERE key = ?').get('applydesk-mail:' + id).value;
+assert.equal(stampOf('c-many29') >= tick25, true, 'the oldest-read mailbox went first');
+assert.equal(stampOf('c-many0') < tick25, true, 'the most recently read one waited for the next tick');
+const restTick = await mailProbe.mailTick(env, tick25);
+assert.equal(stamped(), 30, 'every mailbox read within two ticks');
+assert.equal(restTick.read, 5, 'the five left over are read on the next tick');
+// A tick given a smaller limit (a busy tick) reads fewer.
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%'");
+assert.equal((await mailProbe.mailTick(env, later(0), { limit: 2 })).read, 2);
+assert.equal((await mailProbe.mailTick(env, later(0), { limit: 0 })).read, 0);
+
+// Follow-up: one task at 7 days with no update, never twice, none at 6 days or after a reply.
+customer('c-follow');
+const six = appliedRole('c-follow', { company: 'Sixco', ageHours: 6 * 24 });
+const seven = appliedRole('c-follow', { company: 'Sevenco', ageHours: 7 * 24 + 1 });
+const replied = appliedRole('c-follow', { company: 'Repco', ageHours: 9 * 24 });
+sql.prepare("INSERT INTO application_updates (id, application_id, candidate_id, source, category, received_at, added_by, created_at) VALUES ('u-rep', ?, 'c-follow', 'team', 'received', ?, 'x', ?)").run(replied.applicationId, at, at);
+sql.exec("DELETE FROM automation_state WHERE key = 'applydesk_mail_at'");
+await mailProbe.mailTick(env, later(0));
+assert.deepEqual(taskTitles('Follow up:%').map((t) => t.title), ['Follow up: Sevenco'], 'follow-up once at 7 days');
+assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key = ?").get('applydesk-follow:' + seven.applicationId).n === 1, 'dedupe key');
+sql.exec("DELETE FROM automation_state WHERE key = 'applydesk_mail_at'");
+await mailProbe.mailTick(env, later(0));
+sql.exec("UPDATE staff_tasks SET status = 'done' WHERE title = 'Follow up: Sevenco'");
+sql.exec("DELETE FROM automation_state WHERE key = 'applydesk_mail_at'");
+await mailProbe.mailTick(env, later(0));
+assert.equal(taskTitles('Follow up:%').length, 1, 'not again, even after the task is done');
+assert.equal(taskTitles('Follow up:%')[0].due_on, dublinToday);
+// The hourly gate also covers follow-ups.
+sql.exec('DELETE FROM staff_tasks');
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-follow:%'");
+await mailProbe.mailTick(env, later(10));
+assert.equal(taskTitles('Follow up:%').length, 0, 'inside the hour nothing runs');
+
+// The 5-minute tick runs it inside its call budget, and logs when it has no room.
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'");
+const waits = [];
+await worker.scheduled({ cron: '*/5 * * * *' }, env, { waitUntil: (promise) => waits.push(promise) });
+await Promise.all(waits);
+assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'applydesk-mail:%'").get().n > 0, 'the automation tick runs the mail tick');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'applydesk-mail:%'").get().n <= 3, true, 'the tick reads only as many mailboxes as its 45-call budget leaves room for (3 at most)');
+globalThis.fetch = plainFetch;
+
 console.log('Apply Desk autopilot checks passed.');

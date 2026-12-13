@@ -442,15 +442,16 @@ const applydeskStamp = (db, row, at, escalated) => stmt(db, `UPDATE applydesk_qu
 const APPLYDESK_TRIES = 3;
 
 // An open task for the owner, made once: nothing new while one with this title is not done.
-async function applydeskOwnerTask(env, db, at, title, notes) {
+// dedupe: false when the caller keeps its own key (the follow-up and reply tasks); dueOn: a Dublin date, today by default.
+async function applydeskOwnerTask(env, db, at, title, notes, { dueOn = todayInDublin(), dedupe = true } = {}) {
   const owner = await applydeskNotifyOwner(db, env);
-  if (!owner || await stmt(db, "SELECT 1 AS yes FROM staff_tasks WHERE title = ? AND status <> 'done' LIMIT 1", title).first()) return;
+  if (!owner || (dedupe && await stmt(db, "SELECT 1 AS yes FROM staff_tasks WHERE title = ? AND status <> 'done' LIMIT 1", title).first())) return;
   const actor = applydeskSystem();
   const task = { id: crypto.randomUUID(), title, status: 'todo', assignee: owner };
   await batch(db, [
     stmt(db, `INSERT INTO staff_tasks (id, project_id, title, notes, status, priority, assignee_email, due_on, contact_email, enquiry_id,
       checklist, position, created_by, created_at, updated_at, done_at) VALUES (?1, NULL, ?2, ?3, 'todo', 'high', ?4, ?5, NULL, NULL, '[]', ?6, 'applydesk', ?7, ?7, NULL)`,
-    task.id, title, notes, owner, todayInDublin(), Date.now(), at),
+    task.id, title, notes, owner, dueOn, Date.now(), at),
     trackActivity(db, 'system', actor, 'Apply Desk: created a task', task.id, at),
     ...(await crmTaskMailJob(env, task, actor, at)),
   ]);
@@ -575,4 +576,157 @@ async function applydeskAutopilotRoute(request, env, url, user) {
   }
   if (request.method === 'PUT') return autopilotSave(request, env, user, id);
   fail(405, 'Use GET or PUT for the Apply Desk autopilot.');
+}
+
+// ---------- Email tracking and the 7-day follow-up (spec: "Email tracking") ----------
+// applydeskMailTick runs on every 5-minute automations tick, with no cron of its own. Each customer's connected mailbox is read
+// at most once an hour (automation_state key applydesk-mail:<candidate>, stamped before the read so a broken mailbox is not
+// retried for an hour); a tick reads at most `limit` mailboxes, the longest-unread first, so every mailbox is read about hourly.
+// A customer with no connected mailbox is skipped. Per mailbox it (1) runs jobReadReplies for the service's own sends and
+// (2) looks for mail from the employers of the customer's Applied roles. Only mail whose sender passes DMARC for its own
+// domain counts. It records one email update per message (addApplicationUpdate, record key from application and message); an
+// interview or information request also moves the role to Reply and makes one owner task, due in 4 hours. The global key
+// applydesk_mail_at is the last hourly run of the follow-ups: an Applied role 7 days old with no update gets one
+// "Follow up: <company>" task (key applydesk-follow:<application>, never made twice).
+const APPLYDESK_MAIL_MINUTES = 60;
+const APPLYDESK_MAIL_BOXES = 25;
+const APPLYDESK_MAIL_CALLS = 8; // worst case calls for one mailbox: token, list, up to 5 messages, a few D1 calls
+const APPLYDESK_MAIL_MESSAGES = 5;
+const APPLYDESK_FOLLOW_DAYS = 7;
+const APPLYDESK_FOLLOW_ITEMS = 10;
+const APPLYDESK_REPLY_DUE_HOURS = 4;
+const APPLYDESK_REPLY_KINDS = new Set(['interview', 'interview-rescheduled', 'availability', 'documents']);
+const APPLYDESK_UPDATE_KIND = { receipt: 'received', interview: 'interview', 'interview-rescheduled': 'interview', assessment: 'assessment', offer: 'offer', rejected: 'rejection' };
+// Job boards and application systems send for many employers, so their domain never identifies one.
+const APPLYDESK_SHARED_HOSTS = new Set(['greenhouse.io', 'lever.co', 'workable.com', 'ashbyhq.com', 'smartrecruiters.com', 'myworkdayjobs.com', 'workday.com', 'icims.com',
+  'bamboohr.com', 'recruitee.com', 'teamtailor.com', 'jobvite.com', 'linkedin.com', 'indeed.com', 'irishjobs.ie', 'jobs.ie', 'glassdoor.com', 'gradharbour.com']);
+
+function applydeskBaseDomain(host) {
+  const parts = String(host || '').toLowerCase().replace(/\.$/, '').split('.').filter(Boolean);
+  if (parts.length < 2) return null;
+  const tail = parts.slice(-2).join('.');
+  const base = parts.length >= 3 && /^(co|com|org|ac|gov|net)\.[a-z]{2}$/.test(tail) ? parts.slice(-3).join('.') : tail;
+  return APPLYDESK_SHARED_HOSTS.has(base) ? null : base;
+}
+function applydeskEmployerDomain(app) {
+  try { return applydeskBaseDomain(new URL(app.url).hostname); } catch { return null; }
+}
+// The sender's domain is the employer's own site, or has the company's name as a label (jobs@acme.ie for Acme).
+function applydeskIsEmployer(app, senderDomain) {
+  const base = applydeskEmployerDomain(app);
+  if (base && (senderDomain === base || senderDomain.endsWith('.' + base))) return true;
+  const name = String(app.company || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return name.length >= 4 && senderDomain.split('.').slice(0, -1).includes(name);
+}
+const applydeskDublinDate = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date(ms));
+
+// One owner task, made once per key: the key is claimed first and given back if the task could not be made.
+async function applydeskKeyedTask(env, db, at, key, title, notes, dueOn) {
+  if (!await applydeskNotifyOwner(db, env)) return false;
+  const claimed = await stmt(db, 'INSERT OR IGNORE INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2) RETURNING key', key, at).first();
+  if (!claimed) return false;
+  try {
+    await applydeskOwnerTask(env, db, at, title.slice(0, 160), notes.slice(0, 2000), { dueOn, dedupe: false });
+    return true;
+  } catch (error) {
+    await stmt(db, 'DELETE FROM automation_state WHERE key = ?', key).run();
+    throw error;
+  }
+}
+
+// A recorded interview or information request: the role moves to Reply and the owner gets one task due in 4 hours.
+async function applydeskReplyReceived(env, db, app, kind, at) {
+  try { await applydeskMove(db, env, applydeskSystem(), app.matchId, 'reply', { note: 'Employer mail: ' + kind }); }
+  catch (error) { if (error?.status !== 409) throw error; }
+  await applydeskKeyedTask(env, db, at, 'applydesk-reply:' + app.id, 'Reply needed: ' + app.company,
+    `${app.customer} has an employer reply (${kind}) for the ${app.role} role at ${app.company}.\nOpen it in the Apply queue: ${applydeskQueueLink(env, app.matchId)}`,
+    applydeskDublinDate(Date.parse(at) + APPLYDESK_REPLY_DUE_HOURS * 3600000));
+}
+
+// Mail from the employers of this customer's Applied roles, recorded on the right application. Returns the Gmail calls it made.
+async function applydeskReadApplied(env, db, candidateId, at) {
+  const apps = await all(stmt(db, `SELECT a.id, a.created_at AS createdAt, m.id AS matchId, m.company, m.role, m.url, COALESCE(NULLIF(p.name, ''), 'A customer') AS customer
+    FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id
+    LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
+    WHERE m.candidate_id = ? AND q.state = 'applied' ORDER BY a.created_at DESC LIMIT 20`, candidateId));
+  if (!apps.length) return 0;
+  const account = await jobMailboxAccess(env, candidateId);
+  if (!account) return 1;
+  const domains = apps.map(applydeskEmployerDomain);
+  const oldest = Math.min(...apps.map((app) => Date.parse(app.createdAt)));
+  const after = Math.floor(Math.max(oldest, Date.now() - 30 * 86400000) / 1000);
+  const from = domains.every(Boolean) ? ' (' + [...new Set(domains)].slice(0, 10).map((domain) => 'from:' + domain).join(' OR ') + ')' : '';
+  const found = await jobMailCall(env, candidateId, account, 'messages?' + new URLSearchParams({ q: '-in:sent after:' + after + from, maxResults: '10' }));
+  let calls = 2;
+  const actor = { ...applydeskSystem(), name: 'applydesk' };
+  for (const stub of (found.messages || []).slice(0, APPLYDESK_MAIL_MESSAGES)) {
+    if (!/^[\w-]{3,200}$/.test(stub.id || '')) continue;
+    calls += 1;
+    try {
+      const message = await jobMailCall(env, candidateId, account, 'messages/' + encodeURIComponent(stub.id) + '?' + jobMessageMetadata());
+      if (message.id !== stub.id || message.labelIds?.some((label) => ['SENT', 'DRAFT', 'SPAM', 'TRASH'].includes(label))) continue;
+      if (/^auto-replied/i.test(jobHeader(message, 'Auto-Submitted'))) continue;
+      const author = jobHeader(message, 'From').trim();
+      const sender = cleanEmail(author.includes('<') ? /<([^<>]+)>$/.exec(author)?.[1] : author);
+      const millis = Number(message.internalDate);
+      if (!sender || !jobVerifiedSender(message, sender) || !Number.isSafeInteger(millis) || millis > Date.now() + 60000) continue;
+      const domain = sender.split('@')[1];
+      const app = apps.find((item) => Date.parse(item.createdAt) <= millis && applydeskIsEmployer(item, domain));
+      if (!app) continue;
+      const subject = jobHeader(message, 'Subject').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200);
+      const kind = jobReplyType(subject);
+      const key = (await serviceHex(jobEncoder.encode(app.id + ':' + message.id))).slice(0, 32);
+      const id = await addApplicationUpdate(db, actor, { id: app.id, candidateId }, { category: APPLYDESK_UPDATE_KIND[kind] || 'info', from: sender, subject,
+        receivedAt: new Date(millis).toISOString() }, { source: 'email', key });
+      if (id && APPLYDESK_REPLY_KINDS.has(kind)) await applydeskReplyReceived(env, db, app, kind, at);
+    } catch (error) { console.error('Apply Desk mail message failed:', error?.name || 'Error'); }
+  }
+  return calls;
+}
+
+// An Applied role 7 days old with no recorded update gets one owner task, "Follow up: <company>", once ever.
+async function applydeskFollowUps(env, db, at, limit = APPLYDESK_FOLLOW_ITEMS) {
+  const rows = await all(stmt(db, `SELECT a.id, m.id AS matchId, m.company, m.role, COALESCE(NULLIF(p.name, ''), 'A customer') AS customer
+    FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id
+    LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
+    WHERE q.state = 'applied' AND a.created_at <= ?1 AND NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id)
+      AND NOT EXISTS (SELECT 1 FROM automation_state s WHERE s.key = 'applydesk-follow:' || a.id)
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = m.candidate_id)
+    ORDER BY a.created_at, a.id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_FOLLOW_DAYS * 24), limit));
+  let made = 0;
+  for (const row of rows) {
+    try {
+      if (await applydeskKeyedTask(env, db, at, 'applydesk-follow:' + row.id, 'Follow up: ' + row.company,
+        `${row.customer} applied for the ${row.role} role at ${row.company} ${APPLYDESK_FOLLOW_DAYS} days ago and the employer has not replied.\nOpen it in the Apply queue: ${applydeskQueueLink(env, row.matchId)}`, todayInDublin())) made += 1;
+    } catch (error) { console.error('Apply Desk follow-up failed:', error?.name || 'Error'); }
+  }
+  return made;
+}
+
+// Returns { read, followUps }: mailboxes read this tick and follow-up tasks made.
+async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES } = {}) {
+  const db = env.DB;
+  const result = { read: 0, followUps: 0 };
+  const before = applydeskHoursAgo(at, APPLYDESK_MAIL_MINUTES / 60);
+  if (jobMailboxEnabled(env) && limit > 0) {
+    const boxes = await all(stmt(db, `SELECT b.candidate_id AS candidateId, c.email FROM job_mailboxes b JOIN candidates c ON c.id = b.candidate_id
+      LEFT JOIN automation_state s ON s.key = 'applydesk-mail:' || b.candidate_id
+      WHERE b.disconnected_at IS NULL AND b.encrypted_token <> '' AND (s.value IS NULL OR s.value <= ?1)
+        AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = b.candidate_id)
+      ORDER BY s.value IS NOT NULL, s.value, b.candidate_id LIMIT ?2`, before, Math.min(limit, APPLYDESK_MAIL_BOXES)));
+    for (const box of boxes) {
+      await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, 'applydesk-mail:' + box.candidateId, at).run();
+      result.read += 1;
+      try { await jobReadReplies(env, box.email); } catch (error) { console.error('Apply Desk mailbox read failed:', error?.name || 'Error'); }
+      try { await applydeskReadApplied(env, db, box.candidateId, at); } catch (error) { console.error('Apply Desk mail tracking failed:', error?.name || 'Error'); }
+    }
+  }
+  const stamp = await stmt(db, "SELECT value FROM automation_state WHERE key = 'applydesk_mail_at'").first();
+  if (!stamp || stamp.value <= before) {
+    await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES ('applydesk_mail_at', ?1, ?1)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, at).run();
+    result.followUps = await applydeskFollowUps(env, db, at);
+  }
+  return result;
 }
