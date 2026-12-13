@@ -2096,4 +2096,22 @@ for (const key of erKeys) assert.equal(stateKey(key), null, key + ' removed');
 assert.notEqual(stateKey('applydesk-weekly:c-er19-other'), null);
 delete env.GRADHARBOUR_RESEND_KEY;
 
+// Task 7: the Customers list carries each customer's Apply Desk state (same words as the per-customer view), one query set for all rows.
+{
+  const list = (await call('/api/staff/progress', { headers: owner })).customers;
+  for (const id of ['c-ready', 'c-nocv', 'c-consent', 'c-facts', 'c-nosvc', 'c-blocked']) {
+    const row = list.find((item) => item.id === id);
+    if (!row) continue;
+    const one = (await call(`/api/staff/candidates/${id}/autopilot`, { headers: owner })).autopilot;
+    assert.deepEqual(row.autopilotState && { state: row.autopilotState.state, missing: row.autopilotState.missing, version: row.autopilotState.version, running: row.autopilotState.running },
+      { state: one.state, missing: one.missing, version: one.version, running: one.running }, id + ' list state matches the customer state');
+  }
+  assert.equal(list.find((item) => item.id === 'c-nocv').autopilotState.state, 'missing-cv');
+  assert.equal(list.find((item) => item.id === 'c-facts').autopilotState.state, 'no-facts');
+  // The customer file panel shows the latest run: when, roles found, CVs built, average ATS.
+  assert.equal((await call('/api/staff/candidates/c-facts/autopilot', { headers: owner })).autopilot.lastRun, null);
+  sql.prepare("INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, built, avg_ats) VALUES ('run-old', 'c-facts', 'a', ?, '2026-01-01T00:00:00.000Z', 9, 9, 50), ('run-new', 'c-facts', 'a', ?, ?, 7, 5, 88)").run(at, at, at);
+  assert.deepEqual((await call('/api/staff/candidates/c-facts/autopilot', { headers: owner })).autopilot.lastRun, { finishedAt: at, found: 7, built: 5, avgAts: 88 });
+}
+
 console.log('Apply Desk autopilot checks passed.');

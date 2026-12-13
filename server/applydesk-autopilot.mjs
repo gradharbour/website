@@ -116,25 +116,15 @@ async function applydeskSettings(db) {
     accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
 }
 
-// state: ready | missing-cv | needs-consent | no-facts | running | paused | service-ended. missing lists, in plain words,
-// what stops it from starting.
-async function autopilotState(db, env, candidateId) {
-  const [row, cv, permission, services, deletion, mailbox, settings] = await Promise.all([
-    stmt(db, 'SELECT * FROM applydesk_autopilot WHERE candidate_id = ?', candidateId).first(),
-    getCv(db, candidateId),
-    stmt(db, 'SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
-    agentLiveServices(db, candidateId),
-    stmt(db, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first(),
-    jobMailboxRow(db, candidateId),
-    applydeskSettings(db),
-  ]);
+// What stops a customer starting, in plain words, and the state name. Shared by the one-customer view and the Customers list.
+function autopilotAssess({ row, cv, permission, deletion, liveApply }) {
   const missing = [];
   let state = null;
   const block = (value, text) => { state ||= value; missing.push(text); };
   if (!cv) block('missing-cv', 'The customer\'s CV is not uploaded.');
   if (!permission || permission.mode !== 'active') block('needs-consent', 'The application service is not on, or the customer has not agreed to it.');
   if (deletion) block('service-ended', 'The customer asked for their data to be deleted.');
-  if (!services.some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service))) block('service-ended', 'The customer has no live paid service that covers applying.');
+  if (!liveApply) block('service-ended', 'The customer has no live paid service that covers applying.');
   if (permission) {
     let profile = {};
     try { profile = JSON.parse(permission.profile_json || '{}'); } catch { profile = {}; }
@@ -143,10 +133,48 @@ async function autopilotState(db, env, candidateId) {
     if (gaps.length) block('no-facts', 'Application answers are missing from the customer\'s profile: ' + gaps.join(', ') + '.');
   }
   if (!state) state = row?.running === 1 ? 'running' : row?.started_at ? 'paused' : 'ready';
+  return { state, missing };
+}
+
+// The Customers list: the same state for many customers with five queries in all (not seven per customer). rows need id and services.
+async function autopilotStatesFor(db, rows) {
+  const ids = rows.map((row) => row.id);
+  if (!ids.length) return new Map();
+  const marks = ids.map(() => '?').join(',');
+  const [autos, cvs, permissions, deletions] = await Promise.all([
+    all(stmt(db, `SELECT candidate_id, running, started_at, version, daily_cap FROM applydesk_autopilot WHERE candidate_id IN (${marks})`, ...ids)),
+    all(stmt(db, `SELECT candidate_id FROM candidate_cvs WHERE candidate_id IN (${marks})`, ...ids)),
+    all(stmt(db, `SELECT candidate_id, mode, profile_json FROM application_permissions WHERE candidate_id IN (${marks})`, ...ids)),
+    all(stmt(db, `SELECT candidate_id FROM service_deletion_requests WHERE candidate_id IN (${marks})`, ...ids)),
+  ]);
+  const by = (list) => new Map(list.map((item) => [item.candidate_id, item]));
+  const [autoBy, cvBy, permissionBy, deletionBy] = [by(autos), by(cvs), by(permissions), by(deletions)];
+  return new Map(rows.map((row) => {
+    const auto = autoBy.get(row.id);
+    const { state, missing } = autopilotAssess({ row: auto, cv: cvBy.get(row.id), permission: permissionBy.get(row.id), deletion: deletionBy.get(row.id),
+      liveApply: (row.services || []).some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service)) });
+    return [row.id, { state, missing, running: auto?.running === 1, version: auto?.version ?? 0, dailyCap: auto?.daily_cap ?? AUTOPILOT_DEFAULT_CAP }];
+  }));
+}
+
+// state: ready | missing-cv | needs-consent | no-facts | running | paused | service-ended. missing lists, in plain words,
+// what stops it from starting.
+async function autopilotState(db, env, candidateId) {
+  const [row, cv, permission, services, deletion, mailbox, settings, lastRun] = await Promise.all([
+    stmt(db, 'SELECT * FROM applydesk_autopilot WHERE candidate_id = ?', candidateId).first(),
+    getCv(db, candidateId),
+    stmt(db, 'SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
+    agentLiveServices(db, candidateId),
+    stmt(db, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first(),
+    jobMailboxRow(db, candidateId),
+    applydeskSettings(db),
+    stmt(db, 'SELECT finished_at AS finishedAt, found, built, avg_ats AS avgAts FROM applydesk_runs WHERE candidate_id = ? ORDER BY finished_at DESC LIMIT 1', candidateId).first(),
+  ]);
+  const { state, missing } = autopilotAssess({ row, cv, permission, deletion, liveApply: services.some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service)) });
   // teamRecorded: the team wrote the standing OK down; teamDecides: it also counts (the customer confirmed and the wording is live).
   const teamRecorded = row?.team_decides === 1;
   const visaExpired = Boolean(permission && applydeskVisaExpired(permission.profile_json));
-  return { state, running: row?.running === 1, missing, visaExpired, teamRecorded, teamDecides: teamRecorded && Boolean(row.team_consent_at && row.team_confirmed_at) && settings.teamDecidesLive,
+  return { state, running: row?.running === 1, lastRun: lastRun || null, missing, visaExpired, teamRecorded, teamDecides: teamRecorded && Boolean(row.team_consent_at && row.team_confirmed_at) && settings.teamDecidesLive,
     teamConsent: teamRecorded ? { id: TEAM_CONSENT, at: row.team_consent_at, by: row.team_consent_by, channel: row.team_consent_channel, note: row.team_consent_note,
       confirmedAt: row.team_confirmed_at, confirmedBy: row.team_confirmed_by } : null, dailyCap: row?.daily_cap ?? AUTOPILOT_DEFAULT_CAP, version: row?.version ?? 0,
     mailbox: Boolean(mailbox && !mailbox.disconnected_at), mailboxReconnect: Boolean(mailbox?.disconnected_at), mailboxAction: mailbox?.disconnected_at ? APPLYDESK_RECONNECT : null };
