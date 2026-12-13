@@ -185,6 +185,17 @@ Apply queue for different customers at the same time. Data never crosses between
 5. **Apply queue.** Each item opens one customer's details only (name, CV, answers for that role); the customer's name
    is at the top of every action, and Mark applied records against that match only.
 
+### Customer accounts and codes (Deepak, 13 Dec 2026)
+
+Every application uses the customer's own email. Portals that need an account (Workday and similar) get one made
+with the customer's email by the team member doing the application. The password is kept in an encrypted portal
+vault on the website (its own secret key, one entry per customer and portal, Reveal only for owner/admin or the team
+member applying, every save and view logged, deleted with the customer). When a portal emails a code to the
+customer's connected Gmail, the Apply queue shows it to that team member for 15 minutes (each view logged, the code
+is never stored). Codes by SMS go to Waiting on customer. Software never types a password or a code: a person does.
+The customer's standing OK and the public wording (Terms, Data privacy) must say we make portal accounts in their
+name with their email and keep those passwords encrypted.
+
 ### Email tracking
 
 The website already reads replies from a customer's connected application Gmail (`server/job-messages.mjs`,

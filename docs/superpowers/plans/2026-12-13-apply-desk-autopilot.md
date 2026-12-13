@@ -35,6 +35,12 @@ Python 3 + pytest in `apply-desk/`.
 - Daily cap per customer: default 8 tailored CVs, range 1–20.
 - Codes from portals never travel by WhatsApp or chat; customers answer through their dashboard only.
 - Form boxes carry labels only, no example text.
+- Customer accounts (Deepak, 13 Dec 2026): every application uses the customer's own email. Portal accounts
+  (Workday and similar) are made with the customer's email; their passwords live only in the encrypted portal vault
+  (Task 13). Software never types a password or a code: the apply-assistant stops, and the team member signs in,
+  creates the account or enters the code. Email codes are read from the customer's connected mailbox and shown to
+  that team member (Task 14); SMS codes go to Waiting on customer.
+- Execution order: Tasks 1-6, then 13 and 14, then 7-12.
 - Languages (Deepak, 13 Dec 2026): never apply to a role that requires a European or other non-English language
   (German, French, Spanish, Italian, Dutch, Portuguese, Polish, Nordic languages, and the rest of `LANGS`) unless the
   customer names that language in their form or CV. Such roles are dropped with reason `language`. The customer's
@@ -352,3 +358,62 @@ Outreach (referral asks, recruiter emails) is not part of the autopilot.
 
 - [ ] **Step 1:** Update docs. **Step 2:** `sh ../run-checks.sh .` twice and `python -m pytest -q apply-desk/tests`
   twice — Expected: all pass both times. **Step 3:** Commit `docs: Apply Desk autopilot operations`.
+
+### Task 13: Portal accounts vault (encrypted, per customer)
+
+(Deepak, 13 Dec 2026: portal passwords are kept in an encrypted vault in GradHarbour.)
+
+**Files:**
+- Modify: `drizzle/0032_applydesk_autopilot.sql` (add table; 0032 is not applied anywhere yet)
+- Create: `server/applydesk-vault.mjs`; Modify: `server/staff.mjs` (routes, `staffNeed`), `server/application-admin.mjs`
+  (delete with the customer), `server/build.mjs`
+- Create: `server/check-applydesk-vault.mjs`; Modify: `.github/workflows/checks.yml`
+
+**Interfaces:**
+- Produces: table `applydesk_portal_accounts(id TEXT PK, candidate_id TEXT NOT NULL REFERENCES candidates(id), host TEXT NOT NULL CHECK (length(host) <= 200), login_email TEXT NOT NULL, secret_enc TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL, last_revealed_at TEXT, UNIQUE(candidate_id, host))`.
+- Secret: `GRADHARBOUR_PORTAL_VAULT_KEY` (32+ chars, set by Deepak with `wrangler secret put`). Missing or short → every
+  vault route answers 503 "The portal vault is not set up yet." and nothing is stored.
+- Encryption: AES-GCM, key = SHA-256 of the secret, fresh 12-byte IV per write, additional data = JSON
+  `[id, candidate_id, host]` (a row copied to another customer or host cannot be decrypted). Same shape as
+  `jobEncrypt` in `server/job-mailbox.mjs`; reuse its base64 helpers.
+- Produces: `GET /api/staff/candidates/:id/portal-accounts` → `{accounts:[{id, host, loginEmail, createdAt, updatedAt, lastRevealedAt}]}`
+  (never the secret); `PUT /api/staff/candidates/:id/portal-accounts` body `{host, loginEmail, password}` (password
+  8..200 chars; host = bare hostname; loginEmail must equal the customer's application email, else 422 "Use the
+  customer's own email for portal accounts."); `POST /api/staff/candidates/:id/portal-accounts/:accountId/reveal`
+  → `{password}` with `cache-control: no-store`; `DELETE` same path.
+- Who: list and save need `ops`; reveal needs role owner or admin, or a team member who holds the `apply` lease for
+  that customer; everyone else 403. Every save, reveal and delete writes `auditStaff` ("Portal password saved /
+  viewed / deleted", host only, never the password). Passwords never appear in logs, errors or the activity text.
+- Deletion: rows are deleted with the customer (customer deletion path), before `candidates`.
+
+- [ ] **Step 1: Failing checks**: `no key → 503, nothing stored`, `save then list hides secret`, `reveal returns the
+  saved password for owner`, `reveal 403 for bookings role and for a team member without the lease`, `row copied to
+  another customer cannot be decrypted`, `wrong login email → 422`, `every reveal audited without the password`,
+  `customer deletion removes accounts`, `password text never in staff_activity`.
+- [ ] **Step 2–4:** run (FAIL), implement, run (PASS), full suite.
+- [ ] **Step 5: Commit** `feat(applydesk): encrypted portal accounts vault`.
+
+### Task 14: Email codes from the customer's mailbox
+
+**Files:**
+- Modify: `server/applydesk-autopilot.mjs`, `server/job-messages.mjs` (read helper only), `server/staff.mjs`
+- Test: `server/check-applydesk-autopilot.mjs`
+
+**Interfaces:**
+- Consumes: the customer's connected job mailbox (`jobMailboxAccess`, gmail.readonly), Task 4 queue and leases.
+- Produces: `POST /api/staff/apply-queue/:matchId/code` → `{code, from, receivedAt}` or 404 "No code yet. Try again
+  in a minute." Reads only messages received in the last 30 minutes whose sender domain matches the queue item's
+  portal host or a known portal sender list (myworkday.com, workday.com, greenhouse.io, lever.co, ashbyhq.com,
+  smartrecruiters.com, successfactors.com, taleo.net, icims.com); extracts a 4–8 digit or 6–10 character code next
+  to "code", "verification" or "one-time".
+- Who: only the team member holding the `apply` lease for that customer, or owner; others 403. Only for items in
+  `needs-person` with reason `code` or `account`. Each view writes `auditStaff` "Portal code viewed" (host only, never
+  the code). The code is not stored anywhere.
+- UI contract (Task 8): the code shows on the queue item for 15 minutes, then hides.
+
+- [ ] **Step 1: Failing checks**: `code read for lease holder`, `403 without lease`, `only last 30 minutes`, `sender
+  must match portal host or known list`, `no mailbox → 404 with message`, `view audited without code`, `wrong state 409`.
+- [ ] **Step 2–4:** run (FAIL), implement (Gmail calls mocked at the fetch boundary as existing mailbox checks do),
+  run (PASS), full suite.
+- [ ] **Step 5: Commit** `feat(applydesk): email codes for the team member`.
+
