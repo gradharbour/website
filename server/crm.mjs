@@ -37,6 +37,9 @@ const CRM_DEFAULTS = {
   tasks: { assignMail: true },
   channels: { linkedin: '', facebook: '', instagram: '', youtube: '', x: '' },
   sheet: { enabled: false },
+  // Apply Desk autopilot (applydesk-autopilot.mjs): who is the owner of the queue, whether the team may decide for customers who gave the
+  // standing OK, and how many customers one cloud run works on at once (1 to 8).
+  applydesk: { owner: null, teamDecidesLive: false, parallel: 4 },
   // Reply templates for Gmail and WhatsApp (Operations > Settings). {first_name}, {name}, {email}, {booking_link},
   // {fit_check_link}, {site} and the social pages ({linkedin}, {facebook}, {instagram}, {youtube}, {x}) are filled in
   // when a teammate uses one.

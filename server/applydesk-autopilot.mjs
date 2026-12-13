@@ -9,6 +9,13 @@
 const AUTOPILOT_STALE = 'Someone else changed Apply Desk for this customer. Reload to see it.';
 const AUTOPILOT_DEFAULT_CAP = 8;
 
+// The owner's Apply Desk settings (crm_settings 'applydesk'). parallel is how many customers one cloud run works on at once.
+async function applydeskSettings(db) {
+  const saved = await crmSetting(db, 'applydesk');
+  const parallel = Number.isInteger(saved.parallel) && saved.parallel >= 1 && saved.parallel <= 8 ? saved.parallel : 4;
+  return { owner: typeof saved.owner === 'string' && saved.owner ? saved.owner : null, teamDecidesLive: saved.teamDecidesLive === true, parallel };
+}
+
 // state: ready | missing-cv | needs-consent | no-facts | running | paused | service-ended. missing lists, in plain words,
 // what stops it from starting.
 async function autopilotState(db, env, candidateId) {

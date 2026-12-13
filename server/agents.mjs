@@ -97,14 +97,15 @@ async function agentLiveServices(db, candidateId) {
 // New work (find, tailor, apply, deliverables) needs the person's application service on AND a live paid service that
 // covers it. Outcomes of past applications, and jobs that closed, can still be recorded while either is off. Nothing
 // happens for a person who withdrew permission or asked for deletion. services: the paid services that cover this
-// work; null skips that check (a deliverable of an unknown kind, which its own check then refuses).
-function agentAllowed(person, kind, services = AGENT_KIND_SERVICES[kind] || null) {
+// work; null skips that check (a deliverable of an unknown kind, which its own check then refuses). endedStatus: 409 when
+// an agent asks to take a lease, 403 on a write (sync, CV): a run that held a lease when the service ended is stopped.
+function agentAllowed(person, kind, services = AGENT_KIND_SERVICES[kind] || null, endedStatus = 409) {
   if (person.deleting) fail(409, 'This person asked for their data to be deleted. Stop all work for them.');
   if (person.mode === 'withdrawn') fail(409, 'This person withdrew their application permission. Stop all work for them.');
   if (['status', 'close', 'email'].includes(kind)) return;
   if (person.mode !== 'active') fail(409, 'This person’s application service is not on. Do no new work for them.');
   if (services && !person.services.some((live) => services.includes(live.service))) {
-    fail(409, 'This person has no live paid service for this work (it ended, was removed or was never given): it needs '
+    fail(endedStatus, 'This person has no live paid service for this work (it ended, was removed or was never given): it needs '
       + services.map((service) => SERVICE_ACCESS.get(service) || service).join(' or ') + '. Do no new work for them.');
   }
 }
@@ -113,6 +114,20 @@ async function agentHoldsLease(db, agent, candidateId, stage) {
   const lease = await stmt(db, 'SELECT 1 AS held FROM agent_leases WHERE candidate_id = ? AND stage = ? AND agent = ? AND expires_at > ?',
     candidateId, stage, agent.name, now()).first();
   if (!lease) fail(409, `Take the ${stage} lease for this person first.`);
+}
+
+// A record may carry the ids it is about (matchId, cvId, applicationId). They must all be this person's: an id of
+// another customer, or one that does not exist, is refused the same way (404) before anything is written.
+async function agentOwnsIds(db, person, ids) {
+  const checks = { matchId: 'SELECT 1 AS ok FROM matches WHERE id = ?1 AND candidate_id = ?2',
+    cvId: `SELECT 1 AS ok FROM application_cv_versions WHERE id = ?1 AND candidate_id = ?2
+      UNION ALL SELECT 1 FROM candidate_cvs WHERE id = ?1 AND candidate_id = ?2`,
+    applicationId: 'SELECT 1 AS ok FROM applications a JOIN matches m ON m.id = a.match_id WHERE a.id = ?1 AND m.candidate_id = ?2' };
+  for (const [name, value] of Object.entries(ids)) {
+    if (value === undefined || value === null) continue;
+    if (typeof value !== 'string' || !value || value.length > 100) fail(422, 'Send ' + name + ' as text.');
+    if (!await stmt(db, checks[name], value, person.candidateId).first()) fail(404, 'This ' + name.replace(/Id$/, '') + ' is not this person\'s.');
+  }
 }
 
 // A key is used once across both ledgers.
@@ -192,8 +207,13 @@ async function agentMatchId(db, candidateId, urlKey, cache) {
 
 const agentInternal = (data) => new Request('https://agent.internal/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
 
+// Why a person must help with this job (the apply route cannot be finished by an agent), and the link to apply at.
+const AGENT_NEEDS_PERSON = ['captcha', 'sign-in', 'account', 'code', 'unreadable'];
+
 async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   const fit = agentFit(record.fit);
+  if (record.needsPerson != null && !AGENT_NEEDS_PERSON.includes(record.needsPerson)) fail(422, 'Choose needsPerson: ' + AGENT_NEEDS_PERSON.join(', ') + '.');
+  const route = record.route == null ? '' : httpsUrl(record.route, 'Route');
   const existing = await agentMatchId(db, person.candidateId, urlKey, cache);
   if (existing) return { state: 'duplicate', id: existing };
   const engine = await all(stmt(db, `SELECT json_extract(vacancy_json, '$.url') AS url FROM delegated_work
@@ -205,6 +225,11 @@ async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
     location: record.location, url, notes: record.notes }), db, agent);
   const { match } = await saved.json();
   if (fit) await run(stmt(db, 'UPDATE matches SET fit_json = ? WHERE id = ?', fit, match.id));
+  // Customers whose autopilot runs get a row in the Apply queue, waiting for the decision.
+  const at = now();
+  await run(stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, route, state_at, updated_at)
+    SELECT ?1, ?2, 'ready-to-decide', ?3, ?4, ?5, ?5 WHERE EXISTS (SELECT 1 FROM applydesk_autopilot WHERE candidate_id = ?2 AND running = 1)
+    ON CONFLICT(match_id) DO NOTHING`, match.id, person.candidateId, record.needsPerson ?? null, route || null, at));
   cache.get(person.candidateId).set(urlKey, match.id);
   return { state: 'created', id: match.id };
 }
@@ -359,10 +384,11 @@ async function agentSyncRecord(db, agent, record, cache) {
   if (typeof record.key !== 'string' || !AGENT_RECORD_KEY.test(record.key)) fail(422, 'Each record needs a 32-character lowercase hex key.');
   if (!AGENT_SYNC_KINDS.includes(record.kind)) fail(422, 'Record kind must be match, application, status, close, email or deliverable. Send CVs to /api/agent/cv.');
   const person = await agentPerson(db, record.candidateId, record.email);
+  await agentOwnsIds(db, person, { matchId: record.matchId, cvId: record.cvId, applicationId: record.applicationId });
   const previous = await agentLedger(db, record.key, person, record.kind);
   if (previous) return { state: 'duplicate', id: previous };
   agentAllowed(person, record.kind, record.kind === 'deliverable'
-    ? (Object.hasOwn(AGENT_DELIVERABLE_SERVICES, record.service) ? AGENT_DELIVERABLE_SERVICES[record.service] : null) : undefined);
+    ? (Object.hasOwn(AGENT_DELIVERABLE_SERVICES, record.service) ? AGENT_DELIVERABLE_SERVICES[record.service] : null) : undefined, 403);
   await agentHoldsLease(db, agent, person.candidateId, AGENT_KIND_STAGE[record.kind]);
   let result;
   if (record.kind === 'deliverable') result = await agentSyncDeliverable(db, agent, person, record);
@@ -409,7 +435,8 @@ async function agentCv(request, env, agent) {
   const person = await agentPerson(db, header('X-Candidate-Id'), header('X-Candidate-Email'));
   const previous = await agentLedger(db, key, person, 'cv');
   if (previous) return json({ state: 'duplicate', id: previous });
-  agentAllowed(person, 'cv');
+  await agentOwnsIds(db, person, { matchId: header('X-Match-Id') || undefined });
+  agentAllowed(person, 'cv', undefined, 403);
   await agentHoldsLease(db, agent, person.candidateId, 'tailor');
   const sha256 = header('X-Content-SHA256').toLowerCase();
   if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the CV’s SHA-256 in X-Content-SHA256.');
@@ -426,6 +453,74 @@ async function agentCv(request, env, agent) {
   return json({ state: 'created', id: cv.id, sha256, atsScore: Number(score), atsReport: Boolean(report.detail) }, 201);
 }
 
+// The base CV the customer uploaded, for the cloud run to build the truth record from. Only for a person on the roster
+// whose autopilot runs; every other case (wrong email, another person, switch off, no CV) answers the same 404, so an
+// agent learns nothing about who exists. Each read is in the activity log.
+async function agentBaseCv(request, env, agent, candidateId) {
+  const db = env.DB;
+  const none = () => fail(404, 'No CV on file.');
+  let person;
+  try { person = await agentPerson(db, candidateId, request.headers.get('X-Candidate-Email')); } catch (error) {
+    if (error instanceof ApiError && error.status === 404) none();
+    throw error;
+  }
+  const running = await stmt(db, 'SELECT 1 AS running FROM applydesk_autopilot WHERE candidate_id = ? AND running = 1', person.candidateId).first();
+  if (!running || person.deleting || person.mode !== 'active' || !person.services.some((live) => AGENT_ANY_SERVICE.includes(live.service))) none();
+  const cv = await getCv(db, person.candidateId);
+  if (!cv) none();
+  let response;
+  try { response = await downloadCv(env, person.candidateId, cv.id); } catch (error) {
+    if (error instanceof ApiError && error.status === 404) none();
+    throw error;
+  }
+  await run(trackActivity(db, 'agent', agent, 'Base CV read', cv.id, now(), { candidateId: person.candidateId }));
+  return response;
+}
+
+// A run's summary for one customer: counts only, shown on the customer file and in Operations.
+const AGENT_DROPPED = ['fit', 'ats', 'closed', 'job-board', 'duplicate'];
+
+async function agentRun(request, env, agent) {
+  const db = env.DB;
+  const data = await readJson(request, 8192);
+  const count = (value, label, max = 100000) => {
+    if (value === undefined || value === null) return null;
+    if (!Number.isInteger(value) || value < 0 || value > max) fail(422, 'Send ' + label + ' as a whole number from 0 to ' + max + '.');
+    return value;
+  };
+  const time = (value, label) => {
+    if (typeof value !== 'string' || value.length > 40 || !Number.isFinite(Date.parse(value))) fail(422, 'Send ' + label + ' as a date and time.');
+    return new Date(value).toISOString();
+  };
+  const startedAt = time(data.startedAt, 'startedAt');
+  const finishedAt = time(data.finishedAt, 'finishedAt');
+  if (finishedAt < startedAt) fail(422, 'finishedAt cannot be before startedAt.');
+  const found = count(data.found, 'found');
+  const built = count(data.built, 'built');
+  const avgAts = count(data.avgAts, 'avgAts', 100);
+  let dropped = null;
+  if (data.dropped !== undefined && data.dropped !== null) {
+    if (typeof data.dropped !== 'object' || Array.isArray(data.dropped) || Object.keys(data.dropped).some((name) => !AGENT_DROPPED.includes(name))) {
+      fail(422, 'Send dropped as {' + AGENT_DROPPED.join(', ') + '} counts.');
+    }
+    dropped = Object.fromEntries(Object.entries(data.dropped).map(([name, value]) => [name, count(value, 'dropped.' + name)]));
+  }
+  let errors = null;
+  if (data.errors !== undefined && data.errors !== null) {
+    if (!Array.isArray(data.errors) || data.errors.length > 20 || data.errors.some((item) => typeof item !== 'string' || item.length > 200)) {
+      fail(422, 'Send up to 20 errors of up to 200 characters each.');
+    }
+    errors = data.errors;
+  }
+  if (typeof data.candidateId !== 'string' || !data.candidateId || data.candidateId.length > 200
+    || !await stmt(db, 'SELECT id FROM candidates WHERE id = ?', data.candidateId).first()) fail(404, 'No person with this candidate id.');
+  const id = crypto.randomUUID();
+  await run(stmt(db, `INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, dropped_json, built, avg_ats, errors_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, data.candidateId, agent.name, startedAt, finishedAt, found, dropped && JSON.stringify(dropped), built, avgAts,
+  errors && JSON.stringify(errors)));
+  return json({ id }, 201);
+}
+
 // Monday of this week in Dublin.
 function agentWeekStart() {
   const date = new Date(todayInDublin() + 'T00:00:00Z');
@@ -433,11 +528,22 @@ function agentWeekStart() {
   return date.toISOString().slice(0, 10);
 }
 
+// The first moment of today in Dublin, as a UTC time: tailored CVs synced from then on are "built today".
+function agentDayStart() {
+  const today = todayInDublin();
+  const noon = Date.parse(today + 'T12:00:00Z');
+  for (const hours of [0, 1]) {
+    const start = new Date(Date.parse(today + 'T00:00:00Z') - hours * 3600000).toISOString();
+    if (accessIrishDay(start) === today && accessIrishDay(new Date(Date.parse(start) - 1000).toISOString()) !== today) return start;
+  }
+  return new Date(noon - 12 * 3600000).toISOString();
+}
+
 async function agentRoster(env) {
   const db = env.DB;
   const weekStart = agentWeekStart();
   const at = now();
-  const [people, leases] = await Promise.all([
+  const [people, leases, autopilots, built, settings] = await Promise.all([
     all(stmt(db, `SELECT c.id AS candidateId, c.email, p.name, sp.weekly_goal AS weeklyGoal,
         (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id
           AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?) AS appliedThisWeek
@@ -447,12 +553,22 @@ async function agentRoster(env) {
       WHERE s.mode = 'active' AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)
       ORDER BY c.email`, weekStart)),
     all(stmt(db, 'SELECT candidate_id AS candidateId, stage, agent, expires_at AS expiresAt FROM agent_leases WHERE expires_at > ? ORDER BY candidate_id, stage', at)),
+    all(stmt(db, 'SELECT candidate_id AS candidateId, running, daily_cap AS dailyCap, team_decides AS teamDecides FROM applydesk_autopilot')),
+    // Tailored CVs the agents synced for each person today (Irish date): the agent ledger's cv records.
+    all(stmt(db, "SELECT candidate_id AS candidateId, COUNT(*) AS built FROM agent_records WHERE kind = 'cv' AND created_at >= ? GROUP BY candidate_id", agentDayStart())),
+    applydeskSettings(db),
   ]);
+  const autopilot = new Map(autopilots.map((row) => [row.candidateId, row]));
+  const builtToday = new Map(built.map((row) => [row.candidateId, row.built]));
   // Only people with a live paid service are on the roster, each with their services and the day each one ends.
   const services = await liveAccessByCustomer(db, todayInDublin());
+  // autopilot: the switch is on for this person; teamDecides: the team has the customer's standing OK; dailyCap: the most
+  // applications a day; builtToday: tailored CVs synced for them today.
   const working = people.map((person) => ({ ...person, services: (services.get(person.candidateId) || [])
-    .filter((item) => AGENT_ANY_SERVICE.includes(item.service)) })).filter((person) => person.services.length);
-  return json({ weekStart, people: working, leases });
+    .filter((item) => AGENT_ANY_SERVICE.includes(item.service)), autopilot: autopilot.get(person.candidateId)?.running === 1,
+  teamDecides: autopilot.get(person.candidateId)?.teamDecides === 1, dailyCap: autopilot.get(person.candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
+  builtToday: builtToday.get(person.candidateId) || 0 })).filter((person) => person.services.length);
+  return json({ weekStart, parallel: settings.parallel, people: working, leases });
 }
 
 // Everything an agent needs for one person, and nothing about anyone else. matches has the approvals.json shape.
@@ -512,6 +628,9 @@ async function agentRoute(request, env, url) {
   if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env);
   const person = pathname.match(/^\/api\/agent\/people\/([^/]+)$/);
   if (person && method === 'GET') return agentContext(request, env, decodePath(person[1]));
+  const baseCv = pathname.match(/^\/api\/agent\/people\/([^/]+)\/cv$/);
+  if (baseCv && method === 'GET') return agentBaseCv(request, env, agent, decodePath(baseCv[1]));
+  if (pathname === '/api/agent/runs' && method === 'POST') return agentRun(request, env, agent);
   if (pathname === '/api/agent/leases' && method === 'POST') return agentLease(request, env, agent, false);
   if (pathname === '/api/agent/leases/release' && method === 'POST') return agentLease(request, env, agent, true);
   if (pathname === '/api/agent/sync' && method === 'POST') return agentSync(request, env, agent);
