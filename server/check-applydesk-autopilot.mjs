@@ -825,6 +825,7 @@ globalThis.fetch = async (input, init = {}) => {
     const owner = init.headers.authorization.slice('Bearer access-'.length);
     const list = inbox.get(owner) || [];
     const path = new URL(url).pathname.split('/').pop();
+    if (new URL(url).pathname.includes('/threads/')) return Response.json({ messages: list.filter((m) => m.threadId === path) });
     if (path === 'messages') {
       const query = new URL(url).searchParams;
       const q = (query.get('q') || '').toLowerCase();
@@ -835,8 +836,11 @@ globalThis.fetch = async (input, init = {}) => {
         const from = m.payload.headers[0].value.toLowerCase();
         const text = from + ' ' + m.payload.headers[1].value.toLowerCase() + ' ' + String(m.snippet || '').toLowerCase();
         return (!terms.length && !phrases.length) || terms.some((term) => from.includes(term)) || phrases.some((p) => text.includes(p.phrase) && p.hosts.some((host) => from.includes(host)));
-      }).sort((a, b) => Number(b.internalDate) - Number(a.internalDate)).slice(0, Number(query.get('maxResults') || 10));
-      return Response.json({ messages: hits.map((m) => ({ id: m.id, threadId: m.threadId })) });
+      }).sort((a, b) => Number(b.internalDate) - Number(a.internalDate));
+      const size = Number(query.get('maxResults') || 10);
+      const start = Number(query.get('pageToken') || 0);
+      const page = hits.slice(start, start + size);
+      return Response.json({ messages: page.map((m) => ({ id: m.id, threadId: m.threadId })), ...(start + size < hits.length ? { nextPageToken: String(start + size) } : {}) });
     }
     return Response.json(list.find((m) => m.id === path) || {}, { status: list.some((m) => m.id === path) ? 200 : 404 });
   }
@@ -1101,9 +1105,13 @@ sql.exec("DELETE FROM job_mailboxes; DELETE FROM automation_state WHERE key LIKE
 inbox.clear();
 customer('c-deleg');
 await connect('c-deleg');
+// Real rows: a thread with the employer's reply and a search hit in another thread, both answering "GH-<id>".
 for (let i = 0; i < 8; i += 1) {
-  sql.prepare("INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, delivery_thread, delivery_address) VALUES (?, 'c-deleg', ?, ?, 'emailed', '', 1, ?, ?, 'c-deleg.jobs@example.com')")
-    .run('dw-' + i, 'vk-' + i, JSON.stringify({ role: 'Analyst', company: 'Delco' + i, recruiter: 'r' + i + '@delco' + i + '.example' }), at, 'thread-' + i);
+  sql.prepare("INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, delivery_thread, delivery_address, delivery_method, sent_at) VALUES (?, 'c-deleg', ?, ?, 'emailed', '', 1, ?, ?, 'c-deleg.jobs@example.com', 'gmail', '2020-01-01T00:00:00.000Z')")
+    .run('dw-' + i, 'vk-' + i, JSON.stringify({ role: 'Analyst', company: 'Delco' + i, recruiter: 'r' + i + '@delco' + i + '.example', email: 'r' + i + '@delco' + i + '.example' }), at, 'thread-' + i);
+  mailIn('c-deleg', 'm-th' + i, 'r' + i + '@delco' + i + '.example', 'Re: Application for Analyst | GH-dw-' + i, { minutesAgo: 20 });
+  inbox.get('c-deleg').at(-1).threadId = 'thread-' + i;
+  mailIn('c-deleg', 'm-hit' + i, 'r' + i + '@delco' + i + '.example', 'Invitation to interview | GH-dw-' + i, { minutesAgo: 10 });
 }
 const unread = () => sql.prepare('SELECT COUNT(*) AS n FROM delegated_work WHERE reply_next_at IS NULL').get().n;
 meter6.used = 0;
@@ -1134,6 +1142,26 @@ mailIn('c-evil', 'm-evil', 'jobs@acme.evil.example', 'Invitation to interview');
 mailIn('c-evil', 'm-evil-ok', 'jobs@acme.ie', 'Application received');
 await mailProbe.mailTick(env, later(0));
 assert.deepEqual(updatesOf(evil.applicationId).map((u) => [u.sender, u.category]), [['jobs@acme.ie', 'received']], 'acme.ie is Acme, acme.evil.example is not');
+
+// A busy inbox: 12 employer mails since the last read are all recorded over successive ticks (paging, a read point, no repeats).
+sql.exec("DELETE FROM job_mailboxes; DELETE FROM automation_state WHERE key LIKE 'applydesk-mail%'");
+inbox.clear();
+customer('c-busy');
+await connect('c-busy');
+const busyRole = appliedRole('c-busy', { company: 'Busyco', host: 'busyco.example', ageHours: 30 });
+for (let i = 0; i < 12; i += 1) mailIn('c-busy', 'm-busy' + i, 'hr@busyco.example', 'Update number ' + i, { minutesAgo: 10 + i });
+for (let i = 1; i <= 30 && updatesOf(busyRole.applicationId).length < 12; i += 1) {
+  meter6.used = 0;
+  await mailProbe.mailTick(env6, later(61 * i), { meter: meter6, cap: cap6 });
+  assert.ok(meter6.used <= cap6, 'busy inbox tick ' + i + ' within the cap: ' + meter6.used);
+}
+assert.equal(updatesOf(busyRole.applicationId).length, 12, 'all 12 employer mails recorded');
+assert.equal(new Set(updatesOf(busyRole.applicationId).map((u) => u.subject)).size, 12, 'each once');
+// New mail after that is picked up with the read point (nothing repeats).
+mailIn('c-busy', 'm-busy-new', 'hr@busyco.example', 'Update number 99', { minutesAgo: 1 });
+meter6.used = 0;
+await mailProbe.mailTick(env6, later(61 * 40), { meter: meter6, cap: cap6 });
+assert.equal(updatesOf(busyRole.applicationId).length, 13);
 
 // The 5-minute tick runs it inside its call budget, and logs when it has no room.
 sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'");

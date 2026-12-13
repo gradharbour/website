@@ -595,8 +595,9 @@ async function applydeskAutopilotRoute(request, env, url, user) {
 const APPLYDESK_MAIL_MINUTES = 60;
 const APPLYDESK_MAIL_BOXES = 25;
 const APPLYDESK_MAIL_CALLS = 15; // a mailbox: stamp, replies read, applications, token, list, a message or two
-const APPLYDESK_REPLY_ROW_CALLS = 6; // one delegated_work row of jobReadReplies: token, thread, a search, a few D1 calls
-const APPLYDESK_MAIL_MESSAGE_CALLS = 10; // a message: fetch, update, Reply move, task
+const APPLYDESK_REPLY_ROW_CALLS = 12; // worst case of one delegated_work row in jobReadReplies: token, thread, search, a few messages, D1 writes
+const APPLYDESK_MAIL_MESSAGE_CALLS = 12; // a message: fetch, update, Reply move, task, seen marker
+const APPLYDESK_MAIL_PAGE = 10; // Gmail results per page
 const APPLYDESK_FOLLOW_CALLS = 6; // a follow-up task: owner, key, task batch, task email job
 const APPLYDESK_MAIL_MESSAGES = 5;
 const APPLYDESK_FOLLOW_DAYS = 7;
@@ -674,7 +675,7 @@ async function applydeskReplyReceived(env, db, app, kind, at) {
   if (await stmt(db, 'SELECT 1 AS yes FROM automation_state WHERE key = ?', 'applydesk-reply:' + app.id).first()) return;
   if (!await applydeskNotifyOwner(db, env)) {
     await applydeskLog(db, 'Apply Desk: reply task not made (no owner set)', { match_id: app.matchId, candidate_id: app.candidateId }, at);
-    return;
+    throw new Error('No owner for the reply task');
   }
   if (app.state === 'applied') {
     try { await applydeskMove(db, env, applydeskSystem(), app.matchId, 'reply', { note: 'Employer mail: ' + kind }); }
@@ -702,7 +703,11 @@ function applydeskMailQuery(apps, after) {
 }
 
 // Mail about this customer's Applied (or just Replied) roles, recorded on the right application. room(): calls left under the cap.
+// Searches from the mailbox's read point (automation_state applydesk-mail-cursor:<candidate>, one hour of overlap) and pages through
+// every result; a message is looked at once (applydesk-seen marker). The read point moves only when every page was done and no message failed: false is
+// returned when the budget cut it short, and the next tick carries on. Roles beyond the newest 20 are not searched.
 async function applydeskReadApplied(env, db, candidateId, at, room) {
+  if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) return false;
   const apps = await all(stmt(db, `SELECT a.id, a.created_at AS createdAt, m.id AS matchId, m.candidate_id AS candidateId, m.company, m.role, m.url, q.state,
       COALESCE(NULLIF(p.name, ''), 'A customer') AS customer
     FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id
@@ -710,38 +715,65 @@ async function applydeskReadApplied(env, db, candidateId, at, room) {
     WHERE m.candidate_id = ? AND (q.state = 'applied' OR (q.state = 'reply'
       AND NOT EXISTS (SELECT 1 FROM automation_state s WHERE s.key = 'applydesk-reply:' || a.id)))
     ORDER BY a.created_at DESC LIMIT 20`, candidateId));
-  if (!apps.length) return;
-  const account = await jobMailboxAccess(env, candidateId);
-  if (!account) return;
+  if (!apps.length) return true;
+  const cursorKey = 'applydesk-mail-cursor:' + candidateId;
+  const cursor = await stmt(db, 'SELECT value FROM automation_state WHERE key = ?', cursorKey).first();
   const oldest = Math.min(...apps.map((app) => Date.parse(app.createdAt)));
-  const after = Math.floor(Math.max(oldest, Date.now() - 30 * 86400000) / 1000);
-  const found = await jobMailCall(env, candidateId, account, 'messages?' + new URLSearchParams({ q: applydeskMailQuery(apps, after), maxResults: String(APPLYDESK_MAIL_MESSAGES) }));
+  const since = Math.max(oldest, Date.now() - 30 * 86400000, cursor ? Date.parse(cursor.value) - 3600000 : 0);
+  const account = await jobMailboxAccess(env, candidateId);
+  if (!account) return true;
+  const query = applydeskMailQuery(apps, Math.floor(since / 1000));
   const actor = { ...applydeskSystem(), name: 'applydesk' };
-  for (const stub of (found.messages || []).slice(0, APPLYDESK_MAIL_MESSAGES)) {
-    if (!/^[\w-]{3,200}$/.test(stub.id || '')) continue;
-    if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) { console.error('Apply Desk mail: out of calls for this tick, the rest waits for the next hour'); break; }
-    try {
-      const message = await jobMailCall(env, candidateId, account, 'messages/' + encodeURIComponent(stub.id) + '?' + jobMessageMetadata());
-      if (message.id !== stub.id || message.labelIds?.some((label) => ['SENT', 'DRAFT', 'SPAM', 'TRASH'].includes(label))) continue;
-      if (/^auto-replied/i.test(jobHeader(message, 'Auto-Submitted'))) continue;
-      const author = jobHeader(message, 'From').trim();
-      const sender = cleanEmail(author.includes('<') ? /<([^<>]+)>$/.exec(author)?.[1] : author);
-      const millis = Number(message.internalDate);
-      if (!sender || !jobVerifiedSender(message, sender) || !Number.isSafeInteger(millis) || millis > Date.now() + 60000) continue;
-      const domain = sender.split('@')[1];
-      const subject = jobHeader(message, 'Subject').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200);
-      const snippet = String(message.snippet || '').slice(0, 500);
-      const named = `${author.split('<')[0]} ${subject} ${snippet}`;
-      const app = apps.find((item) => Date.parse(item.createdAt) <= millis
-        && (applydeskIsAts(domain) ? applydeskNamed(item, named) : applydeskIsEmployer(item, domain)));
-      if (!app) continue;
-      const kind = applydeskMailKind(subject, snippet);
-      const key = (await serviceHex(jobEncoder.encode(app.id + ':' + message.id))).slice(0, 32);
-      await addApplicationUpdate(db, actor, { id: app.id, candidateId }, { category: APPLYDESK_UPDATE_KIND[kind] || 'info', from: sender, subject,
-        receivedAt: new Date(millis).toISOString() }, { source: 'email', key });
-      if (APPLYDESK_REPLY_KINDS.has(kind)) await applydeskReplyReceived(env, db, app, kind, at);
-    } catch (error) { console.error('Apply Desk mail message failed:', error?.name || 'Error'); }
+  let pageToken = null;
+  let failed = false;
+  do {
+    if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) return false;
+    const params = new URLSearchParams({ q: query, maxResults: String(APPLYDESK_MAIL_PAGE) });
+    if (pageToken) params.set('pageToken', pageToken);
+    const found = await jobMailCall(env, candidateId, account, 'messages?' + params);
+    const stubs = (found.messages || []).filter((stub) => /^[\w-]{3,200}$/.test(stub.id || ''));
+    const seenKeys = await Promise.all(stubs.map(async (stub) => 'applydesk-seen:' + (await serviceHex(jobEncoder.encode(candidateId + ':' + stub.id))).slice(0, 32)));
+    const seen = new Set(seenKeys.length ? (await all(stmt(db, `SELECT key FROM automation_state WHERE key IN (${seenKeys.map(() => '?').join(',')})`, ...seenKeys))).map((row) => row.key) : []);
+    for (const [index, stub] of stubs.entries()) {
+      if (seen.has(seenKeys[index])) continue;
+      if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) return false;
+      try {
+        await applydeskReadMessage(env, db, candidateId, account, apps, stub, actor, at);
+        await stmt(db, 'INSERT OR IGNORE INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)', seenKeys[index], at).run();
+      } catch (error) { failed = true; console.error('Apply Desk mail message failed:', error?.name || 'Error'); }
+    }
+    pageToken = found.nextPageToken || null;
+  } while (pageToken);
+  // A message that failed holds the read point back: the next hour looks at it again (the ones done are marked seen).
+  if (!failed) {
+    await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, cursorKey, at).run();
   }
+  return true;
+}
+
+// One message: verified sender, the role it is about, recorded once; a reply-kind message also moves the role and makes the task.
+// Throws when a step fails (the message is then looked at again next time).
+async function applydeskReadMessage(env, db, candidateId, account, apps, stub, actor, at) {
+  const message = await jobMailCall(env, candidateId, account, 'messages/' + encodeURIComponent(stub.id) + '?' + jobMessageMetadata());
+  if (message.id !== stub.id || message.labelIds?.some((label) => ['SENT', 'DRAFT', 'SPAM', 'TRASH'].includes(label))) return;
+  if (/^auto-replied/i.test(jobHeader(message, 'Auto-Submitted'))) return;
+  const author = jobHeader(message, 'From').trim();
+  const sender = cleanEmail(author.includes('<') ? /<([^<>]+)>$/.exec(author)?.[1] : author);
+  const millis = Number(message.internalDate);
+  if (!sender || !jobVerifiedSender(message, sender) || !Number.isSafeInteger(millis) || millis > Date.now() + 60000) return;
+  const domain = sender.split('@')[1];
+  const subject = jobHeader(message, 'Subject').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200);
+  const snippet = String(message.snippet || '').slice(0, 500);
+  const named = `${author.split('<')[0]} ${subject} ${snippet}`;
+  const app = apps.find((item) => Date.parse(item.createdAt) <= millis
+    && (applydeskIsAts(domain) ? applydeskNamed(item, named) : applydeskIsEmployer(item, domain)));
+  if (!app) return;
+  const kind = applydeskMailKind(subject, snippet);
+  const key = (await serviceHex(jobEncoder.encode(app.id + ':' + message.id))).slice(0, 32);
+  await addApplicationUpdate(db, actor, { id: app.id, candidateId }, { category: APPLYDESK_UPDATE_KIND[kind] || 'info', from: sender, subject,
+    receivedAt: new Date(millis).toISOString() }, { source: 'email', key });
+  if (APPLYDESK_REPLY_KINDS.has(kind)) await applydeskReplyReceived(env, db, app, kind, at);
 }
 
 // An Applied role 7 days old with no recorded update gets one owner task, "Follow up: <company>", once ever.
@@ -774,7 +806,7 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
   const menv = meter ? Object.create(env, { mailMeter: { value: meter } }) : env;
   try {
     if (jobMailboxEnabled(env) && limit > 0) {
-      const boxes = await all(stmt(db, `SELECT b.candidate_id AS candidateId, c.email FROM job_mailboxes b JOIN candidates c ON c.id = b.candidate_id
+      const boxes = await all(stmt(db, `SELECT b.candidate_id AS candidateId, c.email, s.value AS previous FROM job_mailboxes b JOIN candidates c ON c.id = b.candidate_id
         LEFT JOIN automation_state s ON s.key = 'applydesk-mail:' || b.candidate_id
         WHERE b.disconnected_at IS NULL AND b.encrypted_token <> '' AND (s.value IS NULL OR s.value <= ?1)
           AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = b.candidate_id)
@@ -784,10 +816,19 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
         await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)
           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, 'applydesk-mail:' + box.candidateId, at).run();
         result.read += 1;
-        // The service's own sends: only as many rows as the room left allows (the rest wait for a later tick, oldest first).
-        const rows = meter ? Math.floor((room() - APPLYDESK_MAIL_MESSAGE_CALLS) / APPLYDESK_REPLY_ROW_CALLS) : 8;
-        if (rows >= 1) { try { await jobReadReplies(menv, box.email, rows); } catch (error) { console.error('Apply Desk mailbox read failed:', error?.name || 'Error'); } }
-        try { await applydeskReadApplied(menv, db, box.candidateId, at, room); } catch (error) { console.error('Apply Desk mail tracking failed:', error?.name || 'Error'); }
+        // The service's own sends first, row by row while a row's worst case still fits; then the Applied roles. Work the budget cut
+        // short leaves the mailbox due again (the previous stamp is put back) so the next tick carries on.
+        let complete = true;
+        if (!meter || room() >= APPLYDESK_REPLY_ROW_CALLS + 2) {
+          try { if (await jobReadReplies(menv, box.email, 8, meter ? { room, row: APPLYDESK_REPLY_ROW_CALLS } : null)) complete = false; }
+          catch (error) { console.error('Apply Desk mailbox read failed:', error?.name || 'Error'); }
+        } else complete = false;
+        try { if (!await applydeskReadApplied(menv, db, box.candidateId, at, room)) complete = false; }
+        catch (error) { console.error('Apply Desk mail tracking failed:', error?.name || 'Error'); }
+        if (!complete) {
+          if (box.previous) await stmt(db, 'UPDATE automation_state SET value = ?1, updated_at = ?1 WHERE key = ?2', box.previous, 'applydesk-mail:' + box.candidateId).run();
+          else await stmt(db, 'DELETE FROM automation_state WHERE key = ?', 'applydesk-mail:' + box.candidateId).run();
+        }
       }
     }
     const stamp = await stmt(db, "SELECT value FROM automation_state WHERE key = 'applydesk_mail_at'").first();
