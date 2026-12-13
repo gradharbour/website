@@ -857,10 +857,12 @@ globalThis.fetch = async (input, init = {}) => {
       const q = (query.get('q') || '').toLowerCase();
       const clause = /\(\(((?:"[^"]+"(?: or )?)+)\)\s*\{([^}]*)\}\)/g;
       const phrases = [...q.matchAll(clause)].flatMap((m) => [...m[1].matchAll(/"([^"]+)"/g)].map((n) => ({ phrase: n[1], hosts: [...m[2].matchAll(/from:(\S+)/g)].map((h) => h[1]) })));
+      const subjectWords = /subject:\(([^)]*)\)/.exec(q) ? [...(/subject:\(([^)]*)\)/.exec(q)[1]).matchAll(/"([^"]+)"|([a-z-]+)/g)].map((w) => w[1] || w[2]).filter((w) => w !== 'or') : [];
       const terms = [...q.replace(clause, '').matchAll(/from:([^\s)}]+)/g)].map((m) => m[1]);
       const hits = list.filter((m) => {
         const from = m.payload.headers[0].value.toLowerCase();
         const text = from + ' ' + m.payload.headers[1].value.toLowerCase() + ' ' + String(m.snippet || '').toLowerCase();
+        if (subjectWords.length && !subjectWords.some((word) => m.payload.headers[1].value.toLowerCase().includes(word))) return false;
         return (!terms.length && !phrases.length) || terms.some((term) => from.includes(term)) || phrases.some((p) => text.includes(p.phrase) && p.hosts.some((host) => from.includes(host)));
       }).sort((a, b) => Number(b.internalDate) - Number(a.internalDate));
       const size = Number(query.get('maxResults') || 10);
@@ -1332,6 +1334,15 @@ function inDatabase(needle) {
   return null;
 }
 globalThis.fetch = gmailFetch;
+// The preferred store: a KV namespace (APPLYDESK_CODES). It shares the map with the Cache mock so every check reads either one.
+const storeLog = [];
+const kvMock = {
+  async put(key, value, options) { storeLog.push('kv'); assert.equal(options?.expirationTtl, 600, 'KV entry lives 10 minutes'); cachePuts.push({ url: key, cacheControl: 'max-age=' + options.expirationTtl }); cacheStore.set(key, { body: value, expires: Date.now() + options.expirationTtl * 1000 }); },
+  async get(key) { storeLog.push('kv'); const entry = cacheStore.get(key); return !entry || entry.expires <= Date.now() + cacheSkew ? null : entry.body; },
+  async delete(key) { storeLog.push('kv'); cacheStore.delete(key); },
+};
+for (const method of ['put', 'match', 'delete']) { const original = globalThis.caches.default[method]; globalThis.caches.default[method] = async (...args) => { storeLog.push('cache'); return original(...args); }; }
+env.APPLYDESK_CODES = kvMock;
 const CODE = '739415';
 const CUSTOMER_CODE = '/api/me/applydesk/code';
 const codeRoute = (matchId) => QUEUE + '/' + matchId + '/code';
@@ -1537,7 +1548,7 @@ await take(askGm);
 codeMailBox.length = 0;
 await move(askGm, 'needs-person', { reason: 'code' });
 assert.equal(codeMails().length, 0, 'the job mailbox gets this portal\'s codes: no email');
-assert.deepEqual((await call('/api/matches', { headers: person('c-ask-gm') })).codeRequests, [], 'and no card');
+assert.deepEqual((await call('/api/matches', { headers: person('c-ask-gm') })).codeRequests.map((item) => item.matchId), [askGm], 'but the card still shows on the dashboard');
 sql.exec("DELETE FROM job_mailboxes WHERE candidate_id = 'c-ask-gm'");
 const askNoBox = inState('ready-to-apply', { candidateId: 'c-ask-gm' });
 sql.prepare('UPDATE matches SET url = ?, company = ? WHERE id = ?').run('https://careers.initech.example/job/2', 'Initech', askNoBox);
@@ -1565,5 +1576,74 @@ for (const secret of [CODE, 'AB12CD', '222222', '333333', '444444', '555555', 'Z
   assert.ok(!JSON.stringify([mails, codeMailBox]).includes(secret) && !JSON.stringify(fetched).includes(secret), 'no email or call carries ' + secret);
 }
 for (const row of sql.prepare("SELECT * FROM support_messages WHERE message LIKE '%code%' OR reply LIKE '%code%'").all()) assert.ok(!/\b\d{6}\b/.test(JSON.stringify(row)), 'no support message holds a code');
+
+
+// ---- Task 14 fix round 1 ----
+// A KV namespace was used for every check above, and the Cache API not at all.
+assert.ok(storeLog.includes('kv') && !storeLog.includes('cache'), 'KV is used when it is bound');
+// Sender scope: LinkedIn mail does not answer a Workday role; Google account mail does not answer a Google-hosted role.
+customer('c-scope');
+await connect('c-scope');
+const wdRole = codeRole('c-scope', { host: 'acme.wd3.myworkdayjobs.com' });
+mailIn('c-scope', 's-li', 'security-noreply@linkedin.com', 'Your security verification code', { minutesAgo: 1, snippet: 'Your verification code is 313131.' });
+mailIn('c-scope', 's-indeed', 'noreply@indeed.com', 'Your verification code', { minutesAgo: 1, snippet: 'Your verification code is 424242.' });
+assert.equal(msg(await seeCode(wdRole, admin, 404)), NO_CODE, 'LinkedIn and Indeed mail are not shown for a Workday role');
+const googleRole = codeRole('c-scope', { host: 'sites.google.com' });
+mailIn('c-scope', 's-google', 'no-reply@accounts.google.com', 'Your Google verification code', { minutesAgo: 1, snippet: 'Your verification code is 535353.' });
+assert.equal(msg(await seeCode(googleRole, admin, 404)), NO_CODE, 'a role on sites.google.com never surfaces accounts.google.com codes');
+for (const host of ['careers.google.com', 'docs.google.com', 'login.microsoftonline.com', 'foo.github.io']) {
+  assert.equal(msg(await seeCode(codeRole('c-scope', { host }), admin, 404)), NO_CODE, host);
+}
+const liScope = codeRole('c-scope', { host: 'www.linkedin.com' });
+assert.equal((await seeCode(liScope)).code, '313131', 'a LinkedIn role gets the LinkedIn code');
+assert.equal(auditCount('LinkedIn code shown to akshay@example.com', 'c-scope'), 1, 'the audit label follows the sender');
+const indeedScope = codeRole('c-scope', { host: 'uk.indeed.com' });
+assert.equal((await seeCode(indeedScope)).code, '424242', 'an Indeed role gets the Indeed code');
+assert.equal(auditCount('LinkedIn code shown to akshay@example.com', 'c-scope'), 1, 'an Indeed code is not labelled LinkedIn');
+assert.equal(auditCount('Portal code viewed', 'c-scope'), 1);
+// A Workday code still shows for a Workday role.
+mailIn('c-scope', 's-wd', 'no-reply@acme.wd3.myworkdayjobs.com', 'Your verification code', { minutesAgo: 0.2, snippet: 'Your verification code is 646464.' });
+assert.equal((await seeCode(wdRole)).code, '646464');
+
+// Busy inbox: five newer LinkedIn notifications do not push the portal's code out of the 5 results (the query asks for code mail).
+customer('c-crowd');
+await connect('c-crowd');
+const crowdedRole = codeRole('c-crowd', { host: 'www.linkedin.com' });
+mailIn('c-crowd', 'b-code', 'security-noreply@linkedin.com', 'Your security verification code', { minutesAgo: 10, snippet: 'Your verification code is 757575.' });
+for (let i = 0; i < 6; i += 1) mailIn('c-crowd', 'b-note' + i, 'jobs-noreply@linkedin.com', 'New jobs for you ' + i, { minutesAgo: 1 + i * 0.1, snippet: 'Jobs you might like.' });
+assert.equal((await seeCode(crowdedRole)).code, '757575', 'the code is found among newer notifications');
+
+// The account reason reaches the dashboard card; the email only goes when the portal is LinkedIn/Indeed or there is no mailbox.
+customer('c-acct');
+await connect('c-acct');
+codeMailBox.length = 0;
+const acctRole = inState('ready-to-apply', { candidateId: 'c-acct' });
+sql.prepare('UPDATE matches SET url = ?, company = ? WHERE id = ?').run('https://careers.initech.example/job/9', 'Initech', acctRole);
+await take(acctRole);
+await move(acctRole, 'needs-person', { reason: 'account' });
+assert.equal(codeMailBox.length, 0, 'mailbox connected, ordinary portal: no email');
+assert.deepEqual((await call('/api/matches', { headers: person('c-acct') })).codeRequests.map((item) => item.matchId), [acctRole], 'but the account role is on the card');
+const acctIndeed = inState('ready-to-apply', { candidateId: 'c-acct' });
+sql.prepare('UPDATE matches SET url = ?, company = ? WHERE id = ?').run('https://ie.indeed.com/viewjob?jk=1', 'Initech', acctIndeed);
+await take(acctIndeed);
+await move(acctIndeed, 'needs-person', { reason: 'account' });
+assert.equal(codeMailBox.length, 1, 'Indeed account step: email even with a mailbox');
+// Years are not codes.
+mailIn('c-gm', 'g-year', 'no-reply@greenhouse-mail.io', 'Verification', { minutesAgo: 0.1, snippet: 'Your verification code is 2026 and then 112358.' });
+assert.equal((await seeCode(codeRole('c-gm', { host: 'careers.acme.example' }))).code, '112358', 'a year is skipped');
+
+// No KV binding: the Cache API is the fallback.
+delete env.APPLYDESK_CODES;
+storeLog.length = 0;
+const fallback = codeRole('c-code');
+await sendCode(person('c-code'), { matchId: fallback, code: 'FB1234' });
+assert.equal((await seeCode(fallback)).code, 'FB1234', 'fallback: stored and read through the Cache API');
+await sendCode(person('c-code'), { matchId: fallback, code: 'FB5678' });
+cacheSkew = 11 * 60000;
+assert.equal(msg(await seeCode(fallback, admin, 404)), NO_CODE, 'fallback: expires too');
+cacheSkew = 0;
+assert.ok(storeLog.includes('cache') && !storeLog.includes('kv'), 'the fallback never touches KV');
+env.APPLYDESK_CODES = kvMock;
+assert.equal(inDatabase('FB1234'), null);
 
 console.log('Apply Desk autopilot checks passed.');

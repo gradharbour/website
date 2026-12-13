@@ -30,6 +30,10 @@
   "r2_buckets": [
     { "binding": "BUCKET", "bucket_name": "gradharbour-uploads" }
   ],
+  // Sign-in codes sent from the customer's dashboard (server/applydesk-autopilot.mjs) are kept for 10 minutes. Without this binding they
+  // use the Cache API of one Cloudflare location, which is less reliable. To switch to KV, run `npx wrangler kv namespace create APPLYDESK_CODES`
+  // and add the namespace id it prints (no placeholder id here: a wrong id breaks deploy):
+  // "kv_namespaces": [ { "binding": "APPLYDESK_CODES", "id": "<id printed by the command>" } ],
   // Edge rate limits per client network (Workers Rate Limiting, included in the Free plan). Each one counts requests in
   // 60-second windows in each Cloudflare location. server/security.mjs picks one for each sign-in, form or API request.
   "ratelimits": [
