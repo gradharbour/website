@@ -34,7 +34,7 @@ Pull before starting; never push to someone else's branch; never force-push.
 
 1. `git fetch && git checkout -b apply-desk-task-N origin/apply-desk-autopilot-design`
 2. Read the task in the plan, its rulings and carry-overs in the progress notes (search "Task N").
-3. Real TDD: failing check first, then code. Checks: `sh ../run-checks.sh .` (script in the repo parent,
+3. Real TDD: failing check first, then code. Checks: `sh scripts/run-checks.sh .` (
    runs every `server/check-*.mjs` in `.github/workflows/checks.yml`), Python: `python -m pytest -q apply-desk/tests`.
 4. Have the work reviewed (a fresh reviewer, against the plan and spec), fix findings, then open the PR.
 5. Add your lines to the progress notes file in the same PR.
