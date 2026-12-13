@@ -56,6 +56,7 @@ async function publicCleanup(env) {
       WHERE l.id = intro_calls.lead_id AND (l.status = 'converted' OR l.updated_at >= ?))`, leads, leads),
     stmt(env.DB, "DELETE FROM funnel_leads WHERE status <> 'converted' AND updated_at < ?", leads),
     stmt(env.DB, 'DELETE FROM signup_rate_limits WHERE window < ?', Math.floor(at / 900000)),
+    stmt(env.DB, 'DELETE FROM inbound_mail WHERE candidate_id IS NULL AND received_at < ?', before(KEEP_MESSAGES_DAYS)),
   ]);
   const [messages, calls, oldLeads, rateLimits] = results.map((result) => result.meta?.changes ?? 0);
   console.log('Daily cleanup:', JSON.stringify({ messages, calls, leads: oldLeads, rateLimits }));

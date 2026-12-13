@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../dist/server/index.js';
+
+// Mail sent to support@gradharbour.com (server/support-inbox.mjs): customer threads, public enquiries, the spam and loop
+// guards and deletion. Synthetic people only; no real addresses.
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
+const stamp = new Date().toISOString();
+const rows = (query, ...args) => sql.prepare(query).all(...args);
+const count = (table) => rows('SELECT COUNT(*) AS n FROM ' + table)[0].n;
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c1', 'customer@example.com', ?)").run(stamp);
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c2', 'other@example.com', ?)").run(stamp);
+sql.prepare("INSERT INTO job_mailboxes (candidate_id, address, encrypted_token, connected_at) VALUES ('c1', 'jobs.customer@example.net', 'x', ?)").run(stamp);
+
+let serial = 0;
+const SUPPORT = 'support@gradharbour.com';
+// Builds a message the way Cloudflare Email Routing hands it to the worker; raw is read once.
+function mail({ from = 'customer@example.com', to = SUPPORT, subject = 'Help please', body = 'Hello team', headers = {}, raw = null, rawSize = null, auth = 'mx.cloudflare.net; dmarc=pass header.from=example.com; spf=pass; dkim=pass', id = '<m' + (++serial) + '@example.com>', forward = null } = {}) {
+  const head = [`From: Someone <${from}>`, `To: ${SUPPORT}`, `Subject: ${subject}`, id ? `Message-ID: ${id}` : '', auth ? `Authentication-Results: ${auth}` : '',
+    ...Object.entries(headers).map(([key, value]) => `${key}: ${value}`)].filter(Boolean).join('\r\n');
+  const text = raw ?? `${head}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}`;
+  const bytes = typeof text === 'string' ? new TextEncoder().encode(text) : text;
+  let reads = 0;
+  const message = { from, to, rawSize: rawSize ?? bytes.length, headers: new Headers({ subject, from: 'Someone <' + from + '>', ...(id ? { 'message-id': id } : {}) }), forwards: [],
+    get raw() { reads++; return new Blob([bytes]).stream(); }, get reads() { return reads; },
+    async forward(address) { message.forwards.push(address); if (forward) throw forward; }, setReject() { message.rejected = true; } };
+  return message;
+}
+const waits = [];
+const send = async (message, useEnv = env) => { await worker.email(message, useEnv, { waitUntil: (p) => waits.push(p) }); await Promise.all(waits.splice(0)); return message; };
+const inbound = (query = '1=1') => rows('SELECT * FROM inbound_mail WHERE ' + query);
+
+// customer email -> support thread; the body is read once
+let m = await send(mail({ subject: 'My CV question', body: 'Can you change my CV?' }));
+assert.equal(m.reads, 1, 'raw read once');
+let [row] = inbound("from_address = 'customer@example.com'");
+assert.equal(row.candidate_id, 'c1');
+assert.ok(row.support_message_id && !row.enquiry_id && row.status === 'accepted');
+const thread = rows('SELECT * FROM support_messages WHERE id = ?', row.support_message_id)[0];
+assert.equal(thread.candidate_id, 'c1');
+assert.ok(thread.message.includes('Can you change my CV?') && thread.message.includes('My CV question') && thread.reply === null);
+assert.deepEqual(m.forwards, ['owner@example.com'], 'forwarded to the owner');
+
+// job mailbox address -> same customer
+await send(mail({ from: 'Jobs.Customer@example.net', body: 'From my job mailbox', auth: 'mx.cloudflare.net; dmarc=pass header.from=example.net' }));
+assert.equal(inbound("from_address = 'jobs.customer@example.net'")[0].candidate_id, 'c1');
+assert.equal(count('support_messages'), 2);
+
+// unknown sender -> public enquiry marked source email
+m = await send(mail({ from: 'stranger@example.org', subject: 'Price?', body: 'How much is it?', auth: 'mx.cloudflare.net; dmarc=pass header.from=example.org' }));
+[row] = inbound("from_address = 'stranger@example.org'");
+assert.ok(row.enquiry_id && !row.support_message_id && !row.candidate_id);
+const enquiry = rows('SELECT * FROM public_enquiries WHERE id = ?', row.enquiry_id)[0];
+assert.equal(enquiry.source, 'email');
+assert.equal(enquiry.reply_email, 'stranger@example.org');
+assert.ok(enquiry.message.includes('How much is it?'));
+assert.equal(enquiry.spam_status, 'clean');
+
+// duplicate Message-ID ignored
+const before = [count('inbound_mail'), count('support_messages'), count('public_enquiries')];
+m = await send(mail({ id: '<dup@example.com>', body: 'once' }));
+await send(mail({ id: '<dup@example.com>', body: 'twice' }));
+assert.equal(count('inbound_mail'), before[0] + 1);
+assert.equal(count('support_messages'), before[1] + 1);
+assert.equal(count('public_enquiries'), before[2]);
+
+// quoted-printable, base64 and latin1
+await send(mail({ id: '<qp@example.com>', raw: 'From: customer@example.com\r\nSubject: =?UTF-8?B?Q2Fmw6k=?=\r\nMessage-ID: <qp@example.com>\r\nAuthentication-Results: x; dmarc=pass\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nCaf=C3=A9 soft=\r\nbreak =E2=82=AC5\r\n' }));
+row = inbound("message_id = '<qp@example.com>'")[0];
+assert.equal(row.body.trim(), 'Café softbreak €5');
+assert.equal(row.subject, 'Café');
+await send(mail({ id: '<b64@example.com>', raw: `From: customer@example.com\r\nMessage-ID: <b64@example.com>\r\nAuthentication-Results: x; dmarc=pass\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from('Grüße aus Köln').toString('base64')}\r\n` }));
+assert.equal(inbound("message_id = '<b64@example.com>'")[0].body.trim(), 'Grüße aus Köln');
+await send(mail({ id: '<l1@example.com>', raw: 'From: customer@example.com\r\nMessage-ID: <l1@example.com>\r\nAuthentication-Results: x; dmarc=pass\r\nContent-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nCaf=E9\r\n' }));
+assert.equal(inbound("message_id = '<l1@example.com>'")[0].body.trim(), 'Café');
+
+// HTML-only stripped
+await send(mail({ id: '<html@example.com>', raw: 'From: customer@example.com\r\nMessage-ID: <html@example.com>\r\nAuthentication-Results: x; dmarc=pass\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><style>p{color:red}</style><body><p>Hello <b>team</b></p><script>alert(1)</script><p>Bye &amp; thanks</p></body></html>\r\n' }));
+const html = inbound("message_id = '<html@example.com>'")[0].body;
+assert.ok(html.includes('Hello team') && html.includes('Bye & thanks'));
+assert.ok(!/[<>]|alert|color:red/.test(html), html);
+
+// multipart: plain part wins, attachment counted not stored
+const boundary = 'BOUNDARY42';
+await send(mail({ id: '<multi@example.com>', raw: ['From: customer@example.com', 'Message-ID: <multi@example.com>', 'Authentication-Results: x; dmarc=pass', `Content-Type: multipart/mixed; boundary="${boundary}"`, '',
+  `--${boundary}`, 'Content-Type: multipart/alternative; boundary="ALT"', '', '--ALT', 'Content-Type: text/plain; charset=utf-8', '', 'Plain words', '--ALT', 'Content-Type: text/html; charset=utf-8', '', '<p>HTML words</p>', '--ALT--', '',
+  `--${boundary}`, 'Content-Type: application/pdf; name="cv.pdf"', 'Content-Disposition: attachment; filename="cv.pdf"', 'Content-Transfer-Encoding: base64', '', 'SECRETPDFBYTES1234', `--${boundary}`,
+  'Content-Type: image/png; name="a.png"', 'Content-Transfer-Encoding: base64', '', 'SECRETPNGBYTES5678', `--${boundary}--`, ''].join('\r\n') }));
+row = inbound("message_id = '<multi@example.com>'")[0];
+assert.equal(row.body.trim(), 'Plain words');
+assert.equal(row.attachments, 2);
+assert.ok(!JSON.stringify(rows('SELECT * FROM inbound_mail')).includes('SECRETP'), 'attachment bytes are not stored');
+
+// body cap
+await send(mail({ id: '<big@example.com>', body: 'x'.repeat(50000) }));
+assert.equal(inbound("message_id = '<big@example.com>'")[0].body.length, 20000);
+
+// SPF fail -> rejected: no thread, no enquiry, no forward
+m = await send(mail({ id: '<spf@example.com>', auth: 'mx.cloudflare.net; spf=fail smtp.mailfrom=customer@example.com; dkim=pass' }));
+row = inbound("message_id = '<spf@example.com>'")[0];
+assert.equal(row.status, 'rejected');
+assert.ok(!row.support_message_id && !row.enquiry_id && !row.candidate_id && m.forwards.length === 0);
+// DKIM fail too, over 1 MB too (raw not read)
+await send(mail({ id: '<dkim@example.com>', auth: 'mx; dkim=fail; dmarc=pass' }));
+assert.equal(inbound("message_id = '<dkim@example.com>'")[0].status, 'rejected');
+m = await send(mail({ id: '<huge@example.com>', rawSize: 2 * 1024 * 1024 }));
+assert.equal(m.reads, 0, 'an oversized message is not read');
+row = inbound("message_id = '<huge@example.com>'")[0];
+assert.equal(row.status, 'rejected');
+assert.equal(row.body, null);
+
+// forged From without DMARC pass -> enquiry, never the customer's thread
+const threads = count('support_messages');
+for (const [index, auth] of [[1, null], [2, 'mx.cloudflare.net; dmarc=none; spf=none'], [3, 'mx; dmarc=temperror']]) {
+  m = await send(mail({ id: '<forged' + index + '@example.com>', auth, body: 'Forged ' + index }));
+  row = inbound("message_id = '<forged" + index + "@example.com>'")[0];
+  assert.ok(row.enquiry_id && !row.support_message_id && !row.candidate_id, 'forged ' + index);
+  assert.equal(row.status, 'accepted');
+}
+assert.equal(count('support_messages'), threads, 'no thread without DMARC');
+// SPF or DKIM aligned with the From domain also counts
+await send(mail({ id: '<aligned@example.com>', auth: 'mx; dmarc=none; dkim=pass header.d=example.com; spf=pass smtp.mailfrom=bounce@other.test' }));
+assert.equal(inbound("message_id = '<aligned@example.com>'")[0].candidate_id, 'c1');
+await send(mail({ id: '<notaligned@example.com>', auth: 'mx; dmarc=none; dkim=pass header.d=attacker.test; spf=pass smtp.mailfrom=x@attacker.test' }));
+assert.equal(inbound("message_id = '<notaligned@example.com>'")[0].candidate_id, null);
+
+// loops: auto-reply, bulk, list, own domain -> accepted, no thread, no enquiry, no forward
+const totals = () => [count('support_messages'), count('public_enquiries')];
+for (const [name, extra, from] of [['auto', { 'Auto-Submitted': 'auto-replied' }], ['gen', { 'Auto-Submitted': 'auto-generated' }], ['bulk', { Precedence: 'bulk' }], ['junk', { Precedence: 'junk' }],
+  ['list', { Precedence: 'list' }], ['listid', { 'List-Id': '<news.example.com>' }], ['own', {}, 'noreply@gradharbour.com'], ['sub', {}, 'x@mail.gradharbour.com']]) {
+  const t = totals();
+  m = await send(mail({ id: `<${name}@example.com>`, headers: extra, from: from || 'customer@example.com', auth: 'mx; dmarc=pass' }));
+  row = inbound(`message_id = '<${name}@example.com>'`)[0];
+  assert.equal(row.status, 'accepted', name);
+  assert.ok(!row.support_message_id && !row.enquiry_id && !row.candidate_id, name);
+  assert.deepEqual(totals(), t, name);
+  assert.equal(m.forwards.length, 0, name + ' not forwarded');
+}
+// Auto-Submitted: no is a normal mail
+m = await send(mail({ id: '<no@example.com>', headers: { 'Auto-Submitted': 'no' } }));
+assert.ok(inbound("message_id = '<no@example.com>'")[0].support_message_id);
+
+// wrong envelope to -> rejected
+m = await send(mail({ id: '<wrongto@example.com>', to: 'billing@gradharbour.com' }));
+row = inbound("message_id = '<wrongto@example.com>'")[0];
+assert.equal(row.status, 'rejected');
+assert.ok(!row.support_message_id && !row.enquiry_id && m.forwards.length === 0);
+await send(mail({ id: '<upper@example.com>', to: 'Support@GradHarbour.com' }));
+assert.equal(inbound("message_id = '<upper@example.com>'")[0].status, 'accepted');
+
+// forward failure does not throw; stays stored
+const failing = mail({ id: '<fwdfail@example.com>', forward: new Error('destination not verified') });
+const quiet = console.error;
+const logged = [];
+console.error = (...args) => logged.push(args.join(' '));
+await send(failing);
+console.error = quiet;
+assert.ok(inbound("message_id = '<fwdfail@example.com>'")[0].support_message_id);
+assert.ok(logged.length && !logged.join('').includes('Hello team') && !logged.join('').includes('customer@example.com'), 'failure logged without mail content');
+// no owner set: nothing forwarded, no throw
+m = await send(mail({ id: '<noowner@example.com>' }), { DB });
+assert.equal(m.forwards.length, 0);
+
+// a bad parse never throws and nothing breaks
+await send(mail({ id: '<garbage@example.com>', raw: new Uint8Array([0xff, 0xfe, 0x00, 0x41]) }));
+await send(mail({ id: '<nofrom@example.com>', raw: 'Subject: nothing\r\n\r\nbody' }));
+
+// customer deletion removes inbound rows
+assert.ok(inbound("candidate_id = 'c1'").length >= 3);
+sql.prepare("INSERT INTO inbound_mail (id, message_id, from_address, subject, body, candidate_id, received_at) VALUES ('keep', '<keep@example.com>', 'other@example.com', 's', 'b', 'c2', ?)").run(stamp);
+sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c1', ?)").run(stamp);
+const origin = 'https://gradharbour.example';
+const response = await worker.fetch(new Request(origin + '/api/staff/application-service/deletion', { method: 'POST', body: JSON.stringify({ candidateId: 'c1' }),
+  headers: { origin, 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.9', 'oai-authenticated-user-id': 'owner', 'oai-authenticated-user-email': 'owner@example.com' } }), { ...env, GRADHARBOUR_ACCOUNT_ORIGIN: origin });
+assert.equal(response.status, 200, await response.clone().text());
+const deletion = await readFile(new URL('./application-admin.mjs', import.meta.url), 'utf8');
+assert.match(deletion, /'inbound_mail']/, 'inbound_mail is in the deletion list');
+assert.equal(inbound("candidate_id = 'c1'").length, 0, 'c1 inbound rows deleted with the customer');
+assert.equal(inbound("id = 'keep'").length, 1, 'other customers are untouched');
+console.log('support inbox ok');

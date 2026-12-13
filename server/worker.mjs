@@ -303,6 +303,14 @@ export function createWorker(assets) {
       }
       return securityHeaders(response, new URL(request.url));
     },
+    // Mail to support@gradharbour.com from Cloudflare Email Routing (support-inbox.mjs). Never throws back to the router.
+    async email(message, env, ctx) {
+      try {
+        await supportInbound(message, env);
+      } catch (error) {
+        console.error('Support mail failed:', error?.name || 'Error');
+      }
+    },
     // Cron triggers (wrangler.jsonc), each running only its own jobs: every 5 minutes the automations tick
     // (automations.mjs); 07:00 UTC daily the service emails (service-access.mjs); 08:00 UTC daily the cleanup of old
     // website records (public.mjs) and, on Mondays, the weekly updates (customer-links.mjs).

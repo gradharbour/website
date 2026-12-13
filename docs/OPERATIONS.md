@@ -97,6 +97,19 @@ function fromGradHarbour(rawBody, signatureHeader, secret) {
 
 **Before deploy.** The worker has three crons (`0 8 * * *`, `0 7 * * *` and `*/5 * * * *`). The Workers free plan allows 5 crons for the whole account, and other workers on it use some. Deepak confirms the account's cron count before deploy.
 
+## Mail to support@gradharbour.com
+
+The worker reads mail sent to `support@gradharbour.com` (`server/support-inbox.mjs`, Worker `email()` handler). A sender who is a customer (sign-in email or connected job mailbox address) and whose mail passes DMARC (or DKIM or SPF aligned with the From domain) lands in that customer's support thread and shows in Operations. Anyone else becomes a website message with source "email". Mail that fails SPF, DKIM or DMARC, is over 1 MB or is sent to another address is stored as rejected, with no thread and no message. Auto-replies, bulk or list mail and mail from our own domain are stored with neither, and are never forwarded. A copy of the rest goes to the first owner email; if that address is not a verified Email Routing destination the forward fails, is logged by name only, and the mail stays stored. Message bodies are never logged. Customer mail goes with the customer on deletion; other mail goes with website messages in the daily cleanup.
+
+**What Deepak does (once, in Cloudflare):**
+
+1. Before turning on Email Routing, check the existing MX records of gradharbour.com in Cloudflare DNS.
+2. Turning on Email Routing replaces the MX records. If another mailbox (for example Google Workspace or Zoho) receives @gradharbour.com mail today, do NOT turn it on. Instead add a forward from that mailbox to a Worker address, or use a subdomain such as support@mail.gradharbour.com (then the worker's expected address in `INBOUND_ADDRESS` and the own-domain check need that subdomain too).
+3. Add the rule support@ -> Worker `www`.
+4. Verify the owner forward address (Email Routing > Destination addresses), so the forwarded copy is accepted.
+
+No binding or secret is needed to receive mail.
+
 ## Release evidence
 
 Record the build commit, staging URL, job source and vacancy ID, scheduler execution timestamps, PDF hashes, alert delivery count and booking reference. Verify profile access and revocation as separate users. Keep synthetic accounts in staging. Reconcile uncertain sends before changes that would invalidate receipts.
