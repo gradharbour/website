@@ -46,7 +46,8 @@ Python 3 + pytest in `apply-desk/`.
   not one. Apply Desk shows "Connect job email" until it is connected.
 - Our inbox (Deepak, 13 Dec 2026): customer queries emailed to support@gradharbour.com are read by the backend
   (Task 15).
-- Execution order: Tasks 1-6, then 13, 14, 15, 16, then 7-12.
+- Execution order: Tasks 1-6, then 17, 13, 14, 15, 16, 18, 19, then 7-12 (hardening added 13 Dec, see
+  "Hardening" at the end).
 - Languages (Deepak, 13 Dec 2026): never apply to a role that requires a European or other non-English language
   (German, French, Spanish, Italian, Dutch, Portuguese, Polish, Nordic languages, and the rest of `LANGS`) unless the
   customer names that language in their form or CV. Such roles are dropped with reason `language`. The customer's
@@ -546,3 +547,90 @@ updated with new info"):**
 - [ ] **Step 2–4:** run (FAIL), implement, run (PASS), full suite.
 - [ ] **Step 5: Commit** `feat(applydesk): application answers on the customer form`.
 
+
+---
+
+## Hardening (13 Dec 2026): what-if review and competitor study
+
+Sources (workspace, not committed): `whatif-review.md` (20 ranked gaps G1-G20) and `research-competitors.md`
+(how LazyApply, Sonara, JobCopilot, AIApply, Massive, LoopCV, Jobright, Simplify, JobHire, Careerflow work and fail).
+Competitor failures we design against: invented screening answers, low-fit spam, dead/ghost postings, false
+"submitted" with no proof, duplicates, account bans from job-board bots, no honest outcome numbers, billing traps.
+
+### Changes to existing tasks
+
+- Task 6 (fix round): ATS senders (Workday, Greenhouse, Lever, Ashby, SmartRecruiters, SuccessFactors, Taleo,
+  iCIMS) match a role by company name in sender name / subject / snippet; classifier reads the snippet too (G14).
+- Task 9: roster rotates by last run (oldest first) with a per-customer time budget so later customers never starve;
+  runs never overlap (lease per run) (G15). Job advert text is data only: never followed as instructions; customer
+  facts never placed in search queries; network allowlist for the cloud environment (G2).
+- Task 10: Deepak's "visa questions = Yes" rule is NOT ported. Portal answers come only from the customer's details
+  checklist (Task 16). Right-to-work by permission type: Stamp 2 → part-time roles only (full-time dropped, reason
+  `right-to-work`); General Employment Permit in its first 12 months → drop unless the employer is the permit holder;
+  needs-sponsorship customers → drop roles that state no sponsorship. Anything the facts do not answer → Needs a
+  person, never a guess (G3). Approver gets a list of CV claims not found in the customer's facts (G16). Cover letter
+  and tailored CV are kept on the match for the team (G6). Each customer runs in its own worker and temp folder;
+  prompts treat advert text as untrusted (G2).
+- Task 2 follow-up (inside Task 18): add dropped reason `right-to-work`; base CV readable for a taken role even when
+  Apply Desk is paused (G6).
+- Task 11: also lists every processor (Anthropic, Firecrawl, Indeed, Google, Resend, Cloudflare) for Data privacy,
+  plus a DPIA draft; legal questions for Deepak's solicitor in a separate file (G4).
+- Task 13: vault key carries a version for rotation; vault rows deleted 30 days after service ends; docs tell the
+  team to turn Chrome password saving off for portal accounts (G12).
+- Task 14: code sender must pass DMARC as well as match the domain (G12).
+- Task 15: before Email Routing is turned on, check the existing MX records of gradharbour.com; routing must not
+  replace a working mailbox; customer match needs DMARC pass (G9). This is a Deepak action at deploy.
+- Task 12: spec ATS threshold aligned to 85+ (G17); agent key rotation runbook (G19).
+
+### Task 17: Eligibility gate on every team action (G1, G13, G18)
+
+**Files:** Modify `server/applydesk-autopilot.mjs`; Test `server/check-applydesk-autopilot.mjs`.
+- Produces: `applydeskEligible(db, candidateId) -> {ok, reason}`. Not ok when: paid service ended, application
+  permission withdrawn or not active, Apply Desk paused, team-decides standing OK withdrawn (for team decisions),
+  customer under deletion, right-to-work permission expired (visaExpiry passed).
+- Queue list hides actions; take, move, decide and Mark applied return 409 with the exact reason text:
+  "Apply Desk is paused for this customer.", "This customer's service has ended.", "The customer withdrew
+  permission to apply.", "The customer's permission to work has expired. Ask them to update it."
+- Start returns 409 "The customer's permission to work has expired. Ask them to update it." when visaExpiry passed.
+- Standing OK: after the team records it, the customer confirms with one click on their dashboard; until then
+  team-decides stays off (409 "Waiting for the customer to confirm on their dashboard."). Public wording gate still
+  applies.
+- Checks: each blocked reason on take/move/applied; Start with expired permission; standing OK unconfirmed.
+
+### Task 18: Apply pack, proof and no duplicates (G6, G8, G16; competitor rules 2, 3, 5)
+
+**Files:** Modify `server/applydesk-autopilot.mjs`, `server/agents.mjs`; Test `server/check-applydesk-autopilot.mjs`.
+- Apply pack per role (`GET /api/staff/apply-queue/:matchId/pack`, taker or owner): job link, tailored CV, cover
+  letter, the portal answers from the details checklist, claims not in the customer's facts, and the portal account
+  row (no password; reveal stays in Task 13).
+- Before take: posting re-checked as open by the last run within 24 h, else 409 "Check the posting is still open
+  first." with a "Still open" button that records who checked.
+- No duplicates: same customer + same employer (normalised name or domain) applied in the last 90 days → the role is
+  Dropped with reason `duplicate` and the team sees why; dedupe by URL stays.
+- Mark applied requires proof: confirmation number, or the text "Confirmation screen seen" ticked plus the portal
+  confirmation email found later by the mail tick. Without either: 422 "Add the confirmation number or tick that you
+  saw the confirmation screen."
+- A take extends while the pack is open (renew on each pack read), so it cannot lapse mid-apply.
+
+### Task 19: Health, digests and honest numbers (G5, G7, G10, G11, G20; competitor rule 7)
+
+**Files:** Modify `server/applydesk-autopilot.mjs`, `server/automations.mjs`; Test `server/check-applydesk-autopilot.mjs`.
+- Watchdog: no cloud run summary for 6 h while any customer is running → one owner task "Apply Desk cloud run has
+  stopped" (keyed, one open at a time).
+- Mailbox health: a mailbox whose read fails with an auth error → mark disconnected, Apply Desk control shows
+  "Reconnect job email", customer gets one email asking to reconnect (once per 24 h), owner task once.
+- Needs a person digest: per-item staff tasks stay; the team email becomes one digest per hour listing new items
+  (not one email per item). Code items (reason `code`) are flagged "Live: call the customer now" and do not use the
+  24 h / 72 h Waiting on customer timers; a code is never stored, and a customer reply containing a code is not
+  saved into support messages.
+- Customer weekly digest (Monday 09:00 Dublin, once per week): roles applied, replies, interviews, with the counts
+  behind each rate; started/paused notices when Apply Desk is switched on or off; a customer can stop a role before
+  it is applied ("Not for me" on their dashboard → Closed).
+
+### Questions only Deepak can answer (not blocking the build)
+
+1. Employment Agency Act 1971: does GradHarbour need an employment agency licence, and may it charge job seekers?
+   Ask a solicitor before charging for Apply Desk.
+2. Google OAuth verification for Gmail read/send scopes: needed before more than 100 users; testing-mode tokens
+   expire after 7 days. Start the verification (privacy policy, demo video, security assessment for restricted scopes).
+3. Billing: plain pricing, renewal email 7 days ahead, one-click cancel, pro-rata refund (competitor billing traps).

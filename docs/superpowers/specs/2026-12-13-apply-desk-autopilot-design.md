@@ -21,7 +21,7 @@ for every paying customer, started with one button, running on its own.
    2. **Read the advert**: must-haves, years, languages, location, salary, apply route, and whether the route needs a
       person (sign-in, account, CAPTCHA).
    3. **Write the CV**: resume prompt v5 + house rules, true facts only, humanise step, then ATS Hound. Rebuild until
-      the fit is 85+ and ATS 80+ (aim 90+), else drop the role.
+      the fit is 85+ and ATS 85+ (aim 90+), else drop the role.
    4. **Put it on the dashboard**: match + tailored CV + score go to the customer through the agent link, as today.
    5. **Track email**: reads replies in the customer's connected application mailbox, sorts them (interview,
       rejection, information request, other), records them on the application and alerts the customer and the team
@@ -246,3 +246,13 @@ with everything pre-filled, so the team member's part is the check and the final
 4. Merge and deploy the website part (it adds a migration).
 5. Approve, in writing, the new public wording for Terms, FAQ, homepage, Services and Data privacy before the
    team-decides switch is used for anyone.
+
+## Hardening (13 Dec 2026)
+
+A what-if review of every step and a study of auto-apply competitors added: an eligibility gate on every team
+action (service ended, permission withdrawn, paused, permit expired), right-to-work answers only from the
+customer's own facts (never "always Yes"), an apply pack with proof of submission and a 90-day per-employer
+duplicate rule, a cloud-run watchdog, mailbox health alerts, an hourly team digest, live handling of SMS codes, a
+weekly customer digest with honest numbers, and safeguards against instructions hidden in job adverts. Details:
+plan Tasks 17-19 and the "Hardening" section. Open questions for Deepak: employment agency licence, Google OAuth
+verification, billing terms.
