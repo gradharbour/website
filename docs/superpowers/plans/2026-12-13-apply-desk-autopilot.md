@@ -680,3 +680,16 @@ Owners: Task 14 (dashboard code box, 10-minute expiry, taker-only view, audit "L
 without the code), Task 16 (checklist items: job email added to LinkedIn, Indeed on job email, optional forward
 filter), Task 18 (apply pack shows "Use <job Gmail> as the contact email"; "Add update" by hand for LinkedIn
 messages).
+
+### CV file hygiene (Deepak, 13 Dec 2026: "avoid metadata from resume")
+
+Deepak pointed to github.com/AhmadHassan-BTed/Turnitout-Humanizer. We take the hygiene idea only, written as our
+own code (no code or files copied from that repo; it is a Turnitin/AI-detector bypass tool):
+- Task 10 extends `apply-desk/applydesk/vendor/docmeta.py` `clean()`: besides the core/app properties it already
+  resets, it also removes custom properties (`docProps/custom.xml`), comments, tracked changes and revision ids
+  (`w:rsid*`), the document's saved person list (`word/people.xml`), and every invisible character in the text
+  (U+200B, U+200C, U+200D, U+2060, U+FEFF, soft hyphen U+00AD) because they break ATS parsing. Author = the
+  customer. Test: a .docx with each of these comes out clean and its visible text unchanged.
+- Not taken: rewriting text to beat AI detectors ("n-gram shattering") and stripping AI watermarks or content
+  credentials. Deepak's standing rule is never to strip marks, and rewriting for detectors can change facts the
+  truth check (resume_audit) has passed. CVs keep passing the existing humanize check and truth check instead.
