@@ -465,51 +465,62 @@ async function recBulk(request, env, user) {
   const at = now();
   const list = JSON.stringify(ids);
   const target = 'id IN (SELECT value FROM json_each(?)) AND merged_into IS NULL';
-  let update;
+  // Each change is a SET clause and the condition that picks only the people it really changes.
+  let set;
+  let when;
   let note;
   if (action === 'owner') {
     const owner = await recOwner(env, data.value);
-    update = stmt(db, `UPDATE crm_people SET owner_email = ?, updated_by = ?, updated_at = ? WHERE ${target} AND owner_email IS NOT ?`, owner, user.email, at, list, owner);
+    set = ['owner_email = ?', owner];
+    when = ['owner_email IS NOT ?', owner];
     note = owner ? 'Owner: ' + owner : 'Owner removed';
   } else if (action === 'stage') {
     const stage = recPick(data.value, REC_STAGES, 'stage');
-    update = stmt(db, `UPDATE crm_people SET lifecycle = ?, updated_by = ?, updated_at = ? WHERE ${target} AND lifecycle <> ?`, stage, user.email, at, list, stage);
+    set = ['lifecycle = ?', stage];
+    when = ['lifecycle <> ?', stage];
     note = 'Stage: ' + REC_STAGE_LABELS[stage];
   } else if (action === 'kind') {
     const kind = recPick(data.value, REC_KINDS, 'type');
-    update = stmt(db, `UPDATE crm_people SET kind = ?, updated_by = ?, updated_at = ? WHERE ${target} AND kind <> ?`, kind, user.email, at, list, kind);
+    set = ['kind = ?', kind];
+    when = ['kind <> ?', kind];
     note = 'Type: ' + kind;
   } else if (action === 'leadStatus') {
     const status = recPick(data.value, REC_LEAD_STATUS, 'lead status');
-    update = stmt(db, `UPDATE crm_people SET lead_status = ?, updated_by = ?, updated_at = ? WHERE ${target} AND lead_status <> ?`, status, user.email, at, list, status);
+    set = ['lead_status = ?', status];
+    when = ['lead_status <> ?', status];
     note = 'Lead status: ' + status.replace('_', ' ');
   } else if (action === 'dnc') {
     const on = data.value === true;
     const reason = on ? field(data.reason, 'Reason', 200) : '';
-    update = stmt(db, `UPDATE crm_people SET do_not_contact = ?, dnc_reason = ?, dnc_at = CASE WHEN ? = 1 THEN COALESCE(dnc_at, ?) END, updated_by = ?, updated_at = ?
-      WHERE ${target} AND do_not_contact <> ?`, on ? 1 : 0, reason, on ? 1 : 0, at, user.email, at, list, on ? 1 : 0);
+    set = ['do_not_contact = ?, dnc_reason = ?, dnc_at = CASE WHEN ? = 1 THEN COALESCE(dnc_at, ?) END', on ? 1 : 0, reason, on ? 1 : 0, at];
+    when = ['do_not_contact <> ?', on ? 1 : 0];
     note = on ? 'Do not contact' + (reason ? ': ' + reason : '') : 'Contact allowed again';
   } else if (action === 'tag' || action === 'untag') {
     const [tag] = recTagList([data.value]);
     if (!tag) fail(422, 'Enter a tag.');
-    update = action === 'tag'
-      ? stmt(db, `UPDATE crm_people SET tags = json_insert(tags, '$[#]', ?), updated_by = ?, updated_at = ? WHERE ${target}
-        AND json_array_length(tags) < ${REC_MAX_TAGS} AND NOT EXISTS (SELECT 1 FROM json_each(crm_people.tags) WHERE value = ?)`, tag, user.email, at, list, tag)
-      : stmt(db, `UPDATE crm_people SET tags = (SELECT json_group_array(value) FROM json_each(crm_people.tags) WHERE value <> ?), updated_by = ?, updated_at = ?
-        WHERE ${target} AND EXISTS (SELECT 1 FROM json_each(crm_people.tags) WHERE value = ?)`, tag, user.email, at, list, tag);
+    if (action === 'tag') {
+      set = ["tags = json_insert(tags, '$[#]', ?)", tag];
+      when = [`json_array_length(tags) < ${REC_MAX_TAGS} AND NOT EXISTS (SELECT 1 FROM json_each(crm_people.tags) WHERE value = ?)`, tag];
+    } else {
+      set = ['tags = (SELECT json_group_array(value) FROM json_each(crm_people.tags) WHERE value <> ?)', tag];
+      when = ['EXISTS (SELECT 1 FROM json_each(crm_people.tags) WHERE value = ?)', tag];
+    }
     note = (action === 'tag' ? 'Tag added: ' : 'Tag removed: ') + tag;
   } else {
     fail(422, 'Choose a valid change.');
   }
+  // The timeline rows are written first, for exactly the people the update is about to change,
+  // so a repeat in the same millisecond cannot log people it did not change.
   const result = await batch(db, [
-    update,
     stmt(db, `INSERT INTO crm_activities (id, kind, subject, body, occurred_at, source, person_id, created_by, created_at)
       SELECT lower(hex(randomblob(16))), ?, ?, 'Changed for several people at once', ?, 'manual', id, ?, ? FROM crm_people
-      WHERE id IN (SELECT value FROM json_each(?)) AND updated_at = ? AND updated_by = ?`,
-    action === 'stage' ? 'stage' : 'edit', note, at, user.email, at, list, at, user.email),
+      WHERE ${target} AND ${when[0]}`,
+    action === 'stage' ? 'stage' : 'edit', note, at, user.email, at, list, ...when.slice(1)),
+    stmt(db, `UPDATE crm_people SET ${set[0]}, updated_by = ?, updated_at = ? WHERE ${target} AND ${when[0]}`,
+      ...set.slice(1), user.email, at, list, ...when.slice(1)),
     auditStaff(db, user, 'Changed people in Contacts: ' + note, ids.length + ' chosen', at),
   ]);
-  return json({ changed: result[0].meta?.changes ?? 0 });
+  return json({ changed: result[1].meta?.changes ?? 0 });
 }
 
 // Possible duplicates of one person: same phone (last 9 digits), same full name, or same LinkedIn page.

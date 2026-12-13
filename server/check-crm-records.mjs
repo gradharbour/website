@@ -182,8 +182,19 @@ console.log('Passed notes and logged calls, and who may remove them.');
 const leads = (await people('segment=leads')).people.map((person) => person.id);
 await call('/api/staff/crm/people/bulk', { method: 'POST', headers: admin, data: { ids: leads, action: 'owner', value: 'nobody@example.com' } }, 422);
 await call('/api/staff/crm/people/bulk', { method: 'POST', headers: admin, data: { ids: Array.from({ length: 201 }, (_, i) => 'id' + i), action: 'tag', value: 'x' } }, 422);
-assert.equal((await call('/api/staff/crm/people/bulk', { method: 'POST', headers: admin, data: { ids: leads, action: 'owner', value: 'mate@example.com' } })).changed, leads.length);
-assert.equal((await call('/api/staff/crm/people/bulk', { method: 'POST', headers: admin, data: { ids: leads, action: 'owner', value: 'mate@example.com' } })).changed, 0);
+// Freeze the clock so both calls share one timestamp: a repeat that changes nobody must not log again.
+const RealDate = globalThis.Date;
+const frozen = RealDate.now();
+globalThis.Date = class extends RealDate {
+  constructor(...args) { super(...(args.length ? args : [frozen])); }
+  static now() { return frozen; }
+};
+try {
+  assert.equal((await call('/api/staff/crm/people/bulk', { method: 'POST', headers: admin, data: { ids: leads, action: 'owner', value: 'mate@example.com' } })).changed, leads.length);
+  assert.equal((await call('/api/staff/crm/people/bulk', { method: 'POST', headers: admin, data: { ids: leads, action: 'owner', value: 'mate@example.com' } })).changed, 0);
+} finally {
+  globalThis.Date = RealDate;
+}
 await call('/api/staff/crm/people/bulk', { method: 'POST', headers: admin, data: { ids: leads, action: 'tag', value: 'Spring Fair' } });
 await call('/api/staff/crm/people/bulk', { method: 'POST', headers: admin, data: { ids: leads, action: 'tag', value: 'spring fair' } });
 assert.equal((await people('tag=spring%20fair')).people.length, leads.length);
