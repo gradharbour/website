@@ -27,11 +27,21 @@ CREATE TABLE applydesk_queue (
   task_id TEXT,
   reminded_at TEXT,
   escalated_at TEXT,
+  needs_person_at TEXT,
   state_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 --> statement-breakpoint
 CREATE INDEX applydesk_queue_state ON applydesk_queue (state, state_at);
+--> statement-breakpoint
+CREATE INDEX applydesk_queue_needs_person ON applydesk_queue (needs_person_at);
+--> statement-breakpoint
+-- needs_person_at is when the role last entered Needs a person, whichever code path moved it (the automation event reads it).
+CREATE TRIGGER applydesk_queue_needs_person_insert AFTER INSERT ON applydesk_queue WHEN NEW.state = 'needs-person'
+BEGIN UPDATE applydesk_queue SET needs_person_at = NEW.state_at WHERE match_id = NEW.match_id; END;
+--> statement-breakpoint
+CREATE TRIGGER applydesk_queue_needs_person_update AFTER UPDATE OF state ON applydesk_queue WHEN NEW.state = 'needs-person' AND OLD.state <> 'needs-person'
+BEGIN UPDATE applydesk_queue SET needs_person_at = NEW.state_at WHERE match_id = NEW.match_id; END;
 --> statement-breakpoint
 CREATE TABLE applydesk_runs (
   id TEXT PRIMARY KEY NOT NULL,

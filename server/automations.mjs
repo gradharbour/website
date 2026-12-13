@@ -18,6 +18,7 @@ const AUTOMATION_EVENTS = Object.freeze({
   'reply.received': { step: 'replies', fields: [], label: 'Employer reply received' },
   'support.created': { step: 'support', fields: [], label: 'New support question' },
   'whatsapp.handoff': { step: 'enquiries', fields: ['reason'], label: 'WhatsApp chat needs a person' },
+  'applydesk.needs_person': { step: 'applications', fields: ['reason'], label: 'Apply Desk needs a person' },
   'mail.failed': { step: 'mail', fields: [], label: 'Email failed for good' },
   'knowledge.published': { step: 'knowledge', fields: [], label: 'Library entry published' },
   'step.stuck': { step: '*', fields: [], label: 'Step turned red' },
@@ -259,11 +260,15 @@ const AUTOMATION_SOURCES = {
     JOIN matches m ON m.id = a.match_id WHERE a.updated_at >= ?1 ORDER BY a.updated_at, a.id LIMIT 100`],
   'reply.received': [['application_updates'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM application_updates
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
+  // Not the notices Apply Desk puts on a customer's dashboard (applydeskAskCustomer): those come from the team.
   'support.created': [['support_messages'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM support_messages
-    WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
+    WHERE created_at >= ?1 AND message NOT LIKE 'Apply Desk:%' ORDER BY created_at, id LIMIT 100`],
   // A WhatsApp chat handed to the team (whatsapp.mjs). A chat handed over again later is a new event.
   'whatsapp.handoff': [['wa_chats'], `SELECT id || '@' || handoff_at AS id, handoff_at AS ts, NULL AS candidate, handoff_reason AS reason FROM wa_chats
     WHERE handoff_at >= ?1 ORDER BY handoff_at, id LIMIT 100`],
+  // A role entering Needs a person (needs_person_at is stamped by a trigger, whichever code moved it); entering again is a new event.
+  'applydesk.needs_person': [['applydesk_queue'], `SELECT match_id || '@' || needs_person_at AS id, needs_person_at AS ts, candidate_id AS candidate, reason FROM applydesk_queue
+    WHERE needs_person_at >= ?1 ORDER BY needs_person_at, match_id LIMIT 100`],
   // Final failures only: a job still being retried has no done_at.
   'mail.failed': [['crm_jobs'], `SELECT id, done_at AS ts, NULL AS candidate, topic FROM crm_jobs
     WHERE done_at >= ?1 AND error IS NOT NULL ORDER BY done_at, id LIMIT 100`],
@@ -488,6 +493,10 @@ async function automationTick(env) {
   const meter = automationMeter(env);
   try { await automationScan(meter.env, at, meter); } catch (error) { console.error('Automation scan failed:', error?.name || 'Error'); }
   await automationRunDue(meter.env, at, meter);
+  // Apply Desk reminders and run-problem tasks ride on this tick (no cron of their own); skipped when the tick is already busy.
+  if (meter.used <= APPLYDESK_TICK_MAX_USED) {
+    try { await applydeskReminders(meter.env, at, { limit: APPLYDESK_TICK_ITEMS }); } catch (error) { console.error('Apply Desk reminders failed:', error?.name || 'Error'); }
+  }
   const day = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <> excluded.value`,
   at.slice(0, 10), at).run();
