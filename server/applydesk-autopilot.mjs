@@ -16,7 +16,7 @@ const TEAM_CHANNELS = ['form', 'email', 'call'];
 const SETTINGS_STALE = 'Someone else changed the Apply Desk settings. Reload to see them.';
 
 async function candidateTeamDecides(db, candidateId) {
-  return Boolean(await stmt(db, 'SELECT 1 AS yes FROM applydesk_autopilot WHERE candidate_id = ? AND team_decides = 1', candidateId).first());
+  return Boolean(await stmt(db, 'SELECT 1 AS yes FROM applydesk_autopilot WHERE candidate_id = ? AND team_decides = 1 AND team_consent_at IS NOT NULL', candidateId).first());
 }
 
 // The owner's Apply Desk settings (crm_settings 'applydesk'). parallel is how many customers one cloud run works on at once.
@@ -144,21 +144,15 @@ async function applydeskTeamDecide(request, env, user, matchId) {
   const db = env.DB;
   const data = await readJson(request, 2000);
   if (data.decision !== 'approve' && data.decision !== 'decline') fail(422, 'Choose approve or decline.');
-  const row = await stmt(db, `SELECT m.candidate_id AS candidateId, m.review_cv_id AS reviewCvId, q.reason, COALESCE(a.team_decides, 0) AS teamDecides
+  const row = await stmt(db, `SELECT m.candidate_id AS candidateId, m.review_cv_id AS reviewCvId, q.reason, COALESCE(a.team_decides = 1 AND a.team_consent_at IS NOT NULL, 0) AS teamDecides
     FROM matches m JOIN applydesk_queue q ON q.match_id = m.id LEFT JOIN applydesk_autopilot a ON a.candidate_id = m.candidate_id WHERE m.id = ?`, matchId).first();
   if (!row) fail(404, 'This role is not in the Apply queue.');
   if (row.teamDecides !== 1) fail(409, 'This customer has not agreed to the team deciding roles for them.');
   const approve = data.decision === 'approve';
   if (approve && !row.reviewCvId) fail(409, 'This role has no tailored CV to review yet.');
-  const { match, won } = await applyMatchDecision(db, row.candidateId, matchId, approve ? 'approved' : 'declined', approve ? row.reviewCvId : '');
-  if (!won) return json({ match, already: true });
-  const at = now();
-  await batch(db, [
-    stmt(db, `UPDATE applydesk_queue SET state = ?, decided_by = ?, decided_at = ?, state_at = ?, updated_at = ? WHERE match_id = ?`,
-      approve ? (row.reason ? 'needs-person' : 'ready-to-apply') : 'closed', user.email, at, at, at, matchId),
-    auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true),
-  ]);
-  return json({ match });
+  const { match, won } = await applyMatchDecision(db, row.candidateId, matchId, approve ? 'approved' : 'declined', approve ? row.reviewCvId : '', user.email,
+    (at) => auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true));
+  return won ? json({ match }) : json({ match, already: true });
 }
 
 async function applydeskAutopilotRoute(request, env, url, user) {

@@ -264,7 +264,7 @@ await put(solo, { action: 'team-on', version: 0, channel: 'email', note: 'Replie
 const lost = await decide(raceRole, 'approve');
 assert.equal(lost.already, true);
 assert.equal(events(raceRole), 1);
-assert.equal(queueRow(raceRole).decided_by, null);
+assert.equal(queueRow(raceRole).decided_by, 'customer');
 // Both at once: exactly one decision event, no 500 for either.
 const both = role('c-solo');
 const [teamTry, customerTry] = await Promise.all([
@@ -287,5 +287,43 @@ await call('/api/matches/' + offRole + '/decision', { method: 'POST', headers: p
 // The wording going off again stops new team-on, not an existing OK.
 await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: 4 } });
 await put(customer('c-late'), { action: 'team-on', version: 0, channel: 'form', note: 'Ticked on the form' }, admin, 409);
+
+// Fix round 1: one batch (decision + audit + queue), consent required, queue state guard, customer decisions move the queue.
+const audits = (subject, like) => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE subject_id = ? AND action LIKE ?").get(subject, like).n;
+const fx = customer('c-fix');
+const fxApprove = role('c-fix', { reason: 'captcha' });
+await call('/api/matches/' + fxApprove + '/decision', { method: 'POST', headers: person('c-fix'), data: { decision: 'approved', cvVersionId: 'v-' + fxApprove } });
+assert.deepEqual([queueRow(fxApprove).state, queueRow(fxApprove).decided_by], ['needs-person', 'customer']);
+const fxPlain = role('c-fix');
+await call('/api/matches/' + fxPlain + '/decision', { method: 'POST', headers: person('c-fix'), data: { decision: 'approved', cvVersionId: 'v-' + fxPlain } });
+assert.deepEqual([queueRow(fxPlain).state, queueRow(fxPlain).decided_by], ['ready-to-apply', 'customer']);
+const fxDecline = role('c-fix');
+await call('/api/matches/' + fxDecline + '/decision', { method: 'POST', headers: person('c-fix'), data: { decision: 'declined', cvVersionId: '' } });
+assert.deepEqual([queueRow(fxDecline).state, queueRow(fxDecline).decided_by], ['closed', 'customer']);
+// A team_decides row without consent neither lets the team decide nor locks the customer out.
+sql.prepare('UPDATE applydesk_autopilot SET team_decides = 1 WHERE candidate_id = ?').run('c-fix');
+sql.prepare("INSERT INTO applydesk_autopilot (candidate_id, team_decides, updated_by, updated_at) VALUES ('c-fix', 1, 'x', ?) ON CONFLICT(candidate_id) DO UPDATE SET team_decides = 1").run(at);
+const noConsentRole = role('c-fix');
+assert.equal((await call('/api/matches', { headers: person('c-fix') })).teamDecides, false);
+await decide(noConsentRole, 'approve', admin, 409);
+await call('/api/matches/' + noConsentRole + '/decision', { method: 'POST', headers: person('c-fix'), data: { decision: 'approved', cvVersionId: 'v-' + noConsentRole } });
+assert.equal(queueRow(noConsentRole).decided_by, 'customer');
+// The queue update only moves a row still waiting for the decision.
+const applied = role('c-solo');
+sql.prepare("UPDATE applydesk_queue SET state = 'applied' WHERE match_id = ?").run(applied);
+await decide(applied, 'approve');
+assert.equal(queueRow(applied).state, 'applied');
+assert.equal(queueRow(applied).decided_by, null);
+// Two staff approvers at once: one wins, one gets already, one decision event, one audit row.
+const dup = role('c-solo');
+const sends = ['192.0.2.210', '192.0.2.211'].map((addr, i) => worker.fetch(new Request(origin + '/api/staff/apply-queue/' + dup + '/decide', { method: 'POST',
+  headers: { origin, ...(i ? owner : admin), 'content-type': 'application/json', 'CF-Connecting-IP': addr }, body: JSON.stringify({ decision: 'approve' }) }), env));
+const dupResults = await Promise.all((await Promise.all(sends)).map(async (r) => [r.status, await r.json()]));
+assert.deepEqual(dupResults.map(([status]) => status), [200, 200]);
+assert.equal(dupResults.filter(([, body]) => body.already === true).length, 1);
+assert.equal(events(dup), 1);
+assert.equal(queueRow(dup).state, 'ready-to-apply');
+// Each team decision writes exactly one audit row, in the same batch as the decision.
+assert.equal(audits('c-team', 'Apply Desk team approved a role'), 2);
 
 console.log('Apply Desk autopilot checks passed.');

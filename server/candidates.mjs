@@ -65,18 +65,28 @@ async function decideMatch(request, db, user, matchId, retired) {
   const versionId = field(data.cvVersionId, 'CV version', 36);
   // One decider: when the team decides roles for this customer (Apply Desk standing OK), the customer's own decision is refused.
   if (await stmt(db, `SELECT 1 FROM applydesk_autopilot a JOIN matches m ON m.candidate_id = a.candidate_id
-    WHERE m.id = ? AND a.candidate_id = ? AND a.team_decides = 1 AND m.decision = 'pending'`, matchId, user.id).first()) fail(409, 'Our team is deciding on roles for you.');
-  return json({ match: (await applyMatchDecision(db, user.id, matchId, decision, versionId)).match });
+    WHERE m.id = ? AND a.candidate_id = ? AND a.team_decides = 1 AND a.team_consent_at IS NOT NULL AND m.decision = 'pending'`, matchId, user.id).first()) fail(409, 'Our team is deciding on roles for you.');
+  return json({ match: (await applyMatchDecision(db, user.id, matchId, decision, versionId, 'customer')).match });
 }
 
 // The one rule for approving or declining a role, shared by the customer and the Apply Desk team: the CV version must be the
 // one under review, the job must still be open, and only the first decision counts. won is false when the same decision
 // was already recorded (nothing changed); a different earlier decision, a stale CV or a closed job fail.
-async function applyMatchDecision(db, candidateId, matchId, decision, versionId) {
-  const match = await stmt(db, `UPDATE matches SET decision = ?, decided_at = ?
-    WHERE id = ? AND candidate_id = ? AND decision = 'pending' AND closed_at IS NULL
-      AND (? = 'declined' OR COALESCE(review_cv_id, '') = ?) RETURNING ${MATCH_COLUMNS}`,
-    decision, now(), matchId, candidateId, decision, versionId).first();
+async function applyMatchDecision(db, candidateId, matchId, decision, versionId, decidedBy, audit = null) {
+  const at = now();
+  // One batch: the decision, its audit row (only if the decision was won) and the queue row move together.
+  const [updated] = await batch(db, [
+    stmt(db, `UPDATE matches SET decision = ?, decided_at = ?
+      WHERE id = ? AND candidate_id = ? AND decision = 'pending' AND closed_at IS NULL
+        AND (? = 'declined' OR COALESCE(review_cv_id, '') = ?) RETURNING ${MATCH_COLUMNS}`,
+      decision, at, matchId, candidateId, decision, versionId),
+    ...(audit ? [audit(at)] : []),
+    stmt(db, `UPDATE applydesk_queue SET state = CASE WHEN ?1 = 'declined' THEN 'closed' WHEN reason IS NOT NULL THEN 'needs-person' ELSE 'ready-to-apply' END,
+        decided_by = ?2, decided_at = ?3, state_at = ?3, updated_at = ?3
+      WHERE match_id = ?4 AND state = 'ready-to-decide'
+        AND EXISTS (SELECT 1 FROM matches WHERE id = ?4 AND decision = ?1 AND decided_at = ?3)`, decision, decidedBy, at, matchId),
+  ]);
+  const match = updated.results?.[0];
   if (match) return { match, won: true };
 
   const saved = await stmt(db, `SELECT ${MATCH_COLUMNS} FROM matches WHERE id = ? AND candidate_id = ?`,
