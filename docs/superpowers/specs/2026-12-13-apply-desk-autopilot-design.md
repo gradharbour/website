@@ -1,6 +1,6 @@
 # Apply Desk autopilot: one button per customer, a cloud run every 2 hours
 
-Status: draft for Deepak's approval (13 Dec 2026). Nothing here is built yet.
+Status: approved by Deepak (13 Dec 2026), updated the same day for "the team decides". Nothing here is built yet.
 
 ## Why
 
@@ -26,11 +26,15 @@ for every paying customer, started with one button, running on its own.
    5. **Track email**: reads replies in the customer's connected application mailbox, sorts them (interview,
       rejection, information request, other), records them on the application and alerts the customer and the team
       for the important ones.
-3. **Apply queue** (Operations): every role the customer approved, with the apply route and everything pre-filled.
+3. **The team decides** (Deepak, 13 Dec 2026: "no need for customer approval for jobs, we take decisions all in the
+   backend team"). For customers who gave a standing OK (below), a team member approves each role and CV in the Apply
+   queue; the customer is not asked per job and sees the role, the CV and the application on their dashboard.
+   Customers without that standing OK stay on approve-each-job, as today.
+4. **Apply queue** (Operations): every role ready to apply (team-approved or customer-approved), with the apply route and everything pre-filled.
    Portals with no human check can be submitted by a team member in one step; portals with a human check are marked
    so the team member does the check and the final Submit. Each queue item shows how long it has waited.
-4. **Follow-up**: a reminder 7 days after applying with no reply (task for the team, note to the customer).
-5. **Visibility**: per customer, last run, roles found, CVs built, average ATS, applied this week vs goal, replies;
+5. **Follow-up**: a reminder 7 days after applying with no reply (task for the team, note to the customer).
+6. **Visibility**: per customer, last run, roles found, CVs built, average ATS, applied this week vs goal, replies;
    and across customers, how many applications needed a person.
 
 ## Non-goals and anti-goals
@@ -40,8 +44,14 @@ for every paying customer, started with one button, running on its own.
   and details at risk.
 - **No job-board auto-apply** (LinkedIn Easy Apply, Indeed Apply and similar): their terms forbid it. Employer
   portals only, as Apply Desk already rules.
-- **No sending without the customer's approval** of the role and that exact CV (the platform ties approval to a CV
-  version). Fully hands-off submitting would need new customer terms and Deepak's written legal OK; it is out of scope.
+- **No sending without an approval on record** of the role and that exact CV (the platform ties approval to a CV
+  version): either the customer's own, or a named team member's under the customer's standing OK. No approval is ever
+  made by the cloud run itself; a person in the team presses Approve.
+- **No team decisions without the customer's standing OK.** It is a fourth consent, recorded with who took it, when,
+  and how (form, email, call note). Without it the customer keeps approving each job.
+- **No new public wording live without Deepak's written OK.** Terms, FAQ, homepage, Services and Data privacy today
+  say "We submit only the applications you select or approve in your dashboard." The new wording is drafted in the
+  pull request and goes live only on his written OK. Until then the team-decides switch stays off for everyone.
 - `GRADHARBOUR_SUBMISSIONS_ENABLED` stays `false`; the server engine's automatic sending is untouched.
 - No facts on a CV that the customer has not confirmed. No visa, permission, nationality or date of birth on a CV.
 - Never email employers as the customer; never sign in to the customer's personal accounts.
@@ -79,7 +89,8 @@ Operations button ──> application service + autopilot switch (website DB)
              4. read mailbox replies (server side, see below) → records on the application
              5. write run summary (new) → Operations shows last run per customer
                                    │
-  customer approves on dashboard ─> Apply queue (Operations) ─> team member submits in Chrome
+  team member approves (standing OK) or customer approves on dashboard
+                                   ─> Apply queue (Operations) ─> team member submits in Chrome
 ```
 
 ### New on the website
@@ -96,8 +107,75 @@ Operations button ──> application service + autopilot switch (website DB)
 4. **Apply queue**: a view over approved, not-yet-applied matches with apply route, "needs a person" reason
    (CAPTCHA / sign-in / account / unknown), CV link and wait time. Team members take an item (the existing `apply`
    lease), submit in Chrome, and log the confirmation (existing application record).
-5. **Follow-up reminder**: the 5-minute automation tick creates a team task 7 days after an application with no
+5. **Team approval**: in the Apply queue a team member with Operations rights presses **Approve for customer** on a
+   role. Allowed only when the customer has the standing OK, the role has a tailored CV, and the job is still open.
+   It sets the same approval the customer's own button sets (so every existing rule about CV versions still holds)
+   and records which team member decided. A **Decline** button removes the role.
+6. **Standing OK (fourth consent)**: on the customer file, a team member records the customer's written OK
+   ("our team chooses the roles and applies without asking each time") with the channel and a note; it can be
+   withdrawn at any time, which returns the customer to approve-each-job. Shown on the Apply Desk control.
+7. **Follow-up reminder**: the 5-minute automation tick creates a team task 7 days after an application with no
    recorded reply.
+
+### The process, step by step (Deepak, 13 Dec 2026: "make it clean workable process")
+
+Every role has exactly one state, one owner and one next action. The Apply queue and the customer file show the same
+state names.
+
+| State | Who acts | Next action | Time limit |
+|---|---|---|---|
+| **Found** | cloud run | read advert, check route, write CV | same run |
+| **Dropped** | nobody | none (reason kept: fit, ATS, closed, job-board only, duplicate) | |
+| **Ready to decide** | team (standing OK) or customer | Approve or Decline | 24 h, then reminder |
+| **Ready to apply** | team member who takes it | open portal, submit | 24 h, then reminder |
+| **Needs a person** | team member | do the human check, submit | 4 h reminder, 24 h to owner |
+| **Waiting on customer** | customer | send the code or confirm the detail the portal asked for | 24 h reminder, 72 h back to team |
+| **Applied** | system | track email; follow-up at 7 days with no reply | 7 days |
+| **Reply** | team | act on interview, info request, rejection | interview and info request: 4 h |
+| **Closed** | nobody | none | |
+
+A role moves only forward, except Waiting on customer, which returns to Needs a person when the customer answers. A
+team member always takes an item before working on it (the existing `apply` lease), so two people never work on the
+same role.
+
+### Notifications when a person is needed
+
+"Needs a person" means the portal asks for a CAPTCHA, a sign-in, a new account, a one-time code, or something the
+run could not read. We never get past these by software; we tell a person straight away.
+
+1. **Team, in the app**: the Apply queue tab shows a red count of Needs a person items and their reason; the item sits
+   at the top, oldest first.
+2. **Team, as a task and email**: each Needs a person item creates one staff task, assigned to the Apply Desk owner
+   (setting, default the site owner), due the same day, with the customer, role, reason and a link to the queue item.
+   The task email goes out through the existing task-assigned email. One task per item, never repeated.
+3. **Reminders**: still not taken after 4 hours, the assignee gets a reminder; after 24 hours the owner does too.
+4. **Automations**: a new Workflow event, *Apply Desk needs a person* (filter by reason), so Deepak can add his own
+   rules (another email, a webhook) without code.
+5. **Customer, only when the check is theirs**: when the portal sends a code to the customer's own email or phone,
+   the team member presses **Ask the customer**. The customer gets one email (and a dashboard notice) naming the
+   employer and what is needed, and the role moves to Waiting on customer. Never a code by WhatsApp or chat;
+   customers reply through their dashboard. Reminder after 24 hours; after 72 hours the role goes back to the team to
+   decide.
+6. **Run problems**: a cloud run that fails for a customer three runs in a row (no CV text, form missing, errors)
+   creates one task for the owner.
+
+### Many customers at once, no mixing (Deepak, 13 Dec 2026)
+
+Each run works on several customers in parallel (default 4 at a time, setting up to 8), and team members work the
+Apply queue for different customers at the same time. Data never crosses between customers:
+
+1. **One worker per customer.** The run starts one worker per customer, each with its own temporary folder named by
+   the customer id, created empty and deleted at the end. A worker refuses to start in a folder that is not empty
+   or that names another customer.
+2. **One customer per call.** Every agent-link call names one customer id and that customer's email; the server
+   rejects any record whose match, CV or application belongs to someone else (already true for matches; extended to
+   the new CV read, run summary and queue fields).
+3. **Leases.** One lease per customer per step, as today: two workers or two team members can never work on the same
+   customer's step at once.
+4. **Checked before sending.** Before each sync, the runner checks that every record carries the worker's own customer
+   id and a CV built in the worker's own folder; a mismatch stops that customer's run and raises a task.
+5. **Apply queue.** Each item opens one customer's details only (name, CV, answers for that role); the customer's name
+   is at the top of every action, and Mark applied records against that match only.
 
 ### Email tracking
 
@@ -124,6 +202,8 @@ with everything pre-filled, so the team member's part is the check and the final
 
 - Cloud, every 2 hours (13 Dec 2026).
 - The button lives on every customer with a paid service.
+- The team decides which roles to apply for, not the customer (13 Dec 2026), for customers who gave the standing OK;
+  the public wording changes only with his written OK.
 
 ## Left to the builder
 
@@ -137,3 +217,5 @@ with everything pre-filled, so the team member's part is the check and the final
 2. Approve the routine (it uses Claude credits every 2 hours; the daily cap bounds it).
 3. Connect each customer's application Gmail if email tracking is wanted for them.
 4. Merge and deploy the website part (it adds a migration).
+5. Approve, in writing, the new public wording for Terms, FAQ, homepage, Services and Data privacy before the
+   team-decides switch is used for anyone.
