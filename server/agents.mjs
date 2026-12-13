@@ -212,12 +212,18 @@ const AGENT_NEEDS_PERSON = ['captcha', 'sign-in', 'account', 'code', 'unreadable
 
 // Customers whose autopilot runs get a row in the Apply queue, waiting for the decision. An existing row is never changed.
 // pendingOnly: only for a job that is still undecided, open and without an application (a re-sent record).
-function agentQueueRow(db, person, matchId, record, route, pendingOnly) {
-  return run(stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, route, state_at, updated_at)
-    SELECT ?1, ?2, 'ready-to-decide', ?3, ?4, ?5, ?5 WHERE EXISTS (SELECT 1 FROM applydesk_autopilot WHERE candidate_id = ?2 AND running = 1)
+// A role at an employer the customer applied to in the last 90 days is dropped on arrival (closed, with the reason in its note) and the team sees why.
+async function agentQueueRow(db, agent, person, matchId, record, route, pendingOnly) {
+  const at = now();
+  const duplicate = await applydeskDuplicateOf(db, person.candidateId, matchId, at);
+  const note = duplicate ? ('Dropped: duplicate. Already applied to ' + duplicate.company + ' on ' + duplicate.on + '.').slice(0, 500) : null;
+  const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, route, note, state_at, updated_at)
+    SELECT ?1, ?2, ?7, ?3, ?4, ?8, ?5, ?5 WHERE EXISTS (SELECT 1 FROM applydesk_autopilot WHERE candidate_id = ?2 AND running = 1)
       AND (?6 = 0 OR EXISTS (SELECT 1 FROM matches m WHERE m.id = ?1 AND m.decision = 'pending' AND m.closed_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)))
-    ON CONFLICT(match_id) DO NOTHING`, matchId, person.candidateId, record.needsPerson ?? null, route || null, now(), pendingOnly ? 1 : 0));
+    ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, matchId, person.candidateId, duplicate ? null : record.needsPerson ?? null, route || null, at, pendingOnly ? 1 : 0,
+  duplicate ? 'closed' : 'ready-to-decide', note)]);
+  if (duplicate && saved.results?.length) await run(trackActivity(db, 'agent', agent, 'Apply Desk dropped a role: duplicate', matchId, at, { candidateId: person.candidateId }));
 }
 
 async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
@@ -227,7 +233,7 @@ async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   const existing = await agentMatchId(db, person.candidateId, urlKey, cache);
   if (existing) {
     // The queue row may be missing if an earlier try stopped after the match was saved: make it now, for a job still waiting.
-    await agentQueueRow(db, person, existing, record, route, true);
+    await agentQueueRow(db, agent, person, existing, record, route, true);
     return { state: 'duplicate', id: existing };
   }
   const engine = await all(stmt(db, `SELECT json_extract(vacancy_json, '$.url') AS url FROM delegated_work
@@ -239,7 +245,7 @@ async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
     location: record.location, url, notes: record.notes }), db, agent);
   const { match } = await saved.json();
   if (fit) await run(stmt(db, 'UPDATE matches SET fit_json = ? WHERE id = ?', fit, match.id));
-  await agentQueueRow(db, person, match.id, record, route, false);
+  await agentQueueRow(db, agent, person, match.id, record, route, false);
   cache.get(person.candidateId).set(urlKey, match.id);
   return { state: 'created', id: match.id };
 }
@@ -488,7 +494,7 @@ async function agentBaseCv(request, env, agent, candidateId) {
 }
 
 // A run's summary for one customer: counts only, shown on the customer file and in Operations.
-const AGENT_DROPPED = ['fit', 'ats', 'closed', 'job-board', 'duplicate', 'language'];
+const AGENT_DROPPED = ['fit', 'ats', 'closed', 'job-board', 'duplicate', 'language', 'right-to-work'];
 
 async function agentRun(request, env, agent) {
   const db = env.DB;
@@ -515,6 +521,14 @@ async function agentRun(request, env, agent) {
     }
     dropped = Object.fromEntries(Object.entries(data.dropped).map(([name, value]) => [name, count(value, 'dropped.' + name)]));
   }
+  // The roles this run saw still open: a team member may take them for the next 24 hours (applydesk-autopilot.mjs).
+  let checkedOpen = [];
+  if (data.checkedOpen !== undefined && data.checkedOpen !== null) {
+    if (!Array.isArray(data.checkedOpen) || data.checkedOpen.length > 100 || data.checkedOpen.some((item) => typeof item !== 'string' || !item || item.length > 100)) {
+      fail(422, 'Send up to 100 match ids in checkedOpen.');
+    }
+    checkedOpen = [...new Set(data.checkedOpen)];
+  }
   let errors = null;
   if (data.errors !== undefined && data.errors !== null) {
     if (!Array.isArray(data.errors) || data.errors.length > 20 || data.errors.some((item) => typeof item !== 'string' || item.length > 200)) {
@@ -528,6 +542,7 @@ async function agentRun(request, env, agent) {
   await run(stmt(db, `INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, dropped_json, built, avg_ats, errors_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, data.candidateId, agent.name, startedAt, finishedAt, found, dropped && JSON.stringify(dropped), built, avgAts,
   errors && JSON.stringify(errors)));
+  if (checkedOpen.length) await batch(db, applydeskOpenStatements(db, data.candidateId, checkedOpen, agent.email, now()));
   await run(trackActivity(db, 'agent', agent, 'Run summary', id, now(), { candidateId: data.candidateId }));
   return json({ id }, 201);
 }

@@ -191,6 +191,10 @@ async function serviceApproveDeletion(request,env,user) {
       subject_id=CASE WHEN subject_id=?1 THEN 'deleted-account' ELSE subject_id END, candidate_id=NULL, details=NULL
       WHERE actor_id=?1 OR candidate_id=?1 OR subject_id=?1`,id),
     stmt(db,'INSERT OR IGNORE INTO service_file_deletions SELECT id,? FROM candidate_cvs WHERE candidate_id=? UNION SELECT id,? FROM application_cv_versions WHERE candidate_id=? UNION SELECT id,? FROM cv_cleanup WHERE candidate_id=?',now(),id,now(),id,now(),id),
+    // Apply Desk's per-customer markers kept in automation_state: checklist ticks, the account-access consent, ask stamps and each role's open-check and proof.
+    stmt(db,`DELETE FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':' OR key='account-access:'||?1
+      OR substr(key,1,length('details-ask:'||?1||':'))='details-ask:'||?1||':'
+      OR key IN (SELECT 'applydesk-open:'||id FROM matches WHERE candidate_id=?1) OR key IN (SELECT 'applydesk-proof:'||id FROM matches WHERE candidate_id=?1)`,id),
     stmt(db,'DELETE FROM application_updates WHERE candidate_id=?',id),
     stmt(db,'DELETE FROM application_status_events WHERE application_id IN (SELECT a.id FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?)',id),
     stmt(db,'DELETE FROM applications WHERE match_id IN (SELECT id FROM matches WHERE candidate_id=?)',id),

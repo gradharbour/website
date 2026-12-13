@@ -366,13 +366,17 @@ const q4 = customer('c-queue');
 sql.prepare('UPDATE candidates SET email = ? WHERE id = ?').run('queue@example.com', 'c-queue');
 sql.prepare("INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at) VALUES ('c-queue', 'Quinn Queue', 'Dublin', '', '', '', '', ?)").run(at);
 // A role in a given queue state. approved matches have a tailored CV; ageHours moves state_at into the past.
-function inState(state, { candidateId = 'c-queue', ageHours = 0, cv = true, reason = null } = {}) {
+function inState(state, { candidateId = 'c-queue', ageHours = 0, cv = true, reason = null, open = true } = {}) {
   const id = role(candidateId, { cv, reason });
+  // Task 18: a role can be taken only when its posting was checked as open in the last 24 hours; most roles here are.
+  if (open) sql.prepare("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES (?, 'check', ?)").run('applydesk-open:' + id, new Date().toISOString());
   if (state !== 'ready-to-decide') sql.prepare("UPDATE matches SET decision = 'approved', decided_at = ? WHERE id = ?").run(at, id);
   sql.prepare('UPDATE applydesk_queue SET state = ?, state_at = ? WHERE match_id = ?').run(state, new Date(Date.now() - ageHours * 3600000).toISOString(), id);
   return id;
 }
-const move = (matchId, to, extra = {}, headers = admin, status = 200) => call(QUEUE + '/' + matchId + '/move', { method: 'POST', headers, data: { to, ...extra } }, status);
+// Task 18: Applied needs proof, so these older checks send a confirmation number unless a check names its own proof.
+const move = (matchId, to, extra = {}, headers = admin, status = 200) => call(QUEUE + '/' + matchId + '/move', { method: 'POST', headers,
+  data: { to, ...(to === 'applied' && !('confirmation' in extra) && !('screenSeen' in extra) ? { confirmation: 'REF-100200' } : {}), ...extra } }, status);
 const take = (matchId, headers = admin, status = 200) => call(QUEUE + '/' + matchId + '/take', { method: 'POST', headers, data: {} }, status);
 const release = (matchId, headers = admin, status = 200) => call(QUEUE + '/' + matchId + '/release', { method: 'POST', headers, data: {} }, status);
 
@@ -448,7 +452,7 @@ assert.deepEqual([app.status, app.cv], ['submitted', 'v-' + appliedFromReady.id]
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Application recorded' AND candidate_id = 'c-queue'").get().n >= 2, true);
 const withNotes = inState('ready-to-apply'); await take(withNotes);
 await move(withNotes, 'applied', { note: 'Applied on the company site' });
-assert.equal(sql.prepare('SELECT notes FROM applications WHERE match_id = ?').get(withNotes).notes, 'Applied on the company site');
+assert.equal(sql.prepare('SELECT notes FROM applications WHERE match_id = ?').get(withNotes).notes, 'Confirmation number: REF-100200. Applied on the company site', 'the proof leads the application notes');
 
 // Applied needs the approved role with its tailored CV; nothing moves when it cannot be recorded.
 const noCvApplied = inState('ready-to-apply', { cv: false }); await take(noCvApplied);
@@ -1238,7 +1242,7 @@ for (const [name, block] of Object.entries(blockers)) {
   assert.equal(queueRow(free).taken_by, null);
   assert.equal(msg(await take(free, owner, 409)), reason);
   assert.equal(msg(await move(held, 'needs-person', { reason: 'captcha' }, admin, 409)), reason, name + ' move');
-  assert.equal(msg(await move(held, 'closed', {}, owner, 409)), reason, name + ' owner move');
+  assert.equal(msg(await move(held, 'needs-person', { reason: 'captcha' }, owner, 409)), reason, name + ' owner move (an owner may only close, see Task 18)');
   assert.equal(queueRow(held).state, 'ready-to-apply');
   assert.equal(msg(await decide(toDecide, 'approve', admin, 409)), reason, name + ' decide');
   assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(toDecide).decision, 'pending');
@@ -1647,5 +1651,170 @@ cacheSkew = 0;
 assert.ok(storeLog.includes('cache') && !storeLog.includes('kv'), 'the fallback never touches KV');
 env.APPLYDESK_CODES = kvMock;
 assert.equal(inDatabase('FB1234'), null);
+
+// ---------- Task 18: apply pack, proof and no duplicates ----------
+const T18_OPEN = 'Check the posting is still open first.';
+const T18_PROOF = 'Add the confirmation number or tick that you saw the confirmation screen.';
+const openKey = (matchId) => 'applydesk-open:' + matchId;
+const proofKey = (matchId) => 'applydesk-proof:' + matchId;
+const stateKey = (key) => sql.prepare('SELECT value, updated_at FROM automation_state WHERE key = ?').get(key) ?? null;
+customer('c-t18');
+await put('/api/staff/candidates/c-t18/autopilot', { action: 'start', version: 0 });
+sql.prepare("UPDATE application_permissions SET profile_json = ? WHERE candidate_id = 'c-t18'").run(gateProfile({ visaType: 'stamp-4', sponsorship: 'no', city: 'Cork' }));
+
+// Before a take the posting must have been seen open in the last 24 hours; the Still open button records who checked.
+const unchecked = inState('ready-to-apply', { candidateId: 'c-t18', open: false });
+assert.equal(msg(await take(unchecked, admin, 409)), T18_OPEN);
+assert.equal(msg(await take(unchecked, owner, 409)), T18_OPEN, 'the owner is not exempt');
+assert.equal(queueRow(unchecked).taken_by, null);
+await call(QUEUE + '/' + unchecked + '/open', { method: 'POST', headers: bookings, data: {} }, 403);
+await call(QUEUE + '/nope/open', { method: 'POST', headers: admin, data: {} }, 404);
+const checked = await call(QUEUE + '/' + unchecked + '/open', { method: 'POST', headers: admin, data: {} });
+assert.deepEqual([checked.item.postingOpen, checked.item.openCheckedBy], [true, 'akshay@example.com']);
+assert.equal(stateKey(openKey(unchecked)).value, 'akshay@example.com');
+assert.equal(auditCount('Apply Desk checked a posting is still open', 'c-t18'), 1);
+assert.equal((await take(unchecked)).item.takenBy, 'akshay@example.com');
+sql.prepare('UPDATE automation_state SET updated_at = ? WHERE key = ?').run(new Date(Date.now() - 25 * 3600000).toISOString(), openKey(unchecked));
+assert.equal(msg(await take(inState('ready-to-apply', { candidateId: 'c-t18', open: false }), admin, 409)), T18_OPEN);
+const stale25 = inState('ready-to-apply', { candidateId: 'c-t18' });
+sql.prepare('UPDATE automation_state SET updated_at = ? WHERE key = ?').run(new Date(Date.now() - 25 * 3600000).toISOString(), openKey(stale25));
+assert.equal(msg(await take(stale25, admin, 409)), T18_OPEN, 'a check older than 24 hours does not count');
+assert.equal((await call(QUEUE + '?state=ready-to-apply', { headers: admin })).items.find((i) => i.matchId === stale25).postingOpen, false);
+// The last agent run records the roles it saw open, only the customer's own.
+const agentKey = 'gha_' + 'T'.repeat(43);
+sql.prepare("INSERT INTO agent_keys (name, key_hash, created_by, created_at) VALUES ('desk-t18', ?, 'owner@example.com', ?)").run((await import('node:crypto')).createHash('sha256').update(agentKey).digest('hex'), at);
+const agentCall = (path, data, status = 200) => call(path, { method: 'POST', headers: { authorization: 'Bearer ' + agentKey }, data }, status);
+const runBody = (extra) => ({ candidateId: 'c-t18', startedAt: at, finishedAt: at, found: 1, built: 1, ...extra });
+const otherRole = inState('ready-to-apply', { candidateId: 'c-queue', open: false });
+await agentCall('/api/agent/runs', runBody({ checkedOpen: [stale25, otherRole] }), 201);
+assert.equal(stateKey(openKey(stale25)).value, 'agent:desk-t18');
+assert.equal(stateKey(openKey(otherRole)), null, 'another customer\'s role is not marked');
+assert.equal((await take(stale25)).item.postingOpen, true);
+await agentCall('/api/agent/runs', runBody({ checkedOpen: 'x' }), 422);
+await agentCall('/api/agent/runs', runBody({ dropped: { 'right-to-work': 2, duplicate: 1 } }), 201);
+
+// The apply pack: the taker or an owner reads it; every read renews the take.
+const packOf = (matchId, headers = admin, status = 200) => call(QUEUE + '/' + matchId + '/pack', { headers }, status);
+const packRole = inState('ready-to-apply', { candidateId: 'c-t18' });
+sql.prepare("UPDATE matches SET company = 'Pack Co', role = 'Analyst', url = 'https://careers.pack.example/jobs/7?id=9' WHERE id = ?").run(packRole);
+sql.prepare("UPDATE application_cv_versions SET ats_score = 91, sha256 = ?, ats_missing_json = ? WHERE match_id = ?").run('a'.repeat(64), JSON.stringify(['Kubernetes', 'SQL Server']), packRole);
+sql.prepare("INSERT INTO applydesk_portal_accounts (id, candidate_id, host, login_email, secret_enc, created_by, created_at, updated_by, updated_at) VALUES ('pa-1', 'c-t18', 'careers.pack.example', 'riya@mail.example', 'SEALED-NOT-A-PASSWORD', 'o', ?, 'o', ?), ('pa-2', 'c-t18', 'other.example', 'x@mail.example', 'SEALED2', 'o', ?, 'o', ?)").run(at, at, at, at);
+await packOf(packRole, bookings, 403);
+assert.equal(msg(await packOf(packRole, admin, 409)), 'Take this role first.');
+await take(packRole);
+assert.equal(msg(await packOf(packRole, ben, 409)), 'akshay@example.com is working on this role.');
+const pack = (await packOf(packRole)).pack;
+assert.deepEqual([pack.company, pack.role, pack.jobUrl], ['Pack Co', 'Analyst', 'https://careers.pack.example/jobs/7?id=9']);
+assert.deepEqual([pack.cv.id, pack.cv.filename, pack.cv.atsScore, pack.cv.sha256], ['v-' + packRole, 'tailored.pdf', 91, 'a'.repeat(64)]);
+assert.ok('coverLetter' in pack, 'the cover letter slot is in the pack');
+assert.deepEqual(pack.claims, ['Kubernetes', 'SQL Server'], 'terms the posting wants that are not in the customer\'s facts');
+const answerOf = (key) => pack.answers.find((a) => a.key === key);
+assert.deepEqual([answerOf('phone').value, answerOf('city').value, answerOf('visa-type').value, answerOf('notice-period').value], ['+353 85 000 0000', 'Cork', 'stamp-4', '2-weeks']);
+assert.ok(!pack.answers.some((a) => a.key === 'minimum-pay'), 'only answered items are listed');
+assert.ok(Array.isArray(pack.answersMissing));
+assert.deepEqual(pack.accounts.map((a) => [a.host, a.loginEmail]), [['careers.pack.example', 'riya@mail.example']], 'the account row for this portal only');
+assert.ok(!JSON.stringify(pack).includes('SEALED') && !/password|secret/i.test(JSON.stringify(pack)), 'no password, not even sealed');
+assert.deepEqual([pack.takenBy, pack.matchId], ['akshay@example.com', packRole]);
+// Reading the pack extends the take; an owner may read without a take and changes nothing.
+sql.prepare('UPDATE applydesk_queue SET taken_at = ? WHERE match_id = ?').run(new Date(Date.now() - 110 * 60000).toISOString(), packRole);
+await packOf(packRole);
+assert.ok(Date.now() - Date.parse(queueRow(packRole).taken_at) < 60000, 'the take was renewed');
+sql.prepare('UPDATE applydesk_queue SET taken_at = ? WHERE match_id = ?').run(new Date(Date.now() - 110 * 60000).toISOString(), packRole);
+const ownerPack = await packOf(packRole, owner);
+assert.equal(ownerPack.pack.matchId, packRole);
+assert.ok(Date.now() - Date.parse(queueRow(packRole).taken_at) > 100 * 60000, 'an owner\'s read does not renew someone else\'s take');
+sql.prepare('UPDATE applydesk_queue SET taken_at = ? WHERE match_id = ?').run(new Date(Date.now() - 3 * 3600000).toISOString(), packRole);
+assert.equal(msg(await packOf(packRole, admin, 409)), 'Take this role first.', 'a lapsed take cannot read the pack');
+await packOf('nope', owner, 404);
+
+// No duplicates: the same employer (normalised name or its own domain) applied for in the last 90 days is Dropped.
+const dupCustomer = customer('c-dup');
+await put(dupCustomer, { action: 'start', version: 0 });
+sql.prepare("UPDATE candidates SET email = 'c-dup@example.com' WHERE id = 'c-dup'").run();
+sql.prepare("INSERT INTO agent_leases (candidate_id, stage, agent, acquired_at, expires_at) VALUES ('c-dup', 'find', 'desk-t18', ?, ?)").run(at, new Date(Date.now() + 3600000).toISOString());
+const prior = appliedRole('c-dup', { company: 'Acme Ireland Ltd', host: 'careers.acme-dup.example', ageHours: 24 * 10 });
+let hexSeq = 0;
+const syncRole = async (candidate, company, url) => {
+  const key = (++hexSeq).toString(16).padStart(32, '0');
+  const result = await agentCall('/api/agent/sync', { schema: 'gradharbour.applydesk.push.v2', records: [{ key, kind: 'match', candidateId: candidate, email: candidate + '@example.com', company, role: 'Analyst', location: 'Dublin', url }] });
+  assert.equal(result.results[0].state, 'created', JSON.stringify(result));
+  return result.results[0].id;
+};
+const dropped1 = await syncRole('c-dup', 'ACME, Limited', 'https://jobs.elsewhere-dup.example/a1');
+assert.equal(queueRow(dropped1).state, 'closed', 'same company by normalised name');
+assert.match(queueRow(dropped1).note, /^Dropped: duplicate\. Already applied to Acme Ireland Ltd on \d{4}-\d{2}-\d{2}\./);
+assert.equal(queueRow(dropped1).reason, null);
+const dropped2 = await syncRole('c-dup', 'Totally Different Name', 'https://careers.acme-dup.example/jobs/55');
+assert.equal(queueRow(dropped2).state, 'closed', 'same employer domain');
+const listed = (await call(QUEUE + '?state=closed', { headers: admin })).items.find((i) => i.matchId === dropped2);
+assert.deepEqual([listed.dropped, /duplicate/.test(listed.note)], ['duplicate', true], 'the team sees why');
+assert.equal(auditCount('Apply Desk dropped a role: duplicate', dropped2), 1);
+const fresh = await syncRole('c-dup', 'Brand New Employer', 'https://careers.brandnew-dup.example/jobs/1');
+assert.equal(queueRow(fresh).state, 'ready-to-decide', 'a different employer is not a duplicate');
+const viaBoard = await syncRole('c-dup', 'Another Firm', 'https://www.linkedin.com/jobs/view/123');
+assert.equal(queueRow(viaBoard).state, 'ready-to-decide', 'a job board domain does not identify an employer');
+const oldApp = appliedRole('c-dup', { company: 'Oldco', host: 'careers.oldco-dup.example', ageHours: 24 * 100 });
+assert.equal(queueRow(await syncRole('c-dup', 'Oldco', 'https://careers.oldco-dup.example/jobs/2')).state, 'ready-to-decide', 'an application over 90 days old does not count');
+await put('/api/staff/candidates/c-t18/autopilot', { action: 'pause', version: 1 });
+sql.prepare("INSERT INTO agent_leases (candidate_id, stage, agent, acquired_at, expires_at) VALUES ('c-t18', 'find', 'desk-t18', ?, ?)").run(at, new Date(Date.now() + 3600000).toISOString());
+await put('/api/staff/candidates/c-t18/autopilot', { action: 'start', version: 2 });
+assert.equal(queueRow(await syncRole('c-t18', 'Acme Ireland', 'https://careers.acme-dup.example/jobs/77')).state, 'ready-to-decide', 'another customer\'s application is not this customer\'s duplicate');
+// The same URL is still deduped by the sync itself.
+const sameUrl = await agentCall('/api/agent/sync', { schema: 'gradharbour.applydesk.push.v2', records: [{ key: 'f'.repeat(32), kind: 'match', candidateId: 'c-dup', email: 'c-dup@example.com', company: 'Brand New Employer', role: 'Analyst', location: 'Dublin', url: 'https://careers.brandnew-dup.example/jobs/1' }] });
+assert.equal(sameUrl.results[0].state, 'duplicate');
+
+// Marking a role applied needs proof: a confirmation number, or the confirmation screen ticked (then the portal's email is looked for).
+const proofMove = (matchId, extra, headers = admin, status = 200) => call(QUEUE + '/' + matchId + '/move', { method: 'POST', headers, data: { to: 'applied', ...extra } }, status);
+const proofRole = inState('ready-to-apply', { candidateId: 'c-t18' });
+await take(proofRole);
+for (const bad of [{}, { confirmation: '' }, { confirmation: '   ' }, { confirmation: 12345 }, { confirmation: 'x'.repeat(81) }, { screenSeen: false }, { screenSeen: 'yes' }, { confirmation: 'no', screenSeen: false }]) {
+  assert.equal(msg(await proofMove(proofRole, bad, admin, 422)), T18_PROOF, JSON.stringify(bad));
+}
+assert.equal(queueRow(proofRole).state, 'ready-to-apply');
+assert.equal(appCount(proofRole), 0);
+await proofMove(proofRole, { confirmation: '  REF-778899  ', note: 'sent from the portal' });
+assert.equal(queueRow(proofRole).state, 'applied');
+assert.equal(stateKey(proofKey(proofRole)).value, 'number');
+assert.match(sql.prepare('SELECT notes FROM applications WHERE match_id = ?').get(proofRole).notes, /^Confirmation number: REF-778899/);
+assert.match(sql.prepare('SELECT notes FROM applications WHERE match_id = ?').get(proofRole).notes, /sent from the portal/);
+const screenRole = inState('ready-to-apply', { candidateId: 'c-t18' });
+await take(screenRole);
+await proofMove(screenRole, { screenSeen: true });
+assert.equal(stateKey(proofKey(screenRole)).value, 'screen');
+assert.match(sql.prepare('SELECT notes FROM applications WHERE match_id = ?').get(screenRole).notes, /Confirmation screen seen/);
+// The mail tick finds the portal's confirmation email later and upgrades the proof.
+customer('c-proof');
+await connect('c-proof');
+const mailRole = appliedRole('c-proof', { company: 'Proofco', host: 'careers.proofco.example' });
+sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES (?, 'screen', ?)").run(proofKey(mailRole.matchId), at);
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'");
+mailIn('c-proof', 'p-receipt', 'no-reply@proofco.example', 'Application received');
+await mailProbe.mailTick(env, later(0));
+assert.equal(stateKey(proofKey(mailRole.matchId)).value, 'mail', 'the confirmation email was found');
+assert.equal(auditCount('Apply Desk found the portal confirmation email', 'c-proof'), 1);
+// A role the system or an agent moves is not held to the proof rule (replies are recorded on their own).
+
+// Owner cleanup: a blocked customer's role can still be closed by an owner, audited; nobody else can.
+customer('c-blocked18');
+await put('/api/staff/candidates/c-blocked18/autopilot', { action: 'start', version: 0 });
+const cleanup = inState('needs-person', { candidateId: 'c-blocked18', reason: 'code' });
+sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'c-blocked18'").run();
+const REASON_WITHDREW = 'The customer withdrew permission to apply.';
+assert.equal(msg(await move(cleanup, 'closed', {}, admin, 409)), REASON_WITHDREW, 'an admin is still blocked');
+assert.equal(msg(await move(cleanup, 'applied', {}, owner, 409)), REASON_WITHDREW, 'the owner cannot apply for a blocked customer');
+assert.equal(queueRow(cleanup).state, 'needs-person');
+assert.equal((await move(cleanup, 'closed', {}, owner)).item.state, 'closed');
+assert.equal(auditCount('Apply Desk closed a role after the block: ' + REASON_WITHDREW, 'c-blocked18'), 1);
+assert.equal(auditCount('Apply Desk moved a role to Closed', 'c-blocked18'), 1);
+
+// Deleting a customer's data also removes their checklist ticks, consent, ask stamps and this task's keys.
+customer('c-erase');
+const eraseRole = inState('ready-to-apply', { candidateId: 'c-erase' });
+const eraseKeys = ['details-tick:c-erase:indeed-job-email', 'account-access:c-erase', 'details-ask:c-erase:2026-12-13', openKey(eraseRole), proofKey(eraseRole)];
+for (const key of [...eraseKeys, 'details-tick:c-erase-other:x']) sql.prepare("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES (?, '1', ?)").run(key, at);
+sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c-erase', ?)").run(at);
+await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'c-erase' } });
+for (const key of eraseKeys) assert.equal(stateKey(key), null, key + ' removed');
+assert.notEqual(stateKey('details-tick:c-erase-other:x'), null, 'another customer\'s key stays');
 
 console.log('Apply Desk autopilot checks passed.');

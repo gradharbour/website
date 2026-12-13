@@ -234,6 +234,7 @@ function boardRole(candidateId, state = 'ready-to-apply') {
   sql.prepare("INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at) VALUES (?, ?, ?, 'tailored.pdf', 10, ?)").run('v-' + id, candidateId, id, at);
   sql.prepare("UPDATE matches SET review_cv_id = ?, decision = 'approved' WHERE id = ?").run('v-' + id, id);
   sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, route, state_at, updated_at) VALUES (?, ?, ?, 'job-board', ?, ?)").run(id, candidateId, state, at, at);
+  sql.prepare("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES (?, 'check', ?)").run('applydesk-open:' + id, at); // Task 18: the posting was checked open
   return id;
 }
 const NO_ACCESS = 'The customer has not allowed the team to use their LinkedIn or Indeed account.';
@@ -267,7 +268,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action 
 assert.equal(msg(await call('/api/staff/apply-queue/' + board + '/move', { method: 'POST', headers: admin, data: { to: 'applied' } }, 409)), NO_ACCESS);
 // Roles on other routes are not affected.
 sql.prepare("UPDATE applydesk_queue SET route = 'https://example.com/apply' WHERE match_id = ?").run(board);
-await call('/api/staff/apply-queue/' + board + '/move', { method: 'POST', headers: admin, data: { to: 'applied' } });
+await call('/api/staff/apply-queue/' + board + '/move', { method: 'POST', headers: admin, data: { to: 'applied', confirmation: 'REF-555666' } });
 
 // ---------- 7. LinkedIn and Indeed items ----------
 const TICK = '/api/staff/candidates/c-riya/details-checklist/tick';

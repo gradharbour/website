@@ -13,6 +13,9 @@
 //   POST /api/staff/apply-queue/:matchId/code   the team member who holds the role (or an owner) reads a sign-in code -> { code, from, receivedAt } (see "Sign-in codes" at the end)
 //   POST /api/me/applydesk/code                  body { matchId, code } the customer's one-time code for the team (kept 10 minutes in the cache, never in D1)
 //   POST /api/staff/apply-queue/:matchId/move    body { to, reason?, note?, customerNote?, askCustomer? } the state moves in QUEUE_MOVES; moving needs your live take (owners and agents are exempt) -> { item }
+//   POST /api/staff/apply-queue/:matchId/open   the team saw the posting still open (counts for 24 hours; a take needs it) -> { item }
+//   GET  /api/staff/apply-queue/:matchId/pack    the holder of the take (or an owner) reads the apply pack, which also renews the take -> { pack }
+// move to 'applied' also needs proof: { confirmation } (a number) or { screenSeen: true } (the mail tick then looks for the portal's email).
 // note is for the team only; customerNote (up to 500 characters, only with askCustomer) is the one line the customer reads in the email.
 // A role entering Needs a person makes one task and email for the owner; askCustomer (only with to: 'waiting-customer') emails the
 // customer and puts a notice on their dashboard; applydeskReminders (run by the 5-minute automations tick) sends the time-limit reminders.
@@ -263,6 +266,12 @@ const QUEUE_MOVES = { 'ready-to-apply': ['needs-person', 'applied', 'closed'], '
 const QUEUE_REASONS = ['captcha', 'sign-in', 'account', 'code', 'unreadable'];
 const TAKE_MS = 2 * 3600000;
 const takeCutoff = () => new Date(Date.now() - TAKE_MS).toISOString();
+const OPEN_MS = 24 * 3600000;
+const openCutoff = () => new Date(Date.now() - OPEN_MS).toISOString();
+const BLOCK_NOT_CHECKED = 'Check the posting is still open first.';
+const PROOF_NEEDED = 'Add the confirmation number or tick that you saw the confirmation screen.';
+const applydeskOpenKey = (matchId) => 'applydesk-open:' + matchId;
+const applydeskProofKey = (matchId) => 'applydesk-proof:' + matchId;
 
 // True while this staff member holds a live take on any queue item of the customer (later tasks use it to allow work on that customer).
 async function applydeskTaker(db, staffEmail, candidateId) {
@@ -270,13 +279,15 @@ async function applydeskTaker(db, staffEmail, candidateId) {
 }
 
 const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(NULLIF(p.name, ''), c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, q.note,
-    m.review_cv_id AS cvId, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy
+    m.review_cv_id AS cvId, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = q.candidate_id
+  LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
   WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`;
 
 function queueItem(row) {
   const { stateAt, ...item } = row;
-  return { ...item, waitedHours: Math.max(0, Math.round((Date.now() - Date.parse(stateAt)) / 360000) / 10) };
+  const dropped = row.state === 'closed' && /^Dropped: duplicate\./.test(row.note || '') ? 'duplicate' : null;
+  return { ...item, dropped, postingOpen: Boolean(row.openCheckedAt && row.openCheckedAt > openCutoff()), waitedHours: Math.max(0, Math.round((Date.now() - Date.parse(stateAt)) / 360000) / 10) };
 }
 
 // blocked: why the team cannot act on the item now (the same text a 409 would carry), or null; the page hides the buttons.
@@ -314,6 +325,8 @@ async function applydeskTake(db, user, matchId) {
   const found = await queueRowLive(db, matchId);
   if (!found) fail(404, 'This role is not in the Apply queue.');
   await applydeskRequireEligible(db, user, found.candidate_id, { route: found.route });
+  // The posting must have been seen open in the last 24 hours (by the last run or by a person); a holder taking again is not asked.
+  if (!user.isAgent && !(found.taken_by === user.email && holds(found)) && found.state !== 'closed' && !(await applydeskPostingChecked(db, matchId))) fail(409, BLOCK_NOT_CHECKED);
   const at = now();
   const [taken] = await batch(db, [
     stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND state <> 'closed' AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4) RETURNING match_id`, user.email, at, matchId, takeCutoff()),
@@ -363,17 +376,22 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
   const row = await queueRowLive(db, matchId);
   // The eligibility gate comes first so the person sees the real reason. One exception: whoever holds the live take may still record
   // Applied (the submission may already have happened), and that write is audited as recorded after the block.
+  // An owner may also close a blocked customer's role (clean-up); that is audited with the reason.
   let afterBlock = null;
+  let closedBlocked = null;
   if (row && !user.isAgent) {
     const gate = await applydeskEligible(db, row.candidate_id);
     if (!gate.ok) {
-      if (to !== 'applied' || row.taken_by !== user.email || !holds(row)) fail(409, gate.reason);
-      afterBlock = gate.reason;
+      if (to === 'applied' && row.taken_by === user.email && holds(row)) afterBlock = gate.reason;
+      else if (to === 'closed' && user.isOwner) closedBlocked = gate.reason;
+      else fail(409, gate.reason);
     }
     // Recording a job-board role as applied needs the customer's consent; closing it or handing it back does not.
     if (to === 'applied' && row.route === 'job-board' && !(await accountAccessGranted(db, row.candidate_id))) fail(409, BLOCK_NO_ACCOUNT_ACCESS);
   }
   moveRefusal(row, to, user);
+  // Applied needs proof from a person: a confirmation number, or the confirmation screen ticked (the mail tick then looks for the portal's email).
+  const proof = to === 'applied' && !user.isAgent ? applydeskProofOf(extra) : null;
   const at = now();
   const free = exempt(user) ? 1 : 0;
   const cutoff = takeCutoff();
@@ -383,11 +401,14 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
     // read (same state, same take); the queue move and its audit run in that same batch.
     const match = await stmt(db, 'SELECT review_cv_id AS reviewCvId FROM matches WHERE id = ?', matchId).first();
     if (!match?.reviewCvId) fail(409, 'This role has no tailored CV, so no application can be recorded.');
-    await recordApplication(agentInternal({ matchId, cvVersionId: match.reviewCvId, notes: note ?? '' }), db, user, {
+    const recordNote = proof ? [proof.text, note].filter(Boolean).join('. ').slice(0, 1000) : note ?? '';
+    await recordApplication(agentInternal({ matchId, cvVersionId: match.reviewCvId, notes: recordNote }), db, user, {
       guard: ['EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id AND q.state = ? AND (? = 1 OR (q.taken_by = ? AND q.taken_at > ?)))', row.state, free, user.email, cutoff],
       after: (timestamp) => [stmt(db, `UPDATE applydesk_queue SET state = 'applied', note = COALESCE(?1, note), taken_by = NULL, taken_at = NULL, state_at = ?2, updated_at = ?2
         WHERE match_id = ?3 AND state = ?4 AND EXISTS (SELECT 1 FROM applications WHERE match_id = ?3 AND created_at = ?2)`, note, timestamp, matchId, row.state),
         auditStaff(db, user, label, row.candidate_id, timestamp, true),
+        ...(proof ? [stmt(db, `INSERT INTO automation_state (key, value, updated_at) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM applications WHERE match_id = ?4 AND created_at = ?3)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, applydeskProofKey(matchId), proof.kind, timestamp, matchId)] : []),
         ...(afterBlock ? [auditStaff(db, user, 'Apply Desk recorded an application after the block: ' + afterBlock, row.candidate_id, timestamp, true)] : [])],
     });
   } else {
@@ -397,6 +418,7 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
         state_at = ?4, updated_at = ?4 WHERE match_id = ?5 AND state = ?6 AND (?7 = 1 OR (taken_by = ?8 AND taken_at > ?9)) AND ${NOT_DELETING} RETURNING match_id`,
         to, reason, note, at, matchId, row.state, free, user.email, cutoff),
       auditStaff(db, user, label, row.candidate_id, at, true),
+      ...(closedBlocked ? [auditStaff(db, user, 'Apply Desk closed a role after the block: ' + closedBlocked, row.candidate_id, at, true)] : []),
     ]);
     if (!moved.results?.length) {
       moveRefusal(await queueRowLive(db, matchId), to, user);
@@ -415,6 +437,120 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
   try { if (saved.state === 'needs-person') await applydeskAskCode(db, env, saved); }
   catch (error) { console.error('Apply Desk code request failed:', error?.name || 'Error'); }
   return saved;
+}
+
+// ---------- Apply pack, proof and no duplicates (hardening G6, G8, G16) ----------
+// The key says the posting was seen open: updated_at is when, value is who ('agent:<name>' for a run, else the team member).
+async function applydeskPostingChecked(db, matchId) {
+  const row = await stmt(db, 'SELECT updated_at FROM automation_state WHERE key = ?', applydeskOpenKey(matchId)).first();
+  return Boolean(row && row.updated_at > openCutoff());
+}
+
+// Statements that record a run's "still open" roles, only the customer's own (agents.mjs, run summary).
+function applydeskOpenStatements(db, candidateId, matchIds, by, at) {
+  return matchIds.map((id) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) SELECT 'applydesk-open:' || m.id, ?3, ?4 FROM matches m WHERE m.id = ?1 AND m.candidate_id = ?2
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, id, candidateId, by, at));
+}
+
+async function applydeskStillOpen(db, user, matchId) {
+  const row = await queueRowLive(db, matchId);
+  if (!row) fail(404, 'This role is not in the Apply queue.');
+  await applydeskRequireEligible(db, user, row.candidate_id, { route: row.route });
+  if (['applied', 'reply', 'closed'].includes(row.state)) fail(409, 'This role is already ' + QUEUE_LABELS[row.state] + '.');
+  const at = now();
+  await batch(db, [
+    stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, applydeskOpenKey(matchId), user.email, at),
+    auditStaff(db, user, 'Apply Desk checked a posting is still open', row.candidate_id, at, true),
+  ]);
+  return applydeskQueueOne(db, matchId);
+}
+
+// Proof for Applied: a confirmation number (3 to 80 plain characters), or the confirmation screen ticked.
+function applydeskProofOf(extra) {
+  const number = typeof extra.confirmation === 'string' ? extra.confirmation.trim() : '';
+  if (number) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9 ._\/#-]{2,79}$/.test(number)) fail(422, PROOF_NEEDED);
+    return { kind: 'number', text: 'Confirmation number: ' + number };
+  }
+  if (extra.screenSeen === true) return { kind: 'screen', text: 'Confirmation screen seen' };
+  fail(422, PROOF_NEEDED);
+}
+
+// A portal confirmation email for an Applied role whose proof was only the screen: the proof is now confirmed (audited once).
+async function applydeskProofFromMail(db, actor, app, at) {
+  const saved = await stmt(db, "UPDATE automation_state SET value = 'mail', updated_at = ?1 WHERE key = ?2 AND value = 'screen' RETURNING key", at, applydeskProofKey(app.matchId)).first();
+  if (saved) await run(auditStaff(db, actor, 'Apply Desk found the portal confirmation email', app.candidateId, at, true));
+}
+
+// The checklist item that holds each portal answer, and the profile key it is read from.
+const APPLYDESK_PACK_ANSWERS = { phone: 'phone', city: 'city', 'visa-type': 'visaType', 'visa-expiry': 'visaExpiry', sponsorship: 'sponsorship', roles: 'roles', locations: 'locations',
+  'work-modes': 'workModes', seniority: 'seniority', 'minimum-pay': 'minimumPay', 'expected-pay': 'expectedPay', 'notice-period': 'noticePeriod', 'start-date': 'startDate',
+  experience: 'experience', 'education-level': 'educationLevel', 'education-subject': 'educationSubject', 'education-school': 'educationSchool', 'education-year': 'educationYear',
+  'current-title': 'currentTitle', 'current-employer': 'currentEmployer', languages: 'languages', linkedin: 'linkedin', portfolio: 'portfolio', relocate: 'relocate',
+  'driving-licence': 'drivingLicence' };
+
+const applydeskHostOf = (url) => { try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch { return ''; } };
+
+// Everything the team member needs to apply for one role, and nothing secret: a password is never in the pack (the reveal stays in the vault).
+// The holder's read renews the take so it cannot lapse in the middle of applying.
+async function applydeskPack(db, user, matchId) {
+  const row = await queueRowLive(db, matchId);
+  if (!row) fail(404, 'This role is not in the Apply queue.');
+  await applydeskRequireEligible(db, user, row.candidate_id, { route: row.route });
+  const holder = row.taken_by === user.email && holds(row);
+  if (!holder && !user.isOwner) fail(409, holds(row) ? row.taken_by + ' is working on this role.' : 'Take this role first.');
+  if (holder) {
+    const renewed = await stmt(db, `UPDATE applydesk_queue SET taken_at = ?1 WHERE match_id = ?2 AND taken_by = ?3 AND taken_at > ?4 AND ${NOT_DELETING} RETURNING match_id`,
+      now(), matchId, user.email, takeCutoff()).first();
+    if (!renewed) fail(409, 'Take this role first.');
+  }
+  const [match, version, permission, accounts, checklist] = await Promise.all([
+    stmt(db, 'SELECT company, role, url, review_cv_id AS cvId FROM matches WHERE id = ?', matchId).first(),
+    stmt(db, `SELECT v.id, v.filename, v.ats_score AS atsScore, v.sha256, v.ats_missing_json AS missing FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, matchId).first(),
+    stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', row.candidate_id).first(),
+    all(stmt(db, 'SELECT * FROM applydesk_portal_accounts WHERE candidate_id = ? ORDER BY host', row.candidate_id)),
+    detailsChecklist(db, row.candidate_id),
+  ]);
+  let profile = {};
+  try { profile = JSON.parse(permission?.profile_json || '{}') || {}; } catch { profile = {}; }
+  const text = (value) => (Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' ? Object.values(entry).join(' ') : String(entry))).join(', ') : String(value));
+  const answers = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(profile[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
+    .map((item) => ({ key: item.key, label: item.label, group: item.group, value: text(profile[APPLYDESK_PACK_ANSWERS[item.key]]) }));
+  const jobHost = applydeskHostOf(match.url);
+  let claims = [];
+  try { const parsed = JSON.parse(version?.missing || '[]'); claims = Array.isArray(parsed) ? parsed.filter((term) => typeof term === 'string') : []; } catch { claims = []; }
+  const holderNow = (await stmt(db, 'SELECT taken_by, taken_at FROM applydesk_queue WHERE match_id = ?', matchId).first()) || row;
+  return { matchId, company: match.company, role: match.role, jobUrl: match.url, route: row.route, state: row.state,
+    cv: version ? { id: version.id, filename: version.filename, atsScore: version.atsScore, sha256: version.sha256 } : null,
+    // Cover letters are not kept per role yet: the slot is here for when they are.
+    coverLetter: null,
+    answers, answersMissing: checklist.items.filter((item) => item.required && item.status !== 'done' && APPLYDESK_PACK_ANSWERS[item.key]).map((item) => item.label),
+    // Terms the posting asks for that are not in the customer's confirmed facts: never claim them on the form.
+    claims,
+    accounts: accounts.filter((account) => jobHost === account.host || jobHost.endsWith('.' + account.host)).map(vaultAccount),
+    takenBy: holds(holderNow) ? holderNow.taken_by : null, takeExpiresAt: holds(holderNow) ? new Date(Date.parse(holderNow.taken_at) + TAKE_MS).toISOString() : null };
+}
+
+// ---------- No duplicates ----------
+const APPLYDESK_DUPLICATE_DAYS = 90;
+const APPLYDESK_COMPANY_NOISE = /\b(?:the|ltd|limited|plc|inc|incorporated|llc|llp|gmbh|corp|corporation|company|co|group|ireland|irl|dac|uc)\b/g;
+const applydeskCompanyKey = (name) => String(name || '').toLowerCase().replace(/&/g, ' and ').replace(APPLYDESK_COMPANY_NOISE, ' ').replace(/[^a-z0-9]/g, '');
+
+// The customer's application in the last 90 days to the same employer (the same name once suffixes like Ltd and Ireland are ignored, or the
+// same employer domain; job boards and application systems identify no employer). { company, on } or null.
+async function applydeskDuplicateOf(db, candidateId, matchId, at = now()) {
+  const since = new Date(Date.parse(at) - APPLYDESK_DUPLICATE_DAYS * 86400000).toISOString().slice(0, 10);
+  const [match, applied] = await Promise.all([
+    stmt(db, 'SELECT company, url FROM matches WHERE id = ? AND candidate_id = ?', matchId, candidateId).first(),
+    all(stmt(db, `SELECT m.company, m.url, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS appliedOn FROM applications a JOIN matches m ON m.id = a.match_id
+      WHERE m.candidate_id = ?1 AND m.id <> ?2 AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?3 ORDER BY appliedOn DESC LIMIT 300`, candidateId, matchId, since)),
+  ]);
+  if (!match) return null;
+  const key = applydeskCompanyKey(match.company);
+  const domain = applydeskBaseDomain(applydeskHostOf(match.url));
+  const found = applied.find((other) => (key.length >= 3 && applydeskCompanyKey(other.company) === key)
+    || (domain && applydeskBaseDomain(applydeskHostOf(other.url)) === domain));
+  return found ? { company: found.company, on: found.appliedOn } : null;
 }
 
 // ---------- Notifications when a person is needed (spec: "Notifications when a person is needed") ----------
@@ -664,19 +800,26 @@ async function applydeskAutopilotRoute(request, env, url, user) {
     if (request.method !== 'GET') fail(405, 'Use GET to read the Apply queue.');
     return json(await applydeskQueueList(env.DB, url.searchParams.get('state')));
   }
+  const packView = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)\/pack$/);
+  if (packView) {
+    if (request.method !== 'GET') fail(405, 'Use GET to read the apply pack.');
+    return json({ pack: await applydeskPack(env.DB, user, decodePath(packView[1])) });
+  }
   const codeView = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)\/code$/);
   if (codeView) {
     if (request.method !== 'POST') fail(405, 'Use POST to read a sign-in code.');
     return applydeskCodeView(env, user, decodePath(codeView[1]));
   }
-  const queueAction = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)\/(take|release|move)$/);
+  const queueAction = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)\/(take|release|move|open)$/);
   if (queueAction) {
     if (request.method !== 'POST') fail(405, 'Use POST for this Apply queue action.');
     const matchId = decodePath(queueAction[1]);
     if (queueAction[2] === 'take') return json({ item: await applydeskTake(env.DB, user, matchId) });
+    if (queueAction[2] === 'open') return json({ item: await applydeskStillOpen(env.DB, user, matchId) });
     if (queueAction[2] === 'release') return json({ item: await applydeskRelease(env.DB, user, matchId) });
     const data = await readJson(request, 2000);
-    await applydeskMove(env.DB, env, user, matchId, data.to, { reason: data.reason, note: data.note, customerNote: data.customerNote, askCustomer: data.askCustomer === true });
+    await applydeskMove(env.DB, env, user, matchId, data.to, { reason: data.reason, note: data.note, customerNote: data.customerNote, askCustomer: data.askCustomer === true,
+      confirmation: data.confirmation, screenSeen: data.screenSeen });
     return json({ item: await applydeskQueueOne(env.DB, matchId) });
   }
   if (url.pathname === '/api/staff/applydesk/settings') {
@@ -896,6 +1039,7 @@ async function applydeskReadMessage(env, db, candidateId, account, apps, stub, a
   await addApplicationUpdate(db, actor, { id: app.id, candidateId }, { category: APPLYDESK_UPDATE_KIND[kind] || 'info', from: sender, subject,
     receivedAt: new Date(millis).toISOString() }, { source: 'email', key });
   if (APPLYDESK_REPLY_KINDS.has(kind)) await applydeskReplyReceived(env, db, app, kind, at);
+  if (kind === 'receipt') await applydeskProofFromMail(db, actor, app, at);
 }
 
 // An Applied role 7 days old with no recorded update gets one owner task, "Follow up: <company>", once ever.
