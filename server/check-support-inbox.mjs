@@ -227,6 +227,13 @@ assert.equal(m.forwards.length, 0);
   assert.ok(!row.support_message_id && !row.enquiry_id && row.body === null, 'code mail keeps no body');
   assert.equal(count('support_messages'), threadsBefore, 'code mail is not saved as a support message');
   assert.equal(m.forwards.length, 0, 'code mail is not forwarded');
+  // a code in the subject alone is not stored either
+  m = await send(mail({ id: '<codesubj@example.com>', subject: 'Code 482913', body: 'Here you go' }));
+  row = inbound("message_id = '<codesubj@example.com>'")[0];
+  assert.equal(row.status, 'rejected');
+  assert.equal(row.subject, null, 'code in the subject is not stored');
+  assert.ok(row.body === null && row.attachments === 0);
+  assert.equal(m.forwards.length, 0);
 }
 
 // a bad parse never throws and nothing breaks

@@ -212,7 +212,7 @@ async function supportInbound(message, env) {
     : [];
   const customer = matches.length === 1 ? matches[0] : null;
   // A sign-in code never goes into a thread: the mail is kept as rejected with no body, not forwarded (applydeskLooksLikeCode).
-  if (customer && applydeskLooksLikeCode(text)) { row.body = null; await batch(env.DB, [store('rejected')]); return; }
+  if (customer && applydeskLooksLikeCode(text)) { row.body = null; row.subject = null; row.attachments = 0; await batch(env.DB, [store('rejected')]); return; }
   const guard = messageId ? 'AND NOT EXISTS (SELECT 1 FROM inbound_mail WHERE message_id = ?)' : '';
   const guardArgs = messageId ? [messageId] : [];
   const id = crypto.randomUUID();
