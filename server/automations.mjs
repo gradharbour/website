@@ -517,7 +517,7 @@ async function automationTick(env) {
   }
   // Apply Desk health and digests, from the calls left (each step is one query when it has nothing to do).
   for (const [name, need, step] of [['watchdog', 3, () => applydeskWatchdog(meter.env, at)], ['mailbox health', 3, () => applydeskMailboxHealth(meter.env, at, { limit: 1 })],
-    ['needs digest', 3, () => applydeskNeedsDigest(meter.env, at)], ['weekly digest', 3, () => applydeskWeeklyDigests(meter.env, at, { limit: 1 })]]) {
+    ['needs digest', 3, () => applydeskNeedsDigest(meter.env, at)], ['weekly digest', 3, () => applydeskWeeklyDigests(meter.env, at, { limit: 1 })], ['cloud sessions', 3, () => applydeskCloudSweep(meter.env, at, { limit: 2 })]]) {
     if (mailCap - meter.used < need) { console.error('Apply Desk ' + name + ' skipped: no room left in this tick (' + meter.used + ' calls used)'); continue; }
     try { await step(); } catch (error) { console.error('Apply Desk ' + name + ' failed:', error?.name || 'Error'); }
   }

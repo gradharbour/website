@@ -113,7 +113,7 @@ async function applydeskSettings(db) {
   const saved = await crmSetting(db, 'applydesk');
   const parallel = Number.isInteger(saved.parallel) && saved.parallel >= 1 && saved.parallel <= 8 ? saved.parallel : 4;
   return { owner: typeof saved.owner === 'string' && saved.owner ? saved.owner : null, teamDecidesLive: saved.teamDecidesLive === true,
-    accountAccessLive: saved.accountAccessLive === true, parallel };
+    accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
 }
 
 // state: ready | missing-cv | needs-consent | no-facts | running | paused | service-ended. missing lists, in plain words,
@@ -237,7 +237,15 @@ async function applydeskSettingsSave(request, env, user) {
   if (data.accountAccessLive !== undefined && typeof data.accountAccessLive !== 'boolean') fail(422, 'Account access must be on or off.');
   // Left out, the wording keeps its current state, so older clients cannot switch it off by accident.
   const accountAccessLive = data.accountAccessLive ?? (await applydeskSettings(env.DB)).accountAccessLive;
-  const value = { owner, teamDecidesLive: data.teamDecidesLive, accountAccessLive, parallel: data.parallel };
+  // Cloud applying (applydesk-cloud.mjs): off until an owner switches it on; the owner's own WhatsApp number gets the phone alerts.
+  if (data.cloudLive !== undefined && typeof data.cloudLive !== 'boolean') fail(422, 'Cloud applying must be on or off.');
+  let ownerWhatsapp = (await applydeskSettings(env.DB)).ownerWhatsapp;
+  if (data.ownerWhatsapp !== undefined) {
+    ownerWhatsapp = data.ownerWhatsapp === null || data.ownerWhatsapp === '' ? null : waClean(data.ownerWhatsapp);
+    if (data.ownerWhatsapp !== null && data.ownerWhatsapp !== '' && !ownerWhatsapp) fail(422, 'Enter the WhatsApp number with its country code.');
+  }
+  const cloudLive = data.cloudLive ?? (await applydeskSettings(env.DB)).cloudLive;
+  const value = { owner, teamDecidesLive: data.teamDecidesLive, accountAccessLive, parallel: data.parallel, cloudLive, ownerWhatsapp };
   const at = now();
   const [saved] = await batch(env.DB, [
     stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('applydesk', ?1, ?2, ?3)

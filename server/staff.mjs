@@ -54,6 +54,8 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts(\/[^/]+)?$/.test(pathname)) return 'ops';
   // Sign-in code for a role (applydesk-autopilot.mjs): any team role may ask; the handler allows only the person who holds the role, or an owner.
   if (/^\/api\/staff\/apply-queue\/[^/]+\/code$/.test(pathname)) return 'bookings';
+  // Cloud session of a role (applydesk-cloud.mjs): any team role may call; the handler allows only the person who holds the role, or an owner (view and close: or an admin).
+  if (/^\/api\/staff\/apply-queue\/[^/]+\/cloud(\/(start|continue|approve|close))?$/.test(pathname)) return 'bookings';
   // Apply queue (list, take, release, move, decide): 'ops'.
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
   // Apply Desk settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
@@ -462,6 +464,8 @@ async function staffRoute(request, env, url, user) {
   if (setupResponse) return setupResponse;
   const autopilotResponse = await applydeskAutopilotRoute(request, env, url, user);
   if (autopilotResponse) return autopilotResponse;
+  const cloudResponse = await applydeskCloudRoute(request, env, url, user);
+  if (cloudResponse) return cloudResponse;
   const vaultResponse = await applydeskVaultRoute(request, env, url, user);
   if (vaultResponse) return vaultResponse;
   const detailsResponse = await detailsStaffRoute(request, env, url, user);
