@@ -63,19 +63,29 @@ async function decideMatch(request, db, user, matchId, retired) {
   }
   if (decision !== 'approved' && decision !== 'declined') fail(422, 'Choose approve or decline.');
   const versionId = field(data.cvVersionId, 'CV version', 36);
+  // One decider: when the team decides roles for this customer (Apply Desk standing OK), the customer's own decision is refused.
+  if (await stmt(db, `SELECT 1 FROM applydesk_autopilot a JOIN matches m ON m.candidate_id = a.candidate_id
+    WHERE m.id = ? AND a.candidate_id = ? AND a.team_decides = 1 AND m.decision = 'pending'`, matchId, user.id).first()) fail(409, 'Our team is deciding on roles for you.');
+  return json({ match: (await applyMatchDecision(db, user.id, matchId, decision, versionId)).match });
+}
+
+// The one rule for approving or declining a role, shared by the customer and the Apply Desk team: the CV version must be the
+// one under review, the job must still be open, and only the first decision counts. won is false when the same decision
+// was already recorded (nothing changed); a different earlier decision, a stale CV or a closed job fail.
+async function applyMatchDecision(db, candidateId, matchId, decision, versionId) {
   const match = await stmt(db, `UPDATE matches SET decision = ?, decided_at = ?
     WHERE id = ? AND candidate_id = ? AND decision = 'pending' AND closed_at IS NULL
       AND (? = 'declined' OR COALESCE(review_cv_id, '') = ?) RETURNING ${MATCH_COLUMNS}`,
-    decision, now(), matchId, user.id, decision, versionId).first();
-  if (match) return json({ match });
+    decision, now(), matchId, candidateId, decision, versionId).first();
+  if (match) return { match, won: true };
 
   const saved = await stmt(db, `SELECT ${MATCH_COLUMNS} FROM matches WHERE id = ? AND candidate_id = ?`,
-    matchId, user.id).first();
+    matchId, candidateId).first();
   if (!saved) fail(404, 'This match was not found.');
   if (saved.closedAt && saved.decision === 'pending') fail(409, 'This job closed before we applied, so there is nothing to decide.');
   if (decision === 'approved' && (saved.reviewCvId || '') !== versionId) fail(409, 'The tailored CV changed. Reload and review the current version.');
   if (saved.decision !== decision) fail(409, 'A decision has already been recorded for this match.');
-  return json({ match: saved });
+  return { match: saved, won: false };
 }
 
 const dublinDate = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', year: 'numeric', month: '2-digit', day: '2-digit' });

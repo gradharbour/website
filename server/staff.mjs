@@ -46,6 +46,8 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
   // Apply Desk autopilot Start / Pause (applydesk-autopilot.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/autopilot$/.test(pathname)) return 'ops';
+  // Apply Desk settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
+  if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
   // A customer's whole file and timeline, sign-ins and account security included (customer-file.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/(file|timeline)$/.test(pathname)) return 'audit';
   // Workflow tab (workflow.mjs, knowledge.mjs): admins read the steps and edit library drafts; only owners publish,

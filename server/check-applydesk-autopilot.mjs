@@ -149,4 +149,143 @@ sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url
 sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES ('m1', 'c-ready', 'reply', ?, ?)").run(at, at);
 assert.throws(() => sql.prepare("UPDATE applydesk_queue SET state = 'bogus' WHERE match_id = 'm1'").run());
 
+// ---------- Task 3: settings, standing OK (team decides) and team approval ----------
+const SETTINGS = '/api/staff/applydesk/settings';
+await call(SETTINGS, { headers: bookings }, 403);
+await call(SETTINGS, { headers: person('stranger') }, 403);
+let settings = await call(SETTINGS, { headers: admin });
+assert.deepEqual([settings.settings.owner, settings.settings.teamDecidesLive, settings.settings.parallel], [null, false, 4]);
+await call(SETTINGS, { method: 'PUT', headers: admin, data: { owner: null, teamDecidesLive: false, parallel: 4 } }, 403);
+await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: 'nobody@example.com', teamDecidesLive: false, parallel: 4 } }, 422);
+for (const bad of [0, 9, 2.5, '4']) await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: bad } }, 422);
+await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: 'yes', parallel: 4 } }, 422);
+
+// team-on refused while the new wording is not live.
+const tm = customer('c-team');
+const notLive = await put(tm, { action: 'team-on', version: 0, channel: 'call', note: 'Agreed on the phone' }, admin, 409);
+assert.equal(notLive.error ?? notLive.message, 'The new public wording is not live yet.');
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applydesk_autopilot WHERE candidate_id = ?').get('c-team').n, 0);
+
+// Owner sets the settings; the owner must be on the team. Admins get 403 above.
+settings = await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: 'akshay@example.com', teamDecidesLive: true, parallel: 6 } });
+assert.deepEqual([settings.settings.owner, settings.settings.teamDecidesLive, settings.settings.parallel], ['akshay@example.com', true, 6]);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Changed Apply Desk settings%'").get().n, 1);
+const view1 = await call(SETTINGS, { headers: admin });
+const stale1 = await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: true, parallel: 6, version: 'old' } }, 409);
+assert.match(stale1.error ?? stale1.message, /Reload/);
+await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: 'akshay@example.com', teamDecidesLive: true, parallel: 6, version: view1.version } });
+
+// Match fixtures: a role waiting in the queue, with or without a tailored CV.
+let seq = 0;
+function role(candidateId, { cv = true, closed = false, reason = null } = {}) {
+  const id = 'tm' + (++seq);
+  sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at, closed_at) VALUES (?, ?, 'Acme', 'Analyst', 'Dublin', ?, '', ?, ?)")
+    .run(id, candidateId, 'https://example.com/' + id, at, closed ? at : null);
+  if (cv) {
+    sql.prepare("INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at) VALUES (?, ?, ?, 'tailored.pdf', 10, ?)").run('v-' + id, candidateId, id, at);
+    sql.prepare('UPDATE matches SET review_cv_id = ? WHERE id = ?').run('v-' + id, id);
+  }
+  sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, state_at, updated_at) VALUES (?, ?, 'ready-to-decide', ?, ?, ?)").run(id, candidateId, reason, at, at);
+  return id;
+}
+const decide = (matchId, decision, headers = admin, status = 200) => call('/api/staff/apply-queue/' + matchId + '/decide', { method: 'POST', headers, data: { decision } }, status);
+const events = (matchId) => sql.prepare('SELECT COUNT(*) AS n FROM match_decision_events WHERE match_id = ?').get(matchId).n;
+const queueRow = (matchId) => sql.prepare('SELECT * FROM applydesk_queue WHERE match_id = ?').get(matchId);
+
+// Without the standing OK the team cannot decide.
+const noOk = role('c-team');
+const noConsent = await decide(noOk, 'approve', admin, 409);
+assert.match(noConsent.error ?? noConsent.message, /agreed/);
+assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(noOk).decision, 'pending');
+await decide(noOk, 'approve', bookings, 403);
+
+// team-on needs a channel and a note, and the right version.
+for (const bad of [{ channel: 'sms', note: 'x' }, { channel: 'call', note: '' }, { channel: 'call', note: '   ' }, { channel: 'call', note: 'x'.repeat(501) }, { channel: 'call' }, { note: 'x' }]) {
+  await put(tm, { action: 'team-on', version: 0, ...bad }, admin, 422);
+}
+await put(tm, { action: 'team-on', version: 5, channel: 'call', note: 'Agreed on the phone' }, admin, 409);
+const on = await put(tm, { action: 'team-on', version: 0, channel: 'call', note: 'Agreed on the phone' });
+assert.equal(on.autopilot.teamDecides, true);
+const stored = sql.prepare('SELECT team_decides, team_consent_at, team_consent_by, team_consent_channel, team_consent_note, running FROM applydesk_autopilot WHERE candidate_id = ?').get('c-team');
+assert.deepEqual([stored.team_decides, stored.team_consent_by, stored.team_consent_channel, stored.team_consent_note, stored.running], [1, 'akshay@example.com', 'call', 'Agreed on the phone', 0]);
+assert.ok(stored.team_consent_at);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE '%gradharbour-team-decides-v1%' AND subject_id = 'c-team'").get().n, 1);
+
+// Approve: needs a tailored CV, an open job; sets decision, decided_by and the queue state.
+const noCvRole = role('c-team', { cv: false });
+await decide(noCvRole, 'approve', admin, 409);
+assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(noCvRole).decision, 'pending');
+const closedRole = role('c-team', { closed: true });
+await decide(closedRole, 'approve', admin, 409);
+await decide(closedRole, 'decline', admin, 409);
+await decide(noOk, 'maybe', admin, 422);
+await decide('nope', 'approve', admin, 404);
+const good = role('c-team');
+const approved = await decide(good, 'approve');
+assert.equal(approved.match.decision, 'approved');
+assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(good).decision, 'approved');
+let q = queueRow(good);
+assert.deepEqual([q.state, q.decided_by], ['ready-to-apply', 'akshay@example.com']);
+assert.ok(q.decided_at && q.state_at);
+assert.equal(events(good), 1);
+const withReason = role('c-team', { reason: 'captcha' });
+await decide(withReason, 'approve', owner);
+assert.deepEqual([queueRow(withReason).state, queueRow(withReason).decided_by], ['needs-person', 'owner@example.com']);
+const declinedRole = role('c-team', { cv: false });
+await decide(declinedRole, 'decline');
+assert.deepEqual([queueRow(declinedRole).state, sql.prepare('SELECT decision FROM matches WHERE id = ?').get(declinedRole).decision], ['closed', 'declined']);
+// Deciding the same way again changes nothing and is not an error.
+const again = await decide(good, 'approve');
+assert.equal(again.already, true);
+assert.equal(events(good), 1);
+await decide(good, 'decline', admin, 409);
+
+// One decider: with the standing OK the customer's own dashboard hides Approve and the server refuses their decision.
+const own = role('c-team');
+const mine = await call('/api/matches', { headers: person('c-team') });
+assert.equal(mine.teamDecides, true);
+const refusedOwn = await call('/api/matches/' + own + '/decision', { method: 'POST', headers: person('c-team'), data: { decision: 'approved', cvVersionId: 'v-' + own } }, 409);
+assert.equal(refusedOwn.error ?? refusedOwn.message, 'Our team is deciding on roles for you.');
+assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(own).decision, 'pending');
+
+// A customer without the standing OK still decides for themselves.
+const solo = customer('c-solo');
+const soloRole = role('c-solo');
+assert.equal((await call('/api/matches', { headers: person('c-solo') })).teamDecides, false);
+await call('/api/matches/' + soloRole + '/decision', { method: 'POST', headers: person('c-solo'), data: { decision: 'approved', cvVersionId: 'v-' + soloRole } });
+assert.equal(events(soloRole), 1);
+// Team approval of the same role later: 409 without the standing OK.
+await decide(soloRole, 'approve', admin, 409);
+
+// Race: the customer decided first, then the OK was given; the team's approve is a quiet no-op, one event, no 500.
+const raceRole = role('c-solo');
+await call('/api/matches/' + raceRole + '/decision', { method: 'POST', headers: person('c-solo'), data: { decision: 'approved', cvVersionId: 'v-' + raceRole } });
+await put(solo, { action: 'team-on', version: 0, channel: 'email', note: 'Replied yes by email' });
+const lost = await decide(raceRole, 'approve');
+assert.equal(lost.already, true);
+assert.equal(events(raceRole), 1);
+assert.equal(queueRow(raceRole).decided_by, null);
+// Both at once: exactly one decision event, no 500 for either.
+const both = role('c-solo');
+const [teamTry, customerTry] = await Promise.all([
+  worker.fetch(new Request(origin + '/api/staff/apply-queue/' + both + '/decide', { method: 'POST', headers: { origin, ...admin, 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.200' }, body: JSON.stringify({ decision: 'approve' }) }), env),
+  worker.fetch(new Request(origin + '/api/matches/' + both + '/decision', { method: 'POST', headers: { origin, ...person('c-solo'), 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.201' }, body: JSON.stringify({ decision: 'approved', cvVersionId: 'v-' + both }) }), env),
+]);
+assert.ok(teamTry.status < 500 && customerTry.status < 500, 'no 500: ' + teamTry.status + ' ' + customerTry.status);
+assert.equal(events(both), 1);
+
+// team-off then team approve: refused; the customer decides again.
+const offRole = role('c-team');
+const off = await put(tm, { action: 'team-off', version: 1 });
+assert.equal(off.autopilot.teamDecides, false);
+await put(tm, { action: 'team-off', version: 1 }, admin, 409);
+await decide(offRole, 'approve', admin, 409);
+assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(offRole).decision, 'pending');
+assert.equal(sql.prepare('SELECT team_consent_channel FROM applydesk_autopilot WHERE candidate_id = ?').get('c-team').team_consent_channel, 'call');
+await call('/api/matches/' + offRole + '/decision', { method: 'POST', headers: person('c-team'), data: { decision: 'declined', cvVersionId: '' } });
+
+// The wording going off again stops new team-on, not an existing OK.
+await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: 4 } });
+await put(customer('c-late'), { action: 'team-on', version: 0, channel: 'form', note: 'Ticked on the form' }, admin, 409);
+
 console.log('Apply Desk autopilot checks passed.');
