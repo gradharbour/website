@@ -95,18 +95,20 @@ let pageFlags = [];
 let pageText = 'Apply for Analyst. Name, phone, CV upload.';
 let atReview = true;
 let submitFails = false;
+let signInFails = false;
+let noScreenshot = false;
 const contexts = new Map();
 const browser = {
   async open({ contextId, url, idleMs }) { const id = 'ps-' + crypto.randomUUID().slice(0, 8); contexts.set(id, { contextId, cookies: contextId }); log.push({ op: 'open', contextId, url, idleMs, id }); return { sessionId: id }; },
   async look(sessionId) { log.push({ op: 'look', sessionId }); return { text: pageText, flags: pageFlags, atReview }; },
   async fill(sessionId, input) { log.push({ op: 'fill', sessionId, input }); return {}; },
-  async signIn(sessionId, input) { log.push({ op: 'signIn', sessionId, input }); return {}; },
+  async signIn(sessionId, input) { if (signInFails) throw new Error('sign-in refused'); log.push({ op: 'signIn', sessionId, input }); return {}; },
   async liveView(sessionId) { log.push({ op: 'live', sessionId }); return 'https://live.browser.example/view/' + sessionId; },
-  async submit(sessionId) { log.push({ op: 'submit', sessionId }); if (submitFails) throw new Error('portal down'); return { screenshot: new Uint8Array([137, 80, 78, 71]) }; },
+  async submit(sessionId) { log.push({ op: 'submit', sessionId }); if (submitFails) throw new Error('portal down'); return { screenshot: noScreenshot ? null : new Uint8Array([137, 80, 78, 71]) }; },
   async close(sessionId) { log.push({ op: 'close', sessionId }); contexts.delete(sessionId); },
 };
 const ops = (name) => log.filter((entry) => entry.op === name);
-const reset = () => { log.length = 0; emails.length = 0; whatsapps.length = 0; pageFlags = []; pageText = 'Apply for Analyst. Name, phone, CV upload.'; atReview = true; submitFails = false; };
+const reset = () => { log.length = 0; emails.length = 0; whatsapps.length = 0; pageFlags = []; pageText = 'Apply for Analyst. Name, phone, CV upload.'; atReview = true; submitFails = false; signInFails = false; noScreenshot = false; };
 
 customer('c-a', 'Riya Test');
 customer('c-b', 'Sam Other');
@@ -280,5 +282,59 @@ await start('m40', owner, 409);
 role('m41', 'c-b', 'Eps', 'https://jobs.eps.example/apply');
 sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c-b', ?)").run(at);
 await start('m41', owner, 404);
+
+// ---- Task 20 review fixes ----
+// Approve re-checks the live page: a CAPTCHA, a sign-in or a different page after the review alert is never submitted.
+role('m50', 'c-a', 'Zeta', 'https://jobs.zeta.example/apply');
+reset(); await start('m50');
+pageFlags = ['captcha']; pageText = 'Verify you are human'; atReview = true;
+await approve('m50', owner, 409);
+assert.equal(ops('submit').length, 0, 'a human check on the page blocks the submit');
+assert.equal(session('m50').state, 'paused');
+assert.equal(queue('m50').state, 'needs-person');
+role('m51', 'c-a', 'Eta', 'https://jobs.eta.example/apply');
+reset(); await start('m51');
+pageText = 'Somewhere else'; atReview = false;
+await approve('m51', owner, 409);
+assert.equal(ops('submit').length, 0, 'a page that is no longer the review page blocks the submit');
+assert.equal(session('m51').state, 'paused');
+// The live-view page does not keep a session alive.
+role('m52', 'c-a', 'Theta', 'https://jobs.theta.example/apply');
+reset(); await start('m52');
+const stale = new Date(Date.now() - 10 * 60000).toISOString();
+sql.prepare("UPDATE applydesk_cloud_sessions SET last_activity_at = ? WHERE match_id = 'm52'").run(stale);
+await view('m52');
+assert.equal(session('m52').last_activity_at, stale, 'viewing does not refresh the idle clock');
+// Only the holder or an owner starts a session; an agent without the role is refused.
+role('m53', 'c-a', 'Iota', 'https://jobs.iota.example/apply');
+reset();
+await start('m53', person('stranger'), 403);
+// A vault sign-in that does not happen pauses the role instead of being ignored.
+role('m54', 'c-a', 'Kappa', 'https://www.linkedin.com/jobs/view/54', { route: 'job-board' });
+reset(); signInFails = true; pageText = 'Your feed'; atReview = false;
+const j54 = await start('m54');
+assert.equal(j54.session.state, 'paused');
+assert.equal(j54.session.pauseReason, 'sign-in');
+// Applied is recorded with the saved screenshot as proof; with no screenshot it is not recorded as applied.
+role('m55', 'c-a', 'Lambda', 'https://jobs.lambda.example/apply');
+reset(); await start('m55'); noScreenshot = true;
+await approve('m55');
+assert.notEqual(queue('m55').state, 'applied', 'no proof saved: not recorded as applied');
+assert.ok(sql.prepare("SELECT 1 FROM staff_activity WHERE action = 'Apply Desk submitted in the cloud but could not record Applied'").get());
+role('m56', 'c-a', 'Mu', 'https://jobs.mu.example/apply');
+reset(); await start('m56'); await approve('m56');
+assert.equal(queue('m56').state, 'applied');
+assert.ok(!/Cloud session/.test(JSON.stringify(sql.prepare("SELECT * FROM applications WHERE match_id = 'm56'").all())), 'no made-up confirmation number');
+// Customer deletion removes cloud sessions and their proof screenshots (the foreign keys would otherwise block it).
+customer('c-d', 'Dee Gone');
+role('m60', 'c-d', 'Nu', 'https://jobs.nu.example/apply');
+reset(); await start('m60'); await approve('m60');
+const proof60 = session('m60').proof_key;
+assert.ok(proof60 && stored.has(proof60));
+sql.prepare('INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, ?)').run('c-d', at);
+await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'c-d' } });
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_cloud_sessions WHERE candidate_id = 'c-d'").get().n, 0);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'c-d'").get().n, 0);
+assert.ok(!stored.has(proof60), 'the proof screenshot is deleted with the customer');
 
 console.log('apply desk cloud checks passed');
