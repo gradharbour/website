@@ -3,6 +3,7 @@
 // hands them the signed-in teammate.
 import '/staff-views.js';
 import '/staff-agents.js';
+import '/staff-apply-queue.js';
 import '/staff-crm.js';
 import '/staff-contacts.js';
 import '/staff-tasks.js';

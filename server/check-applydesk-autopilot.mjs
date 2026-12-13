@@ -2135,4 +2135,45 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.match(source, /auto\.running \|\| auto\.state === 'service-ended'/, 'the control also shows for running or ended-service customers');
 }
 
+// Task 8: the Apply queue view. The list says which customers the team decides for; the page only shows Approve / Decline for them.
+{
+  customer('c-t8team');
+  sql.prepare(`INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, team_decides, team_consent_at, team_confirmed_at, started_at, version, updated_by, updated_at)
+    VALUES ('c-t8team', 1, 8, 1, ?, ?, ?, 1, 'owner@example.com', ?)`).run(at, at, at, at);
+  const teamRole = inState('ready-to-decide', { candidateId: 'c-t8team' });
+  const ownRole = inState('ready-to-decide', { candidateId: 'c-queue' });
+  assert.equal((await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === teamRole).teamDecides, false, 'false while the public wording is off');
+  await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: true, parallel: 4 } });
+  const items = (await call(QUEUE, { headers: admin })).items;
+  await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: 4 } });
+  assert.equal(items.find((item) => item.matchId === teamRole).teamDecides, true, 'team-decides customer is flagged');
+  assert.equal(items.find((item) => item.matchId === ownRole).teamDecides, false, 'a customer who decides is not flagged');
+
+  const page = await readFile(new URL('../dist/staff-apply-queue.js', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../dist/staff.html', import.meta.url), 'utf8');
+  const entry = await readFile(new URL('../dist/staff.js', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../dist/staff-premium.css', import.meta.url), 'utf8');
+  assert.match(html, /href="#apply-queue"[^>]*>[\s\S]*?Apply queue/, 'the Apply queue tab');
+  assert.match(html, /id="apply-queue"/, 'the Apply queue view');
+  assert.match(entry, /import '\/staff-apply-queue\.js'/, 'staff.js loads the view');
+  assert.match(css, /\.s-count\.is-red/, 'red count style');
+  assert.doesNotThrow(() => new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(page)));
+  assert.match(page, /import \{ cvView \} from '\/staff-cv-view\.js'/, 'CVs open through cvView');
+  assert.match(page, /\/api\/staff\/apply-queue/, 'reads the queue');
+  for (const verb of ['take', 'release', 'open', 'move', 'decide']) assert.match(page, new RegExp("act\\(item, '" + verb + "'"), 'calls ' + verb);
+  for (const label of ['Approve', 'Decline', 'Take', 'Open portal', 'Mark needs a person', 'Ask the customer', 'Mark applied', 'Close']) assert.ok(page.includes("'" + label + "'"), 'button ' + label);
+  assert.match(page, /rel[:=]\s*'noopener/, 'the portal opens with rel=noopener');
+  assert.match(page, /target: '_blank'/, 'the portal opens in a new tab');
+  assert.match(page, /customerNote/, 'Ask the customer sends customerNote');
+  assert.match(page, /askCustomer: true/, 'Ask the customer asks the server to email');
+  assert.doesNotMatch(page, /\bnote: customer/, 'the internal note is not the customer note');
+  assert.match(page, /item\.blocked/, 'blocked customers get no buttons');
+  assert.match(page, /item\.teamDecides/, 'Approve and Decline only for team-decides customers');
+  for (const reason of ['captcha', 'sign-in', 'account', 'code', 'unreadable']) assert.match(page, new RegExp("[ {,]'?" + reason + "'?: '"), 'reason ' + reason);
+  assert.doesNotMatch(page, /placeholder/, 'form boxes carry a label only');
+  assert.match(page, /confirmation/, 'Mark applied sends proof');
+  assert.match(page, /screenSeen/, 'Mark applied can tick the confirmation screen');
+  assert.match(page, /#apply-queue\?match=/, 'the owner email link (#apply-queue?match=) opens that role');
+}
+
 console.log('Apply Desk autopilot checks passed.');

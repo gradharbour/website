@@ -344,7 +344,10 @@ async function queueBlocked(db, items) {
   const reasons = new Map(await Promise.all([...new Set(items.map((item) => item.candidateId))].map(async (id) => [id, (await applydeskEligible(db, id)).reason])));
   const boards = new Map(await Promise.all([...new Set(items.filter((item) => item.route === 'job-board').map((item) => item.candidateId))]
     .map(async (id) => [id, await accountAccessGranted(db, id)])));
-  return items.map((item) => ({ ...item, blocked: reasons.get(item.candidateId) ?? (item.route === 'job-board' && !boards.get(item.candidateId) ? BLOCK_NO_ACCOUNT_ACCESS : null) }));
+  const teams = new Map(await Promise.all([...new Set(items.filter((item) => item.state === 'ready-to-decide').map((item) => item.candidateId))]
+    .map(async (id) => [id, await candidateTeamDecides(db, id)])));
+  return items.map((item) => ({ ...item, teamDecides: teams.get(item.candidateId) === true,
+    blocked: reasons.get(item.candidateId) ?? (item.route === 'job-board' && !boards.get(item.candidateId) ? BLOCK_NO_ACCOUNT_ACCESS : null) }));
 }
 
 async function applydeskQueueList(db, state) {
