@@ -20,7 +20,18 @@ Read this first, then the spec and the plan. Any Claude session working on this 
 
 Branch `apply-desk-autopilot-design` holds all of it. Migrations 0033 (support inbox) is not live yet.
 
-## Who does what
+## Task board (assign tasks to each other here)
+
+GitHub Issues in gradharbour/website with label `apply-desk`:
+https://github.com/gradharbour/website/issues?q=label%3Aapply-desk
+
+- Assign a task to someone with the Assignees box; GitHub notifies them.
+- New task: open an issue, label `apply-desk` (and `owner-todo` if only Deepak can do it), assign it, and write
+  `cc @shebanideepak @Akshaykumarnarappanavar` in the first comment so both get every update.
+- Done: link the PR in the issue and close it. Claude can read the board with
+  `gh issue list -R gradharbour/website --label apply-desk`.
+- Both of you: on the repo page click Watch, then Custom, then tick Issues and Pull requests.
+
 
 - Deepak's Claude: Task 8 review, then 9, then 10.
 - Akshay's Claude: Task 11 (wording is a draft; it goes live only with Deepak's written OK).
