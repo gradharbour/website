@@ -18,6 +18,7 @@ class Statement {
   }
   first() { return sql.prepare(this.query).get(...this.args) || null; }
   all() {
+    if (this.args.length > 100) throw new Error('too many SQL variables (D1 allows 100 bound parameters)');
     const prepared = sql.prepare(this.query);
     if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
     return { success: true, results: [], meta: prepared.run(...this.args) };
@@ -2112,6 +2113,17 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.equal((await call('/api/staff/candidates/c-facts/autopilot', { headers: owner })).autopilot.lastRun, null);
   sql.prepare("INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, built, avg_ats) VALUES ('run-old', 'c-facts', 'a', ?, '2026-01-01T00:00:00.000Z', 9, 9, 50), ('run-new', 'c-facts', 'a', ?, ?, 7, 5, 88)").run(at, at, at);
   assert.deepEqual((await call('/api/staff/candidates/c-facts/autopilot', { headers: owner })).autopilot.lastRun, { finishedAt: at, found: 7, built: 5, avgAts: 88 });
+}
+
+// Review fix: D1 allows 100 bound parameters per query; the list with more than 100 customers must still work.
+{
+  for (let i = 0; i < 150; i++) customer('c-wide' + i, { cv: false, mode: null, service: false });
+  const list = (await call('/api/staff/progress', { headers: owner })).customers;
+  assert.ok(list.filter((item) => item.id.startsWith('c-wide')).length >= 100, 'more than 100 customers listed');
+  assert.ok(list.filter((item) => item.id.startsWith('c-wide')).every((item) => item.autopilotState), 'every row has a state');
+  // The customer file script is plain UTF-8 (a stray Latin-1 byte shows as a replacement character).
+  const bytes = await readFile(new URL('../dist/staff-customers.js', import.meta.url));
+  assert.doesNotThrow(() => new TextDecoder('utf-8', { fatal: true }).decode(bytes), 'dist/staff-customers.js is valid UTF-8');
 }
 
 console.log('Apply Desk autopilot checks passed.');

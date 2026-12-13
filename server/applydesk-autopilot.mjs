@@ -140,12 +140,16 @@ function autopilotAssess({ row, cv, permission, deletion, liveApply }) {
 async function autopilotStatesFor(db, rows) {
   const ids = rows.map((row) => row.id);
   if (!ids.length) return new Map();
-  const marks = ids.map(() => '?').join(',');
+  // D1 allows 100 bound parameters per query, so ask for at most 90 customers at a time.
+  const chunks = [];
+  for (let at = 0; at < ids.length; at += 90) chunks.push(ids.slice(at, at + 90));
+  const fetchAll = async (select) => (await Promise.all(chunks.map((part) =>
+    all(stmt(db, `${select} WHERE candidate_id IN (${part.map(() => '?').join(',')})`, ...part))))).flat();
   const [autos, cvs, permissions, deletions] = await Promise.all([
-    all(stmt(db, `SELECT candidate_id, running, started_at, version, daily_cap FROM applydesk_autopilot WHERE candidate_id IN (${marks})`, ...ids)),
-    all(stmt(db, `SELECT candidate_id FROM candidate_cvs WHERE candidate_id IN (${marks})`, ...ids)),
-    all(stmt(db, `SELECT candidate_id, mode, profile_json FROM application_permissions WHERE candidate_id IN (${marks})`, ...ids)),
-    all(stmt(db, `SELECT candidate_id FROM service_deletion_requests WHERE candidate_id IN (${marks})`, ...ids)),
+    fetchAll('SELECT candidate_id, running, started_at, version, daily_cap FROM applydesk_autopilot'),
+    fetchAll('SELECT candidate_id FROM candidate_cvs'),
+    fetchAll('SELECT candidate_id, mode, profile_json FROM application_permissions'),
+    fetchAll('SELECT candidate_id FROM service_deletion_requests'),
   ]);
   const by = (list) => new Map(list.map((item) => [item.candidate_id, item]));
   const [autoBy, cvBy, permissionBy, deletionBy] = [by(autos), by(cvs), by(permissions), by(deletions)];

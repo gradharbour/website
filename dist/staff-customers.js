@@ -635,9 +635,9 @@ function autopilotPanel() {
   return card2('Apply Desk',
     el('div', { class: 'cd-auto' }, autoChip(auto), start, can ? null : el('small', { class: 'cd-auto-why', text: auto.missing.join(' ') })),
     el('ul', { class: 'cd-ws-facts' },
-      fact('Last run', run ? dateLabel(run.finishedAt) + ' · found ' + (run.found ?? 0) + ' · built ' + (run.built ?? 0) + (run.avgAts == null ? '' : ' · average ATS ' + run.avgAts) : 'No run yet'),
-      fact('Applied this week', goal ? row.appliedThisWeek + ' of ' + goal : row.appliedThisWeek + ' · no goal set'),
-      fact('Email tracking', auto.mailbox ? 'On' : auto.mailboxReconnect ? 'Off · mailbox needs reconnecting' : 'Off', auto.mailboxReconnect ? 'warn' : ''),
+      fact('Last run', run ? dateLabel(run.finishedAt) + ' Â· found ' + (run.found ?? 0) + ' Â· built ' + (run.built ?? 0) + (run.avgAts == null ? '' : ' Â· average ATS ' + run.avgAts) : 'No run yet'),
+      fact('Applied this week', goal ? row.appliedThisWeek + ' of ' + goal : row.appliedThisWeek + ' Â· no goal set'),
+      fact('Email tracking', auto.mailbox ? 'On' : auto.mailboxReconnect ? 'Off Â· mailbox needs reconnecting' : 'Off', auto.mailboxReconnect ? 'warn' : ''),
       fact('Daily cap', capForm),
       fact('Standing OK', standing)),
     note);
