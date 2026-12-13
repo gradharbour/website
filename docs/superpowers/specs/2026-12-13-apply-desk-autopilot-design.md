@@ -190,7 +190,7 @@ Apply queue for different customers at the same time. Data never crosses between
 The website already reads replies from a customer's connected application Gmail (`server/job-messages.mjs`,
 `jobReadReplies`): verified employer mail in tracked threads is classified and recorded, uncertain mail goes to
 Operations. Today it only runs inside the server engine's processing call. The plan: call it on its own schedule
-(every 2 hours, from the existing cron, no new secret) for customers with a connected mailbox, and alert the customer
+(every 60 minutes, as in Deepak's own process, from the existing 5-minute tick, no new secret) for customers with a connected mailbox, and alert the customer
 and the team on interview and information-request replies. Customers without a connected mailbox get no email
 tracking; the button state says so.
 

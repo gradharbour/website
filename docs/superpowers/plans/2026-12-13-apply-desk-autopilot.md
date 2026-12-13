@@ -191,14 +191,14 @@ Python 3 + pytest in `apply-desk/`.
   `server/applydesk-autopilot.mjs`; Test: `server/check-applydesk-autopilot.mjs`
 
 **Interfaces:**
-- Produces: `applydeskMailTick(env, at)`: runs at most every 2 h (key `applydesk_mail_at` in `automation_state`),
+- Produces: `applydeskMailTick(env, at)`: runs at most every 60 min (key `applydesk_mail_at` in `automation_state`; Deepak's process checks mail every 30-60 min),
   calls `jobReadReplies(env, email)` for each running customer with `mailbox: true`, and also matches Apply Desk
   applications (by employer domain + thread) — recorded through `addApplicationUpdate` with `source:'email'`.
   Interview and information-request replies move the queue row to Reply and create a task due in 4 h.
 - Produces: follow-up: an application 7 days old with no update → one task "Follow up: <company>" (dedupe key
   `applydesk-follow:<applicationId>`).
 
-- [ ] **Step 1: Failing checks**: `mail tick runs once per 2 h`, `no mailbox → skipped, no error` (Review Focus 5),
+- [ ] **Step 1: Failing checks**: `mail tick runs once per 60 min`, `no mailbox → skipped, no error` (Review Focus 5),
   `interview reply → Reply + task`, `follow-up once at 7 days`.
 - [ ] **Step 2–4:** run, implement, run.
 - [ ] **Step 5: Commit** `feat(applydesk): email tracking and follow-up`.
@@ -279,6 +279,25 @@ ported in Task 10; this task is only the glue around them.)
   25 keywords 95%+, ATS Hound 85%+ aim 90+, 2 pages, max 3 tries).
 - Create: `apply-desk/AUTOPILOT.md` (the routine prompt).
 - Test: `apply-desk/tests/test_agents.py`
+
+**Deepak's process, per customer (sent 13 Dec 2026 from his job-apply session; his own facts become the customer's):**
+1. Search: Indeed, LinkedIn last 7 days, Greenhouse/Ashby/Lever boards, career sites. Skip roles in a language the
+   customer lacks, roles closed to the customer's permission (from their form, e.g. citizen-only), too senior,
+   closed postings, and duplicates already on their dashboard.
+2. Read the advert: must-haves, years, location, salary, apply route; flag sign-in/account/CAPTCHA/code steps.
+   Confirm the posting is still open before writing a CV.
+3. CV: prompt v5, true facts only, real job titles plus a short role-fit label in brackets, current employer as in
+   the record, black text, plain words, X-Y-Z bullets, 2-3 projects from the customer's pool, max 2 pages, never a
+   visa or permission line.
+4. Humanise. 5. Score: ATS Hound minimum 85, aim 90+, only add keywords that are true.
+6. Decide: team (standing OK) or customer.
+7. Apply on the employer's own site in Chrome (apply-assistant with a team member): always fill Education; standard
+   answers from the customer's answers.md; tick required consents, leave marketing opt-ins unticked; 220-300 word
+   tailored cover letter if there is a field; any sign-in/account/CAPTCHA/code goes to Needs a person; never send emails.
+8. Log: after the thank-you page, Mark applied (follow-up +7 days set automatically), close the tab.
+9. Monitor: the customer's application mailbox every 60 min; interview, assessment and information-request replies
+   notify the team; rejections and confirmations are recorded only.
+Outreach (referral asks, recruiter emails) is not part of the autopilot.
 
 **Port rules (each agent file):**
 - Takes one customer folder path as its input; reads facts only from that folder's `record.md`, never from any other
