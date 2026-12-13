@@ -2126,4 +2126,13 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.doesNotThrow(() => new TextDecoder('utf-8', { fatal: true }).decode(bytes), 'dist/staff-customers.js is valid UTF-8');
 }
 
+// Review fix r1: a running customer can always be paused, even when a blocker (missing CV, no consent, service ended) wins the state.
+{
+  const source = await readFile(new URL('../dist/staff-customers.js', import.meta.url), 'utf8');
+  assert.match(source, /const autoButton = \(auto\) =>/, 'one shared button rule');
+  assert.match(source, /auto\.running\s*\?\s*\{ action: 'pause'/, 'pause is chosen from auto.running, not the state word');
+  assert.doesNotMatch(source, /auto\.state === 'running'/, 'the state word never decides pause');
+  assert.match(source, /auto\.running \|\| auto\.state === 'service-ended'/, 'the control also shows for running or ended-service customers');
+}
+
 console.log('Apply Desk autopilot checks passed.');

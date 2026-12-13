@@ -298,6 +298,14 @@ async function autopilotAct(row, version, data, tell) {
   }
 }
 
+// A running customer can always be paused, even when a blocker (missing CV, no consent, service ended) wins the state word.
+const autoButton = (auto) => {
+  const step = auto.running ? { action: 'pause', label: 'Pause Apply Desk' } : { action: 'start', label: 'Start Apply Desk' };
+  const can = auto.running || ['ready', 'paused'].includes(auto.state);
+  return { ...step, can };
+};
+const autoShown = (row) => { const auto = row.autopilotState || {}; return !row.team && (paying(row) || auto.running || auto.state === 'service-ended'); };
+
 function autopilotControl(row) {
   const auto = row.autopilotState;
   const box = el('div', { class: 'cd-auto' });
@@ -305,9 +313,7 @@ function autopilotControl(row) {
   const note = el('small', { class: 'cd-auto-note', role: 'status', 'aria-live': 'polite' });
   const say2 = (text, error = false) => { note.textContent = text; note.toggleAttribute('data-error', error); };
   const who = nameOf(row);
-  const can = auto.state === 'ready' || auto.state === 'paused' || auto.state === 'running';
-  const action = auto.state === 'running' ? 'pause' : 'start';
-  const label = action === 'pause' ? 'Pause Apply Desk' : 'Start Apply Desk';
+  const { can, action, label } = autoButton(auto);
   const button = el('button', { type: 'button', class: 'button ' + (action === 'pause' ? 'secondary' : 'primary') + ' compact', text: label, 'aria-label': label + ' for ' + who,
     disabled: can ? null : true, title: can ? null : auto.missing.join(' ') });
   button.addEventListener('click', async () => {
@@ -357,7 +363,7 @@ function card(row) {
       el('a', { class: 'button secondary compact', href: person(row.id, 'weekly'), target: '_blank', rel: 'noopener',
         text: 'Weekly summary', 'aria-label': 'Open the weekly summary for ' + nameOf(row) }),
       linkedinControl(row)),
-    paying(row) && !row.team ? autopilotControl(row) : null);
+    autoShown(row) ? autopilotControl(row) : null);
   item.addEventListener('click', (event) => { if (!isControl(event.target)) openWorkspace(row, 'overview'); });
   return item;
 }
@@ -585,7 +591,7 @@ function overviewTab() {
         ? el('ul', { class: 'cd-needs' }, row.behind.map((text) => el('li', { text })))
         : el('p', { class: 'cd-ws-sub', text: row.team ? 'Team account: nothing is tracked.' : paying(row) ? 'Nothing is waiting on the team.' : 'No paid service yet. Give one under Plan & access.' }),
       paying(row) ? null : el('button', { type: 'button', class: 'button secondary compact', text: 'Go to Plan & access', onclick: () => setTab('plan') }))),
-    paying(row) && !row.team ? autopilotPanel() : null,
+    autoShown(row) ? autopilotPanel() : null,
     card2('Details', el('ul', { class: 'cd-ws-facts' },
       fact('Permission (self-declared)', p?.end ? (p.type || 'Permission') + ' · ends ' + dateLabel(p.end) + ' · ' + plural(p.daysLeft, 'day') + ' left' : 'Not given', p?.daysLeft !== null && p?.daysLeft <= 60 ? 'warn' : ''),
       fact('Next 1-on-1 session', next ? dateLabel(next.startsAt) : 'None booked'),
@@ -612,10 +618,10 @@ function autopilotPanel() {
     if (saved) { ws.autopilot = saved; reload(); paintBody(); } else { try { ws.autopilot = (await api(person(row.id, 'autopilot'))).autopilot; } catch { /* keeps the old panel */ } }
   };
   const run = auto.lastRun;
-  const can = ['ready', 'paused', 'running'].includes(auto.state);
+  const { can, action: nextAction, label: nextLabel } = autoButton(auto);
   const goal = row.weeklyGoal || 0;
-  const start = el('button', { type: 'button', class: 'button ' + (auto.state === 'running' ? 'secondary' : 'primary') + ' compact', text: auto.state === 'running' ? 'Pause Apply Desk' : 'Start Apply Desk',
-    disabled: can ? null : true, onclick: () => act({ action: auto.state === 'running' ? 'pause' : 'start' }) });
+  const start = el('button', { type: 'button', class: 'button ' + (nextAction === 'pause' ? 'secondary' : 'primary') + ' compact', text: nextLabel,
+    disabled: can ? null : true, onclick: () => act({ action: nextAction }) });
   const capInput = el('input', { type: 'number', min: '1', max: '20', step: '1', inputmode: 'numeric', name: 'dailyCap', value: String(auto.dailyCap) });
   const capForm = el('form', { class: 'cd-auto-form', onsubmit: (event) => { event.preventDefault(); act({ action: 'cap', dailyCap: Number(capInput.value) }); } },
     el('label', {}, 'Daily cap', capInput), el('button', { type: 'submit', class: 'button secondary compact', text: 'Save cap' }));
