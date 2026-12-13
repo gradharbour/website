@@ -315,4 +315,27 @@ const shown = Object.fromEntries((await call('/api/staff/candidates/c-riya', { h
 assert.deepEqual([shown['Phone'], shown['Visa or residence status'], shown['Notice period'], shown['Expected salary (EUR per year)'], shown['Highest education'],
   shown['Languages and level'], shown['Willing to relocate']], ['+353 85 000 0000', 'Stamp 1G', '2 weeks', '€42,000', 'Master\'s degree', 'English (native)', 'No']);
 assert.equal(shown['Diversity questions'], undefined, 'the default answer is not listed');
+
+// ---------- 10. Review fixes: staff setup keeps the customer's answers; closing a job-board role needs no consent; stale expiry ignored ----------
+const STAFF_SETUP = '/api/staff/candidates/c-riya/application-service';
+const staffBase = { channel: 'whatsapp-call', note: '', ...base, mail: 'each' };
+await call(STAFF_SETUP, { method: 'PUT', headers: admin, data: { mode: 'draft', previous: '', ...staffBase } });
+const keptDraft = JSON.parse(sql.prepare('SELECT profile_json FROM onboarding_drafts WHERE candidate_id = ?').get('c-riya').profile_json);
+assert.deepEqual([keptDraft.phone, keptDraft.visaType, keptDraft.visaExpiry, keptDraft.expectedPay], ['+353 85 000 0000', 'stamp-1g', day(200), 42000], 'staff draft keeps the answers');
+const jobWanted = stored('c-riya').jobWantedAt;
+await call(STAFF_SETUP, { method: 'PUT', headers: admin, data: { mode: 'active', revision: revision('c-riya'), cvId: 'cv-c-riya', consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true, ...staffBase } });
+const keptActive = stored('c-riya');
+assert.deepEqual([keptActive.phone, keptActive.visaType, keptActive.visaExpiry, keptActive.educationYear, keptActive.languages.length], ['+353 85 000 0000', 'stamp-1g', day(200), 2026, 1], 'staff turn-on keeps the answers');
+assert.ok(jobWanted);
+// Consent withdrawn: staff can still close or hand back a job-board role (only take and applied need it).
+const stuck = boardRole('c-gate');
+sql.prepare("UPDATE applydesk_queue SET state = 'needs-person', reason = 'sign-in' WHERE match_id = ?").run(stuck);
+sql.prepare("UPDATE applydesk_queue SET route = 'job-board' WHERE match_id = ?").run(stuck);
+await call('/api/staff/apply-queue/' + stuck + '/move', { method: 'POST', headers: admin, data: { to: 'applied' } }, 409);
+await call('/api/staff/apply-queue/' + stuck + '/move', { method: 'POST', headers: owner, data: { to: 'closed' } });
+assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(stuck).state, 'closed', 'closed without consent');
+// A stale permission date is not kept for Stamp 4 / EU.
+const staleOne = customer('c-stale');
+await save('c-stale', { visaType: 'stamp-4', visaExpiry: day(-30) });
+assert.equal(stored('c-stale').visaExpiry, '', 'expiry ignored for stamp 4');
 console.log('application answers ok');

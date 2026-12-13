@@ -370,8 +370,8 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
       if (to !== 'applied' || row.taken_by !== user.email || !holds(row)) fail(409, gate.reason);
       afterBlock = gate.reason;
     }
-    // Not even a role already worked on may be recorded as applied on a job board without the customer's consent.
-    if (row.route === 'job-board' && !(await accountAccessGranted(db, row.candidate_id))) fail(409, BLOCK_NO_ACCOUNT_ACCESS);
+    // Recording a job-board role as applied needs the customer's consent; closing it or handing it back does not.
+    if (to === 'applied' && row.route === 'job-board' && !(await accountAccessGranted(db, row.candidate_id))) fail(409, BLOCK_NO_ACCOUNT_ACCESS);
   }
   moveRefusal(row, to, user);
   const at = now();

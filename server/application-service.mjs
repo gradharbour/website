@@ -40,7 +40,8 @@ function serviceAnswersProfile(data, draft, minimumPay) {
   const digits = phone.replace(/\D/g, '').length;
   if (phone && (!/^\+?[\d\s().-]+$/.test(phone) || digits < 7 || digits > 20)) fail(422, 'Enter a phone number with 7 to 20 digits.');
   const visaType = serviceChoice(data.visaType, SERVICE_VISA_TYPES, 'Visa or residence status');
-  const visaExpiry = serviceDate(data.visaExpiry, 'Permission valid until');
+  // Stamp 4 and EU/EEA/UK have no end date: a leftover date from an earlier choice is dropped.
+  const visaExpiry = SERVICE_VISA_NO_EXPIRY.includes(visaType) ? '' : serviceDate(data.visaExpiry, 'Permission valid until');
   if (!draft && visaType && !SERVICE_VISA_NO_EXPIRY.includes(visaType) && !visaExpiry) fail(422, 'Enter the date your permission is valid until.');
   const expectedPay = serviceWhole(data.expectedPay, 'Expected salary', 1, 10000000);
   if (expectedPay !== null && minimumPay !== null && expectedPay < minimumPay) fail(422, 'Expected salary cannot be lower than your minimum salary.');
@@ -72,6 +73,18 @@ function serviceAnswersMissing(profile) {
   for (const [key, label] of [['noticePeriod', 'Notice period'], ['expectedPay', 'Expected salary'], ['educationLevel', 'Highest education'], ['educationSubject', 'Subject'],
     ['educationSchool', 'College or university'], ['educationYear', 'Year finished']]) if (blank(key)) gaps.push(label);
   return gaps;
+}
+
+// A save that omits the application answers (the staff set-up form) keeps what the customer already saved: omitted keys come from the previous profile.
+const SERVICE_ANSWER_KEYS = ['phone', 'city', 'visaType', 'visaExpiry', 'noticePeriod', 'startDate', 'expectedPay', 'currentTitle', 'currentEmployer', 'educationLevel',
+  'educationSubject', 'educationSchool', 'educationYear', 'languages', 'relocate', 'drivingLicence', 'portfolio', 'diversity'];
+function serviceKeepAnswers(data, ...previous) {
+  const rows = previous.filter(Boolean).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+  let kept = {};
+  for (const row of rows) { try { kept = { ...JSON.parse(row.profile_json || '{}'), ...kept }; } catch { /* ignore */ } }
+  const merged = { ...data };
+  for (const key of SERVICE_ANSWER_KEYS) if (data[key] === undefined && kept[key] !== undefined) merged[key] = kept[key];
+  return merged;
 }
 
 function serviceProfile(data,draft=false) {
