@@ -14,6 +14,7 @@
 <script type="module" src="/staff-file.js"></script>
 <script type="module" src="staff-customers.js"></script>
 <script type="module" src="staff-setup.js"></script>
+<script type="module" src="staff-whatsapp.js"></script>
 <script type="module" src="staff-command.js"></script>
 <script type="module" src="/staff-views.js"></script>
 <script type="module" src="/dash-premium.js"></script>
@@ -57,6 +58,7 @@
     <a href="#messages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5h4.5l1.5 2.5h5l1.5-2.5h4.5"/><path d="M5.5 5h13l2 8.5V19a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-5.5z"/></svg><span class="s-tab-name">Messages</span></a>
     <a href="#tasks" data-need="tasks" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg><span class="s-tab-name">Tasks</span></a>
     <a href="#workflow" data-need="workflow" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="6" r="2.5"/><circle cx="18.5" cy="12" r="2.5"/><circle cx="5.5" cy="18" r="2.5"/><path d="M8 6h3.5a3 3 0 0 1 3 3v.5M8 18h3.5a3 3 0 0 0 3-3v-.5M14.5 12H16"/></svg><span class="s-tab-name">Workflow</span></a>
+    <a href="#whatsapp" data-need="bookings" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 19.5l1.2-3.6A8 8 0 1 1 8.3 18.4z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5"/></svg><span class="s-tab-name">WhatsApp</span></a>
     <a href="#growth" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3.5 16.5 5.5-5.5 4 4 7.5-7.5"/><path d="M15 7.5h5.5V13"/></svg><span class="s-tab-name">Growth</span></a>
     <a href="#team" data-need="audit" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5"/><path d="M3 19.5c.6-3.4 3-5.5 6-5.5s5.4 2.1 6 5.5"/><path d="M15.5 5.2a3.5 3.5 0 0 1 0 6.6M21 19.5c-.4-2.6-1.8-4.4-3.8-5.2"/></svg><span class="s-tab-name">Team</span></a>
     <a href="#settings" data-need="settings" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span class="s-tab-name">Settings</span></a>
@@ -328,6 +330,46 @@
   <div class="gh-table-scroll"><table class="gh-founder-table">
     <thead><tr><th scope="col">Entry</th><th scope="col">Kind</th><th scope="col">State</th><th scope="col">To fix</th><th scope="col">Updated</th></tr></thead>
     <tbody id="kb-rows" data-compact="8"></tbody></table></div>
+</section>
+</div>
+<div class="s-view" id="whatsapp" data-need="bookings" hidden>
+<section class="portal-panel" id="wa-inbox">
+  <h2>WhatsApp</h2><p>Chats with the company number. The assistant answers from the knowledge library and hands a chat to the team when a person is needed.</p>
+  <div class="crm-row"><button class="button secondary" id="wa-refresh" type="button">Refresh</button>
+    <div class="crm-seg" id="wa-filter" role="group" aria-label="Show chats"><button type="button" data-filter="open" aria-pressed="true">Need the team</button><button type="button" data-filter="mine" aria-pressed="false">Mine</button><button type="button" data-filter="all" aria-pressed="false">All</button></div></div>
+  <p id="wa-counts" class="crm-counts" aria-live="polite"></p>
+  <p id="wa-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <ul id="wa-chats" class="portal-list wa-chats" data-compact="8"></ul>
+  <p id="wa-empty" class="crm-counts" hidden></p>
+</section>
+<section class="portal-panel" id="wa-number-panel">
+  <h2>Number and assistant</h2>
+  <p class="wa-number-line"><strong id="wa-number"></strong> <a id="wa-number-link" class="button secondary compact" target="_blank" rel="noopener noreferrer" hidden>Open chat</a></p>
+  <p id="wa-number-source" class="crm-counts"></p>
+  <p id="wa-status" class="wa-status"></p>
+  <p id="wa-handoff-list" class="crm-counts"></p>
+  <p id="wa-settings-locked" class="crm-counts" hidden>Only owners can change the number and the assistant.</p>
+  <details class="wa-settings" id="wa-settings" hidden><summary>Change the number or the assistant</summary>
+    <form id="wa-settings-form" novalidate>
+      <label>WhatsApp number<input name="number" type="tel" autocomplete="off" inputmode="tel"></label>
+      <p class="crm-counts">With the country code. Leave it empty to use the hosting number. The website footer, Contact page and booking page change at once.</p>
+      <label class="wa-tick"><input type="checkbox" name="bot"> Automatic assistant answers from the knowledge library</label>
+      <label class="wa-tick"><input type="checkbox" name="ai"> AI answers when no words match (still only from the library)</label>
+      <p id="wa-ai-note" class="crm-counts" hidden>AI answers need an Anthropic key on the host (docs/WHATSAPP.md).</p>
+      <fieldset class="wa-people"><legend>Handoff alerts go to</legend><div id="wa-handoff-people"></div></fieldset>
+      <button class="button" type="submit">Save</button>
+      <p id="wa-settings-feedback" class="portal-feedback" role="status" hidden></p>
+    </form>
+  </details>
+</section>
+<section class="portal-panel" id="wa-replies-panel">
+  <h2>Replies and questions</h2><p>What the assistant can answer. Edit them in Workflow, Knowledge library: tick "WhatsApp replies", add the words people use, then publish. "Hand to a person" sends that question to the team.</p>
+  <p><a class="button secondary compact" href="#workflow">Open the knowledge library</a></p>
+  <ul id="wa-replies" class="portal-list wa-chats" data-compact="6"></ul>
+  <p id="wa-replies-empty" class="crm-counts" hidden>No library entries are on WhatsApp replies yet, so every chat goes to the team.</p>
+  <h3>WhatsApp reply templates</h3>
+  <ul id="wa-templates" class="portal-list wa-chats" data-compact="4"></ul>
+  <p id="wa-templates-empty" class="crm-counts" hidden>No WhatsApp templates. Add them in Settings, Reply templates.</p>
 </section>
 </div>
 <div class="s-view" id="growth" data-need="ops" hidden>

@@ -17,6 +17,7 @@ const AUTOMATION_EVENTS = Object.freeze({
   'application.sent': { step: 'applications', fields: [], label: 'Application sent' },
   'reply.received': { step: 'replies', fields: [], label: 'Employer reply received' },
   'support.created': { step: 'support', fields: [], label: 'New support question' },
+  'whatsapp.handoff': { step: 'enquiries', fields: ['reason'], label: 'WhatsApp chat needs a person' },
   'mail.failed': { step: 'mail', fields: [], label: 'Email failed for good' },
   'knowledge.published': { step: 'knowledge', fields: [], label: 'Library entry published' },
   'step.stuck': { step: '*', fields: [], label: 'Step turned red' },
@@ -260,6 +261,9 @@ const AUTOMATION_SOURCES = {
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
   'support.created': [['support_messages'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM support_messages
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
+  // A WhatsApp chat handed to the team (whatsapp.mjs). A chat handed over again later is a new event.
+  'whatsapp.handoff': [['wa_chats'], `SELECT id || '@' || handoff_at AS id, handoff_at AS ts, NULL AS candidate, handoff_reason AS reason FROM wa_chats
+    WHERE handoff_at >= ?1 ORDER BY handoff_at, id LIMIT 100`],
   // Final failures only: a job still being retried has no done_at.
   'mail.failed': [['crm_jobs'], `SELECT id, done_at AS ts, NULL AS candidate, topic FROM crm_jobs
     WHERE done_at >= ?1 AND error IS NOT NULL ORDER BY done_at, id LIMIT 100`],

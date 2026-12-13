@@ -55,8 +55,10 @@ async function api(request, env, url) {
   const { pathname } = url;
   await securityRateLimit(request, env, pathname);
   if (pathname === SECURITY_REPORT_PATH) return securityReport(request);
+  // Meta's Cloud API posts WhatsApp messages here, signed with WHATSAPP_APP_SECRET (whatsapp.mjs); it sends no Origin.
+  if (pathname === '/api/whatsapp/webhook') return whatsappWebhook(request, env, url);
   if (!['GET', 'HEAD'].includes(request.method)) checkOrigin(request);
-  if (pathname === '/api/site-info' && request.method === 'GET') return json(siteSettings(env));
+  if (pathname === '/api/site-info' && request.method === 'GET') return json(await publicSiteInfo(env));
   // Which GitHub commit this copy of the site was built from (server/build.mjs writes SITE_BUILD; docs/RELEASE.md).
   if (pathname === '/api/version' && request.method === 'GET') return json(typeof SITE_BUILD === 'object' ? SITE_BUILD : { commit: null, dirty: null });
   if (['/api/booking-mail/claim','/api/booking-mail/sent','/api/booking-mail/pilot-claim','/api/booking-mail/pilot-sent'].includes(pathname)) return bookingMailRoute(request,env,url);
@@ -282,7 +284,8 @@ export function createWorker(assets) {
   };
   return {
     // Every answer, redirects and errors included, leaves through securityHeaders (security.mjs).
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
+      if (ctx) WA_CONTEXT.set(request, ctx);
       let response;
       try {
         response = await site.answer(request, env, new URL(request.url));

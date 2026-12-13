@@ -58,6 +58,7 @@ jobs:
           node server/check-apply-desk-data.mjs
           node server/check-customer-setup.mjs
           node server/check-crm-records.mjs
+          node server/check-whatsapp.mjs
 
   apply-desk:
     runs-on: ubuntu-latest
