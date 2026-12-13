@@ -33,7 +33,11 @@ async function candidateRoute(request, env, url, user) {
   const cv = pathname.match(/^\/api\/cv\/([^/]+)$/);
   if (cv && method === 'GET') return downloadCv(env, user.id, decodePath(cv[1]));
   if (cv && method === 'DELETE') return deleteCv(env, user.id, decodePath(cv[1]));
-  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id), teamDecides: await candidateTeamDecides(DB, user.id) });
+  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id), teamDecides: await candidateTeamDecides(DB, user.id), teamConfirmPending: await candidateTeamConfirmPending(DB, user.id) });
+  if (pathname === '/api/me/applydesk/confirm-team') {
+    if (method !== 'POST') fail(405, 'Use POST to confirm.');
+    return applydeskConfirmTeam(DB, user, isRetiredOperator(env, user.email));
+  }
   const decision = pathname.match(/^\/api\/matches\/([^/]+)\/decision$/);
   if (decision && method === 'POST') return decideMatch(request, DB, user, decodePath(decision[1]), isRetiredOperator(env, user.email));
   if (pathname === '/api/applications' && method === 'GET') return applicationPage(DB, user.id, url.searchParams);

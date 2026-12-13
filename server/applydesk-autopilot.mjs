@@ -16,14 +16,87 @@
 // customer and puts a notice on their dashboard; applydeskReminders (run by the 5-minute automations tick) sends the time-limit reminders.
 // team-on is the customer's standing OK that the team approves or declines roles for them (consent gradharbour-team-decides-v1).
 // version is the row's version as last read (0 when the customer has no row yet); a stale version is refused.
+// The team decides roles only with all four: team_decides, the recorded OK (team_consent_at), the customer's own confirmation on their
+// dashboard (team_confirmed_at, POST /api/me/applydesk/confirm-team) and the public wording being live (settings teamDecidesLive).
+// Every staff action (take, move, decide, Start) first asks applydeskEligible; the system and agents are not gated.
 const AUTOPILOT_STALE = 'Someone else changed Apply Desk for this customer. Reload to see it.';
 const AUTOPILOT_DEFAULT_CAP = 8;
 const TEAM_CONSENT = 'gradharbour-team-decides-v1';
 const TEAM_CHANNELS = ['form', 'email', 'call'];
 const SETTINGS_STALE = 'Someone else changed the Apply Desk settings. Reload to see them.';
 
+// The effective state: the OK is recorded, the customer confirmed it and the wording is live.
 async function candidateTeamDecides(db, candidateId) {
-  return Boolean(await stmt(db, 'SELECT 1 AS yes FROM applydesk_autopilot WHERE candidate_id = ? AND team_decides = 1 AND team_consent_at IS NOT NULL', candidateId).first());
+  if (!(await applydeskSettings(db)).teamDecidesLive) return false;
+  return Boolean(await stmt(db, 'SELECT 1 AS yes FROM applydesk_autopilot WHERE candidate_id = ? AND team_decides = 1 AND team_consent_at IS NOT NULL AND team_confirmed_at IS NOT NULL', candidateId).first());
+}
+
+// The team has recorded the standing OK and the customer has not confirmed it yet (the dashboard shows a Confirm card).
+async function candidateTeamConfirmPending(db, candidateId) {
+  return Boolean(await stmt(db, 'SELECT 1 AS yes FROM applydesk_autopilot WHERE candidate_id = ? AND team_decides = 1 AND team_consent_at IS NOT NULL AND team_confirmed_at IS NULL', candidateId).first());
+}
+
+// The customer's one click: confirms the standing OK the team recorded. Idempotent; audited in the same batch.
+async function applydeskConfirmTeam(db, user, retired) {
+  if (retired) fail(403, 'Contact GradHarbour for help with this account.');
+  const at = now();
+  const [saved] = await batch(db, [
+    stmt(db, `UPDATE applydesk_autopilot SET team_confirmed_at = ?1, team_confirmed_by = ?2 WHERE candidate_id = ?3 AND team_decides = 1
+      AND team_consent_at IS NOT NULL AND team_confirmed_at IS NULL RETURNING team_confirmed_at`, at, user.email, user.id),
+    trackActivity(db, 'customer', user, 'Customer confirmed the team may decide roles (' + TEAM_CONSENT + ')', user.id, at, { candidateId: user.id, afterWrite: true }),
+  ]);
+  if (saved.results?.length) return json({ confirmed: true, at });
+  const row = await stmt(db, 'SELECT team_decides, team_consent_at, team_confirmed_at FROM applydesk_autopilot WHERE candidate_id = ?', user.id).first();
+  if (row?.team_decides === 1 && row.team_consent_at && row.team_confirmed_at) return json({ confirmed: true, at: row.team_confirmed_at, already: true });
+  fail(409, 'There is nothing to confirm. Our team has not recorded your OK to decide roles.');
+}
+
+// ---------- Eligibility gate (hardening G1, G13, G18) ----------
+const BLOCK_PAUSED = 'Apply Desk is paused for this customer.';
+const BLOCK_ENDED = 'This customer\'s service has ended.';
+const BLOCK_WITHDREW = 'The customer withdrew permission to apply.';
+const BLOCK_EXPIRED = 'The customer\'s permission to work has expired. Ask them to update it.';
+const BLOCK_DELETING = 'This customer asked for their data to be deleted.';
+const BLOCK_NOT_CONFIRMED = 'Waiting for the customer to confirm on their dashboard.';
+const BLOCK_NOT_LIVE = 'The new public wording is not live yet.';
+const BLOCK_NO_OK = 'This customer has not agreed to the team deciding roles for them.';
+
+// The right-to-work date (profile_json.visaExpiry, an ISO date) is past when it is before today in Dublin. No date: not expired.
+function applydeskVisaExpired(profileJson) {
+  let profile = {};
+  try { profile = JSON.parse(profileJson || '{}') || {}; } catch { profile = {}; }
+  const value = typeof profile.visaExpiry === 'string' ? profile.visaExpiry.trim() : '';
+  return /^\d{4}-\d{2}-\d{2}/.test(value) && value.slice(0, 10) < todayInDublin();
+}
+
+// May the team act for this customer now? { ok, reason }. team: true adds the standing OK rules for team decisions. The reasons are
+// the exact texts the routes return in a 409, in this order: deletion, permission, service, right to work, paused.
+async function applydeskEligible(db, candidateId, { team = false } = {}) {
+  const [row, permission, services, deletion] = await Promise.all([
+    stmt(db, 'SELECT running, started_at, team_decides, team_consent_at, team_confirmed_at FROM applydesk_autopilot WHERE candidate_id = ?', candidateId).first(),
+    stmt(db, 'SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
+    agentLiveServices(db, candidateId),
+    stmt(db, 'SELECT 1 AS yes FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first(),
+  ]);
+  const no = (reason) => ({ ok: false, reason });
+  if (deletion) return no(BLOCK_DELETING);
+  if (!permission || permission.mode !== 'active') return no(BLOCK_WITHDREW);
+  if (!services.some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service))) return no(BLOCK_ENDED);
+  if (applydeskVisaExpired(permission.profile_json)) return no(BLOCK_EXPIRED);
+  if (row && row.running !== 1 && row.started_at) return no(BLOCK_PAUSED);
+  if (team) {
+    if (row?.team_decides !== 1 || !row.team_consent_at) return no(BLOCK_NO_OK);
+    if (!row.team_confirmed_at) return no(BLOCK_NOT_CONFIRMED);
+    if (!(await applydeskSettings(db)).teamDecidesLive) return no(BLOCK_NOT_LIVE);
+  }
+  return { ok: true, reason: null };
+}
+
+// Staff actions stop here with a 409 and the reason; the system and agents are not gated (the mail tick records replies on a paused customer).
+async function applydeskRequireEligible(db, user, candidateId, options) {
+  if (user.isAgent) return;
+  const result = await applydeskEligible(db, candidateId, options);
+  if (!result.ok) fail(409, result.reason);
 }
 
 // The owner's Apply Desk settings (crm_settings 'applydesk'). parallel is how many customers one cloud run works on at once.
@@ -36,13 +109,14 @@ async function applydeskSettings(db) {
 // state: ready | missing-cv | needs-consent | no-facts | running | paused | service-ended. missing lists, in plain words,
 // what stops it from starting.
 async function autopilotState(db, env, candidateId) {
-  const [row, cv, permission, services, deletion, mailbox] = await Promise.all([
+  const [row, cv, permission, services, deletion, mailbox, settings] = await Promise.all([
     stmt(db, 'SELECT * FROM applydesk_autopilot WHERE candidate_id = ?', candidateId).first(),
     getCv(db, candidateId),
     stmt(db, 'SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
     agentLiveServices(db, candidateId),
     stmt(db, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first(),
     jobMailboxRow(db, candidateId),
+    applydeskSettings(db),
   ]);
   const missing = [];
   let state = null;
@@ -57,8 +131,12 @@ async function autopilotState(db, env, candidateId) {
     if (!String(profile.roles || '').trim() || !String(profile.locations || '').trim()) block('no-facts', 'Target roles or locations are missing from the customer\'s profile.');
   }
   if (!state) state = row?.running === 1 ? 'running' : row?.started_at ? 'paused' : 'ready';
-  return { state, running: row?.running === 1, missing, teamDecides: row?.team_decides === 1,
-    teamConsent: row?.team_decides === 1 ? { id: TEAM_CONSENT, at: row.team_consent_at, by: row.team_consent_by, channel: row.team_consent_channel, note: row.team_consent_note } : null, dailyCap: row?.daily_cap ?? AUTOPILOT_DEFAULT_CAP, version: row?.version ?? 0,
+  // teamRecorded: the team wrote the standing OK down; teamDecides: it also counts (the customer confirmed and the wording is live).
+  const teamRecorded = row?.team_decides === 1;
+  const visaExpired = Boolean(permission && applydeskVisaExpired(permission.profile_json));
+  return { state, running: row?.running === 1, missing, visaExpired, teamRecorded, teamDecides: teamRecorded && Boolean(row.team_consent_at && row.team_confirmed_at) && settings.teamDecidesLive,
+    teamConsent: teamRecorded ? { id: TEAM_CONSENT, at: row.team_consent_at, by: row.team_consent_by, channel: row.team_consent_channel, note: row.team_consent_note,
+      confirmedAt: row.team_confirmed_at, confirmedBy: row.team_confirmed_by } : null, dailyCap: row?.daily_cap ?? AUTOPILOT_DEFAULT_CAP, version: row?.version ?? 0,
     mailbox: Boolean(mailbox && !mailbox.disconnected_at) };
 }
 
@@ -80,8 +158,9 @@ async function autopilotSave(request, env, user, id) {
   const before = await autopilotState(db, env, id);
   if (data.version !== before.version) fail(409, AUTOPILOT_STALE);
   if (data.action === 'team-on' && !(await applydeskSettings(db)).teamDecidesLive) fail(409, 'The new public wording is not live yet.');
-  if (data.action === 'team-off' && !before.teamDecides) fail(409, 'The team is not deciding roles for this customer.');
-  if (data.action === 'team-on' && before.teamDecides) fail(409, 'The team already decides roles for this customer.');
+  if (data.action === 'team-off' && !before.teamRecorded) fail(409, 'The team is not deciding roles for this customer.');
+  if (data.action === 'team-on' && before.teamRecorded) fail(409, 'The team already decides roles for this customer.');
+  if (data.action === 'start' && before.visaExpired) fail(409, BLOCK_EXPIRED);
   if (data.action === 'start' && !['ready', 'paused'].includes(before.state)) {
     fail(409, before.state === 'running' ? 'Apply Desk is already running for this customer.' : 'Apply Desk cannot start yet: ' + before.missing.join(' '));
   }
@@ -90,13 +169,14 @@ async function autopilotSave(request, env, user, id) {
     const on = data.action === 'team-on';
     user.tracked = true;
     const [saved] = await batch(db, [
-      stmt(db, `INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, team_decides, team_consent_at, team_consent_by, team_consent_channel, team_consent_note, version, updated_by, updated_at)
-        VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?5, ?4)
+      stmt(db, `INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, team_decides, team_consent_at, team_consent_by, team_consent_channel, team_consent_note, team_confirmed_at, team_confirmed_by, version, updated_by, updated_at)
+        VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, 1, ?5, ?4)
         ON CONFLICT(candidate_id) DO UPDATE SET team_decides = excluded.team_decides, version = applydesk_autopilot.version + 1, updated_by = excluded.updated_by, updated_at = excluded.updated_at,
           team_consent_at = CASE WHEN ?3 = 1 THEN excluded.team_consent_at ELSE applydesk_autopilot.team_consent_at END,
           team_consent_by = CASE WHEN ?3 = 1 THEN excluded.team_consent_by ELSE applydesk_autopilot.team_consent_by END,
           team_consent_channel = CASE WHEN ?3 = 1 THEN excluded.team_consent_channel ELSE applydesk_autopilot.team_consent_channel END,
-          team_consent_note = CASE WHEN ?3 = 1 THEN excluded.team_consent_note ELSE applydesk_autopilot.team_consent_note END
+          team_consent_note = CASE WHEN ?3 = 1 THEN excluded.team_consent_note ELSE applydesk_autopilot.team_consent_note END,
+          team_confirmed_at = NULL, team_confirmed_by = NULL
         WHERE applydesk_autopilot.version = ?8 RETURNING version`,
         id, before.dailyCap, on ? 1 : 0, at, user.email, on ? channel : null, on ? note : null, data.version),
       auditStaff(db, user, on ? 'Apply Desk team decides on (' + TEAM_CONSENT + ', ' + channel + ')' : 'Apply Desk team decides off', id, at, true),
@@ -151,10 +231,10 @@ async function applydeskTeamDecide(request, env, user, matchId) {
   const db = env.DB;
   const data = await readJson(request, 2000);
   if (data.decision !== 'approve' && data.decision !== 'decline') fail(422, 'Choose approve or decline.');
-  const row = await stmt(db, `SELECT m.candidate_id AS candidateId, m.review_cv_id AS reviewCvId, q.reason, COALESCE(a.team_decides = 1 AND a.team_consent_at IS NOT NULL, 0) AS teamDecides
-    FROM matches m JOIN applydesk_queue q ON q.match_id = m.id LEFT JOIN applydesk_autopilot a ON a.candidate_id = m.candidate_id WHERE m.id = ?`, matchId).first();
+  const row = await stmt(db, `SELECT m.candidate_id AS candidateId, m.review_cv_id AS reviewCvId, q.reason
+    FROM matches m JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?`, matchId).first();
   if (!row) fail(404, 'This role is not in the Apply queue.');
-  if (row.teamDecides !== 1) fail(409, 'This customer has not agreed to the team deciding roles for them.');
+  await applydeskRequireEligible(db, user, row.candidateId, { team: true });
   const approve = data.decision === 'approve';
   if (approve && !row.reviewCvId) fail(409, 'This role has no tailored CV to review yet.');
   const { match, won } = await applyMatchDecision(db, row.candidateId, matchId, approve ? 'approved' : 'declined', approve ? row.reviewCvId : '', user.email,
@@ -187,6 +267,12 @@ function queueItem(row) {
   return { ...item, waitedHours: Math.max(0, Math.round((Date.now() - Date.parse(stateAt)) / 360000) / 10) };
 }
 
+// blocked: why the team cannot act on the item now (the same text a 409 would carry), or null; the page hides the buttons.
+async function queueBlocked(db, items) {
+  const reasons = new Map(await Promise.all([...new Set(items.map((item) => item.candidateId))].map(async (id) => [id, (await applydeskEligible(db, id)).reason])));
+  return items.map((item) => ({ ...item, blocked: reasons.get(item.candidateId) ?? null }));
+}
+
 async function applydeskQueueList(db, state) {
   if (state !== null && !QUEUE_STATES.includes(state)) fail(422, 'Choose a queue state: ' + QUEUE_STATES.join(', ') + '.');
   const [rows, counted] = await Promise.all([
@@ -195,12 +281,12 @@ async function applydeskQueueList(db, state) {
   ]);
   const counts = Object.fromEntries(QUEUE_STATES.map((name) => [name, 0]));
   for (const row of counted) counts[row.state] = row.n;
-  return { items: rows.map(queueItem), counts };
+  return { items: await queueBlocked(db, rows.map(queueItem)), counts };
 }
 
 async function applydeskQueueOne(db, matchId) {
   const row = await stmt(db, QUEUE_ITEM + ' AND q.match_id = ?2', takeCutoff(), matchId).first();
-  return row ? queueItem(row) : null;
+  return row ? (await queueBlocked(db, [queueItem(row)]))[0] : null;
 }
 
 const holds = (row) => Boolean(row.taken_by && row.taken_at > takeCutoff());
@@ -213,6 +299,7 @@ const NOT_DELETING = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHER
 async function applydeskTake(db, user, matchId) {
   const found = await queueRowLive(db, matchId);
   if (!found) fail(404, 'This role is not in the Apply queue.');
+  await applydeskRequireEligible(db, user, found.candidate_id);
   const at = now();
   const [taken] = await batch(db, [
     stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND state <> 'closed' AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4) RETURNING match_id`, user.email, at, matchId, takeCutoff()),
@@ -260,6 +347,16 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
   if (extra.customerNote != null && (typeof extra.customerNote !== 'string' || extra.customerNote.length > 500)) fail(422, 'Keep the note for the customer to 500 characters.');
   if (extra.askCustomer && to !== 'waiting-customer') fail(422, 'Ask the customer only when moving a role to waiting on customer.');
   const row = await queueRowLive(db, matchId);
+  // The eligibility gate comes first so the person sees the real reason. One exception: whoever holds the live take may still record
+  // Applied (the submission may already have happened), and that write is audited as recorded after the block.
+  let afterBlock = null;
+  if (row && !user.isAgent) {
+    const gate = await applydeskEligible(db, row.candidate_id);
+    if (!gate.ok) {
+      if (to !== 'applied' || row.taken_by !== user.email || !holds(row)) fail(409, gate.reason);
+      afterBlock = gate.reason;
+    }
+  }
   moveRefusal(row, to, user);
   const at = now();
   const free = exempt(user) ? 1 : 0;
@@ -274,7 +371,8 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
       guard: ['EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id AND q.state = ? AND (? = 1 OR (q.taken_by = ? AND q.taken_at > ?)))', row.state, free, user.email, cutoff],
       after: (timestamp) => [stmt(db, `UPDATE applydesk_queue SET state = 'applied', note = COALESCE(?1, note), taken_by = NULL, taken_at = NULL, state_at = ?2, updated_at = ?2
         WHERE match_id = ?3 AND state = ?4 AND EXISTS (SELECT 1 FROM applications WHERE match_id = ?3 AND created_at = ?2)`, note, timestamp, matchId, row.state),
-        auditStaff(db, user, label, row.candidate_id, timestamp, true)],
+        auditStaff(db, user, label, row.candidate_id, timestamp, true),
+        ...(afterBlock ? [auditStaff(db, user, 'Apply Desk recorded an application after the block: ' + afterBlock, row.candidate_id, timestamp, true)] : [])],
     });
   } else {
     const [moved] = await batch(db, [

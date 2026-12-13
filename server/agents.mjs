@@ -564,7 +564,7 @@ async function agentRoster(env) {
       WHERE s.mode = 'active' AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)
       ORDER BY c.email`, weekStart)),
     all(stmt(db, 'SELECT candidate_id AS candidateId, stage, agent, expires_at AS expiresAt FROM agent_leases WHERE expires_at > ? ORDER BY candidate_id, stage', at)),
-    all(stmt(db, 'SELECT candidate_id AS candidateId, running, daily_cap AS dailyCap, team_decides AS teamDecides FROM applydesk_autopilot')),
+    all(stmt(db, 'SELECT candidate_id AS candidateId, running, daily_cap AS dailyCap, team_decides AS teamDecides, team_consent_at AS consentAt, team_confirmed_at AS confirmedAt FROM applydesk_autopilot')),
     // Tailored CVs the agents synced for each person today (Irish date): the agent ledger's cv records.
     all(stmt(db, "SELECT candidate_id AS candidateId, COUNT(*) AS built FROM agent_records WHERE kind = 'cv' AND created_at >= ? GROUP BY candidate_id", agentDayStart())),
     applydeskSettings(db),
@@ -573,11 +573,11 @@ async function agentRoster(env) {
   const builtToday = new Map(built.map((row) => [row.candidateId, row.built]));
   // Only people with a live paid service are on the roster, each with their services and the day each one ends.
   const services = await liveAccessByCustomer(db, todayInDublin());
-  // autopilot: the switch is on for this person; teamDecides: the team has the customer's standing OK; dailyCap: the most
+  // autopilot: the switch is on for this person; teamDecides: the team has the customer's standing OK, the customer confirmed it and the wording is live; dailyCap: the most
   // applications a day; builtToday: tailored CVs synced for them today.
   const working = people.map((person) => ({ ...person, services: (services.get(person.candidateId) || [])
     .filter((item) => AGENT_ANY_SERVICE.includes(item.service)), autopilot: autopilot.get(person.candidateId)?.running === 1,
-  teamDecides: autopilot.get(person.candidateId)?.teamDecides === 1, dailyCap: autopilot.get(person.candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
+  teamDecides: autopilot.get(person.candidateId)?.teamDecides === 1 && Boolean(autopilot.get(person.candidateId).consentAt && autopilot.get(person.candidateId).confirmedAt) && settings.teamDecidesLive, dailyCap: autopilot.get(person.candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
   builtToday: builtToday.get(person.candidateId) || 0 })).filter((person) => person.services.length);
   return json({ weekStart, parallel: settings.parallel, people: working, leases });
 }

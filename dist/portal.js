@@ -165,8 +165,32 @@ function shortlistCount(count) {
   }
 }
 
+// The team recorded the customer's standing OK; one click here makes it count.
+function showTeamConfirm(pending) {
+  const card = byId('team-confirm');
+  if (!card) return;
+  card.hidden = !pending;
+  const confirm = byId('team-confirm-button');
+  if (!pending || confirm.dataset.bound) return;
+  confirm.dataset.bound = '1';
+  confirm.addEventListener('click', async () => {
+    const feedback = byId('team-confirm-feedback');
+    confirm.disabled = true;
+    try {
+      await api('/api/me/applydesk/confirm-team', { method: 'POST', data: {} });
+      await refreshMatches();
+      changed();
+    } catch (error) {
+      tell(feedback, error.message, true);
+    } finally {
+      confirm.disabled = false;
+    }
+  });
+}
+
 async function refreshMatches() {
-  const { matches, teamDecides } = await api('/api/matches');
+  const { matches, teamDecides, teamConfirmPending } = await api('/api/matches');
+  showTeamConfirm(Boolean(teamConfirmPending));
   // A job the employer closed before anyone applied needs nothing from the person, so it is never "to review".
   const pending = matches.filter(({ decision, closedAt }) => decision === 'pending' && !closedAt);
   byId('review-queue').hidden = !pending.length;

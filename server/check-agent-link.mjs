@@ -713,10 +713,14 @@ for (const id of ['gina', 'hank']) {
   sql.prepare("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES (?, ?, 'base.pdf', ?, ?)").run(id, 'basecv-' + id, pdf.length, new Date().toISOString());
   BUCKET.put('candidate-cvs/basecv-' + id, pdf);
 }
-const setAutopilot = (id, running, cap, team) => sql.prepare(`INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, team_decides, started_at, version, updated_by, updated_at)
-  VALUES (?, ?, ?, ?, ?, 1, 'owner@example.com', ?) ON CONFLICT(candidate_id) DO UPDATE SET running = excluded.running, daily_cap = excluded.daily_cap, team_decides = excluded.team_decides`)
-  .run(id, running, cap, team, new Date().toISOString(), new Date().toISOString());
+// team: 1 = the standing OK recorded and confirmed by the customer; 2 = recorded but not confirmed yet.
+const setAutopilot = (id, running, cap, team) => sql.prepare(`INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, team_decides, team_consent_at, team_confirmed_at, started_at, version, updated_by, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'owner@example.com', ?) ON CONFLICT(candidate_id) DO UPDATE SET running = excluded.running, daily_cap = excluded.daily_cap, team_decides = excluded.team_decides,
+    team_consent_at = excluded.team_consent_at, team_confirmed_at = excluded.team_confirmed_at`)
+  .run(id, running, cap, team ? 1 : 0, team ? new Date().toISOString() : null, team === 1 ? new Date().toISOString() : null, new Date().toISOString(), new Date().toISOString());
+const setWording = (live) => sql.prepare("INSERT INTO crm_settings (key, value, updated_at) VALUES ('applydesk', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ teamDecidesLive: live }), new Date().toISOString());
 setAutopilot('gina', 1, 5, 1);
+setWording(true);
 
 // roster shows autopilot only for running
 {
@@ -727,7 +731,15 @@ setAutopilot('gina', 1, 5, 1);
   assert.deepEqual([h.autopilot, h.teamDecides, h.dailyCap, h.builtToday], [false, false, 8, 0], JSON.stringify(h));
   setAutopilot('gina', 0, 5, 1);
   assert.equal((await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'gina').autopilot, false);
+  // The standing OK counts only when the customer confirmed it and the wording is live.
+  const ginaTeam = async () => (await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'gina').teamDecides;
+  setAutopilot('gina', 1, 5, 2);
+  assert.equal(await ginaTeam(), false, 'recorded but not confirmed');
   setAutopilot('gina', 1, 5, 1);
+  setWording(false);
+  assert.equal(await ginaTeam(), false, 'wording not live');
+  setWording(true);
+  assert.equal(await ginaTeam(), true);
   // parallel: from the owner's settings, 1 to 8, default 4
   assert.equal((await agent('/api/agent/roster')).parallel, 4);
   const setParallel = (value) => sql.prepare("INSERT INTO crm_settings (key, value, updated_at) VALUES ('applydesk', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ parallel: value }), new Date().toISOString());

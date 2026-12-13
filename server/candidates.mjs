@@ -64,8 +64,8 @@ async function decideMatch(request, db, user, matchId, retired) {
   if (decision !== 'approved' && decision !== 'declined') fail(422, 'Choose approve or decline.');
   const versionId = field(data.cvVersionId, 'CV version', 36);
   // One decider: when the team decides roles for this customer (Apply Desk standing OK), the customer's own decision is refused.
-  if (await stmt(db, `SELECT 1 FROM applydesk_autopilot a JOIN matches m ON m.candidate_id = a.candidate_id
-    WHERE m.id = ? AND a.candidate_id = ? AND a.team_decides = 1 AND a.team_consent_at IS NOT NULL AND m.decision = 'pending'`, matchId, user.id).first()) fail(409, 'Our team is deciding on roles for you.');
+  // Only while the team's OK is recorded, the customer confirmed it and the wording is live (applydesk-autopilot.mjs).
+  if (await candidateTeamDecides(db, user.id) && await stmt(db, `SELECT 1 FROM matches WHERE id = ? AND candidate_id = ? AND decision = 'pending'`, matchId, user.id).first()) fail(409, 'Our team is deciding on roles for you.');
   return json({ match: (await applyMatchDecision(db, user.id, matchId, decision, versionId, 'customer')).match });
 }
 

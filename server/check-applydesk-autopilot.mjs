@@ -194,7 +194,11 @@ const decide = (matchId, decision, headers = admin, status = 200) => call('/api/
 const events = (matchId) => sql.prepare('SELECT COUNT(*) AS n FROM match_decision_events WHERE match_id = ?').get(matchId).n;
 const queueRow = (matchId) => sql.prepare('SELECT * FROM applydesk_queue WHERE match_id = ?').get(matchId);
 
-// Without the standing OK the team cannot decide.
+const CONFIRM = '/api/me/applydesk/confirm-team';
+const msg = (result) => result.error ?? result.message;
+// Without the standing OK the team cannot decide. A customer with nothing recorded has nothing to confirm.
+await call(CONFIRM, { method: 'POST', headers: person('c-team'), data: {} }, 409);
+await call(CONFIRM, { headers: person('c-team') }, 405);
 const noOk = role('c-team');
 const noConsent = await decide(noOk, 'approve', admin, 409);
 assert.match(noConsent.error ?? noConsent.message, /agreed/);
@@ -207,11 +211,24 @@ for (const bad of [{ channel: 'sms', note: 'x' }, { channel: 'call', note: '' },
 }
 await put(tm, { action: 'team-on', version: 5, channel: 'call', note: 'Agreed on the phone' }, admin, 409);
 const on = await put(tm, { action: 'team-on', version: 0, channel: 'call', note: 'Agreed on the phone' });
-assert.equal(on.autopilot.teamDecides, true);
+assert.deepEqual([on.autopilot.teamRecorded, on.autopilot.teamDecides, on.autopilot.teamConsent.confirmedAt], [true, false, null], 'recorded, not yet confirmed');
 const stored = sql.prepare('SELECT team_decides, team_consent_at, team_consent_by, team_consent_channel, team_consent_note, running FROM applydesk_autopilot WHERE candidate_id = ?').get('c-team');
 assert.deepEqual([stored.team_decides, stored.team_consent_by, stored.team_consent_channel, stored.team_consent_note, stored.running], [1, 'akshay@example.com', 'call', 'Agreed on the phone', 0]);
 assert.ok(stored.team_consent_at);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE '%gradharbour-team-decides-v1%' AND subject_id = 'c-team'").get().n, 1);
+
+// Until the customer confirms on their dashboard the team cannot decide, and the customer still decides for themselves.
+const unconfirmed = role('c-team');
+assert.equal(msg(await decide(unconfirmed, 'approve', admin, 409)), 'Waiting for the customer to confirm on their dashboard.');
+assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(unconfirmed).decision, 'pending');
+assert.deepEqual(await call('/api/matches', { headers: person('c-team') }).then((r) => [r.teamDecides, r.teamConfirmPending]), [false, true]);
+const confirmed = await call(CONFIRM, { method: 'POST', headers: person('c-team'), data: {} });
+assert.equal(confirmed.confirmed, true);
+assert.equal((await call(CONFIRM, { method: 'POST', headers: person('c-team'), data: {} })).already, true, 'confirming twice is fine');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Customer confirmed the team may decide roles%' AND subject_id = 'c-team'").get().n, 1, 'one audit row');
+assert.deepEqual(sql.prepare('SELECT team_confirmed_by FROM applydesk_autopilot WHERE candidate_id = ?').get('c-team').team_confirmed_by, 'c-team@example.com');
+assert.equal((await call(tm, { headers: admin })).autopilot.teamDecides, true);
+assert.deepEqual(await call('/api/matches', { headers: person('c-team') }).then((r) => [r.teamDecides, r.teamConfirmPending]), [true, false]);
 
 // Approve: needs a tailored CV, an open job; sets decision, decided_by and the queue state.
 const noCvRole = role('c-team', { cv: false });
@@ -263,6 +280,7 @@ await decide(soloRole, 'approve', admin, 409);
 const raceRole = role('c-solo');
 await call('/api/matches/' + raceRole + '/decision', { method: 'POST', headers: person('c-solo'), data: { decision: 'approved', cvVersionId: 'v-' + raceRole } });
 await put(solo, { action: 'team-on', version: 0, channel: 'email', note: 'Replied yes by email' });
+await call(CONFIRM, { method: 'POST', headers: person('c-solo'), data: {} });
 const lost = await decide(raceRole, 'approve');
 assert.equal(lost.already, true);
 assert.equal(events(raceRole), 1);
@@ -279,16 +297,24 @@ assert.equal(events(both), 1);
 // team-off then team approve: refused; the customer decides again.
 const offRole = role('c-team');
 const off = await put(tm, { action: 'team-off', version: 1 });
-assert.equal(off.autopilot.teamDecides, false);
+assert.deepEqual([off.autopilot.teamDecides, off.autopilot.teamRecorded], [false, false]);
+assert.equal(sql.prepare('SELECT team_confirmed_at FROM applydesk_autopilot WHERE candidate_id = ?').get('c-team').team_confirmed_at, null, 'team-off clears the confirmation');
 await put(tm, { action: 'team-off', version: 1 }, admin, 409);
 await decide(offRole, 'approve', admin, 409);
 assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(offRole).decision, 'pending');
 assert.equal(sql.prepare('SELECT team_consent_channel FROM applydesk_autopilot WHERE candidate_id = ?').get('c-team').team_consent_channel, 'call');
 await call('/api/matches/' + offRole + '/decision', { method: 'POST', headers: person('c-team'), data: { decision: 'declined', cvVersionId: '' } });
 
-// The wording going off again stops new team-on, not an existing OK.
+// The wording going off again stops new team-on and team decisions (the customer decides for themselves again); back on, the OK counts again.
 await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: 4 } });
-await put(customer('c-late'), { action: 'team-on', version: 0, channel: 'form', note: 'Ticked on the form' }, admin, 409);
+const late = customer('c-late');
+await put(late, { action: 'team-on', version: 0, channel: 'form', note: 'Ticked on the form' }, admin, 409);
+const wordingOff = role('c-solo');
+assert.equal(msg(await decide(wordingOff, 'approve', admin, 409)), 'The new public wording is not live yet.');
+assert.deepEqual(await call('/api/matches', { headers: person('c-solo') }).then((r) => [r.teamDecides, r.teamConfirmPending]), [false, false]);
+assert.equal((await call(late, { headers: admin })).autopilot.teamDecides, false);
+await call('/api/matches/' + wordingOff + '/decision', { method: 'POST', headers: person('c-solo'), data: { decision: 'declined', cvVersionId: '' } });
+await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: true, parallel: 4 } });
 
 // Fix round 1: one batch (decision + audit + queue), consent required, queue state guard, customer decisions move the queue.
 const audits = (subject, like) => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE subject_id = ? AND action LIKE ?").get(subject, like).n;
@@ -346,7 +372,6 @@ function inState(state, { candidateId = 'c-queue', ageHours = 0, cv = true, reas
 const move = (matchId, to, extra = {}, headers = admin, status = 200) => call(QUEUE + '/' + matchId + '/move', { method: 'POST', headers, data: { to, ...extra } }, status);
 const take = (matchId, headers = admin, status = 200) => call(QUEUE + '/' + matchId + '/take', { method: 'POST', headers, data: {} }, status);
 const release = (matchId, headers = admin, status = 200) => call(QUEUE + '/' + matchId + '/release', { method: 'POST', headers, data: {} }, status);
-const msg = (result) => result.error ?? result.message;
 
 // Permission: ops only.
 await call(QUEUE, { headers: bookings }, 403);
@@ -1171,5 +1196,106 @@ await Promise.all(waits);
 assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'applydesk-mail:%'").get().n > 0, 'the automation tick runs the mail tick');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'applydesk-mail:%'").get().n < 25, true, 'the tick stops at its call budget, not at 25 mailboxes');
 globalThis.fetch = plainFetch;
+
+// ---------- Task 17: eligibility gate on every team action ----------
+await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: true, parallel: 4 } });
+const REASON = { paused: 'Apply Desk is paused for this customer.', ended: 'This customer\'s service has ended.', withdrawn: 'The customer withdrew permission to apply.',
+  expired: 'The customer\'s permission to work has expired. Ask them to update it.' };
+const gateProfile = (extra = {}) => JSON.stringify({ name: 'Riya Test', roles: 'Data Analyst', locations: 'Dublin', ...extra });
+const blockers = {
+  paused: (id) => sql.prepare('UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = ?').run(id),
+  ended: (id) => sql.prepare("UPDATE customer_services SET removed_by = 'owner@example.com', removed_at = ? WHERE candidate_id = ?").run(at, id),
+  withdrawn: (id) => sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = ?").run(id),
+  expired: (id) => sql.prepare('UPDATE application_permissions SET profile_json = ? WHERE candidate_id = ?').run(gateProfile({ visaExpiry: day(-2) }), id),
+};
+const appCount = (matchId) => sql.prepare('SELECT COUNT(*) AS n FROM applications WHERE match_id = ?').get(matchId).n;
+for (const [name, block] of Object.entries(blockers)) {
+  const reason = REASON[name];
+  const id = 'c-g-' + name;
+  customer(id);
+  sql.prepare(`INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, team_decides, team_consent_at, team_confirmed_at, started_at, version, updated_by, updated_at)
+    VALUES (?, 1, 8, 1, ?, ?, ?, 1, 'owner@example.com', ?)`).run(id, at, at, at, at);
+  const held = inState('ready-to-apply', { candidateId: id });
+  const free = inState('ready-to-apply', { candidateId: id });
+  const toDecide = inState('ready-to-decide', { candidateId: id });
+  const waiting = inState('waiting-customer', { candidateId: id, ageHours: 73, reason: 'code' });
+  // Eligible: take and the queue list show nothing blocked.
+  await take(held);
+  assert.ok((await call(QUEUE, { headers: admin })).items.filter((item) => item.candidateId === id).every((item) => item.blocked === null), name + ': nothing blocked yet');
+  block(id);
+  // The queue list says why, so the page can hide the buttons.
+  const listed = (await call(QUEUE, { headers: admin })).items.filter((item) => item.candidateId === id);
+  assert.equal(listed.length, 4);
+  assert.ok(listed.every((item) => item.blocked === reason), name + ': list rows carry the reason');
+  // Take, move (the holder and an owner), decide and Mark applied by anyone but the holder: 409 with the exact reason, nothing changes.
+  assert.equal(msg(await take(free, admin, 409)), reason, name + ' take');
+  assert.equal(queueRow(free).taken_by, null);
+  assert.equal(msg(await take(free, owner, 409)), reason);
+  assert.equal(msg(await move(held, 'needs-person', { reason: 'captcha' }, admin, 409)), reason, name + ' move');
+  assert.equal(msg(await move(held, 'closed', {}, owner, 409)), reason, name + ' owner move');
+  assert.equal(queueRow(held).state, 'ready-to-apply');
+  assert.equal(msg(await decide(toDecide, 'approve', admin, 409)), reason, name + ' decide');
+  assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(toDecide).decision, 'pending');
+  assert.equal(msg(await move(held, 'applied', {}, ben, 409)), reason, name + ' applied by someone else');
+  assert.equal(msg(await move(held, 'applied', {}, owner, 409)), reason, name + ' applied by the owner, who holds no take');
+  assert.equal(appCount(held), 0);
+  // The system is not gated: the 72-hour return to the team still happens on a blocked customer.
+  await internals.reminders(env, new Date().toISOString());
+  assert.equal(queueRow(waiting).state, 'needs-person', name + ': system move not gated');
+  // Release is not gated either (a holder can always give a role back); then the holder is the one exception: Mark applied.
+  const done = await move(held, 'applied', {}, admin);
+  assert.equal(done.item.state, 'applied', name + ': the holder records what already happened');
+  assert.equal(appCount(held), 1);
+  assert.equal(audits(id, 'Apply Desk recorded an application after the block: ' + reason), 1, name + ': audited as after the block');
+  assert.equal(audits(id, 'Apply Desk moved a role to Applied'), 1);
+}
+// Unblocked again, the same actions work (nothing is stuck): a paused customer restarted.
+sql.prepare('UPDATE applydesk_autopilot SET running = 1 WHERE candidate_id = ?').run('c-g-paused');
+const afterPause = inState('ready-to-apply', { candidateId: 'c-g-paused' });
+await take(afterPause);
+assert.equal(audits('c-g-paused', 'Apply Desk recorded an application after the block%'), 1, 'only the one after-block audit');
+// A holder whose take ran out gets the 409 like anyone else.
+const lapsed = inState('ready-to-apply', { candidateId: 'c-g-paused' });
+await take(lapsed, ben);
+sql.prepare('UPDATE applydesk_queue SET taken_at = ? WHERE match_id = ?').run(new Date(Date.now() - 3 * 3600000).toISOString(), lapsed);
+blockers.paused('c-g-paused');
+assert.equal(msg(await move(lapsed, 'applied', {}, ben, 409)), REASON.paused);
+// A customer without a CV, a service ended or a deleted account is hidden from the list; deletion stays a 404 on take.
+
+// Start: refused when the right to work has passed, with the exact text; a date today or later, or none, starts.
+const visa = customer('c-visa');
+sql.prepare('UPDATE application_permissions SET profile_json = ? WHERE candidate_id = ?').run(gateProfile({ visaExpiry: day(-2) }), 'c-visa');
+assert.equal(msg(await put(visa, { action: 'start', version: 0 }, admin, 409)), REASON.expired);
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applydesk_autopilot WHERE candidate_id = ?').get('c-visa').n, 0, 'nothing written');
+assert.equal((await call(visa, { headers: admin })).autopilot.visaExpired, true);
+sql.prepare('UPDATE application_permissions SET profile_json = ? WHERE candidate_id = ?').run(gateProfile({ visaExpiry: 'not a date' }), 'c-visa');
+assert.equal((await put(visa, { action: 'start', version: 0 })).autopilot.state, 'running', 'an unreadable date is not an expiry');
+await put(visa, { action: 'pause', version: 1 });
+sql.prepare('UPDATE application_permissions SET profile_json = ? WHERE candidate_id = ?').run(gateProfile({ visaExpiry: dublinToday }), 'c-visa');
+assert.equal((await put(visa, { action: 'start', version: 2 })).autopilot.state, 'running', 'expires today: still valid today');
+await put(visa, { action: 'pause', version: 3 });
+sql.prepare('UPDATE application_permissions SET profile_json = ? WHERE candidate_id = ?').run(gateProfile({ visaExpiry: day(-2) }), 'c-visa');
+assert.equal(msg(await put(visa, { action: 'start', version: 4 }, admin, 409)), REASON.expired, 'restart refused too');
+assert.equal((await put(visa, { action: 'cap', version: 4, dailyCap: 6 })).autopilot.dailyCap, 6, 'a cap change is not a start');
+
+// Standing OK: recorded by the team, it waits for the customer; confirming takes one click; team-off and a new team-on start over.
+const so = customer('c-standing');
+const soRole = role('c-standing');
+await put(so, { action: 'team-on', version: 0, channel: 'call', note: 'Said yes on the phone' });
+assert.equal(msg(await decide(soRole, 'approve', admin, 409)), 'Waiting for the customer to confirm on their dashboard.');
+assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(soRole).decision, 'pending');
+await call(CONFIRM, { method: 'POST', headers: person('c-standing'), data: {} });
+await call('/api/matches/' + soRole + '/decision', { method: 'POST', headers: person('c-standing'), data: { decision: 'approved', cvVersionId: 'v-' + soRole } }, 409);
+await put(so, { action: 'team-off', version: 1 });
+assert.equal(msg(await decide(soRole, 'approve', admin, 409)), 'This customer has not agreed to the team deciding roles for them.');
+await call(CONFIRM, { method: 'POST', headers: person('c-standing'), data: {} }, 409);
+await put(so, { action: 'team-on', version: 2, channel: 'email', note: 'Replied yes by email' });
+assert.equal(sql.prepare('SELECT team_confirmed_at FROM applydesk_autopilot WHERE candidate_id = ?').get('c-standing').team_confirmed_at, null, 'a new OK needs a new confirmation');
+assert.equal(msg(await decide(soRole, 'approve', admin, 409)), 'Waiting for the customer to confirm on their dashboard.');
+await call(CONFIRM, { method: 'POST', headers: person('c-standing'), data: {} });
+assert.equal((await decide(soRole, 'approve')).match.decision, 'approved');
+// The confirm route needs a sign-in.
+const anon = await worker.fetch(new Request(origin + CONFIRM, { method: 'POST', headers: { origin, 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.77' }, body: '{}' }), env);
+assert.ok([401, 403].includes(anon.status), 'confirm needs a signed-in customer: ' + anon.status);
 
 console.log('Apply Desk autopilot checks passed.');
