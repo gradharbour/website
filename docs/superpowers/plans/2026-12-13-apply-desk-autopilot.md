@@ -106,7 +106,7 @@ Python 3 + pytest in `apply-desk/`.
 - Produces: roster people gain `autopilot: boolean, teamDecides: boolean, dailyCap: number, builtToday: number`.
 - Produces: `GET /api/agent/people/:id/cv` (header `X-Candidate-Email`) → the base CV bytes, `content-type` as stored,
   CSP `default-src 'none'; sandbox`; 404 "No CV on file."; logged with `agentRecord` kind `cv-read`.
-- Produces: `POST /api/agent/runs` body `{candidateId, startedAt, finishedAt, found, dropped:{fit,ats,closed,'job-board',duplicate}, built, avgAts, errors:[string<=200]x<=20}` → `{id}`.
+- Produces: `POST /api/agent/runs` body `{candidateId, startedAt, finishedAt, found, dropped:{fit,ats,closed,'job-board',duplicate,language}, built, avgAts, errors:[string<=200]x<=20}` → `{id}`.
 - Produces: match sync record accepts optional `route` (https URL) and `needsPerson` (one of the reason ids); stored in
   `applydesk_queue` with state `ready-to-decide`.
 
