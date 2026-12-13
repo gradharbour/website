@@ -225,6 +225,13 @@
       "when": 1798646400000,
       "tag": "0031_whatsapp",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1798732800000,
+      "tag": "0032_applydesk_autopilot",
+      "breakpoints": true
     }
   ]
 }

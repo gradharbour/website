@@ -41,6 +41,8 @@ function jobMailboxReturn(origin,status) {
   return new Response(null,{status:303,headers:{location:origin+'/dashboard?mailbox='+status+'#profile','cache-control':'no-store','referrer-policy':'no-referrer'}});
 }
 async function jobGoogleJson(url,options={}) {
+  // options.meter ({used}): the caller's call counter (the 5-minute tick's budget); one per request, never sent on.
+  if ('meter' in options) { if (options.meter) options.meter.used += 1; const {meter,...rest}=options; options=rest; }
   if (options.body instanceof URLSearchParams) {
     options={...options,headers:{'content-type':'application/x-www-form-urlencoded',...options.headers},body:options.body.toString()};
   }
@@ -93,7 +95,7 @@ async function jobGoogleJson(url,options={}) {
 function jobOAuthToken(env,values) {
   return jobGoogleJson(JOB_GOOGLE_TOKEN,{method:'POST',body:new URLSearchParams({
     ...values,client_id:env.GRADHARBOUR_GOOGLE_CLIENT_ID,client_secret:env.GRADHARBOUR_GOOGLE_CLIENT_SECRET,
-  })});
+  }),meter:env.mailMeter});
 }
 async function jobGoogleRevoke(token) {
   const controller = new AbortController();
@@ -208,6 +210,6 @@ async function jobMailCall(env,candidateId,account,resource,options={},applicati
   }
   const current = await jobMailboxRow(env.DB,candidateId);
   if (!current || current.disconnected_at || current.connected_at !== account.connectedAt) throw new Error('Mailbox disconnected');
-  return jobGoogleJson(JOB_GMAIL_API+resource,{...options,headers:{...options.headers,authorization:'Bearer '+account.token}});
+  return jobGoogleJson(JOB_GMAIL_API+resource,{...options,headers:{...options.headers,authorization:'Bearer '+account.token},meter:env.mailMeter});
 }
 

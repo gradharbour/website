@@ -18,6 +18,7 @@ const AUTOMATION_EVENTS = Object.freeze({
   'reply.received': { step: 'replies', fields: [], label: 'Employer reply received' },
   'support.created': { step: 'support', fields: [], label: 'New support question' },
   'whatsapp.handoff': { step: 'enquiries', fields: ['reason'], label: 'WhatsApp chat needs a person' },
+  'applydesk.needs_person': { step: 'applications', fields: ['reason'], label: 'Apply Desk needs a person' },
   'mail.failed': { step: 'mail', fields: [], label: 'Email failed for good' },
   'knowledge.published': { step: 'knowledge', fields: [], label: 'Library entry published' },
   'step.stuck': { step: '*', fields: [], label: 'Step turned red' },
@@ -259,11 +260,15 @@ const AUTOMATION_SOURCES = {
     JOIN matches m ON m.id = a.match_id WHERE a.updated_at >= ?1 ORDER BY a.updated_at, a.id LIMIT 100`],
   'reply.received': [['application_updates'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM application_updates
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
+  // Not the notices Apply Desk puts on a customer's dashboard (applydeskAskCustomer): those come from the team.
   'support.created': [['support_messages'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM support_messages
-    WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
+    WHERE created_at >= ?1 AND message NOT LIKE 'Apply Desk:%' ORDER BY created_at, id LIMIT 100`],
   // A WhatsApp chat handed to the team (whatsapp.mjs). A chat handed over again later is a new event.
   'whatsapp.handoff': [['wa_chats'], `SELECT id || '@' || handoff_at AS id, handoff_at AS ts, NULL AS candidate, handoff_reason AS reason FROM wa_chats
     WHERE handoff_at >= ?1 ORDER BY handoff_at, id LIMIT 100`],
+  // A role entering Needs a person (needs_person_at is stamped by a trigger, whichever code moved it); entering again is a new event.
+  'applydesk.needs_person': [['applydesk_queue'], `SELECT match_id || '@' || needs_person_at AS id, needs_person_at AS ts, candidate_id AS candidate, reason FROM applydesk_queue
+    WHERE needs_person_at >= ?1 ORDER BY needs_person_at, match_id LIMIT 100`],
   // Final failures only: a job still being retried has no done_at.
   'mail.failed': [['crm_jobs'], `SELECT id, done_at AS ts, NULL AS candidate, topic FROM crm_jobs
     WHERE done_at >= ?1 AND error IS NOT NULL ORDER BY done_at, id LIMIT 100`],
@@ -487,6 +492,29 @@ async function automationTick(env) {
   const at = now();
   const meter = automationMeter(env);
   try { await automationScan(meter.env, at, meter); } catch (error) { console.error('Automation scan failed:', error?.name || 'Error'); }
+  // Apply Desk reminders and run-problem tasks ride on this tick (no cron of their own). They run before the rule runs, so a busy
+  // tick never starves them; how many roles they handle depends on the calls left (1 to 10, about 8 calls each at worst).
+  const reminderRoles = Math.min(APPLYDESK_TICK_ITEMS, Math.max(1, Math.floor((AUTOMATION_TICK_CALLS - meter.used - 12) / 8)));
+  try { await applydeskReminders(meter.env, at, { limit: reminderRoles }); } catch (error) { console.error('Apply Desk reminders failed:', error?.name || 'Error'); }
+  // Email tracking and follow-ups: D1 and Gmail calls are counted on the meter and stop at the cap, so rule runs keep 20 calls.
+  const mailCap = AUTOMATION_TICK_CALLS - 20;
+  if (mailCap - meter.used < APPLYDESK_MAIL_CALLS) console.error('Apply Desk mail tick skipped: no room left in this tick (' + meter.used + ' calls used)');
+  else {
+    try { await applydeskMailTick(meter.env, at, { meter, cap: mailCap }); }
+    catch (error) { console.error('Apply Desk mail tick failed:', error?.name || 'Error'); }
+  }
+  // Portal passwords of customers whose service ended over 30 days ago (applydesk-vault.mjs): a few per tick, after the mail tick, from
+  // calls the rule runs do not need (1 read and 1 delete batch a row).
+  const purgeRoom = mailCap - meter.used;
+  if (purgeRoom < 2) console.error('Portal vault purge skipped: no room left in this tick (' + meter.used + ' calls used)');
+  else {
+    try { await applydeskVaultPurge(meter.env, at, { limit: Math.min(3, purgeRoom - 1) }); } catch (error) { console.error('Portal vault purge failed:', error?.name || 'Error'); }
+    // Rows still sealed with the old vault key are sealed again with the current one, from what is left (1 read and 1 write a row).
+    const resealRoom = mailCap - meter.used;
+    if (resealRoom >= 2) {
+      try { await applydeskVaultReseal(meter.env, { limit: Math.min(3, resealRoom - 1) }); } catch (error) { console.error('Portal vault re-seal failed:', error?.name || 'Error'); }
+    }
+  }
   await automationRunDue(meter.env, at, meter);
   const day = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <> excluded.value`,

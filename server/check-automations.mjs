@@ -384,6 +384,58 @@ assert(loopTask, 'the task is made');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM crm_jobs WHERE topic = 'task-assigned' AND ref_id = ?").get(loopTask.id).n, 0);
 loopR = await edit(loopR, { enabled: false });
 delete env.GRADHARBOUR_BRIDGE_KEY;
+// P. Apply Desk needs a person: an event with a reason filter, and the reminders run by the same 5-minute tick.
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c-ap', 'ap.customer@example.com', ?)").run(minutesAgo(10));
+let apSeq = 0;
+function apRole(state, reason, ageHours = 0) {
+  const id = 'ap' + (++apSeq);
+  const when = new Date(Date.now() - ageHours * 3600000).toISOString();
+  sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES (?, 'c-ap', 'Acme', 'Analyst', 'Dublin', ?, '', ?)").run(id, 'https://example.com/' + id, when);
+  sql.prepare('INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, state_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, 'c-ap', state, reason, when, when);
+  return id;
+}
+const needsEvent = (await list()).events['applydesk.needs_person'];
+assert.deepEqual(needsEvent, { step: 'applications', fields: ['reason'], label: 'Apply Desk needs a person' });
+let apRule = (await create({ name: 'Captcha watch', step: 'applications', event: 'applydesk.needs_person', filterField: 'reason', filterValue: 'captcha', action: 'task',
+  config: { title: 'Captcha {id}', assignee: 'owner@example.com' }, enabled: true, test: false })).rule;
+await tick();
+await later();
+const apCaptcha = apRole('needs-person', 'captcha');
+const apCode = apRole('needs-person', 'code');
+const apWaiting = apRole('ready-to-apply', null);
+await tick();
+assert.deepEqual(runsOf(apRule.id).map((run) => run.status), ['ok'], 'only the captcha item starts the rule');
+assert.match(runsOf(apRule.id)[0].event_id, new RegExp('^applydesk\\.needs_person:' + apCaptcha + '@'));
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE title LIKE '%Captcha ap%'").get().n, 1);
+await tick();
+assert.equal(runsOf(apRule.id).length, 1, 'read once');
+// Moving to needs-person later is a new event (the trigger stamps needs_person_at).
+await later();
+sql.prepare("UPDATE applydesk_queue SET state = 'needs-person', reason = 'captcha', state_at = ? WHERE match_id = ?").run(new Date().toISOString(), apWaiting);
+await tick();
+assert.equal(runsOf(apRule.id).length, 2, 'entering needs-person later fires too');
+apRule = await edit(apRule, { enabled: false });
+// The tick runs the reminders: a 5-hour-old item gets its reminder by Resend, once, within the tick's call limit.
+sql.exec('DELETE FROM applydesk_queue');
+apRole('needs-person', 'code', 5);
+const apMailBefore = sent('https://api.resend.com/emails').length;
+await tick();
+await tick();
+const apMail = sent('https://api.resend.com/emails').slice(apMailBefore).map((item) => JSON.parse(item.init.body)).filter((letter) => /Acme/.test(letter.subject));
+assert.equal(apMail.length, 1, 'the tick sends the reminder once');
+assert.deepEqual(apMail[0].to, ['owner@example.com']);
+sql.exec('DELETE FROM applydesk_queue');
+
+// Q. A busy tick (a rule on every event type) still runs the Apply Desk reminders, within the call limit.
+let busy = [];
+for (const rule of (await list()).rules.filter((item) => item.name.startsWith('Every '))) busy.push(await edit(rule, { enabled: true }));
+apRole('needs-person', 'code', 6);
+const busyBefore = sent('https://api.resend.com/emails').length;
+for (let i = 0; i < 3; i += 1) await tick();
+assert.equal(sent('https://api.resend.com/emails').slice(busyBefore).map((item) => JSON.parse(item.init.body)).filter((letter) => /Acme/.test(letter.subject)).length, 1, 'reminders run on a busy tick');
+for (const rule of busy) await edit(rule, { enabled: false });
+sql.exec('DELETE FROM applydesk_queue');
+
 console.log('Passed: automation engine (no backfill, test mode, signed webhooks without personal data, redirects retried then failed, rule as it is now, overlapping ticks, bursts within 50 calls a tick, every event type read, staff-only Resend email, step.stuck once, final mail failures only, run test, cron split, 90-day clean-up, late-recorded applications, assignee left, no mail loop).');
 
 // Part 3: keys for outside tools (spec 5.6). Owners make keys; a key is shown once and stored as SHA-256 only.

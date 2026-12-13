@@ -696,3 +696,244 @@ for (const table of ['agent_records', 'agent_records_extra', 'agent_leases', 'ma
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_email = 'bob@example.com' OR candidate_id = 'bob' OR actor_id = 'bob' OR subject_id = 'bob'").get().n, 0);
 assert(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_email = 'deleted account'").get().n >= 2);
 console.log('Passed one email per person (unique index, second sign-in method) and the activity log: tracking ids, sign-ins, customer, staff, agent and visitor rows, search, paging, deletion.');
+
+// Apply Desk autopilot additions: roster fields, base CV read, run summary, queue rows from match sync, a service that
+// ends mid-run, and customer A's ids sent under customer B.
+const gina = as('gina', 'gina@example.com');
+const hank = as('hank', 'hank@example.com');
+const G = { candidateId: 'gina', email: 'gina@example.com' };
+const H = { candidateId: 'hank', email: 'hank@example.com' };
+for (const [headers, name] of [[gina, 'Gina'], [hank, 'Hank']]) {
+  await call('/api/account', { method: 'POST', headers });
+  await call('/api/profile', { method: 'PUT', headers, data: { name, location: 'Dublin', educationLevel: 'MSc', targetRoles: 'Analyst', skills: 'SQL', employmentPreferences: '' } });
+}
+for (const id of ['gina', 'hank']) {
+  permit.run(id, 'active', new Date().toISOString());
+  grantService.run(id + ':application-support', id, 'application-support', new Date().toISOString(), new Date().toISOString());
+  sql.prepare("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES (?, ?, 'base.pdf', ?, ?)").run(id, 'basecv-' + id, pdf.length, new Date().toISOString());
+  BUCKET.put('candidate-cvs/basecv-' + id, pdf);
+}
+// team: 1 = the standing OK recorded and confirmed by the customer; 2 = recorded but not confirmed yet.
+const setAutopilot = (id, running, cap, team) => sql.prepare(`INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, team_decides, team_consent_at, team_confirmed_at, started_at, version, updated_by, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'owner@example.com', ?) ON CONFLICT(candidate_id) DO UPDATE SET running = excluded.running, daily_cap = excluded.daily_cap, team_decides = excluded.team_decides,
+    team_consent_at = excluded.team_consent_at, team_confirmed_at = excluded.team_confirmed_at`)
+  .run(id, running, cap, team ? 1 : 0, team ? new Date().toISOString() : null, team === 1 ? new Date().toISOString() : null, new Date().toISOString(), new Date().toISOString());
+const setWording = (live) => sql.prepare("INSERT INTO crm_settings (key, value, updated_at) VALUES ('applydesk', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ teamDecidesLive: live }), new Date().toISOString());
+setAutopilot('gina', 1, 5, 1);
+setWording(true);
+
+// roster shows autopilot only for running
+{
+  const people = (await agent('/api/agent/roster')).people;
+  const g = people.find((person) => person.candidateId === 'gina');
+  const h = people.find((person) => person.candidateId === 'hank');
+  assert.deepEqual([g.autopilot, g.teamDecides, g.dailyCap, g.builtToday], [true, true, 5, 0], JSON.stringify(g));
+  assert.deepEqual([h.autopilot, h.teamDecides, h.dailyCap, h.builtToday], [false, false, 8, 0], JSON.stringify(h));
+  setAutopilot('gina', 0, 5, 1);
+  assert.equal((await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'gina').autopilot, false);
+  // The standing OK counts only when the customer confirmed it and the wording is live.
+  const ginaTeam = async () => (await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'gina').teamDecides;
+  setAutopilot('gina', 1, 5, 2);
+  assert.equal(await ginaTeam(), false, 'recorded but not confirmed');
+  setAutopilot('gina', 1, 5, 1);
+  setWording(false);
+  assert.equal(await ginaTeam(), false, 'wording not live');
+  setWording(true);
+  assert.equal(await ginaTeam(), true);
+  // parallel: from the owner's settings, 1 to 8, default 4
+  assert.equal((await agent('/api/agent/roster')).parallel, 4);
+  const setParallel = (value) => sql.prepare("INSERT INTO crm_settings (key, value, updated_at) VALUES ('applydesk', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ parallel: value }), new Date().toISOString());
+  for (const [saved, expected] of [[6, 6], [1, 1], [8, 8], [9, 4], [0, 4], [2.5, 4], ['3', 4]]) {
+    setParallel(saved);
+    assert.equal((await agent('/api/agent/roster')).parallel, expected, String(saved));
+  }
+  sql.prepare("DELETE FROM crm_settings WHERE key = 'applydesk'").run();
+}
+
+// cv read needs key and matching email; wrong email, another person or no autopilot all give the same 404
+const cvRead = async (id, address, key = key1) => worker.fetch(new Request(origin + '/api/agent/people/' + id + '/cv', { headers: {
+  ...(key ? { authorization: 'Bearer ' + key } : {}), ...(address ? { 'x-candidate-email': address } : {}) } }), env);
+assert.equal((await cvRead('gina', 'gina@example.com', null)).status, 401);
+{
+  const ok = await cvRead('gina', 'GINA@example.com');
+  assert.equal(ok.status, 200);
+  assert.deepEqual(Buffer.from(await ok.arrayBuffer()), pdf);
+  assert.equal(ok.headers.get('content-type'), 'application/pdf');
+  assert.equal(ok.headers.get('content-security-policy'), "default-src 'none'; sandbox");
+  assert.equal(ok.headers.get('cache-control'), 'private, no-store');
+  for (const [id, address] of [['gina', 'hank@example.com'], ['gina', null], ['hank', 'hank@example.com'], ['hank', 'gina@example.com'], ['nobody', 'gina@example.com'], ['alice', 'alice@example.com']]) {
+    const refused = await cvRead(id, address);
+    assert.equal(refused.status, 404, id + ' ' + address);
+    assert.equal((await refused.json()).error, 'No CV on file.');
+  }
+  // A person who asked for deletion, or paused the service, is not readable even with the switch on.
+  setAutopilot('hank', 1, 8, 0);
+  assert.equal((await cvRead('hank', 'hank@example.com')).status, 200);
+  sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'hank'").run();
+  assert.equal((await cvRead('hank', 'hank@example.com')).status, 404);
+  sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'hank'").run();
+  setAutopilot('hank', 0, 8, 0);
+  assert.equal((await cvRead('hank', 'hank@example.com')).status, 404);
+}
+// cv read logged: one activity row per successful read, none for refusals.
+{
+  const reads = sql.prepare("SELECT actor_kind, actor_email, subject_id, candidate_id FROM staff_activity WHERE action = 'Base CV read' ORDER BY id").all();
+  assert.deepEqual(reads.map((row) => ({ ...row })), [
+    { actor_kind: 'agent', actor_email: 'agent:desk-1', subject_id: 'basecv-gina', candidate_id: 'gina' },
+    { actor_kind: 'agent', actor_email: 'agent:desk-1', subject_id: 'basecv-hank', candidate_id: 'hank' }]);
+}
+
+// runs: counts per customer; checked shape
+{
+  const run = (data, status = 201, key = key1) => agent('/api/agent/runs', { method: 'POST', data, key }, status);
+  const good = { candidateId: 'gina', startedAt: '2026-12-13T07:00:00.000Z', finishedAt: '2026-12-13T07:12:00.000Z', found: 12,
+    dropped: { fit: 4, ats: 1, closed: 2, 'job-board': 1, duplicate: 0, language: 2 }, built: 4, avgAts: 86, errors: ['portal timed out'] };
+  await run(good, 401, null);
+  const saved = await run(good);
+  assert.match(saved.id, /^[0-9a-f-]{36}$/);
+  const row = sql.prepare('SELECT * FROM applydesk_runs WHERE id = ?').get(saved.id);
+  assert.deepEqual([row.candidate_id, row.agent, row.found, row.built, row.avg_ats], ['gina', 'desk-1', 12, 4, 86]);
+  assert.deepEqual(JSON.parse(row.dropped_json), good.dropped);
+  assert.deepEqual(JSON.parse(row.errors_json), ['portal timed out']);
+  assert.equal(JSON.parse(row.dropped_json).language, 2);
+  // Every accepted run is one activity row; refused runs write none.
+  assert.deepEqual(sql.prepare("SELECT actor_kind, actor_email, subject_id, candidate_id FROM staff_activity WHERE action = 'Run summary'").all().map((item) => ({ ...item })),
+    [{ actor_kind: 'agent', actor_email: 'agent:desk-1', subject_id: saved.id, candidate_id: 'gina' }]);
+  await run({ ...good, errors: Array.from({ length: 21 }, (_, index) => 'e' + index) }, 422);
+  await run({ ...good, errors: ['x'.repeat(201)] }, 422);
+  await run({ ...good, errors: 'one' }, 422);
+  await run({ ...good, dropped: { weather: 1 } }, 422);
+  await run({ ...good, dropped: { fit: -1 } }, 422);
+  await run({ ...good, found: 1.5 }, 422);
+  await run({ ...good, avgAts: 101 }, 422);
+  await run({ ...good, finishedAt: '2026-12-13T06:00:00.000Z' }, 422);
+  await run({ ...good, startedAt: 'yesterday' }, 422);
+  await run({ ...good, candidateId: 'nobody' }, 404);
+  await run({ candidateId: 'gina', startedAt: good.startedAt, finishedAt: good.finishedAt }, 201);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_runs").get().n, 2);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Run summary'").get().n, 2);
+}
+
+// match with needsPerson creates queue row (only for customers whose autopilot runs); invalid values are 422 and write nothing
+await lease({ ...G, stage: 'find' });
+await lease({ ...H, stage: 'find' });
+const ginaJob = 'https://jobs.example.com/careers/gina-1';
+const queueRow = (matchId) => sql.prepare('SELECT * FROM applydesk_queue WHERE match_id = ?').get(matchId);
+{
+  const matchesBefore = sql.prepare('SELECT COUNT(*) AS n FROM matches').get().n;
+  const bad = await sync([
+    { key: hex(300), kind: 'match', ...G, ...job, url: ginaJob, needsPerson: 'robots' },
+    { key: hex(301), kind: 'match', ...G, ...job, url: ginaJob, needsPerson: 'captcha', route: 'http://apply.example.com/x' },
+    { key: hex(302), kind: 'match', ...G, ...job, url: ginaJob, route: 'not a link' },
+    { key: hex(303), kind: 'match', ...G, ...job, url: ginaJob, needsPerson: 7 }]);
+  assert.deepEqual(bad.map((item) => [item.state, item.status]), [['rejected', 422], ['rejected', 422], ['rejected', 422], ['rejected', 422]], JSON.stringify(bad));
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM matches').get().n, matchesBefore);
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applydesk_queue').get().n, 0);
+  const [withReason, plain, hankMatch] = await sync([
+    { key: hex(304), kind: 'match', ...G, ...job, url: ginaJob, needsPerson: 'captcha', route: 'https://apply.example.com/gina-1' },
+    { key: hex(305), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-2' },
+    { key: hex(306), kind: 'match', ...H, ...job, url: 'https://jobs.example.com/careers/hank-1', needsPerson: 'sign-in' }]);
+  assert.deepEqual([withReason.state, plain.state, hankMatch.state], ['created', 'created', 'created']);
+  const row = queueRow(withReason.id);
+  assert.deepEqual([row.candidate_id, row.state, row.reason, row.route], ['gina', 'ready-to-decide', 'captcha', 'https://apply.example.com/gina-1']);
+  assert.match(row.state_at, /^\d{4}-/);
+  const plainRow = queueRow(plain.id);
+  assert.deepEqual([plainRow.state, plainRow.reason, plainRow.route], ['ready-to-decide', null, null]);
+  // hank's autopilot is off: no queue row, and the match is still made
+  assert.equal(queueRow(hankMatch.id), undefined);
+  // the same job again changes nothing
+  assert.equal((await sync([{ key: hex(307), kind: 'match', ...G, ...job, url: ginaJob, needsPerson: 'code' }]))[0].state, 'duplicate');
+  assert.equal(queueRow(withReason.id).reason, 'captcha');
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applydesk_queue').get().n, 2);
+  // A queue row lost after the match was saved comes back when the record is sent again (new key, or the same key when
+  // the first try never reached the ledger); nothing else changes.
+  const state = () => [sql.prepare('SELECT COUNT(*) AS n FROM matches').get().n, sql.prepare('SELECT COUNT(*) AS n FROM agent_records').get().n];
+  sql.prepare('DELETE FROM applydesk_queue WHERE match_id = ?').run(withReason.id);
+  sql.prepare('DELETE FROM applydesk_queue WHERE match_id = ?').run(plain.id);
+  sql.prepare('DELETE FROM agent_records WHERE key = ?').run(hex(305));
+  const matchesBefore2 = state()[0];
+  const [healedNewKey, healedSameKey] = await sync([{ key: hex(308), kind: 'match', ...G, ...job, url: ginaJob, needsPerson: 'account', route: 'https://apply.example.com/gina-1' },
+    { key: hex(305), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-2' }]);
+  assert.deepEqual([healedNewKey.state, healedNewKey.id, healedSameKey.state, healedSameKey.id], ['duplicate', withReason.id, 'duplicate', plain.id]);
+  assert.deepEqual([queueRow(withReason.id).state, queueRow(withReason.id).reason, queueRow(withReason.id).route], ['ready-to-decide', 'account', 'https://apply.example.com/gina-1']);
+  assert.equal(queueRow(plain.id).state, 'ready-to-decide');
+  assert.equal(state()[0], matchesBefore2);
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applydesk_queue').get().n, 2);
+  // A job that is already decided is not put back in the queue by a re-sent record.
+  sql.prepare("UPDATE matches SET decision = 'declined' WHERE id = ?").run(plain.id);
+  sql.prepare('DELETE FROM applydesk_queue WHERE match_id = ?').run(plain.id);
+  await sync([{ key: hex(309), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-2' }]);
+  assert.equal(queueRow(plain.id), undefined);
+  sql.prepare("UPDATE matches SET decision = 'pending' WHERE id = ?").run(plain.id);
+}
+
+// builtToday: tailored CVs the agents synced for that person today
+await lease({ ...G, stage: 'tailor' });
+await lease({ ...H, stage: 'tailor' });
+const ginaCv = await agent('/api/agent/cv', { method: 'PUT', body: pdf, headers: cvHeaders(hex(310), { ...{ 'x-candidate-id': 'gina', 'x-candidate-email': 'gina@example.com', 'x-job-url': ginaJob } }) }, 201);
+{
+  const g = (await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'gina');
+  assert.equal(g.builtToday, 1);
+  // A CV synced on an earlier Irish day does not count.
+  sql.prepare("UPDATE agent_records SET created_at = '2026-01-01T10:00:00.000Z' WHERE key = ?").run(hex(310));
+  assert.equal((await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'gina').builtToday, 0);
+  sql.prepare('UPDATE agent_records SET created_at = ? WHERE key = ?').run(new Date().toISOString(), hex(310));
+  assert.equal((await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'gina').builtToday, 1);
+}
+
+// cross-customer: A's match id / CV id / application under B is rejected and nothing is written
+{
+  await lease({ ...H, stage: 'apply' });
+  await lease({ ...H, stage: 'track' });
+  const hankJob = 'https://jobs.example.com/careers/hank-1';
+  const counts = () => ['matches', 'application_cv_versions', 'applications', 'agent_records', 'agent_records_extra', 'application_updates', 'applydesk_queue', 'staff_activity']
+    .map((table) => sql.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n);
+  const before = counts();
+  const results = await sync([
+    { key: hex(320), kind: 'status', ...H, url: hankJob, status: 'interview', applicationId: applied.id },
+    { key: hex(321), kind: 'match', ...H, ...job, url: 'https://jobs.example.com/careers/hank-9', matchId: made.id },
+    { key: hex(322), kind: 'application', ...H, url: hankJob, cvSha256: sha, cvId: cv.id },
+    { key: hex(323), kind: 'close', ...H, url: hankJob, reason: 'gone', matchId: made.id },
+    // Alice's own job link under Hank: Hank has no such match or application.
+    { key: hex(324), kind: 'status', ...H, url, status: 'offer' },
+    { key: hex(325), kind: 'application', ...H, url, cvSha256: sha },
+    { key: hex(326), kind: 'close', ...H, url, reason: 'gone' },
+    { key: hex(327), kind: 'match', ...H, candidateId: 'alice', url: 'https://jobs.example.com/careers/hank-9' }]);
+  assert.deepEqual(results.map((item) => [item.state, item.status]), [['rejected', 404], ['rejected', 404], ['rejected', 404], ['rejected', 404],
+    ['rejected', 404], ['rejected', 404], ['rejected', 404], ['rejected', 404]], JSON.stringify(results));
+  assert.deepEqual(counts(), before);
+  // A's own ids under A still work: the guard only refuses another customer's.
+  assert.equal((await sync([{ key: hex(328), kind: 'status', ...A, url, status: 'offer', applicationId: applied.id, matchId: made.id }]))[0].state, 'duplicate');
+  const sameAfterOwn = counts();
+  // CV upload: A's match id or A's job under B
+  const hankCv = (record, extra) => agent('/api/agent/cv', { method: 'PUT', body: pdf, headers: cvHeaders(record, { 'x-candidate-id': 'hank', 'x-candidate-email': 'hank@example.com', ...extra }) }, 404);
+  await hankCv(hex(329), { 'x-job-url': hankJob, 'x-match-id': made.id });
+  await hankCv(hex(330), { 'x-job-url': url });
+  assert.deepEqual(counts(), sameAfterOwn);
+  // CV read with A's id and B's email
+  assert.equal((await cvRead('alice', 'hank@example.com')).status, 404);
+  assert.equal((await cvRead('gina', 'hank@example.com')).status, 404);
+}
+
+// service ended mid-run: the person leaves the roster and the next write under a held lease is 403
+{
+  assert((await agent('/api/agent/roster')).people.some((person) => person.candidateId === 'gina'));
+  sql.prepare("UPDATE customer_services SET removed_at = ?, removed_by = 'owner@example.com' WHERE candidate_id = 'gina'").run(new Date().toISOString());
+  assert(!(await agent('/api/agent/roster')).people.some((person) => person.candidateId === 'gina'));
+  const [ended] = await sync([{ key: hex(340), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-3' }]);
+  assert.deepEqual([ended.state, ended.status], ['rejected', 403], JSON.stringify(ended));
+  assert.match(ended.error, /no live paid service/);
+  await agent('/api/agent/cv', { method: 'PUT', body: pdf, headers: cvHeaders(hex(341), { 'x-candidate-id': 'gina', 'x-candidate-email': 'gina@example.com', 'x-job-url': ginaJob, 'x-content-sha256': sha }) }, 403);
+  assert.equal((await cvRead('gina', 'gina@example.com')).status, 404);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'gina'").get().n, 2);
+}
+console.log('Passed autopilot agent link: roster fields and parallel, base CV read (key, matching email, running only, logged), run summary, queue rows from match sync, service ended mid-run 403, nothing written across customers.');
+// Deleting a customer removes their queue rows, run summaries and autopilot row, with their matches.
+{
+  assert(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_queue WHERE candidate_id = 'gina'").get().n >= 1);
+  sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run('gina', new Date().toISOString());
+  await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'gina' } });
+  for (const table of ['applydesk_queue', 'applydesk_runs', 'applydesk_autopilot', 'matches']) assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE candidate_id = 'gina'`).get().n, 0, table);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'gina'").get().n, 0);
+  console.log('Passed autopilot data deleted with the customer.');
+}

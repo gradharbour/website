@@ -59,6 +59,8 @@ jobs:
           node server/check-customer-setup.mjs
           node server/check-crm-records.mjs
           node server/check-whatsapp.mjs
+          node server/check-applydesk-autopilot.mjs
+          node server/check-applydesk-vault.mjs
 
   apply-desk:
     runs-on: ubuntu-latest

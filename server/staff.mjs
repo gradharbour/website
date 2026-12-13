@@ -44,6 +44,16 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/application-updates\/[^/]+$/.test(pathname)) return 'delete';
   // A customer's paid services (service-access.mjs): the team sees them; only owners give, change or remove them.
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
+  // Apply Desk autopilot Start / Pause (applydesk-autopilot.mjs): owners and admins.
+  if (/^\/api\/staff\/candidates\/[^/]+\/autopilot$/.test(pathname)) return 'ops';
+  // Portal accounts vault (applydesk-vault.mjs): list, save and delete are 'ops'; the reveal route is open to any team role and
+  // the handler decides (owner, admin, or a live take on the customer).
+  if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts\/[^/]+\/reveal$/.test(pathname)) return 'bookings';
+  if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts(\/[^/]+)?$/.test(pathname)) return 'ops';
+  // Apply queue (list, take, release, move, decide): 'ops'.
+  if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
+  // Apply Desk settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
+  if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
   // A customer's whole file and timeline, sign-ins and account security included (customer-file.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/(file|timeline)$/.test(pathname)) return 'audit';
   // Workflow tab (workflow.mjs, knowledge.mjs): admins read the steps and edit library drafts; only owners publish,
@@ -250,7 +260,8 @@ async function addMatch(request, db, user) {
   return json({ match: await getMatch(db, id) }, 201);
 }
 
-async function recordApplication(request, db, user) {
+// link (Apply Desk, applydeskMove): { guard: [sql, ...params] only inserts while the queue row is still as expected, after(timestamp) -> statements run in the same batch }.
+async function recordApplication(request, db, user, link = null) {
   const data = await readJson(request);
   const matchId = field(data.matchId, 'Match', 200, true);
   const notes = field(data.notes, 'Notes', 1000);
@@ -275,8 +286,10 @@ async function recordApplication(request, db, user) {
         AND (m.review_cv_id IS NULL OR v.id IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM applications a JOIN matches existing ON existing.id = a.match_id
           WHERE existing.candidate_id = m.candidate_id AND existing.url = m.url)
-      ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, coverLetter, matchId, cvVersionId),
+        ${link ? 'AND ' + link.guard[0] : ''}
+      ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, coverLetter, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
     auditStaff(db, user, 'Application recorded', id, timestamp, true),
+    ...(link ? link.after(timestamp, id) : []),
   ]);
   if (inserted.results?.length) return json({ application: await getApplication(db, id) }, 201);
 
@@ -285,6 +298,7 @@ async function recordApplication(request, db, user) {
   if (match.closedAt) fail(409, 'This job was closed before anyone applied. Nothing can be recorded for it.');
   if (match.decision !== 'approved') fail(409, 'The candidate must approve this match before an application can be recorded.');
   if ((match.reviewCvId || '') !== cvVersionId) fail(409, 'Choose the exact CV approved for this job.');
+  if (link && !await stmt(db, 'SELECT 1 FROM applications WHERE match_id = ?', matchId).first()) fail(409, 'This role changed while you were moving it. Reload and try again.');
   fail(409, 'An application is already recorded for this job advert. Find it in the candidate’s applications.');
 }
 
@@ -442,6 +456,10 @@ async function staffRoute(request, env, url, user) {
   if (accessResponse) return accessResponse;
   const setupResponse = await customerSetupRoute(request, env, url, user);
   if (setupResponse) return setupResponse;
+  const autopilotResponse = await applydeskAutopilotRoute(request, env, url, user);
+  if (autopilotResponse) return autopilotResponse;
+  const vaultResponse = await applydeskVaultRoute(request, env, url, user);
+  if (vaultResponse) return vaultResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);
   if (whatsappResponse) return whatsappResponse;
   const candidate = pathname.match(/^\/api\/staff\/candidates\/([^/]+)$/);

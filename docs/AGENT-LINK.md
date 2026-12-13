@@ -74,11 +74,13 @@ access gate (they check their own key).
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `GET /api/agent/roster` | | `{weekStart, people:[{candidateId,email,name,weeklyGoal,appliedThisWeek,services}], leases:[{candidateId,stage,agent,expiresAt}]}`. Only people with the service on, a live paid service and no deletion request. `services` is `[{service,label,expiresOn,daysLeft}]`, the soonest end first. |
+| `GET /api/agent/roster` | | `{weekStart, parallel, people:[{candidateId,email,name,weeklyGoal,appliedThisWeek,services,autopilot,teamDecides,dailyCap,builtToday}], leases:[{candidateId,stage,agent,expiresAt}]}`. Only people with the service on, a live paid service and no deletion request. `services` is `[{service,label,expiresOn,daysLeft}]`, the soonest end first. `autopilot` is true only while the team's Apply Desk switch is running for the person; `teamDecides` is true when the team holds the customer's standing OK; `dailyCap` is the most applications a day (default 8); `builtToday` counts the tailored CVs agents synced for the person today (Irish date). `parallel` (1 to 8, default 4) is how many customers one run works on at once; the owner sets it. |
 | `GET /api/agent/people/:candidateId` + header `X-Candidate-Email` | | `{person:{candidateId,email,name,mode,deleting,joinedOn,services,linkedin}, profile, preferences, matches, applications}`. `joinedOn` is the Irish date the person's account was made; `services` is their live paid services, `[{service,label,purchasedOn,expiresOn,daysLeft}]`. `linkedin` is the person's saved LinkedIn profile link or null. Each application has `updates`, the employer emails already recorded for it, newest first: `[{category,sender,subject,receivedAt,source}]`. `matches` has the `approvals.json` shape plus `reviewCvSha256` and `reviewCvAtsScore`. For a person asking for deletion only `person` is returned. |
 | `POST /api/agent/leases` | `{candidateId,email,stage,seconds?}` | `{lease:{candidateId,stage,agent,acquiredAt,expiresAt}}`, or `409` naming the holder and expiry. |
 | `POST /api/agent/leases/release` | `{candidateId,email,stage}` | `{released:true}` (only your own lease is removed). |
 | `POST /api/agent/sync` | `{schema:"gradharbour.applydesk.push.v2", records:[...]}`, 1 to 50 records | `{schema, results:[{key,kind,state,id?,status?,error?}]}`, one result per record, in order. |
+| `GET /api/agent/people/:candidateId/cv` + header `X-Candidate-Email` | | The base CV the customer uploaded (the PDF bytes, `Content-Security-Policy: default-src 'none'; sandbox`), so the run can build its facts from the form and the CV. Only for a person on the roster whose `autopilot` is true. Anything else (wrong email, another person, switch off, no CV) is the same `404 {"error":"No CV on file."}`. Each read is one activity-log row, `Base CV read`. Never keep the file. |
+| `POST /api/agent/runs` | `{candidateId,startedAt,finishedAt,found,dropped,built,avgAts,errors}` | `201 {id}`. One run's summary for one customer, shown on the customer file and in Operations. `startedAt` and `finishedAt` are ISO times (finish not before start); `found`, `built` are whole numbers; `dropped` is `{fit,ats,closed,"job-board",duplicate,language}` counts (`language`: roles dropped because they need a language the customer has not named) (any subset); `avgAts` is 0 to 100; `errors` is up to 20 strings of up to 200 characters. Only counts and short reasons, never CV or job text. `422` for a wrong shape, `404` for an unknown person. |
 | `PUT /api/agent/cv` | the PDF, with headers below | `201 {state:"created",id,sha256,atsScore,atsReport}` (`atsReport` is `true` when a report was stored) or `200 {state:"duplicate",id}`. |
 
 `state` is `created`, `updated` (status), `duplicate` (already there: same key, or same job for that person) or
@@ -92,7 +94,7 @@ https).
 
 | kind | lease | fields |
 | --- | --- | --- |
-| `match` | find | `company`, `role`, `location` (required), `notes` (the person reads them), `fit` |
+| `match` | find | `company`, `role`, `location` (required), `notes` (the person reads them), `fit`, `route` (https link where the application is made), `needsPerson` (`captcha`, `sign-in`, `account`, `code` or `unreadable`: why an agent cannot finish applying). For a person whose `autopilot` is true, a new match also gets a row in the Apply queue, state `ready-to-decide`, holding `needsPerson` as its reason and `route`. A wrong `needsPerson` or a `route` that is not https is `422`. A job already matched (`duplicate`) changes nothing. |
 | `application` | apply | `cvSha256` (required), `submittedOn` (YYYY-MM-DD, default today), `evidenceUrl` (https), `notes`, `followUpOn`, `coverLetter` (`true` or `false`; left out means not recorded) |
 | `application` with `past: true` | apply | A past application (data rule 9). `submittedOn` (required, from 2020-01-01 to the person's `joinedOn`), `status` (default `submitted`), `statusOn` (required with any other status: the date of that outcome, from `submittedOn` to today), `cvSha256` (required when a CV was uploaded for the job, and must be that CV; left out when none was kept), `evidenceUrl`, `notes`, `coverLetter`. `409` when the job was declined or closed. Answers `created`, or `duplicate` when the job already has an application. |
 | `status` | track | `status` (`submitted`, `interview`, `offer`, `rejected`, `withdrawn`), `notes` (added under the existing notes with the date), `followUpOn` |
@@ -136,6 +138,16 @@ synced as a match for that person), `X-Content-SHA256` (of the exact file), `X-A
 `sha256("v2|" + candidateId + "|deliverable|" + service + "|" + content)[:32]`, where content is the SHA-256 of the
 record's JSON without its key (keys sorted, no spaces), so a new score gets a new key. Any stable 32-hex key works;
 these make re-runs land on the same keys.
+
+### Ids in records, and a service that ends
+
+A record may carry `matchId`, `cvId` or `applicationId`, and a CV upload may carry `X-Match-Id`. Each must belong to the
+person the record names (by id and email). Another customer's id, or one that does not exist, is `404` and nothing is
+written, so one run working on two customers cannot mix them up.
+
+When a person's last covering paid service ends (or is removed) while a run holds a lease for them, the next write
+(a sync record that is new work, or a CV upload) is refused with `403`; taking a lease is still `409`. The person is
+off the roster at once. Outcomes (status, close, email) are still recorded.
 
 ## Order of a sync
 
