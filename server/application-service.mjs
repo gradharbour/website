@@ -5,6 +5,75 @@ const serviceWords = (value) => [...new Set(String(value).normalize('NFKC').toLo
 const serviceList = (value, label, max) => field(value, label, max).split(/[,;\n]/).map((part) => part.trim()).filter(Boolean);
 const serviceHex = async (value) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', value)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
+// Application answers (Task 16): what job portals ask besides the CV. They sit in the saved profile (profile_json).
+// Visa fields are for portal questions only; they never reach a CV or a cover letter.
+const SERVICE_VISA_TYPES = ['eu-eea-uk', 'stamp-4', 'stamp-1g', 'stamp-2', 'critical-skills', 'general-employment', 'other'];
+const SERVICE_VISA_NO_EXPIRY = ['eu-eea-uk', 'stamp-4'];
+const SERVICE_NOTICE = ['immediate', '1-week', '2-weeks', '1-month', '2-months', '3-months'];
+const SERVICE_EDUCATION = ['secondary', 'certificate', 'bachelor', 'master', 'phd', 'other'];
+const SERVICE_LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'native'];
+
+// An optional choice: empty is allowed, anything else must be one of the values.
+function serviceChoice(value, allowed, label) {
+  const text = field(value, label, 40);
+  if (text && !allowed.includes(text)) fail(422, 'Choose a valid ' + label.toLowerCase() + '.');
+  return text;
+}
+
+function serviceDate(value, label) {
+  const text = field(value, label, 10);
+  if (!text) return '';
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(text + 'T00:00:00Z') : null;
+  if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== text) fail(422, 'Enter a valid date for ' + label.toLowerCase() + '.');
+  return text;
+}
+
+function serviceWhole(value, label, min, max) {
+  if (value === '' || value == null) return null;
+  const number = typeof value === 'number' ? value : /^\d{1,8}$/.test(String(value).trim()) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(number) || number < min || number > max) fail(422, 'Enter ' + label.toLowerCase() + ' as a whole number from ' + min + ' to ' + max + '.');
+  return number;
+}
+
+function serviceAnswersProfile(data, draft, minimumPay) {
+  const phone = field(data.phone, 'Phone', 40);
+  const digits = phone.replace(/\D/g, '').length;
+  if (phone && (!/^\+?[\d\s().-]+$/.test(phone) || digits < 7 || digits > 20)) fail(422, 'Enter a phone number with 7 to 20 digits.');
+  const visaType = serviceChoice(data.visaType, SERVICE_VISA_TYPES, 'Visa or residence status');
+  const visaExpiry = serviceDate(data.visaExpiry, 'Permission valid until');
+  if (!draft && visaType && !SERVICE_VISA_NO_EXPIRY.includes(visaType) && !visaExpiry) fail(422, 'Enter the date your permission is valid until.');
+  const expectedPay = serviceWhole(data.expectedPay, 'Expected salary', 1, 10000000);
+  if (expectedPay !== null && minimumPay !== null && expectedPay < minimumPay) fail(422, 'Expected salary cannot be lower than your minimum salary.');
+  const languages = data.languages == null || data.languages === '' ? [] : data.languages;
+  if (!Array.isArray(languages) || languages.length > 10) fail(422, 'List up to 10 languages.');
+  const cleanLanguages = languages.map((entry) => {
+    if (!entry || typeof entry !== 'object') fail(422, 'Each language needs a name and a level.');
+    const language = field(entry.language, 'Language', 60, true);
+    if (!SERVICE_LEVELS.includes(entry.level)) fail(422, 'Choose a level from A1 to C2, or native.');
+    return { language, level: entry.level };
+  });
+  const diversity = data.diversity == null || data.diversity === '' ? 'prefer-not' : data.diversity;
+  if (!['prefer-not', 'answer-own'].includes(diversity)) fail(422, 'Choose how to answer diversity questions.');
+  return { phone, city: field(data.city, 'City or county', 80), visaType, visaExpiry, noticePeriod: serviceChoice(data.noticePeriod, SERVICE_NOTICE, 'Notice period'),
+    startDate: serviceDate(data.startDate, 'Earliest start date'), expectedPay, currentTitle: field(data.currentTitle, 'Current job title', 120),
+    currentEmployer: field(data.currentEmployer, 'Current employer', 120), educationLevel: serviceChoice(data.educationLevel, SERVICE_EDUCATION, 'Highest education'),
+    educationSubject: field(data.educationSubject, 'Subject', 120), educationSchool: field(data.educationSchool, 'College or university', 160),
+    educationYear: serviceWhole(data.educationYear, 'Year finished', 1960, 2035), languages: cleanLanguages,
+    relocate: serviceChoice(data.relocate, ['yes', 'no'], 'Willing to relocate'), drivingLicence: serviceChoice(data.drivingLicence, ['yes', 'no'], 'Full driving licence'),
+    portfolio: httpsUrl(data.portfolio, 'Portfolio or website'), diversity };
+}
+
+// The required application answers a profile still lacks, as customer labels. Apply Desk does not start until the list is empty.
+function serviceAnswersMissing(profile) {
+  const p = profile || {};
+  const blank = (key) => p[key] == null || String(p[key]).trim() === '';
+  const gaps = [['phone', 'Phone'], ['city', 'City or county'], ['visaType', 'Visa or residence status']].filter(([key]) => blank(key)).map(([, label]) => label);
+  if (!blank('visaType') && !SERVICE_VISA_NO_EXPIRY.includes(p.visaType) && blank('visaExpiry')) gaps.push('Permission valid until');
+  for (const [key, label] of [['noticePeriod', 'Notice period'], ['expectedPay', 'Expected salary'], ['educationLevel', 'Highest education'], ['educationSubject', 'Subject'],
+    ['educationSchool', 'College or university'], ['educationYear', 'Year finished']]) if (blank(key)) gaps.push(label);
+  return gaps;
+}
+
 function serviceProfile(data,draft=false) {
   const values = {};
   for (const [key, label, max] of [
@@ -25,8 +94,9 @@ function serviceProfile(data,draft=false) {
   if (!Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 20) fail(422, 'Choose a daily limit from 1 to 20.');
   const linkedin = httpsUrl(data.linkedin,'LinkedIn profile');
   if (linkedin && !['www.linkedin.com','linkedin.com'].includes(new URL(linkedin).hostname)) fail(422,'Enter your LinkedIn profile URL.');
+  // jobWantedAt: when the customer last confirmed their roles and locations (the checklist asks again after 120 days).
   return { ...values, country: 'IE', minimumPay: salary, sponsorship: data.sponsorship, authorised: data.authorised, mail: data.mail,
-    linkedin,dailyLimit,availabilityReplies:data.availabilityReplies === true };
+    linkedin,dailyLimit,availabilityReplies:data.availabilityReplies === true, ...serviceAnswersProfile(data, draft, salary), jobWantedAt: draft ? '' : now() };
 
 }
 

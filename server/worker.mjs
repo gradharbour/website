@@ -38,6 +38,18 @@ async function candidateRoute(request, env, url, user) {
     if (method !== 'POST') fail(405, 'Use POST to confirm.');
     return applydeskConfirmTeam(DB, user, isRetiredOperator(env, user.email));
   }
+  if (pathname === '/api/me/details-checklist') {
+    if (method !== 'GET') fail(405, 'Use GET to read your details checklist.');
+    return json(await detailsChecklist(DB, user.id));
+  }
+  if (pathname === '/api/me/details-checklist/tick') {
+    if (method !== 'POST') fail(405, 'Use POST to tick an item.');
+    return detailsTick(request, env, user, user.id, false);
+  }
+  if (pathname === '/api/me/applydesk/account-access') {
+    if (method !== 'POST') fail(405, 'Use POST to give or withdraw this permission.');
+    return detailsAccountAccess(request, env, user);
+  }
   if (pathname === '/api/me/applydesk/code') {
     if (method !== 'POST') fail(405, 'Use POST to send a code.');
     return applydeskCodeSend(request, env, user, isRetiredOperator(env, user.email));

@@ -11,7 +11,42 @@ let draftAt='';
 let step=0;
 const sections=[...form.querySelectorAll('[data-application-step]')];
 const mailboxState=byId('application-mailbox-state');
-const settings = ['name','roles','locations','workRight','facts','skills','experience','exclusions','answers','minimumPay','sponsorship','authorised','mail','industries','commute','availability','workModes','seniority','employmentTypes','programmeTypes','linkedin','dailyLimit'];
+const settings = ['name','roles','locations','workRight','facts','skills','experience','exclusions','answers','minimumPay','sponsorship','authorised','mail','industries','commute','availability','workModes','seniority','employmentTypes','programmeTypes','linkedin','dailyLimit',
+  'phone','city','visaType','visaExpiry','noticePeriod','startDate','expectedPay','currentTitle','currentEmployer','educationLevel','educationSubject','educationSchool','educationYear',
+  'relocate','drivingLicence','portfolio','diversity'];
+const VISA_NO_EXPIRY=['eu-eea-uk','stamp-4'];
+const LEVELS=['A1','A2','B1','B2','C1','C2','native'];
+const languageRows=byId('application-language-rows');
+// The edit link of each checklist group opens the form at the step that holds its fields.
+const GROUP_STEP={'Contact':2,'Right to work':2,'Job wanted':1,'Background':2,'Links':0,'Extras':2,'Consents':3};
+const STATUS_TEXT={done:'Done',missing:'Missing','out-of-date':'Out of date'};
+
+function addLanguage(language='',level='B2') {
+  if (languageRows.children.length>=10) return;
+  const row=node('div',null,'application-language');
+  const name=node('input');
+  name.type='text';name.maxLength=60;name.setAttribute('aria-label','Language');name.value=language;
+  const select=node('select');
+  select.setAttribute('aria-label','Level');
+  for (const value of LEVELS) { const option=node('option',value==='native'?'Native':value);option.value=value;select.append(option); }
+  select.value=level;
+  const remove=node('button','Remove','button secondary');
+  remove.type='button';
+  remove.addEventListener('click',()=>row.remove());
+  row.append(name,select,remove);
+  languageRows.append(row);
+}
+function readLanguages() {
+  return [...languageRows.children].map(row=>({language:row.querySelector('input').value.trim(),level:row.querySelector('select').value})).filter(entry=>entry.language);
+}
+function syncVisaExpiry() {
+  const type=form.elements.visaType.value;
+  const needed=Boolean(type) && !VISA_NO_EXPIRY.includes(type);
+  form.elements.visaExpiry.required=needed;
+  byId('application-visa-expiry-row').hidden=VISA_NO_EXPIRY.includes(type);
+}
+form.elements.visaType.addEventListener('change',syncVisaExpiry);
+byId('application-language-add').addEventListener('click',()=>addLanguage());
 
 async function loadService(fill = false) {
   const [overview,mail,draftResponse] = await Promise.all([api('/api/application-service'),api('/api/application-service/mailbox'),api('/api/application-service/draft')]);
@@ -27,6 +62,7 @@ async function loadService(fill = false) {
   const saved=draftResponse.draft?.profile || permission?.profile;
   if (fill) form.elements.availabilityReplies.checked=saved?.availabilityReplies===true;
   if (fill && saved) for (const key of settings) if (saved[key] != null) form.elements[key].value=saved[key];
+  if (fill) { languageRows.replaceChildren(); for (const entry of saved?.languages||[]) addLanguage(entry.language,entry.level); syncVisaExpiry(); }
   showNextAction(overview,mail);
   if (draftResponse.draft && fill) tell(feedback,'Saved draft restored. Confirm it when you are ready.');
   loadedMode = permission?.mode || 'paused';
@@ -129,8 +165,60 @@ byId('linkedin-copy-request').addEventListener('click',async event=>{
   finally { button.disabled=false; }
 });
 
+// The details checklist: one tick list in seven groups. Edit opens the form at that group's step.
+async function loadChecklist() {
+  const list=await api('/api/me/details-checklist');
+  const open=list.items.filter(entry=>entry.required && entry.status!=='done').length;
+  byId('details-checklist-summary').textContent=list.complete?'Everything we need is in. Update anything that changes.':open+' of '+list.required+' required details still to add or update.';
+  const row=byId('account-access-row');
+  row.hidden=!(list.accountAccess.live || list.accountAccess.granted);
+  byId('account-access-text').textContent=list.accountAccess.text;
+  byId('account-access').checked=list.accountAccess.granted;
+  const groups=byId('details-checklist-groups');
+  groups.replaceChildren();
+  for (const name of [...new Set(list.items.map(entry=>entry.group))]) {
+    const section=node('div',null,'details-group');
+    const head=node('h3',name);
+    const edit=node('a','Edit','details-edit');
+    edit.href='#profile';
+    edit.setAttribute('aria-label','Edit '+name.toLowerCase());
+    edit.addEventListener('click',event=>{event.preventDefault();showStep(GROUP_STEP[name]??2);form.scrollIntoView({block:'start'});});
+    head.append(' ',edit);
+    const ul=node('ul',null,'details-list');
+    for (const entry of list.items.filter(item=>item.group===name)) {
+      const li=node('li',null,'details-item');
+      li.dataset.status=entry.status;
+      li.append(node('span',STATUS_TEXT[entry.status],'details-status'),node('strong',entry.label));
+      if (entry.why) li.append(node('small',entry.why));
+      if (['indeed-job-email','linkedin-forwarded'].includes(entry.key)) {
+        const box=node('input');
+        box.type='checkbox';box.checked=entry.status==='done';
+        box.setAttribute('aria-label',entry.label);
+        box.addEventListener('change',async()=>{
+          box.disabled=true;
+          try { await api('/api/me/details-checklist/tick',{method:'POST',data:{item:entry.key,done:box.checked}}); await loadChecklist(); }
+          catch (error) { tell(byId('details-checklist-feedback'),error.message,true);box.checked=!box.checked;box.disabled=false; }
+        });
+        li.append(box);
+      }
+      ul.append(li);
+    }
+    section.append(head,ul);
+    groups.append(section);
+  }
+}
+byId('account-access').addEventListener('change',async event=>{
+  const box=event.currentTarget;
+  box.disabled=true;
+  try {
+    await api('/api/me/applydesk/account-access',{method:'POST',data:{allow:box.checked}});
+    tell(feedback,box.checked?'Saved. You can withdraw this at any time by clearing the box.':'Withdrawn. The team will not use your LinkedIn or Indeed account.');
+    await loadChecklist();
+  } catch (error) { tell(feedback,error.message,true);box.checked=!box.checked; } finally { box.disabled=false; }
+});
+
 function refresh(fill) {
-  return loadService(fill).catch(error=>tell(feedback,error.message,true));
+  return Promise.all([loadService(fill),loadChecklist()]).catch(error=>tell(feedback,error.message,true));
 }
 
 function showStep(value) {
@@ -155,7 +243,7 @@ byId('application-draft-save').addEventListener('click',async event=>{
   const button=event.currentTarget;
   button.disabled=true;
   try {
-    const {updatedAt}=await api('/api/application-service/draft',{method:'PUT',data:{...Object.fromEntries(new FormData(form)),previous:draftAt,availabilityReplies:form.elements.availabilityReplies.checked}});
+    const {updatedAt}=await api('/api/application-service/draft',{method:'PUT',data:{...Object.fromEntries(new FormData(form)),languages:readLanguages(),previous:draftAt,availabilityReplies:form.elements.availabilityReplies.checked}});
     draftAt=updatedAt;
     byId('application-draft-discard').hidden=false;
     tell(feedback,'Progress saved. Your application permission has not changed.');
@@ -183,11 +271,11 @@ form.addEventListener('submit', event => {
   run(form,feedback,async () => {
     const { cv } = await api('/api/cv');
     const data = Object.fromEntries(new FormData(form));
-    await api('/api/application-service',{method:'PUT',data:{...data,revision,cvId:cv?.id,mode:'active',
+    await api('/api/application-service',{method:'PUT',data:{...data,languages:readLanguages(),revision,cvId:cv?.id,mode:'active',
       consent:'gradharbour-delegated-v1',confirmed:form.elements.confirmed.checked,
       tailor:form.elements.tailor.checked,apply:form.elements.apply.checked,availabilityReplies:form.elements.availabilityReplies.checked}});
     form.elements.confirmed.checked = form.elements.tailor.checked = form.elements.apply.checked = false;
-    await loadService();
+    await Promise.all([loadService(),loadChecklist()]);
     tell(feedback,'Your confirmed profile and permission have been saved. Follow the next step shown above.');
   });
 });

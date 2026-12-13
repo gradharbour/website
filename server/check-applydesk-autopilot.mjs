@@ -53,7 +53,9 @@ await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 
 
 const at = new Date().toISOString();
 const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
-const profile = JSON.stringify({ name: 'Riya Test', roles: 'Data Analyst', locations: 'Dublin' });
+// The application answers (Task 16) every customer needs before Start: phone, city, visa, notice, expected pay and education.
+const profile = JSON.stringify({ name: 'Riya Test', roles: 'Data Analyst', locations: 'Dublin', phone: '+353 85 000 0000', city: 'Dublin', visaType: 'eu-eea-uk',
+  noticePeriod: '2-weeks', expectedPay: 42000, educationLevel: 'master', educationSubject: 'Data Analytics', educationSchool: 'University College Dublin', educationYear: 2026 });
 function customer(id, { cv = true, mode = 'active', service = true, facts = true } = {}) {
   sql.prepare('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)').run(id, id + '@example.com', at);
   if (cv) sql.prepare('INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES (?, ?, ?, 10, ?)').run(id, 'cv-' + id, 'cv.pdf', at);
@@ -1205,7 +1207,7 @@ globalThis.fetch = plainFetch;
 await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: true, parallel: 4 } });
 const REASON = { paused: 'Apply Desk is paused for this customer.', ended: 'This customer\'s service has ended.', withdrawn: 'The customer withdrew permission to apply.',
   expired: 'The customer\'s permission to work has expired. Ask them to update it.' };
-const gateProfile = (extra = {}) => JSON.stringify({ name: 'Riya Test', roles: 'Data Analyst', locations: 'Dublin', ...extra });
+const gateProfile = (extra = {}) => JSON.stringify({ ...JSON.parse(profile), ...extra });
 const blockers = {
   paused: (id) => sql.prepare('UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = ?').run(id),
   ended: (id) => sql.prepare("UPDATE customer_services SET removed_by = 'owner@example.com', removed_at = ? WHERE candidate_id = ?").run(at, id),

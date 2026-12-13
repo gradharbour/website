@@ -46,6 +46,8 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
   // Apply Desk autopilot Start / Pause (applydesk-autopilot.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/autopilot$/.test(pathname)) return 'ops';
+  // Details checklist (details-checklist.mjs): read it, ask the customer to update, tick the LinkedIn item: 'ops'.
+  if (/^\/api\/staff\/candidates\/[^/]+\/details-checklist(\/(ask|tick))?$/.test(pathname)) return 'ops';
   // Portal accounts vault (applydesk-vault.mjs): list, save and delete are 'ops'; the reveal route is open to any team role and
   // the handler decides (owner, admin, or a live take on the customer).
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts\/[^/]+\/reveal$/.test(pathname)) return 'bookings';
@@ -462,6 +464,8 @@ async function staffRoute(request, env, url, user) {
   if (autopilotResponse) return autopilotResponse;
   const vaultResponse = await applydeskVaultRoute(request, env, url, user);
   if (vaultResponse) return vaultResponse;
+  const detailsResponse = await detailsStaffRoute(request, env, url, user);
+  if (detailsResponse) return detailsResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);
   if (whatsappResponse) return whatsappResponse;
   const candidate = pathname.match(/^\/api\/staff\/candidates\/([^/]+)$/);
