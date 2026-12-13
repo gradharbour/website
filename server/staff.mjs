@@ -44,6 +44,8 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/application-updates\/[^/]+$/.test(pathname)) return 'delete';
   // A customer's paid services (service-access.mjs): the team sees them; only owners give, change or remove them.
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
+  // Apply Desk autopilot Start / Pause (applydesk-autopilot.mjs): owners and admins.
+  if (/^\/api\/staff\/candidates\/[^/]+\/autopilot$/.test(pathname)) return 'ops';
   // A customer's whole file and timeline, sign-ins and account security included (customer-file.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/(file|timeline)$/.test(pathname)) return 'audit';
   // Workflow tab (workflow.mjs, knowledge.mjs): admins read the steps and edit library drafts; only owners publish,
@@ -442,6 +444,8 @@ async function staffRoute(request, env, url, user) {
   if (accessResponse) return accessResponse;
   const setupResponse = await customerSetupRoute(request, env, url, user);
   if (setupResponse) return setupResponse;
+  const autopilotResponse = await applydeskAutopilotRoute(request, env, url, user);
+  if (autopilotResponse) return autopilotResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);
   if (whatsappResponse) return whatsappResponse;
   const candidate = pathname.match(/^\/api\/staff\/candidates\/([^/]+)$/);

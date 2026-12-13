@@ -1,0 +1,45 @@
+CREATE TABLE applydesk_autopilot (
+  candidate_id TEXT PRIMARY KEY NOT NULL REFERENCES candidates(id),
+  running INTEGER NOT NULL DEFAULT 0 CHECK (running IN (0, 1)),
+  daily_cap INTEGER NOT NULL DEFAULT 8 CHECK (daily_cap BETWEEN 1 AND 20),
+  team_decides INTEGER NOT NULL DEFAULT 0 CHECK (team_decides IN (0, 1)),
+  team_consent_at TEXT,
+  team_consent_by TEXT,
+  team_consent_channel TEXT CHECK (team_consent_channel IS NULL OR team_consent_channel IN ('form', 'email', 'call')),
+  team_consent_note TEXT CHECK (team_consent_note IS NULL OR length(team_consent_note) <= 500),
+  version INTEGER NOT NULL DEFAULT 1,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE applydesk_queue (
+  match_id TEXT PRIMARY KEY NOT NULL REFERENCES matches(id),
+  candidate_id TEXT NOT NULL REFERENCES candidates(id),
+  state TEXT NOT NULL CHECK (state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed')),
+  reason TEXT CHECK (reason IS NULL OR reason IN ('captcha', 'sign-in', 'account', 'code', 'unreadable')),
+  route TEXT,
+  decided_by TEXT,
+  decided_at TEXT,
+  task_id TEXT,
+  reminded_at TEXT,
+  escalated_at TEXT,
+  state_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX applydesk_queue_state ON applydesk_queue (state, state_at);
+--> statement-breakpoint
+CREATE TABLE applydesk_runs (
+  id TEXT PRIMARY KEY NOT NULL,
+  candidate_id TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL,
+  found INTEGER,
+  dropped_json TEXT,
+  built INTEGER,
+  avg_ats INTEGER,
+  errors_json TEXT
+);
+--> statement-breakpoint
+CREATE INDEX applydesk_runs_candidate ON applydesk_runs (candidate_id, finished_at);

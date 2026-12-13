@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../dist/server/index.js';
+
+// Apply Desk autopilot switch (spec 2026-12-13): per customer Start / Pause, a daily cap, and a plain state that says why
+// it cannot start. Operations only (permission 'ops'). Synthetic people only.
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, BUCKET: { put() {}, get() { return null; }, delete() {} }, MAIL: { async send() { return { messageId: 'm' }; } },
+  GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
+const origin = 'https://gradharbour.example';
+const person = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });
+const owner = person('owner');
+const admin = person('akshay');
+const bookings = person('desk');
+let ip = 10;
+async function call(path, { method = 'GET', data, headers = {} } = {}, status = 200) {
+  const response = await worker.fetch(new Request(origin + path, { method, headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1),
+    ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), env);
+  const result = await response.json();
+  assert.equal(response.status, status, method + ' ' + path + ' ' + JSON.stringify(result));
+  return result;
+}
+for (const id of ['owner', 'akshay', 'desk']) await call('/api/account', { method: 'POST', headers: person(id) });
+await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'akshay@example.com', role: 'admin', enabled: true } });
+await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'desk@example.com', role: 'bookings', enabled: true } });
+
+const at = new Date().toISOString();
+const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+const profile = JSON.stringify({ name: 'Riya Test', roles: 'Data Analyst', locations: 'Dublin' });
+function customer(id, { cv = true, mode = 'active', service = true, facts = true } = {}) {
+  sql.prepare('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)').run(id, id + '@example.com', at);
+  if (cv) sql.prepare('INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES (?, ?, ?, 10, ?)').run(id, 'cv-' + id, 'cv.pdf', at);
+  if (mode) sql.prepare('INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, ?, 1, ?, ?, ?)')
+    .run(id, mode, cv ? 'cv-' + id : '', facts ? profile : JSON.stringify({ name: 'X', roles: '', locations: '' }), at);
+  if (service) sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+    VALUES (?, ?, 'application-support', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)`).run('svc-' + id, id, day(-1), day(30), at, at);
+  return `/api/staff/candidates/${id}/autopilot`;
+}
+const put = (path, data, headers = admin, status = 200) => call(path, { method: 'PUT', headers, data }, status);
+
+// Permission: bookings staff and strangers cannot read or change it.
+const ready = customer('c-ready');
+await call(ready, { headers: bookings }, 403);
+await call(ready, { headers: person('stranger') }, 403);
+await put(ready, { action: 'start', version: 0 }, bookings, 403);
+
+// States say what is missing.
+let view = await call(ready, { headers: admin });
+assert.deepEqual([view.autopilot.state, view.autopilot.missing, view.autopilot.dailyCap, view.autopilot.version, view.autopilot.teamDecides, view.autopilot.mailbox],
+  ['ready', [], 8, 0, false, false]);
+await call('/api/staff/candidates/nobody/autopilot', { headers: admin }, 404);
+
+// Start refused without a CV (409, message names the CV), nothing written.
+const noCv = customer('c-nocv', { cv: false });
+const refused = await put(noCv, { action: 'start', version: 0 }, admin, 409);
+assert.match(refused.error ?? refused.message ?? JSON.stringify(refused), /CV/);
+assert.equal((await call(noCv, { headers: admin })).autopilot.state, 'missing-cv');
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applydesk_autopilot WHERE candidate_id = ?').get('c-nocv').n, 0);
+assert.equal((await call(customer('c-consent', { mode: null }), { headers: admin })).autopilot.state, 'needs-consent');
+assert.equal((await call(customer('c-facts', { facts: false }), { headers: admin })).autopilot.state, 'no-facts');
+
+// Start refused without a live paid service.
+const noService = customer('c-nosvc', { service: false });
+await put(noService, { action: 'start', version: 0 }, admin, 409);
+assert.equal((await call(noService, { headers: admin })).autopilot.state, 'service-ended');
+sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c-nosvc', ?)").run(at);
+
+// Start works when ready: running, version 1, one audit row.
+const started = await put(ready, { action: 'start', version: 0 });
+assert.deepEqual([started.autopilot.state, started.autopilot.version], ['running', 1]);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk started' AND subject_id = 'c-ready' AND actor_email = 'akshay@example.com'").get().n, 1);
+
+// A stale version is refused with the exact message and changes nothing.
+const stale = await put(ready, { action: 'pause', version: 0 }, admin, 409);
+assert.equal(stale.error ?? stale.message, 'Someone else changed Apply Desk for this customer. Reload to see it.');
+assert.equal((await call(ready, { headers: admin })).autopilot.state, 'running');
+
+// Pause works.
+const paused = await put(ready, { action: 'pause', version: 1 });
+assert.deepEqual([paused.autopilot.state, paused.autopilot.version], ['paused', 2]);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk paused' AND subject_id = 'c-ready'").get().n, 1);
+
+// Cap must be 1 to 20.
+for (const bad of [0, 21, 2.5, '8', null]) await put(ready, { action: 'cap', version: 2, dailyCap: bad }, admin, 422);
+const capped = await put(ready, { action: 'cap', version: 2, dailyCap: 12 });
+assert.deepEqual([capped.autopilot.dailyCap, capped.autopilot.version], [12, 3]);
+await put(ready, { action: 'dance', version: 3 }, admin, 422);
+
+// The owner can too; a running customer whose paid service ends shows service-ended.
+await put(ready, { action: 'start', version: 3 }, owner);
+sql.prepare("UPDATE customer_services SET removed_by = 'owner@example.com', removed_at = ? WHERE candidate_id = 'c-ready'").run(at);
+assert.equal((await call(ready, { headers: admin })).autopilot.state, 'service-ended');
+
+// Mailbox flag follows a connected job mailbox.
+sql.prepare("INSERT INTO job_mailboxes (candidate_id, address, encrypted_token, connected_at) VALUES ('c-ready', 'riya@mail.example', 'x', ?)").run(at);
+assert.equal((await call(ready, { headers: admin })).autopilot.mailbox, true);
+
+// Queue accepts the Reply state (a later task moves rows there).
+sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m1', 'c-ready', 'Acme', 'Analyst', 'Dublin', 'https://example.com/j', '', ?)").run(at);
+sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES ('m1', 'c-ready', 'reply', ?, ?)").run(at, at);
+assert.throws(() => sql.prepare("UPDATE applydesk_queue SET state = 'bogus' WHERE match_id = 'm1'").run());
+
+console.log('Apply Desk autopilot checks passed.');
