@@ -294,6 +294,20 @@ ported in Task 10; this task is only the glue around them.)
   ported from `C:/Users/DAS/Documents/job-hunt-cloud/.claude/agents/` (same steps, same rules: prompt v5, humanise,
   25 keywords 95%+, ATS Hound 85%+ aim 90+, 2 pages, max 3 tries).
 - Create: `apply-desk/AUTOPILOT.md` (the routine prompt).
+- Create: `apply-desk/method/` — Deepak's working method, ported from `C:/Users/DAS/Documents/job-hunt-cloud/` with
+  every fact about Deepak replaced by "the customer's record" (Deepak, 13 Dec 2026: "take most inputs of working from
+  Deepak's Job Hunt method of applying"): `dashboard_workflow.md` (the step order; it wins over anything else, as in
+  his repo), `workflow.md`, `resume_rules.md`, `sources.md`, `portal_playbook.md` (how Workday, Greenhouse, Ashby,
+  Lever, iCIMS forms are filled), `ats_hound.md`, and `prompts/` `jd_analysis.md`, `humanise.md`, `cover_letter.md`.
+  Not ported: `candidate_profile.md` (his facts), `outreach.md` and the cold-email/referral prompts (outreach is out
+  of scope), `mission_control_reel_spec.md`, `agents.md` (replaced by the ported agent files).
+- Create (vendored, unchanged except paths): `apply-desk/applydesk/vendor/{jd_fetch,keyword_score,firecrawl,linkedin_scan}.py`
+  from job-hunt-cloud `tools/`; `page_fill.py` only with a LibreOffice fallback (the cloud has no Microsoft Word) —
+  if the fallback is not exact, keep `pagecount.py` and note it. Not vendored: `gmail_scan.py` (the website reads the
+  customer's mailbox), HQ tools (`dash_queue`, `hq_promote`, `tts_server`, `insights`, `agent_log`, `selfcheck`,
+  `check_agents`, `tracker` — the website is the tracker).
+- Every agent file points to `method/dashboard_workflow.md` for the step order and to the other method files for the
+  rules, the same way his agents point to his docs.
 - Test: `apply-desk/tests/test_agents.py`
 
 **Deepak's process, per customer (sent 13 Dec 2026 from his job-apply session; his own facts become the customer's):**
@@ -332,7 +346,9 @@ Outreach (referral asks, recruiter emails) is not part of the autopilot.
 
 - [ ] **Step 1: Failing tests** in `test_agents.py`: `every listed agent file exists`, `no agent file contains
   Deepak's facts` (scan for his name, employers and email from a deny-list in the test), `every agent names the
-  customer folder as its only fact source`, `apply-assistant mentions each needs-person reason id`.
+  customer folder as its only fact source`, `apply-assistant mentions each needs-person reason id`, `method/ files hold none of Deepak's facts` (same
+  deny-list), `every method file and vendored tool listed above exists`, `vendored keyword_score extracts 25 keywords
+  from a sample advert`.
 - [ ] **Step 2–4:** run (FAIL), port the agents, run (PASS).
 - [ ] **Step 5:** Local dry run against the local preview with a test agent key and seeded customers `demo` and
   `wf-c2` in parallel (`--dry-run` for find); Expected: one run summary row per customer, each customer's queue rows
