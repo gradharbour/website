@@ -138,3 +138,4 @@ Task 7: complete (commits d4424ba..f7721f1, review clean after 2 fix rounds; sui
 Task 8: dispatched base f7721f1 (runner, claude-sonnet-5-5)
 RUNNER STOPPED 13 Dec 18:59 at Deepak's $10 cap (estimate $8.57). Done by runner: Tasks 16, 18, 19, 20, 7 complete; Task 8 implemented 93fddc2, NOT yet reviewed (runner state: review). Left: Task 8 review, 9, 10, 11, 12, final review. Resume: delete STOP, run runner.py (resumes Task 8 at review). Unreleased: 14-20, 7, 8.
 DISCONNECTED 13 Dec (Deepak): API-credit runner off, api_key.txt deleted, STOP kept. Build continues in Claude Code: Task 8 review next (base f7721f1, head 93fddc2).
+Task 11: Akshay prepared documentation-only wording draft for #50; both consent gates stay off, no public files changed. Pending Deepak’s written approval and independent review. No merge or deploy.
