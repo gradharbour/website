@@ -142,9 +142,10 @@ async function jobEmployerMessage(env,row,account,recruiter,message,sourceThread
     await pilotQueueAvailability(env,row,{id:message.id,sender,subject,date,sourceThread,replyTo:jobHeader(message,'Message-ID')});
 }
 
-async function jobReadReplies(env,candidateEmail=null) {
+// maxRows: most delegated_work rows read in this call (oldest first); the rest wait for the next call.
+async function jobReadReplies(env,candidateEmail=null,maxRows=8) {
   const db=env.DB;
-  const rows=await all(stmt(db,"SELECT w.* FROM delegated_work w JOIN candidates c ON c.id=w.candidate_id WHERE (? IS NULL OR c.email=?) AND state IN ('emailed','submitted') AND (delivery_thread IS NOT NULL OR provider_recruiter IS NOT NULL OR json_extract(vacancy_json,'$.recruiter')<>'') AND COALESCE(reply_next_at,'1970-01-01')<=? ORDER BY COALESCE(reply_next_at,'1970-01-01') LIMIT 8",candidateEmail,candidateEmail,now()));
+  const rows=await all(stmt(db,"SELECT w.* FROM delegated_work w JOIN candidates c ON c.id=w.candidate_id WHERE (? IS NULL OR c.email=?) AND state IN ('emailed','submitted') AND (delivery_thread IS NOT NULL OR provider_recruiter IS NOT NULL OR json_extract(vacancy_json,'$.recruiter')<>'') AND COALESCE(reply_next_at,'1970-01-01')<=? ORDER BY COALESCE(reply_next_at,'1970-01-01') LIMIT ?",candidateEmail,candidateEmail,now(),Math.max(0,Math.min(8,maxRows))));
   for(const row of rows) {
     try {
       const account=await jobMailboxAccess(env,row.candidate_id);

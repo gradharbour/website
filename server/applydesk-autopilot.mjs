@@ -595,6 +595,7 @@ async function applydeskAutopilotRoute(request, env, url, user) {
 const APPLYDESK_MAIL_MINUTES = 60;
 const APPLYDESK_MAIL_BOXES = 25;
 const APPLYDESK_MAIL_CALLS = 15; // a mailbox: stamp, replies read, applications, token, list, a message or two
+const APPLYDESK_REPLY_ROW_CALLS = 6; // one delegated_work row of jobReadReplies: token, thread, a search, a few D1 calls
 const APPLYDESK_MAIL_MESSAGE_CALLS = 10; // a message: fetch, update, Reply move, task
 const APPLYDESK_FOLLOW_CALLS = 6; // a follow-up task: owner, key, task batch, task email job
 const APPLYDESK_MAIL_MESSAGES = 5;
@@ -610,12 +611,16 @@ const APPLYDESK_ATS_HOSTS = ['myworkday.com', 'myworkdayjobs.com', 'workday.com'
 const APPLYDESK_SHARED_HOSTS = new Set([...APPLYDESK_ATS_HOSTS, 'workable.com', 'bamboohr.com', 'recruitee.com', 'teamtailor.com', 'jobvite.com',
   'linkedin.com', 'indeed.com', 'irishjobs.ie', 'jobs.ie', 'glassdoor.com', 'gradharbour.com']);
 
-function applydeskBaseDomain(host) {
+// The registrable domain (acme.ie, acme.co.uk), whatever site it is.
+function applydeskRegistrable(host) {
   const parts = String(host || '').toLowerCase().replace(/\.$/, '').split('.').filter(Boolean);
   if (parts.length < 2) return null;
   const tail = parts.slice(-2).join('.');
-  const base = parts.length >= 3 && /^(co|com|org|ac|gov|net)\.[a-z]{2}$/.test(tail) ? parts.slice(-3).join('.') : tail;
-  return APPLYDESK_SHARED_HOSTS.has(base) ? null : base;
+  return parts.length >= 3 && /^(co|com|org|ac|gov|net)\.[a-z]{2}$/.test(tail) ? parts.slice(-3).join('.') : tail;
+}
+function applydeskBaseDomain(host) {
+  const base = applydeskRegistrable(host);
+  return base && !APPLYDESK_SHARED_HOSTS.has(base) ? base : null;
 }
 function applydeskEmployerDomain(app) {
   try { return applydeskBaseDomain(new URL(app.url).hostname); } catch { return null; }
@@ -626,7 +631,8 @@ function applydeskIsEmployer(app, senderDomain) {
   const base = applydeskEmployerDomain(app);
   if (base && (senderDomain === base || senderDomain.endsWith('.' + base))) return true;
   const name = applydeskCompanySlug(app);
-  return name.length >= 4 && senderDomain.split('.').slice(0, -1).includes(name);
+  // The company name must be the sender's own registrable name (acme.ie), not any label of someone else's domain (acme.evil.com).
+  return name.length >= 4 && applydeskRegistrable(senderDomain)?.split('.')[0] === name;
 }
 const applydeskIsAts = (domain) => APPLYDESK_ATS_HOSTS.some((host) => domain === host || domain.endsWith('.' + host));
 // The company's name as whole words in the text (case-insensitive).
@@ -683,14 +689,15 @@ async function applydeskReplyReceived(env, db, app, kind, at) {
 // application system. Hosts that identify no employer are left out one by one, not the whole filter.
 function applydeskMailQuery(apps, after) {
   const terms = new Set();
-  const ats = '{' + APPLYDESK_ATS_HOSTS.map((host) => 'from:' + host).join(' ') + '}';
-  for (const app of apps.slice(0, 10)) {
+  const names = new Set();
+  for (const app of apps) {
     const domain = applydeskEmployerDomain(app);
-    const name = applydeskCompanySlug(app);
+    const slug = applydeskCompanySlug(app);
     if (domain) terms.add('from:' + domain);
-    if (name.length >= 4) terms.add('from:' + name);
-    if (String(app.company || '').trim().length >= 3) terms.add('("' + String(app.company).trim().replace(/["\\]/g, '') + '" ' + ats + ')');
+    if (slug.length >= 4) terms.add('from:' + slug);
+    if (String(app.company || '').trim().length >= 3) names.add('"' + String(app.company).trim().replace(/["\\]/g, '') + '"');
   }
+  if (names.size) terms.add('((' + [...names].join(' OR ') + ') {' + APPLYDESK_ATS_HOSTS.map((host) => 'from:' + host).join(' ') + '})');
   return '-in:sent after:' + after + (terms.size ? ' (' + [...terms].join(' OR ') + ')' : '');
 }
 
@@ -763,10 +770,8 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
   const result = { read: 0, followUps: 0 };
   const room = () => (meter ? cap - meter.used : Infinity);
   const before = applydeskHoursAgo(at, APPLYDESK_MAIL_MINUTES / 60);
-  // Gmail calls are not D1 calls: count them on the same meter while this tick runs.
-  const realFetch = globalThis.fetch;
-  const counted = (...args) => { meter.used += 1; return realFetch(...args); };
-  if (meter) globalThis.fetch = counted;
+  // Gmail calls are not D1 calls: they count on the same meter through the env's mailMeter (see jobGoogleJson).
+  const menv = meter ? Object.create(env, { mailMeter: { value: meter } }) : env;
   try {
     if (jobMailboxEnabled(env) && limit > 0) {
       const boxes = await all(stmt(db, `SELECT b.candidate_id AS candidateId, c.email FROM job_mailboxes b JOIN candidates c ON c.id = b.candidate_id
@@ -779,8 +784,10 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
         await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)
           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, 'applydesk-mail:' + box.candidateId, at).run();
         result.read += 1;
-        try { await jobReadReplies(env, box.email); } catch (error) { console.error('Apply Desk mailbox read failed:', error?.name || 'Error'); }
-        try { await applydeskReadApplied(env, db, box.candidateId, at, room); } catch (error) { console.error('Apply Desk mail tracking failed:', error?.name || 'Error'); }
+        // The service's own sends: only as many rows as the room left allows (the rest wait for a later tick, oldest first).
+        const rows = meter ? Math.floor((room() - APPLYDESK_MAIL_MESSAGE_CALLS) / APPLYDESK_REPLY_ROW_CALLS) : 8;
+        if (rows >= 1) { try { await jobReadReplies(menv, box.email, rows); } catch (error) { console.error('Apply Desk mailbox read failed:', error?.name || 'Error'); } }
+        try { await applydeskReadApplied(menv, db, box.candidateId, at, room); } catch (error) { console.error('Apply Desk mail tracking failed:', error?.name || 'Error'); }
       }
     }
     const stamp = await stmt(db, "SELECT value FROM automation_state WHERE key = 'applydesk_mail_at'").first();
@@ -794,8 +801,6 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, at).run();
       }
     }
-  } finally {
-    if (meter && globalThis.fetch === counted) globalThis.fetch = realFetch;
-  }
+  } finally { /* nothing to undo: the meter rides on env */ }
   return result;
 }

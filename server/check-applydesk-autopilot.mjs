@@ -809,7 +809,7 @@ env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30);
 // ---------- Task 6: email tracking and the 7-day follow-up ----------
 const probe6 = new URL('../dist/server/_task6-probe.mjs', import.meta.url);
 await writeFile(probe6, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
-  "export const __probe = { mailTick: typeof applydeskMailTick === 'function' ? applydeskMailTick : null, encrypt: jobEncrypt, mailCalls: typeof APPLYDESK_MAIL_CALLS === 'number' ? APPLYDESK_MAIL_CALLS : null, followCalls: typeof APPLYDESK_FOLLOW_CALLS === 'number' ? APPLYDESK_FOLLOW_CALLS : null, tickCalls: AUTOMATION_TICK_CALLS };\nexport default createWorker("));
+  "export const __probe = { mailTick: typeof applydeskMailTick === 'function' ? applydeskMailTick : null, encrypt: jobEncrypt, mailCalls: typeof APPLYDESK_MAIL_CALLS === 'number' ? APPLYDESK_MAIL_CALLS : null, followCalls: typeof APPLYDESK_FOLLOW_CALLS === 'number' ? APPLYDESK_FOLLOW_CALLS : null, tickCalls: AUTOMATION_TICK_CALLS, followItems: APPLYDESK_FOLLOW_ITEMS };\nexport default createWorker("));
 const { __probe: mailProbe } = await import(probe6.href);
 await unlink(probe6);
 assert.equal(typeof mailProbe.mailTick, 'function', 'applydeskMailTick exists');
@@ -828,8 +828,9 @@ globalThis.fetch = async (input, init = {}) => {
     if (path === 'messages') {
       const query = new URL(url).searchParams;
       const q = (query.get('q') || '').toLowerCase();
-      const phrases = [...q.matchAll(/\("([^"]+)"\s*\{([^}]*)\}\)/g)].map((m) => ({ phrase: m[1], hosts: [...m[2].matchAll(/from:(\S+)/g)].map((h) => h[1]) }));
-      const terms = [...q.replace(/\("[^"]+"\s*\{[^}]*\}\)/g, '').matchAll(/from:([^\s)}]+)/g)].map((m) => m[1]);
+      const clause = /\(\(((?:"[^"]+"(?: or )?)+)\)\s*\{([^}]*)\}\)/g;
+      const phrases = [...q.matchAll(clause)].flatMap((m) => [...m[1].matchAll(/"([^"]+)"/g)].map((n) => ({ phrase: n[1], hosts: [...m[2].matchAll(/from:(\S+)/g)].map((h) => h[1]) })));
+      const terms = [...q.replace(clause, '').matchAll(/from:([^\s)}]+)/g)].map((m) => m[1]);
       const hits = list.filter((m) => {
         const from = m.payload.headers[0].value.toLowerCase();
         const text = from + ' ' + m.payload.headers[1].value.toLowerCase() + ' ' + String(m.snippet || '').toLowerCase();
@@ -1051,14 +1052,15 @@ assert.equal(sql.prepare("SELECT candidate_id FROM application_updates WHERE app
 sql.exec("DELETE FROM job_mailboxes; DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at' OR key LIKE 'applydesk-follow:%'");
 sql.exec("DELETE FROM applydesk_queue WHERE state = 'applied'");
 inbox.clear();
-for (let i = 0; i < 3; i += 1) {
+const budBoxes = Math.floor((mailProbe.tickCalls - 20) / mailProbe.mailCalls) + 1; // more mailboxes than one tick has room for
+for (let i = 0; i < budBoxes; i += 1) {
   customer('c-bud' + i);
   await connect('c-bud' + i);
   const role6 = appliedRole('c-bud' + i, { company: 'Budco' + i, host: 'budco' + i + '.example' });
   mailIn('c-bud' + i, 'm-bud' + i, 'hr@budco' + i + '.example', 'Invitation to interview');
 }
 customer('c-budf');
-for (let i = 0; i < 10; i += 1) appliedRole('c-budf', { company: 'Oldco' + i, host: 'oldco' + i + '.example', ageHours: 9 * 24 });
+for (let i = 0; i < mailProbe.followItems; i += 1) appliedRole('c-budf', { company: 'Oldco' + i, host: 'oldco' + i + '.example', ageHours: 9 * 24 });
 const meter6 = { used: 0 };
 const countStmt = (st) => ({ _st: st, bind: (...a) => countStmt(st.bind(...a)), first: () => { meter6.used += 1; return st.first(); }, all: () => { meter6.used += 1; return st.all(); }, run: () => { meter6.used += 1; return st.run(); } });
 const env6 = { ...env, DB: { prepare: (q) => countStmt(DB.prepare(q)), batch: (list) => { meter6.used += 1; return DB.batch(list.map((item) => item._st || item)); } } };
@@ -1071,8 +1073,8 @@ const followDone = taskTitles('Follow up: Oldco%').length;
 assert.ok(followDone <= Math.floor(cap6 / mailProbe.followCalls), 'follow-ups limited by what is left');
 // Whatever the tick had no room for is done by the next ones.
 for (let i = 1; i <= 12; i += 1) { meter6.used = 0; await mailProbe.mailTick(env6, later(61 * i), { meter: meter6, cap: cap6 }); assert.ok(meter6.used <= mailProbe.tickCalls - 4); }
-assert.equal(taskTitles('Follow up: Oldco%').length, 10, 'all 10 follow-ups, once each');
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM application_updates WHERE candidate_id LIKE 'c-bud%' AND candidate_id <> 'c-budf'").get().n, 3, 'all 3 mailboxes read');
+assert.equal(taskTitles('Follow up: Oldco%').length, mailProbe.followItems, 'every follow-up made, once each');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM application_updates WHERE candidate_id LIKE 'c-bud%' AND candidate_id <> 'c-budf'").get().n, budBoxes, 'every mailbox read');
 
 // Application-system mail (Workday, Greenhouse...) is matched by the company name in the From name, subject or preview.
 sql.exec("DELETE FROM job_mailboxes; DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%'");
@@ -1092,6 +1094,46 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM application_updates WHERE se
 assert.deepEqual(updatesOf(atsOther.applicationId).map((u) => u.category), ['rejection'], 'a rejection is a plain update');
 assert.equal(queueRow(atsOther.matchId).state, 'applied', 'and does not move the role');
 assert.equal(taskTitles('Reply needed: Zenith%').length, 0);
+
+// Round 2 ------------------------------------------------------------------------------------------------------
+// The service's own sends (delegated_work) are read inside the budget too: 8 due rows do not push the tick past its cap.
+sql.exec("DELETE FROM job_mailboxes; DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'");
+inbox.clear();
+customer('c-deleg');
+await connect('c-deleg');
+for (let i = 0; i < 8; i += 1) {
+  sql.prepare("INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, delivery_thread, delivery_address) VALUES (?, 'c-deleg', ?, ?, 'emailed', '', 1, ?, ?, 'c-deleg.jobs@example.com')")
+    .run('dw-' + i, 'vk-' + i, JSON.stringify({ role: 'Analyst', company: 'Delco' + i, recruiter: 'r' + i + '@delco' + i + '.example' }), at, 'thread-' + i);
+}
+const unread = () => sql.prepare('SELECT COUNT(*) AS n FROM delegated_work WHERE reply_next_at IS NULL').get().n;
+meter6.used = 0;
+await mailProbe.mailTick(env6, later(0), { meter: meter6, cap: cap6 });
+assert.ok(meter6.used <= cap6, 'rows of delegated_work stay inside the cap: ' + meter6.used + ' > ' + cap6);
+assert.ok(unread() > 0 && unread() < 8, 'some rows waited for a later tick: ' + unread() + ' unread');
+for (let i = 1; i <= 12 && unread() > 0; i += 1) { meter6.used = 0; await mailProbe.mailTick(env6, later(61 * i), { meter: meter6, cap: cap6 }); assert.ok(meter6.used <= cap6, 'cap on tick ' + i + ': ' + meter6.used); }
+assert.equal(unread(), 0, 'every row read on a later tick');
+
+// A customer with more Applied roles than fit one Gmail query term list: the 15th employer's reply is still found.
+sql.exec("DELETE FROM job_mailboxes; DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%'");
+inbox.clear();
+customer('c-fifteen');
+await connect('c-fifteen');
+const fifteen = [];
+for (let i = 0; i < 15; i += 1) fifteen.push(appliedRole('c-fifteen', { company: 'Fifteen' + String.fromCharCode(97 + i) + 'corp', host: 'fifteen' + String.fromCharCode(97 + i) + '.example', ageHours: 3 + i }));
+mailIn('c-fifteen', 'm-fifteen', 'hr@fifteeno.example', 'Application received');
+await mailProbe.mailTick(env, later(0));
+assert.deepEqual(updatesOf(fifteen[14].applicationId).map((u) => u.category), ['received'], 'the 15th role is searched too');
+
+// A look-alike sender (acme.evil.example) never counts as Acme: the company name must be the sender's own registrable name.
+sql.exec("DELETE FROM job_mailboxes; DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%'");
+inbox.clear();
+customer('c-evil');
+await connect('c-evil');
+const evil = appliedRole('c-evil', { company: 'Acme', host: 'boards.greenhouse.io' });
+mailIn('c-evil', 'm-evil', 'jobs@acme.evil.example', 'Invitation to interview');
+mailIn('c-evil', 'm-evil-ok', 'jobs@acme.ie', 'Application received');
+await mailProbe.mailTick(env, later(0));
+assert.deepEqual(updatesOf(evil.applicationId).map((u) => [u.sender, u.category]), [['jobs@acme.ie', 'received']], 'acme.ie is Acme, acme.evil.example is not');
 
 // The 5-minute tick runs it inside its call budget, and logs when it has no room.
 sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'");
