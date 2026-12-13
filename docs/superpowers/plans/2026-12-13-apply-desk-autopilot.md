@@ -35,6 +35,10 @@ Python 3 + pytest in `apply-desk/`.
 - Daily cap per customer: default 8 tailored CVs, range 1–20.
 - Codes from portals never travel by WhatsApp or chat; customers answer through their dashboard only.
 - Form boxes carry labels only, no example text.
+- Languages (Deepak, 13 Dec 2026): never apply to a role that requires a European or other non-English language
+  (German, French, Spanish, Italian, Dutch, Portuguese, Polish, Nordic languages, and the rest of `LANGS`) unless the
+  customer names that language in their form or CV. Such roles are dropped with reason `language`. The customer's
+  languages = English + every language named in their form text or CV text.
 - Parallel customers: default 4 workers per run (setting `applydesk.parallel`, 1–8); one temp folder per customer
   named by its id; one lease per customer per step; no record may cross customers (server and runner both check).
 - State names (exact, shown in UI): Found, Dropped, Ready to decide, Ready to apply, Needs a person,
@@ -253,7 +257,12 @@ ported in Task 10; this task is only the glue around them.)
 - Produces: `python autopilot.py roster` → JSON list of running people with `builtToday < dailyCap`, plus `parallel`.
 - Produces: `python autopilot.py prepare <candidate_id> --out <tempdir>`: writes the customer folder the agents read
   (profile.md, record.md = form facts + CV text via pypdf/python-docx, base_resume.md, answers.md, status.csv, jobs/);
-  refuses a path inside the repo and a non-empty folder.
+  refuses a path inside the repo and a non-empty folder. profile.md `languages:` = english + every language from
+  `LANGS` named in the form text or the CV text (e.g. a "Languages: English, German (B2)" line, "fluent in French").
+- Modify: `apply-desk/applydesk/vendor/companies.py` `LANGS`: add romanian, ukrainian, slovak, bulgarian, croatian,
+  serbian, slovenian, lithuanian, latvian, estonian, irish (irish matched only with fluent/native/speaking context,
+  never from a title or company name alone, so "Irish market" or "Irish Life" do not drop a role).
+- Dropped reason `language` is counted in the run summary (`dropped.language`); the server accepts it (Task 2).
 - Produces: `python autopilot.py route <url>` → one of `none|captcha|sign-in|account|code|unreadable|job-board`
   from the advert page (form markers, known ATS hosts); `job-board` drops the role.
 - Produces: `python autopilot.py guard <folder> <records.json>`: exit 1 if any record's candidate id or CV path is not
@@ -266,7 +275,8 @@ ported in Task 10; this task is only the glue around them.)
   record from form and CV text`, `roster filters cap`, `route detects recaptcha/hcaptcha/turnstile markup as captcha`,
   `route linkedin easy apply → job-board`, `report posts summary` (requests mocked at the HTTP boundary only),
   `two workers get separate folders`, `guard rejects a record with another customer id`, `guard rejects a CV path
-  from another folder`.
+  from another folder`, `German required + no German in form or CV → dropped language`, `German required + CV says
+  German (B2) → kept`, `"Irish market" in advert → kept`, `"fluent Irish speaker required" → dropped language`.
 - [ ] **Step 2: Run** `python -m pytest -q apply-desk/tests` — Expected: FAIL on new tests, 43 old pass.
 - [ ] **Step 3–4:** implement, run — Expected: all pass.
 - [ ] **Step 5: Commit** `feat(apply-desk): cloud autopilot glue`.
@@ -281,8 +291,8 @@ ported in Task 10; this task is only the glue around them.)
 - Test: `apply-desk/tests/test_agents.py`
 
 **Deepak's process, per customer (sent 13 Dec 2026 from his job-apply session; his own facts become the customer's):**
-1. Search: Indeed, LinkedIn last 7 days, Greenhouse/Ashby/Lever boards, career sites. Skip roles in a language the
-   customer lacks, roles closed to the customer's permission (from their form, e.g. citizen-only), too senior,
+1. Search: Indeed, LinkedIn last 7 days, Greenhouse/Ashby/Lever boards, career sites. Skip roles that need a
+   language the customer has not named in their form or CV (German, French and the rest), roles closed to the customer's permission (from their form, e.g. citizen-only), too senior,
    closed postings, and duplicates already on their dashboard.
 2. Read the advert: must-haves, years, location, salary, apply route; flag sign-in/account/CAPTCHA/code steps.
    Confirm the posting is still open before writing a CV.
