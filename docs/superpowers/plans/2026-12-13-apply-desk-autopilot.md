@@ -652,3 +652,31 @@ Competitor failures we design against: invented screening answers, low-fit spam,
   to use their LinkedIn or Indeed account."
 - Task 8: queue row shows "LinkedIn Easy Apply" or "Indeed Apply" and a button "Open the job" (no automation).
 - Task 11: wording states the account use and its risk.
+
+### LinkedIn uses the customer's personal email (Deepak, 13 Dec 2026)
+
+A customer's LinkedIn account is on their personal email, not the job Gmail. Plan:
+
+1. Sign-in: the vault row for linkedin.com holds the personal login email (already allowed, Task 13).
+2. Replies: in onboarding the customer adds the job Gmail to LinkedIn as a second, confirmed email (LinkedIn sends
+   the confirmation link to the job Gmail; the customer clicks it). On every Easy Apply form the team member picks the
+   job Gmail as the contact email, so recruiter emails land in the job Gmail and the mail tick tracks them (Task 6).
+   Checklist item (Task 16): "Job email added to LinkedIn" (done / missing), ticked by the team after a test.
+3. Sign-in codes: LinkedIn sends new-device codes to the primary (personal) email, which we never read. The role goes
+   to Needs a person reason `code` with "Ask the customer for the LinkedIn code". The customer types the code into a
+   one-time "Code for our team" box on their dashboard; only the team member holding that role sees it; it is kept
+   in memory/KV for at most 10 minutes, never written to D1, never in support messages, email, WhatsApp or chat;
+   the customer gets a dashboard alert and an email (no code in it) asking them to open the dashboard. Optional: the
+   customer may make the job Gmail their primary LinkedIn email, then codes are read through Task 14 instead.
+4. LinkedIn messages: recruiter InMail and Easy Apply status notices go to the personal email and LinkedIn inbox,
+   which we do not scrape. The team member checks the customer's LinkedIn inbox whenever signed in to apply and
+   records any reply by hand ("Add update"). The customer may add a Gmail filter forwarding mail from
+   linkedin.com to the job Gmail (optional, guided in the checklist); forwarded mail is then tracked like any other.
+5. Indeed: recommend the customer creates (or moves) their Indeed account on the job Gmail, so Indeed Apply
+   confirmations, employer messages and codes all reach the tracked inbox. If they keep a personal-email Indeed
+   account, the same rules as LinkedIn (2-4) apply.
+
+Owners: Task 14 (dashboard code box, 10-minute expiry, taker-only view, audit "LinkedIn code shown to <member>"
+without the code), Task 16 (checklist items: job email added to LinkedIn, Indeed on job email, optional forward
+filter), Task 18 (apply pack shows "Use <job Gmail> as the contact email"; "Add update" by hand for LinkedIn
+messages).
