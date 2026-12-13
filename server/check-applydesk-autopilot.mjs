@@ -326,4 +326,175 @@ assert.equal(queueRow(dup).state, 'ready-to-apply');
 // Each team decision writes exactly one audit row, in the same batch as the decision.
 assert.equal(audits('c-team', 'Apply Desk team approved a role'), 2);
 
+// ---------- Task 4: Apply queue API, take / release and state moves ----------
+const QUEUE = '/api/staff/apply-queue';
+await call('/api/account', { method: 'POST', headers: person('ben') });
+await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'ben@example.com', role: 'admin', enabled: true } });
+const ben = person('ben');
+const q4 = customer('c-queue');
+sql.prepare('UPDATE candidates SET email = ? WHERE id = ?').run('queue@example.com', 'c-queue');
+sql.prepare("INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at) VALUES ('c-queue', 'Quinn Queue', 'Dublin', '', '', '', '', ?)").run(at);
+// A role in a given queue state. approved matches have a tailored CV; ageHours moves state_at into the past.
+function inState(state, { candidateId = 'c-queue', ageHours = 0, cv = true, reason = null } = {}) {
+  const id = role(candidateId, { cv, reason });
+  if (state !== 'ready-to-decide') sql.prepare("UPDATE matches SET decision = 'approved', decided_at = ? WHERE id = ?").run(at, id);
+  sql.prepare('UPDATE applydesk_queue SET state = ?, state_at = ? WHERE match_id = ?').run(state, new Date(Date.now() - ageHours * 3600000).toISOString(), id);
+  return id;
+}
+const move = (matchId, to, extra = {}, headers = admin, status = 200) => call(QUEUE + '/' + matchId + '/move', { method: 'POST', headers, data: { to, ...extra } }, status);
+const take = (matchId, headers = admin, status = 200) => call(QUEUE + '/' + matchId + '/take', { method: 'POST', headers, data: {} }, status);
+const release = (matchId, headers = admin, status = 200) => call(QUEUE + '/' + matchId + '/release', { method: 'POST', headers, data: {} }, status);
+const msg = (result) => result.error ?? result.message;
+
+// Permission: ops only.
+await call(QUEUE, { headers: bookings }, 403);
+await call(QUEUE, { headers: person('stranger') }, 403);
+await take(inState('ready-to-apply'), bookings, 403);
+await move(inState('ready-to-apply'), 'closed', {}, bookings, 403);
+
+// Take: one holder at a time, lasts 2 hours, release by the holder.
+const t1 = inState('ready-to-apply');
+const taken = await take(t1);
+assert.equal(taken.item.takenBy, 'akshay@example.com');
+assert.equal(msg(await take(t1, ben, 409)), 'akshay@example.com is working on this role.');
+await take(t1); // the holder can take again
+assert.equal(msg(await release(t1, ben, 409)), 'akshay@example.com is working on this role.');
+sql.prepare("UPDATE applydesk_queue SET taken_at = ? WHERE match_id = ?").run(new Date(Date.now() - 3 * 3600000).toISOString(), t1);
+assert.equal((await call(QUEUE + '?state=ready-to-apply', { headers: ben })).items.find((i) => i.matchId === t1).takenBy, null);
+assert.equal((await take(t1, ben)).item.takenBy, 'ben@example.com');
+assert.equal((await release(t1, ben)).item.takenBy, null);
+assert.deepEqual({ ...sql.prepare('SELECT taken_by, taken_at FROM applydesk_queue WHERE match_id = ?').get(t1) }, { taken_by: null, taken_at: null });
+await take(t1);
+assert.equal((await release(t1, owner)).item.takenBy, null); // the owner can release anyone's take
+await take('nope', admin, 404);
+await take(inState('closed'), admin, 409);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Apply Desk took a role%' AND candidate_id = 'c-queue'").get().n >= 3, true);
+
+// Moving needs the live take (the owner and agents are exempt); someone else's live take blocks you.
+const m0 = inState('ready-to-apply');
+assert.equal(msg(await move(m0, 'closed', {}, admin, 409)), 'Take this role before moving it.');
+await take(m0, ben);
+assert.equal(msg(await move(m0, 'closed', {}, admin, 409)), 'ben@example.com is working on this role.');
+assert.equal(queueRow(m0).state, 'ready-to-apply');
+sql.prepare("UPDATE applydesk_queue SET taken_at = ? WHERE match_id = ?").run(new Date(Date.now() - 3 * 3600000).toISOString(), m0);
+assert.equal(msg(await move(m0, 'closed', {}, ben, 409)), 'Take this role before moving it.'); // expired
+assert.equal((await move(m0, 'closed', {}, owner)).item.state, 'closed');
+
+// Every allowed move, in order of the spec table. Each writes the state, state_at, an audit row, and clears the take on applied or closed.
+async function step(from, to, extra = {}, who = admin) {
+  const id = inState(from, { reason: null });
+  const email = who === admin ? 'akshay@example.com' : 'owner@example.com';
+  if (who === admin) await take(id);
+  sql.prepare('UPDATE applydesk_queue SET state_at = ? WHERE match_id = ?').run(new Date(Date.now() - 3600000).toISOString(), id);
+  const before = queueRow(id);
+  const result = await move(id, to, extra, who);
+  const row = queueRow(id);
+  assert.equal(result.item.state, to, from + ' to ' + to);
+  assert.equal(row.state, to);
+  assert.ok(row.state_at > before.state_at && row.updated_at >= row.state_at);
+  if (to === 'applied' || to === 'closed') assert.deepEqual([row.taken_by, row.taken_at], [null, null], 'take cleared');
+  else if (who === admin) assert.equal(row.taken_by, 'akshay@example.com');
+  assert.ok(sql.prepare("SELECT 1 FROM staff_activity WHERE subject_id = 'c-queue' AND actor_email = ? AND action = ?").get(email, 'Apply Desk moved a role to ' + QUEUE_LABEL[to]), 'audit ' + from + ' to ' + to);
+  return { id, row };
+}
+const QUEUE_LABEL = { 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
+const needs = await step('ready-to-apply', 'needs-person', { reason: 'captcha', note: 'Puzzle on the form' });
+assert.deepEqual([needs.row.reason, needs.row.note], ['captcha', 'Puzzle on the form']);
+const appliedFromReady = await step('ready-to-apply', 'applied');
+await step('ready-to-apply', 'closed');
+await step('needs-person', 'waiting-customer');
+await step('needs-person', 'applied', {}, owner);
+await step('needs-person', 'closed');
+const back = await step('waiting-customer', 'needs-person', { reason: 'account' });
+assert.equal(back.row.reason, 'account');
+await step('waiting-customer', 'closed');
+await step('applied', 'reply');
+await step('applied', 'closed');
+await step('reply', 'closed');
+
+// Applied records the application through the existing path, once, in the same batch as the queue move.
+const app = sql.prepare('SELECT a.status, a.cv_version_id AS cv, a.notes FROM applications a WHERE a.match_id = ?').get(appliedFromReady.id);
+assert.deepEqual([app.status, app.cv], ['submitted', 'v-' + appliedFromReady.id]);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Application recorded' AND candidate_id = 'c-queue'").get().n >= 2, true);
+const withNotes = inState('ready-to-apply'); await take(withNotes);
+await move(withNotes, 'applied', { note: 'Applied on the company site' });
+assert.equal(sql.prepare('SELECT notes FROM applications WHERE match_id = ?').get(withNotes).notes, 'Applied on the company site');
+
+// Applied needs the approved role with its tailored CV; nothing moves when it cannot be recorded.
+const noCvApplied = inState('ready-to-apply', { cv: false }); await take(noCvApplied);
+await move(noCvApplied, 'applied', {}, admin, 409);
+assert.equal(queueRow(noCvApplied).state, 'ready-to-apply');
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applications WHERE match_id = ?').get(noCvApplied).n, 0);
+const unapproved = inState('ready-to-apply'); await take(unapproved);
+sql.prepare("UPDATE matches SET decision = 'pending' WHERE id = ?").run(unapproved);
+await move(unapproved, 'applied', {}, admin, 409);
+assert.equal(queueRow(unapproved).state, 'ready-to-apply');
+const closedJob = inState('ready-to-apply'); await take(closedJob);
+sql.prepare('UPDATE matches SET closed_at = ? WHERE id = ?').run(at, closedJob);
+await move(closedJob, 'applied', {}, admin, 409);
+assert.equal(queueRow(closedJob).state, 'ready-to-apply');
+
+// Forbidden moves: 409 with the state labels, nothing changes. Forward only; ready-to-decide leaves through decide.
+for (const [from, to, text] of [
+  ['closed', 'needs-person', 'This role cannot move from Closed to Needs a person.'],
+  ['ready-to-decide', 'applied', 'This role cannot move from Ready to decide to Applied.'],
+  ['ready-to-decide', 'closed', 'This role cannot move from Ready to decide to Closed.'],
+  ['waiting-customer', 'applied', 'This role cannot move from Waiting on customer to Applied.'],
+  ['applied', 'needs-person', 'This role cannot move from Applied to Needs a person.'],
+  ['ready-to-apply', 'waiting-customer', 'This role cannot move from Ready to apply to Waiting on customer.'],
+  ['ready-to-apply', 'reply', 'This role cannot move from Ready to apply to Reply.'],
+  ['reply', 'applied', 'This role cannot move from Reply to Applied.'],
+  ['needs-person', 'needs-person', 'This role cannot move from Needs a person to Needs a person.'],
+]) {
+  const id = inState(from);
+  assert.equal(msg(await move(id, to, to === 'needs-person' ? { reason: 'code' } : {}, owner, 409)), text);
+  assert.equal(queueRow(id).state, from);
+}
+await move('nope', 'closed', {}, owner, 404);
+// Bad input: 422.
+const bad = inState('ready-to-apply'); await take(bad);
+await move(bad, 'needs-person', {}, admin, 422);
+for (const reason of ['robot', '', null, 5]) await move(bad, 'needs-person', { reason }, admin, 422);
+await move(bad, 'needs-person', { reason: 'code', note: 'x'.repeat(501) }, admin, 422);
+await move(bad, 'needs-person', { reason: 'code', note: 5 }, admin, 422);
+await move(bad, 'ready-to-decide', {}, admin, 422);
+await move(bad, 'dance', {}, admin, 422);
+assert.equal(queueRow(bad).state, 'ready-to-apply');
+for (const reason of ['captcha', 'sign-in', 'account', 'code', 'unreadable']) {
+  const id = inState('ready-to-apply'); await take(id);
+  assert.equal((await move(id, 'needs-person', { reason })).item.reason, reason);
+}
+
+// Queue list: Needs a person first, then oldest first; waitedHours; counts per state; takenBy only while live; deleting customers hidden.
+sql.exec("DELETE FROM applydesk_queue");
+const qa = inState('ready-to-apply', { ageHours: 30 });
+const qb = inState('needs-person', { ageHours: 2, reason: 'captcha' });
+const qc = inState('needs-person', { ageHours: 6, reason: 'sign-in' });
+const qd = inState('ready-to-apply', { ageHours: 50 });
+const qe = inState('closed', { ageHours: 100 });
+await take(qb);
+const listing = await call(QUEUE, { headers: admin });
+assert.deepEqual(listing.items.map((i) => i.matchId), [qc, qb, qe, qd, qa]);
+assert.deepEqual(listing.counts, { 'ready-to-decide': 0, 'ready-to-apply': 2, 'needs-person': 2, 'waiting-customer': 0, applied: 0, reply: 0, closed: 1 });
+const first = listing.items[0];
+assert.deepEqual([first.customer, first.company, first.role, first.state, first.reason, first.route, first.cvId, first.candidateId, first.takenBy],
+  ['Quinn Queue', 'Acme', 'Analyst', 'needs-person', 'sign-in', null, 'v-' + qc, 'c-queue', null]);
+assert.ok(Math.abs(first.waitedHours - 6) < 0.1, 'waitedHours ' + first.waitedHours);
+assert.ok(Math.abs(listing.items[3].waitedHours - 50) < 0.1);
+assert.equal(listing.items[1].takenBy, 'akshay@example.com');
+const only = await call(QUEUE + '?state=ready-to-apply', { headers: admin });
+assert.deepEqual(only.items.map((i) => i.matchId), [qd, qa]);
+assert.equal(only.counts['needs-person'], 2);
+await call(QUEUE + '?state=bogus', { headers: admin }, 422);
+const gone = customer('c-gone');
+const goneRole = inState('needs-person', { candidateId: 'c-gone' });
+assert.equal((await call(QUEUE, { headers: admin })).counts['needs-person'], 3);
+sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c-gone', ?)").run(at);
+const hidden = await call(QUEUE, { headers: admin });
+assert.equal(hidden.counts['needs-person'], 2);
+assert.ok(!hidden.items.some((i) => i.matchId === goneRole));
+// A customer with no profile name shows their email.
+sql.prepare("DELETE FROM candidate_profiles WHERE candidate_id = 'c-queue'").run();
+assert.equal((await call(QUEUE, { headers: admin })).items[0].customer, 'queue@example.com');
+
 console.log('Apply Desk autopilot checks passed.');
