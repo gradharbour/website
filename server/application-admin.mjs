@@ -200,7 +200,7 @@ async function serviceApproveDeletion(request,env,user) {
     stmt(db,'DELETE FROM support_replies WHERE message_id IN (SELECT id FROM support_messages WHERE candidate_id=?)',id),
     stmt(db,'DELETE FROM early_access_signups WHERE email=(SELECT email FROM candidates WHERE id=?)',id),
   ];
-  for (const table of ['candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs']) {
+  for (const table of ['applydesk_queue','applydesk_runs','applydesk_autopilot','candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs']) {
     queries.push(stmt(db,'DELETE FROM '+table+' WHERE candidate_id=?',id));
   }
   queries.push(stmt(db,'DELETE FROM candidates WHERE id=?',id));
