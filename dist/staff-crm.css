@@ -246,7 +246,7 @@ body.staff-page .wf-canvas { position: relative; margin-top: 12px; border: 1px s
 body.staff-page .wf-tools { position: absolute; z-index: 2; inset: 10px 10px auto; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
 body.staff-page .wf-tools > * { pointer-events: auto; }
 body.staff-page .wf-tools .wf-gap { flex: 1; pointer-events: none; }
-body.staff-page .wf-canvas.is-full { position: fixed; inset: 0; z-index: 25; display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; }
+body.staff-page .wf-canvas.is-full { position: fixed; inset: var(--wf-full-top, 0px) 0 0 var(--wf-full-left, 0px); z-index: 25; display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; }
 body.staff-page .wf-canvas.is-full .wf-stage { flex: 1; height: auto; min-height: 0; }
 html.wf-full-open, html.wf-full-open body { overflow: hidden; }
 body.staff-page .wf-full-title { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border: 1px solid var(--d-line); border-radius: 999px; background: var(--surface); color: var(--ink); font: 700 14px/1 var(--font); pointer-events: auto; }

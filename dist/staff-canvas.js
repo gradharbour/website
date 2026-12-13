@@ -464,14 +464,29 @@ function resetLayout() {
 }
 
 // ---------- View switch ----------
-// Full screen: the map fills the window (the page itself goes full screen where the browser allows it, so the step
-// sheet still opens on top). Escape, the button or switching to the table leaves it. A title names whose workflow it is.
+// Expand: the map fills the work area of this screen. The top bar with the logo and the left menu stay in view, and the
+// browser itself never goes full screen. Escape, the button or switching to the table leaves it. A title names whose
+// workflow it is.
 function paintFullTitle() {
   const title = byId('wf-full-title');
   if (!title) return;
   const now = cv.stage && cv.byId[cv.stage.now];
   title.textContent = cv.customerLabel ? cv.customerLabel + (now ? ' · at ' + now.name : '') : 'Whole team';
   title.hidden = !cv.full;
+}
+
+// The expanded map sits below the top bar and beside the left menu, measured each time the layout changes
+// (the menu can be collapsed, the window resized, or the top bar wrap on a narrow screen).
+function placeFull() {
+  const box = byId('workflow-canvas');
+  if (!cv.full || !box) return;
+  const top = document.querySelector('.s-top')?.getBoundingClientRect();
+  const side = byId('staff-side')?.getBoundingClientRect();
+  const main = byId('main')?.getBoundingClientRect();
+  // The menu counts only when it sits beside the work area (on a narrow screen it stacks above it or slides over it).
+  const sideShown = side && main && side.width > 0 && side.right > 0 && side.right <= main.left + 1;
+  box.style.setProperty('--wf-full-top', Math.max(0, Math.round(top ? top.bottom : 0)) + 'px');
+  box.style.setProperty('--wf-full-left', (sideShown ? Math.round(side.right) : 0) + 'px');
 }
 
 function setFull(on) {
@@ -492,12 +507,9 @@ function setFull(on) {
   document.documentElement.classList.toggle('wf-full-open', on);
   const button = byId('wf-full');
   button.setAttribute('aria-pressed', String(on));
-  button.textContent = on ? 'Exit full screen' : 'Full screen';
+  button.textContent = on ? 'Collapse' : 'Expand';
   paintFullTitle();
-  try {
-    if (on) document.documentElement.requestFullscreen?.()?.catch?.(() => {});
-    else if (document.fullscreenElement) document.exitFullscreen?.()?.catch?.(() => {});
-  } catch { /* the overlay alone still fills the window */ }
+  if (on) placeFull();
   requestAnimationFrame(() => { cv.fitted = false; cv.centredOn = undefined; fit(); centreNow(); button.focus({ preventScroll: true }); });
   if (!on) box.scrollIntoView({ block: 'nearest' });
 }
@@ -535,7 +547,11 @@ whenStaffReady((session) => {
   byId('wf-fit').addEventListener('click', fit);
   byId('wf-full').addEventListener('click', () => setFull(!cv.full));
   window.addEventListener('hashchange', () => setFull(false)); // an Open link goes to another screen
-  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && cv.full) setFull(false); });
+  window.addEventListener('resize', placeFull);
+  if (window.ResizeObserver) {
+    const watch = new ResizeObserver(placeFull);
+    for (const part of [document.querySelector('.s-top'), byId('staff-side')]) if (part) watch.observe(part);
+  }
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && cv.full && !event.defaultPrevented) setFull(false); });
   const arrange = byId('wf-arrange');
   arrange.addEventListener('click', () => {
