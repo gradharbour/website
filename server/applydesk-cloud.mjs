@@ -247,6 +247,7 @@ async function applydeskCloudApprove(env, user, matchId) {
   const session = await cloudLive(db, matchId);
   if (!session || session.state !== 'review') fail(409, 'The form is not ready to submit. Finish the steps first.');
   if (session.route === 'job-board') fail(409, 'LinkedIn and Indeed applications are sent by hand.');
+  if (!['ready-to-apply', 'needs-person'].includes(queue.state)) fail(409, 'This role is no longer open to apply. Nothing was sent.');
   // The person may have kept working in the live view since the alert: look again, and submit only a clean review page.
   let page;
   try { page = await browser.look(session.provider_session_id); } catch { page = null; }
@@ -257,7 +258,7 @@ async function applydeskCloudApprove(env, user, matchId) {
   }
   const at = now();
   const [moved] = await batch(db, [stmt(db, `UPDATE applydesk_cloud_sessions SET state = 'submitting', approved_by = ?1, approved_at = ?2, last_activity_at = ?2, updated_at = ?2
-    WHERE id = ?3 AND state = 'review' RETURNING id`, user.email, at, session.id), auditStaff(db, user, 'Apply Desk approved the final submit', queue.candidate_id, at, true)]);
+    WHERE id = ?3 AND state = 'review' AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?4 AND state IN ('ready-to-apply', 'needs-person')) RETURNING id`, user.email, at, session.id, matchId), auditStaff(db, user, 'Apply Desk approved the final submit', queue.candidate_id, at, true)]);
   if (!moved.results?.length) fail(409, 'The form is not ready to submit. Finish the steps first.');
   let shot;
   try { shot = await browser.submit(session.provider_session_id); }

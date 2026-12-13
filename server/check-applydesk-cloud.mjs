@@ -325,6 +325,13 @@ role('m56', 'c-a', 'Mu', 'https://jobs.mu.example/apply');
 reset(); await start('m56'); await approve('m56');
 assert.equal(queue('m56').state, 'applied');
 assert.ok(!/Cloud session/.test(JSON.stringify(sql.prepare("SELECT * FROM applications WHERE match_id = 'm56'").all())), 'no made-up confirmation number');
+// A role the team closed while its session waits in review is never submitted.
+role('m57', 'c-a', 'Xi', 'https://jobs.xi.example/apply');
+reset(); await start('m57');
+sql.prepare("UPDATE applydesk_queue SET state = 'closed' WHERE match_id = 'm57'").run();
+await approve('m57', owner, 409);
+assert.equal(ops('submit').length, 0, 'a closed role is not submitted');
+assert.equal(session('m57').state, 'review');
 // Customer deletion removes cloud sessions and their proof screenshots (the foreign keys would otherwise block it).
 customer('c-d', 'Dee Gone');
 role('m60', 'c-d', 'Nu', 'https://jobs.nu.example/apply');
