@@ -239,45 +239,71 @@ Python 3 + pytest in `apply-desk/`.
 - [ ] **Step 1–5:** RED screenshot, implement, browser test twice (every action, a forbidden move message, the red
   count drops after Take), full checks, commit `feat(staff): Apply queue view`.
 
-### Task 9: Cloud run script
+### Task 9: Cloud run glue script
+
+(Deepak, 13 Dec 2026: "i already have agents for every step". The steps themselves are his job-hunt-cloud agents,
+ported in Task 10; this task is only the glue around them.)
 
 **Files:**
 - Create: `apply-desk/autopilot.py`, `apply-desk/tests/test_autopilot.py`; Modify: `apply-desk/applydesk/link.py`
   (add `cv(lk, candidate_id, email) -> bytes`, `report_run(lk, summary: dict) -> str`)
 
 **Interfaces:**
-- Consumes: Task 2 endpoints; existing `find_jobs.run`, `tailor.py prep|build|cover`, `push/sync.py`.
-- Produces: `python autopilot.py prepare <candidate_id> --out <tempdir>`: writes profile.md, record.md (form facts +
-  CV text via pypdf/python-docx), base_resume.md, answers.md; refuses a path inside the repo.
-- Produces: `python autopilot.py roster` → JSON list of running people with `builtToday < dailyCap`.
+- Consumes: Task 2 endpoints; existing `applydesk/link.py`, `applydesk/core.py` (`read_profile`, `client_dir`), `push/sync.py`.
+- Produces: `python autopilot.py roster` → JSON list of running people with `builtToday < dailyCap`, plus `parallel`.
+- Produces: `python autopilot.py prepare <candidate_id> --out <tempdir>`: writes the customer folder the agents read
+  (profile.md, record.md = form facts + CV text via pypdf/python-docx, base_resume.md, answers.md, status.csv, jobs/);
+  refuses a path inside the repo and a non-empty folder.
 - Produces: `python autopilot.py route <url>` → one of `none|captcha|sign-in|account|code|unreadable|job-board`
   from the advert page (form markers, known ATS hosts); `job-board` drops the role.
+- Produces: `python autopilot.py guard <folder> <records.json>`: exit 1 if any record's candidate id or CV path is not
+  this folder's own customer (folder holds `.candidate` with its id).
 - Produces: `python autopilot.py report <candidate_id> <summary.json>`.
-- Produces: `python autopilot.py run --parallel N`: one worker process per customer (N at a time), each with its own
-  `tempfile.mkdtemp(prefix='applydesk-<candidate_id>-')` folder and lease; `guard(records, candidate_id, folder)`
-  refuses any record whose candidate id or CV path is not the worker's own.
+- Produces: `python autopilot.py workers --parallel N`: prints the next N customers to hand to N coordinator workers,
+  each with its own `tempfile.mkdtemp(prefix='applydesk-<candidate_id>-')` folder; `cleanup <folder>` deletes it.
 
-- [ ] **Step 1: Failing tests**: `prepare refuses repo path`, `prepare builds record from form and CV text`,
-  `roster filters cap`, `route detects recaptcha/hcaptcha/turnstile markup as captcha`, `route linkedin easy apply →
-  job-board`, `report posts summary` (requests mocked at the HTTP boundary only), `two workers in parallel get
-  separate folders`, `guard rejects a record with another customer id`, `guard rejects a CV path from another
-  folder`, `non-empty folder refused`.
+- [ ] **Step 1: Failing tests**: `prepare refuses repo path`, `prepare refuses non-empty folder`, `prepare builds
+  record from form and CV text`, `roster filters cap`, `route detects recaptcha/hcaptcha/turnstile markup as captcha`,
+  `route linkedin easy apply → job-board`, `report posts summary` (requests mocked at the HTTP boundary only),
+  `two workers get separate folders`, `guard rejects a record with another customer id`, `guard rejects a CV path
+  from another folder`.
 - [ ] **Step 2: Run** `python -m pytest -q apply-desk/tests` — Expected: FAIL on new tests, 43 old pass.
 - [ ] **Step 3–4:** implement, run — Expected: all pass.
-- [ ] **Step 5: Commit** `feat(apply-desk): cloud autopilot runner`.
+- [ ] **Step 5: Commit** `feat(apply-desk): cloud autopilot glue`.
 
-### Task 10: Routine prompt and dry run
+### Task 10: Deepak's agents, per customer, and the routine prompt
 
 **Files:**
-- Create: `apply-desk/AUTOPILOT.md` (the routine prompt: roster → per person lease → prepare → find (boards,
-  Dublin Startup Map feed only if a public JSON feed exists, Indeed connector, LinkedIn via Firecrawl search only) →
-  route check → tailor to fit 85+/ATS 80+ (max 3 tries) → sync match with route/needsPerson → report → delete temp
-  folder → release lease; hard rules from Global Constraints verbatim)
+- Create: `apply-desk/.claude/agents/{coordinator,scout,screener,resume-writer,resume-qa,ats-hound,cover-letter-writer,tracker,inbox-monitor,apply-assistant}.md`
+  ported from `C:/Users/DAS/Documents/job-hunt-cloud/.claude/agents/` (same steps, same rules: prompt v5, humanise,
+  25 keywords 95%+, ATS Hound 85%+ aim 90+, 2 pages, max 3 tries).
+- Create: `apply-desk/AUTOPILOT.md` (the routine prompt).
+- Test: `apply-desk/tests/test_agents.py`
 
-- [ ] **Step 1:** Local dry run against the local preview with a test agent key and seeded customers `demo` and `wf-c2` in parallel
-  (`--dry-run` for find); Expected: one run summary row per customer, each customer's queue rows only under their own id, both temp folders gone.
-- [ ] **Step 2:** Repeat once with a needs-person route; Expected: one task, one email in the local mail log.
-- [ ] **Step 3: Commit** `docs(apply-desk): autopilot routine prompt`.
+**Port rules (each agent file):**
+- Takes one customer folder path as its input; reads facts only from that folder's `record.md`, never from any other
+  file; writes only inside that folder.
+- Contains no fact about Deepak or any real person (no name, employer, results, email, phone).
+- tracker: writes through `push/sync.py` to the website (agent link), not a local tracker; runs `autopilot.py guard`
+  before every sync.
+- inbox-monitor: reads only the customer's connected application mailbox through the website; never Deepak's Gmail.
+- apply-assistant: used by a team member from the Apply queue in Chrome; fills from the folder's answers and CV;
+  stops at any login, code, CAPTCHA or account step and tells the team member to mark the item Needs a person with
+  the matching reason; never presses the final Submit without the team member.
+- coordinator: per run: `roster` → `workers --parallel N` → for each worker in parallel: take lease → `prepare` →
+  scout → screener (+ `route`) → resume-writer → resume-qa/ats-hound (≤3 tries) → cover-letter-writer when the form
+  has a letter field → tracker (sync match with route/needsPerson) → `report` → `cleanup` → release lease.
+- `AUTOPILOT.md` repeats the Global Constraints verbatim and tells the routine to run the coordinator.
+
+- [ ] **Step 1: Failing tests** in `test_agents.py`: `every listed agent file exists`, `no agent file contains
+  Deepak's facts` (scan for his name, employers and email from a deny-list in the test), `every agent names the
+  customer folder as its only fact source`, `apply-assistant mentions each needs-person reason id`.
+- [ ] **Step 2–4:** run (FAIL), port the agents, run (PASS).
+- [ ] **Step 5:** Local dry run against the local preview with a test agent key and seeded customers `demo` and
+  `wf-c2` in parallel (`--dry-run` for find); Expected: one run summary row per customer, each customer's queue rows
+  only under their own id, both temp folders gone. Repeat once with a needs-person route; Expected: one task, one
+  email in the local mail log.
+- [ ] **Step 6: Commit** `feat(apply-desk): Deepak's job-hunt agents per customer + routine prompt`.
 - The routine itself (cron `0 */2 * * *`, repo `gradharbour/website`) is created only after deploy and Deepak's OK.
 
 ### Task 11: Public wording draft (gated)

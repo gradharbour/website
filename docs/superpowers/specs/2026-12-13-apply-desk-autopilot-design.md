@@ -159,6 +159,14 @@ run could not read. We never get past these by software; we tell a person straig
 6. **Run problems**: a cloud run that fails for a customer three runs in a row (no CV text, form missing, errors)
    creates one task for the owner.
 
+### Deepak's agents do the steps (13 Dec 2026)
+
+The cloud run uses Deepak's own job-hunt agents (job-hunt-cloud: coordinator, scout, screener, resume-writer,
+resume-qa, ats-hound, cover-letter-writer, tracker, inbox-monitor, apply-assistant), copied into `apply-desk/` and
+changed to work on one customer's folder at a time, with that customer's facts only. The tracker writes to the
+website, not a local file. The apply-assistant is what a team member uses from the Apply queue; it stops at every
+login, code or CAPTCHA, which makes the item "Needs a person".
+
 ### Many customers at once, no mixing (Deepak, 13 Dec 2026)
 
 Each run works on several customers in parallel (default 4 at a time, setting up to 8), and team members work the
