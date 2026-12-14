@@ -300,3 +300,44 @@ body.customer-page .c-stat.is-lead .c-stat-go { border: 1px solid currentColor; 
 
 .harbour-job.is-dragging { opacity: .65; }
 .harbour-lane.is-over { outline: 2px dashed var(--gh-focus); outline-offset: -2px; }
+
+.harbour-inbox-tools label, .harbour-report-tools label { display: grid; gap: 5px; }
+.harbour-inbox-tools .d-check { display: flex; align-items: center; }
+.harbour-inbox-tools :is(input[type="search"], select), .harbour-report-tools :is(input, select), .harbour-report-chart-tools select,
+.harbour-inbox-thread :is(textarea, select), #wa-search {
+  min-height: 40px;
+  max-width: 100%;
+  border: 1px solid var(--gh-line);
+  border-radius: 9px;
+  padding: 6px 9px;
+  background: var(--gh-paper);
+  color: var(--gh-ink);
+  font: inherit;
+}
+.harbour-inbox-thread textarea { resize: vertical; }
+.harbour-inbox-tools { gap: 8px; align-items: end; }
+.harbour-channel-links { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+.harbour-channel-links a { color: var(--gh-link); font-size: .85rem; }
+.harbour-inbox-list .wa-chats { max-height: 65vh; overflow-y: auto; }
+.harbour-inbox-thread .wa-reply { margin-top: 14px; }
+.harbour-calendar-entry { display: grid; gap: 4px; padding: 7px; background: var(--gh-paper); border-radius: 8px; }
+.harbour-calendar-entry .d-linkish { white-space: normal; text-align: start; }
+.harbour-calendar-entry > .d-chip { justify-self: start; }
+.harbour-report-cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,160px),1fr)); gap: 10px; }
+.harbour-report-cards > div { background: var(--gh-canvas); padding: 10px 12px; border: 1px solid var(--gh-line); border-radius: 12px; }
+.harbour-report-cards dt { color: var(--gh-muted); font-weight: 650; }
+.harbour-report-cards dd { margin: 3px 0; font-size: 1.65rem; font-weight: 750; color: var(--gh-ink); font-variant-numeric: tabular-nums; }
+.harbour-report-chart { max-height: 300px; overflow: auto; }
+.harbour-report-chart ol { display: grid; gap: 6px; list-style: none; padding: 6px; margin: 0; }
+.harbour-report-chart li { display: grid; grid-template-columns: minmax(30px, 2fr) minmax(100px, 1fr); align-items: center; gap: 8px; }
+.harbour-report-chart meter { width: 100%; }
+.harbour-report-chart-tools { justify-content: space-between; }
+.harbour-report-tools [hidden] { display: none; }
+#operations-reporting { margin-top: var(--gh-space); }
+#operations-reporting details { margin: 12px 0; }
+.harbour-report-cards .harbour-report-note { font-size: .82rem; font-weight: 400; color: var(--gh-muted); }
+
+#unified-inbox { grid-column: 1 / -1; }
+#unified-inbox .harbour-inbox-tools label.d-check { display: flex; flex-direction: row; align-items: center; gap: 6px; min-height: 40px; }
+#unified-inbox .wa-chat-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#unified-inbox .wa-chat .wa-chat-last { overflow-wrap: anywhere; }

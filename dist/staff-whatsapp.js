@@ -76,18 +76,38 @@ async function openChat(id) {
     if (wa.request === version) pane.removeAttribute('aria-busy');
   }
   if (wa.request !== version) return;
-  const { chat, messages } = data;
+  const backToList = el('button', { type: 'button', class: 'button secondary compact', text: 'Back to conversations', onclick: () => {
+    wa.open = null;
+    wa.request++;
+    pane.removeAttribute('aria-busy');
+    workspace.classList.remove('has-conversation');
+    pane.replaceChildren(el('p', { class: 'crm-counts', text: 'Choose a conversation to see its messages.' }));
+    paintInbox();
+    const previousChat = [...byId('wa-chats').querySelectorAll('[data-chat]')].find((item) => item.dataset.chat === id);
+    (previousChat || byId('wa-search')).focus();
+  } });
+  workspace.classList.add('has-conversation');
+  const body = el('div');
+  pane.replaceChildren(backToList, body);
+  whatsappConversation(body, id, data, wa.data, async () => {
+    await load();
+    if (wa.open === id) await openChat(id);
+  });
+}
+
+export function whatsappConversation(pane, id, conversation, settings, reload) {
+  const { chat, messages } = conversation;
   const feedback = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
   const act = async (payload, button) => {
     button.disabled = true;
     try {
       await api('/api/staff/whatsapp/chats/' + encodeURIComponent(id), { method: 'POST', data: { ...payload, version: chat.version } });
-      await load();
-      if (wa.open === id) await openChat(id);
+      document.dispatchEvent(new CustomEvent('gh:inbox-changed', { detail: 'whatsapp' }));
+      await reload();
     } catch (error) {
       button.disabled = false;
       say(feedback, error.message, true);
-      if (/changed this chat/.test(error.message)) { await load(); if (wa.open === id) await openChat(id); }
+      if (/changed this chat/.test(error.message)) await reload();
     }
   };
   const thread = el('ol', { class: 'wa-thread', 'aria-label': 'Messages' }, ...messages.map((message) => {
@@ -98,13 +118,13 @@ async function openChat(id) {
       status ? el('span', { class: 'wa-msg-status' }, chip(status[0], status[1], message.error || ''), message.error ? el('span', { text: ' ' + message.error }) : null) : null);
   }));
   const actions = el('div', { class: 'crm-row wa-actions' });
-  if (chat.state !== 'human' || chat.assignedTo !== wa.data.me) {
+  if (chat.state !== 'human' || chat.assignedTo !== settings.me) {
     const take = el('button', { type: 'button', class: 'button', text: 'Take this chat' });
     take.addEventListener('click', () => act({ action: 'take' }, take));
     actions.append(take);
   }
-  const giveTo = el('select', { 'aria-label': 'Teammate' }, ...wa.data.team.map((person) => el('option', { value: person.email, text: person.email })));
-  if (chat.assignedTo && wa.data.team.some((person) => person.email === chat.assignedTo)) giveTo.value = chat.assignedTo;
+  const giveTo = el('select', { 'aria-label': 'Teammate' }, ...settings.team.map((person) => el('option', { value: person.email, text: person.email })));
+  if (chat.assignedTo && settings.team.some((person) => person.email === chat.assignedTo)) giveTo.value = chat.assignedTo;
   const give = el('button', { type: 'button', class: 'button secondary', text: 'Give to teammate' });
   give.addEventListener('click', () => act({ action: 'assign', to: giveTo.value }, give));
   actions.append(el('label', { class: 'wa-give' }, el('span', { class: 'c-sr', text: 'Teammate' }), giveTo), give);
@@ -120,30 +140,19 @@ async function openChat(id) {
   }
   const text = el('textarea', { name: 'reply', rows: 3, maxlength: 4096, required: true });
   const send = el('button', { type: 'submit', class: 'button', text: 'Send reply' });
-  const templates = wa.data.templates.length ? el('select', { 'aria-label': 'Reply template', onchange: (event) => {
-    const item = wa.data.templates.find((template) => template.id === event.target.value);
+  const templates = settings.templates.length ? el('select', { 'aria-label': 'Reply template', onchange: (event) => {
+    const item = settings.templates.find((template) => template.id === event.target.value);
     if (item) text.value = item.body.replace(/\{first_name\}/g, (chat.name || '').split(/\s+/)[0] || 'there');
-  } }, el('option', { value: '', text: 'Use a template' }), ...wa.data.templates.map((item) => el('option', { value: item.id, text: item.name }))) : null;
+  } }, el('option', { value: '', text: 'Use a template' }), ...settings.templates.map((item) => el('option', { value: item.id, text: item.name }))) : null;
   const form = el('form', { class: 'wa-reply' },
     el('label', {}, 'Reply', text), el('div', { class: 'crm-row' }, templates, send));
   form.addEventListener('submit', (event) => { event.preventDefault(); act({ action: 'reply', text: text.value }, send); });
   const notes = [];
   if (!chat.windowOpen) notes.push('Their last message was more than 24 hours ago, so WhatsApp only allows a reply after they write again.');
   if (chat.optedOut) notes.push('This person sent STOP. Nothing can be sent to them.');
-  if (!wa.data.connected.send) notes.push('WhatsApp is not connected yet: replies are kept here but not sent.');
+  if (!settings.connected.send) notes.push('WhatsApp is not connected yet: replies are kept here but not sent.');
   const title = el('h3', { tabindex: '-1', text: chat.display });
-  const backToList = el('button', { type: 'button', class: 'button secondary compact', text: 'Back to conversations', onclick: () => {
-    wa.open = null;
-    wa.request++;
-    pane.removeAttribute('aria-busy');
-    workspace.classList.remove('has-conversation');
-    pane.replaceChildren(el('p', { class: 'crm-counts', text: 'Choose a conversation to see its messages.' }));
-    paintInbox();
-    const previousChat = [...byId('wa-chats').querySelectorAll('[data-chat]')].find((item) => item.dataset.chat === id);
-    (previousChat || byId('wa-search')).focus();
-  } });
-  workspace.classList.add('has-conversation');
-  pane.replaceChildren(backToList, title, el('p', { class: 'crm-counts', text: chat.phone }),
+  pane.replaceChildren( title, el('p', { class: 'crm-counts', text: chat.phone }),
     el('p', {}, stateChip(chat.state), chat.assignedTo ? el('span', { text: ' With ' + chat.assignedTo }) : null,
       chat.handoffReason && chat.state === 'waiting' ? el('span', { text: ' · ' + chat.handoffReason }) : null),
     thread, ...notes.map((note) => el('p', { class: 'wa-note', text: note })), feedback, actions,
