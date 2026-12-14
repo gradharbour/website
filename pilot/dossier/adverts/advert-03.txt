@@ -1,0 +1,7 @@
+QA Engineer | AccountsIQ
+Source: https://www.accountsiq.com/careers/qa-engineer
+Read: 2026-12-14
+Availability: Employer careers page listed the role and an application link.
+
+Frozen paraphrase of public advert for local scoring:
+Dublin hybrid SaaS role. Design tests and maintain Playwright UI automation. Perform functional, regression and acceptance testing. Work with developers in Agile; report quality metrics and investigate production problems. Requires at least three years of QA experience, basic SQL and ability to read C#. ISTQB is helpful.

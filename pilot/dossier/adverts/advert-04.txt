@@ -1,0 +1,7 @@
+QA Test Engineer | DOCOsoft
+Source: https://hiretik.com/jobs/00627b32-11e5-4c9e-a7b1-cf0b02222751
+Read: 2026-12-14
+Availability: Public listing was indexed, but present availability could not be independently confirmed.
+
+Frozen paraphrase of public advert for local scoring:
+Dublin hybrid QA role. Design and run tests for web UI, APIs, integrations and business workflows. Maintain automation with Playwright, Selenium, Cypress or an equivalent. The listing mentions TypeScript, Postman, SQL and performance testing.

@@ -1,0 +1,7 @@
+Data & Analytics - Graduate | Aon
+Source: https://jobs.aon.com/jobs/110698?lang=en-us
+Read: 2026-12-14
+Availability: Public employer listing displayed Apply when indexed. Direct tool fetch unavailable.
+
+Frozen paraphrase of public advert for local scoring:
+Dublin graduate programme with analyst and engineering tracks. Analysts derive and present findings using data analysis and visualization. Working knowledge of SQL, Python or R helps with querying, exploration and modeling. Engineering includes data pipelines and applications. Testing, Agile and working with large datasets are useful.

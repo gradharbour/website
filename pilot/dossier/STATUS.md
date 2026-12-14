@@ -5,7 +5,7 @@
 | Phase | State |
 | --- | --- |
 | 1 Setup | Apply Desk ready. Dossier container build and LibreOffice installation in progress. |
-| 2 Inputs | Next. |
+| 2 Inputs | Frozen. Three fictional profiles, five public Irish advert summaries and 15 pairs. Two listings have qualified availability evidence in their source files. |
 | 3 Generation | Pending. |
 | 4 Scoring | Pending. |
 | 5 Apply Desk changes | Pending. |
