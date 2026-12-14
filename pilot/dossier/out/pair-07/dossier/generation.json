@@ -1,0 +1,10 @@
+{
+  "attempts": 1,
+  "save_render_seconds": 9.95,
+  "writer": "Codex",
+  "dossier_flags": [],
+  "projects": [
+    "API Contract Checks",
+    "Defect Triage"
+  ]
+}

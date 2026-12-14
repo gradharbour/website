@@ -1,0 +1,11 @@
+{
+  "attempts": 1,
+  "save_render_seconds": 5.32,
+  "writer": "Codex",
+  "dossier_flags": [],
+  "projects": [
+    "Browser Regression",
+    "Exploratory Coverage",
+    "Defect Triage"
+  ]
+}

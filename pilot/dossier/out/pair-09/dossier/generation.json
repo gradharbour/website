@@ -1,0 +1,11 @@
+{
+  "attempts": 1,
+  "save_render_seconds": 3.82,
+  "writer": "Codex",
+  "dossier_flags": [],
+  "projects": [
+    "Browser Regression",
+    "API Contract Checks",
+    "Exploratory Coverage"
+  ]
+}
