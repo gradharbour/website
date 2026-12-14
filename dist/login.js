@@ -8,6 +8,9 @@
   if (!views) return; // Google only: email accounts are not set up, or this is the team log-in.
   const panels = {};
   for (const form of views.querySelectorAll('[data-login-panel]')) panels[form.dataset.loginPanel] = form;
+  const wave = card.querySelector('.harbour-auth-wave');
+  const formSide = card.querySelector('.harbour-auth-form');
+  let transition = [];
   const switcher = card.querySelector('[data-login-switch]');
   const tabs = [...switcher.querySelectorAll('[data-login-go]')];
   const title = card.querySelector('[data-login-title]');
@@ -34,6 +37,9 @@
   function show(next, { focus = true } = {}) {
     if (!panels[next]) next = 'sign-in';
     const from = view;
+    const crosses = (from === 'sign-in' && next === 'create') || (from === 'create' && next === 'sign-in');
+    for (const animation of transition) animation.cancel();
+    transition = [];
     const apply = () => {
       view = next;
       card.dataset.loginView = next;
@@ -46,10 +52,33 @@
       title.textContent = TITLES[next];
     };
     if (from === null || from === next || still.matches) apply();
+    else if (crosses && wave && formSide && matchMedia('(min-width: 760px)').matches) liquid(apply, next === 'create', panels[next]);
     else glide(apply, STEP[next] >= STEP[from] ? 1 : -1, panels[next]);
     const hash = next === 'sign-in' ? '' : '#' + next;
     if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
     if (focus) (fields(panels[next]).find((input) => !input.value) || fields(panels[next])[0]).focus();
+  }
+
+  function liquid(apply, creating, panel) {
+    apply();
+    const start = creating ? '0%' : '100%';
+    const end = creating ? '100%' : '0%';
+    transition.push(wave.animate([
+      { opacity: 1, clipPath: 'ellipse(1% 68% at ' + start + ' 38%)' },
+      { opacity: 1, clipPath: 'ellipse(83% 112% at 50% 48%)', offset: .47 },
+      { opacity: 1, clipPath: 'ellipse(1% 74% at ' + end + ' 61%)', offset: .85 },
+      { opacity: 0, clipPath: 'ellipse(0% 74% at ' + end + ' 61%)' },
+    ], { duration: 720, easing: 'ease-in-out' }));
+    const firstField = panel.querySelector('input:not([tabindex="-1"])');
+    // Keep the focused control visible from the first rendered frame of the incoming form.
+    transition.push(formSide.animate([{ opacity: .8 }, { opacity: 1 }], { duration: 320, easing: EASE }));
+    const parts = [title, ...Array.from(panel.children).filter((node) =>
+      !node.hidden && !node.classList.contains('signup-trap') && !node.contains(firstField))];
+    for (const [index, node] of parts.entries()) {
+      transition.push(node.animate([{ opacity: .25, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], {
+        delay: 160 + Math.min(index, 6) * 42, duration: 260, easing: EASE, fill: 'backwards',
+      }));
+    }
   }
 
   function glide(apply, direction, panel) {

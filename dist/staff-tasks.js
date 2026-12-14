@@ -18,7 +18,7 @@ const PROJECT_LABEL = Object.fromEntries(PROJECT_STATUS);
 const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
 
 const tasks = {
-  board: byId('task-board'), table: byId('task-table'), rows: byId('task-rows'), feedback: byId('task-feedback'), counts: byId('task-counts'),
+  calendar: byId('task-calendar'), calendarDate: null, calendarSpan: 'week', board: byId('task-board'), table: byId('task-table'), rows: byId('task-rows'), feedback: byId('task-feedback'), counts: byId('task-counts'),
   projects: byId('task-projects'), projectFeedback: byId('project-feedback'), refresh: byId('refresh-tasks'), add: byId('new-task'),
   addProject: byId('new-project'), filters: byId('task-filters'), who: byId('task-who'), due: byId('task-due'), project: byId('task-project'),
   dueCustom: byId('task-due-custom'), dueFrom: byId('task-due-from'), dueTo: byId('task-due-to'),
@@ -104,6 +104,7 @@ async function loadTasks() {
     t.counts.textContent = '';
     t.board.replaceChildren();
     t.rows.replaceChildren();
+    t.calendar.replaceChildren();
     say(t.feedback, error.message, true);
     return null;
   } finally {
@@ -131,6 +132,7 @@ function showView() {
   const t = tasks;
   t.board.hidden = t.view !== 'board';
   t.table.hidden = t.view !== 'list';
+  t.calendar.hidden = t.view !== 'calendar';
   for (const choice of t.views.querySelectorAll('button')) choice.setAttribute('aria-pressed', String(choice.dataset.view === t.view));
 }
 
@@ -151,7 +153,9 @@ function paint() {
     t.tab.setAttribute('aria-label', data.counts.mine ? 'Tasks, ' + data.counts.mine + ' open for you' : 'Tasks');
   }
   showView();
-  if (t.view === 'board') paintBoard(shown); else paintList(shown);
+  if (t.view === 'board') paintBoard(shown);
+  else if (t.view === 'calendar') paintCalendar(shown);
+  else paintList(shown);
   paintProjects(data.projects);
 }
 
@@ -191,6 +195,61 @@ function paintList(list) {
     el('td', { 'data-label': 'Priority' }, chip(PRIORITY_LABEL[task.priority], PRIORITY_TONE[task.priority])),
     el('td', { 'data-label': 'Status', text: STATUS_LABEL[task.status] })), () => openTask(task.id), 'Open task ' + task.title))
     : [el('tr', {}, el('td', { colspan: '6', text: 'No tasks match these filters.' }))]));
+}
+
+function paintCalendar(tasksList) {
+  const t = tasks;
+  const calendar = t.calendar;
+  const focusKey = calendar.contains(document.activeElement) ? document.activeElement.dataset.calendarControl : null;
+  const date = new Date((t.calendarDate || dublinDay()) + 'T12:00:00Z');
+  const iso = (day) => day.toISOString().slice(0, 10);
+  const shift = (day, offset) => new Date(day.valueOf() + offset * 86400000);
+  let start = date;
+  let length = 1;
+  if (t.calendarSpan === 'week') {
+    start = shift(date, -((date.getUTCDay() + 6) % 7));
+    length = 7;
+  } else if (t.calendarSpan === 'month') {
+    start = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1, 12));
+    length = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  }
+  const last = shift(start, length - 1);
+  const title = length === 1 ? dayLabel(iso(start)) : dayLabel(iso(start)) + ' – ' + dayLabel(iso(last));
+  const selectSpan = el('select', { 'aria-label': 'Calendar range', 'data-calendar-control': 'range',
+    onchange: (event) => { t.calendarSpan = event.target.value; paintCalendar(tasksList); } },
+    [['day', 'Day'], ['week', 'Week'], ['month', 'Month']].map(([value, text]) => el('option', { value, text })));
+  selectSpan.value = t.calendarSpan;
+  const navigate = (direction) => {
+    const next = t.calendarSpan === 'month'
+      ? new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + direction, 1, 12))
+      : shift(start, direction * length);
+    t.calendarDate = iso(next);
+    paintCalendar(tasksList);
+  };
+  const nav = el('div', { class: 'crm-row' },
+    el('button', { type: 'button', class: 'button secondary compact', text: 'Previous', 'data-calendar-control': 'previous', onclick: () => navigate(-1) }),
+    el('button', { type: 'button', class: 'button secondary compact', text: 'Today', 'data-calendar-control': 'today',
+      onclick: () => { t.calendarDate = dublinDay(); paintCalendar(tasksList); } }),
+    el('button', { type: 'button', class: 'button secondary compact', text: 'Next', 'data-calendar-control': 'next', onclick: () => navigate(1) }),
+    selectSpan, el('strong', { role: 'status', text: title }));
+  const schedule = new Map();
+  for (const task of tasksList) {
+    if (!task.dueOn) continue;
+    if (!schedule.has(task.dueOn)) schedule.set(task.dueOn, []);
+    schedule.get(task.dueOn).push(task);
+  }
+  const days = Array.from({ length }, (_, index) => {
+    const day = iso(shift(start, index));
+    const entries = schedule.get(day) || [];
+    return el('li', { class: 'harbour-calendar-day', 'data-today': day === dublinDay() ? '' : null },
+      el('h3', {}, el('time', { datetime: day, text: dayLabel(day) })),
+      entries.length ? el('ul', {}, entries.map((task) => el('li', {},
+        el('button', { type: 'button', class: 'd-linkish', text: task.title, onclick: () => openTask(task.id) }),
+        el('span', { class: 'crm-meta', text: nameOf(task.assignee) + ' · ' + STATUS_LABEL[task.status] }),
+        late(task) ? chip('Overdue', 'bad') : null))) : el('p', { class: 'crm-meta', text: 'No tasks due' }));
+  });
+  calendar.replaceChildren(nav, el('ol', { class: 'harbour-calendar-grid' }, days));
+  if (focusKey) [...calendar.querySelectorAll('[data-calendar-control]')].find((item) => item.dataset.calendarControl === focusKey)?.focus();
 }
 
 function paintProjects(projects) {
@@ -497,7 +556,7 @@ function start() {
   const t = tasks;
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('gh-crm-tasks') || '{}') || {}; } catch { saved = {}; }
-  t.view = saved.view === 'list' ? 'list' : 'board';
+  t.view = ['board', 'list', 'calendar'].includes(saved.view) ? saved.view : 'board';
   if ([...t.due.options].some((option) => option.value === saved.due)) t.due.value = saved.due;
   for (const [input, value] of [[t.dueFrom, saved.from], [t.dueTo, saved.to]]) input.value = /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? value : '';
   t.dueCustom.hidden = t.due.value !== 'custom';

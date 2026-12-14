@@ -19,6 +19,7 @@
 <script type="module" src="/staff-views.js"></script>
 <script type="module" src="/dash-premium.js"></script>
 <script type="module" src="/compact.js"></script>
+  <link rel="stylesheet" href="/harbour.css">
 </head>
 <body class="portal-page customer-page staff-page dash" data-session-guard>
 <a class="skip-link" href="#main">Skip to content</a>
@@ -275,13 +276,14 @@
     <label class="crm-grow">Search<input type="search" id="task-search" maxlength="100" placeholder="Task, notes or email" autocomplete="off"></label>
   </form>
   <div class="crm-row">
-    <div class="crm-seg" id="task-views" role="group" aria-label="Show tasks as"><button type="button" data-view="board" aria-pressed="true">Board</button><button type="button" data-view="list" aria-pressed="false">List</button></div>
+    <div class="crm-seg" id="task-views" role="group" aria-label="Show tasks as"><button type="button" data-view="board" aria-pressed="true">Board</button><button type="button" data-view="list" aria-pressed="false">List</button><button type="button" data-view="calendar" aria-pressed="false">Calendar</button></div>
     <button class="button secondary" id="refresh-tasks" type="button">Refresh tasks</button>
   </div>
   <p id="task-counts" class="crm-counts"></p>
   <p id="task-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="task-board" class="crm-board" aria-label="Tasks by status"></div>
-  <div class="gh-table-scroll" id="task-table" hidden><table class="gh-founder-table">
+    <div id="task-calendar" class="harbour-calendar" aria-label="Task calendar" hidden></div>
+<div class="gh-table-scroll" id="task-table" hidden><table class="gh-founder-table">
     <thead><tr><th scope="col">Task</th><th scope="col">Project</th><th scope="col">Assigned to</th><th scope="col">Due</th><th scope="col">Priority</th><th scope="col">Status</th></tr></thead>
     <tbody id="task-rows" data-compact="15"></tbody></table></div>
 </section>
@@ -343,8 +345,17 @@
     <div class="crm-seg" id="wa-filter" role="group" aria-label="Show chats"><button type="button" data-filter="open" aria-pressed="true">Need the team</button><button type="button" data-filter="mine" aria-pressed="false">Mine</button><button type="button" data-filter="all" aria-pressed="false">All</button></div></div>
   <p id="wa-counts" class="crm-counts" aria-live="polite"></p>
   <p id="wa-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <ul id="wa-chats" class="portal-list wa-chats" data-compact="8"></ul>
-  <p id="wa-empty" class="crm-counts" hidden></p>
+  <div class="harbour-inbox" id="wa-workspace">
+    <div class="harbour-inbox-list">
+      <label for="wa-search">Search conversations</label>
+      <input id="wa-search" type="search" maxlength="120" placeholder="Name, number or message">
+      <ul id="wa-chats" class="portal-list wa-chats" data-compact="8"></ul>
+      <p id="wa-empty" class="crm-counts" hidden></p>
+    </div>
+    <section class="harbour-inbox-thread" id="wa-conversation" aria-label="Selected conversation">
+      <p class="crm-counts">Choose a conversation to see its messages.</p>
+    </section>
+  </div>
 </section>
 <section class="portal-panel" id="wa-number-panel">
   <h2>Number and assistant</h2>
