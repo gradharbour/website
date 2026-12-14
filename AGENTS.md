@@ -2,6 +2,13 @@
 
 These rules apply to everyone who changes this repository or the live GradHarbour site, including ChatGPT, Codex and Claude.
 
+## Shared development handoff
+
+1. Read [project context](PROJECT_CONTEXT.md), [progress](PROGRESS.md), [roadmap](ROADMAP.md) and [local QA](QA_TEST_PLAN.md). For Apply Desk, also read issue #60 and the handoff in docs/superpowers. CLAUDE.md already imports this file.
+2. Check the issue, pending PRs and current branch tip. Coordinate one writer per task. Start a personal branch from the latest apply-desk-autopilot-design and target that branch in the PR. Never force-push or overwrite another contributor's work.
+3. Use fictional customers, local D1 and mocked providers. Keep real submissions and public wording switches off. Akshay is the primary project owner. Obtain his explicit approval before any production change in addition to the existing release rules below.
+4. Record tests, limitations, decisions and remaining work in the issue and PROGRESS.md. Link the PR and hand off the branch and commit. Keep credentials, personal records and private chat transcripts out of all handoffs.
+
 ## Deepak approves every change
 
 1. Never push to `main`. Work on a short branch and open a pull request. It merges only after Deepak (@shebanideepak) approves it.

@@ -76,7 +76,17 @@ function rowActions(item, row) {
     const saved = await act(item, 'move', { to, ...extra }, done);
     if (saved) await reload();
   };
-  if (item.blocked) return el('p', { class: 'cd-ws-sub aq-blocked', text: item.blocked });
+  const closeButton = () => el('button', { type: 'button', class: 'button secondary compact', text: 'Close', onclick: async () => {
+    if (window.confirm('Close this role? It leaves the queue.')) await move('closed', {}, 'Role closed.')();
+  } });
+  if (item.blocked) {
+    bar.append(el('p', { class: 'cd-ws-sub aq-blocked', text: item.blocked }));
+    // Mirror QUEUE_MOVES for owner cleanup. The server rechecks the move and audits the block.
+    if (me.owner && ['ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply'].includes(item.state)) {
+      bar.append(closeButton());
+    }
+    return bar;
+  }
   if (item.state === 'ready-to-decide') {
     if (!item.teamDecides) return el('p', { class: 'cd-ws-sub', text: 'The customer decides this role.' });
     for (const [label, decision] of [['Approve', 'approve'], ['Decline', 'decline']]) {
@@ -135,9 +145,7 @@ function rowActions(item, row) {
           : 'Add the confirmation number or tick that you saw the confirmation screen.'));
     } }));
   }
-  bar.append(el('button', { type: 'button', class: 'button secondary compact', text: 'Close', onclick: async () => {
-    if (window.confirm('Close this role? It leaves the queue.')) await move('closed', {}, 'Role closed.')();
-  } }));
+  bar.append(closeButton());
   return bar;
 }
 

@@ -17,6 +17,8 @@ Routes (any team role may call; the handler allows the holder of the take, an ow
 - Apply Desk settings: `cloudLive` (default off) and `ownerWhatsapp` (the owner's own number; alerts go there). Without WhatsApp connected only the email and task go.
 - A browser provider must be connected: an object at `env.APPLYDESK_BROWSER` with `open({contextId, url, idleMs}) → {sessionId}`, `look(sessionId) → {text, flags, atReview}` (flags: `captcha`, `password-field`, `code-field`), `fill(sessionId, {fields, cv, coverLetter})`, `signIn(sessionId, {email, password})`, `liveView(sessionId) → url`, `submit(sessionId) → {screenshot}`, `close(sessionId)` (must wipe the context). **No provider adapter ships yet**: until one is written and connected, start answers 503 "The cloud browser is not connected yet."
 
+Final approval rechecks both `cloudLive` and `GRADHARBOUR_SUBMISSIONS_ENABLED`. If either is off or missing, approval returns 409 without submitting. Keep real submissions disabled. The queue's live-view and phone controls are still tracked in #63.
+
 ## Provider choice and cost (to confirm with Deepak before any paid plan)
 
 Cloudflare Browser Rendering is the first choice (same account); it must offer a live view where a person can click and type inside the session. Otherwise a hosted browser with a shareable live view (for example Browserbase). I could not check either provider's current live-view support or monthly price from this build; verify both on the provider's pricing page, quote the monthly cost to Deepak, and only then switch on a paid plan. The cost scales with browser minutes: a session is open from start until the role is submitted, closed or 15 minutes idle.

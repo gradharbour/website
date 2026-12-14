@@ -176,6 +176,18 @@ const live = await view('m1', desk);
 assert.equal(live.liveUrl, 'https://live.browser.example/view/' + dbSession.provider_session_id, 'the person holding the role sees the live view');
 assert.ok((await view('m1', admin)).liveUrl, 'owners and admins may open it too');
 await view('m1', person('stranger'), 403);
+// A session may already be in review when either switch is turned off.
+await approve('m1', desk, 409);
+env.GRADHARBOUR_SUBMISSIONS_ENABLED = 'false';
+await approve('m1', desk, 409);
+assert.equal(ops('submit').length, 0);
+assert.equal(session('m1').state, 'review');
+// This env is private to the in-memory browser stub. No provider or network.
+env.GRADHARBOUR_SUBMISSIONS_ENABLED = 'true';
+await saveSettings({ cloudLive: false }, owner);
+await approve('m1', desk, 409);
+assert.equal(ops('submit').length, 0);
+await saveSettings({ cloudLive: true }, owner);
 const done = await approve('m1', desk);
 assert.equal(ops('submit').length, 1);
 assert.equal(done.session.state, 'done');
