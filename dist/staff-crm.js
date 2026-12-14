@@ -85,6 +85,7 @@ function messageAction(actions, label, request, { question = '', done = 'Message
     for (const control of actions.querySelectorAll('button')) control.disabled = true;
     try {
       await request();
+      document.dispatchEvent(new CustomEvent("gh:inbox-changed", { detail: "website" }));
       if (await loadMessages()) say(m.feedback, done);
     } catch (error) {
       say(m.feedback, error.message, true);
@@ -96,7 +97,7 @@ function messageAction(actions, label, request, { question = '', done = 'Message
   });
 }
 
-function messageRow(entry) {
+export function messageRow(entry, { expanded = false, kit = messages.kit } = {}) {
   const m = messages;
   const details = entry.details || { title: 'Message', type: 'message', fields: entry.email ? [['Email', entry.email]] : [], text: entry.message };
   const who = entry.name || entry.email || 'Website visitor';
@@ -104,9 +105,9 @@ function messageRow(entry) {
   const spam = entry.spamStatus === 'spam';
   // Each message is one short row: who, its chips, when, and a line of what they wrote. The answers and the actions open
   // under it, like an inbox, and stay open when the list reloads after an action.
-  const open = m.open.has(entry.id);
-  const bodyId = 'msg-' + String(entry.id).replace(/[^A-Za-z0-9_-]/g, '');
-  const toggle = el('button', { type: 'button', class: 'crm-msg-toggle', 'aria-expanded': String(open), 'aria-controls': bodyId, text: details.title + ' · ' + who });
+  const open = expanded || m.open.has(entry.id);
+  const bodyId = (expanded ? 'unified-msg-' : 'msg-') + String(entry.id).replace(/[^A-Za-z0-9_-]/g, '');
+  const toggle = el('button', { type: 'button', class: 'crm-msg-toggle', 'aria-expanded': String(open), 'aria-controls': bodyId, text: details.title + ' · ' + who, id: expanded ? 'unified-website-title' : null });
   const preview = el('p', { class: 'crm-msg-preview', text: previewOf(details), hidden: open || !previewOf(details) });
   const body = el('div', { class: 'crm-msg-body', id: bodyId, hidden: !open });
   toggle.addEventListener('click', () => {
@@ -129,7 +130,6 @@ function messageRow(entry) {
   const actions = el('div', { class: 'portal-actions' });
   const add = (...items) => actions.append(...items.filter(Boolean));
   const person = { name: entry.name, email: entry.email };
-  const kit = m.kit;
   if (entry.email) add(button('Person', () => openPerson(entry.email)));
   const thread = entry.gmailThread || entry.replyThread;
   if (entry.email && kit) {

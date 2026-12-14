@@ -433,6 +433,11 @@ async function staffRoute(request, env, url, user) {
   const method = request.method;
   const crmResponse = await crmStaffRoute(request, env, url, user);
   if (crmResponse) return crmResponse;
+  if (method === 'GET') {
+    if (pathname === '/api/staff/calendar') return json(await opsAppointments(DB, opsDateRange(searchParams, 62), controlledPilot(env), true));
+    if (pathname === '/api/staff/reporting') return opsReport(DB, opsDateRange(searchParams, 90), controlledPilot(env));
+    if (pathname === '/api/staff/employer-inbox') return opsEmployerInbox(DB, searchParams, controlledPilot(env));
+  }
   if (pathname === '/api/staff/workflow' && method === 'GET') return workflowSteps(env, searchParams.has('customer') ? searchParams.get('customer') : null);
   if (pathname === '/api/staff/workflow/customers' && method === 'GET') return workflowCustomers(env);
   if (pathname === '/api/staff/workflow/layout') {
