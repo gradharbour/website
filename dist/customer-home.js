@@ -173,7 +173,6 @@ function render({ progress, matches, applications, profile, cv, animate = true }
   // 1. Greeting with a mood emoji earned from the data, and one line: updates since your last visit (opens them) or today's date.
   const hour = now.getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const feel = mood(apps, now, thisWeek);
   const changes = changesSince(apps, pending, progress.deliverables);
   const sub = el('p', { class: 'c-greet-sub' });
   const paintSub = () => sub.replaceChildren(changes.items.length
@@ -184,14 +183,13 @@ function render({ progress, matches, applications, profile, cv, animate = true }
   const view = monitor(apps, now, thisWeek, animate);
   const header = el('header', { class: 'd-head c-greet' },
     el('div', { class: 'c-greet-text' },
-      el('h2', { class: 'c-title', id: 'portal-home-title', tabindex: '-1' }, greeting + (firstName ? ', ' + firstName : '') + ' ',
-        el('span', { class: 'c-emoji c-mood', role: 'img', 'aria-label': feel.label, 'data-tip': feel.label, tabindex: '0', text: feel.emoji })),
+      el('h2', { class: 'c-title', id: 'portal-home-title', tabindex: '-1' }, greeting + (firstName ? ', ' + firstName : '')),
       sub),
     view.toggle);
 
   // 2. Numbers and the chart follow the range buttons. 3. Next for you: only what needs you, each a link to the one view that holds it.
   root.removeAttribute('aria-busy');
-  root.replaceChildren(header, view.stats, el('div', { class: 'c-row' }, view.chart, nextCard({ pending, profile, cv, progress, now })));
+  root.replaceChildren(header, view.stats, el('div', { class: 'c-row' }, view.chart, nextCard({ pending, profile, cv, progress, now })), view.distribution);
   focusChips(root);
   if (animate && !calm()) {
     [...root.children].forEach((child, index) => child.style.setProperty('--i', String(index)));
@@ -260,17 +258,7 @@ const longDay = (value) => new Date(value).toLocaleDateString('en-IE', { weekday
 const inWindow = (at, from, to) => at != null && at >= from && at < to;
 
 // The greeting emoji, earned from the data: an offer in 30 days, the weekly goal reached, more sent than last week, or a smile.
-function mood(apps, now, thisWeek) {
-  const t = now.valueOf();
-  const offer = apps.some((item) => inWindow(firstReach(item, 'offer'), t - 30 * DAY, Infinity));
-  const week = apps.filter((item) => inWindow(sentAt(item), thisWeek, Infinity)).length;
-  const last = apps.filter((item) => inWindow(sentAt(item), thisWeek - 7 * DAY, thisWeek)).length;
-  const goal = goalCache?.weeklyGoal;
-  if (offer) return { emoji: '🎉', label: 'An offer in the last 30 days' };
-  if (goal && week >= goal) return { emoji: '😎', label: 'Weekly goal reached' };
-  if (week > last && week > 0) return { emoji: '🔥', label: 'On fire: more sent this week than last week' };
-  return { emoji: '😊', label: 'Welcome back' };
-}
+
 
 let goalCache = null;
 const goalReady = () => goalCache ? Promise.resolve(goalCache) : api('/api/search-preferences').then(({ preferences }) => (goalCache = preferences || {})).catch(() => ({}));
@@ -285,10 +273,10 @@ function monitor(apps, now, thisWeek, animate) {
     all: { label: 'So far', from: -Infinity, words: 'so far', sheet: 'All time' },
   };
   const CARDS = [
-    ['submitted', 'Applications sent', '🚀', ''],
-    ['reply', 'Employer replies', '💬', 'An interview or an offer also counts as a reply.'],
-    ['interview', 'Interviews', '🎯', 'An offer also counts, because it comes after an interview.'],
-    ['offer', 'Offers', '🏆', ''],
+    ['submitted', 'Applications sent', ''],
+    ['reply', 'Employer replies', 'An interview or an offer also counts as a reply.'],
+    ['interview', 'Interviews', 'An offer also counts, because it comes after an interview.'],
+    ['offer', 'Offers', ''],
   ];
   let active = sessionStorage.getItem('gh-range');
   if (!RANGES[active]) active = 'week';
@@ -302,6 +290,28 @@ function monitor(apps, now, thisWeek, animate) {
   const chart = el('section', { class: 'd-card c-act', 'aria-labelledby': 'act-title' },
     el('div', { class: 'd-card-head' }, el('h2', { id: 'act-title' }), chartSub), chartBody, goalSlot);
   const chartTitle = chart.querySelector('#act-title');
+  const statusList = el('div', { class: 'harbour-status-list' });
+  const distribution = el('section', { class: 'd-card', 'aria-labelledby': 'harbour-status-title' },
+    el('div', { class: 'd-card-head' }, el('h2', { id: 'harbour-status-title', text: 'Current application status' })), statusList);
+
+  function paintDistribution(key) {
+    const rows = sent.filter((item) => inWindow(sentAt(item), RANGES[key].from, t + 1));
+    if (!rows.length) {
+      statusList.replaceChildren(empty('No submitted applications in this range'));
+      return;
+    }
+    const counts = new Map();
+    for (const item of rows) counts.set(item.stage, (counts.get(item.stage) || 0) + 1);
+    const list = [...counts].sort((a, b) => b[1] - a[1]);
+    const conversion = rows.filter((item) => firstReach(item, 'interview') !== null).length;
+    statusList.replaceChildren(
+      el('p', { class: 'd-sub', text: conversion + ' of ' + rows.length + ' submitted applications reached interview or offer' }),
+      el('ul', {}, list.map(([stage, count]) => {
+        const label = STAGE[stage]?.[0] || stage;
+        return el('li', {}, el('span', { text: label }), el('meter', { min: '0', max: String(rows.length),
+          value: String(count), 'aria-label': label }), el('b', { text: String(count) }));
+      })));
+  }
 
   // Buckets for the chart. Week: Monday to Sunday. Month: the weeks in the last 30 days. So far: weeks, or months after 12 weeks.
   function buckets(key) {
@@ -332,19 +342,18 @@ function monitor(apps, now, thisWeek, animate) {
     const rowsFor = (stage) => apps.map((item) => ({ item, at: firstReach(item, stage) })).filter((row) => inWindow(row.at, range.from, Infinity));
     const sentCount = rowsFor('submitted').length;
     const before = key === 'all' ? null : apps.filter((item) => inWindow(sentAt(item), key === 'week' ? thisWeek - 7 * DAY : t - 60 * DAY, range.from)).length;
-    grid.replaceChildren(...CARDS.map(([stage, title, emoji, note]) => {
+    grid.replaceChildren(...CARDS.map(([stage, title, note]) => {
       const rows = rowsFor(stage);
       const count = rows.length;
       const from = shown[stage] ?? (animate ? 0 : count);
       shown[stage] = count;
       const hot = stage === 'submitted' && before != null && count > before && count > 0;
-      const icon = hot ? '🔥' : stage === 'offer' && count ? '🎉' : emoji;
       const sub = stage === 'submitted'
         ? (key === 'all' ? (sent.length ? 'since ' + shortDay(first) : 'none yet') : before == null ? range.words : (hot ? 'up from ' : count < before ? 'down from ' : 'same as ') + before + (key === 'week' ? ' last week' : ' the 30 days before'))
         : key === 'all' && sentCount && count ? Math.round((count / sentCount) * 100) + '% of applications sent' : range.words;
       const arrow = el('span', { class: 'c-stat-go', 'aria-hidden': 'true' }, arrowIcon());
       const tile = el('div', { class: 'c-stat' + (stage === 'submitted' ? ' is-lead' : ''), 'data-stage': stage, 'data-tip': title + ' ' + range.words + ': ' + count + '. Click to see them.' },
-        el('div', { class: 'c-stat-top' }, el('span', { class: 'c-emoji c-stat-emoji', 'aria-hidden': 'true', text: icon }), el('span', { class: 'c-stat-label', text: title }), arrow),
+        el('div', { class: 'c-stat-top' }, el('span', { class: 'c-stat-label', text: title }), arrow),
         el('p', { class: 'c-stat-num' }, odometer(count, from)),
         el('p', { class: 'c-stat-sub', text: sub }));
       return clickable(tile, () => stageSheet(title, range.sheet, rows, ['Counted by the first date each application reached this step or a later one.', note].filter(Boolean).join(' '), ['interview', 'offer'].includes(stage) ? stage : ''),
@@ -396,6 +405,7 @@ function monitor(apps, now, thisWeek, animate) {
     for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.key === key));
     paintStats(key);
     paintChart(key);
+    paintDistribution(key);
     chartBody.classList.remove('is-swap', 'is-first');
     if (mode !== 'quiet') {
       void chartBody.offsetWidth;
@@ -405,7 +415,7 @@ function monitor(apps, now, thisWeek, animate) {
     roll(grid);
   }
   select(active, animate ? 'first' : 'quiet');
-  return { toggle, stats, chart };
+  return { toggle, stats, chart, distribution };
 }
 
 // Next for you: only what needs the student now. Each line points to the one view that holds it. Empty means all caught up.

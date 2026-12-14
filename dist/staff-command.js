@@ -7,6 +7,7 @@
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
+import { draggable, dropTarget } from '/staff-crm-kit.js';
 import { showViewFor } from '/staff-views.js';
 import { accessSection, accessReady } from '/staff-access.js';
 
@@ -33,6 +34,7 @@ let cursor = -1;
 const selected = new Set();
 const filters = readFilters();
 let pipelineApi = null;
+let pipelineLayout = 'table';
 
 const el = (tag, attrs = {}, ...kids) => {
   const element = document.createElement(tag);
@@ -343,6 +345,11 @@ function pipelineCard(overview) {
   const due = el('input', { type: 'checkbox', id: 'cc-due' });
   const views = el('select', { id: 'cc-views', 'aria-label': 'Saved views' });
   const tbody = el('tbody');
+  const board = el('div', { class: 'harbour-board', role: 'region', 'aria-label': 'Applications by status', tabindex: '0' });
+  const layouts = el('div', { class: 'crm-seg harbour-board-toggle', role: 'group', 'aria-label': 'Pipeline layout' },
+    ['table', 'board'].map((layout) => el('button', { type: 'button', text: layout === 'board' ? 'Board' : 'Table',
+      'data-layout': layout, onclick: () => { pipelineLayout = layout; paint(); } })));
+  const table = el('div', { class: 'd-table-wrap', id: 'cc-pipeline-scroll' });
   const count = el('span', { class: 'd-sub', role: 'status' });
   const bulkStatus = el('select', { 'aria-label': 'New status for selected applications' }, Object.entries(STATUS).map(([key, [label]]) => el('option', { value: key, text: label })));
   const bulkInfo = el('strong');
@@ -428,10 +435,51 @@ function pipelineCard(overview) {
     input.addEventListener('blur', () => close(true));
   }
 
+  function boardJob(row) {
+    const stage = el('select', { 'aria-label': 'Status for ' + row.role + ' at ' + row.company },
+      Object.entries(STATUS).map(([key, [label]]) => el('option', { value: key, text: label })));
+    stage.value = row.status;
+    stage.addEventListener('change', () => {
+      const next = stage.value;
+      stage.value = row.status;
+      changeRows([row], { status: next }, row.role + ' → ' + STATUS[next][0]);
+    });
+    const details = el('details', {}, el('summary', { text: row.role }),
+      row.notes ? el('p', { text: row.notes }) : null,
+      el('label', {}, 'Update recorded status ', stage), rowActions(row));
+    const card = el('li', { class: 'harbour-job' }, details,
+      el('p', { text: row.company + ' · ' + (row.name || row.email) }),
+      row.followUpOn ? el('p', { text: 'Follow-up ' + dateLabel(row.followUpOn) }) : null,
+      scoreChip(row.atsScore, row.atsKind));
+    draggable(card, 'application:' + row.id);
+    return card;
+  }
+
+  function paintBoard(rows) {
+    const lanes = Object.entries(STATUS).filter(([key]) => !filters.status || key === filters.status);
+    board.replaceChildren(...lanes.map(([key, [label, tone]]) => {
+      const jobs = rows.filter((row) => row.status === key);
+      const lane = el('section', { class: 'harbour-lane', 'aria-labelledby': 'cc-lane-' + key },
+        el('h3', { id: 'cc-lane-' + key }, label, el('span', { class: 'd-chip', 'data-tone': tone, text: String(jobs.length) })),
+        jobs.length ? el('ul', {}, jobs.map(boardJob)) : el('p', { class: 'd-sub', text: 'No applications' }));
+      // A drop only updates an existing application record. Recording a submission requires the explicit status control.
+      if (key !== 'submitted') dropTarget(lane, 'application', (id) => {
+        const row = rows.find((item) => String(item.id) === id);
+        if (row && row.status !== key) changeRows([row], { status: key }, row.role + ' → ' + label);
+      });
+      return lane;
+    }));
+  }
+
   function paint() {
     const rows = shown();
     count.textContent = rows.length + ' of ' + overview.pipeline.length + ' applications' + (filters.due ? ' · follow-ups due' : '');
-    bulk.hidden = !selected.size;
+    const showBoard = pipelineLayout === 'board';
+    for (const button of layouts.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.layout === pipelineLayout));
+    board.hidden = !showBoard;
+    table.hidden = showBoard;
+    bulk.hidden = showBoard || !selected.size;
+    if (showBoard) { paintBoard(rows); return; }
     bulkInfo.textContent = selected.size + ' selected';
     all.checked = rows.length > 0 && rows.every((row) => selected.has(row.id));
     if (cursor >= rows.length) cursor = rows.length - 1;
@@ -469,9 +517,9 @@ function pipelineCard(overview) {
   search.addEventListener('keydown', (event) => { if (event.key === 'Escape' || event.key === 'Enter') { event.preventDefault(); search.blur(); if (cursor < 0) { cursor = 0; paint(); } tbody.querySelector('tr.is-cursor')?.focus(); } });
   all.addEventListener('change', () => { for (const row of shown()) all.checked ? selected.add(row.id) : selected.delete(row.id); paint(); });
 
-  const current = () => shown()[cursor] || null;
+  const current = () => pipelineLayout === 'table' ? shown()[cursor] || null : null;
   function move(step) {
-    const rows = shown(); if (!rows.length) return;
+    const rows = shown(); if (pipelineLayout === 'board' || !rows.length) return;
     cursor = Math.max(0, Math.min(rows.length - 1, cursor < 0 ? 0 : cursor + step));
     paint();
     const tr = tbody.querySelector('tr.is-cursor'); tr?.focus({ preventScroll: true }); tr?.scrollIntoView({ block: 'nearest' });
@@ -499,15 +547,15 @@ function pipelineCard(overview) {
     open: () => { const row = current(); if (row) drill(row.candidateId, row.email); } };
   fillViews();
   sync();
+  table.append(el('table', { class: 'd-table' },
+    el('caption', { class: 'signup-trap', text: 'Applications across all customers, newest change first. Use j and k to move, x to select, s for status, n for a note.' }),
+    el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, all), ...['Customer', 'Role', 'Status', 'CV used', 'Submitted', 'Follow-up', 'Note', 'Quick actions'].map((text) => el('th', { scope: 'col', text })))),
+    tbody));
   return el('section', { class: 'd-card', id: 'cc-pipeline', 'aria-labelledby': 'pipeline-title', tabindex: '-1' }, head('pipeline-title', 'Application pipeline', count),
     el('div', { class: 'd-toolbar' }, el('label', {}, 'Status', status), el('label', {}, 'Customer', customer), el('label', {}, 'Search', search),
       el('label', { class: 'd-check' }, due, 'Follow-ups due'), el('span', { class: 'd-spacer' }), views,
       el('button', { class: 'button secondary compact', type: 'button', text: 'Export CSV', onclick: exportCsv })),
-    bulk,
-    el('div', { class: 'd-table-wrap', id: 'cc-pipeline-scroll' }, el('table', { class: 'd-table' },
-      el('caption', { class: 'signup-trap', text: 'Applications across all customers, newest change first. Use j and k to move, x to select, s for status, n for a note.' }),
-      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, all), ...['Customer', 'Role', 'Status', 'CV used', 'Submitted', 'Follow-up', 'Note', 'Quick actions'].map((text) => el('th', { scope: 'col', text })))),
-      tbody)));
+    layouts, bulk, table, board);
 }
 
 function engineCard(engine) {
