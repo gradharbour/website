@@ -747,7 +747,7 @@ def test_apply_needs_the_link_and_holds_the_apply_lease(tmp_path, server, monkey
 JD = ("Recruiting Coordinator at Example. You will schedule interviews, keep the applicant tracking system current, "
       "work in Salesforce and support hiring managers. A bachelor's degree is required. Interview scheduling, "
       "interview scheduling and candidate communications every day.\n")
-RECORD = "## Proof I can use\n- Recruiting Coordinator | Harbour Ltd | 2024 - 2026: interview scheduling\n- Education: MSc HRM | College | 2023\n"
+RECORD = "## Proof I can use\n- Recruiting Coordinator | Harbour Ltd | Dublin | Jan 2024 - Mar 2026: interview scheduling, scheduled 40 interviews a week\n- Education: MSc HRM | College | 2023\n"
 RESUME = ("# CV\n\n## Summary\nRecruiting Coordinator with interview scheduling experience.\n\n## Experience\n"
           "Recruiting Coordinator | Harbour Ltd | Dublin | Jan 2024 - Mar 2026\n- Scheduled 40 interviews a week.\n\n"
           "## Education\n{degree} HRM | College | 2023\n")

@@ -1,0 +1,10 @@
+{
+  "audit": 62,
+  "ats": 65,
+  "pages": 1,
+  "passed": false,
+  "attempts": 1,
+  "prep_build_seconds": 0.76,
+  "unsupported": [],
+  "notes": "Contact basics missing (email and phone) in the document body.; JD keywords record.md does not prove: Automation, Qa (remove them, or confirm them in record.md); score 62 < 85; ATS Hound 65 < 80"
+}

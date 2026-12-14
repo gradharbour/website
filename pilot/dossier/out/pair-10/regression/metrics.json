@@ -1,0 +1,10 @@
+{
+  "audit": 58,
+  "ats": 71,
+  "pages": 1,
+  "passed": false,
+  "attempts": 1,
+  "prep_build_seconds": 0.88,
+  "unsupported": [],
+  "notes": "Contact basics missing (email and phone) in the document body.; JD keywords record.md does not prove: Marketing, Social media (remove them, or confirm them in record.md); score 58 < 85; ATS Hound 71 < 80"
+}
