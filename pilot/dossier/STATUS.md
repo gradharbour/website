@@ -6,7 +6,7 @@
 | --- | --- |
 | 1 Setup | Complete. The local Dossier v1.16.0 runtime is healthy with three separate SQLite databases. LibreOffice 26.8.3.1 is available in a local container. |
 | 2 Inputs | Frozen. Three fictional profiles, five public Irish advert summaries and 15 pairs. Two listings have qualified availability evidence in their source files. |
-| 3 Generation | Pending. |
+| 3 Generation | Apply Desk baseline complete on all 15 pairs. Dossier connector run in progress. |
 | 4 Scoring | Pending. |
 | 5 Apply Desk changes | Pending. |
 | 6 Checks and PR | Pending. |

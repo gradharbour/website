@@ -1,0 +1,10 @@
+{
+  "audit": 61,
+  "ats": 88,
+  "pages": 1,
+  "passed": false,
+  "attempts": 1,
+  "prep_build_seconds": 1.86,
+  "unsupported": null,
+  "notes": "Contact basics missing (email and phone) in the document body.; score 61 < 85"
+}
