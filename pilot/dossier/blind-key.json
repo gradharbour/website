@@ -1,0 +1,62 @@
+{
+  "pair-01": {
+    "A": "dossier",
+    "B": "applydesk"
+  },
+  "pair-06": {
+    "A": "applydesk",
+    "B": "dossier"
+  },
+  "pair-11": {
+    "A": "dossier",
+    "B": "applydesk"
+  },
+  "pair-12": {
+    "A": "dossier",
+    "B": "applydesk"
+  },
+  "pair-02": {
+    "A": "applydesk",
+    "B": "dossier"
+  },
+  "pair-03": {
+    "A": "dossier",
+    "B": "applydesk"
+  },
+  "pair-04": {
+    "A": "applydesk",
+    "B": "dossier"
+  },
+  "pair-05": {
+    "A": "dossier",
+    "B": "applydesk"
+  },
+  "pair-07": {
+    "A": "applydesk",
+    "B": "dossier"
+  },
+  "pair-08": {
+    "A": "applydesk",
+    "B": "dossier"
+  },
+  "pair-09": {
+    "A": "dossier",
+    "B": "applydesk"
+  },
+  "pair-10": {
+    "A": "dossier",
+    "B": "applydesk"
+  },
+  "pair-13": {
+    "A": "dossier",
+    "B": "applydesk"
+  },
+  "pair-14": {
+    "A": "applydesk",
+    "B": "dossier"
+  },
+  "pair-15": {
+    "A": "applydesk",
+    "B": "dossier"
+  }
+}

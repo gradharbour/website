@@ -7,7 +7,7 @@
 | 1 Setup | Complete. The local Dossier v1.16.0 runtime is healthy with three separate SQLite databases. LibreOffice 26.8.3.1 is available in a local container. |
 | 2 Inputs | Frozen. Three fictional profiles, five public Irish advert summaries and 15 pairs. Two listings have qualified availability evidence in their source files. |
 | 3 Generation | Complete. All 30 one-page baseline CVs saved. Codex authored both sets. Dossier saved drafts through its local MCP connector, with one disposable SQLite database per fictional customer. |
-| 4 Scoring | Pending. |
+| 4 Scoring | Complete automated scoring and 15 randomized PDF pairs. Blind reviewer decisions and writer tokens were not measured. Dossier audit delta was −5.40 against the +5 gate. |
 | 5 Apply Desk changes | Pending. |
 | 6 Checks and PR | Pending. |
 
