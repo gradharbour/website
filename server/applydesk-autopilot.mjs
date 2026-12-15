@@ -25,7 +25,7 @@
 // dashboard (team_confirmed_at, POST /api/me/applydesk/confirm-team) and the public wording being live (settings teamDecidesLive).
 // Every staff action (take, move, decide, Start) first asks applydeskEligible; the system and agents are not gated.
 const AUTOPILOT_STALE = 'Someone else changed Apply Desk for this customer. Reload to see it.';
-const AUTOPILOT_DEFAULT_CAP = 8;
+const AUTOPILOT_DEFAULT_CAP = 12; // 10 to 15 a day is the target (master prompt, Phase 0). The column default in live migration 0032 stays 8, so inserts always pass this value.
 const TEAM_CONSENT = 'gradharbour-team-decides-v1';
 const TEAM_CHANNELS = ['form', 'email', 'call'];
 const SETTINGS_STALE = 'Someone else changed the Apply Desk settings. Reload to see them.';

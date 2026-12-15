@@ -82,7 +82,7 @@ await put(ready, { action: 'start', version: 0 }, bookings, 403);
 // States say what is missing.
 let view = await call(ready, { headers: admin });
 assert.deepEqual([view.autopilot.state, view.autopilot.missing, view.autopilot.dailyCap, view.autopilot.version, view.autopilot.teamDecides, view.autopilot.mailbox],
-  ['ready', [], 8, 0, false, false]);
+  ['ready', [], 12, 0, false, false]); // default 12 a day (master prompt, Phase 0)
 await call('/api/staff/candidates/nobody/autopilot', { headers: admin }, 404);
 
 // Start refused without a CV (409, message names the CV), nothing written.
@@ -103,6 +103,7 @@ sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) 
 // Start works when ready: running, version 1, one audit row.
 const started = await put(ready, { action: 'start', version: 0 });
 assert.deepEqual([started.autopilot.state, started.autopilot.version], ['running', 1]);
+assert.equal(sql.prepare("SELECT daily_cap FROM applydesk_autopilot WHERE candidate_id = 'c-ready'").get().daily_cap, 12, 'a first start stores 12, not the column default 8');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk started' AND subject_id = 'c-ready' AND actor_email = 'akshay@example.com'").get().n, 1);
 
 // A stale version is refused with the exact message and changes nothing.
@@ -117,8 +118,8 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action 
 
 // Cap must be 1 to 20.
 for (const bad of [0, 21, 2.5, '8', null]) await put(ready, { action: 'cap', version: 2, dailyCap: bad }, admin, 422);
-const capped = await put(ready, { action: 'cap', version: 2, dailyCap: 12 });
-assert.deepEqual([capped.autopilot.dailyCap, capped.autopilot.version], [12, 3]);
+const capped = await put(ready, { action: 'cap', version: 2, dailyCap: 15 });
+assert.deepEqual([capped.autopilot.dailyCap, capped.autopilot.version], [15, 3]);
 await put(ready, { action: 'dance', version: 3 }, admin, 422);
 
 // The owner can too; a running customer whose paid service ends shows service-ended.

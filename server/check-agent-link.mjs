@@ -729,7 +729,7 @@ setWording(true);
   const g = people.find((person) => person.candidateId === 'gina');
   const h = people.find((person) => person.candidateId === 'hank');
   assert.deepEqual([g.autopilot, g.teamDecides, g.dailyCap, g.builtToday], [true, true, 5, 0], JSON.stringify(g));
-  assert.deepEqual([h.autopilot, h.teamDecides, h.dailyCap, h.builtToday], [false, false, 8, 0], JSON.stringify(h));
+  assert.deepEqual([h.autopilot, h.teamDecides, h.dailyCap, h.builtToday], [false, false, 12, 0], JSON.stringify(h));
   setAutopilot('gina', 0, 5, 1);
   assert.equal((await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'gina').autopilot, false);
   // The standing OK counts only when the customer confirmed it and the wording is live.

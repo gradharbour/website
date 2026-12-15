@@ -35,7 +35,7 @@ Python 3 + pytest in `apply-desk/`.
 - No customer file, base CV, real CV, key or token in the repo. Temporary run folders live under the OS temp dir and
   are deleted at the end of each customer's run.
 - Every write is audited (`auditStaff` for staff, `agentRecord`/activity log for agents).
-- Daily cap per customer: default 8 tailored CVs, range 1–20.
+- Daily cap per customer: default 12 tailored CVs (raised from 8 on 15 Dec 2026, master prompt Phase 0), range 1–20.
 - Codes from portals never travel by WhatsApp or chat; customers answer through their dashboard only.
 - Form boxes carry labels only, no example text.
 - Customer accounts (Deepak, 13 Dec 2026): every application uses the customer's own email. Portal accounts
