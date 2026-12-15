@@ -293,7 +293,11 @@ def prepare(lk, candidate_id, out):
     write("profile.md", _profile_md(person, form, prefs, (ctx.get("person") or {}).get("linkedin"), languages))
     write("record.md", _record_md(person, form, prefs, languages, text))
     write("base_resume.md", _base_resume_md(person, text))
-    answers.write_answers(form, folder)
+    # answers.md lists the same languages as profile.md: the customer's own list with its levels, plus any language they
+    # stated in their CV or form text (the speaking-context rule), marked as stated there.
+    have = {n for n in _names(form.get("languages"))}
+    extra = [{"language": lang.title(), "level": "stated in CV or form"} for lang in languages if lang != "english" and lang not in have]
+    answers.write_answers({**form, "languages": [e for e in form.get("languages") or [] if isinstance(e, dict)] + extra}, folder)
     with open(os.path.join(folder, "status.csv"), "w", encoding="utf-8", newline="") as f:
         csv.DictWriter(f, fieldnames=core.STATUS_FIELDS).writeheader()
     return {"candidateId": candidate_id, "folder": folder, "languages": languages, "cvChars": len(text)}
@@ -363,10 +367,12 @@ def check_url(url):
     try:
         addrs = [ipaddress.ip_address(host)]
     except ValueError:
+        if re.fullmatch(r"(?:0x[0-9a-f]*|\d+)(?:\.(?:0x[0-9a-f]*|\d+))*", host):
+            raise AutopilotError("route does not read numeric or hex IP addresses: " + host) from None
         try:
             addrs = [ipaddress.ip_address(a[4][0]) for a in socket.getaddrinfo(host, p.port or 443, proto=socket.IPPROTO_TCP)]
         except OSError:
-            return  # no address: the fetch fails and the page is unreadable
+            raise AutopilotError("route could not check where %s points: not read" % host) from None
     if any(a.is_private or a.is_loopback or a.is_link_local or a.is_reserved or a.is_multicast or a.is_unspecified for a in addrs):
         raise AutopilotError("route does not read local or private addresses: " + host)
 
@@ -391,7 +397,9 @@ def fetch_page(url):
 
 
 # ---- guard
-CV_KEYS = {"cv", "cvpath", "cv_path", "cvfile", "cv_file", "path", "file", "pdf", "pdfpath", "resume", "resumepath"}
+CV_KEY = re.compile(r"cv|resume|path|file", re.I)   # any key that can name a file
+WEB_LINK = re.compile(r"https?://", re.I)
+OTHER_SCHEME = re.compile(r"[a-z][a-z0-9+.-]+:", re.I)
 
 
 def guard(folder, records):
@@ -411,10 +419,12 @@ def guard(folder, records):
             for k, v in obj.items():
                 if k == "candidateId" and v != own:
                     problems.append("%s: candidate id %s is not this folder's customer (%s)" % (label, v, own))
-                elif isinstance(k, str) and k.lower() in CV_KEYS and isinstance(v, str) and v.strip() and not re.match(r"[a-z][a-z0-9+.-]*://", v, re.I):
+                elif isinstance(k, str) and CV_KEY.search(k) and isinstance(v, str) and v.strip():
+                    if WEB_LINK.match(v):
+                        continue  # an https link is not a file on this computer
                     path = v if os.path.isabs(v) else os.path.join(folder, v)
-                    if not core.inside(path, folder):
-                        problems.append("%s: CV path %s is outside this customer's folder" % (label, v))
+                    if OTHER_SCHEME.match(v) and "://" in v or not core.inside(path, folder):
+                        problems.append("%s: %s %s is not a file inside this customer's folder" % (label, k, v))
                 else:
                     walk(v, label)
         elif isinstance(obj, list):

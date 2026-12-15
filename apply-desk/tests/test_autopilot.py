@@ -427,3 +427,39 @@ def test_errors_never_show_the_key(capsys, monkeypatch):
     assert autopilot.main(["roster"]) == 1
     captured = capsys.readouterr()
     assert KEY not in captured.out + captured.err
+
+
+# ---- fix round 1
+@pytest.mark.parametrize("key,value", [("cvPath", "file:///etc/passwd"), ("cvPath", "x://../../a"), ("cvUrl", "/etc/passwd"),
+                                       ("resumeFile", "/etc/passwd"), ("CV_Location", "../other/cv.pdf"), ("attachmentPath", "/etc/passwd"),
+                                       ("cvUrl", "ftp://host/a.pdf")])
+def test_guard_rejects_non_http_schemes_and_any_cv_like_key(tmp_path, key, value):
+    folder = guard_folder(tmp_path)
+    assert run_guard(folder, [{"key": "k", "candidateId": "cand-1", key: value}], tmp_path) == 1
+
+
+def test_guard_still_allows_https_links(tmp_path):
+    folder = guard_folder(tmp_path)
+    assert run_guard(folder, [{"key": "k", "candidateId": "cand-1", "cvUrl": "https://cdn.example.com/a.pdf", "fileUrl": "http://x.example.com/a"}], tmp_path) == 0
+
+
+@pytest.mark.parametrize("url", ["http://2130706433/", "http://0x7f.1/", "http://0x7f000001/", "http://017700000001/", "http://127.1/", "http://[::1]/"])
+def test_route_refuses_numeric_and_hex_ip_forms(url):
+    with pytest.raises(autopilot.AutopilotError):
+        autopilot.fetch_page(url)
+
+
+def test_route_fails_closed_when_the_name_does_not_resolve(monkeypatch):
+    def nope(*a, **k):
+        raise OSError("no dns")
+    monkeypatch.setattr(autopilot.socket, "getaddrinfo", nope)
+    with pytest.raises(autopilot.AutopilotError):
+        autopilot.fetch_page("https://jobs.example.com/a")
+
+
+def test_answers_md_languages_match_the_detected_list(tmp_path):
+    folder = langs(tmp_path, CV_LINES + ["Languages: English, German (B2)"])
+    text = open(os.path.join(folder, "answers.md"), encoding="utf-8").read()
+    assert "English (native)" in text and "German" in text
+    plain = langs(tmp_path / "p", CV_LINES)
+    assert "German" not in open(os.path.join(plain, "answers.md"), encoding="utf-8").read()
