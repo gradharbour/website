@@ -36,11 +36,21 @@
   };
 
   // Public pages only. Fills the footer company block, and the company line under "Who we are" on Terms and Privacy
-  // ([data-company-line]), from window.GH_FUNNEL.company.
+  // ([data-company-line]). The owner saves the details in Operations > Settings; they arrive through /api/site-info
+  // (window.GH_SITE_INFO, from public-settings.js). A field left empty there falls back to window.GH_FUNNEL.company.
   // Empty fields stay hidden on the live site; on a local preview they show as TODO so they get filled before launch.
   const run = () => {
+    const fallback = (window.GH_FUNNEL && window.GH_FUNNEL.company) || {};
+    paint(fallback);
+    Promise.resolve(window.GH_SITE_INFO).then((info) => {
+      const saved = info && info.company && typeof info.company === 'object' ? info.company : {};
+      const merged = { ...fallback };
+      for (const [key, value] of Object.entries(saved)) if (typeof value === 'string' && value.trim()) merged[key] = value;
+      paint(merged);
+    }).catch(() => {});
+  };
+  const paint = (company) => {
     const box = document.querySelector('[data-company]');
-    const company = (window.GH_FUNNEL && window.GH_FUNNEL.company) || {};
     if (!box) return;
     const local = /^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
     const rows = [
@@ -56,7 +66,7 @@
       const term = document.createElement('dt');
       term.textContent = label;
       const detail = document.createElement('dd');
-      detail.textContent = filled ? value.trim() : 'TODO: add in funnel-config.js';
+      detail.textContent = filled ? value.trim() : 'TODO: add in Operations > Settings';
       if (!filled) detail.className = 'v3-todo';
       shown.push(term, detail);
     }
@@ -66,7 +76,7 @@
       term.textContent = 'Company details';
       const detail = document.createElement('dd');
       detail.className = 'v3-todo';
-      detail.textContent = 'TODO: add in funnel-config.js';
+      detail.textContent = 'TODO: add in Operations > Settings';
       shown.splice(0, shown.length, term, detail);
     }
     if (shown.length) { box.replaceChildren(...shown); box.hidden = false; }
@@ -75,7 +85,7 @@
     const line = filledRows.map(([label, value]) => label + ': ' + value.trim() + '.').join(' ');
     for (const slot of document.querySelectorAll('[data-company-line]')) {
       if (!line && !local) continue;
-      slot.textContent = line || 'Company details: TODO: add in funnel-config.js';
+      slot.textContent = line || 'Company details: TODO: add in Operations > Settings';
       slot.classList.toggle('v3-todo', !line);
       slot.hidden = false;
     }

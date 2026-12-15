@@ -27,6 +27,11 @@ jobs:
           for script in dist/*.js server/*.mjs; do
             node --check "$script"
           done
+          # node --check reads a .js file with import lines leniently and can miss a syntax error in it,
+          # so the browser modules in dist/ are parsed as modules too.
+          for script in $(grep -lE '^(import|export) ' dist/*.js); do
+            node --input-type=module --check < "$script"
+          done
       - name: Build and verify the Worker
         run: |
           node server/build.mjs
@@ -37,6 +42,7 @@ jobs:
           node server/check-customer-services.mjs
           node server/check-funnel-growth.mjs
           node server/check-command-centre.mjs
+          node server/check-launch.mjs
           node server/check-staff-roles.mjs
           node server/check-agent-link.mjs
           node server/check-static-assets.mjs

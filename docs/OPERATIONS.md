@@ -173,6 +173,10 @@ Record the build commit, staging URL, job source and vacancy ID, scheduler execu
 
 Measure time from first active consent to first recorded application, interview counts by source, and recurring failed attempts in Operations. Cost per active customer needs actual hosting, mail and provider billing data. Publish offers only after confirming the covered services, terms and written prices. Confirm the GitHub footer destination is publicly accessible before adding it. Marketing lists use separate opt-in and unsubscribe controls.
 
+## Launch checklist
+
+Operations > Settings > Launch checklist (owners only, `server/launch.mjs`) lists what the site needs before launch, each item green or red: sign-in, mail, forms, storage, the vault, WhatsApp, company details, the public email and the knowledge library. It says only whether a secret or binding is set, never its value. The four engine switches (submissions, cloud applying, team decides, account access) are shown read-only, and stay off until a founder's written OK. Work the site cannot check (solicitor, licence, prices, payments, Google verification, support@ mail, the job Gmail, the OK for real submissions) is ticked by an owner; each tick keeps who and when and goes in the activity log. "Check again" reloads the list.
+
 ## Before public onboarding
 
 - Confirm whether the exact Irish service needs an employment agency licence and how it may lawfully charge. Do not sell candidate-paid placement or advertise interview promises on the pilot site. Evaluate employer-funded recruitment or independently deliverable coaching with an Irish adviser.
