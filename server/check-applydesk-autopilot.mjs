@@ -2174,6 +2174,25 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.match(page, /confirmation/, 'Mark applied sends proof');
   assert.match(page, /screenSeen/, 'Mark applied can tick the confirmation screen');
   assert.match(page, /#apply-queue\?match=/, 'the owner email link (#apply-queue?match=) opens that role');
+
+  // Behaviour, not source text: the page's rules module is plain JS, so run it. A regression of #62 (owner Close on blocked rows) fails here.
+  const rules = await import('../dist/staff-apply-queue-rules.js');
+  assert.match(page, /from '\/staff-apply-queue-rules\.js'/, 'the page uses the rules module');
+  for (const state of ['ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply']) {
+    assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, true), true, 'owner can Close a blocked ' + state + ' row');
+    assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, false), false, 'staff cannot Close a blocked ' + state + ' row');
+  }
+  for (const state of ['ready-to-decide', 'closed']) assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, true), false, 'no Close for blocked ' + state);
+  const waiting = { state: 'needs-person', blocked: null, takenBy: null };
+  assert.equal(rules.needsHands(waiting), true, 'a free role needing a person counts');
+  assert.equal(rules.needsHands({ ...waiting, blocked: 'Service paused' }), false, 'a blocked role does not count');
+  assert.equal(rules.needsHands({ ...waiting, takenBy: 'a@example.com' }), false, 'a held role does not count');
+  assert.equal(rules.needsHands({ state: 'ready-to-decide', teamDecides: true }), true, 'a team-decides role counts');
+  assert.equal(rules.needsHands({ state: 'ready-to-decide', teamDecides: false }), false, 'a customer-decides role does not count');
+  assert.equal(rules.needsHands({ state: 'applied' }), false, 'applied does not count');
+  // The red count uses the shared danger token, not a hard-coded colour.
+  assert.match(css, /\.s-count\.is-red \{[^}]*var\(--d-bad\)/, 'red count uses --d-bad');
+  assert.doesNotMatch(css, /\.s-count\.is-red[^}]*#[0-9a-f]{3,6}\b/i, 'no hard-coded colour on the red count');
 }
 
 console.log('Apply Desk autopilot checks passed.');

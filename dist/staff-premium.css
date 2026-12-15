@@ -651,7 +651,7 @@ body.staff-page .cd-auto-form input, body.staff-page .cd-auto-form select, body.
 body.staff-page .cd-auto button[disabled] { opacity: .6; cursor: not-allowed; }
 
 /* Apply queue view */
-body.staff-page .s-count.is-red { background: #c62828; color: #fff; }
+body.staff-page .s-count.is-red { background: var(--d-bad); color: var(--d-bad-soft); }
 body.staff-page .aq-chips { flex-wrap: wrap; margin: 12px 0; }
 body.staff-page .aq-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 body.staff-page .aq-row { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line, rgba(127,127,127,.3)); border-radius: 12px; }

@@ -4,6 +4,7 @@
 import { api } from './portal-shared.js';
 import { whenStaffReady, el, chip, say } from '/staff-crm-kit.js';
 import { cvView } from '/staff-cv-view.js';
+import { canCloseBlocked, needsHands } from '/staff-apply-queue-rules.js';
 
 const STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
@@ -23,12 +24,9 @@ let status = null;
 
 const path = (item, verb) => BASE + '/' + encodeURIComponent(item.matchId) + '/' + verb;
 const waited = (hours) => (hours < 1 ? 'under an hour' : hours < 48 ? Math.round(hours) + ' h' : Math.round(hours / 24) + ' days');
-// Work that is waiting for a person and nobody holds yet.
-const needsHands = (item) => !item.blocked && !item.takenBy
-  && (item.state === 'needs-person' || item.state === 'ready-to-apply' || (item.state === 'ready-to-decide' && item.teamDecides));
-
 function showCount() {
   if (!tab) return;
+  // Counts only the items loaded here: the server caps the list at 500, so past that the red count is a floor.
   const total = items.filter(needsHands).length;
   let badge = tab.querySelector('.s-count');
   if (!badge) tab.append(badge = el('span', { class: 's-count is-red' }));
@@ -81,10 +79,8 @@ function rowActions(item, row) {
   } });
   if (item.blocked) {
     bar.append(el('p', { class: 'cd-ws-sub aq-blocked', text: item.blocked }));
-    // Mirror QUEUE_MOVES for owner cleanup. The server rechecks the move and audits the block.
-    if (me.owner && ['ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply'].includes(item.state)) {
-      bar.append(closeButton());
-    }
+    // Owner cleanup (rules module mirrors QUEUE_MOVES). The server rechecks the move and audits the block.
+    if (canCloseBlocked(item, me.owner)) bar.append(closeButton());
     return bar;
   }
   if (item.state === 'ready-to-decide') {
@@ -105,7 +101,9 @@ function rowActions(item, row) {
         if (!seen.checked) { say(status, 'Check the posting is still open first.', true); return; }
         if (!await act(item, 'open', {}, 'Posting recorded as open.')) return;
       }
-      if (await act(item, 'take', {}, 'You took this role for 2 hours.')) await reload();
+      // A failed take usually means another person got there first: reload so the row stops offering Take (reload keeps the message).
+      await act(item, 'take', {}, 'You took this role for 2 hours.');
+      await reload().catch(() => {});
     } }));
     if (!me.owner) return bar;
   } else if (mine) {
