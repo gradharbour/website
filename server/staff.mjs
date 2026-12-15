@@ -36,6 +36,8 @@ function staffNeed(pathname, method) {
   // Operations CRM (crm.mjs): settings and exports are for owners; anyone with tasks sees their own tasks.
   if (/^\/api\/staff\/contact\/[^/]+\/spam$/.test(pathname) || ['/api/staff/crm/person', '/api/staff/crm/templates'].includes(pathname)) return 'bookings';
   if (pathname === '/api/staff/crm/settings') return 'settings';
+  // Launch checklist and company details (launch.mjs): owners only.
+  if (pathname === '/api/staff/launch' || pathname === '/api/staff/company') return 'settings';
   if (pathname === '/api/staff/crm/export') return 'export';
   // Contacts (crm-records.mjs): the owner and admins; removing a person, company or deal is for owners.
   if (/^\/api\/staff\/crm\/(people|companies|deals)\/[^/]+$/.test(pathname) && method === 'DELETE') return 'delete';
@@ -433,6 +435,8 @@ async function staffRoute(request, env, url, user) {
   const method = request.method;
   const crmResponse = await crmStaffRoute(request, env, url, user);
   if (crmResponse) return crmResponse;
+  const launchResponse = await launchRoute(request, env, url, user);
+  if (launchResponse) return launchResponse;
   if (method === 'GET') {
     if (pathname === '/api/staff/calendar') return json(await opsAppointments(DB, opsDateRange(searchParams, 62), controlledPilot(env), true));
     if (pathname === '/api/staff/reporting') return opsReport(DB, opsDateRange(searchParams, 90), controlledPilot(env));
