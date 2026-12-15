@@ -166,7 +166,7 @@ class Link:
     def __repr__(self):
         return f"Link({self.url!r}, agent={self.agent!r})"
 
-    def _call(self, method, path, body=None, data=None, headers=None, timeout=60):
+    def _call(self, method, path, body=None, data=None, headers=None, timeout=60, raw=False):
         h = {"Authorization": "Bearer " + self._key, "Accept": "application/json", "User-Agent": "GradHarbour-ApplyDesk/2"}
         if body is not None:
             data, h["Content-Type"] = json.dumps(body).encode("utf-8"), "application/json"
@@ -174,7 +174,7 @@ class Link:
         req = urllib.request.Request(self.url + path, data=data, headers=h, method=method)
         try:
             with self._open(req, timeout=timeout) as resp:
-                raw = resp.read()
+                answer = resp.read(MAX_CV_BYTES + 1) if raw else resp.read()
         except urllib.error.HTTPError as e:
             try:
                 text = json.loads(e.read() or b"{}").get("error") or e.reason
@@ -185,8 +185,12 @@ class Link:
             raise LinkError(f"{method} {path}: {e.code} {text}", e.code, str(text)) from None
         except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
             raise LinkError(f"{method} {path}: server not reached ({getattr(e, 'reason', e)})") from None
+        if raw:
+            if len(answer) > MAX_CV_BYTES:
+                raise LinkError(f"{method} {path}: the answer is over 5 MB")
+            return answer
         try:
-            return json.loads(raw or b"{}")
+            return json.loads(answer or b"{}")
         except ValueError:
             raise LinkError(f"{method} {path}: the answer is not JSON") from None
 
@@ -260,6 +264,18 @@ def context(lk, candidate_id, email):
     if p.get("deleting"):
         raise LinkError("this person asked for their data to be deleted: stop all work for them")
     return ctx
+
+
+def cv(lk, candidate_id, email):
+    """The base CV the customer uploaded, as bytes (GET /api/agent/people/:id/cv). Only for a person on the roster with
+    autopilot on; anything else is LinkError 404 'No CV on file.'. Build facts from it in memory or a temp folder; never keep the file."""
+    return lk._call("GET", "/api/agent/people/" + urllib.parse.quote(candidate_id, safe="") + "/cv",
+                    headers={"X-Candidate-Email": email, "Accept": "application/pdf"}, raw=True)
+
+
+def report_run(lk, summary):
+    """Post one run's summary for one customer (POST /api/agent/runs). Returns the run id. Counts and short reasons only."""
+    return str(lk._call("POST", "/api/agent/runs", summary).get("id") or "")
 
 
 def allowed_stages(mode):
