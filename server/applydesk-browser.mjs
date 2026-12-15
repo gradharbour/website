@@ -175,7 +175,7 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
     if (target) {
       const bytes = Uint8Array.from(atob(input.cv.base64), (c) => c.charCodeAt(0));
       const box = new DataTransfer();
-      box.items.add(new File([bytes], input.cv.filename, { type: 'application/pdf' }));
+      box.items.add(new File([bytes], input.cv.filename, { type: input.cv.type || 'application/pdf' }));
       target.files = box.files;
       for (const name of ['input', 'change']) target.dispatchEvent(new Event(name, { bubbles: true }));
       cv = true;
@@ -255,7 +255,7 @@ function applydeskBrowserProvider(transport, readCv) {
         if (bytes && bytes.byteLength <= BROWSER_CV_MAX) {
           let binary = '';
           for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-          file = { filename: cv.filename || 'cv.pdf', base64: btoa(binary) };
+          file = { filename: cv.filename || 'cv.pdf', type: cv.contentType || 'application/pdf', base64: btoa(binary) };
         }
       }
       const safe = fields.filter((field) => field && typeof field.key === 'string' && typeof field.value === 'string' && field.value.length <= 500)
@@ -326,7 +326,7 @@ function applydeskCloudflareBrowser(env) {
     },
   }, async (cv) => {
     if (!env.BUCKET) return null;
-    const object = await env.BUCKET.get(cvKey(cv.id));
+    const object = await env.BUCKET.get(cvFileKey(cv));
     return object ? new Uint8Array(await object.arrayBuffer()) : null;
   });
 }

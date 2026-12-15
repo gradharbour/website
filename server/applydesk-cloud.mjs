@@ -107,7 +107,8 @@ async function applydeskCloudPause(env, db, row, from, reason, at) {
 async function applydeskCloudInput(db, row) {
   const [match, version, permission, checklist] = await Promise.all([
     stmt(db, 'SELECT review_cv_id AS cvId FROM matches WHERE id = ?', row.match_id).first(),
-    stmt(db, `SELECT v.id, v.filename, v.sha256 FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, row.match_id).first(),
+    stmt(db, `SELECT v.id, v.filename, v.sha256, v.docx_key AS docxKey, v.docx_filename AS docxFilename, v.docx_sha256 AS docxSha256,
+      v.docx_bytes AS docxBytes FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, row.match_id).first(),
     stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', row.candidate_id).first(),
     detailsChecklist(db, row.candidate_id),
   ]);
@@ -127,7 +128,12 @@ async function applydeskCloudInput(db, row) {
     if (parts.length > 1) fields.unshift({ key: 'last-name', label: 'Last name', value: parts.slice(1).join(' ') });
   }
   if (person?.email) fields.unshift({ key: 'email', label: 'Email', value: person.email });
-  return { fields, cv: match?.cvId && version ? { id: version.id, filename: version.filename, sha256: version.sha256 } : null, coverLetter: null };
+  // Founder rule (15 Dec 2026): forms get the tailored Word CV when it has one the browser can carry, else the PDF as before.
+  const word = version?.docxKey && version.docxBytes <= BROWSER_CV_MAX;
+  const cv = !match?.cvId || !version ? null : word
+    ? { id: version.id, filename: version.docxFilename, sha256: version.docxSha256, contentType: DOCX_TYPE }
+    : { id: version.id, filename: version.filename, sha256: version.sha256 };
+  return { fields, cv, coverLetter: null };
 }
 
 // Runs the session from its current page: stops on a human check (paused), at the review page (review), or hands a job-board page to the person

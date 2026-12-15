@@ -471,6 +471,22 @@ async function agentCv(request, env, agent) {
   return json({ state: 'created', id: cv.id, sha256, atsScore: Number(score), atsReport: Boolean(report.detail) }, 201);
 }
 
+// The Word copy of a tailored CV this agent uploaded for this person (founder rule: forms get the .docx). Same person,
+// service and tailor-lease rules as the CV upload; the file checks and storage are in server/cvs.mjs.
+async function agentCvDocx(request, env, agent, versionId) {
+  const db = env.DB;
+  const header = (name) => (request.headers.get(name) || '').trim();
+  const person = await agentPerson(db, header('X-Candidate-Id'), header('X-Candidate-Email'));
+  agentAllowed(person, 'cv', undefined, 403);
+  await agentHoldsLease(db, agent, person.candidateId, 'tailor');
+  const sha256 = header('X-Content-SHA256').toLowerCase();
+  if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the Word file’s SHA-256 in X-Content-SHA256.');
+  const mine = await stmt(db, `SELECT 1 AS ok FROM application_cv_versions v JOIN agent_records r ON r.result_id = v.id AND r.kind = 'cv'
+    AND r.candidate_id = v.candidate_id WHERE v.id = ? AND v.candidate_id = ? AND r.agent = ?`, versionId, person.candidateId, agent.name).first();
+  if (!mine) fail(404, 'This CV was not found among the ones this agent uploaded for this person.');
+  return saveTailoredCvDocx(request, env, agent, versionId, sha256);
+}
+
 // The base CV the customer uploaded, for the cloud run to build the truth record from. Only for a person on the roster
 // whose autopilot runs; every other case (wrong email, another person, switch off, no CV) answers the same 404, so an
 // agent learns nothing about who exists. Each read is in the activity log.
@@ -663,6 +679,8 @@ async function agentRoute(request, env, url) {
   if (pathname === '/api/agent/leases/release' && method === 'POST') return agentLease(request, env, agent, true);
   if (pathname === '/api/agent/sync' && method === 'POST') return agentSync(request, env, agent);
   if (pathname === '/api/agent/cv' && method === 'PUT') return agentCv(request, env, agent);
+  const cvDocx = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/docx$/);
+  if (cvDocx && method === 'POST') return agentCvDocx(request, env, agent, decodePath(cvDocx[1]));
   fail(404, 'This agent route was not found.');
 }
 

@@ -83,7 +83,7 @@ In short: a customer (`candidates`) has a profile, CVs and consents. Agents or s
 | --- | --- | --- | --- | --- | --- | --- |
 | `matches` | A role found for a customer | `id`, `candidate_id`, `company`, `role`, `url`, `decision`, `decided_at`, `review_cv_id` | `agents`, `staff`, `candidates`, `application-jobs`, `cvs`, `application-admin` | `candidates`, `agents`, `applydesk-*`, `customer-file`, `tracking`, `workflow` and others | Yes | Account deletion |
 | `match_decision_events` | One row per approve or decline | `match_id`, `candidate_id`, `decision`, `occurred_at` | `application-admin` (decision) | `candidates`, `application-admin` | Yes | Account deletion |
-| `application_cv_versions` | Tailored CV per match (file in R2); `ats_score` and `ats_missing_json` hold the keyword match | `id`, `candidate_id`, `match_id`, `filename`, `bytes` | `cvs`, `application-jobs`, `application-admin` | `agents`, `applydesk-*`, `customer-services`, `staff` and others | Yes | Account deletion queues the file for R2 removal |
+| `application_cv_versions` | Tailored CV per match (file in R2); `ats_score` and `ats_missing_json` hold the keyword match; `docx_key`, `docx_filename`, `docx_bytes`, `docx_sha256` (nullable, `0035`) describe its Word copy, which application forms get (founder rule, 15 Dec 2026) | `id`, `candidate_id`, `match_id`, `filename`, `bytes` | `cvs`, `application-jobs`, `application-admin` | `agents`, `applydesk-*`, `customer-services`, `staff` and others | Yes | Account deletion queues the file for R2 removal |
 | `applications` | A job application the team made or recorded | `id`, `match_id`, `status`, `notes`, `evidence_url`; later columns include `first_interview_at` | `agents`, `staff`, `application-jobs`, `job-messages`, `application-admin` | `agents`, `applydesk-autopilot`, `customer-*`, `tracking`, `workflow` and others | Yes | Account deletion |
 | `application_status_events` | Status history of an application | `application_id`, `status`, `occurred_at` | `application-admin` | `tracking`, `customer-services`, `workflow` | Yes | Account deletion |
 | `application_updates` | Replies and follow-ups on an application (sender, subject, time, source) | `application_id`, `candidate_id`, `source`, `category`, `sender`, `subject`, `record_key` | `customer-links`, `application-admin` | `agents`, `applydesk-autopilot`, `customer-links`, `job-updates`, `workflow` and others | Yes | Account deletion |
@@ -193,6 +193,7 @@ One bucket, binding `BUCKET`, name `gradharbour-uploads`. All objects are privat
 | Key pattern | Holds | Written by | Removed by |
 | --- | --- | --- | --- |
 | `candidate-cvs/<cvId>` | A PDF: the customer's current CV, or a tailored CV (the id matches a row in `candidate_cvs` or `application_cv_versions`). PDF only, up to 5 MB. | `cvs.mjs`, `application-jobs.mjs` | `cvs.mjs` when replaced or deleted; `application-admin.mjs` through `service_file_deletions` on account deletion |
+| `candidate-cv-docx/<cvId>` | The Word (.docx) copy of a tailored CV (the id matches a row in `application_cv_versions`, whose `docx_key` names it). Up to 2 MB. The cloud apply attaches it in place of the PDF. | `cvs.mjs` (`POST /api/agent/cv/:id/docx`) | `application-admin.mjs` through `service_file_deletions` on account deletion |
 | `applydesk-proof/<candidateId>/<matchId>-<sessionId>.jpg` (`.png` from older sessions) | Proof screenshot of the filled form from a cloud session (branch) | `applydesk-cloud.mjs` | `application-admin.mjs` on account deletion (before the rows) |
 
 R2 objects are not backed up (`docs/RELEASE.md`).
@@ -279,5 +280,6 @@ Not removed by the batch, and handled only by the cron or by hand: `public_enqui
 | `0032` | Autopilot: `applydesk_autopilot`, `applydesk_queue`, `applydesk_runs`, `applydesk_portal_accounts` (live) |
 | `0033` | `inbound_mail` (branch only) |
 | `0034` | `applydesk_cloud_sessions` (branch only) |
+| `0035` | Word copy of a tailored CV: `docx_key`, `docx_filename`, `docx_bytes`, `docx_sha256` on `application_cv_versions` (add-only) |
 
 The assignment of a few tables to a migration in this list is approximate where one migration also altered older tables. The authoritative source is the SQL in `drizzle/`.

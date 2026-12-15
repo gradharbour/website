@@ -159,6 +159,7 @@ assert.equal(ops('open')[0].idleMs, 2 * 60 * 60000, 'the provider\'s own idle li
 const fill1 = ops('fill')[0].input;
 assert.ok(fill1.fields.some((f) => f.key === 'phone' && f.value === '+353 85 000 0000'), 'ordinary fields come from the details checklist');
 assert.equal(fill1.cv.id, 'v-m1');
+assert.deepEqual(fill1.cv, { id: 'v-m1', filename: 'tailored.pdf', sha256: null }, 'no Word copy: the PDF goes, exactly as before');
 const given = Object.fromEntries(fill1.fields.map((f) => [f.key, f.value]));
 assert.deepEqual([given['full-name'], given['first-name'], given['last-name'], given.email], ['Riya Test', 'Riya', 'Test', 'c-a@example.com'], 'name and email go to the form');
 assert.ok(!JSON.stringify(fill1).match(/password|passcode|code/i), 'no password or code is ever sent to the form');
@@ -377,11 +378,26 @@ sql.prepare("UPDATE applydesk_queue SET state = 'closed' WHERE match_id = 'm57'"
 await approve('m57', owner, 409);
 assert.equal(ops('submit').length, 0, 'a closed role is not submitted');
 assert.equal(session('m57').state, 'review');
+// Founder rule (15 Dec 2026): forms get the Word CV. A tailored CV with a Word copy sends the .docx with its own type; a copy
+// over the browser's 700 KB limit falls back to the PDF, as a CV with no Word copy does (m1 above).
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const withWord = (id, bytes) => sql.prepare('UPDATE application_cv_versions SET docx_key = ?, docx_filename = ?, docx_sha256 = ?, docx_bytes = ? WHERE id = ?')
+  .run('candidate-cv-docx/' + id, 'Riya_Test_CV.docx', 'd'.repeat(64), bytes, id);
+role('m58', 'c-a', 'Omicron', 'https://jobs.omicron.example/apply');
+withWord('v-m58', 12000);
+reset(); await start('m58');
+assert.deepEqual(ops('fill')[0].input.cv, { id: 'v-m58', filename: 'Riya_Test_CV.docx', sha256: 'd'.repeat(64), contentType: DOCX_TYPE }, 'the Word CV is preferred');
+role('m59', 'c-a', 'Pi', 'https://jobs.pi.example/apply');
+withWord('v-m59', 800 * 1024);
+reset(); await start('m59');
+assert.deepEqual(ops('fill')[0].input.cv, { id: 'v-m59', filename: 'tailored.pdf', sha256: null }, 'a Word copy too big for the browser falls back to the PDF');
 // Customer deletion removes cloud sessions and their proof screenshots (the foreign keys would otherwise block it).
 customer('c-d', 'Dee Gone');
 role('m60', 'c-d', 'Nu', 'https://jobs.nu.example/apply');
 reset(); await start('m60'); await approve('m60');
 const proof60 = session('m60').proof_key;
+withWord('v-m60', 10);
+stored.set('candidate-cv-docx/v-m60', new Uint8Array([80, 75, 3, 4]));
 assert.ok(proof60 && stored.has(proof60));
 // Final review I4: rows an older build wrote with the customer's name or email in the action text are cleaned on deletion too.
 for (const text of ['Signed in to LinkedIn for Dee Gone', 'Portal viewed for c-d@example.com']) {
@@ -392,6 +408,7 @@ await call('/api/staff/application-service/deletion', { method: 'POST', headers:
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_cloud_sessions WHERE candidate_id = 'c-d'").get().n, 0);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'c-d'").get().n, 0);
 assert.ok(!stored.has(proof60), 'the proof screenshot is deleted with the customer');
+assert.ok(!stored.has('candidate-cv-docx/v-m60'), 'the Word CV is deleted with the customer');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE '%c-d@example.com%' OR action LIKE '%Dee Gone%' OR details LIKE '%c-d@example.com%'").get().n, 0, 'no customer name or email is left in the audit text');
 
 console.log('apply desk cloud checks passed');
