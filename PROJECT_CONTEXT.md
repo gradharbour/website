@@ -1,6 +1,6 @@
 # GradHarbour project context
 
-Akshay is the primary project owner. Deepak collaborates on Apply Desk. The existing release and approval rules are in [AGENTS.md](AGENTS.md). Project ownership does not confer an application role or authorize publication.
+Akshay and Deepak are equal owners of this project. The existing release and approval rules are in [AGENTS.md](AGENTS.md). Project ownership does not confer an application role or authorize publication.
 
 ## Product and data flow
 

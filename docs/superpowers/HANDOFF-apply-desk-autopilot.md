@@ -52,7 +52,7 @@ Pull before starting; never push to someone else's branch; never force-push.
 
 ## Rules that bind everyone
 
-- Never push to `main`; merge or deploy only with Deepak's written OK.
+- Never push to `main`; the founder who asked for a change (Akshay or Deepak) approves its merge and deploy (see `AGENTS.md`).
 - `drizzle/0032` is LIVE: never edit it. New schema goes in `drizzle/0034+`, registered in `drizzle/meta/_journal.json`.
 - `server/*.mjs` share one scope, no imports; `node server/build.mjs` bundles. No npm.
 - Never put keys, passwords, tokens, customer files or real CVs in the repo. Secrets go in with `wrangler secret put`.
