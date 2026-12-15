@@ -17,7 +17,7 @@ Routes (any team role may call; the handler allows the holder of the take, an ow
 - Apply Desk settings: `cloudLive` (default off) and `ownerWhatsapp` (the owner's own number; alerts go there). Without WhatsApp connected only the email and task go.
 - A browser provider must be connected: an object at `env.APPLYDESK_BROWSER` with `open({contextId, url, idleMs}) → {sessionId}`, `look(sessionId) → {text, flags, atReview}` (flags: `captcha`, `password-field`, `code-field`), `fill(sessionId, {fields, cv, coverLetter})`, `signIn(sessionId, {email, password})`, `liveView(sessionId) → url`, `submit(sessionId) → {screenshot}`, `close(sessionId)` (must wipe the context). **No provider adapter ships yet**: until one is written and connected, start answers 503 "The cloud browser is not connected yet."
 
-Final approval rechecks both `cloudLive` and `GRADHARBOUR_SUBMISSIONS_ENABLED`. If either is off or missing, approval returns 409 without submitting. Keep real submissions disabled. The queue's live-view and phone controls are still tracked in #63.
+Final approval rechecks both `cloudLive` and `GRADHARBOUR_SUBMISSIONS_ENABLED`. If either is off or missing, approval returns 409 without submitting. Keep real submissions disabled. The queue's live-view and phone controls (issue #63) are built on the branch: see "Apply queue" in `docs/OPERATIONS.md`.
 
 ## Provider choice and cost (to confirm with Deepak before any paid plan)
 

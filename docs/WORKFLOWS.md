@@ -170,13 +170,13 @@ Task map (plan order is 1 to 6, 17, 13, 14, 15, 16, 18, 19, 20, then 7 to 12). S
 | 19 | Health, digests, honest numbers | Branch, built and reviewed |
 | 20 | Cloud apply with phone approval (`applydesk-cloud.mjs`, migration `0034`) | Branch, built and reviewed |
 | 7 | Customers tab control | Branch, built and reviewed |
-| 8 | Apply queue view in Operations (`dist/staff-apply-queue.js`) | Branch, built (`93fddc2`), not reviewed |
-| 9 | Cloud run glue (`apply-desk/autopilot.py`) | HANDOFF says To do. Commits `edad6de` and `d9bab65` exist on the branch and the file has uncommitted edits. Complete or reviewed: unclear. |
-| 10 | Agents per customer and the routine prompt | HANDOFF says To do. Ten agent files and `apply-desk/AUTOPILOT.md` exist. Whether this is finished: unclear. |
-| 11 | Public wording draft | To do. Gated: needs a founder's written OK and is Akshay's task. |
-| 12 | Docs and full verification | To do. |
+| 8 | Apply queue view in Operations (`dist/staff-apply-queue.js`) | Branch, built and reviewed. Issue #63 (cloud controls in the queue) is fixed on the branch |
+| 9 | Cloud run glue (`apply-desk/autopilot.py`) | Branch, built and reviewed, not merged to `main` |
+| 10 | Agents per customer and the routine prompt | Branch, built and reviewed, not merged to `main` (ten agent files and `apply-desk/AUTOPILOT.md`) |
+| 11 | Public wording draft | In Akshay's PR #61, waiting for the founder's written OK |
+| 12 | Docs and full verification | Done on the branch |
 
-The final whole-branch review must re-check Tasks 18, 19, 20 and 7.
+The branch now waits for the final whole-branch review (which must re-check Tasks 18, 19, 20 and 7) and for the founder's OK to merge and deploy.
 
 Job boards (LinkedIn Easy Apply, Indeed Apply): no software applies. The role gets route `job-board`. A team member applies by hand in the customer's own account only if the customer gave the consent `gradharbour-account-access-v1` and an owner switched `accountAccessLive` on. Without consent the role waits for the customer. `apply-desk/CLAUDE.md` and `apply-desk/README.md` still say "never use Easy Apply or Indeed Apply" and "never sign in to the client's personal accounts". The spec and HANDOFF changed this on 13 December for the human step only. Which text governs an agent is unclear until those files are updated.
 

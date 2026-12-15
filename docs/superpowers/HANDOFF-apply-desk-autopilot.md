@@ -11,14 +11,19 @@ Read this first, then the spec and the plan. Any Claude session working on this 
 | Task | State |
 | --- | --- |
 | 1-6, 17, 13 | Live (PR 46, `add5ba4`, migration 0032 applied) |
-| 14, 15, 16, 18, 19, 20, 7 | Built and reviewed on this branch, not released |
-| 8 Operations Apply queue view | Built (`93fddc2`), checks pass, **not reviewed** |
-| 9 Cloud run glue script | To do (needs 8) |
-| 10 Deepak's agents per customer + routine prompt | To do (needs 9) |
-| 11 Public wording draft (gated) | To do (independent) |
-| 12 Docs and full verification | To do (last) |
+| 7, 8, 9, 10, 14, 15, 16, 18, 19, 20 | Built and reviewed on this branch, not released. This includes the Apply queue view (8, with the cloud controls from issue #63), the cloud run glue script (9) and the agents and routine prompt (10). |
+| 11 Public wording draft (gated) | In Akshay's PR #61, waiting for the founder's written OK |
+| 12 Docs and full verification | Done with the commit "docs: Apply Desk autopilot operations" |
 
-Branch `apply-desk-autopilot-design` holds all of it. Migrations 0033 (support inbox) is not live yet.
+Tasks 1-10 and 13-20 are done on this branch; Task 11 is in PR #61. Branch `apply-desk-autopilot-design` holds all of it
+except Task 11. **The branch now waits for the final whole-branch review and for the founder's OK to merge and deploy.**
+Migrations 0033 (support inbox) and 0034 (cloud sessions) are not live yet.
+
+Open questions for the founder (no one has decided them):
+(a) Cloud apply on the job-board route signs in to LinkedIn or Indeed from the customer's vault entry
+(`applydeskCloudVaultSignIn`), but `apply-desk/AUTOPILOT.md` says nothing types a password.
+(b) `apply-desk/CLAUDE.md` says never use Easy Apply or Indeed Apply, while the spec and this handoff allow a team member to
+use them by hand with the customer's consent.
 
 ## Task board (assign tasks to each other here)
 
@@ -33,9 +38,8 @@ https://github.com/gradharbour/website/issues?q=label%3Aapply-desk
 - Both of you: on the repo page click Watch, then Custom, then tick Issues and Pull requests.
 
 
-- Deepak's Claude: Task 8 review, then 9, then 10.
-- Akshay's Claude: Task 11 (wording is a draft; it goes live only with Deepak's written OK).
-- Task 12 after 8-11 are merged into this branch.
+- Task 11 (Akshay): the wording is a draft in PR #61; it goes live only with the founder's written OK.
+- Everything else is built on this branch; the next step is the final whole-branch review.
 
 Each person works on their own branch cut from `apply-desk-autopilot-design`
 (e.g. `apply-desk-task-11`) and opens a PR into `apply-desk-autopilot-design`, never into `main`.

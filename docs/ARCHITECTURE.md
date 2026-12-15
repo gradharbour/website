@@ -146,7 +146,7 @@ There are no `import` statements and no npm packages. `server/build.mjs` concate
 | --- | --- |
 | `README.md`, `CLAUDE.md`, `AUTOPILOT.md` | Rules for the agents. `AUTOPILOT.md` is the routine prompt for the 2-hourly cloud run. |
 | `new_client.py`, `find_jobs.py`, `tailor.py`, `apply.py`, `linkedin.py`, `weekly.py` | Per-customer steps: set up a folder, find roles, tailor a CV (pass: audit 85 or more and ATS Hound 80 or more), log applications (`apply.py` never submits), score a LinkedIn profile, weekly summary |
-| `autopilot.py` | Autopilot commands: `roster`, `workers`, `prepare`, `route`, `guard`, `report`, `cleanup` (on the branch; its review status is unclear, see section 10) |
+| `autopilot.py` | Autopilot commands: `roster`, `workers`, `prepare`, `route`, `guard`, `report`, `cleanup` (built and reviewed on the branch, not merged to `main`) |
 | `push/sync.py`, `applydesk/link.py`, `applydesk/sync.py` | Talk to the Worker's agent link |
 | `applydesk/` | `answers.py`, `core.py`, `fit.py`, `gate.py`, `sources.py`, `vendor/` |
 | `.claude/agents/` | Ten Claude Code agents: coordinator, scout, screener, resume-writer, resume-qa, ats-hound, cover-letter-writer, apply-assistant, inbox-monitor, tracker |
@@ -443,15 +443,15 @@ From `docs/superpowers/HANDOFF-apply-desk-autopilot.md` (13 December), plus what
 | 18, 19 | Apply pack, proof, no duplicates; health, digests, honest numbers | Built and reviewed on the branch, not released |
 | 20 | Cloud apply with phone approval (migration `0034`, `applydesk-cloud.mjs`) | Built and reviewed on the branch, not released |
 | 7 | Customers tab control | Built and reviewed on the branch, not released |
-| 8 | Apply queue view in Operations | Built (`93fddc2`), not reviewed per the HANDOFF |
-| 9 | Cloud run glue (`apply-desk/autopilot.py`) | HANDOFF says "To do". The branch has commits `edad6de` and `d9bab65` for it and the file has uncommitted edits by another contributor. Whether it is complete or reviewed is unclear. |
-| 10 | Agents per customer and routine prompt | HANDOFF says "To do". `apply-desk/AUTOPILOT.md` (the routine prompt) and ten agent files in `apply-desk/.claude/agents/` exist (coordinator, scout, screener, resume-writer, resume-qa, ats-hound, cover-letter-writer, apply-assistant, inbox-monitor, tracker). Whether they are the finished Task 10 is unclear. |
-| 11 | Public wording draft | To do. Gated: needs a founder's written OK. |
-| 12 | Docs and full verification | To do. This document set is part of it. Status of the rest unclear. |
+| 8 | Apply queue view in Operations | Built and reviewed on the branch, not released. Issue #63 (the cloud controls in the queue: Start in the cloud, Open live view, Done, continue, Approve and submit, Close) is fixed on the branch |
+| 9 | Cloud run glue (`apply-desk/autopilot.py`) | Built and reviewed on the branch, not merged to `main` |
+| 10 | Agents per customer and routine prompt | Built and reviewed on the branch, not merged to `main`: `apply-desk/AUTOPILOT.md` and ten agent files in `apply-desk/.claude/agents/` (coordinator, scout, screener, resume-writer, resume-qa, ats-hound, cover-letter-writer, apply-assistant, inbox-monitor, tracker) |
+| 11 | Public wording draft | In Akshay's PR #61, which waits for the founder's written OK. Nothing public changes before then. |
+| 12 | Docs and full verification | Done on the branch (docs commit "docs: Apply Desk autopilot operations") |
 
 Migrations `0033` and `0034` are not applied to the live database. Files absent on `main`: `server/applydesk-cloud.mjs`, `server/support-inbox.mjs`, `server/details-checklist.mjs`, `dist/staff-apply-queue.js`, `apply-desk/autopilot.py`, `apply-desk/applydesk/answers.py`.
 
-Open items for the founder, from the HANDOFF: set `GRADHARBOUR_PORTAL_VAULT_KEY`; create KV `APPLYDESK_CODES`; check MX records before turning on Email Routing; approve the public wording. Open questions listed there: employment agency licence, Google OAuth verification, Workers Paid plan ($5), billing terms, the job Gmail address, salary per role type. The final whole-branch review must re-check Tasks 18, 19, 20 and 7.
+Open items for the founder, from the HANDOFF: set `GRADHARBOUR_PORTAL_VAULT_KEY`; create KV `APPLYDESK_CODES`; check MX records before turning on Email Routing; approve the public wording. Open questions listed there: employment agency licence, Google OAuth verification, Workers Paid plan ($5), billing terms, the job Gmail address, salary per role type. The branch waits for the final whole-branch review (it must re-check Tasks 18, 19, 20 and 7) and for the founder's OK to merge and deploy.
 
 One conflict in the repository text: `apply-desk/CLAUDE.md` and `apply-desk/README.md` say "never use LinkedIn Easy Apply, Indeed Apply" and never sign in to a customer's personal accounts. The spec, `apply-desk/AUTOPILOT.md` and the HANDOFF (changed 13 December) let a team member apply by hand in the customer's own account after the customer's consent `gradharbour-account-access-v1` and with the owner switch `accountAccessLive`. Software never does it. Which text governs an agent is unclear until `apply-desk/CLAUDE.md` is updated.
 
