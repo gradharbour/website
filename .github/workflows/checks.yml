@@ -70,6 +70,7 @@ jobs:
           node server/check-applydesk-vault.mjs
           node server/check-applydesk-cloud.mjs
           node server/check-support-inbox.mjs
+          node server/check-dashboard-look.mjs
 
   apply-desk:
     runs-on: ubuntu-latest

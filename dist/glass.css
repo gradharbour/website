@@ -1,0 +1,255 @@
+/* GradHarbour Apple-style system (master prompt Phase 1). Loaded last on the staff Operations page and the customer
+   dashboard. It changes colour, surfaces, type and motion only: markup, content and flows stay as they are.
+   Look: iOS grouped lists. Flat system background, solid grouped cards, frosted bars (header, side menu, tab bar),
+   one accent blue for actions, system greys for text. Light and dark follow the person's setting.
+   Status colours keep their meaning and their accessible values: green done, amber waiting, red blocked. */
+
+/* ---------- Tokens: light ---------- */
+body.customer-page.dash {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --g-bg: #f2f2f7;            /* systemGroupedBackground */
+  --g-card: #ffffff;          /* secondarySystemGroupedBackground */
+  --g-card-2: #f2f2f7;        /* a row inside a card */
+  --g-fill: rgb(118 118 128 / .12);  /* segmented track, quiet controls */
+  --g-material: rgb(249 249 251 / .78);
+  --g-edge: rgb(0 0 0 / .06);
+  --g-shadow: 0 1px 2px rgb(0 0 0 / .04), 0 10px 28px -18px rgb(0 0 0 / .22);
+  --g-blur: blur(30px) saturate(180%);
+  --g-accent: #0071e3;        /* filled buttons: white text at 4.7:1 */
+  --g-accent-hover: #0062c4;
+  --g-accent-text: #0066cc;   /* links and tinted text on white: 5.6:1 */
+  --g-accent-tint: rgb(0 113 227 / .12);
+  --g-on-accent: #ffffff;
+  --g-selected: #ffffff;      /* segmented control, selected segment */
+  --g-selected-ink: #1c1c1e;
+  --g-solid: #ffffff;
+
+  --canvas: #f2f2f7;
+  --surface: #ffffff;
+  --line: #e5e5ea;
+  --control-line: #c6c6c8;
+  --hover-surface: rgb(118 118 128 / .1);
+  --muted: #6c6c70;
+  --ink: #1c1c1e;
+  --blue: #0066cc;
+  --blue-dark: #0057ad;
+  --action: #0071e3;
+  --focus: #0071e3;
+  --d-bg: transparent;
+  --d-card: #ffffff;
+  --d-line: #e5e5ea;
+  --d-ink-2: #6c6c70;
+  --d-accent: #0071e3;
+  --d-accent-soft: rgb(0 113 227 / .1);
+  --c-pill: var(--g-selected);
+  --c-pill-ink: var(--g-selected-ink);
+  --c-ico: #0066cc;
+  --c-hero-a: #004c9e;
+  --c-hero-b: #0062c4;
+  --c-hero-c: #0a84ff;
+  --c-hero-ink: #ffffff;
+  --c-hero-muted: #d6e6ff;
+  --c-hero-accent: #ffffff;
+  --vs-press: var(--g-accent);
+  --p-teal: 0 113 227;
+  --p-sand: 142 142 147;
+  --p-glass-top: #ffffff;
+  --p-glass-bottom: #ffffff;
+  --p-glass-edge: rgb(0 0 0 / .06);
+  --p-glass-hl: 0 0 0 0 transparent;
+  --p-blur: none;
+  --p-shadow: 0 1px 2px rgb(0 0 0 / .04), 0 10px 28px -18px rgb(0 0 0 / .22);
+  --p-shadow-up: 0 2px 4px rgb(0 0 0 / .05), 0 18px 36px -18px rgb(0 0 0 / .28);
+  --p-light: rgb(0 113 227 / .1);
+  --gh-canvas: #f2f2f7;
+  --gh-paper: #ffffff;
+  --gh-ink: #1c1c1e;
+  --gh-muted: #6c6c70;
+  --gh-line: #e5e5ea;
+  --gh-action: #0071e3;
+  --gh-action-hover: #0062c4;
+  --gh-link: #0066cc;
+  --gh-teal: #0066cc;
+  --gh-focus: #0071e3;
+  --metric-fill: #ffffff;
+  --metric-ink: #1c1c1e;
+  --glass-bg: var(--g-material);
+  --glass-line: rgb(255 255 255 / .6);
+  --glass-edge: rgb(0 0 0 / .06);
+  --glass-shadow: 0 10px 30px -16px rgb(0 0 0 / .25);
+}
+
+/* ---------- Tokens: dark ---------- */
+:root[data-theme="dark"] body.customer-page.dash {
+  --g-bg: #000000;
+  --g-card: #1c1c1e;
+  --g-card-2: #2c2c2e;
+  --g-fill: rgb(118 118 128 / .24);
+  --g-material: rgb(28 28 30 / .76);
+  --g-edge: rgb(255 255 255 / .08);
+  --g-shadow: none;
+  --g-accent: #0071e3;
+  --g-accent-hover: #0a84ff;
+  --g-accent-text: #409cff;   /* on #1c1c1e: 6.3:1 */
+  --g-accent-tint: rgb(10 132 255 / .22);
+  --g-on-accent: #ffffff;
+  --g-selected: #636366;
+  --g-selected-ink: #ffffff;
+  --g-solid: #2c2c2e;
+
+  --canvas: #000000;
+  --surface: #1c1c1e;
+  --line: #38383a;
+  --control-line: #545458;
+  --hover-surface: rgb(255 255 255 / .07);
+  --muted: #a1a1a6;
+  --ink: #ffffff;
+  --blue: #409cff;
+  --blue-dark: #70b5ff;
+  --action: #0a84ff;
+  --focus: #409cff;
+  --d-bg: transparent;
+  --d-card: #1c1c1e;
+  --d-line: #38383a;
+  --d-ink-2: #a1a1a6;
+  --d-accent: #0a84ff;
+  --d-accent-soft: rgb(10 132 255 / .2);
+  --c-pill: var(--g-selected);
+  --c-pill-ink: var(--g-selected-ink);
+  --c-ico: #409cff;
+  --c-hero-a: #004c9e;
+  --c-hero-b: #0062c4;
+  --c-hero-c: #0a84ff;
+  --c-hero-ink: #ffffff;
+  --c-hero-muted: #d6e6ff;
+  --c-hero-accent: #ffffff;
+  --vs-press: var(--g-accent);
+  --p-teal: 10 132 255;
+  --p-sand: 142 142 147;
+  --p-glass-top: #1c1c1e;
+  --p-glass-bottom: #1c1c1e;
+  --p-glass-edge: rgb(255 255 255 / .06);
+  --p-glass-hl: 0 0 0 0 transparent;
+  --p-blur: none;
+  --p-shadow: none;
+  --p-shadow-up: 0 0 0 1px rgb(255 255 255 / .14);
+  --p-light: rgb(255 255 255 / .08);
+  --gh-canvas: #000000;
+  --gh-paper: #1c1c1e;
+  --gh-ink: #ffffff;
+  --gh-muted: #a1a1a6;
+  --gh-line: #38383a;
+  --gh-action: #0071e3;
+  --gh-action-hover: #0a84ff;
+  --gh-link: #409cff;
+  --gh-teal: #409cff;
+  --gh-focus: #409cff;
+  --metric-fill: #1c1c1e;
+  --metric-ink: #ffffff;
+  --glass-bg: var(--g-material);
+  --glass-line: rgb(255 255 255 / .06);
+  --glass-edge: rgb(255 255 255 / .08);
+  --glass-shadow: 0 10px 30px -12px rgb(0 0 0 / .8);
+}
+
+/* ---------- Background and type ---------- */
+html:not([data-theme]) body.customer-page.dash, html[data-theme] body.customer-page.dash {
+  background: var(--g-bg); color: var(--ink); font-family: var(--font);
+  -webkit-font-smoothing: antialiased; font-feature-settings: "tnum" 1;
+}
+
+/* ---------- Buttons: one filled style, one tinted style, both capsules ---------- */
+html body.customer-page.dash :is(.button.primary, button.primary) {
+  border-color: transparent; border-radius: 999px; background: var(--g-accent); color: var(--g-on-accent); box-shadow: none;
+}
+html body.customer-page.dash :is(.button.primary, button.primary):hover { background: var(--g-accent-hover); }
+html body.customer-page.dash :is(.button.secondary, button.secondary) {
+  border: 0; border-radius: 999px; background: var(--g-fill); color: var(--g-accent-text); box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+html body.customer-page.dash :is(.button.secondary, button.secondary):hover { background: var(--g-accent-tint); }
+html body.customer-page.dash :is(.button, button):active { transform: scale(.98); }
+
+/* ---------- Header: a frosted bar; brand mark and avatar ---------- */
+html body.customer-page.dash .c-top { border: 0; box-shadow: none; }
+html body.customer-page.dash .c-top.is-scrolled { box-shadow: 0 .5px 0 var(--line) !important; }
+html body.customer-page.dash .wordmark img { filter: hue-rotate(62deg) saturate(1.25); }
+:root body.customer-page.dash .c-avatar, :root[data-theme] body.customer-page.dash .c-user .c-avatar {
+  background: linear-gradient(180deg, #a5a5aa, #8e8e93); color: #fff;
+}
+html body.customer-page.dash :is(.c-icons, .c-user, .c-round, .c-top .wordmark) {
+  border: 0; background: var(--g-material); box-shadow: none; -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
+}
+
+/* ---------- Grouped cards: page card, then rows (two depths at most) ---------- */
+html body.customer-page.dash :is(.d-card, .d-kpi, .portal-panel, .c-stat, .c-tile) {
+  border: 1px solid var(--g-edge); background: var(--g-card); box-shadow: var(--g-shadow);
+  -webkit-backdrop-filter: none; backdrop-filter: none; color: var(--ink);
+}
+html body.customer-page.dash :is(.d-card, .portal-panel) :is(.d-card, .d-kpi, .c-tile, .portal-item) {
+  background: var(--g-card-2); border-color: transparent; box-shadow: none;
+}
+/* KPI tiles: one calm style instead of four colour fills; the lead tile is the accent */
+html body.customer-page.dash :is(.c-stat, .s-hero .d-kpi, .d-kpi) { --edge: rgb(var(--p-teal)); }
+html body.customer-page.dash .c-stat::before, html body.customer-page.dash .c-stat::after { opacity: 0; }
+html body.customer-page.dash .c-stat.is-lead { background: var(--g-accent); color: #fff; border-color: transparent; }
+html body.customer-page.dash .c-stat.is-lead * { color: inherit; }
+html body.customer-page.dash .c-stat.is-lead .c-stat-go { background: #fff; color: #0066cc; }
+
+/* ---------- Tab bar: a segmented control with a sliding selected segment ---------- */
+html body.customer-page.dash .c-tabs {
+  border: 0; background: var(--g-material); box-shadow: 0 0 0 .5px var(--g-edge);
+  -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
+}
+html body.customer-page.dash .c-tabs > .c-seg-ink { background: var(--c-pill); box-shadow: 0 3px 8px rgb(0 0 0 / .12), 0 3px 1px rgb(0 0 0 / .04); }
+html body.customer-page.dash .c-tabs > a[aria-current] { color: var(--c-pill-ink); }
+html body.customer-page.dash .c-tabs a { transition: background-color .22s cubic-bezier(.2, .75, .25, 1), color .22s; }
+html body.customer-page.dash :is(.c-range, .c-seg) { border: 0; background: var(--g-fill); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html body.customer-page.dash .c-range-btn[aria-pressed="true"] { background: var(--g-selected); color: var(--g-selected-ink); box-shadow: 0 3px 8px rgb(0 0 0 / .12); }
+
+/* ---------- Side menu (Operations): an iPad-style sidebar ---------- */
+html body.customer-page.dash.staff-page .s-side { background: transparent; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+@media (max-width: 720px), (max-height: 560px) {
+  html body.customer-page.dash.staff-page .s-side { background: var(--g-material); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); }
+}
+html body.customer-page.dash.staff-page .s-side .s-tabs {
+  border: 1px solid var(--g-edge); background: var(--g-material); box-shadow: var(--g-shadow);
+  -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
+}
+html body.customer-page.dash.staff-page .s-tabs a { border-radius: 10px; color: var(--ink); transition: background-color .22s cubic-bezier(.2, .75, .25, 1), color .22s; }
+html body.customer-page.dash.staff-page .s-tabs a svg { color: var(--g-accent-text); }
+html body.customer-page.dash.staff-page .s-tabs a:hover { background: var(--hover-surface); }
+html body.customer-page.dash.staff-page .s-tabs > .c-seg-ink { background: var(--g-accent); box-shadow: none; }
+html body.customer-page.dash.staff-page .s-tabs a[aria-current] { background: var(--g-accent); color: #fff; box-shadow: none; }
+html body.customer-page.dash.staff-page .s-tabs.has-ink > a[aria-current] { background: transparent; }
+html body.customer-page.dash.staff-page .s-tabs a[aria-current] svg { color: #fff; }
+html body.customer-page.dash.staff-page .s-side .s-tabs > a[aria-current] .s-count { background: rgb(255 255 255 / .25); color: #fff; }
+
+/* ---------- Picked day and time (Services booking) ---------- */
+:root[data-theme] body.customer-page.dash #services :is(#session-days, #session-times) button[aria-pressed="true"],
+:root:not([data-theme]) body.customer-page.dash #services :is(#session-days, #session-times) button[aria-pressed="true"] { background: var(--g-accent); color: #fff; box-shadow: none; }
+
+/* ---------- Charts and workflow marks ---------- */
+html body.customer-page.dash.staff-page .wf-now-flag text { fill: #fff; }
+html body.customer-page.dash.staff-page .wf-done-mark path { stroke: #fff; }
+html body.customer-page.dash .d-chart .bar { fill: rgb(var(--p-teal) / .3); }
+html body.customer-page.dash .d-chart .bar.is-current { fill: var(--d-accent); filter: none; }
+
+/* ---------- Menus, dialogs and fields ---------- */
+html body.customer-page.dash :is(.c-menu, dialog, [role="dialog"], [role="menu"], select, input, textarea) { background-color: var(--g-solid); color: var(--ink); }
+html body.customer-page.dash :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { border: 1px solid var(--control-line); border-radius: 10px; }
+html body.customer-page.dash :is(input, select, textarea):focus-visible { border-color: var(--focus); outline: 3px solid color-mix(in srgb, var(--focus) 35%, transparent); outline-offset: 0; }
+html body.customer-page.dash .c-top .c-menu { --glass-bg: var(--g-solid); }
+
+/* ---------- Motion: in-place page change ---------- */
+@keyframes g-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+html body.customer-page.dash :is(.s-view:not([hidden]), .customer-content > section:not([hidden])) { animation: g-enter .22s cubic-bezier(.2, .75, .25, 1) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  html body.customer-page.dash * { animation: none !important; transition: none !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html body.customer-page.dash :is(.c-top, .c-tabs, .s-side, .s-side .s-tabs, .c-icons, .c-user, .c-round, .c-top .wordmark) {
+    background: var(--g-solid) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  }
+}
