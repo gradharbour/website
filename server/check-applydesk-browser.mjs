@@ -49,7 +49,8 @@ if (!chromePath) {
 const PDF = Buffer.from('%PDF-1.4\n% synthetic test CV\n%%EOF\n');
 let posted = null;
 const pages = {
-  '/form': `<!doctype html><title>Apply</title><form method="post" action="/done" enctype="multipart/form-data">
+  '/form': `<!doctype html><title>Apply</title><header><button onclick="return false">Apply</button>
+    <label>Search jobs <input name="q"></label></header><form method="post" action="/done" enctype="multipart/form-data">
     <label for="fn">First name</label><input id="fn" name="first_name" required>
     <label for="ln">Last name</label><input id="ln" name="last_name" required>
     <label>Email <input type="email" name="email" required></label>
@@ -57,11 +58,19 @@ const pages = {
     <label>LinkedIn profile <input name="urls[LinkedIn]"></label>
     <label>Company name of your referrer <input name="referrer_company"></label>
     <label>Account password <input type="password" name="pw"></label>
+    <label>Emergency contact name <input name="emergency_name"></label>
+    <label>Enter the code we emailed to your email <input name="mail_code"></label>
     <label>Resume/CV <input type="file" name="resume" required></label>
+    <label>Cover letter <input type="file" name="cover"></label>
     <label><input type="checkbox" name="consent"> I agree to the privacy notice</label>
     <button type="submit">Submit application</button></form>`,
   '/captcha': `<!doctype html><title>Check</title><div class="g-recaptcha" data-sitekey="x"></div><button>Submit</button>`,
   '/login': `<!doctype html><title>Sign in</title><label>Email <input name="e"></label><label>Password <input type="password" name="p"></label><button>Sign in</button>`,
+  '/apply-only': `<!doctype html><title>Sales role</title><h1>Sales role</h1><p>Join us.</p><button>Apply now</button>`,
+  '/stuck': `<!doctype html><title>Apply</title><form onsubmit="return false"><label>Email <input name="email" required></label>
+    <label>Phone <input name="phone" required></label><button type="submit">Submit application</button></form>`,
+  '/one-name': `<!doctype html><title>Apply</title><form onsubmit="return false"><label>First name <input name="f" required></label>
+    <label>Last name <input name="l" required></label><button type="submit">Submit</button></form>`,
   '/steps': `<!doctype html><title>Step 1</title><label>Email <input name="email" required></label><button>Next</button>`,
 };
 const server = createServer((request, response) => {
@@ -95,6 +104,19 @@ const connect = () => new Promise((resolve, reject) => {
   socket.addEventListener('error', () => reject(new Error('no connection')), { once: true });
 });
 const local = __probe.provider({ acquire: async () => 'local', connect }, async (cv) => (cv.id === 'v-1' ? new Uint8Array(PDF) : null));
+let searchBox = null;
+// Reads one value from the tab with its own short connection (the check's view; the provider has no such method).
+const peek = async (sessionId, expression) => {
+  const socket = await connect();
+  const reply = (id) => new Promise((resolve) => socket.addEventListener('message', function on(event) {
+    const message = JSON.parse(event.data); if (message.id === id) { socket.removeEventListener('message', on); resolve(message.result); } }));
+  socket.send(JSON.stringify({ id: 1, method: 'Target.attachToTarget', params: { targetId: sessionId.split('|')[1], flatten: true } }));
+  const { sessionId: page } = await reply(1);
+  socket.send(JSON.stringify({ id: 2, method: 'Runtime.evaluate', params: { expression, returnByValue: true }, sessionId: page }));
+  const value = (await reply(2)).result.value;
+  socket.close();
+  return value;
+};
 const input = { fields: [{ key: 'email', value: 'alex.tester@example.com' }, { key: 'first-name', value: 'Alex' }, { key: 'last-name', value: 'Tester' },
   { key: 'full-name', value: 'Alex Tester' }, { key: 'phone', value: '+353 1 555 0100' }, { key: 'linkedin', value: 'https://www.linkedin.com/in/alex-tester-example' }],
   cv: { id: 'v-1', filename: 'Alex_Tester_CV.pdf' }, coverLetter: null };
@@ -102,10 +124,12 @@ try {
   for (const round of [1, 2]) {
     posted = null;
     const { sessionId } = await local.open({ url: origin + '/form' });
+    assert.match(sessionId, /^local\|[0-9A-F]+$/, 'the session id pins the tab');
     let page = await local.look(sessionId);
     assert.equal(page.atReview, false, 'required fields are empty: not ready');
     assert.ok(page.flags.includes('password-field'), 'a password box is reported');
     const result = await local.fill(sessionId, input);
+    if (round === 1) searchBox = await peek(sessionId, "document.querySelector('[name=q]').value");
     assert.equal(result.cv, true, 'the CV is attached');
     assert.ok(result.filled >= 5, 'ordinary fields are filled: ' + result.filled);
     page = await local.look(sessionId);
@@ -119,13 +143,29 @@ try {
     assert.match(posted, /name="pw"\r\n\r\n\r\n/, 'a password box is never typed into');
     assert.match(posted, /name="referrer_company"\r\n\r\n\r\n/, 'a company name box is not taken for the person\'s name');
     assert.ok(!/name="consent"/.test(posted), 'a consent box is never ticked by software');
+    assert.match(posted, /name="emergency_name"\r\n\r\n\r\n/, 'an emergency contact box is not the person\'s name');
+    assert.match(posted, /name="mail_code"\r\n\r\n\r\n/, 'a code box is never typed into, even when its label says email');
+    assert.match(posted, /name="cover"; filename=""/, 'the CV never goes into a cover letter box');
     assert.match(posted, /filename="Alex_Tester_CV\.pdf"[\s\S]*%PDF-1\.4/, 'the tailored CV went with the form');
-    assert.deepEqual([...screenshot.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'the confirmation screenshot is a PNG (round ' + round + ')');
+    assert.deepEqual([...screenshot.subarray(0, 3)], [0xff, 0xd8, 0xff], 'the confirmation screenshot is a JPEG (round ' + round + ')');
     assert.match((await local.look(sessionId)).text, /Thank you for applying/);
   }
   assert.ok((await local.look((await local.open({ url: origin + '/captcha' })).sessionId)).flags.includes('captcha'), 'a CAPTCHA is reported');
   const login = await local.look((await local.open({ url: origin + '/login' })).sessionId);
   assert.ok(login.flags.includes('password-field') && /sign in/i.test(login.text), 'a sign-in page is reported');
+  assert.equal(searchBox, '', 'a search box outside the form is left alone');
+  const applyOnly = await local.open({ url: origin + '/apply-only' });
+  await local.fill(applyOnly.sessionId, input);
+  assert.equal((await local.look(applyOnly.sessionId)).atReview, false, 'an Apply now button with no form is not a filled form');
+  await assert.rejects(local.submit(applyOnly.sessionId), /No submit button/);
+  const stuck = await local.open({ url: origin + '/stuck' });
+  await local.fill(stuck.sessionId, input);
+  assert.equal((await local.look(stuck.sessionId)).atReview, true);
+  await assert.rejects(local.submit(stuck.sessionId), /did not change/, 'a submit that sends nothing is not recorded as sent');
+  const oneName = await local.open({ url: origin + '/one-name' });
+  await local.fill(oneName.sessionId, { fields: [{ key: 'first-name', value: 'Alex' }, { key: 'full-name', value: 'Alex' }], cv: null });
+  const named = await local.look(oneName.sessionId);
+  assert.equal(named.atReview, false, 'a one-word name leaves the last-name box for a person');
   const steps = await local.open({ url: origin + '/steps' });
   await local.fill(steps.sessionId, input);
   assert.equal((await local.look(steps.sessionId)).atReview, false, 'a Next step is not the final review');
