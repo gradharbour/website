@@ -8,6 +8,7 @@ import worker from '../dist/server/index.js';
 // customers only from paid services, imports and the scraper feed that only fill blanks and can be undone, merges,
 // erasure that keeps a person out for good, companies, deals, saved lists and roles. Synthetic people only.
 const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));

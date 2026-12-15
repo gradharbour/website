@@ -340,7 +340,7 @@ const refreshSupport = byId('refresh-support');
 let inboxCursor;
 let inboxLoading = false;
 
-function supportRow(message) {
+export function supportRow(message) {
   const row = node('li');
   row.append(node('h3', message.email), node('p', dateLabel(message.createdAt)), node('p', message.message));
   const latestReply = node('p');
@@ -406,6 +406,7 @@ function supportRow(message) {
       form.reset();
       renderLatest(result.message.reply, result.message.repliedAt);
       tell(feedback, 'Reply saved to the candidate portal.');
+      document.dispatchEvent(new CustomEvent('gh:inbox-changed', { detail: 'support' }));
       if (history.open) await loadReplies();
       await refreshAudit();
     });

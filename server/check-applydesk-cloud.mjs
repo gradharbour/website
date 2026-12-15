@@ -6,6 +6,7 @@ import worker from '../dist/server/index.js';
 // Apply Desk cloud browser (Task 20): a hosted browser session fills ordinary fields, pauses at any human check, and presses
 // Submit only after a named person taps "Approve and submit". The browser itself is a stub here; synthetic people only.
 const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 const files = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
