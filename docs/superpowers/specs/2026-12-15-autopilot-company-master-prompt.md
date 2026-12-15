@@ -290,6 +290,89 @@ Aoife at GradHarbour
 
 ---
 
+## 5A. Design reference: the frosted blue glass look (Deepak's reel, 15 Dec 2026)
+
+Reference: Instagram reel by code.xr, "Admin Dashboard V2"
+(https://www.instagram.com/reel/DfT_DWgzb9H/), studied frame by frame. Deepak: "don't change much in our website, but our
+website should look like this". So keep our pages, content and flows. Change the look and the motion to this system. Never
+copy their code, logo or text; build our own to the same standard.
+
+### 5A.1 What the reference does
+
+- **Backdrop:** one soft, deep blue gradient fills the whole window. Panels float over it.
+- **Glass panels:**
+  - every panel (sidebar, top bar, page canvas, cards) is frosted glass;
+  - a light translucent fill over the backdrop with a strong blur, a 1 px white border at low opacity, large radii and a
+    soft shadow;
+  - cards sit on a larger glass "page" panel, so there are two depths.
+- **Sidebar (left, its own glass panel):**
+  - logo square and product name with a small subtitle ("Control center");
+  - nav in short groups (Dashboard, People, Business, System), each with a small muted group label;
+  - one line icon per item, and count badges on the right;
+  - the active item is a filled pill;
+  - at the bottom, a plan or usage bar.
+- **Top bar (glass):** a wide rounded search field ("Search people, clients, requests...") with a "⌘K" key hint; then icon
+  buttons; then the avatar with name and role.
+- **Page header:**
+  - a large semibold title ("Good afternoon, Andriy", "Finance", "Moderation") with one muted line under it;
+  - on the right, one secondary glass button ("Activity log") and one primary dark pill button ("Invite an agent").
+- **Content:**
+  - a wide chart card: bar chart, a segmented control for 3, 6 or 12 months, and the primary action;
+  - beside it, a donut or radial card with a legend;
+  - then a grid of 4 KPI cards per row: an icon in a small rounded square, a big number, a label, a muted sub-line and
+    sometimes a small change chip;
+  - tables sit in a glass card with filter pills above them.
+- **Motion (what makes it feel expensive):**
+  - clicking a nav item changes the page in place: the old content blurs and fades, and the new title and cards fade up
+    in a short stagger;
+  - skeleton blocks show while data loads;
+  - numbers count up once;
+  - chart bars grow from the baseline and the donut draws round;
+  - the active pill slides to the new item;
+  - nothing bounces or spins.
+- **Type:** one clean grotesk (Inter-like) everywhere. Big confident titles, small calm labels, tabular figures for numbers.
+
+### 5A.2 How we apply it
+
+| Our screen | What changes |
+| --- | --- |
+| Operations (`staff.html`) | Full system: glass sidebar with grouped nav and counts; top bar with search and ⌘K; greeting header ("Good morning, Deepak") with Activity log and one primary action; KPI grid; chart and donut cards; glass tables; in-place page changes with blur-fade and stagger. |
+| Customer dashboard (`dashboard.html`) | Same system, simpler. Sidebar: Overview, Applications, Replies, CV, LinkedIn, Messages, Settings, with counts. The greeting header shows the customer's next step as the primary button. KPI cards: applications this week, replies, interviews, profile score. The plan bar at the bottom of the sidebar shows the service period ("Day 12 of 30"). |
+| Public site | Lighter use of the system: the blue backdrop and glass cards in the hero and the services cards; the same type, buttons and motion. Real photographs stay. No dashboard chrome on marketing pages. |
+| Login, fit check, booking | A single glass card centred on the blue backdrop. |
+
+### 5A.3 Our tokens for the glass system (both themes)
+
+- **Backdrop** (dark, default for dashboards): `linear-gradient(135deg, #0b1a3a 0%, #123a7a 55%, #1d4ed8 100%)` with a
+  subtle noise texture. Light theme (public site): `linear-gradient(135deg, #eef3fb, #dbe7ff)`.
+- **Glass fill:**
+  - dark: `rgba(255,255,255,0.08)` for panels and `rgba(255,255,255,0.12)` for cards;
+  - light: `rgba(255,255,255,0.65)`.
+  - Blur: `backdrop-filter: blur(20px) saturate(140%)`.
+- **Border:** `1px solid rgba(255,255,255,0.18)` dark, `rgba(15,27,51,0.08)` light.
+- **Radii:** 24 px for page panels, 18 px for cards, 12 px for controls, 999 px for pills.
+- **Primary button:** a dark pill (`#0f1b33` on light, `#ffffff` with `#0f1b33` text on dark). Secondary: a glass pill.
+  Accent for active nav, links and charts: `#3b82f6` / `#1d4ed8`.
+- **Text on glass:** contrast must still pass 4.5:1. Dashboard body text is `#eaf1ff` on dark glass. Add a solid fallback
+  fill under `@supports not (backdrop-filter: blur(1px))` and under `prefers-reduced-transparency: reduce`.
+- **Motion:**
+  - page change 220 ms (blur 6 px to 0, opacity 0 to 1, translateY 8 px to 0);
+  - card stagger 40 ms;
+  - count-up 600 ms;
+  - chart draw 500 ms;
+  - all of it off under `prefers-reduced-motion: reduce`.
+  - Animate `transform`, `opacity` and `filter` only.
+
+### 5A.4 Rules that still apply
+
+- Our layout rules stay: compact pages, one sideways row per card group, and "Show all N" instead of long lists. Form boxes
+  carry a label only.
+- Green stays only for success status. The reference's cyan tint becomes our blue.
+- Performance: at most 3 blurred layers on screen at once. No blur on scrolling lists (use the solid fill there). Pages
+  must stay smooth on a mid-range phone.
+- Before building, read the `dashboard-knowledge` skill ("white/blue glass" direction) and make a static mock of Operations
+  Overview and the customer Overview for Deepak to approve.
+
 ## 6. The phases
 
 Each phase lists its goal, the work, its acceptance checks and who signs it off. Run them in order. Phases 1 and 6 can
@@ -308,7 +391,8 @@ run alongside 2 to 5. Each phase is one PR, or a few small ones.
 
 ### Phase 1. Brand and UI: blue, and nothing that looks AI-made
 
-**Goal:** a calm, trustworthy blue brand that looks designed by a person for this company.
+**Goal:** a calm, trustworthy blue brand that looks designed by a person for this company, built on the frosted blue
+glass system in section 5A (Deepak's reference). Keep our pages, content and flows; change the look and the motion.
 
 1. **One token source.**
    - Move every colour into one `:root` block in `harbour.css`, with a dark-mode block.
@@ -323,16 +407,18 @@ run alongside 2 to 5. Each phase is one PR, or a few small ones.
    - Check contrast: text at 4.5:1 or more, large text and controls at 3:1 or more.
 3. **Status colours stay meaningful:** green only for done/success chips, amber for waiting, red for blocked. Never green as
    a brand or background.
-4. **Remove AI tells from the look:**
+4. **Remove AI tells from the look** (the frosted glass system in section 5A is the deliberate exception for backdrops
+   and panels):
    - no gradients on text;
    - no glows or glossy blobs;
    - no "✨ New" badges or emoji labels;
-   - no uppercase tracked micro-labels;
+   - no uppercase tracked micro-labels, except the small muted sidebar group labels from 5A;
    - no pulsing dots;
-   - no rounded-everything cards stacked three deep.
+   - no cards stacked more than two depths (page panel, then card).
    Use one radius per level, one button style, one container width and steady spacing (4/8 px scale).
 5. **Type:**
-   - Headings in a characterful serif or grotesk (for example "Source Serif 4" for headings with "Inter" for body).
+   - One clean grotesk everywhere, as in the reference (for example "Inter", self-hosted), with tabular figures for
+     numbers.
    - Body text 16 to 18 px.
    - At most 70 characters per line.
 6. **Pictures:**
@@ -489,6 +575,9 @@ skipped a gate.
 
 ### Phase 8. Operations upgrades
 
+Build every view below in the section 5A system: glass sidebar with grouped nav and counts, search with ⌘K, greeting
+header, KPI grid, in-place page changes.
+
 1. **Today:** founder stand-up; customers needing a person; approvals waiting (final submits, first CVs, LinkedIn
    rewrites); health warnings.
 2. **Company board** view and filters by desk.
@@ -499,6 +588,8 @@ skipped a gate.
 4. **Founder controls:** every switch with who changed it and when, behind the existing owner-only settings.
 
 ### Phase 9. Customer dashboard upgrades
+
+Same section 5A system as Operations, simpler (see the table in 5A.2).
 
 1. **Timeline:** every application with role, company, date, the tailored CV used, the cover letter, the proof and the
    status.
