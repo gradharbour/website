@@ -193,9 +193,10 @@ assert.throws(() => renderFunnelEmail('fit-result', { ...vars, targetRole: ' ' }
 assert.throws(() => renderFunnelEmail('fit-result', { ...vars, bookUrl: 'javascript:alert(1)' }), /must be an http/);
 assert.throws(() => renderFunnelEmail('no-such-email', vars), /Unknown email template/);
 assert.equal(renderFunnelEmail('intro-call-confirmation', { firstName: 'Ana\nBcc: x', callTime: 'Monday', postalAddress: 'Dublin' }).subject, 'Your GradHarbour intro call is booked');
+const { copyProblems } = runInNewContext(await readFile(new URL('./copy-rules.mjs', import.meta.url), 'utf8') + '\n;({ copyProblems });', {});
 for (const email of FUNNEL_EMAILS) {
   const copy = email.subject + (email.subjectB || '') + email.bodyText;
-  assert(!/[!€£$]|guarantee|we will find you|visa check/i.test(copy), email.id + ' breaks a copy rule');
+  assert.deepEqual([...copyProblems(copy, 'email')], [], email.id + ' breaks a copy rule');
   if (email.kind === 'marketing') assert(email.variables.includes('unsubscribeUrl') && email.variables.includes('postalAddress') && email.subjectB, email.id);
   else assert(!/unsubscribe/i.test(email.bodyText), email.id);
 }

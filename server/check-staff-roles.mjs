@@ -95,7 +95,7 @@ await call('/api/staff/application-service/integrations', { method: 'POST', data
 await call('/api/staff/application-service/deletion', { method: 'POST', data: {}, headers: mate }, 403);
 await call('/api/staff/cv-cleanup', { method: 'POST', data: {}, headers: mate }, 403);
 // Workflow tab (10 Dec 2026): admins edit knowledge drafts, but only owners publish, archive, roll back or seed.
-for (const path of ['/api/staff/knowledge/seed', '/api/staff/knowledge/any-entry/publish', '/api/staff/knowledge/any-entry/archive', '/api/staff/knowledge/any-entry/rollback']) {
+for (const path of ['/api/staff/knowledge/seed', '/api/staff/knowledge/import-templates', '/api/staff/knowledge/facts-ack', '/api/staff/knowledge/any-entry/publish', '/api/staff/knowledge/any-entry/archive', '/api/staff/knowledge/any-entry/rollback']) {
   const refused = await call(path, { method: 'POST', data: {}, headers: mate }, 403);
   assert.equal(refused.error, 'Primary owner access is required.');
 }

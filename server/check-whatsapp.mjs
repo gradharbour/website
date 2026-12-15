@@ -92,6 +92,7 @@ function entry(id, fields) {
 // ---------- 1. The number is one setting ----------
 let info = await call('/api/site-info');
 assert.equal(info.whatsappUrl, 'https://wa.me/353894072044', 'the hosting number until Operations saves one');
+assert.equal(info.whatsappNumber, '+353 89 407 2044', 'written the Irish way for people to read');
 let view = await call('/api/staff/whatsapp', { headers: owner });
 assert.equal(view.number.source, 'host');
 assert.equal(view.number.display, '+353 89 407 2044');
@@ -107,6 +108,7 @@ assert.equal(view.number.source, 'operations');
 assert.equal(view.number.updatedBy, 'owner@example.com');
 info = await call('/api/site-info');
 assert.equal(info.whatsappUrl, 'https://wa.me/353871112222', 'the website follows the number saved in Operations');
+assert.equal(info.whatsappNumber, '+353 87 111 2222');
 // A save from an old copy of the settings is refused.
 await call('/api/staff/whatsapp/settings', { method: 'PUT', headers: owner, data: { ...settings(), updatedAt: null } }, 409);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Changed WhatsApp settings: number%'").get().n, 1);
@@ -125,7 +127,9 @@ assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM wa_messages').get().n, 0, 'a
 
 // ---------- 3. Answers from the library ----------
 entry('book-call', { title: 'Booking a call', match: 'book a call, booking, intro call', short: 'Pick a time here: {booking_link}' });
-entry('call-length', { title: 'How long is the call', match: 'how long', short: 'The call takes {call_minutes} minutes.' });
+entry('call-length', { title: 'How long is the call', match: 'how long', short: 'The call takes {call_minutes} minutes, {booking_hours}. We answer {support_hours}, {reply_time}.' });
+entry('next-open', { title: 'When do you open', match: 'when do you open', short: 'We open {next_open}.' });
+entry('old-service', { title: 'An old service', match: 'old service', short: 'We still sell it.', kind: 'service', service_id: 'retired' });
 entry('refunds', { title: 'Refunds', match: 'refund', short: 'A founder will look at this.', bot_mode: 'handoff' });
 entry('draft-only', { title: 'Not on WhatsApp', match: 'visa', short: 'Visa answer', surfaces: ['faq'] });
 // Not connected yet: the reply is kept and marked not sent.
@@ -167,14 +171,21 @@ assert.match(lastOut(riya).body, /^I can only read typed messages here/);
 assert.equal(sql.prepare("SELECT body FROM wa_messages WHERE wa_message_id = 'wamid.img1'").get().body, '[image]');
 
 // ---------- 4. Handoff to a person ----------
+// Booking and support facts come from their settings. A service that is not on sale in code is never offered.
+const ana = '353868888888';
+await post(hook([text(ana, 'how long does it take')], { name: 'Ana Test' }));
+assert.ok(lastOut(ana).body.endsWith('The call takes 30 minutes, Monday to Friday, 10:00 to 18:00 Irish time. '
+  + 'We answer Monday to Friday, 10:00 to 18:00 Irish time, within two working days.'), lastOut(ana).body);
+await post(hook([text(ana, 'old service')], { name: 'Ana Test' }));
+assert.equal(chatOf(ana).handoff_reason, 'No answer in the library');
 const before = sql.prepare("SELECT COUNT(*) AS n FROM crm_jobs WHERE dedupe LIKE 'wa-handoff:%'").get().n;
 // An entry with a placeholder the site cannot fill is never sent: no answer, so a person takes it.
 const sam = '353869999999';
-await post(hook([text(sam, 'how long does it take')], { name: 'Sam Test' }));
+await post(hook([text(sam, 'when do you open')], { name: 'Sam Test' }));
 assert.equal(chatOf(sam).state, 'waiting');
 assert.equal(chatOf(sam).handoff_reason, 'No answer in the library');
 assert.match(lastOut(sam).body, /I have passed it to our team/);
-assert.ok(!outOf(sam).some((item) => item.body.includes('{call_minutes}')));
+assert.ok(!outOf(sam).some((item) => item.body.includes('{next_open}')));
 // While it waits, the assistant stays quiet.
 await post(hook([text(sam, 'booking please')], { name: 'Sam Test' }));
 assert.equal(outOf(sam).length, 1);

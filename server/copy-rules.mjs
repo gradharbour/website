@@ -72,7 +72,7 @@ function copyOwned({ callMinutes, booking = [], support = [], whatsapp, email, r
   if (whatsapp) add(['whatsapp_number', 'whatsapp_link'], copyPhone(whatsapp));
   if (email) add(['company_email'], `(?<![\\w.+-])${copyEscape(email)}(?![\\w-]|\\.\\w)`);
   if (retentionDays) add(['retention_days'], `\\b${retentionDays}[\\s-]*days?\\b`);
-  if (replyTime) add(['reply_time'], replyTime.trim().split(/\s+/).map(copyEscape).join('\\s+'));
+  if (replyTime) add(['reply_time'], `(?<![\\w-])${replyTime.trim().split(/\s+/).map(copyEscape).join('\\s+')}(?![\\w-])`);
   return owned;
 }
 

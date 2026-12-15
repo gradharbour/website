@@ -41,9 +41,12 @@ const KB_SEED_FACTS = [
   ['contact', 'other', 'How to reach us', 'Email {company_email}, use the contact form on {site}, or book a free intro call: {booking_link}'],
 ];
 
+// One library entry with every field set.
+const knowledgeEntry = (id, kind, topic, title, extra) => ({ id, kind, topic, title, service_id: null, channel: null, subject: '', surfaces: [],
+  bot_mode: 'answer', question: '', answer: '', short: '', legal_anchor: '', also_on: [], match: '', ...extra });
+
 function knowledgeSeed() {
-  const entry = (id, kind, topic, title, extra) => ({ id, kind, topic, title, service_id: null, channel: null, subject: '', surfaces: [],
-    bot_mode: 'answer', question: '', answer: '', short: '', legal_anchor: '', also_on: [], match: '', ...extra });
+  const entry = knowledgeEntry;
   let sort = 0;
   const next = () => (sort += 10);
   return [

@@ -69,7 +69,8 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/automations' && method === 'GET') return 'workflow';
   if (/^\/api\/staff\/automations\/[^/]+\/(runs|test)$/.test(pathname)) return 'workflow';
   if (pathname.startsWith('/api/staff/automations') || pathname.startsWith('/api/staff/automation-keys')) return 'automations';
-  if (pathname === '/api/staff/knowledge/seed' || /^\/api\/staff\/knowledge\/[^/]+\/(publish|archive|rollback)$/.test(pathname)) return 'knowledge-publish';
+  if (['seed', 'import-templates', 'facts-ack'].some((name) => pathname === '/api/staff/knowledge/' + name)
+    || /^\/api\/staff\/knowledge\/[^/]+\/(publish|archive|rollback)$/.test(pathname)) return 'knowledge-publish';
   if (pathname === '/api/staff/knowledge' || pathname.startsWith('/api/staff/knowledge/')) return 'knowledge';
   // WhatsApp (whatsapp.mjs): everyone who answers messages works the inbox; only owners change the number and the assistant.
   if (pathname === '/api/staff/whatsapp/settings') return 'settings';

@@ -317,10 +317,13 @@
     <tbody id="workflow-rows"></tbody></table></div></div>
 </section>
 <section class="portal-panel" id="workflow-library" data-need="knowledge" hidden>
-  <h2>Knowledge library</h2><p>One place for what we tell customers: FAQ answers, facts, policies, services and reply templates. Anyone here can edit a draft; an owner checks and publishes it. Publishing does not change the website, emails or replies yet.</p>
+  <h2>Knowledge library</h2><p>One place for what we tell customers: FAQ answers, facts, policies, services and reply templates. Anyone here can edit a draft; an owner checks and publishes it. A published entry is used by the WhatsApp assistant, the reply templates or Apply Desk, as chosen in the entry. The public pages do not read it yet.</p>
+  <div class="crm-row" id="kb-facts" role="status" hidden><p id="kb-facts-text"></p><button class="button secondary" id="kb-facts-ack" type="button">I reviewed them</button></div>
+  <p class="crm-meta" id="kb-services" hidden></p>
   <div class="crm-row">
     <button class="button primary" id="kb-new" type="button">New entry</button>
     <button class="button secondary" id="kb-seed" type="button" hidden>Load starter library</button>
+    <button class="button secondary" id="kb-import" type="button" hidden>Copy current templates into the library</button>
     <a class="button secondary" id="kb-export" href="/api/staff/knowledge/export" download="gradharbour-knowledge.json">Export published</a>
     <button class="button secondary" id="kb-refresh" type="button">Refresh library</button>
   </div>
