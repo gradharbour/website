@@ -2,19 +2,25 @@
 
 These rules apply to everyone who changes this repository or the live GradHarbour site, including ChatGPT, Codex and Claude.
 
-## Deepak approves every change
+## Either founder ships their own changes
 
-1. Never push to `main`. Work on a short branch and open a pull request. It merges only after Deepak (@shebanideepak) approves it.
-2. Publish only an approved `main` commit to the live site. Write the commit and the site version in the pull request.
-3. Changes to access, owners, deleting, engine switches or real employer submissions need Deepak's written OK in the pull request.
+Akshay (@Akshaykumarnarappanavar) and Deepak (@shebanideepak) are equal owners of this repository. Neither needs the
+other's approval. Changes made by either of them, or by an AI working for either of them, go to the same site.
+
+1. Never push to `main`. Work on a short branch and open a pull request, so every change has a record and the checks run.
+2. When every check passes, the founder who asked for the change (or their AI, on their instruction) merges it and
+   publishes that `main` commit to the live site. Write the commit and the site version in the pull request.
+3. Changes to access, owners, deleting, engine switches or real employer submissions need a founder's written OK
+   (Akshay or Deepak) in the pull request.
+4. Before starting, fetch the latest `main` and check open pull requests, so two people do not change the same thing.
 
 ## Customer data stays safe
 
-1. Never delete, overwrite, reset or bulk-edit live records. Never run SQL by hand on the live database without Deepak's written OK.
+1. Never delete, overwrite, reset or bulk-edit live records. Never run SQL by hand on the live database without a founder's written OK (Akshay or Deepak).
 2. Migrations in `drizzle/` only add tables, columns or indexes. Never drop or rewrite existing tables or columns.
 3. Export the live database before publishing a release that adds a migration.
 4. Never put keys, passwords, tokens or customer files in the repository. Secrets stay in the host's secret settings.
-5. Keep `GRADHARBOUR_SUBMISSIONS_ENABLED=false` unless Deepak approves real employer submissions.
+5. Keep `GRADHARBOUR_SUBMISSIONS_ENABLED=false` unless a founder (Akshay or Deepak) approves real employer submissions in writing.
 
 ## Before a pull request
 
