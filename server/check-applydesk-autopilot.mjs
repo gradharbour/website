@@ -2190,6 +2190,25 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.equal(rules.needsHands({ state: 'ready-to-decide', teamDecides: true }), true, 'a team-decides role counts');
   assert.equal(rules.needsHands({ state: 'ready-to-decide', teamDecides: false }), false, 'a customer-decides role does not count');
   assert.equal(rules.needsHands({ state: 'applied' }), false, 'applied does not count');
+  // Cloud controls (#63): which buttons a row offers per session state and identity. The server rechecks every call.
+  const act = (state, who, extra = {}) => rules.cloudControls({ item: { state: 'needs-person', ...extra.item }, session: state ? { state, ...extra.session } : null, holder: who === 'holder', owner: who === 'owner' });
+  const expected = { none: ['start'], opening: ['close'], running: ['close'], paused: ['continue', 'close'], manual: ['continue', 'close'], review: ['approve', 'close'], submitting: [], closed: ['start'], done: ['start'], failed: ['start'] };
+  for (const who of ['holder', 'owner']) for (const [state, buttons] of Object.entries(expected)) {
+    const ready = { item: { state: 'ready-to-apply' }, session: state === 'none' ? null : { state } };
+    const got = rules.cloudControls({ item: ready.item, session: ready.session, holder: who === 'holder', owner: who === 'owner' });
+    assert.deepEqual(got, buttons, who + ' sees ' + buttons.join('+') + ' for ' + state);
+  }
+  for (const state of Object.keys(expected)) assert.deepEqual(rules.cloudControls({ item: { state: 'ready-to-apply' }, session: state === 'none' ? null : { state }, holder: false, owner: false }), [], 'other staff see no cloud buttons for ' + state);
+  assert.deepEqual(act('none', 'holder'), [], 'Start only for a ready-to-apply role');
+  assert.deepEqual(rules.cloudControls({ item: { state: 'ready-to-apply', blocked: 'Service paused' }, session: null, holder: true, owner: true }), [], 'a blocked role offers nothing');
+  for (const who of ['holder', 'owner']) for (const state of Object.keys(expected)) assert.equal(act(state, who).includes('approve'), state === 'review', 'Approve only on review (' + who + ', ' + state + ')');
+  assert.equal(act('review', 'holder', { session: { route: 'job-board' } }).includes('approve'), false, 'no Approve for a by-hand job-board session');
+  assert.equal(rules.showLiveView({ state: 'paused' }, true), true, 'live view link while paused');
+  assert.equal(rules.showLiveView({ state: 'closed' }, true), false, 'no live view link for a closed session');
+  assert.equal(rules.showLiveView({ state: 'paused' }, false), false, 'no live view link for other staff');
+  assert.match(page, /noopener noreferrer/, 'the live view opens with rel=noopener noreferrer');
+  for (const label of ['Start in the cloud', 'Open live view', 'Done, continue', 'Approve and submit']) assert.ok(page.includes("'" + label + "'"), 'button ' + label);
+  assert.doesNotMatch(page, /console\.|localStorage|sessionStorage|data-live|dataset/, 'the live view link is never logged or stored');
   // The red count uses the shared danger token, not a hard-coded colour.
   assert.match(css, /\.s-count\.is-red \{[^}]*var\(--d-bad\)/, 'red count uses --d-bad');
   assert.doesNotMatch(css, /\.s-count\.is-red[^}]*#[0-9a-f]{3,6}\b/i, 'no hard-coded colour on the red count');

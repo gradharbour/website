@@ -4,11 +4,13 @@
 import { api } from './portal-shared.js';
 import { whenStaffReady, el, chip, say } from '/staff-crm-kit.js';
 import { cvView } from '/staff-cv-view.js';
-import { canCloseBlocked, needsHands } from '/staff-apply-queue-rules.js';
+import { canCloseBlocked, needsHands, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
 const STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
 const REASONS = { captcha: 'A CAPTCHA', 'sign-in': 'Sign-in', account: 'Account', code: 'Sign-in code', unreadable: 'Page unreadable' };
+const CLOUD_STATES = { opening: 'Opening the page', running: 'Filling the form', paused: 'Waiting for a person', manual: 'Apply by hand in the live view', review: 'Ready to submit',
+  submitting: 'Submitting', done: 'Submitted', closed: 'Closed', failed: 'Did not finish' };
 const BASE = '/api/staff/apply-queue';
 
 const root = document.getElementById('aq-root');
@@ -19,6 +21,7 @@ let counts = {};
 let filter = 'needs-person';
 let focus = null;
 const packs = new Map(); // matchId -> apply pack of a role this person holds
+const clouds = new Map(); // matchId -> { session, liveUrl } read from the server on each load; held in memory only, never written anywhere
 let host = null;
 let status = null;
 
@@ -147,6 +150,37 @@ function rowActions(item, row) {
   return bar;
 }
 
+// Cloud apply: the live session for a role this person may act on. The server gates every call (and answers 409/503 when cloud applying
+// is off or no browser is connected); that message shows in the status line. The live-view link goes only into the link's href.
+function cloudPanel(item) {
+  const mine = item.takenBy === me.email;
+  const found = clouds.get(item.matchId);
+  const buttons = cloudControls({ item, session: found?.session, holder: mine, owner: me.owner });
+  const session = found?.session;
+  const live = cloudLive(session);
+  if (!buttons.length && !live) return null;
+  const panel = el('div', { class: 'aq-cloud portal-actions', 'data-cloud': session?.state || 'none' });
+  if (live) {
+    panel.append(el('p', { class: 'cd-ws-sub aq-cloud-state', text: 'Cloud session: ' + (CLOUD_STATES[session.state] || session.state) + (session.pauseReason ? ' (' + (REASONS[session.pauseReason] || session.pauseReason) + ')' : '') }));
+  }
+  if (showLiveView(session, mine || me.owner) && found.liveUrl && /^https:\/\//.test(found.liveUrl)) {
+    panel.append(el('a', { class: 'button primary compact', href: found.liveUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Open live view' }));
+  }
+  const run = (verb, done) => async () => { if (await act(item, 'cloud/' + verb, {}, done)) await reload().catch((error) => say(status, error.message, true)); };
+  const make = {
+    start: () => el('button', { type: 'button', class: 'button primary compact', text: 'Start in the cloud', onclick: run('start', 'Cloud session started.') }),
+    continue: () => el('button', { type: 'button', class: 'button primary compact', text: 'Done, continue', onclick: run('continue', 'Continuing in the cloud.') }),
+    approve: () => el('button', { type: 'button', class: 'button primary compact', text: 'Approve and submit', onclick: async () => {
+      if (window.confirm('You checked the filled page in the live view. Submit this application now?')) await run('approve', 'Approved. The application is being submitted.')();
+    } }),
+    close: () => el('button', { type: 'button', class: 'button secondary compact', text: 'Close', onclick: async () => {
+      if (window.confirm('Close this cloud session? It is wiped.')) await run('close', 'Cloud session closed.')();
+    } }),
+  };
+  for (const name of buttons) panel.append(make[name]());
+  return panel;
+}
+
 function rowFor(item) {
   const row = el('li', { class: 'aq-row' + (focus === item.matchId ? ' is-focus' : ''), 'data-match': item.matchId });
   const facts = [item.reason ? 'Reason: ' + (REASONS[item.reason] || item.reason) : null, 'Waiting ' + waited(item.waitedHours),
@@ -156,12 +190,22 @@ function rowFor(item) {
   if (item.cvId) row.append(cvView('/api/staff/candidates/' + encodeURIComponent(item.candidateId) + '/cv/' + encodeURIComponent(item.cvId), 'Tailored CV.pdf'));
   const actions = rowActions(item, row);
   if (actions) row.append(actions);
+  const cloud = cloudPanel(item);
+  if (cloud) row.append(cloud);
   return row;
 }
 
 async function holdPacks() {
   await Promise.all(items.filter((item) => item.takenBy === me.email && !item.blocked && !packs.has(item.matchId) && ['ready-to-apply', 'needs-person'].includes(item.state))
     .map(async (item) => { try { packs.set(item.matchId, (await api(path(item, 'pack'))).pack); } catch { /* the row just has no portal link */ } }));
+}
+
+// Reads the cloud session of the roles this person holds, and of the linked role (the phone link) when they may act on it.
+async function holdClouds() {
+  clouds.clear();
+  const open = ['ready-to-apply', 'needs-person'];
+  await Promise.all(items.filter((item) => !item.blocked && open.includes(item.state) && (item.takenBy === me.email || (me.owner && item.matchId === focus)))
+    .map(async (item) => { try { clouds.set(item.matchId, await api(path(item, 'cloud'))); } catch { /* no session shown; Start still reports why it cannot run */ } }));
 }
 
 function paint() {
@@ -180,6 +224,7 @@ async function reload() {
   items = data.items;
   counts = data.counts;
   await holdPacks();
+  await holdClouds();
   paint();
   if (keep) say(status, keep[0], keep[1]);
   host.querySelector('.is-focus')?.scrollIntoView({ block: 'center' });
@@ -198,7 +243,7 @@ whenStaffReady((session) => {
   host = el('div', { class: 'aq-host' });
   root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles the Apply Desk hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
     el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: () => reload().catch((error) => say(status, error.message, true)) }), host);
-  api(BASE).then((data) => { items = data.items; counts = data.counts; fromLink(); return holdPacks(); }).then(() => { paint(); host.querySelector('.is-focus')?.scrollIntoView({ block: 'center' }); })
+  api(BASE).then((data) => { items = data.items; counts = data.counts; fromLink(); return Promise.all([holdPacks(), holdClouds()]); }).then(() => { paint(); host.querySelector('.is-focus')?.scrollIntoView({ block: 'center' }); })
     .catch((error) => { host.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message })); });
-  window.addEventListener('hashchange', () => { if (location.hash.startsWith('#apply-queue')) { fromLink(); paint(); } });
+  window.addEventListener('hashchange', () => { if (location.hash.startsWith('#apply-queue')) { fromLink(); paint(); holdClouds().then(paint).catch(() => {}); } });
 });
