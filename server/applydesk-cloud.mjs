@@ -242,6 +242,9 @@ async function applydeskCloudApprove(env, user, matchId) {
   const db = env.DB;
   const { row: queue } = await cloudPerson(env, user, matchId);
   await applydeskRequireEligible(db, user, queue.candidate_id, { route: queue.route });
+  // A review can outlive either switch. Fail closed before touching the provider or recording approval.
+  if (env.GRADHARBOUR_SUBMISSIONS_ENABLED !== 'true') fail(409, 'Employer submissions are disabled. Nothing was sent.');
+  if (!(await applydeskSettings(db)).cloudLive) fail(409, CLOUD_NOT_LIVE);
   const browser = applydeskBrowser(env);
   if (!browser) fail(503, CLOUD_NO_BROWSER);
   const session = await cloudLive(db, matchId);
