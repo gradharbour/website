@@ -165,7 +165,7 @@ async function applydeskCloudStart(env, user, matchId) {
   const holder = found.taken_by === user.email && holds(found);
   if (!user.isOwner && !holder) fail(409, holds(found) ? found.taken_by + ' is working on this role.' : 'Take this role first.');
   if (found.state !== 'ready-to-apply') fail(409, 'Only a role in Ready to apply can start a cloud session.');
-  await applydeskRequireEligible(db, user, found.candidate_id, { route: found.route });
+  await applydeskRequireEligible(db, user, found.candidate_id);
   if (!await applydeskPostingChecked(db, matchId)) fail(409, BLOCK_NOT_CHECKED);
   const match = await stmt(db, 'SELECT url FROM matches WHERE id = ?', matchId).first();
   const id = crypto.randomUUID();
@@ -200,7 +200,7 @@ async function applydeskCloudStart(env, user, matchId) {
 async function applydeskCloudContinue(env, user, matchId) {
   const db = env.DB;
   const { row: queue } = await cloudPerson(env, user, matchId);
-  await applydeskRequireEligible(db, user, queue.candidate_id, { route: queue.route });
+  await applydeskRequireEligible(db, user, queue.candidate_id);
   const browser = applydeskBrowser(env);
   if (!browser) fail(503, CLOUD_NO_BROWSER);
   const session = await cloudLive(db, matchId);
@@ -226,7 +226,7 @@ async function applydeskCloudContinue(env, user, matchId) {
 async function applydeskCloudApprove(env, user, matchId) {
   const db = env.DB;
   const { row: queue } = await cloudPerson(env, user, matchId);
-  await applydeskRequireEligible(db, user, queue.candidate_id, { route: queue.route });
+  await applydeskRequireEligible(db, user, queue.candidate_id);
   // A review can outlive either switch. Fail closed before touching the provider or recording approval.
   if (env.GRADHARBOUR_SUBMISSIONS_ENABLED !== 'true') fail(409, 'Employer submissions are disabled. Nothing was sent.');
   if (!(await applydeskSettings(db)).cloudLive) fail(409, CLOUD_NOT_LIVE);
@@ -234,7 +234,7 @@ async function applydeskCloudApprove(env, user, matchId) {
   if (!browser) fail(503, CLOUD_NO_BROWSER);
   const session = await cloudLive(db, matchId);
   if (!session || session.state !== 'review') fail(409, 'The form is not ready to submit. Finish the steps first.');
-  if (session.route === 'job-board') fail(409, 'LinkedIn and Indeed applications are sent by hand.');
+  if (session.route === 'job-board') fail(409, 'LinkedIn, Indeed and Glassdoor applications are sent by hand.');
   if (!['ready-to-apply', 'needs-person'].includes(queue.state)) fail(409, 'This role is no longer open to apply. Nothing was sent.');
   // The person may have kept working in the live view since the alert: look again, and submit only a clean review page.
   let page;

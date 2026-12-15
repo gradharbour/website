@@ -178,7 +178,7 @@ Task map (plan order is 1 to 6, 17, 13, 14, 15, 16, 18, 19, 20, then 7 to 12). S
 
 The branch now waits for the final whole-branch review (which must re-check Tasks 18, 19, 20 and 7) and for the founder's OK to merge and deploy.
 
-Job boards (LinkedIn Easy Apply, Indeed Apply): no software applies. The role gets route `job-board`. A team member applies by hand in the customer's own account only if the customer gave the consent `gradharbour-account-access-v1` and an owner switched `accountAccessLive` on. Without consent the role waits for the customer. `apply-desk/CLAUDE.md` and `apply-desk/README.md` still say "never use Easy Apply or Indeed Apply" and "never sign in to the client's personal accounts". The spec and HANDOFF changed this on 13 December for the human step only. Which text governs an agent is unclear until those files are updated.
+Job boards (LinkedIn Easy Apply, Indeed Apply, Glassdoor): no software applies. The role gets route `job-board`. A team member applies by hand in the customer's own account, with the login from Connections. Since 15 Dec 2026 no account-access consent is checked (founder decision); `accountAccessLive` stays as a setting but no longer blocks. `apply-desk/CLAUDE.md` and `apply-desk/README.md` still say "never use Easy Apply or Indeed Apply" and "never sign in to the client's personal accounts". The spec and HANDOFF changed this on 13 December for the human step only. Which text governs an agent is unclear until those files are updated.
 
 Stop rules for agents (from `apply-desk/AUTOPILOT.md`): never approve a role or a CV; never submit; never apply through one-click apply; never solve or skip a CAPTCHA; never type a password or code; never sign in or create an account; every customer's work ends with `cleanup`, also after an error; if one customer fails, record it and carry on with the others; the final report has counts and short reasons only, with no name, email, phone, CV text or key.
 
@@ -222,7 +222,7 @@ Rules:
 1. A hosted browser session opens the job link, fills ordinary fields from the details checklist, uploads the tailored CV and stops. It never types a password or a code into a company portal and never presses the final Submit.
 2. A sign-in, a new account, a one-time code or a CAPTCHA anywhere on the page pauses the session. The checks run in this order: CAPTCHA, code, new account, sign-in (`CLOUD_CHECKS`). A wrong guess only pauses a session, which is the safe side. The role moves to `needs-person` with the reason.
 3. The owner (or the person who took the role) gets a staff task, an email, and a WhatsApp message to the owner's own number (`ownerWhatsapp`). The alert names the reason only, never a code or a password. Software never solves, skips or outsources a CAPTCHA.
-4. For LinkedIn Easy Apply and Indeed Apply (route `job-board`, decided on the server from the role's link by `applydeskIsBoard`) the code (`applydeskCloudDrive`) opens the page and pauses with reason `sign-in`. The person reveals the customer's own password with the audited vault reveal (needs the account-access consent) and signs in inside the live view, then taps Done, continue; the session goes to `manual` and the person does every click. Software never types a password (ruling of 15 Dec 2026).
+4. For LinkedIn Easy Apply, Indeed Apply and Glassdoor (route `job-board`, decided on the server from the role's link by `applydeskIsBoard`) the code (`applydeskCloudDrive`) opens the page and pauses with reason `sign-in`. The person reveals the customer's own password with the audited vault reveal and signs in inside the live view, then taps Done, continue; the session goes to `manual` and the person does every click. Software never types a password (ruling of 15 Dec 2026).
 5. "Approve and submit" is done by the named holder or an owner, from a phone through the live view. It rechecks `cloudLive` and `GRADHARBOUR_SUBMISSIONS_ENABLED`. While submissions are off it answers 409.
 6. Each session has its own browser context (no shared cookies). A session is closed and wiped after each role and after 15 minutes idle while software has it, or 2 hours idle while a person has it (`applydeskCloudSweep`, on the 5-minute tick). Only the confirmation screenshot is kept, in R2 `applydesk-proof/<candidateId>/<matchId>-<sessionId>.png`.
 7. The provider object `APPLYDESK_BROWSER` must have the methods `open`, `look`, `fill`, `liveView`, `submit`, `close`. Which provider (Cloudflare Browser Rendering or Browserbase), its cost, and whether it supports a live view are unclear and listed as open questions in the HANDOFF.
@@ -233,11 +233,11 @@ Human-handoff rules in one table (from `apply-desk/AUTOPILOT.md`, `applydesk-aut
 | --- | --- | --- |
 | CAPTCHA or human check | A team member | Stops and flags `captcha` |
 | Sign-in needed on a company portal | A team member (vault entry may be revealed, audited) | Stops and flags `sign-in` |
-| Sign-in on LinkedIn or Indeed (cloud) | A person reveals the vault password (audited) and signs in in the live view | Pauses with `sign-in`; never types a password |
+| Sign-in on LinkedIn, Indeed or Glassdoor (cloud) | A person reveals the vault password (audited) and signs in in the live view | Pauses with `sign-in`; never types a password |
 | New account needed | A team member | Stops and flags `account` |
 | One-time code | The customer sends it (10-minute life), a team member enters it | Stops and flags `code`; never stores the code in D1 |
 | Page cannot be read | A team member | Flags `unreadable` |
-| LinkedIn Easy Apply or Indeed Apply | A team member, with consent and `accountAccessLive`; else the customer | Opens the page only |
+| LinkedIn Easy Apply, Indeed Apply or Glassdoor | A team member, by hand | Opens the page only |
 | Final Submit | The named holder or an owner ("Approve and submit") | Never presses it unaided |
 
 ## (f) Account data export and deletion

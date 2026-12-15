@@ -4,22 +4,27 @@
 //   GET    /api/staff/candidates/:id/portal-accounts                       'ops'  -> { accounts: [{ id, host, loginEmail, createdAt, updatedAt, lastRevealedAt }] }
 //   PUT    /api/staff/candidates/:id/portal-accounts                       'ops'  body { host, loginEmail, password } -> { account }
 //   POST   /api/staff/candidates/:id/portal-accounts/:accountId/reveal     owner or admin, or a team member holding a live take on one of the customer's queue rows -> { password } (no-store)
+//   POST   /api/staff/candidates/:id/portal-accounts/:accountId/attention  'ops' body { needsAttention: true, reason } or { needsAttention: false } -> { account }
 //   DELETE /api/staff/candidates/:id/portal-accounts/:accountId            'ops'
+// PUT may name a site instead of a host (body { site, loginEmail, password }, sites in applydesk-connections.mjs): a named job site keeps its own host.
+// Saving clears "needs attention". The Connections panel (applydesk-connections.mjs) reads the same rows.
 // Key: GRADHARBOUR_PORTAL_VAULT_KEY (32+ characters). Missing or short: every route answers 503 and nothing is stored.
 // Rotation: GRADHARBOUR_PORTAL_VAULT_KEY_VERSION (default 1) numbers the current key; GRADHARBOUR_PORTAL_VAULT_KEY_OLD is the
 // previous one (version - 1). A row is read with the key of its own key_version; revealing an old row seals it again with the current key.
-// Login email: the customer's connected job mailbox address, except on LinkedIn and Indeed, where the customer's own login email is used.
+// Login email: the customer's connected job mailbox address on employer portals ("Other portal"). On the named job sites (LinkedIn, Indeed,
+// Glassdoor, IrishJobs, Jobs.ie) any valid login email is accepted, as the customer's existing account may use their own address.
 // The 5-minute tick deletes the rows of a customer whose paid service ended more than 30 days ago (applydeskVaultPurge).
 const VAULT_UNSET = 'The portal vault is not set up yet.';
-const VAULT_BOARDS = new Map([['linkedin.com', 'LinkedIn'], ['www.linkedin.com', 'LinkedIn'], ['indeed.com', 'Indeed'], ['ie.indeed.com', 'Indeed']]);
-// A LinkedIn or Indeed link, any country: linkedin.com and its subdomains, indeed.com and its subdomains, other indeed.<tld> hosts.
+// A LinkedIn, Indeed or Glassdoor link, any country: linkedin.com and its subdomains, indeed.com and its subdomains, other indeed.<tld>
+// hosts, glassdoor.com and its country domains (glassdoor.ie, glassdoor.co.uk, glassdoor.com.au, ...): CONNECTION_SITES in applydesk-connections.mjs.
+// These are by hand only.
 // The server decides the job-board route from the role's own link (never from what a client sends); route 'job-board' is also kept.
 function applydeskIsBoard(...values) {
   return values.some((value) => {
     if (value === 'job-board') return true;
     let host = '';
     try { host = new URL(String(value)).hostname.toLowerCase(); } catch { return false; }
-    return /(?:^|\.)linkedin\.com$/.test(host) || /(?:^|\.)indeed\.(?:com|[a-z]{2,3}|co\.[a-z]{2})$/.test(host);
+    return connectionBoardHost(host);
   });
 }
 const VAULT_PURGE_DAYS = 30;
@@ -58,41 +63,93 @@ async function vaultDecrypt(keys, row) {
   } catch { return unreadable(); }
 }
 
-// A bare hostname, lower case; LinkedIn and Indeed hosts become linkedin.com and indeed.com.
+// A bare hostname, lower case; a named job site's hosts become its one host (www.linkedin.com and uk.linkedin.com: linkedin.com;
+// ie.indeed.com: indeed.com; glassdoor.ie: glassdoor.com; www.irishjobs.ie: irishjobs.ie; www.jobs.ie: jobs.ie).
 function vaultHost(value) {
   const host = typeof value === 'string' ? value.trim().toLowerCase() : '';
   if (!host || host.length > 200 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/.test(host)) fail(422, 'Enter the website as a plain host name, like careers.example.com.');
-  return VAULT_BOARDS.has(host) ? host.replace(/^(?:www|ie)\./, '') : host;
+  const site = connectionSiteOf(host);
+  return site === 'other' ? host : connectionSite(site).host;
 }
-const vaultBoard = (host) => VAULT_BOARDS.get(host) || null;
 const vaultAccount = (row) => ({ id: row.id, host: row.host, loginEmail: row.login_email, createdAt: row.created_at, updatedAt: row.updated_at, lastRevealedAt: row.last_revealed_at });
 const vaultAudit = (db, user, action, candidateId, host, at) => trackActivity(db, user.isAgent ? 'agent' : 'staff', user, action, candidateId, at, { candidateId, details: { host }, afterWrite: true });
+
+// The site and host a save or a collect link is for: body { site } names a job site (its own host) or 'other' (with { host }); body { host }
+// alone is read as the site it belongs to. The Gmail job email is never a vault row (it is connected with Google, job-mailbox.mjs).
+function vaultTarget(data) {
+  if (data.site != null) {
+    if (typeof data.site !== 'string' || !connectionVaultSite(data.site)) fail(422, 'Choose a site: ' + CONNECTION_VAULT_SITES.map((site) => site.label).join(', ') + ' or Other portal.');
+    if (data.site !== 'other') return { site: data.site, host: connectionSite(data.site).host };
+  }
+  const host = vaultHost(data.host);
+  return { site: connectionSiteOf(host), host };
+}
+
+// The login email for a site: any valid address on a named job site; the customer's connected job mailbox on an employer portal.
+async function vaultLoginEmail(db, candidateId, site, value) {
+  const loginEmail = cleanEmail(value);
+  if (!loginEmail || loginEmail.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(loginEmail)) fail(422, 'Enter a valid login email.');
+  if (site === 'other') {
+    const mailbox = await jobMailboxRow(db, candidateId);
+    if (!mailbox || mailbox.disconnected_at) fail(409, 'Connect the customer\'s job email first.');
+    if (cleanEmail(mailbox.address) !== loginEmail) fail(422, 'Use the customer\'s job email for portal accounts.');
+  }
+  return loginEmail;
+}
+function vaultPassword(value) {
+  if (typeof value !== 'string' || value.length < 8 || value.length > 200) fail(422, 'The password must be 8 to 200 characters.');
+  return value;
+}
+
+// The write for one account (insert, or update of the same customer and host), sealed with the row's own id. Saving marks it connected and
+// clears any "needs attention". received: the collect-link time (null for a team save). guard: an extra SQL condition and its arguments.
+async function vaultWrite(db, keys, { candidateId, host, site, loginEmail, password, by, at, received = null, guard = null }) {
+  const existing = await stmt(db, 'SELECT id FROM applydesk_portal_accounts WHERE candidate_id = ? AND host = ?', candidateId, host).first();
+  const id = existing?.id || crypto.randomUUID();
+  const secret = await vaultEncrypt(keys.current, id, candidateId, host, password);
+  const [where, ...args] = guard || ['1'];
+  const query = existing
+    ? stmt(db, `UPDATE applydesk_portal_accounts SET login_email = ?, secret_enc = ?, key_version = ?, updated_by = ?, updated_at = ?, site = ?, status = 'connected',
+        attention_reason = NULL, attention_at = NULL, attention_by = NULL, received_at = ? WHERE id = ? AND candidate_id = ? AND ${where}`,
+      loginEmail, secret, keys.current.version, by, at, site, received, id, candidateId, ...args)
+    : stmt(db, `INSERT INTO applydesk_portal_accounts (id, candidate_id, host, login_email, secret_enc, key_version, created_by, created_at, updated_by, updated_at, site, received_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${where} ON CONFLICT (candidate_id, host) DO NOTHING`,
+      id, candidateId, host, loginEmail, secret, keys.current.version, by, at, by, at, site, received, ...args);
+  return { id, query };
+}
 
 async function vaultSave(request, env, user, candidateId) {
   const keys = vaultRequireKeys(env);
   const db = env.DB;
   const data = await readJson(request, 2000);
-  const host = vaultHost(data.host);
-  const loginEmail = cleanEmail(data.loginEmail);
-  if (!loginEmail || loginEmail.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(loginEmail)) fail(422, 'Enter a valid login email.');
-  if (typeof data.password !== 'string' || data.password.length < 8 || data.password.length > 200) fail(422, 'The password must be 8 to 200 characters.');
-  if (!vaultBoard(host)) {
-    const mailbox = await jobMailboxRow(db, candidateId);
-    if (!mailbox || mailbox.disconnected_at) fail(409, 'Connect the customer\'s job email first.');
-    if (cleanEmail(mailbox.address) !== loginEmail) fail(422, 'Use the customer\'s job email for portal accounts.');
-  }
+  const { site, host } = vaultTarget(data);
+  const loginEmail = await vaultLoginEmail(db, candidateId, site, data.loginEmail);
+  const password = vaultPassword(data.password);
   const at = now();
-  const existing = await stmt(db, 'SELECT id FROM applydesk_portal_accounts WHERE candidate_id = ? AND host = ?', candidateId, host).first();
-  const id = existing?.id || crypto.randomUUID();
-  const secret = await vaultEncrypt(keys.current, id, candidateId, host, data.password);
-  const write = existing
-    ? stmt(db, 'UPDATE applydesk_portal_accounts SET login_email = ?, secret_enc = ?, key_version = ?, updated_by = ?, updated_at = ? WHERE id = ? AND candidate_id = ?',
-      loginEmail, secret, keys.current.version, user.email, at, id, candidateId)
-    : stmt(db, `INSERT INTO applydesk_portal_accounts (id, candidate_id, host, login_email, secret_enc, key_version, created_by, created_at, updated_by, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (candidate_id, host) DO NOTHING`, id, candidateId, host, loginEmail, secret, keys.current.version, user.email, at, user.email, at);
-  const [written] = await batch(db, [write, vaultAudit(db, user, 'Portal password saved', candidateId, host, at)]);
+  const { id, query } = await vaultWrite(db, keys, { candidateId, host, site, loginEmail, password, by: user.email, at });
+  const [written] = await batch(db, [query, vaultAudit(db, user, 'Portal password saved', candidateId, host, at)]);
   if (!written.meta?.changes) fail(409, 'Someone else saved this portal account at the same time. Try again.');
   return json({ account: vaultAccount(await stmt(db, 'SELECT * FROM applydesk_portal_accounts WHERE id = ?', id).first()) });
+}
+
+// "Mark needs attention" with a short reason (password changed, account locked), or back to connected. The reason is shown on the panel
+// only: the audit names the site, never the reason, the customer's name or an email.
+async function vaultAttention(request, env, user, candidateId, accountId) {
+  const db = env.DB;
+  const data = await readJson(request, 1000);
+  if (typeof data.needsAttention !== 'boolean') fail(422, 'Say whether the account needs attention.');
+  const reason = typeof data.reason === 'string' ? data.reason.trim() : '';
+  if (data.needsAttention && (!reason || reason.length > 200)) fail(422, 'Give a short reason, up to 200 characters.');
+  const row = await stmt(db, 'SELECT id, host, site FROM applydesk_portal_accounts WHERE id = ? AND candidate_id = ?', accountId, candidateId).first();
+  if (!row) fail(404, 'No portal account has this ID.');
+  const at = now();
+  const label = connectionLabelOf(row);
+  await batch(db, [
+    stmt(db, `UPDATE applydesk_portal_accounts SET status = ?, attention_reason = ?, attention_at = ?, attention_by = ? WHERE id = ? AND candidate_id = ?`,
+      data.needsAttention ? 'needs-attention' : 'connected', data.needsAttention ? reason : null, data.needsAttention ? at : null, data.needsAttention ? user.email : null, row.id, candidateId),
+    vaultAudit(db, user, label + (data.needsAttention ? ' account marked needs attention' : ' account marked connected'), candidateId, row.host, at),
+  ]);
+  return json({ account: vaultAccount(await stmt(db, 'SELECT * FROM applydesk_portal_accounts WHERE id = ?', row.id).first()) });
 }
 
 async function vaultReveal(env, user, candidateId, accountId) {
@@ -102,9 +159,9 @@ async function vaultReveal(env, user, candidateId, accountId) {
   if (role !== 'owner' && role !== 'admin' && !(role && await applydeskTaker(db, user.email, candidateId))) fail(403, 'Only an owner, an admin or the person working on this customer can see a portal password.');
   const row = await stmt(db, 'SELECT * FROM applydesk_portal_accounts WHERE id = ? AND candidate_id = ?', accountId, candidateId).first();
   if (!row) fail(404, 'No portal account has this ID.');
-  const board = vaultBoard(row.host);
-  // A LinkedIn or Indeed password is opened only with the customer's account-access consent.
-  await applydeskRequireEligible(db, user, candidateId, { route: board ? 'job-board' : null });
+  const site = connectionSiteOf(row.host);
+  // The account-access consent gate was removed on 15 Dec 2026 (founder's decision): a job-site password opens on the same rule as any other.
+  await applydeskRequireEligible(db, user, candidateId);
   const password = await vaultDecrypt(keys, row);
   const at = now();
   const queries = [];
@@ -113,8 +170,8 @@ async function vaultReveal(env, user, candidateId, accountId) {
     queries.push(stmt(db, 'UPDATE applydesk_portal_accounts SET secret_enc = ?, key_version = ? WHERE id = ? AND secret_enc = ?',
       await vaultEncrypt(keys.current, row.id, candidateId, row.host, password), keys.current.version, row.id, row.secret_enc));
   }
-  queries.push(stmt(db, 'UPDATE applydesk_portal_accounts SET last_revealed_at = ? WHERE id = ?', at, row.id),
-    vaultAudit(db, user, board ? board + ' password viewed' : 'Portal password viewed', candidateId, row.host, at));
+  queries.push(stmt(db, 'UPDATE applydesk_portal_accounts SET last_revealed_at = ?, last_revealed_by = ? WHERE id = ?', at, user.email, row.id),
+    vaultAudit(db, user, site === 'other' ? 'Portal password viewed' : connectionSite(site).label + ' password viewed', candidateId, row.host, at));
   const results = await batch(db, queries);
   // The row was deleted (staff delete or the purge) after we read it: no audit row was written, so no password goes out.
   if (!results[queries.length - 2]?.meta?.changes) fail(404, 'No portal account has this ID.');
@@ -132,7 +189,7 @@ async function vaultDelete(env, user, candidateId, accountId) {
 }
 
 async function applydeskVaultRoute(request, env, url, user) {
-  const match = url.pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/portal-accounts(?:\/([^/]+)(\/reveal)?)?$/);
+  const match = url.pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/portal-accounts(?:\/([^/]+)(?:\/(reveal|attention))?)?$/);
   if (!match) return null;
   vaultRequireKeys(env);
   const candidateId = decodePath(match[1]);
@@ -146,9 +203,13 @@ async function applydeskVaultRoute(request, env, url, user) {
     if (request.method === 'PUT') return vaultSave(request, env, user, candidateId);
     fail(405, 'Use GET or PUT for portal accounts.');
   }
-  if (match[3]) {
+  if (match[3] === 'reveal') {
     if (request.method !== 'POST') fail(405, 'Use POST to see a portal password.');
     return vaultReveal(env, user, candidateId, accountId);
+  }
+  if (match[3] === 'attention') {
+    if (request.method !== 'POST') fail(405, 'Use POST to mark an account.');
+    return vaultAttention(request, env, user, candidateId, accountId);
   }
   if (request.method !== 'DELETE') fail(405, 'Use DELETE to remove a portal account.');
   return vaultDelete(env, user, candidateId, accountId);

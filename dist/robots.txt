@@ -4,5 +4,6 @@ Disallow: /api/
 Disallow: /staff
 Disallow: /dashboard$
 Disallow: /dashboard.html
+Disallow: /collect-login
 
 Sitemap: https://gradharbour.com/sitemap.xml

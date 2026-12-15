@@ -97,3 +97,16 @@ body.staff-page .s-file-jobs td:nth-child(2) .gh-link-button { font-size: 13px; 
   body.staff-page .s-file-detail > td { padding: 8px; }
   body.staff-page .s-file-scroll { max-height: none; }
 }
+
+/* Connections (staff-file.js): one row per job account; the actions wrap under the row; forms are labelled boxes, one per line on phones.
+   A revealed password or a fresh collect link sits in a code box the person can select; both leave the page on reload. */
+body.staff-page .s-conn-row { align-items: center; }
+body.staff-page .s-conn-actions { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+body.staff-page .s-conn-form { flex: 1 0 100%; display: grid; grid-template-columns: minmax(0, 460px); gap: 8px; margin-top: 6px; }
+body.staff-page .s-conn-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+body.staff-page .s-conn-form input { min-height: 40px; }
+body.staff-page .s-conn-secret { font: 600 12.5px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; user-select: all; overflow-wrap: anywhere;
+  padding: 2px 6px; border-radius: 6px; background: var(--d-neutral-soft); }
+body.staff-page .s-conn-extra { list-style: none; padding: 6px 0 8px; border-bottom: 1px solid var(--d-line); }
+body.staff-page .s-conn-made { display: grid; gap: 4px; justify-items: start; }
+@media (max-width: 600px) { body.staff-page .s-conn-form { grid-template-columns: minmax(0, 1fr); } }
