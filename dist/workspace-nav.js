@@ -18,8 +18,11 @@ if (nav) {
     nav.classList.toggle('has-workspace-picker', visible);
     if (!visible) return;
 
-    const next = links.map((link) => [link.getAttribute('href'),
-      (link.querySelector('.s-tab-name') || link).textContent.trim()]);
+    // The tab's own words only: a count badge added inside the link is not part of its name.
+    const name = (link) => link.querySelector('.s-tab-name')?.textContent.trim()
+      || [...link.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join('').trim()
+      || link.textContent.trim();
+    const next = links.map((link) => [link.getAttribute('href'), name(link)]);
     if (JSON.stringify(next) !== JSON.stringify(entries)) {
       entries = next;
       picker.replaceChildren(...entries.map(([value, name]) => new Option(name, value)));
