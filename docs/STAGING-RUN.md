@@ -61,7 +61,7 @@ Pull requests 24 and 25 ran real-click tests in desktop Chrome, Android Chrome (
 
 ## Setting up staging
 
-This needs Deepak's written OK, because it creates new Cloudflare resources:
+This needs a founder's written OK (Akshay or Deepak), because it creates new Cloudflare resources:
 
 1. A second Worker (for example `gradharbour-staging`) with its own D1 database and R2 bucket, on its `workers.dev` address only.
 2. No cron trigger. Run the daily and weekly jobs by hand.
