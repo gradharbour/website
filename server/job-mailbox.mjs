@@ -166,7 +166,7 @@ async function jobMailboxRoute(request,env,url,user) {
       const profile = await jobGoogleJson(JOB_GMAIL_API+'profile',{headers:{authorization:'Bearer '+grant.access_token}});
       const address = cleanEmail(profile.emailAddress);
       if (!address || address === user.email || address === cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) ||
-        address === 'gradharbour@gmail.com' || isOwnerEmail(env, address) ||
+        address === COMPANY_EMAIL_DEFAULT || isOwnerEmail(env, address) ||
         (pilot && address!==pilot.mailbox)) throw new Error('Dedicated mailbox required');
       const encrypted = await jobEncrypt(env,user.id,address,grant.refresh_token);
       const at = now();

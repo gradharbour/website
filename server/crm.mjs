@@ -28,12 +28,15 @@ const CRM_ENQUIRY_FIELDS = `e.id, e.reply_email AS email, e.message, e.created_a
     FROM intro_calls c LEFT JOIN funnel_leads f ON f.id = ${FORM_BOOKING_FIT_CHECK} WHERE c.enquiry_id = e.id LIMIT 1) AS callJson`;
 
 // ---------- Owner settings (Operations > Settings) ----------
-const CRM_SETTING_KEYS = ['alerts', 'booking', 'tasks', 'channels', 'sheet', 'templates'];
+const CRM_SETTING_KEYS = ['alerts', 'booking', 'support', 'tasks', 'channels', 'sheet', 'templates'];
 const CRM_DEFAULTS = {
   // New form alerts go to these people (empty: the owners) from the company Gmail.
   alerts: { enabled: true, recipients: [], forms: Object.fromEntries([...CRM_FORMS.keys()].map((form) => [form, true])), suspect: true, dailyCap: 40 },
   // When people can book a call. These defaults are the booking hours the site always had.
   booking: { ...INTRO_CALL_DEFAULTS, calendar: true, reminders: true, busy: true },
+  // When a person answers messages (Irish time, one row per open day, 0 is Sunday; closed on Irish public holidays) and the
+  // reply promise on the site. They fill {support_hours} and {reply_time} in the knowledge library.
+  support: { hours: [1, 2, 3, 4, 5].map((day) => ({ day, start: '10:00', end: '18:00' })), replyTime: 'within two working days' },
   tasks: { assignMail: true },
   channels: { linkedin: '', facebook: '', instagram: '', youtube: '', x: '' },
   sheet: { enabled: false },
@@ -696,7 +699,7 @@ function crmSite(env) {
   } catch {
     // The live address is the default.
   }
-  return { origin, email: siteSettings(env).email || 'gradharbour@gmail.com' };
+  return { origin, email: siteSettings(env).email || COMPANY_EMAIL_DEFAULT };
 }
 
 // The bridge asks for work every few minutes. It reports Gmail's remaining daily sending quota, so emails stop before

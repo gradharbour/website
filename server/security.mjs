@@ -74,10 +74,10 @@ function securityHttpsRedirect(request, env, url) {
 }
 
 // RFC 9116: how to report a security problem. /security.txt moves to the standard address.
-function securitySecurityTxt(request, url) {
+function securitySecurityTxt(request, env, url) {
   if (url.pathname === '/security.txt') return new Response(null, { status: 301, headers: { Location: url.origin + SECURITY_TXT_PATH, 'Cache-Control': 'public, max-age=3600' } });
   if (request.method !== 'GET' && request.method !== 'HEAD') return securityText(405, 'Method not allowed', { Allow: 'GET, HEAD' });
-  const text = ['Contact: mailto:gradharbour@gmail.com', 'Contact: ' + url.origin + '/contact', 'Expires: ' + SECURITY_TXT_EXPIRES,
+  const text = ['Contact: mailto:' + crmSite(env).email, 'Contact: ' + url.origin + '/contact', 'Expires: ' + SECURITY_TXT_EXPIRES,
     'Preferred-Languages: en', 'Canonical: ' + url.origin + SECURITY_TXT_PATH, ''].join('\n');
   return new Response(request.method === 'HEAD' ? null : text, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=86400' } });
 }

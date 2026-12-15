@@ -3,15 +3,20 @@
 // Dates are Irish calendar dates, and access runs to the end of the expiry date. Removing access keeps the record, with
 // who removed it and when, so the customer and the team still see the history. Every change goes to the activity log.
 
-// The services on /services. A new service is a new line here; the table needs no migration.
-const SERVICE_ACCESS = new Map([
-  ['application-support', 'Application support'],
-  ['job-search', 'Job search'],
-  ['interview-prep', 'Interview preparation'],
-  ['cv-rewrite', 'CV Rewrite'],
-  ['linkedin', 'LinkedIn Profile Optimisation'],
-  ['career-launch', 'Career Launch Package'],
-]);
+// The one list of services. A new service is a new line here; the table needs no migration. onSale: shown on /services.
+// aliases: the keys that forms and stored rows use for the same service, such as 'cv' on the contact form.
+// server/check-knowledge-drift.mjs fails when another service list uses a key that is not here.
+const SERVICE_CATALOGUE = [
+  { id: 'application-support', name: 'Application support', onSale: true, aliases: [] },
+  { id: 'job-search', name: 'Job search', onSale: true, aliases: [] },
+  { id: 'interview-prep', name: 'Interview preparation', onSale: true, aliases: ['interview'] },
+  { id: 'cv-rewrite', name: 'CV Rewrite', onSale: true, aliases: ['cv'] },
+  { id: 'linkedin', name: 'LinkedIn Profile Optimisation', onSale: true, aliases: [] },
+  { id: 'career-launch', name: 'Career Launch Package', onSale: true, aliases: ['career-launch-package'] },
+];
+const SERVICE_ACCESS = new Map(SERVICE_CATALOGUE.map(({ id, name }) => [id, name]));
+const serviceIdFor = (key) => SERVICE_CATALOGUE.find((service) => service.id === key || service.aliases.includes(key))?.id || null;
+const serviceOnSale = (id) => SERVICE_CATALOGUE.some((service) => service.id === id && service.onSale);
 const ACCESS_VIEWS = new Set(['active', 'ending', 'expired', 'removed', 'all']);
 const ACCESS_ENDING_DAYS = 30;
 const ACCESS_MAX_DAYS = 3 * 366;

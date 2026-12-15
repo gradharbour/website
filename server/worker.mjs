@@ -83,8 +83,11 @@ async function api(request, env, url) {
   if (pathname === '/api/whatsapp/webhook') return whatsappWebhook(request, env, url);
   if (!['GET', 'HEAD'].includes(request.method)) checkOrigin(request);
   if (pathname === '/api/site-info' && request.method === 'GET') return json(await publicSiteInfo(env));
-  // Which GitHub commit this copy of the site was built from (server/build.mjs writes SITE_BUILD; docs/RELEASE.md).
-  if (pathname === '/api/version' && request.method === 'GET') return json(typeof SITE_BUILD === 'object' ? SITE_BUILD : { commit: null, dirty: null });
+  // Which GitHub commit this copy of the site was built from (server/build.mjs writes SITE_BUILD; docs/RELEASE.md),
+  // and the hash of its code-owned customer facts (facts.mjs).
+  if (pathname === '/api/version' && request.method === 'GET') {
+    return json({ ...(typeof SITE_BUILD === 'object' ? SITE_BUILD : { commit: null, dirty: null }), facts: await factsHash() });
+  }
   if (['/api/booking-mail/claim','/api/booking-mail/sent','/api/booking-mail/pilot-claim','/api/booking-mail/pilot-sent'].includes(pathname)) return bookingMailRoute(request,env,url);
   // The company Gmail bridge (docs/crm-bridge.gs) signs each call with GRADHARBOUR_BRIDGE_KEY.
   if (pathname.startsWith('/api/bridge/')) return crmBridgeRoute(request, env, url);
@@ -219,7 +222,7 @@ export function createWorker(assets) {
       if (insecure) return insecure;
       const moved = siteAddressRedirect(request, env, url);
       if (moved) return moved;
-      if (url.pathname === SECURITY_TXT_PATH || url.pathname === '/security.txt') return securitySecurityTxt(request, url);
+      if (url.pathname === SECURITY_TXT_PATH || url.pathname === '/security.txt') return securitySecurityTxt(request, env, url);
       const gate=await stageAccess(request,env,url);
       if (gate) return gate;
       if ([ACCOUNT_SIGN_IN,ACCOUNT_CALLBACK,ACCOUNT_SIGN_OUT,...ACCOUNT_EMAIL_ROUTES].includes(url.pathname)) {
