@@ -6,7 +6,7 @@ CAPTCHA, sends an email or presses the final Submit. Where a step is a person's,
 the reason id (`captcha`, `sign-in`, `account`, `code`, `unreadable`) and a team member does it.
 
 ## Before applying
-1. The role is Ready to apply: the customer's own approval (or a named team member's under the customer's standing OK)
+1. The role is Ready to apply: a named team member's approval
    is on record for the role and that exact CV.
 2. The CV is built, humanised, scored (ATS Hound 85 or more) and 2 pages or fewer.
 3. `status.csv` shows no earlier application at the same employer for a similar role (some employers limit repeat
