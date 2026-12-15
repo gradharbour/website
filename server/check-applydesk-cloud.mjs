@@ -147,6 +147,8 @@ await start('m1', person('stranger'), 403);
 await start('m1', desk, 409); // desk does not hold it
 assert.equal(log.length, 0);
 
+// The name falls back to the permission profile when the account profile has none (customers set up through the service).
+sql.prepare("UPDATE candidate_profiles SET name = '' WHERE candidate_id = 'c-a'").run();
 // Happy path: opens the job link in a fresh context, fills ordinary fields and the CV, stops on the review page, never submits.
 reset();
 const s1 = await start('m1');
@@ -157,12 +159,16 @@ assert.equal(ops('open')[0].idleMs, 2 * 60 * 60000, 'the provider\'s own idle li
 const fill1 = ops('fill')[0].input;
 assert.ok(fill1.fields.some((f) => f.key === 'phone' && f.value === '+353 85 000 0000'), 'ordinary fields come from the details checklist');
 assert.equal(fill1.cv.id, 'v-m1');
+const given = Object.fromEntries(fill1.fields.map((f) => [f.key, f.value]));
+assert.deepEqual([given['full-name'], given['first-name'], given['last-name'], given.email], ['Riya Test', 'Riya', 'Test', 'c-a@example.com'], 'name and email go to the form');
 assert.ok(!JSON.stringify(fill1).match(/password|passcode|code/i), 'no password or code is ever sent to the form');
 assert.equal(ops('submit').length, 0, 'no submit before approval');
 assert.equal(log.filter((entry) => entry.op === 'signIn').length, 0, 'software never signs in');
 assert.equal(emails.length >= 1 && whatsapps.length, 1);
 assert.equal(whatsapps[0].to, '353851234567', 'the owner\'s own number');
-assert.equal(whatsapps[0].text.body, 'Ready to submit: Riya Test – Acme');
+// With no account-profile name the phone alert says "A customer" (it never reads the permission profile).
+assert.equal(whatsapps[0].text.body, 'Ready to submit: A customer – Acme');
+sql.prepare("UPDATE candidate_profiles SET name = 'Riya Test' WHERE candidate_id = 'c-a'").run();
 assert.ok(emails.every((m) => !/\b\d{6,8}\b/.test(m.text)), 'no code in alerts');
 const dbSession = session('m1');
 assert.equal(dbSession.state, 'review');

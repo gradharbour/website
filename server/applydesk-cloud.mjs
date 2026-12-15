@@ -118,7 +118,7 @@ async function applydeskCloudInput(db, row) {
     .map((item) => ({ key: item.key, label: item.label, value: text(profile[APPLYDESK_PACK_ANSWERS[item.key]]) }));
   // Name and email come from the customer's own record: the same ones the team uses on any application.
   const person = await stmt(db, 'SELECT p.name, c.email FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?', row.candidate_id).first();
-  const name = String(person?.name || '').trim().replace(/\s+/g, ' ');
+  const name = String(person?.name || profile.name || '').trim().replace(/\s+/g, ' ');
   if (name) {
     const parts = name.split(' ');
     fields.unshift({ key: 'full-name', label: 'Full name', value: name });
