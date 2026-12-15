@@ -104,8 +104,10 @@ is a guide to the profile's strength, not a promise of views or offers.
 
 ## Hard limits
 - Never submit without a READY gate and the team member's yes on the final click.
-- Never use LinkedIn Easy Apply, Indeed Apply, or any job board's one-click or automated apply.
-- Never sign in to, or create, any account as the client; never use the client's personal email, LinkedIn or passwords.
+- Software never uses LinkedIn Easy Apply, Indeed Apply, Glassdoor apply or any job board's one-click or automated apply. Those roles
+  get route `job-board`: a team member signs in by hand to the customer's own job account, with the password from the audited vault reveal (Connections in Operations), and does every click. Changed by Deepak 15 Dec 2026 (no separate consent record).
+- Software never signs in, never creates an account and never types a password or a one-time code. Only a team member signs in,
+  by hand, to the customer's own job accounts. Never use a customer's personal email.
 - Never solve CAPTCHAs, enter one-time codes, or agree to declarations for the client.
 - Never send messages or emails as the client. Drafts only, the client sends.
 - Apply Desk sends no email at all: GradHarbour sends the weekly emails to clients.

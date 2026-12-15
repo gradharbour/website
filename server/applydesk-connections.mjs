@@ -13,11 +13,24 @@
 // is stored. It lasts 48 hours, works once and is for one customer and one site. /collect-login is no-store and noindex. The public routes
 // share the per-network form limit (limitPublicForm, 10 tries in 15 minutes, keyed with the vault key) and the edge form limit (security.mjs).
 // Agents and cloud runs read a customer's connections only by that customer's id (and email): no route lists another customer's rows.
+// The job boards' real domains, an explicit list (never "any short top-level domain"): a lookalike such as glassdoor.top, indeed.app or
+// linkedin.com.evil.com is an employer portal, is never a job board and is never offered the customer's account. Subdomains of a listed domain
+// count (ie.indeed.com, www.glassdoor.ie); a trailing dot or a user part in the link does not (the URL's hostname is matched as it is).
+const CONNECTION_BOARD_DOMAINS = {
+  linkedin: ['linkedin.com'],
+  indeed: ['indeed.com', 'indeed.ie', 'indeed.co.uk', 'indeed.ca', 'indeed.com.au', 'indeed.de', 'indeed.fr', 'indeed.nl', 'indeed.es', 'indeed.it',
+    'indeed.co.in', 'indeed.be', 'indeed.ch', 'indeed.at', 'indeed.pt', 'indeed.pl', 'indeed.se', 'indeed.jp', 'indeed.com.br', 'indeed.com.mx',
+    'indeed.com.sg', 'indeed.hk', 'indeed.co.nz', 'indeed.co.za', 'indeed.ae', 'indeed.lu'],
+  glassdoor: ['glassdoor.com', 'glassdoor.ie', 'glassdoor.co.uk', 'glassdoor.ca', 'glassdoor.com.au', 'glassdoor.de', 'glassdoor.fr', 'glassdoor.nl',
+    'glassdoor.co.in', 'glassdoor.com.hk', 'glassdoor.sg', 'glassdoor.be', 'glassdoor.at', 'glassdoor.ch', 'glassdoor.es', 'glassdoor.it',
+    'glassdoor.com.br', 'glassdoor.co.nz', 'glassdoor.com.mx'],
+};
+const connectionDomainMatch = (domains) => new RegExp('(?:^|\\.)(?:' + domains.map((domain) => domain.replace(/\./g, '\\.')).join('|') + ')$');
 const CONNECTION_SITES = [
   { key: 'job-email', label: 'Job email (Gmail)', host: null, match: null },
-  { key: 'linkedin', label: 'LinkedIn', host: 'linkedin.com', match: /(?:^|\.)linkedin\.com$/, board: true },
-  { key: 'indeed', label: 'Indeed', host: 'indeed.com', match: /(?:^|\.)indeed\.(?:com|[a-z]{2,3}|co\.[a-z]{2})$/, board: true },
-  { key: 'glassdoor', label: 'Glassdoor', host: 'glassdoor.com', match: /(?:^|\.)glassdoor\.(?:com|[a-z]{2,3}|co\.[a-z]{2}|com\.[a-z]{2})$/, board: true },
+  { key: 'linkedin', label: 'LinkedIn', host: 'linkedin.com', match: connectionDomainMatch(CONNECTION_BOARD_DOMAINS.linkedin), board: true },
+  { key: 'indeed', label: 'Indeed', host: 'indeed.com', match: connectionDomainMatch(CONNECTION_BOARD_DOMAINS.indeed), board: true },
+  { key: 'glassdoor', label: 'Glassdoor', host: 'glassdoor.com', match: connectionDomainMatch(CONNECTION_BOARD_DOMAINS.glassdoor), board: true },
   { key: 'irishjobs', label: 'IrishJobs', host: 'irishjobs.ie', match: /(?:^|\.)irishjobs\.ie$/ },
   { key: 'jobs-ie', label: 'Jobs.ie', host: 'jobs.ie', match: /(?:^|\.)jobs\.ie$/ },
 ];
@@ -105,8 +118,18 @@ const connectionAudit = (db, user, action, candidateId, details, at) => trackAct
   { candidateId, details, afterWrite: true });
 
 // A new collect link for one customer and one site. An open link for the same customer and site is cancelled in the same batch.
+// The address collect links are built on: GRADHARBOUR_ACCOUNT_ORIGIN only, never the request's host. https, or plain http for a local test copy.
+function connectionHome(env) {
+  let home = null;
+  try { home = new URL(String(env.GRADHARBOUR_ACCOUNT_ORIGIN || '')); } catch { home = null; }
+  const local = home && ['localhost', '127.0.0.1', '[::1]'].includes(home.hostname);
+  if (!home || !(home.protocol === 'https:' || (home.protocol === 'http:' && local))) fail(503, 'Collect links are not set up: the site address is missing.');
+  return home.origin;
+}
+
 async function connectionLinkMake(request, env, url, user, candidateId) {
   vaultRequireKeys(env);
+  const home = connectionHome(env);
   const db = env.DB;
   const data = await readJson(request, 1000);
   if (data.site === 'job-email') fail(422, 'The job email is connected with Google from the customer file, not with a link.');
@@ -123,8 +146,6 @@ async function connectionLinkMake(request, env, url, user, candidateId) {
     connectionAudit(db, user, 'Login collect link made for ' + connectionLabelOf({ site, host }), candidateId, { host, linkId: id }, at),
   ]);
   const row = await stmt(db, 'SELECT * FROM applydesk_collect_links WHERE id = ?', id).first();
-  // The site's own address (GRADHARBOUR_ACCOUNT_ORIGIN) when set, else the address this request came to.
-  const home = /^https?:\/\/[^/]+$/.test(env.GRADHARBOUR_ACCOUNT_ORIGIN || '') ? env.GRADHARBOUR_ACCOUNT_ORIGIN : url.origin;
   return json({ link: connectionLink(row), url: home + '/collect-login#' + token });
 }
 

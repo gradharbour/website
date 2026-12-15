@@ -455,7 +455,7 @@ Migrations `0033` and `0034` are not applied to the live database. Files absent 
 
 Open items for the founder, from the HANDOFF: set `GRADHARBOUR_PORTAL_VAULT_KEY`; create KV `APPLYDESK_CODES`; check MX records before turning on Email Routing; approve the public wording. Open questions listed there: employment agency licence, Google OAuth verification, Workers Paid plan ($5), billing terms, the job Gmail address, salary per role type. The branch waits for the final whole-branch review (it must re-check Tasks 18, 19, 20 and 7) and for the founder's OK to merge and deploy.
 
-One conflict in the repository text: `apply-desk/CLAUDE.md` and `apply-desk/README.md` say "never use LinkedIn Easy Apply, Indeed Apply" and never sign in to a customer's personal accounts. The spec, `apply-desk/AUTOPILOT.md` and the HANDOFF (changed 13 December) let a team member apply by hand in the customer's own account after the customer's consent `gradharbour-account-access-v1` and with the owner switch `accountAccessLive`. Software never does it. Which text governs an agent is unclear until `apply-desk/CLAUDE.md` is updated.
+Job-board rule (settled 15 December 2026; `apply-desk/CLAUDE.md`, `apply-desk/README.md` and `apply-desk/AUTOPILOT.md` agree): a team member signs in by hand to the customer's own job accounts with the audited vault reveal and applies by hand. Software never types passwords or codes, never signs in and never auto-applies. No consent record is checked.
 
 ## 11. Known gaps in this document
 

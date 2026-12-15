@@ -32,7 +32,7 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
 } };
 const KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
 const env = { DB, BUCKET: { put() {}, get() { return null; }, delete() {} }, MAIL: { async send() { return { messageId: 'm' }; } },
-  GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_PORTAL_VAULT_KEY: KEY };
+  GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_PORTAL_VAULT_KEY: KEY, GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example' };
 const origin = 'https://gradharbour.example';
 const person = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });
 const owner = person('owner');
@@ -99,6 +99,18 @@ const boardUrls = ['https://www.glassdoor.com/job-listing/x-JV_1.htm', 'https://
 for (const url of boardUrls) assert.equal((await queueItem(role('c-b', url, { route: 'https://apply.example.com/x' }))).route, 'job-board', url);
 for (const url of ['https://glassdoor.example.com/jobs/1', 'https://myglassdoor.com/jobs/2', 'https://careers.acme.example/glassdoor.com'])
   assert.notEqual((await queueItem(role('c-b', url))).route, 'job-board', url);
+// Only the real domains are job boards: an explicit list, not any short top-level domain. Lookalikes are employer portals.
+const realBoards = ['https://www.linkedin.com/jobs/view/9', 'https://ie.linkedin.com/jobs/view/9', 'https://www.indeed.com/viewjob?jk=1', 'https://ie.indeed.com/viewjob?jk=1',
+  'https://www.indeed.co.uk/viewjob?jk=1', 'https://www.indeed.ca/viewjob?jk=1', 'https://www.indeed.de/viewjob?jk=1', 'https://www.indeed.co.in/viewjob?jk=1',
+  'https://www.indeed.com.au/viewjob?jk=1', 'https://www.indeed.ie/viewjob?jk=1', 'https://www.glassdoor.fr/job-listing/1', 'https://www.glassdoor.nl/job-listing/1',
+  'https://www.glassdoor.de/job-listing/1', 'https://www.glassdoor.co.in/job-listing/1', 'https://www.glassdoor.com.hk/job-listing/1', 'https://www.glassdoor.sg/job-listing/1',
+  'https://www.glassdoor.be/job-listing/1', 'https://www.glassdoor.at/job-listing/1', 'https://www.glassdoor.ch/job-listing/1'];
+const lookalikes = ['https://glassdoor.top/job/1', 'https://jobs.glassdoor.xyz/job/1', 'https://x.glassdoor.biz/job/1', 'https://glassdoor.co.zz/job/1',
+  'https://indeed.top/viewjob', 'https://login.indeed.app/viewjob', 'https://indeed.co.zz/viewjob', 'https://www.linkedin.com.evil.com/jobs/1',
+  'https://linkedin.co/jobs/1', 'https://www.glassdoor.com./job/1', 'https://www.indeed.com./viewjob', 'https://www.linkedin.com@evil.example/jobs/1',
+  'https://indeed.com@indeed.top/viewjob'];
+for (const url of realBoards) assert.equal((await queueItem(role('c-b', url, { route: 'https://apply.example.com/x' }))).route, 'job-board', 'a real board: ' + url);
+for (const url of lookalikes) assert.notEqual((await queueItem(role('c-b', url))).route, 'job-board', 'a lookalike is not a board: ' + url);
 // The cloud session's route is the queue route, so a Glassdoor session is by hand: "Approve and submit" refuses a job-board session.
 sql.exec("UPDATE applydesk_queue SET state = 'closed' WHERE candidate_id = 'c-b'");
 
@@ -153,6 +165,26 @@ assert.deepEqual(Object.keys(rowOf(list, 'glassdoor')).sort(), ['accountId', 'at
   'lastUsedAt', 'loginEmail', 'receivedAt', 'site', 'status', 'updatedAt']);
 assert.ok(!JSON.stringify(list).includes(PW), 'no password in the list');
 assert.equal(sql.prepare("SELECT site FROM applydesk_portal_accounts WHERE host = 'glassdoor.com'").get().site, 'glassdoor');
+
+// The apply pack offers an account only on the real site: a lookalike job link (planted by a feed) gets no account.
+await save('c-a', { site: 'indeed', loginEmail: 'riya.own@mail.example', password: PW + '-indeed' });
+const packOf = async (url) => {
+  const id = role('c-a', url);
+  await call('/api/staff/apply-queue/' + id + '/take', { method: 'POST', headers: admin, data: {} });
+  return (await call('/api/staff/apply-queue/' + id + '/pack', { headers: admin })).pack.accounts.map((account) => account.host);
+};
+assert.deepEqual(await packOf('https://www.glassdoor.ie/job-listing/real'), ['glassdoor.com'], 'a real country domain gets the account');
+assert.deepEqual(await packOf('https://uk.indeed.com/viewjob?jk=9'), ['indeed.com']);
+for (const url of ['https://jobs.glassdoor.top/x', 'https://indeed.top/viewjob', 'https://www.linkedin.com.evil.com/jobs/1', 'https://www.glassdoor.com./job/1',
+  'https://www.linkedin.com@evil.example/jobs/1']) assert.deepEqual(await packOf(url), [], 'no account offered on a lookalike: ' + url);
+// An "Other portal" typed as a lookalike stays its own host; it is never turned into the real site.
+for (const host of ['indeed.top', 'glassdoor.xyz', 'linkedin.com.evil.com']) {
+  await save('c-a', { host, loginEmail: 'c-a.jobs@mail.example', password: PW });
+  assert.deepEqual({ ...sql.prepare('SELECT site, host FROM applydesk_portal_accounts WHERE candidate_id = ? AND host = ?').get('c-a', host) }, { site: 'other', host });
+  sql.prepare('DELETE FROM applydesk_portal_accounts WHERE candidate_id = ? AND host = ?').run('c-a', host);
+}
+await call('/api/staff/candidates/c-a/portal-accounts/' + rowOf(await connections('c-a'), 'indeed').accountId, { method: 'DELETE', headers: admin });
+sql.exec("UPDATE applydesk_queue SET state = 'closed' WHERE candidate_id = 'c-a'");
 
 // Reveal keeps its rule: owner or admin, or the holder of a live take on this customer; it records who and when; it counts as used.
 const glassId = rowOf(list, 'glassdoor').accountId;
@@ -287,6 +319,18 @@ sql.prepare("DELETE FROM service_deletion_requests WHERE candidate_id = 'c-b'").
 const client = '198.51.100.7';
 for (let i = 0; i < 10; i += 1) await call(CHECK, { method: 'POST', client, data: { token: 'y'.repeat(43) } }, 410);
 await call(CHECK, { method: 'POST', client, data: { token: 'y'.repeat(43) } }, 429);
+// The link is built only from the configured site address (GRADHARBOUR_ACCOUNT_ORIGIN), never from the request's host.
+for (const value of [undefined, '', 'not a url', 'ftp://gradharbour.example', 'http://gradharbour.example']) {
+  if (value === undefined) delete env.GRADHARBOUR_ACCOUNT_ORIGIN; else env.GRADHARBOUR_ACCOUNT_ORIGIN = value;
+  const before = sql.prepare('SELECT COUNT(*) AS n FROM applydesk_collect_links').get().n;
+  await links('c-a', { site: 'linkedin' }, admin, 503);
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applydesk_collect_links').get().n, before, 'no link is made without a site address: ' + value);
+}
+env.GRADHARBOUR_ACCOUNT_ORIGIN = 'https://gradharbour.example/';
+assert.match((await links('c-a', { site: 'linkedin' })).url, /^https:\/\/gradharbour\.example\/collect-login#/, 'a trailing slash is fine');
+env.GRADHARBOUR_ACCOUNT_ORIGIN = 'http://localhost:8942';
+assert.match((await links('c-a', { site: 'linkedin' })).url, /^http:\/\/localhost:8942\/collect-login#/, 'plain http only for a local test copy');
+env.GRADHARBOUR_ACCOUNT_ORIGIN = 'https://gradharbour.example';
 // Without the vault key the link routes are closed.
 delete env.GRADHARBOUR_PORTAL_VAULT_KEY;
 await call(CHECK, { method: 'POST', data: { token } }, 503);

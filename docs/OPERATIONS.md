@@ -156,7 +156,7 @@ A Claude Code cloud routine starts every 2 hours (`0 */2 * * *`) and follows `ap
 ### Open for the founder
 
 - Cloud apply on the job-board route (LinkedIn, Indeed or Glassdoor) pauses for sign-in; a person signs in inside the live view (ruling of 15 Dec 2026). Software never types a password.
-- `apply-desk/CLAUDE.md` says never use Easy Apply or Indeed Apply, while the spec and the handoff allow a team member to use them by hand with the customer's consent. This needs a decision on which text governs.
+- Settled 15 Dec 2026: the team signs in by hand to the customer's own job accounts with the audited vault reveal; software never types passwords or codes and never auto-applies. `apply-desk/CLAUDE.md` and `apply-desk/README.md` now say the same.
 
 ## Mail to support@gradharbour.com
 
