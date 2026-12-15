@@ -302,18 +302,12 @@ await call(ME_TICK, { method: 'POST', headers: person('c-riya'), data: { item: '
 assert.equal((await mine('c-riya')).complete, completeBefore, 'the forwarding item never blocks');
 assert.equal(item(await mine('c-riya'), 'linkedin-forwarded').status, 'missing');
 
-// ---------- 8. The team-decides item is done only once the customer has confirmed ----------
+// ---------- 8. The team always decides roles: no customer item, no standing OK to record or confirm ----------
 customer('c-team', { permission: true });
 await save('c-team');
-assert.equal(item(await mine('c-team'), 'team-decides'), undefined, 'hidden while teamDecidesLive is off');
-const settingsNow = await call(SETTINGS, { headers: owner });
-await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: true, parallel: 4, accountAccessLive: true, version: settingsNow.version } });
-await call(AUTOPILOT('c-team'), { method: 'PUT', headers: admin, data: { action: 'team-on', version: 0, channel: 'call', note: 'Agreed on the phone' } });
-list = await mine('c-team');
-assert.equal(item(list, 'team-decides').status, 'missing');
-assert.match(item(list, 'team-decides').why, /confirm/i);
-await call('/api/me/applydesk/confirm-team', { method: 'POST', headers: person('c-team'), data: {} });
-assert.equal(item(await mine('c-team'), 'team-decides').status, 'done');
+assert.equal(item(await mine('c-team'), 'team-decides'), undefined, 'no team-decides item for the customer');
+await call(AUTOPILOT('c-team'), { method: 'PUT', headers: admin, data: { action: 'team-on', version: 0, channel: 'call', note: 'Agreed on the phone' } }, 422);
+await call('/api/me/applydesk/confirm-team', { method: 'POST', headers: person('c-team'), data: {} }, 404);
 
 // ---------- 9. Staff form labels ----------
 const file = await call('/api/staff/candidates/c-riya/application-service', { headers: admin });

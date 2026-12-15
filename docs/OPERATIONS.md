@@ -103,9 +103,9 @@ The Apply Desk finds roles for a customer, builds a tailored CV for each and han
 
 **The Apply Desk button.** Operations > Customers > a customer > Apply Desk: Start Apply Desk or Pause Apply Desk, and the daily cap (1 to 20, default 12 tailored CVs a day). Owners and admins can use it. Start works only when the customer has a CV, the application service on with their consents, a live paid service that covers applying, and target roles and locations; if not, the card lists what is missing. Two people changing one customer at once: the second save is refused with "Someone else changed Apply Desk for this customer. Reload to see it."
 
-**Who decides a role.** By default the customer approves each role on their dashboard. The team may decide for a customer only with all three: the standing OK recorded on the card (how the customer agreed: form, email or call, with a note), the customer's own confirmation on their dashboard, and the owner switch `teamDecidesLive`. While that switch is off, recording the OK is refused with "The new public wording is not live yet." The owner turns it on only after the founder's written OK of the new public wording (Task 11).
+**Who decides a role.** The team always does: staff with Operations access approve or decline each role in Ready to decide. The customer never decides a role (their dashboard says our team is reviewing it), and no consent, customer confirmation or owner switch is needed for the team to decide. The customer's service, permission and right-to-work checks still apply, and the final submit still needs a named team member.
 
-**Owner settings** (owners change them, the team reads them): who gets the notifications (default the first site owner), `teamDecidesLive`, `accountAccessLive`, how many customers one cloud run works on at once (1 to 8, default 4), `cloudLive` and the owner's own WhatsApp number for phone alerts. Every one starts off or empty.
+**Owner settings** (owners change them, the team reads them): who gets the notifications (default the first site owner), `accountAccessLive`, how many customers one cloud run works on at once (1 to 8, default 4), `cloudLive` and the owner's own WhatsApp number for phone alerts. Every one starts off or empty.
 
 ### Apply queue
 
@@ -113,7 +113,7 @@ Operations > Apply queue (owners and admins). The red count on the tab is the ro
 
 | State | Means | Next states | Time limit |
 |---|---|---|---|
-| Ready to decide | A role found for the customer; the customer, or the team under the standing OK, approves or declines | Only Approve or Decline | Owner reminder at 24 h |
+| Ready to decide | A role found for the customer; the team approves or declines | Only Approve or Decline | Owner reminder at 24 h |
 | Ready to apply | Approved, CV built; a person applies | Needs a person, Applied, Closed | Owner reminder at 24 h |
 | Needs a person | A CAPTCHA, a sign-in, a new account, a sign-in code or an unreadable page (the reason shows on the row) | Waiting on customer, Applied, Closed | Owner reminder at 4 h if nobody holds it, again at 24 h |
 | Waiting on customer | The customer was asked for one thing on their dashboard | Needs a person, Closed | Customer reminder at 24 h; back to Needs a person at 72 h |
@@ -125,7 +125,7 @@ On a row:
 
 - **Take** (2 hours, one person at a time; an owner may act without taking). A take needs the posting checked as still open in the last 24 hours: tick "I saw the posting is still open" first. **Release** gives it back.
 - **Open portal** (the role's link, for the holder), **Mark needs a person** (choose the reason), **Ask the customer** (a note of up to 500 characters; never type a password or a code), **Mark applied** (the confirmation number, or tick that you saw the confirmation screen) and **Close** (asks first).
-- Ready to decide shows **Approve** and **Decline** when the team decides for that customer, and otherwise "The customer decides this role."
+- Ready to decide shows **Approve** and **Decline** on every card.
 - A row whose customer is paused, has no live service, withdrew, has expired permission, asked for deletion or has not confirmed shows the reason and no buttons. Only an owner can Close it.
 - Every move is checked again on the server and written to the activity log. The page only shows what you may do.
 

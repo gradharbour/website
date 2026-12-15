@@ -56,8 +56,7 @@ Goal: pass the keyword screen before anything is shown to the customer.
 
 ## 5. Decide
 Goal: the right person approves the exact CV.
-- The cloud run never approves. The customer approves on their dashboard, or a named team member approves under the
-  customer's standing OK (`gradharbour-team-decides-v1`). Without that consent the customer approves each job.
+- The cloud run never approves. A named team member approves on the Apply queue; the team always decides roles.
 - A cover letter that is wanted is part of what is approved.
 
 ## 6. Cover letter (only when the form has a letter field)

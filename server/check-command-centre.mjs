@@ -106,14 +106,14 @@ assert.equal(saved.application.followUpOn, tomorrow);
 await call('/api/staff/applications/a-b', { method: 'PATCH', data: edit, headers: owner }, 409);
 const after = (await call('/api/staff/overview', { headers: owner })).pipeline.find((item) => item.id === 'a-b');
 assert.equal(after.notes, 'Chased by phone');
-// Customer approvals stay scoped: Bob cannot decide Alice's pending role, Alice can.
+// The team decides roles: neither Bob nor Alice can approve or decline Alice's pending role themselves.
 match('m-p', 'alice', 'Pending Role');
 sql.prepare("UPDATE matches SET decision = 'pending', decided_at = NULL WHERE id = 'm-p'").run();
 const bobTry = await request('/api/matches/m-p/decision', { method: 'POST', data: { decision: 'declined' }, headers: bob });
-assert.ok([403, 404].includes(bobTry.status), 'other customer decision ' + bobTry.status);
+assert.ok([403, 404, 409].includes(bobTry.status), 'other customer decision ' + bobTry.status);
 assert.equal(sql.prepare("SELECT decision FROM matches WHERE id = 'm-p'").get().decision, 'pending');
-await call('/api/matches/m-p/decision', { method: 'POST', data: { decision: 'declined' }, headers: alice });
-assert.equal(sql.prepare("SELECT decision FROM matches WHERE id = 'm-p'").get().decision, 'declined');
+await call('/api/matches/m-p/decision', { method: 'POST', data: { decision: 'declined' }, headers: alice }, 409);
+assert.equal(sql.prepare("SELECT decision FROM matches WHERE id = 'm-p'").get().decision, 'pending');
 console.log('Passed founder overview: owner only (401 signed out, 403 customer and booking staff), totals, pipeline fields, bookings and weekly run; inline notes, snooze and status writes are owner only with stale-write protection; customer approvals stay scoped to the signed-in customer; customers still see only their own data.');
 
 // Combined calendar and reporting use local Irish day boundaries and the latest actual appointment.
