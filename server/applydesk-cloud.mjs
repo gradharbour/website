@@ -10,18 +10,21 @@
 // A sign-in, new account, one-time code or CAPTCHA anywhere on the page pauses the session: the role moves to Needs a person with the
 // reason, and the owner (or the team member who took it) gets a staff task, an email and a WhatsApp message to the owner's own number.
 // Alerts name the reason only: never a code or a password. Software never solves, skips or outsources a CAPTCHA.
-// LinkedIn Easy Apply and Indeed Apply (route job-board): the session only opens the page, signed in from the customer's own vault entry
-// (never another customer's); the person does every click. Each session has its own browser context (no shared cookies); sessions are
-// closed and wiped after each role and after 15 minutes idle (applydeskCloudSweep, on the 5-minute tick); only the confirmation
+// LinkedIn Easy Apply and Indeed Apply (route job-board, decided from the job link): the session only opens the page and pauses for a sign-in; the
+// person reveals the customer's own password with the audited vault reveal and signs in inside the live view, then does every click. Each session has its own browser context (no shared cookies); sessions are
+// closed and wiped after each role, after 15 minutes idle while software has it, and after 2 hours idle while a person has it (paused, manual,
+// review; applydeskCloudSweep, on the 5-minute tick); only the confirmation
 // screenshot is kept (file store applydesk-proof/<customer>/<role>). Off until an owner turns on cloudLive in the Apply Desk settings.
-// The browser provider is a small object (env.APPLYDESK_BROWSER; see docs/APPLYDESK-CLOUD.md for the methods): open, look, fill, signIn,
-// liveView, submit, close. Without one connected, start answers 503.
+// The browser provider is a small object (env.APPLYDESK_BROWSER; see docs/APPLYDESK-CLOUD.md for the methods): open, look, fill, liveView,
+// submit, close. Without one connected, start answers 503.
 const CLOUD_IDLE_MS = 15 * 60000;
+const CLOUD_HELD_IDLE_MS = 2 * 60 * 60000; // a person working in the live view (sign-in, by hand, review)
+const CLOUD_HELD_STATES = ['paused', 'manual', 'review'];
 const CLOUD_LIVE_STATES = "('opening', 'running', 'paused', 'review', 'manual', 'submitting')";
 const CLOUD_NOT_LIVE = 'Cloud applying is not switched on.';
 const CLOUD_NO_BROWSER = 'The cloud browser is not connected yet.';
 const CLOUD_STILL = 'The page still needs a person. Finish the step in the live view, then tap Done, continue.';
-const CLOUD_METHODS = ['open', 'look', 'fill', 'signIn', 'liveView', 'submit', 'close'];
+const CLOUD_METHODS = ['open', 'look', 'fill', 'liveView', 'submit', 'close'];
 const CLOUD_MANUAL_TEXT = 'apply by hand in the live view';
 // What on the page needs a person, from the flags the browser reports and the visible text. Order matters: a CAPTCHA first, then a code,
 // a new account (its form has a password box too), then a sign-in. A wrong guess only pauses a session, which is the safe side.
@@ -115,36 +118,18 @@ async function applydeskCloudInput(db, row) {
   return { fields, cv: match?.cvId && version ? { id: version.id, filename: version.filename, sha256: version.sha256 } : null, coverLetter: null };
 }
 
-// LinkedIn / Indeed: sign in from this customer's own vault entry for the board host (never another customer's), audited without the password.
-async function applydeskCloudVaultSignIn(env, db, browser, row, jobHost, at) {
-  const keys = vaultKeys(env);
-  if (!keys) return 'none';
-  const accounts = await all(stmt(db, 'SELECT * FROM applydesk_portal_accounts WHERE candidate_id = ? ORDER BY host', row.candidate_id));
-  const account = accounts.find((entry) => vaultBoard(entry.host) && (jobHost === entry.host || jobHost.endsWith('.' + entry.host)));
-  if (!account) return 'none';
-  let password;
-  try { password = await vaultDecrypt(keys, account); } catch { return 'failed'; }
-  const board = vaultBoard(account.host);
-  const name = (await cloudWho(db, row.match_id))?.customer;
-  const [touched] = await batch(db, [stmt(db, 'UPDATE applydesk_portal_accounts SET last_revealed_at = ? WHERE id = ? AND candidate_id = ?', at, account.id, row.candidate_id),
-    vaultAudit(db, applydeskSystem(), 'Signed in to ' + board + ' for ' + name, row.candidate_id, account.host, at)]);
-  if (!touched.meta?.changes) return 'failed';
-  try { await browser.signIn(row.provider_session_id, { email: account.login_email, password }); }
-  catch (error) { console.error('Apply Desk cloud sign-in failed:', error?.name || 'Error'); return 'failed'; }
-  return 'done';
-}
-
-// Runs the session from its current page: stops on a human check (paused), at the review page (review), or hands a job-board page to the person (manual).
-async function applydeskCloudDrive(env, db, browser, row, from) {
+// Runs the session from its current page: stops on a human check (paused), at the review page (review), or hands a job-board page to the person
+// (sign-in pause first, then manual). first: the session was just opened.
+async function applydeskCloudDrive(env, db, browser, row, from, first = false) {
   const at = now();
   const sessionId = row.provider_session_id;
   const stop = (page) => applydeskCloudCheck(page);
   if (row.route === 'job-board') {
-    const match = await stmt(db, 'SELECT url FROM matches WHERE id = ?', row.match_id).first();
-    // A vault entry that exists but could not sign in is a person's job: pause with the sign-in reason, never carry on silently.
-    if (await applydeskCloudVaultSignIn(env, db, browser, row, applydeskHostOf(match?.url), at) === 'failed') return applydeskCloudPause(env, db, row, from, 'sign-in', now());
     const reason = stop(await browser.look(sessionId));
     if (reason) return applydeskCloudPause(env, db, row, from, reason, at);
+    // A new browser context is never signed in: the first time, the person signs in inside the live view (software never types a password).
+    // After "Done, continue" the page is the person's to work by hand.
+    if (first) return applydeskCloudPause(env, db, row, from, 'sign-in', at);
     if (await cloudSet(db, row.id, from, 'manual', at, { reason: 'manual' })) await applydeskCloudAlert(env, db, row, 'needs', 'manual', at);
     return;
   }
@@ -193,7 +178,7 @@ async function applydeskCloudStart(env, user, matchId) {
   auditStaff(db, user, 'Apply Desk started a cloud session', found.candidate_id, at, true)]);
   if (!claimed[0].results?.length) fail(409, 'A cloud session is already open for this role.');
   let opened;
-  try { opened = await browser.open({ contextId, url: match.url, idleMs: CLOUD_IDLE_MS }); }
+  try { opened = await browser.open({ contextId, url: match.url, idleMs: CLOUD_HELD_IDLE_MS }); }
   catch (error) {
     console.error('Apply Desk cloud open failed:', error?.name || 'Error');
     await cloudSet(db, id, 'opening', 'failed', now(), { closedReason: 'could not open' });
@@ -204,7 +189,7 @@ async function applydeskCloudStart(env, user, matchId) {
     fail(409, 'This session changed. Reload.');
   }
   const row = await cloudOne(db, id);
-  try { await applydeskCloudDrive(env, db, browser, row, 'running'); }
+  try { await applydeskCloudDrive(env, db, browser, row, 'running', true); }
   catch (error) {
     console.error('Apply Desk cloud run failed:', error?.name || 'Error');
     await applydeskCloudPause(env, db, row, 'running', 'unreadable', now());
@@ -321,11 +306,14 @@ async function applydeskCloudView(env, user, matchId) {
   return json({ session: cloudView(live), liveUrl });
 }
 
-// The 5-minute tick: sessions untouched for 15 minutes are closed and wiped. Nothing is kept but a confirmation screenshot.
+// The 5-minute tick: sessions untouched for 15 minutes (2 hours while a person has them) are closed and wiped. Nothing is kept but a confirmation screenshot.
 async function applydeskCloudSweep(env, at = now(), { limit = 2 } = {}) {
   const db = env.DB;
   const cutoff = new Date(Date.parse(at) - CLOUD_IDLE_MS).toISOString();
-  const idle = await all(stmt(db, `SELECT * FROM applydesk_cloud_sessions WHERE state IN ${CLOUD_LIVE_STATES} AND last_activity_at <= ? ORDER BY last_activity_at LIMIT ?`, cutoff, limit));
+  const heldCutoff = new Date(Date.parse(at) - CLOUD_HELD_IDLE_MS).toISOString();
+  const held = CLOUD_HELD_STATES.map((name) => "'" + name + "'").join(', ');
+  const idle = await all(stmt(db, `SELECT * FROM applydesk_cloud_sessions WHERE state IN ${CLOUD_LIVE_STATES}
+    AND last_activity_at <= CASE WHEN state IN (${held}) THEN ?2 ELSE ?1 END ORDER BY last_activity_at LIMIT ?3`, cutoff, heldCutoff, limit));
   const browser = applydeskBrowser(env);
   for (const session of idle) {
     const failedSubmit = session.state === 'submitting';

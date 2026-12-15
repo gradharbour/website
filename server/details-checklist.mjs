@@ -55,7 +55,8 @@ async function detailsChecklist(db, candidateId) {
   answered('Contact', 'phone', 'Phone', text('phone'), true);
   answered('Contact', 'city', 'City or county', text('city'), true);
   add('Contact', 'job-email', 'Job email connected', mailbox && !mailbox.disconnected_at ? 'done' : 'missing', 'Connect a separate job-search Gmail in Profile.', false);
-  add('Contact', 'job-email-linkedin', 'Job email added to LinkedIn', ticked.has('job-email-linkedin') ? 'done' : 'missing', 'Our team ticks this after a test sign-in.', access);
+  // The LinkedIn and Indeed items and the team-decides item show only while their public wording is live (or the customer already gave it).
+  if (settings.accountAccessLive || access) add('Contact', 'job-email-linkedin', 'Job email added to LinkedIn', ticked.has('job-email-linkedin') ? 'done' : 'missing', 'Our team ticks this after a test sign-in.', access);
 
   answered('Right to work', 'visa-type', 'Visa or residence status', visaType, true);
   if (!SERVICE_VISA_NO_EXPIRY.includes(visaType)) {
@@ -99,8 +100,8 @@ async function detailsChecklist(db, candidateId) {
 
   answered('Links', 'linkedin', 'LinkedIn profile', text('linkedin'), false);
   answered('Links', 'portfolio', 'Portfolio or website', text('portfolio'), false);
-  add('Links', 'indeed-job-email', 'Indeed account on the job email', ticked.has('indeed-job-email') ? 'done' : 'missing', 'Tick this when your Indeed account uses your job email.', access);
-  add('Links', 'linkedin-forwarded', 'LinkedIn mail forwarded to the job email', ticked.has('linkedin-forwarded') ? 'done' : 'missing', 'Optional. Forward your LinkedIn mail to your job email.', false);
+  if (settings.accountAccessLive || access) add('Links', 'indeed-job-email', 'Indeed account on the job email', ticked.has('indeed-job-email') ? 'done' : 'missing', 'Tick this when your Indeed account uses your job email.', access);
+  if (settings.accountAccessLive || access) add('Links', 'linkedin-forwarded', 'LinkedIn mail forwarded to the job email', ticked.has('linkedin-forwarded') ? 'done' : 'missing', 'Optional. Forward your LinkedIn mail to your job email.', false);
 
   answered('Extras', 'relocate', 'Willing to relocate', text('relocate'), false);
   answered('Extras', 'driving-licence', 'Full driving licence', text('drivingLicence'), false);
@@ -115,7 +116,7 @@ async function detailsChecklist(db, candidateId) {
   // Hidden until the new public wording is live, unless the customer already gave it.
   if (settings.accountAccessLive || access) add('Consents', 'account-access', 'Team may sign in to my LinkedIn / Indeed to apply', access ? 'done' : 'missing', 'Optional. Tick it in Profile if you want us to use your own accounts.', false);
   const recorded = autopilot?.team_decides === 1 && Boolean(autopilot.team_consent_at);
-  add('Consents', 'team-decides', 'Team decides OK', recorded && autopilot.team_confirmed_at ? 'done' : 'missing',
+  if (settings.teamDecidesLive || recorded) add('Consents', 'team-decides', 'Team decides OK', recorded && autopilot.team_confirmed_at ? 'done' : 'missing',
     recorded ? 'Our team recorded your OK. Confirm it on your dashboard.' : 'Optional. Only if you want our team to approve roles for you.', false);
 
   const open = items.filter((entry) => entry.required && entry.status !== 'done').length;

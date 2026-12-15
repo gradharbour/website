@@ -258,6 +258,9 @@ async function applydeskSettingsView(env) {
   return json({ settings: await applydeskSettings(env.DB), version: row?.updatedAt ?? '', team: (await crmTeam(env)).map((person) => person.email) });
 }
 
+// The settings as the audit keeps them: the switches and numbers, and only whether the owner's WhatsApp number is set (never the number).
+const applydeskSettingsLog = (value) => ({ owner: value.owner, teamDecidesLive: value.teamDecidesLive, accountAccessLive: value.accountAccessLive, cloudLive: value.cloudLive, parallel: value.parallel, ownerWhatsapp: Boolean(value.ownerWhatsapp) });
+
 async function applydeskSettingsSave(request, env, user) {
   const data = await readJson(request, 2000);
   if (data.owner !== null && typeof data.owner !== 'string') fail(422, 'Choose a team member as the Apply Desk owner, or none.');
@@ -276,6 +279,7 @@ async function applydeskSettingsSave(request, env, user) {
     ownerWhatsapp = data.ownerWhatsapp === null || data.ownerWhatsapp === '' ? null : waClean(data.ownerWhatsapp);
     if (data.ownerWhatsapp !== null && data.ownerWhatsapp !== '' && !ownerWhatsapp) fail(422, 'Enter the WhatsApp number with its country code.');
   }
+  const before = await applydeskSettings(env.DB);
   const cloudLive = data.cloudLive ?? (await applydeskSettings(env.DB)).cloudLive;
   const value = { owner, teamDecidesLive: data.teamDecidesLive, accountAccessLive, parallel: data.parallel, cloudLive, ownerWhatsapp };
   const at = now();
@@ -283,7 +287,7 @@ async function applydeskSettingsSave(request, env, user) {
     stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('applydesk', ?1, ?2, ?3)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at
       WHERE ?4 IS NULL OR crm_settings.updated_at = ?4 RETURNING key`, JSON.stringify(value), user.email, at, data.version ?? null),
-    auditStaff(env.DB, user, 'Changed Apply Desk settings', 'applydesk', at, true),
+    trackActivity(env.DB, 'staff', user, 'Changed Apply Desk settings', 'applydesk', at, { afterWrite: true, details: { before: applydeskSettingsLog(before), after: applydeskSettingsLog(value) } }),
   ]);
   if (!saved.results?.length) fail(409, SETTINGS_STALE);
   return applydeskSettingsView(env);
@@ -327,14 +331,15 @@ async function applydeskTaker(db, staffEmail, candidateId) {
   return Boolean(await stmt(db, 'SELECT 1 AS yes FROM applydesk_queue WHERE candidate_id = ? AND taken_by = ? AND taken_at > ? LIMIT 1', candidateId, staffEmail, takeCutoff()).first());
 }
 
-const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(NULLIF(p.name, ''), c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, q.note,
+const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(NULLIF(p.name, ''), c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
     m.review_cv_id AS cvId, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = q.candidate_id
   LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
   WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`;
 
 function queueItem(row) {
-  const { stateAt, ...item } = row;
+  const { stateAt, jobUrl, ...item } = row;
+  if (applydeskIsBoard(item.route, jobUrl)) item.route = 'job-board';
   const dropped = row.state === 'closed' && /^Dropped: duplicate\./.test(row.note || '') ? 'duplicate' : null;
   return { ...item, dropped, postingOpen: Boolean(row.openCheckedAt && row.openCheckedAt > openCutoff()), waitedHours: Math.max(0, Math.round((Date.now() - Date.parse(stateAt)) / 360000) / 10) };
 }
@@ -370,7 +375,13 @@ const holds = (row) => Boolean(row.taken_by && row.taken_at > takeCutoff());
 const exempt = (user) => Boolean(user.isOwner || user.isAgent);
 
 // A queue row for a customer who is not being deleted (the list hides those too); null otherwise, so take, release and move answer 404.
-const queueRowLive = (db, matchId) => stmt(db, `SELECT q.* FROM applydesk_queue q WHERE q.match_id = ? AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`, matchId).first();
+// The row's route is job-board when the role's own link is on LinkedIn or Indeed, whatever an older row or a client stored (applydeskIsBoard).
+async function queueRowLive(db, matchId) {
+  const row = await stmt(db, `SELECT q.*, m.url AS job_url FROM applydesk_queue q LEFT JOIN matches m ON m.id = q.match_id WHERE q.match_id = ? AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`, matchId).first();
+  if (!row) return null;
+  const { job_url: jobUrl, ...rest } = row;
+  return applydeskIsBoard(rest.route, jobUrl) ? { ...rest, route: 'job-board' } : rest;
+}
 const NOT_DELETING = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = applydesk_queue.candidate_id)';
 
 async function applydeskTake(db, user, matchId) {
@@ -424,6 +435,7 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
   if (extra.note != null && (typeof extra.note !== 'string' || extra.note.length > 500)) fail(422, 'Keep the note to 500 characters.');
   const note = typeof extra.note === 'string' && extra.note.trim() ? extra.note.trim() : null;
   if (extra.customerNote != null && (typeof extra.customerNote !== 'string' || extra.customerNote.length > 500)) fail(422, 'Keep the note for the customer to 500 characters.');
+  if (typeof extra.customerNote === 'string' && applydeskLooksLikeCode(extra.customerNote)) fail(422, 'Do not put a sign-in code in the note for the customer: codes are never sent in emails.');
   if (extra.askCustomer && to !== 'waiting-customer') fail(422, 'Ask the customer only when moving a role to waiting on customer.');
   const row = await queueRowLive(db, matchId);
   // The eligibility gate comes first so the person sees the real reason. One exception: whoever holds the live take may still record

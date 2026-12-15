@@ -202,17 +202,17 @@ async function supportInbound(message, env) {
   const content = inboundBody(parsed);
   row.body = content.body;
   row.attachments = content.attachments;
-  if (loop) { await batch(env.DB, [store('accepted')]); return; }
-
   const text = (subject ? subject + '\n\n' : '') + row.body;
+  // A sign-in code is never kept, from any sender (matched or not, loop mail too): the mail is stored as rejected with no subject or body,
+  // no enquiry or thread is made, and it is not forwarded (applydeskLooksLikeCode).
+  if (applydeskLooksLikeCode(text)) { row.body = null; row.subject = null; row.attachments = 0; await batch(env.DB, [store('rejected')]); return; }
+  if (loop) { await batch(env.DB, [store('accepted')]); return; }
   // A sender who matches more than one customer (one's sign-in email, another's job mailbox) is never matched.
   const matches = inboundProven(parsed.headers, from)
     ? await all(stmt(env.DB, `SELECT id FROM candidates WHERE email = ? COLLATE NOCASE
         UNION SELECT candidate_id FROM job_mailboxes WHERE address = ? COLLATE NOCASE AND disconnected_at IS NULL`, from, from))
     : [];
   const customer = matches.length === 1 ? matches[0] : null;
-  // A sign-in code never goes into a thread: the mail is kept as rejected with no body, not forwarded (applydeskLooksLikeCode).
-  if (customer && applydeskLooksLikeCode(text)) { row.body = null; row.subject = null; row.attachments = 0; await batch(env.DB, [store('rejected')]); return; }
   const guard = messageId ? 'AND NOT EXISTS (SELECT 1 FROM inbound_mail WHERE message_id = ?)' : '';
   const guardArgs = messageId ? [messageId] : [];
   const id = crypto.randomUUID();

@@ -224,6 +224,9 @@ assert.equal(settings.settings.accountAccessLive, false);
 list = await mine('c-gate');
 assert.equal(list.accountAccess.live, false);
 assert.equal(item(list, 'account-access'), undefined, 'hidden while the wording is not live');
+// Final review I1: no wording about the team signing in or deciding shows while both switches are off.
+for (const key of ['job-email-linkedin', 'indeed-job-email', 'linkedin-forwarded', 'team-decides']) assert.equal(item(list, key), undefined, key + ' is hidden while its switch is off');
+assert.ok(!JSON.stringify(list.items).match(/sign in|sign-in|team decides|approve roles/i), 'no account-access or team-decides wording');
 assert.equal(msg(await call(ACCESS, { method: 'POST', headers: person('c-gate'), data: { allow: true } }, 409)), 'The new public wording is not live yet.');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'account-access:%'").get().n, 0);
 // A role on a job board is blocked for take and move without the consent, whether or not the wording is live.
@@ -247,6 +250,8 @@ await call(SETTINGS, { method: 'PUT', headers: admin, data: { owner: null, teamD
 const version = (await call(SETTINGS, { headers: owner })).version;
 settings = await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: 4, accountAccessLive: true, version } });
 assert.equal(settings.settings.accountAccessLive, true);
+{ const change = JSON.parse(sql.prepare("SELECT details FROM staff_activity WHERE action = 'Changed Apply Desk settings' ORDER BY id DESC LIMIT 1").get().details);
+  assert.deepEqual([change.before.accountAccessLive, change.after.accountAccessLive], [false, true], 'accountAccessLive before and after are audited'); }
 await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: 4, accountAccessLive: 'yes' } }, 422);
 list = await mine('c-gate');
 assert.deepEqual([list.accountAccess.live, list.accountAccess.granted], [true, false]);
@@ -299,7 +304,7 @@ assert.equal(item(await mine('c-riya'), 'linkedin-forwarded').status, 'missing')
 // ---------- 8. The team-decides item is done only once the customer has confirmed ----------
 customer('c-team', { permission: true });
 await save('c-team');
-assert.equal(item(await mine('c-team'), 'team-decides').status, 'missing');
+assert.equal(item(await mine('c-team'), 'team-decides'), undefined, 'hidden while teamDecidesLive is off');
 const settingsNow = await call(SETTINGS, { headers: owner });
 await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: true, parallel: 4, accountAccessLive: true, version: settingsNow.version } });
 await call(AUTOPILOT('c-team'), { method: 'PUT', headers: admin, data: { action: 'team-on', version: 0, channel: 'call', note: 'Agreed on the phone' } });

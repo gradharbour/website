@@ -204,7 +204,7 @@ stateDiagram-v2
   done --> closed
   failed --> closed
   review --> closed: close
-  paused --> closed: close or 15 minutes idle
+  paused --> closed: close or 2 hours idle (15 minutes while software has it)
 ```
 
 Routes (staff, need `ops`; the handler also checks that the caller holds the role or is an owner):
@@ -222,10 +222,10 @@ Rules:
 1. A hosted browser session opens the job link, fills ordinary fields from the details checklist, uploads the tailored CV and stops. It never types a password or a code into a company portal and never presses the final Submit.
 2. A sign-in, a new account, a one-time code or a CAPTCHA anywhere on the page pauses the session. The checks run in this order: CAPTCHA, code, new account, sign-in (`CLOUD_CHECKS`). A wrong guess only pauses a session, which is the safe side. The role moves to `needs-person` with the reason.
 3. The owner (or the person who took the role) gets a staff task, an email, and a WhatsApp message to the owner's own number (`ownerWhatsapp`). The alert names the reason only, never a code or a password. Software never solves, skips or outsources a CAPTCHA.
-4. For LinkedIn Easy Apply and Indeed Apply (route `job-board`) the code (`applydeskCloudDrive`) signs in from the customer's own vault entry (never another customer's) with `applydeskCloudVaultSignIn`, then checks the page for a human check and hands it to the person, who does every click (state `manual`). If the vault sign-in fails the session pauses with reason `sign-in`. This is the one place software uses a stored password. It sits against the rule in `apply-desk/AUTOPILOT.md` that nothing types a password or signs in, so whether it is allowed beyond consented job-board roles is unclear and needs a founder's decision before release.
+4. For LinkedIn Easy Apply and Indeed Apply (route `job-board`, decided on the server from the role's link by `applydeskIsBoard`) the code (`applydeskCloudDrive`) opens the page and pauses with reason `sign-in`. The person reveals the customer's own password with the audited vault reveal (needs the account-access consent) and signs in inside the live view, then taps Done, continue; the session goes to `manual` and the person does every click. Software never types a password (ruling of 15 Dec 2026).
 5. "Approve and submit" is done by the named holder or an owner, from a phone through the live view. It rechecks `cloudLive` and `GRADHARBOUR_SUBMISSIONS_ENABLED`. While submissions are off it answers 409.
-6. Each session has its own browser context (no shared cookies). A session is closed and wiped after each role and after 15 minutes idle (`applydeskCloudSweep`, on the 5-minute tick). Only the confirmation screenshot is kept, in R2 `applydesk-proof/<candidateId>/<matchId>-<sessionId>.png`.
-7. The provider object `APPLYDESK_BROWSER` must have the methods `open`, `look`, `fill`, `signIn`, `liveView`, `submit`, `close`. Which provider (Cloudflare Browser Rendering or Browserbase), its cost, and whether it supports a live view are unclear and listed as open questions in the HANDOFF.
+6. Each session has its own browser context (no shared cookies). A session is closed and wiped after each role and after 15 minutes idle while software has it, or 2 hours idle while a person has it (`applydeskCloudSweep`, on the 5-minute tick). Only the confirmation screenshot is kept, in R2 `applydesk-proof/<candidateId>/<matchId>-<sessionId>.png`.
+7. The provider object `APPLYDESK_BROWSER` must have the methods `open`, `look`, `fill`, `liveView`, `submit`, `close`. Which provider (Cloudflare Browser Rendering or Browserbase), its cost, and whether it supports a live view are unclear and listed as open questions in the HANDOFF.
 
 Human-handoff rules in one table (from `apply-desk/AUTOPILOT.md`, `applydesk-autopilot.mjs`, `applydesk-cloud.mjs`):
 
@@ -233,7 +233,7 @@ Human-handoff rules in one table (from `apply-desk/AUTOPILOT.md`, `applydesk-aut
 | --- | --- | --- |
 | CAPTCHA or human check | A team member | Stops and flags `captcha` |
 | Sign-in needed on a company portal | A team member (vault entry may be revealed, audited) | Stops and flags `sign-in` |
-| Sign-in on LinkedIn or Indeed (cloud, branch) | Software uses the customer's vault entry; a person does the rest | See (e) rule 4: unclear against the general rule |
+| Sign-in on LinkedIn or Indeed (cloud) | A person reveals the vault password (audited) and signs in in the live view | Pauses with `sign-in`; never types a password |
 | New account needed | A team member | Stops and flags `account` |
 | One-time code | The customer sends it (10-minute life), a team member enters it | Stops and flags `code`; never stores the code in D1 |
 | Page cannot be read | A team member | Flags `unreadable` |

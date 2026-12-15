@@ -12,6 +12,16 @@
 // The 5-minute tick deletes the rows of a customer whose paid service ended more than 30 days ago (applydeskVaultPurge).
 const VAULT_UNSET = 'The portal vault is not set up yet.';
 const VAULT_BOARDS = new Map([['linkedin.com', 'LinkedIn'], ['www.linkedin.com', 'LinkedIn'], ['indeed.com', 'Indeed'], ['ie.indeed.com', 'Indeed']]);
+// A LinkedIn or Indeed link, any country: linkedin.com and its subdomains, indeed.com and its subdomains, other indeed.<tld> hosts.
+// The server decides the job-board route from the role's own link (never from what a client sends); route 'job-board' is also kept.
+function applydeskIsBoard(...values) {
+  return values.some((value) => {
+    if (value === 'job-board') return true;
+    let host = '';
+    try { host = new URL(String(value)).hostname.toLowerCase(); } catch { return false; }
+    return /(?:^|\.)linkedin\.com$/.test(host) || /(?:^|\.)indeed\.(?:com|[a-z]{2,3}|co\.[a-z]{2})$/.test(host);
+  });
+}
 const VAULT_PURGE_DAYS = 30;
 const VAULT_PURGE_PER_TICK = 3;
 const vaultEncoder = new TextEncoder();
@@ -92,11 +102,11 @@ async function vaultReveal(env, user, candidateId, accountId) {
   if (role !== 'owner' && role !== 'admin' && !(role && await applydeskTaker(db, user.email, candidateId))) fail(403, 'Only an owner, an admin or the person working on this customer can see a portal password.');
   const row = await stmt(db, 'SELECT * FROM applydesk_portal_accounts WHERE id = ? AND candidate_id = ?', accountId, candidateId).first();
   if (!row) fail(404, 'No portal account has this ID.');
-  await applydeskRequireEligible(db, user, candidateId);
+  const board = vaultBoard(row.host);
+  // A LinkedIn or Indeed password is opened only with the customer's account-access consent.
+  await applydeskRequireEligible(db, user, candidateId, { route: board ? 'job-board' : null });
   const password = await vaultDecrypt(keys, row);
   const at = now();
-  const board = vaultBoard(row.host);
-  const name = board ? (await stmt(db, 'SELECT COALESCE(NULLIF((SELECT name FROM candidate_profiles WHERE candidate_id = c.id), \'\'), c.email) AS name FROM candidates c WHERE c.id = ?', candidateId).first())?.name : null;
   const queries = [];
   // An old-version row is sealed again with the current key in this request (only while it is still the row we read).
   if (row.key_version !== keys.current.version) {
@@ -104,7 +114,7 @@ async function vaultReveal(env, user, candidateId, accountId) {
       await vaultEncrypt(keys.current, row.id, candidateId, row.host, password), keys.current.version, row.id, row.secret_enc));
   }
   queries.push(stmt(db, 'UPDATE applydesk_portal_accounts SET last_revealed_at = ? WHERE id = ?', at, row.id),
-    vaultAudit(db, user, board ? 'Signed in to ' + board + ' for ' + name : 'Portal password viewed', candidateId, row.host, at));
+    vaultAudit(db, user, board ? board + ' password viewed' : 'Portal password viewed', candidateId, row.host, at));
   const results = await batch(db, queries);
   // The row was deleted (staff delete or the purge) after we read it: no audit row was written, so no password goes out.
   if (!results[queries.length - 2]?.meta?.changes) fail(404, 'No portal account has this ID.');

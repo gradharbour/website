@@ -229,7 +229,9 @@ async function agentQueueRow(db, agent, person, matchId, record, route, pendingO
 async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   const fit = agentFit(record.fit);
   if (record.needsPerson != null && !AGENT_NEEDS_PERSON.includes(record.needsPerson)) fail(422, 'Choose needsPerson: ' + AGENT_NEEDS_PERSON.join(', ') + '.');
-  const route = record.route == null ? '' : httpsUrl(record.route, 'Route');
+  const asked = record.route == null ? '' : record.route === 'job-board' ? 'job-board' : httpsUrl(record.route, 'Route');
+  // LinkedIn and Indeed roles are job-board roles, decided here from the job link (or the apply link); a client link cannot downgrade one.
+  const route = applydeskIsBoard(url, asked) ? 'job-board' : asked;
   const existing = await agentMatchId(db, person.candidateId, urlKey, cache);
   if (existing) {
     // The queue row may be missing if an earlier try stopped after the match was saved: make it now, for a job still waiting.

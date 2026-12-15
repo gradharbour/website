@@ -40,7 +40,7 @@ Who uses it:
 Hard rules that shape the design (from `AGENTS.md`, `docs/RELEASE.md`, `docs/SECURITY.md`):
 
 - Real submissions to employers are off: `GRADHARBOUR_SUBMISSIONS_ENABLED=false`.
-- Software never solves a CAPTCHA, never types a one-time code, never creates an account and never presses a final Submit unaided. A person does those steps. Passwords: the agents never type one. The cloud apply code on the branch signs in to LinkedIn or Indeed from the customer's own vault entry for the job-board route; whether that fits the rule is unclear (see WORKFLOWS (e)).
+- Software never solves a CAPTCHA, never types a one-time code, never creates an account and never presses a final Submit unaided. A person does those steps. Passwords: the agents never type one. The cloud apply session on a LinkedIn or Indeed role pauses for sign-in and a person signs in inside the live view (see WORKFLOWS (e)).
 - Public wording never says applications are automated, and prices stay off the site.
 
 ## 2. System diagram

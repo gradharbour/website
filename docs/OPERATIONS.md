@@ -135,7 +135,7 @@ On a row:
 - **Open live view** shows while the session is running, waiting, ready to submit or by hand. It opens the hosted browser in a new tab.
 - **Done, continue** after you finish a step in the live view (a sign-in, a code or a CAPTCHA). If the page still needs a person the server says so and the session stays paused.
 - **Approve and submit** only on Ready to submit. It asks you to confirm that you checked the filled page, is audited by name, and is refused while `GRADHARBOUR_SUBMISSIONS_ENABLED` is not `true` ("Employer submissions are disabled. Nothing was sent."). It is never offered for LinkedIn or Indeed roles: a person sends those by hand.
-- **Close** wipes the session. A session is also wiped after 15 minutes idle.
+- **Close** wipes the session. A session is also wiped after 15 minutes idle while software has it, or 2 hours idle while a person has it (paused, manual, review).
 
 ### Notifications
 
@@ -151,7 +151,7 @@ A Claude Code cloud routine starts every 2 hours (`0 */2 * * *`) and follows `ap
 
 ### Open for the founder
 
-- Cloud apply on the job-board route (LinkedIn or Indeed) signs in from the customer's own vault entry (`applydeskCloudVaultSignIn`), while `apply-desk/AUTOPILOT.md` says nothing types a password. This needs a decision before release.
+- Cloud apply on the job-board route (LinkedIn or Indeed) pauses for sign-in; a person signs in inside the live view (ruling of 15 Dec 2026). Software never types a password.
 - `apply-desk/CLAUDE.md` says never use Easy Apply or Indeed Apply, while the spec and the handoff allow a team member to use them by hand with the customer's consent. This needs a decision on which text governs.
 
 ## Mail to support@gradharbour.com

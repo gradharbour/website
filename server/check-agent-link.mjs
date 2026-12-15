@@ -865,6 +865,22 @@ const queueRow = (matchId) => sql.prepare('SELECT * FROM applydesk_queue WHERE m
   await sync([{ key: hex(309), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-2' }]);
   assert.equal(queueRow(plain.id), undefined);
   sql.prepare("UPDATE matches SET decision = 'pending' WHERE id = ?").run(plain.id);
+  // Final review C1: a LinkedIn or Indeed job is a job-board role, decided on the server from the job link. A client-sent link
+  // cannot downgrade it; 'job-board' is also accepted as a route value.
+  const boardUrls = ['https://www.linkedin.com/jobs/view/9001', 'https://ie.linkedin.com/jobs/view/9002', 'https://linkedin.com/jobs/view/9003',
+    'https://ie.indeed.com/viewjob?jk=9004', 'https://indeed.com/viewjob?jk=9005', 'https://uk.indeed.co.uk/viewjob?jk=9006'];
+  const boards = await sync(boardUrls.map((url, index) => ({ key: hex(2320 + index), kind: 'match', ...G, ...job, url, ...(index === 0 ? { route: 'https://apply.example.com/x' } : {}) })));
+  assert.deepEqual(boards.map((item) => item.state), boardUrls.map(() => 'created'), JSON.stringify(boards));
+  assert.deepEqual(boards.map((item) => queueRow(item.id).route), boardUrls.map(() => 'job-board'), 'board hosts become job-board, even with a client link');
+  const [plainBoard, notBoard] = await sync([{ key: hex(2330), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-9', route: 'job-board' },
+    { key: hex(2331), kind: 'match', ...G, ...job, url: 'https://notlinkedin.com/jobs/1' }]);
+  assert.equal(queueRow(plainBoard.id).route, 'job-board');
+  assert.equal(queueRow(notBoard.id).route, null, 'a host that only ends in the board name is not a board');
+  sql.prepare("DELETE FROM agent_records WHERE key >= ? AND key <= ?").run(hex(2320), hex(2331));
+  for (const item of [...boards, plainBoard, notBoard]) {
+    sql.prepare('DELETE FROM applydesk_queue WHERE match_id = ?').run(item.id);
+    sql.prepare('DELETE FROM matches WHERE id = ?').run(item.id);
+  }
 }
 
 // builtToday: tailored CVs the agents synced for that person today

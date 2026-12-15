@@ -58,6 +58,8 @@ const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().s
 // The application answers (Task 16) every customer needs before Start: phone, city, visa, notice, expected pay and education.
 const profile = JSON.stringify({ name: 'Riya Test', roles: 'Data Analyst', locations: 'Dublin', phone: '+353 85 000 0000', city: 'Dublin', visaType: 'eu-eea-uk',
   noticePeriod: '2-weeks', expectedPay: 42000, educationLevel: 'master', educationSubject: 'Data Analytics', educationSchool: 'University College Dublin', educationYear: 2026 });
+// Final review C1: a LinkedIn or Indeed role is a job-board role (from its link), so these customers have given the account-access consent.
+const consent = (id) => sql.prepare("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES (?, 'granted', ?)").run('account-access:' + id, at);
 function customer(id, { cv = true, mode = 'active', service = true, facts = true } = {}) {
   sql.prepare('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)').run(id, id + '@example.com', at);
   if (cv) sql.prepare('INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES (?, ?, ?, 10, ?)').run(id, 'cv-' + id, 'cv.pdf', at);
@@ -65,6 +67,7 @@ function customer(id, { cv = true, mode = 'active', service = true, facts = true
     .run(id, mode, cv ? 'cv-' + id : '', facts ? profile : JSON.stringify({ name: 'X', roles: '', locations: '' }), at);
   if (service) sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
     VALUES (?, ?, 'application-support', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)`).run('svc-' + id, id, day(-1), day(30), at, at);
+  consent(id);
   return `/api/staff/candidates/${id}/autopilot`;
 }
 const put = (path, data, headers = admin, status = 200) => call(path, { method: 'PUT', headers, data }, status);
@@ -800,6 +803,9 @@ await take(badNote);
 await move(badNote, 'needs-person', { reason: 'code' });
 await move(badNote, 'waiting-customer', { askCustomer: true, customerNote: 'x'.repeat(501) }, admin, 422);
 await move(badNote, 'waiting-customer', { askCustomer: true, customerNote: 5 }, admin, 422);
+// Final review (Task 5 minor): a code never goes into the customer's email text.
+await move(badNote, 'waiting-customer', { askCustomer: true, customerNote: 'Your verification code is 482913, please use it' }, admin, 422);
+assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(badNote).state, 'needs-person', 'a refused note moves nothing');
 
 // A reminder that keeps failing does not block the others: failed roles go last, and after 3 tries one is given up with one task.
 sql.exec('DELETE FROM applydesk_queue');
@@ -1818,6 +1824,22 @@ sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) 
 await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'c-erase' } });
 for (const key of eraseKeys) assert.equal(stateKey(key), null, key + ' removed');
 assert.notEqual(stateKey('details-tick:c-erase-other:x'), null, 'another customer\'s key stays');
+
+// Final review C1: the job-board route comes from the role's link on real data (the stored route is empty or a link), so take, the list, Applied
+// and the vault all need the account-access consent for a LinkedIn or Indeed role, with no 'job-board' value written by hand.
+customer('c-nobconsent');
+sql.prepare("DELETE FROM automation_state WHERE key = 'account-access:c-nobconsent'").run();
+const NO_ACCOUNT = 'The customer has not allowed the team to use their LinkedIn or Indeed account.';
+for (const [index, url] of ['https://www.linkedin.com/jobs/view/77', 'https://ie.indeed.com/viewjob?jk=77', 'https://uk.linkedin.com/jobs/view/78'].entries()) {
+  const boardRole = inState('ready-to-apply', { candidateId: 'c-nobconsent' });
+  sql.prepare('UPDATE matches SET url = ? WHERE id = ?').run(url, boardRole);
+  if (index === 1) sql.prepare("UPDATE applydesk_queue SET route = 'https://apply.example.com/x' WHERE match_id = ?").run(boardRole);
+  assert.equal(msg(await take(boardRole, admin, 409)), NO_ACCOUNT, url);
+  assert.equal((await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === boardRole).blocked, NO_ACCOUNT, url);
+  assert.equal((await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === boardRole).route, 'job-board');
+  sql.prepare("UPDATE applydesk_queue SET taken_by = 'akshay@example.com', taken_at = ? WHERE match_id = ?").run(new Date().toISOString(), boardRole);
+  assert.equal(msg(await move(boardRole, 'applied', {}, admin, 409)), NO_ACCOUNT, url);
+}
 
 // ---------- Task 19: watchdog, mailbox health, digests and honest numbers ----------
 const probe19 = new URL('../dist/server/_task19-probe.mjs', import.meta.url);

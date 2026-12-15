@@ -234,6 +234,18 @@ assert.equal(m.forwards.length, 0);
   assert.equal(row.subject, null, 'code in the subject is not stored');
   assert.ok(row.body === null && row.attachments === 0);
   assert.equal(m.forwards.length, 0);
+  // Final review I2: a code from a sender who matches no customer (or whose address is not proven) is never stored or forwarded either.
+  const enquiriesBefore = count('public_enquiries');
+  for (const [id, extra] of [['unmatched', { from: 'stranger@elsewhere.example' }], ['unproven', { from: 'customer@example.com', auth: 'mx.cloudflare.net; dmarc=none' }],
+    ['loop', { from: 'portal@elsewhere.example', headers: { 'auto-submitted': 'auto-generated' } }]]) {
+    m = await send(mail({ id: '<code-' + id + '@example.com>', subject: 'Re: your code', body: 'My verification code is 482913', ...extra }));
+    row = inbound("message_id = '<code-" + id + "@example.com>'")[0];
+    assert.equal(row.status, 'rejected', id);
+    assert.ok(row.body === null && row.subject === null && !row.support_message_id && !row.enquiry_id, id + ': no body kept');
+    assert.equal(m.forwards.length, 0, id + ': not forwarded');
+  }
+  assert.equal(count('public_enquiries'), enquiriesBefore, 'no enquiry is made from a code mail');
+  assert.ok(!JSON.stringify(rows('SELECT * FROM inbound_mail')).includes('482913') && !JSON.stringify(rows('SELECT * FROM public_enquiries')).includes('482913'), 'the code is nowhere in D1');
 }
 
 // a bad parse never throws and nothing breaks

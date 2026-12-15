@@ -95,20 +95,18 @@ let pageFlags = [];
 let pageText = 'Apply for Analyst. Name, phone, CV upload.';
 let atReview = true;
 let submitFails = false;
-let signInFails = false;
 let noScreenshot = false;
 const contexts = new Map();
 const browser = {
   async open({ contextId, url, idleMs }) { const id = 'ps-' + crypto.randomUUID().slice(0, 8); contexts.set(id, { contextId, cookies: contextId }); log.push({ op: 'open', contextId, url, idleMs, id }); return { sessionId: id }; },
   async look(sessionId) { log.push({ op: 'look', sessionId }); return { text: pageText, flags: pageFlags, atReview }; },
   async fill(sessionId, input) { log.push({ op: 'fill', sessionId, input }); return {}; },
-  async signIn(sessionId, input) { if (signInFails) throw new Error('sign-in refused'); log.push({ op: 'signIn', sessionId, input }); return {}; },
   async liveView(sessionId) { log.push({ op: 'live', sessionId }); return 'https://live.browser.example/view/' + sessionId; },
   async submit(sessionId) { log.push({ op: 'submit', sessionId }); if (submitFails) throw new Error('portal down'); return { screenshot: noScreenshot ? null : new Uint8Array([137, 80, 78, 71]) }; },
   async close(sessionId) { log.push({ op: 'close', sessionId }); contexts.delete(sessionId); },
 };
 const ops = (name) => log.filter((entry) => entry.op === name);
-const reset = () => { log.length = 0; emails.length = 0; whatsapps.length = 0; pageFlags = []; pageText = 'Apply for Analyst. Name, phone, CV upload.'; atReview = true; submitFails = false; signInFails = false; noScreenshot = false; };
+const reset = () => { log.length = 0; emails.length = 0; whatsapps.length = 0; pageFlags = []; pageText = 'Apply for Analyst. Name, phone, CV upload.'; atReview = true; submitFails = false; noScreenshot = false; };
 
 customer('c-a', 'Riya Test');
 customer('c-b', 'Sam Other');
@@ -131,6 +129,11 @@ await saveSettings({ cloudLive: true }, admin, 403);
 await saveSettings({ cloudLive: 'yes' }, owner, 422);
 await saveSettings({ ownerWhatsapp: 'not a number' }, owner, 422);
 await saveSettings({ cloudLive: true, ownerWhatsapp: '085 123 4567' });
+// Final review (Task 3 minor): who switched what on is provable: the audit row holds the before and after values.
+const settingsAudit = sql.prepare("SELECT details FROM staff_activity WHERE action = 'Changed Apply Desk settings' ORDER BY id DESC LIMIT 1").get();
+const settingsChange = JSON.parse(settingsAudit.details);
+assert.deepEqual([settingsChange.before.cloudLive, settingsChange.after.cloudLive], [false, true], 'cloudLive before and after');
+assert.deepEqual([settingsChange.before.ownerWhatsapp, settingsChange.after.ownerWhatsapp], [false, true], 'the number itself is not logged');
 assert.deepEqual([(await call('/api/staff/applydesk/settings', { headers: owner })).settings.cloudLive, (await call('/api/staff/applydesk/settings', { headers: owner })).settings.ownerWhatsapp], [true, '+353851234567']);
 assert.equal(msg(await start('m1', owner, 503)), 'The cloud browser is not connected yet.');
 env.APPLYDESK_BROWSER = browser;
@@ -149,13 +152,13 @@ const s1 = await start('m1');
 assert.equal(s1.session.state, 'review');
 assert.equal(ops('open').length, 1);
 assert.equal(ops('open')[0].url, 'https://careers.acme.example/jobs/1');
-assert.equal(ops('open')[0].idleMs, 15 * 60000);
+assert.equal(ops('open')[0].idleMs, 2 * 60 * 60000, 'the provider\'s own idle limit is the long one: a person works in the live view');
 const fill1 = ops('fill')[0].input;
 assert.ok(fill1.fields.some((f) => f.key === 'phone' && f.value === '+353 85 000 0000'), 'ordinary fields come from the details checklist');
 assert.equal(fill1.cv.id, 'v-m1');
 assert.ok(!JSON.stringify(fill1).match(/password|passcode|code/i), 'no password or code is ever sent to the form');
 assert.equal(ops('submit').length, 0, 'no submit before approval');
-assert.equal(ops('signIn').length, 0, 'company portals are never signed in by software');
+assert.equal(log.filter((entry) => entry.op === 'signIn').length, 0, 'software never signs in');
 assert.equal(emails.length >= 1 && whatsapps.length, 1);
 assert.equal(whatsapps[0].to, '353851234567', 'the owner\'s own number');
 assert.equal(whatsapps[0].text.body, 'Ready to submit: Riya Test – Acme');
@@ -248,34 +251,63 @@ assert.notEqual(queue('m20').state, 'applied');
 assert.equal(session('m20').state, 'failed');
 assert.equal(queue('m20').state, 'needs-person');
 
-// Each customer gets a separate browser context; one customer's vault entry never opens for another, and job boards are by hand.
-role('m30', 'c-a', 'LinkedIn Co', 'https://www.linkedin.com/jobs/view/1', { route: 'job-board' });
-role('m31', 'c-b', 'Other Co', 'https://www.linkedin.com/jobs/view/2', { route: 'job-board' });
+// Job boards (final review C1, C2): the route comes from the role's link, not from a stored value. The session pauses for sign-in; the
+// person signs in inside the live view (the vault reveal is theirs); software never signs in and never touches the vault.
+role('m30', 'c-a', 'LinkedIn Co', 'https://www.linkedin.com/jobs/view/1', { route: null });
+role('m31', 'c-b', 'Other Co', 'https://ie.indeed.com/viewjob?jk=2', { route: 'https://apply.example.com/x' });
 for (const c of ['c-a', 'c-b']) sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES (?, 'granted', ?)").run('account-access:' + c, at);
 await call('/api/staff/candidates/c-a/portal-accounts', { method: 'PUT', headers: owner, data: { host: 'linkedin.com', loginEmail: 'c-a.jobs@mail.example', password: PW } });
 reset(); pageText = 'Your feed'; atReview = false;
 const j1 = await start('m30');
-assert.equal(j1.session.state, 'manual');
-assert.equal(ops('signIn').length, 1);
-assert.deepEqual(ops('signIn')[0].input, { email: 'c-a.jobs@mail.example', password: PW }, 'the customer\'s own vault entry');
+assert.equal(j1.session.state, 'paused');
+assert.equal(j1.session.pauseReason, 'sign-in');
+assert.equal(session('m30').route, 'job-board', 'the session route is decided from the job link');
+assert.equal(queue('m30').state, 'needs-person');
+assert.equal(queue('m30').reason, 'sign-in');
+assert.equal(log.filter((entry) => entry.op === 'signIn').length, 0, 'no software sign-in');
+assert.equal(sql.prepare('SELECT last_revealed_at FROM applydesk_portal_accounts WHERE candidate_id = ?').get('c-a').last_revealed_at, null, 'software never opens the vault');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE '%password viewed%'").get().n, 0);
 assert.equal(ops('fill').length, 0, 'job boards: the person does every click');
+const j2 = await start('m31');
+assert.equal(j2.session.pauseReason, 'sign-in');
+assert.equal(session('m31').route, 'job-board', 'a client-sent apply link cannot make a board role an ordinary portal');
+// The person signs in in the live view, then taps Done, continue: the role is worked by hand from there.
+await proceed('m30');
+assert.equal(session('m30').state, 'manual');
+assert.equal(ops('fill').length, 0);
 await approve('m30', owner, 409);
+// Even a session found in review is never approvable for a job board.
+sql.prepare("UPDATE applydesk_cloud_sessions SET state = 'review' WHERE match_id = 'm30'").run();
+env.GRADHARBOUR_SUBMISSIONS_ENABLED = 'true';
+assert.match(msg(await approve('m30', owner, 409)), /sent by hand/);
+sql.prepare("UPDATE applydesk_cloud_sessions SET state = 'manual' WHERE match_id = 'm30'").run();
 assert.equal(ops('submit').length, 0);
-const j2 = await start('m31'); // c-b has no vault entry for linkedin: c-a's must not be used
-assert.equal(ops('signIn').length, 1, 'no second sign-in: another customer\'s vault entry is never opened');
-assert.equal(j2.session.state, 'manual');
+// No consent, no session.
+customer('c-e', 'Eve NoConsent');
+role('m32', 'c-e', 'Li Co', 'https://uk.linkedin.com/jobs/view/32', { route: null });
+assert.match(msg(await start('m32', owner, 409)), /LinkedIn or Indeed/);
+await call('/api/staff/apply-queue/m32/take', { method: 'POST', headers: owner, data: {} }, 409);
 assert.notEqual(session('m30').context_id, session('m31').context_id);
 assert.notEqual(session('m30').provider_session_id, session('m31').provider_session_id);
 assert.ok(!whatsapps.concat(emails).some((m) => JSON.stringify(m).includes(PW)));
 assert.ok(!JSON.stringify(sql.prepare('SELECT * FROM applydesk_cloud_sessions').all()).includes(PW));
 assert.ok(!JSON.stringify(sql.prepare('SELECT * FROM staff_activity').all()).includes(PW));
+// A provider without a signIn method is complete.
+assert.equal(typeof browser.signIn, 'undefined');
 
-// Idle: a session untouched for 15 minutes is closed and wiped by the 5-minute tick; nothing is kept.
+// Idle (final review I3): a running session untouched for 15 minutes is closed and wiped by the 5-minute tick; one a person holds (paused,
+// manual, review) is left alone for 2 hours, so sign-in and by-hand work in the live view is not wiped.
 reset();
 sql.prepare("UPDATE applydesk_cloud_sessions SET last_activity_at = ? WHERE match_id IN ('m30', 'm31')").run(new Date(Date.now() - 16 * 60000).toISOString());
-let ticking = null;
-await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil(promise) { ticking = promise; } });
-await ticking;
+const tick = async () => { let ticking = null; await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil(promise) { ticking = promise; } }); await ticking; };
+await tick();
+assert.deepEqual([session('m30').state, session('m31').state], ['manual', 'paused'], 'a person-held session survives 16 minutes');
+assert.equal(ops('close').length, 0);
+sql.prepare("UPDATE applydesk_cloud_sessions SET state = 'running' WHERE match_id = 'm31'").run();
+await tick();
+assert.equal(session('m31').closed_reason, 'idle', 'a session nobody is working on is closed after 15 minutes');
+sql.prepare("UPDATE applydesk_cloud_sessions SET last_activity_at = ? WHERE match_id = 'm30'").run(new Date(Date.now() - 3 * 3600000).toISOString());
+await tick();
 assert.equal(session('m30').state, 'closed');
 assert.equal(session('m30').closed_reason, 'idle');
 assert.equal(ops('close').length, 2);
@@ -321,12 +353,6 @@ assert.equal(session('m52').last_activity_at, stale, 'viewing does not refresh t
 role('m53', 'c-a', 'Iota', 'https://jobs.iota.example/apply');
 reset();
 await start('m53', person('stranger'), 403);
-// A vault sign-in that does not happen pauses the role instead of being ignored.
-role('m54', 'c-a', 'Kappa', 'https://www.linkedin.com/jobs/view/54', { route: 'job-board' });
-reset(); signInFails = true; pageText = 'Your feed'; atReview = false;
-const j54 = await start('m54');
-assert.equal(j54.session.state, 'paused');
-assert.equal(j54.session.pauseReason, 'sign-in');
 // Applied is recorded with the saved screenshot as proof; with no screenshot it is not recorded as applied.
 role('m55', 'c-a', 'Lambda', 'https://jobs.lambda.example/apply');
 reset(); await start('m55'); noScreenshot = true;
@@ -350,10 +376,15 @@ role('m60', 'c-d', 'Nu', 'https://jobs.nu.example/apply');
 reset(); await start('m60'); await approve('m60');
 const proof60 = session('m60').proof_key;
 assert.ok(proof60 && stored.has(proof60));
+// Final review I4: rows an older build wrote with the customer's name or email in the action text are cleaned on deletion too.
+for (const text of ['Signed in to LinkedIn for Dee Gone', 'Portal viewed for c-d@example.com']) {
+  sql.prepare("INSERT INTO staff_activity (actor_id, actor_email, action, subject_id, occurred_at, candidate_id) VALUES ('system', 'system', ?, 'c-d', ?, 'c-d')").run(text, at);
+}
 sql.prepare('INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, ?)').run('c-d', at);
 await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'c-d' } });
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_cloud_sessions WHERE candidate_id = 'c-d'").get().n, 0);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'c-d'").get().n, 0);
 assert.ok(!stored.has(proof60), 'the proof screenshot is deleted with the customer');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE '%c-d@example.com%' OR action LIKE '%Dee Gone%' OR details LIKE '%c-d@example.com%'").get().n, 0, 'no customer name or email is left in the audit text');
 
 console.log('apply desk cloud checks passed');
