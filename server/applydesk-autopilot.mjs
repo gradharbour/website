@@ -65,7 +65,6 @@ const BLOCK_DELETING = 'This customer asked for their data to be deleted.';
 const BLOCK_NOT_CONFIRMED = 'Waiting for the customer to confirm on their dashboard.';
 const BLOCK_NOT_LIVE = 'The new public wording is not live yet.';
 const BLOCK_NO_OK = 'This customer has not agreed to the team deciding roles for them.';
-const BLOCK_NO_ACCOUNT_ACCESS = 'The customer has not allowed the team to use their LinkedIn or Indeed account.';
 
 // The right-to-work date (profile_json.visaExpiry, an ISO date) is past when it is before today in Dublin. No date: not expired.
 function applydeskVisaExpired(profileJson) {
@@ -75,10 +74,11 @@ function applydeskVisaExpired(profileJson) {
   return /^\d{4}-\d{2}-\d{2}/.test(value) && value.slice(0, 10) < todayInDublin();
 }
 
-// May the team act for this customer now? { ok, reason }. team: true adds the standing OK rules for team decisions; route: the queue
-// row's route, 'job-board' also needs the customer's account-access consent. The reasons are the exact texts the routes return in
-// a 409, in this order: deletion, permission, service, right to work, paused, then the team and account-access rules.
-async function applydeskEligible(db, candidateId, { team = false, route = null } = {}) {
+// May the team act for this customer now? { ok, reason }. team: true adds the standing OK rules for team decisions. The reasons are the
+// exact texts the routes return in a 409, in this order: deletion, permission, service, right to work, paused, then the team rules.
+// A job-board role (LinkedIn, Indeed, Glassdoor) needs no extra consent: the founder removed the account-access gate on 15 Dec 2026
+// (spec 2026-12-15-apply-desk-connections-design.md); the team runs the customer's job accounts. Software still never applies there.
+async function applydeskEligible(db, candidateId, { team = false } = {}) {
   const [row, permission, services, deletion] = await Promise.all([
     stmt(db, 'SELECT running, started_at, team_decides, team_consent_at, team_confirmed_at FROM applydesk_autopilot WHERE candidate_id = ?', candidateId).first(),
     stmt(db, 'SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
@@ -96,8 +96,6 @@ async function applydeskEligible(db, candidateId, { team = false, route = null }
     if (!row.team_confirmed_at) return no(BLOCK_NOT_CONFIRMED);
     if (!(await applydeskSettings(db)).teamDecidesLive) return no(BLOCK_NOT_LIVE);
   }
-  // A role on a job board is worked in the customer's own LinkedIn or Indeed account: only with their consent (details-checklist.mjs).
-  if (route === 'job-board' && !(await accountAccessGranted(db, candidateId))) return no(BLOCK_NO_ACCOUNT_ACCESS);
   return { ok: true, reason: null };
 }
 
@@ -347,12 +345,10 @@ function queueItem(row) {
 // blocked: why the team cannot act on the item now (the same text a 409 would carry), or null; the page hides the buttons.
 async function queueBlocked(db, items) {
   const reasons = new Map(await Promise.all([...new Set(items.map((item) => item.candidateId))].map(async (id) => [id, (await applydeskEligible(db, id)).reason])));
-  const boards = new Map(await Promise.all([...new Set(items.filter((item) => item.route === 'job-board').map((item) => item.candidateId))]
-    .map(async (id) => [id, await accountAccessGranted(db, id)])));
   const teams = new Map(await Promise.all([...new Set(items.filter((item) => item.state === 'ready-to-decide').map((item) => item.candidateId))]
     .map(async (id) => [id, await candidateTeamDecides(db, id)])));
   return items.map((item) => ({ ...item, teamDecides: teams.get(item.candidateId) === true,
-    blocked: reasons.get(item.candidateId) ?? (item.route === 'job-board' && !boards.get(item.candidateId) ? BLOCK_NO_ACCOUNT_ACCESS : null) }));
+    blocked: reasons.get(item.candidateId) ?? null }));
 }
 
 async function applydeskQueueList(db, state) {
@@ -387,7 +383,7 @@ const NOT_DELETING = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHER
 async function applydeskTake(db, user, matchId) {
   const found = await queueRowLive(db, matchId);
   if (!found) fail(404, 'This role is not in the Apply queue.');
-  await applydeskRequireEligible(db, user, found.candidate_id, { route: found.route });
+  await applydeskRequireEligible(db, user, found.candidate_id);
   // The posting must have been seen open in the last 24 hours (by the last run or by a person); a holder taking again is not asked.
   if (!user.isAgent && !(found.taken_by === user.email && holds(found)) && found.state !== 'closed' && !(await applydeskPostingChecked(db, matchId))) fail(409, BLOCK_NOT_CHECKED);
   const at = now();
@@ -450,8 +446,6 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
       else if (to === 'closed' && user.isOwner) closedBlocked = gate.reason;
       else fail(409, gate.reason);
     }
-    // Recording a job-board role as applied needs the customer's consent; closing it or handing it back does not.
-    if (to === 'applied' && row.route === 'job-board' && !(await accountAccessGranted(db, row.candidate_id))) fail(409, BLOCK_NO_ACCOUNT_ACCESS);
   }
   moveRefusal(row, to, user);
   // Applied needs proof from a person: a confirmation number, or the confirmation screen ticked (the mail tick then looks for the portal's email).
@@ -519,7 +513,7 @@ function applydeskOpenStatements(db, candidateId, matchIds, by, at) {
 async function applydeskStillOpen(db, user, matchId) {
   const row = await queueRowLive(db, matchId);
   if (!row) fail(404, 'This role is not in the Apply queue.');
-  await applydeskRequireEligible(db, user, row.candidate_id, { route: row.route });
+  await applydeskRequireEligible(db, user, row.candidate_id);
   if (['applied', 'reply', 'closed'].includes(row.state)) fail(409, 'This role is already ' + QUEUE_LABELS[row.state] + '.');
   const at = now();
   await batch(db, [
@@ -560,7 +554,7 @@ const applydeskHostOf = (url) => { try { return new URL(url).hostname.toLowerCas
 async function applydeskPack(db, user, matchId) {
   const row = await queueRowLive(db, matchId);
   if (!row) fail(404, 'This role is not in the Apply queue.');
-  await applydeskRequireEligible(db, user, row.candidate_id, { route: row.route });
+  await applydeskRequireEligible(db, user, row.candidate_id);
   const holder = row.taken_by === user.email && holds(row);
   if (!holder && !user.isOwner) fail(409, holds(row) ? row.taken_by + ' is working on this role.' : 'Take this role first.');
   if (holder) {
@@ -591,7 +585,9 @@ async function applydeskPack(db, user, matchId) {
     answers, answersMissing: checklist.items.filter((item) => item.required && item.status !== 'done' && APPLYDESK_PACK_ANSWERS[item.key]).map((item) => item.label),
     // Terms the posting asks for that are not in the customer's confirmed facts: never claim them on the form.
     claims,
-    accounts: accounts.filter((account) => jobHost === account.host || jobHost.endsWith('.' + account.host)).map(vaultAccount),
+    // Only this customer's accounts, and only the one for this role's site (a Glassdoor role on glassdoor.ie gets the glassdoor.com account).
+    accounts: accounts.filter((account) => jobHost === account.host || jobHost.endsWith('.' + account.host)
+      || (connectionSiteOf(jobHost) !== 'other' && connectionSiteOf(jobHost) === connectionSiteOf(account.host))).map(vaultAccount),
     takenBy: holds(holderNow) ? holderNow.taken_by : null, takeExpiresAt: holds(holderNow) ? new Date(Date.parse(holderNow.taken_at) + TAKE_MS).toISOString() : null };
 }
 
