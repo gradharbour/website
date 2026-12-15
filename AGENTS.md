@@ -1,5 +1,9 @@
 # Rules for people and AI agents
 
+## Start here
+
+Before anything else, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA-MODEL.md](docs/DATA-MODEL.md) and [docs/WORKFLOWS.md](docs/WORKFLOWS.md). For Apply Desk, also read [the handoff](docs/superpowers/HANDOFF-apply-desk-autopilot.md) and [the testing guide](docs/superpowers/TESTING-GUIDE-apply-desk.md).
+
 These rules apply to everyone who changes this repository or the live GradHarbour site, including ChatGPT, Codex and Claude.
 
 ## Shared development handoff

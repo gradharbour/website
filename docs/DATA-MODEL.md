@@ -1,0 +1,283 @@
+# GradHarbour data model
+
+Every D1 table, with what it is for, who writes and reads it, whether it holds personal data and how it is removed. Part of the set [ARCHITECTURE.md](ARCHITECTURE.md), [DATA-MODEL.md](DATA-MODEL.md), [WORKFLOWS.md](WORKFLOWS.md). See also [DATA-STORAGE.md](DATA-STORAGE.md).
+
+Sources: the migrations `drizzle/0000` to `drizzle/0034` and a search of `server/*.mjs` for each table name. "Written by" and "read by" name the module (file `server/<name>.mjs`) that has an `INSERT`, `UPDATE` or `DELETE` (write) or a `FROM` or `JOIN` (read) on the table. A module list ending in "and others" is shortened. Column lists show the key columns, not every column. `agent_records` and `agent_records_extra` are written with a table name built in code, so the search shows no writer; their writer is `agents.mjs`.
+
+State: 80 tables. Migrations `0033` (`inbound_mail`) and `0034` (`applydesk_cloud_sessions`) are on the branch `apply-desk-autopilot-design` and not applied to the live database. All other tables are live (migration `0032` applied with PR 46).
+
+Rules for changing the schema (AGENTS.md): migrations only add, an applied migration is never edited, and nobody runs SQL on the live database without a founder's written OK.
+
+Legend for the personal data column: Yes means the table holds data about an identifiable person. No means none. Mixed means some rows or columns do.
+
+## 1. Entity relationships
+
+The main chain, from a customer to what they see:
+
+```mermaid
+erDiagram
+  candidates ||--o| candidate_profiles : has
+  candidates ||--o{ candidate_cvs : uploads
+  candidates ||--o| application_permissions : consents
+  candidates ||--o{ customer_services : buys
+  candidates ||--o| applydesk_autopilot : switch
+  candidates ||--o{ matches : receives
+  matches ||--o{ match_decision_events : decided
+  matches ||--o| applications : becomes
+  matches ||--o| applydesk_queue : queued
+  matches ||--o{ applydesk_cloud_sessions : cloud
+  applications ||--o{ application_status_events : history
+  applications ||--o{ application_updates : replies
+  matches ||--o{ application_cv_versions : tailored_cv
+  candidates ||--o{ support_messages : writes
+  support_messages ||--o{ support_replies : answered
+  candidates ||--o{ applydesk_portal_accounts : vault
+  candidates ||--o{ delegated_work : engine_work
+  delegated_work ||--o{ job_mail_events : mail
+  candidates {
+    text id PK
+    text email UK
+  }
+  matches {
+    text id PK
+    text candidate_id FK
+    text decision
+  }
+  applications {
+    text id PK
+    text match_id FK
+    text status
+  }
+  applydesk_queue {
+    text match_id PK
+    text candidate_id FK
+    text state
+  }
+```
+
+The links are by `candidate_id` and `match_id` columns. Foreign keys are declared in migrations only in some places (for example `ON DELETE CASCADE` on `support_replies`, `customer_services`, `customer_setups`, `automation_runs`, `intro_calls.candidate_id`, `job_mail_events`, `wa_messages`). Elsewhere the deletion code removes rows explicitly (section 14).
+
+In short: a customer (`candidates`) has a profile, CVs and consents. Agents or staff add `matches` (a role found for them). The customer or, under the standing OK, a named team member approves or declines it (`match_decision_events`). An approved match goes through the Apply queue (`applydesk_queue`) and becomes an `applications` row when applied. `application_status_events` keeps the status history. `application_updates` keeps replies and follow-ups. `application_cv_versions` holds the tailored CV for the match.
+
+## 2. Identity and customer record
+
+| Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
+| --- | --- | --- | --- | --- | --- | --- |
+| `candidates` | One row per customer account | `id`, `email` (unique, case-insensitive since `0018`), `created_at` | `common` (ensureCandidate), `customer-setup`, `application-admin` (delete) | Almost every module | Yes | Deleted last in the account deletion |
+| `candidate_profiles` | Name, location, education, target roles, skills, preferences | `candidate_id`, `name`, `location`, `target_roles`, `skills` | `candidates` | `candidates`, `customer-file`, `customer-services`, `applydesk-*`, `staff`, `workflow` and others | Yes | Account deletion |
+| `candidate_cvs` | Metadata of the customer's current CV PDF (file in R2) | `candidate_id`, `id`, `filename`, `bytes` | `cvs` | `cvs`, `agents`, `application-jobs`, `customer-file` and others | Yes | Replaced on upload (old file queued in `cv_cleanup`); account deletion removes the row and queues the file |
+| `cv_cleanup` | Old CV files whose R2 delete is pending | `id`, `candidate_id`, `ready` | `cvs`, `application-jobs` | `cvs`, `workflow`, `application-admin` | Low (ids only) | Row deleted after the file is removed. Staff can retry with `POST /api/staff/cv-cleanup`. |
+| `candidate_search_preferences` | Role family, seniority, pay floor, keywords, weekly goal; later columns add permission type and end date (`0015`, self-declared) | `candidate_id`, `role_family`, `keywords`, `weekly_goal` | `search-preferences` | `agents`, `customer-services`, `workflow`, `search-preferences` | Yes | Account deletion |
+| `candidate_links` | The customer's LinkedIn address | `candidate_id`, `linkedin_url` | `customer-links` | `customer-links`, `customer-services` | Yes | Account deletion |
+| `application_permissions` | The customer's application service consent: mode and revision | `candidate_id`, `mode`, `revision`, `cv_id`, `profile_json` | `application-service`, `customer-setup` | `agents`, `application-jobs`, `applydesk-*`, `customer-services`, `staff` and others | Yes | Account deletion. Withdrawal sets mode `withdrawn` first. |
+| `application_permission_events` | History of consent changes | `candidate_id`, `revision`, `mode`, `occurred_at` | `application-service`, `customer-setup` | `customer-file`, `application-admin` | Yes | Account deletion |
+| `onboarding_drafts` | The customer's saved application form and chosen CV | `candidate_id`, `cv_id`, `profile_json` | `application-service`, `customer-setup` | `application-service`, `customer-setup`, `staff`, `customer-file` | Yes | Account deletion |
+| `customer_setups` | Log of what staff did on the customer's behalf (create, upload CV, turn service on) | `candidate_id`, `revision`, `action`, `channel`, `staff_email` | `customer-setup` | `customer-setup` | Yes | `ON DELETE CASCADE` from `candidates` |
+| `customer_services` | Paid services a customer holds, with dates; removal keeps history | `candidate_id`, `service`, `purchased_on`, `expires_on`, `removed_at` | `service-access` (owner) | `service-access`, `agents`, `applydesk-vault`, `workflow` and others | Yes | `ON DELETE CASCADE`; also in the deletion list |
+| `service_deliverables` | CV and LinkedIn deliverables and their status | `candidate_id`, `service`, `status`, `file_url` | `customer-services` | `customer-services`, `customer-file`, `crm-export`, `workflow` | Yes | Account deletion |
+| `early_access_signups` | Early-access list (email and consent version) | `email`, `consent_version` | `public` | `application-admin`, `customer-file` | Yes | Removed by email in account deletion; otherwise unclear (no cron cleanup found) |
+
+## 3. Matches, applications and customer messages
+
+| Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
+| --- | --- | --- | --- | --- | --- | --- |
+| `matches` | A role found for a customer | `id`, `candidate_id`, `company`, `role`, `url`, `decision`, `decided_at`, `review_cv_id` | `agents`, `staff`, `candidates`, `application-jobs`, `cvs`, `application-admin` | `candidates`, `agents`, `applydesk-*`, `customer-file`, `tracking`, `workflow` and others | Yes | Account deletion |
+| `match_decision_events` | One row per approve or decline | `match_id`, `candidate_id`, `decision`, `occurred_at` | `application-admin` (decision) | `candidates`, `application-admin` | Yes | Account deletion |
+| `application_cv_versions` | Tailored CV per match (file in R2); `ats_score` and `ats_missing_json` hold the keyword match | `id`, `candidate_id`, `match_id`, `filename`, `bytes` | `cvs`, `application-jobs`, `application-admin` | `agents`, `applydesk-*`, `customer-services`, `staff` and others | Yes | Account deletion queues the file for R2 removal |
+| `applications` | A job application the team made or recorded | `id`, `match_id`, `status`, `notes`, `evidence_url`; later columns include `first_interview_at` | `agents`, `staff`, `application-jobs`, `job-messages`, `application-admin` | `agents`, `applydesk-autopilot`, `customer-*`, `tracking`, `workflow` and others | Yes | Account deletion |
+| `application_status_events` | Status history of an application | `application_id`, `status`, `occurred_at` | `application-admin` | `tracking`, `customer-services`, `workflow` | Yes | Account deletion |
+| `application_updates` | Replies and follow-ups on an application (sender, subject, time, source) | `application_id`, `candidate_id`, `source`, `category`, `sender`, `subject`, `record_key` | `customer-links`, `application-admin` | `agents`, `applydesk-autopilot`, `customer-links`, `job-updates`, `workflow` and others | Yes | Account deletion |
+| `support_messages` | Customer's dashboard messages to the team, with the team's reply | `id`, `candidate_id`, `message`, `reply`, `replied_at` | `candidates`, `staff`, `support-inbox`, `details-checklist`, `applydesk-autopilot` | `staff`, `crm`, `support-history`, `customer-file`, `workflow` | Yes | Account deletion |
+| `support_replies` | Thread of replies to a support message | `message_id`, `reply`, `actor_email` | `staff`, `candidates`, `details-checklist`, `applydesk-autopilot`, `application-admin` | `staff`, `customer-file`, `support-history` | Yes | `ON DELETE CASCADE` from `support_messages`; also in deletion |
+| `inbound_mail` | Mail received at `support@` (branch, `0033`) | `message_id`, `from_address`, `subject`, `body`, `candidate_id`, `status` | `public`, `support-inbox` | `public`, `support-inbox` | Yes | Mail with no customer (`candidate_id` empty) is deleted after 90 days by the daily cron. A customer's mail goes with account deletion. |
+
+## 4. Sign-in
+
+| Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
+| --- | --- | --- | --- | --- | --- | --- |
+| `account_login_attempts` | Google sign-in state: hash of state, PKCE verifier, nonce, destination | `state_hash`, `verifier`, `nonce`, `destination`, `expires_at` | `account-auth` | `account-auth` | No | Deleted when used or expired (10 minutes) |
+| `account_sessions` | Signed-in sessions; only a SHA-256 hash of the cookie token | `token_hash`, `account_id`, `email`, `name`, `expires_at` | `account-auth`, `account-email`, `application-admin` | same, `customer-file` | Yes | 12-hour life; deleted at sign-out and expiry; account deletion |
+| `account_email_codes` | Pending email sign-in codes (hash, tries) | `token_hash`, `email`, `code_hash`, `tries`, `expires_at` | `account-email`, `application-admin` | `account-email`, `customer-file` | Yes | Deleted when used; codes older than a day deleted; account deletion |
+| `account_passwords` | Password hash (PBKDF2, sealed with `GRADHARBOUR_PASSWORD_KEY`) | `email`, `name`, `password_hash` | `account-email`, `application-admin` | `account-email`, `customer-file` | Yes | Account deletion |
+| `account_password_failures` | Wrong-password counter; five in a row pauses sign-in | `email`, `failures`, `paused_until` | `account-email`, `application-admin` | `account-email`, `customer-file` | Yes | Old rows deleted daily by `account-email`; account deletion |
+
+## 5. Staff, tasks and audit
+
+| Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
+| --- | --- | --- | --- | --- | --- | --- |
+| `booking_access` | Team access list: email, role (`admin`, `bookings`), enabled | `email`, `role` (added `0017`), `enabled` | `staff` (owner only) | `staff`, `crm`, `pilot-operations` | Yes (staff) | Disabled or removed by an owner. The owner emails are not stored here. They come from `GRADHARBOUR_OWNER_EMAIL`. |
+| `staff_activity` | Audit log: who did what, when, with a tracking id; later columns add `candidate_id`, `details` | `actor_id`, `actor_email`, `action`, `subject_id`, `occurred_at` | `common` (trackActivity), `staff`, `customer-file`, `application-admin` | `staff`, `customer-file`, `automation-api`, `common` | Yes | Kept. On account deletion the customer's identity is replaced by `deleted-account` and `details` and `candidate_id` are cleared. |
+| `staff_projects` | Task projects | `id`, `name`, `owner_email`, `status`, `due_on` | `crm-tasks` | `crm-tasks`, `crm-export` | Staff email | Deleted by an owner (`delete` permission) |
+| `staff_tasks` | Team tasks, including those the autopilot creates | `id`, `project_id`, `title`, `status`, `assignee_email`, `contact_email`, `enquiry_id`, `checklist` | `crm-tasks`, `automations`, `automation-api`, `applydesk-autopilot`, `crm-records` | `crm-tasks`, `crm`, `customer-file`, `funnel`, `applydesk-autopilot` | Mixed | Not removed by account deletion (task text may name a customer). Whether staff clean these up is unclear. |
+| `staff_task_comments` | Comments on tasks | `task_id`, `author_email`, `body` | `crm-tasks` | `crm-tasks` | Staff email | `ON DELETE CASCADE` from `staff_tasks` |
+
+## 6. Public funnel and CRM
+
+| Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
+| --- | --- | --- | --- | --- | --- | --- |
+| `public_enquiries` | Website messages and bookings by email | `id`, `reply_email`, `message`; later columns add status, spam and enquiry kind (`0003`) | `public`, `funnel`, `funnel-growth`, `crm`, `crm-records`, `customer-services`, `staff`, `support-inbox` | `crm`, `staff`, `public`, `mail`, `workflow` and others | Yes | Deleted after 90 days by the daily cron (`publicCleanup`). Not in account deletion; the customer's own are in the export. |
+| `booking_mail` | Mail queue for `booking-mail.gs` (older path) | `enquiry_id`, `kind`, `lease_id`, `sent_at` | `mail` | `mail`, `crm`, `crm-booking`, `staff`, `workflow` | Indirect | `ON DELETE CASCADE` from `public_enquiries` |
+| `funnel_leads` | Fit check and CV check leads | `id`, `name`, `email`, `phone`, `country`, `visa_type`, `permission_end`, `target_role`, `score`, `consent_version`, `marketing_opt_in`, `status`; later columns for CV check (`source`, `cv_score`) | `funnel`, `funnel-growth`, `public`, `crm-booking`, `crm-records`, `customer-setup` | `funnel`, `crm`, `customer-file`, `form-details` and others | Yes | Deleted 12 months after last update unless the person became a customer (`status='converted'`). Not in account deletion. |
+| `intro_calls` | Free intro calls and customer 1-on-1 sessions | `id`, `lead_id`, `name`, `email`, `starts_at`, `status`, `kind`, `candidate_id` (since `0015`) | `funnel`, `funnel-growth`, `crm`, `crm-booking`, `crm-records`, `customer-services`, `public` | `funnel`, `crm`, `crm-booking`, `customer-file`, `mail` and others | Yes | Past calls with no customer are deleted after 12 months unless the lead is converted or recently active. Customer sessions are removed with the account (`ON DELETE CASCADE`). |
+| `funnel_events` | Anonymous step counts per day | `day`, `event`, `total` | `funnel-growth` | `funnel-growth` | No | Kept (counts only) |
+| `signup_rate_limits` | Public form rate limit windows | `bucket`, `window`, `attempts` | `public` | `public` | Indirect (hashed bucket) | Rows before the current 15-minute window deleted by the daily cron |
+| `crm_settings` | Key and JSON value settings | `key`, `value`, `updated_by` | `crm`, `crm-records`, `applydesk-autopilot`, `whatsapp`, `workflow` | same, `crm-booking` | Staff and number settings | Keys found in code: `applydesk`, `bridge`, `calendar_busy`, `records_sync`, `website`, `whatsapp`, `workflow_canvas`. Other keys may exist (unclear). |
+| `crm_jobs` | Queue of outgoing company mail and calendar jobs for the bridge | `kind`, `topic`, `ref_id`, `recipient`, `dedupe`, `lease_until`, `done_at` | `crm` | `crm`, `automations`, `workflow` | Yes (recipient) | Done jobs deleted after 30 days |
+| `crm_daily_counts` | Daily counters (sent mail and similar) | `day`, `name`, `total` | `crm` | `staff` | No | Kept |
+| `mail_held_counts` | Daily count of mail held back | `day`, `name`, `total` | `crm` | `staff`, `workflow` | No | Kept |
+| `crm_people` | Contacts: people (leads, recruiters, customers' links) | `id`, `email`, names, `company_id`, `lifecycle`, `consent`, `do_not_contact`, `candidate_id`, `merged_into`, `import_id` | `crm-records`, `application-admin` | `crm-records`, `application-admin` | Yes | Account deletion removes the customer's person row and anything merged into it |
+| `crm_companies` | Contacts: companies | `id`, `name`, `domain`, `owner_email`, `merged_into` | `crm-records` | `crm-records` | Low | Kept |
+| `crm_deals` | Contacts: deals | `id`, `stage`, `amount_cents`, `person_id`, `company_id` | `crm-records` | `crm-records` | Mixed | Kept; unclear for a deleted customer's deal (the person link is not cascaded) |
+| `crm_activities` | Contacts: timeline entries | `kind`, `person_id`, `company_id`, `deal_id`, `body`, `external_ref` | `crm-records`, `application-admin` | `crm-records`, `application-admin` | Yes | Account deletion removes the customer's activities |
+| `crm_imports` | Import batches (can be undone) | `id`, `source`, `file_name`, rows counts, `undone_at` | `crm-records` | `crm-records` | Low | Kept |
+| `crm_lists` | Saved filters | `name`, `object`, `filter` | `crm-records` | `crm-records` | No | Kept |
+| `crm_suppressions` | Hash of an email that must not be added again | `email_hash`, `reason` | `crm-records`, `application-admin` | `crm-records` | Hash only | Kept on purpose, so an erased person is not re-imported |
+
+## 7. Application engine (older path) and pilot
+
+These are the tables of the original application service (`application-service.mjs`, `application-jobs.mjs`, `docs/APPLICATION-SERVICE.md`). Real submissions are off.
+
+| Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
+| --- | --- | --- | --- | --- | --- | --- |
+| `delegated_work` | One unit of engine work per vacancy: states `matched`, `checking`, `submitted`, `skipped`, `action`, `declined`, `emailed` | `id`, `candidate_id`, `vacancy_key`, `vacancy_json`, `state`, `reason`, `cv_id`, `confirmation`, `action_url` | `application-jobs`, `job-messages`, `job-updates` | `agents`, `application-*`, `customer-services`, `job-*`, `pilot-*` | Yes | Account deletion (refused while a row is `checking` or the run lease is held) |
+| `service_mail` | Queue of customer emails (weekly update, welcome, service emails, pilot notices) | `id`, `candidate_id`, `kind`, `work_id`, `next_at`, `sent_at`, `payload_json` | `application-jobs`, `application-service`, `customer-links`, `customer-setup`, `job-mailbox`, `job-messages`, `job-updates`, `pilot-notices`, `service-access` | `application-*`, `applydesk-autopilot`, `customer-*`, `job-updates`, `pilot-*` | Yes | Account deletion |
+| `service_control` | Engine switches and run state | `key`, `value` | `application-jobs`, `job-updates`, `pilot-notices` | `application-*`, `automations`, `job-updates`, `pilot-*`, `workflow` | No | Keys seen: `lease`, `last_run`, `previous_run`, `integration:<name>`, `pilot:source-incident` |
+| `service_deletion_requests` | Customer asked for deletion | `candidate_id`, `requested_at` | `application-admin` | many (blocks work for that customer) | Yes | Removed in the deletion |
+| `service_file_deletions` | R2 files waiting to be deleted after an account deletion | `file_id`, `requested_at` | `application-admin` | `application-admin` | Low | Row removed after the file is. An owner retries with `retryFiles`. |
+| `job_mailboxes` | Customer's connected Gmail: address and sealed refresh token | `candidate_id`, `address`, `encrypted_token`, `connected_at`, `disconnected_at` | `job-mailbox` | `job-mailbox`, `applydesk-autopilot`, `support-inbox`, `customer-file`, `pilot-operations` | Yes (token sealed with `GRADHARBOUR_JOB_MAILBOX_KEY`) | Revoked at Google on deletion, then row removed |
+| `job_mailbox_states` | OAuth state for connecting the mailbox | `state_hash`, `candidate_id`, `verifier` | `job-mailbox` | `job-mailbox` | No | Deleted when used or after 15 minutes |
+| `job_mail_events` | Classified replies read from the mailbox | `work_id`, `provider_id`, `category`, `received_at`, `subject` | `job-messages` | `job-messages`, `job-updates`, `application-service`, `customer-services`, `pilot-operations`, `workflow` | Yes | `ON DELETE CASCADE` from `delegated_work` |
+| `job_feedback` | Customer's thumbs on a role | `work_id`, `candidate_id`, `value` | `job-updates` | `application-*` | Yes | Account deletion |
+| `availability_replies` | Pilot: interview availability replies | `work_id`, `candidate_id`, `availability`, `status` | `pilot-availability` | `pilot-availability`, `application-admin` | Yes | Account deletion |
+| `vacancy_send_claims` | Stops sending twice for the same vacancy | `candidate_id`, `identity_key`, `work_id` | `application-jobs` | `application-jobs`, `pilot-identity` | Low | `ON DELETE CASCADE` from `delegated_work` |
+| `recruiter_message_claims` | Stops handling one recruiter message twice | `candidate_id`, `message_id`, `work_id` | `job-messages` | `job-messages` | Low | `ON DELETE CASCADE` from `delegated_work` |
+| `pilot_notice_deliveries` | Pilot: delivery records for notices | `mail_id`, `recipient`, `subject`, `sent_at` | `pilot-notices` | `pilot-notices` | Yes | `ON DELETE CASCADE` from `service_mail` |
+
+## 8. Agent link
+
+| Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
+| --- | --- | --- | --- | --- | --- | --- |
+| `agent_keys` | One row per agent key; only the SHA-256 is stored | `name`, `key_hash`, `created_by`, `revoked_at`, `last_seen_at` | `agents` | `agents` | No | Revoked, not deleted |
+| `agent_leases` | A lease per customer and stage (`find`, `tailor`, `apply`, `track`; 60 to 3600 seconds) | `candidate_id`, `stage`, `agent`, `expires_at` | `agents` | `agents`, `customer-file` | No | Released by the agent or expires; deleted with the key's agent; account deletion |
+| `agent_records` | Idempotency of synced records (32-hex key per record) | `key`, `candidate_id`, `kind`, `agent`, `result_id` | `agents` (dynamic table name) | `agents`, `customer-file` | Low | Account deletion |
+| `agent_records_extra` | Same, for the record kinds added in `0023` | same | `agents` (dynamic) | `agents` | Low | Account deletion |
+
+## 9. Apply Desk autopilot
+
+| Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
+| --- | --- | --- | --- | --- | --- | --- |
+| `applydesk_autopilot` | Per-customer switch: running, daily cap (default 8, range 1 to 20), team-decides consent fields, version | `candidate_id`, `running`, `daily_cap`, `team_decides`, `team_consent_at`, `team_confirmed_at`, `version` | `applydesk-autopilot` | `agents`, `applydesk-autopilot`, `details-checklist` | Yes | Account deletion |
+| `applydesk_queue` | The Apply queue: one row per role in a state | `match_id`, `candidate_id`, `state`, `reason`, `route`, `decided_by`, `taken_by`, `taken_at`, `task_id`, `state_at` | `applydesk-autopilot`, `agents`, `candidates` | `applydesk-autopilot`, `applydesk-cloud`, `automations` | Yes | Account deletion |
+| `applydesk_runs` | One summary row per agent run for a customer (found, dropped, built, average ATS, errors) | `candidate_id`, `agent`, `found`, `built`, `avg_ats`, `errors_json` | `agents` | `applydesk-autopilot` | Low (counts and short reasons) | Account deletion |
+| `applydesk_portal_accounts` | Vault: portal sign-in the customer gave the team. Password sealed with AES-GCM. | `candidate_id`, `host`, `login_email`, `secret_enc`, `key_version`, `last_revealed_at` | `applydesk-vault`, `applydesk-cloud` | `applydesk-vault`, `applydesk-autopilot`, `applydesk-cloud` | Yes (sensitive) | Staff can delete a row (audited). Reveal is audited. Account deletion removes all. |
+| `applydesk_cloud_sessions` | Cloud apply sessions (branch, `0034`): state `opening`, `running`, `paused`, `review`, `manual`, `submitting`, `done`, `closed`, `failed` | `match_id`, `candidate_id`, `route`, `provider_session_id`, `state`, `approved_by`, `proof_key`, `closed_reason` | `applydesk-cloud` | `applydesk-cloud`, `application-admin` | Yes | The proof screenshot is removed first, then the rows, on account deletion |
+
+## 10. Knowledge base, automations, WhatsApp
+
+| Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
+| --- | --- | --- | --- | --- | --- | --- |
+| `kb_entries` | Knowledge base answers used by the team and the WhatsApp bot | `id`, `kind`, `topic`, `title`, `answer`, `published`, `state`, `version` | `knowledge` | `knowledge`, `whatsapp`, `workflow` | No | Archive and rollback by an owner |
+| `kb_versions` | Version history of an entry | `entry_id`, `version`, `action`, `snapshot`, `actor` | `knowledge` | `knowledge`, `automations` | Staff email | Kept |
+| `kb_meta` | Knowledge base metadata | `key`, `value` | `knowledge` | `knowledge` | No | Kept |
+| `automation_rules` | Operations automations (event, filter, action) | `id`, `name`, `event`, `action`, `config`, `enabled`, `version` | `automations` | `automations` | Staff email | Deleted by an owner |
+| `automation_runs` | Queue and log of rule runs | `rule_id`, `event_id`, `event_json`, `candidate_id`, `status`, `attempts`, `next_at` | `automations` | `automations` | Mixed | Finished runs deleted after 90 days (`AUTOMATION_KEEP_DAYS`); `ON DELETE CASCADE` from `candidates`; account deletion |
+| `automation_keys` | Keys for `/api/automation/*` (hash only, `gau_`) | `name`, `key_hash`, `permissions`, `revoked_at` | `automation-api` | `automation-api` | No | Revoked |
+| `automation_state` | Key and value scratch store; see section 13 | `key`, `value`, `updated_at` | `automations`, `automation-api`, `applydesk-autopilot`, `details-checklist`, `application-admin` | same | Mixed (keys contain candidate ids) | Account deletion removes the per-customer keys listed in section 13 |
+| `wa_chats` | WhatsApp conversations (by WhatsApp id) | `wa_id`, `name`, `state`, `assigned_to`, `opted_out`, `version` | `whatsapp` | `whatsapp`, `automations` | Yes | Not touched by account deletion; no cleanup found (unclear) |
+| `wa_messages` | WhatsApp messages | `chat_id`, `wa_message_id`, `direction`, `author`, `body`, `status`, `kb_entry` | `whatsapp` | `whatsapp` | Yes | `ON DELETE CASCADE` from `wa_chats`; no age cleanup found (unclear) |
+
+## 11. Files in R2
+
+One bucket, binding `BUCKET`, name `gradharbour-uploads`. All objects are private and are served only through the Worker.
+
+| Key pattern | Holds | Written by | Removed by |
+| --- | --- | --- | --- |
+| `candidate-cvs/<cvId>` | A PDF: the customer's current CV, or a tailored CV (the id matches a row in `candidate_cvs` or `application_cv_versions`). PDF only, up to 5 MB. | `cvs.mjs`, `application-jobs.mjs` | `cvs.mjs` when replaced or deleted; `application-admin.mjs` through `service_file_deletions` on account deletion |
+| `applydesk-proof/<candidateId>/<matchId>-<sessionId>.png` | Proof screenshot of the filled form from a cloud session (branch) | `applydesk-cloud.mjs` | `application-admin.mjs` on account deletion (before the rows) |
+
+R2 objects are not backed up (`docs/RELEASE.md`).
+
+## 12. KV and cache
+
+| Name | Holds | Life |
+| --- | --- | --- |
+| KV `APPLYDESK_CODES`, key `applydesk-code:<matchId>` | The customer's one-time portal sign-in code for the team | 10 minutes (`expirationTtl`). Never written to D1. The KV namespace is not created yet. Without it the same key is kept in the Cache API (`caches.default`), also for 10 minutes. |
+
+## 13. `automation_state` key prefixes
+
+`automation_state(key, value, updated_at)` is a general scratch store. Each key below is a marker or cursor. Keys that hold a customer id are deleted by account deletion (the list in `application-admin.mjs`).
+
+Automations engine (`automations.mjs`, `automation-api.mjs`):
+
+| Key | Use |
+| --- | --- |
+| `cursor:<event type>` | Where the last event scan stopped |
+| `scan_next` | Which event type to read next |
+| `cleanup_day` | Day the old runs were last pruned |
+| `light:<stepId>` | Last status light (`step.light`) the Workflow view saw for each step, kept by `automations.mjs` |
+| `record:<keyId>:<recordKey>` | Idempotency for `/api/automation/*` records |
+
+Apply Desk (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
+
+| Key | Use | Removed on account deletion |
+| --- | --- | --- |
+| `details-tick:<candidateId>:<item>` | A ticked item of the details checklist | Yes |
+| `details-ask:<candidateId>:<Dublin date>` | Marker so the "open items" email goes once a day | Yes |
+| `account-access:<candidateId>` | The customer's consent `gradharbour-account-access-v1` | Yes |
+| `applydesk-open:<matchId>` | Team saw the posting still open (valid 24 hours) | Yes |
+| `applydesk-proof:<matchId>` | Proof of applying (confirmation number or screen seen) | Yes |
+| `applydesk-try:<matchId>:<state_at>` | Reminder attempt marker for one state change | No (key holds the match id, not the customer id). Cleared when the state moves. |
+| `applydesk-run-fail:<candidateId>` | Agent run failure marker for the watchdog | Yes |
+| `applydesk-mail:<candidateId>` | Mail tick state for the customer's mailbox | Yes |
+| `applydesk-mail-cursor:<candidateId>` | Mail tick cursor | Yes |
+| `applydesk-mbox:<candidateId>`, `applydesk-mbox-try:<candidateId>:<...>`, `applydesk-mbox-task:<candidateId>:<...>` | Mailbox health markers | Yes |
+| `applydesk-weekly:<candidateId>`, `applydesk-weekly-try:<candidateId>:<...>` | Weekly customer digest sent and retry markers | Yes |
+| `applydesk-seen:<hash>` | A mail message already handled (hash of candidate and message id) | No (hash only) |
+| `applydesk-reply:<applicationId>` | A reply task already created | No (application id) |
+| `applydesk-follow:<applicationId>` | The 7-day follow-up task already created | No (application id) |
+| `applydesk-code-ask:<matchId>:<state_at>` | The email asking the customer for a code was sent | No (match id) |
+| `applydesk-digest-at`, `applydesk-digest-seen` | When the hourly needs-a-person digest last went and what it listed | No (no customer data) |
+| `applydesk_mail_at` | Global key: when the last hourly follow-up run finished (the 7-day follow-up task for Applied roles with no update) | No |
+
+Names that look like keys but are not stored here: `applydesk-switch:`, `applydesk-ask:`, `applydesk-ask-reminder:`, `applydesk-remind:`, `applydesk-digest:` and `applydesk-cloud:` are idempotency keys passed to the mail sender (`serviceMailSend`, `applydeskTeamMail`). Where the mail sender stores them is unclear.
+
+## 14. Export and deletion
+
+| Path | Who | What it does |
+| --- | --- | --- |
+| `GET /api/application-service/export` | The customer | Returns `GradHarbour-account.json`: profile, preferences, links, consent history, form draft, CVs, matches, decisions, engine work, applications, updates, mail events, feedback, availability replies, mailbox address and dates, services, deliverables, sessions, support messages, and website forms matched by email. Left out: password hash, session and mailbox tokens, staff-only notes. |
+| `POST /api/application-service/deletion` (`{confirm:true}`) | The customer | Sets the service to `withdrawn` and adds a row to `service_deletion_requests`. Nothing is deleted yet. |
+| `POST /api/staff/application-service/deletion` (`{candidateId}`) | Owner only (`service-control`) | `serviceApproveDeletion`. Refuses with 409 while a role is `checking` or the run lease is held. Revokes the Google mailbox grant, removes proof screenshots from R2 (stops if one fails), then deletes in one batch (below), then removes the CV files from R2. `{retryFiles:true}` retries file removal. |
+| `POST /api/staff/cv-cleanup` | `service-control` | Retries R2 removal of replaced CV files |
+| `publicCleanup` (daily 08:00 UTC) | Cron | Retention for website records: messages 90 days; fit check and CV check leads 12 months after last update unless converted; past free calls 12 months; rate limit rows; unassigned inbound mail 90 days |
+
+The batch in `serviceApproveDeletion` removes, for the customer: Contacts people, their merged duplicates and activities (and records a hashed email in `crm_suppressions`); sign-in rows (`account_sessions`, `account_passwords`, `account_password_failures`, `account_email_codes`); the per-customer `automation_state` keys in section 13; `application_updates`, `application_status_events`, `applications`, `match_decision_events`, `application_cv_versions`, `support_replies`, `early_access_signups`; then every row by `candidate_id` in `applydesk_cloud_sessions`, `applydesk_portal_accounts`, `applydesk_queue`, `applydesk_runs`, `applydesk_autopilot`, `candidate_links`, `customer_services`, `agent_leases`, `agent_records`, `agent_records_extra`, `service_deliverables`, `job_mailbox_states`, `job_mailboxes`, `onboarding_drafts`, `job_feedback`, `availability_replies`, `service_mail`, `delegated_work`, `application_permission_events`, `application_permissions`, `service_deletion_requests`, `candidate_search_preferences`, `candidate_profiles`, `candidate_cvs`, `cv_cleanup`, `support_messages`, `matches`, `automation_runs`, `inbound_mail`; and finally `candidates`. The activity log keeps what happened and who on the team did it, with the customer's identity replaced.
+
+Not removed by the batch, and handled only by the cron or by hand: `public_enquiries`, `funnel_leads`, `booking_mail`, `wa_chats` and `wa_messages`, `staff_tasks` text, `crm_deals` and `crm_companies`. Whether a customer's WhatsApp chat or task text is removed on request is unclear.
+
+## 15. Migration history
+
+| Migration | Adds |
+| --- | --- |
+| `0000_hirebridge_portal` | `candidates`, `candidate_profiles`, `candidate_cvs`, `cv_cleanup`, `matches`, `applications`, `support_messages`, `early_access_signups` |
+| `0001_gradharbour_launch` | `signup_rate_limits`, `staff_activity`, `support_replies` |
+| `0002` to `0005` | `public_enquiries`, enquiry status, `booking_mail`, `booking_access` |
+| `0006` to `0008` | Customer tracking (`application_cv_versions`, `application_status_events`), `match_decision_events`, `candidate_search_preferences` |
+| `0009` to `0012` | Application engine and pilot: `application_permissions`, `delegated_work`, `service_*`, `job_*`, `availability_replies`, claims, `pilot_notice_deliveries`, `onboarding_drafts` |
+| `0013`, `0020`, `0021` | Sign-in: `account_login_attempts`, `account_sessions`; `account_email_codes`; `account_passwords`, `account_password_failures` |
+| `0014`, `0016` | `funnel_leads`, `intro_calls`; `funnel_events` |
+| `0015` | `customer_services` is added in `0025`; `0015` adds `service_deliverables` and the `candidate_id` column of `intro_calls` |
+| `0017` | Staff roles (`booking_access.role`) |
+| `0018` | Agent link: `agent_keys`, `agent_leases`, `agent_records`; unique email on `candidates` |
+| `0019` | Activity log columns |
+| `0022` | Operations CRM: `crm_settings`, `crm_jobs`, `crm_daily_counts`, `staff_projects`, `staff_tasks`, `staff_task_comments` |
+| `0023` | Apply Desk detail: `agent_records_extra` |
+| `0024` | `candidate_links`, `application_updates` |
+| `0025` | `customer_services` |
+| `0026`, `0027` | Knowledge base; automations |
+| `0028`, `0029`, `0030`, `0031` | `customer_setups`; Contacts (`crm_*`); `mail_held_counts`; WhatsApp |
+| `0032` | Autopilot: `applydesk_autopilot`, `applydesk_queue`, `applydesk_runs`, `applydesk_portal_accounts` (live) |
+| `0033` | `inbound_mail` (branch only) |
+| `0034` | `applydesk_cloud_sessions` (branch only) |
+
+The assignment of a few tables to a migration in this list is approximate where one migration also altered older tables. The authoritative source is the SQL in `drizzle/`.

@@ -1,0 +1,462 @@
+# GradHarbour architecture
+
+This is the map of the whole system for a new contributor. Read it first, then [DATA-MODEL.md](DATA-MODEL.md) and [WORKFLOWS.md](WORKFLOWS.md).
+
+Every statement here comes from the code or from the existing docs in this repository. Where the code or the docs do not settle a point, the text says "unclear". Nothing here contains a key, a token or customer data.
+
+State on the day this was written: 15 December 2026, branch `apply-desk-autopilot-design`. The live site runs `main` at commit `add5ba4` (PR 46). Some things described here exist only on the branch. They are marked "on the branch, not live".
+
+Related documents:
+
+| Topic | Document |
+| --- | --- |
+| Rules for every contributor | [AGENTS.md](../AGENTS.md) |
+| Project background and progress | [PROJECT_CONTEXT.md](../PROJECT_CONTEXT.md), [PROGRESS.md](../PROGRESS.md), [ROADMAP.md](../ROADMAP.md), [QA_TEST_PLAN.md](../QA_TEST_PLAN.md) |
+| Hosting, secrets, moving host | [HOSTING.md](HOSTING.md) |
+| Release, rollback | [RELEASE.md](RELEASE.md) |
+| Security | [SECURITY.md](SECURITY.md) |
+| Where data lives | [DATA-STORAGE.md](DATA-STORAGE.md) |
+| Operations (CRM, team screens, automations) | [CRM.md](CRM.md), [OPERATIONS.md](OPERATIONS.md), [BOOKINGS.md](BOOKINGS.md), [FUNNEL.md](FUNNEL.md), [WHATSAPP.md](WHATSAPP.md) |
+| Application engine and agent link | [APPLICATION-SERVICE.md](APPLICATION-SERVICE.md), [AGENT-LINK.md](AGENT-LINK.md) |
+| Apply Desk autopilot | [superpowers/HANDOFF-apply-desk-autopilot.md](superpowers/HANDOFF-apply-desk-autopilot.md), [superpowers/TESTING-GUIDE-apply-desk.md](superpowers/TESTING-GUIDE-apply-desk.md), [APPLYDESK-CLOUD.md](APPLYDESK-CLOUD.md) |
+
+## 1. What GradHarbour is
+
+GradHarbour is a done-for-you job application service for graduates and international students in Ireland. One Cloudflare Worker serves the public website (fit check, CV checker, call booking, pricing pages), the customer dashboard (`/dashboard`) and the team's Operations screens (`/staff`). The team does the work for each customer: it finds roles, tailors the CV, applies, tracks replies and reports weekly. The Worker keeps everything in one D1 database and one R2 bucket. A toolkit of Python scripts and Claude Code agents (`apply-desk/`) runs on a team computer or in a cloud routine and talks to the Worker over a key-protected "agent link".
+
+Who uses it:
+
+| Who | How they sign in | What they can reach |
+| --- | --- | --- |
+| Public visitor | Not signed in | Marketing pages, fit check, CV checker, call booking, contact and early-access forms |
+| Customer | Google sign-in, or email and password | `/dashboard` and the customer API (`/api/...` outside `/api/staff`) for their own record only |
+| Staff: owner | Google sign-in; address listed in `GRADHARBOUR_OWNER_EMAIL` | All of `/staff`, including team access, deletion, engine switches, settings, export |
+| Staff: admin | Google sign-in; row in `booking_access` with role `admin` | Operations and the Apply queue, but not team access, deletion, engine switches, settings or export |
+| Staff: bookings | Google sign-in; row in `booking_access` with role `bookings` | Bookings, messages, service view and their own tasks |
+| Agent | Bearer key `gha_...` (only its SHA-256 is stored) | `/api/agent/*` only |
+| Automation caller | Bearer key `gau_...` | `/api/automation/*` only |
+| Company scripts | Shared keys (`GRADHARBOUR_BRIDGE_KEY`, `GRADHARBOUR_BOOKING_MAIL_KEY`, `GRADHARBOUR_FEED_KEY`, `GRADHARBOUR_SERVICE_RUN_KEY`, `GRADHARBOUR_HEALTH_KEY`) | One route family each |
+
+Hard rules that shape the design (from `AGENTS.md`, `docs/RELEASE.md`, `docs/SECURITY.md`):
+
+- Real submissions to employers are off: `GRADHARBOUR_SUBMISSIONS_ENABLED=false`.
+- Software never solves a CAPTCHA, never types a one-time code, never creates an account and never presses a final Submit unaided. A person does those steps. Passwords: the agents never type one. The cloud apply code on the branch signs in to LinkedIn or Indeed from the customer's own vault entry for the job-board route; whether that fits the rule is unclear (see WORKFLOWS (e)).
+- Public wording never says applications are automated, and prices stay off the site.
+
+## 2. System diagram
+
+```mermaid
+flowchart LR
+  subgraph Browser["Browser"]
+    Pages["dist/ pages and scripts"]
+  end
+  subgraph CF["Cloudflare, one Worker named www"]
+    Worker["dist/server/index.js, built from server/*.mjs"]
+    D1[("D1 DB gradharbour")]
+    R2[("R2 BUCKET gradharbour-uploads")]
+    KV[("KV APPLYDESK_CODES, optional, not yet created")]
+    ASSETS["ASSETS binding, big files"]
+    RL["Rate limit bindings"]
+    CRON["Cron triggers"]
+    MAILIN["Email Routing to Worker email handler"]
+  end
+  subgraph Google["Company Google account"]
+    GAS["Apps Scripts: crm-bridge, booking-mail, login-mail"]
+    CAL["Calendar and Meet"]
+    SHEET["Sheet and Gmail reply tracking"]
+  end
+  GSI["Google sign-in OIDC"]
+  GMB["Customer Gmail, job mailbox OAuth"]
+  RESEND["Resend"]
+  WA["Meta WhatsApp Cloud API"]
+  ANTH["Anthropic API, WhatsApp AI answers, optional"]
+  subgraph Team["Team computer or Claude Code cloud routine"]
+    AD["apply-desk/ Python toolkit and agents"]
+  end
+  BROWSERPROV["Cloud browser provider, APPLYDESK_BROWSER, no adapter ships"]
+
+  Pages -->|"fetch /api/*"| Worker
+  Worker --> D1
+  Worker --> R2
+  Worker --> KV
+  Worker --> ASSETS
+  Worker --> RL
+  CRON --> Worker
+  MAILIN --> Worker
+  Worker <-->|"/api/bridge/*, bridge key"| GAS
+  GAS --> CAL
+  GAS --> SHEET
+  Worker <-->|"/api/booking-mail/*"| GAS
+  Worker -->|"login code mail"| GAS
+  Worker -->|"mail"| RESEND
+  Worker <-->|"login redirect and callback"| GSI
+  Worker <-->|"read job mail"| GMB
+  WA <-->|"/api/whatsapp/webhook, signed"| Worker
+  Worker --> ANTH
+  AD <-->|"/api/agent/*, key gha_"| Worker
+  Worker <-->|"cloud apply session"| BROWSERPROV
+```
+
+Notes on the diagram:
+
+- The Worker is the only server. There is no separate backend, queue or container.
+- `KV` is optional. Without it, one-time portal codes use the Cache API (10-minute life). The binding is commented out in `wrangler.jsonc` and the HANDOFF lists "create KV `APPLYDESK_CODES`" as an open step for the founder.
+- `MAIL` (Cloudflare `send_email`) is an optional binding. Outbound mail normally goes through Resend or the Gmail Apps Scripts.
+- `APPLYDESK_BROWSER` is the cloud browser provider object for cloud apply (`server/applydesk-cloud.mjs`, on the branch). No adapter ships in the repository, so the start route answers 503. Which provider will be used (Cloudflare Browser Rendering or Browserbase), its cost and live-view support are unclear (see `docs/APPLYDESK-CLOUD.md`).
+- The older hosted pilot setup (`operations/`, the `GRADHARBOUR_MODE=pilot` switches and the old ChatGPT Sites host `hirebridge-ireland.akshaykumardbs1.chatgpt.site`, which the Worker redirects with 301 or 410) is legacy. Whether the pilot host is still reachable is unclear.
+
+## 3. Repository layout
+
+| Path | What it holds |
+| --- | --- |
+| `dist/` | Browser files, served as they are: 18 HTML pages and about 114 JS and CSS files. Customer side: `portal.js`, `application-service.js`, `customer-*.js`, `dash-premium.js`. Staff side: `staff.js` loads `staff-views.js`, `staff-agents.js`, `staff-apply-queue.js` (and `staff-apply-queue-rules.js`), `staff-crm.js`, `staff-contacts.js`, `staff-tasks.js`, `staff-settings.js`, `staff-canvas.js`, `staff-workflow.js`, `staff-automations.js`, `staff-customers.js`, `staff-services.js`, `staff-access.js`, `staff-setup.js`, `staff-whatsapp.js`, `staff-file.js`, `staff-export.js`, `staff-command.js`, `staff-cv-view.js`. Public pages load `site-v3.js`, `funnel-config.js`, `public-settings.js`, `book-call.js`, `fit-check.js`, `cv-lead.js`, `pricing.js`, `login.js`. `dist/server/` is generated and git-ignored. |
+| `server/` | The Worker source, 52 `.mjs` modules plus `build.mjs`. Grouped below. |
+| `drizzle/` | D1 migrations `0000` to `0034`, add-only. |
+| `apply-desk/` | Apply Desk: the team's Python toolkit and Claude Code agents. See section 3.2. |
+| `docs/` | Operating docs. `docs/superpowers/` holds the autopilot spec, plan, progress ledger, HANDOFF and TESTING-GUIDE. `docs/design/` and `docs/qa/` hold design and QA notes. `docs/*.gs` are Google Apps Scripts (see section 9). |
+| `scripts/` | `run-checks.sh` (runs the same checks as CI) and two small queue tests. `_live-test.mjs` is a live-site test helper. |
+| `.github/` | `workflows/checks.yml` (CI), `CODEOWNERS` (both founders), `dependabot.yml`. |
+| `operations/` | Pilot-era files: `ireland-pilot.gs`, `ireland-pilot-cloudflare.gs`, `pilot-scheduler.mjs`, `pilot-schema.sql`, `cloudflare-test-wrapper.mjs`, `cloudflare-static/`. Legacy pilot tooling; its production relevance is unclear. |
+| `tools/` | `make-public-assets.py`. |
+| Root files | `AGENTS.md`, `CLAUDE.md` (one line: `@AGENTS.md`), `README.md`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `ROADMAP.md`, `QA_TEST_PLAN.md`, `wrangler.jsonc`, `.nvmrc` (Node 24). `.dev.vars` is local and git-ignored. |
+
+Note: older notes mention `server/index.mjs`. It does not exist. The entry point is `server/worker.mjs`.
+
+### 3.1 `server/` by area
+
+There are no `import` statements and no npm packages. `server/build.mjs` concatenates the modules in a fixed order into one scope and writes `dist/server/index.js`. A new module must be added to the order list in `build.mjs`. Files named `check-*.mjs` are tests and are not part of the Worker.
+
+| Area | Modules |
+| --- | --- |
+| Entry, routing, security | `worker.mjs` (routing, `fetch`, `email`, `scheduled`), `common.mjs` (database helpers, `checkOrigin`, `getUser`, owner check), `security.mjs` (headers, rate limit, CSP report), `stage-access.mjs` (optional pre-launch gate), `build.mjs` |
+| Sign-in | `account-auth.mjs` (Google), `account-email.mjs` (email and password accounts) |
+| Customer record | `candidates.mjs` (profile, matches, decisions, support), `cvs.mjs`, `search-preferences.mjs`, `customer-links.mjs`, `customer-setup.mjs`, `customer-services.mjs`, `customer-file.mjs`, `service-access.mjs`, `form-details.mjs`, `details-checklist.mjs` (on the branch past Task 16: see section 10), `tracking.mjs`, `support-history.mjs` |
+| Staff | `staff.mjs` (roles, `staffNeed`, `staffRoute`), `activity.mjs` (audit log), `crm.mjs`, `crm-booking.mjs`, `crm-records.mjs`, `crm-tasks.mjs`, `crm-export.mjs`, `mail.mjs`, `workflow.mjs`, `automations.mjs`, `automation-api.mjs`, `knowledge.mjs`, `knowledge-seed.mjs` |
+| Public funnel | `public.mjs` (early access, contact, daily cleanup), `funnel.mjs`, `funnel-growth.mjs`, `funnel-emails.mjs` (templates, not wired to a sender) |
+| Application engine (older path) | `application-service.mjs`, `application-jobs.mjs`, `application-admin.mjs` (also customer export and deletion), `job-mailbox.mjs`, `job-messages.mjs`, `job-updates.mjs`, `public-job-sources.mjs` |
+| Pilot controls (older path) | `pilot-availability.mjs`, `pilot-controlled.mjs`, `pilot-identity.mjs`, `pilot-notices.mjs`, `pilot-operations.mjs` |
+| Agent link | `agents.mjs` |
+| Apply Desk autopilot | `applydesk-autopilot.mjs` (live), `applydesk-vault.mjs` (live), `applydesk-cloud.mjs` (on the branch, not live), `support-inbox.mjs` (on the branch, not live), `details-checklist.mjs` (on the branch, not live) |
+| WhatsApp | `whatsapp.mjs` |
+| Tests | 33 `check-*.mjs` scripts |
+
+### 3.2 `apply-desk/`
+
+| Path | Role |
+| --- | --- |
+| `README.md`, `CLAUDE.md`, `AUTOPILOT.md` | Rules for the agents. `AUTOPILOT.md` is the routine prompt for the 2-hourly cloud run. |
+| `new_client.py`, `find_jobs.py`, `tailor.py`, `apply.py`, `linkedin.py`, `weekly.py` | Per-customer steps: set up a folder, find roles, tailor a CV (pass: audit 85 or more and ATS Hound 80 or more), log applications (`apply.py` never submits), score a LinkedIn profile, weekly summary |
+| `autopilot.py` | Autopilot commands: `roster`, `workers`, `prepare`, `route`, `guard`, `report`, `cleanup` (on the branch; its review status is unclear, see section 10) |
+| `push/sync.py`, `applydesk/link.py`, `applydesk/sync.py` | Talk to the Worker's agent link |
+| `applydesk/` | `answers.py`, `core.py`, `fit.py`, `gate.py`, `sources.py`, `vendor/` |
+| `.claude/agents/` | Ten Claude Code agents: coordinator, scout, screener, resume-writer, resume-qa, ats-hound, cover-letter-writer, apply-assistant, inbox-monitor, tracker |
+| `prompts/resume_prompt_v5.md`, `method/` | CV prompt and the step-by-step method |
+| `tests/` | pytest: `test_answers.py`, `test_applydesk.py`, `test_autopilot.py` |
+| `clients/demo-nora/` | The only tracked client folder (fictional). Real customer folders and keys are git-ignored and guarded by `server/check-apply-desk-data.mjs`. |
+
+Customer data and keys never go into the repository. The agent key sits on the agent computer in `%USERPROFILE%\.gradharbour\agent.env` or `agents\<name>.env` (`docs/AGENT-LINK.md`).
+
+## 4. Build, run and test
+
+| Task | Command | Notes |
+| --- | --- | --- |
+| Build the Worker | `node server/build.mjs` | Writes `dist/server/index.js` and `SITE_BUILD` (git commit and dirty flag, served at `/api/version`). Node 24 (`.nvmrc`). |
+| Split build for Cloudflare | `node server/build.mjs --external-assets=dist/server/public --site-origin=https://gradharbour.com` | Files of 100 KB or more, and binaries, go to the `ASSETS` binding. Pages stay in the Worker. `check-static-assets.mjs` enforces the Free-plan limit of 3 MiB compressed. |
+| Run every check | `sh scripts/run-checks.sh .` | Mirrors CI. Prints PASS or FAIL per step. |
+| One check | `node server/check-staff-roles.mjs` (any `check-*.mjs`) | Each is a plain Node script. |
+| Apply Desk tests | `cd apply-desk && pip install -r requirements.txt && python -m pytest -q tests` | |
+| Local development | See `docs/superpowers/TESTING-GUIDE-apply-desk.md` | Local D1, fictional customers, mocked providers. Test sign-in mode `GRADHARBOUR_ACCOUNT_SIGN_IN=headers` reads two request headers (section 5.2). Local secrets go in `.dev.vars` (git-ignored). |
+
+CI (`.github/workflows/checks.yml`, actions pinned to commit SHAs):
+
+| Job | Does |
+| --- | --- |
+| `build` | `node --check` on `dist/*.js` and `server/*.mjs`, then `node server/build.mjs`, then the 33 `server/check-*.mjs` scripts |
+| `apply-desk` | Python 3.12, `pip install -r requirements.txt`, `python -m pytest -q tests` |
+
+## 5. Request lifecycle
+
+Everything is in `server/worker.mjs`.
+
+### 5.1 Routing order
+
+```mermaid
+flowchart TD
+  A["Request"] --> B["site.answer"]
+  B --> B1["securityBadAddress, securityHttpsRedirect, siteAddressRedirect"]
+  B1 --> B2["security.txt, stageAccess gate"]
+  B2 --> C{"Path"}
+  C -->|"/auth/* and /api/auth/sign-out"| D["accountAuthRoute"]
+  C -->|"/api/*"| E["api()"]
+  C -->|"/dashboard or /staff"| F["Needs a session, else redirect to /login"]
+  C -->|"other"| G["Static file from dist"]
+  E --> E1["securityRateLimit"]
+  E1 --> E2["Open routes: CSP report, WhatsApp webhook, site-info, version, bridge, feed, booking-mail, public forms, background, agent, automation"]
+  E2 --> E3["checkOrigin for POST, PUT, PATCH, DELETE"]
+  E3 --> E4["user = canonicalUser(accountUser(...))"]
+  E4 --> E5{"Path"}
+  E5 -->|"/api/session"| S["Role and can list"]
+  E5 -->|"/api/staff/*"| T["operationsRole, staffNeed, roleCan, staffRoute"]
+  E5 -->|"other"| U["candidateRoute, customer routes"]
+  T --> Z["securityHeaders on every response"]
+  U --> Z
+```
+
+Details, in the order the code runs them:
+
+1. `site.answer` first rejects bad addresses (`securityBadAddress`), redirects HTTP to HTTPS (`securityHttpsRedirect`) and handles host redirects (`siteAddressRedirect`: the old pilot host gets 301 or 410, and `www.` and `workers.dev` addresses redirect to the main origin). Then it serves `security.txt` (expires 30 Nov 2027) and applies the optional `stageAccess` gate (`GRADHARBOUR_STAGE_ACCESS_REQUIRED`, `GRADHARBOUR_STAGE_ACCESS_KEY`).
+2. Account routes: `/auth/sign-in`, `/auth/google/callback`, `/api/auth/sign-out`, `/auth/email/create`, `/auth/email/reset`, `/auth/email/finish`, `/auth/email/sign-in` go to `accountAuthRoute`.
+3. `/api/*` goes to `api()`. First `securityRateLimit`. Then, in this order, routes that need no user session:
+   - CSP report path.
+   - `/api/whatsapp/webhook`: checked with Meta's signature (`WHATSAPP_APP_SECRET`). It sends no Origin.
+   - `checkOrigin` for every method except GET and HEAD.
+   - `/api/site-info`, `/api/version`.
+   - `/api/booking-mail/*` (key `GRADHARBOUR_BOOKING_MAIL_KEY`).
+   - `/api/bridge/*` (key `GRADHARBOUR_BRIDGE_KEY`).
+   - `/api/feed/*` (key `GRADHARBOUR_FEED_KEY`).
+   - Public forms: `/api/signup`, `/api/contact`, `/api/book`, `/api/fit-check`, `/api/cv-check-lead`, `/api/funnel-event`, `/api/intro-call*`. Each accepted submission adds an activity row without copying the form text.
+   - `/api/background/health` (key `GRADHARBOUR_HEALTH_KEY`) and `/api/background/application-service` (POST with Bearer `GRADHARBOUR_SERVICE_RUN_KEY`).
+   - `/api/agent/*` (agent bearer key).
+   - `/api/automation/*` (`gau_` keys).
+4. For everything else the user is resolved: `canonicalUser(accountUser(...))`. `/api/session` returns the user, role and `can` list. No user gives 401 "Sign in to continue."
+5. `/api/staff/*`: `operationsRole` reads the role on every request, `staffNeed(pathname, method)` names the one permission the route needs, and `roleCan(role)` must include it. Otherwise 403. The text is "Primary owner access is required." for the needs `team`, `delete`, `service-control`, `settings`, `export` and `knowledge-publish`, and "Your team role does not include this." for the rest. Two routes run before `staffRoute`: `GET /api/staff/application-service` (`serviceOperations`) and `POST /api/staff/application-service/deletion` (`serviceApproveDeletion`), plus `.../integrations` (`jobToggle`). Everything else goes to `staffRoute` (`server/staff.mjs`), which fans out to the CRM, automations, knowledge, customer file, funnel, services, links, access, setup, autopilot, cloud, vault, details and WhatsApp routers. Each staff request is logged by `trackRequest`.
+6. Customer routes go to `candidateRoute`. A retired operator (`GRADHARBOUR_RETIRED_OPERATOR_EMAILS`) is read-only, except deleting CVs and deciding matches.
+7. Static pages: `/dashboard` and `/staff` need a session (otherwise redirect to `/login`). `/staff` also needs a role (otherwise `noAccessPage`, 403).
+8. Every response leaves through `securityHeaders` (CSP with Trusted Types, HSTS and the rest; `check-security.mjs` tests them).
+
+### 5.2 Authentication
+
+| Mode | Switch | How it works |
+| --- | --- | --- |
+| Google direct (production) | `GRADHARBOUR_ACCOUNT_SIGN_IN=google` | OIDC with PKCE, state and nonce. Attempt stored in `account_login_attempts` (10 minutes). The ID token is verified against Google's keys. Client id and secret: `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_ID`, `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_SECRET`. Callback: `<origin>/auth/google/callback`. |
+| Email and password | Always on, in `account-email.mjs` | 6-digit code, 10 minutes, 5 tries, PBKDF2 hash sealed with `GRADHARBOUR_PASSWORD_KEY`. Five wrong passwords pause sign-in. Code mail goes through Resend (`GRADHARBOUR_RESEND_KEY`), or the login-mail Apps Script (`GRADHARBOUR_LOGIN_MAIL_URL`, `GRADHARBOUR_LOGIN_MAIL_KEY`) when Resend is missing or fails. |
+| Test headers | `GRADHARBOUR_ACCOUNT_SIGN_IN=headers` | `getUser` trusts the headers `oai-authenticated-user-id` and `oai-authenticated-user-email`. For local development and the legacy hosted platform only. `docs/HOSTING.md` says production must stay `google`. |
+
+Cookies (all `__Host-` prefixed, so Secure and host-only):
+
+| Cookie | Use | Life |
+| --- | --- | --- |
+| `__Host-gh_session` | Session. HttpOnly, SameSite=Lax. The database stores only a SHA-256 hash (`account_sessions`). | 12 hours |
+| `__Host-gh_login` | Sign-in state during the Google round trip | Up to 10 minutes |
+| `__Host-gh_email` | Email sign-in step | Short; exact life unclear |
+
+`canonicalUser` (in `agents.mjs`) maps a signed-in identity to the existing `candidates.id` with the same email, so a customer set up by the team gets the same record when they first sign in. `candidates.email` is unique, case-insensitive (migration `0018`).
+
+### 5.3 Roles, `staffNeed` and `roleCan`
+
+`ROLE_CAN` in `server/staff.mjs`:
+
+| Role | Permissions |
+| --- | --- |
+| owner | `ops`, `bookings`, `service`, `audit`, `team`, `delete`, `service-control`, `settings`, `export`, `tasks`, `tasks-all`, `service-access`, `workflow`, `knowledge`, `knowledge-publish`, `automations` |
+| admin | `ops`, `bookings`, `service`, `audit`, `tasks`, `tasks-all`, `workflow`, `knowledge` |
+| bookings | `bookings`, `service`, `tasks` |
+
+`operationsRole` order: owner (email in `GRADHARBOUR_OWNER_EMAIL`, unless the account is a retired operator), then a `booking_access` row with `enabled=1` and role `admin` or `bookings`, then the legacy list `HIREBRIDGE_STAFF_EMAILS` (gives `bookings`).
+
+Selected `staffNeed` mappings:
+
+| Path | Needs |
+| --- | --- |
+| `/api/staff/access` | `team` |
+| `/api/staff/activity` | `audit` |
+| `/api/staff/agents` | GET `audit`, otherwise `team` |
+| `/api/staff/application-service` | GET `service`, otherwise `service-control` |
+| `/api/staff/application-service/*`, `/api/staff/cv-cleanup` | `service-control` |
+| `/api/staff/apply-queue/*`, `/api/staff/applydesk/*` | `ops`; settings change needs `settings`. The code, vault and cloud handlers decide further inside (see WORKFLOWS) |
+| customer file and timeline | `audit` |
+| customer services (change) | `service-access` |
+| `/api/staff/workflow`, automations | `workflow` or `automations` |
+| knowledge publish, archive, rollback | `knowledge-publish`; other knowledge routes `knowledge` |
+| `/api/staff/whatsapp/settings` | `settings`; other WhatsApp routes `bookings` |
+| `/api/staff/crm/settings` | `settings`; `/api/staff/crm/export` needs `export` |
+| tasks, projects | `tasks` or `tasks-all`; delete needs `delete` |
+
+The full list is `staffNeed` in `server/staff.mjs`. `server/check-staff-roles.mjs` tests it.
+
+### 5.4 CSRF, origin and rate limits
+
+- `checkOrigin` (`common.mjs`) applies to every method except GET and HEAD. It needs `Sec-Fetch-Site` to say same-origin and `Origin` to equal this site. A request that carries a `__Host-gh_` cookie but neither header is refused.
+- `securityRateLimit` uses three Cloudflare rate limit bindings, keyed by client network: `RATE_LIMIT_SIGN_IN` 20 per 60 seconds, `RATE_LIMIT_FORMS` 20 per 60 seconds, `RATE_LIMIT_API` 300 per 60 seconds. It skips the key-protected families `/api/agent/`, `/api/booking-mail/`, `/api/background/`, `/api/bridge/` and `/api/feed/`, which have their own keys.
+- Public forms also have a per-window counter in `signup_rate_limits` (15-minute windows) and a spam check described in `docs/CRM.md`.
+- Keys are stored hashed and compared in constant time (`docs/SECURITY.md`).
+
+## 6. Background work (cron and email)
+
+`wrangler.jsonc` sets three crons and the Worker `scheduled` handler runs them. The Worker `email` handler is `supportInbound` (mail to `support@gradharbour.com` through Cloudflare Email Routing; on the branch, not live).
+
+| Cron (UTC) | Runs |
+| --- | --- |
+| `0 8 * * *` | `publicCleanup` (old website records, see DATA-MODEL). On Mondays also the weekly customer updates (`customerScheduled`). |
+| `0 7 * * *` | `accessScheduled`: service-access emails |
+| `*/5 * * * *` | `automationTick`: the automation rules queue. It also drives Apply Desk reminders, the mail tick, vault purge and reseal, the watchdog, mailbox health, the needs-a-person digest, the weekly customer digest and the cloud session sweep (the last items on the branch where noted in WORKFLOWS). |
+
+The scheduled handlers also depend on the Apps Script bridge for outgoing company mail (section 9).
+
+## 7. Configuration
+
+Names only. Never put a value in the repository or in chat. Secrets are set with `npx wrangler secret put <NAME>`. `wrangler.jsonc` has `keep_vars: true`, so variables set in the Cloudflare dashboard survive a deploy.
+
+### 7.1 Variables set in `wrangler.jsonc`
+
+| Name | Meaning |
+| --- | --- |
+| `GRADHARBOUR_ACCOUNT_SIGN_IN` | `google` in production. `headers` is test mode only. |
+| `GRADHARBOUR_ACCOUNT_ORIGIN` | The site's public address; sign-in redirects and cookies are built from it |
+| `GRADHARBOUR_SUBMISSIONS_ENABLED` | `false`. The real-submission switch. Keep it `false` (AGENTS.md). |
+| `GRADHARBOUR_EMAIL_DNS_CHECK` | `on`: check the domain of a submitted email address |
+| `GRADHARBOUR_WHATSAPP_NUMBER` | Fallback company WhatsApp number when none is saved in settings |
+
+### 7.2 Bindings
+
+| Binding | Type | Use |
+| --- | --- | --- |
+| `DB` | D1 `gradharbour` (migrations in `drizzle/`) | All data |
+| `BUCKET` | R2 `gradharbour-uploads` | CV PDFs, proof screenshots |
+| `ASSETS` | Static assets | Large files in the split build |
+| `APPLYDESK_CODES` | KV, optional, commented out | One-time portal codes; Cache API fallback |
+| `MAIL` | `send_email`, optional | Cloudflare outbound mail |
+| `APPLYDESK_BROWSER` | Provider object, optional | Cloud apply browser; no adapter ships |
+| `RATE_LIMIT_SIGN_IN`, `RATE_LIMIT_FORMS`, `RATE_LIMIT_API` | Rate limit | See 5.4 |
+
+### 7.3 Secrets and other settings
+
+The code reads these names (found by searching `env.<NAME>` in `server/*.mjs`). The repository does not fix whether a name is a secret or a plain variable, except where `docs/HOSTING.md`, `docs/WHATSAPP.md` or `docs/OPERATIONS.md` says "secret". Keys and tokens are secrets. Feature flags are settings; where the type is not documented the table says "setting".
+
+Sign-in and access:
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `GRADHARBOUR_OWNER_EMAIL` | secret | Owner emails, comma separated |
+| `HIREBRIDGE_STAFF_EMAILS` | secret | Legacy staff list; gives role `bookings` |
+| `GRADHARBOUR_RETIRED_OPERATOR_EMAILS` | setting | Former operators who become read-only |
+| `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_ID`, `GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_SECRET` | secret | Google sign-in client |
+| `GRADHARBOUR_GOOGLE_CLIENT_ID`, `GRADHARBOUR_GOOGLE_CLIENT_SECRET` | secret | Google client for the customer job mailbox. Exact split from the sign-in client is unclear. |
+| `GRADHARBOUR_PASSWORD_KEY` | secret | Seals stored password hashes. Never change or delete it. |
+| `GRADHARBOUR_LOGIN_MAIL_URL`, `GRADHARBOUR_LOGIN_MAIL_KEY` | secret | Login-mail Apps Script address and key |
+| `GRADHARBOUR_RESEND_KEY` | secret | Resend API key |
+| `GRADHARBOUR_MAIL_FROM` | setting | Sender address for mail. Exact use unclear. |
+| `GRADHARBOUR_STAGE_ACCESS_REQUIRED`, `GRADHARBOUR_STAGE_ACCESS_KEY` | setting, secret | Optional pre-launch gate |
+
+Keys for scripts and services:
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `GRADHARBOUR_CONTACT_KEY` | secret | 32 or more characters. Opens the public forms and signs private booking links. |
+| `GRADHARBOUR_SIGNUP_KEY` | secret | Early-access sign-up key |
+| `GRADHARBOUR_BRIDGE_KEY` | secret | Signs calls from `crm-bridge.gs`; equals Script property `BRIDGE_KEY` |
+| `GRADHARBOUR_BOOKING_MAIL_KEY` | secret | Key for `booking-mail.gs` |
+| `GRADHARBOUR_FEED_KEY` | secret | Lets a scraper feed Contacts (`/api/feed/*`) |
+| `GRADHARBOUR_SERVICE_RUN_KEY` | secret | Bearer for `/api/background/application-service` |
+| `GRADHARBOUR_HEALTH_KEY` | secret | Bearer for `/api/background/health` |
+| `GRADHARBOUR_SERVICE_GATEWAY`, `GRADHARBOUR_SERVICE_GATEWAY_KEY` | secret | Address and key of the outside application gateway (`docs/APPLICATION-SERVICE.md`) |
+| `AUTOMATION_SIGNING_SECRET` | secret | Signs webhook automations |
+| `GRADHARBOUR_JOB_MAILBOX_KEY` | secret | Seals the customers' mailbox refresh tokens |
+| `GRADHARBOUR_PORTAL_VAULT_KEY`, `GRADHARBOUR_PORTAL_VAULT_KEY_OLD`, `GRADHARBOUR_PORTAL_VAULT_KEY_VERSION` | secret | AES-GCM key for the portal password vault, the previous key during a rotation, and the version number. The HANDOFF lists "set the vault key" as an open step for the founder. |
+
+WhatsApp:
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `WHATSAPP_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID` | secret | Meta Cloud API (`docs/WHATSAPP.md`) |
+| `ANTHROPIC_API_KEY` | secret | Optional. AI answers for WhatsApp, off until an owner turns them on. |
+| `WHATSAPP_AI_MODEL` | setting | Model name for those answers |
+
+Public details and data handling:
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `GRADHARBOUR_PUBLIC_EMAIL` | setting | Public business inbox |
+| `GRADHARBOUR_GITHUB_URL` | setting | Public company GitHub address |
+| `GRADHARBOUR_DATA_CONTROLLER` | setting | Data controller details for the notices |
+| `GRADHARBOUR_GREENHOUSE_BOARDS` | setting | Job boards read by `public-job-sources.mjs`. Exact format unclear. |
+
+Pilot and older engine switches (all default off; production relevance unclear, see `docs/APPLICATION-SERVICE.md`):
+
+`GRADHARBOUR_MODE` (`pilot`), `GRADHARBOUR_CONTROLLED_PILOT`, `GRADHARBOUR_PILOT_EMAILS`, `GRADHARBOUR_PILOT_COMPANY_MAIL`, `GRADHARBOUR_PILOT_DELIVERY_ENABLED`, `GRADHARBOUR_AVAILABILITY_REPLIES_ENABLED`, `GRADHARBOUR_WEEKLY_SUMMARY_ENABLED`, `GRADHARBOUR_EARLY_ACCESS`, `GRADHARBOUR_INTERVIEW_RECIPIENTS`, `GRADHARBOUR_BOOKING_RECIPIENTS`.
+
+Set outside the Worker:
+
+| Name | Where | Meaning |
+| --- | --- | --- |
+| `GRADHARBOUR_SITE_ORIGIN` | Build time (`server/build.mjs`) | Same as `--site-origin` |
+| `GRADHARBOUR_URL`, `GRADHARBOUR_AGENT_KEY` | Agent computer or cloud routine environment | Site address and the agent's key |
+| `GRADHARBOUR_SITE`, `GRADHARBOUR_SITE_ACCESS`, `GRADHARBOUR_ALERT_WEBHOOK`, `GRADHARBOUR_ALERT_SECRET` | `operations/pilot-scheduler.mjs` | Pilot scheduler settings |
+| `CRM_DNS` | Tests only | Fake DNS answers |
+
+### 7.4 Feature switches that decide behaviour
+
+| Switch | Where it lives | Default | Effect |
+| --- | --- | --- | --- |
+| `GRADHARBOUR_SUBMISSIONS_ENABLED` | Worker variable | `false` | Real submissions to employers. Cloud apply "Approve and submit" also needs it (409 otherwise). |
+| `teamDecidesLive` | `crm_settings` key `applydesk`, owner changes it in Operations | `false` | Lets the team approve roles for a customer who agreed |
+| `accountAccessLive` | same row | `false` | Lets the team use a customer's LinkedIn or Indeed account by hand, only with the customer's consent |
+| `cloudLive` | same row | `false` | Cloud apply sessions |
+| `parallel` | same row | 4 (range 1 to 8) | Workers at once in the routine |
+| `ownerWhatsapp` | same row | none | Number for needs-you alerts |
+| `applydesk_autopilot.running` | Per customer | off | Autopilot on or paused for one customer |
+| `application_permissions.mode` | Per customer | off | The customer's application service permission |
+| `showPrices`, `foundingOffer.show`, `testimonials`, `whatsappNumber` | `dist/funnel-config.js` | `false`, `false`, `[]`, empty | Public prices, offer, reviews, WhatsApp button |
+| WhatsApp AI answers | WhatsApp settings (owner) | off | Needs `ANTHROPIC_API_KEY` |
+
+## 8. Release and rules
+
+Rules (full text in `AGENTS.md`, `docs/RELEASE.md`):
+
+| Rule | Detail |
+| --- | --- |
+| Branches | `main` is live. `apply-desk-autopilot-design` holds the autopilot work, 60 commits ahead of `main` (merge base `195c0848`). Personal branches start from the latest `apply-desk-autopilot-design` and target it in the PR. |
+| Never push to `main` | All changes go by pull request. |
+| Founder approval | The founder who asked for a change approves it; the other founder's approval is not needed. Changes to access, owners, deleting, engine switches or real submissions need a founder's written OK in the PR. |
+| Migrations | Add-only. Never edit an applied migration. Never run SQL on the live database without a written OK. |
+| Submissions | Keep `GRADHARBOUR_SUBMISSIONS_ENABLED=false`. |
+| Public wording | Never says applications are automated. No made-up reviews. Ireland only. Prices stay off the site. |
+| Secrets | Never in the repository, a chat or an issue. |
+| Tests | Fictional customers, local D1, mocked providers. |
+
+Release steps (`docs/RELEASE.md`): pull request against `main`, checks pass, the founder approves, squash-merge. If there is a migration, export D1 first (`npx wrangler d1 export gradharbour --remote --output=...`) and then run `npx wrangler d1 migrations apply gradharbour --remote`. Deploy with `npx wrangler deploy` from a clean worktree of `origin/main`. Check `/api/version` shows the new commit. Roll back with `wrangler rollback`. Database backup is D1 Time Travel (7 days on the Free plan). R2 CVs are not backed up.
+
+## 9. Outside the Worker
+
+| Piece | Where | Talks to the Worker by |
+| --- | --- | --- |
+| Company Gmail bridge | `docs/crm-bridge.gs`, runs every 5 minutes in the company Google account | `/api/bridge/*` with `GRADHARBOUR_BRIDGE_KEY`. Sends mail, creates Calendar events with Meet links, reads busy times, writes a Sheet, tracks Gmail replies. |
+| Booking mail script | `docs/booking-mail.gs` | `/api/booking-mail/*`. Older path used when the bridge is off. |
+| Login mail script | `docs/login-mail.gs` | Worker calls its web app address with `GRADHARBOUR_LOGIN_MAIL_KEY` |
+| Resend | Outside | Worker sends mail with `GRADHARBOUR_RESEND_KEY` |
+| Google sign-in | Outside | Worker redirects and verifies the ID token |
+| Customer job mailbox | Customer's Gmail through Google OAuth | `job-mailbox.mjs` stores a sealed refresh token; the mail tick reads replies and codes |
+| Meta WhatsApp Cloud API | Outside | Signed webhook `/api/whatsapp/webhook`; Worker sends replies |
+| Apply Desk toolkit and agents | Team computer, or a Claude Code cloud routine every 2 hours (`apply-desk/AUTOPILOT.md`) | `/api/agent/*` with a `gha_` key |
+| Cloud browser provider | Outside; not chosen | Through `APPLYDESK_BROWSER` (on the branch) |
+
+## 10. What is live and what is only on the branch
+
+From `docs/superpowers/HANDOFF-apply-desk-autopilot.md` (13 December), plus what the branch shows today:
+
+| Task | Content | Status |
+| --- | --- | --- |
+| 1 to 6, 17, 13 | Autopilot table and switch, agent link roster, standing OK and team approval, Apply queue API, notifications, email tracking, eligibility gate, portal vault | Live (PR 46, `add5ba4`, migration `0032` applied) |
+| 14 | Sign-in codes from the customer's mailbox and the dashboard code box | Built and reviewed on the branch, not released |
+| 15 | `support@` inbox (migration `0033`, `support-inbox.mjs`) | Built and reviewed on the branch, not released |
+| 16 | Application answers and details checklist (`details-checklist.mjs`, `applydesk/answers.py`) | Built and reviewed on the branch, not released |
+| 18, 19 | Apply pack, proof, no duplicates; health, digests, honest numbers | Built and reviewed on the branch, not released |
+| 20 | Cloud apply with phone approval (migration `0034`, `applydesk-cloud.mjs`) | Built and reviewed on the branch, not released |
+| 7 | Customers tab control | Built and reviewed on the branch, not released |
+| 8 | Apply queue view in Operations | Built (`93fddc2`), not reviewed per the HANDOFF |
+| 9 | Cloud run glue (`apply-desk/autopilot.py`) | HANDOFF says "To do". The branch has commits `edad6de` and `d9bab65` for it and the file has uncommitted edits by another contributor. Whether it is complete or reviewed is unclear. |
+| 10 | Agents per customer and routine prompt | HANDOFF says "To do". `apply-desk/AUTOPILOT.md` (the routine prompt) and ten agent files in `apply-desk/.claude/agents/` exist (coordinator, scout, screener, resume-writer, resume-qa, ats-hound, cover-letter-writer, apply-assistant, inbox-monitor, tracker). Whether they are the finished Task 10 is unclear. |
+| 11 | Public wording draft | To do. Gated: needs a founder's written OK. |
+| 12 | Docs and full verification | To do. This document set is part of it. Status of the rest unclear. |
+
+Migrations `0033` and `0034` are not applied to the live database. Files absent on `main`: `server/applydesk-cloud.mjs`, `server/support-inbox.mjs`, `server/details-checklist.mjs`, `dist/staff-apply-queue.js`, `apply-desk/autopilot.py`, `apply-desk/applydesk/answers.py`.
+
+Open items for the founder, from the HANDOFF: set `GRADHARBOUR_PORTAL_VAULT_KEY`; create KV `APPLYDESK_CODES`; check MX records before turning on Email Routing; approve the public wording. Open questions listed there: employment agency licence, Google OAuth verification, Workers Paid plan ($5), billing terms, the job Gmail address, salary per role type. The final whole-branch review must re-check Tasks 18, 19, 20 and 7.
+
+One conflict in the repository text: `apply-desk/CLAUDE.md` and `apply-desk/README.md` say "never use LinkedIn Easy Apply, Indeed Apply" and never sign in to a customer's personal accounts. The spec, `apply-desk/AUTOPILOT.md` and the HANDOFF (changed 13 December) let a team member apply by hand in the customer's own account after the customer's consent `gradharbour-account-access-v1` and with the owner switch `accountAccessLive`. Software never does it. Which text governs an agent is unclear until `apply-desk/CLAUDE.md` is updated.
+
+## 11. Known gaps in this document
+
+- `docs/CRM.md` after line 189 ("Contacts") was not read in full when this was written. The Contacts tables are described from migration `0029` and the module heads only.
+- The `GRADHARBOUR_*` pilot variables are listed from the code. Their production use is unclear.
+- Whether the old pilot host and `operations/` scripts are still in use is unclear.
