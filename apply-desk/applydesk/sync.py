@@ -27,7 +27,7 @@ import re
 import time
 import urllib.parse
 
-from . import core, gate, link
+from . import core, gate, guard, link
 
 KINDS = ("match", "cv", "application", "status", "email", "close", "deliverable")  # push order
 ROW_KINDS = ("match", "cv", "application", "status", "close")  # records about one job (a status.csv row); an email is
@@ -44,6 +44,7 @@ OUTCOMES = ("interview", "offer", "rejected", "withdrawn")
 APPLIED = ("applied",) + OUTCOMES
 WITH_MATCH = ("shortlisted", "tailored", "needs_human") + APPLIED
 ACCEPTED = ("created", "updated", "duplicate")
+NEEDS_PERSON = ("captcha", "sign-in", "account", "code", "unreadable")  # the platform's needsPerson reasons (server/agents.mjs)
 CLIENT_ID = re.compile(r"[a-z0-9][a-z0-9-]{1,40}")
 JOB_ID = re.compile(r"[0-9a-f]{10}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -401,6 +402,8 @@ def plan(client_id, profile, rows, ctx, base=None, delivered=None, emails=None):
                 if kind == "match":  # the person reads notes: Apply Desk's fit and flags go in `fit`, for the team
                     rec.update(company=js_cut(r["company"], 160), role=js_cut(r["role"], 160),
                                location=js_cut(r["location"] or "Not stated", 160), fit=fit_record(r))
+                    if r["needs_person"] in NEEDS_PERSON:  # why an agent cannot finish applying; never `route`: the website
+                        rec["needsPerson"] = r["needs_person"]  # decides the job-board route from the link's host
                 elif kind == "application" and past:
                     why = past_problem(r, joined)
                     status = PLATFORM_STATUS.get(r["status"], r["status"])
@@ -599,10 +602,21 @@ def client_lock(cdir):
             os.remove(path)
 
 
+def _age(path):
+    """Seconds since this folder or anything directly in it last changed."""
+    try:
+        times = [os.path.getmtime(path)] + [os.path.getmtime(os.path.join(path, n)) for n in os.listdir(path)]
+    except OSError:
+        return 0
+    return time.time() - max(times)
+
+
 def same_person(client_id, cand, email, base=None):
     """Other client folders that name the same platform person (candidate id or email)."""
     out = []
     for other in core.list_clients(base):
+        if other != client_id and other.startswith(core.WORKER_PREFIX) and _age(core.client_dir(other, base)) > core.STALE_SECONDS:
+            continue  # a worker folder a dead run left behind: autopilot.py sweep deletes it; it names nobody now
         try:
             p = core.read_profile(other, base) if other != client_id else {}
         except (OSError, ValueError):
@@ -664,6 +678,9 @@ def _sync(lk, client_id, base, dry_run, run, out):
                 run["skips"].append({"job_id": it["job_id"], "kind": it["kind"],
                                      "reason": "the person has no live paid service: new work waits until the team gives "
                                                "or renews one (Operations > the customer > Services)"})
+        problems = guard.item_problems(cdir, cand, items)
+        if problems:  # a cloud folder (it has a .candidate file): nothing leaves it for another customer, or from outside it
+            raise Skip("guard: " + "; ".join(problems[:3]))
         run["records"] = [_logged(it, cdir) for it in items]
         if dry_run:
             out(f"{client_id} (dry run, service {mode}): would send {len(items)} records")

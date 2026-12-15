@@ -98,7 +98,7 @@ def evaluate(job, profile, on=None):
     reasons += blocks
     flags += pflags
 
-    skills = [s.lower() for s in profile.get("skills", [])]
+    skills = [s.lower() for s in profile.get("skills", []) + profile.get("keywords", [])]  # keywords: what they search for (a preference)
     overlap = sum(1 for s in skills if s and s in low)
     fit = 45 * match + 15 * location_ok(job.get("location"), profile)
     fit += 10 * (not TOO_SENIOR.search(title))

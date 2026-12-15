@@ -4,7 +4,7 @@
   python tailor.py build <client-id> <job_id>   # resume.md -> DOCX (+PDF) -> humanise check -> resume_audit + ATS Hound vs JD
   python tailor.py cover <client-id> <job_id>   # cover.md -> DOCX (+PDF), only when the portal asks for one
 
-Pass rule: resume_audit score 85+ with no red flags, ATS Hound overall 80+ (core.ATS_FLOOR), humanise check clean,
+Pass rule: resume_audit score 85+ with no red flags, ATS Hound overall 85+ (core.ATS_FLOOR), humanise check clean,
 2 pages or fewer. The ATS score is never bought with words record.md does not prove: every ATS Hound skill term the CV
 shares with the JD must be in record.md, and the degree tokens BSc / BA (worth 10 points) appear only when record.md
 has that exact degree. Each build counts an attempt; a failing rebuild sends a tailored role back to shortlisted, and

@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 
 import pytest
 
@@ -67,7 +68,7 @@ class Fake:
     def __init__(self, people=None, form=None, cv=None, leases=None, parallel=4):
         self.people = [dict(PERSON)] if people is None else people
         self.form, self.cv, self.leases, self.parallel = dict(FORM, **(form or {})), cv, leases or [], parallel
-        self.calls = []
+        self.calls, self.held, self.refuse = [], set(), set()
         self.link = link.Link("http://127.0.0.1:9", KEY, "desk-1", "test")
         self.link._open = self.open
 
@@ -81,12 +82,20 @@ class Fake:
                 raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO(b'{"error":"No CV on file."}'))
             return Resp(self.cv)
         if path.startswith("/api/agent/people/"):
-            cid = path.rsplit("/", 1)[1]
+            cid = urllib.parse.unquote(path.rsplit("/", 1)[1])
             p = next(p for p in self.people if p["candidateId"] == cid)
             return Resp(json.dumps({"person": {**p, "mode": "active", "deleting": False}, "profile": self.form, "preferences": PREFS,
                                     "matches": [], "applications": []}).encode())
         if path == "/api/agent/runs":
             return Resp(json.dumps({"id": "run-77"}).encode())
+        if path == "/api/agent/leases":
+            if body["stage"] in self.refuse:
+                raise urllib.error.HTTPError(req.full_url, 409, "Conflict", {}, io.BytesIO(b'{"error":"held by another agent"}'))
+            self.held.add((body["candidateId"], body["stage"]))
+            return Resp(json.dumps({"lease": {"candidateId": body["candidateId"], "stage": body["stage"]}}).encode())
+        if path == "/api/agent/leases/release":
+            self.held.discard((body["candidateId"], body["stage"]))
+            return Resp(b"{}")
         raise AssertionError(path)
 
 
@@ -342,7 +351,7 @@ def test_two_workers_get_separate_folders(tmp_path, monkeypatch, capsys):
     assert [w["candidateId"] for w in out] == ["cand-2", "cand-1"]  # fewest built today first
     assert len({w["folder"] for w in out}) == 2
     for w in out:
-        assert os.path.isdir(w["folder"]) and os.path.basename(w["folder"]).startswith("applydesk-" + w["candidateId"] + "-")
+        assert os.path.isdir(w["folder"]) and os.path.basename(w["folder"]).startswith("applydesk-") and w["candidateId"] not in w["folder"]
         assert os.path.dirname(w["folder"]) == str(tmp_path)
     assert "example.com" not in json.dumps(out)
 

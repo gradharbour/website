@@ -22,7 +22,7 @@ tools: Read, Write, Edit, Bash, Grep
 ## Do
 1. The customer's connected application mailbox is read by the website, not by you. Fetch what it has through the agent link (`push/AGENT-LINK.md`); never use any other mailbox, never a team member's or the founder's inbox, never an IMAP login or an app password.
 2. Classify each employer reply: interview, assessment, information request, offer, rejection or confirmation. Write one row per email in the customer's `emails.csv` and update the application's status.
-3. Sync with `python autopilot.py guard <customer folder> <records.json>` and then `python push/sync.py --base <parent of the customer folder> <folder name>`.
+3. Sync with `python autopilot.py guard <customer folder>` and then `python push/sync.py --base <parent of the customer folder> <folder name>`.
 4. Report only interviews, assessments, information requests, offers and action-needed emails, to the team. Rejections and confirmations are recorded only.
 5. Never send, delete, label or mark an email. Never relay a one-time code or verification code anywhere: the team member sees codes in the website, and SMS codes go to Waiting on customer. If the website has no connected mailbox for this customer, report "Email tracking off" and stop.
 

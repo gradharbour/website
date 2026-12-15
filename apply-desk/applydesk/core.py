@@ -10,7 +10,9 @@ from zoneinfo import ZoneInfo
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLIENTS = os.path.join(ROOT, "clients")
 DUBLIN = ZoneInfo("Europe/Dublin")
-ATS_FLOOR = 80  # ATS Hound overall score a tailored CV needs (tailor.py pass rule; sync refuses lower)
+ATS_FLOOR = 85  # ATS Hound overall score a tailored CV needs (the spec and the agents say 85; tailor.py and sync refuse lower)
+WORKER_PREFIX = "applydesk-"  # cloud-run worker folders in the temp folder (autopilot.py workers)
+STALE_SECONDS = 6 * 3600  # a worker folder older than this is a leftover of a run that died: swept, and ignored as a twin
 
 # `synced` holds the record key of each kind the platform accepted for the row (push/sync.py). `past` is "yes" for an
 # application sent before the client joined GradHarbour: sync sends it as a past application (contract data rule 9).
@@ -18,7 +20,7 @@ STATUS_FIELDS = [
     "job_id", "company", "role", "location", "url", "source", "posted", "found_on", "fit", "flags",
     "status", "status_on", "attempts", "cv_file", "cv_sha256", "audit_score", "ats_score", "tailored_on",
     "cover_file", "match_id", "cv_version_id", "approved_on", "submitted_at", "confirmation", "evidence_url",
-    "follow_up_on", "past", "synced", "notes",
+    "follow_up_on", "past", "synced", "notes", "needs_person",
 ]
 # emails.csv: employer emails about the client's applications, one per row. message_id is the email's Message-ID
 # header (or another id that stays the same for that email); `synced` is the record key the platform took.
@@ -173,7 +175,7 @@ def read_profile(client_id, base=None):
         if m:
             out[m.group(1)] = m.group(2)
     out.setdefault("client_id", client_id)
-    for key in ("targets", "locations", "languages", "boards", "exclude_companies", "skills"):
+    for key in ("targets", "locations", "languages", "boards", "exclude_companies", "skills", "keywords"):
         out[key] = split_list(out.get(key, ""))
     out["needs_sponsorship"] = out.get("needs_sponsorship", "").lower() in ("yes", "true", "y")
     out["remote_ok"] = out.get("remote_ok", "yes").lower() in ("yes", "true", "y")

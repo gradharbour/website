@@ -16,7 +16,7 @@ then fill `profile.md` (its `email` is the client's GradHarbour sign-in email), 
 | Step | Who | Command / place |
 |---|---|---|
 | 1. Find | Claude | `python find_jobs.py <client>` then read `clients/<client>/shortlist.csv` |
-| 2. Tailor | Claude | `python tailor.py prep\|build\|cover <client> <job_id>` until PASS (85+, no red flags, ATS Hound 80+) |
+| 2. Tailor | Claude | `python tailor.py prep\|build\|cover <client> <job_id>` until PASS (85+, no red flags, ATS Hound 85+) |
 | 3. Sync | Claude | `python push/sync.py <client>`: matches and tailored CVs (PDF + ATS Hound score and report) go to the client; the fit score stays with the team |
 | 4. Client approves | client | approves the job + that exact CV on the GradHarbour website |
 | 5. Apply | Claude + team member | `python apply.py list <client>` (refreshes approvals, holds the apply lease); Claude fills the employer portal in visible Chrome; you handle CAPTCHA/sign-in and say yes to the final Submit |

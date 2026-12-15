@@ -85,7 +85,7 @@ after the third failure the role is not built and a team member decides).
 2 pages or fewer: `applydesk/vendor/pagecount.py` (LibreOffice, no Microsoft Word needed).
 
 ## 8. Sync
-`python autopilot.py guard <customer folder> <records.json>` first, then `python push/sync.py` for this customer
+`python autopilot.py guard <customer folder>` first (it checks what sync reads from the folder; sync then runs the same check on the exact records it sends), then `python push/sync.py` for this customer
 (`push/AGENT-LINK.md`). Sync is the tracker: it sends the match, the CV with its ATS Hound score and the apply route.
 
 ## 9. A person decides, then applies
