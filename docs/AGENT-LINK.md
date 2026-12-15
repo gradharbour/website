@@ -80,7 +80,7 @@ access gate (they check their own key).
 | `POST /api/agent/leases/release` | `{candidateId,email,stage}` | `{released:true}` (only your own lease is removed). |
 | `POST /api/agent/sync` | `{schema:"gradharbour.applydesk.push.v2", records:[...]}`, 1 to 50 records | `{schema, results:[{key,kind,state,id?,status?,error?}]}`, one result per record, in order. |
 | `GET /api/agent/people/:candidateId/cv` + header `X-Candidate-Email` | | The base CV the customer uploaded (the PDF bytes, `Content-Security-Policy: default-src 'none'; sandbox`), so the run can build its facts from the form and the CV. Only for a person on the roster whose `autopilot` is true. Anything else (wrong email, another person, switch off, no CV) is the same `404 {"error":"No CV on file."}`. Each read is one activity-log row, `Base CV read`. Never keep the file. |
-| `POST /api/agent/runs` | `{candidateId,startedAt,finishedAt,found,dropped,built,avgAts,errors}` | `201 {id}`. One run's summary for one customer, shown on the customer file and in Operations. `startedAt` and `finishedAt` are ISO times (finish not before start); `found`, `built` are whole numbers; `dropped` is `{fit,ats,closed,"job-board",duplicate,language}` counts (`language`: roles dropped because they need a language the customer has not named) (any subset); `avgAts` is 0 to 100; `errors` is up to 20 strings of up to 200 characters. Only counts and short reasons, never CV or job text. `422` for a wrong shape, `404` for an unknown person. |
+| `POST /api/agent/runs` | `{candidateId,startedAt,finishedAt,found,dropped,built,avgAts,errors}` | `201 {id}`. One run's summary for one customer, shown on the customer file and in Operations. `startedAt` and `finishedAt` are ISO times (finish not before start); `found`, `built` are whole numbers; `dropped` is `{fit,ats,closed,"job-board",duplicate,language,"right-to-work"}` counts (`language`: roles dropped because they need a language the customer has not named; `right-to-work`: roles closed to the customer's permission) (any subset); `avgAts` is 0 to 100; `errors` is up to 20 strings of up to 200 characters. Only counts and short reasons, never CV or job text. `422` for a wrong shape, `404` for an unknown person. |
 | `PUT /api/agent/cv` | the PDF, with headers below | `201 {state:"created",id,sha256,atsScore,atsReport}` (`atsReport` is `true` when a report was stored) or `200 {state:"duplicate",id}`. |
 
 `state` is `created`, `updated` (status), `duplicate` (already there: same key, or same job for that person) or
@@ -148,6 +148,16 @@ written, so one run working on two customers cannot mix them up.
 When a person's last covering paid service ends (or is removed) while a run holds a lease for them, the next write
 (a sync record that is new work, or a CV upload) is refused with `403`; taking a lease is still `409`. The person is
 off the roster at once. Outcomes (status, close, email) are still recorded.
+
+## The autopilot run
+
+The scheduled cloud routine (`apply-desk/AUTOPILOT.md`, every 2 hours) uses these routes through `apply-desk/autopilot.py`
+(commands: `roster`, `workers`, `prepare`, `route`, `guard`, `report`, `cleanup`; its header lists them). The roster fields
+`autopilot`, `teamDecides`, `dailyCap` and `builtToday` decide who is worked on: only people whose `autopilot` is true and
+whose `builtToday` is under `dailyCap`, the lowest share of the cap built first, at most `parallel` at once, skipping anyone another agent holds a
+lease for. `prepare` reads the base CV (`GET /api/agent/people/:candidateId/cv`) into the customer's own folder under the OS
+temp folder (never inside a repo); `guard` refuses a record that is not that folder's customer; `report` sends the run summary
+(`POST /api/agent/runs`); `cleanup` deletes the folder. The run never approves, submits, signs in or types a password or code.
 
 ## Order of a sync
 

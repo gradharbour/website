@@ -60,7 +60,10 @@ jobs:
           node server/check-crm-records.mjs
           node server/check-whatsapp.mjs
           node server/check-applydesk-autopilot.mjs
+          node server/check-application-answers.mjs
           node server/check-applydesk-vault.mjs
+          node server/check-applydesk-cloud.mjs
+          node server/check-support-inbox.mjs
 
   apply-desk:
     runs-on: ubuntu-latest

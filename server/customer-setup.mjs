@@ -106,8 +106,10 @@ async function setupSave(request, env, user, id) {
     SELECT ?, candidate_id, ${action === 'profile' ? 'NULL' : 'revision'}, ?, ?, ?, ?, ? FROM ${action === 'profile' ? 'onboarding_drafts' : 'application_permissions'}
     WHERE candidate_id = ? AND updated_at = ?`, crypto.randomUUID(), action, channel, note, user.email, at, id, at);
 
+  const savedDraft = await stmt(db, 'SELECT profile_json, updated_at FROM onboarding_drafts WHERE candidate_id = ?', id).first();
+  const savedPermission = await stmt(db, 'SELECT profile_json, updated_at FROM application_permissions WHERE candidate_id = ?', id).first();
   if (data.mode === 'draft') {
-    const profile = serviceProfile(data, true);
+    const profile = serviceProfile(serviceKeepAnswers(data, savedDraft, savedPermission), true);
     const [saved] = await batch(db, [
       stmt(db, `INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(candidate_id) DO UPDATE SET cv_id = excluded.cv_id, profile_json = excluded.profile_json, updated_at = excluded.updated_at
@@ -127,7 +129,7 @@ async function setupSave(request, env, user, id) {
     data.confirmed !== true || data.apply !== true || data.tailor !== true)) {
     fail(422, 'Upload the customer\'s CV, and confirm they agreed to their facts, to applications and to tailored CVs.');
   }
-  const profile = data.mode === 'active' ? serviceProfile(data) : JSON.parse(previous?.profile_json || '{}');
+  const profile = data.mode === 'active' ? serviceProfile(serviceKeepAnswers(data, savedDraft, savedPermission)) : JSON.parse(previous?.profile_json || '{}');
   const modeChanged = previous ? previous.mode !== data.mode : data.mode === 'active';
   const notice = modeChanged ? 'mode-' + id + '-' + data.mode + '-' + at : null;
   const [updated] = await batch(db, [

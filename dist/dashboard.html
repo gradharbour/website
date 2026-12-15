@@ -116,6 +116,11 @@
         <div class="portal-actions"><button type="button" class="button primary" id="team-confirm-button">Confirm</button></div>
         <p id="team-confirm-feedback" class="portal-feedback" role="status" hidden></p>
       </section>
+      <section class="portal-panel" id="code-requests" hidden aria-labelledby="code-requests-title">
+        <h2 id="code-requests-title">Our team needs a sign-in code</h2>
+        <p>An employer's site sent you a one-time code. Type it here and only the team member working on your application (or a GradHarbour owner) can see it, for 10 minutes. Please do not send it by email, WhatsApp or chat.</p>
+        <div id="code-request-list"></div>
+      </section>
       <section id="overview" data-view aria-labelledby="portal-home-title">
         <div class="c-home" id="customer-home"></div>
         <div class="customer-legacy" hidden>
@@ -264,6 +269,14 @@
           </form>
           <p class="portal-feedback" id="linkedin-feedback" role="status" hidden></p>
         </section>
+        <section class="portal-panel c-pf-card c-pf-details" id="details-checklist" aria-labelledby="details-checklist-title">
+          <div class="c-pf-head">
+            <h2 id="details-checklist-title">Your application details</h2>
+            <p id="details-checklist-summary" role="status">Loading your checklist…</p>
+          </div>
+          <div id="details-checklist-groups"></div>
+          <p id="details-checklist-feedback" role="status" hidden></p>
+        </section>
         <section class="portal-panel c-pf-card c-pf-perm" id="application-permission" aria-labelledby="application-permission-title">
           <div class="c-pf-head">
             <h2 id="application-permission-title">Applications on your behalf</h2>
@@ -321,15 +334,42 @@
               <label>Sponsorship<select name="sponsorship" required><option value="">Choose one</option><option value="needs">I need sponsorship</option><option value="no">I do not need sponsorship</option></select></label>
               <label>Minimum annual salary in euro, if any<input name="minimumPay" type="number" min="1" max="10000000"></label>
               <label>Excluded employers, separated by commas<textarea name="exclusions" maxlength="1500" rows="2"></textarea></label>
-              <label>Reusable application answers<textarea name="answers" maxlength="4000" rows="3" placeholder="Include the question and your verified answer. Leave personal declarations for the employer form."></textarea></label>
+              <label>Reusable application answers<textarea name="answers" maxlength="4000" rows="3"></textarea></label>
             </fieldset>
             <fieldset class="application-step" data-application-step="2" hidden>
+              <legend>Application answers</legend>
+              <p>Employers ask for these on their forms. Our team uses them only to fill in forms. They never go on your CV or cover letter.</p>
+              <label>Phone<input name="phone" type="tel" maxlength="40" autocomplete="tel"></label>
+              <label>City or county<input name="city" maxlength="80"></label>
+              <label>Visa or residence status<select name="visaType"><option value="">Choose one</option><option value="eu-eea-uk">EU, EEA or UK citizen</option><option value="stamp-4">Stamp 4</option><option value="stamp-1g">Stamp 1G</option><option value="stamp-2">Stamp 2</option><option value="critical-skills">Critical Skills Employment Permit</option><option value="general-employment">General Employment Permit</option><option value="other">Other</option></select></label>
+              <label id="application-visa-expiry-row">Permission valid until<input name="visaExpiry" type="date"></label>
+              <label>Notice period<select name="noticePeriod"><option value="">Choose one</option><option value="immediate">Immediate</option><option value="1-week">1 week</option><option value="2-weeks">2 weeks</option><option value="1-month">1 month</option><option value="2-months">2 months</option><option value="3-months">3 months</option></select></label>
+              <label>Earliest start date<input name="startDate" type="date"></label>
+              <label>Expected salary (EUR per year)<input name="expectedPay" type="number" min="1" max="10000000"></label>
+              <label>Current job title<input name="currentTitle" maxlength="120"></label>
+              <label>Current employer<input name="currentEmployer" maxlength="120"></label>
+              <label>Highest education<select name="educationLevel"><option value="">Choose one</option><option value="secondary">Secondary school</option><option value="certificate">Certificate or diploma</option><option value="bachelor">Bachelor's degree</option><option value="master">Master's degree</option><option value="phd">PhD</option><option value="other">Other</option></select></label>
+              <label>Subject<input name="educationSubject" maxlength="120"></label>
+              <label>College or university<input name="educationSchool" maxlength="160"></label>
+              <label>Year finished<input name="educationYear" type="number" min="1960" max="2035"></label>
+              <fieldset class="application-languages">
+                <legend>Languages and level</legend>
+                <div id="application-language-rows"></div>
+                <button type="button" class="button secondary" id="application-language-add">Add a language</button>
+              </fieldset>
+              <label>Willing to relocate<select name="relocate"><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+              <label>Full driving licence<select name="drivingLicence"><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+              <label>Portfolio or website<input name="portfolio" type="url" maxlength="2048"></label>
+              <label>Diversity questions<select name="diversity"><option value="prefer-not">Prefer not to say</option><option value="answer-own">I answer them myself each time</option></select></label>
+            </fieldset>
+            <fieldset class="application-step" data-application-step="3" hidden>
               <legend>Review and permission</legend>
               <p>Changing your profile only affects future applications. You can pause or withdraw at any time.</p>
               <label>Application emails<select name="mail"><option value="each">Each submitted application</option><option value="digest">Daily digest</option><option value="none">Weekly summary only</option></select></label>
               <label><input type="checkbox" name="confirmed" required> I have checked the information above and confirm it is accurate.</label>
               <label><input type="checkbox" name="tailor" required> I give GradHarbour permission to tailor documents using my confirmed information.</label>
               <label><input type="checkbox" name="apply" required> I give GradHarbour permission to submit eligible applications on my behalf within these preferences.</label>
+              <label id="account-access-row" hidden><input type="checkbox" id="account-access"> <span id="account-access-text"></span></label>
             </fieldset>
             <div class="portal-actions">
               <button type="button" class="button secondary" id="application-step-back" hidden>Back</button>

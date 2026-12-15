@@ -42,7 +42,7 @@ set-up and the routine on an agent computer.
 | Employer email | a row in `clients/<client>/emails.csv` (see Records), then `python push/sync.py <client>` |
 | LinkedIn | `python linkedin.py start\|deliver <client>`, then `python push/sync.py <client>` (steps: `CLAUDE.md`) |
 
-All clients at once: `python push/sync.py --all`. See first, send nothing: add `--dry-run`. Mondays: sync first, then
+A client folder outside `clients/` (the cloud run's temp folder): `python push/sync.py --base <parent folder> <folder name>`; `apply.py` takes the same `--base`. All clients at once: `python push/sync.py --all`. See first, send nothing: add `--dry-run`. Mondays: sync first, then
 `python weekly.py` (it counts approvals only when they are under an hour old).
 
 ## What sync does
@@ -69,7 +69,7 @@ All clients at once: `python push/sync.py --all`. See first, send nothing: add `
 - Saves `clients/<client>/approvals.json` from the platform and logs the run in `clients/<client>/sync/<UTC time>.json`.
 
 It refuses to send: a CV that is not the scored PDF in `clients/<client>/jobs/<job_id>/` (SHA-256 must equal
-status.csv and audit.json, ATS Hound 80+ (any score from 0 to 100 for a past application's CV, which records what
+status.csv and audit.json, ATS Hound 85+ (any score from 0 to 100 for a past application's CV, which records what
 was sent), a complete PDF up to 5 MB); a CV the platform already has (a second upload
 would send the job back to the client for approval); a CV for a job the platform says is closed; a deliverable file
 the platform would refuse (the report gives the reason); records for a client folder whose person another folder also

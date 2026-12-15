@@ -86,3 +86,10 @@ After any change to the script, use Manage deployments > Edit > New version, so 
 2. **Database.** `npx wrangler d1 export gradharbour --remote --output=../gradharbour.sql` writes the whole database as SQL that any SQLite database can load.
 3. **CV files.** Copy the bucket with any S3-compatible tool, such as `rclone`, using an R2 access key made for that copy.
 4. **Code.** Hosts that run Cloudflare-style workers, such as ChatGPT Sites, take the normal build (`node server/build.mjs`, everything in one file). Other hosts need a small adapter that gives the worker a SQLite database as `DB` and file storage as `BUCKET`.
+
+## Apply Desk sign-in codes (KV namespace)
+
+A customer can type a one-time sign-in code into their dashboard for the team member working on their application. The code is kept only
+in a KV namespace bound as `APPLYDESK_CODES` (expires after 10 minutes, never written to D1). Create it once and add the printed id to
+`wrangler.jsonc` (see the commented `kv_namespaces` example there): `npx wrangler kv namespace create APPLYDESK_CODES`. Without the binding the
+code is kept in the Cache API of one Cloudflare location, so a code sent from one location may not be found from another.

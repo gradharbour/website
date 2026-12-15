@@ -19,6 +19,8 @@
     // Every request reaches the worker first, so sign-in and private pages keep their checks.
     "run_worker_first": true
   },
+  // Mail to support@gradharbour.com needs no binding here: Cloudflare Email Routing (rule support@ -> this Worker) calls the
+  // worker's email() handler. The steps for Deepak are in docs/OPERATIONS.md.
   "d1_databases": [
     {
       "binding": "DB",
@@ -30,6 +32,9 @@
   "r2_buckets": [
     { "binding": "BUCKET", "bucket_name": "gradharbour-uploads" }
   ],
+  // Sign-in codes sent from the customer's dashboard (server/applydesk-autopilot.mjs) are kept for 10 minutes in this KV namespace
+  // (created 15 Dec 2026 in the gradharbour account), shared by every Cloudflare location.
+  "kv_namespaces": [ { "binding": "APPLYDESK_CODES", "id": "6333725554314d828978902f308fab97" } ],
   // Edge rate limits per client network (Workers Rate Limiting, included in the Free plan). Each one counts requests in
   // 60-second windows in each Cloudflare location. server/security.mjs picks one for each sign-in, form or API request.
   "ratelimits": [

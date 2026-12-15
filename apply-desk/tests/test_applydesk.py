@@ -72,7 +72,7 @@ def row(**kw):
     return r
 
 
-def tailored(base, url, ats=84, pdf=PDF, name="Test_Person_CV_Example.pdf", **kw):
+def tailored(base, url, ats=86, pdf=PDF, name="Test_Person_CV_Example.pdf", **kw):
     """A tailored row whose CV file and audit.json sit in the client's job folder, as tailor.py leaves them."""
     jid = core.job_id(url)
     jdir = os.path.join(base, "t1", "jobs", jid)
@@ -576,9 +576,9 @@ def test_sync_pushes_in_order_and_marks_only_what_the_platform_took(tmp_path, se
     put = [h for m, p, _, h in server.calls if m == "PUT"][0]
     sb = status_by_url(base)[b]["cv_sha256"]
     assert (put["x-job-url"], put["x-content-sha256"], put["x-ats-score"], put["x-record-key"]) == (
-        b, sb, "84", sync.record_key("cand-1", "cv", b, "|" + sb))
+        b, sb, "86", sync.record_key("cand-1", "cv", b, "|" + sb))
     assert put["x-filename"] == "Test_Person_CV_Example.pdf" and put["content-type"] == "application/pdf"
-    assert [m.get("report") for m in server.matches if m["url"] == b] == [{"overall": 84, "missing": []}]  # from audit.json
+    assert [m.get("report") for m in server.matches if m["url"] == b] == [{"overall": 86, "missing": []}]  # from audit.json
     # status.csv: only accepted records are marked; the rejected match and the CV waiting for it are not
     got = {u: set(sync.marks(r)) for u, r in status_by_url(base).items()}
     assert got == {a: {"match"}, b: {"match", "cv"}, c: {"match", "cv", "application"},
@@ -635,7 +635,7 @@ def test_sync_refuses_cvs_that_are_not_the_scored_pdf(tmp_path, server):
     x2 = tailored(base, "https://ex.test/jobs/x2")
     open(os.path.join(base, "t1", x2["cv_file"]), "ab").write(b"% edited after scoring\n")
     x3 = tailored(base, "https://ex.test/jobs/x3", name="Test_Person_CV_Example.docx")
-    x4 = tailored(base, "https://ex.test/jobs/x4", ats=79)
+    x4 = tailored(base, "https://ex.test/jobs/x4", ats=84)
     x5 = tailored(base, "https://ex.test/jobs/x5")
     json.dump({"sha256": x5["cv_sha256"], "ats_hound": {"overall": 99}}, open(os.path.join(base, "t1", "jobs", x5["job_id"], "audit.json"), "w"))
     x6 = tailored(base, "https://ex.test/jobs/x6", pdf=PDF[:-20])
@@ -645,7 +645,7 @@ def test_sync_refuses_cvs_that_are_not_the_scored_pdf(tmp_path, server):
     assert "not in this client's folder" in reasons[x1["job_id"]]
     assert "changed after it was scored" in reasons[x2["job_id"]]
     assert "not a PDF" in reasons[x3["job_id"]]
-    assert "below 80" in reasons[x4["job_id"]]
+    assert "below 85" in reasons[x4["job_id"]]
     assert "audit.json" in reasons[x5["job_id"]]
     assert "not complete" in reasons[x6["job_id"]]
     assert not [c for c in server.calls if c[0] == "PUT"] and len(run["results"]) == 6  # the six matches
@@ -678,7 +678,7 @@ def test_dry_run_sends_and_writes_nothing(tmp_path, server):
     make_client(base, rows=[row(url="https://ex.test/jobs/a", status="shortlisted"), tailored(base, "https://ex.test/jobs/b")])
     before = open(os.path.join(base, "t1", "status.csv")).read()
     run, out = run_sync(server, base, dry_run=True)
-    assert "would send 3 records" in out and "Test_Person_CV_Example.pdf ATS 84" in out
+    assert "would send 3 records" in out and "Test_Person_CV_Example.pdf ATS 86" in out
     assert {m for m, _, _, _ in server.calls} == {"GET"} and server.writes() == []
     assert open(os.path.join(base, "t1", "status.csv")).read() == before
     assert not os.path.exists(os.path.join(base, "t1", "approvals.json")) and not os.path.exists(os.path.join(base, "t1", "sync"))
@@ -762,7 +762,7 @@ def test_tailor_needs_ats_floor_and_proven_words(tmp_path, monkeypatch, capsys):
     open(os.path.join(cdir, "record.md"), "w").write(RECORD)
     open(os.path.join(jdir, "jd.txt"), "w").write(JD)
     write_cv = lambda degree="MSc", extra="": open(os.path.join(jdir, "resume.md"), "w").write(RESUME.format(degree=degree) + extra)
-    want = [80]
+    want = [85]
     real = tailor.ats_hound.score
     monkeypatch.setattr(tailor.ats_hound, "score", lambda cv, jd, title=None: dict(real(cv, jd, title), overall=want[0]))
     monkeypatch.setattr(tailor.resume_audit, "audit", lambda *a, **k: {"score": 90, "red_flags": [], "keywords": {"top": []}})
@@ -773,12 +773,12 @@ def test_tailor_needs_ats_floor_and_proven_words(tmp_path, monkeypatch, capsys):
     assert tailor.build("t1", r["job_id"], base) is True
     got = core.read_status("t1", base)[0]
     audit = json.load(open(os.path.join(jdir, "audit.json")))
-    assert (got["status"], got["ats_score"]) == ("tailored", "80")
-    assert audit["sha256"] == got["cv_sha256"] == core.sha256(os.path.join(cdir, got["cv_file"])) and audit["ats_hound"]["overall"] == 80
-    want[0] = 79  # a failing rebuild sends the role back to shortlisted
+    assert (got["status"], got["ats_score"]) == ("tailored", "85")
+    assert audit["sha256"] == got["cv_sha256"] == core.sha256(os.path.join(cdir, got["cv_file"])) and audit["ats_hound"]["overall"] == 85
+    want[0] = 84  # a failing rebuild sends the role back to shortlisted
     assert tailor.build("t1", r["job_id"], base) is False
     got = core.read_status("t1", base)[0]
-    assert (got["status"], got["ats_score"]) == ("shortlisted", "79") and "ATS Hound 79 < 80" in capsys.readouterr().out
+    assert (got["status"], got["ats_score"]) == ("shortlisted", "84") and "ATS Hound 84 < 85" in capsys.readouterr().out
     want[0] = 95  # a high score bought with a degree and a skill record.md does not have still fails
     write_cv("BSc", "- Kept hiring notes in Salesforce.\n")
     assert tailor.build("t1", r["job_id"], base) is False
@@ -1310,3 +1310,31 @@ def test_roster_shows_paid_services(tmp_path, server, capsys):
     lines.clear()
     sync.roster(link.Link(server.url, KEY, "desk-1", "test"), base, out=lines.append)
     assert "0 people" in lines[0] and "no live paid service" in "\n".join(lines) and "t1" in lines[-1]
+
+
+# ---- final review: needsPerson reaches the website, guard runs on what sync sends
+def test_sync_sends_needs_person_for_the_roles_a_person_must_finish_and_never_a_route(tmp_path, server):
+    base = str(tmp_path)
+    rows = [row(url="https://ex.test/jobs/a", status="shortlisted", needs_person="captcha"),
+            row(url="https://ex.test/jobs/b", status="shortlisted", needs_person="sign-in"),
+            row(url="https://ex.test/jobs/c", status="shortlisted", needs_person="job-board"),   # not a reason: the site decides
+            row(url="https://ex.test/jobs/d", status="shortlisted", needs_person="bogus"),
+            row(url="https://ex.test/jobs/e", status="shortlisted")]
+    make_client(base, rows=rows)
+    run_sync(server, base)
+    sent = {r["url"]: r for m, p, b in server.writes() if p == "/api/agent/sync" for r in b["records"]}
+    assert sent["https://ex.test/jobs/a"]["needsPerson"] == "captcha" and sent["https://ex.test/jobs/b"]["needsPerson"] == "sign-in"
+    for u in "cde":
+        assert "needsPerson" not in sent["https://ex.test/jobs/" + u]
+    assert all("route" not in r for r in sent.values())
+
+
+def test_sync_guards_a_cloud_folder_before_sending(tmp_path, server):
+    base = str(tmp_path)
+    make_client(base, rows=[row(url="https://ex.test/jobs/a", status="shortlisted")])
+    open(os.path.join(base, "t1", ".candidate"), "w").write("cand-9\n")  # a folder prepared for someone else
+    run, out = run_sync(server, base)
+    assert any("guard" in e and "cand-9" in e for e in run["errors"]) and server.writes() == []
+    open(os.path.join(base, "t1", ".candidate"), "w").write("cand-1\n")
+    run, out = run_sync(server, base)
+    assert run["errors"] == [] and server.writes()

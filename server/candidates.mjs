@@ -171,6 +171,7 @@ async function weeklyReport(db, candidateId, params) {
 async function saveSupport(request, db, user, env = null) {
   const data = await readJson(request);
   const message = field(data.message, 'Message', 2000, true);
+  if (applydeskLooksLikeCode(message)) fail(422, APPLYDESK_NO_CODES_IN_MESSAGES);
   const id=crypto.randomUUID();
   const at=now();
   const reply=await jobRoutineSupport(db,user.id,message);

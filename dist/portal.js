@@ -188,9 +188,54 @@ function showTeamConfirm(pending) {
   });
 }
 
+// Roles where our team is waiting for a one-time sign-in code from the customer: one labelled box and a Send button each.
+// The code goes to the server and nowhere else: it is not kept on the page after it is sent.
+function showCodeRequests(requests) {
+  const card = byId('code-requests');
+  if (!card) return;
+  const open = new Set([...document.querySelectorAll('#code-request-list form')].map((form) => form.dataset.match));
+  const same = requests.length === open.size && requests.every((request) => open.has(request.matchId));
+  card.hidden = !requests.length;
+  if (same) return;
+  byId('code-request-list').replaceChildren(...requests.map((request) => {
+    const form = node('form', null, 'portal-form');
+    form.dataset.match = request.matchId;
+    form.append(node('p', request.company + (request.role ? ' · ' + request.role : '')));
+    const label = node('label', 'Code');
+    const input = node('input');
+    input.name = 'code';
+    input.type = 'text';
+    input.required = true;
+    input.minLength = 4;
+    input.maxLength = 10;
+    input.pattern = '[A-Za-z0-9]{4,10}';
+    input.autocomplete = 'one-time-code';
+    input.autocapitalize = 'off';
+    input.spellcheck = false;
+    label.append(input);
+    const send = node('button', 'Send', 'button primary');
+    send.type = 'submit';
+    const feedback = node('p', null, 'portal-feedback');
+    feedback.setAttribute('role', 'status');
+    feedback.hidden = true;
+    form.append(label, send, feedback);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      run(form, feedback, async () => {
+        await api('/api/me/applydesk/code', { method: 'POST', data: { matchId: request.matchId, code: input.value.trim() } });
+        input.value = '';
+        tell(feedback, 'Sent. Our team member can see it for 10 minutes.');
+      });
+    });
+    return form;
+  }));
+}
+
 async function refreshMatches() {
-  const { matches, teamDecides, teamConfirmPending } = await api('/api/matches');
+  const { matches, teamDecides, teamConfirmPending, codeRequests, stoppable } = await api('/api/matches');
+  const stoppableIds = new Set(Array.isArray(stoppable) ? stoppable : []);
   showTeamConfirm(Boolean(teamConfirmPending));
+  showCodeRequests(Array.isArray(codeRequests) ? codeRequests : []);
   // A job the employer closed before anyone applied needs nothing from the person, so it is never "to review".
   const pending = matches.filter(({ decision, closedAt }) => decision === 'pending' && !closedAt);
   byId('review-queue').hidden = !pending.length;
@@ -265,6 +310,20 @@ async function refreshMatches() {
       }
     }
     if (!match.applicationRecorded && match.decision === 'approved') actions.append(button('Withdraw approval', () => decide('withdraw')));
+    // Apply Desk has not applied yet: the person can close the role here ("Not for me").
+    if (stoppableIds.has(match.id) && user.canManageAccount !== false) actions.append(button('Not for me', async () => {
+      for (const control of actions.querySelectorAll('button')) control.disabled = true;
+      const feedback = byId('match-feedback');
+      try {
+        await api('/api/me/applydesk/stop', { method: 'POST', data: { matchId: match.id } });
+        await Promise.allSettled([refreshMatches(), refreshOverview()]);
+        changed();
+        tell(feedback, 'Closed. We will not apply for this role.');
+      } catch (error) {
+        tell(feedback, error.message, true);
+        for (const control of actions.querySelectorAll('button')) control.disabled = false;
+      }
+    }));
     if (match.decision === 'pending' && teamDecides) item.append(node('p', 'Our team is reviewing this role', 'va-meta'));
     else if (match.decision === 'pending' && user.canManageAccount !== false) actions.append(button(match.reviewCvId ? 'Approve role and CV' : 'Approve role', () => decide('approved'), true), button('Decline role', () => decide('declined')));
     if (match.reviewCvId) addLink(actions, 'Review CV: ' + match.reviewCvFilename, cvPath(match.reviewCvId), { buttonStyle: 'secondary' });

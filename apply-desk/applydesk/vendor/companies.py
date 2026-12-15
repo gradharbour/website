@@ -38,10 +38,29 @@ LEVER = {"palantir": "Palantir", "spotify": "Spotify", "mistral": "Mistral AI"}
 IRELAND = re.compile(r"\b(dublin|ireland|irl|cork|galway|limerick|remote\s*[-(,]?\s*(ie|ireland|emea|uk ?& ?i|uki))\b", re.I)
 LANGS = ("german", "french", "spanish", "italian", "dutch", "portuguese", "nordic", "swedish", "danish",
          "norwegian", "finnish", "polish", "japanese", "korean", "mandarin", "arabic", "hebrew", "turkish",
-         "russian", "czech", "hungarian", "greek")
+         "russian", "czech", "hungarian", "greek", "romanian", "ukrainian", "slovak", "bulgarian", "croatian", "serbian",
+         "slovenian", "lithuanian", "latvian", "estonian", "irish")
+# Irish is a language a role may need, and a word in "Irish market" or "Irish Life". It counts only with a fluency or
+# speaking context, never from a title or company name alone.
+IRISH_NEEDED = re.compile(
+    r"\b(?:fluent|native|fluency|proficien\w*|business[- ]level|conversational)\s+(?:in\s+)?(?:(?:the\s+)?(?:spoken|written)\s+)?"
+    r"(?:\w+\s+(?:and|or|&)\s+)?(?:irish|gaeilge)\b(?!\s+(?:market|life|compan\w+|business\w*|customers?|clients?))"
+    r"|\birish[- ]speak(?:ing|ers?)\b(?!\s+(?:market|markets|compan\w+|business\w*))"
+    r"|\bspeak(?:s|ing|er)?\s+(?:fluent\s+)?irish\b(?!\s+(?:market|life|compan\w+|business\w*|customers?|clients?))"
+    r"|\b(?:irish|gaeilge)\s+(?:language\s+)?(?:fluency|proficiency)\b", re.I)
 TOO_SENIOR = re.compile(r"\b(senior|sr\.?|lead|head|director|vp|vice president|principal|staff|chief|manager of|enterprise)\b|^manager\b|\bmanager,", re.I)
 REGION = re.compile(r"\b(dach|iberia|benelux|nordics?|cee|central eastern europe|france|french market|germany|german market|italy|spain|portugal|netherlands|poland|turkey|mena|middle east|latam|japan|korea|china|apac|africa)\b", re.I)
 WORK_PERMIT = re.compile(r"stamp\s*4|eu citizen|eea citizen|must hold (an )?eu|right to work without sponsorship|security clearance", re.I)
+
+
+def needs_language(lang: str, title: str, text: str = "") -> bool:
+    """True when the role needs this language: it is in the title, or the advert asks for it (fluent, native, speaker,
+    required). Irish only with a fluency or speaking context (see IRISH_NEEDED)."""
+    t, body = (title or "").lower(), (text or "").lower()
+    if lang == "irish":
+        return bool(IRISH_NEEDED.search(t) or IRISH_NEEDED.search(body))
+    return lang in t or bool(re.search(
+        rf"\b(fluent|native|proficien\w*|business[- ]level)\b[^.]{{0,40}}\b{lang}\b|\b{lang}\b[^.]{{0,25}}\b(speaking|speaker|fluent|required)\b", body))
 
 
 def is_top(company: str) -> bool:
@@ -53,7 +72,7 @@ def flags(title: str, text: str = "") -> list:
     """Reasons a job may not fit. Empty list = looks fine."""
     t, body, out = title or "", (text or "").lower(), []
     for lang in LANGS:
-        if lang in t.lower() or re.search(rf"\b(fluent|native|proficien\w*|business[- ]level)\b[^.]{{0,40}}\b{lang}\b|\b{lang}\b[^.]{{0,25}}\b(speaking|speaker|fluent|required)\b", body):
+        if needs_language(lang, t, body):
             out.append(f"needs {lang}")
             break
     if not out and REGION.search(t):
