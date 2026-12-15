@@ -5,7 +5,7 @@
 https://gradharbour.com runs the Cloudflare worker `www` (`docs/HOSTING.md`). Only an approved commit on `main` of https://github.com/gradharbour/website goes live. Nothing publishes by itself: merging a pull request does not change the live site until someone runs the deploy in step 5.
 
 1. **Pull request.** Work on a short branch and open a pull request against `main`. GitHub runs `node server/build.mjs` and every `server/check-*.mjs` (`.github/workflows/checks.yml`). All must pass.
-2. **Approval.** Deepak (@shebanideepak) approves the pull request in writing. Changes to access, owners, deleting, engine switches or real employer submissions always need his written OK in the pull request (`AGENTS.md`).
+2. **Approval.** The founder who asked for the change (Akshay or Deepak) approves it; neither needs the other's approval. Changes to access, owners, deleting, engine switches or real employer submissions need a founder's written OK in the pull request (`AGENTS.md`).
 3. **Merge.** Squash-merge into `main` and note the new `main` commit.
 4. **Database.** If the release adds a file in `drizzle/`, export the live database first and keep the file outside the repository, then apply the migrations (`docs/HOSTING.md`, steps 2 and 3).
 5. **Deploy from a clean copy of that commit,** signed in to Wrangler as gradharbour@gmail.com:
@@ -21,7 +21,7 @@ https://gradharbour.com runs the Cloudflare worker `www` (`docs/HOSTING.md`). On
 6. **Check.** `npx wrangler deployments status` shows the version that is now live and its message. https://gradharbour.com/api/version must show the `main` commit from step 3 and `"dirty": false`. Then open the pages the change touched.
 7. **Record.** Write the commit and the site version in the pull request.
 8. **Knowledge library.** If the release changes what customers are told (a service, a policy, booking times, a reply template), list in the pull request the library entries an owner must update and publish in Operations > Workflow (`docs/OPERATIONS.md`, Workflow tab).
-9. **Crons.** The worker has three crons (`0 8 * * *`, `0 7 * * *` and `*/5 * * * *` in `wrangler.jsonc`). Before a release that adds a cron, Deepak confirms the account's total stays within the 5 the Workers free plan allows (`docs/OPERATIONS.md`, Automations).
+9. **Crons.** The worker has three crons (`0 8 * * *`, `0 7 * * *` and `*/5 * * * *` in `wrangler.jsonc`). Before a release that adds a cron, the releasing founder confirms the account's total stays within the 5 the Workers free plan allows (`docs/OPERATIONS.md`, Automations).
 
 To go back, `npx wrangler deployments list` lists the earlier versions and `npx wrangler rollback <version-id>` makes one live again. A rollback does not undo migrations. Migrations only add tables and columns, so the older code keeps working on the newer database.
 
