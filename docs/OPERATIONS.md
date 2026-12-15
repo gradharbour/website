@@ -68,7 +68,7 @@ Owners add automations on the Workflow map. Drag from the small dot on the right
 **Actions.**
 
 - **Create task**: a staff task for a team member, due after a number of days.
-- **Email the team**: 1 to 5 team members, through Resend from noreply@ the site's domain. It needs `GRADHARBOUR_RESEND_KEY`; without it a run fails with "Email needs Resend". An automation never emails a customer.
+- **Email the team**: 1 to 5 team members, through Resend from noreply@ the site's domain. It needs `GRADHARBOUR_RESEND_KEY`; without it a run fails with "Email needs Resend". At most 50 automation emails go out each day (UTC), so the Resend free plan (100 a day) keeps room for sign-in codes and customer mail; past that a run fails with "Daily limit of 50 automation emails reached". An automation never emails a customer.
 - **Call a webhook**: a POST to an https address on a public host (never our own site or a private name). It needs `AUTOMATION_SIGNING_SECRET`.
 
 A check runs every 5 minutes (the `*/5 * * * *` cron). It queues one run per new event and matching rule that is On. A failed run is tried again after 5, 15, 60 and 360 minutes and fails for good after the fifth try; a missing setting fails at once. Each check stays within the 50 database calls and fetches the Workers free plan allows per run, so a burst of events is spread over several checks (about 10 runs a check). A task whose assignee has left the team fails, and a task made for a failed email sends no assignment email. The rule's sheet lists its last runs.
