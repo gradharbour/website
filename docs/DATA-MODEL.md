@@ -193,7 +193,7 @@ One bucket, binding `BUCKET`, name `gradharbour-uploads`. All objects are privat
 | Key pattern | Holds | Written by | Removed by |
 | --- | --- | --- | --- |
 | `candidate-cvs/<cvId>` | A PDF: the customer's current CV, or a tailored CV (the id matches a row in `candidate_cvs` or `application_cv_versions`). PDF only, up to 5 MB. | `cvs.mjs`, `application-jobs.mjs` | `cvs.mjs` when replaced or deleted; `application-admin.mjs` through `service_file_deletions` on account deletion |
-| `applydesk-proof/<candidateId>/<matchId>-<sessionId>.png` | Proof screenshot of the filled form from a cloud session (branch) | `applydesk-cloud.mjs` | `application-admin.mjs` on account deletion (before the rows) |
+| `applydesk-proof/<candidateId>/<matchId>-<sessionId>.jpg` (`.png` from older sessions) | Proof screenshot of the filled form from a cloud session (branch) | `applydesk-cloud.mjs` | `application-admin.mjs` on account deletion (before the rows) |
 
 R2 objects are not backed up (`docs/RELEASE.md`).
 

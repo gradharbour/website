@@ -42,7 +42,8 @@ function applydeskCloudCheck(page) {
 }
 
 function applydeskBrowser(env) {
-  const browser = env.APPLYDESK_BROWSER;
+  // A provider set by the checks, else Cloudflare Browser Run when the BROWSER binding is connected (applydesk-browser.mjs).
+  const browser = env.APPLYDESK_BROWSER || applydeskCloudflareBrowser(env);
   return browser && CLOUD_METHODS.every((name) => typeof browser[name] === 'function') ? browser : null;
 }
 
@@ -115,6 +116,17 @@ async function applydeskCloudInput(db, row) {
   const text = (value) => (Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' ? Object.values(entry).join(' ') : String(entry))).join(', ') : String(value));
   const fields = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(profile[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
     .map((item) => ({ key: item.key, label: item.label, value: text(profile[APPLYDESK_PACK_ANSWERS[item.key]]) }));
+  // Name and email come from the customer's own record: the same ones the team uses on any application.
+  const person = await stmt(db, 'SELECT p.name, c.email FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?', row.candidate_id).first();
+  const name = String(person?.name || '').trim().replace(/\s+/g, ' ');
+  if (name) {
+    const parts = name.split(' ');
+    fields.unshift({ key: 'full-name', label: 'Full name', value: name });
+    // One word: it is the first name, and a last-name box stays for the person to fill.
+    fields.unshift({ key: 'first-name', label: 'First name', value: parts[0] });
+    if (parts.length > 1) fields.unshift({ key: 'last-name', label: 'Last name', value: parts.slice(1).join(' ') });
+  }
+  if (person?.email) fields.unshift({ key: 'email', label: 'Email', value: person.email });
   return { fields, cv: match?.cvId && version ? { id: version.id, filename: version.filename, sha256: version.sha256 } : null, coverLetter: null };
 }
 
@@ -261,9 +273,10 @@ async function applydeskCloudApprove(env, user, matchId) {
     }
     fail(409, 'The submit did not finish. Check the portal before trying again.');
   }
-  const proofKey = 'applydesk-proof/' + queue.candidate_id + '/' + matchId + '-' + session.id + '.png';
+  const proofType = shot?.contentType === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+  const proofKey = 'applydesk-proof/' + queue.candidate_id + '/' + matchId + '-' + session.id + (proofType === 'image/jpeg' ? '.jpg' : '.png');
   let proofSaved = false;
-  try { if (shot?.screenshot) { await env.BUCKET.put(proofKey, shot.screenshot, { httpMetadata: { contentType: 'image/png' } }); proofSaved = true; } }
+  try { if (shot?.screenshot) { await env.BUCKET.put(proofKey, shot.screenshot, { httpMetadata: { contentType: proofType } }); proofSaved = true; } }
   catch (error) { console.error('Apply Desk cloud proof not saved:', error?.name || 'Error'); }
   try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); }
   const saved = Boolean(shot?.screenshot) && proofSaved;
