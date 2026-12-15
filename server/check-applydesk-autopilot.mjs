@@ -2238,4 +2238,35 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.doesNotMatch(css, /\.s-count\.is-red[^}]*#[0-9a-f]{3,6}\b/i, 'no hard-coded colour on the red count');
 }
 
+// A match synced while the autopilot was off gets its queue row when the autopilot starts (and again on a resume), never twice.
+{
+  const late = customer('c-prestart');
+  const lateMatch = (id, company, extra = {}) => sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at, closed_at, decision) VALUES (?, 'c-prestart', ?, 'Analyst', 'Dublin', ?, '', ?, ?, ?)")
+    .run(id, company, 'https://' + id + '.test/job', at, extra.closed ? at : null, extra.decision || 'pending');
+  lateMatch('lm-pending', 'Kaseya Test');
+  lateMatch('lm-closed', 'Closed Co', { closed: true });
+  lateMatch('lm-approved', 'Decided Co', { decision: 'approved' });
+  lateMatch('lm-applied', 'Applied Co');
+  sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('la-1', 'lm-applied', 'submitted', '', 'https://example.com/proof', ?, ?)").run(at, at);
+  lateMatch('lm-dup-old', 'Repeat Co', { decision: 'approved' });
+  sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('la-2', 'lm-dup-old', 'submitted', '', 'https://example.com/proof', ?, ?)").run(at, at);
+  lateMatch('lm-dup-new', 'Repeat Co');
+  const lateQueue = (id) => sql.prepare('SELECT state, note FROM applydesk_queue WHERE match_id = ?').get(id);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_queue WHERE candidate_id = 'c-prestart'").get().n, 0, 'nothing is queued while the autopilot is off');
+  await put(late, { action: 'start', version: 0 });
+  assert.equal(lateQueue('lm-pending').state, 'ready-to-decide', 'a pending match gets a queue row at start');
+  for (const id of ['lm-closed', 'lm-approved', 'lm-applied', 'lm-dup-old']) assert.equal(lateQueue(id), undefined, id + ' gets no queue row');
+  assert.equal(lateQueue('lm-dup-new').state, 'closed', 'a duplicate employer is closed');
+  assert.match(lateQueue('lm-dup-new').note, /^Dropped: duplicate\. Already applied to Repeat Co on /);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_queue WHERE candidate_id = 'c-prestart'").get().n, 2);
+  // Pause, add a match, resume: the new match is queued, the existing rows stay as they are.
+  sql.prepare("UPDATE applydesk_queue SET note = 'kept' WHERE match_id = 'lm-pending'").run();
+  await put(late, { action: 'pause', version: 1 });
+  lateMatch('lm-resume', 'Resume Co');
+  await put(late, { action: 'start', version: 2 });
+  assert.equal(lateQueue('lm-resume').state, 'ready-to-decide', 'a resume queues the match synced while paused');
+  assert.equal(lateQueue('lm-pending').note, 'kept', 'an existing row is never changed');
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_queue WHERE candidate_id = 'c-prestart'").get().n, 3, 'no duplicate rows');
+}
+
 console.log('Apply Desk autopilot checks passed.');

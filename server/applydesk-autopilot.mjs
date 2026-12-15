@@ -240,6 +240,7 @@ async function autopilotSave(request, env, user, id) {
     auditStaff(db, user, label, id, at, true),
   ]);
   if (!saved.results?.length) fail(409, AUTOPILOT_STALE);
+  if (data.action === 'start') await applydeskQueueWaiting(db, id, at);
   // The customer is told when Apply Desk is switched on or off (not for a cap change); a mail that fails is logged and never undoes it.
   if ((data.action === 'start' && !before.running) || (data.action === 'pause' && before.running)) {
     const customer = await stmt(db, 'SELECT email FROM candidates WHERE id = ?', id).first();
@@ -250,6 +251,20 @@ async function autopilotSave(request, env, user, id) {
       + '\n\nYour dashboard: ' + automationOrigin(env) + '/dashboard' + WEEKLY_SIGN_OFF);
   }
   return json({ autopilot: await autopilotState(db, env, id) });
+}
+
+// Matches synced while the autopilot was off never got a queue row (a re-sent record stops at the ledger): queue each pending, open match
+// without an application now, on every start or resume. Same 90-day duplicate rule as an arriving match; an existing row is never changed.
+async function applydeskQueueWaiting(db, candidateId, at) {
+  const waiting = await all(stmt(db, `SELECT m.id FROM matches m WHERE m.candidate_id = ? AND m.decision = 'pending' AND m.closed_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id) ORDER BY m.created_at, m.id LIMIT 90`, candidateId));
+  for (const { id } of waiting) {
+    const duplicate = await applydeskDuplicateOf(db, candidateId, id, at);
+    const note = duplicate ? ('Dropped: duplicate. Already applied to ' + duplicate.company + ' on ' + duplicate.on + '.').slice(0, 500) : null;
+    const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+      ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, id, candidateId, duplicate ? 'closed' : 'ready-to-decide', note, at)]);
+    if (duplicate && saved.results?.length) await run(trackActivity(db, 'system', applydeskSystem(), 'Apply Desk dropped a role: duplicate', id, at, { candidateId }));
+  }
 }
 
 // Owner-only Apply Desk settings, saved under crm_settings 'applydesk'. version is the row's updated_at ('' before the first save).
