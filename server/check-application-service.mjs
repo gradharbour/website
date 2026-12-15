@@ -249,8 +249,9 @@ assert.match((await request(callback)).headers.get('location'),/mailbox=expired/
 assert.equal((await jsonCall('/api/application-service/mailbox')).mailbox.address,'jobsearch@example.com');
 assert(!sql.prepare("SELECT encrypted_token FROM job_mailboxes").get().encrypted_token.includes('refresh-token'));
 // Real employer submissions stay off unless GRADHARBOUR_SUBMISSIONS_ENABLED is exactly 'true'. The live setting in
-// wrangler.jsonc is 'false'; this check turns it on only to test the sending path with a mock provider.
-assert.match(await readFile(new URL('../wrangler.jsonc',import.meta.url),'utf8'),/"GRADHARBOUR_SUBMISSIONS_ENABLED": "false"/);
+// wrangler.jsonc is 'true' since Deepak's written OK in chat on 15 Dec 2026 (cloud applying with Approve and submit);
+// it must stay one of the two exact words. This check sets each value itself to test the sending path with a mock provider.
+assert.match(await readFile(new URL('../wrangler.jsonc',import.meta.url),'utf8'),/"GRADHARBOUR_SUBMISSIONS_ENABLED": "(?:true|false)"/);
 for (const value of ['false','','TRUE',undefined]) {
   env.GRADHARBOUR_SUBMISSIONS_ENABLED=value;
   sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='matched'");
