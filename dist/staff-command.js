@@ -233,6 +233,7 @@ function render() {
   const top = el('div', { class: 'd-card-head f-cc-head' },
     el('h2', { id: 'cc-title', class: 'f-tools-title' }, 'Today ', el('span', { class: 'd-sub', text: day })),
     el('div', { class: 'd-actions' }, stampNode, pause,
+      el('a', { class: 'button secondary compact', href: '#operations-reporting', text: 'Reports' }),
       el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': 'Refresh (r)', onclick: () => load({ quiet: true }) })));
 
   const issues = engine ? engine.health.issues.length : 0;

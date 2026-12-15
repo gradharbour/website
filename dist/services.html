@@ -41,7 +41,7 @@
 <script src="/site-ux.js" defer></script>
   <link rel="stylesheet" href="/harbour.css">
 </head>
-<body class="gh-public gh-v3">
+<body class="gh-public gh-v3 harbour-services">
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="topbar gh-topbar">
     <div class="shell nav-row gh-nav">
@@ -71,14 +71,22 @@
     </div>
   </header>
   <main id="main" tabindex="-1">
-    <section class="gh-inner-hero gh-photo-hero ph-services">
-      <div class="shell">
+    <section class="gh-inner-hero shell harbour-editorial-hero" aria-labelledby="services-title">
+      <div class="harbour-editorial-copy">
         <nav class="gh-crumb" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><span aria-current="page">Services</span></nav>
-        <h1>Application support, CV and LinkedIn</h1>
+        <h1 id="services-title">Application support, CV and LinkedIn</h1>
         <p class="v3-lead">We apply to the roles you approve, and can get your CV and LinkedIn ready first. Every price comes in a written quote.</p>
         <div class="actions"><a class="button primary" href="/fit-check">Start fit check</a><a class="gh-text-link" href="/book-call">Book free call</a></div>
       </div>
+      <picture class="harbour-editorial-photo">
+        <img src="/ph-services-800.webp" srcset="/ph-services-800.webp 800w, /ph-services-1600.webp 1600w" sizes="(min-width: 760px) 48vw, 95vw" width="800" height="450" alt="" fetchpriority="high" decoding="async">
+      </picture>
     </section>
+    <nav class="shell harbour-service-nav" aria-label="Browse services">
+      <a href="#all-services">Applications and interviews</a>
+      <a href="#profile-services">Your CV and profile</a>
+      <a href="#ninety-days">Free search plan</a>
+    </nav>
 
     <section class="section shell" id="all-services" aria-labelledby="search-title">
       <div class="v3-head"><h2 id="search-title">Applications and interviews</h2></div>
@@ -107,7 +115,7 @@
       </div>
     </section>
 
-    <section class="section shell" aria-labelledby="docs-title">
+    <section class="section shell" id="profile-services" aria-labelledby="docs-title">
       <div class="v3-head"><h2 id="docs-title">Your CV and profile</h2></div>
       <div class="v5-service-grid">
         <article class="v3-card v5-service" id="cv">
