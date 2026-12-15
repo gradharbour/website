@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// Apply Desk cloud browser provider (server/applydesk-browser.mjs). Part 1 checks the Cloudflare binding calls with a stub.
+// Part 2 drives a real local Chrome over the same DevTools protocol against local test forms: fill, the human-check flags,
+// no password ever typed, the review state, submit with the CV attached, and the screenshot. Synthetic people only.
+const bundle = new URL('../dist/server/index.js', import.meta.url);
+const probe = new URL('../dist/server/browser-probe.mjs', import.meta.url);
+await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
+  'export const __probe = { provider: applydeskBrowserProvider, cloudflare: applydeskCloudflareBrowser };\nexport default createWorker('));
+const { __probe } = await import(probe.href);
+await rm(probe);
+
+// Part 1: the binding. No binding, no provider (start then answers 503 "not connected").
+assert.equal(__probe.cloudflare({}), null);
+const calls = [];
+const binding = { async fetch(url, init = {}) {
+  calls.push({ url, method: init.method || 'GET', upgrade: init.headers?.Upgrade });
+  if (init.method === 'POST') return new Response(JSON.stringify({ sessionId: 'sess-1' }), { status: 200 });
+  return { webSocket: null, status: 404 };
+} };
+const cf = __probe.cloudflare({ BROWSER: binding, BUCKET: { get: () => null } });
+for (const name of ['open', 'look', 'fill', 'liveView', 'submit', 'close']) assert.equal(typeof cf[name], 'function', name);
+await assert.rejects(cf.open({ url: 'javascript:alert(1)' }), /not a web address/);
+assert.equal(calls.length, 0, 'a bad link never starts a browser');
+await assert.rejects(cf.open({ url: 'https://jobs.example.com/apply' }), /session has ended/);
+assert.equal(calls[0].method, 'POST');
+assert.equal(calls[0].url, 'https://fake.host/v1/devtools/browser?keep_alive=1200000', 'keep-alive is the 20-minute maximum');
+assert.equal(calls[1].url, 'https://fake.host/v1/devtools/browser/sess-1');
+assert.equal(calls[1].upgrade, 'websocket');
+const limited = __probe.cloudflare({ BROWSER: { fetch: async () => new Response('limit', { status: 429 }) } });
+await assert.rejects(limited.open({ url: 'https://jobs.example.com/apply' }), /limit is reached/);
+
+// Part 2: a real Chrome. CHROME_PATH, else the usual places; the GitHub runner has google-chrome.
+const chromePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+  .find((path) => path && existsSync(path));
+if (!chromePath) {
+  if (process.env.CI) throw new Error('No Chrome found for the browser check: set CHROME_PATH.');
+  console.log('Apply Desk browser check: binding calls passed; no local Chrome, so the form part was skipped.');
+  process.exit(0);
+}
+
+const PDF = Buffer.from('%PDF-1.4\n% synthetic test CV\n%%EOF\n');
+let posted = null;
+const pages = {
+  '/form': `<!doctype html><title>Apply</title><form method="post" action="/done" enctype="multipart/form-data">
+    <label for="fn">First name</label><input id="fn" name="first_name" required>
+    <label for="ln">Last name</label><input id="ln" name="last_name" required>
+    <label>Email <input type="email" name="email" required></label>
+    <label>Phone <input type="tel" name="phone"></label>
+    <label>LinkedIn profile <input name="urls[LinkedIn]"></label>
+    <label>Company name of your referrer <input name="referrer_company"></label>
+    <label>Account password <input type="password" name="pw"></label>
+    <label>Resume/CV <input type="file" name="resume" required></label>
+    <label><input type="checkbox" name="consent"> I agree to the privacy notice</label>
+    <button type="submit">Submit application</button></form>`,
+  '/captcha': `<!doctype html><title>Check</title><div class="g-recaptcha" data-sitekey="x"></div><button>Submit</button>`,
+  '/login': `<!doctype html><title>Sign in</title><label>Email <input name="e"></label><label>Password <input type="password" name="p"></label><button>Sign in</button>`,
+  '/steps': `<!doctype html><title>Step 1</title><label>Email <input name="email" required></label><button>Next</button>`,
+};
+const server = createServer((request, response) => {
+  if (request.method === 'POST' && request.url === '/done') {
+    const chunks = [];
+    request.on('data', (chunk) => chunks.push(chunk));
+    request.on('end', () => {
+      posted = Buffer.concat(chunks).toString('latin1');
+      response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Thanks</title><h1>Thank you for applying</h1>');
+    });
+    return;
+  }
+  const body = pages[request.url];
+  response.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }).end(body || 'not found');
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const origin = 'http://127.0.0.1:' + server.address().port;
+
+const profile = await mkdtemp(join(tmpdir(), 'gh-browser-check-'));
+const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run',
+  '--no-default-browser-check', '--disable-gpu', ...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
+let socketUrl = null;
+for (let i = 0; i < 100 && !socketUrl; i++) {
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  try { const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split('\n'); socketUrl = `ws://127.0.0.1:${port}${path}`; } catch { /* starting */ }
+}
+assert.ok(socketUrl, 'Chrome started');
+const connect = () => new Promise((resolve, reject) => {
+  const socket = new WebSocket(socketUrl);
+  socket.addEventListener('open', () => resolve(socket), { once: true });
+  socket.addEventListener('error', () => reject(new Error('no connection')), { once: true });
+});
+const local = __probe.provider({ acquire: async () => 'local', connect }, async (cv) => (cv.id === 'v-1' ? new Uint8Array(PDF) : null));
+const input = { fields: [{ key: 'email', value: 'alex.tester@example.com' }, { key: 'first-name', value: 'Alex' }, { key: 'last-name', value: 'Tester' },
+  { key: 'full-name', value: 'Alex Tester' }, { key: 'phone', value: '+353 1 555 0100' }, { key: 'linkedin', value: 'https://www.linkedin.com/in/alex-tester-example' }],
+  cv: { id: 'v-1', filename: 'Alex_Tester_CV.pdf' }, coverLetter: null };
+try {
+  for (const round of [1, 2]) {
+    posted = null;
+    const { sessionId } = await local.open({ url: origin + '/form' });
+    let page = await local.look(sessionId);
+    assert.equal(page.atReview, false, 'required fields are empty: not ready');
+    assert.ok(page.flags.includes('password-field'), 'a password box is reported');
+    const result = await local.fill(sessionId, input);
+    assert.equal(result.cv, true, 'the CV is attached');
+    assert.ok(result.filled >= 5, 'ordinary fields are filled: ' + result.filled);
+    page = await local.look(sessionId);
+    assert.equal(page.atReview, true, 'every required field has a value and a submit button shows');
+    const { screenshot } = await local.submit(sessionId);
+    assert.ok(posted, 'the form was sent');
+    assert.match(posted, /name="first_name"\r\n\r\nAlex\r\n/);
+    assert.match(posted, /name="last_name"\r\n\r\nTester\r\n/);
+    assert.match(posted, /name="email"\r\n\r\nalex\.tester@example\.com\r\n/);
+    assert.match(posted, /name="urls\[LinkedIn\]"\r\n\r\nhttps:\/\/www\.linkedin\.com\/in\/alex-tester-example\r\n/);
+    assert.match(posted, /name="pw"\r\n\r\n\r\n/, 'a password box is never typed into');
+    assert.match(posted, /name="referrer_company"\r\n\r\n\r\n/, 'a company name box is not taken for the person\'s name');
+    assert.ok(!/name="consent"/.test(posted), 'a consent box is never ticked by software');
+    assert.match(posted, /filename="Alex_Tester_CV\.pdf"[\s\S]*%PDF-1\.4/, 'the tailored CV went with the form');
+    assert.deepEqual([...screenshot.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'the confirmation screenshot is a PNG (round ' + round + ')');
+    assert.match((await local.look(sessionId)).text, /Thank you for applying/);
+  }
+  assert.ok((await local.look((await local.open({ url: origin + '/captcha' })).sessionId)).flags.includes('captcha'), 'a CAPTCHA is reported');
+  const login = await local.look((await local.open({ url: origin + '/login' })).sessionId);
+  assert.ok(login.flags.includes('password-field') && /sign in/i.test(login.text), 'a sign-in page is reported');
+  const steps = await local.open({ url: origin + '/steps' });
+  await local.fill(steps.sessionId, input);
+  assert.equal((await local.look(steps.sessionId)).atReview, false, 'a Next step is not the final review');
+  await assert.rejects(local.submit(steps.sessionId), /No submit button/, 'software never presses Next or any other button');
+  await local.close('local');
+  console.log('Apply Desk browser check passed: binding calls, fill, human checks, review, submit with CV, screenshot.');
+} finally {
+  chrome.kill();
+  server.close();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await rm(profile, { recursive: true, force: true }).catch(() => {});
+}

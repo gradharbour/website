@@ -54,6 +54,9 @@
   // Every 5 minutes: built-in automations scan for new events and run their actions (automationTick in
   // server/automations.mjs). Three of the 5 crons the Workers free plan allows.
   "triggers": { "crons": ["0 8 * * *", "0 7 * * *", "*/5 * * * *"] },
+  // Cloudflare Browser Run for the Apply Desk cloud browser (server/applydesk-browser.mjs, docs/APPLYDESK-CLOUD.md). On the
+  // Free plan: 10 browser minutes a day, 3 at once. Nothing opens a browser until an owner turns on cloud applying.
+  "browser": { "binding": "BROWSER" },
   // Plain settings only. Secrets and owner emails are set with `npx wrangler secret put <NAME>`.
   "vars": {
     "GRADHARBOUR_ACCOUNT_SIGN_IN": "google",
