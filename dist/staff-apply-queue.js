@@ -24,6 +24,9 @@ const packs = new Map(); // matchId -> apply pack of a role this person holds
 const clouds = new Map(); // matchId -> { session, liveUrl } read from the server on each load; held in memory only, never written anywhere
 let host = null;
 let status = null;
+let list;
+let boardMode = false;
+let search = '';
 
 const path = (item, verb) => BASE + '/' + encodeURIComponent(item.matchId) + '/' + verb;
 const waited = (hours) => (hours < 1 ? 'under an hour' : hours < 48 ? Math.round(hours) + ' h' : Math.round(hours / 24) + ' days');
@@ -208,13 +211,52 @@ async function holdClouds() {
     .map(async (item) => { try { clouds.set(item.matchId, await api(path(item, 'cloud'))); } catch { /* no session shown; Start still reports why it cannot run */ } }));
 }
 
+function paintRows() {
+  const query = search.trim().toLowerCase();
+  const shown = items.filter((item) => [item.customer, item.role, item.company, item.takenBy].some((value) =>
+    String(value || '').toLowerCase().includes(query)));
+  const empty = (state) => el('li', { class: 'empty', text: 'No matching roles in ' + LABELS[state] + '.' });
+  if (boardMode) {
+    list.replaceChildren(...STATES.map((state) => {
+      const rows = shown.filter((item) => item.state === state);
+      const id = 'aq-lane-' + state;
+      return el('section', { class: 'harbour-lane', 'aria-labelledby': id },
+        el('h3', { id }, LABELS[state], chip(String(rows.length), 'muted')),
+        el('ul', {}, rows.length ? rows.map(rowFor) : empty(state)));
+    }));
+  } else {
+    const rows = shown.filter((item) => item.state === filter);
+    list.replaceChildren(el('ul', { class: 'aq-list' }, rows.length ? rows.map(rowFor) : empty(filter)));
+  }
+}
+
 function paint() {
+  const toolbar = el('div', { class: 'aq-toolbar' });
+  const input = el('input', { type: 'search', maxlength: 120, value: search, oninput: (event) => { search = event.target.value; paintRows(); } });
   const chips = el('div', { class: 'crm-seg aq-chips', role: 'group', 'aria-label': 'Show roles in state' }, STATES.map((state) =>
-    el('button', { type: 'button', 'aria-pressed': String(filter === state), onclick: () => { filter = state; paint(); }, text: LABELS[state] + ' ' + (counts[state] ?? 0) })));
-  const shown = items.filter((item) => item.state === filter);
-  const list = el('ul', { class: 'aq-list' }, shown.length ? shown.map(rowFor) : el('li', { class: 'empty', text: 'Nothing in ' + LABELS[filter] + '.' }));
+    el('button', { type: 'button', 'aria-pressed': String(filter === state), onclick: () => {
+      filter = state;
+      for (const button of chips.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.getAttribute('data-state') === state));
+      paintRows();
+    }, 'data-state': state, text: LABELS[state] + ' ' + (counts[state] ?? 0) })));
+  chips.hidden = boardMode;
+  list = el('div', { class: boardMode ? 'harbour-board aq-board' : 'aq-list-wrap',
+    role: 'region', 'aria-label': 'Apply queue roles', tabindex: boardMode ? '0' : null });
+  const toggle = el('div', { class: 'crm-seg harbour-board-toggle', role: 'group', 'aria-label': 'Apply queue layout' },
+    ['List', 'Board'].map((label) => el('button', { type: 'button', text: label,
+      'aria-pressed': String(boardMode === (label === 'Board')), onclick: (event) => {
+        boardMode = label === 'Board';
+        for (const button of toggle.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button === event.currentTarget));
+        chips.hidden = boardMode;
+        list.className = boardMode ? 'harbour-board aq-board' : 'aq-list-wrap';
+        if (boardMode) list.tabIndex = 0;
+        else list.removeAttribute('tabindex');
+        paintRows();
+      } })));
   status = el('p', { class: 'portal-feedback aq-status', role: 'status', 'aria-live': 'polite', hidden: true });
-  host.replaceChildren(chips, status, list);
+  toolbar.append(toggle, el('label', {}, 'Search the apply queue', input));
+  host.replaceChildren(toolbar, chips, status, list);
+  paintRows();
   showCount();
 }
 
@@ -234,7 +276,7 @@ async function reload() {
 function fromLink() {
   focus = new URLSearchParams(location.hash.split('?')[1] || '').get('match');
   const item = items.find((entry) => entry.matchId === focus);
-  if (item) filter = item.state;
+  if (item) { filter = item.state; search = ''; }
 }
 
 whenStaffReady((session) => {

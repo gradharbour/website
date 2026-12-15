@@ -5,6 +5,7 @@ import worker from '../dist/server/index.js';
 
 // Founder command centre: owner-only read route with totals, pipeline, bookings and the weekly mail run.
 const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
@@ -114,3 +115,65 @@ assert.equal(sql.prepare("SELECT decision FROM matches WHERE id = 'm-p'").get().
 await call('/api/matches/m-p/decision', { method: 'POST', data: { decision: 'declined' }, headers: alice });
 assert.equal(sql.prepare("SELECT decision FROM matches WHERE id = 'm-p'").get().decision, 'declined');
 console.log('Passed founder overview: owner only (401 signed out, 403 customer and booking staff), totals, pipeline fields, bookings and weekly run; inline notes, snooze and status writes are owner only with stale-write protection; customer approvals stay scoped to the signed-in customer; customers still see only their own data.');
+
+// Combined calendar and reporting use local Irish day boundaries and the latest actual appointment.
+// On 20 June Irish time, 23:30 UTC on 19 June is already the next day.
+const range = '?from=2026-06-20&to=2026-06-20';
+const fixtureTime = '2026-06-19T23:30:00.000Z';
+for (const path of ['/api/staff/calendar' + range, '/api/staff/reporting' + range, '/api/staff/employer-inbox']) {
+  await call(path, {}, 401);
+  await call(path, { headers: bob }, 403);
+  await call(path, { headers: bookingStaff }, 403);
+}
+await call('/api/staff/calendar?from=2026-02-29&to=2026-03-01', { headers: owner }, 422);
+await call('/api/staff/reporting?from=2026-01-01&to=2026-12-31', { headers: owner }, 422);
+await call('/api/staff/reporting?from=2026-06-21&to=2026-06-20', { headers: owner }, 422);
+
+function interviewFixture(id, candidate, category) {
+  match('match-' + id, candidate, 'Interview role');
+  insert(`INSERT INTO applications (id,match_id,status,notes,evidence_url,created_at,updated_at,first_interview_at)
+    VALUES (?,?,'interview','','',?,?,?)`, id, 'match-' + id, fixtureTime, fixtureTime, fixtureTime);
+  insert(`INSERT INTO delegated_work (id,candidate_id,vacancy_key,vacancy_json,state,reason,permission_revision,next_at)
+    VALUES (?,?,?,'{}','submitted','',1,?)`, id, candidate, id, fixtureTime);
+  const old = JSON.stringify({ start: '2026-06-19T23:10:00.000Z', end: '2026-06-19T23:40:00.000Z' });
+  const shifted = JSON.stringify({ start: fixtureTime, end: '2026-06-20T00:00:00.000Z' });
+  insert("INSERT INTO job_mail_events(work_id,provider_id,category,received_at,subject,meeting_json) VALUES (?,?,'interview',?,'Invite',?)",
+    id, 'initial', '2026-06-19T20:00:00.000Z', old);
+  insert("INSERT INTO job_mail_events(work_id,provider_id,category,received_at,subject,meeting_json) VALUES (?,?,?,?,?,?)",
+    id, 'update', category, '2026-06-19T22:00:00.000Z', 'Updated invite', category === 'interview-cancelled' ? null : shifted);
+}
+interviewFixture('a-active-slot', 'alice', 'interview-rescheduled');
+interviewFixture('a-cancelled-slot', 'bob', 'interview-cancelled');
+insert("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES ('booking-inbox-fixture','guest@example.com','Booked',?)", fixtureTime);
+insert(`INSERT INTO intro_calls (id,enquiry_id,name,email,starts_at,duration_min,created_at,kind)
+  VALUES ('booking-inbox','booking-inbox-fixture','Fictional Guest','guest@example.com',?,30,?,'intro')`, fixtureTime, fixtureTime);
+insert("INSERT INTO support_messages (id,candidate_id,message,created_at) VALUES ('support-inbox-fixture','alice','Question',?)",fixtureTime);
+insert(`INSERT INTO application_updates (id,application_id,candidate_id,source,category,subject,received_at,added_by,created_at)
+  VALUES ('ops-employer-test','a-active-slot','alice','team','interview','Interview confirmed',?,'owner@example.com',?)`,fixtureTime,fixtureTime);
+insert("UPDATE applications SET follow_up_on='2026-06-20' WHERE id='a-active-slot'");
+const combined = await call('/api/staff/calendar' + range, { headers: owner });
+assert.deepEqual(combined.bookings.map((item) => item.id), ['booking-inbox']);
+assert.deepEqual(combined.interviews.map((item) => [item.id, item.startsAt]), [['a-active-slot', fixtureTime]]);
+assert.deepEqual(combined.followUps.map((item) => [item.id, item.dueOn]), [['a-active-slot','2026-06-20']]);
+const report = await call('/api/staff/reporting' + range, { headers: owner });
+assert.deepEqual(report.daily, [{day:'2026-06-20',applications:2,interviews:2,offers:0,accounts:0,leads:0,support:1,employerUpdates:1}]);
+assert.deepEqual(report.cohort, { applications: 2, interviews: 2 });
+assert.equal(report.bookingCount, 1);
+assert.equal(report.scheduledInterviews, 1);
+assert.equal(report.snapshot.customers, 2);
+assert.equal(report.snapshot.supportWaiting, 1);
+const emptyReport = await call('/api/staff/reporting?from=2026-05-01&to=2026-05-02', { headers: owner });
+assert.deepEqual(emptyReport.daily.map((day) => [day.day, day.applications]), [['2026-05-01',0],['2026-05-02',0]]);
+assert.deepEqual(emptyReport.cohort, { applications: 0, interviews: 0 });
+const update = (index) => insert(`INSERT INTO application_updates (id,application_id,candidate_id,source,category,subject,received_at,added_by,created_at)
+  VALUES (?,'a-active-slot','alice','team','info','Fixture update',?,'owner@example.com',?)`, 'page-' + index, fixtureTime, fixtureTime);
+for (let index = 0; index < 30; index++) update(index);
+const mailbox = await call('/api/staff/employer-inbox', { headers: owner });
+const page2 = await call('/api/staff/employer-inbox?' + new URLSearchParams(mailbox.next), { headers: owner });
+const joined = [...mailbox.updates, ...page2.updates];
+assert.equal(mailbox.updates.length, 25);
+assert.equal(new Set(joined.map((item) => item.id)).size, joined.length);
+assert.ok(joined.some((item) => item.id === 'update:ops-employer-test' && item.subject === 'Interview confirmed'));
+assert.ok(joined.some((item) => item.id === 'mail:a-active-slot:update' && item.category === 'interview-rescheduled'));
+assert.ok(joined.every((item) => !('meeting_json' in item)));
+console.log('Passed operations reporting, combined calendar and employer inbox: permissions, Irish DST, cancellations, rescheduling, counts, empty ranges and cursor paging.');

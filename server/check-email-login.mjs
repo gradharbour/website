@@ -9,6 +9,7 @@ import worker from '../dist/server/index.js';
 // sessions, team members, the private pilot and plain form posts without JavaScript. The code sender is faked here.
 // Every password typed here is checked at the end: none may be stored or logged as typed.
 const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));

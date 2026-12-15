@@ -6,6 +6,7 @@ import worker from '../dist/server/index.js';
 // Mail sent to support@gradharbour.com (server/support-inbox.mjs): customer threads, public enquiries, the spam and loop
 // guards and deletion. Synthetic people only; no real addresses.
 const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
