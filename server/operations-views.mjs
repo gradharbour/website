@@ -49,26 +49,22 @@ async function opsReport(db, range, pilot) {
     days.push({ day, start: dublinToUtc(day, 0, 0).toISOString(), end: dublinToUtc(crmNextDay(day), 0, 0).toISOString() });
   }
   const [daily, cohort, snapshot, appointments] = await Promise.all([
+    // One counted subquery per kind, not UNION ALL: Cloudflare D1 allows at most 5 terms in a compound SELECT.
     all(stmt(db, `WITH days AS (
       SELECT json_extract(value,'$.day') AS day, json_extract(value,'$.start') AS start,
         json_extract(value,'$.end') AS end FROM json_each(?1)
-    ), events AS (
-      SELECT created_at AS at, 'applications' AS kind FROM applications WHERE created_at>=?2 AND created_at<?3
-      UNION ALL SELECT first_interview_at, 'interviews' FROM applications WHERE first_interview_at>=?2 AND first_interview_at<?3
-      UNION ALL SELECT first_offer_at, 'offers' FROM applications WHERE first_offer_at>=?2 AND first_offer_at<?3
-      UNION ALL SELECT created_at, 'accounts' FROM candidates WHERE created_at>=?2 AND created_at<?3
-      UNION ALL SELECT l.created_at, 'leads' FROM funnel_leads l
-        WHERE l.created_at>=?2 AND l.created_at<?3 AND NOT EXISTS (
-          SELECT 1 FROM public_enquiries e WHERE e.id=l.enquiry_id AND e.spam_status='spam')
-      UNION ALL SELECT created_at, 'support' FROM support_messages WHERE created_at>=?2 AND created_at<?3
-      UNION ALL SELECT received_at, 'employerUpdates' FROM application_updates WHERE received_at>=?2 AND received_at<?3
     )
-    SELECT days.day, COUNT(CASE WHEN kind='applications' THEN 1 END) AS applications,
-      COUNT(CASE WHEN kind='interviews' THEN 1 END) AS interviews, COUNT(CASE WHEN kind='offers' THEN 1 END) AS offers,
-      COUNT(CASE WHEN kind='accounts' THEN 1 END) AS accounts, COUNT(CASE WHEN kind='leads' THEN 1 END) AS leads,
-      COUNT(CASE WHEN kind='support' THEN 1 END) AS support, COUNT(CASE WHEN kind='employerUpdates' THEN 1 END) AS employerUpdates
-    FROM days LEFT JOIN events ON events.at>=days.start AND events.at<days.end GROUP BY days.day ORDER BY days.day`,
-    JSON.stringify(days), range.start, range.end)),
+    SELECT days.day,
+      (SELECT COUNT(*) FROM applications WHERE created_at>=days.start AND created_at<days.end) AS applications,
+      (SELECT COUNT(*) FROM applications WHERE first_interview_at>=days.start AND first_interview_at<days.end) AS interviews,
+      (SELECT COUNT(*) FROM applications WHERE first_offer_at>=days.start AND first_offer_at<days.end) AS offers,
+      (SELECT COUNT(*) FROM candidates WHERE created_at>=days.start AND created_at<days.end) AS accounts,
+      (SELECT COUNT(*) FROM funnel_leads l WHERE l.created_at>=days.start AND l.created_at<days.end AND NOT EXISTS (
+        SELECT 1 FROM public_enquiries e WHERE e.id=l.enquiry_id AND e.spam_status='spam')) AS leads,
+      (SELECT COUNT(*) FROM support_messages WHERE created_at>=days.start AND created_at<days.end) AS support,
+      (SELECT COUNT(*) FROM application_updates WHERE received_at>=days.start AND received_at<days.end) AS employerUpdates
+    FROM days ORDER BY days.day`,
+    JSON.stringify(days))),
     stmt(db, `SELECT COUNT(*) AS applications,
       COUNT(CASE WHEN first_interview_at IS NOT NULL OR first_offer_at IS NOT NULL THEN 1 END) AS interviews
       FROM applications WHERE created_at>=?1 AND created_at<?2`, range.start, range.end).first(),

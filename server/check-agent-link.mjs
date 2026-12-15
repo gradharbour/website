@@ -9,6 +9,7 @@ import worker from '../dist/server/index.js';
 // by canonical link within one person; applications need the person's approval of the exact CV file; ATS scores are
 // stored; one email is one person; and every change and sign-in gets a tracking id.
 const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));

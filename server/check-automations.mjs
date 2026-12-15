@@ -7,6 +7,7 @@ import worker from '../dist/server/index.js';
 // for one step event and run one action (a staff task, an email to the team or a signed webhook). Admins see rules and run
 // tests; bookings teammates see nothing. Events carry ids and categories only, and no action may reach a customer.
 const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
