@@ -189,7 +189,7 @@ function render({ progress, matches, applications, profile, cv, animate = true }
 
   // 2. Numbers and the chart follow the range buttons. 3. Next for you: only what needs you, each a link to the one view that holds it.
   root.removeAttribute('aria-busy');
-  root.replaceChildren(header, view.stats, el('div', { class: 'c-row' }, view.chart, nextCard({ pending, profile, cv, progress, now })), view.distribution);
+  root.replaceChildren(header, view.stats, el('div', { class: 'c-row' }, nextCard({ pending, profile, cv, progress, now }), view.chart), view.distribution);
   focusChips(root);
   if (animate && !calm()) {
     [...root.children].forEach((child, index) => child.style.setProperty('--i', String(index)));
@@ -364,8 +364,6 @@ function monitor(apps, now, thisWeek, animate) {
   function paintChart(key) {
     const list = buckets(key).map((bucket) => ({ ...bucket, rows: sent.filter((item) => inWindow(sentAt(item), bucket.from, bucket.to)) }));
     const max = Math.max(1, ...list.map((bucket) => bucket.rows.length));
-    const top = Math.max(0, ...list.map((bucket) => bucket.rows.length));
-    const best = top && list.filter((bucket) => bucket.rows.length === top).length === 1 ? list.find((bucket) => bucket.rows.length === top) : null;
     chartSub.textContent = key === 'week' ? shortDay(thisWeek) + ' to ' + shortDay(thisWeek + 6 * DAY) : key === 'month' ? 'Last 30 days' : sent.length ? 'Since ' + shortDay(first) : 'All time';
     chart.dataset.range = key;
     chartTitle.textContent = key === 'week' ? 'Sent each day' : list.length && list[0].to - list[0].from > 8 * DAY ? 'Sent each month' : 'Sent each week';
@@ -375,7 +373,6 @@ function monitor(apps, now, thisWeek, animate) {
           const count = bucket.rows.length;
           const text = bucket.name + ': ' + (bucket.later ? 'still to come' : plural(count, 'application') + ' sent');
           const parts = [
-            bucket === best ? el('span', { class: 'c-emoji c-bar-hot', 'aria-hidden': 'true', text: '🔥' }) : null,
             el('span', { class: 'c-bar', 'aria-hidden': 'true' }, count ? el('b', { text: String(count) }) : null),
             el('span', { class: 'c-bar-label', 'aria-hidden': 'true', text: bucket.label }),
             el('span', { class: 'c-sr', text: text }),
@@ -421,24 +418,23 @@ function monitor(apps, now, thisWeek, animate) {
 // Next for you: only what needs the student now. Each line points to the one view that holds it. Empty means all caught up.
 function nextCard({ pending, profile, cv, progress, now }) {
   const items = [];
-  if (pending.length) items.push(['👀', plural(pending.length, 'role') + ' to review', 'GradHarbour proceeds only after you approve.', '#matches', 'is-key']);
-  if (cv === null) items.push(['📄', 'Upload your CV', 'The team tailors it for each role you approve.', '#cv', 'is-key']);
-  if (profile !== undefined && !(profile?.targetRoles && profile?.skills)) items.push(['✍️', 'Finish your profile', 'Target roles and skills guide the roles we find.', '#profile', '']);
+  if (pending.length) items.push([plural(pending.length, 'role') + ' to review', 'GradHarbour proceeds only after you approve.', '#matches', 'is-key']);
+  if (cv === null) items.push(['Upload your CV', 'The team tailors it for each role you approve.', '#cv', 'is-key']);
+  if (profile !== undefined && !(profile?.targetRoles && profile?.skills)) items.push(['Finish your profile', 'Target roles and skills guide the roles we find.', '#profile', '']);
   const booked = progress.sessions.filter((session) => session.status === 'booked' && Date.parse(session.startsAt) > now).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0];
-  if (booked) items.push(['📅', '1-on-1 on ' + when(booked.startsAt), 'Irish time', '#services', '']);
+  if (booked) items.push(['1-on-1 on ' + when(booked.startsAt), 'Irish time', '#services', '']);
   // An application reached interview in the last 3 weeks and no 1-on-1 is booked: offer one to prepare.
   const interviews = progress.applications.filter((item) => item.stage === 'interview' && firstReach(item, 'interview') > now - 21 * DAY);
-  if (!booked && interviews.length) items.push(['🎯', interviews.length === 1 ? 'Prepare for ' + interviews[0].company : 'Prepare for ' + plural(interviews.length, 'interview'), 'Book a 30-minute 1-on-1 with the team.', '#services', 'is-key']);
+  if (!booked && interviews.length) items.push([interviews.length === 1 ? 'Prepare for ' + interviews[0].company : 'Prepare for ' + plural(interviews.length, 'interview'), 'Book a 30-minute 1-on-1 with the team.', '#services', 'is-key']);
   const days = progress.permission?.daysLeft;
-  if (days != null && days <= 60) items.push(['⏳', days >= 0 ? 'Permission ends in ' + plural(days, 'day') : 'Permission end date passed', 'Based on the date you gave us.', '#services', 'is-warn']);
+  if (days != null && days <= 60) items.push([days >= 0 ? 'Permission ends in ' + plural(days, 'day') : 'Permission end date passed', 'Based on the date you gave us.', '#services', 'is-warn']);
   return el('section', { class: 'd-card c-next', 'aria-labelledby': 'next-title' },
     el('div', { class: 'd-card-head' }, el('h2', { id: 'next-title', text: 'Next for you' }), items.length ? el('span', { class: 'c-next-count', text: String(items.length) }) : null),
-    items.length ? el('ul', { class: 'c-next-list' }, items.map(([emoji, title, text, href, tone]) => el('li', {},
+    items.length ? el('ul', { class: 'c-next-list' }, items.map(([title, text, href, tone]) => el('li', {},
       el('a', { class: ['c-next-item', tone].filter(Boolean).join(' '), href },
-        el('span', { class: 'c-emoji c-next-emoji', 'aria-hidden': 'true', text: emoji }),
         el('span', { class: 'c-next-text' }, el('strong', { text: title }), el('span', { text })),
         el('span', { class: 'c-next-go', 'aria-hidden': 'true', text: '›' })))))
-      : el('div', { class: 'c-next-clear' }, el('span', { class: 'c-emoji c-next-big', 'aria-hidden': 'true', text: '😎' }), el('strong', { text: 'All caught up' }), el('span', { text: 'New roles to review show up here first.' })),
+      : el('div', { class: 'c-next-clear' }, el('strong', { text: 'All caught up' }), el('span', { text: 'New roles to review show up here first.' })),
     el('p', { class: 'c-next-foot' }, el('a', { class: 'd-link', href: '/api/report/weekly', target: '_blank', rel: 'noopener', text: 'This week’s summary ↗' })));
 }
 
