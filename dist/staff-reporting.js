@@ -64,13 +64,19 @@ function start(session) {
     }
     group.addEventListener('change', draw);
     draw();
-    body.replaceChildren(el('h3', { text: 'Selected period' }),
-      stats([...columns.map(([key, label]) => [label, totals(key)]),
+    const moreMetrics = el('details', { class: 'harbour-report-secondary' },
+      el('summary', { text: 'More period metrics' }),
+      stats([...columns.slice(3).map(([key, label]) => [label, totals(key)]),
         ['Bookings', data.bookingCount, 'Active bookings in this range'],
-        ['Scheduled interviews', data.scheduledInterviews, 'Confirmed dates in this range'],
-        ['Interview conversion', conversion, 'Of applications recorded in the period, reached interview or offer to date']]),
-      el('div', { class: 'crm-row harbour-report-chart-tools' }, el('h3', { text: 'Daily activity' }), el('label', {}, 'Metric', group)),
-      chart, dataTable, el('h3', { text: 'Current workload' }),
+        ['Scheduled interviews', data.scheduledInterviews, 'Confirmed dates in this range']]));
+    body.replaceChildren(el('h3', { text: 'Selected period' }),
+      stats([...columns.slice(0, 3).map(([key, label]) => [label, totals(key)]),
+        ['Interview conversion', conversion, 'Reached interview or offer to date']]),
+      el('section', { class: 'harbour-report-trend', 'aria-labelledby': 'harbour-trend-title' },
+        el('div', { class: 'crm-row harbour-report-chart-tools' },
+          el('h3', { id: 'harbour-trend-title', text: 'Daily activity' }), el('label', {}, 'Metric', group)),
+        chart, dataTable, moreMetrics),
+      el('h3', { text: 'Current workload' }),
       stats(currently.map(([key, label, note]) => [label, data.snapshot[key], note])));
   }
 
@@ -94,7 +100,7 @@ function start(session) {
       const data = await api('/api/staff/reporting?' + new URLSearchParams({ from: start, to: end }));
       if (ticket !== selection) return;
       report(data);
-      state.textContent = dayLabel(data.from) + ' to ' + dayLabel(data.to) + ' · Ireland time';
+      state.textContent = (data.from === data.to ? dayLabel(data.from) : dayLabel(data.from) + ' to ' + dayLabel(data.to)) + ' · Ireland time';
     } catch (error) {
       if (ticket === selection) state.textContent = error.message;
     } finally { if (ticket === selection) body.removeAttribute('aria-busy'); }
