@@ -43,8 +43,8 @@ score and the new text passes the truth check against `record.md`. It writes `de
 
 ## Never do
 - Never apply to a role that `apply.py list` does not show as READY.
-- Never use LinkedIn Easy Apply, Indeed Apply or any job board's automated apply (their terms forbid it). Employer careers portals only.
-- Never sign in to, or create accounts in, the client's personal accounts (email, LinkedIn, job boards).
+- Software never uses LinkedIn Easy Apply, Indeed Apply, Glassdoor apply or any job board's automated apply (their terms forbid it), and never auto-applies anywhere.
+- Job-board roles (route `job-board`): a team member signs in by hand to the customer's own job account, with the password from the audited vault reveal (Connections in Operations). Software never signs in, never creates accounts and never types passwords or codes.
 - Never solve CAPTCHAs, type one-time codes or passwords, or accept a declaration the client has not given in writing.
 - Never put a fact on a CV that is not in `record.md`. Never put permission, visa, nationality or date of birth on a CV.
 - Never judge a client's immigration position. We copy what they declare and flag JD wording for a human.
