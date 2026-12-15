@@ -84,7 +84,7 @@ assert.equal(launch.counts.ok + launch.counts.todo, launch.items.length);
 
 // The four switches are shown, and shown as off: this page never turns them on.
 assert.deepEqual(launch.switches.map((item) => [item.id, item.on]),
-  [['submissions', false], ['cloudLive', false], ['teamDecidesLive', false], ['accountAccessLive', false]]);
+  [['submissions', false], ['cloudLive', false], ['accountAccessLive', false]]);
 await call('/api/staff/launch', { method: 'POST', headers: owner, data: {} }, 405);
 
 // Outside tasks: the owner ticks them; a tick is kept with who and when; an unknown id is refused.

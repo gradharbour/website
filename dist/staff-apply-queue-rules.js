@@ -7,7 +7,7 @@ export const canCloseBlocked = (item, owner) => Boolean(owner && item.blocked &&
 
 // Work that is waiting for a person and nobody holds yet.
 export const needsHands = (item) => !item.blocked && !item.takenBy
-  && (item.state === 'needs-person' || item.state === 'ready-to-apply' || (item.state === 'ready-to-decide' && item.teamDecides));
+  && (item.state === 'needs-person' || item.state === 'ready-to-apply' || item.state === 'ready-to-decide');
 
 // Cloud apply controls (#63). Session states mirror server/applydesk-cloud.mjs: opening, running, paused, review, manual, submitting are live;
 // done, closed and failed are over. Only the holder of the take or an owner may act; the server rechecks every call and is the real gate.
