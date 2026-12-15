@@ -236,7 +236,7 @@ function paint() {
   const chips = el('div', { class: 'crm-seg aq-chips', role: 'group', 'aria-label': 'Show roles in state' }, STATES.map((state) =>
     el('button', { type: 'button', 'aria-pressed': String(filter === state), onclick: () => {
       filter = state;
-      for (const button of chips.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.state === state));
+      for (const button of chips.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.getAttribute('data-state') === state));
       paintRows();
     }, 'data-state': state, text: LABELS[state] + ' ' + (counts[state] ?? 0) })));
   chips.hidden = boardMode;
