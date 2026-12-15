@@ -42,7 +42,7 @@ set-up and the routine on an agent computer.
 | Employer email | a row in `clients/<client>/emails.csv` (see Records), then `python push/sync.py <client>` |
 | LinkedIn | `python linkedin.py start\|deliver <client>`, then `python push/sync.py <client>` (steps: `CLAUDE.md`) |
 
-All clients at once: `python push/sync.py --all`. See first, send nothing: add `--dry-run`. Mondays: sync first, then
+A client folder outside `clients/` (the cloud run's temp folder): `python push/sync.py --base <parent folder> <folder name>`; `apply.py` takes the same `--base`. All clients at once: `python push/sync.py --all`. See first, send nothing: add `--dry-run`. Mondays: sync first, then
 `python weekly.py` (it counts approvals only when they are under an hour old).
 
 ## What sync does
