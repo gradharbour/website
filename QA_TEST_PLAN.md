@@ -11,6 +11,7 @@ python -m pip install -r apply-desk/requirements.txt
 sh scripts/run-checks.sh .
 python -m pytest -q apply-desk/tests
 node scripts/test-blocked-queue.mjs
+node scripts/test-cloud-queue.mjs
 wrangler d1 migrations apply gradharbour --local
 wrangler dev --local --ip 127.0.0.1 --port 8791 --local-protocol https --var GRADHARBOUR_ACCOUNT_ORIGIN:https://127.0.0.1:8791 --var GRADHARBOUR_SUBMISSIONS_ENABLED:false --var GRADHARBOUR_EMAIL_DNS_CHECK:off
 ```
