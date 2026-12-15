@@ -204,7 +204,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM crm_jobs WHERE dedupe LIKE '
 // The alert goes to the handoff list, with the last message, when the Gmail bridge claims it.
 const claim = await call('/api/bridge/claim', { method: 'POST', data: { quota: 100, calendar: false }, headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_BRIDGE_KEY } });
 const alerts = claim.jobs.filter((job) => job.subject.startsWith('WhatsApp needs a person'));
-assert.equal(alerts.length, 4);
+assert.equal(alerts.length, 5);
 assert.deepEqual(alerts.find((job) => job.subject.includes('Lee Test')).to, ['desk@example.com']);
 assert.match(alerts.find((job) => job.subject.includes('Lee Test')).text, /Why: Asked for a person[\s\S]*Can I talk to a person[\s\S]*\/staff#whatsapp/);
 // The assistant off: every new message goes to the team.
@@ -230,7 +230,7 @@ assert.equal(lastOut(riya).body, 'Pick a time here: https://gradharbour.example/
 
 // ---------- 6. The staff inbox ----------
 view = await call('/api/staff/whatsapp', { headers: desk });
-assert.equal(view.counts.waiting, 5);
+assert.equal(view.counts.waiting, 6);
 assert.equal(view.chats[0].state, 'waiting', 'chats waiting for a person come first');
 assert.ok(view.replies.some((item) => item.id === 'book-call' && item.words.includes('book a call')));
 assert.ok(!view.replies.some((item) => item.id === 'draft-only'));

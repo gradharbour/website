@@ -10,7 +10,7 @@ function legacyBookingAccounts(env) {
 // Operations roles. Owners come from GRADHARBOUR_OWNER_EMAIL (one email, or several separated by commas) and are never changed here.
 // The owner grants each teammate one role, stored in booking_access (the table is older than the admin role):
 //   admin    : the whole operations dashboard and every task, except team access, permanent deletion, engine switches,
-//              CRM settings, exports and giving or removing a customer's paid services (admins see them)
+//              CRM settings, exports, publishing library entries and giving or removing a customer's paid services (admins see them)
 //   bookings : website messages and booking enquiries, their own tasks, plus engine status
 // The role is read again on every request, so a change or removal applies to the person's next request.
 const STAFF_ROLES = ['admin', 'bookings'];

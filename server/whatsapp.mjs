@@ -28,7 +28,7 @@ const WA_CONTEXT = new WeakMap();
 
 // ---------- The number ----------
 
-// '+353 89 407 2044', '089 407 2044' or '00353894072044' -> '+353894072044'; anything else -> null.
+// '+353 86 123 4567', '086 123 4567' or '00353861234567' -> '+353861234567'; anything else -> null.
 function waClean(value) {
   let number = String(value ?? '').trim().replace(/[\s().-]/g, '');
   if (number.startsWith('00')) number = '+' + number.slice(2);
@@ -36,7 +36,7 @@ function waClean(value) {
   return /^\+[1-9]\d{7,14}$/.test(number) ? number : null;
 }
 
-// '+353894072044' -> '+353 89 407 2044'. Other countries keep their digits as they are.
+// '+353861234567' -> '+353 86 123 4567'. Other countries keep their digits as they are.
 function waShow(number) {
   const irish = /^\+353(\d{2})(\d{3})(\d{3,4})$/.exec(number || '');
   return irish ? '+353 ' + irish[1] + ' ' + irish[2] + ' ' + irish[3] : number || '';

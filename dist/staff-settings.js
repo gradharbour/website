@@ -209,7 +209,7 @@ function bookingPanel() {
 
 // ---------- Support hours ----------
 const clockInput = (time) => el('input', { type: 'time', step: '300', value: time, required: true });
-// Days with the same times together: "Mon to Thu, 10:00 to 18:00; Fri, 10:00 to 16:00 Irish time."
+// Days with the same times together: "Mon to Thu, 09:00 to 17:00; Fri, 09:00 to 15:00 Irish time."
 function supportSummary(value) {
   const times = [...new Set(value.hours.map((row) => row.start + ' to ' + row.end))];
   return times.map((time) => dayRuns(value.hours.filter((row) => row.start + ' to ' + row.end === time).map((row) => row.day)) + ', ' + time).join('; ')

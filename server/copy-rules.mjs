@@ -27,7 +27,7 @@ function copyProblems(text, surface) {
 const COPY_DAYS = [['monday', 'mon'], ['tuesday', 'tue'], ['wednesday', 'wed'], ['thursday', 'thu'], ['friday', 'fri'], ['saturday', 'sat'], ['sunday', 'sun']];
 const copyEscape = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-// '18:00' also reads as 18.00, 6pm and 6:00 p.m.
+// '17:00' also reads as 17.00, 5pm and 5:00 p.m.
 function copyClock(time) {
   const [hour, minute] = time.split(':');
   const twelve = Number(hour) % 12 || 12;
@@ -35,7 +35,7 @@ function copyClock(time) {
   return `(?<![\\d:.])(?:0?${Number(hour)}[:.]${minute}(?![\\d])|0?${twelve}${minute === '00' ? '(?:[:.]00)?' : '[:.]' + minute}\\s?${half}\\.?m\\b)`;
 }
 
-// Each run of two or more open days, Monday first: "Monday to Friday", "Mon-Fri".
+// Each run of two or more open days, Monday first: "Tuesday to Friday", "Tue-Fri".
 function copyDayRuns(days) {
   const open = COPY_DAYS.map((_, index) => days.includes((index + 1) % 7));
   const runs = [];

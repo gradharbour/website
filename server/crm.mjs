@@ -143,9 +143,9 @@ function crmCleanSetting(key, value, team) {
       return { day, start, end };
     }).sort((a, b) => (a.day + 6) % 7 - (b.day + 6) % 7);
     if (new Set(hours.map((row) => row.day)).size !== hours.length) fail(422, 'List each day once.');
-    // Customers read this in the middle of a sentence ("We reply by email within two working days"), so it is plain words.
+    // Customers read this in the middle of a sentence ("We reply by email within one working day"), so it is plain words.
     const replyTime = field(value.replyTime, 'Reply time', 60, true);
-    if (!/^[\p{L}\d][\p{L}\d ,'-]*$/u.test(replyTime) || copyProblems(replyTime, 'whatsapp').length) fail(422, 'Write the reply time in plain words, like "within two working days".');
+    if (!/^[\p{L}\d][\p{L}\d ,'-]*$/u.test(replyTime) || copyProblems(replyTime, 'whatsapp').length) fail(422, 'Write the reply time in plain words, like "within one working day".');
     return { hours, replyTime };
   }
   if (key === 'tasks') return { assignMail: on(value.assignMail, 'Task emails') };
