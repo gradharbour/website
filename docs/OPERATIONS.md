@@ -254,7 +254,7 @@ Agent keys (Operations > Team > Apply Desk agents) work for 90 days from when th
 
 `server/founder-ops.mjs` (audit 16 Dec 2026, items 89, 90 and 94). No new cron: the account is on Workers Free and its 5 crons are used. Everything here runs from the hourly ops cron (`15 * * * *`) or from the request that uses the AI.
 
-**AI spend caps (Operations > Settings > AI spend caps, owners).** Counted per Irish day in `ops_usage` (migration `0039`):
+**AI spend caps (Operations > Settings > AI spend caps, owners).** Counted per Irish day in `ops_usage` (migration `0040`):
 
 - WhatsApp AI answers: at most 100 a day by default (0 to 2000; 0 turns AI answers off). Only a message the library words do not answer asks Claude, so only those count. Past the limit the chat goes to the team with the reason "Daily AI answer limit reached". The tokens Claude reports are recorded.
 - Cloud runs: at most 50 customer runs a day by default (0 to 500; 0 stops new runs). A new `find` lease on the agent link starts one customer run (`docs/AGENT-LINK.md`); renewals and other stages do not count. Past the limit the lease is refused with `429` and the reason ("Today's limit of 50 cloud runs is reached, so no new customer run starts until tomorrow (Irish time)..."); `autopilot.py` skips that customer and says why. A run summary may report its cost (`costCents`), which is recorded spend.

@@ -337,10 +337,15 @@ const legal = {};
 for (const name of ['terms.html', 'refunds.html', 'privacy.html', 'data-privacy.html', 'faq.html', 'index.html', 'about.html']) legal[name] = await page(name);
 for (const [name, html] of Object.entries(legal)) assert.doesNotMatch(html, /v3-draft|Draft for review|Draft, to be reviewed|content="Draft/, name);
 for (const name of ['privacy.html', 'data-privacy.html']) assert.match(legal[name], /href="https:\/\/www\.dataprotection\.ie\/"/, name);
-// Our Interview Guarantee (Akshay's QA round 2, 10 Dec 2026): his exact two sentences on Refunds, Terms and both question
-// lists. The Refunds page opens with it, then says how to find the support period, what counts, how to ask and what happens next.
+// Our Interview Guarantee (Akshay's QA round 2, 10 Dec 2026): his exact two sentences on Refunds and Terms. The Refunds page opens with it, then says how to find the support period, what counts, how to ask and what happens next.
 const interviewGuarantee = "We guarantee you'll receive at least one interview invitation during your agreed Application Support period from the jobs we apply to on your behalf. If you receive zero interview invitations during that period, we'll refund 100% of the amount you paid for Application Support.";
-for (const name of ['terms.html', 'refunds.html', 'faq.html', 'index.html']) assert.ok(legal[name].includes(interviewGuarantee), name + ' interview guarantee');
+for (const name of ['terms.html', 'refunds.html']) assert.ok(legal[name].includes(interviewGuarantee), name + ' interview guarantee');
+// Audit item 22 (16 Dec 2026): the guarantee's own words are only on Refunds and Terms; the home page and the FAQ name it
+// and link to it.
+for (const name of ['faq.html', 'index.html']) {
+  assert.ok(!legal[name].includes("We guarantee you'll receive"), name + ' links to the guarantee instead of repeating it');
+  assert.match(legal[name], /Application Support also comes with our Interview Guarantee\. <a href="\/refunds#interview-refund">/, name);
+}
 assert.match(legal['refunds.html'], /<h1>Refunds and cancellation<\/h1>\s*<section class="v3-guarantee" id="interview-guarantee"[^>]*>\s*<h2 id="interview-refund">Our Interview Guarantee<\/h2>/);
 assert.match(legal['refunds.html'], /id="support-period">Find your agreed support period[\s\S]*href="\/dashboard#services">My services[\s\S]*id="what-counts">What counts as an interview invitation[\s\S]*id="request-refund">How to ask for your refund[\s\S]*href="\/contact\?service=refund"[\s\S]*id="after-request">What happens next/);
 assert.match(legal['terms.html'], /<h2 id="interview-refund">Our Interview Guarantee<\/h2>[\s\S]*href="\/refunds#interview-refund">Refunds and cancellation<\/a> explains/);

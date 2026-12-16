@@ -237,7 +237,7 @@ const linkedinCopy=await jsonCall('/api/application-service/linkedin-copy');
 assert(linkedinCopy.headline && linkedinCopy.about);
 assert.match(linkedinCopy.steps,/paste the headline/);
 assert.match(linkedinCopy.steps,/never signs in to your LinkedIn and never posts, messages or applies there/);
-assert.match(await readFile(new URL('../dist/dashboard.html',import.meta.url),'utf8'),/We never sign in to your LinkedIn, and never post, message or apply there for you\./);
+assert.match(await readFile(new URL('../dist/dashboard.html',import.meta.url),'utf8'),/We never log in to your LinkedIn, and never post, message or apply there for you\./);
 await tick();
 assert.equal(submitted,0);
 const first=await jsonCall('/api/application-service');
@@ -295,7 +295,7 @@ assert.equal((await request('/api/application-service/'+successful.id+'/cover'))
 // Five: the four service emails and the email that the customer turned the application service on.
 assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).email.accepted,5);
 assert([...mail.values()].some(entry=>entry.subject==='Welcome to GradHarbour'));
-assert.equal([...mail.values()].filter(entry=>entry.subject==='Your GradHarbour application service is on').length,1);
+assert.equal([...mail.values()].filter(entry=>entry.subject==='Your GradHarbour Application Support is on').length,1);
 assert([...mail.values()].some(entry=>entry.subject.includes('QA Analyst') && entry.body.includes(successful.cvId)));
 assert.equal(sql.prepare('SELECT status FROM applications').get().status,'interview');
 assert.equal((await jsonCall('/api/application-service/draft')).draft,null);
@@ -388,7 +388,7 @@ await jsonCall('/api/support',{...post,data:{message:'How many applications have
 assert.match(sql.prepare('SELECT reply FROM support_messages').get().reply,/3 confirmed applications/);
 await jsonCall('/api/support',{...post,data:{message:'I need a refund.'}},201);
 assert.equal(sql.prepare("SELECT reply FROM support_messages WHERE message='I need a refund.'").get().reply,null);
-assert([...mail.values()].some(entry=>entry.to==='candidate@example.com' && entry.subject.startsWith('Recruiter update')));
+assert([...mail.values()].some(entry=>entry.to==='candidate@example.com' && entry.subject.startsWith('Interview invitation: ')));
 assert([...mail.values()].some(entry=>entry.to==='gradharbour@gmail.com' && entry.subject.startsWith('GradHarbour interview update')));
 env.GRADHARBOUR_INTERVIEW_RECIPIENTS='owner@example.com, founder-two@example.com, founder-three@example.com';
 env.HIREBRIDGE_STAFF_EMAILS='founder-two@example.com, founder-three@example.com';
@@ -408,7 +408,7 @@ const newEvents=sql.prepare("SELECT provider_id,source_thread FROM job_mail_even
 assert.equal(newEvents.length,1);
 assert.equal(newEvents[0].source_thread,'thread-verified-new-thread');
 assert.equal(interviewCount().length-existingNotifications,3);
-assert.equal([...mail.values()].filter(x=>x.subject.startsWith('Recruiter update') && x.body.includes('interview rescheduled') && x.to==='candidate@example.com').length,2);
+assert.equal([...mail.values()].filter(x=>x.subject.startsWith('Interview time changed: ') && x.body.includes('changed the time of your interview') && x.to==='candidate@example.com').length,2);
 newThreadWork='';
 await jsonCall('/api/application-service',{method:'PUT',data:{...profile,revision:3,dailyLimit:3}});
 vacancies.push({...job,requisition:'daily-cap',url:'https://jobs.example.com/cap'});
@@ -706,7 +706,7 @@ env.GRADHARBOUR_INTERVIEW_RECIPIENTS=allFounders;
 await drainNoticeTest();
 const founderAlerts=notices.filter(row=>row.subject.startsWith('[Simulated] GradHarbour interview update'));
 assert.deepEqual(founderAlerts.map(row=>row.to).sort(),['founder-three@example.com','founder-two@example.com','owner@example.com']);
-assert.equal(notices.filter(row=>row.subject.startsWith('[Simulated] Recruiter update') && row.to===pilotConfig.candidate).length,1);
+assert.equal(notices.filter(row=>/^\[Simulated\] (Interview|Job offer|Update on|Next step)/.test(row.subject) && row.to===pilotConfig.candidate).length,1);
 assert.deepEqual(notices.filter(row=>row.subject.startsWith('[Simulated] Vacancy feed interruption')).map(row=>row.to).sort(),founderAlerts.map(row=>row.to).sort());
 await jsonCall('/api/application-service/mailbox/disconnect',post);
 assert((await jsonCall('/api/staff/application-service',{headers:owner})).mailboxes.some(mailbox=>mailbox.email===pilotConfig.candidate));

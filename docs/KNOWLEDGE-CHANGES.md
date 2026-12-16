@@ -9,3 +9,4 @@ Never change or remove an older line.
 | Facts | Date | Pull request | Entries to review |
 |---|---|---|---|
 | `51d3b8c6d16c9fe2` | 2026-12-15 | #95 | First record. Review every entry before it is published, first `approve-each`, `refunds`, `data-use` and `application-support`: the team now decides the roles, and there is an interview guarantee. |
+| `c30e5179baec2682` | 2026-12-16 | #101 | `job-accounts`, `application-support`, `job-search` and any entry naming a service: the services are now called Application Support and Job Search Support, and the terms say the software fills in a form but sends it only after a named team member approves it. |

@@ -24,7 +24,7 @@ const BLOCKED = [['bot', 'bot', 'bots'], ['fake_email', 'fake email', 'fake emai
   ['typo_email', 'misspelled email', 'misspelled emails']];
 // Saved, but an email was held back by a daily limit or refused by the sender (crmCountCapped in server/crm.mjs).
 const NOT_EMAILED = [['receipt_capped', 'customer receipt (daily limit)', 'customer receipts (daily limit)'],
-  ['alert_capped', 'team alert (daily limit)', 'team alerts (daily limit)'], ['code_mail_resend_failed', 'sign-in code Resend refused', 'sign-in codes Resend refused']];
+  ['alert_capped', 'team alert (daily limit)', 'team alerts (daily limit)'], ['code_mail_resend_failed', 'log-in code Resend refused', 'log-in codes Resend refused']];
 const messages = {
   list: byId('staff-enquiries'), more: byId('more-enquiries'), feedback: byId('enquiry-feedback'), counts: byId('enquiry-counts'),
   refresh: byId('refresh-enquiries'), filters: byId('enquiry-filters'), status: byId('enquiry-status'), form: byId('enquiry-form'),
@@ -373,7 +373,7 @@ const LEAD_STAGES = [['new', 'New'], ['contacted', 'Contacted'], ['call_booked',
 const LEAD_STAGE = Object.fromEntries(LEAD_STAGES);
 const OPEN_STAGES = new Set(['new', 'contacted', 'call_booked']);
 const LEAD_BLOCKERS = { no_replies: 'No replies', sponsorship: 'Sponsorship', resume: 'CV not getting through', no_time: 'No time', other: 'Other' };
-const LEAD_SERVICES = { cv: 'CV Rewrite', linkedin: 'LinkedIn Profile Optimisation', 'career-launch-package': 'Career Launch Package', 'application-support': 'Application support' };
+const LEAD_SERVICES = { cv: 'CV Rewrite', linkedin: 'LinkedIn Profile Optimisation', 'career-launch-package': 'Career Launch Package', 'application-support': 'Application Support' };
 const leads = {
   board: byId('lead-board'), more: byId('more-leads'), feedback: byId('lead-feedback'), refresh: byId('refresh-leads'), summary: byId('lead-summary'),
   rows: [], offset: null, ticket: 0, dates: null,

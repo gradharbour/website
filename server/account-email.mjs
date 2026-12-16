@@ -43,7 +43,7 @@ const ACCOUNT_PASSWORD_WRONG = 'Email or password is not right.';
 const ACCOUNT_PASSWORD_PAUSE = 'Too many wrong passwords. Wait 15 minutes, or reset your password.';
 const ACCOUNT_PASSWORD_PAUSE_AFTER = 5;
 const ACCOUNT_PASSWORD_PAUSE_MINUTES = 15;
-const ACCOUNT_PILOT_CLOSED = 'This account has no access to the private GradHarbour pilot.';
+const ACCOUNT_PILOT_CLOSED = 'This account cannot use GradHarbour yet. If you think this is a mistake, use the contact form on our website.';
 const ACCOUNT_EMAIL_TAKEN = 'This email already has a GradHarbour account. Log in, or reset your password.';
 
 function accountEmailSettings(env,url) {
@@ -356,7 +356,7 @@ async function accountEmailRoute(request,env,url) {
     const known=error instanceof ApiError;
     if (!known) console.error('Email account step failed:',error?.name || 'Error');
     const status=known ? error.status : 503;
-    const message=known ? error.message : 'Email sign-in is temporarily unavailable. Try again in a moment, or continue with Google.';
+    const message=known ? error.message : 'Email log-in is temporarily unavailable. Try again in a moment, or continue with Google.';
     // An email that already has an account: the page offers Log in and Reset password.
     if (known && error.taken) return asJson ? json({error:message,taken:true},status) : accountSignInIssue(message,status,'/login');
     return asJson ? json({error:message},status) : accountSignInIssue(message,status,retry);

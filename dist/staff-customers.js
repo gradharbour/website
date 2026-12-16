@@ -36,9 +36,9 @@ const LIST_LIMIT = 10;
 const TABS = [['overview', 'Overview'], ['plan', 'Plan & access'], ['resume', 'Resume & CVs'], ['workflow', 'Workflow'],
   ['account', 'Account & sign-ins'], ['emails', 'Emails & reports'], ['timeline', 'Timeline']];
 // The customer file (customer-file.mjs): sign-in methods, timeline groups and the steps worth flagging.
-const METHOD = { google: 'Google', password: 'Email and password', email: 'Emailed code', platform: 'Hosting sign-in' };
+const METHOD = { google: 'Google', password: 'Email and password', email: 'Emailed code', platform: 'Hosting log-in' };
 const KIND = { customer: 'Customer', staff: 'Team', agent: 'Agent', system: 'System', visitor: 'Website' };
-const TIMELINE = [['all', 'All'], ['account', 'Sign-in and security'], ['customer', 'Customer'], ['team', 'Team'], ['agent', 'Agents'], ['system', 'System'], ['website', 'Website']];
+const TIMELINE = [['all', 'All'], ['account', 'Log-in and security'], ['customer', 'Customer'], ['team', 'Team'], ['agent', 'Agents'], ['system', 'System'], ['website', 'Website']];
 const ALERT = new Set(['Wrong password entered', 'Sign-in paused after wrong passwords', 'Emailed code locked after wrong tries']);
 const MAIL = { weekly: 'Weekly report', welcome: 'Welcome email', onboarding: 'Finish setting up reminder', reconnect: 'Reconnect mailbox',
   'sent-email': 'Application email sent' };
@@ -853,22 +853,22 @@ function accountTab() {
   const lines = (items, render, empty) => items.length ? el('ul', { class: 'cd-cv-list' }, items.map(render)) : el('p', { class: 'cd-ws-sub', text: empty });
   return [
     el('div', { class: 'cd-kpis is-inner' },
-      kpi('Sign-ins, 30 days', String(account.signIns30Days), account.lastSignIn ? 'Last ' + when(account.lastSignIn.at) : 'No sign-in recorded', { tone: account.signIns30Days ? 'good' : 'warn' }),
-      kpi('Signed in now', String(account.sessions.length), account.sessions.length ? 'Open sessions' : 'Not signed in anywhere'),
-      kpi('Security steps', String(account.events), 'Sign-ins, sign-outs, resets', { onclick: () => { ws.group = 'account'; ws.events = []; ws.before = null; setTab('timeline'); } }),
+      kpi('Log-ins, 30 days', String(account.signIns30Days), account.lastSignIn ? 'Last ' + when(account.lastSignIn.at) : 'No log-in recorded', { tone: account.signIns30Days ? 'good' : 'warn' }),
+      kpi('Logged in now', String(account.sessions.length), account.sessions.length ? 'Open sessions' : 'Not logged in anywhere'),
+      kpi('Security steps', String(account.events), 'Log-ins, log-outs, resets', { onclick: () => { ws.group = 'account'; ws.events = []; ws.before = null; setTab('timeline'); } }),
       kpi('Wrong passwords', wrong ? String(wrong.count) : '0', wrong?.pausedUntil ? 'Paused until ' + when(wrong.pausedUntil) : wrong ? 'Last ' + when(wrong.lastAt) : 'None now', { tone: wrong ? 'warn' : '' })),
-    card2('How they sign in', el('ul', { class: 'cd-ws-facts' },
+    card2('How they log in', el('ul', { class: 'cd-ws-facts' },
       fact('Methods', account.methods.map((method) => METHOD[method] || method).join(', ') || 'Not recorded yet'),
-      fact('Last sign-in', account.lastSignIn ? when(account.lastSignIn.at) + (where(account.lastSignIn) ? ' · ' + where(account.lastSignIn) : '') : '—'),
+      fact('Last log-in', account.lastSignIn ? when(account.lastSignIn.at) + (where(account.lastSignIn) ? ' · ' + where(account.lastSignIn) : '') : '—'),
       fact('Email password set', account.password ? when(account.password.setAt) : 'No email password'),
       fact('Password last changed', account.password && account.password.changedAt !== account.password.setAt ? when(account.password.changedAt) : '—'),
       fact('Account opened', when(file.customer.joinedAt)))),
-    card2('Signed in now', lines(account.sessions, (item) => el('li', {}, el('div', { class: 'cd-cv-main' }, el('strong', { text: METHOD[item.method] || item.method }),
-      el('span', { class: 'cd-ws-sub', text: 'Since ' + when(item.startedAt) + ' · ends ' + when(item.expiresAt) }))), 'Not signed in anywhere now.')),
+    card2('Logged in now', lines(account.sessions, (item) => el('li', {}, el('div', { class: 'cd-cv-main' }, el('strong', { text: METHOD[item.method] || item.method }),
+      el('span', { class: 'cd-ws-sub', text: 'Since ' + when(item.startedAt) + ' · ends ' + when(item.expiresAt) }))), 'Not logged in anywhere now.')),
     card2('Emailed codes, last 24 hours', lines(account.codes, (item) => el('li', {}, el('div', { class: 'cd-cv-main' },
       el('strong', { text: item.purpose === 'reset' ? 'Password reset code' : 'New account code' }), el('span', { class: 'cd-ws-sub', text: 'Sent ' + when(item.sentAt) })),
     chip(item.live ? 'Still valid' : item.wrongTries >= 5 ? 'Locked' : 'Expired', item.live ? 'info' : item.wrongTries >= 5 ? 'bad' : 'muted')), 'No code emailed in the last 24 hours.')),
-    el('div', { class: 'cd-ws-actions' }, el('button', { type: 'button', class: 'button secondary compact', text: 'See every sign-in in the timeline',
+    el('div', { class: 'cd-ws-actions' }, el('button', { type: 'button', class: 'button secondary compact', text: 'See every log-in in the timeline',
       onclick: () => { ws.group = 'account'; ws.events = []; ws.before = null; setTab('timeline'); } })),
   ];
 }

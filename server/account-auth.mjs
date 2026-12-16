@@ -47,7 +47,7 @@ function accountRedirect(url,cookies=[]) {
 
 // The message is always our own text, never anything the visitor sent. retry is where "Try again" leads.
 function accountSignInIssue(message,status=503,retry=ACCOUNT_SIGN_IN) {
-  return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GradHarbour sign-in</title>'+PAGE_FADE+'<link rel="stylesheet" href="/portal.css"><main><h1>GradHarbour sign-in</h1><p>'+message+'</p><p><a href="'+retry+'">Try signing in again</a></p><p><a href="/">Return to GradHarbour</a></p></main></html>',
+  return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GradHarbour log-in</title>'+PAGE_FADE+'<link rel="stylesheet" href="/portal.css"><main><h1>GradHarbour log-in</h1><p>'+message+'</p><p><a href="'+retry+'">Try signing in again</a></p><p><a href="/">Return to GradHarbour</a></p></main></html>',
     {status,headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff'}});
 }
 
@@ -116,11 +116,11 @@ async function accountFinishSignIn(request,env,url,settings) {
   const state=url.searchParams.get('state');
   const code=url.searchParams.get('code');
   if (!state || state!==accountCookieToken(request,ACCOUNT_STATE_COOKIE) || !code || code.length>2000)
-    return accountSignInIssue('This sign-in attempt expired or was cancelled. Start again from GradHarbour.',400);
+    return accountSignInIssue('This log-in attempt expired or was cancelled. Start again from GradHarbour.',400);
   const [selection]=await batch(env.DB,[stmt(env.DB,'DELETE FROM account_login_attempts WHERE state_hash=? AND expires_at>? RETURNING verifier,nonce,destination',
     await serviceHex(jobEncoder.encode(state)),now())]);
   const attempt=selection.results[0];
-  if (!attempt) return accountSignInIssue('This sign-in attempt expired. Start again from GradHarbour.',400);
+  if (!attempt) return accountSignInIssue('This log-in attempt expired. Start again from GradHarbour.',400);
   let user;
   let phase='token-exchange';
   try {
@@ -134,10 +134,10 @@ async function accountFinishSignIn(request,env,url,settings) {
     const status=Number.isInteger(error?.status) ? error.status : null;
     const reason=error?.oauthCode || (error?.name==='TimeoutError' ? 'timeout' : null);
     console.warn('Google account sign-in rejected', {phase,status,reason});
-    return accountSignInIssue('GradHarbour could not verify this Google sign-in. Try again with your Gmail or Google Workspace account.',403);
+    return accountSignInIssue('GradHarbour could not verify this Google log-in. Try again with your Gmail or Google Workspace account.',403);
   }
   if (!await accountPilotAccess(env,accountIdentity(env,user.id,user.email,user.name)))
-    return accountSignInIssue('This account has no access to the private GradHarbour pilot.',403);
+    return accountSignInIssue('This account cannot use GradHarbour yet. If you think this is a mistake, use the contact form on our website.',403);
   const session=await accountOpenSession(request,env,user,'google');
   return accountRedirect(url.origin+attempt.destination,[accountCookie(ACCOUNT_STATE_COOKIE,'',0),session]);
 }
@@ -158,7 +158,7 @@ async function accountAuthRoute(request,env,url) {
   if (ACCOUNT_EMAIL_ROUTES.includes(url.pathname)) return accountEmailRoute(request,env,url);
   const destination=url.searchParams.get('area')==='staff' ? ACCOUNT_DESTINATIONS.staff : ACCOUNT_DESTINATIONS.customer;
   if (url.pathname===ACCOUNT_SIGN_OUT) {
-    if (request.method!=='POST') fail(405,'Use POST to sign out.');
+    if (request.method!=='POST') fail(405,'Use POST to log out.');
     checkOrigin(request);
     if (!usesDirectAccountSignIn(env)) {
       await trackSignIn(env,await canonicalUser(env,getUser(request,env)),'platform','Signed out',request);
@@ -176,11 +176,11 @@ async function accountAuthRoute(request,env,url) {
     signedOut.headers.set('clear-site-data','"cache", "cookies"');
     return signedOut;
   }
-  if (request.method!=='GET') fail(405,'Use GET to sign in.');
+  if (request.method!=='GET') fail(405,'Use GET to log in.');
   if (!usesDirectAccountSignIn(env)) return url.pathname===ACCOUNT_SIGN_IN ?
-    accountRedirect('/signin-with-chatgpt?return_to='+encodeURIComponent(destination)) : accountSignInIssue('GradHarbour sign-in is waiting for setup.');
+    accountRedirect('/signin-with-chatgpt?return_to='+encodeURIComponent(destination)) : accountSignInIssue('GradHarbour log-in is waiting for setup.');
   const settings=accountSignInSettings(env,url);
-  if (!settings) return accountSignInIssue('GradHarbour sign-in is waiting for setup.');
+  if (!settings) return accountSignInIssue('GradHarbour log-in is waiting for setup.');
   if (url.pathname===ACCOUNT_SIGN_IN) return accountStartSignIn(env,url,destination,settings);
   return accountFinishSignIn(request,env,url,settings);
 }

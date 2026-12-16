@@ -39,7 +39,7 @@ Steps:
 6. The team works the messages in Operations (`/staff`): reply from the company Gmail (with the bridge on, a reply sent from there is marked Replied by itself), and after each call record Showed up or No-show under Growth > Funnel. Staff routes: `GET /api/staff/contact`, `/api/staff/leads`.
 7. If the person becomes a customer, the lead's status becomes `converted`. Converted leads are kept; others are deleted 12 months after the last update (`publicCleanup`).
 
-Not wired: the 18 email templates in `server/funnel-emails.mjs` (nurture and post-call mails) have no sender yet. Prices, the founding offer, testimonials and the WhatsApp button are off in `dist/funnel-config.js`.
+The nurture and post-call templates in `server/funnel-emails.mjs` become drafts for a team member to approve, only while an owner has switched funnel drafts on (docs/FUNNEL.md). Prices, the founding offer, testimonials and the WhatsApp button are off in `dist/funnel-config.js`.
 
 ## (b) Customer sign-up, paid service gate, setup, details checklist
 

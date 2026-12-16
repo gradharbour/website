@@ -43,7 +43,7 @@ export async function api(path, { method = 'GET', data, body, headers = {}, time
   }
   if (response.status === 204) return null;
   const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw new Error(result?.error || (response.status === 401 ? 'Sign in again to continue.' : 'This request could not be completed.'));
+  if (!response.ok || !result) throw new Error(result?.error || (response.status === 401 ? 'Log in again to continue.' : 'This request could not be completed.'));
   return result;
 }
 

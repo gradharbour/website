@@ -18,7 +18,7 @@ const FUNNEL_SERVICES = new Map([
   ['cv', 'CV Rewrite'],
   ['linkedin', 'LinkedIn Profile Optimisation'],
   ['career-launch-package', 'Career Launch Package'],
-  ['application-support', 'Application support'],
+  ['application-support', 'Application Support'],
 ]);
 const LEAD_STATES = new Map([
   ['new', 'Reopened fit check lead'],
