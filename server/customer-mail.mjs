@@ -1,0 +1,266 @@
+// Customer email drafts that wait for a team member's approval (audit items 32-36, migration 0038).
+// A new automated customer email may not go out on its own: each one is made here as a draft, and nothing is sent until a
+// team member reads it and presses Send in Operations > Messages > Emails to approve. Drafts are made on the 5-minute
+// automations tick, only for events of the last 2 days, so switching a source on later never floods the list.
+//   Application sent           an application recorded for the customer (item 32)
+//   Employer update            an interview invitation, offer, rejection or assessment recorded by the team (items 32-33)
+//   Ending soon                a paid service ends in 7 days or less, with a renewal offer and, for Application Support,
+//                              the refund window of /refunds (item 35)
+//   Funnel (server/funnel-emails.mjs, item 36)  only while an owner has switched them on (off by default): fit check
+//                              tips (marketing opt-in only), intro call follow-ups (marketing opt-in only) and the missed
+//                              call email. The fit check result, call confirmations and reminders, the set-up reminder and
+//                              the referral ask are not made here: other emails already cover them, or they wait for a
+//                              founder decision (docs/FUNNEL.md).
+// Routes:
+//   GET  /api/staff/mail-drafts                        -> { drafts, recent, funnel, senderReady }   (team: 'ops')
+//   POST /api/staff/mail-drafts/:id {action, subject?, body?}   action 'send' or 'discard'          (team: 'ops')
+//   PUT  /api/staff/mail-drafts/settings {funnel}                                                  (owners: 'settings')
+//   GET  /api/unsubscribe?lead=&t=      public: one fit check lead stops tips and offers (t is signed, crmSign)
+
+const MAIL_DRAFT_DAYS = 2;
+const MAIL_DRAFT_KEEP_DAYS = 90;
+const MAIL_DRAFT_LIMIT = 10;
+const MAIL_DRAFT_SWITCH = 'mail-drafts:funnel';
+const MAIL_DRAFT_COLUMNS = `d.id, d.kind, d.marketing, d.candidate_id AS candidateId, d.lead_id AS leadId, d.to_email AS toEmail, d.subject, d.body,
+  d.state, d.created_at AS createdAt, d.decided_by AS decidedBy, d.decided_at AS decidedAt, d.sent_at AS sentAt, d.last_error AS lastError`;
+const MAIL_DRAFT_LABELS = { 'application-sent': 'Application sent', 'employer-update': 'Employer update', 'ending-soon': 'Service ends soon',
+  funnel: 'Fit check and intro call' };
+// The funnel emails a draft is made for, and how long after its event (hours; the template's own delayHours).
+const MAIL_FUNNEL_FIT = ['fit-nurture-2-week', 'fit-nurture-3-timeline', 'fit-nurture-4-last'];
+const MAIL_FUNNEL_CALL = ['post-call-1-recap', 'post-call-2-questions', 'post-call-3-close'];
+const MAIL_OFFICIAL_INFO = 'https://www.irishimmigration.ie/';
+
+const mailFirstName = (name) => String(name || '').trim().split(/\s+/)[0].slice(0, 40);
+const mailHoursAgo = (at, hours) => new Date(Date.parse(at) - hours * 3600000).toISOString();
+
+async function mailFunnelOn(db) {
+  const row = await stmt(db, 'SELECT value FROM service_control WHERE key = ?', MAIL_DRAFT_SWITCH).first();
+  return row?.value === 'on';
+}
+
+// One draft row. INSERT OR IGNORE on source_key: the same event never makes a second draft.
+function mailDraftInsert(db, at, { sourceKey, kind, marketing = 0, candidateId = null, leadId = null, to, subject, body }) {
+  return stmt(db, `INSERT OR IGNORE INTO mail_drafts (id, source_key, kind, marketing, candidate_id, lead_id, to_email, subject, body, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, crypto.randomUUID(), sourceKey, kind, marketing, candidateId, leadId, to,
+  String(subject).slice(0, 180), String(body).slice(0, 12000), at);
+}
+
+// The ending-soon email: the end date, a renewal offer and, for Application Support, the refund window of /refunds.
+function mailEndingSoonCopy(row, origin, today) {
+  const label = SERVICE_ACCESS.get(row.service) || row.service;
+  const days = accessDayCount(today, row.expires_on);
+  const refund = row.service === 'application-support' ? '\n\nIf you have had no interview invitation by the end of your Application Support period, '
+    + 'you can ask for a refund within 14 days after it ends. How to ask: ' + origin + '/refunds#interview-refund' : '';
+  return ['Your ' + label + ' ends on ' + accessDayWords(row.expires_on), mailGreeting(row) + 'Your ' + label + ' ends on '
+    + accessDayWords(row.expires_on) + ', in ' + days + ' day' + (days === 1 ? '' : 's') + '. Access runs to the end of that day.\n\n'
+    + 'Would you like to keep it going? Reply to this email and we will send you a renewal quote.' + refund
+    + '\n\nSee your services: ' + origin + '/dashboard#services' + customerSignOff()];
+}
+
+// The customer drafts of one tick: applications sent, employer updates and services that end soon.
+async function mailCustomerDrafts(env, at, limit) {
+  const db = env.DB;
+  const origin = automationOrigin(env);
+  const since = mailHoursAgo(at, MAIL_DRAFT_DAYS * 24);
+  const person = `JOIN candidates c ON c.id = %s LEFT JOIN candidate_profiles p ON p.candidate_id = c.id`;
+  const live = `AND NOT EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id)`;
+  const queries = [];
+  for (const row of await all(stmt(db, `SELECT a.id, c.id AS candidate_id, c.email, p.name, m.company, m.role FROM applications a
+      JOIN matches m ON m.id = a.match_id ${person.replace('%s', 'm.candidate_id')}
+    WHERE a.created_at >= ? AND a.status <> 'withdrawn' ${live} AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'app-sent:' || a.id)
+    ORDER BY a.created_at LIMIT ?`, since, limit))) {
+    queries.push(mailDraftInsert(db, at, { sourceKey: 'app-sent:' + row.id, kind: 'application-sent', candidateId: row.candidate_id, to: row.email,
+      subject: 'Application sent: ' + row.role + ' at ' + row.company,
+      body: mailGreeting(row) + 'We sent your application for the ' + row.role + ' role at ' + row.company + '. A named team member checked the role and your CV first.\n\n'
+        + 'Many employers take a few weeks to answer. We will tell you when ' + row.company + ' replies, and you can follow the role in your dashboard: '
+        + origin + '/dashboard' + customerSignOff() }));
+  }
+  for (const row of await all(stmt(db, `SELECT u.id, u.category, c.id AS candidate_id, c.email, p.name, m.company, m.role FROM application_updates u
+      JOIN applications a ON a.id = u.application_id JOIN matches m ON m.id = a.match_id ${person.replace('%s', 'u.candidate_id')}
+    WHERE u.created_at >= ? AND u.category IN ('interview', 'offer', 'rejection', 'assessment') ${live}
+      AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'update:' || u.id) ORDER BY u.created_at LIMIT ?`, since, limit))) {
+    const [subject, opening] = employerUpdateCopy(row.category, row.role, row.company, mailGreeting(row));
+    queries.push(mailDraftInsert(db, at, { sourceKey: 'update:' + row.id, kind: 'employer-update', candidateId: row.candidate_id, to: row.email, subject,
+      body: opening.replace(' The details are below and in your job-search email.', ' Our team will be in touch about it.')
+        + (row.category === 'interview' ? '\n\nOur team will help you prepare. Your interview notes are in your dashboard.' : '')
+        + '\n\nView your dashboard: ' + origin + '/dashboard' + customerSignOff() }));
+  }
+  const today = todayInDublin();
+  for (const row of await all(stmt(db, `SELECT x.id, x.service, x.expires_on, c.id AS candidate_id, c.email, p.name FROM customer_services x
+      ${person.replace('%s', 'x.candidate_id')}
+    WHERE x.removed_at IS NULL AND x.expires_on > ? AND x.expires_on <= ? ${live}
+      AND NOT EXISTS (SELECT 1 FROM customer_services o WHERE o.candidate_id = x.candidate_id AND o.service = x.service AND o.removed_at IS NULL AND o.expires_on > x.expires_on)
+      AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'ending:' || x.id || ':' || x.expires_on) ORDER BY x.expires_on LIMIT ?`,
+  today, accessAddDays(today, 7), limit))) {
+    const [subject, body] = mailEndingSoonCopy(row, origin, today);
+    queries.push(mailDraftInsert(db, at, { sourceKey: 'ending:' + row.id + ':' + row.expires_on, kind: 'ending-soon', candidateId: row.candidate_id,
+      to: row.email, subject, body }));
+  }
+  if (queries.length) await batch(db, queries);
+  return queries.length;
+}
+
+// The funnel drafts of one tick, while an owner has them switched on. Marketing emails need the person's opt-in, the
+// company's postal address and the signing key for the unsubscribe link; a missing one makes no draft and one owner task.
+async function mailFunnelDrafts(env, at, limit) {
+  const db = env.DB;
+  if (!await mailFunnelOn(db)) return 0;
+  const origin = automationOrigin(env);
+  const address = (await companyDetails(db)).registeredAddress?.trim();
+  if (!address || !await crmSign(env, 'unsubscribe:check')) {
+    await serviceMailProblem(env, 'Funnel emails need the company address', 'Funnel email drafts are switched on, but '
+      + (address ? 'GRADHARBOUR_CONTACT_KEY (it signs the unsubscribe links) is not set.' : 'the registered postal address is empty in Operations > Settings > Company.')
+      + ' No funnel drafts are made until it is set. Then close this task.');
+    return 0;
+  }
+  const base = { bookUrl: origin + '/book-call', servicesUrl: origin + '/services', fitCheckUrl: origin + '/fit-check', refundsUrl: origin + '/refunds#interview-refund',
+    irishImmigrationUrl: MAIL_OFFICIAL_INFO, postalAddress: address };
+  const made = [];
+  const add = async (template, sourceKey, row, extra = {}) => {
+    const marketing = FUNNEL_EMAILS.find((item) => item.id === template)?.kind === 'marketing';
+    const vars = { ...base, firstName: mailFirstName(row.name) || 'there', ...extra };
+    if (row.lead_id) vars.unsubscribeUrl = origin + '/api/unsubscribe?lead=' + encodeURIComponent(row.lead_id) + '&t=' + await crmSign(env, 'unsubscribe:' + row.lead_id);
+    try {
+      const email = renderFunnelEmail(template, vars);
+      made.push(mailDraftInsert(db, at, { sourceKey, kind: template, marketing: marketing ? 1 : 0, leadId: row.lead_id || null, to: row.email,
+        subject: email.subject, body: email.text }));
+    } catch (error) {
+      console.error('Funnel draft not made (' + template + '):', error?.message || 'Error');
+    }
+  };
+  // Fit check tips: the first one fits the person's main blocker. A booked call or a closed lead stops the series.
+  const fitWindow = (hours) => [mailHoursAgo(at, hours + MAIL_DRAFT_DAYS * 24), mailHoursAgo(at, hours)];
+  for (const template of ['fit-nurture-1', ...MAIL_FUNNEL_FIT]) {
+    const hours = template === 'fit-nurture-1' ? 24 : FUNNEL_EMAILS.find((item) => item.id === template).delayHours;
+    for (const row of await all(stmt(db, `SELECT l.id AS lead_id, l.name, l.email, l.blocker FROM funnel_leads l
+      WHERE l.source = 'fit-check' AND l.marketing_opt_in = 1 AND l.status IN ('new', 'contacted') AND l.country = 'IE'
+        AND l.created_at >= ? AND l.created_at <= ? AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || l.id) ORDER BY l.created_at LIMIT ?`,
+    ...fitWindow(hours), template + ':', limit))) {
+      await add(template === 'fit-nurture-1' ? 'fit-nurture-1-' + row.blocker.replace(/_/g, '-') : template, template + ':' + row.lead_id, row);
+    }
+  }
+  // After an intro call that took place, while the person is not yet a customer.
+  for (const template of MAIL_FUNNEL_CALL) {
+    const hours = FUNNEL_EMAILS.find((item) => item.id === template).delayHours;
+    for (const row of await all(stmt(db, `SELECT c.id, c.lead_id, c.name, c.email, l.recommended_service FROM intro_calls c JOIN funnel_leads l ON l.id = c.lead_id
+      WHERE c.status = 'done' AND c.kind = 'intro' AND l.marketing_opt_in = 1 AND l.status <> 'converted' AND l.country = 'IE'
+        AND c.starts_at >= ? AND c.starts_at <= ? AND NOT EXISTS (SELECT 1 FROM candidates x WHERE lower(x.email) = lower(c.email))
+        AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || c.id) ORDER BY c.starts_at LIMIT ?`,
+    ...fitWindow(hours), template + ':', limit))) {
+      await add(template, template + ':' + row.id, row, { serviceName: FUNNEL_SERVICES.get(row.recommended_service) || 'Application Support' });
+    }
+  }
+  // A missed intro call: a service email (no opt-in needed), an hour after the booked time.
+  for (const row of await all(stmt(db, `SELECT c.id, c.lead_id, c.name, c.email, c.starts_at FROM intro_calls c
+    WHERE c.status = 'no_show' AND c.kind = 'intro' AND c.starts_at >= ? AND c.starts_at <= ?
+      AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'intro-call-no-show:' || c.id) ORDER BY c.starts_at LIMIT ?`,
+  ...fitWindow(1), limit))) {
+    await add('intro-call-no-show', 'intro-call-no-show:' + row.id, { ...row, lead_id: null }, { callTime: introCallLabel(row.starts_at) });
+  }
+  if (made.length) await batch(db, made);
+  return made.length;
+}
+
+// The 5-minute tick: make the new drafts, and forget decided drafts after MAIL_DRAFT_KEEP_DAYS. Each step is one query when it has
+// nothing to do.
+async function mailDraftsTick(env, at = now(), { limit = MAIL_DRAFT_LIMIT } = {}) {
+  const made = await mailCustomerDrafts(env, at, limit) + await mailFunnelDrafts(env, at, limit);
+  await run(stmt(env.DB, "DELETE FROM mail_drafts WHERE state IN ('sent', 'discarded') AND COALESCE(sent_at, decided_at, created_at) < ?",
+    mailHoursAgo(at, MAIL_DRAFT_KEEP_DAYS * 24)));
+  return { made };
+}
+
+const mailDraftOut = (row) => ({ ...row, marketing: row.marketing === 1, label: MAIL_DRAFT_LABELS[row.kind] || MAIL_DRAFT_LABELS.funnel });
+
+async function mailDraftsList(env) {
+  const db = env.DB;
+  const [open, recent] = await Promise.all([
+    all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS} FROM mail_drafts d WHERE d.state IN ('draft', 'sending', 'failed') ORDER BY d.created_at DESC LIMIT 100`)),
+    all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS} FROM mail_drafts d WHERE d.state IN ('sent', 'discarded') ORDER BY COALESCE(d.sent_at, d.decided_at) DESC LIMIT 20`)),
+  ]);
+  return json({ drafts: open.map(mailDraftOut), recent: recent.map(mailDraftOut), funnel: await mailFunnelOn(db), senderReady: Boolean(serviceMailSender(env)) });
+}
+
+// Send or discard one draft. A send claims the draft first (state 'sending'), so two clicks send one email. The team
+// member may correct the subject and text; the email copy rules still apply.
+async function mailDraftDecide(request, env, user, id) {
+  const db = env.DB;
+  const data = await readJson(request, 16384);
+  const row = await stmt(db, `SELECT d.*, l.marketing_opt_in AS opt_in FROM mail_drafts d LEFT JOIN funnel_leads l ON l.id = d.lead_id WHERE d.id = ?`, id).first();
+  if (!row) fail(404, 'This draft was not found.');
+  const at = now();
+  if (data.action === 'discard') {
+    const [result] = await batch(db, [
+      stmt(db, "UPDATE mail_drafts SET state = 'discarded', decided_by = ?, decided_at = ? WHERE id = ? AND state IN ('draft', 'failed')", user.email, at, id),
+      trackActivity(db, 'staff', user, 'Email draft discarded: ' + row.kind, id, at, { candidateId: row.candidate_id, afterWrite: true }),
+    ]);
+    if (!result.meta?.changes) fail(409, 'This draft was already sent or discarded. Reload the list.');
+    return json({ state: 'discarded' });
+  }
+  if (data.action !== 'send') fail(422, 'Choose Send or Discard.');
+  if (!['draft', 'failed'].includes(row.state)) fail(409, 'This draft was already sent or discarded. Reload the list.');
+  if (!serviceMailSender(env)) fail(409, 'No email sender is set up, so nothing can be sent. Set GRADHARBOUR_RESEND_KEY first (docs/HOSTING.md).');
+  if (row.marketing === 1 && row.opt_in !== 1) fail(409, 'This person no longer wants tips and offers, so this email cannot be sent. Discard it.');
+  const subject = data.subject === undefined ? row.subject : field(data.subject, 'Subject', 180, true);
+  const body = data.body === undefined ? row.body : field(data.body, 'Email text', 12000, true);
+  const problems = copyProblems(subject + '\n' + body, 'email');
+  if (problems.length) fail(422, problems.join(' '));
+  const [claim] = await batch(db, [stmt(db, `UPDATE mail_drafts SET state = 'sending', subject = ?, body = ?, decided_by = ?, decided_at = ?
+    WHERE id = ? AND state IN ('draft', 'failed')`, subject, body, user.email, at, id)]);
+  if (!claim.meta?.changes) fail(409, 'This draft was already sent or discarded. Reload the list.');
+  try {
+    await serviceMailSend(env, { idempotencyKey: 'draft-' + id, to: row.to_email, subject, body });
+  } catch (error) {
+    const reason = String(error?.code || error?.name || 'Error').slice(0, 60);
+    await batch(db, [stmt(db, "UPDATE mail_drafts SET state = 'failed', last_error = ? WHERE id = ?", reason, id),
+      trackActivity(db, 'staff', user, 'Email draft not sent: ' + row.kind, id, now(), { candidateId: row.candidate_id, details: { reason } })]);
+    fail(502, 'The email was not sent (' + reason + '). Try again later.');
+  }
+  const sentAt = now();
+  await batch(db, [stmt(db, "UPDATE mail_drafts SET state = 'sent', sent_at = ?, last_error = NULL WHERE id = ?", sentAt, id),
+    trackActivity(db, 'staff', user, 'Email draft approved and sent: ' + row.kind, id, sentAt, { candidateId: row.candidate_id })]);
+  return json({ state: 'sent', sentAt });
+}
+
+async function mailDraftsRoute(request, env, url, user) {
+  const { pathname } = url;
+  const method = request.method;
+  if (pathname === '/api/staff/mail-drafts/settings') {
+    if (method === 'GET') return json({ funnel: await mailFunnelOn(env.DB) });
+    if (method !== 'PUT') fail(405, 'Use GET or PUT for the email draft settings.');
+    const data = await readJson(request, 256);
+    if (typeof data.funnel !== 'boolean') fail(422, 'Choose on or off for the funnel email drafts.');
+    const at = now();
+    await batch(env.DB, [
+      stmt(env.DB, 'INSERT INTO service_control (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', MAIL_DRAFT_SWITCH, data.funnel ? 'on' : 'off'),
+      trackActivity(env.DB, 'staff', user, 'Funnel email drafts turned ' + (data.funnel ? 'on' : 'off'), MAIL_DRAFT_SWITCH, at),
+    ]);
+    return json({ funnel: data.funnel });
+  }
+  if (pathname === '/api/staff/mail-drafts') {
+    if (method !== 'GET') fail(405, 'Use GET for the email drafts.');
+    return mailDraftsList(env);
+  }
+  const one = pathname.match(/^\/api\/staff\/mail-drafts\/([^/]+)$/);
+  if (!one) return null;
+  if (method !== 'POST') fail(405, 'Use POST to send or discard a draft.');
+  return mailDraftDecide(request, env, user, decodePath(one[1]));
+}
+
+// The unsubscribe link of a marketing email: no log-in, the signed link is the key. It stops tips and offers for that
+// fit check lead and discards their waiting marketing drafts. Emails about a booking or an account still come.
+async function mailUnsubscribe(request, env, url) {
+  if (request.method !== 'GET' && request.method !== 'POST') fail(405, 'Use GET or POST.');
+  const lead = String(url.searchParams.get('lead') || '').slice(0, 80);
+  const token = String(url.searchParams.get('t') || '');
+  const expected = lead ? await crmSign(env, 'unsubscribe:' + lead) : null;
+  const page = (status, text) => new Response(text + '\n', { status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+  if (!expected || token !== expected) return page(400, 'This unsubscribe link is not valid. Reply to any GradHarbour email and we will take you off the list.');
+  const at = now();
+  await batch(env.DB, [
+    stmt(env.DB, 'UPDATE funnel_leads SET marketing_opt_in = 0, updated_at = ? WHERE id = ?', at, lead),
+    stmt(env.DB, "UPDATE mail_drafts SET state = 'discarded', decided_by = 'unsubscribe link', decided_at = ? WHERE lead_id = ? AND marketing = 1 AND state IN ('draft', 'failed')", at, lead),
+    systemActivity(env.DB, ACTIVITY_MAILER, 'Unsubscribed from tips and offers', lead, null, at),
+  ]);
+  return page(200, 'You are unsubscribed. GradHarbour will send you no more tips or offers. Emails about a booking or an account you have with us still come.');
+}

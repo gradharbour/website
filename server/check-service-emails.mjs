@@ -68,14 +68,21 @@ const daily = async (useEnv = mailEnv) => {
 };
 
 for (const id of ['owner', 'alice', 'bob', 'carol', 'dan']) await call('/api/account', { method: 'POST', headers: person(id) });
+// Each new customer account gets one welcome email (audit item 37); a team account gets none. Sent here so the
+// counts below are of service emails only.
+await daily();
+assert.deepEqual(take().map((item) => item.to + ' ' + item.subject).sort(), ['alice', 'bob', 'carol', 'dan'].map((id) => id + '@example.com Welcome to GradHarbour'));
 
 // ---------- 1. Give, change, renew, end and remove ----------
 // Given today: one email with the service and its dates in words, a link to My services, never the team note.
 await call(services('alice'), { method: 'POST', headers: owner, data: { service: 'application-support', purchasedOn: today, expiresOn: day(30), note: 'Paid by bank transfer, ref 4471' } }, 201);
 let mail = take();
 assert.equal(mail.length, 1);
-assert.deepEqual([mail[0].to, mail[0].subject], ['alice@example.com', 'Your GradHarbour service is on: Application support']);
-assert.match(mail[0].text, new RegExp('Application support is now on for your GradHarbour account, from ' + words(today) + ' to ' + words(day(30)) + '\\.'));
+assert.deepEqual([mail[0].to, mail[0].subject], ['alice@example.com', 'Thank you for choosing GradHarbour: Application Support']);
+assert.match(mail[0].text, new RegExp('Thank you for choosing GradHarbour\\. Application Support is now on for your account, from ' + words(today) + ' to ' + words(day(30)) + '\\.'));
+// Audit item 34: what happens next, and who contacts the customer and when.
+assert.match(mail[0].text, /What happens next:\n1\. Upload your CV/);
+assert.match(mail[0].text, /A member of our team emails you within two working days to agree the next steps\./);
 assert.match(mail[0].text, /https:\/\/gradharbour\.example\/dashboard#services/);
 assert.match(mail[0].text, /\n\nThanks,\nThe GradHarbour team$/);
 assert.doesNotMatch(mail[0].text, /bank transfer|4471|owner@example\.com/);
@@ -87,28 +94,31 @@ await call(services('alice', aliceGrant), { method: 'PATCH', headers: owner, dat
 assert.equal(take().length, 0);
 await call(services('alice', aliceGrant), { method: 'PATCH', headers: owner, data: { purchasedOn: today, expiresOn: day(90) } });
 mail = take();
-assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour service dates changed: Application support']);
-assert.match(mail[0].text, new RegExp('Application support now runs from ' + words(today) + ' to ' + words(day(90)) + '\\.'));
+assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour service dates changed: Application Support']);
+assert.match(mail[0].text, new RegExp('Application Support now runs from ' + words(today) + ' to ' + words(day(90)) + '\\.'));
 
 // Moved into the past: it ends, one email. The daily run then sends nothing more for it.
 await call(services('alice', aliceGrant), { method: 'PATCH', headers: owner, data: { purchasedOn: day(-20), expiresOn: day(-1) } });
 mail = take();
-assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour service has ended: Application support']);
-assert.match(mail[0].text, new RegExp('Application support ended on ' + words(day(-1)) + '\\.'));
+assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour service has ended: Application Support']);
+assert.match(mail[0].text, new RegExp('Application Support ended on ' + words(day(-1)) + '\\.'));
+// Audit item 35: the refund window of /refunds, without the word the email copy rule keeps for the legal pages.
+assert.match(mail[0].text, /ask for a refund within 14 days after it ended\. How to ask: https:\/\/gradharbour\.example\/refunds#interview-refund/);
+assert.doesNotMatch(mail[0].text, /guarantee/i);
 await daily();
 assert.equal(take().length, 0);
 
 // Renewed (an ended purchase moved forward): it is on again.
 await call(services('alice', aliceGrant), { method: 'PATCH', headers: owner, data: { purchasedOn: day(-20), expiresOn: day(60) } });
 mail = take();
-assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour service is on again: Application support']);
+assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour service is on again: Application Support']);
 assert.match(mail[0].text, new RegExp('runs from ' + words(day(-20)) + ' to ' + words(day(60)) + '\\.'));
 
 // Removed: one email; removing twice is refused and sends nothing.
 await call(services('alice', aliceGrant), { method: 'DELETE', headers: owner });
 mail = take();
-assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour service has ended: Application support']);
-assert.match(mail[0].text, /Application support was turned off for your GradHarbour account today\./);
+assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour service has ended: Application Support']);
+assert.match(mail[0].text, /Application Support was turned off for your GradHarbour account today\./);
 await call(services('alice', aliceGrant), { method: 'DELETE', headers: owner }, 409);
 assert.equal(take().length, 0);
 
@@ -130,11 +140,11 @@ sql.prepare("UPDATE customer_services SET purchased_on = ?, expires_on = ? WHERE
 sql.prepare("UPDATE customer_services SET purchased_on = ?, expires_on = ? WHERE candidate_id = 'bob' AND service = 'interview-prep'").run(day(-40), day(-10));
 sql.prepare("UPDATE customer_services SET purchased_on = ?, expires_on = ? WHERE candidate_id = 'bob' AND service = 'linkedin'").run(day(-30), day(-1));
 await call(services('bob'), { method: 'POST', headers: owner, data: { service: 'linkedin', purchasedOn: today, expiresOn: day(30) } }, 201);
-assert.deepEqual(take().map((item) => item.subject), ['Your GradHarbour service is on: LinkedIn Profile Optimisation']);
+assert.deepEqual(take().map((item) => item.subject), ['Thank you for choosing GradHarbour: LinkedIn Profile Optimisation']);
 await daily();
 mail = take();
-assert.deepEqual(mail.map((item) => [item.to, item.subject]), [['bob@example.com', 'Your GradHarbour service has ended: Job search']]);
-assert.match(mail[0].text, new RegExp('Job search ended on ' + words(day(-1)) + '\\. To keep it going, reply to this email\\.'));
+assert.deepEqual(mail.map((item) => [item.to, item.subject]), [['bob@example.com', 'Your GradHarbour service has ended: Job Search Support']]);
+assert.match(mail[0].text, new RegExp('Job Search Support ended on ' + words(day(-1)) + '\\. To keep it going, reply to this email\\.'));
 await daily();
 assert.equal(take().length, 0);
 
@@ -143,7 +153,7 @@ assert.equal(take().length, 0);
 await call(services('carol'), { method: 'POST', headers: owner, data: { service: 'career-launch', purchasedOn: today, expiresOn: day(30) } }, 201, env);
 assert.deepEqual(mails('carol').map((row) => [row.kind, row.sentAt]), [['access', null]]);
 await daily();
-assert.deepEqual(take().map((item) => item.subject), ['Your GradHarbour service is on: Career Launch Package']);
+assert.deepEqual(take().map((item) => item.subject), ['Thank you for choosing GradHarbour: Career Launch Package']);
 // A refusing sender: the change still saves; the email is tried again on the next run.
 failFor.add('carol@example.com');
 await call(services('carol', grantId('carol', 'career-launch')), { method: 'DELETE', headers: owner });
@@ -159,7 +169,7 @@ await call(services('dan'), { method: 'POST', headers: owner, data: { service: '
 const claim = await bridge('claim', { quota: 50 });
 const job = claim.jobs.find((item) => item.topic === 'service-update');
 assert.deepEqual({ kind: job.kind, to: job.to, subject: job.subject, replyTo: job.replyTo },
-  { kind: 'mail', to: ['dan@example.com'], subject: 'Your GradHarbour service is on: CV Rewrite', replyTo: 'gradharbour@example.com' });
+  { kind: 'mail', to: ['dan@example.com'], subject: 'Thank you for choosing GradHarbour: CV Rewrite', replyTo: 'gradharbour@example.com' });
 assert.equal(claim.jobs.filter((item) => item.topic === 'weekly-update').length, 0);
 await bridge('done', { id: job.id, lease: claim.lease, ok: true });
 assert(mails('dan').every((row) => row.sentAt));
@@ -179,15 +189,15 @@ await call('/api/application-service', { method: 'PUT', headers: dan, data: { ..
 assert.equal(take().length, 0);
 await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'active', revision: revision() } });
 mail = take();
-assert.deepEqual(mail.map((item) => [item.to, item.subject]), [['dan@example.com', 'Your GradHarbour application service is on']]);
-assert.match(mail[0].text, /You turned on the GradHarbour application service\./);
+assert.deepEqual(mail.map((item) => [item.to, item.subject]), [['dan@example.com', 'Your GradHarbour Application Support is on']]);
+assert.match(mail[0].text, /You turned on GradHarbour Application Support\./);
 // Saving again while on (same mode) sends nothing; pausing and withdrawing each send one, even with email set to none.
 await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'active', revision: revision() } });
 assert.equal(take().length, 0);
 await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'paused', revision: revision() } });
 await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'withdrawn', revision: revision() } });
 mail = take();
-assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour application service is paused', 'Your GradHarbour application service is off']);
+assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour Application Support is paused', 'Your GradHarbour Application Support is off']);
 assert.match(mail[0].text, /No new applications go out while it is paused\./);
 assert.match(mail[1].text, /You withdrew your application permission\. We have stopped all applications for you\./);
 // A stale revision is refused and sends nothing.

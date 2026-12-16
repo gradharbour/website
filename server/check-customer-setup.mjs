@@ -141,8 +141,8 @@ const on = await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 
   note: 'Agreed on the call to applications and tailored CVs' } });
 assert.deepEqual(on, { mode: 'active', revision: 1 });
 mail = take();
-assert.deepEqual(mail.map((item) => [item.to, item.subject]), [['riya@example.com', 'Your GradHarbour application service is on']]);
-assert.match(mail[0].text, new RegExp('The GradHarbour team turned on the application service for you on your instruction \\(WhatsApp call, ' + dayWords + '\\)\\.'));
+assert.deepEqual(mail.map((item) => [item.to, item.subject]), [['riya@example.com', 'Your GradHarbour Application Support is on']]);
+assert.match(mail[0].text, new RegExp('The GradHarbour team turned on Application Support for you on your instruction \\(WhatsApp call, ' + dayWords + '\\)\\.'));
 assert.match(mail[0].text, /pause or withdraw it in your dashboard/);
 assert.doesNotMatch(mail[0].text, /Agreed on the call/);
 
@@ -156,7 +156,7 @@ assert.deepEqual(sql.prepare('SELECT revision, mode FROM application_permission_
 
 // The customer pauses it themselves: the team sees it, the "set by the team" line goes, and a stale team change is refused.
 await call('/api/application-service', { method: 'PUT', headers: customer, data: { mode: 'paused', revision: 1 } });
-assert.deepEqual(take().map((item) => item.subject), ['Your GradHarbour application service is paused']);
+assert.deepEqual(take().map((item) => item.subject), ['Your GradHarbour Application Support is paused']);
 view = await call(staffPath, { headers: admin });
 assert.deepEqual([view.permission.mode, view.permission.revision], ['paused', 2]);
 mine = await call('/api/application-service', { headers: customer });
@@ -167,7 +167,7 @@ assert.equal(take().length, 0);
 // The customer asks on WhatsApp to withdraw: the team does it, the profile stays, the customer is told.
 await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'withdrawn', revision: 2, channel: 'whatsapp' } });
 mail = take();
-assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour application service is off']);
+assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour Application Support is off']);
 assert.match(mail[0].text, new RegExp('The GradHarbour team withdrew your application permission on your instruction \\(WhatsApp message, ' + dayWords + '\\)\\.'));
 view = await call(staffPath, { headers: admin });
 assert.deepEqual([view.permission.mode, view.permission.profile.roles], ['withdrawn', 'Data Analyst']);

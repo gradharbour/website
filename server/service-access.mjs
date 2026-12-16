@@ -7,8 +7,8 @@
 // aliases: the keys that forms and stored rows use for the same service, such as 'cv' on the contact form.
 // server/check-knowledge-drift.mjs fails when another service list uses a key that is not here.
 const SERVICE_CATALOGUE = [
-  { id: 'application-support', name: 'Application support', onSale: true, aliases: [] },
-  { id: 'job-search', name: 'Job search', onSale: true, aliases: [] },
+  { id: 'application-support', name: 'Application Support', onSale: true, aliases: [] },
+  { id: 'job-search', name: 'Job Search Support', onSale: true, aliases: [] },
   { id: 'interview-prep', name: 'Interview preparation', onSale: true, aliases: ['interview'] },
   { id: 'cv-rewrite', name: 'CV Rewrite', onSale: true, aliases: ['cv'] },
   { id: 'linkedin', name: 'LinkedIn Profile Optimisation', onSale: true, aliases: [] },
@@ -127,24 +127,37 @@ function serviceNoticeCopy(row, origin) {
   const team = setupNoticeCopy(row, origin);
   if (team) return team;
   if (row.kind === 'service-mode') {
-    if (data.mode === 'active') return ['Your GradHarbour application service is on', 'You turned on the GradHarbour application service. '
+    if (data.mode === 'active') return ['Your GradHarbour Application Support is on', 'You turned on GradHarbour Application Support. '
       + 'Our team decides which roles to apply for, within the job titles and places you set, and a named team member checks each role and CV before we apply. You can pause it at any time in your dashboard.\n\n' + origin + '/dashboard'];
-    if (data.mode === 'paused') return ['Your GradHarbour application service is paused', 'You paused the GradHarbour application service. '
+    if (data.mode === 'paused') return ['Your GradHarbour Application Support is paused', 'You paused GradHarbour Application Support. '
       + 'No new applications go out while it is paused. Turn it back on in your dashboard when you are ready.\n\n' + origin + '/dashboard'];
-    return ['Your GradHarbour application service is off', 'You withdrew your application permission. We have stopped all applications for you. '
+    return ['Your GradHarbour Application Support is off', 'You withdrew your application permission. We have stopped all applications for you. '
       + 'If this was a mistake, reply to this email or turn it back on in your dashboard.\n\n' + origin + '/dashboard'];
   }
   if (row.kind !== 'access') return null;
   const label = SERVICE_ACCESS.get(data.service) || data.service;
   const span = 'from ' + accessDayWords(data.purchasedOn) + ' to ' + accessDayWords(data.expiresOn) + '.';
   const end = 'Access runs to the end of that day. See your services: ' + services;
-  if (data.event === 'given') return ['Your GradHarbour service is on: ' + label, label + ' is now on for your GradHarbour account, ' + span + '\n\n' + end];
+  // A purchase (audit item 34): thanks, what happens next, and who contacts the customer and when.
+  if (data.event === 'given') return ['Thank you for choosing GradHarbour: ' + label, mailGreeting(row) + 'Thank you for choosing GradHarbour. '
+    + label + ' is now on for your account, ' + span + '\n\nWhat happens next:\n' + accessNextSteps(data.service) + '\n\n' + end];
   if (data.event === 'renewed') return ['Your GradHarbour service is on again: ' + label, label + ' is on again for your GradHarbour account. It runs ' + span + '\n\n' + end];
   if (data.event === 'changed') return ['Your GradHarbour service dates changed: ' + label, label + ' now runs ' + span + '\n\n' + end];
   if (data.event === 'removed') return ['Your GradHarbour service has ended: ' + label, label + ' was turned off for your GradHarbour account today. '
     + 'If you think this is a mistake, reply to this email.\n\nSee your services: ' + services];
+  // The end of Application Support carries the refund window of /refunds (audit item 35): 14 days after the period ends.
+  const refund = data.service === 'application-support' ? '\n\nIf you had no interview invitation during your Application Support period, you can ask for a refund '
+    + 'within 14 days after it ended. How to ask: ' + origin + '/refunds#interview-refund' : '';
   return ['Your GradHarbour service has ended: ' + label, label + ' ended on ' + accessDayWords(data.expiresOn) + '. To keep it going, reply to this email.'
-    + '\n\nSee your services: ' + services];
+    + refund + '\n\nSee your services: ' + services];
+}
+
+// What happens after a purchase. The reply promise is read from its home (the support settings default in crm.mjs).
+function accessNextSteps(service) {
+  const contact = 'A member of our team emails you ' + CRM_DEFAULTS.support.replyTime + ' to agree the next steps.';
+  if (service === 'application-support') return '1. Upload your CV and set the job titles and places you want in your dashboard, if you have not yet.\n2. '
+    + contact + '\n3. Our team then decides which roles to apply for, and a named team member checks each role and CV before we apply.';
+  return '1. Upload your current CV in your dashboard, if you have not yet.\n2. ' + contact;
 }
 
 // Sends a queued service email now when a sender is set up. A staff change never fails because of email: a failure

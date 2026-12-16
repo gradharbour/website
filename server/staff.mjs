@@ -36,6 +36,7 @@ function staffNeed(pathname, method) {
   // Operations CRM (crm.mjs): settings and exports are for owners; anyone with tasks sees their own tasks.
   if (/^\/api\/staff\/contact\/[^/]+\/spam$/.test(pathname) || ['/api/staff/crm/person', '/api/staff/crm/templates'].includes(pathname)) return 'bookings';
   if (pathname === '/api/staff/crm/settings') return 'settings';
+  if (pathname === '/api/staff/mail-drafts/settings' && method !== 'GET') return 'settings';
   // Launch checklist and company details (launch.mjs): owners only.
   if (pathname === '/api/staff/launch' || pathname === '/api/staff/company') return 'settings';
   // Alerts, job runs and backups (ops-alerts.mjs): owners only.

@@ -16,6 +16,7 @@
 <script type="module" src="staff-setup.js"></script>
 <script type="module" src="staff-whatsapp.js"></script>
 <script type="module" src="/staff-inbox.js"></script>
+<script type="module" src="/staff-mail-drafts.js"></script>
 <script type="module" src="/staff-reporting.js"></script>
 <script type="module" src="/staff-launch.js"></script>
 <script type="module" src="/staff-alerts.js"></script>
@@ -50,7 +51,7 @@
 <button role="menuitem" type="button" data-theme-toggle><span class="theme-icon" aria-hidden="true"></span><span><span class="theme-label">Dark</span> mode</span></button>
 <a role="menuitem" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/></svg>Back to website</a>
 <hr role="separator">
-<form id="staff-signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button role="menuitem" class="c-menu-signout" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg>Sign out</button></form>
+<form id="staff-signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button role="menuitem" class="c-menu-signout" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg>Log out</button></form>
 </div>
     </div>
   </div>
@@ -78,9 +79,9 @@
 <h1 class="c-sr">GradHarbour operations</h1>
 <p class="c-sr" id="staff-account" data-account-name hidden></p><p class="c-sr" id="staff-account-email" data-account-email hidden></p>
 <section class="portal-panel portal-signin" id="staff-signin" hidden>
-  <h2>Sign in to Operations</h2>
-  <p>Use your authorised GradHarbour sign-in.</p>
-  <a class="button primary" href="/auth/sign-in?area=staff" target="_top">Sign in</a>
+  <h2>Log in to Operations</h2>
+  <p>Use your authorised GradHarbour log-in.</p>
+  <a class="button primary" href="/auth/sign-in?area=staff" target="_top">Log in</a>
 </section>
 <p id="staff-loading" class="portal-feedback" role="status">Checking workspace access…</p>
 <div id="staff-workspace" class="customer-content" hidden>
@@ -127,7 +128,7 @@
 <section class="portal-panel" id="candidates" data-need="ops" hidden>
   <h2>Candidates</h2><p>Choose a customer to open their whole file: account and sign-ins, services, job work, emails, support and every recorded step.</p>
   <details class="portal-item s-fold" id="setup-new"><summary><h3>Set up a new customer</h3></summary>
-    <p>For a lead who asked us, on a call or in a message, to set up their account. They get an email saying we did it on their instruction, and they see the same record when they sign in with this email.</p>
+    <p>For a lead who asked us, on a call or in a message, to set up their account. They get an email saying we did it on their instruction, and they see the same record when they log in with this email.</p>
     <form class="portal-form" id="setup-new-form">
       <div class="fields-2"><label>Customer email<input name="email" type="email" maxlength="254" autocomplete="off" required></label>
         <label>Full name<input name="name" maxlength="120" autocomplete="off" required></label></div>
@@ -137,7 +138,7 @@
     </form>
   </details>
   <form class="portal-form" id="candidate-search" role="search" aria-label="Find customer accounts">
-    <label>Find a customer<input type="search" name="q" maxlength="160" placeholder="Name or email"></label>
+    <label>Find a customer<input type="search" name="q" maxlength="160"></label>
     <button class="button secondary" type="submit">Search accounts</button>
   </form>
   <form class="portal-form"><label>Candidate<select id="candidate-select"><option value="">Select a candidate</option></select></label></form>
@@ -207,7 +208,7 @@
       <form class="portal-form" id="match-form">
         <div class="fields-2"><label>Employer<input name="company" maxlength="160" required></label><label>Role title<input name="role" maxlength="160" required></label></div>
         <label>Location<input name="location" maxlength="160" required></label>
-        <label>Job advert URL<input name="url" type="url" maxlength="2048" placeholder="https://" required></label>
+        <label>Job advert URL<input name="url" type="url" maxlength="2048" required></label>
         <label>Why this role fits (visible to candidate)<textarea name="notes" rows="3" maxlength="1000"></textarea></label>
         <button class="button primary" type="submit">Add to shortlist</button><p class="portal-feedback" id="match-save" role="status" hidden></p>
       </form>
@@ -226,7 +227,7 @@
           <label>Status<select name="status"><option value="not_started">Not started</option><option value="in_progress">In progress</option><option value="delivered">Delivered</option></select></label>
         </div>
         <label>Note (visible to the customer)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
-        <label>File link (https, optional)<input name="fileUrl" type="url" maxlength="500" placeholder="https://"></label>
+        <label>File link (https, optional)<input name="fileUrl" type="url" maxlength="500"></label>
         <button class="button primary" type="submit">Save service status</button><p class="portal-feedback" id="deliverable-feedback" role="status" hidden></p>
       </form>
       </details>
@@ -258,13 +259,14 @@
       <option value="session">1-on-1 sessions</option>
     </select></label>
     <label>Spam<select id="enquiry-spam"><option value="hide">Hide spam</option><option value="only">Only spam</option><option value="all">Show everything</option></select></label>
-    <label class="crm-grow">Search<input type="search" id="enquiry-search" maxlength="100" placeholder="Name, email or words" autocomplete="off"></label>
+    <label class="crm-grow">Search<input type="search" id="enquiry-search" maxlength="100" autocomplete="off"></label>
   </form>
   <p id="enquiry-counts" class="crm-counts"></p>
   <p id="enquiry-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="staff-enquiries" class="portal-list crm-list" data-compact="8" data-compact-pager="more-enquiries"></ul>
   <button class="button secondary" id="more-enquiries" type="button" hidden>Load older messages</button>
 </section>
+<section class="portal-panel" id="mail-drafts" data-need="ops" hidden aria-label="Emails to approve"></section>
 <section class="portal-panel" id="inbox" data-need="ops" hidden>
   <h2>Support inbox</h2><p>Replies appear in the candidate’s GradHarbour account.</p>
   <button class="button secondary" id="refresh-support" type="button">Refresh inbox</button>
@@ -282,7 +284,7 @@
     <div class="crm-dates"><label for="task-due">Due</label><select id="task-due"><option value="">Any time</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Due in the next 7 days</option><option value="month">Due this month</option><option value="none">No due date</option><option value="custom">Custom dates</option></select>
       <span class="crm-custom" id="task-due-custom" hidden><label>From<input type="date" id="task-due-from" min="2020-01-01" max="2100-12-31"></label><label>To<input type="date" id="task-due-to" min="2020-01-01" max="2100-12-31"></label></span></div>
     <label>Project<select id="task-project"></select></label>
-    <label class="crm-grow">Search<input type="search" id="task-search" maxlength="100" placeholder="Task, notes or email" autocomplete="off"></label>
+    <label class="crm-grow">Search<input type="search" id="task-search" maxlength="100" autocomplete="off"></label>
   </form>
   <div class="crm-row">
     <div class="crm-seg" id="task-views" role="group" aria-label="Show tasks as"><button type="button" data-view="board" aria-pressed="true">Board</button><button type="button" data-view="list" aria-pressed="false">List</button><button type="button" data-view="calendar" aria-pressed="false">Calendar</button></div>
@@ -360,7 +362,7 @@
   <div class="harbour-inbox" id="wa-workspace">
     <div class="harbour-inbox-list">
       <label for="wa-search">Search conversations</label>
-      <input id="wa-search" type="search" maxlength="120" placeholder="Name, number or message">
+      <input id="wa-search" type="search" maxlength="120">
       <ul id="wa-chats" class="portal-list wa-chats" data-compact="8"></ul>
       <p id="wa-empty" class="crm-counts" hidden></p>
     </div>
@@ -429,7 +431,7 @@
         <option value="/services">Services</option><option value="/contact">Contact</option>
       </select></label>
     </div>
-    <label>Campaign name (optional)<input name="campaign" maxlength="60" placeholder="december-graduates" autocomplete="off"></label>
+    <label>Campaign name (optional)<input name="campaign" maxlength="60" autocomplete="off"></label>
     <div class="crm-inline"><input id="utm-link" readonly aria-label="Tracked link"><button class="button primary" type="submit">Copy link</button></div>
     <p id="utm-feedback" class="portal-feedback" role="status" hidden></p>
   </form>
@@ -451,7 +453,7 @@
   <h2>Team access</h2>
   <p>Only you can give or remove access. It applies on their next click. Admin: everything except team access, deleting, engine switches, CRM settings and exports. Bookings: website messages, their own tasks and the Engine status (view only).</p>
   <form class="portal-form s-access-form" id="booking-access-form">
-    <label>Teammate’s sign-in email<input name="email" type="email" autocomplete="off" maxlength="254" required></label>
+    <label>Teammate’s log-in email<input name="email" type="email" autocomplete="off" maxlength="254" required></label>
     <label>Role<select name="role"><option value="admin">Admin</option><option value="bookings">Bookings</option></select></label>
     <button class="button primary" type="submit">Give access</button>
   </form>
@@ -463,7 +465,7 @@
   <p>Each agent has its own key and works for one named person at a time. A key is shown once.</p>
   <button class="button secondary" id="refresh-agents" type="button">Refresh agents</button>
   <form class="portal-form s-agent-form" id="agent-form" data-need="team" hidden>
-    <label>Agent name<input name="name" autocomplete="off" maxlength="40" pattern="[a-z][a-z0-9\-]{1,39}" placeholder="desk-1" required></label>
+    <label>Agent name<input name="name" autocomplete="off" maxlength="40" pattern="[a-z][a-z0-9\-]{1,39}" required></label>
     <button class="button primary" type="submit">Create key</button>
   </form>
   <div class="s-agent-key" id="agent-key" hidden>
@@ -474,10 +476,10 @@
   <ul id="agent-list" class="portal-list" data-compact="5"></ul>
 </section>
 <section class="portal-panel" id="activity" data-need="audit" hidden>
-  <h2>Activity log</h2><p>Every change and sign-in by customers, the team, agents and the website, each with a tracking ID.</p>
+  <h2>Activity log</h2><p>Every change and log-in by customers, the team, agents and the website, each with a tracking ID.</p>
   <button class="button secondary" id="refresh-staff-activity" type="button">Refresh activity</button>
   <form class="portal-form s-activity-form" id="activity-search" role="search">
-    <label>Search<input name="q" type="search" maxlength="120" placeholder="Tracking ID, email or action" autocomplete="off"></label>
+    <label>Search<input name="q" type="search" maxlength="120" autocomplete="off"></label>
     <label>Who<select name="kind"><option value="">Everyone</option><option value="customer">Customers</option><option value="staff">Team</option><option value="agent">Agents</option><option value="system">System</option><option value="visitor">Website</option></select></label>
     <button class="button secondary" type="submit">Search</button>
   </form>

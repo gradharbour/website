@@ -50,7 +50,7 @@ async function call(path, { method = 'GET', data, body, type, headers = {} } = {
 }
 const callLabel = (startsAt) => new Intl.DateTimeFormat('en-IE', { timeZone: 'Europe/Dublin', weekday: 'long', day: 'numeric', month: 'long',
   year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(startsAt)) + ' (Irish time)';
-const services = { cv: 'CV Rewrite', linkedin: 'LinkedIn Profile Optimisation', 'career-launch-package': 'Career Launch Package', 'application-support': 'Application support' };
+const services = { cv: 'CV Rewrite', linkedin: 'LinkedIn Profile Optimisation', 'career-launch-package': 'Career Launch Package', 'application-support': 'Application Support' };
 
 // ---------- Website forms, with accents, apostrophes and line breaks as people type them ----------
 const fit = { name: 'Siobhán O’Brien', email: 'siobhan@example.com', phone: '+353 87 123 4567', country: 'IE', visaType: 'Stamp 1G',
@@ -232,10 +232,11 @@ assert.equal(routine.toTeam, false);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM crm_jobs WHERE dedupe LIKE 'support-alert:%'").get().n, 2);
 const helpClaim = await call('/api/bridge/claim', { method: 'POST', data: { quota: 100, calendar: false },
   headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_BRIDGE_KEY } });
-// The same claim also carries the "service is on" email queued when this customer switched the service on above.
+// The same claim also carries the welcome email queued when this customer opened the account (audit item 37) and the
+// "service is on" email queued when this customer switched the service on above.
 const helpSubjects = helpClaim.jobs.map((job) => job.subject).filter((subject) => subject.includes('Customer help message')).sort();
 assert.deepEqual(helpSubjects, ['Customer help message: niamh.customer@example.com', '[Refund] Customer help message: niamh.customer@example.com']);
-assert.deepEqual(helpClaim.jobs.map((job) => job.subject).filter((subject) => !subject.includes('Customer help message')), ['Your GradHarbour application service is on']);
+assert.deepEqual(helpClaim.jobs.map((job) => job.subject).filter((subject) => !subject.includes('Customer help message')), ['Welcome to GradHarbour, Niamh', 'Your GradHarbour Application Support is on']);
 const refundMail = helpClaim.jobs.find((job) => job.subject.startsWith('[Refund]'));
 assert.deepEqual(refundMail.to, ['owner@example.com']);
 assert(refundMail.text.includes('I had no interviews in my support period. Can I get my refund?'));

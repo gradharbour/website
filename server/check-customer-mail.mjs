@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir, writeFile, unlink } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../dist/server/index.js';
+
+// Customer emails (company audit 16 Dec 2026, items 25 and 31-37). Queued customer emails go out through the same
+// sender as the log-in codes (Resend), every 5 minutes on the automations tick; each one sent or refused is logged; with
+// no sender, or after the last try, the owner gets one task. New automated emails (application sent, employer updates,
+// ends soon, funnel) are drafts that a team member approves; nothing is sent on its own. Synthetic people only.
+const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5;
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const origin = 'https://gradharbour.example';
+const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_ACCOUNT_ORIGIN: origin,
+  GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com' };
+const RESEND_KEY = 're_' + 'a'.repeat(30);
+
+// Resend, faked: every email it is given, and addresses it refuses.
+const resent = [];
+const refuse = new Set();
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init = {}) => {
+  const url = String(input?.url || input);
+  if (url !== 'https://api.resend.com/emails') return realFetch(input, init);
+  const body = JSON.parse(init.body);
+  if (refuse.has(body.to[0])) return new Response('{}', { status: 500 });
+  resent.push({ ...body, key: init.headers['idempotency-key'], auth: init.headers.authorization });
+  return new Response(JSON.stringify({ id: 'r' + resent.length }), { status: 200 });
+};
+const take = () => resent.splice(0);
+
+const person = (id) => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' });
+const owner = person('owner');
+let ip = 10;
+async function call(path, { method = 'GET', data, headers = {} } = {}, status = 200) {
+  const response = await worker.fetch(new Request(origin + path, { method, headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1),
+    ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), env);
+  const text = await response.text();
+  assert.equal(response.status, status, method + ' ' + path + ' ' + text);
+  return response.headers.get('content-type')?.includes('json') ? JSON.parse(text) : text;
+}
+const tick = async () => {
+  const waits = [];
+  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => waits.push(promise) });
+  await Promise.all(waits);
+};
+const tasks = (title) => sql.prepare('SELECT COUNT(*) AS n FROM staff_tasks WHERE title = ?').get(title).n;
+const activity = (action) => sql.prepare('SELECT COUNT(*) AS n FROM staff_activity WHERE action = ?').get(action).n;
+const iso = (hoursAgo) => new Date(Date.now() - hoursAgo * 3600000).toISOString();
+
+// ---------- 1. No sender: nothing is lost, the owner gets one task (item 31) ----------
+for (const id of ['owner', 'aoife']) await call('/api/account', { method: 'POST', headers: person(id) });
+sql.prepare("INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at) VALUES ('aoife', 'Aoife Byrne', 'Dublin', '', '', '', '', ?)").run(iso(0));
+await tick();
+await tick();
+assert.equal(resent.length, 0);
+assert.equal(tasks('Customer emails are not being sent'), 1, 'one task, kept while it is open');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE kind = 'welcome' AND sent_at IS NULL").get().n, 2, 'the welcomes wait');
+
+// ---------- 2. Resend: the welcome goes out on the tick, with the first name and one next step (items 31, 37) ----------
+env.GRADHARBOUR_RESEND_KEY = RESEND_KEY;
+await tick();
+let mail = take();
+assert.deepEqual(mail.map((item) => [item.to[0], item.subject]), [['aoife@example.com', 'Welcome to GradHarbour, Aoife']], 'no welcome to a team account');
+assert.equal(mail[0].from, 'GradHarbour <noreply@gradharbour.example>');
+assert.equal(mail[0].reply_to, 'gradharbour@example.com');
+assert.equal(mail[0].auth, 'Bearer ' + RESEND_KEY);
+assert.match(mail[0].text, /^Hi Aoife,\n\nWelcome to GradHarbour\. Your account is open\.\n\nYour next step: upload your CV in your dashboard\./);
+assert.match(mail[0].text, /\n\nIf you have a question, reply to this email\. We reply within two working days\.\n\nThanks,\nThe GradHarbour team$/);
+assert.equal(activity('Email sent: welcome'), 1, 'logged');
+await tick();
+assert.equal(take().length, 0, 'sent once');
+
+// ---------- 3. A refused email is tried again, logged each time, then the owner is told ----------
+await call('/api/account', { method: 'POST', headers: person('brid') });
+refuse.add('brid@example.com');
+for (let attempt = 1; attempt <= 6; attempt += 1) {
+  sql.exec("UPDATE service_mail SET next_at = '" + iso(0.01) + "' WHERE candidate_id = 'brid' AND sent_at IS NULL");
+  await tick();
+}
+assert.equal(take().length, 0);
+assert.equal(sql.prepare("SELECT attempts FROM service_mail WHERE candidate_id = 'brid'").get().attempts, 5, 'five tries, then it stops');
+assert.equal(activity('Email not sent: welcome'), 5);
+const reason = JSON.parse(sql.prepare("SELECT details FROM staff_activity WHERE action = 'Email not sent: welcome' LIMIT 1").get().details);
+assert.deepEqual(reason, { reason: 'resend 500', attempt: 1, sender: 'resend' });
+assert.equal(tasks('Customer emails are failing'), 1);
+refuse.clear();
+
+// With the company Gmail bridge set up too, Resend tries 3 times and the bridge takes the last 2 (never both at once).
+env.GRADHARBOUR_BRIDGE_KEY = 'k'.repeat(40);
+await call('/api/account', { method: 'POST', headers: person('cara') });
+refuse.add('cara@example.com');
+for (let attempt = 1; attempt <= 4; attempt += 1) {
+  sql.exec("UPDATE service_mail SET next_at = '" + iso(0.01) + "' WHERE candidate_id = 'cara' AND sent_at IS NULL");
+  await tick();
+}
+assert.equal(sql.prepare("SELECT attempts FROM service_mail WHERE candidate_id = 'cara'").get().attempts, 3, 'Resend stops after 3');
+const claim = await call('/api/bridge/claim', { method: 'POST', data: { quota: 100, calendar: false }, headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_BRIDGE_KEY } });
+assert.deepEqual(claim.jobs.filter((job) => job.subject.startsWith('Welcome')).map((job) => job.to), [['cara@example.com']]);
+delete env.GRADHARBOUR_BRIDGE_KEY;
+refuse.clear();
+
+// ---------- 4. One Monday email (item 25): the weekly update carries the Apply Desk counts ----------
+const bundle = new URL('../dist/server/index.js', import.meta.url);
+const probe = new URL('../dist/server/_customer-mail-probe.mjs', import.meta.url);
+await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
+  'export const __probe = { jobMailCopy, mailDraftsTick };\nexport default createWorker('));
+const { __probe: internals } = await import(probe.href);
+await unlink(probe);
+const weekly = internals.jobMailCopy({ kind: 'weekly', name: 'Aoife Byrne', payload_json: JSON.stringify({ total: 2, emailTotal: 0, roles: [], replies: [],
+  applydesk: { applied7: 3, replies7: 1, interviews7: 1, applied30: 8, replies30: 3, interviews30: 1 } }) }, origin);
+assert.equal(weekly[0], 'Your GradHarbour weekly update');
+assert.match(weekly[1], /^Hi Aoife,\n\nHere is your week with GradHarbour\./);
+assert.match(weekly[1], /Roles applied this week: 3\nReplies this week: 1\nInterviews this week: 1/);
+assert.match(weekly[1], /Replies in the last 30 days: 3 of 8 roles \(38%\)/);
+assert.doesNotMatch(weekly[1], /Apply Desk/);
+
+// ---------- 5. Drafts: made on the tick, never sent until a team member presses Send (items 32-35) ----------
+sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m-1', 'aoife', 'Acme', 'Data Analyst', 'Dublin', 'https://example.com/1', '', ?)").run(iso(1));
+sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('a-1', 'm-1', 'submitted', '', '', ?, ?)").run(iso(1), iso(1));
+sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m-old', 'aoife', 'Oldco', 'Analyst', 'Dublin', 'https://example.com/2', '', ?)").run(iso(100));
+sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('a-old', 'm-old', 'submitted', '', '', ?, ?)").run(iso(100), iso(100));
+const update = (id, category) => sql.prepare(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, received_at, added_by, created_at)
+  VALUES (?, 'a-1', 'aoife', 'team', ?, ?, 'owner@example.com', ?)`).run(id, category, iso(0.5), iso(0.5));
+update('u-1', 'interview'); update('u-2', 'offer'); update('u-3', 'rejection'); update('u-4', 'received');
+const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+  VALUES ('svc-1', 'aoife', 'application-support', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)`).run(day(-60), day(5), iso(1), iso(1));
+take();
+await tick();
+await tick();
+assert.equal(take().length, 0, 'drafts are never sent on their own');
+const drafts = () => sql.prepare('SELECT * FROM mail_drafts ORDER BY kind, subject').all();
+assert.deepEqual(drafts().map((row) => [row.kind, row.subject, row.state]), [
+  ['application-sent', 'Application sent: Data Analyst at Acme', 'draft'],
+  ['employer-update', 'Interview invitation: Data Analyst at Acme', 'draft'],
+  ['employer-update', 'Job offer: Data Analyst at Acme', 'draft'],
+  ['employer-update', 'Update on your Data Analyst application', 'draft'],
+  ['ending-soon', 'Your Application Support ends on ' + new Intl.DateTimeFormat('en-IE', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(day(5) + 'T00:00:00Z')), 'draft'],
+], 'one draft per event, old events and plain receipts make none');
+const draftOf = (kind, start = '') => drafts().find((row) => row.kind === kind && row.subject.startsWith(start));
+assert.match(draftOf('employer-update', 'Update on').body, /^Hi Aoife,\n\nAcme has told us they are not moving forward/);
+assert.match(draftOf('employer-update', 'Update on').body, /We are sorry\./);
+assert.match(draftOf('employer-update', 'Job offer').body, /Congratulations\./);
+assert.match(draftOf('ending-soon').body, /Reply to this email and we will send you a renewal quote\./);
+assert.match(draftOf('ending-soon').body, /ask for a refund within 14 days after it ends\. How to ask: https:\/\/gradharbour\.example\/refunds#interview-refund/);
+for (const row of drafts()) {
+  assert.doesNotMatch(row.subject + row.body, /!|€|£|\$|guarantee|Apply Desk|sign in/i, row.kind + ' follows the email copy rules');
+  assert.match(row.body, /Thanks,\nThe GradHarbour team$/);
+}
+
+// The team list; a customer cannot see it.
+await call('/api/staff/mail-drafts', { headers: person('aoife') }, 403);
+let list = await call('/api/staff/mail-drafts', { headers: owner });
+assert.equal(list.drafts.length, 5);
+assert.equal(list.funnel, false);
+assert.equal(list.senderReady, true);
+const sentDraft = list.drafts.find((row) => row.kind === 'application-sent');
+assert.equal(sentDraft.label, 'Application sent');
+
+// Send, with a corrected subject; a second click sends nothing more. The copy rules hold for edits.
+await call('/api/staff/mail-drafts/' + sentDraft.id, { method: 'POST', headers: owner, data: { action: 'send', subject: 'Sent today!' } }, 422);
+assert.equal(resent.length, 0);
+const sentNow = await call('/api/staff/mail-drafts/' + sentDraft.id, { method: 'POST', headers: owner, data: { action: 'send', subject: 'Application sent: Data Analyst at Acme today' } });
+assert.equal(sentNow.state, 'sent');
+mail = take();
+assert.deepEqual(mail.map((item) => [item.to[0], item.subject, item.key]), [['aoife@example.com', 'Application sent: Data Analyst at Acme today', 'draft-' + sentDraft.id]]);
+await call('/api/staff/mail-drafts/' + sentDraft.id, { method: 'POST', headers: owner, data: { action: 'send' } }, 409);
+assert.equal(take().length, 0);
+assert.equal(activity('Email draft approved and sent: application-sent'), 1);
+
+// Discard; a refused send stays as failed with the reason, and can be sent again.
+const offer = list.drafts.find((row) => row.subject.startsWith('Job offer'));
+await call('/api/staff/mail-drafts/' + offer.id, { method: 'POST', headers: owner, data: { action: 'discard' } });
+await call('/api/staff/mail-drafts/' + offer.id, { method: 'POST', headers: owner, data: { action: 'send' } }, 409);
+const interview = list.drafts.find((row) => row.subject.startsWith('Interview'));
+refuse.add('aoife@example.com');
+await call('/api/staff/mail-drafts/' + interview.id, { method: 'POST', headers: owner, data: { action: 'send' } }, 502);
+assert.deepEqual({ ...sql.prepare('SELECT state, last_error FROM mail_drafts WHERE id = ?').get(interview.id) }, { state: 'failed', last_error: 'resend 500' });
+refuse.clear();
+await call('/api/staff/mail-drafts/' + interview.id, { method: 'POST', headers: owner, data: { action: 'send' } });
+assert.equal(take().length, 1);
+// No sender: Send is refused and the draft waits.
+delete env.GRADHARBOUR_RESEND_KEY;
+const ending = list.drafts.find((row) => row.kind === 'ending-soon');
+await call('/api/staff/mail-drafts/' + ending.id, { method: 'POST', headers: owner, data: { action: 'send' } }, 409);
+assert.equal(sql.prepare('SELECT state FROM mail_drafts WHERE id = ?').get(ending.id).state, 'draft');
+env.GRADHARBOUR_RESEND_KEY = RESEND_KEY;
+
+// ---------- 6. Funnel drafts (item 36): off by default, owners switch them on, opt-in and Ireland only ----------
+const lead = (id, { optIn = 1, hours = 25, blocker = 'resume', country = 'IE' } = {}) => sql.prepare(`INSERT INTO funnel_leads (id, name, email, country, visa_type, target_role,
+  blocker, recommended_service, score, consent_version, marketing_opt_in, created_at, updated_at)
+  VALUES (?, 'Niamh Lead', ?, ?, 'Stamp 1G', 'Analyst', ?, 'cv', 60, 'v1', ?, ?, ?)`).run(id, id + '@example.com', country, blocker, optIn, iso(hours), iso(hours));
+lead('lead-yes'); lead('lead-no', { optIn: 0 }); lead('lead-uk', { country: 'UK' }); lead('lead-old', { hours: 24 * 5 });
+await tick();
+assert.equal(drafts().filter((row) => row.lead_id).length, 0, 'off by default');
+await call('/api/staff/mail-drafts/settings', { method: 'PUT', headers: owner, data: { funnel: 'yes' } }, 422);
+await call('/api/staff/mail-drafts/settings', { method: 'PUT', headers: owner, data: { funnel: true } });
+await tick();
+assert.equal(tasks('Funnel emails need the company address'), 1, 'no postal address: no drafts, one task');
+assert.equal(drafts().filter((row) => row.lead_id).length, 0);
+sql.prepare("INSERT INTO crm_settings (key, value, updated_at, updated_by) VALUES ('company', ?, ?, 'owner@example.com')")
+  .run(JSON.stringify({ legalName: 'GradHarbour Ltd', croNumber: '', registeredAddress: '1 Example Street, Dublin', location: 'Dublin' }), iso(0));
+await tick();
+const funnel = drafts().filter((row) => row.lead_id);
+assert.deepEqual(funnel.map((row) => [row.kind, row.to_email, row.marketing, row.state]), [['fit-nurture-1-resume', 'lead-yes@example.com', 1, 'draft']]);
+assert.match(funnel[0].body, /^Hi Niamh,/);
+assert.match(funnel[0].body, /1 Example Street, Dublin/);
+const unsubscribe = funnel[0].body.match(/https:\/\/gradharbour\.example\/api\/unsubscribe\?lead=lead-yes&t=[0-9a-f]{32}/)?.[0];
+assert.ok(unsubscribe, 'a signed unsubscribe link');
+assert.equal(take().length, 0);
+
+// ---------- 7. Unsubscribe: a wrong link changes nothing; the right one stops tips and offers ----------
+await call('/api/unsubscribe?lead=lead-yes&t=' + '0'.repeat(32), {}, 400);
+assert.equal(sql.prepare("SELECT marketing_opt_in AS n FROM funnel_leads WHERE id = 'lead-yes'").get().n, 1);
+const page = await call(unsubscribe.slice(origin.length));
+assert.match(page, /You are unsubscribed\./);
+assert.equal(sql.prepare("SELECT marketing_opt_in AS n FROM funnel_leads WHERE id = 'lead-yes'").get().n, 0);
+assert.equal(sql.prepare('SELECT state FROM mail_drafts WHERE id = ?').get(funnel[0].id).state, 'discarded');
+assert.equal(activity('Unsubscribed from tips and offers'), 1);
+
+// ---------- 8. Deleting an account removes its drafts ----------
+assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM mail_drafts WHERE candidate_id = 'aoife'").get().n > 0);
+const adminSource = await readFile(new URL('./application-admin.mjs', import.meta.url), 'utf8');
+assert.match(adminSource, /'mail_drafts'/, 'the account deletion list has mail_drafts');
+
+console.log('Passed customer email checks: Resend sender, retries and owner tasks, one Monday email, drafts approved by the team, funnel switch, unsubscribe.');

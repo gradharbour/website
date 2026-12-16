@@ -500,6 +500,12 @@ async function automationTick(env) {
   const at = now();
   const meter = automationMeter(env);
   try { await automationScan(meter.env, at, meter); } catch (error) { console.error('Automation scan failed:', error?.name || 'Error'); }
+  // Customer emails (customer-links.mjs): a few queued ones are sent, then new drafts are made for a team member to approve
+  // (customer-mail.mjs). About 6 calls each when there is nothing to do; a busy tick leaves them to the next one.
+  for (const [name, need, step] of [['Customer email', 8, () => customerMailTick(meter.env, at)], ['Email drafts', 8, () => mailDraftsTick(meter.env, at)]]) {
+    if (AUTOMATION_TICK_CALLS - 20 - meter.used < need) { console.error(name + ' step skipped: no room left in this tick (' + meter.used + ' calls used)'); continue; }
+    try { await step(); } catch (error) { console.error(name + ' step failed:', error?.name || 'Error'); }
+  }
   // Apply Desk reminders and run-problem tasks ride on this tick (no cron of their own). They run before the rule runs, so a busy
   // tick never starves them; how many roles they handle depends on the calls left (1 to 10, about 8 calls each at worst).
   const reminderRoles = Math.min(APPLYDESK_TICK_ITEMS, Math.max(1, Math.floor((AUTOMATION_TICK_CALLS - meter.used - 12) / 8)));

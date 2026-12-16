@@ -32,10 +32,10 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
   catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
 const mails = [];
-const codeMailBox = []; // the 'Sign-in code needed' emails (Task 14) are kept apart so the older counts of customer emails stay as they were
+const codeMailBox = []; // the 'Log-in code needed' emails (Task 14) are kept apart so the older counts of customer emails stay as they were
 let mailFail = false;
 let mailFailTo = null;
-const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET: { put() {}, get() { return null; }, delete() {} }, MAIL: { async send(message) { if (mailFail || (mailFailTo && message.to === mailFailTo)) throw new Error('mail down'); (/^Sign-in code needed/.test(message.subject) ? codeMailBox : mails).push(message); return { messageId: 'm' }; } },
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET: { put() {}, get() { return null; }, delete() {} }, MAIL: { async send(message) { if (mailFail || (mailFailTo && message.to === mailFailTo)) throw new Error('mail down'); (/^Log-in code needed/.test(message.subject) ? codeMailBox : mails).push(message); return { messageId: 'm' }; } },
   GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
 const origin = 'https://gradharbour.example';
 const person = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });
@@ -1296,7 +1296,7 @@ assert.equal(cachePuts.length, 1, 'stored once');
 assert.match(cachePuts[0].cacheControl, /max-age=600/, 'ten minutes');
 assert.ok(!cachePuts[0].url.includes(CODE), 'the code is not in the cache key');
 assert.equal(inDatabase(CODE), null, 'the code is in no D1 table');
-assert.equal(auditCount('Customer sent a sign-in code', 'c-code'), 1, 'audited');
+assert.equal(auditCount('Customer sent a log-in code', 'c-code'), 1, 'audited');
 assert.equal(inDatabase(CODE), null, 'not in the audit text either');
 // Others cannot see it: a team member who does not hold the role, a role without a take, a stranger.
 await seeCode(lin, ben, 403);
@@ -1451,7 +1451,7 @@ await move(askLi, 'needs-person', { reason: 'code' });
 const codeMails = () => codeMailBox;
 assert.equal(codeMails().length, 1, 'one email for the LinkedIn code');
 assert.equal(codeMails()[0].to, 'c-ask@example.com');
-assert.match(codeMails()[0].text, /Open your GradHarbour dashboard to send our team a sign-in code for Globex\./);
+assert.match(codeMails()[0].text, /Open your GradHarbour dashboard to send our team a log-in code for Globex\./);
 assert.ok(!/\b\d{4,8}\b/.test(codeMails()[0].text.replace(/https?:\/\/\S+/g, '')), 'no code or number in the email');
 // The same entry never mails twice.
 const askRow = () => sql.prepare('SELECT * FROM applydesk_queue WHERE match_id = ?').get(askLi);
@@ -1946,7 +1946,12 @@ const t19Applied = (days, kinds = []) => {
 sql.exec("UPDATE applications SET created_at = '2020-01-01T00:00:00.000Z' WHERE match_id IN (SELECT match_id FROM applydesk_queue WHERE candidate_id = 'c-wk19')");
 t19Applied(1); t19Applied(2, ['received']); t19Applied(3, ['interview']); // this week: 3 applied, 1 interview
 t19Applied(12, ['rejection']); t19Applied(20); t19Applied(25); t19Applied(27); t19Applied(28, ['info']); // earlier this month: 5 more
+// One Monday email (audit item 25): while the application service is on, these counts go in the weekly update
+// (weeklySnapshot) and this digest sends nothing. The rest of this block covers a running customer whose service is off.
 mails.length = 0;
+await t19.weekly(env, monday('09:05'), { limit: 50 });
+assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 0, 'merged into the weekly update');
+sql.exec("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'c-wk19'");
 await t19.weekly(env, monday('08:59'), { limit: 50 });
 assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 0, 'not before 09:00');
 await t19.weekly(env, '2026-12-15T09:30:00.000Z', { limit: 50 });
@@ -1954,7 +1959,7 @@ assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length
 await t19.weekly(env, monday('09:05'), { limit: 50 });
 const weekly = mails.filter((letter) => letter.to === 'c-wk19@example.com');
 assert.equal(weekly.length, 1, 'one weekly email');
-assert.equal(weekly[0].subject, 'Your Apply Desk week');
+assert.equal(weekly[0].subject, 'Your GradHarbour week');
 assert.match(weekly[0].text, /Roles applied this week: 3/);
 assert.match(weekly[0].text, /Replies this week: 1/);
 assert.match(weekly[0].text, /Interviews this week: 1/);
@@ -1970,6 +1975,7 @@ assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length
 customer('c-wk19x'); customer('c-wk19y');
 await put('/api/staff/candidates/c-wk19x/autopilot', { action: 'start', version: 0 });
 await put('/api/staff/candidates/c-wk19y/autopilot', { action: 'start', version: 0 });
+sql.exec("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id IN ('c-wk19x', 'c-wk19y')");
 mails.length = 0;
 mailFailTo = 'c-wk19x@example.com';
 for (let i = 0; i < 30; i += 1) await t19.weekly(env, monday('11:' + String(10 + i), '2026-12-28'), { limit: 1 });
@@ -1984,12 +1990,12 @@ const swMails = () => mails.filter((letter) => letter.to === 'c-sw19@example.com
 mails.length = 0;
 await put(swPath, { action: 'start', version: 0 });
 assert.equal(swMails().length, 1);
-assert.equal(swMails()[0].subject, 'Apply Desk has started for you');
+assert.equal(swMails()[0].subject, 'Application Support has started for you');
 await put(swPath, { action: 'cap', version: 1, dailyCap: 5 });
 assert.equal(swMails().length, 1, 'a cap change is not announced');
 await put(swPath, { action: 'pause', version: 2, });
 assert.equal(swMails().length, 2);
-assert.equal(swMails()[1].subject, 'Apply Desk is paused for you');
+assert.equal(swMails()[1].subject, 'Application Support is paused for you');
 await put(swPath, { action: 'start', version: 1 }, admin, 409);
 assert.equal(swMails().length, 2, 'a refused change sends nothing');
 

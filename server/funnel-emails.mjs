@@ -1,6 +1,6 @@
 // GradHarbour funnel email content and renderer.
-// Not wired to any sender or scheduler. docs/FUNNEL.md lists which email would go on which event
-// and what is needed before switching any of it on.
+// No email here sends on its own. server/customer-mail.mjs makes drafts from some of them, only while an owner has
+// switched funnel drafts on, and a team member approves each one (docs/FUNNEL.md).
 //
 // Copy rules (checked by server/check-funnel.mjs):
 //  - write as the team ("we"), plain English, GradHarbour spelling
@@ -123,7 +123,7 @@ const drafts = [
     subject: 'A job search that fits around study and work', subjectB: 'No time to apply', preheader: 'How to keep a search moving in a few hours a week.',
     blocks: ['Hi {{firstName}},', 'In the fit check you said you have no time to search and apply. A search can keep moving in a few focused hours a week.',
       { steps: ['Pick one or two role titles and stick to them for a month.', 'Keep one CV per role title, not one per advert.', 'Set a fixed weekly slot to review new adverts and apply.'] },
-      'Our application support can take some of this on. Our team picks roles within the job titles and places you set, and a named team member checks each application before it is sent.', BOOK, SIGN_OFF] },
+      'Our Application Support can take some of this on. Our team picks roles within the job titles and places you set, and a named team member checks each application before it is sent.', BOOK, SIGN_OFF] },
   { id: 'fit-nurture-1-other', sequence: 'fit-check', kind: 'marketing', trigger: FIT, delayHours: 24, segment: { blocker: 'other' },
     subject: 'Tell us what is in the way', subjectB: 'Your job search, in your words', preheader: 'Reply with one line and we will point you in the right direction.',
     blocks: ['Hi {{firstName}},', 'In the fit check you said something else is getting in the way. Reply to this email with a line or two about it.',
@@ -131,8 +131,8 @@ const drafts = [
   { id: 'fit-nurture-2-week', sequence: 'fit-check', kind: 'marketing', trigger: FIT, delayHours: 72,
     subject: 'What working with GradHarbour looks like', subjectB: 'A week with GradHarbour', preheader: 'From the intro call to your first tailored CV.',
     blocks: ['Hi {{firstName}},', 'Here is what happens after an intro call.',
-      { steps: ['We agree the roles and locations you want to target.', 'You sign in, set your preferences and upload your CV.', 'We send you the work you chose, such as a rewritten CV or LinkedIn copy, for you to review.', 'You follow progress in your dashboard.'] },
-      'Hiring decisions are made by employers alone, so we cannot promise a job offer. What we do promise: if Application Support brings you zero interview invitations in your agreed support period, we refund what you paid for it. And you check every piece of work before anything is used.', BOOK, SIGN_OFF] },
+      { steps: ['You tell us the job titles and places you want.', 'You log in, set your preferences and upload your CV.', 'Our team decides which roles to apply for within them, and a named team member checks each role and CV before we apply. For a CV Rewrite or LinkedIn work, we send it to you to review.', 'You follow progress in your dashboard. You can pause, say "Not for me" to a role, or withdraw permission at any time.'] },
+      'Hiring decisions are made by employers alone, so we cannot promise a job offer. If Application Support brings you no interview invitation in your agreed period, you can ask for a refund: our [refunds page]({{refundsUrl}}) explains how.', BOOK, SIGN_OFF] },
   { id: 'fit-nurture-3-timeline', sequence: 'fit-check', kind: 'marketing', trigger: FIT, delayHours: 168,
     subject: 'Plan your search backwards from your end date', subjectB: 'Your dates, week by week', preheader: 'A simple way to plan the months you have.',
     blocks: ['Hi {{firstName}},', 'A useful way to plan is to start from the date your current permission ends, as you know it, and work backwards.',
@@ -168,8 +168,8 @@ const drafts = [
   { id: 'post-call-2-questions', sequence: 'post-call', kind: 'marketing', reason: REASON_CALL, trigger: CALL_DONE, delayHours: 72,
     subject: 'Any questions after our call', subjectB: 'Questions people often ask us', preheader: 'Answers to the questions we hear most.',
     blocks: ['Hi {{firstName}},', 'People often ask us these questions after an intro call.',
-      { list: ['Do you find jobs for me? No. We are a career support service, not a recruitment agency. You choose the roles.', 'Can you promise interviews? No. Hiring decisions are made by employers alone.', 'Can I check the work first? Yes. You review every CV, profile and application before it is used.'] },
-      'Reply to this email if your question is not here.', SIGN_OFF] },
+      { list: ['Are you a recruitment agency? No. We are a career support service. You set the job titles and places, and our team decides which roles to apply for within them.', 'Can you promise a job? No. Hiring decisions are made by employers alone.', 'Who checks my applications? A named team member checks each role and CV before we apply. You can pause, say "Not for me" to a role, or withdraw permission at any time.'] },
+      'If Application Support brings you no interview invitation in your agreed period, you can ask for a refund: our [refunds page]({{refundsUrl}}) explains how. Reply to this email if your question is not here.', SIGN_OFF] },
   { id: 'post-call-3-close', sequence: 'post-call', kind: 'marketing', reason: REASON_CALL, trigger: CALL_DONE, delayHours: 168,
     subject: 'Should we keep your notes open', subjectB: 'Closing your notes soon', preheader: 'One reply keeps things open.',
     blocks: ['Hi {{firstName}},', 'We will close the notes from our call next week. If you would like to go ahead later, reply to this email any time.', SIGN_OFF] },
@@ -177,7 +177,7 @@ const drafts = [
   // (d) Customer onboarding. The portal already sends its own welcome; this is only the CV nudge.
   { id: 'onboarding-cv-reminder', sequence: 'onboarding', kind: 'service', trigger: 'Account created, no CV after 48 hours', delayHours: 48,
     subject: 'One step left: upload your CV', preheader: 'We need it before we can start.',
-    blocks: ['Hi {{firstName}},', 'You have signed in to GradHarbour. The next step is to set your target roles and locations and upload your current CV as a PDF.',
+    blocks: ['Hi {{firstName}},', 'You have opened your GradHarbour account. The next step is to set your target roles and locations and upload your current CV as a PDF.',
       { button: 'Open my dashboard', url: '{{dashboardUrl}}' }, 'If something is not working, reply to this email.', SIGN_OFF] },
 
   // (h) Referral ask, after the customer says they had a first interview.

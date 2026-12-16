@@ -174,7 +174,7 @@ async function detailsAsk(env, user, candidateId) {
   if (!await stmt(db, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2) ON CONFLICT(key) DO NOTHING RETURNING key', key, at).first()) return json({ sent: false, already: true });
   const lines = open.map((entry) => '- ' + entry.label + (entry.status === 'out-of-date' ? ' (' + entry.why + ')' : ''));
   const body = 'To keep your applications going we need a few details from you:\n\n' + lines.join('\n') + `\n\nPlease update them in your GradHarbour dashboard, Profile: ${automationOrigin(env)}/dashboard#profile`
-    + WEEKLY_SIGN_OFF;
+    + customerSignOff();
   try {
     await serviceMailSend(env, { idempotencyKey: key, to: info.email, subject: 'A few details we need for your applications', body });
   } catch (error) {

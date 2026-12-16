@@ -67,7 +67,29 @@ async function weeklySnapshot(db,id,cutoff,today,withSummary=false) {
   // The summary adds interviews, the average CV scores and next steps. The background worker's Monday run adds it only
   // when GRADHARBOUR_WEEKLY_SUMMARY_ENABLED is 'true'; the site's own Monday run and Operations always add it.
   if (withSummary) snapshot.summary=await weeklySummary(db,id,today);
+  // One Monday email (audit item 25): a customer whose Application Support runs on Apply Desk gets its counts here too,
+  // and no separate Apply Desk email (applydeskWeeklyDigests skips customers whose application service is on).
+  const desk=await stmt(db,'SELECT running FROM applydesk_autopilot WHERE candidate_id=?',id).first();
+  if (desk?.running===1) snapshot.applydesk=await applydeskWeeklyFigures(db,id,now());
   return snapshot;
+}
+
+// "Hi Aoife," from the name on the profile, or "Hi," when there is none.
+function mailGreeting(row) {
+  const first=String(row?.name||'').trim().split(/\s+/)[0]||'';
+  return 'Hi'+(first?' '+first.slice(0,40):'')+',\n\n';
+}
+
+// Warm, separate emails for an employer's interview invitation, offer, rejection or other next step (audit item 33).
+function employerUpdateCopy(category,role,company,greeting) {
+  const at=role+' at '+company;
+  if (category==='interview') return ['Interview invitation: '+at,greeting+'Good news: '+company+' has invited you to an interview for the '+role+' role. Well done.'];
+  if (category==='interview-rescheduled') return ['Interview time changed: '+at,greeting+company+' has changed the time of your interview for the '+role+' role. Please check the new time below.'];
+  if (category==='interview-cancelled') return ['Interview cancelled: '+at,greeting+company+' has cancelled your interview for the '+role+' role. We know that is disappointing. We keep applying for roles that fit you.'];
+  if (category==='offer') return ['Job offer: '+at,greeting+'Congratulations. '+company+' has made you an offer for the '+role+' role. Read the offer carefully and take the time you need before you answer. If you would like to talk it through, reply to this email or book a session from your dashboard.'];
+  if (category==='rejected'||category==='rejection') return ['Update on your '+role+' application',greeting+company+' has told us they are not moving forward with your application for the '+role+' role. We are sorry. This happens to almost everyone in a job search, and it does not change your plan: we keep applying for roles that fit you.'];
+  const step={assessment:'an assessment',availability:'your availability',documents:'some documents'}[category]||'a next step';
+  return ['Next step for your '+role+' application',greeting+company+' has asked for '+step+' for the '+role+' role. The details are below and in your job-search email.'];
 }
 
 function jobMailCopy(row,origin) {
@@ -76,12 +98,22 @@ function jobMailCopy(row,origin) {
   const data=JSON.parse(row.payload_json || '{}');
   const role=job.role+' at '+job.company;
   const dashboard=origin+'/dashboard#profile';
-  if (row.kind==='onboarding') return ['Finish setting up GradHarbour','You can continue where you left off. Open your dashboard, check your CV details and save your preferences when you are ready.\n\n'+dashboard];
-  if (row.kind==='reconnect') return ['Reconnect your job-search mailbox','We lost access to your job-search mailbox. You can reconnect it in your profile. The GradHarbour team can still prepare suitable roles while sending is paused.\n\n'+dashboard];
-  if (row.kind==='sent-email') return ['Application email sent: '+role,'Your dedicated mailbox sent your application for '+role+'. We will show any verified employer response in your dashboard.\n\nDownload the CV we sent (sign-in required): '+origin+'/api/cv/'+encodeURIComponent(row.cv_id)];
+  const hi=mailGreeting(row);
+  // The welcome (audit item 37): the first name and one next step.
+  if (row.kind==='welcome') return ['Welcome to GradHarbour'+(row.name?', '+String(row.name).trim().split(/\s+/)[0].slice(0,40):''),hi+'Welcome to GradHarbour. Your account is open.\n\n'
+    +'Your next step: upload your CV in your dashboard. Our team needs it before we can start.\n\n'+dashboard];
+  if (row.kind==='onboarding') return ['One step left: upload your CV',hi+'You opened your GradHarbour account but have not uploaded your CV yet. Upload it and save your job preferences in your dashboard, and our team can start.\n\n'+dashboard];
+  if (row.kind==='reconnect') return ['Reconnect your job email',hi+'We can no longer read your job-search email, so we cannot see replies from employers. Please reconnect it in your dashboard, under Profile. It takes about a minute, and we never ask for your password. Our team keeps preparing roles for you in the meantime.\n\n'+dashboard];
+  if (row.kind==='sent-email') return ['Application sent: '+role,hi+'We sent your application for '+role+' from your job-search email. We will show any reply from the employer in your dashboard.\n\nDownload the CV we sent (log in first): '+origin+'/api/cv/'+encodeURIComponent(row.cv_id)];
   if (row.kind==='weekly') {
     const headline=data.total || data.emailTotal ? 'Confirmed applications: '+data.total+'. Application emails awaiting employer confirmation: '+data.emailTotal+'.' :
       'There were no confirmed applications or pending application emails this week.'+(data.reason?' '+data.reason:'');
+    const desk=data.applydesk;
+    const percent=(part,whole)=>whole?' ('+Math.round(100*part/whole)+'%)':'';
+    const deskLines=desk ? ['Roles applied this week: '+desk.applied7+'\nReplies this week: '+desk.replies7+'\nInterviews this week: '+desk.interviews7
+      +'\nReplies in the last 30 days: '+desk.replies30+' of '+desk.applied30+' roles'+percent(desk.replies30,desk.applied30)
+      +'\nInterviews in the last 30 days: '+desk.interviews30+' of '+desk.applied30+' roles'+percent(desk.interviews30,desk.applied30),
+      'These are real counts of the roles we applied for. Many employers take weeks to answer, so the numbers can change. You can stop any role we have not applied for yet with "Not for me" in your dashboard.'] : [];
     const roles=(data.roles || []).map(item=>item.role+' at '+item.company+' · '+item.status+(Number.isInteger(item.ats)?' · CV ATS score '+item.ats+' out of 100':''));
     const replies=(data.replies || []).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
     // One average per kind of CV score. A summary queued before scores had a kind has no matchAverage: its one average is a keyword match.
@@ -90,13 +122,14 @@ function jobMailCopy(row,origin) {
     const summary=data.summary ? [
       'Interviews this week: '+data.summary.interviews+'. '+scores+'.',
       'Next steps:\n'+data.summary.nextSteps.map(step=>'- '+step).join('\n'),
-      'Full summary (sign-in required): '+origin+'/api/report/weekly'] : [];
-    return ['Your GradHarbour weekly update',[headline,...roles,...replies,...summary,'View your dashboard: '+dashboard].join('\n\n')];
+      'Full summary (log in first): '+origin+'/api/report/weekly'] : [];
+    return ['Your GradHarbour weekly update',hi.trimEnd()+'\n\nHere is your week with GradHarbour.\n\n'+[headline,...deskLines,...roles,...replies,...summary,'View your dashboard: '+dashboard].join('\n\n')];
   }
   if (['recruiter','interview-staff'].includes(row.kind)) {
     const category=String(data.category).replaceAll('-',' ');
     if (row.kind==='interview-staff') return ['GradHarbour interview update: '+role,'There is an '+category+' update for '+row.email+' for '+role+'.\n\nReview in Operations: '+origin+'/staff#service-operations'];
-    return ['Recruiter update: '+role,'There is a recruiter update for '+role+' ('+category+').'+
+    const [subject,opening]=employerUpdateCopy(String(data.category),job.role,job.company,hi);
+    return [subject,opening+
       (data.meeting?'\n\n'+pilotMeetingText(data.meeting):'')+
       (data.details?'\n\n'+data.details:'\n\nOpen the original message in your job-search mailbox for the full details.')+
       (data.link?'\n\nRecruiter link: '+data.link:'')+
