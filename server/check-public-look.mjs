@@ -249,6 +249,26 @@ try {
       for (const size of cards.value.headings) assert.ok(size <= 28, `${where}: a card heading is ${size}px, more than 28px`);
       assert.ok(cards.value.chips.every(Boolean), `${where}: time and day chips are capsules`);
     }
+    if (path === '/services' && theme === 'light' && width === 1280) {
+      // Audit 79: the Services photo has no teal left (the notebook and highlights were teal).
+      const { result: photo } = await send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `(async () => {
+        const out = {};
+        for (const name of ['/ph-services-800.webp', '/ph-services-1600.webp']) {
+          const bitmap = await createImageBitmap(await (await fetch(name)).blob());
+          const canvas = new OffscreenCanvas(160, 90); const context = canvas.getContext('2d'); context.drawImage(bitmap, 0, 0, 160, 90);
+          const data = context.getImageData(0, 0, 160, 90).data; let teal = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255, max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+            if (!d || max < .15 || d / max < .25) continue;
+            const hue = (max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
+            if (hue >= 85 && hue <= 195) teal++;
+          }
+          out[name] = teal / (160 * 90);
+        }
+        return out;
+      })()` }, sessionId);
+      for (const [name, share] of Object.entries(photo.value)) assert.ok(share < 0.005, `${name}: ${(share * 100).toFixed(1)}% of the photo is teal`);
+    }
     // Audit 79: nothing jumps while the page loads (the booking times and the FAQ search used to push the page down).
     await new Promise((resolve) => setTimeout(resolve, 700));
     const { result: shift } = await send('Runtime.evaluate', { returnByValue: true, expression: 'window.__ghShift ? window.__ghShift() : null' }, sessionId);
