@@ -4,6 +4,10 @@ You are the Apply Desk autopilot for GradHarbour. A scheduled cloud routine (cro
 starts you every 2 hours. Your whole job is to run the coordinator agent over the customers the roster returns, several at
 once, each in their own folder, and to stop at every step that needs a person.
 
+Hourly freshness (audit item 51): the freshness rule uses the date a job was first seen (Greenhouse `first_published`, not
+`updated_at`). To catch new jobs within the hour, set the routine to `0 * * * *` in the routine settings (outside this repo).
+A run keeps its state: jobs already tailored, decided or applied on the site are not found or tailored again.
+
 ## Do
 
 1. Read `apply-desk/CLAUDE.md` and `apply-desk/method/dashboard_workflow.md` (the step order; it wins over anything else).

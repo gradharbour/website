@@ -19,6 +19,9 @@ EDUCATION_LABELS = {
     "phd": "PhD", "other": "Other",
 }
 YES_NO = {"yes": "Yes", "no": "No"}
+SPONSORSHIP = {"needs": "Yes", "no": "No"}
+HEARD = ("The job advert. Name where the role was found (the employer's careers page or the job board in the job link); "
+         "if the form has no such option, choose \"Company website\" or \"Online job board\".")
 
 
 def _text(value):
@@ -53,9 +56,12 @@ def write_answers(profile, folder):
         "**City or county:** " + _text(p.get("city")),
         "**Visa or residence status:** " + (VISA_LABELS.get(p.get("visaType")) or _text(p.get("visaType"))),
         "**Permission valid until:** " + _text(p.get("visaExpiry")),
+        "**Right to work in Ireland:** " + (YES_NO.get(p.get("authorised")) or NOT_GIVEN),
+        "**Needs visa sponsorship now or in the future:** " + (SPONSORSHIP.get(p.get("sponsorship")) or NOT_GIVEN),
         "**Notice period:** " + (NOTICE_LABELS.get(p.get("noticePeriod")) or _text(p.get("noticePeriod"))),
         "**Earliest start date:** " + _text(p.get("startDate")),
         "**Expected salary (EUR per year):** " + _text(p.get("expectedPay")),
+        "**Minimum salary (EUR per year):** " + _text(p.get("minimumPay")),
         "**Current job title:** " + _text(p.get("currentTitle")),
         "**Current employer:** " + _text(p.get("currentEmployer")),
         "**Highest education:** " + (EDUCATION_LABELS.get(p.get("educationLevel")) or _text(p.get("educationLevel"))),
@@ -67,6 +73,12 @@ def write_answers(profile, folder):
         "**Full driving licence:** " + (YES_NO.get(p.get("drivingLicence")) or NOT_GIVEN),
         "**Portfolio or website:** " + _text(p.get("portfolio")),
         "**Diversity questions:** " + _diversity(p.get("diversity")),
+        "**How did you hear about this job:** " + HEARD,
+        "",
+        "## The customer's own saved answers",
+        "In their own words, from their form. Use them as they are, or ask the team when a question needs more.",
+        "",
+        _text(p.get("answers")),
         "",
     ]
     os.makedirs(folder, exist_ok=True)

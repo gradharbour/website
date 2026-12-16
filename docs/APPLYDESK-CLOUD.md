@@ -40,9 +40,13 @@ Cloudflare Browser Run, on the same account. A person steps in through its Live 
 - **Workers Free:** 10 browser minutes a day and 3 browsers at once. Enough for testing, roughly 3 applications a day.
 - **Workers Paid ($5 a month):** 10 browser hours a month included, then $0.09 an hour. That is about $0.005 per application.
 
+Browser minutes (audit item 87): the site counts each cloud session from its start to its close, per Irish day. The day's allowance is `APPLYDESK_BROWSER_MINUTES` (an optional setting, 1 to 1440; default 10, the Workers Free allowance; set it higher on Workers Paid). No session starts with less than 3 minutes left ("Today's cloud browser minutes are nearly used up..."). Once less than 1 minute is left, the 5-minute tick closes and wipes the open sessions (never a submit in progress), two a tick, and their ready roles wait in Needs a person.
+
 A browser closes after 20 minutes with no connection. That is Browser Run's longest keep-alive, so the 2-hour hold for a person is capped at 20 minutes. If a live view is left unused that long, start the role again.
 
 What the adapter does:
 - It fills only ordinary empty text fields (name, email, phone, LinkedIn, city, current job, notice, expected pay) and attaches the tailored CV (up to 700 KB). Founder rule (15 Dec 2026): the Word (.docx) copy is preferred. When the CV version has one (`docx_key`, migration `0035`, sent by an agent with `POST /api/agent/cv/:id/docx`) of up to 700 KB, the form gets that file with its own name and type (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`); otherwise the PDF goes, exactly as before.
 - It never types into a password or code box, never ticks a consent box, and never presses a button except the final submit inside "Approve and submit".
+- The tailored CV's cover letter (when the run wrote one) goes only into an empty text box labelled cover letter or motivation (audit item 42).
+- Applied needs a confirmation the browser saw (audit item 43): thank-you or "application received" words that were not there before Submit, a new address that names a confirmation (`confirm`, `thank`, `success`, `submitted`, `complete`, `applied`), or the form gone with no field errors. A page that only changed is not proof. Without a confirmation the session fails (`submit unconfirmed`), the screenshot is kept as `...-unconfirmed.png`, the role moves to Needs a person and nothing is recorded as Applied.
 - An employer page that embeds a Greenhouse, Lever, Ashby or similar form is opened at the form itself.

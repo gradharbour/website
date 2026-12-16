@@ -162,6 +162,8 @@ class Fake:
                 return self.cv(headers, raw)
             if method == "POST" and re.fullmatch(r"/api/agent/cv/[^/]+/docx", path):
                 return self.docx(unquote(path.split("/")[4]), headers, raw)
+            if method == "POST" and re.fullmatch(r"/api/agent/cv/[^/]+/cover-letter", path):
+                return self.cover(unquote(path.split("/")[4]), body)
             raise Reject(404, "This agent route was not found.")
         except Reject as e:
             return e.status, {"error": str(e)}
@@ -311,6 +313,13 @@ class Fake:
         if headers.get("Content-Type") != "application/pdf" or not link.pdf_complete(raw) or hashlib.sha256(raw).hexdigest() != sha \
                 or not score.isdigit() or int(score) > 100:
             raise Reject(422, "Bad CV upload.")
+        past = headers.get("X-Past-Application")  # agents.mjs agentCv (audit 16 Dec 2026, items 40 and 47)
+        if past is not None and past != "true":
+            raise Reject(422, "Send X-Past-Application: true only for the CV of a past application.")
+        if past is None and int(score) < 85:
+            raise Reject(422, f"This CV scores {score} on ATS Hound. A tailored CV needs 85 or more.")
+        if match["decision"] == "approved":
+            raise Reject(409, "The team already approved this role with its CV. Keep that CV; a new one would undo the decision.")
         report = headers.get("X-ATS-Report")
         if report is not None:  # agents.mjs agentAtsReport
             if len(report) > 8000 or not re.fullmatch(r"[A-Za-z0-9_-]+", report):
@@ -321,8 +330,6 @@ class Fake:
             match["report"] = data
         vid = f"v-{key[:6]}"
         match.update(reviewCvId=vid, reviewCvSha256=sha, reviewCvAtsScore=int(score), reviewCvFilename=unquote(headers.get("X-Filename")))
-        if match["decision"] == "approved":
-            match.update(decision="pending", decidedAt=None)
         self.ledger[key] = (p["candidateId"], "cv", vid)
         return 201, {"state": "created", "id": vid, "sha256": sha, "atsScore": int(score)}
 
@@ -343,6 +350,23 @@ class Fake:
         state = "duplicate" if vid in self.words else "created"
         self.words[vid] = (sha, unquote(headers.get("X-Filename")))
         return (201 if state == "created" else 200), {"state": state, "id": vid, "sha256": sha, "filename": self.words[vid][1]}
+
+
+    def cover(self, vid, body):
+        """agents.mjs agentCvCoverLetter: the cover letter's text for a CV version this agent uploaded."""
+        p = self.person(body.get("candidateId"), body.get("email"))
+        self.allowed(p, "cv")
+        if (p["candidateId"], "tailor") not in self.leases:
+            raise Reject(409, "Take the tailor lease for this person first.")
+        if not any(v == (p["candidateId"], "cv", vid) for v in self.ledger.values()):
+            raise Reject(404, "This CV was not found among the ones this agent uploaded for this person.")
+        text = body.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > 6000:
+            raise Reject(422, "Send the cover letter as text of up to 6000 characters.")
+        self.covers = getattr(self, "covers", {})
+        state = "duplicate" if self.covers.get(vid) == text else "created"
+        self.covers[vid] = text
+        return (201 if state == "created" else 200), {"state": state, "id": vid}
 
 
 @pytest.fixture
@@ -1440,3 +1464,48 @@ def test_no_word_cv_once_the_application_is_recorded(tmp_path, server):
     server.add_match(r["url"], "approved", r["cv_sha256"], applied=True)
     run, _ = run_sync(server, base)
     assert run["results"] == [] and not [c for c in server.calls if c[1].endswith("/docx")]
+
+
+# ---- the cover letter's text goes with its CV (audit 16 Dec 2026, item 42: it was lost before the form was filled)
+def with_cover(base, r, text="# Cover letter\n\nDear team,\n\nI would **love** to join [Example](https://example.com).\n\nTest Person\n"):
+    jdir = os.path.join(base, "t1", "jobs", r["job_id"])
+    open(os.path.join(jdir, "cover.md"), "w", encoding="utf-8").write(text)
+    r["cover_file"] = f"jobs/{r['job_id']}/cover.pdf"
+    open(os.path.join(jdir, "cover.pdf"), "wb").write(PDF)
+    return r
+
+
+def test_sync_sends_the_cover_letter_text_after_its_cv_once(tmp_path, server):
+    base = str(tmp_path)
+    r = with_cover(base, marked(tailored(base, "https://ex.test/jobs/c1"), "match"))
+    make_client(base, rows=[r])
+    server.add_match(r["url"])
+    run, out = run_sync(server, base)
+    vid = server.matches[0]["reviewCvId"]
+    writes = [(m, p) for m, p, _ in server.writes() if "/api/agent/cv" in p]
+    assert writes == [("PUT", "/api/agent/cv"), ("POST", f"/api/agent/cv/{vid}/cover-letter")]
+    assert server.covers[vid] == "Cover letter\n\nDear team,\n\nI would love to join Example.\n\nTest Person"
+    assert set(sync.marks(status_by_url(base)[r["url"]])) == {"match", "cv", "cover"}
+    run2, _ = run_sync(server, base)
+    assert run2["results"] == [] and len([c for c in server.calls if c[1].endswith("/cover-letter")]) == 1, "never sent twice"
+
+
+def test_a_cover_letter_for_a_cv_already_on_the_platform_uses_its_id(tmp_path, server):
+    base = str(tmp_path)
+    r = with_cover(base, marked(tailored(base, "https://ex.test/jobs/c2"), "match", "cv"))
+    make_client(base, rows=[r])
+    m = server.add_match(r["url"], sha=r["cv_sha256"])
+    server.ledger["f" * 32] = ("cand-1", "cv", m["reviewCvId"])
+    run, _ = run_sync(server, base)
+    assert [(x["kind"], x["state"]) for x in run["results"]] == [("cover", "created")]
+
+
+def test_a_missing_cover_text_holds_back_only_the_letter(tmp_path, server):
+    base = str(tmp_path)
+    r = marked(tailored(base, "https://ex.test/jobs/c3"), "match")
+    r["cover_file"] = f"jobs/{r['job_id']}/cover.pdf"
+    make_client(base, rows=[r])
+    server.add_match(r["url"])
+    run, _ = run_sync(server, base)
+    assert [(x["kind"], x["state"]) for x in run["results"]] == [("cv", "created")]
+    assert any(s["kind"] == "cover" and "missing" in s["reason"] for s in run["skips"])

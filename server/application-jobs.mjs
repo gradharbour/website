@@ -374,6 +374,10 @@ async function serviceTick(request,env,url) {
   try {
     const switches=await jobSwitches(db);
     if (!switches.discovery) discovery='paused';
+    // The old second engine is retired (company audit 16 Dec 2026, item 55): Apply Desk finds and applies now. It finds no new jobs and
+    // starts no new work unless GRADHARBOUR_OLD_ENGINE is 'on'. Work already sent (checking) is still confirmed, and replies and
+    // customer updates for it still run, so nothing in flight is lost.
+    else if (env.GRADHARBOUR_OLD_ENGINE !== 'on') discovery='retired';
     else {
       try { fresh=await serviceDiscover(env); }
       catch (error) {

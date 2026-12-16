@@ -85,6 +85,7 @@ jobs:
           node server/check-alerts-backups.mjs
           node server/check-cv-checker.mjs
           node server/check-cv-builder.mjs
+          node server/check-engine-fixes.mjs
 
   apply-desk:
     runs-on: ubuntu-latest

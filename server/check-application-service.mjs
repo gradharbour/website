@@ -59,7 +59,7 @@ const BUCKET={ put(key,bytes) {files.set(key,new Uint8Array(bytes));},get(key) {
   const bytes=files.get(key);
   return bytes ? {body:bytes,arrayBuffer:async()=>bytes.slice().buffer} : null;
 },delete(key) {files.delete(key);} };
-const env={DB,GRADHARBOUR_ACCOUNT_SIGN_IN:'headers',BUCKET,GRADHARBOUR_SERVICE_GATEWAY:'https://mock.invalid',GRADHARBOUR_SERVICE_GATEWAY_KEY:'mock-key',
+const env={DB,GRADHARBOUR_ACCOUNT_SIGN_IN:'headers',BUCKET,GRADHARBOUR_OLD_ENGINE:'on',GRADHARBOUR_SERVICE_GATEWAY:'https://mock.invalid',GRADHARBOUR_SERVICE_GATEWAY_KEY:'mock-key',
   GRADHARBOUR_SERVICE_RUN_KEY:'t'.repeat(32),GRADHARBOUR_SUBMISSIONS_ENABLED:'true',GRADHARBOUR_OWNER_EMAIL:'owner@example.com',
   GRADHARBOUR_GOOGLE_CLIENT_ID:'test-client',GRADHARBOUR_GOOGLE_CLIENT_SECRET:'test-secret',GRADHARBOUR_JOB_MAILBOX_KEY:'v'.repeat(32)};
 const job={employerKey:'employer-1',requisition:'job-1',company:'Example Employer',role:'QA Analyst',location:'Dublin',country:'IE',
