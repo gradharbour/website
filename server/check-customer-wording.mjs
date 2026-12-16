@@ -4,7 +4,8 @@ import { readFile, readdir } from 'node:fs/promises';
 // Customer and team wording (company audit 16 Dec 2026, items 20, 22-24 and 26-30). Reads the pages, the browser
 // scripts and the worker's customer emails as files.
 const root = new URL('../', import.meta.url);
-const read = (path) => readFile(new URL(path, root), 'utf8');
+// Files may be checked out with CRLF line ends (Windows); the checks read them with LF.
+const read = async (path) => (await readFile(new URL(path, root), 'utf8')).replace(/\r\n/g, '\n');
 const pages = (await readdir(new URL('dist/', root))).filter((name) => name.endsWith('.html'));
 const scripts = (await readdir(new URL('dist/', root))).filter((name) => name.endsWith('.js'));
 const html = Object.fromEntries(await Promise.all(pages.map(async (name) => [name, await read('dist/' + name)])));

@@ -33,7 +33,7 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
   catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
 const origin = 'https://gradharbour.example';
-const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_ACCOUNT_ORIGIN: origin,
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_ACCOUNT_ORIGIN: origin,
   GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com' };
 const RESEND_KEY = 're_' + 'a'.repeat(30);
 
