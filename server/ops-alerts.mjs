@@ -22,6 +22,7 @@ const AGENT_KEY_SINCE = '2026-12-17T00:00:00.000Z';
 const OPS_JOBS = {
   backup: ['Daily backup', 30], retention: ['Retention clean-up', 30], 'deletion-reminders': ['Deletion reminders', 30],
   cleanup: ['Website records clean-up', 30], 'service-emails': ['Service emails', 30], weekly: ['Weekly updates', 8 * 24 + 6],
+  'founder-digest': ['Founder digest', 30],
 };
 
 const opsHoursAgo = (at, hours) => new Date(Date.parse(at) - hours * 3600000).toISOString();
@@ -128,6 +129,8 @@ async function opsProblems(env, at) {
     const health = await pilotHealth(env);
     if (health.issues.length) add('service', 'amber', 'The application service needs attention', health.issues.join(' '));
   }
+  // AI spend caps reached today (founder-ops.mjs): open until the Irish day ends.
+  for (const alert of await spendProblems(env, at)) add(alert.key, alert.level, alert.title, alert.detail);
   return problems;
 }
 
@@ -226,6 +229,12 @@ async function opsHourly(env, scheduledTime) {
     await opsSelfCheck(env, at);
   } catch (error) {
     console.error('Self-check failed:', JSON.stringify({ error: String(error?.name || 'Error').slice(0, 60) }));
+  }
+  // From 07:00 Irish time, once a day: refund checks, the founder digest and on Mondays the weekly report (founder-ops.mjs).
+  try {
+    await founderHourly(env, at);
+  } catch (error) {
+    console.error('Founder run failed:', JSON.stringify({ error: String(error?.name || 'Error').slice(0, 60) }));
   }
 }
 

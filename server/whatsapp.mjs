@@ -6,7 +6,8 @@
 //   each entry's "Words that bring this answer up". An entry set to "Hand to a person", a request for a person, no
 //   answer, or the assistant being off hands the chat to the team: it waits in the inbox and the chosen teammates get an
 //   email through the company Gmail bridge. Claude (Haiku) is used only when ANTHROPIC_API_KEY is set and the owner
-//   turns it on, and its answer must name a published entry.
+//   turns it on, and its answer must name a published entry. At most the owner's daily number of AI answers (Operations >
+//   Settings > AI spend caps, founder-ops.mjs); past it the message goes to a person.
 // - Staff take over, assign to a teammate, reply, hand back to the assistant or close in Operations > WhatsApp.
 // Nothing is sent until WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID are set: replies are kept as "not sent".
 
@@ -206,7 +207,11 @@ async function waRespond(env, { chat, text, kind }) {
   if (WA_PERSON.test(text)) return waHandoff(env, chat, 'Asked for a person', text);
   const entries = await waLibrary(env);
   let found = waMatch(entries, text);
-  if (!found && settings.ai && waAiReady(env)) found = await waAsk(env, entries, text);
+  if (!found && settings.ai && waAiReady(env) && entries.some((entry) => entry.botMode === 'answer')) {
+    // AI spend cap (founder-ops.mjs, audit item 90): past today's limit the message goes to a person.
+    if (!(await spendReserve(env, 'whatsapp-ai')).ok) return waHandoff(env, chat, SPEND_WA_REASON, text);
+    found = await waAsk(env, entries, text);
+  }
   if (!found) return waHandoff(env, chat, 'No answer in the library', text);
   if (found.entry.botMode === 'handoff') return waHandoff(env, chat, 'Library: ' + found.entry.title, text);
   const reply = (chat.greeted ? '' : WA_DISCLOSURE + '\n\n') + found.reply;
@@ -268,6 +273,7 @@ async function waAsk(env, entries, text) {
     });
     if (!response.ok) return null;
     const data = await response.json();
+    await spendRecord(env, 'whatsapp-ai', { tokens: (Number(data?.usage?.input_tokens) || 0) + (Number(data?.usage?.output_tokens) || 0) });
     const raw = String(data?.content?.[0]?.text || '');
     const out = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
     const entry = usable.find((item) => item.id === out?.entry);

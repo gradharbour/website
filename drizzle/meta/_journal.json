@@ -286,7 +286,21 @@
       "idx": 40,
       "version": "6",
       "when": 1799424000000,
-      "tag": "0040_job_sources_forms",
+      "tag": "0040_ops_usage",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1799510400000,
+      "tag": "0041_mail_draft_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "6",
+      "when": 1799596800000,
+      "tag": "0042_job_sources_forms",
       "breakpoints": true
     }
   ]

@@ -613,11 +613,14 @@ async function agentRun(request, env, agent) {
   }
   if (typeof data.candidateId !== 'string' || !data.candidateId || data.candidateId.length > 200
     || !await stmt(db, 'SELECT id FROM candidates WHERE id = ?', data.candidateId).first()) fail(404, 'No person with this candidate id.');
+  // What the run cost, when it knows (whole euro cents): recorded spend for the weekly report (founder-ops.mjs).
+  const costCents = count(data.costCents, 'costCents');
   const id = crypto.randomUUID();
   await run(stmt(db, `INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, dropped_json, built, avg_ats, errors_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, data.candidateId, agent.name, startedAt, finishedAt, found, dropped && JSON.stringify(dropped), built, avgAts,
   errors && JSON.stringify(errors)));
   if (checkedOpen.length) await batch(db, applydeskOpenStatements(db, data.candidateId, checkedOpen, agent.email, now()));
+  await spendRecord(env, 'cloud-run', { costCents: costCents || 0 });
   await run(trackActivity(db, 'agent', agent, 'Run summary', id, now(), { candidateId: data.candidateId }));
   return json({ id }, 201);
 }
@@ -728,6 +731,15 @@ async function agentLease(request, env, agent, release) {
   if (!lease) {
     const holder = await stmt(db, 'SELECT agent, expires_at AS expiresAt FROM agent_leases WHERE candidate_id = ? AND stage = ?', person.candidateId, data.stage).first();
     fail(409, `Agent ${holder?.agent || 'another agent'} holds the ${data.stage} step for this person until ${holder?.expiresAt || 'soon'}.`);
+  }
+  // A new find lease starts one customer run of the cloud run: counted against the owner's daily cap (founder-ops.mjs, audit
+  // item 90). Past the cap the lease is given back and refused with the reason; a renewal is never counted.
+  if (data.stage === 'find' && lease.acquiredAt === at) {
+    const allowed = await spendReserve(env, 'cloud-run', at);
+    if (!allowed.ok) {
+      await run(stmt(db, 'DELETE FROM agent_leases WHERE candidate_id = ? AND stage = ? AND agent = ? AND acquired_at = ?', person.candidateId, data.stage, agent.name, at));
+      fail(429, allowed.reason);
+    }
   }
   return json({ lease });
 }

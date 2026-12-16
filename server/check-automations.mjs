@@ -90,7 +90,7 @@ await refused({ ...taskRule, name: '' }, /Name: 1 to 80 characters/);
 await refused({ ...taskRule, event: 'nope' }, /Choose an event\./);
 await refused({ ...taskRule, step: 'support' }, /This event belongs to Website enquiries\./);
 await refused({ ...taskRule, filterField: 'message', filterValue: 'x' }, /Filter: choose a field this event has\./);
-await refused({ ...taskRule, action: 'sms' }, /Choose an action: task, email or webhook\./);
+await refused({ ...taskRule, action: 'sms' }, /Choose an action: task, email, webhook or customer email draft\./);
 await refused({ ...taskRule, config: { title: 'Hi {name}', assignee: 'owner@example.com' } }, /Task: a title of 1 to 160 characters; only \{event\}, \{step\} and \{id\} may be filled in\./);
 await refused({ ...taskRule, config: { title: 'Hi', assignee: 'stranger@example.com' } }, /Task: assign it to a team member\./);
 const emailRule = { name: 'Tell the team', step: 'support', event: 'support.created', action: 'email', config: { to: ['mate@example.com'], subject: 'New question', text: 'Open {step}' } };
