@@ -78,6 +78,9 @@ jobs:
           node server/check-dashboard-look.mjs
           node server/check-public-look.mjs
           node server/check-team-decides-wording.mjs
+          node server/check-hero-video.mjs
+          node server/check-asset-cache.mjs
+          node server/check-ops-look.mjs
           node server/check-backend-safety.mjs
           node server/check-alerts-backups.mjs
 

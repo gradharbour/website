@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+// Staff Operations page and customer dashboard look (audit item 78), in a real Chrome, light and dark:
+// 1. One segmented control style: the staff switches (.crm-seg, .cd-seg, .wf-switch) look like the dashboard's
+//    Week / Month / So far control (grey capsule track, the same selected thumb).
+// 2. The staff stat tiles keep each label, number and split figure on one line (1280px, 1440px, 1700px and phone width).
+// 3. The "Sent each day" chart says so when nothing was sent in the range, instead of showing empty bars.
+// Synthetic people only (example.com).
+const chromePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+  .find((path) => path && existsSync(path));
+if (!chromePath) {
+  if (process.env.CI) throw new Error('No Chrome found for the operations look check: set CHROME_PATH.');
+  console.log('ops look: no local Chrome, skipped.');
+  process.exit(0);
+}
+
+const worker = (await import(new URL('../dist/server/index.js?ops-look', import.meta.url).href)).default;
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', HIREBRIDGE_STAFF_EMAILS: 'bookings@example.com',
+  GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com' };
+const people = {
+  owner: { 'oai-authenticated-user-id': 'owner', 'oai-authenticated-user-email': 'owner@example.com' },
+  cara: { 'oai-authenticated-user-id': 'cara', 'oai-authenticated-user-email': 'cara.test@example.com' },
+  dan: { 'oai-authenticated-user-id': 'dan', 'oai-authenticated-user-email': 'dan.test@example.com' },
+};
+let ip = 10;
+const servers = {};
+for (const [who, identity] of Object.entries(people)) {
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    const answer = await worker.fetch(new Request(origin + request.url, { method: request.method,
+      headers: { ...request.headers, ...identity, origin, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 200 + 20) },
+      body: ['GET', 'HEAD'].includes(request.method) ? undefined : Buffer.concat(chunks) }), env);
+    response.writeHead(answer.status, Object.fromEntries(answer.headers));
+    response.end(Buffer.from(await answer.arrayBuffer()));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  servers[who] = server;
+}
+const base = (who) => 'http://127.0.0.1:' + servers[who].address().port;
+for (const who of ['cara', 'dan']) {
+  const answer = await fetch(base(who) + '/api/account', { method: 'POST', headers: { origin: base(who) } });
+  assert.ok(answer.ok, 'account for ' + who);
+}
+// Cara has one application sent 40 days ago: nothing this week. Dan has none at all.
+const old = new Date(Date.now() - 40 * 86400000).toISOString();
+sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
+  VALUES ('m-c', 'cara', 'Synthetic Co', 'Data Analyst', 'Dublin', 'https://example.com/job', '', 'approved', ?, ?)`).run(old, old);
+sql.prepare(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on) VALUES ('a-c', 'm-c', 'submitted', '', '', ?, ?, ?)`).run(old, old, old.slice(0, 10));
+
+const profile = await mkdtemp(join(tmpdir(), 'gh-ops-look-'));
+const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run',
+  '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', ...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
+try {
+  let socketUrl = null;
+  for (let i = 0; i < 100 && !socketUrl; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    try { const [port, path] = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split('\n'); socketUrl = `ws://127.0.0.1:${port}${path}`; } catch { /* starting */ }
+  }
+  assert.ok(socketUrl, 'Chrome started');
+  const socket = await new Promise((resolve, reject) => {
+    const ws = new WebSocket(socketUrl);
+    ws.addEventListener('open', () => resolve(ws), { once: true });
+    ws.addEventListener('error', () => reject(new Error('no connection to Chrome')), { once: true });
+  });
+  let next = 0;
+  const waiting = new Map();
+  socket.addEventListener('message', (event) => {
+    const message = JSON.parse(event.data);
+    if (message.id && waiting.has(message.id)) { waiting.get(message.id)(message); waiting.delete(message.id); }
+  });
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    const id = ++next;
+    waiting.set(id, (message) => (message.error ? reject(new Error(method + ': ' + message.error.message)) : resolve(message.result)));
+    socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+  });
+  // Opens a page and waits until wanted() (a page expression) is true; returns run(expression) for that tab.
+  async function open(who, path, { theme, width }, wanted) {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    await send('Page.enable', {}, sessionId);
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 500 }, sessionId);
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: theme }] }, sessionId);
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('hirebridge-theme', '${theme}'); } catch {}` }, sessionId);
+    await send('Page.navigate', { url: base(who) + path }, sessionId);
+    const run = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId)).result.value;
+    let ready = false;
+    for (let i = 0; i < 150 && !ready; i++) { await new Promise((resolve) => setTimeout(resolve, 100)); ready = await run(wanted).catch(() => false); }
+    assert.ok(ready, `${who} ${path}: the page did not finish loading (${wanted})`);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return { run, close: () => send('Target.closeTarget', { targetId }) };
+  }
+  const segment = (track) => `(() => {
+    const track = document.querySelector(${JSON.stringify(track)});
+    if (!track || !track.getClientRects().length) return null;
+    const on = track.querySelector('button[aria-pressed="true"]'), off = track.querySelector('button[aria-pressed="false"]');
+    const t = getComputedStyle(track), b = getComputedStyle(on), box = track.getBoundingClientRect(), bbox = on.getBoundingClientRect();
+    return { theme: document.documentElement.dataset.theme, track: t.backgroundColor, trackRound: parseFloat(t.borderTopLeftRadius) >= box.height / 2 - 1, border: t.borderTopWidth,
+      thumb: b.backgroundColor, ink: b.color, thumbRound: parseFloat(b.borderTopLeftRadius) >= bbox.height / 2 - 1,
+      offBackground: off ? getComputedStyle(off).backgroundColor : 'rgba(0, 0, 0, 0)' };
+  })()`;
+  const oneLine = `(() => {
+    const lines = (node) => { const range = document.createRange(); range.selectNodeContents(node); return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size; };
+    const bad = [];
+    for (const tile of document.querySelectorAll('.s-band .d-kpi')) {
+      for (const part of tile.querySelectorAll('dt, .d-num, .d-base, .d-split b')) if (part.textContent.trim() && (lines(part) > 1 || part.scrollWidth > part.clientWidth + 1)) bad.push(part.className || part.tagName, part.textContent.trim());
+      for (const span of tile.querySelectorAll('.d-split span')) { const text = [...span.childNodes].find((n) => n.nodeType === 3); if (text && lines(text) > 1) bad.push('split label', text.textContent.trim()); }
+    }
+    for (const tile of document.querySelectorAll('.s-band .d-kpi')) if (tile.scrollWidth > tile.clientWidth + 1) bad.push('tile overflows', tile.textContent.trim());
+    if (document.documentElement.scrollWidth > innerWidth) bad.push('page scrolls sideways');
+    return { tiles: document.querySelectorAll('.s-band .d-kpi').length, bad };
+  })()`;
+  let views = 0;
+  for (const theme of ['light', 'dark']) {
+    // 1. The dashboard's range control is the model.
+    const dash = await open('dan', '/dashboard', { theme, width: 1280 }, `Boolean(document.querySelector('.c-range [aria-pressed="true"]'))`);
+    const model = await dash.run(segment('.c-range'));
+    assert.ok(model?.trackRound && model.thumbRound, `${theme}: the dashboard range control is a capsule`);
+    assert.equal(model.theme, theme, 'the page uses the theme picked');
+    // 3. Dan has sent nothing: the week chart says so.
+    const empty = await dash.run(`({ message: document.querySelector('.c-act-body .d-empty')?.textContent.trim() || '', bars: document.querySelectorAll('.c-act-body .c-bars li').length })`);
+    assert.match(empty.message, /No applications sent yet/, `${theme}: an empty week chart has a message`);
+    await dash.close();
+    const cara = await open('cara', '/dashboard', { theme, width: 1280 }, `Boolean(document.querySelector('.c-range [aria-pressed="true"]'))`);
+    const caraWeek = await cara.run(`document.querySelector('.c-act-body .d-empty')?.textContent.trim() || ''`);
+    assert.match(caraWeek, /None sent this week/, `${theme}: a week with nothing sent has a message even with older applications`);
+    await cara.close();
+    views += 2;
+    // 1. Each staff switch matches it.
+    for (const [hash, track] of [['#pipeline', '.crm-seg'], ['#customers', '.cd-seg'], ['#workflow', '.wf-switch']]) {
+      const staff = await open('owner', '/staff' + hash, { theme, width: 1280 }, `Boolean(document.querySelector('${track} [aria-pressed="true"]')?.getClientRects().length)`);
+      const look = await staff.run(segment(track));
+      assert.ok(look, `${theme} ${track}: shown`);
+      assert.deepEqual({ track: look.track, trackRound: look.trackRound, thumb: look.thumb, ink: look.ink, thumbRound: look.thumbRound, offBackground: look.offBackground },
+        { track: model.track, trackRound: true, thumb: model.thumb, ink: model.ink, thumbRound: true, offBackground: model.offBackground }, `${theme} ${track}: the same segmented control as the dashboard`);
+      await staff.close();
+      views++;
+    }
+    // 2. Staff stat tiles on one line.
+    for (const width of [1280, 1440, 1700, 390]) {
+      const staff = await open('owner', '/staff', { theme, width }, `document.querySelectorAll('.s-band .d-kpi').length > 5`);
+      const result = await staff.run(oneLine);
+      assert.deepEqual(result.bad, [], `${theme} ${width}px: a stat tile breaks onto two lines`);
+      await staff.close();
+      views++;
+    }
+  }
+  socket.close();
+  console.log(`ops look: one segmented control, stat tiles on one line, empty chart message; ${views} views in Chrome`);
+} finally {
+  chrome.kill();
+  for (const server of Object.values(servers)) server.close();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await rm(profile, { recursive: true, force: true }).catch(() => {});
+}
