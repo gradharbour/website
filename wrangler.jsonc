@@ -29,8 +29,12 @@
       "migrations_dir": "drizzle"
     }
   ],
+  // BACKUPS: the daily backup (server/backup.mjs): database exports and a copy of every uploaded file, kept 30 days. A
+  // second private bucket; create it before the first deploy with this line (docs/OPERATIONS.md, Alerts, backups and
+  // retention). Without the binding the backup is skipped and the owners get a red alert.
   "r2_buckets": [
-    { "binding": "BUCKET", "bucket_name": "gradharbour-uploads" }
+    { "binding": "BUCKET", "bucket_name": "gradharbour-uploads" },
+    { "binding": "BACKUPS", "bucket_name": "gradharbour-backups" }
   ],
   // Sign-in codes sent from the customer's dashboard (server/applydesk-autopilot.mjs) are kept for 10 minutes in this KV namespace
   // (created 15 Dec 2026 in the gradharbour account), shared by every Cloudflare location.
@@ -52,8 +56,11 @@
   // docs/HOSTING.md, Weekly updates).
   // 07:00 UTC daily: emails for paid services that ended (accessScheduled in server/service-access.mjs).
   // Every 5 minutes: built-in automations scan for new events and run their actions (automationTick in
-  // server/automations.mjs). Three of the 5 crons the Workers free plan allows.
-  "triggers": { "crons": ["0 8 * * *", "0 7 * * *", "*/5 * * * *"] },
+  // server/automations.mjs).
+  // 15 minutes past every hour: the self-check that emails the owners about open alerts; at 03:15 UTC first the daily backup,
+  // retention limits and deletion reminders (opsHourly in server/ops-alerts.mjs, docs/OPERATIONS.md). Four of the 5 crons
+  // the Workers free plan allows.
+  "triggers": { "crons": ["0 8 * * *", "0 7 * * *", "*/5 * * * *", "15 * * * *"] },
   // Cloudflare Browser Run for the Apply Desk cloud browser (server/applydesk-browser.mjs, docs/APPLYDESK-CLOUD.md). On the
   // Free plan: 10 browser minutes a day, 3 at once. Nothing opens a browser until an owner turns on cloud applying.
   "browser": { "binding": "BROWSER" },

@@ -35,6 +35,9 @@ const AGENT_ANY_SERVICE = [...new Set(Object.values(AGENT_STAGE_SERVICES).flat()
 // Tracking parameters only. Parameters that can carry a job id (gh_jid, id, jobId, ref, ...) are always kept.
 const AGENT_TRACKING = /^(utm_[a-z_]+|gh_src|lever-[a-z]+|source|src|trid|trk|trkinfo|trackingid|refid|fbclid|gclid|msclkid|mc_cid|mc_eid|_hsenc|_hsmi)$/i;
 
+// Keys made before expiry started (AGENT_KEY_SINCE, ops-alerts.mjs) count from that day, so none stops on the day of release.
+const agentKeyEnds = (createdAt) => new Date(Math.max(Date.parse(createdAt), Date.parse(AGENT_KEY_SINCE)) + AGENT_KEY_DAYS * 86400000).toISOString();
+
 function agentNewKey() {
   return 'gha_' + jobBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
@@ -43,9 +46,11 @@ async function agentFromRequest(request, env) {
   const header = request.headers.get('Authorization') || '';
   const key = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   if (!AGENT_KEY.test(key)) fail(401, 'Send a valid agent key.');
-  const agent = await stmt(env.DB, 'SELECT name, last_seen_at AS lastSeenAt FROM agent_keys WHERE key_hash = ? AND revoked_at IS NULL',
+  const agent = await stmt(env.DB, 'SELECT name, last_seen_at AS lastSeenAt, created_at AS createdAt FROM agent_keys WHERE key_hash = ? AND revoked_at IS NULL',
     await serviceHex(jobEncoder.encode(key))).first();
   if (!agent) fail(401, 'Send a valid agent key.');
+  // A key works for AGENT_KEY_DAYS (ops-alerts.mjs) from when it was made; the owners get an alert 14 days before it ends.
+  if (agentKeyEnds(agent.createdAt) <= now()) fail(401, 'This agent key has expired. An owner can make a new one in Operations > Team.');
   const at = now();
   if (!agent.lastSeenAt || Date.parse(at) - Date.parse(agent.lastSeenAt) > 60000) {
     await run(stmt(env.DB, 'UPDATE agent_keys SET last_seen_at = ? WHERE name = ?', at, agent.name));
@@ -701,7 +706,7 @@ async function staffAgentsRoute(request, env, url, user) {
           + (SELECT COUNT(*) FROM agent_records_extra r WHERE r.agent = k.name AND r.created_at >= ?1) AS recordsThisWeek,
         (SELECT COUNT(*) FROM agent_leases l WHERE l.agent = k.name AND l.expires_at > ?2) AS activeLeases
       FROM agent_keys k ORDER BY k.revoked_at IS NOT NULL, k.name`, new Date(Date.parse(at) - 7 * 86400000).toISOString(), at));
-    return json({ agents });
+    return json({ agents: agents.map((agent) => ({ ...agent, expiresAt: agentKeyEnds(agent.createdAt), expired: agentKeyEnds(agent.createdAt) <= at })) });
   }
   if (url.pathname === '/api/staff/agents' && method === 'POST') {
     const data = await readJson(request, 1024);
@@ -717,7 +722,7 @@ async function staffAgentsRoute(request, env, url, user) {
       auditStaff(db, user, 'Agent key created', name, at, true),
     ]);
     if (!saved.results?.length) fail(409, 'This agent already has an active key. Revoke it first.');
-    return json({ agent: { name, createdAt: at }, key }, 201);
+    return json({ agent: { name, createdAt: at, expiresAt: agentKeyEnds(at) }, key }, 201);
   }
   const one = url.pathname.match(/^\/api\/staff\/agents\/([^/]+)$/);
   if (one && method === 'DELETE') {

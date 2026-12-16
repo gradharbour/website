@@ -1,0 +1,254 @@
+// Alerts and the self-check (audit items 80 and 88; docs/OPERATIONS.md "Alerts, backups and retention").
+// - Every scheduled job records its run in ops_runs (opsJob): the daily ones every time, the 5-minute automations tick only
+//   when it fails. Server errors are counted per route in ops_error_counts and logged with a request id (opsLogError).
+// - The hourly ops cron (15 * * * *, wrangler.jsonc) runs opsHourly: at 03:15 UTC the daily backup, retention and deletion
+//   reminders, then every hour the self-check. The self-check turns what it finds into open alerts in ops_alerts and
+//   resolves the ones that went away. Owners get one email listing the open alerts when any of them was not emailed in the
+//   last 23 hours, so each problem is emailed at most once a day. Email goes through Resend (GRADHARBOUR_RESEND_KEY), else
+//   the company Gmail bridge (GRADHARBOUR_BRIDGE_KEY), the same senders the site already uses for team email.
+// - GET /api/health is public for an outside uptime monitor: no secrets, no personal data, 503 when the database does not
+//   answer or the self-check stopped running.
+// - GET /api/staff/alerts (owners) lists open and recently resolved alerts, the last run of each job and the backup state;
+//   POST runs the self-check now, without email. Alerts name problems and counts only, never a customer.
+const OPS_CRON = '15 * * * *';
+const OPS_MAINTENANCE_HOUR = 3;
+const OPS_EMAIL_EVERY_HOURS = 23;
+const OPS_ERROR_ALERT = 5;
+const OPS_SELF_CHECK_LATE_HOURS = 2.5;
+const OPS_ALERT_MAIL = 'ops-alert:';
+const AGENT_KEY_DAYS = 90;
+const AGENT_KEY_WARN_DAYS = 14;
+const AGENT_KEY_SINCE = '2026-12-17T00:00:00.000Z';
+const OPS_JOBS = {
+  backup: ['Daily backup', 30], retention: ['Retention clean-up', 30], 'deletion-reminders': ['Deletion reminders', 30],
+  cleanup: ['Website records clean-up', 30], 'service-emails': ['Service emails', 30], weekly: ['Weekly updates', 8 * 24 + 6],
+};
+
+const opsHoursAgo = (at, hours) => new Date(Date.parse(at) - hours * 3600000).toISOString();
+
+// Runs one scheduled job and records it. Never throws. detail: false keeps the job's result out of the record (results of
+// older jobs may hold more than counts). label: the words of the log line when it fails ("<label> failed: <error name>").
+async function opsJob(env, job, work, { recordOk = true, detail = true, label = OPS_JOBS[job]?.[0] || job } = {}) {
+  const startedAt = now();
+  let status = 'ok';
+  let info = {};
+  try {
+    const result = await work();
+    if (result?.status === 'skipped') status = 'skipped';
+    if (detail) info = result && typeof result === 'object' && 'detail' in result ? result.detail : result ?? {};
+  } catch (error) {
+    status = 'failed';
+    info = { error: String(error?.name || 'Error').slice(0, 60) };
+    console.error(label + ' failed:', info.error);
+  }
+  if (status === 'ok' && !recordOk) return status;
+  try {
+    await run(stmt(env.DB, 'INSERT INTO ops_runs (id, job, status, started_at, finished_at, detail) VALUES (?, ?, ?, ?, ?, ?)',
+      crypto.randomUUID(), job, status, startedAt, now(), JSON.stringify(info ?? {}).slice(0, 2000)));
+  } catch (error) {
+    console.error('Scheduled job not recorded:', JSON.stringify({ job, status, error: String(error?.name || 'Error').slice(0, 60) }));
+  }
+  return status;
+}
+
+// A route without ids: a path part with a digit, an @, a colon or over 40 characters becomes :id.
+function opsRouteName(pathname) {
+  return String(pathname || '/').split('/').map((part) => (/[\d@:%]/.test(part) || part.length > 40 ? ':id' : part)).join('/').slice(0, 120);
+}
+
+// Logs a server error with the request id (Cloudflare's cf-ray, else a new one), method, route and the code location; never
+// the error message, the address or any request data, which can hold personal details. Counts it for the self-check.
+async function opsLogError(env, request, url, error) {
+  const requestId = (request.headers.get('cf-ray') || '').slice(0, 80) || crypto.randomUUID();
+  const route = opsRouteName(url.pathname);
+  const at = String(error?.stack || '').split('\n').slice(1, 4)
+    .map((line) => line.match(/at (?:async )?([\w$.]+) \(/)?.[1]).filter(Boolean);
+  console.error('GradHarbour request failed:', JSON.stringify({ requestId, method: request.method, route, error: String(error?.name || 'Error').slice(0, 60), at }));
+  try {
+    const stamp = now();
+    await run(stmt(env.DB, `INSERT INTO ops_error_counts (day, route, total, last_at, last_request_id) VALUES (?, ?, 1, ?, ?)
+      ON CONFLICT(day, route) DO UPDATE SET total = total + 1, last_at = excluded.last_at, last_request_id = excluded.last_request_id`,
+    stamp.slice(0, 10), route, stamp, requestId));
+  } catch {
+    // The database may be what failed; the log line above is enough.
+  }
+  return requestId;
+}
+
+function opsResendKey(env) {
+  return typeof env.GRADHARBOUR_RESEND_KEY === 'string' && ACCOUNT_EMAIL_RESEND_KEY.test(env.GRADHARBOUR_RESEND_KEY) ? env.GRADHARBOUR_RESEND_KEY : null;
+}
+
+// What is wrong now. Each problem: { key, level: 'red' | 'amber', title, detail }. No customer is named.
+async function opsProblems(env, at) {
+  const db = env.DB;
+  const problems = [];
+  const add = (key, level, title, detail = '') => problems.push({ key, level, title: title.slice(0, 200), detail: detail.slice(0, 1000) });
+  const day = (iso) => String(iso).slice(0, 10);
+  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails] = await Promise.all([
+    all(stmt(db, `SELECT r.job, r.status, r.started_at AS startedAt, r.detail FROM ops_runs r
+      WHERE r.job NOT IN ('self-check', 'automations') AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job)`)),
+    stmt(db, "SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'automations' AND status = 'failed' AND started_at >= ?", opsHoursAgo(at, 24)).first(),
+    all(stmt(db, 'SELECT route, SUM(total) AS n FROM ops_error_counts WHERE last_at >= ? GROUP BY route ORDER BY n DESC', opsHoursAgo(at, 24))),
+    stmt(db, 'SELECT COUNT(*) AS n, MIN(requested_at) AS oldest FROM service_deletion_requests WHERE requested_at <= ?', opsHoursAgo(at, RETENTION.deletionAlertDays * 24)).first(),
+    all(stmt(db, 'SELECT name, created_at AS createdAt FROM agent_keys WHERE revoked_at IS NULL')),
+    stmt(db, 'SELECT COUNT(*) AS n FROM service_file_deletions WHERE requested_at < ?', opsHoursAgo(at, 24)).first(),
+    stmt(db, 'SELECT COUNT(*) AS n FROM crm_jobs WHERE error IS NOT NULL AND done_at >= ?', opsHoursAgo(at, 24)).first(),
+  ]);
+  for (const row of latest) {
+    const [label, lateHours] = OPS_JOBS[row.job] || [row.job, 30];
+    if (row.status === 'failed') {
+      let reason = '';
+      try { reason = JSON.parse(row.detail).error || ''; } catch { reason = ''; }
+      add('job:' + row.job, 'red', label + ' failed', 'Last run ' + row.startedAt + (reason ? ' (' + reason + ')' : '') + '. Workers Logs have the details.');
+    }
+    if (row.startedAt < opsHoursAgo(at, lateHours)) add('late:' + row.job, 'amber', label + ' has not run since ' + day(row.startedAt), 'Check the cron triggers in Cloudflare.');
+  }
+  if (!env.BACKUPS) add('backup:off', 'red', 'Daily backups are off', 'The BACKUPS bucket binding (gradharbour-backups) is missing. See docs/OPERATIONS.md, Alerts, backups and retention.');
+  if (automationFails.n >= 3) add('job:automations', 'amber', 'Automations failed ' + automationFails.n + ' times in 24 hours', 'Workers Logs have the details.');
+  const errorTotal = errors.reduce((sum, row) => sum + row.n, 0);
+  if (errorTotal >= OPS_ERROR_ALERT) {
+    add('errors', 'amber', errorTotal + ' server errors in the last 24 hours',
+      'Most on: ' + errors.slice(0, 3).map((row) => row.route + ' (' + row.n + ')').join(', ') + '. Workers Logs have each request id.');
+  }
+  if (deletions.n) {
+    add('deletion-overdue', 'red', deletions.n + ' deletion request' + (deletions.n === 1 ? ' is' : 's are') + ' ' + RETENTION.deletionAlertDays + ' or more days old',
+      'GDPR gives one month. The oldest was made on ' + day(deletions.oldest) + '. Complete it in Operations > Application service > Deletion requests.');
+  }
+  for (const key of keys) {
+    const ends = agentKeyEnds(key.createdAt);
+    if (ends > opsHoursAgo(at, -AGENT_KEY_WARN_DAYS * 24)) continue;
+    add('agent-key:' + key.name, 'amber', 'Agent key "' + key.name + '" ' + (ends <= at ? 'has ended' : 'ends on ' + day(ends)),
+      'Make a new key in Operations > Team > Apply Desk agents (revoke, then create) and give it to the agent.');
+  }
+  if (pendingFiles.n) add('files:pending', 'amber', pendingFiles.n + ' deleted CV file(s) are still in storage', 'Use "Retry file removal" in Operations > Application service.');
+  if (mailFails.n) add('mail:failed', 'amber', mailFails.n + ' email(s) through the Gmail bridge failed in 24 hours', 'Operations > Settings > Gmail bridge lists them.');
+  if (!opsResendKey(env) && !crmBridgeOn(env)) add('mail:none', 'amber', 'Alerts can not be emailed', 'Set GRADHARBOUR_RESEND_KEY or the Gmail bridge key.');
+  if (typeof env.GRADHARBOUR_SERVICE_RUN_KEY === 'string' && env.GRADHARBOUR_SERVICE_RUN_KEY) {
+    const health = await pilotHealth(env);
+    if (health.issues.length) add('service', 'amber', 'The application service needs attention', health.issues.join(' '));
+  }
+  return problems;
+}
+
+async function opsAlertState(env) {
+  const db = env.DB;
+  const since = opsHoursAgo(now(), 7 * 24);
+  const [alerts, runs, files, errors, selfCheck] = await Promise.all([
+    all(stmt(db, `SELECT key, level, title, detail, first_at AS firstAt, last_at AS lastAt, emailed_at AS emailedAt, resolved_at AS resolvedAt
+      FROM ops_alerts WHERE resolved_at IS NULL OR resolved_at >= ? ORDER BY resolved_at IS NOT NULL, level = 'amber', first_at LIMIT 50`, since)),
+    all(stmt(db, `SELECT r.job, r.status, r.started_at AS startedAt FROM ops_runs r
+      WHERE r.job <> 'self-check' AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job) ORDER BY r.job`)),
+    stmt(db, 'SELECT COUNT(*) AS total, COUNT(gone_at) AS gone, MAX(copied_at) AS lastCopy FROM ops_backup_files').first(),
+    all(stmt(db, 'SELECT day, SUM(total) AS total FROM ops_error_counts WHERE day >= ? GROUP BY day ORDER BY day DESC', since.slice(0, 10))),
+    stmt(db, "SELECT MAX(started_at) AS at FROM ops_runs WHERE job = 'self-check'").first(),
+  ]);
+  return { alerts, runs: runs.map((row) => ({ ...row, label: OPS_JOBS[row.job]?.[0] || row.job })),
+    backup: { bound: Boolean(env.BACKUPS), files: files.total, filesGone: files.gone, lastCopy: files.lastCopy, keepDays: BACKUP_KEEP_DAYS },
+    errors, selfCheckAt: selfCheck?.at || null, mail: opsResendKey(env) ? 'resend' : crmBridgeOn(env) ? 'gmail' : 'none' };
+}
+
+// One email to the owners listing every open alert. Resend first; the company Gmail bridge when Resend is not set or refuses.
+// Returns 'resend', 'gmail' or null (not sent).
+async function opsSendAlerts(env, alerts, at) {
+  const to = ownerEmails(env);
+  if (!to.length || !alerts.length) return null;
+  const { subject, text } = opsAlertMail(env, alerts);
+  const key = opsResendKey(env);
+  if (key) {
+    try {
+      const host = new URL(automationOrigin(env)).hostname.replace(/^www\./, '');
+      const response = await fetch(ACCOUNT_EMAIL_RESEND, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
+        headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json', 'user-agent': 'gradharbour-site', 'idempotency-key': OPS_ALERT_MAIL + at },
+        body: JSON.stringify({ from: 'GradHarbour <noreply@' + host + '>', to, subject, text }) });
+      if (response.ok) return 'resend';
+      console.warn('Alert email: Resend answered ' + response.status + '; trying the Gmail bridge');
+    } catch (error) {
+      console.warn('Alert email: Resend failed (' + String(error?.name || 'Error').slice(0, 40) + '); trying the Gmail bridge');
+    }
+  }
+  if (!crmBridgeOn(env)) return null;
+  await run(crmJob(env.DB, { topic: 'form-alert', refId: OPS_ALERT_MAIL + at, dedupe: OPS_ALERT_MAIL + at, at }));
+  return 'gmail';
+}
+
+function opsAlertMail(env, alerts) {
+  const red = alerts.filter((alert) => alert.level === 'red').length;
+  const lines = ['GradHarbour found ' + alerts.length + ' problem' + (alerts.length === 1 ? '' : 's') + ' that need' + (alerts.length === 1 ? 's' : '') + ' a look:', ''];
+  for (const alert of alerts) lines.push((alert.level === 'red' ? '[Red] ' : '[Amber] ') + alert.title, alert.detail ? '  ' + alert.detail : '', '  Since ' + alert.firstAt, '');
+  lines.push('Open the alerts: ' + automationOrigin(env) + '/staff#today', '',
+    'Each problem is emailed at most once a day while it lasts. This email names no customer.');
+  return { subject: ('GradHarbour alert: ' + (red ? red + ' red, ' : '') + alerts.length + ' open').slice(0, 140), text: lines.filter((line, i, list) => line || list[i - 1]).join('\n') };
+}
+
+// The Gmail bridge writes the email when it claims the job (crmRenderJob in crm.mjs): the alerts open at that moment.
+async function opsRenderAlertMail(env, job, site) {
+  const open = await all(stmt(env.DB, `SELECT level, title, detail, first_at AS firstAt FROM ops_alerts WHERE resolved_at IS NULL
+    ORDER BY level = 'amber', first_at LIMIT 30`));
+  const to = ownerEmails(env);
+  if (!open.length) return { skip: 'no open alerts' };
+  if (!to.length) return { skip: 'no owner email' };
+  return { payload: { to, replyTo: site.email, ...opsAlertMail(env, open) } };
+}
+
+// The self-check: open, update and resolve alerts, record the check, and email the owners when an open alert was not
+// emailed in the last 23 hours. email: false for the staff "Check now" button.
+async function opsSelfCheck(env, at = now(), { email = true } = {}) {
+  const db = env.DB;
+  const problems = await opsProblems(env, at);
+  await batch(db, [
+    ...problems.map((problem) => stmt(db, `INSERT INTO ops_alerts (key, level, title, detail, first_at, last_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+      ON CONFLICT(key) DO UPDATE SET level = excluded.level, title = excluded.title, detail = excluded.detail, last_at = excluded.last_at,
+        first_at = CASE WHEN ops_alerts.resolved_at IS NULL THEN ops_alerts.first_at ELSE excluded.first_at END, resolved_at = NULL`,
+    problem.key, problem.level, problem.title, problem.detail, at)),
+    stmt(db, 'UPDATE ops_alerts SET resolved_at = ? WHERE resolved_at IS NULL AND key NOT IN (SELECT value FROM json_each(?))', at, JSON.stringify(problems.map((p) => p.key))),
+    stmt(db, "INSERT INTO ops_runs (id, job, status, started_at, finished_at, detail) VALUES (?, 'self-check', 'ok', ?, ?, ?)",
+      crypto.randomUUID(), at, now(), JSON.stringify({ open: problems.length })),
+  ]);
+  if (!email || !problems.length) return { open: problems.length, emailed: null };
+  const open = await all(stmt(db, `SELECT key, level, title, detail, first_at AS firstAt, emailed_at AS emailedAt FROM ops_alerts
+    WHERE resolved_at IS NULL ORDER BY level = 'amber', first_at`));
+  if (!open.some((alert) => !alert.emailedAt || alert.emailedAt < opsHoursAgo(at, OPS_EMAIL_EVERY_HOURS))) return { open: open.length, emailed: null };
+  const sender = await opsSendAlerts(env, open, at);
+  if (sender) await run(stmt(db, 'UPDATE ops_alerts SET emailed_at = ? WHERE resolved_at IS NULL', at));
+  return { open: open.length, emailed: sender };
+}
+
+// The hourly ops cron. scheduledTime: the cron's own time (ms), so a late run still counts as its hour.
+async function opsHourly(env, scheduledTime) {
+  const at = new Date(Number.isFinite(scheduledTime) ? scheduledTime : Date.now()).toISOString();
+  if (new Date(at).getUTCHours() === OPS_MAINTENANCE_HOUR) {
+    await opsJob(env, 'backup', () => backupRun(env, at));
+    await opsJob(env, 'retention', () => retentionRun(env, at));
+    await opsJob(env, 'deletion-reminders', () => deletionReminders(env, at));
+  }
+  try {
+    await opsSelfCheck(env, at);
+  } catch (error) {
+    console.error('Self-check failed:', JSON.stringify({ error: String(error?.name || 'Error').slice(0, 60) }));
+  }
+}
+
+// Public, for an outside uptime monitor (docs/OPERATIONS.md). Only states, never data.
+async function opsHealthRoute(request, env) {
+  if (!['GET', 'HEAD'].includes(request.method)) fail(405, 'Use GET to check health.');
+  let database = 'ok';
+  let selfCheck = 'pending';
+  try {
+    const last = await stmt(env.DB, "SELECT MAX(started_at) AS at FROM ops_runs WHERE job = 'self-check'").first();
+    if (last?.at) selfCheck = Date.parse(last.at) >= Date.now() - OPS_SELF_CHECK_LATE_HOURS * 3600000 ? 'ok' : 'late';
+  } catch {
+    database = 'down';
+    selfCheck = 'unknown';
+  }
+  const ok = database === 'ok' && selfCheck !== 'late';
+  return json({ status: ok ? 'ok' : 'down', database, selfCheck, checkedAt: now() }, ok ? 200 : 503);
+}
+
+// Operations > Today > Alerts (owners: staffNeed gives 'settings').
+async function opsAlertsRoute(request, env, url) {
+  if (url.pathname !== '/api/staff/alerts') return null;
+  if (request.method === 'POST') await opsSelfCheck(env, now(), { email: false });
+  else if (request.method !== 'GET') fail(405, 'Use GET to read alerts, or POST to check now.');
+  return json(await opsAlertState(env));
+}

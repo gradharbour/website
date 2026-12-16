@@ -214,6 +214,7 @@ function crmJobLabel(topic, dedupe = '') {
   if (dedupe.startsWith(CRM_RECEIPT)) return 'Customer receipt';
   if (dedupe.startsWith(CRM_SUPPORT_ALERT)) return 'Help message alert';
   if (dedupe.startsWith(WA_HANDOFF_ALERT)) return 'WhatsApp handoff alert';
+  if (dedupe.startsWith(OPS_ALERT_MAIL)) return 'Site alert';
   if (topic.startsWith('calendar-')) return 'Calendar event';
   return { 'form-alert': 'New form alert', 'booking-confirmation': 'Booking confirmation', 'booking-reminder': 'Booking reminder',
     'booking-moved': 'Booking moved email', 'booking-cancelled': 'Booking cancelled email', 'task-assigned': 'Task email' }[topic] || 'Email';
@@ -862,6 +863,7 @@ async function crmRenderJob(env, job, site) {
   if (job.topic === 'form-alert' && job.dedupe?.startsWith(CRM_RECEIPT)) return crmRenderReceipt(env, job, site);
   if (job.topic === 'form-alert' && job.dedupe?.startsWith(CRM_SUPPORT_ALERT)) return crmRenderSupportAlert(env, job, site);
   if (job.topic === 'form-alert' && job.dedupe?.startsWith(WA_HANDOFF_ALERT)) return waRenderHandoff(env, job, site);
+  if (job.topic === 'form-alert' && job.dedupe?.startsWith(OPS_ALERT_MAIL)) return opsRenderAlertMail(env, job, site);
   if (job.topic === 'form-alert') return crmRenderAlert(env, job, site);
   if (job.topic.startsWith('booking-')) return crmRenderBookingMail(env, job, site);
   if (job.topic.startsWith('calendar-')) return crmRenderCalendar(env, job, site);
