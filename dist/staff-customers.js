@@ -278,6 +278,54 @@ function serviceChips(row) {
     onclick: () => openWorkspace(row, 'plan') })];
 }
 
+// ---------- Apply Desk switch (Start / Pause) ----------
+// The state words are the server's autopilotState (server/applydesk-autopilot.mjs). A button that cannot work is disabled and says why.
+const AUTO = { ready: ['Ready to start', 'info'], 'missing-cv': ['Missing CV', 'warn'], 'needs-consent': ['Needs consent', 'warn'], 'no-facts': ['Missing facts', 'warn'],
+  running: ['Running', 'good'], paused: ['Paused', 'muted'], 'service-ended': ['Service ended', 'bad'] };
+const autoChip = (auto) => chip(...(AUTO[auto?.state] || ['Unknown', 'muted']));
+
+// Sends one action with the version last seen. A stale version (409) asks the person to reload and refreshes the list.
+async function autopilotAct(row, version, data, tell) {
+  try {
+    const result = await api(person(row.id, 'autopilot'), { method: 'PUT', data: { ...data, version } });
+    tell('');
+    return result.autopilot;
+  } catch (error) {
+    tell(error.message, true);
+    // A stale version repaints the list from the server; the message is shown again on the page's own status line afterwards.
+    if (/Reload/.test(error.message)) { await reload(); say(feedback, error.message, true); }
+    return null;
+  }
+}
+
+// A running customer can always be paused, even when a blocker (missing CV, no consent, service ended) wins the state word.
+const autoButton = (auto) => {
+  const step = auto.running ? { action: 'pause', label: 'Pause Apply Desk' } : { action: 'start', label: 'Start Apply Desk' };
+  const can = auto.running || ['ready', 'paused'].includes(auto.state);
+  return { ...step, can };
+};
+const autoShown = (row) => { const auto = row.autopilotState || {}; return !row.team && (paying(row) || auto.running || auto.state === 'service-ended'); };
+
+function autopilotControl(row) {
+  const auto = row.autopilotState;
+  const box = el('div', { class: 'cd-auto' });
+  if (!auto) return box;
+  const note = el('small', { class: 'cd-auto-note', role: 'status', 'aria-live': 'polite' });
+  const say2 = (text, error = false) => { note.textContent = text; note.toggleAttribute('data-error', error); };
+  const who = nameOf(row);
+  const { can, action, label } = autoButton(auto);
+  const button = el('button', { type: 'button', class: 'button ' + (action === 'pause' ? 'secondary' : 'primary') + ' compact', text: label, 'aria-label': label + ' for ' + who,
+    disabled: can ? null : true, title: can ? null : auto.missing.join(' ') });
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    const saved = await autopilotAct(row, auto.version, { action }, say2);
+    if (saved) { await reload(); return; }
+    button.disabled = false;
+  });
+  box.append(autoChip(auto), button, can ? null : el('small', { class: 'cd-auto-why', text: auto.missing[0] || '' }), note);
+  return box;
+}
+
 function card(row) {
   const status = statusOf(row);
   const [mode, modeTone] = MODE[row.serviceMode] || MODE_OFF;
@@ -314,7 +362,8 @@ function card(row) {
       el('button', { type: 'button', class: 'button secondary compact', text: 'Plan & access', 'aria-label': 'Plan and access for ' + nameOf(row), onclick: () => openWorkspace(row, 'plan') }),
       el('a', { class: 'button secondary compact', href: person(row.id, 'weekly'), target: '_blank', rel: 'noopener',
         text: 'Weekly summary', 'aria-label': 'Open the weekly summary for ' + nameOf(row) }),
-      linkedinControl(row)));
+      linkedinControl(row)),
+    autoShown(row) ? autopilotControl(row) : null);
   item.addEventListener('click', (event) => { if (!isControl(event.target)) openWorkspace(row, 'overview'); });
   return item;
 }
@@ -409,14 +458,14 @@ async function openWorkspace(row, tab = 'overview', { stage = 'all', app = null 
   paintTabs();
   wsSay('');
   if (same && ws.detail) { paintBody(); return; }
-  Object.assign(ws, { detail: null, access: null, file: null, error: '', group: 'all', events: [], before: null, timelineLoaded: false });
+  Object.assign(ws, { detail: null, access: null, file: null, autopilot: null, error: '', group: 'all', events: [], before: null, timelineLoaded: false });
   byId('cd-ws-body').replaceChildren(el('p', { class: 'cd-ws-loading', text: 'Loading ' + nameOf(row) + '…' }));
   const token = ++ws.token;
   try {
-    const [detail, access, file] = await Promise.all([api(person(row.id, 'progress')), api(person(row.id, 'services')).catch(() => null),
-      api(person(row.id, 'file')).then((result) => result.file).catch(() => null), accessReady]);
+    const [detail, access, file, autopilot] = await Promise.all([api(person(row.id, 'progress')), api(person(row.id, 'services')).catch(() => null),
+      api(person(row.id, 'file')).then((result) => result.file).catch(() => null), api(person(row.id, 'autopilot')).then((result) => result.autopilot).catch(() => null), accessReady]);
     if (token !== ws.token) return;
-    Object.assign(ws, { detail, access, file });
+    Object.assign(ws, { detail, access, file, autopilot });
   } catch (error) {
     if (token !== ws.token) return;
     ws.error = error.message;
@@ -542,6 +591,7 @@ function overviewTab() {
         ? el('ul', { class: 'cd-needs' }, row.behind.map((text) => el('li', { text })))
         : el('p', { class: 'cd-ws-sub', text: row.team ? 'Team account: nothing is tracked.' : paying(row) ? 'Nothing is waiting on the team.' : 'No paid service yet. Give one under Plan & access.' }),
       paying(row) ? null : el('button', { type: 'button', class: 'button secondary compact', text: 'Go to Plan & access', onclick: () => setTab('plan') }))),
+    autoShown(row) ? autopilotPanel() : null,
     card2('Details', el('ul', { class: 'cd-ws-facts' },
       fact('Permission (self-declared)', p?.end ? (p.type || 'Permission') + ' · ends ' + dateLabel(p.end) + ' · ' + plural(p.daysLeft, 'day') + ' left' : 'Not given', p?.daysLeft !== null && p?.daysLeft <= 60 ? 'warn' : ''),
       fact('Next 1-on-1 session', next ? dateLabel(next.startsAt) : 'None booked'),
@@ -553,6 +603,36 @@ function overviewTab() {
       el('a', { class: 'button secondary compact', href: person(row.id, 'weekly'), target: '_blank', rel: 'noopener', text: 'Weekly summary' }),
       el('button', { type: 'button', class: 'button secondary compact', text: 'Open the full record', onclick: () => { ws.dialog.close(); openRecord(row); } })),
   ];
+}
+
+// ---------- Apply Desk panel (customer file) ----------
+function autopilotPanel() {
+  const row = ws.row;
+  const auto = ws.autopilot;
+  if (!auto) return null;
+  const note = el('p', { class: 'cd-ws-sub cd-auto-note', role: 'status', 'aria-live': 'polite' });
+  const say2 = (text, error = false) => { note.textContent = text; note.toggleAttribute('data-error', error); };
+  // A saved change repaints the panel from the server's answer and refreshes the list behind it.
+  const act = async (data) => {
+    const saved = await autopilotAct(row, auto.version, data, say2);
+    if (saved) { ws.autopilot = saved; reload(); paintBody(); } else { try { ws.autopilot = (await api(person(row.id, 'autopilot'))).autopilot; } catch { /* keeps the old panel */ } }
+  };
+  const run = auto.lastRun;
+  const { can, action: nextAction, label: nextLabel } = autoButton(auto);
+  const goal = row.weeklyGoal || 0;
+  const start = el('button', { type: 'button', class: 'button ' + (nextAction === 'pause' ? 'secondary' : 'primary') + ' compact', text: nextLabel,
+    disabled: can ? null : true, onclick: () => act({ action: nextAction }) });
+  const capInput = el('input', { type: 'number', min: '1', max: '20', step: '1', inputmode: 'numeric', name: 'dailyCap', value: String(auto.dailyCap) });
+  const capForm = el('form', { class: 'cd-auto-form', onsubmit: (event) => { event.preventDefault(); act({ action: 'cap', dailyCap: Number(capInput.value) }); } },
+    el('label', {}, 'Daily cap', capInput), el('button', { type: 'submit', class: 'button secondary compact', text: 'Save cap' }));
+  return card2('Apply Desk',
+    el('div', { class: 'cd-auto' }, autoChip(auto), start, can ? null : el('small', { class: 'cd-auto-why', text: auto.missing.join(' ') })),
+    el('ul', { class: 'cd-ws-facts' },
+      fact('Last run', run ? dateLabel(run.finishedAt) + ' · found ' + (run.found ?? 0) + ' · built ' + (run.built ?? 0) + (run.avgAts == null ? '' : ' · average ATS ' + run.avgAts) : 'No run yet'),
+      fact('Applied this week', goal ? row.appliedThisWeek + ' of ' + goal : row.appliedThisWeek + ' · no goal set'),
+      fact('Email tracking', auto.mailbox ? 'On' : auto.mailboxReconnect ? 'Off · mailbox needs reconnecting' : 'Off', auto.mailboxReconnect ? 'warn' : ''),
+      fact('Daily cap', capForm)),
+    note);
 }
 
 // ---------- Plan & access ----------

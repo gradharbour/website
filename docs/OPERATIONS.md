@@ -68,7 +68,7 @@ Owners add automations on the Workflow map. Drag from the small dot on the right
 **Actions.**
 
 - **Create task**: a staff task for a team member, due after a number of days.
-- **Email the team**: 1 to 5 team members, through Resend from noreply@ the site's domain. It needs `GRADHARBOUR_RESEND_KEY`; without it a run fails with "Email needs Resend". An automation never emails a customer.
+- **Email the team**: 1 to 5 team members, through Resend from noreply@ the site's domain. It needs `GRADHARBOUR_RESEND_KEY`; without it a run fails with "Email needs Resend". At most 50 automation emails go out each day (UTC), so the Resend free plan (100 a day) keeps room for sign-in codes and customer mail; past that a run fails with "Daily limit of 50 automation emails reached". An automation never emails a customer.
 - **Call a webhook**: a POST to an https address on a public host (never our own site or a private name). It needs `AUTOMATION_SIGNING_SECRET`.
 
 A check runs every 5 minutes (the `*/5 * * * *` cron). It queues one run per new event and matching rule that is On. A failed run is tried again after 5, 15, 60 and 360 minutes and fails for good after the fifth try; a missing setting fails at once. Each check stays within the 50 database calls and fetches the Workers free plan allows per run, so a burst of events is spread over several checks (about 10 runs a check). A task whose assignee has left the team fails, and a task made for a failed email sends no assignment email. The rule's sheet lists its last runs.
@@ -97,11 +97,85 @@ function fromGradHarbour(rawBody, signatureHeader, secret) {
 
 **Before deploy.** The worker has three crons (`0 8 * * *`, `0 7 * * *` and `*/5 * * * *`). The Workers free plan allows 5 crons for the whole account, and other workers on it use some. Deepak confirms the account's cron count before deploy.
 
+## Apply Desk autopilot
+
+The Apply Desk finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application, solves a CAPTCHA or types a code. The build is on the branch `apply-desk-autopilot-design`: the Apply queue view, the cloud controls and the cloud run are not on `main` yet. Design and task status: `docs/superpowers/HANDOFF-apply-desk-autopilot.md` and the spec next to it. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, the routine prompt in `apply-desk/AUTOPILOT.md`.
+
+**The Apply Desk button.** Operations > Customers > a customer > Apply Desk: Start Apply Desk or Pause Apply Desk, and the daily cap (1 to 20, default 12 tailored CVs a day). Owners and admins can use it. Start works only when the customer has a CV, the application service on with their consents, a live paid service that covers applying, and target roles and locations; if not, the card lists what is missing. Two people changing one customer at once: the second save is refused with "Someone else changed Apply Desk for this customer. Reload to see it."
+
+**Who decides a role.** The team always does: staff with Operations access approve or decline each role in Ready to decide. The customer never decides a role (their dashboard says our team is reviewing it), and no consent, customer confirmation or owner switch is needed for the team to decide. The customer's service, permission and right-to-work checks still apply, and the final submit still needs a named team member.
+
+**Owner settings** (owners change them, the team reads them): who gets the notifications (default the first site owner), `accountAccessLive`, how many customers one cloud run works on at once (1 to 8, default 4), `cloudLive` and the owner's own WhatsApp number for phone alerts. Every one starts off or empty.
+
+### Apply queue
+
+Operations > Apply queue (owners and admins). The red count on the tab is the roles waiting for a person that nobody holds.
+
+| State | Means | Next states | Time limit |
+|---|---|---|---|
+| Ready to decide | A role found for the customer; the team approves or declines | Only Approve or Decline | Owner reminder at 24 h |
+| Ready to apply | Approved, CV built; a person applies | Needs a person, Applied, Closed | Owner reminder at 24 h |
+| Needs a person | A CAPTCHA, a sign-in, a new account, a sign-in code or an unreadable page (the reason shows on the row) | Waiting on customer, Applied, Closed | Owner reminder at 4 h if nobody holds it, again at 24 h |
+| Waiting on customer | The customer was asked for one thing on their dashboard | Needs a person, Closed | Customer reminder at 24 h; back to Needs a person at 72 h |
+| Applied | Proof recorded | Reply, Closed | Follow-up and reply tasks (see the spec) |
+| Reply | The employer answered | Closed | |
+| Closed | Left the queue | | |
+
+On a row:
+
+- **Take** (2 hours, one person at a time; an owner may act without taking). A take needs the posting checked as still open in the last 24 hours: tick "I saw the posting is still open" first. **Release** gives it back.
+- **Open portal** (the role's link, for the holder), **Mark needs a person** (choose the reason), **Ask the customer** (a note of up to 500 characters; never type a password or a code), **Mark applied** (the confirmation number, or tick that you saw the confirmation screen) and **Close** (asks first).
+- Ready to decide shows **Approve** and **Decline** on every card.
+- A row whose customer is paused, has no live service, withdrew, has expired permission, asked for deletion or has not confirmed shows the reason and no buttons. Only an owner can Close it.
+- Every move is checked again on the server and written to the activity log. The page only shows what you may do.
+
+**Cloud controls** (on the branch; off until an owner turns on `cloudLive`, and they need a cloud browser connected, which no adapter in the repository provides yet, so Start answers "The cloud browser is not connected yet."). For a Ready to apply role you hold:
+
+- **Start in the cloud** opens a session that fills the ordinary fields and uploads the tailored CV, then stops. States shown: Opening the page, Filling the form, Waiting for a person, Apply by hand in the live view, Ready to submit, Submitting, Submitted, Closed, Did not finish.
+- **Open live view** shows while the session is running, waiting, ready to submit or by hand. It opens the hosted browser in a new tab.
+- **Done, continue** after you finish a step in the live view (a sign-in, a code or a CAPTCHA). If the page still needs a person the server says so and the session stays paused.
+- **Approve and submit** only on Ready to submit. It asks you to confirm that you checked the filled page, is audited by name, and is refused while `GRADHARBOUR_SUBMISSIONS_ENABLED` is not `true` ("Employer submissions are disabled. Nothing was sent."). It is never offered for LinkedIn or Indeed roles: a person sends those by hand.
+- **Close session** wipes the session (the role's own **Close** takes the role out of the queue). A session is also wiped after 15 minutes idle while software has it, or 2 hours idle while a person has it (paused, manual, review).
+
+### Notifications
+
+- A role entering Needs a person makes one task for the owner, due today, with the customer, role, reason and a link to the row. The owner gets one email an hour listing the new items, not one per item. A role waiting for a sign-in code is marked to call the customer now.
+- A cloud session that pauses or is ready to submit also sends the holder (else the owner) an email and the owner a WhatsApp message. They name the reason, never a code or a password.
+- Ask the customer sends one email to the customer's sign-in address and puts a notice in their dashboard messages. It never asks for a code by email, WhatsApp or chat.
+- The 5-minute check sends the reminders in the table above, once per time in the state. A reminder that fails is tried three times, then one owner task "Apply Desk reminders failing". Three failed runs in a row for a customer, or no run summary for 6 hours while customers are running, make an owner task. A disconnected job mailbox is reported to the customer.
+- Each customer gets a weekly Apply Desk email on Monday from 09:00 Dublin time.
+
+### Cloud run
+
+A Claude Code cloud routine starts every 2 hours (`0 */2 * * *`) and follows `apply-desk/AUTOPILOT.md`: one worker per customer, each in its own temp folder, each ending with `cleanup`. It finishes with counts and short reasons only. Run summaries show on the customer file and in Operations.
+
+### Open for the founder
+
+- Cloud apply on the job-board route (LinkedIn or Indeed) pauses for sign-in; a person signs in inside the live view (ruling of 15 Dec 2026). Software never types a password.
+- `apply-desk/CLAUDE.md` says never use Easy Apply or Indeed Apply, while the spec and the handoff allow a team member to use them by hand with the customer's consent. This needs a decision on which text governs.
+
+## Mail to support@gradharbour.com
+
+The worker reads mail sent to `support@gradharbour.com` (`server/support-inbox.mjs`, Worker `email()` handler). A sender who is a customer (sign-in email or connected job mailbox address) and whose mail passes DMARC (or DKIM or SPF aligned with the From domain) lands in that customer's support thread and shows in Operations. Anyone else becomes a website message with source "email". Mail that fails SPF, DKIM or DMARC, is over 1 MB or is sent to another address is stored as rejected, with no thread and no message. Auto-replies, bulk or list mail and mail from our own domain are stored with neither, and are never forwarded. A copy of the rest goes to the first owner email; if that address is not a verified Email Routing destination the forward fails, is logged by name only, and the mail stays stored. Message bodies are never logged. Customer mail goes with the customer on deletion; other mail goes with website messages in the daily cleanup.
+
+**What Deepak does (once, in Cloudflare):**
+
+1. Before turning on Email Routing, check the existing MX records of gradharbour.com in Cloudflare DNS.
+2. Turning on Email Routing replaces the MX records. If another mailbox (for example Google Workspace or Zoho) receives @gradharbour.com mail today, do NOT turn it on. Instead add a forward from that mailbox to a Worker address, or use a subdomain such as support@mail.gradharbour.com (then the worker's expected address in `INBOUND_ADDRESS` and the own-domain check need that subdomain too).
+3. Add the rule support@ -> Worker `www`.
+4. Verify the owner forward address (Email Routing > Destination addresses), so the forwarded copy is accepted.
+
+No binding or secret is needed to receive mail.
+
 ## Release evidence
 
 Record the build commit, staging URL, job source and vacancy ID, scheduler execution timestamps, PDF hashes, alert delivery count and booking reference. Verify profile access and revocation as separate users. Keep synthetic accounts in staging. Reconcile uncertain sends before changes that would invalidate receipts.
 
 Measure time from first active consent to first recorded application, interview counts by source, and recurring failed attempts in Operations. Cost per active customer needs actual hosting, mail and provider billing data. Publish offers only after confirming the covered services, terms and written prices. Confirm the GitHub footer destination is publicly accessible before adding it. Marketing lists use separate opt-in and unsubscribe controls.
+
+## Launch checklist
+
+Operations > Settings > Launch checklist (owners only, `server/launch.mjs`) lists what the site needs before launch, each item green or red: sign-in, mail, forms, storage, the vault, WhatsApp, company details, the public email and the knowledge library. It says only whether a secret or binding is set, never its value. The four engine switches (submissions, cloud applying, team decides, account access) are shown read-only, and stay off until a founder's written OK. Work the site cannot check (solicitor, licence, prices, payments, Google verification, support@ mail, the job Gmail, the OK for real submissions) is ticked by an owner; each tick keeps who and when and goes in the activity log. "Check again" reloads the list.
 
 ## Before public onboarding
 

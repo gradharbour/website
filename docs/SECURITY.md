@@ -33,11 +33,11 @@ Email gradharbour@gmail.com. The same contact is published at https://gradharbou
 
 - `server/check-security.mjs` runs in GitHub with the other checks. It fails when a page gets an inline script or style attribute, when site code turns text into HTML, when a header goes missing, or 30 days before security.txt expires.
 - GitHub Actions are pinned to exact commits and check out the code without saved credentials. Dependabot proposes their updates every week.
-- Every change goes through a pull request that Deepak approves (`AGENTS.md`, `.github/CODEOWNERS`).
+- Every change goes through a pull request with passing checks, merged by the founder who asked for it (`AGENTS.md`, `.github/CODEOWNERS`).
 
 ## Owner checklist
 
-Only Deepak can change these. Claude does not change account or dashboard settings.
+Only a founder (Akshay or Deepak) can change these. Claude does not change account or dashboard settings.
 
 Cloudflare dashboard, site gradharbour.com:
 

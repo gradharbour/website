@@ -9,6 +9,10 @@ import worker from '../dist/server/index.js';
 // by canonical link within one person; applications need the person's approval of the exact CV file; ATS scores are
 // stored; one email is one person; and every change and sign-in gets a tracking id.
 const sql = new DatabaseSync(':memory:');
+// The team decides roles now (a customer's own approve or decline is refused), so setup that needs an approved or declined role writes it directly.
+const decideRole = (id, decision) => sql.prepare('UPDATE matches SET decision = ?, decided_at = ? WHERE id = ? AND decision = \'pending\'').run(decision, new Date().toISOString(), id);
+
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
@@ -202,21 +206,76 @@ assert.deepEqual({ ...sql.prepare('SELECT ats_kind AS kind, ats_detail_json AS d
 assert.equal((await upload(hex(20), {}, 200)).state, 'duplicate');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM application_cv_versions WHERE candidate_id = 'alice'").get().n, 1);
 
+// The Word copy of a tailored CV (founder rule: forms get the .docx): only for a CV version this agent uploaded for this
+// person, under the tailor lease; a real .docx (a zip holding word/document.xml) of up to 2 MB, with its SHA-256; stored
+// apart from the PDF. The same file again is a duplicate; a different one is refused.
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+function zip(names) {
+  const local = [], central = [];
+  let offset = 0;
+  for (const name of names) {
+    const file = Buffer.from(name), body = Buffer.from('<w:document/>');
+    const head = Buffer.alloc(30); head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4);
+    head.writeUInt32LE(body.length, 18); head.writeUInt32LE(body.length, 22); head.writeUInt16LE(file.length, 26);
+    const entry = Buffer.alloc(46); entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(20, 4); entry.writeUInt16LE(20, 6);
+    entry.writeUInt32LE(body.length, 20); entry.writeUInt32LE(body.length, 24); entry.writeUInt16LE(file.length, 28); entry.writeUInt32LE(offset, 42);
+    local.push(head, file, body); central.push(entry, file);
+    offset += head.length + file.length + body.length;
+  }
+  const dir = Buffer.concat(central);
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(names.length, 8); end.writeUInt16LE(names.length, 10);
+  end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, dir, end]);
+}
+const docx = zip(['[Content_Types].xml', 'word/document.xml']);
+const docxSha = createHash('sha256').update(docx).digest('hex');
+const docxHeaders = (extra = {}) => ({ 'content-type': DOCX_TYPE, 'x-candidate-id': 'alice', 'x-candidate-email': 'alice@example.com',
+  'x-content-sha256': docxSha, 'x-filename': 'alice-cv.docx', ...extra });
+const word = (id, extra, status, body = docx, key = key1) => agent(`/api/agent/cv/${id}/docx`, { method: 'POST', headers: docxHeaders(extra), body, key }, status);
+await word(cv.id, { 'content-type': 'application/pdf' }, 415);
+await word(cv.id, {}, 422, pdf);
+const noDocument = zip(['[Content_Types].xml', 'word/styles.xml']);
+await word(cv.id, { 'x-content-sha256': createHash('sha256').update(noDocument).digest('hex') }, 422, noDocument);
+await word(cv.id, { 'x-content-sha256': 'a'.repeat(64) }, 422);
+await word(cv.id, { 'x-content-sha256': '' }, 422);
+await word(cv.id, { 'x-candidate-email': 'bob@example.com' }, 404);
+await word('no-such-version', {}, 404);
+await word(cv.id, {}, 409, docx, key2); // the tailor lease is desk-1's
+const big = Buffer.concat([docx, Buffer.alloc(2 * 1024 * 1024)]);
+await word(cv.id, { 'x-content-sha256': createHash('sha256').update(big).digest('hex') }, 413, big);
+assert.equal(sql.prepare('SELECT docx_key AS k FROM application_cv_versions WHERE id = ?').get(cv.id).k, null, 'nothing stored on a refusal');
+const attached = await word(cv.id, {}, 201);
+assert.deepEqual(attached, { state: 'created', id: cv.id, sha256: docxSha, filename: 'alice-cv.docx' });
+assert.deepEqual({ ...sql.prepare('SELECT docx_key AS k, docx_filename AS f, docx_sha256 AS s, docx_bytes AS b FROM application_cv_versions WHERE id = ?').get(cv.id) },
+  { k: 'candidate-cv-docx/' + cv.id, f: 'alice-cv.docx', s: docxSha, b: docx.length });
+assert.deepEqual(files.get('candidate-cv-docx/' + cv.id), new Uint8Array(docx), 'the Word file is stored apart from the PDF');
+assert.deepEqual(files.get('candidate-cvs/' + cv.id), new Uint8Array(pdf), 'the PDF is untouched');
+assert.equal((await word(cv.id, {}, 200)).state, 'duplicate', 'the same file again is a duplicate');
+const other = zip(['word/document.xml', 'word/styles.xml']);
+await word(cv.id, { 'x-content-sha256': createHash('sha256').update(other).digest('hex') }, 409, other);
+assert.equal(sql.prepare('SELECT docx_sha256 AS s FROM application_cv_versions WHERE id = ?').get(cv.id).s, docxSha);
+
 // Applications: only after the person approves the job with that exact CV; one per job.
 await lease({ ...A, stage: 'apply' });
 const application = (key, extra = {}) => ({ key, kind: 'application', ...A, url, cvSha256: sha, ...extra });
 assert.match((await sync([application(hex(30))]))[0].error, /not approved/);
-await call(`/api/matches/${made.id}/decision`, { method: 'POST', headers: alice, data: { decision: 'approved', cvVersionId: cv.id } });
+decideRole(made.id, 'approved');
 assert.match((await sync([application(hex(31), { cvSha256: 'b'.repeat(64) })]))[0].error, /not the one the person approved/);
 const [applied] = await sync([application(hex(32))]);
 assert.equal(applied.state, 'created', JSON.stringify(applied));
 const [twice] = await sync([application(hex(33), { url: url + '/?utm_campaign=x' })]);
 assert.deepEqual([twice.state, twice.id], ['duplicate', applied.id]);
 assert.equal(sql.prepare('SELECT cv_version_id AS cv FROM applications WHERE id = ?').get(applied.id).cv, cv.id);
+// Once the application is recorded the CV is locked: no Word copy is attached after it (the same one is still a duplicate).
+assert.equal((await word(cv.id, {}, 200)).state, 'duplicate');
+sql.prepare('UPDATE application_cv_versions SET docx_key = NULL, docx_filename = NULL, docx_sha256 = NULL, docx_bytes = NULL WHERE id = ?').run(cv.id);
+assert.match((await word(cv.id, {}, 409)).error, /locked/);
+sql.prepare('UPDATE application_cv_versions SET docx_key = ?, docx_filename = ?, docx_sha256 = ?, docx_bytes = ? WHERE id = ?')
+  .run('candidate-cv-docx/' + cv.id, 'alice-cv.docx', docxSha, docx.length, cv.id);
 // A new CV after approval sends the job back for approval; the old approval no longer counts.
 const job11 = 'https://boards.example.com/embed?gh_jid=11';
 const cvA = await upload(hex(21), { 'x-job-url': job11 }, 201);
-await call(`/api/matches/${again[2].id}/decision`, { method: 'POST', headers: alice, data: { decision: 'approved', cvVersionId: cvA.id } });
+decideRole(again[2].id, 'approved');
 const pdf2 = Buffer.concat([pdf, Buffer.from('\n')]);
 await upload(hex(22), { 'x-job-url': job11, 'x-content-sha256': createHash('sha256').update(pdf2).digest('hex') }, 201, pdf2);
 assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(again[2].id).decision, 'pending');
@@ -340,7 +399,7 @@ assert.deepEqual(JSON.parse(bobCvRow.detail), { technical: { pct: 80, got: 8, to
 assert.deepEqual(JSON.parse(bobCvRow.missing), ['Tableau', 'dbt']);
 
 // Cover letter: true, false or left out. Anything else is refused.
-await call(`/api/matches/${bobFit.id}/decision`, { method: 'POST', headers: bob, data: { decision: 'approved', cvVersionId: bobCv.id } });
+decideRole(bobFit.id, 'approved');
 await lease({ ...B, stage: 'apply' });
 const bobApplication = (key, extra = {}) => ({ key, kind: 'application', ...B, url: bobJob, cvSha256: sha, ...extra });
 assert.equal((await sync([bobApplication(hex(64), { coverLetter: 'yes' })]))[0].status, 422);
@@ -366,13 +425,13 @@ assert.equal(bobThirdRow.reason, 'Advert taken down before we applied');
 assert.match((await sync([closeJob(hex(67), { url: bobJob })]))[0].error, /already has an application/);
 assert.equal(sql.prepare('SELECT closed_at FROM matches WHERE id = ?').get(bobFit.id).closed_at, null);
 for (const decision of ['approved', 'declined']) {
-  assert.match((await call(`/api/matches/${bobThird.id}/decision`, { method: 'POST', headers: bob, data: { decision, cvVersionId: '' } }, 409)).error, /closed before we applied/);
+  assert.match((await call(`/api/matches/${bobThird.id}/decision`, { method: 'POST', headers: bob, data: { decision, cvVersionId: '' } }, 409)).error, /Our team decides on roles for you/);
 }
 await bobUpload(hex(68), { 'x-job-url': bobJob3 }, 409);
 
 // Paused: a job's closing is still recorded; new work and deliverables are not. A closed job cannot be applied to.
 const cv4 = await bobUpload(hex(69), { 'x-job-url': bobJob4 }, 201);
-await call(`/api/matches/${bobFourth.id}/decision`, { method: 'POST', headers: bob, data: { decision: 'approved', cvVersionId: cv4.id } });
+decideRole(bobFourth.id, 'approved');
 sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'bob'").run();
 assert.equal((await sync([closeJob(hex(70), { url: bobJob4, reason: '' })]))[0].state, 'updated');
 assert.equal(sql.prepare('SELECT closed_reason FROM matches WHERE id = ?').get(bobFourth.id).closed_reason, null);
@@ -589,7 +648,7 @@ const [erinNoCv] = await sync([past(hex(213), 2, { submittedOn: dublinDay(-25), 
 assert.equal(erinNoCv.state, 'created', JSON.stringify(erinNoCv));
 assert.deepEqual({ ...sql.prepare('SELECT status, cv_version_id AS cv, cover_letter AS cover FROM applications WHERE id = ?').get(erinNoCv.id) },
   { status: 'rejected', cv: null, cover: null });
-await call(`/api/matches/${erinMade[2].id}/decision`, { method: 'POST', headers: erin, data: { decision: 'declined', cvVersionId: '' } });
+decideRole(erinMade[2].id, 'declined');
 assert.match((await sync([past(hex(214), 3)]))[0].error, /declined this job/);
 assert.equal((await sync([{ key: hex(215), kind: 'close', ...E, url: erinJob(4), reason: 'Advert expired' }]))[0].state, 'updated');
 assert.match((await sync([past(hex(216), 4)]))[0].error, /was closed/);
@@ -666,7 +725,6 @@ has((row) => row.action === 'Agent key created' && row.actor_email === 'owner@ex
 has((row) => row.action === 'Agent key revoked' && row.subject_id === 'desk-2', 'key revoked');
 has((row) => row.action === 'Granted admin access' && row.subject_id === 'mate@example.com', 'access');
 has((row) => row.actor_kind === 'customer' && row.action === 'Profile updated' && row.candidate_id === 'alice', 'profile');
-has((row) => row.actor_kind === 'customer' && row.action === 'Match approved' && row.subject_id === made.id && row.candidate_id === 'alice', 'approval');
 assert.equal(rows.filter((row) => row.action === 'Account opened' && row.candidate_id === 'alice').length, 1);
 assert.equal(rows.filter((row) => row.actor_kind === 'customer' && row.action.startsWith('PUT ')).length, 0);
 
@@ -727,19 +785,12 @@ setWording(true);
   const people = (await agent('/api/agent/roster')).people;
   const g = people.find((person) => person.candidateId === 'gina');
   const h = people.find((person) => person.candidateId === 'hank');
-  assert.deepEqual([g.autopilot, g.teamDecides, g.dailyCap, g.builtToday], [true, true, 5, 0], JSON.stringify(g));
-  assert.deepEqual([h.autopilot, h.teamDecides, h.dailyCap, h.builtToday], [false, false, 8, 0], JSON.stringify(h));
+  assert.deepEqual([g.autopilot, g.dailyCap, g.builtToday], [true, 5, 0], JSON.stringify(g));
+  assert.deepEqual([h.autopilot, h.dailyCap, h.builtToday], [false, 12, 0], JSON.stringify(h));
+  assert.equal('teamDecides' in g, false, 'the roster no longer carries a team-decides flag');
   setAutopilot('gina', 0, 5, 1);
   assert.equal((await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'gina').autopilot, false);
-  // The standing OK counts only when the customer confirmed it and the wording is live.
-  const ginaTeam = async () => (await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'gina').teamDecides;
-  setAutopilot('gina', 1, 5, 2);
-  assert.equal(await ginaTeam(), false, 'recorded but not confirmed');
   setAutopilot('gina', 1, 5, 1);
-  setWording(false);
-  assert.equal(await ginaTeam(), false, 'wording not live');
-  setWording(true);
-  assert.equal(await ginaTeam(), true);
   // parallel: from the owner's settings, 1 to 8, default 4
   assert.equal((await agent('/api/agent/roster')).parallel, 4);
   const setParallel = (value) => sql.prepare("INSERT INTO crm_settings (key, value, updated_at) VALUES ('applydesk', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ parallel: value }), new Date().toISOString());
@@ -865,6 +916,22 @@ const queueRow = (matchId) => sql.prepare('SELECT * FROM applydesk_queue WHERE m
   await sync([{ key: hex(309), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-2' }]);
   assert.equal(queueRow(plain.id), undefined);
   sql.prepare("UPDATE matches SET decision = 'pending' WHERE id = ?").run(plain.id);
+  // Final review C1: a LinkedIn or Indeed job is a job-board role, decided on the server from the job link. A client-sent link
+  // cannot downgrade it; 'job-board' is also accepted as a route value.
+  const boardUrls = ['https://www.linkedin.com/jobs/view/9001', 'https://ie.linkedin.com/jobs/view/9002', 'https://linkedin.com/jobs/view/9003',
+    'https://ie.indeed.com/viewjob?jk=9004', 'https://indeed.com/viewjob?jk=9005', 'https://uk.indeed.co.uk/viewjob?jk=9006'];
+  const boards = await sync(boardUrls.map((url, index) => ({ key: hex(2320 + index), kind: 'match', ...G, ...job, url, ...(index === 0 ? { route: 'https://apply.example.com/x' } : {}) })));
+  assert.deepEqual(boards.map((item) => item.state), boardUrls.map(() => 'created'), JSON.stringify(boards));
+  assert.deepEqual(boards.map((item) => queueRow(item.id).route), boardUrls.map(() => 'job-board'), 'board hosts become job-board, even with a client link');
+  const [plainBoard, notBoard] = await sync([{ key: hex(2330), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-9', route: 'job-board' },
+    { key: hex(2331), kind: 'match', ...G, ...job, url: 'https://notlinkedin.com/jobs/1' }]);
+  assert.equal(queueRow(plainBoard.id).route, 'job-board');
+  assert.equal(queueRow(notBoard.id).route, null, 'a host that only ends in the board name is not a board');
+  sql.prepare("DELETE FROM agent_records WHERE key >= ? AND key <= ?").run(hex(2320), hex(2331));
+  for (const item of [...boards, plainBoard, notBoard]) {
+    sql.prepare('DELETE FROM applydesk_queue WHERE match_id = ?').run(item.id);
+    sql.prepare('DELETE FROM matches WHERE id = ?').run(item.id);
+  }
 }
 
 // builtToday: tailored CVs the agents synced for that person today

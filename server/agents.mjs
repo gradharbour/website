@@ -212,22 +212,30 @@ const AGENT_NEEDS_PERSON = ['captcha', 'sign-in', 'account', 'code', 'unreadable
 
 // Customers whose autopilot runs get a row in the Apply queue, waiting for the decision. An existing row is never changed.
 // pendingOnly: only for a job that is still undecided, open and without an application (a re-sent record).
-function agentQueueRow(db, person, matchId, record, route, pendingOnly) {
-  return run(stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, route, state_at, updated_at)
-    SELECT ?1, ?2, 'ready-to-decide', ?3, ?4, ?5, ?5 WHERE EXISTS (SELECT 1 FROM applydesk_autopilot WHERE candidate_id = ?2 AND running = 1)
+// A role at an employer the customer applied to in the last 90 days is dropped on arrival (closed, with the reason in its note) and the team sees why.
+async function agentQueueRow(db, agent, person, matchId, record, route, pendingOnly) {
+  const at = now();
+  const duplicate = await applydeskDuplicateOf(db, person.candidateId, matchId, at);
+  const note = duplicate ? ('Dropped: duplicate. Already applied to ' + duplicate.company + ' on ' + duplicate.on + '.').slice(0, 500) : null;
+  const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, route, note, state_at, updated_at)
+    SELECT ?1, ?2, ?7, ?3, ?4, ?8, ?5, ?5 WHERE EXISTS (SELECT 1 FROM applydesk_autopilot WHERE candidate_id = ?2 AND running = 1)
       AND (?6 = 0 OR EXISTS (SELECT 1 FROM matches m WHERE m.id = ?1 AND m.decision = 'pending' AND m.closed_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)))
-    ON CONFLICT(match_id) DO NOTHING`, matchId, person.candidateId, record.needsPerson ?? null, route || null, now(), pendingOnly ? 1 : 0));
+    ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, matchId, person.candidateId, duplicate ? null : record.needsPerson ?? null, route || null, at, pendingOnly ? 1 : 0,
+  duplicate ? 'closed' : 'ready-to-decide', note)]);
+  if (duplicate && saved.results?.length) await run(trackActivity(db, 'agent', agent, 'Apply Desk dropped a role: duplicate', matchId, at, { candidateId: person.candidateId }));
 }
 
 async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   const fit = agentFit(record.fit);
   if (record.needsPerson != null && !AGENT_NEEDS_PERSON.includes(record.needsPerson)) fail(422, 'Choose needsPerson: ' + AGENT_NEEDS_PERSON.join(', ') + '.');
-  const route = record.route == null ? '' : httpsUrl(record.route, 'Route');
+  const asked = record.route == null ? '' : record.route === 'job-board' ? 'job-board' : httpsUrl(record.route, 'Route');
+  // LinkedIn and Indeed roles are job-board roles, decided here from the job link (or the apply link); a client link cannot downgrade one.
+  const route = applydeskIsBoard(url, asked) ? 'job-board' : asked;
   const existing = await agentMatchId(db, person.candidateId, urlKey, cache);
   if (existing) {
     // The queue row may be missing if an earlier try stopped after the match was saved: make it now, for a job still waiting.
-    await agentQueueRow(db, person, existing, record, route, true);
+    await agentQueueRow(db, agent, person, existing, record, route, true);
     return { state: 'duplicate', id: existing };
   }
   const engine = await all(stmt(db, `SELECT json_extract(vacancy_json, '$.url') AS url FROM delegated_work
@@ -239,7 +247,7 @@ async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
     location: record.location, url, notes: record.notes }), db, agent);
   const { match } = await saved.json();
   if (fit) await run(stmt(db, 'UPDATE matches SET fit_json = ? WHERE id = ?', fit, match.id));
-  await agentQueueRow(db, person, match.id, record, route, false);
+  await agentQueueRow(db, agent, person, match.id, record, route, false);
   cache.get(person.candidateId).set(urlKey, match.id);
   return { state: 'created', id: match.id };
 }
@@ -463,6 +471,22 @@ async function agentCv(request, env, agent) {
   return json({ state: 'created', id: cv.id, sha256, atsScore: Number(score), atsReport: Boolean(report.detail) }, 201);
 }
 
+// The Word copy of a tailored CV this agent uploaded for this person (founder rule: forms get the .docx). Same person,
+// service and tailor-lease rules as the CV upload; the file checks and storage are in server/cvs.mjs.
+async function agentCvDocx(request, env, agent, versionId) {
+  const db = env.DB;
+  const header = (name) => (request.headers.get(name) || '').trim();
+  const person = await agentPerson(db, header('X-Candidate-Id'), header('X-Candidate-Email'));
+  agentAllowed(person, 'cv', undefined, 403);
+  await agentHoldsLease(db, agent, person.candidateId, 'tailor');
+  const sha256 = header('X-Content-SHA256').toLowerCase();
+  if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the Word file’s SHA-256 in X-Content-SHA256.');
+  const mine = await stmt(db, `SELECT 1 AS ok FROM application_cv_versions v JOIN agent_records r ON r.result_id = v.id AND r.kind = 'cv'
+    AND r.candidate_id = v.candidate_id WHERE v.id = ? AND v.candidate_id = ? AND r.agent = ?`, versionId, person.candidateId, agent.name).first();
+  if (!mine) fail(404, 'This CV was not found among the ones this agent uploaded for this person.');
+  return saveTailoredCvDocx(request, env, agent, versionId, sha256);
+}
+
 // The base CV the customer uploaded, for the cloud run to build the truth record from. Only for a person on the roster
 // whose autopilot runs; every other case (wrong email, another person, switch off, no CV) answers the same 404, so an
 // agent learns nothing about who exists. Each read is in the activity log.
@@ -488,7 +512,7 @@ async function agentBaseCv(request, env, agent, candidateId) {
 }
 
 // A run's summary for one customer: counts only, shown on the customer file and in Operations.
-const AGENT_DROPPED = ['fit', 'ats', 'closed', 'job-board', 'duplicate', 'language'];
+const AGENT_DROPPED = ['fit', 'ats', 'closed', 'job-board', 'duplicate', 'language', 'right-to-work'];
 
 async function agentRun(request, env, agent) {
   const db = env.DB;
@@ -515,6 +539,14 @@ async function agentRun(request, env, agent) {
     }
     dropped = Object.fromEntries(Object.entries(data.dropped).map(([name, value]) => [name, count(value, 'dropped.' + name)]));
   }
+  // The roles this run saw still open: a team member may take them for the next 24 hours (applydesk-autopilot.mjs).
+  let checkedOpen = [];
+  if (data.checkedOpen !== undefined && data.checkedOpen !== null) {
+    if (!Array.isArray(data.checkedOpen) || data.checkedOpen.length > 100 || data.checkedOpen.some((item) => typeof item !== 'string' || !item || item.length > 100)) {
+      fail(422, 'Send up to 100 match ids in checkedOpen.');
+    }
+    checkedOpen = [...new Set(data.checkedOpen)];
+  }
   let errors = null;
   if (data.errors !== undefined && data.errors !== null) {
     if (!Array.isArray(data.errors) || data.errors.length > 20 || data.errors.some((item) => typeof item !== 'string' || item.length > 200)) {
@@ -528,6 +560,7 @@ async function agentRun(request, env, agent) {
   await run(stmt(db, `INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, dropped_json, built, avg_ats, errors_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, data.candidateId, agent.name, startedAt, finishedAt, found, dropped && JSON.stringify(dropped), built, avgAts,
   errors && JSON.stringify(errors)));
+  if (checkedOpen.length) await batch(db, applydeskOpenStatements(db, data.candidateId, checkedOpen, agent.email, now()));
   await run(trackActivity(db, 'agent', agent, 'Run summary', id, now(), { candidateId: data.candidateId }));
   return json({ id }, 201);
 }
@@ -564,7 +597,7 @@ async function agentRoster(env) {
       WHERE s.mode = 'active' AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)
       ORDER BY c.email`, weekStart)),
     all(stmt(db, 'SELECT candidate_id AS candidateId, stage, agent, expires_at AS expiresAt FROM agent_leases WHERE expires_at > ? ORDER BY candidate_id, stage', at)),
-    all(stmt(db, 'SELECT candidate_id AS candidateId, running, daily_cap AS dailyCap, team_decides AS teamDecides, team_consent_at AS consentAt, team_confirmed_at AS confirmedAt FROM applydesk_autopilot')),
+    all(stmt(db, 'SELECT candidate_id AS candidateId, running, daily_cap AS dailyCap FROM applydesk_autopilot')),
     // Tailored CVs the agents synced for each person today (Irish date): the agent ledger's cv records.
     all(stmt(db, "SELECT candidate_id AS candidateId, COUNT(*) AS built FROM agent_records WHERE kind = 'cv' AND created_at >= ? GROUP BY candidate_id", agentDayStart())),
     applydeskSettings(db),
@@ -573,11 +606,11 @@ async function agentRoster(env) {
   const builtToday = new Map(built.map((row) => [row.candidateId, row.built]));
   // Only people with a live paid service are on the roster, each with their services and the day each one ends.
   const services = await liveAccessByCustomer(db, todayInDublin());
-  // autopilot: the switch is on for this person; teamDecides: the team has the customer's standing OK, the customer confirmed it and the wording is live; dailyCap: the most
+  // autopilot: the switch is on for this person; dailyCap: the most
   // applications a day; builtToday: tailored CVs synced for them today.
   const working = people.map((person) => ({ ...person, services: (services.get(person.candidateId) || [])
     .filter((item) => AGENT_ANY_SERVICE.includes(item.service)), autopilot: autopilot.get(person.candidateId)?.running === 1,
-  teamDecides: autopilot.get(person.candidateId)?.teamDecides === 1 && Boolean(autopilot.get(person.candidateId).consentAt && autopilot.get(person.candidateId).confirmedAt) && settings.teamDecidesLive, dailyCap: autopilot.get(person.candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
+  dailyCap: autopilot.get(person.candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
   builtToday: builtToday.get(person.candidateId) || 0 })).filter((person) => person.services.length);
   return json({ weekStart, parallel: settings.parallel, people: working, leases });
 }
@@ -646,6 +679,8 @@ async function agentRoute(request, env, url) {
   if (pathname === '/api/agent/leases/release' && method === 'POST') return agentLease(request, env, agent, true);
   if (pathname === '/api/agent/sync' && method === 'POST') return agentSync(request, env, agent);
   if (pathname === '/api/agent/cv' && method === 'PUT') return agentCv(request, env, agent);
+  const cvDocx = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/docx$/);
+  if (cvDocx && method === 'POST') return agentCvDocx(request, env, agent, decodePath(cvDocx[1]));
   fail(404, 'This agent route was not found.');
 }
 

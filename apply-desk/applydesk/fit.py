@@ -4,7 +4,7 @@ import datetime as dt
 import re
 
 from .core import UNRESTRICTED, norm_role, url_key
-from .vendor.companies import LANGS, TOO_SENIOR, is_top
+from .vendor.companies import LANGS, TOO_SENIOR, is_top, needs_language
 
 NO_SPONSOR = re.compile(
     r"\bno (?:visa |work permit )?sponsorship\b"
@@ -91,14 +91,14 @@ def evaluate(job, profile, on=None):
     for lang in LANGS:
         if lang in profile.get("languages", []):
             continue
-        if lang in low_title or re.search(rf"\b(fluent|native|proficien\w*|business[- ]level)\b[^.]{{0,40}}\b{lang}\b|\b{lang}\b[^.]{{0,25}}\b(speaking|speaker|fluent|required)\b", low):
+        if needs_language(lang, title, text):
             reasons.append(f"needs {lang}")
             break
     blocks, pflags = permission_fit(text, profile, on)
     reasons += blocks
     flags += pflags
 
-    skills = [s.lower() for s in profile.get("skills", [])]
+    skills = [s.lower() for s in profile.get("skills", []) + profile.get("keywords", [])]  # keywords: what they search for (a preference)
     overlap = sum(1 for s in skills if s and s in low)
     fit = 45 * match + 15 * location_ok(job.get("location"), profile)
     fit += 10 * (not TOO_SENIOR.search(title))

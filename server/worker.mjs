@@ -33,10 +33,26 @@ async function candidateRoute(request, env, url, user) {
   const cv = pathname.match(/^\/api\/cv\/([^/]+)$/);
   if (cv && method === 'GET') return downloadCv(env, user.id, decodePath(cv[1]));
   if (cv && method === 'DELETE') return deleteCv(env, user.id, decodePath(cv[1]));
-  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id), teamDecides: await candidateTeamDecides(DB, user.id), teamConfirmPending: await candidateTeamConfirmPending(DB, user.id) });
-  if (pathname === '/api/me/applydesk/confirm-team') {
-    if (method !== 'POST') fail(405, 'Use POST to confirm.');
-    return applydeskConfirmTeam(DB, user, isRetiredOperator(env, user.email));
+  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id), codeRequests: await applydeskCodeRequests(DB, user.id), stoppable: await applydeskStoppable(DB, user.id) });
+  if (pathname === '/api/me/details-checklist') {
+    if (method !== 'GET') fail(405, 'Use GET to read your details checklist.');
+    return json(await detailsChecklist(DB, user.id));
+  }
+  if (pathname === '/api/me/details-checklist/tick') {
+    if (method !== 'POST') fail(405, 'Use POST to tick an item.');
+    return detailsTick(request, env, user, user.id, false);
+  }
+  if (pathname === '/api/me/applydesk/account-access') {
+    if (method !== 'POST') fail(405, 'Use POST to give or withdraw this permission.');
+    return detailsAccountAccess(request, env, user);
+  }
+  if (pathname === '/api/me/applydesk/stop') {
+    if (method !== 'POST') fail(405, 'Use POST to stop a role.');
+    return applydeskCustomerStop(request, env, user, isRetiredOperator(env, user.email));
+  }
+  if (pathname === '/api/me/applydesk/code') {
+    if (method !== 'POST') fail(405, 'Use POST to send a code.');
+    return applydeskCodeSend(request, env, user, isRetiredOperator(env, user.email));
   }
   const decision = pathname.match(/^\/api\/matches\/([^/]+)\/decision$/);
   if (decision && method === 'POST') return decideMatch(request, DB, user, decodePath(decision[1]), isRetiredOperator(env, user.email));
@@ -298,6 +314,14 @@ export function createWorker(assets) {
         response = securityText(500, 'GradHarbour is temporarily unavailable. Please try again.');
       }
       return securityHeaders(response, new URL(request.url));
+    },
+    // Mail to support@gradharbour.com from Cloudflare Email Routing (support-inbox.mjs). Never throws back to the router.
+    async email(message, env, ctx) {
+      try {
+        await supportInbound(message, env);
+      } catch (error) {
+        console.error('Support mail failed:', error?.name || 'Error');
+      }
     },
     // Cron triggers (wrangler.jsonc), each running only its own jobs: every 5 minutes the automations tick
     // (automations.mjs); 07:00 UTC daily the service emails (service-access.mjs); 08:00 UTC daily the cleanup of old

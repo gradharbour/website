@@ -28,14 +28,11 @@ Python 3 + pytest in `apply-desk/`.
   `job-board` and a team member applies by hand in the customer's own account after consent
   `gradharbour-account-access-v1`; without it the customer clicks (Waiting on customer). Max 5 job-board a day per
   customer inside the daily cap. See "Job boards" at the end.
-- The cloud run never approves. Approval is the customer's own, or a named team member's under the standing OK.
-- Team approval requires consent `gradharbour-team-decides-v1` on record; without it the customer approves each job.
-- The team-decides switch is refused for everyone while setting `applydesk.teamDecidesLive` is false. It becomes true
-  only by the owner after Deepak's written OK of the new public wording (Task 11).
+- The cloud run never approves. Approval is a named team member's; the team always decides roles and needs no consent or switch for it.
 - No customer file, base CV, real CV, key or token in the repo. Temporary run folders live under the OS temp dir and
   are deleted at the end of each customer's run.
 - Every write is audited (`auditStaff` for staff, `agentRecord`/activity log for agents).
-- Daily cap per customer: default 8 tailored CVs, range 1–20.
+- Daily cap per customer: default 12 tailored CVs (raised from 8 on 15 Dec 2026, master prompt Phase 0), range 1–20.
 - Codes from portals never travel by WhatsApp or chat; customers answer through their dashboard only.
 - Form boxes carry labels only, no example text.
 - Customer accounts (Deepak, 13 Dec 2026): every application uses the customer's own email. Portal accounts
@@ -693,3 +690,35 @@ own code (no code or files copied from that repo; it is a Turnitin/AI-detector b
 - Not taken: rewriting text to beat AI detectors ("n-gram shattering") and stripping AI watermarks or content
   credentials. Deepak's standing rule is never to strip marks, and rewriting for detectors can change facts the
   truth check (resume_audit) has passed. CVs keep passing the existing humanize check and truth check instead.
+
+### Task 20: Apply from the cloud, approve from the phone (Deepak, 13 Dec 2026)
+
+Deepak: "make process where you dont need physical pc to apply and also if you need to apply where you take my
+approval for captcha or human verification".
+
+- A hosted cloud browser does the applying, so no team PC is needed. Provider: Cloudflare Browser Rendering if its
+  live view lets a person click and type inside the session; otherwise a hosted browser with a shareable live view
+  (for example Browserbase). The builder checks which one supports human input and quotes the monthly cost to Deepak
+  before any paid plan is turned on.
+- Flow per Ready-to-apply role (company portals only):
+  1. A cloud session opens the job link and fills ordinary fields from the customer's details checklist (Task 16)
+     and uploads the tailored CV and cover letter (Task 18 apply pack). It never types a password or a code and
+     never presses the final Submit.
+  2. Sign-in, account creation, a code, a CAPTCHA or any human check → the session pauses and the role goes to
+     Needs a person with the reason. Deepak (or the team member who took it) gets a phone alert: staff task, email,
+     and a WhatsApp message to the owner's own number (no codes or passwords in it): "Needs you: <customer> –
+     <company>: <reason>. Open: <link>".
+  3. The link opens the Apply queue item on the phone with the live session embedded. The person signs in (password
+     from the vault reveal), enters the code (Task 14 box) or solves the CAPTCHA themselves inside the live view,
+     then taps "Done, continue". Software never solves, skips or outsources a CAPTCHA.
+  4. When the form is complete the session stops on the review page and sends "Ready to submit: <customer> –
+     <company>". The person checks the filled page in the live view and taps "Approve and submit". Only then does
+     the session press Submit, take a screenshot of the confirmation page as proof (Task 18), and mark Applied.
+  5. Sessions time out after 15 minutes idle; nothing is kept but the confirmation screenshot.
+- LinkedIn Easy Apply and Indeed Apply: same live view, but the person does every click; the session only opens
+  the page signed in from the vault.
+- Each customer gets a separate browser context (no shared cookies); sessions are closed and wiped after each role.
+- Checks: session never submits without an "Approve and submit" by a named person (audited); CAPTCHA markers pause
+  the session; WhatsApp/email alerts contain no code or password; one customer's context never opens another's
+  vault entry.
+- Order: after Task 19, before Tasks 7-12 (Task 8 queue view embeds the live session).

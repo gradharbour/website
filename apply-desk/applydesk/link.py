@@ -22,6 +22,8 @@ from . import core
 SCHEMA = "gradharbour.applydesk.push.v2"
 SYNC_LIMIT = 50                  # records per sync call (the platform takes 1 to 50)
 MAX_CV_BYTES = 5 * 1024 * 1024   # the platform's CV size limit
+MAX_DOCX_BYTES = 2 * 1024 * 1024  # the platform's limit for the Word copy of a CV
+DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 REPORT_LIMIT = 8000              # X-ATS-Report: base64url characters the platform takes
 STAGES = ("find", "tailor", "apply", "track")
 KEY = re.compile(r"gha_[A-Za-z0-9_-]{43}")
@@ -134,6 +136,43 @@ def pdf_problem(path, data=None):
     return "" if pdf_complete(data) else "the PDF is not complete"
 
 
+def docx_complete(data):
+    """The platform's own test (server/cvs.mjs hasDocxStructure): a zip (local file header first) whose central
+    directory lists word/document.xml. Nothing is unzipped."""
+    if len(data) < 22 or data[:4] != b"PK\x03\x04":
+        return False
+    end = data.rfind(b"PK\x05\x06", max(0, len(data) - 22 - 65535), len(data) - 18)
+    if end < 0:
+        return False
+    count, size, at = int.from_bytes(data[end + 10:end + 12], "little"), int.from_bytes(data[end + 12:end + 16], "little"), \
+        int.from_bytes(data[end + 16:end + 20], "little")
+    if at + size > end:
+        return False
+    for _ in range(count):
+        if at + 46 > end or data[at:at + 4] != b"PK\x01\x02":
+            return False
+        n = int.from_bytes(data[at + 28:at + 30], "little")
+        nxt = at + 46 + n + int.from_bytes(data[at + 30:at + 32], "little") + int.from_bytes(data[at + 32:at + 34], "little")
+        if nxt > end:
+            return False
+        if data[at + 46:at + 46 + n] == b"word/document.xml":
+            return True
+        at = nxt
+    return False
+
+
+def docx_problem(path, data=None):
+    """Why the platform would refuse this file as the Word copy of a CV ('' when it looks fine): a complete .docx up to 2 MB."""
+    if not path.lower().endswith(".docx"):
+        return "the Word CV is not a .docx file"
+    if os.path.getsize(path) > MAX_DOCX_BYTES:
+        return f"the Word CV is over 2 MB ({os.path.getsize(path)} bytes)"
+    if data is None:
+        with open(path, "rb") as f:
+            data = f.read()
+    return "" if docx_complete(data) else "the Word CV is not a complete .docx"
+
+
 def encode_report(report):
     """The X-ATS-Report header: the report as compact UTF-8 JSON in base64url without padding. ValueError when the
     platform would refuse its length."""
@@ -166,7 +205,7 @@ class Link:
     def __repr__(self):
         return f"Link({self.url!r}, agent={self.agent!r})"
 
-    def _call(self, method, path, body=None, data=None, headers=None, timeout=60):
+    def _call(self, method, path, body=None, data=None, headers=None, timeout=60, raw=False):
         h = {"Authorization": "Bearer " + self._key, "Accept": "application/json", "User-Agent": "GradHarbour-ApplyDesk/2"}
         if body is not None:
             data, h["Content-Type"] = json.dumps(body).encode("utf-8"), "application/json"
@@ -174,7 +213,7 @@ class Link:
         req = urllib.request.Request(self.url + path, data=data, headers=h, method=method)
         try:
             with self._open(req, timeout=timeout) as resp:
-                raw = resp.read()
+                answer = resp.read(MAX_CV_BYTES + 1) if raw else resp.read()
         except urllib.error.HTTPError as e:
             try:
                 text = json.loads(e.read() or b"{}").get("error") or e.reason
@@ -185,8 +224,12 @@ class Link:
             raise LinkError(f"{method} {path}: {e.code} {text}", e.code, str(text)) from None
         except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
             raise LinkError(f"{method} {path}: server not reached ({getattr(e, 'reason', e)})") from None
+        if raw:
+            if len(answer) > MAX_CV_BYTES:
+                raise LinkError(f"{method} {path}: the answer is over 5 MB")
+            return answer
         try:
-            return json.loads(raw or b"{}")
+            return json.loads(answer or b"{}")
         except ValueError:
             raise LinkError(f"{method} {path}: the answer is not JSON") from None
 
@@ -247,6 +290,22 @@ class Link:
             headers["X-ATS-Report"] = encode_report(report)
         return self._call("PUT", "/api/agent/cv", data=data, headers=headers, timeout=120)
 
+    def put_cv_docx(self, cv_id, path, candidate_id, email, sha256):
+        """Attach the Word copy (tailor.py's .docx, same stem as the PDF) to the CV version `cv_id` this agent uploaded.
+        The cloud apply sends it to forms in place of the PDF. ValueError, and no call, when the file is not one the
+        platform takes or no longer has this SHA-256. The same file again answers "duplicate"."""
+        with open(path, "rb") as f:
+            data = f.read()
+        problem = docx_problem(path, data)
+        if problem:
+            raise ValueError(problem)
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise ValueError("the Word CV changed after it was checked (SHA-256 differs)")
+        headers = {"Content-Type": DOCX_TYPE, "X-Candidate-Id": candidate_id, "X-Candidate-Email": email,
+                   "X-Content-SHA256": sha256, "X-Filename": urllib.parse.quote(os.path.basename(path), safe="")}
+        return self._call("POST", "/api/agent/cv/" + urllib.parse.quote(cv_id, safe="") + "/docx", data=data,
+                          headers=headers, timeout=120)
+
 
 def context(lk, candidate_id, email):
     """This person's platform context, after checking the platform answered for the same person (id and email)
@@ -260,6 +319,18 @@ def context(lk, candidate_id, email):
     if p.get("deleting"):
         raise LinkError("this person asked for their data to be deleted: stop all work for them")
     return ctx
+
+
+def cv(lk, candidate_id, email):
+    """The base CV the customer uploaded, as bytes (GET /api/agent/people/:id/cv). Only for a person on the roster with
+    autopilot on; anything else is LinkError 404 'No CV on file.'. Build facts from it in memory or a temp folder; never keep the file."""
+    return lk._call("GET", "/api/agent/people/" + urllib.parse.quote(candidate_id, safe="") + "/cv",
+                    headers={"X-Candidate-Email": email, "Accept": "application/pdf"}, raw=True)
+
+
+def report_run(lk, summary):
+    """Post one run's summary for one customer (POST /api/agent/runs). Returns the run id. Counts and short reasons only."""
+    return str(lk._call("POST", "/api/agent/runs", summary).get("id") or "")
 
 
 def allowed_stages(mode):

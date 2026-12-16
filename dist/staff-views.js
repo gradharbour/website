@@ -30,7 +30,7 @@ export function showViewFor(element) {
 
 function route() {
   if (!ready) return;
-  const id = decodeURIComponent(location.hash.slice(1));
+  const id = decodeURIComponent(location.hash.slice(1)).split('?')[0];
   const target = id ? document.getElementById(id) : null;
   const view = target?.classList.contains('s-view') ? target : target?.closest('.s-view');
   if (view && showView(view)) {

@@ -1,0 +1,358 @@
+// Apply Desk cloud browser (Task 20; Deepak, 13 Dec 2026: "make process where you dont need physical pc to apply and also if you need
+// to apply where you take my approval for captcha or human verification"). A hosted browser session opens a Ready-to-apply role's job
+// link, fills ordinary fields from the details checklist, uploads the tailored CV, and stops. It never types a password or a code into a
+// company portal and never presses the final Submit: a person does, with "Approve and submit", and the approval is audited by name.
+//   POST /api/staff/apply-queue/:matchId/cloud/start     the person holding the role, or an owner, opens a session -> { session }
+//   GET  /api/staff/apply-queue/:matchId/cloud           owner, admin or the holder: the session and its live-view link (not stored) -> { session, liveUrl }
+//   POST /api/staff/apply-queue/:matchId/cloud/continue  "Done, continue": the person finished the step in the live view -> { session }
+//   POST /api/staff/apply-queue/:matchId/cloud/approve   "Approve and submit": holder or owner; only a session on the review page -> { session }
+//   POST /api/staff/apply-queue/:matchId/cloud/close     close and wipe -> { session }
+// A sign-in, new account, one-time code or CAPTCHA anywhere on the page pauses the session: the role moves to Needs a person with the
+// reason, and the owner (or the team member who took it) gets a staff task, an email and a WhatsApp message to the owner's own number.
+// Alerts name the reason only: never a code or a password. Software never solves, skips or outsources a CAPTCHA.
+// LinkedIn Easy Apply and Indeed Apply (route job-board, decided from the job link): the session only opens the page and pauses for a sign-in; the
+// person reveals the customer's own password with the audited vault reveal and signs in inside the live view, then does every click. Each session has its own browser context (no shared cookies); sessions are
+// closed and wiped after each role, after 15 minutes idle while software has it, and after 2 hours idle while a person has it (paused, manual,
+// review; applydeskCloudSweep, on the 5-minute tick); only the confirmation
+// screenshot is kept (file store applydesk-proof/<customer>/<role>). Off until an owner turns on cloudLive in the Apply Desk settings.
+// The browser provider is a small object (env.APPLYDESK_BROWSER; see docs/APPLYDESK-CLOUD.md for the methods): open, look, fill, liveView,
+// submit, close. Without one connected, start answers 503.
+const CLOUD_IDLE_MS = 15 * 60000;
+const CLOUD_HELD_IDLE_MS = 2 * 60 * 60000; // a person working in the live view (sign-in, by hand, review)
+const CLOUD_HELD_STATES = ['paused', 'manual', 'review'];
+const CLOUD_LIVE_STATES = "('opening', 'running', 'paused', 'review', 'manual', 'submitting')";
+const CLOUD_NOT_LIVE = 'Cloud applying is not switched on.';
+const CLOUD_NO_BROWSER = 'The cloud browser is not connected yet.';
+const CLOUD_STILL = 'The page still needs a person. Finish the step in the live view, then tap Done, continue.';
+const CLOUD_METHODS = ['open', 'look', 'fill', 'liveView', 'submit', 'close'];
+const CLOUD_MANUAL_TEXT = 'apply by hand in the live view';
+// What on the page needs a person, from the flags the browser reports and the visible text. Order matters: a CAPTCHA first, then a code,
+// a new account (its form has a password box too), then a sign-in. A wrong guess only pauses a session, which is the safe side.
+const CLOUD_CHECKS = [
+  ['captcha', 'captcha', /captcha|verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|not a robot|unusual traffic|security check/i],
+  ['code', 'code-field', /verification code|security code|one[- ]time (?:code|passcode|password)|enter the (?:6-digit )?code|passcode we sent/i],
+  ['account', null, /create (?:an |your )?account|register (?:an account )?to apply|sign up to apply/i],
+  ['sign-in', 'password-field', /\bsign[- ]?in\b|\blog[- ]?in\b/i],
+];
+function applydeskCloudCheck(page) {
+  const flags = Array.isArray(page?.flags) ? page.flags : [];
+  const text = typeof page?.text === 'string' ? page.text : '';
+  for (const [reason, flag, words] of CLOUD_CHECKS) if ((flag && flags.includes(flag)) || words.test(text)) return reason;
+  return null;
+}
+
+function applydeskBrowser(env) {
+  // A provider set by the checks, else Cloudflare Browser Run when the BROWSER binding is connected (applydesk-browser.mjs).
+  const browser = env.APPLYDESK_BROWSER || applydeskCloudflareBrowser(env);
+  return browser && CLOUD_METHODS.every((name) => typeof browser[name] === 'function') ? browser : null;
+}
+
+const cloudView = (row) => row && ({ id: row.id, matchId: row.match_id, state: row.state, pauseReason: row.pause_reason, route: row.route, approvedBy: row.approved_by,
+  approvedAt: row.approved_at, lastActivityAt: row.last_activity_at, createdAt: row.created_at, closedAt: row.closed_at, closedReason: row.closed_reason });
+const cloudLive = (db, matchId) => stmt(db, `SELECT * FROM applydesk_cloud_sessions WHERE match_id = ? AND state IN ${CLOUD_LIVE_STATES}`, matchId).first();
+const cloudLatest = (db, matchId) => stmt(db, 'SELECT * FROM applydesk_cloud_sessions WHERE match_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', matchId).first();
+const cloudOne = (db, id) => stmt(db, 'SELECT * FROM applydesk_cloud_sessions WHERE id = ?', id).first();
+
+// Moves a session from one state to another only while it is in the state the caller read; false when someone else got there first.
+async function cloudSet(db, id, from, to, at, extra = {}) {
+  const row = await stmt(db, `UPDATE applydesk_cloud_sessions SET state = ?1, pause_reason = ?2, last_activity_at = ?3, updated_at = ?3,
+    closed_at = CASE WHEN ?1 IN ('done', 'closed', 'failed') THEN ?3 ELSE closed_at END, closed_reason = COALESCE(?4, closed_reason), provider_session_id = COALESCE(?5, provider_session_id)
+    WHERE id = ?6 AND state = ?7 RETURNING id`, to, extra.reason ?? null, at, extra.closedReason ?? null, extra.providerSessionId ?? null, id, from).first();
+  return Boolean(row);
+}
+
+async function cloudWho(db, matchId) {
+  return stmt(db, `SELECT COALESCE(NULLIF(p.name, ''), 'A customer') AS customer, m.company FROM matches m LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id WHERE m.id = ?`, matchId).first();
+}
+
+// The phone alert: a staff email to the person who took the role (else the owner) and a WhatsApp message to the owner's own number.
+// kind 'needs' (reason) or 'ready'. The text names the customer, the employer and the reason; never a code, a password or a CV.
+// WhatsApp carries no link in "Ready to submit"; the email does. Failed sends are logged (name only) and never undo the session.
+async function applydeskCloudAlert(env, db, row, kind, reason, at) {
+  const who = await cloudWho(db, row.match_id);
+  if (!who) return;
+  const link = applydeskQueueLink(env, row.match_id);
+  const text = kind === 'ready' ? `Ready to submit: ${who.customer} – ${who.company}`
+    : `Needs you: ${who.customer} – ${who.company}: ${reason === 'manual' ? CLOUD_MANUAL_TEXT : APPLYDESK_REASON_TEXT[reason] || 'a person is needed'}. Open: ${link}`;
+  const queue = await stmt(db, 'SELECT taken_by, taken_at FROM applydesk_queue WHERE match_id = ?', row.match_id).first();
+  const ownerEmail = await applydeskNotifyOwner(db, env);
+  const to = queue && holds(queue) ? queue.taken_by : ownerEmail;
+  try {
+    await applydeskTeamMail(env, to, text.split(' Open:')[0], kind === 'ready' ? text + '\nCheck the filled page in the live view, then tap Approve and submit.\nOpen: ' + link : text, 'applydesk-cloud:' + row.id + ':' + kind + ':' + at);
+  } catch (error) { console.error('Apply Desk cloud email failed:', error?.name || 'Error'); }
+  const number = (await applydeskSettings(db)).ownerWhatsapp;
+  if (!number || !waConnected(env)) return;
+  try {
+    const response = await fetch(WA_GRAPH + env.WHATSAPP_PHONE_NUMBER_ID + '/messages', { method: 'POST', signal: AbortSignal.timeout(10000),
+      headers: { authorization: 'Bearer ' + env.WHATSAPP_TOKEN, 'content-type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: number.slice(1), type: 'text',
+        text: { preview_url: false, body: text } }) });
+    if (!response.ok) console.error('Apply Desk cloud WhatsApp refused:', response.status);
+  } catch (error) { console.error('Apply Desk cloud WhatsApp failed:', error?.name || 'Error'); }
+}
+
+// The session found a human check: pause it, put the role in Needs a person with the reason, alert.
+async function applydeskCloudPause(env, db, row, from, reason, at) {
+  if (!await cloudSet(db, row.id, from, 'paused', at, { reason })) return;
+  const queue = await stmt(db, 'SELECT state FROM applydesk_queue WHERE match_id = ?', row.match_id).first();
+  const safe = reason === 'manual' ? 'unreadable' : reason;
+  if (reason !== 'manual' && queue?.state === 'ready-to-apply') {
+    try { await applydeskMove(db, env, applydeskSystem(), row.match_id, 'needs-person', { reason: safe, note: 'The cloud session paused for a person.' }); }
+    catch (error) { console.error('Apply Desk cloud move failed:', error?.name || 'Error'); }
+  }
+  await applydeskCloudAlert(env, db, row, 'needs', reason, at);
+}
+
+// The ordinary fields from the details checklist (the same ones as the apply pack) and the tailored CV. Never a password or a code.
+async function applydeskCloudInput(db, row) {
+  const [match, version, permission, checklist] = await Promise.all([
+    stmt(db, 'SELECT review_cv_id AS cvId FROM matches WHERE id = ?', row.match_id).first(),
+    stmt(db, `SELECT v.id, v.filename, v.sha256, v.docx_key AS docxKey, v.docx_filename AS docxFilename, v.docx_sha256 AS docxSha256,
+      v.docx_bytes AS docxBytes FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, row.match_id).first(),
+    stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', row.candidate_id).first(),
+    detailsChecklist(db, row.candidate_id),
+  ]);
+  let profile = {};
+  try { profile = JSON.parse(permission?.profile_json || '{}') || {}; } catch { profile = {}; }
+  const text = (value) => (Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' ? Object.values(entry).join(' ') : String(entry))).join(', ') : String(value));
+  const fields = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(profile[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
+    .map((item) => ({ key: item.key, label: item.label, value: text(profile[APPLYDESK_PACK_ANSWERS[item.key]]) }));
+  // Name and email come from the customer's own record: the same ones the team uses on any application.
+  const person = await stmt(db, 'SELECT p.name, c.email FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?', row.candidate_id).first();
+  const name = String(person?.name || profile.name || '').trim().replace(/\s+/g, ' ');
+  if (name) {
+    const parts = name.split(' ');
+    fields.unshift({ key: 'full-name', label: 'Full name', value: name });
+    // One word: it is the first name, and a last-name box stays for the person to fill.
+    fields.unshift({ key: 'first-name', label: 'First name', value: parts[0] });
+    if (parts.length > 1) fields.unshift({ key: 'last-name', label: 'Last name', value: parts.slice(1).join(' ') });
+  }
+  if (person?.email) fields.unshift({ key: 'email', label: 'Email', value: person.email });
+  // Founder rule (15 Dec 2026): forms get the tailored Word CV when it has one the browser can carry, else the PDF as before.
+  const word = version?.docxKey && version.docxBytes <= BROWSER_CV_MAX;
+  const cv = !match?.cvId || !version ? null : word
+    ? { id: version.id, filename: version.docxFilename, sha256: version.docxSha256, contentType: DOCX_TYPE }
+    : { id: version.id, filename: version.filename, sha256: version.sha256 };
+  return { fields, cv, coverLetter: null };
+}
+
+// Runs the session from its current page: stops on a human check (paused), at the review page (review), or hands a job-board page to the person
+// (sign-in pause first, then manual). first: the session was just opened.
+async function applydeskCloudDrive(env, db, browser, row, from, first = false) {
+  const at = now();
+  const sessionId = row.provider_session_id;
+  const stop = (page) => applydeskCloudCheck(page);
+  if (row.route === 'job-board') {
+    const reason = stop(await browser.look(sessionId));
+    if (reason) return applydeskCloudPause(env, db, row, from, reason, at);
+    // A new browser context is never signed in: the first time, the person signs in inside the live view (software never types a password).
+    // After "Done, continue" the page is the person's to work by hand.
+    if (first) return applydeskCloudPause(env, db, row, from, 'sign-in', at);
+    if (await cloudSet(db, row.id, from, 'manual', at, { reason: 'manual' })) await applydeskCloudAlert(env, db, row, 'needs', 'manual', at);
+    return;
+  }
+  let reason = stop(await browser.look(sessionId));
+  if (!reason) {
+    await browser.fill(sessionId, await applydeskCloudInput(db, row));
+    const page = await browser.look(sessionId);
+    reason = stop(page) || (page?.atReview === true ? null : 'unreadable');
+  }
+  if (reason) return applydeskCloudPause(env, db, row, from, reason, now());
+  const readyAt = now();
+  if (await cloudSet(db, row.id, from, 'review', readyAt)) await applydeskCloudAlert(env, db, row, 'ready', null, readyAt);
+}
+
+// May this person act on the role's session: the holder of a live take or an owner (agents and the system never approve).
+async function cloudPerson(env, user, matchId, { admin = false } = {}) {
+  const db = env.DB;
+  const row = await queueRowLive(db, matchId);
+  if (!row) fail(404, 'This role is not in the Apply queue.');
+  if (user.isAgent) fail(403, 'Only a named person can do this.');
+  const holder = row.taken_by === user.email && holds(row);
+  if (!holder && !user.isOwner && !(admin && await operationsRole(env, user) === 'admin')) fail(holder ? 403 : 409, holds(row) ? row.taken_by + ' is working on this role.' : 'Take this role first.');
+  return { row, holder };
+}
+
+async function applydeskCloudStart(env, user, matchId) {
+  const db = env.DB;
+  const found = await queueRowLive(db, matchId);
+  if (!found) fail(404, 'This role is not in the Apply queue.');
+  if (!(await applydeskSettings(db)).cloudLive) fail(409, CLOUD_NOT_LIVE);
+  const browser = applydeskBrowser(env);
+  if (!browser) fail(503, CLOUD_NO_BROWSER);
+  const holder = found.taken_by === user.email && holds(found);
+  if (!user.isOwner && !holder) fail(409, holds(found) ? found.taken_by + ' is working on this role.' : 'Take this role first.');
+  if (found.state !== 'ready-to-apply') fail(409, 'Only a role in Ready to apply can start a cloud session.');
+  await applydeskRequireEligible(db, user, found.candidate_id, { route: found.route });
+  if (!await applydeskPostingChecked(db, matchId)) fail(409, BLOCK_NOT_CHECKED);
+  const match = await stmt(db, 'SELECT url FROM matches WHERE id = ?', matchId).first();
+  const id = crypto.randomUUID();
+  const at = now();
+  // A new browser context for every session, so no cookies are shared with any other customer or role.
+  const contextId = 'gh-' + crypto.randomUUID();
+  const claimed = await batch(db, [stmt(db, `INSERT INTO applydesk_cloud_sessions (id, match_id, candidate_id, route, context_id, state, started_by, last_activity_at, created_at, updated_at)
+    SELECT ?1, ?2, ?3, ?4, ?5, 'opening', ?6, ?7, ?7, ?7 WHERE NOT EXISTS (SELECT 1 FROM applydesk_cloud_sessions WHERE match_id = ?2 AND state IN ${CLOUD_LIVE_STATES})
+    AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?2 AND state = 'ready-to-apply') RETURNING id`, id, matchId, found.candidate_id, found.route ?? null, contextId, user.email, at),
+  auditStaff(db, user, 'Apply Desk started a cloud session', found.candidate_id, at, true)]);
+  if (!claimed[0].results?.length) fail(409, 'A cloud session is already open for this role.');
+  let opened;
+  try { opened = await browser.open({ contextId, url: match.url, idleMs: CLOUD_HELD_IDLE_MS }); }
+  catch (error) {
+    console.error('Apply Desk cloud open failed:', error?.name || 'Error');
+    await cloudSet(db, id, 'opening', 'failed', now(), { closedReason: 'could not open' });
+    fail(502, 'The cloud browser could not open the page. Try again, or apply by hand.');
+  }
+  if (!await cloudSet(db, id, 'opening', 'running', now(), { providerSessionId: String(opened.sessionId) })) {
+    try { await browser.close(String(opened.sessionId)); } catch { /* the provider's own timeout wipes it */ }
+    fail(409, 'This session changed. Reload.');
+  }
+  const row = await cloudOne(db, id);
+  try { await applydeskCloudDrive(env, db, browser, row, 'running', true); }
+  catch (error) {
+    console.error('Apply Desk cloud run failed:', error?.name || 'Error');
+    await applydeskCloudPause(env, db, row, 'running', 'unreadable', now());
+  }
+  return json({ session: cloudView(await cloudOne(db, id)) });
+}
+
+async function applydeskCloudContinue(env, user, matchId) {
+  const db = env.DB;
+  const { row: queue } = await cloudPerson(env, user, matchId);
+  await applydeskRequireEligible(db, user, queue.candidate_id, { route: queue.route });
+  const browser = applydeskBrowser(env);
+  if (!browser) fail(503, CLOUD_NO_BROWSER);
+  const session = await cloudLive(db, matchId);
+  if (!session || session.state !== 'paused') fail(409, 'There is no paused session for this role.');
+  const check = applydeskCloudCheck(await browser.look(session.provider_session_id));
+  if (check) {
+    await stmt(db, 'UPDATE applydesk_cloud_sessions SET last_activity_at = ? WHERE id = ?', now(), session.id).run();
+    fail(409, CLOUD_STILL);
+  }
+  if (!await cloudSet(db, session.id, 'paused', 'running', now())) fail(409, 'This session changed. Reload.');
+  await run(auditStaff(db, user, 'Apply Desk continued a cloud session', queue.candidate_id, now()));
+  const row = await cloudOne(db, session.id);
+  try { await applydeskCloudDrive(env, db, browser, row, 'running'); }
+  catch (error) {
+    console.error('Apply Desk cloud run failed:', error?.name || 'Error');
+    await applydeskCloudPause(env, db, row, 'running', 'unreadable', now());
+  }
+  return json({ session: cloudView(await cloudOne(db, session.id)) });
+}
+
+// "Approve and submit": the only way a cloud session presses Submit. The approval (who, when) is written in the same batch that moves the
+// session to submitting, so a second tap or a second person changes nothing. A failed submit is never retried and never recorded as applied.
+async function applydeskCloudApprove(env, user, matchId) {
+  const db = env.DB;
+  const { row: queue } = await cloudPerson(env, user, matchId);
+  await applydeskRequireEligible(db, user, queue.candidate_id, { route: queue.route });
+  // A review can outlive either switch. Fail closed before touching the provider or recording approval.
+  if (env.GRADHARBOUR_SUBMISSIONS_ENABLED !== 'true') fail(409, 'Employer submissions are disabled. Nothing was sent.');
+  if (!(await applydeskSettings(db)).cloudLive) fail(409, CLOUD_NOT_LIVE);
+  const browser = applydeskBrowser(env);
+  if (!browser) fail(503, CLOUD_NO_BROWSER);
+  const session = await cloudLive(db, matchId);
+  if (!session || session.state !== 'review') fail(409, 'The form is not ready to submit. Finish the steps first.');
+  if (session.route === 'job-board') fail(409, 'LinkedIn and Indeed applications are sent by hand.');
+  if (!['ready-to-apply', 'needs-person'].includes(queue.state)) fail(409, 'This role is no longer open to apply. Nothing was sent.');
+  // The person may have kept working in the live view since the alert: look again, and submit only a clean review page.
+  let page;
+  try { page = await browser.look(session.provider_session_id); } catch { page = null; }
+  const blocked = page ? (applydeskCloudCheck(page) || (page.atReview === true ? null : 'unreadable')) : 'unreadable';
+  if (blocked) {
+    await applydeskCloudPause(env, db, session, 'review', blocked, now());
+    fail(409, CLOUD_STILL);
+  }
+  const at = now();
+  const [moved] = await batch(db, [stmt(db, `UPDATE applydesk_cloud_sessions SET state = 'submitting', approved_by = ?1, approved_at = ?2, last_activity_at = ?2, updated_at = ?2
+    WHERE id = ?3 AND state = 'review' AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?4 AND state IN ('ready-to-apply', 'needs-person')) RETURNING id`, user.email, at, session.id, matchId), auditStaff(db, user, 'Apply Desk approved the final submit', queue.candidate_id, at, true)]);
+  if (!moved.results?.length) fail(409, 'The form is not ready to submit. Finish the steps first.');
+  let shot;
+  try { shot = await browser.submit(session.provider_session_id); }
+  catch (error) {
+    console.error('Apply Desk cloud submit failed:', error?.name || 'Error');
+    await cloudSet(db, session.id, 'submitting', 'failed', now(), { closedReason: 'submit failed' });
+    try { await browser.close(session.provider_session_id); } catch { /* the sweep and the provider's own timeout wipe it */ }
+    const current = await stmt(db, 'SELECT state FROM applydesk_queue WHERE match_id = ?', matchId).first();
+    if (current?.state === 'ready-to-apply') {
+      try { await applydeskMove(db, env, applydeskSystem(), matchId, 'needs-person', { reason: 'unreadable', note: 'The submit did not finish. Check the portal before trying again.' }); }
+      catch (moveError) { console.error('Apply Desk cloud move failed:', moveError?.name || 'Error'); }
+    }
+    fail(409, 'The submit did not finish. Check the portal before trying again.');
+  }
+  const proofType = shot?.contentType === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+  const proofKey = 'applydesk-proof/' + queue.candidate_id + '/' + matchId + '-' + session.id + (proofType === 'image/jpeg' ? '.jpg' : '.png');
+  let proofSaved = false;
+  try { if (shot?.screenshot) { await env.BUCKET.put(proofKey, shot.screenshot, { httpMetadata: { contentType: proofType } }); proofSaved = true; } }
+  catch (error) { console.error('Apply Desk cloud proof not saved:', error?.name || 'Error'); }
+  try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); }
+  const saved = Boolean(shot?.screenshot) && proofSaved;
+  await stmt(db, 'UPDATE applydesk_cloud_sessions SET proof_key = ?, state = ?, closed_at = ?, closed_reason = ?, updated_at = ? WHERE id = ?', saved ? proofKey : null, 'done', now(), 'submitted', now(), session.id).run();
+  try {
+    // Applied needs proof: the saved confirmation screenshot (linked in the note). No screenshot, no Applied: the team records it by hand.
+    if (!saved) throw new Error('no confirmation screenshot');
+    await applydeskMove(db, env, user, matchId, 'applied', { screenSeen: true, note: 'Submitted in the cloud session after approval by ' + user.email + '. Confirmation screenshot: ' + proofKey });
+  } catch (error) {
+    // The portal has the application; the role still needs recording. Say so for the team.
+    console.error('Apply Desk cloud record failed:', error?.name || 'Error', error?.message);
+    await run(auditStaff(db, user, 'Apply Desk submitted in the cloud but could not record Applied', queue.candidate_id, now()));
+  }
+  return json({ session: cloudView(await cloudOne(db, session.id)) });
+}
+
+async function applydeskCloudClose(env, user, matchId) {
+  const db = env.DB;
+  const { row: queue } = await cloudPerson(env, user, matchId, { admin: true });
+  const session = await cloudLive(db, matchId);
+  if (!session) fail(409, 'There is no open session for this role.');
+  if (session.state === 'submitting') fail(409, 'The submit is in progress.');
+  const browser = applydeskBrowser(env);
+  if (browser && session.provider_session_id) { try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); } }
+  await cloudSet(db, session.id, session.state, 'closed', now(), { closedReason: 'closed by ' + user.email });
+  await run(auditStaff(db, user, 'Apply Desk closed a cloud session', queue.candidate_id, now()));
+  return json({ session: cloudView(await cloudOne(db, session.id)) });
+}
+
+async function applydeskCloudView(env, user, matchId) {
+  const db = env.DB;
+  await cloudPerson(env, user, matchId, { admin: true });
+  const live = await cloudLive(db, matchId);
+  if (!live) return json({ session: cloudView(await cloudLatest(db, matchId)), liveUrl: null });
+  let liveUrl = null;
+  const browser = applydeskBrowser(env);
+  if (browser && live.provider_session_id && ['paused', 'review', 'manual', 'running'].includes(live.state)) {
+    try { liveUrl = await browser.liveView(live.provider_session_id); } catch (error) { console.error('Apply Desk live view failed:', error?.name || 'Error'); }
+  }
+  return json({ session: cloudView(live), liveUrl });
+}
+
+// The 5-minute tick: sessions untouched for 15 minutes (2 hours while a person has them) are closed and wiped. Nothing is kept but a confirmation screenshot.
+async function applydeskCloudSweep(env, at = now(), { limit = 2 } = {}) {
+  const db = env.DB;
+  const cutoff = new Date(Date.parse(at) - CLOUD_IDLE_MS).toISOString();
+  const heldCutoff = new Date(Date.parse(at) - CLOUD_HELD_IDLE_MS).toISOString();
+  const held = CLOUD_HELD_STATES.map((name) => "'" + name + "'").join(', ');
+  const idle = await all(stmt(db, `SELECT * FROM applydesk_cloud_sessions WHERE state IN ${CLOUD_LIVE_STATES}
+    AND last_activity_at <= CASE WHEN state IN (${held}) THEN ?2 ELSE ?1 END ORDER BY last_activity_at LIMIT ?3`, cutoff, heldCutoff, limit));
+  const browser = applydeskBrowser(env);
+  for (const session of idle) {
+    const failedSubmit = session.state === 'submitting';
+    if (!await cloudSet(db, session.id, session.state, failedSubmit ? 'failed' : 'closed', at, { closedReason: failedSubmit ? 'submit unfinished' : 'idle' })) continue;
+    if (browser && session.provider_session_id) { try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); } }
+    await run(trackActivity(db, 'system', applydeskSystem(), failedSubmit ? 'Apply Desk: a cloud submit did not finish' : 'Apply Desk closed an idle cloud session', session.match_id, at, { candidateId: session.candidate_id }));
+  }
+}
+
+async function applydeskCloudRoute(request, env, url, user) {
+  const match = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)\/cloud(?:\/(start|continue|approve|close))?$/);
+  if (!match) return null;
+  const matchId = decodePath(match[1]);
+  if (!match[2]) {
+    if (request.method !== 'GET') fail(405, 'Use GET to see the cloud session.');
+    return applydeskCloudView(env, user, matchId);
+  }
+  if (request.method !== 'POST') fail(405, 'Use POST for this cloud session action.');
+  if (match[2] === 'start') return applydeskCloudStart(env, user, matchId);
+  if (match[2] === 'continue') return applydeskCloudContinue(env, user, matchId);
+  if (match[2] === 'approve') return applydeskCloudApprove(env, user, matchId);
+  return applydeskCloudClose(env, user, matchId);
+}

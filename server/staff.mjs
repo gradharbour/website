@@ -36,6 +36,8 @@ function staffNeed(pathname, method) {
   // Operations CRM (crm.mjs): settings and exports are for owners; anyone with tasks sees their own tasks.
   if (/^\/api\/staff\/contact\/[^/]+\/spam$/.test(pathname) || ['/api/staff/crm/person', '/api/staff/crm/templates'].includes(pathname)) return 'bookings';
   if (pathname === '/api/staff/crm/settings') return 'settings';
+  // Launch checklist and company details (launch.mjs): owners only.
+  if (pathname === '/api/staff/launch' || pathname === '/api/staff/company') return 'settings';
   if (pathname === '/api/staff/crm/export') return 'export';
   // Contacts (crm-records.mjs): the owner and admins; removing a person, company or deal is for owners.
   if (/^\/api\/staff\/crm\/(people|companies|deals)\/[^/]+$/.test(pathname) && method === 'DELETE') return 'delete';
@@ -46,10 +48,16 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
   // Apply Desk autopilot Start / Pause (applydesk-autopilot.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/autopilot$/.test(pathname)) return 'ops';
+  // Details checklist (details-checklist.mjs): read it, ask the customer to update, tick the LinkedIn item: 'ops'.
+  if (/^\/api\/staff\/candidates\/[^/]+\/details-checklist(\/(ask|tick))?$/.test(pathname)) return 'ops';
   // Portal accounts vault (applydesk-vault.mjs): list, save and delete are 'ops'; the reveal route is open to any team role and
   // the handler decides (owner, admin, or a live take on the customer).
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts\/[^/]+\/reveal$/.test(pathname)) return 'bookings';
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts(\/[^/]+)?$/.test(pathname)) return 'ops';
+  // Sign-in code for a role (applydesk-autopilot.mjs): any team role may ask; the handler allows only the person who holds the role, or an owner.
+  if (/^\/api\/staff\/apply-queue\/[^/]+\/code$/.test(pathname)) return 'bookings';
+  // Cloud session of a role (applydesk-cloud.mjs): any team role may call; the handler allows only the person who holds the role, or an owner (view and close: or an admin).
+  if (/^\/api\/staff\/apply-queue\/[^/]+\/cloud(\/(start|continue|approve|close))?$/.test(pathname)) return 'bookings';
   // Apply queue (list, take, release, move, decide): 'ops'.
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
   // Apply Desk settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
@@ -427,6 +435,13 @@ async function staffRoute(request, env, url, user) {
   const method = request.method;
   const crmResponse = await crmStaffRoute(request, env, url, user);
   if (crmResponse) return crmResponse;
+  const launchResponse = await launchRoute(request, env, url, user);
+  if (launchResponse) return launchResponse;
+  if (method === 'GET') {
+    if (pathname === '/api/staff/calendar') return json(await opsAppointments(DB, opsDateRange(searchParams, 62), controlledPilot(env), true));
+    if (pathname === '/api/staff/reporting') return opsReport(DB, opsDateRange(searchParams, 90), controlledPilot(env));
+    if (pathname === '/api/staff/employer-inbox') return opsEmployerInbox(DB, searchParams, controlledPilot(env));
+  }
   if (pathname === '/api/staff/workflow' && method === 'GET') return workflowSteps(env, searchParams.has('customer') ? searchParams.get('customer') : null);
   if (pathname === '/api/staff/workflow/customers' && method === 'GET') return workflowCustomers(env);
   if (pathname === '/api/staff/workflow/layout') {
@@ -458,8 +473,12 @@ async function staffRoute(request, env, url, user) {
   if (setupResponse) return setupResponse;
   const autopilotResponse = await applydeskAutopilotRoute(request, env, url, user);
   if (autopilotResponse) return autopilotResponse;
+  const cloudResponse = await applydeskCloudRoute(request, env, url, user);
+  if (cloudResponse) return cloudResponse;
   const vaultResponse = await applydeskVaultRoute(request, env, url, user);
   if (vaultResponse) return vaultResponse;
+  const detailsResponse = await detailsStaffRoute(request, env, url, user);
+  if (detailsResponse) return detailsResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);
   if (whatsappResponse) return whatsappResponse;
   const candidate = pathname.match(/^\/api\/staff\/candidates\/([^/]+)$/);

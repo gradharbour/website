@@ -27,13 +27,16 @@ import re
 import time
 import urllib.parse
 
-from . import core, gate, link
+from . import core, gate, guard, link
 
 KINDS = ("match", "cv", "application", "status", "email", "close", "deliverable")  # push order
 ROW_KINDS = ("match", "cv", "application", "status", "close")  # records about one job (a status.csv row); an email is
 # an emails.csv row about one job; a deliverable is about the client
 STAGE = {"match": "find", "cv": "tailor", "application": "apply", "status": "track", "email": "track", "close": "track",
-         "deliverable": "tailor"}
+         "deliverable": "tailor", "docx": "tailor"}
+# status.csv `synced` marks, in order: the record kinds, and "docx" (the Word copy of the CV, sent right after the PDF:
+# founder rule, 15 Dec 2026, application forms get the tailored .docx). It is not a sync record kind.
+MARKS = ("match", "cv", "docx", "application", "status", "email", "close", "deliverable")
 NEEDS = {"cv": "match", "application": "match", "status": "application", "email": "application",
          "close": "match"}  # sent only after the platform took this
 PLATFORM_STATUS = {"applied": "submitted"}  # Apply Desk's word -> the platform's
@@ -44,6 +47,7 @@ OUTCOMES = ("interview", "offer", "rejected", "withdrawn")
 APPLIED = ("applied",) + OUTCOMES
 WITH_MATCH = ("shortlisted", "tailored", "needs_human") + APPLIED
 ACCEPTED = ("created", "updated", "duplicate")
+NEEDS_PERSON = ("captcha", "sign-in", "account", "code", "unreadable")  # the platform's needsPerson reasons (server/agents.mjs)
 CLIENT_ID = re.compile(r"[a-z0-9][a-z0-9-]{1,40}")
 JOB_ID = re.compile(r"[0-9a-f]{10}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -95,7 +99,7 @@ def marks(row):
 
 def set_mark(row, kind, key):
     m = dict(marks(row), **{kind: key})
-    row["synced"] = ";".join(f"{k}={m[k]}" for k in KINDS if k in m)
+    row["synced"] = ";".join(f"{k}={m[k]}" for k in MARKS if k in m)
 
 
 def _dublin_day(stamp):
@@ -401,6 +405,8 @@ def plan(client_id, profile, rows, ctx, base=None, delivered=None, emails=None):
                 if kind == "match":  # the person reads notes: Apply Desk's fit and flags go in `fit`, for the team
                     rec.update(company=js_cut(r["company"], 160), role=js_cut(r["role"], 160),
                                location=js_cut(r["location"] or "Not stated", 160), fit=fit_record(r))
+                    if r["needs_person"] in NEEDS_PERSON:  # why an agent cannot finish applying; never `route`: the website
+                        rec["needsPerson"] = r["needs_person"]  # decides the job-board route from the link's host
                 elif kind == "application" and past:
                     why = past_problem(r, joined)
                     status = PLATFORM_STATUS.get(r["status"], r["status"])
@@ -432,6 +438,7 @@ def plan(client_id, profile, rows, ctx, base=None, delivered=None, emails=None):
                 skips.append({"job_id": r["job_id"], "kind": kind, "reason": why})
             else:
                 items.append(item)
+    items += _plan_docx(cand, cdir, rows, platform, skips)
     by_id = {r["job_id"]: r for r in rows}
     for e in emails or []:
         r = by_id.get(e["job_id"])
@@ -465,7 +472,35 @@ def plan(client_id, profile, rows, ctx, base=None, delivered=None, emails=None):
     return items, skips
 
 
+def _plan_docx(cand, cdir, rows, platform, skips):
+    """The Word copy (tailor.py's .docx next to the PDF, same stem) of each tailored CV that goes, or went, to the platform
+    and has no application yet. Its mark is keyed on both files, so a new PDF or a new .docx goes again. cvId: the
+    platform's version when it already holds this PDF; a PDF sent in this run gives its id in push()."""
+    items = []
+    for r in rows:
+        if r["status"] != "tailored" or not r["cv_file"].lower().endswith(".pdf") or cv_problem(cdir, r):
+            continue  # no CV goes up for this row, so no Word copy either
+        path = os.path.realpath(os.path.join(cdir, r["cv_file"][:-4] + ".docx"))
+        on_platform = platform.get(core.url_key(r["url"])) or {}
+        if not os.path.isfile(path) or on_platform.get("applicationRecorded") or on_platform.get("closedAt"):
+            continue
+        sha = core.sha256(path)
+        key = record_key(cand, "docx", r["url"], f"|{r['cv_sha256']}|{sha}")
+        if marks(r).get("docx") == key:
+            continue
+        why = link.docx_problem(path)
+        if why:
+            skips.append({"job_id": r["job_id"], "kind": "docx", "reason": why})
+            continue
+        items.append({"job_id": r["job_id"], "kind": "docx", "key": key, "path": path, "url": r["url"], "sha256": sha,
+                      "cvId": on_platform.get("reviewCvId") if on_platform.get("reviewCvSha256") == r["cv_sha256"] else None})
+    return items
+
+
 def _logged(item, cdir):
+    if item["kind"] == "docx":
+        return {"job_id": item["job_id"], "kind": "docx", "key": item["key"], "url": item["url"],
+                "file": os.path.relpath(item["path"], cdir).replace("\\", "/"), "sha256": item["sha256"]}
     if item["kind"] == "cv":
         return {"job_id": item["job_id"], "kind": "cv", "key": item["key"], "url": item["url"],
                 "file": os.path.relpath(item["path"], cdir).replace("\\", "/"), "sha256": item["sha256"],
@@ -479,7 +514,7 @@ def _shown(r):
         scores = "" if r.get("score") is None else f" score {r['score']}" + (
             "" if r.get("scoreBefore") is None else f" (before {r['scoreBefore']})")
         return f"  deliverable {r['service']}: {r['status']}{scores}"
-    extra = f"  {r['file']} ATS {r['atsScore']}" if r["kind"] == "cv" else ""
+    extra = f"  {r['file']} ATS {r['atsScore']}" if r["kind"] == "cv" else f"  {r['file']}" if r["kind"] == "docx" else ""
     if r.get("past"):
         extra = f"  past: sent {r['submittedOn']}, {r['status']}" + (f" on {r['statusOn']}" if r.get("statusOn") else "")
     elif r["kind"] == "email":
@@ -523,6 +558,7 @@ def push(lk, cand, email, items, rows, run, delivered=None):
             else:
                 todo.append(it)
         if kind == "cv":
+            cv_ids = {}
             for it in todo:
                 try:
                     res = lk.put_cv(it["path"], it["key"], cand, email, it["url"], it["sha256"], it["atsScore"], it.get("report"))
@@ -534,6 +570,9 @@ def push(lk, cand, email, items, rows, run, delivered=None):
                         raise
                     res = {"state": "rejected", "status": e.status, "error": e.error}
                 _result(run, by_id[it["job_id"]], it, res, delivered)
+                if res.get("state") in ACCEPTED and res.get("id"):
+                    cv_ids[it["job_id"]] = res["id"]
+            _push_docx(lk, cand, email, [i for i in items if i["kind"] == "docx"], by_id, cv_ids, run)
         elif todo:
             if any(it["record"]["candidateId"] != cand or it["record"]["email"] != email for it in todo):
                 raise Skip("a record names another person")  # plan() builds them from this client only
@@ -545,6 +584,25 @@ def push(lk, cand, email, items, rows, run, delivered=None):
                 raise
             for it, res in zip(todo, results):
                 _result(run, by_id.get(it["job_id"]), it, res, delivered)
+
+
+def _push_docx(lk, cand, email, items, by_id, cv_ids, run):
+    """Each Word copy right after its PDF, to the CV version the PDF went up as (in this run, or one the platform holds)."""
+    for it in items:
+        cv_id = cv_ids.get(it["job_id"]) or it.get("cvId")
+        if not cv_id:
+            run["skips"].append({"job_id": it["job_id"], "kind": "docx", "reason": "waits for its cv"})
+            continue
+        try:
+            res = lk.put_cv_docx(cv_id, it["path"], cand, email, it["sha256"])
+        except ValueError as e:  # the file changed since it was checked
+            run["skips"].append({"job_id": it["job_id"], "kind": "docx", "reason": str(e)})
+            continue
+        except link.LinkError as e:
+            if e.status is None:
+                raise
+            res = {"state": "rejected", "status": e.status, "error": e.error}
+        _result(run, by_id[it["job_id"]], it, res, {})
 
 
 def save_marks(client_id, rows, base=None):
@@ -599,10 +657,21 @@ def client_lock(cdir):
             os.remove(path)
 
 
+def _age(path):
+    """Seconds since this folder or anything directly in it last changed."""
+    try:
+        times = [os.path.getmtime(path)] + [os.path.getmtime(os.path.join(path, n)) for n in os.listdir(path)]
+    except OSError:
+        return 0
+    return time.time() - max(times)
+
+
 def same_person(client_id, cand, email, base=None):
     """Other client folders that name the same platform person (candidate id or email)."""
     out = []
     for other in core.list_clients(base):
+        if other != client_id and other.startswith(core.WORKER_PREFIX) and _age(core.client_dir(other, base)) > core.STALE_SECONDS:
+            continue  # a worker folder a dead run left behind: autopilot.py sweep deletes it; it names nobody now
         try:
             p = core.read_profile(other, base) if other != client_id else {}
         except (OSError, ValueError):
@@ -664,6 +733,9 @@ def _sync(lk, client_id, base, dry_run, run, out):
                 run["skips"].append({"job_id": it["job_id"], "kind": it["kind"],
                                      "reason": "the person has no live paid service: new work waits until the team gives "
                                                "or renews one (Operations > the customer > Services)"})
+        problems = guard.item_problems(cdir, cand, items)
+        if problems:  # a cloud folder (it has a .candidate file): nothing leaves it for another customer, or from outside it
+            raise Skip("guard: " + "; ".join(problems[:3]))
         run["records"] = [_logged(it, cdir) for it in items]
         if dry_run:
             out(f"{client_id} (dry run, service {mode}): would send {len(items)} records")

@@ -42,7 +42,7 @@ set-up and the routine on an agent computer.
 | Employer email | a row in `clients/<client>/emails.csv` (see Records), then `python push/sync.py <client>` |
 | LinkedIn | `python linkedin.py start\|deliver <client>`, then `python push/sync.py <client>` (steps: `CLAUDE.md`) |
 
-All clients at once: `python push/sync.py --all`. See first, send nothing: add `--dry-run`. Mondays: sync first, then
+A client folder outside `clients/` (the cloud run's temp folder): `python push/sync.py --base <parent folder> <folder name>`; `apply.py` takes the same `--base`. All clients at once: `python push/sync.py --all`. See first, send nothing: add `--dry-run`. Mondays: sync first, then
 `python weekly.py` (it counts approvals only when they are under an hour old).
 
 ## What sync does
@@ -69,7 +69,7 @@ All clients at once: `python push/sync.py --all`. See first, send nothing: add `
 - Saves `clients/<client>/approvals.json` from the platform and logs the run in `clients/<client>/sync/<UTC time>.json`.
 
 It refuses to send: a CV that is not the scored PDF in `clients/<client>/jobs/<job_id>/` (SHA-256 must equal
-status.csv and audit.json, ATS Hound 80+ (any score from 0 to 100 for a past application's CV, which records what
+status.csv and audit.json, ATS Hound 85+ (any score from 0 to 100 for a past application's CV, which records what
 was sent), a complete PDF up to 5 MB); a CV the platform already has (a second upload
 would send the job back to the client for approval); a CV for a job the platform says is closed; a deliverable file
 the platform would refuse (the report gives the reason); records for a client folder whose person another folder also
@@ -91,6 +91,13 @@ platform's limits before it sends it; lengths count as the platform counts them 
   `missing` (the advert's skill keywords the CV lacks: technical first, then abilities, the most used in the advert
   first, no repeats ignoring case, each up to 80 characters, at most 20). The client sees the score and the missing
   keywords; the breakdown is for the team.
+- **Word CV** (`POST /api/agent/cv/<cv id>/docx`): founder rule (15 Dec 2026), application forms get the tailored
+  Word CV, not the PDF. Right after a CV's PDF goes up (or for a PDF the platform already holds), sync sends the
+  `.docx` that `tailor.py build` wrote next to it (same stem) to that CV version, with its SHA-256. It must be a
+  complete .docx of up to 2 MB. status.csv `synced` gets `docx=<key>` (keyed on both files' SHA-256), so the same
+  pair is never sent again; a new PDF or a new .docx goes again. Nothing goes for a job whose application is
+  recorded or that the platform closed. A Word file the platform would refuse is held back (the PDF still goes);
+  with no .docx the cloud apply uses the PDF.
 - **Application**: the approved CV's SHA-256, the day it went in (Dublin time), the confirmation, an https evidence
   link, the follow-up day and `coverLetter` (true when a cover letter went with it; the team only).
 - **Past application** (`kind: "application"` with `past: true`; contract data rule 9): for a job the person applied

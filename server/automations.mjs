@@ -397,10 +397,18 @@ async function automationTask(env, rule, event, at) {
   return { ok: true, note: 'Task created' + (event.test ? ' for the owner (test mode)' : '') };
 }
 
+// At most this many automation emails a UTC day: the Resend free plan sends 100 a day, and sign-in codes and customer mail
+// need the rest. Counted from today's sent runs (their note is written only by automationEmail below).
+const AUTOMATION_EMAILS_PER_DAY = 50;
+
 // Email goes to team members only (staff list checked again now), through Resend, from noreply@ the site's domain.
 async function automationEmail(env, rule, event) {
   const key = typeof env.GRADHARBOUR_RESEND_KEY === 'string' && ACCOUNT_EMAIL_RESEND_KEY.test(env.GRADHARBOUR_RESEND_KEY) ? env.GRADHARBOUR_RESEND_KEY : null;
   if (!key) return { ok: false, final: true, note: 'Email needs Resend' };
+  const dayStart = new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z';
+  const today = await stmt(env.DB, `SELECT COUNT(*) AS n FROM automation_runs WHERE status = 'ok' AND done_at >= ?1
+    AND note LIKE 'Email sent to %'`, dayStart).first();
+  if ((today?.n || 0) >= AUTOMATION_EMAILS_PER_DAY) return { ok: false, final: true, note: 'Daily limit of ' + AUTOMATION_EMAILS_PER_DAY + ' automation emails reached' };
   const team = new Set((await crmTeam(env)).map((person) => person.email));
   const to = event.test ? ownerEmails(env).slice(0, 1) : rule.config.to.filter((email) => team.has(email));
   if (!to.length) return { ok: false, final: true, note: 'No team member to email' };
@@ -514,6 +522,12 @@ async function automationTick(env) {
     if (resealRoom >= 2) {
       try { await applydeskVaultReseal(meter.env, { limit: Math.min(3, resealRoom - 1) }); } catch (error) { console.error('Portal vault re-seal failed:', error?.name || 'Error'); }
     }
+  }
+  // Apply Desk health and digests, from the calls left (each step is one query when it has nothing to do).
+  for (const [name, need, step] of [['watchdog', 3, () => applydeskWatchdog(meter.env, at)], ['mailbox health', 3, () => applydeskMailboxHealth(meter.env, at, { limit: 1 })],
+    ['needs digest', 3, () => applydeskNeedsDigest(meter.env, at)], ['weekly digest', 3, () => applydeskWeeklyDigests(meter.env, at, { limit: 1 })], ['cloud sessions', 3, () => applydeskCloudSweep(meter.env, at, { limit: 2 })]]) {
+    if (mailCap - meter.used < need) { console.error('Apply Desk ' + name + ' skipped: no room left in this tick (' + meter.used + ' calls used)'); continue; }
+    try { await step(); } catch (error) { console.error('Apply Desk ' + name + ' failed:', error?.name || 'Error'); }
   }
   await automationRunDue(meter.env, at, meter);
   const day = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)

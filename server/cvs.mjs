@@ -20,6 +20,52 @@ function cvKey(id) {
   return 'candidate-cvs/' + id;
 }
 
+// The Word (.docx) copy of a tailored CV, kept apart from its PDF (founder rule, 15 Dec 2026: forms get the Word CV).
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const MAX_CV_DOCX_BYTES = 2 * 1024 * 1024;
+
+function cvDocxKey(id) {
+  return 'candidate-cv-docx/' + id;
+}
+
+// The file store key of the CV a form gets: the Word copy when the cloud input names it, else the PDF.
+function cvFileKey(cv) {
+  return cv.contentType === DOCX_TYPE ? cvDocxKey(cv.id) : cvKey(cv.id);
+}
+
+// A cheap .docx check without unzipping: a zip (local file header first) whose central directory lists word/document.xml.
+function hasDocxStructure(data) {
+  if (data.length < 22 || data[0] !== 0x50 || data[1] !== 0x4b || data[2] !== 3 || data[3] !== 4) return false;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let end = -1;
+  for (let at = data.length - 22; at >= Math.max(0, data.length - 22 - 65535); at -= 1) {
+    if (view.getUint32(at, true) === 0x06054b50) { end = at; break; }
+  }
+  if (end < 0) return false;
+  const count = view.getUint16(end + 10, true);
+  const size = view.getUint32(end + 12, true);
+  let at = view.getUint32(end + 16, true);
+  if (at + size > end) return false;
+  const want = 'word/document.xml';
+  for (let i = 0; i < count && at + 46 <= end; i += 1) {
+    if (view.getUint32(at, true) !== 0x02014b50) return false;
+    const nameLength = view.getUint16(at + 28, true);
+    const next = at + 46 + nameLength + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+    if (next > end) return false;
+    if (nameLength === want.length && String.fromCharCode(...data.subarray(at + 46, at + 46 + nameLength)) === want) return true;
+    at = next;
+  }
+  return false;
+}
+
+function cvDocxName(request) {
+  let name = request.headers.get('X-Filename') || 'cv.docx';
+  try { name = decodeURIComponent(name); } catch { fail(422, 'The CV filename is invalid.'); }
+  name = name.split(/[/\\]/).at(-1).replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  const base = [...name.replace(/\.docx$/i, '')].slice(0, 112).join('').trim();
+  return (base || 'cv') + '.docx';
+}
+
 async function flushCvCleanup(env, candidateId = null) {
   if (!env.BUCKET) fail(503, 'CV storage is temporarily unavailable.');
   const pending = await all(stmt(env.DB, `SELECT q.id FROM cv_cleanup q
@@ -219,6 +265,32 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
     fail(409, 'The job match changed before this CV could be attached. Refresh the shortlist.');
   }
   return json({ cv }, 201);
+}
+
+// Attaches the Word copy of a tailored CV version (the caller checked who may). The same file again is a duplicate; a
+// different file, or any file once the job's application is recorded (the CV is locked), is refused.
+async function saveTailoredCvDocx(request, env, user, versionId, sha256) {
+  const db = env.DB;
+  if (contentType(request) !== DOCX_TYPE) fail(415, 'Upload a Word (.docx) CV.');
+  if (!env.BUCKET) fail(503, 'CV storage is temporarily unavailable.');
+  const data = await readBody(request, MAX_CV_DOCX_BYTES);
+  if (!hasDocxStructure(data)) fail(422, 'Choose a complete Word (.docx) CV.');
+  if (await serviceHex(data) !== sha256) fail(422, 'The Word file does not match the SHA-256 that was sent with it.');
+  const version = await stmt(db, `SELECT v.docx_sha256 AS docxSha256, v.docx_filename AS docxFilename,
+      EXISTS (SELECT 1 FROM applications a WHERE a.match_id = v.match_id) AS locked FROM application_cv_versions v WHERE v.id = ?`, versionId).first();
+  if (!version) fail(404, 'This CV was not found.');
+  if (version.docxSha256 === sha256) return json({ state: 'duplicate', id: versionId, sha256, filename: version.docxFilename });
+  if (version.docxSha256) fail(409, 'This CV already has a different Word copy. Upload a new tailored CV instead.');
+  if (version.locked) fail(409, 'The submitted CV is already locked.');
+  const filename = cvDocxName(request);
+  const key = cvDocxKey(versionId);
+  await env.BUCKET.put(key, data, { httpMetadata: { contentType: DOCX_TYPE } });
+  const saved = await stmt(db, `UPDATE application_cv_versions SET docx_key = ?, docx_filename = ?, docx_bytes = ?, docx_sha256 = ?
+      WHERE id = ? AND docx_sha256 IS NULL AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = application_cv_versions.match_id)
+      RETURNING id`, key, filename, data.byteLength, sha256, versionId).first();
+  if (!saved) fail(409, 'The CV changed before its Word copy could be attached. Try again.');
+  await run(auditStaff(db, user, 'Tailored Word CV added', versionId, now(), true));
+  return json({ state: 'created', id: versionId, sha256, filename }, 201);
 }
 
 async function downloadCv(env, candidateId, id) {

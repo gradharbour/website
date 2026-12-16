@@ -638,3 +638,29 @@ body.staff-page .cv-view-dialog::backdrop { background: rgb(0 0 0 / 55%); }
 body.staff-page .cv-view-bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--d-line); background: var(--surface); }
 body.staff-page .cv-view-bar .cv-view-name { flex: 1 1 200px; }
 body.staff-page .cv-view-pages.is-large { max-height: none; margin: 14px; border: 0; }
+
+/* Apply Desk switch on a customer card and in the customer file */
+body.staff-page .cd-auto { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--d-line); min-width: 0; }
+body.staff-page .cd-auto-why, body.staff-page .cd-auto-note { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; color: var(--d-muted, inherit); }
+body.staff-page .cd-auto-note[data-error] { color: var(--d-bad, #b3261e); }
+body.staff-page .cd-auto-note:empty { display: none; }
+body.staff-page .cd-auto-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; min-width: 0; }
+body.staff-page .cd-auto-form.is-stack { flex-direction: column; align-items: stretch; }
+body.staff-page .cd-auto-form label { display: grid; gap: 4px; min-width: 0; }
+body.staff-page .cd-auto-form input, body.staff-page .cd-auto-form select, body.staff-page .cd-auto-form textarea { max-width: 100%; box-sizing: border-box; }
+body.staff-page .cd-auto button[disabled] { opacity: .6; cursor: not-allowed; }
+
+/* Apply queue view */
+body.staff-page .s-count.is-red { background: var(--d-bad); color: var(--d-bad-soft); }
+body.staff-page .aq-chips { flex-wrap: wrap; margin: 12px 0; }
+body.staff-page .aq-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+body.staff-page .aq-row { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line, rgba(127,127,127,.3)); border-radius: 12px; }
+body.staff-page .aq-row.is-focus { outline: 2px solid var(--action); }
+body.staff-page .aq-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+body.staff-page .aq-role, body.staff-page .aq-row p { margin: 0; }
+body.staff-page .aq-form { display: grid; gap: 8px; max-width: 420px; }
+body.staff-page .aq-form label { display: grid; gap: 4px; }
+body.staff-page .aq-cloud { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line, rgba(127,127,127,.3)); }
+body.staff-page .aq-cloud .button { min-height: 44px; }
+body.staff-page .aq-cloud-state { flex-basis: 100%; }
+body.staff-page .aq-check { display: flex !important; align-items: center; gap: 6px; }

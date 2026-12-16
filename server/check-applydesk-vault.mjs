@@ -5,6 +5,7 @@ import worker from '../dist/server/index.js';
 
 // Apply Desk portal accounts vault (Task 13): encrypted per-customer portal passwords. Synthetic people only; the key is generated here.
 const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
@@ -166,10 +167,16 @@ const li = boards.find((x) => x.host === 'linkedin.com');
 const ind = boards.find((x) => x.host === 'indeed.com');
 const noMailbox = customer('c-board', { mailbox: false, name: 'Board Only' });
 await save(noMailbox, { host: 'linkedin.com', loginEmail: 'board@mail.example', password: PW });
+// Final review C1: a LinkedIn or Indeed password opens only with the customer's account-access consent.
+assert.match(msg(await reveal(a, li.id, owner, 409)), /LinkedIn|Indeed|account/i);
+await reveal(a, ind.id, owner, 409);
+sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('account-access:c-a', 'granted', ?)").run(new Date().toISOString());
 await reveal(a, li.id, owner);
 await reveal(a, ind.id, owner);
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Signed in to LinkedIn for Riya Test'").get().n, 1);
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Signed in to Indeed for Riya Test'").get().n, 1);
+// Final review I4: the audit text names the site only, never the customer's name or email.
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'LinkedIn password viewed'").get().n, 1);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Indeed password viewed'").get().n, 1);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE '%Riya%' OR action LIKE '%@%'").get().n, 0);
 
 // Eligibility: a paused / ended customer is refused with the reason; an owner can still delete.
 sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'c-a'").run();

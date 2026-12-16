@@ -39,7 +39,7 @@ Tools reused from it and from the `strong-resume` skill live in `applydesk/vendo
    - Never put permission, visa, stamp, nationality, date of birth or a photo on the CV (they go in form answers only).
    - `python tailor.py build <client> <job_id>` renders DOCX (+PDF with LibreOffice), runs the humanise check,
      `resume_audit.py` against the JD with `record.md` as the official record, and ATS Hound. Fix and rebuild until it
-     prints PASS (85+, no red flags, ATS Hound 80+). Never raise the ATS score with a fact, keyword or degree token
+     prints PASS (85+, no red flags, ATS Hound 85+). Never raise the ATS score with a fact, keyword or degree token
      that is not in `record.md`: build fails on JD skill terms the record does not prove, and on BSc / BA unless
      `record.md` has exactly that degree. After 3 failing builds the role becomes `needs_human`: stop and tell the
      team member.

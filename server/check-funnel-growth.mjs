@@ -6,6 +6,7 @@ import worker from '../dist/server/index.js';
 
 // Synthetic checks for the funnel upgrades: step counts, CV check leads, quiz recovery, founder funnel and public page rules.
 const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));

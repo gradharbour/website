@@ -7,6 +7,7 @@ import worker from '../dist/server/index.js';
 // no objects ("xref 0 0") and points back with /Prev and /XRefStm to the full table; the upload check used to refuse
 // every such file. Broken files stay refused. All PDFs here are synthetic, built byte by byte with their real offsets.
 const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));

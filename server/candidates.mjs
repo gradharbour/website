@@ -63,9 +63,8 @@ async function decideMatch(request, db, user, matchId, retired) {
   }
   if (decision !== 'approved' && decision !== 'declined') fail(422, 'Choose approve or decline.');
   const versionId = field(data.cvVersionId, 'CV version', 36);
-  // One decider: when the team decides roles for this customer (Apply Desk standing OK), the customer's own decision is refused.
-  // Only while the team's OK is recorded, the customer confirmed it and the wording is live (applydesk-autopilot.mjs).
-  if (await candidateTeamDecides(db, user.id) && await stmt(db, `SELECT 1 FROM matches WHERE id = ? AND candidate_id = ? AND decision = 'pending'`, matchId, user.id).first()) fail(409, 'Our team is deciding on roles for you.');
+  // The team decides every role (Apply Desk > Ready to decide); the customer's own approve or decline is refused. Withdrawing an approval stays.
+  fail(409, 'Our team decides on roles for you.');
   return json({ match: (await applyMatchDecision(db, user.id, matchId, decision, versionId, 'customer')).match });
 }
 
@@ -171,6 +170,7 @@ async function weeklyReport(db, candidateId, params) {
 async function saveSupport(request, db, user, env = null) {
   const data = await readJson(request);
   const message = field(data.message, 'Message', 2000, true);
+  if (applydeskLooksLikeCode(message)) fail(422, APPLYDESK_NO_CODES_IN_MESSAGES);
   const id=crypto.randomUUID();
   const at=now();
   const reply=await jobRoutineSupport(db,user.id,message);

@@ -10,6 +10,7 @@ import worker from '../dist/server/index.js';
 // the same data, and an edit on either side shows on the other. The customer gets an email for the account and for
 // every on, pause or withdraw, with a way to undo it. Synthetic people only.
 const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));

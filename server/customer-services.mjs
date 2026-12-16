@@ -313,6 +313,7 @@ async function founderProgress(db, team = new Set()) {
     LEFT JOIN application_permissions ap ON ap.candidate_id = c.id LEFT JOIN candidate_links l ON l.candidate_id = c.id
     ORDER BY c.created_at DESC LIMIT 200`, weekStart, now()));
   const access = await liveAccessByCustomer(db, today);
+  const autopilot = await autopilotStatesFor(db, customers.map((row) => ({ id: row.id, services: access.get(row.id) || [] })));
   const rows = customers.map(({ linkedinSaved, linkedinSavedAt, linkedinGiven, ...row }) => {
     row.linkedin = linkedinSavedAt ? linkedinSaved || null : linkedinOrNull(linkedinGiven);
     row.services = access.get(row.id) || [];
@@ -321,7 +322,7 @@ async function founderProgress(db, team = new Set()) {
     if (row.weeklyGoal && row.appliedThisWeek < row.weeklyGoal) behind.push('Below weekly goal (' + row.appliedThisWeek + ' of ' + row.weeklyGoal + ')');
     if (row.pendingReview) behind.push(row.pendingReview + ' job' + (row.pendingReview === 1 ? '' : 's') + ' waiting for the customer');
     if (daysLeft !== null && daysLeft <= 60) behind.push('Permission ends in ' + daysLeft + ' days (self-declared)');
-    return { ...row, daysLeft, behind, team: team.has(row.email) };
+    return { ...row, daysLeft, behind, team: team.has(row.email), autopilotState: autopilot.get(row.id) };
   });
   const dayStart = dublinToUtc(today, 0, 0).toISOString();
   const dayEnd = dublinToUtc(today, 23, 59).toISOString();
