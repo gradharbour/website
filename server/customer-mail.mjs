@@ -1,4 +1,4 @@
-// Customer email drafts that wait for a team member's approval (audit items 32-36, migration 0038).
+// Customer email drafts that wait for a team member's approval (audit items 32-36, migration 0039).
 // A new automated customer email may not go out on its own: each one is made here as a draft, and nothing is sent until a
 // team member reads it and presses Send in Operations > Messages > Emails to approve. Drafts are made on the 5-minute
 // automations tick, only for events of the last 2 days, so switching a source on later never floods the list.

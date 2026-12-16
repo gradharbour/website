@@ -97,17 +97,18 @@ let pageText = 'Apply for Analyst. Name, phone, CV upload.';
 let atReview = true;
 let submitFails = false;
 let noScreenshot = false;
+let unconfirmed = false; // audit item 43: the browser saw no confirmation after Submit
 const contexts = new Map();
 const browser = {
   async open({ contextId, url, idleMs }) { const id = 'ps-' + crypto.randomUUID().slice(0, 8); contexts.set(id, { contextId, cookies: contextId }); log.push({ op: 'open', contextId, url, idleMs, id }); return { sessionId: id }; },
   async look(sessionId) { log.push({ op: 'look', sessionId }); return { text: pageText, flags: pageFlags, atReview }; },
   async fill(sessionId, input) { log.push({ op: 'fill', sessionId, input }); return {}; },
   async liveView(sessionId) { log.push({ op: 'live', sessionId }); return 'https://live.browser.example/view/' + sessionId; },
-  async submit(sessionId) { log.push({ op: 'submit', sessionId }); if (submitFails) throw new Error('portal down'); return { screenshot: noScreenshot ? null : new Uint8Array([137, 80, 78, 71]) }; },
+  async submit(sessionId) { log.push({ op: 'submit', sessionId }); if (submitFails) throw new Error('portal down'); return { screenshot: noScreenshot ? null : new Uint8Array([137, 80, 78, 71]), confirmed: !unconfirmed }; },
   async close(sessionId) { log.push({ op: 'close', sessionId }); contexts.delete(sessionId); },
 };
 const ops = (name) => log.filter((entry) => entry.op === name);
-const reset = () => { log.length = 0; emails.length = 0; whatsapps.length = 0; pageFlags = []; pageText = 'Apply for Analyst. Name, phone, CV upload.'; atReview = true; submitFails = false; noScreenshot = false; };
+const reset = () => { log.length = 0; emails.length = 0; whatsapps.length = 0; pageFlags = []; pageText = 'Apply for Analyst. Name, phone, CV upload.'; atReview = true; submitFails = false; noScreenshot = false; unconfirmed = false; };
 
 customer('c-a', 'Riya Test');
 customer('c-b', 'Sam Other');
@@ -258,6 +259,31 @@ assert.equal(ops('submit').length, 1);
 assert.notEqual(queue('m20').state, 'applied');
 assert.equal(session('m20').state, 'failed');
 assert.equal(queue('m20').state, 'needs-person');
+// Audit item 43: Submit pressed but no confirmation seen (validation errors, same form): never Applied; the screenshot is kept for the team.
+role('m21', 'c-a', 'Gamma Two', 'https://jobs.gamma2.example/apply');
+reset(); await start('m21'); unconfirmed = true;
+assert.equal(msg(await approve('m21', owner, 409)), 'Submit was pressed but no confirmation was seen. Check the portal before trying again.');
+assert.equal(ops('submit').length, 1, 'pressed once, never retried');
+assert.equal(session('m21').state, 'failed');
+assert.equal(session('m21').closed_reason, 'submit unconfirmed');
+assert.match(session('m21').proof_key, /^applydesk-proof\/c-a\/m21-.+-unconfirmed\.png$/);
+assert.ok(stored.has(session('m21').proof_key), 'the screenshot of what the page showed is kept');
+assert.equal(queue('m21').state, 'needs-person');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applications WHERE match_id = 'm21'").get().n, 0, 'no application is recorded');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk submit not confirmed'").get().n, 1);
+await approve('m21', owner, 409);
+assert.equal(ops('submit').length, 1, 'a failed session is not approvable again');
+stored.delete(session('m21').proof_key);
+// Audit item 42: the tailored CV's cover letter goes to the browser with the fill.
+role('m22', 'c-a', 'Kappa', 'https://jobs.kappa.example/apply');
+sql.prepare("UPDATE application_cv_versions SET cover_letter_text = 'Dear team, I would like to apply for the Analyst role.' WHERE id = 'v-m22'").run();
+reset(); await start('m22');
+assert.equal(ops('fill')[0].input.coverLetter, 'Dear team, I would like to apply for the Analyst role.');
+await call('/api/staff/apply-queue/m22/cloud/close', { method: 'POST', headers: owner, data: {} });
+role('m23', 'c-a', 'Kappa Two', 'https://jobs.kappa2.example/apply');
+reset(); await start('m23');
+assert.equal(ops('fill')[0].input.coverLetter, null, 'no cover letter: none sent');
+await call('/api/staff/apply-queue/m23/cloud/close', { method: 'POST', headers: owner, data: {} });
 
 // Job boards (final review C1, C2): the route comes from the role's link, not from a stored value. The session pauses for sign-in; the
 // person signs in inside the live view (the vault reveal is theirs); software never signs in and never touches the vault.
@@ -418,5 +444,31 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'c-d'"
 assert.ok(!stored.has(proof60), 'the proof screenshot is deleted with the customer');
 assert.ok(!stored.has('candidate-cv-docx/v-m60'), 'the Word CV is deleted with the customer');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE '%c-d@example.com%' OR action LIKE '%Dee Gone%' OR details LIKE '%c-d@example.com%'").get().n, 0, 'no customer name or email is left in the audit text');
+
+
+// Audit item 87: browser minutes are counted per day. No session starts with less than 3 minutes left; the 5-minute tick closes
+// open sessions (never a submit in progress) once less than 1 minute is left, and their ready roles wait in Needs a person.
+role('m70', 'c-a', 'Rho', 'https://jobs.rho.example/apply');
+env.APPLYDESK_BROWSER_MINUTES = '2';
+reset();
+assert.equal(msg(await start('m70', owner, 409)), "Today's cloud browser minutes are nearly used up. Apply by hand in a normal browser, or start the session tomorrow.");
+assert.equal(ops('open').length, 0, 'no browser opened');
+env.APPLYDESK_BROWSER_MINUTES = '600';
+await start('m70');
+assert.equal(session('m70').state, 'review');
+const openBefore = sql.prepare("SELECT COUNT(*) AS n FROM applydesk_cloud_sessions WHERE state IN ('running', 'paused', 'manual', 'review')").get().n;
+assert.ok(openBefore >= 2, 'several sessions are open');
+sql.prepare("UPDATE applydesk_cloud_sessions SET last_activity_at = ? WHERE state IN ('running', 'paused', 'manual', 'review')").run(new Date().toISOString());
+await tick();
+assert.equal(session('m70').state, 'review', 'with minutes left the tick leaves sessions alone');
+env.APPLYDESK_BROWSER_MINUTES = '1';
+await tick();
+for (let i = 0; i < 12 && session('m70').state !== 'closed'; i += 1) await tick(); // a few sessions a tick (tick budget)
+assert.equal(session('m70').state, 'closed');
+assert.equal(session('m70').closed_reason, 'minutes cap');
+assert.equal(queue('m70').state, 'needs-person', 'the ready role waits for a person');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_cloud_sessions WHERE state IN ('running', 'paused', 'manual', 'review')").get().n, 0, 'every open session is closed');
+assert.ok(!contexts.has(session('m70').provider_session_id), 'and wiped');
+delete env.APPLYDESK_BROWSER_MINUTES;
 
 console.log('apply desk cloud checks passed');

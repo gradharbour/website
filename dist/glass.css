@@ -173,7 +173,6 @@ html body.customer-page.dash :is(.button, button):active { transform: scale(.98)
 /* ---------- Header: a frosted bar; brand mark and avatar ---------- */
 html body.customer-page.dash .c-top { border: 0; box-shadow: none; }
 html body.customer-page.dash .c-top.is-scrolled { box-shadow: 0 .5px 0 var(--line) !important; }
-html body.customer-page.dash .wordmark img { filter: hue-rotate(62deg) saturate(1.25); }
 :root body.customer-page.dash .c-avatar, :root[data-theme] body.customer-page.dash .c-user .c-avatar {
   background: linear-gradient(180deg, #a5a5aa, #8e8e93); color: #fff;
 }
@@ -206,6 +205,18 @@ html body.customer-page.dash .c-tabs > a[aria-current] { color: var(--c-pill-ink
 html body.customer-page.dash .c-tabs a { transition: background-color .22s cubic-bezier(.2, .75, .25, 1), color .22s; }
 html body.customer-page.dash :is(.c-range, .c-seg) { border: 0; background: var(--g-fill); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 html body.customer-page.dash .c-range-btn[aria-pressed="true"] { background: var(--g-selected); color: var(--g-selected-ink); box-shadow: 0 3px 8px rgb(0 0 0 / .12); }
+/* Staff switches (Pipeline, Customers, Workflow) use the same segmented control as the dashboard's Week / Month / So far. */
+html body.customer-page.dash.staff-page :is(.crm-seg, .cd-seg, .wf-switch) { gap: 2px; padding: 3px; border: 0; border-radius: 999px; background: var(--g-fill); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html body.customer-page.dash.staff-page :is(.crm-seg, .cd-seg, .wf-switch) button { border-radius: 999px; background: transparent; color: var(--g-ink-2, var(--d-ink-2)); box-shadow: none; }
+html body.customer-page.dash.staff-page :is(.crm-seg, .cd-seg, .wf-switch) button[aria-pressed="true"] { background: var(--g-selected); color: var(--g-selected-ink); box-shadow: 0 3px 8px rgb(0 0 0 / .12); }
+@media (hover: hover) and (pointer: fine) {
+  html body.customer-page.dash.staff-page :is(.crm-seg, .cd-seg, .wf-switch) button:not([aria-pressed="true"]):hover { background: transparent; color: var(--g-selected-ink); }
+}
+html body.customer-page.dash.staff-page .cd-seg { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+/* Stat tiles on Operations: results and work waiting sit side by side only when both fit, so no label or number wraps. */
+@media (min-width: 1180px) { html body.customer-page.dash.staff-page .s-band { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 1680px) { html body.customer-page.dash.staff-page .s-band { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } }
+html body.customer-page.dash.staff-page .s-band .d-kpi :is(dt, .d-num, .d-base, .d-split span) { white-space: nowrap; overflow-wrap: normal; }
 
 /* ---------- Side menu (Operations): an iPad-style sidebar ---------- */
 html body.customer-page.dash.staff-page .s-side { background: transparent; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }

@@ -209,7 +209,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM matches WHERE candidate_id =
 const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 >>\nstartxref\n29\n%%EOF\n');
 const sha = createHash('sha256').update(pdf).digest('hex');
 const cvHeaders = (record, extra = {}) => ({ 'content-type': 'application/pdf', 'x-record-key': record, 'x-candidate-id': 'alice',
-  'x-candidate-email': 'alice@example.com', 'x-job-url': url, 'x-content-sha256': sha, 'x-ats-score': '84', 'x-filename': 'alice-cv.pdf', ...extra });
+  'x-candidate-email': 'alice@example.com', 'x-job-url': url, 'x-content-sha256': sha, 'x-ats-score': '86', 'x-filename': 'alice-cv.pdf', ...extra });
 const upload = (record, extra, status, body = pdf) => agent('/api/agent/cv', { method: 'PUT', headers: cvHeaders(record, extra), body }, status);
 await upload(hex(20), {}, 409);
 await lease({ ...A, stage: 'tailor' });
@@ -219,9 +219,9 @@ await upload(hex(20), { 'x-ats-score': '101' }, 422);
 await upload(hex(20), { 'x-job-url': 'https://jobs.example.com/unknown' }, 404);
 await upload(hex(20), { 'x-candidate-email': 'bob@example.com' }, 404);
 const cv = await upload(hex(20), {}, 201);
-assert.equal(cv.atsScore, 84);
+assert.equal(cv.atsScore, 86);
 assert.deepEqual({ ...sql.prepare('SELECT sha256, ats_score AS score, candidate_id AS person FROM application_cv_versions WHERE id = ?').get(cv.id) },
-  { sha256: sha, score: 84, person: 'alice' });
+  { sha256: sha, score: 86, person: 'alice' });
 // A CV sent without a report keeps its score and kind, with no breakdown.
 assert.equal(cv.atsReport, false);
 assert.deepEqual({ ...sql.prepare('SELECT ats_kind AS kind, ats_detail_json AS detail, ats_missing_json AS missing FROM application_cv_versions WHERE id = ?').get(cv.id) },
@@ -295,14 +295,14 @@ sql.prepare('UPDATE application_cv_versions SET docx_key = NULL, docx_filename =
 assert.match((await word(cv.id, {}, 409)).error, /locked/);
 sql.prepare('UPDATE application_cv_versions SET docx_key = ?, docx_filename = ?, docx_sha256 = ?, docx_bytes = ? WHERE id = ?')
   .run('candidate-cv-docx/' + cv.id, 'alice-cv.docx', docxSha, docx.length, cv.id);
-// A new CV after approval sends the job back for approval; the old approval no longer counts.
+// A new CV after the team approved the job is refused (audit 16 Dec 2026, item 40): the approved CV and the decision stay.
 const job11 = 'https://boards.example.com/embed?gh_jid=11';
 const cvA = await upload(hex(21), { 'x-job-url': job11 }, 201);
 decideRole(again[2].id, 'approved');
 const pdf2 = Buffer.concat([pdf, Buffer.from('\n')]);
-await upload(hex(22), { 'x-job-url': job11, 'x-content-sha256': createHash('sha256').update(pdf2).digest('hex') }, 201, pdf2);
-assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(again[2].id).decision, 'pending');
-assert.equal((await sync([application(hex(34), { url: job11 })]))[0].state, 'rejected');
+assert.match((await upload(hex(22), { 'x-job-url': job11, 'x-content-sha256': createHash('sha256').update(pdf2).digest('hex') }, 409, pdf2)).error, /already approved/);
+assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(again[2].id).decision, 'approved');
+assert.equal(sql.prepare('SELECT review_cv_id AS cv FROM matches WHERE id = ?').get(again[2].id).cv, cvA.id);
 
 // Outcomes: a new status updates once; a note is added under the existing notes.
 await lease({ ...A, stage: 'track' });
@@ -400,7 +400,7 @@ assert.equal(sql.prepare('SELECT fit_json FROM matches WHERE id = ?').get(bobThi
 // The ATS report: base64url JSON whose overall equals X-ATS-Score. Only the listed fields are kept; keywords are deduplicated.
 await lease({ ...B, stage: 'tailor' });
 const atsReport = (data) => Buffer.from(JSON.stringify(data)).toString('base64url');
-const bobAts = { overall: 84, technical: { pct: 80, got: 8, total: 10 }, abilities: { pct: 90, got: 9, total: 10 }, other: { pct: 75, got: 3, total: 4 },
+const bobAts = { overall: 86, technical: { pct: 80, got: 8, total: 10 }, abilities: { pct: 90, got: 9, total: 10 }, other: { pct: 75, got: 3, total: 4 },
   title: { detected: 'Data Analyst', inCv: true }, degree: { ok: true, note: 'MSc found' }, audit: { score: 88, verdict: 'strong' }, pages: 2,
   humanize: 0, missing: ['Tableau', 'Tableau', ' dbt ', ''], extra: 'not kept' };
 const bobUpload = (record, extra, status) => agent('/api/agent/cv', { method: 'PUT', body: pdf, headers: cvHeaders(record,
@@ -413,7 +413,7 @@ for (const bad of ['not base64!', atsReport({ ...bobAts, overall: 80 }), atsRepo
 }
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM application_cv_versions WHERE candidate_id = 'bob'").get().n, 0);
 const bobCv = await bobUpload(hex(63), { 'x-ats-report': atsReport(bobAts) }, 201);
-assert.deepEqual([bobCv.atsScore, bobCv.atsReport], [84, true]);
+assert.deepEqual([bobCv.atsScore, bobCv.atsReport], [86, true]);
 const bobCvRow = sql.prepare('SELECT ats_kind AS kind, ats_detail_json AS detail, ats_missing_json AS missing FROM application_cv_versions WHERE id = ?').get(bobCv.id);
 assert.equal(bobCvRow.kind, 'ats-hound');
 assert.deepEqual(JSON.parse(bobCvRow.detail), { technical: { pct: 80, got: 8, total: 10 }, abilities: { pct: 90, got: 9, total: 10 },
@@ -511,12 +511,12 @@ for (const shown of [JSON.stringify(bobMatches), JSON.stringify(bobProgress), JS
   for (const secret of ['Good fit', 'Needs 2 years', 'Advert taken down', '"fit"', 'fit_json', 'closedReason', 'atsDetail', 'coverLetter']) assert(!shown.includes(secret), secret);
 }
 assert.deepEqual(['cvFilename', 'atsScore', 'atsKind', 'evidenceUrl'].map((name) => bobApplications.find((row) => row.id === bobApplied.id)[name]),
-  ['bob-cv.pdf', 84, 'ats-hound', 'https://drive.example.com/proof-1']);
+  ['bob-cv.pdf', 86, 'ats-hound', 'https://drive.example.com/proof-1']);
 assert(bobProgress.applications.every((item) => Object.keys(item).sort().join() === 'atsKind,atsMissing,atsScore,company,id,location,role,stage,timeline'));
 const progressOf = (list, id) => list.find((item) => item.id === id);
 assert.deepEqual([bobThird.id, bobFourth.id].map((id) => progressOf(bobProgress.applications, id).stage), ['closed', 'closed']);
 assert.deepEqual(progressOf(bobProgress.applications, bobThird.id).timeline.map((item) => item.stage), ['shortlisted', 'closed']);
-assert.deepEqual(['atsScore', 'atsKind', 'atsMissing'].map((name) => progressOf(bobProgress.applications, bobFit.id)[name]), [84, 'ats-hound', ['Tableau', 'dbt']]);
+assert.deepEqual(['atsScore', 'atsKind', 'atsMissing'].map((name) => progressOf(bobProgress.applications, bobFit.id)[name]), [86, 'ats-hound', ['Tableau', 'dbt']]);
 assert.deepEqual(['score', 'scoreBefore'].map((name) => bobProgress.deliverables.find((item) => item.service === 'linkedin')[name]), [90, 52]);
 
 // The team sees all of it: progress per job, the pipeline, pending reviews without closed jobs, and the agent's context.
@@ -532,13 +532,13 @@ assert.deepEqual([staffThird.stage, staffThird.closedAt, staffThird.closedReason
 assert.equal((await call('/api/staff/applications?candidateId=bob', { headers: mate })).applications.find((row) => row.id === bobApplied.id).coverLetter, 1);
 const bobPipeline = (await call('/api/staff/overview', { headers: owner })).pipeline.find((row) => row.id === bobApplied.id);
 assert.deepEqual(['cvFilename', 'atsScore', 'atsKind', 'atsMissing', 'coverLetter', 'evidenceUrl', 'url'].map((name) => bobPipeline[name]),
-  ['bob-cv.pdf', 84, 'ats-hound', ['Tableau', 'dbt'], 1, 'https://drive.example.com/proof-1', bobJob]);
+  ['bob-cv.pdf', 86, 'ats-hound', ['Tableau', 'dbt'], 1, 'https://drive.example.com/proof-1', bobJob]);
 assert.equal((await call('/api/staff/progress', { headers: owner })).customers.find((row) => row.id === 'bob').pendingReview, 1);
 const bobLater = await agent('/api/agent/people/bob', { headers: { 'x-candidate-email': 'bob@example.com' } });
 assert.equal(bobLater.deliverables.find((item) => item.service === 'linkedin').score, 90);
 assert.equal(bobLater.matches.find((match) => match.id === bobThird.id).closedAt, bobThirdRow.closedAt);
-assert.equal(bobLater.matches.find((match) => match.id === bobFit.id).reviewCvAtsScore, 84);
-assert.deepEqual(['coverLetter', 'atsKind', 'atsScore'].map((name) => bobLater.applications.find((row) => row.id === bobApplied.id)[name]), [1, 'ats-hound', 84]);
+assert.equal(bobLater.matches.find((match) => match.id === bobFit.id).reviewCvAtsScore, 86);
+assert.deepEqual(['coverLetter', 'atsKind', 'atsScore'].map((name) => bobLater.applications.find((row) => row.id === bobApplied.id)[name]), [1, 'ats-hound', 86]);
 
 // Records this week count both ledgers; closing and deliverables are in the activity log, once per change.
 const ledgerCount = (table) => sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE agent = 'desk-1'`).get().n;
@@ -557,10 +557,10 @@ const applicationsSheet = sheetOf('Applications');
 const bobExport = applicationsSheet.rows.find((row) => cellOf(applicationsSheet, row, 'Reference') === bobApplied.id);
 assert.deepEqual(['CV used', 'CV score', 'Score type', 'Missing keywords', 'Cover letter', 'Evidence link', 'Job link', 'Email', 'Status']
   .map((label) => cellOf(applicationsSheet, bobExport, label)),
-  ['bob-cv.pdf', 84, 'ATS Hound (out of 100)', 'Tableau, dbt', 'Yes', 'https://drive.example.com/proof-1', bobJob, 'bob@example.com', 'Submitted']);
+  ['bob-cv.pdf', 86, 'ATS Hound (out of 100)', 'Tableau, dbt', 'Yes', 'https://drive.example.com/proof-1', bobJob, 'bob@example.com', 'Submitted']);
 const aliceExport = applicationsSheet.rows.find((row) => cellOf(applicationsSheet, row, 'Reference') === applied.id);
 assert.deepEqual(['CV score', 'Score type', 'Missing keywords', 'Cover letter', 'Status'].map((label) => cellOf(applicationsSheet, aliceExport, label)),
-  [84, 'ATS Hound (out of 100)', '', 'Not recorded', 'Offer']);
+  [86, 'ATS Hound (out of 100)', '', 'Not recorded', 'Offer']);
 const deliverablesSheet = sheetOf('Service deliverables');
 const linkedinExport = deliverablesSheet.rows.find((row) => cellOf(deliverablesSheet, row, 'Email') === 'bob@example.com');
 assert.deepEqual(['Service', 'Status', 'Score before', 'Score after', 'Note', 'File link', 'Updated by'].map((label) => cellOf(deliverablesSheet, linkedinExport, label)),
@@ -625,7 +625,7 @@ console.log('Passed paid services for agents: no service no roster or new work, 
 const erinPdf = Buffer.concat([pdf, Buffer.from('\n\n')]);
 const erinSha = createHash('sha256').update(erinPdf).digest('hex');
 const erinCv = await agent('/api/agent/cv', { method: 'PUT', body: erinPdf, headers: { 'content-type': 'application/pdf', 'x-record-key': hex(210),
-  'x-candidate-id': 'erin', 'x-candidate-email': 'erin@example.com', 'x-job-url': erinJob(1), 'x-content-sha256': erinSha, 'x-ats-score': '77',
+  'x-candidate-id': 'erin', 'x-candidate-email': 'erin@example.com', 'x-job-url': erinJob(1), 'x-content-sha256': erinSha, 'x-ats-score': '77', 'x-past-application': 'true',
   'x-filename': 'erin-cv-example-media.pdf' } }, 201);
 const past = (key, n, extra = {}) => ({ key, kind: 'application', past: true, ...E, url: erinJob(n), submittedOn: dublinDay(-20), ...extra });
 for (const [bad, expected] of [

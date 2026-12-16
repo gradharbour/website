@@ -505,7 +505,8 @@ async function applydeskPack(db, user, matchId) {
   }
   const [match, version, permission, accounts, checklist] = await Promise.all([
     stmt(db, 'SELECT company, role, url, review_cv_id AS cvId FROM matches WHERE id = ?', matchId).first(),
-    stmt(db, `SELECT v.id, v.filename, v.ats_score AS atsScore, v.sha256, v.ats_missing_json AS missing FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, matchId).first(),
+    stmt(db, `SELECT v.id, v.filename, v.ats_score AS atsScore, v.sha256, v.ats_missing_json AS missing, v.cover_letter_text AS coverLetter
+      FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, matchId).first(),
     stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', row.candidate_id).first(),
     all(stmt(db, 'SELECT * FROM applydesk_portal_accounts WHERE candidate_id = ? ORDER BY host', row.candidate_id)),
     detailsChecklist(db, row.candidate_id),
@@ -521,8 +522,8 @@ async function applydeskPack(db, user, matchId) {
   const holderNow = (await stmt(db, 'SELECT taken_by, taken_at FROM applydesk_queue WHERE match_id = ?', matchId).first()) || row;
   return { matchId, company: match.company, role: match.role, jobUrl: match.url, route: row.route, state: row.state,
     cv: version ? { id: version.id, filename: version.filename, atsScore: version.atsScore, sha256: version.sha256 } : null,
-    // Cover letters are not kept per role yet: the slot is here for when they are.
-    coverLetter: null,
+    // The cover letter the cloud run wrote for this CV (agents.mjs agentCvCoverLetter), or null.
+    coverLetter: version?.coverLetter ?? null,
     answers, answersMissing: checklist.items.filter((item) => item.required && item.status !== 'done' && APPLYDESK_PACK_ANSWERS[item.key]).map((item) => item.label),
     // Terms the posting asks for that are not in the customer's confirmed facts: never claim them on the form.
     claims,
@@ -536,21 +537,37 @@ async function applydeskPack(db, user, matchId) {
 const APPLYDESK_DUPLICATE_DAYS = 90;
 const APPLYDESK_COMPANY_NOISE = /\b(?:the|ltd|limited|plc|inc|incorporated|llc|llp|gmbh|corp|corporation|company|co|group|ireland|irl|dac|uc)\b/g;
 const applydeskCompanyKey = (name) => String(name || '').toLowerCase().replace(/&/g, ' and ').replace(APPLYDESK_COMPANY_NOISE, ' ').replace(/[^a-z0-9]/g, '');
+// A job title's comparison key: the same short forms as apply-desk fit.py (SDR is Sales Development Representative, Sr is Senior),
+// each word once, plurals folded. Two titles with the same key are the same job.
+const APPLYDESK_ROLE_PHRASES = [[/\b(?:sales|business) development (?:representative|rep|associate|executive)s?\b|\b[sb]drs?\b/g, ' sdr '],
+  [/\baccount executives?\b|\baes?\b/g, ' ae '], [/\bcustomer success managers?\b|\bcsms?\b/g, ' csm '],
+  [/\bsoftware (?:engineer|developer)s?\b|\bswes?\b/g, ' swe ']];
+const APPLYDESK_ROLE_WORDS = { rep: 'representative', exec: 'executive', mgr: 'manager', sr: 'senior', snr: 'senior', jr: 'junior', jnr: 'junior',
+  assoc: 'associate', coord: 'coordinator', admin: 'administrator', dev: 'engineer', developer: 'engineer', and: '', the: '', of: '', a: '' };
+function applydeskRoleKey(role) {
+  let text = ' ' + String(role || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ') + ' ';
+  for (const [phrase, short] of APPLYDESK_ROLE_PHRASES) text = text.replace(phrase, short);
+  const words = text.split(' ').filter(Boolean).map((word) => APPLYDESK_ROLE_WORDS[word] ?? word)
+    .map((word) => (word.length > 4 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word)).filter(Boolean);
+  return [...new Set(words)].join(' ');
+}
 
-// The customer's application in the last 90 days to the same employer (the same name once suffixes like Ltd and Ireland are ignored, or the
-// same employer domain; job boards and application systems identify no employer). { company, on } or null.
+// The customer's application in the last 90 days to the same job: the same employer (the same name once suffixes like Ltd and Ireland
+// are ignored, or the same employer domain; job boards and application systems identify no employer) AND the same job title (audit
+// item 54: another job at that employer is not a duplicate). { company, on } or null.
 async function applydeskDuplicateOf(db, candidateId, matchId, at = now()) {
   const since = new Date(Date.parse(at) - APPLYDESK_DUPLICATE_DAYS * 86400000).toISOString().slice(0, 10);
   const [match, applied] = await Promise.all([
-    stmt(db, 'SELECT company, url FROM matches WHERE id = ? AND candidate_id = ?', matchId, candidateId).first(),
-    all(stmt(db, `SELECT m.company, m.url, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS appliedOn FROM applications a JOIN matches m ON m.id = a.match_id
+    stmt(db, 'SELECT company, role, url FROM matches WHERE id = ? AND candidate_id = ?', matchId, candidateId).first(),
+    all(stmt(db, `SELECT m.company, m.role, m.url, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS appliedOn FROM applications a JOIN matches m ON m.id = a.match_id
       WHERE m.candidate_id = ?1 AND m.id <> ?2 AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?3 ORDER BY appliedOn DESC LIMIT 300`, candidateId, matchId, since)),
   ]);
   if (!match) return null;
   const key = applydeskCompanyKey(match.company);
   const domain = applydeskBaseDomain(applydeskHostOf(match.url));
-  const found = applied.find((other) => (key.length >= 3 && applydeskCompanyKey(other.company) === key)
-    || (domain && applydeskBaseDomain(applydeskHostOf(other.url)) === domain));
+  const title = applydeskRoleKey(match.role);
+  const found = applied.find((other) => ((key.length >= 3 && applydeskCompanyKey(other.company) === key)
+    || (domain && applydeskBaseDomain(applydeskHostOf(other.url)) === domain)) && title && applydeskRoleKey(other.role) === title);
   return found ? { company: found.company, on: found.appliedOn } : null;
 }
 
@@ -868,7 +885,8 @@ const APPLYDESK_MAIL_MESSAGES = 5;
 const APPLYDESK_FOLLOW_DAYS = 7;
 const APPLYDESK_FOLLOW_ITEMS = 10;
 const APPLYDESK_REPLY_DUE_HOURS = 4;
-const APPLYDESK_REPLY_KINDS = new Set(['interview', 'interview-rescheduled', 'availability', 'documents']);
+const APPLYDESK_REPLY_KINDS = new Set(['interview', 'interview-rescheduled', 'availability', 'documents', 'assessment', 'offer']);
+const APPLYDESK_MAIL_APPS = 20; // Applied roles per Gmail search (the query stays short); every open role is searched, in groups
 const APPLYDESK_UPDATE_KIND = { receipt: 'received', interview: 'interview', 'interview-rescheduled': 'interview', assessment: 'assessment', offer: 'offer', rejected: 'rejection' };
 // Application systems send for many employers: their domain never identifies one, the company name in the mail does.
 const APPLYDESK_ATS_HOSTS = ['myworkday.com', 'myworkdayjobs.com', 'workday.com', 'greenhouse.io', 'greenhouse-mail.io', 'lever.co', 'ashbyhq.com',
@@ -907,16 +925,27 @@ function applydeskNamed(app, text) {
   if (name.length < 3) return false;
   return new RegExp('(?<![a-z0-9])' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '(?![a-z0-9])', 'i').test(text);
 }
-// What the mail is: the subject first (jobReplyType), then the preview text for the plain interview, information-request and
-// receipt phrases. A rejection stays a plain update and never moves the role.
+// What the mail is: the subject first (jobReplyType), then the subject and preview text together: a rejection, an offer, an online test
+// or assessment, a clear interview step (phone screen, call, calendar invitation), a receipt, then the weaker "next steps" (audit item 49).
+// A receipt that only mentions next steps stays a receipt. A rejection closes the role; an offer or an assessment makes the owner task.
+const APPLYDESK_MAIL_REJECTED = /\b(unfortunately|regret to inform|not (be )?(moving|progressing)|unsuccessful|not been selected|not selected|decided to (move|proceed) forward with other|will not be (moving|proceeding|taking))\b/;
+const APPLYDESK_MAIL_OFFER = /\b(pleased|delighted|happy|excited) to (offer|extend an offer)|offer of employment|job offer|offer letter|formal offer|verbal offer\b/;
+const APPLYDESK_MAIL_ASSESSMENT = /\b(online (test|assessment)|assessment (invitation|link|centre|center)|complete (the|an|our|a) (short |online |technical )?(assessment|test|exercise|challenge|task)|coding (challenge|test|exercise)|take[- ]home|hackerrank|codility|testgorilla|hirevue|psychometric|aptitude test|case study (exercise|task))\b/;
+const APPLYDESK_MAIL_INTERVIEW = /\b(invite you to (an? )?(interview|call|chat|phone screen|video call)|invitation to (an? )?(interview|call)|schedule (an? |your |a time for (an? )?)?(interview|call|chat|phone screen)|interview (invitation|confirmed|slot)|phone (screen|screening|interview)|screening call|video (call|interview)|book (a|an|your) (time|slot|call|interview)|calendly\.com|(arrange|set up|organise|organize) (a|an) (short |quick |brief )?(call|chat|interview|conversation)|would (like|love) to (speak|chat|talk|meet) with you)\b/;
+const APPLYDESK_MAIL_RECEIPT = /\b(application (has been |was )?received|thank you for (applying|your application)|successfully (submitted|received)|we have received your application)\b/;
 function applydeskMailKind(subject, snippet) {
   const kind = jobReplyType(subject);
   if (kind !== 'review') return kind;
-  const text = String(snippet || '').toLowerCase();
-  if (/\b(unfortunately|regret to inform|not (be )?(moving|progressing)|unsuccessful|not been selected|not selected)\b/.test(text)) return 'rejected';
-  if (/\b(application (has been |was )?received|thank you for (applying|your application)|successfully (submitted|received))\b/.test(text)) return 'receipt';
-  if (/\b(invite you to (an? )?interview|invitation to (an? )?interview|schedule (an? |your )?interview|interview (invitation|confirmed|slot))\b/.test(text)) return 'interview';
+  const title = String(subject || '').toLowerCase();
+  const text = title + ' \n ' + String(snippet || '').toLowerCase();
+  if (APPLYDESK_MAIL_REJECTED.test(text)) return 'rejected';
+  if (APPLYDESK_MAIL_OFFER.test(text)) return 'offer';
+  if (APPLYDESK_MAIL_ASSESSMENT.test(text)) return 'assessment';
+  // A calendar invitation ("Invitation: <event> @ <time>") is a meeting the employer set up.
+  if (/^invitation: .+ @ /.test(title) || APPLYDESK_MAIL_INTERVIEW.test(text)) return 'interview';
+  if (APPLYDESK_MAIL_RECEIPT.test(text)) return 'receipt';
   if (/\b(documents? (is |are )?(requested|required)|please (provide|send|upload|share) (us )?(your |the |some )?(documents?|additional information|references|proof)|your availability)\b/.test(text)) return 'documents';
+  if (/\bnext (steps?|stage|round)\b/.test(text)) return 'interview';
   return 'review';
 }
 
@@ -970,7 +999,8 @@ function applydeskMailQuery(apps, after) {
 // Mail about this customer's Applied (or just Replied) roles, recorded on the right application. room(): calls left under the cap.
 // Searches from the mailbox's read point (automation_state applydesk-mail-cursor:<candidate>, one hour of overlap) and pages through
 // every result; a message is looked at once (applydesk-seen marker). The read point moves only when every page was done and no message failed: false is
-// returned when the budget cut it short, and the next tick carries on. Roles beyond the newest 20 are not searched.
+// returned when the budget cut it short, and the next tick carries on. Every open role is searched (audit item 41: not only the newest 20),
+// in groups of APPLYDESK_MAIL_APPS so each Gmail query stays short; a message is matched against all of them.
 async function applydeskReadApplied(env, db, candidateId, at, room) {
   if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) return false;
   const apps = await all(stmt(db, `SELECT a.id, a.created_at AS createdAt, m.id AS matchId, m.candidate_id AS candidateId, m.company, m.role, m.url, q.state,
@@ -979,7 +1009,7 @@ async function applydeskReadApplied(env, db, candidateId, at, room) {
     LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
     WHERE m.candidate_id = ? AND (q.state = 'applied' OR (q.state = 'reply'
       AND NOT EXISTS (SELECT 1 FROM automation_state s WHERE s.key = 'applydesk-reply:' || a.id)))
-    ORDER BY a.created_at DESC LIMIT 20`, candidateId));
+    ORDER BY a.created_at DESC LIMIT 500`, candidateId));
   if (!apps.length) return true;
   const cursorKey = 'applydesk-mail-cursor:' + candidateId;
   const cursor = await stmt(db, 'SELECT value FROM automation_state WHERE key = ?', cursorKey).first();
@@ -987,28 +1017,30 @@ async function applydeskReadApplied(env, db, candidateId, at, room) {
   const since = Math.max(oldest, Date.now() - 30 * 86400000, cursor ? Date.parse(cursor.value) - 3600000 : 0);
   const account = await jobMailboxAccess(env, candidateId);
   if (!account) return true;
-  const query = applydeskMailQuery(apps, Math.floor(since / 1000));
   const actor = { ...applydeskSystem(), name: 'applydesk' };
-  let pageToken = null;
   let failed = false;
-  do {
-    if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) return false;
-    const params = new URLSearchParams({ q: query, maxResults: String(APPLYDESK_MAIL_PAGE) });
-    if (pageToken) params.set('pageToken', pageToken);
-    const found = await jobMailCall(env, candidateId, account, 'messages?' + params);
-    const stubs = (found.messages || []).filter((stub) => /^[\w-]{3,200}$/.test(stub.id || ''));
-    const seenKeys = await Promise.all(stubs.map(async (stub) => 'applydesk-seen:' + (await serviceHex(jobEncoder.encode(candidateId + ':' + stub.id))).slice(0, 32)));
-    const seen = new Set(seenKeys.length ? (await all(stmt(db, `SELECT key FROM automation_state WHERE key IN (${seenKeys.map(() => '?').join(',')})`, ...seenKeys))).map((row) => row.key) : []);
-    for (const [index, stub] of stubs.entries()) {
-      if (seen.has(seenKeys[index])) continue;
+  for (let group = 0; group < apps.length; group += APPLYDESK_MAIL_APPS) {
+    const query = applydeskMailQuery(apps.slice(group, group + APPLYDESK_MAIL_APPS), Math.floor(since / 1000));
+    let pageToken = null;
+    do {
       if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) return false;
-      try {
-        await applydeskReadMessage(env, db, candidateId, account, apps, stub, actor, at);
-        await stmt(db, 'INSERT OR IGNORE INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)', seenKeys[index], at).run();
-      } catch (error) { failed = true; console.error('Apply Desk mail message failed:', error?.name || 'Error'); }
-    }
-    pageToken = found.nextPageToken || null;
-  } while (pageToken);
+      const params = new URLSearchParams({ q: query, maxResults: String(APPLYDESK_MAIL_PAGE) });
+      if (pageToken) params.set('pageToken', pageToken);
+      const found = await jobMailCall(env, candidateId, account, 'messages?' + params);
+      const stubs = (found.messages || []).filter((stub) => /^[\w-]{3,200}$/.test(stub.id || ''));
+      const seenKeys = await Promise.all(stubs.map(async (stub) => 'applydesk-seen:' + (await serviceHex(jobEncoder.encode(candidateId + ':' + stub.id))).slice(0, 32)));
+      const seen = new Set(seenKeys.length ? (await all(stmt(db, `SELECT key FROM automation_state WHERE key IN (${seenKeys.map(() => '?').join(',')})`, ...seenKeys))).map((row) => row.key) : []);
+      for (const [index, stub] of stubs.entries()) {
+        if (seen.has(seenKeys[index])) continue;
+        if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) return false;
+        try {
+          await applydeskReadMessage(env, db, candidateId, account, apps, stub, actor, at);
+          await stmt(db, 'INSERT OR IGNORE INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)', seenKeys[index], at).run();
+        } catch (error) { failed = true; console.error('Apply Desk mail message failed:', error?.name || 'Error'); }
+      }
+      pageToken = found.nextPageToken || null;
+    } while (pageToken);
+  }
   // A message that failed holds the read point back: the next hour looks at it again (the ones done are marked seen).
   if (!failed) {
     await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)
@@ -1040,6 +1072,11 @@ async function applydeskReadMessage(env, db, candidateId, account, apps, stub, a
     receivedAt: new Date(millis).toISOString() }, { source: 'email', key });
   if (APPLYDESK_REPLY_KINDS.has(kind)) await applydeskReplyReceived(env, db, app, kind, at);
   if (kind === 'receipt') await applydeskProofFromMail(db, actor, app, at);
+  // The employer said no: the role is closed for the team (the update above is what the customer sees). Never reopened by software.
+  if (kind === 'rejected' && ['applied', 'reply'].includes(app.state)) {
+    try { await applydeskMove(db, env, applydeskSystem(), app.matchId, 'closed', { note: 'Employer mail: rejection (' + subject.slice(0, 120) + ')' }); }
+    catch (error) { if (error?.status !== 409) throw error; }
+  }
 }
 
 // An Applied role 7 days old with no recorded update gets one owner task, "Follow up: <company>", once ever.

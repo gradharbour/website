@@ -28,9 +28,11 @@ EMAIL_FIELDS = ["job_id", "received_on", "category", "sender", "subject", "messa
 # Apply Desk statuses. "applied" is the platform's "submitted".
 STATUSES = ["shortlisted", "tailored", "needs_human", "applied", "interview", "offer", "rejected", "withdrawn",
             "skipped", "closed"]
-# Self-declared permission types that the platform lists (customer-services.mjs PERMISSION_TYPES).
+# Self-declared permission types that the platform lists (customer-services.mjs PERMISSION_TYPES), and the two
+# employment permits the application form offers (application-service.mjs SERVICE_VISA_TYPES).
 PERMISSION_TYPES = ["", "Stamp 2", "Stamp 1G", "Stamp 1", "Stamp 4", "Student visa (UK)", "Graduate Route",
-                    "Skilled Worker", "Citizen or settled", "Not sure"]
+                    "Skilled Worker", "Citizen or settled", "Not sure", "Critical Skills Employment Permit",
+                    "General Employment Permit"]
 UNRESTRICTED = {"Stamp 4", "Citizen or settled"}
 
 
@@ -181,6 +183,7 @@ def read_profile(client_id, base=None):
     out["remote_ok"] = out.get("remote_ok", "yes").lower() in ("yes", "true", "y")
     out["max_years"] = int(out.get("max_years") or 99)
     out["min_fit"] = int(out.get("min_fit") or 50)
+    out["min_pay"] = int(out.get("min_pay") or 0) if str(out.get("min_pay") or "0").isdigit() else 0
     out["languages"] = [x.lower() for x in out["languages"]] or ["english"]
     if out.get("permission_type", "") not in PERMISSION_TYPES:
         raise ValueError(f"permission_type must be one of {PERMISSION_TYPES[1:]}")

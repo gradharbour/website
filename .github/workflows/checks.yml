@@ -80,8 +80,12 @@ jobs:
           node server/check-team-decides-wording.mjs
           node server/check-customer-mail.mjs
           node server/check-customer-wording.mjs
+          node server/check-hero-video.mjs
+          node server/check-asset-cache.mjs
+          node server/check-ops-look.mjs
           node server/check-backend-safety.mjs
           node server/check-alerts-backups.mjs
+          node server/check-engine-fixes.mjs
 
   apply-desk:
     runs-on: ubuntu-latest

@@ -177,7 +177,15 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
     const words = describe(el);
     if (!words || /search|newsletter|subscribe|coupon|promo/.test(words)) continue;
     const rule = rules.find(([key, re]) => values[key] && re.test(words) && !(key === 'full-name' && NOT_THE_PERSON.test(words)));
+    if (el.tagName === 'TEXTAREA' && /cover.?letter|covering letter|motivation/.test(words)) continue; // the cover letter has its own step below
     if (rule) { setValue(el, values[rule[0]]); filled++; }
+  }
+  // The cover letter the cloud run wrote (audit item 42): only into an empty text box whose label says cover letter or motivation.
+  let coverLetter = false;
+  if (input.coverLetter) {
+    const box = [...scope.querySelectorAll('textarea')].find((el) => !el.readOnly && !el.disabled && shown(el) && !String(el.value || '').trim()
+      && /cover.?letter|covering letter|motivation|why (do you want|are you interested)/.test(describe(el)));
+    if (box) { setValue(box, input.coverLetter); coverLetter = true; }
   }
   let cv = false;
   if (input.cv) {
@@ -192,7 +200,7 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
       cv = true;
     }
   }
-  return { filled, cv };
+  return { filled, cv, coverLetter };
 })()`;
 
 // Presses the same final submit button BROWSER_LOOK found. Only applydeskCloudApprove reaches this, after a person approved.
@@ -204,6 +212,27 @@ const BROWSER_PRESS = `(() => {${BROWSER_HELPERS}
 })()`;
 // A page fingerprint: address and visible text. A submit that changes neither did not send the form.
 const BROWSER_PRINT = `location.href + '\\n' + (document.body ? document.body.innerText : '')`;
+// After Submit: is the application form gone, and does the page show a field error (an invalid field or a shown error message)?
+const BROWSER_AFTER = `(() => {${BROWSER_HELPERS}
+  const invalid = [...document.querySelectorAll('input, select, textarea')].some((el) => shown(el) && (el.getAttribute('aria-invalid') === 'true'
+    || (el.willValidate && typeof el.checkValidity === 'function' && !el.checkValidity())));
+  const errors = [...document.querySelectorAll('[role=alert], .error, .errors, .field-error, .invalid-feedback, .error-message, [class*="error"]')]
+    .some((el) => shown(el) && /\\S/.test(el.innerText || ''));
+  return { formGone: !finalButton(), invalid, errors };
+})()`;
+// The signs that an employer's portal took the application (audit item 43): thank-you or confirmation words that were not on the
+// page before Submit, a new address that names a confirmation, or the form gone with no field errors. Anything else is not proof.
+const BROWSER_CONFIRM_TEXT = /\b(thank(?:s| you) for (?:applying|your application|submitting)|(?:your )?application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent|complete(?:d)?)|we(?:'ve| have) (?:received|got) your application|successfully (?:submitted|applied)|application submitted|you(?:'ve| have) (?:successfully )?applied)\b/i;
+const BROWSER_CONFIRM_URL = /confirm|thank|success|submitted|complete|applied|\/done\b/i;
+function applydeskSubmitConfirmed(before, after, form = {}) {
+  const split = (print) => { const text = String(print || ''); const cut = text.indexOf('\n'); return cut < 0 ? [text, ''] : [text.slice(0, cut), text.slice(cut + 1)]; };
+  const [beforeUrl, beforeText] = split(before);
+  const [afterUrl, afterText] = split(after);
+  if (BROWSER_CONFIRM_TEXT.test(afterText) && !BROWSER_CONFIRM_TEXT.test(beforeText)) return true;
+  const path = (url) => { try { const u = new URL(url); return u.pathname + u.search; } catch { return ''; } };
+  if (afterUrl !== beforeUrl && BROWSER_CONFIRM_URL.test(path(afterUrl)) && !BROWSER_CONFIRM_URL.test(path(beforeUrl))) return true;
+  return Boolean(form.formGone && !form.invalid && !form.errors);
+}
 
 // Cookie and consent banners (founder rule: reject or accept, get rid of it as soon as possible). Reject-first: a visible
 // button with a reject label (or a known reject id) is clicked anywhere. Only if there is none, an accept or close button
@@ -318,7 +347,7 @@ function applydeskBrowserProvider(transport, readCv) {
     look(sessionId) {
       return withPage(sessionId, async (cdp, page) => { await dismiss(cdp, page); return browserEval(cdp, page.sessionId, BROWSER_LOOK); });
     },
-    async fill(sessionId, { fields = [], cv = null } = {}) {
+    async fill(sessionId, { fields = [], cv = null, coverLetter = null } = {}) {
       let file = null;
       if (cv) {
         const bytes = await readCv(cv);
@@ -332,7 +361,8 @@ function applydeskBrowserProvider(transport, readCv) {
         .map((field) => ({ key: field.key, value: field.value }));
       return withPage(sessionId, async (cdp, page) => {
         await dismiss(cdp, page);
-        const result = await browserEval(cdp, page.sessionId, BROWSER_FILL({ fields: safe, cv: file }));
+        const letter = typeof coverLetter === 'string' && coverLetter.trim() && coverLetter.length <= 6000 ? coverLetter : null;
+        const result = await browserEval(cdp, page.sessionId, BROWSER_FILL({ fields: safe, cv: file, coverLetter: letter }));
         await browserWait(1500); // uploads and field checks that run on change
         return result;
       });
@@ -361,9 +391,14 @@ function applydeskBrowserProvider(transport, readCv) {
         }
         if (!changed) throw new Error('The page did not change after Submit.');
         await browserSettle(cdp, page.sessionId, 8000);
+        // A change is not proof: the portal must show that it took the application (applydeskSubmitConfirmed).
+        let after = '';
+        let form = { formGone: false, invalid: true, errors: true };
+        try { after = await print(cdp, page); form = await browserEval(cdp, page.sessionId, BROWSER_AFTER, 5000) || form; } catch { /* read as unconfirmed */ }
+        const confirmed = applydeskSubmitConfirmed(before, after, form);
         // JPEG keeps the answer well under the 1 MB WebSocket message limit on image-heavy pages.
         const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 70, captureBeyondViewport: false }, page.sessionId, 30000);
-        return { screenshot: Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), contentType: 'image/jpeg' };
+        return { screenshot: Uint8Array.from(atob(data), (c) => c.charCodeAt(0)), contentType: 'image/jpeg', confirmed };
       });
     },
     async close(sessionId) {

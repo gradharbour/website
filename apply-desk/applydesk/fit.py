@@ -6,12 +6,17 @@ import re
 from .core import UNRESTRICTED, norm_role, url_key
 from .vendor.companies import LANGS, TOO_SENIOR, is_top, needs_language
 
+# "No sponsorship" in the words employers use: "cannot offer visa sponsorship", "will not sponsor", "not in a position to
+# offer sponsorship", "sponsorship is not available", "candidates who need sponsorship will not be considered".
 NO_SPONSOR = re.compile(
-    r"\bno (?:visa |work permit )?sponsorship\b"
-    r"|\b(?:unable|not able|cannot|can ?not|can't|won't|will not|do not|does not|don't|are not able|is not able) to "
-    r"(?:offer |provide |support |consider )?(?:visa |work permit |employment permit )?sponsor"
-    r"|\bsponsorship (?:is |will )?not (?:be )?(?:available|offered|provided|possible)"
-    r"|\bwithout (?:the need for |requiring |needing )?(?:visa |employer |current or future )?sponsorship", re.I)
+    r"\bno (?:visa |work permit |employment permit )?sponsorship\b"
+    r"|\b(?:unable|not able|cannot|can ?not|can['’]t|won['’]t|will not|do not|does not|don['’]t|doesn['’]t"
+    r"|are not|is not|not in a position|not currently)(?:\s+(?:be\s+)?able)?(?:\s+to)?\s+(?:currently\s+)?"
+    r"(?:(?:offer|provide|support|consider|give)\s+)?(?:any\s+)?(?:visa\s+|work permit\s+|employment permit\s+|work visa\s+|immigration\s+)?sponsor"
+    r"|\bsponsorship (?:is |will |can )?not (?:be )?(?:available|offered|provided|possible)"
+    r"|\bsponsorship (?:cannot|can['’]t|won['’]t) be (?:available|offered|provided|possible)"
+    r"|\bwithout (?:the need for |requiring |needing )?(?:visa |employer |current or future )?sponsorship"
+    r"|\b(?:requir\w*|need\w*) (?:visa |work permit |employment permit )?sponsorship[^.]{0,40}\b(?:not|cannot|unable|ineligible)\b", re.I)
 EU_ONLY = re.compile(
     r"\b(?:eu|eea|european union)(?:\s*/\s*eea)? (?:citizens?|nationals?|passport holders?)(?: only)?\b"
     r"|\beu only\b|\bmust (?:be|hold) (?:an? )?(?:eu|eea|european)\b", re.I)
@@ -50,15 +55,50 @@ def permission_fit(text, profile, on=None):
     return blocks, flags
 
 
+# Job-title short forms and synonyms, applied to the title and the target alike (after norm_role): "SDR" and "Sales
+# Development Representative" (and BDR) are one role, "AE" is Account Executive, "developer" and "engineer" are one word.
+TITLE_PHRASES = [
+    (re.compile(r"\b(?:sales|business) development (?:representative|rep|associate|executive)s?\b|\b[sb]drs?\b"), "sdr"),
+    (re.compile(r"\baccount executives?\b|\baes?\b"), "ae"),
+    (re.compile(r"\bcustomer success managers?\b|\bcsms?\b"), "csm"),
+    (re.compile(r"\bswes?\b"), "software engineer"),
+]
+TITLE_WORDS = {"rep": "representative", "reps": "representative", "exec": "executive", "execs": "executive", "mgr": "manager",
+               "sr": "senior", "jr": "junior", "dev": "engineer", "devs": "engineer", "developer": "engineer", "developers": "engineer",
+               "engineers": "engineer", "assoc": "associate", "coord": "coordinator", "admin": "administrator", "and": ""}
+
+
+def _title_words(text):
+    t = norm_role(text)
+    for pattern, canon in TITLE_PHRASES:
+        t = pattern.sub(canon, t)
+    out = []
+    for w in t.split():
+        w = TITLE_WORDS.get(w, w)
+        if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]
+        if w:
+            out.append(w)
+    return out
+
+
 def title_match(title, targets):
-    """Share (0-1) of the best target's words found in the title. 1.0 = every word of one target present."""
-    words = set(norm_role(title).split())
+    """Share (0-1) of the best target's words found in the title. 1.0 = every word of one target present. Short forms and
+    synonyms count (TITLE_PHRASES, TITLE_WORDS)."""
+    words = set(_title_words(title))
     best = 0.0
     for t in targets:
-        tw = norm_role(t).split()
+        tw = _title_words(t)
         if tw:
             best = max(best, sum(w in words for w in tw) / len(tw))
     return best
+
+
+# Places in Ireland: a customer who wants "Ireland" wants a job in any of them.
+IRISH_PLACES = re.compile(
+    r"\b(?:ireland|dublin|cork|galway|limerick|waterford|kilkenny|wexford|wicklow|kildare|meath|louth|westmeath|offaly|laois|carlow"
+    r"|tipperary|clare|kerry|mayo|sligo|leitrim|roscommon|longford|cavan|monaghan|donegal|athlone|drogheda|dundalk|swords|naas"
+    r"|navan|bray|ennis|tralee|letterkenny|shannon|maynooth|blanchardstown|sandyford|tallaght)\b")
 
 
 def location_ok(location, profile):
@@ -67,7 +107,33 @@ def location_ok(location, profile):
         return True
     if profile.get("remote_ok") and "remote" in loc and re.search(r"ireland|emea|europe|uk ?& ?i|\bie\b", loc):
         return True
-    return any(p.lower() in loc for p in profile.get("locations", []))
+    wanted = [p.lower() for p in profile.get("locations", []) if p.strip()]
+    if any(p in loc for p in wanted):
+        return True
+    return any(p in ("ireland", "anywhere in ireland", "all of ireland") for p in wanted) and bool(IRISH_PLACES.search(loc))
+
+
+COMPANY_NOISE = re.compile(r"\b(?:the|ltd|limited|plc|inc|incorporated|llc|llp|gmbh|corp|corporation|company|co|group|ireland|irl|dac|uc)\b")
+
+
+def company_key(name):
+    """An employer's name without case, punctuation and suffixes like Ltd or Ireland (server/applydesk-autopilot.mjs applydeskCompanyKey)."""
+    return re.sub(r"[^a-z0-9]", "", COMPANY_NOISE.sub(" ", (name or "").lower().replace("&", " and ")))
+
+
+# Euro amounts in an advert: "€32,000", "EUR 45000", "€40k". An amount followed by "per hour" or "a day" is not a year's pay.
+EURO = re.compile(r"(?:€|\beur\b|\beuro\b)\s?(\d{1,3}(?:[,.\s]\d{3})+|\d{4,6}|\d{2,3}(?:\.\d)?\s?k)\b(?!\s*(?:per|an|a|/)\s*(?:hour|hr|day|week|month))", re.I)
+
+
+def advertised_top_pay(text):
+    """The highest yearly euro amount the advert names (10,000 to 500,000), or None."""
+    amounts = []
+    for m in EURO.finditer(text or ""):
+        raw = m.group(1).lower().replace(" ", "")
+        value = float(raw[:-1]) * 1000 if raw.endswith("k") else float(re.sub(r"[,.]", "", raw))
+        if 10000 <= value <= 500000:
+            amounts.append(int(value))
+    return max(amounts) if amounts else None
 
 
 def evaluate(job, profile, on=None):
@@ -77,8 +143,12 @@ def evaluate(job, profile, on=None):
     match = title_match(title, profile.get("targets", []))
     if match < 0.66:
         return dict(fit=0, verdict="off_target", reasons=["title outside targets"], flags=[])
-    if any(c.lower() == (job.get("company") or "").lower() for c in profile.get("exclude_companies", [])):
+    employer = company_key(job.get("company"))
+    if employer and any(company_key(c) == employer for c in profile.get("exclude_companies", [])):
         reasons.append("company excluded by client")
+    top_pay, min_pay = advertised_top_pay(text), profile.get("min_pay") or 0
+    if min_pay and top_pay and top_pay < min_pay:
+        reasons.append(f"advertised pay up to €{top_pay:,} is below the client's minimum €{min_pay:,}")
     if not location_ok(job.get("location"), profile):
         reasons.append(f"location '{job.get('location')}' outside preferences")
     seniority = (profile.get("seniority") or "entry").lower()
@@ -121,13 +191,13 @@ def evaluate(job, profile, on=None):
 
 
 def dedupe(jobs, status_rows):
-    """Drop jobs already in status.csv (same link key as the platform's, or same company + role) and repeats inside
-    this run."""
+    """Drop jobs already in status.csv (same link key as the platform's, or the same employer and the same title, short forms
+    and Ltd-style suffixes aside) and repeats inside this run. prepare puts the platform's earlier jobs in status.csv."""
     seen_urls = {url_key(r["url"]) for r in status_rows} - {""}
-    seen_pairs = {(r["company"].lower().strip(), norm_role(r["role"])) for r in status_rows}
+    seen_pairs = {(company_key(r["company"]), " ".join(_title_words(r["role"]))) for r in status_rows}
     kept, dropped = [], []
     for j in jobs:
-        u, pair = url_key(j["url"]), (j["company"].lower().strip(), norm_role(j["title"]))
+        u, pair = url_key(j["url"]), (company_key(j["company"]), " ".join(_title_words(j["title"])))
         if (u and u in seen_urls) or pair in seen_pairs:
             dropped.append(j)
             continue
