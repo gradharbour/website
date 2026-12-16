@@ -171,7 +171,7 @@ def test_prompts_never_ask_to_invent(path):
 # ---- item 65: cover letters
 LETTER = """Dear Hiring Team,
 
-I am applying for the Account Manager role at Brightwater Example. For two years at Example Software Ltd I answered 60
+I am applying for the Account Manager role at Brightwater Example. From January 2022 to March 2024 at Example Software Ltd I answered 60
 customer tickets a day in Zendesk and kept account notes in Salesforce, so I know how much a quick, clear reply matters to
 a customer who is waiting. I also built weekly churn reports in Excel for the account team, which showed us which
 accounts needed a call before they cancelled.

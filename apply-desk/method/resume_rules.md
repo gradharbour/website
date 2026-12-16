@@ -42,9 +42,10 @@ they conflict, these win; `method/dashboard_workflow.md` wins over both. Everyth
 - It must read like the customer describing their own work. `applydesk/vendor/humanize_check.py` must say clean.
 
 ## Scoring and length
-- Keyword score (25 advert keywords): 95-100%.
-- ATS Hound (`method/ats_hound.md`): 85 minimum, aim for 90 and above. Stop at the honest ceiling. Never write a degree
-  abbreviation that is not exactly the customer's degree in `record.md` to beat the degree check.
+- Advert keywords (the advert's top 25): use every one `record.md` proves (tailor.py lists them; the build fails while one is missing). Never
+  add one the record does not prove.
+- Keyword match (ATS Hound, `method/ats_hound.md`): `core.ATS_FLOOR` (60) minimum. Stop at the honest ceiling. Never
+  write a degree name that is not exactly the customer's degree in `record.md` to beat the degree check.
 - 2 pages maximum. Black text only. One column.
 
 ## Strong-resume audit
@@ -53,7 +54,8 @@ they conflict, these win; `method/dashboard_workflow.md` wins over both. Everyth
 - The advert's exact title appears in the headline or as the role-fit bracket.
 - At least 60% of bullets carry a true number from `record.md`; 12-28 words each; no duty openers ("Responsible for",
   "Helped").
-- DOCX for Workday, iCIMS, Taleo and SuccessFactors portals; text PDF elsewhere. No tables or text boxes.
+- Attach the DOCX to application forms (ATS parsers read Word best); the PDF only where a portal refuses Word. No
+  tables or text boxes. Bullets are a plain "•"; tailor.py reads the built file back and fails it if anything is lost.
 - `applydesk/vendor/resume_audit.py` against the advert: 85 or more and no red flags. A claim or number that
   `record.md` does not show is a red flag: remove it, never re-word it to dodge the check.
 - A job never splits across pages. If that leaves 2 or more blank lines at the bottom of page 1, fill them with more

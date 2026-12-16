@@ -41,7 +41,7 @@ const scoreOf = (item) => item.atsKind === 'requirements'
   ? { value: item.atsScore + '%', label: 'Requirements found', tip: 'Share of the job advert’s listed requirements found in the CV tailored for this job',
     text: item.atsScore + '% of the advert’s listed requirements found in the tailored CV', tone: item.atsScore >= 75 ? 'good' : item.atsScore >= 60 ? 'warn' : 'bad' }
   : { value: String(item.atsScore), label: 'Keyword match', tip: 'How many of the job advert’s keywords the CV tailored for this job uses, out of 100. A guide, not a prediction.',
-    text: 'Keyword match ' + item.atsScore + ' out of 100 for the tailored CV', tone: item.atsScore >= 80 ? 'good' : item.atsScore >= 65 ? 'warn' : 'bad' };
+    text: 'Keyword match ' + item.atsScore + ' out of 100 for the tailored CV', tone: item.atsScore >= 75 ? 'good' : item.atsScore >= 60 ? 'warn' : 'bad' };
 const SERVICE_TIP = { not_started: 'Work on this has not started yet.', in_progress: 'The team is working on this now.', delivered: 'Finished and delivered to you.' };
 const chip = (key, map = STAGE) => {
   const [label, tone] = map[key] || [key, 'muted'];

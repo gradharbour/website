@@ -10,7 +10,11 @@ from zoneinfo import ZoneInfo
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLIENTS = os.path.join(ROOT, "clients")
 DUBLIN = ZoneInfo("Europe/Dublin")
-ATS_FLOOR = 85  # ATS Hound overall score a tailored CV needs (the spec and the agents say 85; tailor.py and sync refuse lower)
+# Keyword match (ATS Hound overall) a tailored CV needs; tailor.py and sync refuse lower. 60, not 85 (company audit item 60,
+# 16 Dec 2026): measured on the pilot's real jobs, truthful tailored CVs scored 60-93 (median 79) and untailored base CVs
+# about 55, so 85 could only be reached by copying advert words the record does not prove. 60 still needs real tailoring;
+# tailor.py also requires every advert skill the record proves to be in the CV (missing_proven).
+ATS_FLOOR = 60
 WORKER_PREFIX = "applydesk-"  # cloud-run worker folders in the temp folder (autopilot.py workers)
 STALE_SECONDS = 6 * 3600  # a worker folder older than this is a leftover of a run that died: swept, and ignored as a twin
 

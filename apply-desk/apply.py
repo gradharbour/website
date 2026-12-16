@@ -13,6 +13,7 @@ first. push/sync.py sends the logged applications and releases the lease; `done`
 """
 import argparse
 import datetime as dt
+import re
 import sys
 
 from applydesk import core, gate, link
@@ -37,6 +38,12 @@ def start(a, profile):
     return lk, lease
 
 
+def form_file(cv_file):
+    """The file to attach to an application form: the Word copy next to the PDF (audit item 66). ATS parsers read
+    .docx best; a portal that takes PDF only gets the PDF."""
+    return re.sub(r"\.pdf$", ".docx", cv_file or "", flags=re.I)
+
+
 def cmd_list(a):
     profile = core.read_profile(a.client_id, a.base)
     try:
@@ -54,7 +61,8 @@ def cmd_list(a):
     print(f"{profile['name']}: {len(ready)} approved and ready, {done_today}/{cap} applied today. Answers: clients/{a.client_id}/answers.md")
     shown = ready[: max(0, cap - done_today)]
     for r, _, m in shown:
-        print(f"  READY {r['job_id']}  {r['company']} | {r['role']}\n        portal: {r['url']}\n        cv: {r['cv_file']}  cover: {r['cover_file'] or '-'}")
+        print(f"  READY {r['job_id']}  {r['company']} | {r['role']}\n        portal: {r['url']}\n        cv: {r['cv_file']}  "
+              f"form: {form_file(r['cv_file'])} (attach the .docx; PDF only where the portal refuses Word)  cover: {r['cover_file'] or '-'}")
     for r, why, _ in blocked:
         print(f"  wait  {r['job_id']}  {r['company']} | {r['role']}: {why}")
     if lk and not shown:  # nothing to apply to now: give the apply step back at once

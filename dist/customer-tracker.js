@@ -26,7 +26,7 @@ const UPDATE_TONE = { received: 'info', assessment: 'warn', interview: 'good', o
 export function cvScore(score, kind) {
   if (!Number.isFinite(score)) return null;
   const chip = node('span', kind === 'requirements' ? 'Requirements found ' + score + '%' : 'Keyword match ' + score + ' of 100', 'va-score');
-  chip.dataset.tone = score >= 80 ? 'good' : score >= 65 ? 'warn' : 'bad';
+  chip.dataset.tone = score >= 75 ? 'good' : score >= 60 ? 'warn' : 'bad';
   chip.title = kind === 'requirements' ? 'Share of the job advert’s listed requirements found in this CV' : 'How many of the job advert’s keywords this CV uses, out of 100. A guide, not a prediction.';
   return chip;
 }

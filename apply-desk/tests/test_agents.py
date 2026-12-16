@@ -202,9 +202,9 @@ def test_dashboard_workflow_is_the_step_order_and_wins():
 
 def test_method_keeps_the_numbers_of_the_working_method():
     ats = read("method", "ats_hound.md")
-    assert "85" in ats and "90" in ats
+    assert "60" in ats and "core.ATS_FLOOR" in ats  # the floor a true CV can reach (company audit item 60)
     rules = read("method", "resume_rules.md").lower()
-    assert "2 pages" in rules and "25" in rules and "95" in rules and "x-y-z" in rules
+    assert "2 pages" in rules and "25" in rules and "x-y-z" in rules and "95-100%" not in rules
     wf = read("method", "workflow.md")
     assert "3 tries" in wf.lower() or "three tries" in wf.lower()
     cover = read("method", "prompts", "cover_letter.md")

@@ -50,7 +50,7 @@ Goal: every resume reads like the customer wrote it.
 
 ## 4. Score with ATS Hound and refine
 Goal: pass the keyword screen before anything is shown to the customer.
-- Run ATS Hound against the advert (`method/ats_hound.md`). Minimum 85, aim for 90 and above.
+- Run ATS Hound against the advert (`method/ats_hound.md`). Minimum 60 (`core.ATS_FLOOR`); use every advert skill the record proves.
 - Add only keywords that are true for the customer, then score again. At most 3 tries; after the third the role goes
   back as not ready (a team member decides), never with a score bought by untrue words.
 
