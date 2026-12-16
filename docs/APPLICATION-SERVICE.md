@@ -75,6 +75,8 @@ Deploy the checked-in booking-mail.gs into the existing company-owned Apps Scrip
 
 ## Read-only discovery before delegated submission
 
+Retired (audit item 55, 16 Dec 2026): Apply Desk (`apply-desk/` and `server/applydesk-*.mjs`) finds jobs now. The old discovery in `server/application-jobs.mjs` reports `retired` and fetches no boards unless the optional setting `GRADHARBOUR_OLD_ENGINE` is `on`. Checking rows, replies and customer updates still run. The steps below apply only with that setting on.
+
 Set GRADHARBOUR_GREENHOUSE_BOARDS to a JSON array of vetted public board entries with token, employer and stable employerKey. For example, the public board token intercom currently serves Ireland postings. Use the same canonical employer and vacancy identifiers across feeds to deduplicate. A configured public Greenhouse feed never grants submission or tracking access. This path prepares documents and directs the customer to the employer form. LinkedIn, Indeed and Jobs.ie show no authorised integration. LinkedIn profile URLs can be saved but do not grant platform access.
 
 ## Pilot limits and restore

@@ -51,7 +51,10 @@ META = ".lease"                             # in the worker folder: {candidateId
 MAX_CV_TEXT = 60000
 MAX_PAGE = 1500000
 DROPPED = ("fit", "ats", "closed", "job-board", "duplicate", "language", "right-to-work")
-VISA_TYPES = {"stamp-4": "Stamp 4", "stamp-1g": "Stamp 1G", "stamp-2": "Stamp 2", "eu-eea-uk": "Citizen or settled"}
+VISA_TYPES = {"stamp-4": "Stamp 4", "stamp-1g": "Stamp 1G", "stamp-2": "Stamp 2", "eu-eea-uk": "Citizen or settled",
+              "critical-skills": "Critical Skills Employment Permit", "general-employment": "General Employment Permit"}
+# The platform's application status -> status.csv's word (core.STATUSES).
+APPLICATION_STATUS = {"submitted": "applied", "interview": "interview", "offer": "offer", "rejected": "rejected", "withdrawn": "withdrawn"}
 
 
 class AutopilotError(Exception):
@@ -373,8 +376,23 @@ def cv_text(data):
     return re.sub(r"\n{3,}", "\n\n", text).strip()[:MAX_CV_TEXT]
 
 
+def _min_pay(form, prefs):
+    """The lowest yearly pay in euro the customer takes: the form's minimum (the service is Ireland only, so euro), else the
+    search preference when it is in euro. 0 when not given."""
+    for value, currency in ((form.get("minimumPay"), "EUR"), (prefs.get("minimumAnnualPay"), prefs.get("currency") or "")):
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0 and currency == "EUR":
+            return value
+    return 0
+
+
+def needs_sponsorship(form):
+    """The form saves "needs" or "no" (application-service.mjs); older records may say yes or true."""
+    return str(form.get("sponsorship")).strip().lower() in ("needs", "yes", "true")
+
+
 def _profile_md(person, form, prefs, linkedin, languages):
-    ptype = prefs.get("permissionType") if prefs.get("permissionType") in core.PERMISSION_TYPES else VISA_TYPES.get(form.get("visaType"), "")
+    ptype = prefs.get("permissionType") if prefs.get("permissionType") else ""
+    ptype = VISA_TYPES.get(form.get("visaType")) or (ptype if ptype in core.PERMISSION_TYPES else "")
     targets = one_list(form.get("roles")) or one_list(prefs.get("roleFamily"))
     skills = one_list(form.get("skills"))   # what they say they can do; search keywords are a preference, kept apart
     modes = one_line(form.get("workModes")).lower()
@@ -388,7 +406,8 @@ def _profile_md(person, form, prefs, linkedin, languages):
         ("languages", "; ".join(languages)), ("skills", skills), ("keywords", one_list(prefs.get("keywords"))),
         ("permission_type", ptype),
         ("permission_end", one_line(prefs.get("permissionEnd") or form.get("visaExpiry"))),
-        ("needs_sponsorship", "yes" if str(form.get("sponsorship")).lower() in ("yes", "true") else "no"),
+        ("needs_sponsorship", "yes" if needs_sponsorship(form) else "no"),
+        ("exclude_companies", one_list(form.get("exclusions"))), ("min_pay", str(_min_pay(form, prefs))),
         ("boards", "default"), ("daily_cap", str(person.get("dailyCap") or DEFAULT_CAP)),
     ]
     return ("# Client profile: %s\nWritten by autopilot.py prepare from the customer's own form and CV. One `key: value` per line.\n\n"
@@ -445,7 +464,10 @@ def prepare(lk, candidate_id, out):
     if left <= 0:
         raise AutopilotError("%s has reached the daily cap (%s CVs built today): nothing to tailor" % (candidate_id, person.get("builtToday") or 0))
     ctx = link.context(lk, candidate_id, person.get("email"))
-    form, prefs = ctx.get("profile") or {}, ctx.get("preferences") or {}
+    # The customer's application form (city, phone, visa, sponsorship, notice, pay ...) is `form`
+    # (application_permissions); `profile` is only their account profile. A platform without `form` is an older one.
+    form = ctx.get("form") if isinstance(ctx.get("form"), dict) else ctx.get("profile") or {}
+    prefs = ctx.get("preferences") or {}
     try:
         data = link.cv(lk, candidate_id, person["email"])
     except link.LinkError as e:
@@ -480,9 +502,60 @@ def _write_folder(lk, person, candidate_id, folder, form, prefs, ctx, text, lang
     have = {n for n in _names(form.get("languages"))}
     extra = [{"language": lang.title(), "level": "stated in CV or form"} for lang in languages if lang != "english" and lang not in have]
     answers.write_answers({**form, "languages": [e for e in form.get("languages") or [] if isinstance(e, dict)] + extra}, folder)
+    known = known_jobs(candidate_id, ctx)
     with open(os.path.join(folder, "status.csv"), "w", encoding="utf-8", newline="") as f:
-        csv.DictWriter(f, fieldnames=core.STATUS_FIELDS).writeheader()
-    return {"candidateId": candidate_id, "folder": folder, "languages": languages, "cvChars": len(text), "room": left}
+        w = csv.DictWriter(f, fieldnames=core.STATUS_FIELDS)
+        w.writeheader()
+        w.writerows({k: r.get(k, "") for k in core.STATUS_FIELDS} for r in known)
+    return {"candidateId": candidate_id, "folder": folder, "languages": languages, "cvChars": len(text), "room": left,
+            "known": len(known)}
+
+
+def known_jobs(candidate_id, ctx):
+    """status.csv rows for the jobs the platform already has for this customer, so a run never finds, tailors or sends one
+    again: a job the team decided or that has its CV is `tailored`, an applied one carries its outcome, a declined or
+    withdrawn one is `skipped`, a closed one `closed`, and a found one still without a CV `shortlisted`. Each row is marked
+    as synced for the records the platform holds (push/sync.py sends nothing for them)."""
+    from applydesk import sync
+    apps = {a.get("matchId"): a for a in ctx.get("applications") or [] if isinstance(a, dict)}
+    rows, used = [], set()
+    for m in ctx.get("matches") or []:
+        url = m.get("url") if isinstance(m, dict) else None
+        if not isinstance(url, str) or not core.url_key(url):
+            continue
+        jid = core.job_id(url)
+        if jid in used:
+            continue
+        used.add(jid)
+        found = str(m.get("createdAt") or "")[:10]
+        row = {"job_id": jid, "company": one_line(m.get("company")), "role": one_line(m.get("role")),
+               "location": one_line(m.get("location")), "url": url, "source": "GradHarbour", "found_on": found,
+               "status_on": found, "attempts": "0", "match_id": str(m.get("id") or ""),
+               "notes": "on the platform before this run"}
+        sync.set_mark(row, "match", sync.record_key(candidate_id, "match", url))
+        app = apps.get(m.get("id"))
+        sha = m.get("reviewCvSha256") if isinstance(m.get("reviewCvSha256"), str) and len(m["reviewCvSha256"]) == 64 else ""
+        if app or m.get("applicationRecorded"):
+            status = APPLICATION_STATUS.get((app or {}).get("status"), "applied")
+            row.update(status=status, submitted_at=str((app or {}).get("submittedOn") or ""), cv_sha256=sha)
+            sync.set_mark(row, "application", sync.record_key(candidate_id, "application", url))
+            if status in sync.OUTCOMES:
+                sync.set_mark(row, "status", sync.record_key(candidate_id, "status", url, "|" + status))
+        elif m.get("closedAt"):
+            row["status"] = "closed"
+            sync.set_mark(row, "close", sync.record_key(candidate_id, "close", url))
+        elif m.get("decision") == "declined" or m.get("withdrawnAt"):
+            row["status"] = "skipped"
+        elif sha:
+            score = m.get("reviewCvAtsScore")
+            row.update(status="tailored", cv_sha256=sha, cv_version_id=str(m.get("reviewCvId") or ""),
+                       ats_score=str(score) if isinstance(score, int) else "", approved_on=str(m.get("decidedAt") or "")[:10]
+                       if m.get("decision") == "approved" else "")
+            sync.set_mark(row, "cv", sync.record_key(candidate_id, "cv", url, "|" + sha))
+        else:
+            row["status"] = "shortlisted"
+        rows.append(row)
+    return rows
 
 
 # ---- route
@@ -492,7 +565,9 @@ CAPTCHA = re.compile(r"captcha|turnstile|challenges\.cloudflare\.com|arkoselabs|
 INDEED_WIDGET = re.compile(r"indeed-apply|indeedapply|data-indeed-apply")
 CODE = re.compile(r"verification code|security code|one[- ]time (?:code|passcode|password)|enter the (?:6-digit )?code|passcode we sent")
 ACCOUNT = re.compile(r"create (?:an |your |a )?(?:new )?account|register (?:an account )?to apply|sign up to apply")
-SIGN_IN = re.compile(r"(?:sign|log)[- ]?in (?:to|first to) (?:apply|continue|submit|your account)|please (?:sign|log)[- ]?in|(?:sign|log)[- ]?in (?:is )?required")
+# A sign-in wall in front of the application, never a "Log in" or "Log in to your account" link in the page header.
+SIGN_IN = re.compile(r"(?:sign|log)[- ]?in (?:to|first to|before you) (?:apply|continue (?:your |with your |the )?application|submit)"
+                     r"|please (?:sign|log)[- ]?in|(?:sign|log)[- ]?in (?:is )?required|you (?:must|need to|have to) (?:sign|log)[- ]?in")
 PASSWORD_FIELD = re.compile(r"<input[^>]+type\s*=\s*[\"']?password", re.I)
 
 

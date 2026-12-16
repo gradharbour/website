@@ -22,6 +22,10 @@ const AGENT_SYNC_KINDS = ['match', 'application', 'status', 'close', 'email', 'd
 // An employer email (kind email) is its own ledger: application_updates keeps its record key (migration 0024).
 const AGENT_EXTRA_KINDS = new Set(['close', 'deliverable']);
 const AGENT_SYNC_LIMIT = 50;
+// The ATS Hound score a tailored CV needs (apply-desk core.ATS_FLOOR). Only a past application's CV, sent before the person
+// joined, may be lower: it is kept as it was sent and can never be used for a new application (audit 16 Dec 2026, item 47).
+const AGENT_ATS_FLOOR = 85;
+const AGENT_COVER_MAX = 6000;
 // The paid services (server/service-access.mjs) that cover new work. Finding jobs is Job search or Application support;
 // tailoring a CV for one job and applying are Application support; each deliverable has its own services. When the
 // last service that covers a piece of work expires, or an owner removes it in Operations, agents stop that work for the
@@ -333,10 +337,13 @@ async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
   const sha256 = typeof record.cvSha256 === 'string' ? record.cvSha256.toLowerCase() : '';
   if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the SHA-256 of the CV used for this application as cvSha256.');
   const match = await getMatch(db, matchId);
-  const version = match.reviewCvId ? await stmt(db, 'SELECT id, sha256 FROM application_cv_versions WHERE id = ? AND match_id = ? AND candidate_id = ?',
-    match.reviewCvId, match.id, person.candidateId).first() : null;
+  const version = match.reviewCvId ? await stmt(db, `SELECT id, sha256, ats_score AS atsScore, ats_kind AS atsKind FROM application_cv_versions
+    WHERE id = ? AND match_id = ? AND candidate_id = ?`, match.reviewCvId, match.id, person.candidateId).first() : null;
   if (!version) fail(409, 'This job has no tailored CV for the person to approve. Upload the CV first.');
   if (version.sha256 && version.sha256 !== sha256) fail(409, 'This CV is not the one the person approved for this job.');
+  if (version.atsKind === 'ats-hound' && version.atsScore !== null && version.atsScore < AGENT_ATS_FLOOR) {
+    fail(409, 'This CV scores ' + version.atsScore + ' on ATS Hound. A new application needs a CV with ' + AGENT_ATS_FLOOR + ' or more.');
+  }
   if (match.closedAt) fail(409, 'This job was closed. Nothing can be applied to it.');
   if (match.decision !== 'approved') fail(409, 'The person has not approved this job and CV yet.');
   const saved = await recordApplication(agentInternal({ matchId: match.id, cvVersionId: version.id, submittedOn: record.submittedOn,
@@ -465,10 +472,26 @@ async function agentCv(request, env, agent) {
   if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the CV’s SHA-256 in X-Content-SHA256.');
   const score = header('X-ATS-Score');
   if (!/^\d{1,3}$/.test(score) || Number(score) > 100) fail(422, 'Send the ATS Hound score (0 to 100) in X-ATS-Score.');
+  const pastFlag = header('X-Past-Application').toLowerCase();
+  if (pastFlag && pastFlag !== 'true') fail(422, 'Send X-Past-Application: true for the CV of a past application, or leave it out.');
+  const past = pastFlag === 'true';
+  if (!past && Number(score) < AGENT_ATS_FLOOR) fail(422, 'This CV scores ' + score + ' on ATS Hound. A tailored CV needs ' + AGENT_ATS_FLOOR + ' or more.');
   const report = agentAtsReport(header('X-ATS-Report'), Number(score));
   const urlKey = agentUrlKey(agentCleanUrl(httpsUrl(header('X-Job-Url'), 'Job URL', true)));
   const matchId = await agentMatchId(db, person.candidateId, urlKey, new Map());
   if (!matchId) fail(404, 'This person has no match for this job. Sync the match first.');
+  // A role the team already approved keeps the CV it approved: a new one would put the decision back to pending (audit item 40).
+  const decided = await stmt(db, 'SELECT decision FROM matches WHERE id = ?', matchId).first();
+  if (decided?.decision === 'approved') fail(409, 'The team already approved this role with its CV. Keep that CV; a new one would undo the decision.');
+  // The daily cap (Apply Desk > daily cap, else the default) counts the tailored CVs synced for this person today (Irish date).
+  if (!past) {
+    const [cap, built] = await Promise.all([
+      stmt(db, 'SELECT daily_cap AS dailyCap FROM applydesk_autopilot WHERE candidate_id = ?', person.candidateId).first(),
+      stmt(db, "SELECT COUNT(*) AS n FROM agent_records WHERE candidate_id = ? AND kind = 'cv' AND created_at >= ?", person.candidateId, agentDayStart()).first(),
+    ]);
+    const dailyCap = cap?.dailyCap ?? AUTOPILOT_DEFAULT_CAP;
+    if ((built?.n || 0) >= dailyCap) fail(429, 'This person\'s daily cap of ' + dailyCap + ' tailored CVs is reached for today. Try again tomorrow.');
+  }
   const saved = await saveTailoredCv(request, env, agent, matchId,
     { sha256, atsScore: Number(score), atsKind: 'ats-hound', atsDetail: report.detail, atsMissing: report.missing });
   const { cv } = await saved.json();
@@ -490,6 +513,30 @@ async function agentCvDocx(request, env, agent, versionId) {
     AND r.candidate_id = v.candidate_id WHERE v.id = ? AND v.candidate_id = ? AND r.agent = ?`, versionId, person.candidateId, agent.name).first();
   if (!mine) fail(404, 'This CV was not found among the ones this agent uploaded for this person.');
   return saveTailoredCvDocx(request, env, agent, versionId, sha256);
+}
+
+// The cover letter's text for a tailored CV this agent uploaded for this person (audit item 42): the apply pack shows it and the
+// cloud browser puts it in the form's cover letter box. Same person, service and tailor-lease rules as the CV. The same text again is
+// a duplicate; a new text replaces it until the application is recorded, then it is locked like the CV.
+async function agentCvCoverLetter(request, env, agent, versionId) {
+  const db = env.DB;
+  const data = await readJson(request, 32768);
+  const person = await agentPerson(db, data.candidateId, data.email);
+  agentAllowed(person, 'cv', undefined, 403);
+  await agentHoldsLease(db, agent, person.candidateId, 'tailor');
+  const version = await stmt(db, `SELECT v.id, v.cover_letter_text AS text, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = v.match_id) AS locked
+    FROM application_cv_versions v JOIN agent_records r ON r.result_id = v.id AND r.kind = 'cv' AND r.candidate_id = v.candidate_id
+    WHERE v.id = ? AND v.candidate_id = ? AND r.agent = ?`, versionId, person.candidateId, agent.name).first();
+  if (!version) fail(404, 'This CV was not found among the ones this agent uploaded for this person.');
+  const text = typeof data.text === 'string' ? data.text.replace(/\r\n?/g, '\n').trim() : '';
+  if (!text || text.length > AGENT_COVER_MAX) fail(422, 'Send the cover letter as text of up to ' + AGENT_COVER_MAX + ' characters.');
+  if (version.text === text) return json({ state: 'duplicate', id: version.id });
+  if (version.locked) fail(409, 'The application for this CV is recorded, so its cover letter is locked.');
+  const saved = await stmt(db, `UPDATE application_cv_versions SET cover_letter_text = ? WHERE id = ?
+    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = application_cv_versions.match_id) RETURNING id`, text, version.id).first();
+  if (!saved) fail(409, 'The application for this CV is recorded, so its cover letter is locked.');
+  await run(auditStaff(db, agent, 'Cover letter added', version.id, now()));
+  return json({ state: 'created', id: version.id }, 201);
 }
 
 // The base CV the customer uploaded, for the cloud run to build the truth record from. Only for a person on the roster
@@ -629,16 +676,21 @@ async function agentContext(request, env, candidateId) {
     joinedOn: person.joinedOn, services: person.services };
   const version = await knowledgeVersion(env);
   if (person.deleting) return json({ person: summary, knowledgeVersion: version });
-  const [profile, preferences, matches, versions, applications, deliverables, linkedin, updates] = await Promise.all([
+  const [profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission] = await Promise.all([
     getProfile(db, person.candidateId), getSearchPreferences(db, person.candidateId), listMatches(db, person.candidateId),
     all(stmt(db, 'SELECT id, sha256, ats_score AS atsScore FROM application_cv_versions WHERE candidate_id = ?', person.candidateId)),
     all(stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE m.candidate_id = ? ORDER BY a.created_at DESC LIMIT 500`, person.candidateId)),
     listDeliverables(db, person.candidateId), linkedinFor(db, person.candidateId), updatesFor(db, person.candidateId),
+    stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', person.candidateId).first(),
   ]);
+  // form: the answers the customer gave on the service form (city, right to work, visa, sponsorship, phone, notice, pay, roles,
+  // places, employers to leave out, their own saved answers). profile is the account profile, which has none of them (audit item 38).
+  let form = {};
+  try { const parsed = JSON.parse(permission?.profile_json || '{}'); form = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}; } catch { form = {}; }
   const cvs = new Map(versions.map((version) => [version.id, version]));
   // Each application's employer updates, newest first, so the tracking step can skip emails it already sent.
   const byApplication = Map.groupBy(updates, (update) => update.applicationId);
-  return json({ knowledgeVersion: version, person: { ...summary, linkedin: linkedin.url }, profile: profile || null, preferences, deliverables,
+  return json({ knowledgeVersion: version, person: { ...summary, linkedin: linkedin.url }, profile: profile || null, form, preferences, deliverables,
     applications: applications.map((application) => ({ ...application, updates: (byApplication.get(application.id) || [])
       .map(({ category, sender, subject, receivedAt, source }) => ({ category, sender, subject, receivedAt, source })) })),
     matches: matches.map((match) => ({ ...match, reviewCvSha256: cvs.get(match.reviewCvId)?.sha256 || null, reviewCvAtsScore: cvs.get(match.reviewCvId)?.atsScore ?? null })) });
@@ -691,6 +743,8 @@ async function agentRoute(request, env, url) {
   if (pathname === '/api/agent/cv' && method === 'PUT') return agentCv(request, env, agent);
   const cvDocx = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/docx$/);
   if (cvDocx && method === 'POST') return agentCvDocx(request, env, agent, decodePath(cvDocx[1]));
+  const cvCover = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/cover-letter$/);
+  if (cvCover && method === 'POST') return agentCvCoverLetter(request, env, agent, decodePath(cvCover[1]));
   fail(404, 'This agent route was not found.');
 }
 

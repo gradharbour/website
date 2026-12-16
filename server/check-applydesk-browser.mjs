@@ -103,6 +103,16 @@ const pages = {
   '/gh-form': `<!doctype html><title>Greenhouse form</title><form onsubmit="return false"><label>Email <input name="email" required></label>
     <label>Phone <input name="phone" required></label><button type="submit">Submit application</button></form>`,
   '/steps': `<!doctype html><title>Step 1</title><label>Email <input name="email" required></label><button>Next</button>`,
+  // Audit item 43: what counts as a confirmed submit. item 42: the cover letter box.
+  '/cover-form': `<!doctype html><title>Apply</title><form method="post" action="/done" enctype="multipart/form-data"><label>Email <input name="email" required></label>
+    <label>Phone <input name="phone" required></label><label>Cover letter <textarea name="cover_text"></textarea></label>
+    <label>Anything else? <textarea name="other"></textarea></label><button type="submit">Submit application</button></form>`,
+  '/invalid': `<!doctype html><title>Apply</title><form method="post" action="/invalid-post"><label>Email <input name="email" required></label>
+    <label>Phone <input name="phone" required></label><button type="submit">Submit application</button></form>`,
+  '/to-status': `<!doctype html><title>Apply</title><form method="post" action="/application/submitted"><label>Email <input name="email" required></label>
+    <label>Phone <input name="phone" required></label><button type="submit">Submit application</button></form>`,
+  '/goes-away': `<!doctype html><title>Apply</title><main><form onsubmit="event.preventDefault(); this.replaceWith(Object.assign(document.createElement('p'), { textContent: 'We will be in touch.' }))">
+    <label>Email <input name="email" required></label><label>Phone <input name="phone" required></label><button type="submit">Submit application</button></form></main>`,
 };
 const server = createServer((request, response) => {
   if (request.method === 'POST' && request.url === '/done') {
@@ -112,6 +122,18 @@ const server = createServer((request, response) => {
       posted = Buffer.concat(chunks).toString('latin1');
       response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Thanks</title><h1>Thank you for applying</h1>');
     });
+    return;
+  }
+  if (request.method === 'POST' && request.url === '/invalid-post') {
+    request.resume();
+    response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>Apply</title><p role="alert">Please enter a valid phone number.</p>
+      <form method="post" action="/invalid-post"><label>Email <input name="email" required></label><label>Phone <input name="phone" required aria-invalid="true"></label>
+      <button type="submit">Submit application</button></form>`);
+    return;
+  }
+  if (request.method === 'POST' && request.url === '/application/submitted') {
+    request.resume();
+    response.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Status</title><h1>Status</h1><p>Reference 4821.</p>');
     return;
   }
   const body = pages[request.url.split('?')[0]];
@@ -170,7 +192,8 @@ try {
     assert.ok(result.filled >= 5, 'ordinary fields are filled: ' + result.filled);
     page = await local.look(sessionId);
     assert.equal(page.atReview, true, 'every required field has a value and a submit button shows');
-    const { screenshot } = await local.submit(sessionId);
+    const { screenshot, confirmed } = await local.submit(sessionId);
+    assert.equal(confirmed, true, 'a thank-you page is a confirmed submit');
     assert.ok(posted, 'the form was sent');
     assert.match(posted, /name="first_name"\r\n\r\nAlex\r\n/);
     assert.match(posted, /name="last_name"\r\n\r\nTester\r\n/);
@@ -247,6 +270,28 @@ try {
   await local.fill(steps.sessionId, input);
   assert.equal((await local.look(steps.sessionId)).atReview, false, 'a Next step is not the final review');
   await assert.rejects(local.submit(steps.sessionId), /No submit button/, 'software never presses Next or any other button');
+  // Audit item 42: the cover letter goes into the empty cover letter box only, never another text box.
+  posted = null;
+  const cover = await local.open({ url: origin + '/cover-form' });
+  const covered = await local.fill(cover.sessionId, { ...input, coverLetter: 'Dear team,\nI would like to apply.' });
+  assert.equal(covered.coverLetter, true, 'the cover letter box is filled');
+  assert.equal(await peek(cover.sessionId, "document.querySelector('[name=cover_text]').value"), 'Dear team,\nI would like to apply.');
+  assert.equal(await peek(cover.sessionId, "document.querySelector('[name=other]').value"), '', 'another text box is left alone');
+  const noLetter = await local.open({ url: origin + '/cover-form' });
+  assert.equal((await local.fill(noLetter.sessionId, input)).coverLetter, false, 'no cover letter: the box stays empty');
+  assert.equal(await peek(noLetter.sessionId, "document.querySelector('[name=cover_text]').value"), '');
+  // Audit item 43: a page that changed is not proof by itself.
+  const invalid = await local.open({ url: origin + '/invalid' });
+  await local.fill(invalid.sessionId, input);
+  const refused = await local.submit(invalid.sessionId);
+  assert.equal(refused.confirmed, false, 'the form back with a field error is not a confirmed submit');
+  assert.ok(refused.screenshot && refused.screenshot.length > 3, 'the screenshot is still taken for the team');
+  const status = await local.open({ url: origin + '/to-status' });
+  await local.fill(status.sessionId, input);
+  assert.equal((await local.submit(status.sessionId)).confirmed, true, 'a new address naming the submit is a confirmation');
+  const away = await local.open({ url: origin + '/goes-away' });
+  await local.fill(away.sessionId, input);
+  assert.equal((await local.submit(away.sessionId)).confirmed, true, 'the form gone with no errors is a confirmation');
   await local.close('local');
   console.log('Apply Desk browser check passed: binding calls, fill, human checks, review, submit with CV, screenshot.');
 } finally {

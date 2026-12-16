@@ -26,13 +26,22 @@ const CLOUD_NO_BROWSER = 'The cloud browser is not connected yet.';
 const CLOUD_STILL = 'The page still needs a person. Finish the step in the live view, then tap Done, continue.';
 const CLOUD_METHODS = ['open', 'look', 'fill', 'liveView', 'submit', 'close'];
 const CLOUD_MANUAL_TEXT = 'apply by hand in the live view';
+// Browser minutes per Dublin day (audit item 87). Cloudflare's Workers Free plan gives 10 browser minutes a day; a paid plan can set
+// APPLYDESK_BROWSER_MINUTES higher. A session is counted from its start to its close (or to now while it is open). No new session starts
+// with less than CLOUD_START_MINUTES left, and the 5-minute sweep closes open sessions once less than CLOUD_STOP_MINUTES is left.
+const CLOUD_DAY_MINUTES = 10;
+const CLOUD_START_MINUTES = 3;
+const CLOUD_STOP_MINUTES = 1;
+const CLOUD_MINUTES_UP = 'Today\'s cloud browser minutes are nearly used up. Apply by hand in a normal browser, or start the session tomorrow.';
+const CLOUD_UNCONFIRMED = 'Submit was pressed but no confirmation was seen. Check the portal before trying again.';
 // What on the page needs a person, from the flags the browser reports and the visible text. Order matters: a CAPTCHA first, then a code,
 // a new account (its form has a password box too), then a sign-in. A wrong guess only pauses a session, which is the safe side.
 const CLOUD_CHECKS = [
   ['captcha', 'captcha', /captcha|verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|not a robot|unusual traffic|security check/i],
   ['code', 'code-field', /verification code|security code|one[- ]time (?:code|passcode|password)|enter the (?:6-digit )?code|passcode we sent/i],
   ['account', null, /create (?:an |your )?account|register (?:an account )?to apply|sign up to apply/i],
-  ['sign-in', 'password-field', /\bsign[- ]?in\b|\blog[- ]?in\b/i],
+  // A sign-in wall, not a "Log in" link in the page header (audit item 50): a password box, or words that ask for a sign-in first.
+  ['sign-in', 'password-field', /\b(?:sign|log)[- ]?(?:in|on) (?:to (?:apply|continue|proceed|view|access|your account|start)|first|before|required|is required)\b|\bplease (?:sign|log)[- ]?(?:in|on)\b|\byou (?:must|need to|have to|will need to) (?:be )?(?:sign(?:ed)?|log(?:ged)?)[- ]?(?:in|on)\b|\b(?:sign|log)[- ]?in (?:required|needed)\b/i],
 ];
 function applydeskCloudCheck(page) {
   const flags = Array.isArray(page?.flags) ? page.flags : [];
@@ -108,7 +117,7 @@ async function applydeskCloudInput(db, row) {
   const [match, version, permission, checklist] = await Promise.all([
     stmt(db, 'SELECT review_cv_id AS cvId FROM matches WHERE id = ?', row.match_id).first(),
     stmt(db, `SELECT v.id, v.filename, v.sha256, v.docx_key AS docxKey, v.docx_filename AS docxFilename, v.docx_sha256 AS docxSha256,
-      v.docx_bytes AS docxBytes FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, row.match_id).first(),
+      v.docx_bytes AS docxBytes, v.cover_letter_text AS coverLetter FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, row.match_id).first(),
     stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', row.candidate_id).first(),
     detailsChecklist(db, row.candidate_id),
   ]);
@@ -133,7 +142,19 @@ async function applydeskCloudInput(db, row) {
   const cv = !match?.cvId || !version ? null : word
     ? { id: version.id, filename: version.docxFilename, sha256: version.docxSha256, contentType: DOCX_TYPE }
     : { id: version.id, filename: version.filename, sha256: version.sha256 };
-  return { fields, cv, coverLetter: null };
+  // The cover letter the cloud run wrote for this CV (audit item 42): the browser puts it in an empty cover letter box, nowhere else.
+  return { fields, cv, coverLetter: version?.coverLetter || null };
+}
+
+// Browser minutes used today (Dublin day): each session from its start to its close, or to now while it is still open.
+async function applydeskCloudMinutesUsed(db, at = now()) {
+  const rows = await all(stmt(db, 'SELECT created_at AS createdAt, closed_at AS closedAt FROM applydesk_cloud_sessions WHERE created_at >= ?', agentDayStart()));
+  const end = Date.parse(at);
+  return rows.reduce((total, row) => total + Math.max(0, Math.min(end, Date.parse(row.closedAt || at)) - Date.parse(row.createdAt)), 0) / 60000;
+}
+function applydeskCloudMinutes(env) {
+  const value = Number(env.APPLYDESK_BROWSER_MINUTES);
+  return Number.isFinite(value) && value >= 1 && value <= 1440 ? value : CLOUD_DAY_MINUTES;
 }
 
 // Runs the session from its current page: stops on a human check (paused), at the review page (review), or hands a job-board page to the person
@@ -185,6 +206,7 @@ async function applydeskCloudStart(env, user, matchId) {
   if (found.state !== 'ready-to-apply') fail(409, 'Only a role in Ready to apply can start a cloud session.');
   await applydeskRequireEligible(db, user, found.candidate_id);
   if (!await applydeskPostingChecked(db, matchId)) fail(409, BLOCK_NOT_CHECKED);
+  if (applydeskCloudMinutes(env) - await applydeskCloudMinutesUsed(db) < CLOUD_START_MINUTES) fail(409, CLOUD_MINUTES_UP);
   const match = await stmt(db, 'SELECT url FROM matches WHERE id = ?', matchId).first();
   const id = crypto.randomUUID();
   const at = now();
@@ -280,11 +302,25 @@ async function applydeskCloudApprove(env, user, matchId) {
     fail(409, 'The submit did not finish. Check the portal before trying again.');
   }
   const proofType = shot?.contentType === 'image/jpeg' ? 'image/jpeg' : 'image/png';
-  const proofKey = 'applydesk-proof/' + queue.candidate_id + '/' + matchId + '-' + session.id + (proofType === 'image/jpeg' ? '.jpg' : '.png');
+  // Only a confirmation the browser saw (thank-you text, a confirmation address, or the form gone with no errors) counts as sent
+  // (audit item 43). Anything else: the screenshot is kept for the team, the session fails and the role needs a person. Never Applied.
+  const confirmed = shot?.confirmed === true;
+  const proofKey = 'applydesk-proof/' + queue.candidate_id + '/' + matchId + '-' + session.id + (confirmed ? '' : '-unconfirmed') + (proofType === 'image/jpeg' ? '.jpg' : '.png');
   let proofSaved = false;
   try { if (shot?.screenshot) { await env.BUCKET.put(proofKey, shot.screenshot, { httpMetadata: { contentType: proofType } }); proofSaved = true; } }
   catch (error) { console.error('Apply Desk cloud proof not saved:', error?.name || 'Error'); }
   try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); }
+  if (!confirmed) {
+    await stmt(db, 'UPDATE applydesk_cloud_sessions SET proof_key = ?, state = ?, closed_at = ?, closed_reason = ?, updated_at = ? WHERE id = ? AND state = ?',
+      proofSaved ? proofKey : null, 'failed', now(), 'submit unconfirmed', now(), session.id, 'submitting').run();
+    await run(auditStaff(db, user, 'Apply Desk submit not confirmed', queue.candidate_id, now()));
+    const current = await stmt(db, 'SELECT state FROM applydesk_queue WHERE match_id = ?', matchId).first();
+    if (current?.state === 'ready-to-apply') {
+      try { await applydeskMove(db, env, applydeskSystem(), matchId, 'needs-person', { reason: 'unreadable', note: CLOUD_UNCONFIRMED + (proofSaved ? ' Screenshot: ' + proofKey : '') }); }
+      catch (moveError) { console.error('Apply Desk cloud move failed:', moveError?.name || 'Error'); }
+    }
+    fail(409, CLOUD_UNCONFIRMED);
+  }
   const saved = Boolean(shot?.screenshot) && proofSaved;
   await stmt(db, 'UPDATE applydesk_cloud_sessions SET proof_key = ?, state = ?, closed_at = ?, closed_reason = ?, updated_at = ? WHERE id = ?', saved ? proofKey : null, 'done', now(), 'submitted', now(), session.id).run();
   try {
@@ -339,6 +375,20 @@ async function applydeskCloudSweep(env, at = now(), { limit = 2 } = {}) {
     if (!await cloudSet(db, session.id, session.state, failedSubmit ? 'failed' : 'closed', at, { closedReason: failedSubmit ? 'submit unfinished' : 'idle' })) continue;
     if (browser && session.provider_session_id) { try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); } }
     await run(trackActivity(db, 'system', applydeskSystem(), failedSubmit ? 'Apply Desk: a cloud submit did not finish' : 'Apply Desk closed an idle cloud session', session.match_id, at, { candidateId: session.candidate_id }));
+  }
+  // Near the day's browser minutes (audit item 87): every open session but a submit in progress is closed and wiped, and its role
+  // waits in Needs a person, so one session can never use the whole day's minutes. `limit` a tick, like the idle close (tick budget).
+  if (applydeskCloudMinutes(env) - await applydeskCloudMinutesUsed(db, at) >= CLOUD_STOP_MINUTES) return;
+  const open = await all(stmt(db, `SELECT * FROM applydesk_cloud_sessions WHERE state IN ${CLOUD_LIVE_STATES} AND state <> 'submitting' ORDER BY created_at LIMIT ?`, limit));
+  for (const session of open) {
+    if (!await cloudSet(db, session.id, session.state, 'closed', at, { closedReason: 'minutes cap' })) continue;
+    if (browser && session.provider_session_id) { try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); } }
+    await run(trackActivity(db, 'system', applydeskSystem(), 'Apply Desk closed a cloud session: the day\'s browser minutes are used up', session.match_id, at, { candidateId: session.candidate_id }));
+    const queue = await stmt(db, 'SELECT state FROM applydesk_queue WHERE match_id = ?', session.match_id).first();
+    if (queue?.state === 'ready-to-apply') {
+      try { await applydeskMove(db, env, applydeskSystem(), session.match_id, 'needs-person', { reason: 'unreadable', note: 'The cloud browser minutes for today ran out. Apply by hand.' }); }
+      catch (error) { console.error('Apply Desk cloud move failed:', error?.name || 'Error'); }
+    }
   }
 }
 

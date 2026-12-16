@@ -268,7 +268,7 @@ class Link:
             results += got
         return results
 
-    def put_cv(self, path, key, candidate_id, email, job_url, sha256, ats_score, report=None):
+    def put_cv(self, path, key, candidate_id, email, job_url, sha256, ats_score, report=None, past=False):
         """Upload one tailored CV (the exact PDF the client will see) with its ATS Hound score and, when given, its
         report (sync.ats_report: the breakdown and the advert keywords the CV lacks). ValueError, and no call, when the
         file is not one the platform takes, no longer has this SHA-256, or the report is not for this score."""
@@ -288,6 +288,8 @@ class Link:
             if report.get("overall") != ats_score:
                 raise ValueError("the ATS report's overall score is not the CV's ATS Hound score")
             headers["X-ATS-Report"] = encode_report(report)
+        if past:  # the CV really sent for a past application: the server skips the 85 floor and the daily cap for it
+            headers["X-Past-Application"] = "true"
         return self._call("PUT", "/api/agent/cv", data=data, headers=headers, timeout=120)
 
     def put_cv_docx(self, cv_id, path, candidate_id, email, sha256):
@@ -305,6 +307,12 @@ class Link:
                    "X-Content-SHA256": sha256, "X-Filename": urllib.parse.quote(os.path.basename(path), safe="")}
         return self._call("POST", "/api/agent/cv/" + urllib.parse.quote(cv_id, safe="") + "/docx", data=data,
                           headers=headers, timeout=120)
+
+    def put_cover_letter(self, cv_id, text, candidate_id, email):
+        """Attach the cover letter's text to the CV version `cv_id` this agent uploaded (POST /api/agent/cv/:id/cover-letter),
+        so the apply step can put it in the form. The same text again answers "duplicate"."""
+        return self._call("POST", "/api/agent/cv/" + urllib.parse.quote(cv_id, safe="") + "/cover-letter",
+                          {"candidateId": candidate_id, "email": email, "text": text})
 
 
 def context(lk, candidate_id, email):

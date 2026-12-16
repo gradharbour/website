@@ -33,10 +33,12 @@ KINDS = ("match", "cv", "application", "status", "email", "close", "deliverable"
 ROW_KINDS = ("match", "cv", "application", "status", "close")  # records about one job (a status.csv row); an email is
 # an emails.csv row about one job; a deliverable is about the client
 STAGE = {"match": "find", "cv": "tailor", "application": "apply", "status": "track", "email": "track", "close": "track",
-         "deliverable": "tailor", "docx": "tailor"}
-# status.csv `synced` marks, in order: the record kinds, and "docx" (the Word copy of the CV, sent right after the PDF:
-# founder rule, 15 Dec 2026, application forms get the tailored .docx). It is not a sync record kind.
-MARKS = ("match", "cv", "docx", "application", "status", "email", "close", "deliverable")
+         "deliverable": "tailor", "docx": "tailor", "cover": "tailor"}
+# status.csv `synced` marks, in order: the record kinds, "docx" (the Word copy of the CV, sent right after the PDF:
+# founder rule, 15 Dec 2026, application forms get the tailored .docx) and "cover" (the cover letter's text, sent with
+# that CV so the apply step can put it in the form). Neither is a sync record kind.
+MARKS = ("match", "cv", "docx", "cover", "application", "status", "email", "close", "deliverable")
+COVER_MAX = 6000  # characters of cover letter text the platform keeps (server/agents.mjs AGENT_COVER_MAX)
 NEEDS = {"cv": "match", "application": "match", "status": "application", "email": "application",
          "close": "match"}  # sent only after the platform took this
 PLATFORM_STATUS = {"applied": "submitted"}  # Apply Desk's word -> the platform's
@@ -439,6 +441,7 @@ def plan(client_id, profile, rows, ctx, base=None, delivered=None, emails=None):
             else:
                 items.append(item)
     items += _plan_docx(cand, cdir, rows, platform, skips)
+    items += _plan_cover(cand, cdir, rows, platform, skips)
     by_id = {r["job_id"]: r for r in rows}
     for e in emails or []:
         r = by_id.get(e["job_id"])
@@ -497,7 +500,53 @@ def _plan_docx(cand, cdir, rows, platform, skips):
     return items
 
 
+def cover_text(path):
+    """The plain text of a cover letter (cover.md as the cover-letter-writer wrote it): no headings marks, emphasis or
+    link syntax, paragraphs kept. '' when the file cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    text = CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
+    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.M)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"(?<!\w)(\*\*|__|\*|_)(\S(?:.*?\S)?)\1(?!\w)", r"\2", text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _plan_cover(cand, cdir, rows, platform, skips):
+    """The cover letter (jobs/<job_id>/cover.md, written when the form asks for one) of each tailored CV that goes, or went,
+    to the platform and has no application yet: its text goes to that CV version, so the cloud apply and the apply pack
+    can put it in the form. Keyed on the CV and the letter, so a new letter goes again."""
+    items = []
+    for r in rows:
+        if r["status"] != "tailored" or not r["cover_file"] or cv_problem(cdir, r):
+            continue
+        on_platform = platform.get(core.url_key(r["url"])) or {}
+        if on_platform.get("applicationRecorded") or on_platform.get("closedAt"):
+            continue
+        text = cover_text(os.path.join(cdir, "jobs", r["job_id"], "cover.md"))
+        sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        key = record_key(cand, "cover", r["url"], f"|{r['cv_sha256']}|{sha}")
+        if marks(r).get("cover") == key:
+            continue
+        why = "" if text else "the cover letter text (cover.md) is missing or empty"
+        if not why and js_len(text) > COVER_MAX:
+            why = f"the cover letter is over {COVER_MAX} characters"
+        if why:
+            skips.append({"job_id": r["job_id"], "kind": "cover", "reason": why})
+            continue
+        items.append({"job_id": r["job_id"], "kind": "cover", "key": key, "url": r["url"], "text": text, "sha256": sha,
+                      "cvId": on_platform.get("reviewCvId") if on_platform.get("reviewCvSha256") == r["cv_sha256"] else None})
+    return items
+
+
 def _logged(item, cdir):
+    if item["kind"] == "cover":
+        return {"job_id": item["job_id"], "kind": "cover", "key": item["key"], "url": item["url"], "sha256": item["sha256"],
+                "chars": js_len(item["text"])}
     if item["kind"] == "docx":
         return {"job_id": item["job_id"], "kind": "docx", "key": item["key"], "url": item["url"],
                 "file": os.path.relpath(item["path"], cdir).replace("\\", "/"), "sha256": item["sha256"]}
@@ -515,6 +564,8 @@ def _shown(r):
             "" if r.get("scoreBefore") is None else f" (before {r['scoreBefore']})")
         return f"  deliverable {r['service']}: {r['status']}{scores}"
     extra = f"  {r['file']} ATS {r['atsScore']}" if r["kind"] == "cv" else f"  {r['file']}" if r["kind"] == "docx" else ""
+    if r["kind"] == "cover":
+        extra = f"  cover letter, {r['chars']} characters"
     if r.get("past"):
         extra = f"  past: sent {r['submittedOn']}, {r['status']}" + (f" on {r['statusOn']}" if r.get("statusOn") else "")
     elif r["kind"] == "email":
@@ -561,7 +612,9 @@ def push(lk, cand, email, items, rows, run, delivered=None):
             cv_ids = {}
             for it in todo:
                 try:
-                    res = lk.put_cv(it["path"], it["key"], cand, email, it["url"], it["sha256"], it["atsScore"], it.get("report"))
+                    row = by_id[it["job_id"]]
+                    res = lk.put_cv(it["path"], it["key"], cand, email, it["url"], it["sha256"], it["atsScore"], it.get("report"),
+                                    past=row["status"] in APPLIED and row["past"] == "yes")
                 except ValueError as e:  # the file changed since it was checked, or its report does not fit
                     run["skips"].append({"job_id": it["job_id"], "kind": "cv", "reason": str(e)})
                     continue
@@ -573,6 +626,7 @@ def push(lk, cand, email, items, rows, run, delivered=None):
                 if res.get("state") in ACCEPTED and res.get("id"):
                     cv_ids[it["job_id"]] = res["id"]
             _push_docx(lk, cand, email, [i for i in items if i["kind"] == "docx"], by_id, cv_ids, run)
+            _push_cover(lk, cand, email, [i for i in items if i["kind"] == "cover"], by_id, cv_ids, run)
         elif todo:
             if any(it["record"]["candidateId"] != cand or it["record"]["email"] != email for it in todo):
                 raise Skip("a record names another person")  # plan() builds them from this client only
@@ -598,6 +652,22 @@ def _push_docx(lk, cand, email, items, by_id, cv_ids, run):
         except ValueError as e:  # the file changed since it was checked
             run["skips"].append({"job_id": it["job_id"], "kind": "docx", "reason": str(e)})
             continue
+        except link.LinkError as e:
+            if e.status is None:
+                raise
+            res = {"state": "rejected", "status": e.status, "error": e.error}
+        _result(run, by_id[it["job_id"]], it, res, {})
+
+
+def _push_cover(lk, cand, email, items, by_id, cv_ids, run):
+    """Each cover letter's text right after its CV, to the CV version the PDF went up as (in this run, or one the platform holds)."""
+    for it in items:
+        cv_id = cv_ids.get(it["job_id"]) or it.get("cvId")
+        if not cv_id:
+            run["skips"].append({"job_id": it["job_id"], "kind": "cover", "reason": "waits for its cv"})
+            continue
+        try:
+            res = lk.put_cover_letter(cv_id, it["text"], cand, email)
         except link.LinkError as e:
             if e.status is None:
                 raise
