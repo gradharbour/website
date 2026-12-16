@@ -223,7 +223,7 @@ assert.match(html, /Average CV keyword match<\/th><td>70%</);
 assert.match(html, /Average ATS score<\/th><td>84 out of 100</);
 assert.doesNotMatch(html, /Average CV score/);
 assert.match(await (await request('/api/staff/candidates/bob/weekly', { headers: owner })).text(), /Average CV score<\/th><td>No new tailored CVs</);
-assert.match(html, /Review 1 suggested job in your dashboard/);
+assert.match(html, /Our team is checking 1 new job for you/);
 assert.match(html, /We are working on your CV Rewrite/);
 assert.match(html, /Your next session is/);
 assert.doesNotMatch(html, /<script>/);
@@ -235,7 +235,7 @@ const updates = runInNewContext(await readFile(new URL('./job-updates.mjs', impo
 const plain = { kind: 'weekly', payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [] }) };
 const [, without] = updates.jobMailCopy(plain, origin);
 assert.doesNotMatch(without, /keyword match/);
-const enriched = { ...plain, payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [], summary: { interviews: 1, atsAverage: 70, nextSteps: ['Review 1 suggested job in your dashboard.'] } }) };
+const enriched = { ...plain, payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [], summary: { interviews: 1, atsAverage: 70, nextSteps: ['Our team is checking 1 new job for you.'] } }) };
 const [, withSummary] = updates.jobMailCopy(enriched, origin);
 assert.match(withSummary, /Interviews this week: 1\. Average CV keyword match: 70%\./);
 // Summaries with one average per kind.
@@ -245,7 +245,7 @@ assert.match(summaryCopy({ atsAverage: 84, matchAverage: 70 }), /Interviews this
 assert.match(summaryCopy({ atsAverage: 84, matchAverage: null }), /Interviews this week: 0\. Average ATS score: 84 out of 100\.\n/);
 assert.match(summaryCopy({ atsAverage: null, matchAverage: 70 }), /Interviews this week: 0\. Average CV keyword match: 70%\.\n/);
 assert.match(summaryCopy({ atsAverage: null, matchAverage: null }), /Interviews this week: 0\. No new tailored CVs\.\n/);
-assert.match(withSummary, /- Review 1 suggested job/);
+assert.match(withSummary, /- Our team is checking 1 new job/);
 const jobs = await readFile(new URL('./application-jobs.mjs', import.meta.url), 'utf8');
 assert.match(jobs, /jobScheduleCustomerUpdates\(db,pilot\?\.candidate,env\.GRADHARBOUR_WEEKLY_SUMMARY_ENABLED==='true'\)/);
 console.log('Passed weekly summary: counts, keyword average, interviews, next steps, escaping, sign-in, owner view and the email addition gated off by default.');

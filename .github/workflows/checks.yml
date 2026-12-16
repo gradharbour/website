@@ -75,6 +75,7 @@ jobs:
           node server/check-support-inbox.mjs
           node server/check-dashboard-look.mjs
           node server/check-public-look.mjs
+          node server/check-team-decides-wording.mjs
 
   apply-desk:
     runs-on: ubuntu-latest

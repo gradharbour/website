@@ -1,6 +1,6 @@
 # GradHarbour
 
-> GradHarbour is a career support service that applies to jobs for people job hunting in Ireland. The team shortlists suitable roles, tailors the CV for each one and applies where the employer allows it, otherwise it prepares the application for the customer to send. The customer approves every application before anything is sent. GradHarbour is not a recruitment or employment agency and does not give immigration or visa advice.
+> GradHarbour is a career support service that applies to jobs for people job hunting in Ireland. The team shortlists suitable roles, tailors the CV for each one and applies where the employer allows it, otherwise it prepares the application for the customer to send. The team decides which roles to apply for, within the job titles and places the customer sets, and a named team member checks each application before it is sent. The customer can pause applications or stop a role at any time. GradHarbour is not a recruitment or employment agency and does not give immigration or visa advice.
 
 - Area: Ireland only.
 - Who it is for: anyone looking for a job in Ireland, whether a first role, a new field or a step up.
@@ -16,7 +16,7 @@
 - [Fit check](https://gradharbour.com/fit-check): a few short questions that suggest the right service
 - [Book a free intro call](https://gradharbour.com/book-call): Monday to Friday, 10:00 to 18:00 Irish time
 - [Dashboard tour](https://gradharbour.com/dashboard-tour): what customers see, with example data
-- [Questions](https://gradharbour.com/faq): answers on cost, refunds, data, visas and approvals
+- [Questions](https://gradharbour.com/faq): answers on cost, refunds, data, visas and who decides which jobs we apply for
 - [Data and privacy](https://gradharbour.com/data-privacy): what is stored, who sees it, how long, how to delete it
 - [About](https://gradharbour.com/about): how the team works
 - [Contact](https://gradharbour.com/contact)
