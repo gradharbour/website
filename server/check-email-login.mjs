@@ -204,7 +204,7 @@ assert.match(html, /data-login-title>Welcome back</);
 for (const part of ['<a class="gh-google" href="/auth/sign-in">', 'data-login-switch', '<form id="sign-in"', '<form id="create"',
   '<form id="forgot"', '<form id="code"', 'action="/auth/email/sign-in"', 'action="/auth/email/create"', 'action="/auth/email/reset"',
   'action="/auth/email/finish"', 'autocomplete="current-password"', 'autocomplete="new-password"', 'autocomplete="one-time-code"',
-  'Forgot password?', 'At least 8 characters, with a letter and a number.', 'href="/dashboard-tour"', '<script defer src="/login.js"></script>']) {
+  'Forgot password?', 'At least 8 characters, with a letter and a number.', 'href="/dashboard-tour"', '<script defer src="/login.js?v=']) {
   assert(html.includes(part), 'the log-in page has ' + part);
 }
 assert.doesNotMatch(html, /Your first log-in creates your account|google-only|strong password|password strength/i);

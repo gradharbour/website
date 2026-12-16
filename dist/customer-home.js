@@ -368,7 +368,9 @@ function monitor(apps, now, thisWeek, animate) {
     chartSub.textContent = key === 'week' ? shortDay(thisWeek) + ' to ' + shortDay(thisWeek + 6 * DAY) : key === 'month' ? 'Last 30 days' : sent.length ? 'Since ' + shortDay(first) : 'All time';
     chart.dataset.range = key;
     chartTitle.textContent = key === 'week' ? 'Sent each day' : list.length && list[0].to - list[0].from > 8 * DAY ? 'Sent each month' : 'Sent each week';
-    chartBody.replaceChildren(!sent.length && key !== 'week' ? empty('No applications sent yet', 'They appear here as the team submits them.') :
+    // An empty range says so instead of drawing a row of empty bars.
+    const none = !list.some((bucket) => bucket.rows.length);
+    chartBody.replaceChildren(none ? empty(sent.length ? 'None sent ' + RANGES[key].words : 'No applications sent yet', 'They appear here as the team submits them.') :
       el('ol', { class: 'c-bars' + (list.length > 8 ? ' is-dense' : ''), style: { '--n': list.length }, 'aria-label': 'Applications sent ' + RANGES[key].words },
         list.map((bucket, index) => {
           const count = bucket.rows.length;

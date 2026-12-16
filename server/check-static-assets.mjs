@@ -46,7 +46,7 @@ try {
   assert.equal(response.status, 200);
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), video);
   assert.equal(response.headers.get('content-type'), 'video/mp4');
-  assert.equal(response.headers.get('cache-control'), 'no-cache');
+  assert.equal(response.headers.get('cache-control'), 'public, max-age=86400', 'video from the file store: kept a day (check-asset-cache.mjs)');
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(response.headers.get('accept-ranges'), 'bytes');
   assert.equal(response.headers.get('etag'), etag);
