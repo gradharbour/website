@@ -1,5 +1,6 @@
 { "allow": [
   {"file": "server/knowledge-seed.mjs", "pattern": "apply_stance", "key": "['application-support'", "reason": "The starter library: the sentence goes into the library from here."},
+  {"file": "server/knowledge-seed.mjs", "pattern": "apply_stance", "key": "['how-we-apply'", "reason": "The starter library: the sentence goes into the library from here."},
   {"file": "dist/collect-login.html", "pattern": "apply_stance", "key": "This link works once", "reason": "1b"},
   {"file": "dist/dashboard.html", "pattern": "apply_stance", "key": "class=\"customer-intro\"", "reason": "1b"},
   {"file": "dist/funnel-config.js", "pattern": "apply_stance", "key": "key: 'application-support'", "reason": "1b"},
@@ -8,6 +9,7 @@
   {"file": "dist/services.html", "pattern": "apply_stance", "key": "<p>We pick the roles", "reason": "1b"},
   {"file": "dist/terms.html", "pattern": "apply_stance", "key": "career support service", "reason": "Legal page: its words change only after the solicitor review."},
   {"file": "dist/terms.html", "pattern": "apply_stance", "key": "id=\"how-we-apply\"", "reason": "Legal page: its words change only after the solicitor review."},
+  {"file": "server/knowledge-seed.mjs", "pattern": "retention_days", "key": "'search-plan': '90 day", "reason": "WhatsApp words for the free 90-day search plan, not how long data is kept."},
   {"file": "server/applydesk-autopilot.mjs", "pattern": "retention_days", "key": "Same 90-day duplicate rule", "reason": "The window for a second application to one employer, not how long data is kept."},
   {"file": ["dist/404.html", "dist/about.html", "dist/book-call.html", "dist/book.html", "dist/contact.html", "dist/dashboard-tour.html", "dist/data-privacy.html", "dist/faq.html", "dist/fit-check.html", "dist/index.html", "dist/login.html", "dist/privacy.html", "dist/refunds.html", "dist/sample-weekly-report.html", "dist/services.html", "dist/terms.html"], "pattern": "apply_stance", "key": "class=\"v3-foot-brand\"", "reason": "1b"},
   {"file": ["dist/404.html", "dist/about.html", "dist/book-call.html", "dist/book.html", "dist/contact.html", "dist/dashboard-tour.html", "dist/data-privacy.html", "dist/faq.html", "dist/fit-check.html", "dist/index.html", "dist/login.html", "dist/privacy.html", "dist/refunds.html", "dist/sample-weekly-report.html", "dist/services.html", "dist/terms.html"], "pattern": "company_email", "key": "href=\"mailto:gradharbour@gmail.com\"", "reason": "1b"},
@@ -51,7 +53,6 @@
   {"file": "dist/index.html", "pattern": "faq", "key": "application/ld+json", "reason": "1b"},
   {"file": "dist/index.html", "pattern": "faq", "key": "<details>", "reason": "1b"},
   {"file": "dist/book-call.html", "pattern": "retention_days", "key": "90-day job search plan", "reason": "The length of the job search plan, not how long data is kept."},
-  {"file": "dist/preview.js", "pattern": "retention_days", "key": "The 90-day plan", "reason": "The length of the job search plan, not how long data is kept."},
   {"file": "server/agents.mjs", "pattern": "retention_days", "key": "applied to in the last 90 days", "reason": "The window for a second application to one employer, not how long data is kept."},
   {"file": "server/applydesk-autopilot.mjs", "pattern": "retention_days", "key": "application in the last 90 days", "reason": "The window for a second application to one employer, not how long data is kept."},
   {"file": "dist/staff-reporting.js", "pattern": "retention_days", "key": "Last 90 days", "reason": "The longest range of a staff report, not how long data is kept."},

@@ -62,7 +62,8 @@ function knowledgeProblems(entry, { id = '', hosts = [], owned = [], checkedTerm
   if (KB_MONEY.test(text)) problems.push('Prices stay off the site');
   if (kind !== 'policy' && KB_PROMISE.test(text)) problems.push('Remove the promise ("guarantee", "we will refund", "we will find you"): only a policy may state one');
   const copy = [...(surfaces.some((surface) => KB_PAGE_SURFACES.includes(surface)) ? copyProblems(text, 'page') : []),
-    ...(surfaces.some((surface) => KB_BOT_SURFACES.includes(surface)) ? copyProblems(text, 'whatsapp') : [])];
+    // A "hand it to a person" entry is never sent on WhatsApp: the team answers instead.
+    ...(entry.bot_mode !== 'handoff' && surfaces.some((surface) => KB_BOT_SURFACES.includes(surface)) ? copyProblems(text, 'whatsapp') : [])];
   problems.push(...new Set(copy));
   // A live value typed by hand goes wrong as soon as the setting changes.
   const typed = new Map(copyOwnedFound(text, owned).map((hit) => [hit.text.toLowerCase(), hit]));

@@ -5,7 +5,8 @@
 // Public pages that carry the page rule, and the two agreed sentences about the application service.
 const COPY_PAGES = ['index.html', 'about.html', 'services.html', 'contact.html', 'book.html', '404.html', 'fit-check.html', 'book-call.html'];
 const COPY_PAGE_ALLOWED = ['The automated application service is being prepared for Ireland.', 'Automated applications are being piloted in Ireland.'];
-const COPY_AUTOMATED = [/\bautomat|\bbots?\b/i, 'Do not say applications are automated or sent by a bot'];
+// An employer's "automatic reply" (the Interview Guarantee on /refunds) is not about how we apply.
+const COPY_AUTOMATED = [/\bautomat(?!ic repl)|\bbots?\b/i, 'Do not say applications are automated or sent by a bot'];
 const COPY_MONEY_SIGN = [/[€£$]/, 'Take out the currency sign'];
 const COPY_PHRASES = [/guarantee|we will find you|visa check/i, 'Take out the promise ("guarantee", "we will find you", "visa check")'];
 const COPY_RULES = {
@@ -71,7 +72,8 @@ function copyOwned({ callMinutes, booking = [], support = [], whatsapp, email, r
   }
   if (whatsapp) add(['whatsapp_number', 'whatsapp_link'], copyPhone(whatsapp));
   if (email) add(['company_email'], `(?<![\\w.+-])${copyEscape(email)}(?![\\w-]|\\.\\w)`);
-  if (retentionDays) add(['retention_days'], `\\b${retentionDays}[\\s-]*days?\\b`);
+  // "90-day search plan" is the free plan on the Services page, not how long data is kept.
+  if (retentionDays) add(['retention_days'], `\\b${retentionDays}[\\s-]*days?\\b(?![\\s-]+(?:search\\s+)?plan\\b)`);
   if (replyTime) add(['reply_time'], `(?<![\\w-])${replyTime.trim().split(/\s+/).map(copyEscape).join('\\s+')}(?![\\w-])`);
   return owned;
 }
