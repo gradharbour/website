@@ -14,7 +14,7 @@ Routes (any team role may call; the handler allows the holder of the take, an ow
 
 ## Connections (the customer's job accounts)
 
-The customer file has a **Connections** section (`server/applydesk-connections.mjs`, migration `0035_applydesk_connections.sql`). It lists, in this order: the job email (Gmail, from the job mailbox), LinkedIn, Indeed, Glassdoor, IrishJobs, Jobs.ie, then any other portal. Each row shows the login email, the status (Connected, Needs attention, Not set up), when it was last used (the latest take of one of the customer's roles, a cloud session, or a reveal), and who last revealed the password and when.
+The customer file has a **Connections** section (`server/applydesk-connections.mjs`, migration `0036_applydesk_connections.sql`). It lists, in this order: the job email (Gmail, from the job mailbox), LinkedIn, Indeed, Glassdoor, IrishJobs, Jobs.ie, then any other portal. Each row shows the login email, the status (Connected, Needs attention, Not set up), when it was last used (the latest take of one of the customer's roles, a cloud session, or a reveal), and who last revealed the password and when.
 
 - **Add / Update** saves a login email and a password. The password is write-only: no list, log, audit row, email or WhatsApp message ever holds it.
 - **Reveal** is the audited vault reveal: an owner, an admin, or the team member holding one of the customer's roles.
@@ -29,10 +29,20 @@ The customer dashboard shows a read-only **Your job accounts** list: each site, 
 ## Switching it on (owner only, nothing is on by default)
 
 - Apply Desk settings: `cloudLive` (default off) and `ownerWhatsapp` (the owner's own number; alerts go there). Without WhatsApp connected only the email and task go.
-- A browser provider must be connected: an object at `env.APPLYDESK_BROWSER` with `open({contextId, url, idleMs}) → {sessionId}` (idleMs is the provider's own limit for a session nobody types in: 2 hours), `look(sessionId) → {text, flags, atReview}` (flags: `captcha`, `password-field`, `code-field`), `fill(sessionId, {fields, cv, coverLetter})`, `liveView(sessionId) → url`, `submit(sessionId) → {screenshot}`, `close(sessionId)` (must wipe the context). **No provider adapter ships yet**: until one is written and connected, start answers 503 "The cloud browser is not connected yet."
+- A browser provider must be connected: an object at `env.APPLYDESK_BROWSER` with `open({contextId, url, idleMs}) → {sessionId}` (idleMs is the provider's own limit for a session nobody types in: 2 hours), `look(sessionId) → {text, flags, atReview}` (flags: `captcha`, `password-field`, `code-field`), `fill(sessionId, {fields, cv, coverLetter})`, `liveView(sessionId) → url`, `submit(sessionId) → {screenshot}`, `close(sessionId)` (must wipe the context). The adapter for Cloudflare Browser Run is `server/applydesk-browser.mjs` (added 15 Dec 2026). It is used whenever the `BROWSER` binding in `wrangler.jsonc` is present. Without the binding, start answers 503 "The cloud browser is not connected yet." Check: `server/check-applydesk-browser.mjs` drives a real local Chrome against test forms. The adapter clears cookie banners on its own (reject first; accept or close only inside a cookie/consent box; never Submit or any other button) and, when an employer page opened with `?gh_jid=` has no form but embeds a Greenhouse board, opens the board's own job page. Only a visible CAPTCHA pauses a role; Google's invisible reCAPTCHA badge is ignored, and software never solves a CAPTCHA.
 
 Final approval rechecks both `cloudLive` and `GRADHARBOUR_SUBMISSIONS_ENABLED`. If either is off or missing, approval returns 409 without submitting. Keep real submissions disabled. The queue's live-view and phone controls (issue #63) are built on the branch: see "Apply queue" in `docs/OPERATIONS.md`.
 
-## Provider choice and cost (to confirm with Deepak before any paid plan)
+## Provider and cost (checked 15 Dec 2026 on Cloudflare's docs)
 
-Cloudflare Browser Rendering is the first choice (same account); it must offer a live view where a person can click and type inside the session. Otherwise a hosted browser with a shareable live view (for example Browserbase). I could not check either provider's current live-view support or monthly price from this build; verify both on the provider's pricing page, quote the monthly cost to Deepak, and only then switch on a paid plan. The cost scales with browser minutes: a session is open from start until the role is submitted, closed or 15 minutes idle.
+Cloudflare Browser Run, on the same account. A person steps in through its Live View, in tab mode. The link comes from `Cloudflare.getLiveView`, is valid for 30 minutes and is never stored.
+
+- **Workers Free:** 10 browser minutes a day and 3 browsers at once. Enough for testing, roughly 3 applications a day.
+- **Workers Paid ($5 a month):** 10 browser hours a month included, then $0.09 an hour. That is about $0.005 per application.
+
+A browser closes after 20 minutes with no connection. That is Browser Run's longest keep-alive, so the 2-hour hold for a person is capped at 20 minutes. If a live view is left unused that long, start the role again.
+
+What the adapter does:
+- It fills only ordinary empty text fields (name, email, phone, LinkedIn, city, current job, notice, expected pay) and attaches the tailored CV (up to 700 KB). Founder rule (15 Dec 2026): the Word (.docx) copy is preferred. When the CV version has one (`docx_key`, migration `0035`, sent by an agent with `POST /api/agent/cv/:id/docx`) of up to 700 KB, the form gets that file with its own name and type (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`); otherwise the PDF goes, exactly as before.
+- It never types into a password or code box, never ticks a consent box, and never presses a button except the final submit inside "Approve and submit".
+- An employer page that embeds a Greenhouse, Lever, Ashby or similar form is opened at the form itself.

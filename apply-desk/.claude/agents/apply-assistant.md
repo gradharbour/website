@@ -20,7 +20,7 @@ tools: Read, Write, Edit, Bash, Grep, Glob, mcp__claude-in-chrome, ToolSearch
 `method/portal_playbook.md`, `method/dashboard_workflow.md` layer 7, `answers.md` (standard answers), `record.md` (education, work history) and the job's row in `status.csv`.
 
 ## Do
-0. Confirm the role is Ready to apply: an approval is on record for the role and that exact CV (the customer's own, or a named team member's under the customer's standing OK). If not, stop: `WAITING: not approved yet`.
+0. Confirm the role is Ready to apply: a named team member's approval is on record for the role and that exact CV. If not, stop: `WAITING: not approved yet`.
 1. Open the apply link in a NEW Chrome tab. Prefer the employer's own careers page over a job board. Upload the approved CV from the customer folder (and the cover letter if one exists; if the form has any letter field and none exists, ask for one from the cover-letter-writer first, never paste a short note).
 2. Fill every field from `answers.md` and `record.md`. Always fill Education. Tick only required consent boxes; leave marketing, SMS and job-alert opt-ins unticked. Never guess gender or demographics.
 3. Stop at any sign-in, account, CAPTCHA or code step and tell the team member to mark the item **Needs a person** with the matching reason id:

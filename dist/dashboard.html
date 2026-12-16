@@ -32,6 +32,7 @@
 <script type="module" src="/dash-premium.js"></script>
 <script type="module" src="/compact.js"></script>
   <link rel="stylesheet" href="/harbour.css">
+  <link rel="stylesheet" href="/glass.css">
 <script type="module" src="/workspace-nav.js"></script>
 </head>
 <body class="portal-page customer-page dash" data-session-guard>
@@ -112,12 +113,6 @@
         <p class="portal-feedback" id="workspace-feedback" role="status"></p>
         <button class="button secondary" type="button" id="retry-dashboard" hidden>Retry dashboard</button>
       </div>
-      <section class="portal-panel" id="team-confirm" hidden aria-labelledby="team-confirm-title">
-        <h2 id="team-confirm-title">Confirm that our team may decide roles for you</h2>
-        <p>You agreed that our team can approve or decline roles on your behalf. Please confirm it here. Until you do, you keep deciding for yourself.</p>
-        <div class="portal-actions"><button type="button" class="button primary" id="team-confirm-button">Confirm</button></div>
-        <p id="team-confirm-feedback" class="portal-feedback" role="status" hidden></p>
-      </section>
       <section class="portal-panel" id="code-requests" hidden aria-labelledby="code-requests-title">
         <h2 id="code-requests-title">Our team needs a sign-in code</h2>
         <p>An employer's site sent you a one-time code. Type it here and only the team member working on your application (or a GradHarbour owner) can see it, for 10 minutes. Please do not send it by email, WhatsApp or chat.</p>
@@ -180,7 +175,7 @@
       </section>
       <section id="matches" data-view hidden aria-labelledby="matches-title">
         <h2 class="c-title" id="matches-title" tabindex="-1">Job shortlist</h2>
-        <p class="customer-intro">Approve the roles you want. GradHarbour proceeds only after you do.</p>
+        <p class="customer-intro">Our team reviews each role and applies for you. You can follow every step here.</p>
         <div class="portal-panel">
           <p id="match-feedback" class="portal-feedback" role="status" hidden></p>
           <ul id="match-list" class="portal-list" data-compact="6"></ul>

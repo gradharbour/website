@@ -44,6 +44,7 @@ jobs:
           node server/check-command-centre.mjs
           node server/check-launch.mjs
           node server/check-staff-roles.mjs
+          node server/check-theme.mjs
           node server/check-agent-link.mjs
           node server/check-static-assets.mjs
           node server/check-site-address.mjs
@@ -70,7 +71,9 @@ jobs:
           node server/check-applydesk-vault.mjs
           node server/check-applydesk-connections.mjs
           node server/check-applydesk-cloud.mjs
+          node server/check-applydesk-browser.mjs
           node server/check-support-inbox.mjs
+          node server/check-dashboard-look.mjs
 
   apply-desk:
     runs-on: ubuntu-latest

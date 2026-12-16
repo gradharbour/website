@@ -43,7 +43,7 @@ from applydesk import answers, core, guard as guard_mod, link
 from applydesk.vendor.companies import LANGS
 
 REPO = os.path.dirname(core.ROOT)   # the repo root: customer folders must never be inside it
-DEFAULT_CAP = 8                     # the platform's default daily cap
+DEFAULT_CAP = 12                    # the platform's default daily cap (AUTOPILOT_DEFAULT_CAP in server/applydesk-autopilot.mjs)
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")   # the platform's ids: google:<hex>, email:<hex>, gh-<uuid>
 WORK_STAGES = ("find", "tailor", "track")   # the leases a worker holds for its whole run (sync takes `apply` itself when it needs it)
 LEASE_SECONDS = 3600                        # the platform's longest lease; `renew` takes it again

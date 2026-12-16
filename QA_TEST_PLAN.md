@@ -18,6 +18,8 @@ wrangler dev --local --ip 127.0.0.1 --port 8791 --local-protocol https --var GRA
 
 All 33 Worker checks and 73 Python tests passed locally. The Chrome regression ran with stubbed API responses and a 390-pixel viewport. Local D1 applied through 0034. HTTPS smoke checks returned 200 for /, /services and /login, 303 for anonymous /dashboard and /staff, and 401 for anonymous /api/me and /api/staff/apply-queue. Direct sign-in requires configured secrets. The email and Google checks use test mail and signing keys. No real login, mail or provider delivery was tested.
 
+`server/check-dashboard-look.mjs` (part of `run-checks.sh`) guards the Apple-style look of `/staff` and `/dashboard`: `glass.css` loads last on both pages, text and button colours meet 4.5:1 contrast in light and dark, and no green or teal brand colour is left among its tokens.
+
 ## Acceptance evidence and remaining work
 
 | Open issue | Local evidence | Still to check |

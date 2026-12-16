@@ -12,7 +12,7 @@ try {
   let taken = false;
   let gets = 0;
   const item = () => ({ state: 'needs-person', matchId: 'demo-1', customer: 'Fictional Tester', role: 'Designer', company: 'Example',
-    postingOpen: true, teamDecides: false, waitedHours: 1, takenBy: taken ? 'other@example.invalid' : null });
+    postingOpen: true, waitedHours: 1, takenBy: taken ? 'other@example.invalid' : null });
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());

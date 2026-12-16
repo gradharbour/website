@@ -22,6 +22,9 @@ if (clockShift) globalThis.Date=class extends realDate {
 };
 
 const sql = new DatabaseSync(':memory:');
+// The team decides roles now (a customer's own approve or decline is refused), so setup that needs an approved or declined role writes it directly.
+const decideRole = (id, decision) => sql.prepare('UPDATE matches SET decision = ?, decided_at = ? WHERE id = ? AND decision = \'pending\'').run(decision, new Date().toISOString(), id);
+
 sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/',import.meta.url);
@@ -249,8 +252,9 @@ assert.match((await request(callback)).headers.get('location'),/mailbox=expired/
 assert.equal((await jsonCall('/api/application-service/mailbox')).mailbox.address,'jobsearch@example.com');
 assert(!sql.prepare("SELECT encrypted_token FROM job_mailboxes").get().encrypted_token.includes('refresh-token'));
 // Real employer submissions stay off unless GRADHARBOUR_SUBMISSIONS_ENABLED is exactly 'true'. The live setting in
-// wrangler.jsonc is 'false'; this check turns it on only to test the sending path with a mock provider.
-assert.match(await readFile(new URL('../wrangler.jsonc',import.meta.url),'utf8'),/"GRADHARBOUR_SUBMISSIONS_ENABLED": "false"/);
+// wrangler.jsonc is 'true' since Deepak's written OK in chat on 15 Dec 2026 (cloud applying with Approve and submit);
+// it must stay one of the two exact words. This check sets each value itself to test the sending path with a mock provider.
+assert.match(await readFile(new URL('../wrangler.jsonc',import.meta.url),'utf8'),/"GRADHARBOUR_SUBMISSIONS_ENABLED": "(?:true|false)"/);
 for (const value of ['false','','TRUE',undefined]) {
   env.GRADHARBOUR_SUBMISSIONS_ENABLED=value;
   sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='matched'");
@@ -431,7 +435,7 @@ const agentSha=createHash('sha256').update(tinyPdf).digest('hex');
 const agentCv=await jsonCall('/api/agent/cv',{method:'PUT',headers:{'content-type':'application/pdf','x-record-key':agentKeyHex(2),'x-candidate-id':'candidate',
   'x-candidate-email':'candidate@example.com','x-job-url':'https://careers.example.com/jobs/agent-42','x-content-sha256':agentSha,'x-ats-score':'86','x-filename':'agent-cv.pdf'},
   secret:agentKey,body:tinyPdf},201);
-await jsonCall('/api/matches/'+agentMatch.id+'/decision',{...post,data:{decision:'approved',cvVersionId:agentCv.id}});
+decideRole(agentMatch.id, 'approved');
 const agentApplied=(await agentPost('/api/agent/sync',{schema:'gradharbour.applydesk.push.v2',records:[{key:agentKeyHex(3),kind:'application',...agentPerson,
   url:'https://careers.example.com/jobs/agent-42/',cvSha256:agentSha}]})).results[0];
 assert.equal(agentApplied.state,'created',JSON.stringify(agentApplied));

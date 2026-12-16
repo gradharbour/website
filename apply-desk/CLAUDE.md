@@ -30,6 +30,7 @@ Tools reused from it and from the `strong-resume` skill live in `applydesk/vendo
    platform marks closed gets no CV upload and is never READY.
    If `jobs/<job_id>/jd.txt` is missing (LinkedIn hits), save the role text there (Firecrawl scrape or the page text).
 3. **Tailor.** `python tailor.py prep <client> <job_id>`, then write `jobs/<job_id>/resume.md`:
+   - For the writer, send only the generated brief and writing instructions. The brief includes the sanitized advert and selected confirmed facts. Keep raw profile, record, base CV, advert and answers out of the model input. The renderer adds the approved header locally.
    - Rules: `prompts/resume_prompt_v5.md` for structure and keyword targets, **except** its "craft new experiences" line:
      Apply Desk uses true facts from `record.md` only. Never invent tools, numbers, clients, titles or dates.
      A JD keyword the record cannot prove stays out (note it under "Key Optimizations Summary").

@@ -18,7 +18,7 @@ once, each in their own folder, and to stop at every step that needs a person.
 
 ## Stop rules
 
-- Never approve a role or a CV. Approval is the customer's own, or a named team member's under the standing OK.
+- Never approve a role or a CV. Approval is a named team member's.
 - Never submit an application, never press a final Submit, never apply through LinkedIn Easy Apply, Indeed Apply or any
   one-click apply, never send email as a customer.
 - Never solve or skip a CAPTCHA, never type a password or a one-time code, never sign in or create an account. A role that
@@ -41,14 +41,11 @@ once, each in their own folder, and to stop at every step that needs a person.
 - Update 15 Dec 2026 (Deepak, Connections spec; overrides the consent part above): the account-access consent is no longer
   checked. Glassdoor is a job board too. A team member signs in by hand to the customer's own job account with the
   audited vault reveal and applies by hand. Software never types passwords or codes and never auto-applies.
-- The cloud run never approves. Approval is the customer's own, or a named team member's under the standing OK.
-- Team approval requires consent `gradharbour-team-decides-v1` on record; without it the customer approves each job.
-- The team-decides switch is refused for everyone while setting `applydesk.teamDecidesLive` is false. It becomes true
-  only by the owner after Deepak's written OK of the new public wording (Task 11).
+- The cloud run never approves. Approval is a named team member's; the team always decides roles and needs no consent or switch for it.
 - No customer file, base CV, real CV, key or token in the repo. Temporary run folders live under the OS temp dir and
   are deleted at the end of each customer's run.
 - Every write is audited (`auditStaff` for staff, `agentRecord`/activity log for agents).
-- Daily cap per customer: default 8 tailored CVs, range 1–20.
+- Daily cap per customer: default 12 tailored CVs (raised from 8 on 15 Dec 2026, master prompt Phase 0), range 1–20.
 - Codes from portals never travel by WhatsApp or chat; customers answer through their dashboard only.
 - Form boxes carry labels only, no example text.
 - Customer accounts (Deepak, 13 Dec 2026): every application uses the customer's own email. Portal accounts
