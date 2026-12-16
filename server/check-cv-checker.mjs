@@ -120,4 +120,12 @@ assert.match(preview, /photo/);
 const cvPanel = index.slice(index.indexOf('id="cv"'), index.indexOf('id="cv-reset"'));
 for (const text of [cvPanel, preview, await read('dist/cv-score.js')]) assert.doesNotMatch(text, /ATS score/i, 'the checker never calls it an ATS score');
 
+// Staff screens colour an ATS Hound score by the floor and target (60 and 85, apply-desk core.ATS_FLOOR and the target the named
+// checker sees): green at 85 or more, amber from 60 to 84 (below target), red under 60. A requirements match (%) keeps 80 and 65.
+for (const file of ['dist/staff-command.js', 'dist/staff-customers.js', 'dist/staff-file.js']) {
+  const text = await read(file);
+  assert.match(text, /const atsTone = \(score, kind\) => kind === 'requirements' \? \(score >= 80 \? 'good' : score >= 65 \? 'warn' : 'bad'\) : score >= 85 \? 'good' : score >= 60 \? 'warn' : 'bad';/, file);
+  assert.doesNotMatch(text, /[^(]score >= 80 \? 'good' : score >= 65 \? 'warn' : 'bad'/, file + ' has no old ATS colours left');
+}
+
 console.log('Passed CV checker: Irish rules (photo, date of birth, age, marital status, nationality, gender, religion, PPS) cost points with a tip each; job advert keyword match with synonyms, benefits and legal text removed.');
