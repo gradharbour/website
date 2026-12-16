@@ -87,6 +87,8 @@ jobs:
           node server/check-ops-look.mjs
           node server/check-backend-safety.mjs
           node server/check-alerts-backups.mjs
+          node server/check-cv-checker.mjs
+          node server/check-cv-builder.mjs
           node server/check-engine-fixes.mjs
 
   apply-desk:

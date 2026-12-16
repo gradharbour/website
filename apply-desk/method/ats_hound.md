@@ -9,7 +9,9 @@ python applydesk/vendor/ats_hound.py <customer folder>/jobs/<job_id>/resume.md <
 python applydesk/vendor/ats_hound.py <resume .docx> <jd .txt> --json
 ```
 
-Targets: 85 minimum, aim for 90 and above, with true keywords only. `tailor.py build` runs it for you and records the score
+Targets: 60 minimum (`core.ATS_FLOOR`), with true keywords only; higher is better but never at the cost of truth. 60, not
+85 (company audit item 60, 16 Dec 2026): on real pilot jobs truthful tailored CVs scored 60-93 (median 78) and 85 was only reachable
+by copying advert words. The customer sees this as "Keyword match", a guide, not a pass mark. `tailor.py build` runs it for you and records the score
 that sync sends with the CV.
 
 ## How it scores

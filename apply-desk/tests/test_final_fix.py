@@ -245,9 +245,10 @@ def test_the_forms_own_skills_are_proof(tmp_path):
 
 
 # ---- I5: the ATS floor is 85
-def test_the_ats_floor_is_85_everywhere():
-    assert core.ATS_FLOOR == 85
-    assert "85" in open(os.path.join(ROOT, "tailor.py"), encoding="utf-8").read().split('"""')[1]
+def test_the_ats_floor_is_60_everywhere():
+    # 60, measured on the pilot's real jobs (company audit item 60): 85 was not reachable with true facts.
+    assert core.ATS_FLOOR == 60
+    assert "core.ATS_FLOOR" in open(os.path.join(ROOT, "tailor.py"), encoding="utf-8").read().split('"""')[1]
 
 
 # ---- guard on the folder as sync reads it, and the needs-person marker

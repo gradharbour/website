@@ -227,7 +227,7 @@ const {cv}=await jsonCall('/api/cv',{...post,headers:{...user,'content-type':'ap
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM cv_cleanup').get().n,reserved);
 }
 const profile={mode:'active',consent:'gradharbour-delegated-v1',cvId:cv.id,revision:0,confirmed:true,tailor:true,apply:true,
-  name:'Test Candidate',roles:'QA Analyst',locations:'Dublin',workRight:'Authorized',facts:'Built Python test suites.\nMSc in computing.',
+  name:'Test Candidate',roles:'QA Analyst',locations:'Dublin',workRight:'Authorized',facts:'Built Python test suites for a student records system in a college project team of four, covering the login, search, enrolment and payment pages, and ran them on every change so that broken pages were found and fixed before each weekly release reached the staff and students who used the system every day of the term, and wrote a short guide so the next team could run the same tests.\nWrote Python scripts that loaded sample data into a test database, checked the results of more than one hundred search queries against expected answers, and reported any differences in a short daily summary that the lecturer and the other three students read before deciding which faults to fix first in the next working session, which saved the group about two hours each week.\nTested a small Python web shop for a local charity as a volunteer, writing clear bug reports with steps, screenshots and expected results, retesting each fix once the developer had finished it, and keeping a simple spreadsheet of open and closed issues so the charity always knew what was still left to do before the shop opened to the public in the spring.\nMSc in computing.',
   skills:'Python',experience:'Testing graduate.',sponsorship:'no',authorised:'yes',mail:'each',availability:'Tuesday from 14:00 Dublin time.',availabilityReplies:true};
 await jsonCall('/api/application-service',{method:'PUT',data:{...profile,apply:false}},422);
 await jsonCall('/api/application-service',{method:'PUT',data:profile});
@@ -242,6 +242,11 @@ await tick();
 assert.equal(submitted,0);
 const first=await jsonCall('/api/application-service');
 assert(first.work.some(item=>item.cvId && item.reason.includes('mailbox')));
+// The engine's CV has a Word copy named after the person, which forms get (audit items 57 and 66).
+const firstCv=sql.prepare('SELECT filename,docx_filename AS docx,docx_key AS docxKey FROM application_cv_versions WHERE id=?').get(first.work.find(item=>item.cvId).cvId);
+assert.match(firstCv.filename,/^Test-Candidate-CV-.+\.pdf$/);
+assert.match(firstCv.docx,/^Test-Candidate-CV-.+\.docx$/);
+assert.equal(firstCv.docxKey,'candidate-cv-docx/'+first.work.find(item=>item.cvId).cvId);
 const auth=await jsonCall('/api/application-service/mailbox/connect',post);
 const google=new URL(auth.url);
 assert.equal(google.origin,'https://accounts.google.com');

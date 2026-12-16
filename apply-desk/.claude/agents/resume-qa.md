@@ -1,6 +1,6 @@
 ---
 name: resume-qa
-description: "Checks and builds one customer's resume: humanise, 25-keyword score 95%+, ATS Hound 85%+, 2 pages max; returns an exact fix list if it fails. Use for steps 3.5-4."
+description: "Checks and builds one customer's resume: humanise, every proven advert keyword, keyword match 60+, 2 pages max; returns an exact fix list if it fails. Use for steps 3.5-4."
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 ## Your place in the job pipeline
@@ -21,8 +21,8 @@ tools: Read, Write, Edit, Glob, Grep, Bash
 
 ## Do
 1. `python applydesk/vendor/humanize_check.py jobs/<job_id>/resume.md "<keywords>"` must print clean.
-2. `python tailor.py build <customer folder> <job_id>` builds the files and checks the keyword score (95%+).
-3. ATS Hound: 85 minimum, aim for 90 and above (the ats-hound agent, or `python applydesk/vendor/ats_hound.py <resume> <advert>`). Completeness 100% and bullet quality (X-Y-Z) 75+; list every bullet under 60 with its tip, and fix one only with a TRUE number or method from `record.md`.
+2. `python tailor.py build <customer folder> <job_id>` builds the files and checks that every advert keyword the record proves is in the CV.
+3. Keyword match (ATS Hound): 60 minimum (core.ATS_FLOOR) (the ats-hound agent, or `python applydesk/vendor/ats_hound.py <resume> <advert>`). Completeness 100% and bullet quality (X-Y-Z) 75+; list every bullet under 60 with its tip, and fix one only with a TRUE number or method from `record.md`.
 4. Page count: `python applydesk/vendor/pagecount.py <docx>` (LibreOffice) must show 2 or fewer.
 5. Check every job title, employer and date against `record.md`.
 6. Strong-resume audit: `python applydesk/vendor/resume_audit.py <docx> --jd <advert>` gives 85+ and no red flags (title match, keyword coverage, X-Y-Z bullets with true numbers, no AI words, ATS-safe layout, truth check against `record.md`). Red flags, including claims or numbers `record.md` does not show, fail QA: fix or remove, never re-word to dodge the check.

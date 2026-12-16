@@ -3,6 +3,10 @@
 job-hunt-cloud/data/ats_hound_dict.json, copied unchanged as ats_hound_dict.json next to
 this file (original sha256 c1a4faa2897c638eb60350f7ea23d47e54be7f026d35678887c3e156d3284546).
 Changes: the dictionary path (next to this file, not ROOT/data/), this header, CRLF line endings to LF.
+Changed 16 Dec 2026 (company audit items 62 and 63), so the score no longer matches CVWolf on these two points:
+  - Degree: Irish and other degree names count (BEng, BComm, BBS, MSc, Level 8, "Bachelor of ...", "Bachelor's degree").
+  - The advert's benefits, equal-opportunity, privacy and visa text is removed before keywords are counted (clean_advert),
+    so "Free Python courses" in the benefits list is not a skill the CV is expected to show.
 tailor.py uses score(cv_text, jd_text, title)["overall"] as the CV's ATS score (floor: core.ATS_FLOOR).
 
 ATS Hound: offline ATS keyword scorer that reproduces the cvwolf.com CV-vs-JD score (reverse-engineered Oct 2026).
@@ -14,7 +18,7 @@ How CVWolf scores (measured on 50+ live runs, see docs/ats_hound.md):
   Abilities         = same, over the soft-skill dictionary (weighted lower)
   Other Keywords    = same, over every other word appearing 3+ times in the JD
   Title             = the job title detected in the JD appears in the CV
-  Degree            = if the JD asks for a bachelor's: CV must contain the token "BSc" or "BA" (B.Tech/BEng/"Bachelor's" are NOT recognised)
+  Degree            = if the JD asks for a bachelor's: CV must name a degree (CVWolf itself only knows "BSc"/"BA"; we accept DEGREES below)
   Overall           = 24.7 + 64.0 * pooled + 2.0*Title + 10.2*Degree, where
                       pooled = (1.278*tech_hits + ability_hits + 0.083*other_hits) / (same weights x JD totals)
                       (fitted on 50 live runs across 2 JDs; max error 1 point)
@@ -76,13 +80,57 @@ def other_keywords(cv, jd):
     return rows, sum(min(c, j) for _, c, j in rows), sum(j for _, _, j in rows)
 
 
+# Degree names a CV may use (lower case). CVWolf only knows BSc/BA; Irish CVs use these too (audit item 62).
+DEGREES = sorted(set(D["degree_tokens_bachelor"]) | {
+    "bsc", "ba", "beng", "bcomm", "bcom", "bbs", "bba", "bed", "bmus", "llb", "btech", "b.tech", "b.e", "bachelor's", "bachelors",
+    "bachelor of", "honours degree", "hons degree", "level 8", "level 9", "level 10", "msc", "ma", "meng", "mba", "mcomm", "llm",
+    "master's", "masters", "master of", "phd", "doctorate"}, key=len, reverse=True)
+
+# Advert text that is about the employer, not the job: benefits, equal opportunities, privacy, visas (audit item 63).
+EXTRA_HEADING = re.compile(r"^\W*(?:benefits?|perks|what we offer|what's in it for you|why (?:join|work)\b.*|our benefits|"
+                           r"equal opportunit(?:y|ies).*|diversity.*|inclusion.*|privacy.*|data protection.*|gdpr.*|"
+                           r"reasonable (?:adjustments|accommodations?).*|accessibility.*|legal.*|eeo.*|disclaimer.*)\W*$", re.I)
+EXTRA_LINE = re.compile(r"equal opportunit|regardless of|\beeo\b|\bgdpr\b|privacy (?:notice|policy|statement)|"
+                        r"data protection|reasonable (?:adjustment|accommodation)|\bsponsor|\bvisa\b|right to work|work permit|"
+                        r"health insurance|pension|annual leave|bike to work|\bperks?\b|employee assistance|"
+                        r"we (?:welcome|encourage) (?:applications|applicants)", re.I)
+
+
+SENTENCE = re.compile(r"(?<=[.!?])\s+")
+CLAUSE = re.compile(r"\s*(?:[;•·|]|,|\s-\s|:)\s*")
+
+
+def _heading(line):
+    text = line.strip().rstrip(":")
+    return bool(text) and not text.startswith(("-", "*", "•")) and len(text.split()) <= 6 and not text.endswith((".", ","))
+
+
+def clean_advert(jd_text):
+    """The advert without its benefits, equal-opportunity, privacy and visa text (sections and single lines)."""
+    keep, skipping = [], False
+    for line in jd_text.splitlines():
+        if _heading(line):
+            skipping = bool(EXTRA_HEADING.match(line.strip().rstrip(":")))
+            if skipping:
+                continue
+        if skipping:
+            continue
+        # Scraped adverts are often one long line: drop only the sentences about benefits, equality, privacy or visas.
+        # A very long "sentence" is usually a scraped list run together: drop only its matching clause.
+        sentences = [part if len(part.split()) <= 40 else " ".join(c for c in CLAUSE.split(part) if not EXTRA_LINE.search(c))
+                     for part in SENTENCE.split(line) if len(part.split()) > 40 or not EXTRA_LINE.search(part)]
+        if sentences or not line.strip():
+            keep.append(" ".join(sentences))
+    return "\n".join(keep)
+
+
 def degree_ok(cv, jd):
     needs = re.search(r"bachelor|undergraduate degree|\bdegree\b[^.]{0,40}\brequired|\bba\b|\bbsc\b", jd)
     if not needs:
         return 1.0, "no degree requirement found"
-    if any(re.search(r"(?<![a-z.])" + re.escape(t) + r"(?![a-z.])", cv) for t in D["degree_tokens_bachelor"]):
-        return 1.0, "bachelor's found (BSc/BA)"
-    return 0.0, "JD asks for a bachelor's; CVWolf only recognises 'BSc' or 'BA' (not B.Tech/BEng/'Bachelor's')"
+    if any(re.search(r"(?<![a-z.])" + re.escape(t) + r"(?![a-z])", cv) for t in DEGREES):
+        return 1.0, "degree found"
+    return 0.0, "the advert asks for a degree and the CV names none (BSc, BA, BEng, BComm, Level 8, ...)"
 
 
 def job_title(jd, given=None):
@@ -95,7 +143,7 @@ def job_title(jd, given=None):
 
 
 def score(cv_text, jd_text, title=None):
-    cv, jd = norm(cv_text), norm(jd_text)
+    cv, jd = norm(cv_text), norm(clean_advert(jd_text))
     t_rows, t_got, t_tot = category(D["tech"], cv, jd)
     a_rows, a_got, a_tot = category(D["abilities"], cv, jd)
     o_rows, o_got, o_tot = other_keywords(cv, jd)

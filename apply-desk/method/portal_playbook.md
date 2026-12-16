@@ -8,7 +8,8 @@ the reason id (`captcha`, `sign-in`, `account`, `code`, `unreadable`) and a team
 ## Before applying
 1. The role is Ready to apply: a named team member's approval
    is on record for the role and that exact CV.
-2. The CV is built, humanised, scored (ATS Hound 85 or more) and 2 pages or fewer.
+2. The CV is built, humanised, scored (keyword match 60 or more) and 2 pages or fewer.
+   Attach the Word (.docx) CV to forms; the PDF only where the portal refuses Word.
 3. `status.csv` shows no earlier application at the same employer for a similar role (some employers limit repeat
    applications).
 4. The upload carries the CV file from the customer's folder, with no role code or "final" in its name.

@@ -31,7 +31,7 @@ Tools reused from it and from the `strong-resume` skill live in `applydesk/vendo
    If `jobs/<job_id>/jd.txt` is missing (LinkedIn hits), save the role text there (Firecrawl scrape or the page text).
 3. **Tailor.** `python tailor.py prep <client> <job_id>`, then write `jobs/<job_id>/resume.md`:
    - For the writer, send only the generated brief and writing instructions. The brief includes the sanitized advert and selected confirmed facts. Keep raw profile, record, base CV, advert and answers out of the model input. The renderer adds the approved header locally.
-   - Rules: `prompts/resume_prompt_v5.md` for structure and keyword targets, **except** its "craft new experiences" line:
+   - Rules: `prompts/resume_prompt_v5.md` for structure and keywords.
      Apply Desk uses true facts from `record.md` only. Never invent tools, numbers, clients, titles or dates.
      A JD keyword the record cannot prove stays out (note it under "Key Optimizations Summary").
    - Summary of 40 words or fewer with the JD's exact title, no "I". 3 skill groups in the JD's wording.
@@ -39,12 +39,15 @@ Tools reused from it and from the `strong-resume` skill live in `applydesk/vendo
    - Never put permission, visa, stamp, nationality, date of birth or a photo on the CV (they go in form answers only).
    - `python tailor.py build <client> <job_id>` renders DOCX (+PDF with LibreOffice), runs the humanise check,
      `resume_audit.py` against the JD with `record.md` as the official record, and ATS Hound. Fix and rebuild until it
-     prints PASS (85+, no red flags, ATS Hound 85+). Never raise the ATS score with a fact, keyword or degree token
-     that is not in `record.md`: build fails on JD skill terms the record does not prove, and on BSc / BA unless
-     `record.md` has exactly that degree. After 3 failing builds the role becomes `needs_human`: stop and tell the
+     prints PASS (audit 85+, no red flags, keyword match `core.ATS_FLOOR`+ (60), every advert skill the record proves
+     is in the CV, the Word file reads back whole). Never raise the score with a fact, keyword or degree name
+     that is not in `record.md`: build fails on JD skill terms the record does not prove, and on a degree name
+     (BSc, BEng, MSc, Level 8 ...) unless `record.md` has exactly that degree. The layout follows the job: graduate,
+     senior, tech or standard (`tailor.template_for`). Attach the .docx to forms; the PDF only where Word is refused. After 3 failing builds the role becomes `needs_human`: stop and tell the
      team member.
    - Cover letter only when the portal asks: write `jobs/<job_id>/cover.md` (220-300 words, true facts, client's
-     voice) and run `python tailor.py cover <client> <job_id>`.
+     voice, "I" is fine) and run `python tailor.py cover <client> <job_id>`. It refuses a letter with the wrong length,
+     without the role and company, or with a fact the record does not prove; `cover_check.json` keeps the result.
 4. **Sync.** `python push/sync.py <client>` sends new matches and the tailored PDFs with their ATS Hound score; the
    client sees them on the website. Each CV goes with its ATS Hound report from `audit.json`: the breakdown, the job
    title and degree checks, the CV audit score, the page count, the humanise findings and up to 20 advert skill
@@ -84,7 +87,10 @@ scores on the website.
 3. `python linkedin.py score <client> before` shows the score by part and what loses points; it writes nothing.
    `python linkedin.py start <client>` writes `deliverables/linkedin.json` as in progress with the before score, and
    `python push/sync.py <client>` sends it.
-4. Write the new headline, About, current role and experience with the client. The CV rules apply: true facts from
+4. `python linkedin.py draft <client>` writes `linkedin/draft.md`: a headline, About, top 3 skills and banner text
+   built only from `record.md`'s Proof I can use (nothing marked not confirmed), with the deliver checks run on it.
+   It is a draft for the team and the client to review: it never posts, never signs in and writes no deliverable.
+   Write the new headline, About, current role and experience with the client. The CV rules apply: true facts from
    `record.md` only, real titles, no permission, visa or personal details, no em dashes, no AI-sounding words, and
    LinkedIn's limits (headline 220 characters, About 2,600). Unlike a CV, the profile may use "I". The client makes
    the changes on their own profile.
@@ -96,6 +102,8 @@ scores on the website.
    both scores and the 12 parts; `python push/sync.py <client>` sends it. `--note` (up to 1,000 characters) and
    `--file-url` (an https link to the written rewrite) go with it. Never raise the score with a fact `record.md` does
    not prove.
+   `deliver` also refuses when `python linkedin.py agree <client>` finds the CV (`base_resume.md`, else `record.md`)
+   and LinkedIn disagree on a job's title, employer or dates.
 6. `python linkedin.py report <client>` writes `linkedin/report.md` for the team: the part table, what still loses
    points and whether the rewrite is ready to deliver.
 

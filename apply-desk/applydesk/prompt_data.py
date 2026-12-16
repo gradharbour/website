@@ -30,3 +30,24 @@ def clean(text, profile=None):
             line = re.sub(r"(?<!\w)" + re.escape(value) + r"(?!\w)", "", line, flags=re.I)
         lines.append(STREET.sub("", PHONE.sub("", LINK.sub("", EMAIL.sub("", line)))))
     return "\n".join(lines)
+
+
+ADVERT_SENSITIVE = re.compile(
+    r"\b(?:date of birth|DOB|visa|nationality|citizenship|work permit|right to work|immigration|sponsorship|passport)\b", re.I)
+
+
+def clean_advert(text, profile=None):
+    """The job advert for the writer: work lines stay even when they mention phone calls or email campaigns (audit item 63).
+    Contact values (emails, phone numbers, links) are removed, and so are visa/right-to-work lines and the advert's
+    benefits, equal-opportunity and privacy text."""
+    from applydesk.vendor import ats_hound
+    private = profile or {}
+    values = sorted({str(private[key]).strip() for key in ("name", "email", "phone", "linkedin", "website") if private.get(key)},
+                    key=len, reverse=True)
+    lines = []
+    for line in ats_hound.clean_advert(text).splitlines():
+        line = " ".join(part for part in ats_hound.SENTENCE.split(line) if not ADVERT_SENSITIVE.search(part))
+        for value in values:
+            line = re.sub(r"(?<!\w)" + re.escape(value) + r"(?!\w)", "", line, flags=re.I)
+        lines.append(PHONE.sub("", LINK.sub("", EMAIL.sub("", line))))
+    return "\n".join(lines)
