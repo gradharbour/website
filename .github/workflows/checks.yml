@@ -74,6 +74,7 @@ jobs:
           node server/check-applydesk-browser.mjs
           node server/check-support-inbox.mjs
           node server/check-dashboard-look.mjs
+          node server/check-public-look.mjs
 
   apply-desk:
     runs-on: ubuntu-latest
