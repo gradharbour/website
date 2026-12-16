@@ -160,8 +160,8 @@ function shortlistCount(count) {
     if (!badge) { badge = node('span', '', 'c-nav-count'); badge.setAttribute('aria-hidden', 'true'); link.append(badge); }
     badge.textContent = count > 9 ? '9+' : String(count);
     badge.hidden = !count;
-    if (link.hasAttribute('aria-label')) link.setAttribute('aria-label', 'Job shortlist' + (count ? ', ' + count + ' to review' : ''));
-    else link.title = count ? count + ' to review' : '';
+    if (link.hasAttribute('aria-label')) link.setAttribute('aria-label', 'Job shortlist' + (count ? ', ' + count + ' new' : ''));
+    else link.title = count ? count + ' new' : '';
   }
 }
 
@@ -240,7 +240,7 @@ async function refreshMatches() {
     pointer.hidden = !recorded;
     const link = node('a', 'See them in Applications');
     link.href = '#applications';
-    pointer.replaceChildren(recorded + (recorded === 1 ? ' approved role has' : ' approved roles have') + ' been submitted. ', link);
+    pointer.replaceChildren(recorded + (recorded === 1 ? ' role has' : ' roles have') + ' been submitted. ', link);
   }
   showList(byId('match-list'), ordered.map((match) => {
     const item = node('li', null, 'tracker-row va-row va-match');
@@ -251,9 +251,9 @@ async function refreshMatches() {
     const header = node('div', null, 'tracker-heading');
     const title = node('div');
     title.append(node('h3', match.role), node('p', [match.company, match.location].filter(Boolean).join(' · ')));
-    const labels = { approved: 'Approved', declined: 'Declined', pending: 'Ready to review' };
+    const labels = { approved: 'Being prepared', declined: 'Not chosen', pending: 'Team checking' };
     header.append(title, match.applicationRecorded ? badge('submitted', 'Applied') : match.closedAt ? badge('closed', 'Closed before we applied') :
-      badge(match.decision, match.withdrawnAt ? 'Approval withdrawn' : labels[match.decision]));
+      badge(match.decision, match.withdrawnAt ? 'Stopped by you' : labels[match.decision]));
     item.append(header);
     if (match.notes) item.append(node('p', match.notes, 'va-note'));
     const actions = node('div', null, 'portal-actions va-links');
@@ -275,7 +275,7 @@ async function refreshMatches() {
         const sync = await Promise.allSettled([refreshMatches(), refreshOverview()]);
         changed();
         tell(feedback, sync.some(({ status }) => status === 'rejected') ?
-          'Decision saved. Refresh the dashboard to see the latest information.' : 'Your decision was saved.');
+          'Saved. Refresh the dashboard to see the latest information.' : 'Stopped. We will not apply for this role.');
         feedback.tabIndex = -1;
         feedback.focus();
       } catch (error) {
@@ -285,7 +285,7 @@ async function refreshMatches() {
         for (const control of actions.querySelectorAll('button')) control.disabled = false;
       }
     }
-    if (!match.applicationRecorded && match.decision === 'approved') actions.append(button('Withdraw approval', () => decide('withdraw')));
+    if (!match.applicationRecorded && match.decision === 'approved') actions.append(button('Stop this application', () => decide('withdraw')));
     // Apply Desk has not applied yet: the person can close the role here ("Not for me").
     if (stoppableIds.has(match.id) && user.canManageAccount !== false) actions.append(button('Not for me', async () => {
       for (const control of actions.querySelectorAll('button')) control.disabled = true;
@@ -306,7 +306,7 @@ async function refreshMatches() {
     addLink(actions, 'Job advert', match.url, { external: true, buttonStyle: 'secondary' });
     item.append(actions);
     return item;
-  }), recorded ? 'No roles to review right now. New roles appear here first.' : 'No roles to review yet. Add your target roles and skills in Profile to get started.');
+  }), recorded ? 'No new roles right now. New roles our team finds appear here first.' : 'No roles yet. Add your target roles and skills in Profile so our team can find some.');
   if (document.activeElement?.id === 'matches-title') focusShortlistRole();
 }
 

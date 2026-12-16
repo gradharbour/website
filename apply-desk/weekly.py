@@ -45,7 +45,7 @@ def summary(client_id, day=None, base=None):
     steps = []
     pending = sum(m.get("decision") == "pending" for m in matches)
     if pending:
-        steps.append(f"Review {pending} suggested job{'s' if pending != 1 else ''} in your dashboard.")
+        steps.append(f"Our team is checking {pending} new job{'s' if pending != 1 else ''} for you.")
     if s["approvedWaiting"]:
         steps.append(f"We will apply to {s['approvedWaiting']} approved job{'s' if s['approvedWaiting'] != 1 else ''} next.")
     if s["needsHuman"]:
@@ -54,7 +54,7 @@ def summary(client_id, day=None, base=None):
     return s
 
 
-ROWS = [("Jobs shortlisted", "shortlisted"), ("Jobs you approved", "approved"), ("Applications submitted", "submitted"),
+ROWS = [("Jobs shortlisted", "shortlisted"), ("Jobs our team chose", "approved"), ("Applications submitted", "submitted"),
         ("Employer replies", "replies"), ("Interviews", "interviews"), ("Offers", "offers"),
         ("Approved, waiting to apply", "approvedWaiting"), ("Average ATS score", "atsAverage"),
         ("Average CV quality score", "averageScore")]
@@ -62,7 +62,7 @@ ROWS = [("Jobs shortlisted", "shortlisted"), ("Jobs you approved", "approved"), 
 
 # The website's own wording (customer-services.mjs weekly email): the ATS score is ATS Hound's check of each tailored CV.
 NOTE = ("The ATS score is our applicant tracking system (ATS) check of each tailored CV, out of 100. "
-        "It is a guide, not a prediction. We cannot promise interviews or offers.")
+        "It is a guide, not a prediction. Employers make every hiring decision.")
 
 
 def fmt(key, v):

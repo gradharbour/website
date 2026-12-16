@@ -123,7 +123,7 @@ const drafts = [
     subject: 'A job search that fits around study and work', subjectB: 'No time to apply', preheader: 'How to keep a search moving in a few hours a week.',
     blocks: ['Hi {{firstName}},', 'In the fit check you said you have no time to search and apply. A search can keep moving in a few focused hours a week.',
       { steps: ['Pick one or two role titles and stick to them for a month.', 'Keep one CV per role title, not one per advert.', 'Set a fixed weekly slot to review new adverts and apply.'] },
-      'Our application support can take some of this on. You choose every role and approve every application before anything is sent.', BOOK, SIGN_OFF] },
+      'Our application support can take some of this on. Our team picks roles within the job titles and places you set, and a named team member checks each application before it is sent.', BOOK, SIGN_OFF] },
   { id: 'fit-nurture-1-other', sequence: 'fit-check', kind: 'marketing', trigger: FIT, delayHours: 24, segment: { blocker: 'other' },
     subject: 'Tell us what is in the way', subjectB: 'Your job search, in your words', preheader: 'Reply with one line and we will point you in the right direction.',
     blocks: ['Hi {{firstName}},', 'In the fit check you said something else is getting in the way. Reply to this email with a line or two about it.',

@@ -261,7 +261,7 @@ async function weeklySummary(db, candidateId, today = todayInDublin()) {
     customerSessions(db, candidateId),
   ]);
   const nextSteps = [];
-  if (pending.total) nextSteps.push('Review ' + pending.total + ' suggested job' + (pending.total === 1 ? '' : 's') + ' in your dashboard.');
+  if (pending.total) nextSteps.push('Our team is checking ' + pending.total + ' new job' + (pending.total === 1 ? '' : 's') + ' for you.');
   for (const item of deliverables.filter((entry) => entry.status === 'in_progress')) nextSteps.push('We are working on your ' + item.label + '.');
   const upcoming = sessions.find((item) => item.status === 'booked' && item.startsAt > now());
   if (upcoming) nextSteps.push('Your next session is ' + introCallLabel(upcoming.startsAt) + '.');
@@ -274,7 +274,7 @@ async function weeklySummary(db, candidateId, today = todayInDublin()) {
 
 function weeklyReportPage(summary, name) {
   const escape = (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const rows = [['Jobs shortlisted', summary.shortlisted], ['Jobs you approved', summary.approved], ['Applications submitted', summary.submitted],
+  const rows = [['Jobs shortlisted', summary.shortlisted], ['Jobs our team chose', summary.approved], ['Applications submitted', summary.submitted],
     ['Employer replies', summary.replies], ['Interviews', summary.interviews], ['Offers', summary.offers]];
   if (summary.atsAverage !== null) rows.push(['Average ATS score', summary.atsAverage + ' out of 100']);
   if (summary.matchAverage !== null) rows.push(['Average CV keyword match', summary.matchAverage + '%']);
@@ -284,7 +284,7 @@ function weeklyReportPage(summary, name) {
 <body><main class="section shell"><h1>Your weekly summary</h1><p>${escape(name)} · ${escape(summary.weekStart)} to ${escape(summary.weekEnd)} (UTC)</p>
 <table><tbody>${rows.map(([label, value]) => `<tr><th scope="row">${escape(label)}</th><td>${escape(value)}</td></tr>`).join('')}</tbody></table>
 <h2>Next steps</h2><ul>${summary.nextSteps.map((step) => `<li>${escape(step)}</li>`).join('')}</ul>
-<p>The ATS score is our applicant tracking system (ATS) check of each tailored CV, out of 100. The keyword match counts how many of the employer's listed requirements appear in the tailored CV. Both are a guide, not a prediction. We cannot promise interviews or offers.</p>
+<p>The ATS score is our applicant tracking system (ATS) check of each tailored CV, out of 100. The keyword match counts how many of the employer's listed requirements appear in the tailored CV. Both are a guide, not a prediction. Employers make every hiring decision.</p>
 <p><a href="/dashboard">Back to my dashboard</a></p></main></body></html>`,
   { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
 }

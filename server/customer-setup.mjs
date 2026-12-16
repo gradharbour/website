@@ -184,7 +184,7 @@ function setupNoticeCopy(row, origin) {
   if (row.kind !== 'service-mode' || data.by !== 'team') return null;
   const asked = setupInstruction(data);
   if (data.mode === 'active') return ['Your GradHarbour application service is on', 'The GradHarbour team turned on the application service for you '
-    + asked + '. You approve each role and CV before we apply. If you did not ask for this, pause or withdraw it in your dashboard or reply to this email.\n\n' + dashboard];
+    + asked + '. Our team decides which roles to apply for, within the job titles and places you set, and a named team member checks each role and CV before we apply. If you did not ask for this, pause or withdraw it in your dashboard or reply to this email.\n\n' + dashboard];
   if (data.mode === 'paused') return ['Your GradHarbour application service is paused', 'The GradHarbour team paused the application service for you '
     + asked + '. No new applications go out while it is paused. Turn it back on in your dashboard when you are ready, or reply to this email.\n\n' + dashboard];
   return ['Your GradHarbour application service is off', 'The GradHarbour team withdrew your application permission ' + asked

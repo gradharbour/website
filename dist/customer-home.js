@@ -132,7 +132,7 @@ function changesSince(apps, pending, deliverables) {
     const at = Date.parse(step.date);
     if (at > since && step.stage !== 'shortlisted') items.push({ at, text: item.role + ' at ' + item.company + ': ' + (STAGE[step.stage]?.[0] || step.stage).toLowerCase(), tone: step.stage });
   }
-  for (const match of pending) if (Date.parse(match.createdAt) > since) items.push({ at: Date.parse(match.createdAt), text: 'New role to approve: ' + match.role + ' at ' + match.company, tone: 'shortlisted' });
+  for (const match of pending) if (Date.parse(match.createdAt) > since) items.push({ at: Date.parse(match.createdAt), text: 'New role found: ' + match.role + ' at ' + match.company, tone: 'shortlisted' });
   for (const item of deliverables) if (item.updatedAt && Date.parse(item.updatedAt) > since) items.push({ at: Date.parse(item.updatedAt), text: item.label + ': ' + (SERVICE[item.status]?.[0] || item.status).toLowerCase(), tone: item.status === 'delivered' ? 'offer' : 'submitted' });
   return { since, items: items.sort((a, b) => b.at - a.at) };
 }
@@ -234,7 +234,7 @@ function appSheet(item) {
     el('div', { class: 'd-actions' },
       record?.cvVersionId ? el('a', { class: 'button secondary compact', href: '/api/cv/' + encodeURIComponent(record.cvVersionId), text: 'Tailored CV' }) : null,
       /^https:\/\//.test(record?.url || '') ? el('a', { class: 'd-link', href: record.url, target: '_blank', rel: 'noopener noreferrer', text: 'Job advert' }) : null,
-      item.stage === 'closed' ? null : item.stage === 'shortlisted' ? el('a', { class: 'd-link', href: '#matches', text: 'Approve or skip', onclick: close })
+      item.stage === 'closed' ? null : item.stage === 'shortlisted' ? el('a', { class: 'd-link', href: '#matches', text: 'See role', onclick: close })
         : el('a', { class: 'd-link', href: '#applications', text: 'Open tracker', onclick: close })),
     el('section', {}, el('h3', { text: 'Timeline' }), el('ol', { class: 'd-timeline', 'aria-label': 'Timeline for ' + item.role }, item.timeline.map((step) => el('li', {}, el('span', { text: STAGE[step.stage]?.[0] || step.stage }), time(step.date))))),
     why ? el('details', { class: 'c-howto' }, el('summary', { text: 'Why this job' }), why) : null,
@@ -433,7 +433,7 @@ function nextCard({ pending, profile, cv, progress, now }) {
       el('a', { class: ['c-next-item', tone].filter(Boolean).join(' '), href },
         el('span', { class: 'c-next-text' }, el('strong', { text: title }), el('span', { text })),
         el('span', { class: 'c-next-go', 'aria-hidden': 'true', text: '›' })))))
-      : el('div', { class: 'c-next-clear' }, el('strong', { text: 'All caught up' }), el('span', { text: 'New roles to review show up here first.' })),
+      : el('div', { class: 'c-next-clear' }, el('strong', { text: 'All caught up' }), el('span', { text: 'New roles our team finds show up here first.' })),
     el('p', { class: 'c-next-foot' }, el('a', { class: 'd-link', href: '/api/report/weekly', target: '_blank', rel: 'noopener', text: 'This week’s summary ↗' })));
 }
 

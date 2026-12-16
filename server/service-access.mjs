@@ -128,7 +128,7 @@ function serviceNoticeCopy(row, origin) {
   if (team) return team;
   if (row.kind === 'service-mode') {
     if (data.mode === 'active') return ['Your GradHarbour application service is on', 'You turned on the GradHarbour application service. '
-      + 'You approve each role and CV before we apply, and you can pause it at any time in your dashboard.\n\n' + origin + '/dashboard'];
+      + 'Our team decides which roles to apply for, within the job titles and places you set, and a named team member checks each role and CV before we apply. You can pause it at any time in your dashboard.\n\n' + origin + '/dashboard'];
     if (data.mode === 'paused') return ['Your GradHarbour application service is paused', 'You paused the GradHarbour application service. '
       + 'No new applications go out while it is paused. Turn it back on in your dashboard when you are ready.\n\n' + origin + '/dashboard'];
     return ['Your GradHarbour application service is off', 'You withdrew your application permission. We have stopped all applications for you. '

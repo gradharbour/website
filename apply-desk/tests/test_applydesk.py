@@ -832,7 +832,7 @@ def test_weekly_numbers(tmp_path):
     assert (s["weekStart"], s["weekEnd"]) == ("2026-11-30", "2026-12-07")
     assert (s["shortlisted"], s["approved"], s["submitted"], s["interviews"], s["offers"], s["replies"]) == (3, 1, 1, 1, 0, 1)
     assert (s["atsAverage"], s["averageScore"], s["approvedWaiting"], s["needsHuman"]) == (75, 88, 1, 1)
-    assert s["nextSteps"][0] == "Review 1 suggested job in your dashboard."
+    assert s["nextSteps"][0] == "Our team is checking 1 new job for you."
     md, html_path = weekly.write("t1", s, base)
     assert "| Applications submitted | 1 |" in open(md, encoding="utf-8").read()
     page = open(html_path, encoding="utf-8").read()
