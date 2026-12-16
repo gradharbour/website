@@ -186,6 +186,12 @@
               <p class="cv-paste-hint cv-paste-count" id="cv-paste-count">0 of 40 words</p>
               <button class="button secondary" type="button" id="cv-paste-check">Check pasted text</button>
             </details>
+            <details class="cv-paste" id="cv-advert" hidden>
+              <summary>Add a job advert (optional)</summary>
+              <label for="cv-advert-text">Job advert</label>
+              <p class="cv-paste-hint" id="cv-advert-hint">Paste the advert, then choose or paste your CV. We show which of its skills your CV names.</p>
+              <textarea id="cv-advert-text" rows="6" maxlength="20000" aria-describedby="cv-advert-hint"></textarea>
+            </details>
           </div>
           <p class="cv-message" id="cv-message" role="status" hidden></p>
           <div class="cv-result" id="cv-result" tabindex="-1" hidden>
@@ -203,6 +209,7 @@
               <h4 class="cv-sub" id="score-parts-title">Score breakdown <span>points per part</span></h4>
               <ul class="cv-parts" id="score-parts" aria-labelledby="score-parts-title"></ul>
               <div class="cv-fields" id="score-fields"></div>
+              <div class="cv-fields" id="score-keywords" hidden></div>
             </div>
             <div class="cv-result-side">
               <h4 class="cv-sub" id="score-fixes-title">Top fixes <span>with the points each can add</span></h4>

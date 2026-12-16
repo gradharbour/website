@@ -53,8 +53,10 @@ const chip = (key, map = STATUS) => { const [label, tone] = map[key] || [key, 'm
 const ATS_KIND = { 'ats-hound': ['ATS', 'ATS Hound score out of 100', 'ATS Hound (out of 100)'],
   requirements: ['Match', 'Share of the advert’s listed requirements found in the CV', 'Requirements found (%)'] };
 const scoreText = (score, kind) => (ATS_KIND[kind]?.[0] || 'Score') + ' ' + score + (kind === 'requirements' ? '%' : '');
+// ATS Hound: green at the target (85), amber from the floor (60) to 84, red under the floor. A requirements match (%) keeps 80 and 65.
+const atsTone = (score, kind) => kind === 'requirements' ? (score >= 80 ? 'good' : score >= 65 ? 'warn' : 'bad') : score >= 85 ? 'good' : score >= 60 ? 'warn' : 'bad';
 const scoreChip = (score, kind) => Number.isFinite(score)
-  ? el('span', { class: 'd-chip', 'data-tone': score >= 80 ? 'good' : score >= 65 ? 'warn' : 'bad', text: scoreText(score, kind) }) : null;
+  ? el('span', { class: 'd-chip', 'data-tone': atsTone(score, kind), text: scoreText(score, kind) }) : null;
 const coverText = (value) => value === 1 ? 'Sent' : value === 0 ? 'Not sent' : 'Not recorded';
 const head = (id, title, extra) => el('div', { class: 'd-card-head' }, el('h2', { id, text: title }), extra || null);
 const card = (id, title, extra, ...body) => el('section', { class: 'd-card', id: 'cc-' + id.replace('-title', ''), 'aria-labelledby': id, tabindex: '-1' }, head(id, title, extra), ...body);

@@ -86,8 +86,9 @@ const person = (id, part) => '/api/staff/candidates/' + encodeURIComponent(id) +
 const openRecord = (row) => document.dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: row.id, email: row.email } }));
 const average = (list) => list.length ? Math.round(list.reduce((sum, value) => sum + value, 0) / list.length) : null;
 const scoreText = (score, kind) => (ATS_KIND[kind]?.[0] || 'Score') + ' ' + score + (ATS_KIND[kind]?.[1] || '');
-const scoreTone = (score) => score >= 80 ? 'good' : score >= 65 ? 'warn' : 'bad';
-const scoreChip = (score, kind) => Number.isFinite(score) ? chip(scoreText(score, kind), scoreTone(score)) : null;
+// ATS Hound: green at the target (85), amber from the floor (60) to 84, red under the floor. A requirements match (%) keeps 80 and 65.
+const atsTone = (score, kind) => kind === 'requirements' ? (score >= 80 ? 'good' : score >= 65 ? 'warn' : 'bad') : score >= 85 ? 'good' : score >= 60 ? 'warn' : 'bad';
+const scoreChip = (score, kind) => Number.isFinite(score) ? chip(scoreText(score, kind), atsTone(score, kind)) : null;
 const stageChip = (stage) => chip(...(STAGE[stage] || [stage, 'muted']));
 // Clicks on a link, button or field inside a card do their own job; anywhere else on the card opens the customer.
 const isControl = (target) => Boolean(target.closest('a, button, input, select, textarea, label, form, summary'));
@@ -761,10 +762,10 @@ function resumeTab() {
     card2('CV, LinkedIn and interview work', el('ul', { class: 'cd-delivs' }, detail.deliverables.map((item) => deliverableRow(item, live)))),
     el('div', { class: 'cd-kpis is-inner' },
       kpi('Tailored CVs', String(tailored.length), plural(apps.length, 'job') + ' shortlisted'),
-      kpi('Average ATS', ats.length ? String(average(ats)) : '–', ats.length ? 'Out of 100, ' + plural(ats.length, 'CV') : 'No ATS Hound scores', { tone: ats.length ? scoreTone(average(ats)) : '' }),
-      kpi('Average match', match.length ? average(match) + '%' : '–', match.length ? 'Requirements found, ' + plural(match.length, 'CV') : 'No match scores', { tone: match.length ? scoreTone(average(match)) : '' }),
+      kpi('Average ATS', ats.length ? String(average(ats)) : '–', ats.length ? 'Out of 100, ' + plural(ats.length, 'CV') : 'No ATS Hound scores', { tone: ats.length ? atsTone(average(ats), 'ats-hound') : '' }),
+      kpi('Average match', match.length ? average(match) + '%' : '–', match.length ? 'Requirements found, ' + plural(match.length, 'CV') : 'No match scores', { tone: match.length ? atsTone(average(match), 'requirements') : '' }),
       kpi('Lowest score', lowest ? scoreText(lowest.atsScore, lowest.atsKind) : '–', lowest ? lowest.role + ' · ' + lowest.company : 'Nothing scored yet',
-        lowest ? { tone: scoreTone(lowest.atsScore), onclick: () => setTab('workflow', { stage: 'all', app: lowest.id }) } : {})),
+        lowest ? { tone: atsTone(lowest.atsScore, lowest.atsKind), onclick: () => setTab('workflow', { stage: 'all', app: lowest.id }) } : {})),
     top.length ? card2('Keywords their CVs keep missing', el('ul', { class: 'cd-keywords' }, top.map(([word, count]) =>
       el('li', {}, word, el('b', { text: '×' + count })))),
     el('p', { class: 'cd-ws-sub', text: 'Asked for by the adverts but not found in the tailored CV. Add the ones that are true to the base CV so every next CV starts stronger.' })) : null,

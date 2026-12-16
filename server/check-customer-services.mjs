@@ -67,7 +67,8 @@ const document = runInNewContext(await readFile(new URL('./common.mjs', import.m
   + '\n' + await readFile(new URL('./customer-services.mjs', import.meta.url), 'utf8')
   + '\n;serviceDocument({ role: "Data Analyst", company: "Acme", required: ["SQL", "Tableau"] },'
   + ' { name: "Synthetic Person", experience: "Graduate analyst.", skills: "SQL, Excel", facts: "Built SQL reports for a club." });', { ...context });
-assert.deepEqual(copy(document.ats), { score: 67, missing: ['Tableau'] });
+// The CV states only the customer's own facts: the target role is not written in as a heading (audit item 57), so it counts as missing.
+assert.deepEqual(copy(document.ats), { score: 33, missing: ['Data Analyst', 'Tableau'] });
 assert.ok(document.pdf.byteLength > 0);
 const saveSource = await readFile(new URL('./application-jobs.mjs', import.meta.url), 'utf8');
 assert.match(saveSource, /ats_score,ats_missing_json,ats_kind\) VALUES \(\?,\?,\?,\?,\?,\?,\?,\?,\?\)/);
@@ -219,8 +220,10 @@ assert.equal(page.headers.get('Cache-Control'), 'private, no-store');
 const html = await page.text();
 assert.match(html, /Applications submitted<\/th><td>2</);
 assert.match(html, /Interviews<\/th><td>1</);
-assert.match(html, /Average CV keyword match<\/th><td>70%</);
-assert.match(html, /Average ATS score<\/th><td>84 out of 100</);
+assert.match(html, /Average requirements found<\/th><td>70%</);
+assert.match(html, /Average keyword match<\/th><td>84 out of 100</);
+// Customers never see "ATS score" (audit item 67).
+assert.doesNotMatch(html, /ATS score/);
 assert.doesNotMatch(html, /Average CV score/);
 assert.match(await (await request('/api/staff/candidates/bob/weekly', { headers: owner })).text(), /Average CV score<\/th><td>No new tailored CVs</);
 assert.match(html, /Our team is checking 1 new job for you/);
@@ -234,16 +237,16 @@ assert.match(await (await request('/api/staff/candidates/alice/weekly', { header
 const updates = runInNewContext(await readFile(new URL('./job-updates.mjs', import.meta.url), 'utf8') + '\n;({ jobMailCopy });', {});
 const plain = { kind: 'weekly', payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [] }) };
 const [, without] = updates.jobMailCopy(plain, origin);
-assert.doesNotMatch(without, /keyword match/);
+assert.doesNotMatch(without, /keyword match|requirements found/i);
 const enriched = { ...plain, payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [], summary: { interviews: 1, atsAverage: 70, nextSteps: ['Our team is checking 1 new job for you.'] } }) };
 const [, withSummary] = updates.jobMailCopy(enriched, origin);
-assert.match(withSummary, /Interviews this week: 1\. Average CV keyword match: 70%\./);
+assert.match(withSummary, /Interviews this week: 1\. Average requirements found: 70%\./);
 // Summaries with one average per kind.
 const summaryCopy = (summary) => updates.jobMailCopy({ ...plain, payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [],
   summary: { interviews: 0, nextSteps: [], ...summary } }) }, origin)[1];
-assert.match(summaryCopy({ atsAverage: 84, matchAverage: 70 }), /Interviews this week: 0\. Average ATS score: 84 out of 100\. Average CV keyword match: 70%\./);
-assert.match(summaryCopy({ atsAverage: 84, matchAverage: null }), /Interviews this week: 0\. Average ATS score: 84 out of 100\.\n/);
-assert.match(summaryCopy({ atsAverage: null, matchAverage: 70 }), /Interviews this week: 0\. Average CV keyword match: 70%\.\n/);
+assert.match(summaryCopy({ atsAverage: 84, matchAverage: 70 }), /Interviews this week: 0\. Average keyword match: 84 out of 100\. Average requirements found: 70%\./);
+assert.match(summaryCopy({ atsAverage: 84, matchAverage: null }), /Interviews this week: 0\. Average keyword match: 84 out of 100\.\n/);
+assert.match(summaryCopy({ atsAverage: null, matchAverage: 70 }), /Interviews this week: 0\. Average requirements found: 70%\.\n/);
 assert.match(summaryCopy({ atsAverage: null, matchAverage: null }), /Interviews this week: 0\. No new tailored CVs\.\n/);
 assert.match(withSummary, /- Our team is checking 1 new job/);
 const jobs = await readFile(new URL('./application-jobs.mjs', import.meta.url), 'utf8');

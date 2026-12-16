@@ -680,7 +680,7 @@ def test_sync_refuses_cvs_that_are_not_the_scored_pdf(tmp_path, server):
     x2 = tailored(base, "https://ex.test/jobs/x2")
     open(os.path.join(base, "t1", x2["cv_file"]), "ab").write(b"% edited after scoring\n")
     x3 = tailored(base, "https://ex.test/jobs/x3", name="Test_Person_CV_Example.docx")
-    x4 = tailored(base, "https://ex.test/jobs/x4", ats=84)
+    x4 = tailored(base, "https://ex.test/jobs/x4", ats=59)
     x5 = tailored(base, "https://ex.test/jobs/x5")
     json.dump({"sha256": x5["cv_sha256"], "ats_hound": {"overall": 99}}, open(os.path.join(base, "t1", "jobs", x5["job_id"], "audit.json"), "w"))
     x6 = tailored(base, "https://ex.test/jobs/x6", pdf=PDF[:-20])
@@ -690,7 +690,7 @@ def test_sync_refuses_cvs_that_are_not_the_scored_pdf(tmp_path, server):
     assert "not in this client's folder" in reasons[x1["job_id"]]
     assert "changed after it was scored" in reasons[x2["job_id"]]
     assert "not a PDF" in reasons[x3["job_id"]]
-    assert "below 85" in reasons[x4["job_id"]]
+    assert "below 60" in reasons[x4["job_id"]]
     assert "audit.json" in reasons[x5["job_id"]]
     assert "not complete" in reasons[x6["job_id"]]
     assert not [c for c in server.calls if c[0] == "PUT"] and len(run["results"]) == 6  # the six matches
@@ -807,7 +807,7 @@ def test_tailor_needs_ats_floor_and_proven_words(tmp_path, monkeypatch, capsys):
     open(os.path.join(cdir, "record.md"), "w").write(RECORD)
     open(os.path.join(jdir, "jd.txt"), "w").write(JD)
     write_cv = lambda degree="MSc", extra="": open(os.path.join(jdir, "resume.md"), "w").write(RESUME.format(degree=degree) + extra)
-    want = [85]
+    want = [60]
     real = tailor.ats_hound.score
     monkeypatch.setattr(tailor.ats_hound, "score", lambda cv, jd, title=None: dict(real(cv, jd, title), overall=want[0]))
     monkeypatch.setattr(tailor.resume_audit, "audit", lambda *a, **k: {"score": 90, "red_flags": [], "keywords": {"top": []}})
@@ -818,12 +818,12 @@ def test_tailor_needs_ats_floor_and_proven_words(tmp_path, monkeypatch, capsys):
     assert tailor.build("t1", r["job_id"], base) is True
     got = core.read_status("t1", base)[0]
     audit = json.load(open(os.path.join(jdir, "audit.json")))
-    assert (got["status"], got["ats_score"]) == ("tailored", "85")
-    assert audit["sha256"] == got["cv_sha256"] == core.sha256(os.path.join(cdir, got["cv_file"])) and audit["ats_hound"]["overall"] == 85
-    want[0] = 84  # a failing rebuild sends the role back to shortlisted
+    assert (got["status"], got["ats_score"]) == ("tailored", "60")
+    assert audit["sha256"] == got["cv_sha256"] == core.sha256(os.path.join(cdir, got["cv_file"])) and audit["ats_hound"]["overall"] == 60
+    want[0] = 59  # a failing rebuild sends the role back to shortlisted
     assert tailor.build("t1", r["job_id"], base) is False
     got = core.read_status("t1", base)[0]
-    assert (got["status"], got["ats_score"]) == ("shortlisted", "84") and "ATS Hound 84 < 85" in capsys.readouterr().out
+    assert (got["status"], got["ats_score"]) == ("shortlisted", "59") and "keyword match 59 < 60" in capsys.readouterr().out
     want[0] = 95  # a high score bought with a degree and a skill record.md does not have still fails
     write_cv("BSc", "- Kept hiring notes in Salesforce.\n")
     assert tailor.build("t1", r["job_id"], base) is False

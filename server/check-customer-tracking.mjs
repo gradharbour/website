@@ -171,9 +171,10 @@ const out = await call('/api/staff/candidates/alice/weekly-email', { method: 'PO
 assert.deepEqual([out.state, out.ready, sent.length], ['sent', true, 1]);
 assert.deepEqual({ to: sent[0].to, from: sent[0].from, subject: sent[0].subject, replyTo: sent[0].replyTo },
   { to: 'alice@example.com', from: { email: 'updates@gradharbour.example', name: 'GradHarbour' }, subject: 'Your GradHarbour weekly update', replyTo: 'gradharbour@example.com' });
-assert.match(sent[0].text, /Data Analyst at Synthetic Bank · submitted · CV ATS score 87 out of 100/);
+assert.match(sent[0].text, /Data Analyst at Synthetic Bank · submitted · CV keyword match 87 out of 100/);
 assert.match(sent[0].text, /Data Analyst at Synthetic Bank · interview invitation/);
-assert.match(sent[0].text, /Average ATS score: 87 out of 100/);
+assert.match(sent[0].text, /Average keyword match: 87 out of 100/);
+assert.doesNotMatch(sent[0].text, /ATS score/);
 assert.match(sent[0].text, /Thanks,\nThe GradHarbour team$/);
 assert.doesNotMatch(sent[0].text, /<b>|guarantee|automated/i);
 assert.equal((await call('/api/staff/candidates/alice/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'already-sent');

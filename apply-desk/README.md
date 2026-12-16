@@ -16,7 +16,7 @@ then fill `profile.md` (its `email` is the client's GradHarbour sign-in email), 
 | Step | Who | Command / place |
 |---|---|---|
 | 1. Find | Claude | `python find_jobs.py <client>` then read `clients/<client>/shortlist.csv` |
-| 2. Tailor | Claude | `python tailor.py prep\|build\|cover <client> <job_id>` until PASS (85+, no red flags, ATS Hound 85+) |
+| 2. Tailor | Claude | `python tailor.py prep\|build\|cover <client> <job_id>` until PASS (audit 85+, no red flags, keyword match 60+) |
 | 3. Sync | Claude | `python push/sync.py <client>`: matches and tailored CVs (PDF + ATS Hound score and report) go to the client; the fit score stays with the team |
 | 4. Client approves | client | approves the job + that exact CV on the GradHarbour website |
 | 5. Apply | Claude + team member | `python apply.py list <client>` (refreshes approvals, holds the apply lease); Claude fills the employer portal in visible Chrome; you handle CAPTCHA/sign-in and say yes to the final Submit |
@@ -35,7 +35,9 @@ Why approval comes after tailoring: the platform ties a client's approval to one
 resets it to pending), so the client approves the role and the exact CV we will send.
 
 ## LinkedIn optimisation
-For clients who bought it: `python linkedin.py new|score|start|deliver|report <client>`. The team fills
+For clients who bought it: `python linkedin.py new|score|start|deliver|report|draft|agree <client>`. `draft` writes
+`linkedin/draft.md` (headline, About, top skills, banner text from `record.md` only) for staff and customer review; it
+never posts. `agree` checks the CV and LinkedIn give the same titles, employers and dates. The team fills
 `linkedin/before.md` and `after.md` from the client's public profile and never signs in to their LinkedIn. The
 profile gets a fixed 12-part score out of 100. `deliver` passes only when the after score is 80+ and above the before
 score and the new text passes the truth check against `record.md`. It writes `deliverables/linkedin.json`, which

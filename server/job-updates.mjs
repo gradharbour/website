@@ -82,11 +82,11 @@ function jobMailCopy(row,origin) {
   if (row.kind==='weekly') {
     const headline=data.total || data.emailTotal ? 'Confirmed applications: '+data.total+'. Application emails awaiting employer confirmation: '+data.emailTotal+'.' :
       'There were no confirmed applications or pending application emails this week.'+(data.reason?' '+data.reason:'');
-    const roles=(data.roles || []).map(item=>item.role+' at '+item.company+' · '+item.status+(Number.isInteger(item.ats)?' · CV ATS score '+item.ats+' out of 100':''));
+    const roles=(data.roles || []).map(item=>item.role+' at '+item.company+' · '+item.status+(Number.isInteger(item.ats)?' · CV keyword match '+item.ats+' out of 100':''));
     const replies=(data.replies || []).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
     // One average per kind of CV score. A summary queued before scores had a kind has no matchAverage: its one average is a keyword match.
-    const scores=!data.summary ? '' : data.summary.matchAverage===undefined ? 'Average CV keyword match: '+(data.summary.atsAverage===null?'no new tailored CVs':data.summary.atsAverage+'%') :
-      [data.summary.atsAverage===null?'':'Average ATS score: '+data.summary.atsAverage+' out of 100',data.summary.matchAverage===null?'':'Average CV keyword match: '+data.summary.matchAverage+'%'].filter(Boolean).join('. ') || 'No new tailored CVs';
+    const scores=!data.summary ? '' : data.summary.matchAverage===undefined ? 'Average requirements found: '+(data.summary.atsAverage===null?'no new tailored CVs':data.summary.atsAverage+'%') :
+      [data.summary.atsAverage===null?'':'Average keyword match: '+data.summary.atsAverage+' out of 100',data.summary.matchAverage===null?'':'Average requirements found: '+data.summary.matchAverage+'%'].filter(Boolean).join('. ') || 'No new tailored CVs';
     const summary=data.summary ? [
       'Interviews this week: '+data.summary.interviews+'. '+scores+'.',
       'Next steps:\n'+data.summary.nextSteps.map(step=>'- '+step).join('\n'),

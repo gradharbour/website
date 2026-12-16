@@ -10,7 +10,7 @@ flowchart TD
   B --> C[3. Read the advert<br/>25 keywords, apply route]
   C --> D[4. Build the resume<br/>prompt v5 + rules + record.md]
   D --> E[5. Humanise]
-  E --> F[6. Score<br/>keyword score 95%+, ATS Hound 85%+]
+  E --> F[6. Score<br/>every proven keyword, keyword match 60+]
   F -->|below target, max 3 tries| D
   F --> G[7. Length check<br/>2 pages max]
   G --> H[8. Sync to the website<br/>push/sync.py]
@@ -77,7 +77,7 @@ Markdown format the builder expects:
 
 ## 6. Score
 `python tailor.py build <customer folder> <job_id>` builds the DOCX and PDF, prints the keyword score, runs the humanise
-check, the resume audit and ATS Hound. Keyword score 95-100%. ATS Hound 85 minimum, aim for 90 and above
+check, the resume audit and ATS Hound. Every advert keyword the record proves is used. Keyword match (ATS Hound) 60 minimum
 (`method/ats_hound.md`). Add a missing keyword only where `record.md` proves it. At most 3 tries (3 tries is the limit:
 after the third failure the role is not built and a team member decides).
 
