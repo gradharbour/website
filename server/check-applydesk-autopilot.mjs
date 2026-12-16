@@ -1064,9 +1064,43 @@ assert.deepEqual(updatesOf(atsAcme.applicationId).map((u) => u.category), ['inte
 assert.equal(queueRow(atsAcme.matchId).state, 'reply', 'and the Reply move');
 assert.equal(taskTitles('Reply needed: Acme').length, 1);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM application_updates WHERE sender = 'donotreply@myworkday.com'").get().n, 1, 'Workday mail naming another company records nothing');
-assert.deepEqual(updatesOf(atsOther.applicationId).map((u) => u.category), ['rejection'], 'a rejection is a plain update');
-assert.equal(queueRow(atsOther.matchId).state, 'applied', 'and does not move the role');
+assert.deepEqual(updatesOf(atsOther.applicationId).map((u) => u.category), ['rejection'], 'a rejection is recorded as an update');
+// Audit 16 Dec 2026, item 49: a rejection closes the role for the team (no Reply task).
+assert.equal(queueRow(atsOther.matchId).state, 'closed', 'and closes the role');
+assert.match(sql.prepare('SELECT note FROM applydesk_queue WHERE match_id = ?').get(atsOther.matchId).note || '', /rejection/);
 assert.equal(taskTitles('Reply needed: Zenith%').length, 0);
+
+// Item 41: every open role is matched, not only the newest 20. 24 newer roles, then mail from the oldest (5 days old).
+// Same customer as above (the staff list check later counts customers).
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%'");
+inbox.clear();
+const oldest = appliedRole('c-ats', { company: 'Oldest Firm', host: 'oldest-firm.example', ageHours: 120 });
+for (let i = 0; i < 24; i += 1) appliedRole('c-ats', { company: 'Newer' + i, host: 'newer' + i + '.example', ageHours: 1 + i / 10 });
+mailIn('c-ats', 'm-oldest', 'hr@oldest-firm.example', 'Next steps for your application', { snippet: 'We would like to set up a phone screen.' });
+await mailProbe.mailTick(env, later(0));
+assert.deepEqual(updatesOf(oldest.applicationId).map((u) => u.category), ['interview'], 'mail for a role older than the newest 20 is matched');
+assert.equal(queueRow(oldest.matchId).state, 'reply');
+assert.equal(taskTitles('Reply needed: Oldest Firm').length, 1);
+
+// Item 49: phone screens and calendar invites are interviews; offers and online tests make a Reply task.
+// Same customer as above (the staff list check later counts customers).
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%'");
+inbox.clear();
+const phoneRole = appliedRole('c-ats', { company: 'Phoneco', host: 'phoneco.example' });
+const calRole = appliedRole('c-ats', { company: 'Calco', host: 'calco.example' });
+const offerRole = appliedRole('c-ats', { company: 'Offerco', host: 'offerco.example' });
+const testRole = appliedRole('c-ats', { company: 'Testco', host: 'testco.example' });
+mailIn('c-ats', 'm-phone', 'talent@phoneco.example', 'Your application', { snippet: 'Are you free for a quick phone screen this week?' });
+mailIn('c-ats', 'm-cal', 'talent@calco.example', 'Invitation: Interview with the team @ Tue 3 Mar 2027 15:00 - 15:30 (GMT)');
+mailIn('c-ats', 'm-offer', 'talent@offerco.example', 'Your offer from Offerco', { snippet: 'We are delighted to offer you the position.' });
+mailIn('c-ats', 'm-test', 'talent@testco.example', 'Online assessment', { snippet: 'Please complete the online test within 5 days.' });
+await mailProbe.mailTick(env, later(0));
+for (const [role, name] of [[phoneRole, 'Phoneco'], [calRole, 'Calco'], [offerRole, 'Offerco'], [testRole, 'Testco']]) {
+  assert.equal(queueRow(role.matchId).state, 'reply', name + ' moves to Reply');
+  assert.equal(taskTitles('Reply needed: ' + name).length, 1, name + ' makes one Reply task');
+}
+assert.deepEqual(updatesOf(phoneRole.applicationId).map((u) => u.category), ['interview']);
+assert.deepEqual(updatesOf(calRole.applicationId).map((u) => u.category), ['interview']);
 
 // Round 2 ------------------------------------------------------------------------------------------------------
 // The service's own sends (delegated_work) are read inside the budget too: 8 due rows do not push the tick past its cap.
@@ -1655,9 +1689,9 @@ sql.prepare("UPDATE candidates SET email = 'c-dup@example.com' WHERE id = 'c-dup
 sql.prepare("INSERT INTO agent_leases (candidate_id, stage, agent, acquired_at, expires_at) VALUES ('c-dup', 'find', 'desk-t18', ?, ?)").run(at, new Date(Date.now() + 3600000).toISOString());
 const prior = appliedRole('c-dup', { company: 'Acme Ireland Ltd', host: 'careers.acme-dup.example', ageHours: 24 * 10 });
 let hexSeq = 0;
-const syncRole = async (candidate, company, url) => {
+const syncRole = async (candidate, company, url, role = 'Analyst') => {
   const key = (++hexSeq).toString(16).padStart(32, '0');
-  const result = await agentCall('/api/agent/sync', { schema: 'gradharbour.applydesk.push.v2', records: [{ key, kind: 'match', candidateId: candidate, email: candidate + '@example.com', company, role: 'Analyst', location: 'Dublin', url }] });
+  const result = await agentCall('/api/agent/sync', { schema: 'gradharbour.applydesk.push.v2', records: [{ key, kind: 'match', candidateId: candidate, email: candidate + '@example.com', company, role, location: 'Dublin', url }] });
   assert.equal(result.results[0].state, 'created', JSON.stringify(result));
   return result.results[0].id;
 };
@@ -1670,6 +1704,14 @@ assert.equal(queueRow(dropped2).state, 'closed', 'same employer domain');
 const listed = (await call(QUEUE + '?state=closed', { headers: admin })).items.find((i) => i.matchId === dropped2);
 assert.deepEqual([listed.dropped, /duplicate/.test(listed.note)], ['duplicate', true], 'the team sees why');
 assert.equal(auditCount('Apply Desk dropped a role: duplicate', dropped2), 1);
+// Audit 16 Dec 2026, item 54: only the same employer AND the same role is a duplicate.
+const priorRole = sql.prepare('SELECT role FROM matches WHERE id = ?').get(prior.matchId).role;
+const otherTitle = await syncRole('c-dup', 'Acme Ireland Ltd', 'https://careers.acme-dup.example/jobs/56', priorRole === 'Account Executive' ? 'Data Engineer' : 'Account Executive');
+assert.equal(queueRow(otherTitle).state, 'ready-to-decide', 'same employer, different role is not a duplicate');
+sql.prepare("UPDATE matches SET role = 'SDR' WHERE id = ?").run(prior.matchId);
+const synonym = await syncRole('c-dup', 'Acme Ireland Ltd', 'https://careers.acme-dup.example/jobs/57', 'Sales Development Representative');
+assert.equal(queueRow(synonym).state, 'closed', 'SDR and Sales Development Representative are the same role');
+sql.prepare('UPDATE matches SET role = ? WHERE id = ?').run(priorRole, prior.matchId);
 const fresh = await syncRole('c-dup', 'Brand New Employer', 'https://careers.brandnew-dup.example/jobs/1');
 assert.equal(queueRow(fresh).state, 'ready-to-decide', 'a different employer is not a duplicate');
 const viaBoard = await syncRole('c-dup', 'Another Firm', 'https://www.linkedin.com/jobs/view/123');

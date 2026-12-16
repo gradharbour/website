@@ -23,7 +23,8 @@ def greenhouse(slug, name):
     r.raise_for_status()
     for j in r.json().get("jobs", []):
         yield dict(company=name, title=j.get("title", ""), location=(j.get("location") or {}).get("name", ""),
-                   url=j.get("absolute_url", ""), posted=(j.get("updated_at") or "")[:10], source="Greenhouse",
+                   # updated_at changes on every edit of the advert: only first_published is the day it was posted.
+                   url=j.get("absolute_url", ""), posted=(j.get("first_published") or "")[:10], source="Greenhouse",
                    text=_plain(html.unescape(j.get("content", ""))))
 
 

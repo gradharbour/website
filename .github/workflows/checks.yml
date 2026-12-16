@@ -83,6 +83,7 @@ jobs:
           node server/check-ops-look.mjs
           node server/check-backend-safety.mjs
           node server/check-alerts-backups.mjs
+          node server/check-engine-fixes.mjs
 
   apply-desk:
     runs-on: ubuntu-latest
