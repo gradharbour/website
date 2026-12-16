@@ -199,7 +199,7 @@ function role(candidateId, { cv = true, closed = false, reason = null } = {}) {
   sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, state_at, updated_at) VALUES (?, ?, 'ready-to-decide', ?, ?, ?)").run(id, candidateId, reason, at, at);
   return id;
 }
-const decide = (matchId, decision, headers = admin, status = 200) => call('/api/staff/apply-queue/' + matchId + '/decide', { method: 'POST', headers, data: { decision } }, status);
+const decide = (matchId, decision, headers = admin, status = 200) => call('/api/staff/apply-queue/' + matchId + '/decide', { method: 'POST', headers, data: { decision, ...(decision === 'decline' ? { reason: 'level' } : {}) } }, status);
 const events = (matchId) => sql.prepare('SELECT COUNT(*) AS n FROM match_decision_events WHERE match_id = ?').get(matchId).n;
 const queueRow = (matchId) => sql.prepare('SELECT * FROM applydesk_queue WHERE match_id = ?').get(matchId);
 

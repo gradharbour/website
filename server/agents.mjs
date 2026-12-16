@@ -239,6 +239,8 @@ async function agentQueueRow(db, agent, person, matchId, record, route, pendingO
 
 async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   const fit = agentFit(record.fit);
+  // Where the run found the job (Greenhouse, Workday, LinkedIn ...), for the results by source (audit item 56).
+  const source = applydeskSourceName(record.source);
   if (record.needsPerson != null && !AGENT_NEEDS_PERSON.includes(record.needsPerson)) fail(422, 'Choose needsPerson: ' + AGENT_NEEDS_PERSON.join(', ') + '.');
   const asked = record.route == null ? '' : record.route === 'job-board' ? 'job-board' : httpsUrl(record.route, 'Route');
   // LinkedIn and Indeed roles are job-board roles, decided here from the job link (or the apply link); a client link cannot downgrade one.
@@ -258,6 +260,7 @@ async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
     location: record.location, url, notes: record.notes }), db, agent);
   const { match } = await saved.json();
   if (fit) await run(stmt(db, 'UPDATE matches SET fit_json = ? WHERE id = ?', fit, match.id));
+  if (source) await run(stmt(db, 'UPDATE matches SET source = ? WHERE id = ?', source, match.id));
   await agentQueueRow(db, agent, person, match.id, record, route, false);
   cache.get(person.candidateId).set(urlKey, match.id);
   return { state: 'created', id: match.id };
@@ -678,13 +681,16 @@ async function agentContext(request, env, candidateId) {
     joinedOn: person.joinedOn, services: person.services };
   const version = await knowledgeVersion(env);
   if (person.deleting) return json({ person: summary, knowledgeVersion: version });
-  const [profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission] = await Promise.all([
+  const [profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines] = await Promise.all([
     getProfile(db, person.candidateId), getSearchPreferences(db, person.candidateId), listMatches(db, person.candidateId),
     all(stmt(db, 'SELECT id, sha256, ats_score AS atsScore FROM application_cv_versions WHERE candidate_id = ?', person.candidateId)),
     all(stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE m.candidate_id = ? ORDER BY a.created_at DESC LIMIT 500`, person.candidateId)),
     listDeliverables(db, person.candidateId), linkedinFor(db, person.candidateId), updatesFor(db, person.candidateId),
     stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', person.candidateId).first(),
+    all(stmt(db, "SELECT id, decline_reason AS reason FROM matches WHERE candidate_id = ? AND decision = 'declined' AND decline_reason IS NOT NULL", person.candidateId)),
   ]);
+  // declineReason: why the team declined a role (audit item 56), so the run ranks similar roles lower. Team-only: never on a customer page.
+  const declined = new Map(declines.map((row) => [row.id, row.reason]));
   // form: the answers the customer gave on the service form (city, right to work, visa, sponsorship, phone, notice, pay, roles,
   // places, employers to leave out, their own saved answers). profile is the account profile, which has none of them (audit item 38).
   let form = {};
@@ -695,7 +701,8 @@ async function agentContext(request, env, candidateId) {
   return json({ knowledgeVersion: version, person: { ...summary, linkedin: linkedin.url }, profile: profile || null, form, preferences, deliverables,
     applications: applications.map((application) => ({ ...application, updates: (byApplication.get(application.id) || [])
       .map(({ category, sender, subject, receivedAt, source }) => ({ category, sender, subject, receivedAt, source })) })),
-    matches: matches.map((match) => ({ ...match, reviewCvSha256: cvs.get(match.reviewCvId)?.sha256 || null, reviewCvAtsScore: cvs.get(match.reviewCvId)?.atsScore ?? null })) });
+    matches: matches.map((match) => ({ ...match, reviewCvSha256: cvs.get(match.reviewCvId)?.sha256 || null, reviewCvAtsScore: cvs.get(match.reviewCvId)?.atsScore ?? null,
+      ...(declined.has(match.id) ? { declineReason: declined.get(match.id) } : {}) })) });
 }
 
 async function agentLease(request, env, agent, release) {

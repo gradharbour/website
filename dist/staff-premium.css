@@ -664,3 +664,9 @@ body.staff-page .aq-cloud { display: flex; flex-wrap: wrap; align-items: center;
 body.staff-page .aq-cloud .button { min-height: 44px; }
 body.staff-page .aq-cloud-state { flex-basis: 100%; }
 body.staff-page .aq-check { display: flex !important; align-items: center; gap: 6px; }
+body.staff-page .aq-results { margin-top: 16px; }
+body.staff-page .aq-results summary { cursor: pointer; font-weight: 600; padding: 12px 0; }
+body.staff-page .aq-results-scroll { overflow-x: auto; margin: 8px 0; }
+body.staff-page .aq-results-table caption { text-align: left; font-weight: 600; padding: 4px 0; }
+body.staff-page .aq-results-table td { text-align: right; font-variant-numeric: tabular-nums; }
+body.staff-page .aq-results-table thead th:not(:first-child) { text-align: right; }

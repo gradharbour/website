@@ -10,9 +10,27 @@ Ported from the job-hunt method (job-hunt-cloud/docs/sources.md). Searches are a
 | Greenhouse | `find_jobs.py` (boards-api.greenhouse.io/v1/boards/<slug>/jobs?content=true) | Firecrawl search `site:job-boards.greenhouse.io <city> "<keyword>"` + scrape | The direct API is blocked in some cloud sandboxes. |
 | Ashby | `find_jobs.py` (api.ashbyhq.com/posting-api/job-board/<slug>) | Firecrawl search `site:jobs.ashbyhq.com <city>` | |
 | Lever | `find_jobs.py` (api.lever.co/v0/postings/<slug>?mode=json) | Firecrawl search `site:jobs.lever.co <city>` | |
-| Workday | Firecrawl search `site:myworkdayjobs.com <city> <keyword>` | Employer careers page | Workday needs an account per employer: route `account`, a team member does that step. |
+| Workday | `find_jobs.py` (the careers site's own public list, `POST <tenant>.<wdN>.myworkdayjobs.com/wday/cxs/<tenant>/<site>/jobs`, then each Irish role's page) | Firecrawl search `site:myworkdayjobs.com <city> <keyword>` | Applying needs an account per employer: route `account`, a team member does that step. Board name `workday:<tenant>.<wdN>/<site>`. |
+| Workable | `find_jobs.py` (apply.workable.com/api/v1/widget/accounts/<slug>?details=true) | Firecrawl search `site:apply.workable.com <city>` | The employer's own public careers widget feed. |
+| Personio | `find_jobs.py` (<slug>.jobs.personio.de/xml?language=en) | Employer careers page | The employer's own public XML job feed. Roles in an Irish office only. |
 | Local job sites | Firecrawl search `site:<site> <keyword> <city>` + scrape | | Many recruiter agencies: check the real employer. |
 | Career pages | Firecrawl search `"<Employer>" careers <city> <keyword>` + scrape | | Top employer list in `applydesk/vendor/companies.py`. |
+
+## Rules for every feed (audit item 44)
+- Ireland only: a role is kept when its place, an extra place or its country names Ireland or an Irish county or town
+  (`sources.in_ireland`).
+- robots.txt first: Workday, Workable and Personio feeds are read only when the host's robots.txt allows the address
+  (read once per run; no robots.txt means no rules; any other error means the board is skipped). One second between
+  requests to one feed, and at most 25 Workday role pages per board.
+- Public feeds only: never a login, a proxy, a CAPTCHA or any way around bot checks.
+- The employers in `applydesk/vendor/companies.py` (WORKDAY, WORKABLE, PERSONIO) were checked on 16 Dec 2026 to list
+  roles in Ireland.
+
+Left out, and why (16 Dec 2026):
+- SmartRecruiters: the public posting API's robots.txt (api.smartrecruiters.com) disallows every crawler but LinkedIn's.
+- IrishJobs and Jobs.ie (StepStone): no public feed, and their terms forbid using their content in a competing service.
+  Use their job-alert emails or the employer's own site instead.
+- publicjobs.ie: no public feed, and its roles are applied for through a publicjobs account.
 
 ## Environments
 - Home computer: every method works.

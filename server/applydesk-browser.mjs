@@ -13,6 +13,7 @@ const BROWSER_KEEP_ALIVE_MS = 20 * 60000;
 const BROWSER_LIVE_VIEW_MS = 30 * 60000;
 const BROWSER_STEP_MS = 20000;
 const BROWSER_TEXT_MAX = 20000;
+const BROWSER_STEPS = 6; // pages of a multi-step form the browser follows with Next before it stops for a person
 const BROWSER_CV_MAX = 700 * 1024; // one CDP message must stay under the 1 MB WebSocket limit once base64-encoded
 // Job-board and applicant-tracking hosts whose form is often embedded in an employer's careers page: open the form itself.
 const BROWSER_FORM_FRAMES = /(?:^|\.)(?:greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|teamtailor\.com|personio\.(?:de|com)|bamboohr\.com|recruitee\.com|jobvite\.com|breezy\.hr|pinpointhq\.com)$/i;
@@ -171,6 +172,7 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
     for (const name of ['input', 'change', 'focusout']) el.dispatchEvent(new Event(name, { bubbles: true }));
   };
   let filled = 0;
+  const typed = []; // what was put in each field, for the audit trail (applydesk_form_entries); never a secret field
   for (const el of scope.querySelectorAll('input, textarea')) {
     const type = (el.type || 'text').toLowerCase();
     if (!['text', 'email', 'tel', 'url', 'textarea'].includes(type) || el.readOnly || el.disabled || !shown(el) || String(el.value || '').trim() || secret(el)) continue;
@@ -178,14 +180,18 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
     if (!words || /search|newsletter|subscribe|coupon|promo/.test(words)) continue;
     const rule = rules.find(([key, re]) => values[key] && re.test(words) && !(key === 'full-name' && NOT_THE_PERSON.test(words)));
     if (el.tagName === 'TEXTAREA' && /cover.?letter|covering letter|motivation/.test(words)) continue; // the cover letter has its own step below
-    if (rule) { setValue(el, values[rule[0]]); filled++; }
+    if (rule) {
+      setValue(el, values[rule[0]]); filled++;
+      const label = (el.labels && el.labels[0] ? el.labels[0].textContent : '') || el.getAttribute('aria-label') || el.placeholder || words;
+      typed.push({ field: label.replace(/\\s+/g, ' ').trim().slice(0, 200), kind: 'text', key: rule[0], value: values[rule[0]] });
+    }
   }
   // The cover letter the cloud run wrote (audit item 42): only into an empty text box whose label says cover letter or motivation.
   let coverLetter = false;
   if (input.coverLetter) {
     const box = [...scope.querySelectorAll('textarea')].find((el) => !el.readOnly && !el.disabled && shown(el) && !String(el.value || '').trim()
       && /cover.?letter|covering letter|motivation|why (do you want|are you interested)/.test(describe(el)));
-    if (box) { setValue(box, input.coverLetter); coverLetter = true; }
+    if (box) { setValue(box, input.coverLetter); coverLetter = true; typed.push({ field: describe(box).slice(0, 200), kind: 'cover-letter', key: 'cover-letter', value: input.coverLetter }); }
   }
   let cv = false;
   if (input.cv) {
@@ -198,9 +204,10 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
       target.files = box.files;
       for (const name of ['input', 'change']) target.dispatchEvent(new Event(name, { bubbles: true }));
       cv = true;
+      typed.push({ field: describe(target).slice(0, 200), kind: 'file', key: 'cv', value: input.cv.filename });
     }
   }
-  return { filled, cv, coverLetter };
+  return { filled, cv, coverLetter, typed };
 })()`;
 
 // Presses the same final submit button BROWSER_LOOK found. Only applydeskCloudApprove reaches this, after a person approved.
@@ -347,7 +354,11 @@ function applydeskBrowserProvider(transport, readCv) {
     look(sessionId) {
       return withPage(sessionId, async (cdp, page) => { await dismiss(cdp, page); return browserEval(cdp, page.sessionId, BROWSER_LOOK); });
     },
-    async fill(sessionId, { fields = [], cv = null, coverLetter = null } = {}) {
+    // Fills the form: contact boxes, the CV and cover letter, then every question the customer's saved answers can answer
+    // (applydeskFormPlan: dropdowns, radio buttons, check boxes, text boxes). A multi-step form is followed with its Next button
+    // (never Submit), at most BROWSER_STEPS pages. It stops at the first page with a required question no saved answer covers:
+    // { unanswered } names them, and the session pauses for a person. typed: what went into each field, for the audit trail.
+    async fill(sessionId, { fields = [], cv = null, coverLetter = null, bank = null } = {}) {
       let file = null;
       if (cv) {
         const bytes = await readCv(cv);
@@ -362,9 +373,35 @@ function applydeskBrowserProvider(transport, readCv) {
       return withPage(sessionId, async (cdp, page) => {
         await dismiss(cdp, page);
         const letter = typeof coverLetter === 'string' && coverLetter.trim() && coverLetter.length <= 6000 ? coverLetter : null;
-        const result = await browserEval(cdp, page.sessionId, BROWSER_FILL({ fields: safe, cv: file, coverLetter: letter }));
-        await browserWait(1500); // uploads and field checks that run on change
-        return result;
+        const total = { filled: 0, cv: false, coverLetter: false, typed: [], unanswered: [], steps: 1 };
+        for (let step = 0; step < BROWSER_STEPS; step++) {
+          // A later page that asks for a sign-in, a code or a CAPTCHA is never filled: the session pauses on it (applydeskCloudDrive).
+          if (step && applydeskCloudCheck(await browserEval(cdp, page.sessionId, BROWSER_LOOK))) break;
+          const result = await browserEval(cdp, page.sessionId, BROWSER_FILL({ fields: safe, cv: total.cv ? null : file, coverLetter: total.coverLetter ? null : letter })) || {};
+          total.filled += result.filled || 0;
+          total.cv ||= Boolean(result.cv);
+          total.coverLetter ||= Boolean(result.coverLetter);
+          for (const t of result.typed || []) total.typed.push({ ...t, step });
+          await browserWait(1500); // uploads and field checks that run on change
+          let plan = { answers: [], unknown: [] };
+          // Twice: an answer can show a follow-up question (a "yes" that asks which permit).
+          for (let pass = 0; pass < 2; pass++) {
+            const { questions = [] } = await browserEval(cdp, page.sessionId, BROWSER_QUESTIONS) || {};
+            plan = applydeskFormPlan(questions, bank || {});
+            if (!plan.answers.length) break;
+            await browserEval(cdp, page.sessionId, BROWSER_ANSWER(plan.answers));
+            for (const a of plan.answers) total.typed.push({ field: a.field, kind: a.kind, key: a.key, value: a.option ?? a.value ?? 'Ticked', step });
+            await browserWait(800);
+          }
+          if (plan.unknown.length) { total.unanswered = plan.unknown; break; }
+          const before = await browserEval(cdp, page.sessionId, BROWSER_PAGE_MARK);
+          if (!await browserEval(cdp, page.sessionId, BROWSER_NEXT)) break;
+          await browserSettle(cdp, page.sessionId, 10000);
+          await dismiss(cdp, page);
+          if (await browserEval(cdp, page.sessionId, BROWSER_PAGE_MARK) === before) break; // the page did not move on: a person looks
+          total.steps++;
+        }
+        return total;
       });
     },
     liveView(sessionId) {

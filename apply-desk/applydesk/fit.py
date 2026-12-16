@@ -136,8 +136,9 @@ def advertised_top_pay(text):
     return max(amounts) if amounts else None
 
 
-def evaluate(job, profile, on=None):
-    """Score one job for one client. Returns dict(fit, verdict, reasons, flags)."""
+def evaluate(job, profile, on=None, declined=None):
+    """Score one job for one client. Returns dict(fit, verdict, reasons, flags). declined: declined_from(status rows), the
+    roles the team declined with a reason; a job like one of them is ranked lower (declined_penalty)."""
     title, text = job.get("title", ""), job.get("text", "")
     reasons, flags = [], []
     match = title_match(title, profile.get("targets", []))
@@ -182,12 +183,61 @@ def evaluate(job, profile, on=None):
             pass
     fit += 3 * is_top(job.get("company", ""))
     fit -= 8 * len(flags)
+    lower, why = declined_penalty(job, declined)
+    if lower:
+        fit -= lower
+        flags.append(why)
     fit = max(0, min(100, round(fit)))
     if reasons:
         return dict(fit=fit, verdict="blocked", reasons=reasons, flags=flags)
     if fit < profile.get("min_fit", 50):
         return dict(fit=fit, verdict="low_fit", reasons=[f"fit {fit} below {profile.get('min_fit', 50)}"], flags=flags)
     return dict(fit=fit, verdict="shortlist", reasons=[], flags=flags)
+
+
+# The team's decline reasons (server/applydesk-forms.mjs APPLYDESK_DECLINE_REASONS). autopilot.py known_jobs writes a declined role's
+# reason into its status.csv notes as DECLINED_NOTE + reason; find_jobs.py reads them back with declined_from().
+DECLINE_REASONS = {"level": "wrong level", "field": "wrong kind of role", "location": "wrong place", "employer": "not this employer",
+                   "pay": "pay too low", "permission": "right-to-work wording", "language": "needs another language", "other": "other"}
+DECLINED_NOTE = "the team declined it: "
+
+
+def declined_from(status_rows):
+    """[(company, role, location, reason)] for the roles the team declined with a reason (status `skipped`)."""
+    out = []
+    for r in status_rows:
+        note = (r.get("notes") or "").rsplit(" | ", 1)[-1]
+        if r.get("status") == "skipped" and note.startswith(DECLINED_NOTE) and note[len(DECLINED_NOTE):] in DECLINE_REASONS:
+            out.append((r.get("company", ""), r.get("role", ""), r.get("location", ""), note[len(DECLINED_NOTE):]))
+    return out
+
+
+def declined_penalty(job, declined):
+    """(points, flag) a job loses because the team declined roles like it (audit item 56). It is ranked lower, never dropped:
+    the same employer with "not this employer" -30; the same employer and a similar title -25; a similar title elsewhere -10
+    for each decline whose reason travels (level, kind of role, pay, language, right-to-work; a place only in the same place),
+    at most -20. flag names the reason for the team, or ""."""
+    if not declined:
+        return 0, ""
+    employer, title, loc = company_key(job.get("company")), job.get("title", ""), (job.get("location") or "").lower()
+    similar = lambda role: role and (title_match(title, [role]) >= 0.75 or title_match(role, [title]) >= 0.75)
+    worst, elsewhere, why = 0, 0, ""
+    for company, role, where, reason in declined:
+        same = bool(employer) and company_key(company) == employer
+        if same and reason == "employer":
+            points = 30
+        elif same and similar(role):
+            points = 25
+        elif similar(role) and reason not in ("employer", "other") and (reason != "location" or (where or "").lower() == loc):
+            elsewhere = min(20, elsewhere + 10)
+            why = why or DECLINE_REASONS[reason]
+            continue
+        else:
+            continue
+        if points > worst:
+            worst, why = points, DECLINE_REASONS[reason]
+    points = max(worst, elsewhere)
+    return points, (f"the team declined a similar role ({why})" if points else "")
 
 
 def dedupe(jobs, status_rows):
