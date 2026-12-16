@@ -180,7 +180,8 @@ function customerSignOff() {
 // The customer emails this sender handles: the weekly update, the service emails (service-access.mjs), the team's
 // account set-up email (customer-setup.mjs), the welcome, the set-up reminder and the job mailbox reconnect email.
 const CUSTOMER_MAIL_KINDS = "'weekly', 'access', 'service-mode', 'account-setup', 'welcome', 'onboarding', 'reconnect'";
-// A welcome is sent within 2 days of the account opening, or not at all: a late welcome is no welcome.
+// A welcome and a set-up reminder are sent within 2 days of being queued, or not at all: a late welcome is no welcome. A set-up
+// reminder also goes only while the person still has no CV, checked when it is sent, not only when it was queued.
 const WELCOME_MAIL_DAYS = 2;
 
 // Replies go to the public email (the company Gmail until it is set), never to noreply@.
@@ -220,14 +221,15 @@ async function serviceMailProblem(env, title, notes) {
   catch (error) { console.error('Mail problem task not made:', error?.name || 'Error'); }
 }
 
-// The customer emails waiting to go: from the last 8 days (older ones are left: a stale week is no update), a welcome
-// only from the last 2, never to an account being deleted. maxAttempts: the tries this sender may use.
+// The customer emails waiting to go: from the last 8 days (older ones are left: a stale week is no update), a welcome or
+// set-up reminder only from the last 2 (a reminder only while there is still no CV), never to an account being deleted. maxAttempts: the tries this sender may use.
 function serviceMailDue(db, onlyId, maxAttempts, limit) {
   const at = now();
   return all(stmt(db, `SELECT m.*, c.email, p.name FROM service_mail m JOIN candidates c ON c.id = m.candidate_id
     LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
     WHERE m.kind IN (${CUSTOMER_MAIL_KINDS}) AND m.sent_at IS NULL AND m.attempts < ?5 AND m.next_at >= ?1 AND m.next_at <= ?2 AND (?3 IS NULL OR m.id = ?3)
-      AND (m.kind <> 'welcome' OR m.next_at >= ?4) AND (m.bridge_until IS NULL OR m.bridge_until < ?2)
+      AND (m.kind NOT IN ('welcome', 'onboarding') OR m.next_at >= ?4) AND (m.bridge_until IS NULL OR m.bridge_until < ?2)
+      AND (m.kind <> 'onboarding' OR NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = m.candidate_id AND ap.cv_id <> ''))
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = m.candidate_id) ORDER BY m.next_at LIMIT ?6`,
   new Date(Date.now() - 8 * 86400000).toISOString(), at, onlyId, new Date(Date.now() - WELCOME_MAIL_DAYS * 86400000).toISOString(), maxAttempts, limit));
 }
@@ -289,7 +291,8 @@ async function crmBridgeWeekly(env, lease, leaseUntil, at, limit, site) {
     stmt(db, `UPDATE service_mail SET bridge_job = COALESCE(bridge_job, lower(hex(randomblob(16)))), bridge_lease = ?, bridge_until = ?,
         attempts = attempts + 1
       WHERE id IN (SELECT id FROM service_mail WHERE kind IN (${CUSTOMER_MAIL_KINDS}) AND sent_at IS NULL AND attempts < 5 AND attempts >= ${mode === 'fallback' ? SERVICE_MAIL_RESEND_TRIES : 0}
-        AND next_at <= ? AND next_at >= ? AND (kind <> 'welcome' OR next_at >= '${new Date(Date.now() - WELCOME_MAIL_DAYS * 86400000).toISOString()}')
+        AND next_at <= ? AND next_at >= ? AND (kind NOT IN ('welcome', 'onboarding') OR next_at >= '${new Date(Date.now() - WELCOME_MAIL_DAYS * 86400000).toISOString()}')
+        AND (kind <> 'onboarding' OR NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = service_mail.candidate_id AND ap.cv_id <> ''))
         AND (bridge_until IS NULL OR bridge_until < ?)
         AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = service_mail.candidate_id) ORDER BY next_at LIMIT ?)`,
     lease, leaseUntil, at, new Date(Date.now() - 8 * 86400000).toISOString(), at, limit),

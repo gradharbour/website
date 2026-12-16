@@ -246,4 +246,21 @@ assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM mail_drafts WHERE candidate_id 
 const adminSource = await readFile(new URL('./application-admin.mjs', import.meta.url), 'utf8');
 assert.match(adminSource, /'mail_drafts'/, 'the account deletion list has mail_drafts');
 
+// ---------- 9. A set-up reminder goes only while it is fresh (2 days) and only to a person who still has no CV ----------
+// (release of #101: Resend becomes the sender, so reminders queued days earlier must not go out late or to someone who has
+// since uploaded a CV).
+for (const id of ['dara', 'eoin', 'fion']) await call('/api/account', { method: 'POST', headers: person(id) });
+await tick();
+take();
+sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES ('fion', 'paused', 1, 'cv-fion', '{}', ?)").run(iso(1));
+const remind = sql.prepare("INSERT INTO service_mail (id, candidate_id, kind, next_at) VALUES (?, ?, 'onboarding', ?)");
+remind.run('onb-dara', 'dara', iso(1));
+remind.run('onb-eoin', 'eoin', iso(60));
+remind.run('onb-fion', 'fion', iso(1));
+await tick();
+await tick();
+const reminders = take().filter((item) => item.subject === 'One step left: upload your CV').map((item) => item.to[0]);
+assert.deepEqual(reminders, ['dara@example.com'], 'a fresh reminder to a person with no CV goes; a stale one and one to a person with a CV do not');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id IN ('onb-eoin', 'onb-fion') AND sent_at IS NULL AND attempts = 0").get().n, 2, 'left untouched');
+
 console.log('Passed customer email checks: Resend sender, retries and owner tasks, one Monday email, drafts approved by the team, funnel switch, unsubscribe.');
