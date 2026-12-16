@@ -279,7 +279,7 @@ assert.doesNotMatch(fitPage.slice(fitPage.indexOf('data-step="1"'), fitPage.inde
 for (const name of ['index.html', 'sitemap.xml', 'robots.txt', 'llms.txt']) assert.doesNotMatch(await page(name), /chatgpt\.site/, name);
 assert.match(bookPage, /Before the call[\s\S]*On the call[\s\S]*href="\/services#ninety-days"/);
 assert.match(await page('services.html'), /id="ninety-days"/);
-for (const question of ['How much does it cost?', 'Can I cancel, and do you give refunds?', 'Is GradHarbour a real company I can trust?', 'What do you do with my data?', 'Do I approve each application?']) {
+for (const question of ['How much does it cost?', 'Can I cancel, and do you give refunds?', 'Is GradHarbour a real company I can trust?', 'What do you do with my data?', 'Who decides which jobs you apply to?']) {
   assert.ok(index.includes('<summary>' + question + '</summary>'), question);
 }
 // The homepage no longer carries the no-promise sentence (Deepak, 7 Dec 2026); the Terms keep it. It still never promises a job:
@@ -359,10 +359,10 @@ for (const name of ['faq.html', 'index.html']) {
 }
 assert.doesNotMatch(legal['about.html'], /share your data/i);
 assert.match(legal['about.html'], /<li>Sell your data<\/li>/);
-assert.match(legal['about.html'], /<li>Send your CV and answers only to the employer of a job you approve<\/li>/);
+assert.match(legal['about.html'], /<li>Send your CV and answers only to the employer of a job we apply to for you<\/li>/);
 assert.match(legal['privacy.html'], /Resend delivers account emails/);
 assert.doesNotMatch(legal['privacy.html'], /acknowledge your session request/);
-assert.match(legal['privacy.html'], /with the employer, or the employer's application provider, for a job you approve/);
+assert.match(legal['privacy.html'], /with the employer, or the employer's application provider, for a job we apply to for you/);
 for (const id of ['who-we-are', 'contact-privacy', 'fit-check-privacy', 'marketing', 'sharing', 'legal-basis', 'retention', 'your-rights']) {
   assert.match(legal['privacy.html'], new RegExp('<section id="' + id + '">'), id);
 }

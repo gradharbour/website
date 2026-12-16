@@ -21,7 +21,7 @@ window.GH_FUNNEL = Object.freeze({
       price: 79, priceNote: 'PLACEHOLDER - not approved', quote: '/contact?service=linkedin' },
     { key: 'career-launch-package', name: 'Career Launch Package', summary: 'CV Rewrite and LinkedIn Profile Optimisation, a cover letter for one vacancy and a mock interview.',
       price: 199, priceNote: 'PLACEHOLDER - not approved', quote: '/contact?service=career-launch-package', featured: true },
-    { key: 'application-support', name: 'Application support', summary: 'We apply to the roles you choose, with a CV tailored to each. You approve each one first.',
+    { key: 'application-support', name: 'Application support', summary: 'We pick the roles and apply for you, with a CV tailored to each. A named team member checks each one first.',
       price: null, priceNote: 'PLACEHOLDER - quote only until release approval', quote: '/contact?service=application-support' },
   ],
 });
