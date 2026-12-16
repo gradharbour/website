@@ -10,6 +10,7 @@ const reveal = byId('agent-key');
 const keyField = byId('agent-key-value');
 const time = new Intl.DateTimeFormat('en-IE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Dublin' });
 const when = (value) => (value ? time.format(new Date(value)) : 'never');
+const day = new Intl.DateTimeFormat('en-IE', { dateStyle: 'medium', timeZone: 'Europe/Dublin' });
 const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 let owner = false;
 
@@ -17,8 +18,9 @@ async function loadAgents() {
   const { agents } = await api('/api/staff/agents');
   showList(list, agents.map((agent) => {
     const row = node('li', '', 's-member');
-    row.append(node('h3', agent.name + (agent.revokedAt ? ' · revoked' : '')), node('p', agent.revokedAt ? 'Revoked ' + when(agent.revokedAt)
-      : 'Last seen ' + when(agent.lastSeenAt) + ' · ' + count(agent.recordsThisWeek, 'record', 'records') + ' this week · ' + count(agent.activeLeases, 'person', 'people') + ' in progress'));
+    row.append(node('h3', agent.name + (agent.revokedAt ? ' · revoked' : agent.expired ? ' · key ended' : '')), node('p', agent.revokedAt ? 'Revoked ' + when(agent.revokedAt)
+      : 'Last seen ' + when(agent.lastSeenAt) + ' · ' + count(agent.recordsThisWeek, 'record', 'records') + ' this week · ' + count(agent.activeLeases, 'person', 'people') + ' in progress'
+        + ' · ' + (agent.expired ? 'Key ended ' : 'Key ends ') + day.format(new Date(agent.expiresAt))));
     if (owner && !agent.revokedAt) {
       const actions = node('div', '', 'portal-actions');
       actions.append(button('Revoke key', async (event) => {

@@ -38,7 +38,7 @@ const files = new Map();
 const BUCKET = { put(key, bytes) { files.set(key, new Uint8Array(bytes)); }, get(key) { const bytes = files.get(key); return bytes ? { body: bytes } : null; }, delete(key) { files.delete(key); } };
 const sent = [];
 const MAIL = { async send(message) { sent.push(message); return { messageId: 'm-' + sent.length }; } };
-const env = { DB, BUCKET, MAIL, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET, MAIL, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
 const origin = 'https://gradharbour.example';
 const person = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });
 const owner = person('owner');

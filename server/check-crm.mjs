@@ -44,7 +44,7 @@ const DNS = {
   'servfail.ie': { MX: { Status: 2 } },
 };
 const dnsAsked = [];
-const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com,akshay@example.com', HIREBRIDGE_STAFF_EMAILS: 'bookings@example.com',
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com,akshay@example.com', HIREBRIDGE_STAFF_EMAILS: 'bookings@example.com',
   GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com', GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40),
   GRADHARBOUR_EMAIL_DNS_CHECK: 'on',
   CRM_DNS: async (name, type) => {

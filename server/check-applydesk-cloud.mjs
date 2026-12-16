@@ -35,7 +35,7 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
 } };
 const stored = new Map();
 const KEY = 'k'.repeat(40);
-const env = { DB, BUCKET: { put(key, value) { stored.set(key, value); }, get() { return null; }, delete(key) { stored.delete(key); } },
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET: { put(key, value) { stored.set(key, value); }, get() { return null; }, delete(key) { stored.delete(key); } },
   GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_PORTAL_VAULT_KEY: KEY,
   GRADHARBOUR_RESEND_KEY: 're_' + 'a'.repeat(30), WHATSAPP_TOKEN: 'w'.repeat(30), WHATSAPP_PHONE_NUMBER_ID: '123456789' };
 const origin = 'https://gradharbour.example';

@@ -30,7 +30,7 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
   try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
   catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
-const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', HIREBRIDGE_STAFF_EMAILS: 'bookings@example.com',
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', HIREBRIDGE_STAFF_EMAILS: 'bookings@example.com',
   GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com',
   GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example' };
 const origin = 'https://gradharbour.example';
@@ -351,6 +351,6 @@ console.log('Passed the daily cleanup: website messages after 90 days, leads and
 const config = await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
 // 08:00 daily is the cleanup plus, on Mondays, the weekly run; 07:00 daily the service emails
 // (server/check-service-emails.mjs); the 5-minute cron the automations tick (server/automations.mjs), which never starts
-// the weekly run.
-assert.match(config, /"triggers": \{ "crons": \["0 8 \* \* \*", "0 7 \* \* \*", "\*\/5 \* \* \* \*"\] \}/);
+// the weekly run; 15 minutes past every hour the ops self-check, with the backup and retention at 03:15 (server/ops-alerts.mjs).
+assert.match(config, /"triggers": \{ "crons": \["0 8 \* \* \*", "0 7 \* \* \*", "\*\/5 \* \* \* \*", "15 \* \* \* \*"\] \}/);
 console.log('Passed the Monday run: one update per active customer, sent once, queued when no sender is set up, sent by the company Gmail bridge when it is the sender, and the cron trigger in wrangler.jsonc.');

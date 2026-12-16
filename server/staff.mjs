@@ -38,6 +38,8 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/crm/settings') return 'settings';
   // Launch checklist and company details (launch.mjs): owners only.
   if (pathname === '/api/staff/launch' || pathname === '/api/staff/company') return 'settings';
+  // Alerts, job runs and backups (ops-alerts.mjs): owners only.
+  if (pathname === '/api/staff/alerts') return 'settings';
   if (pathname === '/api/staff/crm/export') return 'export';
   // Contacts (crm-records.mjs): the owner and admins; removing a person, company or deal is for owners.
   if (/^\/api\/staff\/crm\/(people|companies|deals)\/[^/]+$/.test(pathname) && method === 'DELETE') return 'delete';
@@ -441,6 +443,8 @@ async function staffRoute(request, env, url, user) {
   if (crmResponse) return crmResponse;
   const launchResponse = await launchRoute(request, env, url, user);
   if (launchResponse) return launchResponse;
+  const alertsResponse = await opsAlertsRoute(request, env, url);
+  if (alertsResponse) return alertsResponse;
   if (method === 'GET') {
     if (pathname === '/api/staff/calendar') return json(await opsAppointments(DB, opsDateRange(searchParams, 62), controlledPilot(env), true));
     if (pathname === '/api/staff/reporting') return opsReport(DB, opsDateRange(searchParams, 90), controlledPilot(env));
