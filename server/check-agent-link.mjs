@@ -41,7 +41,7 @@ const BUCKET = { put(key, bytes) { files.set(key, new Uint8Array(bytes)); }, get
   const bytes = files.get(key);
   return bytes ? { body: bytes, arrayBuffer: async () => bytes.slice().buffer } : null;
 }, delete(key) { files.delete(key); } };
-const env = { DB, BUCKET, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', HIREBRIDGE_STAFF_EMAILS: 'bookings@example.com',
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', HIREBRIDGE_STAFF_EMAILS: 'bookings@example.com',
   GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com' };
 const origin = 'https://gradharbour.example';
 const as = (id, email) => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });

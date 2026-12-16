@@ -30,7 +30,7 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
   try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
   catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
-const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
 const stamp = new Date().toISOString();
 const rows = (query, ...args) => sql.prepare(query).all(...args);
 const count = (table) => rows('SELECT COUNT(*) AS n FROM ' + table)[0].n;
