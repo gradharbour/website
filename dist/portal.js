@@ -165,7 +165,7 @@ function shortlistCount(count) {
   }
 }
 
-// Roles where our team is waiting for a one-time sign-in code from the customer: one labelled box and a Send button each.
+// Roles where our team is waiting for a one-time log-in code from the customer: one labelled box and a Send button each.
 // The code goes to the server and nowhere else: it is not kept on the page after it is sent.
 function showCodeRequests(requests) {
   const card = byId('code-requests');

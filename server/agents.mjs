@@ -22,8 +22,8 @@ const AGENT_SYNC_KINDS = ['match', 'application', 'status', 'close', 'email', 'd
 // An employer email (kind email) is its own ledger: application_updates keeps its record key (migration 0024).
 const AGENT_EXTRA_KINDS = new Set(['close', 'deliverable']);
 const AGENT_SYNC_LIMIT = 50;
-// The paid services (server/service-access.mjs) that cover new work. Finding jobs is Job search or Application support;
-// tailoring a CV for one job and applying are Application support; each deliverable has its own services. When the
+// The paid services (server/service-access.mjs) that cover new work. Finding jobs is Job Search Support or Application Support;
+// tailoring a CV for one job and applying are Application Support; each deliverable has its own services. When the
 // last service that covers a piece of work expires, or an owner removes it in Operations, agents stop that work for the
 // person. Outcomes (status, close, email) are still recorded, so nothing already sent is lost.
 const AGENT_KIND_SERVICES = { match: ['application-support', 'job-search'], cv: ['application-support'], application: ['application-support'] };

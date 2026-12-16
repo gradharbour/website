@@ -82,7 +82,7 @@ for (const [headers, name] of [[alice, 'Alice'], [bob, 'Bob'], [carol, 'Carol'],
 const permit = sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, ?, 1, 'cv', '{}', ?)");
 for (const [id, mode] of [['alice', 'active'], ['bob', 'active'], ['carol', 'paused'], ['dave', 'active']]) permit.run(id, mode, new Date().toISOString());
 sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run('dave', new Date().toISOString());
-// Paid services (migration 0025): everyone bought Application support; Alice and Bob also the Career Launch Package.
+// Paid services (migration 0025): everyone bought Application Support; Alice and Bob also the Career Launch Package.
 const grantService = sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
   VALUES (?, ?, ?, '2025-01-01', '2099-12-31', 'owner@example.com', ?, 'owner@example.com', ?)`);
 for (const [id, service] of [['alice', 'application-support'], ['alice', 'career-launch'], ['bob', 'application-support'], ['bob', 'career-launch'],
@@ -571,7 +571,7 @@ console.log('Passed migration 0022: team-only fit, the checked ATS report, cover
 
 // Paid services stop new work when they end. Erin turned the application service on but bought nothing yet: she is
 // not on the roster and no new work can start. Job search covers finding jobs only; tailoring and applying need
-// Application support; each deliverable needs its own service. When an owner removes a service, or it expires, new work
+// Application Support; each deliverable needs its own service. When an owner removes a service, or it expires, new work
 // stops at once, while outcomes (status, close, email) are still recorded.
 const erin = as('erin', 'erin@example.com');
 const E = { candidateId: 'erin', email: 'erin@example.com' };
@@ -589,14 +589,14 @@ assert(!(await agent('/api/agent/roster')).people.some((person) => person.candid
 const erinContext = await agent('/api/agent/people/erin', { headers: { 'x-candidate-email': 'erin@example.com' } });
 assert.deepEqual([erinContext.person.joinedOn, erinContext.person.services], [dublinDay(-10), []]);
 for (const stage of ['find', 'tailor', 'apply']) assert.match((await lease({ ...E, stage }, key1, 409)).error, /no live paid service/);
-assert.match((await lease({ ...E, stage: 'find' }, key1, 409)).error, /Application support or Job search/);
+assert.match((await lease({ ...E, stage: 'find' }, key1, 409)).error, /Application Support or Job Search Support/);
 await lease({ ...E, stage: 'track' });
 const erinServices = (data) => call('/api/staff/candidates/erin/services', { method: 'POST', headers: owner, data }, 201);
 let erinGrant = (await erinServices({ service: 'job-search', purchasedOn: dublinDay(-1), expiresOn: dublinDay(30) })).services[0];
 const erinRoster = (await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'erin');
 assert.deepEqual(erinRoster.services.map(({ service, expiresOn, daysLeft }) => [service, expiresOn, daysLeft]), [['job-search', dublinDay(30), 30]]);
 await lease({ ...E, stage: 'find' });
-for (const stage of ['tailor', 'apply']) assert.match((await lease({ ...E, stage }, key1, 409)).error, /Application support/);
+for (const stage of ['tailor', 'apply']) assert.match((await lease({ ...E, stage }, key1, 409)).error, /Application Support/);
 const erinJob = (n) => 'https://jobs.example.com/careers/erin-' + n;
 const erinMatch = (key, n) => ({ key, kind: 'match', ...E, company: 'Example Media ' + n, role: 'Marketing Executive', location: 'Cork', url: erinJob(n) });
 const erinMade = await sync([1, 2, 3, 4, 5].map((n) => erinMatch(hex(200 + n), n)));
@@ -614,7 +614,7 @@ assert.equal(erinGrant.state, 'expired');
 assert.match((await lease({ ...E, stage: 'apply' }, key1, 409)).error, /no live paid service/);
 await call(`/api/staff/candidates/erin/services/${erinGrant.id}`, { method: 'PATCH', headers: owner, data: { purchasedOn: dublinDay(-40), expiresOn: dublinDay(60) } });
 for (const stage of ['find', 'tailor', 'apply']) await lease({ ...E, stage });
-// Deliverables: Application support covers a cover letter, not the LinkedIn rewrite.
+// Deliverables: Application Support covers a cover letter, not the LinkedIn rewrite.
 assert.match((await sync([{ key: hex(207), kind: 'deliverable', ...E, service: 'linkedin', status: 'in_progress' }]))[0].error, /LinkedIn Profile Optimisation or Career Launch Package/);
 assert.equal((await sync([{ key: hex(208), kind: 'deliverable', ...E, service: 'cover-letter', status: 'in_progress' }]))[0].state, 'updated');
 assert.equal((await sync([{ key: hex(209), kind: 'deliverable', ...E, service: 'website', status: 'in_progress' }]))[0].status, 422);

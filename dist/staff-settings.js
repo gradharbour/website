@@ -313,7 +313,7 @@ function pagesSummary(value) {
 }
 function pagesPanel() {
   const value = s.data.settings.channels;
-  const inputs = PAGES.map(([key, label]) => ({ key, input: el('input', { type: 'url', maxlength: '500', placeholder: 'https://', value: value[key] || '', autocomplete: 'off' }), label }));
+  const inputs = PAGES.map(([key, label]) => ({ key, input: el('input', { type: 'url', maxlength: '500', value: value[key] || '', autocomplete: 'off' }), label }));
   const feedback = status();
   const form = el('form', { class: 'portal-form', 'aria-label': 'Company social pages' },
     el('div', { class: 'fields-2' }, inputs.map((item) => field(item.label + ' page', item.input))),

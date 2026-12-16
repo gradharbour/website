@@ -70,7 +70,7 @@
         <a role="menuitem" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/></svg>Back to website</a>
         <a role="menuitem" href="/contact"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9.7 9.5a2.4 2.4 0 1 1 3.3 2.2c-.6.3-1 .8-1 1.5v.3M12 16.5h.01"/></svg>Help</a>
         <hr role="separator">
-        <form id="signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button role="menuitem" class="c-menu-signout" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg>Sign out</button></form>
+        <form id="signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button role="menuitem" class="c-menu-signout" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg>Log out</button></form>
       </div>
     </div>
   </div>
@@ -114,7 +114,7 @@
         <button class="button secondary" type="button" id="retry-dashboard" hidden>Retry dashboard</button>
       </div>
       <section class="portal-panel" id="code-requests" hidden aria-labelledby="code-requests-title">
-        <h2 id="code-requests-title">Our team needs a sign-in code</h2>
+        <h2 id="code-requests-title">Our team needs a log-in code</h2>
         <p>An employer's site sent you a one-time code. Type it here and only the team member working on your application (or a GradHarbour owner) can see it, for 10 minutes. Please do not send it by email, WhatsApp or chat.</p>
         <div id="code-request-list"></div>
       </section>
@@ -164,7 +164,7 @@
         <p class="customer-intro">Every confirmed submission, its stage and the CV used.</p>
         <div class="portal-panel">
           <form id="tracker-filters" class="portal-form tracker-filters" role="search" aria-label="Filter applications">
-            <label>Search applications<input name="q" type="search" maxlength="160" enterkeyhint="search" placeholder="Company, role or location"></label>
+            <label>Search applications<input name="q" type="search" maxlength="160" enterkeyhint="search"></label>
             <label>Stage<select name="status"><option value="">All stages</option><option value="submitted">Submitted</option><option value="interview">Interview</option><option value="offer">Offer</option><option value="rejected">Unsuccessful</option><option value="withdrawn">Withdrawn</option></select></label>
             <button type="submit" class="button secondary">Search</button>
           </form>
@@ -201,7 +201,7 @@
           <p class="c-cv-sub">Paste skills from the job advert. Your file is read on this device only.</p>
           <form id="keyword-cv-form" class="portal-form">
             <label>Choose a PDF, DOCX or text file<input name="cvFile" type="file" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" required></label>
-            <label>Terms to check<textarea name="terms" rows="3" maxlength="1620" placeholder="Separate up to 20 terms with commas or new lines" required></textarea></label>
+            <label>Terms to check<textarea name="terms" rows="3" maxlength="1620" required></textarea></label>
             <button type="submit" class="button secondary">Check CV keywords</button>
             <p id="keyword-cv-feedback" class="portal-feedback" role="status" hidden></p>
           </form>
@@ -216,21 +216,21 @@
       <section id="profile" data-view hidden aria-labelledby="profile-title">
         <h2 class="c-title" id="profile-title" tabindex="-1">Profile</h2>
         <p class="customer-intro">Tell the team what you’re looking for so we can suggest relevant roles.</p>
-        <p class="customer-identity c-pf-id">Signed in as <strong id="profile-account-email"></strong></p>
+        <p class="customer-identity c-pf-id">Logged in as <strong id="profile-account-email"></strong></p>
         <div class="c-pf-grid">
         <section class="portal-panel c-pf-card" aria-labelledby="profile-form-title">
           <h2 id="profile-form-title">About you</h2>
           <form id="profile-form" class="portal-form">
             <div class="fields-2">
               <label>Full name<input name="name" autocomplete="name" maxlength="120" required></label>
-              <label>Preferred location<input name="location" maxlength="160" placeholder="e.g. Dublin or remote"></label>
+              <label>Preferred location<input name="location" maxlength="160"></label>
             </div>
             <div class="fields-2">
               <label>Education level<select name="educationLevel"><option value="">Select an option</option><option>Master's</option><option>Bachelor's</option><option>Doctorate</option><option>Diploma</option><option>Other</option></select></label>
-              <label>Target roles<input name="targetRoles" maxlength="400" placeholder="e.g. Data Analyst, Business Analyst" required></label>
+              <label>Target roles<input name="targetRoles" maxlength="400" required></label>
             </div>
-            <label>Skills<textarea name="skills" maxlength="1000" rows="3" placeholder="e.g. SQL, Power BI, Python"></textarea></label>
-            <label>Job preferences<textarea name="employmentPreferences" maxlength="800" rows="3" placeholder="Industries, work arrangements and any other job preferences"></textarea></label>
+            <label>Skills<textarea name="skills" maxlength="1000" rows="3"></textarea></label>
+            <label>Job preferences<textarea name="employmentPreferences" maxlength="800" rows="3"></textarea></label>
             <button class="button primary" type="submit">Save profile</button>
             <p class="portal-feedback" id="profile-feedback" role="status" hidden></p>
           </form>
@@ -240,14 +240,14 @@
         <p class="c-pf-sub">Optional. A weekly goal shows your progress on Overview.</p>
         <form id="search-preferences-form" class="portal-form">
           <div class="fields-2">
-            <label>Job family<input name="roleFamily" maxlength="80" placeholder="e.g. Data and analytics"></label>
+            <label>Job family<input name="roleFamily" maxlength="80"></label>
             <label>Seniority<select name="seniority"><option value="">Any level</option><option value="entry">Entry or graduate</option><option value="mid">Mid-level</option><option value="senior">Senior</option><option value="lead">Lead or manager</option></select></label>
           </div>
           <div class="fields-2">
             <label>Minimum annual pay<input name="minimumAnnualPay" type="number" min="1" max="10000000" step="1" inputmode="numeric"></label>
             <label>Salary currency<select name="currency"><option value="">Choose if adding minimum pay</option><option value="EUR">EUR</option><option value="GBP">GBP</option><option value="USD">USD</option><option value="CAD">CAD</option><option value="AUD">AUD</option><option value="INR">INR</option></select></label>
           </div>
-          <label>Job keywords<textarea name="keywords" maxlength="500" rows="2" placeholder="e.g. SQL, reporting, hybrid"></textarea></label>
+          <label>Job keywords<textarea name="keywords" maxlength="500" rows="2"></textarea></label>
           <label>Weekly application goal<input name="weeklyGoal" type="number" min="1" max="250" step="1" inputmode="numeric"></label>
           <button type="submit" class="button primary">Save search preferences</button>
           <p id="search-preferences-feedback" class="portal-feedback" role="status" hidden></p>
@@ -258,10 +258,10 @@
           <div class="c-pf-li-head">
             <h2 id="linkedin-title">LinkedIn profile</h2>
             <p class="c-pf-sub" id="linkedin-state">Add your profile link so the team can review it and use it with your applications.</p>
-            <p class="c-pf-sub">We only read your public profile. We never sign in to your LinkedIn, and never post, message or apply there for you.</p>
+            <p class="c-pf-sub">We only read your public profile. We never log in to your LinkedIn, and never post, message or apply there for you.</p>
           </div>
           <form id="linkedin-form" class="portal-form c-pf-li-form">
-            <label>Profile link<input name="url" type="text" inputmode="url" autocomplete="url" maxlength="300" spellcheck="false" placeholder="https://www.linkedin.com/in/your-name"></label>
+            <label>Profile link<input name="url" type="text" inputmode="url" autocomplete="url" maxlength="300" spellcheck="false"></label>
             <button class="button primary" type="submit">Save link</button>
           </form>
           <p class="portal-feedback" id="linkedin-feedback" role="status" hidden></p>
@@ -277,7 +277,7 @@
         <section class="portal-panel c-pf-card c-pf-details" id="job-accounts" aria-labelledby="job-accounts-title">
           <div class="c-pf-head">
             <h2 id="job-accounts-title">Your job accounts</h2>
-            <p id="job-accounts-summary" role="status">Our team connects and runs these for you. You never need to sign in.</p>
+            <p id="job-accounts-summary" role="status">Our team connects and runs these for you. You never need to log in.</p>
           </div>
           <ul class="details-list" id="job-accounts-list"></ul>
         </section>
@@ -324,14 +324,14 @@
               <legend>Job preferences</legend>
               <p>Complete the required fields. You can leave preferences you are flexible about blank.</p>
               <label>Target roles, separated by commas<input name="roles" maxlength="400" required></label>
-              <label>Preferred locations in Ireland<input name="locations" maxlength="400" placeholder="Dublin, Cork" required></label>
-              <label>Industries<input name="industries" maxlength="400" placeholder="Technology, healthcare"></label>
+              <label>Preferred locations in Ireland<input name="locations" maxlength="400" required></label>
+              <label>Industries<input name="industries" maxlength="400"></label>
               <label>Acceptable commute<input name="commute" maxlength="300"></label>
-              <label>Work arrangements<input name="workModes" maxlength="100" placeholder="Remote, hybrid, on-site"></label>
-              <label>Experience level<input name="seniority" maxlength="80" placeholder="Graduate, entry"></label>
-              <label>Employment types<input name="employmentTypes" maxlength="120" placeholder="Full-time, part-time"></label>
-              <label>Programme types<input name="programmeTypes" maxlength="120" placeholder="Graduate programme, internship, permanent"></label>
-              <label>Availability you are happy to share<input name="availability" maxlength="500" placeholder="Tuesday and Thursday, 14:00–16:00 Dublin time"></label><label><input type="checkbox" name="availabilityReplies"> Reply with this availability when a verified recruiter asks generally. If the recruiter asks about a specific time, I will respond myself.</label>
+              <label>Work arrangements<input name="workModes" maxlength="100"></label>
+              <label>Experience level<input name="seniority" maxlength="80"></label>
+              <label>Employment types<input name="employmentTypes" maxlength="120"></label>
+              <label>Programme types<input name="programmeTypes" maxlength="120"></label>
+              <label>Availability you are happy to share<input name="availability" maxlength="500"></label><label><input type="checkbox" name="availabilityReplies"> Reply with this availability when a verified recruiter asks generally. If the recruiter asks about a specific time, I will respond myself.</label>
               <label>Daily application limit<input name="dailyLimit" type="number" min="1" max="20" value="5" required></label>
               <label>Authorised to work in Ireland<select name="authorised" required><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
               <label>Work authorisation details<textarea name="workRight" maxlength="600" rows="2" required></textarea></label>

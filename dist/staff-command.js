@@ -342,7 +342,7 @@ function pipelineCard(overview) {
   const customers = [...new Map(overview.pipeline.map((row) => [row.candidateId, row.name || row.email])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const status = el('select', { name: 'status', id: 'cc-status' }, el('option', { value: '', text: 'All statuses' }), Object.entries(STATUS).map(([key, [label]]) => el('option', { value: key, text: label })));
   const customer = el('select', { name: 'customer', id: 'cc-customer' }, el('option', { value: '', text: 'All customers' }), customers.map(([id, label]) => el('option', { value: id, text: label })));
-  const search = el('input', { type: 'search', name: 'q', id: 'cc-search', placeholder: 'Company, role or customer', maxlength: '120', 'aria-keyshortcuts': '/' });
+  const search = el('input', { type: 'search', name: 'q', id: 'cc-search', maxlength: '120', 'aria-keyshortcuts': '/' });
   const due = el('input', { type: 'checkbox', id: 'cc-due' });
   const views = el('select', { id: 'cc-views', 'aria-label': 'Saved views' });
   const tbody = el('tbody');
@@ -716,7 +716,7 @@ function linkedinValue(id, link) {
     link.by ? el('span', { class: 'd-sub', text: ' · ' + linkedinBy(link.by) }) : null, ' ',
     el('button', { class: 'd-linkish', type: 'button', text: link.url ? 'Edit' : 'Add', onclick: edit })].filter((kid) => kid != null));
   function edit() {
-    const input = el('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', value: link.url || '', placeholder: 'linkedin.com/in/…', maxlength: '300', 'aria-label': 'LinkedIn profile link' });
+    const input = el('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', value: link.url || '', maxlength: '300', 'aria-label': 'LinkedIn profile link' });
     const save = el('button', { class: 'button primary compact', type: 'submit', text: 'Save' });
     const form = el('form', { class: 'd-inline-form' }, input, save, el('button', { class: 'button secondary compact', type: 'button', text: 'Cancel', onclick: paint }));
     form.addEventListener('submit', async (event) => {
@@ -757,8 +757,8 @@ function updatesBlock(item) {
     } }) : null)) : [el('li', { class: 'd-sub', text: 'No employer emails yet.' })]));
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
   const kind = el('select', { name: 'category', 'aria-label': 'Kind of update' }, Object.entries(UPDATE_KIND).map(([key, [label]]) => el('option', { value: key, text: label })));
-  const from = el('input', { name: 'from', maxlength: '200', placeholder: 'From, such as careers@company.ie', 'aria-label': 'From' });
-  const subject = el('input', { name: 'subject', maxlength: '200', placeholder: 'Email subject', 'aria-label': 'Subject' });
+  const from = el('input', { name: 'from', maxlength: '200', 'aria-label': 'From' });
+  const subject = el('input', { name: 'subject', maxlength: '200', 'aria-label': 'Subject' });
   const day = el('input', { name: 'receivedOn', type: 'date', value: today, max: today, required: true, 'aria-label': 'Date received' });
   const save = el('button', { class: 'button primary compact', type: 'submit', text: 'Save update' });
   const form = el('form', { class: 'd-update-form' }, kind, day, from, subject, save);
@@ -821,7 +821,7 @@ function weeklySection(id, row, state) {
   });
   paint(state || { ready: false, recent: [] });
   return el('section', {}, el('h3', { text: 'Weekly update email' }), status, list,
-    active ? null : el('p', { class: 'd-sub', text: 'Their application service is not on, so they get no weekly update.' }),
+    active ? null : el('p', { class: 'd-sub', text: 'Their Application Support is not on, so they get no weekly update.' }),
     el('div', { class: 'd-actions' }, send, el('a', { class: 'd-link', href: personPath(id, 'weekly'), target: '_blank', rel: 'noopener', text: 'Preview this week’s summary' })));
 }
 
@@ -908,7 +908,7 @@ function goTo(key) {
 
 // ---------- Command palette ----------
 const palette = el('dialog', { class: 'd-dialog d-palette', 'aria-label': 'Command palette' });
-const paletteInput = el('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'cc-palette-list', 'aria-autocomplete': 'list', 'aria-label': 'Search customers, leads, pages and actions', placeholder: 'Jump to a customer, lead or page, or run an action', autocomplete: 'off' });
+const paletteInput = el('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'cc-palette-list', 'aria-autocomplete': 'list', 'aria-label': 'Search customers, leads, pages and actions', autocomplete: 'off' });
 const paletteList = el('ul', { id: 'cc-palette-list', role: 'listbox', 'aria-label': 'Results' });
 palette.append(paletteInput, paletteList, el('p', { class: 'd-sub d-palette-hint', text: '↑ ↓ to move · Enter to run · Esc to close' }));
 let paletteItems = [];

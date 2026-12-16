@@ -8,7 +8,7 @@ import { canCloseBlocked, needsHands, cloudLive, cloudControls, showLiveView } f
 
 const STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
-const REASONS = { captcha: 'A CAPTCHA', 'sign-in': 'Sign-in', account: 'Account', code: 'Sign-in code', unreadable: 'Page unreadable' };
+const REASONS = { captcha: 'A CAPTCHA', 'sign-in': 'Log-in', account: 'Account', code: 'Log-in code', unreadable: 'Page unreadable' };
 const CLOUD_STATES = { opening: 'Opening the page', running: 'Filling the form', paused: 'Waiting for a person', manual: 'Apply by hand in the live view', review: 'Ready to submit',
   submitting: 'Submitting', done: 'Submitted', closed: 'Closed', failed: 'Did not finish' };
 const BASE = '/api/staff/apply-queue';

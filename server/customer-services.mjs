@@ -235,7 +235,8 @@ async function bookSession(request, env, user) {
   return json({ booked: true, id: callId, startsAt, durationMin: config.minutes, ...promise }, 201);
 }
 
-// Weekly summary: Monday 00:00 to Monday 00:00 UTC, matching the existing weekly report window.
+// Weekly summary: Monday 00:00 to Monday 00:00 UTC, matching the existing weekly report window. The page shows it as
+// Irish calendar dates, Monday to Sunday (audit item 30).
 async function weeklySummary(db, candidateId, today = todayInDublin()) {
   const day = new Date(today + 'T00:00:00Z');
   const start = new Date(day.getTime() - ((day.getUTCDay() + 6) % 7) * 86400000).toISOString();
@@ -281,7 +282,7 @@ function weeklyReportPage(summary, name) {
   if (summary.atsAverage === null && summary.matchAverage === null) rows.push(['Average CV score', 'No new tailored CVs']);
   return new Response(`<!doctype html><html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_FADE}
 <meta name="robots" content="noindex"><title>Weekly summary | GradHarbour</title><script src="/theme.js"></script><link rel="stylesheet" href="/hirebridge.css"></head>
-<body><main class="section shell"><h1>Your weekly summary</h1><p>${escape(name)} · ${escape(summary.weekStart)} to ${escape(summary.weekEnd)} (UTC)</p>
+<body><main class="section shell"><h1>Your weekly summary</h1><p>${escape(name)} · ${escape(accessDayWords(summary.weekStart))} to ${escape(accessDayWords(accessAddDays(summary.weekEnd, -1)))}</p>
 <table><tbody>${rows.map(([label, value]) => `<tr><th scope="row">${escape(label)}</th><td>${escape(value)}</td></tr>`).join('')}</tbody></table>
 <h2>Next steps</h2><ul>${summary.nextSteps.map((step) => `<li>${escape(step)}</li>`).join('')}</ul>
 <p>The ATS score is our applicant tracking system (ATS) check of each tailored CV, out of 100. The keyword match counts how many of the employer's listed requirements appear in the tailored CV. Both are a guide, not a prediction. Employers make every hiring decision.</p>

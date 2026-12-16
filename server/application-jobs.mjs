@@ -276,7 +276,7 @@ async function serviceDeliver(env, origin) {
       }
       subject = 'Application submitted: ' + role;
       body = 'The GradHarbour team submitted your application for ' + role + '.\n\nView your application: ' + link +
-        '\nDownload the CV we sent (sign-in required): ' + origin + '/api/cv/' + encodeURIComponent(row.cv_id);
+        '\nDownload the CV we sent (log in first): ' + origin + '/api/cv/' + encodeURIComponent(row.cv_id);
     }
     if (['application','sent-email'].includes(row.kind) && profile.mail==='none') {
       await run(stmt(db,'DELETE FROM service_mail WHERE id=?',row.id));
