@@ -250,6 +250,26 @@ Agent keys (Operations > Team > Apply Desk agents) work for 90 days from when th
 
 **Password hashing.** Email-account passwords use PBKDF2-SHA256 with 20,000 rounds (`ACCOUNT_PASSWORD_ROUNDS`, `server/account-email.mjs`). Each sign-in already re-seals a password stored with fewer rounds. Raising the number is safe once the site is on Workers Paid; on the Free plan each sign-in has 10 ms of CPU and more rounds would fail sign-ins. Cloudflare allows at most 100,000 rounds.
 
+## Founder digest, spend caps and refund checks
+
+`server/founder-ops.mjs` (audit 16 Dec 2026, items 89, 90 and 94). No new cron: the account is on Workers Free and its 5 crons are used. Everything here runs from the hourly ops cron (`15 * * * *`) or from the request that uses the AI.
+
+**AI spend caps (Operations > Settings > AI spend caps, owners).** Counted per Irish day in `ops_usage` (migration `0040`):
+
+- WhatsApp AI answers: at most 100 a day by default (0 to 2000; 0 turns AI answers off). Only a message the library words do not answer asks Claude, so only those count. Past the limit the chat goes to the team with the reason "Daily AI answer limit reached". The tokens Claude reports are recorded.
+- Cloud runs: at most 50 customer runs a day by default (0 to 500; 0 stops new runs). A new `find` lease on the agent link starts one customer run (`docs/AGENT-LINK.md`); renewals and other stages do not count. Past the limit the lease is refused with `429` and the reason ("Today's limit of 50 cloud runs is reached, so no new customer run starts until tomorrow (Irish time)..."); `autopilot.py` skips that customer and says why. A run summary may report its cost (`costCents`), which is recorded spend.
+- Cloud browser minutes keep their own day limit, `APPLYDESK_BROWSER_MINUTES` (`docs/APPLYDESK-CLOUD.md`). The panel shows today's minutes next to it.
+
+The first refusal of the day opens an amber alert ("WhatsApp AI answers stopped at today's limit of 100", or "Cloud runs stopped at ..."). The hourly self-check emails it with the other alerts and resolves it when the Irish day ends. A change to a cap is in the activity log.
+
+**Founder digest.** One email a day to the owners (`GRADHARBOUR_OWNER_EMAIL`), from the first hourly run from 07:00 Irish time (07:15; 06:15 UTC in summer). It lists the open red and amber alerts; what waits for a person (Apply queue by state, WhatsApp chats waiting, website messages not answered, help messages with no reply, open and overdue tasks, open refund checks, deletion requests); what failed in the last 24 hours (scheduled jobs, Gmail bridge emails, automation runs, server errors); and yesterday's AI and cloud use against the caps. On Mondays a second email, the weekly report for the 7 days before: customers with a live paid service, paid services started, applications sent, employer replies and interview invitations with their rates, offers, refund risk (Application Support periods ending in the next 14 days with no interview invitation yet, and open refund checks), AI and cloud use, recorded spend and cost per customer. Revenue is not recorded on the site yet (payments are not connected), so the report says so.
+
+- Once a day: the run claims the day in `automation_state` (`founder-day:<date>`) before it starts, so a failed run is not repeated that day. Each run is in `ops_runs` as `founder-digest`; a failed or missing run becomes an alert.
+- Sent through Resend (`GRADHARBOUR_RESEND_KEY`), else the company Gmail bridge, like the alert email. It uses 1 Resend email a day (2 on Mondays), inside the room the 50-a-day automation cap leaves on the Resend free plan. With no sender set up, the run is skipped.
+- It names no customer: counts and alert titles only. Owners can turn it off in the same Settings panel.
+
+**Interview Guarantee refund checks.** Before the digest, each Application Support period (`customer_services`, service `application-support`, not removed) that ended in the last 14 days is checked once (`automation_state` `refund-check:<id>`). It counts interview invitations received during the period (Irish days) on jobs we applied to on or after the period started: an employer update of type interview, or an application a team member marked interview in the period. With zero, the first owner gets one task "Refund check", high priority, due on the last day the customer can ask (14 days after the period ends), with the customer's email on the task, the guarantee word for word as on /terms and /refunds, what counts and what does not, and a checklist. An owner checks the employer replies and any invitation the customer told us about, decides, and writes the decision in a comment. The task never moves money and never emails the customer: the customer asks as /refunds says, and an owner refunds by hand.
+
 ## Release evidence
 
 Record the build commit, staging URL, job source and vacancy ID, scheduler execution timestamps, PDF hashes, alert delivery count and booking reference. Verify profile access and revocation as separate users. Keep synthetic accounts in staging. Reconcile uncertain sends before changes that would invalidate receipts.

@@ -1,5 +1,6 @@
 // Operations > Settings (owners only, docs/CRM.md): the company Gmail bridge's health, then one panel per setting:
-// new-form alerts, call booking hours, support hours, reply templates, the company's social pages, task emails and the Google Sheet,
+// new-form alerts, AI spend caps and the founder digest, call booking hours, support hours, reply templates, the company's social
+// pages, task emails and the Google Sheet,
 // and the data export (one Excel workbook, or one sheet as CSV). Each panel shows the setting in one line and folds its
 // form away, so the page stays short. Each form saves one setting with PUT /api/staff/crm/settings, and the server
 // checks every value again. Built with DOM calls only (no HTML strings), like the other Operations screens.
@@ -330,6 +331,42 @@ function pagesPanel() {
   return section;
 }
 
+// ---------- AI spend caps and the founder digest (founder-ops.mjs, audit items 89 and 90) ----------
+function spendSummary(value) {
+  const cap = (count, word) => (count ? 'at most ' + plural(count, word) : 'no ' + word + 's');
+  return 'Each Irish day: ' + cap(value.whatsappAi, 'WhatsApp AI answer') + ' and ' + cap(value.cloudRuns, 'cloud run') + '. The daily digest email is '
+    + (value.digest ? 'on.' : 'off.');
+}
+function spendUse() {
+  const today = s.data.spendToday;
+  if (!today) return '';
+  const minutes = today.browserMinutes;
+  return 'Today so far: ' + plural(today.whatsappAi.used, 'AI answer') + (today.whatsappAi.refused ? ' (' + today.whatsappAi.refused + ' stopped)' : '') + ', '
+    + plural(today.cloudRuns.used, 'cloud run') + (today.cloudRuns.refused ? ' (' + today.cloudRuns.refused + ' stopped)' : '') + ', '
+    + minutes.used + ' of ' + minutes.cap + ' cloud browser minutes (set by ' + minutes.setting + ').';
+}
+function spendPanel() {
+  const value = s.data.settings.spend;
+  const ai = number(value.whatsappAi, 0, 2000);
+  const runs = number(value.cloudRuns, 0, 500);
+  const digest = toggle('Email the owners a daily digest, and a weekly report on Mondays', value.digest);
+  const feedback = status();
+  const form = el('form', { class: 'portal-form', 'aria-label': 'AI spend caps' },
+    el('div', { class: 'fields-2' }, field('WhatsApp AI answers a day', ai, 'Past this, messages go to a person. 0 turns AI answers off.'),
+      field('Cloud runs a day', runs, 'Customer runs the Apply Desk cloud run may start. 0 stops new runs.')),
+    digest.label, el('button', { class: 'button primary', type: 'submit', text: 'Save limits' }), feedback);
+  const { section, line } = panel('spend', 'AI spend caps', 'Daily limits on the AI and cloud work that costs money, counted per Irish day. When a limit is reached the work stops for the day with a clear reason, and the owners get an alert.',
+    spendSummary(value), 'Change limits', form);
+  const use = el('p', { class: 'crm-meta', text: spendUse() });
+  line.after(use);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const saved = await save('spend', { whatsappAi: whole(ai), cloudRuns: whole(runs), digest: digest.input.checked }, form, feedback);
+    if (saved) line.textContent = spendSummary(saved);
+  });
+  return section;
+}
+
 // ---------- Task emails and the Google Sheet (switches save at once) ----------
 function switchesPanel() {
   const feedback = status();
@@ -416,7 +453,7 @@ async function load() {
   try {
     s.data = await api('/api/staff/crm/settings');
     paintBridge();
-    const panels = [alertsPanel(), bookingPanel(), supportPanel(), templatesPanel(), pagesPanel(), switchesPanel()];
+    const panels = [alertsPanel(), spendPanel(), bookingPanel(), supportPanel(), templatesPanel(), pagesPanel(), switchesPanel()];
     if (s.me.can.has('export')) panels.splice(0, 0, exportPanel());
     s.root.replaceChildren(...panels);
     say(s.feedback, '');

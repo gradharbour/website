@@ -80,6 +80,7 @@ jobs:
           node server/check-team-decides-wording.mjs
           node server/check-customer-mail.mjs
           node server/check-customer-wording.mjs
+          node server/check-founder-ops.mjs
           node server/check-hero-video.mjs
           node server/check-asset-cache.mjs
           node server/check-ops-look.mjs
