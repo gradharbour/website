@@ -38,6 +38,9 @@ once, each in their own folder, and to stop at every step that needs a person.
   `job-board` and a team member applies by hand in the customer's own account after consent
   `gradharbour-account-access-v1`; without it the customer clicks (Waiting on customer). Max 5 job-board a day per
   customer inside the daily cap. See "Job boards" at the end.
+- Update 15 Dec 2026 (Deepak, Connections spec; overrides the consent part above): the account-access consent is no longer
+  checked. Glassdoor is a job board too. A team member signs in by hand to the customer's own job account with the
+  audited vault reveal and applies by hand. Software never types passwords or codes and never auto-applies.
 - The cloud run never approves. Approval is a named team member's; the team always decides roles and needs no consent or switch for it.
 - No customer file, base CV, real CV, key or token in the repo. Temporary run folders live under the OS temp dir and
   are deleted at the end of each customer's run.

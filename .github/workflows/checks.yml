@@ -69,6 +69,7 @@ jobs:
           node server/check-applydesk-autopilot.mjs
           node server/check-application-answers.mjs
           node server/check-applydesk-vault.mjs
+          node server/check-applydesk-connections.mjs
           node server/check-applydesk-cloud.mjs
           node server/check-applydesk-browser.mjs
           node server/check-support-inbox.mjs

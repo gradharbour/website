@@ -290,11 +290,19 @@ env.GRADHARBOUR_SUBMISSIONS_ENABLED = 'true';
 assert.match(msg(await approve('m30', owner, 409)), /sent by hand/);
 sql.prepare("UPDATE applydesk_cloud_sessions SET state = 'manual' WHERE match_id = 'm30'").run();
 assert.equal(ops('submit').length, 0);
-// No consent, no session.
+// The account-access consent gate was removed (founder, 15 Dec 2026; Apply Desk Connections spec): a job-board session starts without it and
+// is still by hand only. Glassdoor is a job board too: its session pauses for sign-in and is never approvable.
 customer('c-e', 'Eve NoConsent');
 role('m32', 'c-e', 'Li Co', 'https://uk.linkedin.com/jobs/view/32', { route: null });
-assert.match(msg(await start('m32', owner, 409)), /LinkedIn or Indeed/);
-await call('/api/staff/apply-queue/m32/take', { method: 'POST', headers: owner, data: {} }, 409);
+assert.equal((await start('m32')).session.pauseReason, 'sign-in', 'no consent needed to open a job-board session');
+assert.equal(session('m32').route, 'job-board');
+role('m33', 'c-e', 'Glass Co', 'https://www.glassdoor.ie/job-listing/33', { route: 'https://apply.example.com/g' });
+assert.equal((await start('m33')).session.pauseReason, 'sign-in');
+assert.equal(session('m33').route, 'job-board', 'Glassdoor is decided as a job board from its link');
+sql.prepare("UPDATE applydesk_cloud_sessions SET state = 'review' WHERE match_id = 'm33'").run();
+assert.match(msg(await approve('m33', owner, 409)), /sent by hand/);
+sql.prepare("UPDATE applydesk_cloud_sessions SET state = 'manual' WHERE match_id = 'm33'").run();
+assert.equal(ops('submit').length, 0, 'software never submits on Glassdoor');
 assert.notEqual(session('m30').context_id, session('m31').context_id);
 assert.notEqual(session('m30').provider_session_id, session('m31').provider_session_id);
 assert.ok(!whatsapps.concat(emails).some((m) => JSON.stringify(m).includes(PW)));

@@ -28,7 +28,7 @@ tools: Read, Write, Edit, Bash, Grep, Glob, mcp__claude-in-chrome, ToolSearch
    - `captcha`: a CAPTCHA or bot check. Never click solver extensions, never trigger one.
    - `code`: a one-time or verification code. The team member reads it in the website; never relay it by chat, never type it yourself.
    - `unreadable`: the page cannot be read or filled safely.
-   - `job-board`: LinkedIn Easy Apply or Indeed Apply: not for software. A team member applies by hand in the customer's own account only after consent `gradharbour-account-access-v1`; without it the customer clicks. Max 5 a day per customer.
+   - `job-board`: LinkedIn Easy Apply, Indeed Apply or Glassdoor: not for software. A team member signs in by hand to the customer's own account (password from the audited vault reveal) and applies by hand. Max 5 a day per customer.
    Re-check the tab every 30 seconds for up to 5 minutes after the team member says it is cleared; carry on from the current page.
 4. Never type a password, never press the sign-in button, never press the final Submit. When every field is filled and only Submit is left, say `READY` and wait. The team member presses Submit.
 5. After the confirmation page: save a screenshot of it into the customer folder, tell the tracker (status applied, date today; follow-up +7 days is automatic), and close the tabs you opened.

@@ -137,6 +137,10 @@ On a row:
 - **Approve and submit** only on Ready to submit. It asks you to confirm that you checked the filled page, is audited by name, and is refused while `GRADHARBOUR_SUBMISSIONS_ENABLED` is not `true` ("Employer submissions are disabled. Nothing was sent."). It is never offered for LinkedIn or Indeed roles: a person sends those by hand.
 - **Close session** wipes the session (the role's own **Close** takes the role out of the queue). A session is also wiped after 15 minutes idle while software has it, or 2 hours idle while a person has it (paused, manual, review).
 
+### Connections (customer job accounts)
+
+Open a customer file and go to **Connections**. Add or update a site's login (the password box is always empty; it is never shown back), Reveal it when you apply (logged), Mark needs attention with a reason when a sign-in fails, and Remove it when the customer closes the account. To get a login from the customer, press **Collect link**, copy the link at once (it is shown once) and send it to the customer yourself. It works once, for 48 hours. When they use it, the row shows "Received from the customer". Glassdoor roles, like LinkedIn and Indeed, are applied by hand only. Details: `docs/APPLYDESK-CLOUD.md`.
+
 ### Notifications
 
 - A role entering Needs a person makes one task for the owner, due today, with the customer, role, reason and a link to the row. The owner gets one email an hour listing the new items, not one per item. A role waiting for a sign-in code is marked to call the customer now.
@@ -151,8 +155,8 @@ A Claude Code cloud routine starts every 2 hours (`0 */2 * * *`) and follows `ap
 
 ### Open for the founder
 
-- Cloud apply on the job-board route (LinkedIn or Indeed) pauses for sign-in; a person signs in inside the live view (ruling of 15 Dec 2026). Software never types a password.
-- `apply-desk/CLAUDE.md` says never use Easy Apply or Indeed Apply, while the spec and the handoff allow a team member to use them by hand with the customer's consent. This needs a decision on which text governs.
+- Cloud apply on the job-board route (LinkedIn, Indeed or Glassdoor) pauses for sign-in; a person signs in inside the live view (ruling of 15 Dec 2026). Software never types a password.
+- Settled 15 Dec 2026: the team signs in by hand to the customer's own job accounts with the audited vault reveal; software never types passwords or codes and never auto-applies. `apply-desk/CLAUDE.md` and `apply-desk/README.md` now say the same.
 
 ## Mail to support@gradharbour.com
 

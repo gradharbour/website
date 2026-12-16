@@ -136,7 +136,7 @@ There are no `import` statements and no npm packages. `server/build.mjs` concate
 | Application engine (older path) | `application-service.mjs`, `application-jobs.mjs`, `application-admin.mjs` (also customer export and deletion), `job-mailbox.mjs`, `job-messages.mjs`, `job-updates.mjs`, `public-job-sources.mjs` |
 | Pilot controls (older path) | `pilot-availability.mjs`, `pilot-controlled.mjs`, `pilot-identity.mjs`, `pilot-notices.mjs`, `pilot-operations.mjs` |
 | Agent link | `agents.mjs` |
-| Apply Desk autopilot | `applydesk-autopilot.mjs` (live), `applydesk-vault.mjs` (live), `applydesk-cloud.mjs` (on the branch, not live), `support-inbox.mjs` (on the branch, not live), `details-checklist.mjs` (on the branch, not live) |
+| Apply Desk autopilot | `applydesk-autopilot.mjs` (live), `applydesk-vault.mjs` (live), `applydesk-connections.mjs` (on the branch, not live), `applydesk-cloud.mjs` (on the branch, not live), `support-inbox.mjs` (on the branch, not live), `details-checklist.mjs` (on the branch, not live) |
 | WhatsApp | `whatsapp.mjs` |
 | Tests | 33 `check-*.mjs` scripts |
 
@@ -215,6 +215,7 @@ Details, in the order the code runs them:
    - `/api/bridge/*` (key `GRADHARBOUR_BRIDGE_KEY`).
    - `/api/feed/*` (key `GRADHARBOUR_FEED_KEY`).
    - Public forms: `/api/signup`, `/api/contact`, `/api/book`, `/api/fit-check`, `/api/cv-check-lead`, `/api/funnel-event`, `/api/intro-call*`. Each accepted submission adds an activity row without copying the form text.
+   - Collect-login (Apply Desk Connections, on the branch): `POST /api/collect-login/check` and `POST /api/collect-login`, plus the page `/collect-login` (`no-store`, `noindex`). The one-use token is the only key; 10 tries per 15 minutes per address, and the `RATE_LIMIT_FORMS` binding. The customer's own `GET /api/me/job-accounts` returns site, label and status only.
    - `/api/background/health` (key `GRADHARBOUR_HEALTH_KEY`) and `/api/background/application-service` (POST with Bearer `GRADHARBOUR_SERVICE_RUN_KEY`).
    - `/api/agent/*` (agent bearer key).
    - `/api/automation/*` (`gau_` keys).
@@ -264,6 +265,7 @@ Selected `staffNeed` mappings:
 | `/api/staff/application-service` | GET `service`, otherwise `service-control` |
 | `/api/staff/application-service/*`, `/api/staff/cv-cleanup` | `service-control` |
 | `/api/staff/apply-queue/*`, `/api/staff/applydesk/*` | `ops`; settings change needs `settings`. The code, vault and cloud handlers decide further inside (see WORKFLOWS) |
+| `/api/staff/candidates/:id/connections`, `…/collect-links`, `…/portal-accounts/:id/attention` | `ops` (Connections, `applydesk-connections.mjs`) |
 | customer file and timeline | `audit` |
 | customer services (change) | `service-access` |
 | `/api/staff/workflow`, automations | `workflow` or `automations` |
@@ -389,7 +391,7 @@ Set outside the Worker:
 | Switch | Where it lives | Default | Effect |
 | --- | --- | --- | --- |
 | `GRADHARBOUR_SUBMISSIONS_ENABLED` | Worker variable | `false` | Real submissions to employers. Cloud apply "Approve and submit" also needs it (409 otherwise). |
-| `accountAccessLive` | same row | `false` | Lets the team use a customer's LinkedIn or Indeed account by hand, only with the customer's consent |
+| `accountAccessLive` | same row | `false` | Shows the job-board items on the details checklist. Since 15 Dec 2026 it no longer gates takes, Applied, cloud start or the vault reveal (founder decision: no consent record) |
 | `cloudLive` | same row | `false` | Cloud apply sessions |
 | `parallel` | same row | 4 (range 1 to 8) | Workers at once in the routine |
 | `ownerWhatsapp` | same row | none | Number for needs-you alerts |
@@ -452,7 +454,7 @@ Migrations `0033` and `0034` are not applied to the live database. Files absent 
 
 Open items for the founder, from the HANDOFF: set `GRADHARBOUR_PORTAL_VAULT_KEY`; create KV `APPLYDESK_CODES`; check MX records before turning on Email Routing; approve the public wording. Open questions listed there: employment agency licence, Google OAuth verification, Workers Paid plan ($5), billing terms, the job Gmail address, salary per role type. The branch waits for the final whole-branch review (it must re-check Tasks 18, 19, 20 and 7) and for the founder's OK to merge and deploy.
 
-One conflict in the repository text: `apply-desk/CLAUDE.md` and `apply-desk/README.md` say "never use LinkedIn Easy Apply, Indeed Apply" and never sign in to a customer's personal accounts. The spec, `apply-desk/AUTOPILOT.md` and the HANDOFF (changed 13 December) let a team member apply by hand in the customer's own account after the customer's consent `gradharbour-account-access-v1` and with the owner switch `accountAccessLive`. Software never does it. Which text governs an agent is unclear until `apply-desk/CLAUDE.md` is updated.
+Job-board rule (settled 15 December 2026; `apply-desk/CLAUDE.md`, `apply-desk/README.md` and `apply-desk/AUTOPILOT.md` agree): a team member signs in by hand to the customer's own job accounts with the audited vault reveal and applies by hand. Software never types passwords or codes, never signs in and never auto-applies. No consent record is checked.
 
 ## 11. Known gaps in this document
 

@@ -54,6 +54,9 @@ function staffNeed(pathname, method) {
   // the handler decides (owner, admin, or a live take on the customer).
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts\/[^/]+\/reveal$/.test(pathname)) return 'bookings';
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts(\/[^/]+)?$/.test(pathname)) return 'ops';
+  // Connections panel, needs-attention marks and collect-login links (applydesk-connections.mjs): owners and admins.
+  if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts\/[^/]+\/attention$/.test(pathname)) return 'ops';
+  if (/^\/api\/staff\/candidates\/[^/]+\/(?:connections|collect-links(?:\/[^/]+)?)$/.test(pathname)) return 'ops';
   // Sign-in code for a role (applydesk-autopilot.mjs): any team role may ask; the handler allows only the person who holds the role, or an owner.
   if (/^\/api\/staff\/apply-queue\/[^/]+\/code$/.test(pathname)) return 'bookings';
   // Cloud session of a role (applydesk-cloud.mjs): any team role may call; the handler allows only the person who holds the role, or an owner (view and close: or an admin).
@@ -477,6 +480,8 @@ async function staffRoute(request, env, url, user) {
   if (cloudResponse) return cloudResponse;
   const vaultResponse = await applydeskVaultRoute(request, env, url, user);
   if (vaultResponse) return vaultResponse;
+  const connectionsResponse = await applydeskConnectionsRoute(request, env, url, user);
+  if (connectionsResponse) return connectionsResponse;
   const detailsResponse = await detailsStaffRoute(request, env, url, user);
   if (detailsResponse) return detailsResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);

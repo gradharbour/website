@@ -1738,20 +1738,20 @@ await call('/api/staff/application-service/deletion', { method: 'POST', headers:
 for (const key of eraseKeys) assert.equal(stateKey(key), null, key + ' removed');
 assert.notEqual(stateKey('details-tick:c-erase-other:x'), null, 'another customer\'s key stays');
 
-// Final review C1: the job-board route comes from the role's link on real data (the stored route is empty or a link), so take, the list, Applied
-// and the vault all need the account-access consent for a LinkedIn or Indeed role, with no 'job-board' value written by hand.
+// Final review C1: the job-board route comes from the role's link on real data (the stored route is empty or a link), with no 'job-board'
+// value written by hand. The account-access consent gate was removed (founder, 15 Dec 2026; Apply Desk Connections spec): take, the list
+// and Applied work on a LinkedIn, Indeed or Glassdoor role without it.
 customer('c-nobconsent');
 sql.prepare("DELETE FROM automation_state WHERE key = 'account-access:c-nobconsent'").run();
-const NO_ACCOUNT = 'The customer has not allowed the team to use their LinkedIn or Indeed account.';
-for (const [index, url] of ['https://www.linkedin.com/jobs/view/77', 'https://ie.indeed.com/viewjob?jk=77', 'https://uk.linkedin.com/jobs/view/78'].entries()) {
+for (const [index, url] of ['https://www.linkedin.com/jobs/view/77', 'https://ie.indeed.com/viewjob?jk=77', 'https://uk.linkedin.com/jobs/view/78', 'https://www.glassdoor.ie/job-listing/79'].entries()) {
   const boardRole = inState('ready-to-apply', { candidateId: 'c-nobconsent' });
   sql.prepare('UPDATE matches SET url = ? WHERE id = ?').run(url, boardRole);
   if (index === 1) sql.prepare("UPDATE applydesk_queue SET route = 'https://apply.example.com/x' WHERE match_id = ?").run(boardRole);
-  assert.equal(msg(await take(boardRole, admin, 409)), NO_ACCOUNT, url);
-  assert.equal((await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === boardRole).blocked, NO_ACCOUNT, url);
+  assert.equal((await take(boardRole, admin)).item.takenBy, 'akshay@example.com', url);
+  assert.equal((await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === boardRole).blocked, null, url);
   assert.equal((await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === boardRole).route, 'job-board');
-  sql.prepare("UPDATE applydesk_queue SET taken_by = 'akshay@example.com', taken_at = ? WHERE match_id = ?").run(new Date().toISOString(), boardRole);
-  assert.equal(msg(await move(boardRole, 'applied', {}, admin, 409)), NO_ACCOUNT, url);
+  await move(boardRole, 'applied', { confirmation: 'JB-' + index + '-1234' }, admin);
+  assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(boardRole).state, 'applied', url);
 }
 
 // ---------- Task 19: watchdog, mailbox health, digests and honest numbers ----------

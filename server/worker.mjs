@@ -46,6 +46,10 @@ async function candidateRoute(request, env, url, user) {
     if (method !== 'POST') fail(405, 'Use POST to give or withdraw this permission.');
     return detailsAccountAccess(request, env, user);
   }
+  if (pathname === '/api/me/job-accounts') {
+    if (method !== 'GET') fail(405, 'Use GET to read your job accounts.');
+    return connectionsMine(DB, user.id);
+  }
   if (pathname === '/api/me/applydesk/stop') {
     if (method !== 'POST') fail(405, 'Use POST to stop a role.');
     return applydeskCustomerStop(request, env, user, isRetiredOperator(env, user.email));
@@ -101,6 +105,8 @@ async function api(request, env, url) {
   // The guest's private link to move or cancel a booked call (crm-booking.mjs).
   if (pathname === '/api/intro-call/manage') return request.method === 'GET' ? crmManageRoute(request, env, url) : visitor(crmManageRoute(request, env, url));
   if (pathname === '/api/intro-call') return visitor(bookIntroCall(request, env));
+  // The one-time collect-login form (applydesk-connections.mjs): no sign-in; the link's token is the only key.
+  if (pathname === '/api/collect-login' || pathname === '/api/collect-login/check') return collectLoginRoute(request, env, url);
   if (pathname === '/api/background/health') return pilotHealthRoute(request,env);
   if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
   // Apply Desk agents sign each call with their own key and never use a person's session (agents.mjs).
@@ -243,6 +249,13 @@ export function createWorker(assets) {
         }
       }
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
+      // The one-time collect-login page (applydesk-connections.mjs): never stored, never indexed, and no address is sent on as a referrer.
+      if (url.pathname === '/collect-login.html') return new Response(null, { status: 308, headers: { Location: '/collect-login', 'Cache-Control': 'no-store' } });
+      if (url.pathname === '/collect-login' && assets.has('/collect-login.html')) {
+        const page = assets.get('/collect-login.html');
+        return new Response(request.method === 'HEAD' ? null : page.content, { headers: { 'Content-Type': page.type, 'Cache-Control': 'no-store',
+          'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' } });
+      }
       const publicPage = url.pathname.match(/^\/(contact|about|services|book|fit-check|book-call|faq|dashboard-tour|data-privacy|privacy|terms|refunds|sample-weekly-report)(\/|\.html)?$/);
       if (publicPage?.[2]) {
         url.pathname = '/' + publicPage[1];

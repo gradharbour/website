@@ -217,8 +217,20 @@ byId('account-access').addEventListener('change',async event=>{
   } catch (error) { tell(feedback,error.message,true);box.checked=!box.checked; } finally { box.disabled=false; }
 });
 
+// Your job accounts: each site the team runs for you, Connected or Not set up. Read only; it never holds an email or a password.
+async function loadJobAccounts() {
+  const {accounts}=await api('/api/me/job-accounts');
+  const list=byId('job-accounts-list');
+  list.replaceChildren(...accounts.map(entry=>{
+    const li=node('li',null,'details-item');
+    li.dataset.status=entry.status==='connected'?'done':'missing';
+    li.append(node('span',entry.status==='connected'?'Connected':'Not set up','details-status'),node('strong',entry.label));
+    return li;
+  }));
+}
+
 function refresh(fill) {
-  return Promise.all([loadService(fill),loadChecklist()]).catch(error=>tell(feedback,error.message,true));
+  return Promise.all([loadService(fill),loadChecklist(),loadJobAccounts()]).catch(error=>tell(feedback,error.message,true));
 }
 
 function showStep(value) {

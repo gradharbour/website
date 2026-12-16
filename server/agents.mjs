@@ -674,6 +674,9 @@ async function agentRoute(request, env, url) {
   if (person && method === 'GET') return agentContext(request, env, decodePath(person[1]));
   const baseCv = pathname.match(/^\/api\/agent\/people\/([^/]+)\/cv$/);
   if (baseCv && method === 'GET') return agentBaseCv(request, env, agent, decodePath(baseCv[1]));
+  // One customer's job accounts (applydesk-connections.mjs): looked up by that customer's id and email only, never a password.
+  const linked = pathname.match(/^\/api\/agent\/people\/([^/]+)\/connections$/);
+  if (linked && method === 'GET') return agentConnections(request, env, decodePath(linked[1]));
   if (pathname === '/api/agent/runs' && method === 'POST') return agentRun(request, env, agent);
   if (pathname === '/api/agent/leases' && method === 'POST') return agentLease(request, env, agent, false);
   if (pathname === '/api/agent/leases/release' && method === 'POST') return agentLease(request, env, agent, true);

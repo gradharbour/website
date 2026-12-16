@@ -32,6 +32,7 @@ erDiagram
   candidates ||--o{ support_messages : writes
   support_messages ||--o{ support_replies : answered
   candidates ||--o{ applydesk_portal_accounts : vault
+  candidates ||--o{ applydesk_collect_links : collect
   candidates ||--o{ delegated_work : engine_work
   delegated_work ||--o{ job_mail_events : mail
   candidates {
@@ -169,7 +170,8 @@ These are the tables of the original application service (`application-service.m
 | `applydesk_autopilot` | Per-customer switch: running, daily cap (default 12, range 1 to 20; the column default from 0032 is 8, so the code always writes it), team-decides consent fields, version | `candidate_id`, `running`, `daily_cap`, `team_decides`, `team_consent_at`, `team_confirmed_at`, `version` | `applydesk-autopilot` | `agents`, `applydesk-autopilot`, `details-checklist` | Yes | Account deletion |
 | `applydesk_queue` | The Apply queue: one row per role in a state | `match_id`, `candidate_id`, `state`, `reason`, `route`, `decided_by`, `taken_by`, `taken_at`, `task_id`, `state_at` | `applydesk-autopilot`, `agents`, `candidates` | `applydesk-autopilot`, `applydesk-cloud`, `automations` | Yes | Account deletion |
 | `applydesk_runs` | One summary row per agent run for a customer (found, dropped, built, average ATS, errors) | `candidate_id`, `agent`, `found`, `built`, `avg_ats`, `errors_json` | `agents` | `applydesk-autopilot` | Low (counts and short reasons) | Account deletion |
-| `applydesk_portal_accounts` | Vault: portal sign-in the customer gave the team. Password sealed with AES-GCM. | `candidate_id`, `host`, `login_email`, `secret_enc`, `key_version`, `last_revealed_at` | `applydesk-vault`, `applydesk-cloud` | `applydesk-vault`, `applydesk-autopilot`, `applydesk-cloud` | Yes (sensitive) | Staff can delete a row (audited). Reveal is audited. Account deletion removes all. |
+| `applydesk_portal_accounts` | Vault: portal sign-in the customer gave the team. Password sealed with AES-GCM. `0036` adds the Connections fields. | `candidate_id`, `host`, `site` (`linkedin`, `indeed`, `glassdoor`, `irishjobs`, `jobs-ie`, `other`), `login_email`, `secret_enc`, `key_version`, `status` (`connected`, `needs-attention`), `attention_reason`, `attention_at`, `attention_by`, `last_revealed_at`, `last_revealed_by`, `received_at` | `applydesk-vault`, `applydesk-connections`, `applydesk-cloud` | `applydesk-vault`, `applydesk-connections`, `applydesk-autopilot`, `applydesk-cloud` | Yes (sensitive) | Staff can delete a row (audited). Reveal is audited. Account deletion removes all. |
+| `applydesk_collect_links` | One-use links (48 h) a customer opens to send a login straight into the vault (`0036`). Only the token hash is stored. | `candidate_id`, `site`, `host`, `token_hash`, `created_by`, `expires_at`, `used_at`, `revoked_at`, `account_id` | `applydesk-connections` | `applydesk-connections` | Low (site and staff email) | A new link for the same site revokes the old one. Account deletion removes all. |
 | `applydesk_cloud_sessions` | Cloud apply sessions (branch, `0034`): state `opening`, `running`, `paused`, `review`, `manual`, `submitting`, `done`, `closed`, `failed` | `match_id`, `candidate_id`, `route`, `provider_session_id`, `state`, `approved_by`, `proof_key`, `closed_reason` | `applydesk-cloud` | `applydesk-cloud`, `application-admin` | Yes | The proof screenshot is removed first, then the rows, on account deletion |
 
 ## 10. Knowledge base, automations, WhatsApp
@@ -281,5 +283,6 @@ Not removed by the batch, and handled only by the cron or by hand: `public_enqui
 | `0033` | `inbound_mail` (branch only) |
 | `0034` | `applydesk_cloud_sessions` (branch only) |
 | `0035` | Word copy of a tailored CV: `docx_key`, `docx_filename`, `docx_bytes`, `docx_sha256` on `application_cv_versions` (add-only) |
+| `0036` | Apply Desk Connections: `site`, `status`, `attention_*`, `last_revealed_by`, `received_at` on `applydesk_portal_accounts`; new `applydesk_collect_links` (add-only) |
 
 The assignment of a few tables to a migration in this list is approximate where one migration also altered older tables. The authoritative source is the SQL in `drizzle/`.
