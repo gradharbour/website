@@ -4,8 +4,8 @@
 // service on with the customer's consents, a live paid service that covers applying, and target roles and locations).
 // Routes (staff need 'ops': owners and admins):
 //   GET /api/staff/candidates/:id/autopilot    -> { autopilot: autopilotState }
-//   PUT /api/staff/candidates/:id/autopilot    body { action: 'start' | 'pause' | 'cap' | 'team-on' | 'team-off', version, dailyCap?, channel?, note? } -> { autopilot }
-//   GET|PUT /api/staff/applydesk/settings      owner, team-decides switch, parallel (owners change them; 'ops' reads) -> { settings, version }
+//   PUT /api/staff/candidates/:id/autopilot    body { action: 'start' | 'pause' | 'cap', version, dailyCap? } -> { autopilot }
+//   GET|PUT /api/staff/applydesk/settings      owner, parallel (owners change them; 'ops' reads) -> { settings, version }
 //   POST /api/staff/apply-queue/:matchId/decide body { decision: 'approve' | 'decline' } -> { match, already? }
 //   GET  /api/staff/apply-queue?state=          -> { items: [{ matchId, candidateId, customer, company, role, state, reason, route, note, cvId, waitedHours, takenBy }], counts }
 //   POST /api/staff/apply-queue/:matchId/take    a take lasts 2 hours; one holder at a time -> { item }
@@ -19,42 +19,12 @@
 // note is for the team only; customerNote (up to 500 characters, only with askCustomer) is the one line the customer reads in the email.
 // A role entering Needs a person makes one task and email for the owner; askCustomer (only with to: 'waiting-customer') emails the
 // customer and puts a notice on their dashboard; applydeskReminders (run by the 5-minute automations tick) sends the time-limit reminders.
-// team-on is the customer's standing OK that the team approves or declines roles for them (consent gradharbour-team-decides-v1).
+// The team always decides roles (approve or decline) in Ready to decide; the customer never does, and no consent or setting is needed for that.
 // version is the row's version as last read (0 when the customer has no row yet); a stale version is refused.
-// The team decides roles only with all four: team_decides, the recorded OK (team_consent_at), the customer's own confirmation on their
-// dashboard (team_confirmed_at, POST /api/me/applydesk/confirm-team) and the public wording being live (settings teamDecidesLive).
 // Every staff action (take, move, decide, Start) first asks applydeskEligible; the system and agents are not gated.
 const AUTOPILOT_STALE = 'Someone else changed Apply Desk for this customer. Reload to see it.';
 const AUTOPILOT_DEFAULT_CAP = 12; // 10 to 15 a day is the target (master prompt, Phase 0). The column default in live migration 0032 stays 8, so inserts always pass this value.
-const TEAM_CONSENT = 'gradharbour-team-decides-v1';
-const TEAM_CHANNELS = ['form', 'email', 'call'];
 const SETTINGS_STALE = 'Someone else changed the Apply Desk settings. Reload to see them.';
-
-// The effective state: the OK is recorded, the customer confirmed it and the wording is live.
-async function candidateTeamDecides(db, candidateId) {
-  if (!(await applydeskSettings(db)).teamDecidesLive) return false;
-  return Boolean(await stmt(db, 'SELECT 1 AS yes FROM applydesk_autopilot WHERE candidate_id = ? AND team_decides = 1 AND team_consent_at IS NOT NULL AND team_confirmed_at IS NOT NULL', candidateId).first());
-}
-
-// The team has recorded the standing OK and the customer has not confirmed it yet (the dashboard shows a Confirm card).
-async function candidateTeamConfirmPending(db, candidateId) {
-  return Boolean(await stmt(db, 'SELECT 1 AS yes FROM applydesk_autopilot WHERE candidate_id = ? AND team_decides = 1 AND team_consent_at IS NOT NULL AND team_confirmed_at IS NULL', candidateId).first());
-}
-
-// The customer's one click: confirms the standing OK the team recorded. Idempotent; audited in the same batch.
-async function applydeskConfirmTeam(db, user, retired) {
-  if (retired) fail(403, 'Contact GradHarbour for help with this account.');
-  const at = now();
-  const [saved] = await batch(db, [
-    stmt(db, `UPDATE applydesk_autopilot SET team_confirmed_at = ?1, team_confirmed_by = ?2 WHERE candidate_id = ?3 AND team_decides = 1
-      AND team_consent_at IS NOT NULL AND team_confirmed_at IS NULL RETURNING team_confirmed_at`, at, user.email, user.id),
-    trackActivity(db, 'customer', user, 'Customer confirmed the team may decide roles (' + TEAM_CONSENT + ')', user.id, at, { candidateId: user.id, afterWrite: true }),
-  ]);
-  if (saved.results?.length) return json({ confirmed: true, at });
-  const row = await stmt(db, 'SELECT team_decides, team_consent_at, team_confirmed_at FROM applydesk_autopilot WHERE candidate_id = ?', user.id).first();
-  if (row?.team_decides === 1 && row.team_consent_at && row.team_confirmed_at) return json({ confirmed: true, at: row.team_confirmed_at, already: true });
-  fail(409, 'There is nothing to confirm. Our team has not recorded your OK to decide roles.');
-}
 
 // ---------- Eligibility gate (hardening G1, G13, G18) ----------
 const BLOCK_PAUSED = 'Apply Desk is paused for this customer.';
@@ -62,9 +32,7 @@ const BLOCK_ENDED = 'This customer\'s service has ended.';
 const BLOCK_WITHDREW = 'The customer withdrew permission to apply.';
 const BLOCK_EXPIRED = 'The customer\'s permission to work has expired. Ask them to update it.';
 const BLOCK_DELETING = 'This customer asked for their data to be deleted.';
-const BLOCK_NOT_CONFIRMED = 'Waiting for the customer to confirm on their dashboard.';
 const BLOCK_NOT_LIVE = 'The new public wording is not live yet.';
-const BLOCK_NO_OK = 'This customer has not agreed to the team deciding roles for them.';
 const BLOCK_NO_ACCOUNT_ACCESS = 'The customer has not allowed the team to use their LinkedIn or Indeed account.';
 
 // The right-to-work date (profile_json.visaExpiry, an ISO date) is past when it is before today in Dublin. No date: not expired.
@@ -75,12 +43,12 @@ function applydeskVisaExpired(profileJson) {
   return /^\d{4}-\d{2}-\d{2}/.test(value) && value.slice(0, 10) < todayInDublin();
 }
 
-// May the team act for this customer now? { ok, reason }. team: true adds the standing OK rules for team decisions; route: the queue
+// May the team act for this customer now? { ok, reason }. route: the queue
 // row's route, 'job-board' also needs the customer's account-access consent. The reasons are the exact texts the routes return in
-// a 409, in this order: deletion, permission, service, right to work, paused, then the team and account-access rules.
-async function applydeskEligible(db, candidateId, { team = false, route = null } = {}) {
+// a 409, in this order: deletion, permission, service, right to work, paused, then the account-access rule.
+async function applydeskEligible(db, candidateId, { route = null } = {}) {
   const [row, permission, services, deletion] = await Promise.all([
-    stmt(db, 'SELECT running, started_at, team_decides, team_consent_at, team_confirmed_at FROM applydesk_autopilot WHERE candidate_id = ?', candidateId).first(),
+    stmt(db, 'SELECT running, started_at FROM applydesk_autopilot WHERE candidate_id = ?', candidateId).first(),
     stmt(db, 'SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
     agentLiveServices(db, candidateId),
     stmt(db, 'SELECT 1 AS yes FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first(),
@@ -91,11 +59,6 @@ async function applydeskEligible(db, candidateId, { team = false, route = null }
   if (!services.some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service))) return no(BLOCK_ENDED);
   if (applydeskVisaExpired(permission.profile_json)) return no(BLOCK_EXPIRED);
   if (row && row.running !== 1 && row.started_at) return no(BLOCK_PAUSED);
-  if (team) {
-    if (row?.team_decides !== 1 || !row.team_consent_at) return no(BLOCK_NO_OK);
-    if (!row.team_confirmed_at) return no(BLOCK_NOT_CONFIRMED);
-    if (!(await applydeskSettings(db)).teamDecidesLive) return no(BLOCK_NOT_LIVE);
-  }
   // A role on a job board is worked in the customer's own LinkedIn or Indeed account: only with their consent (details-checklist.mjs).
   if (route === 'job-board' && !(await accountAccessGranted(db, candidateId))) return no(BLOCK_NO_ACCOUNT_ACCESS);
   return { ok: true, reason: null };
@@ -112,7 +75,7 @@ async function applydeskRequireEligible(db, user, candidateId, options) {
 async function applydeskSettings(db) {
   const saved = await crmSetting(db, 'applydesk');
   const parallel = Number.isInteger(saved.parallel) && saved.parallel >= 1 && saved.parallel <= 8 ? saved.parallel : 4;
-  return { owner: typeof saved.owner === 'string' && saved.owner ? saved.owner : null, teamDecidesLive: saved.teamDecidesLive === true,
+  return { owner: typeof saved.owner === 'string' && saved.owner ? saved.owner : null,
     accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
 }
 
@@ -175,12 +138,8 @@ async function autopilotState(db, env, candidateId) {
     stmt(db, 'SELECT finished_at AS finishedAt, found, built, avg_ats AS avgAts FROM applydesk_runs WHERE candidate_id = ? ORDER BY finished_at DESC LIMIT 1', candidateId).first(),
   ]);
   const { state, missing } = autopilotAssess({ row, cv, permission, deletion, liveApply: services.some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service)) });
-  // teamRecorded: the team wrote the standing OK down; teamDecides: it also counts (the customer confirmed and the wording is live).
-  const teamRecorded = row?.team_decides === 1;
   const visaExpired = Boolean(permission && applydeskVisaExpired(permission.profile_json));
-  return { state, running: row?.running === 1, lastRun: lastRun || null, missing, visaExpired, teamRecorded, teamDecides: teamRecorded && Boolean(row.team_consent_at && row.team_confirmed_at) && settings.teamDecidesLive,
-    teamConsent: teamRecorded ? { id: TEAM_CONSENT, at: row.team_consent_at, by: row.team_consent_by, channel: row.team_consent_channel, note: row.team_consent_note,
-      confirmedAt: row.team_confirmed_at, confirmedBy: row.team_confirmed_by } : null, dailyCap: row?.daily_cap ?? AUTOPILOT_DEFAULT_CAP, version: row?.version ?? 0,
+  return { state, running: row?.running === 1, lastRun: lastRun || null, missing, visaExpired, dailyCap: row?.daily_cap ?? AUTOPILOT_DEFAULT_CAP, version: row?.version ?? 0,
     mailbox: Boolean(mailbox && !mailbox.disconnected_at), mailboxReconnect: Boolean(mailbox?.disconnected_at), mailboxAction: mailbox?.disconnected_at ? APPLYDESK_RECONNECT : null };
 }
 
@@ -188,46 +147,16 @@ async function autopilotSave(request, env, user, id) {
   const db = env.DB;
   if (!await stmt(db, 'SELECT id FROM candidates WHERE id = ?', id).first()) fail(404, 'No customer has this ID.');
   const data = await readJson(request, 2000);
-  if (!['start', 'pause', 'cap', 'team-on', 'team-off'].includes(data.action)) fail(422, 'Choose start, pause, cap, team-on or team-off.');
+  if (!['start', 'pause', 'cap'].includes(data.action)) fail(422, 'Choose start, pause or cap.');
   if (!Number.isSafeInteger(data.version) || data.version < 0) fail(422, 'Send the version you last saw.');
   if (data.action === 'cap' && (!Number.isInteger(data.dailyCap) || data.dailyCap < 1 || data.dailyCap > 20)) fail(422, 'Choose a daily cap from 1 to 20.');
-  let channel = null;
-  let note = null;
-  if (data.action === 'team-on') {
-    if (!TEAM_CHANNELS.includes(data.channel)) fail(422, 'Say how the customer agreed: form, email or call.');
-    note = typeof data.note === 'string' ? data.note.trim() : '';
-    if (!note || note.length > 500) fail(422, 'Add a note of 1 to 500 characters about how the customer agreed.');
-    channel = data.channel;
-  }
   const before = await autopilotState(db, env, id);
   if (data.version !== before.version) fail(409, AUTOPILOT_STALE);
-  if (data.action === 'team-on' && !(await applydeskSettings(db)).teamDecidesLive) fail(409, 'The new public wording is not live yet.');
-  if (data.action === 'team-off' && !before.teamRecorded) fail(409, 'The team is not deciding roles for this customer.');
-  if (data.action === 'team-on' && before.teamRecorded) fail(409, 'The team already decides roles for this customer.');
   if (data.action === 'start' && before.visaExpired) fail(409, BLOCK_EXPIRED);
   if (data.action === 'start' && !['ready', 'paused'].includes(before.state)) {
     fail(409, before.state === 'running' ? 'Apply Desk is already running for this customer.' : 'Apply Desk cannot start yet: ' + before.missing.join(' '));
   }
   const at = now();
-  if (data.action === 'team-on' || data.action === 'team-off') {
-    const on = data.action === 'team-on';
-    user.tracked = true;
-    const [saved] = await batch(db, [
-      stmt(db, `INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, team_decides, team_consent_at, team_consent_by, team_consent_channel, team_consent_note, team_confirmed_at, team_confirmed_by, version, updated_by, updated_at)
-        VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, 1, ?5, ?4)
-        ON CONFLICT(candidate_id) DO UPDATE SET team_decides = excluded.team_decides, version = applydesk_autopilot.version + 1, updated_by = excluded.updated_by, updated_at = excluded.updated_at,
-          team_consent_at = CASE WHEN ?3 = 1 THEN excluded.team_consent_at ELSE applydesk_autopilot.team_consent_at END,
-          team_consent_by = CASE WHEN ?3 = 1 THEN excluded.team_consent_by ELSE applydesk_autopilot.team_consent_by END,
-          team_consent_channel = CASE WHEN ?3 = 1 THEN excluded.team_consent_channel ELSE applydesk_autopilot.team_consent_channel END,
-          team_consent_note = CASE WHEN ?3 = 1 THEN excluded.team_consent_note ELSE applydesk_autopilot.team_consent_note END,
-          team_confirmed_at = NULL, team_confirmed_by = NULL
-        WHERE applydesk_autopilot.version = ?8 RETURNING version`,
-        id, before.dailyCap, on ? 1 : 0, at, user.email, on ? channel : null, on ? note : null, data.version),
-      auditStaff(db, user, on ? 'Apply Desk team decides on (' + TEAM_CONSENT + ', ' + channel + ')' : 'Apply Desk team decides off', id, at, true),
-    ]);
-    if (!saved.results?.length) fail(409, AUTOPILOT_STALE);
-    return json({ autopilot: await autopilotState(db, env, id) });
-  }
   const running = data.action === 'start' ? 1 : data.action === 'pause' ? 0 : (await stmt(db, 'SELECT running FROM applydesk_autopilot WHERE candidate_id = ?', id).first())?.running ?? 0;
   const cap = data.action === 'cap' ? data.dailyCap : before.dailyCap;
   const label = { start: 'Apply Desk started', pause: 'Apply Desk paused', cap: 'Apply Desk daily cap set to ' + cap }[data.action];
@@ -240,6 +169,7 @@ async function autopilotSave(request, env, user, id) {
     auditStaff(db, user, label, id, at, true),
   ]);
   if (!saved.results?.length) fail(409, AUTOPILOT_STALE);
+  if (data.action === 'start') await applydeskQueueWaiting(db, id, at);
   // The customer is told when Apply Desk is switched on or off (not for a cap change); a mail that fails is logged and never undoes it.
   if ((data.action === 'start' && !before.running) || (data.action === 'pause' && before.running)) {
     const customer = await stmt(db, 'SELECT email FROM candidates WHERE id = ?', id).first();
@@ -252,6 +182,20 @@ async function autopilotSave(request, env, user, id) {
   return json({ autopilot: await autopilotState(db, env, id) });
 }
 
+// Matches synced while the autopilot was off never got a queue row (a re-sent record stops at the ledger): queue each pending, open match
+// without an application now, on every start or resume. Same 90-day duplicate rule as an arriving match; an existing row is never changed.
+async function applydeskQueueWaiting(db, candidateId, at) {
+  const waiting = await all(stmt(db, `SELECT m.id FROM matches m WHERE m.candidate_id = ? AND m.decision = 'pending' AND m.closed_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id) ORDER BY m.created_at, m.id LIMIT 90`, candidateId));
+  for (const { id } of waiting) {
+    const duplicate = await applydeskDuplicateOf(db, candidateId, id, at);
+    const note = duplicate ? ('Dropped: duplicate. Already applied to ' + duplicate.company + ' on ' + duplicate.on + '.').slice(0, 500) : null;
+    const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+      ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, id, candidateId, duplicate ? 'closed' : 'ready-to-decide', note, at)]);
+    if (duplicate && saved.results?.length) await run(trackActivity(db, 'system', applydeskSystem(), 'Apply Desk dropped a role: duplicate', id, at, { candidateId }));
+  }
+}
+
 // Owner-only Apply Desk settings, saved under crm_settings 'applydesk'. version is the row's updated_at ('' before the first save).
 async function applydeskSettingsView(env) {
   const row = await stmt(env.DB, "SELECT updated_at AS updatedAt FROM crm_settings WHERE key = 'applydesk'").first();
@@ -259,14 +203,13 @@ async function applydeskSettingsView(env) {
 }
 
 // The settings as the audit keeps them: the switches and numbers, and only whether the owner's WhatsApp number is set (never the number).
-const applydeskSettingsLog = (value) => ({ owner: value.owner, teamDecidesLive: value.teamDecidesLive, accountAccessLive: value.accountAccessLive, cloudLive: value.cloudLive, parallel: value.parallel, ownerWhatsapp: Boolean(value.ownerWhatsapp) });
+const applydeskSettingsLog = (value) => ({ owner: value.owner, accountAccessLive: value.accountAccessLive, cloudLive: value.cloudLive, parallel: value.parallel, ownerWhatsapp: Boolean(value.ownerWhatsapp) });
 
 async function applydeskSettingsSave(request, env, user) {
   const data = await readJson(request, 2000);
   if (data.owner !== null && typeof data.owner !== 'string') fail(422, 'Choose a team member as the Apply Desk owner, or none.');
   const owner = data.owner === null ? null : cleanEmail(data.owner);
   if (owner !== null && !(await crmTeam(env)).some((person) => person.email === owner)) fail(422, 'Choose a current team member as the Apply Desk owner.');
-  if (typeof data.teamDecidesLive !== 'boolean') fail(422, 'Team decides must be on or off.');
   if (!Number.isInteger(data.parallel) || data.parallel < 1 || data.parallel > 8) fail(422, 'Parallel customers must be a whole number from 1 to 8.');
   if (data.version !== undefined && typeof data.version !== 'string') fail(422, 'Send the version you last saw.');
   if (data.accountAccessLive !== undefined && typeof data.accountAccessLive !== 'boolean') fail(422, 'Account access must be on or off.');
@@ -281,7 +224,7 @@ async function applydeskSettingsSave(request, env, user) {
   }
   const before = await applydeskSettings(env.DB);
   const cloudLive = data.cloudLive ?? (await applydeskSettings(env.DB)).cloudLive;
-  const value = { owner, teamDecidesLive: data.teamDecidesLive, accountAccessLive, parallel: data.parallel, cloudLive, ownerWhatsapp };
+  const value = { owner, accountAccessLive, parallel: data.parallel, cloudLive, ownerWhatsapp };
   const at = now();
   const [saved] = await batch(env.DB, [
     stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('applydesk', ?1, ?2, ?3)
@@ -302,7 +245,7 @@ async function applydeskTeamDecide(request, env, user, matchId) {
   const row = await stmt(db, `SELECT m.candidate_id AS candidateId, m.review_cv_id AS reviewCvId, q.reason
     FROM matches m JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?`, matchId).first();
   if (!row) fail(404, 'This role is not in the Apply queue.');
-  await applydeskRequireEligible(db, user, row.candidateId, { team: true });
+  await applydeskRequireEligible(db, user, row.candidateId, {});
   const approve = data.decision === 'approve';
   if (approve && !row.reviewCvId) fail(409, 'This role has no tailored CV to review yet.');
   const { match, won } = await applyMatchDecision(db, row.candidateId, matchId, approve ? 'approved' : 'declined', approve ? row.reviewCvId : '', user.email,
@@ -349,9 +292,7 @@ async function queueBlocked(db, items) {
   const reasons = new Map(await Promise.all([...new Set(items.map((item) => item.candidateId))].map(async (id) => [id, (await applydeskEligible(db, id)).reason])));
   const boards = new Map(await Promise.all([...new Set(items.filter((item) => item.route === 'job-board').map((item) => item.candidateId))]
     .map(async (id) => [id, await accountAccessGranted(db, id)])));
-  const teams = new Map(await Promise.all([...new Set(items.filter((item) => item.state === 'ready-to-decide').map((item) => item.candidateId))]
-    .map(async (id) => [id, await candidateTeamDecides(db, id)])));
-  return items.map((item) => ({ ...item, teamDecides: teams.get(item.candidateId) === true,
+  return items.map((item) => ({ ...item,
     blocked: reasons.get(item.candidateId) ?? (item.route === 'job-board' && !boards.get(item.candidateId) ? BLOCK_NO_ACCOUNT_ACCESS : null) }));
 }
 

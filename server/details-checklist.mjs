@@ -31,11 +31,10 @@ const detailsDaysUntil = (date) => Math.round((Date.parse(date.slice(0, 10) + 'T
 const detailsDaysSince = (iso) => Math.floor((Date.now() - Date.parse(iso)) / 86400000);
 
 async function detailsChecklist(db, candidateId) {
-  const [permission, cv, mailbox, autopilot, settings, access, ticks] = await Promise.all([
+  const [permission, cv, mailbox, settings, access, ticks] = await Promise.all([
     stmt(db, 'SELECT mode, profile_json, updated_at FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
     getCv(db, candidateId),
     jobMailboxRow(db, candidateId),
-    stmt(db, 'SELECT team_decides, team_consent_at, team_confirmed_at FROM applydesk_autopilot WHERE candidate_id = ?', candidateId).first(),
     applydeskSettings(db),
     accountAccessGranted(db, candidateId),
     all(stmt(db, "SELECT key FROM automation_state WHERE key LIKE ? ESCAPE '\\'", 'details-tick:' + candidateId.replace(/[\\%_]/g, '\\$&') + ':%')),
@@ -55,7 +54,7 @@ async function detailsChecklist(db, candidateId) {
   answered('Contact', 'phone', 'Phone', text('phone'), true);
   answered('Contact', 'city', 'City or county', text('city'), true);
   add('Contact', 'job-email', 'Job email connected', mailbox && !mailbox.disconnected_at ? 'done' : 'missing', 'Connect a separate job-search Gmail in Profile.', false);
-  // The LinkedIn and Indeed items and the team-decides item show only while their public wording is live (or the customer already gave it).
+  // The LinkedIn and Indeed items show only while their public wording is live (or the customer already gave it).
   if (settings.accountAccessLive || access) add('Contact', 'job-email-linkedin', 'Job email added to LinkedIn', ticked.has('job-email-linkedin') ? 'done' : 'missing', 'Our team ticks this after a test sign-in.', access);
 
   answered('Right to work', 'visa-type', 'Visa or residence status', visaType, true);
@@ -115,9 +114,6 @@ async function detailsChecklist(db, candidateId) {
   consent('consent-tailor', 'GradHarbour may tailor my documents from my facts');
   // Hidden until the new public wording is live, unless the customer already gave it.
   if (settings.accountAccessLive || access) add('Consents', 'account-access', 'Team may sign in to my LinkedIn / Indeed to apply', access ? 'done' : 'missing', 'Optional. Tick it in Profile if you want us to use your own accounts.', false);
-  const recorded = autopilot?.team_decides === 1 && Boolean(autopilot.team_consent_at);
-  if (settings.teamDecidesLive || recorded) add('Consents', 'team-decides', 'Team decides OK', recorded && autopilot.team_confirmed_at ? 'done' : 'missing',
-    recorded ? 'Our team recorded your OK. Confirm it on your dashboard.' : 'Optional. Only if you want our team to approve roles for you.', false);
 
   const open = items.filter((entry) => entry.required && entry.status !== 'done').length;
   return { items, complete: open === 0, required: items.filter((entry) => entry.required).length, open, updatedAt: permission?.updated_at ?? null,

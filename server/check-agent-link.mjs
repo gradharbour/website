@@ -9,6 +9,9 @@ import worker from '../dist/server/index.js';
 // by canonical link within one person; applications need the person's approval of the exact CV file; ATS scores are
 // stored; one email is one person; and every change and sign-in gets a tracking id.
 const sql = new DatabaseSync(':memory:');
+// The team decides roles now (a customer's own approve or decline is refused), so setup that needs an approved or declined role writes it directly.
+const decideRole = (id, decision) => sql.prepare('UPDATE matches SET decision = ?, decided_at = ? WHERE id = ? AND decision = \'pending\'').run(decision, new Date().toISOString(), id);
+
 sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
@@ -256,7 +259,7 @@ assert.equal(sql.prepare('SELECT docx_sha256 AS s FROM application_cv_versions W
 await lease({ ...A, stage: 'apply' });
 const application = (key, extra = {}) => ({ key, kind: 'application', ...A, url, cvSha256: sha, ...extra });
 assert.match((await sync([application(hex(30))]))[0].error, /not approved/);
-await call(`/api/matches/${made.id}/decision`, { method: 'POST', headers: alice, data: { decision: 'approved', cvVersionId: cv.id } });
+decideRole(made.id, 'approved');
 assert.match((await sync([application(hex(31), { cvSha256: 'b'.repeat(64) })]))[0].error, /not the one the person approved/);
 const [applied] = await sync([application(hex(32))]);
 assert.equal(applied.state, 'created', JSON.stringify(applied));
@@ -272,7 +275,7 @@ sql.prepare('UPDATE application_cv_versions SET docx_key = ?, docx_filename = ?,
 // A new CV after approval sends the job back for approval; the old approval no longer counts.
 const job11 = 'https://boards.example.com/embed?gh_jid=11';
 const cvA = await upload(hex(21), { 'x-job-url': job11 }, 201);
-await call(`/api/matches/${again[2].id}/decision`, { method: 'POST', headers: alice, data: { decision: 'approved', cvVersionId: cvA.id } });
+decideRole(again[2].id, 'approved');
 const pdf2 = Buffer.concat([pdf, Buffer.from('\n')]);
 await upload(hex(22), { 'x-job-url': job11, 'x-content-sha256': createHash('sha256').update(pdf2).digest('hex') }, 201, pdf2);
 assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(again[2].id).decision, 'pending');
@@ -396,7 +399,7 @@ assert.deepEqual(JSON.parse(bobCvRow.detail), { technical: { pct: 80, got: 8, to
 assert.deepEqual(JSON.parse(bobCvRow.missing), ['Tableau', 'dbt']);
 
 // Cover letter: true, false or left out. Anything else is refused.
-await call(`/api/matches/${bobFit.id}/decision`, { method: 'POST', headers: bob, data: { decision: 'approved', cvVersionId: bobCv.id } });
+decideRole(bobFit.id, 'approved');
 await lease({ ...B, stage: 'apply' });
 const bobApplication = (key, extra = {}) => ({ key, kind: 'application', ...B, url: bobJob, cvSha256: sha, ...extra });
 assert.equal((await sync([bobApplication(hex(64), { coverLetter: 'yes' })]))[0].status, 422);
@@ -422,13 +425,13 @@ assert.equal(bobThirdRow.reason, 'Advert taken down before we applied');
 assert.match((await sync([closeJob(hex(67), { url: bobJob })]))[0].error, /already has an application/);
 assert.equal(sql.prepare('SELECT closed_at FROM matches WHERE id = ?').get(bobFit.id).closed_at, null);
 for (const decision of ['approved', 'declined']) {
-  assert.match((await call(`/api/matches/${bobThird.id}/decision`, { method: 'POST', headers: bob, data: { decision, cvVersionId: '' } }, 409)).error, /closed before we applied/);
+  assert.match((await call(`/api/matches/${bobThird.id}/decision`, { method: 'POST', headers: bob, data: { decision, cvVersionId: '' } }, 409)).error, /Our team decides on roles for you/);
 }
 await bobUpload(hex(68), { 'x-job-url': bobJob3 }, 409);
 
 // Paused: a job's closing is still recorded; new work and deliverables are not. A closed job cannot be applied to.
 const cv4 = await bobUpload(hex(69), { 'x-job-url': bobJob4 }, 201);
-await call(`/api/matches/${bobFourth.id}/decision`, { method: 'POST', headers: bob, data: { decision: 'approved', cvVersionId: cv4.id } });
+decideRole(bobFourth.id, 'approved');
 sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'bob'").run();
 assert.equal((await sync([closeJob(hex(70), { url: bobJob4, reason: '' })]))[0].state, 'updated');
 assert.equal(sql.prepare('SELECT closed_reason FROM matches WHERE id = ?').get(bobFourth.id).closed_reason, null);
@@ -645,7 +648,7 @@ const [erinNoCv] = await sync([past(hex(213), 2, { submittedOn: dublinDay(-25), 
 assert.equal(erinNoCv.state, 'created', JSON.stringify(erinNoCv));
 assert.deepEqual({ ...sql.prepare('SELECT status, cv_version_id AS cv, cover_letter AS cover FROM applications WHERE id = ?').get(erinNoCv.id) },
   { status: 'rejected', cv: null, cover: null });
-await call(`/api/matches/${erinMade[2].id}/decision`, { method: 'POST', headers: erin, data: { decision: 'declined', cvVersionId: '' } });
+decideRole(erinMade[2].id, 'declined');
 assert.match((await sync([past(hex(214), 3)]))[0].error, /declined this job/);
 assert.equal((await sync([{ key: hex(215), kind: 'close', ...E, url: erinJob(4), reason: 'Advert expired' }]))[0].state, 'updated');
 assert.match((await sync([past(hex(216), 4)]))[0].error, /was closed/);
@@ -722,7 +725,6 @@ has((row) => row.action === 'Agent key created' && row.actor_email === 'owner@ex
 has((row) => row.action === 'Agent key revoked' && row.subject_id === 'desk-2', 'key revoked');
 has((row) => row.action === 'Granted admin access' && row.subject_id === 'mate@example.com', 'access');
 has((row) => row.actor_kind === 'customer' && row.action === 'Profile updated' && row.candidate_id === 'alice', 'profile');
-has((row) => row.actor_kind === 'customer' && row.action === 'Match approved' && row.subject_id === made.id && row.candidate_id === 'alice', 'approval');
 assert.equal(rows.filter((row) => row.action === 'Account opened' && row.candidate_id === 'alice').length, 1);
 assert.equal(rows.filter((row) => row.actor_kind === 'customer' && row.action.startsWith('PUT ')).length, 0);
 
@@ -783,19 +785,12 @@ setWording(true);
   const people = (await agent('/api/agent/roster')).people;
   const g = people.find((person) => person.candidateId === 'gina');
   const h = people.find((person) => person.candidateId === 'hank');
-  assert.deepEqual([g.autopilot, g.teamDecides, g.dailyCap, g.builtToday], [true, true, 5, 0], JSON.stringify(g));
-  assert.deepEqual([h.autopilot, h.teamDecides, h.dailyCap, h.builtToday], [false, false, 12, 0], JSON.stringify(h));
+  assert.deepEqual([g.autopilot, g.dailyCap, g.builtToday], [true, 5, 0], JSON.stringify(g));
+  assert.deepEqual([h.autopilot, h.dailyCap, h.builtToday], [false, 12, 0], JSON.stringify(h));
+  assert.equal('teamDecides' in g, false, 'the roster no longer carries a team-decides flag');
   setAutopilot('gina', 0, 5, 1);
   assert.equal((await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'gina').autopilot, false);
-  // The standing OK counts only when the customer confirmed it and the wording is live.
-  const ginaTeam = async () => (await agent('/api/agent/roster')).people.find((person) => person.candidateId === 'gina').teamDecides;
-  setAutopilot('gina', 1, 5, 2);
-  assert.equal(await ginaTeam(), false, 'recorded but not confirmed');
   setAutopilot('gina', 1, 5, 1);
-  setWording(false);
-  assert.equal(await ginaTeam(), false, 'wording not live');
-  setWording(true);
-  assert.equal(await ginaTeam(), true);
   // parallel: from the owner's settings, 1 to 8, default 4
   assert.equal((await agent('/api/agent/roster')).parallel, 4);
   const setParallel = (value) => sql.prepare("INSERT INTO crm_settings (key, value, updated_at) VALUES ('applydesk', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ parallel: value }), new Date().toISOString());

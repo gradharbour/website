@@ -389,7 +389,6 @@ Set outside the Worker:
 | Switch | Where it lives | Default | Effect |
 | --- | --- | --- | --- |
 | `GRADHARBOUR_SUBMISSIONS_ENABLED` | Worker variable | `false` | Real submissions to employers. Cloud apply "Approve and submit" also needs it (409 otherwise). |
-| `teamDecidesLive` | `crm_settings` key `applydesk`, owner changes it in Operations | `false` | Lets the team approve roles for a customer who agreed |
 | `accountAccessLive` | same row | `false` | Lets the team use a customer's LinkedIn or Indeed account by hand, only with the customer's consent |
 | `cloudLive` | same row | `false` | Cloud apply sessions |
 | `parallel` | same row | 4 (range 1 to 8) | Workers at once in the routine |
@@ -436,7 +435,7 @@ From `docs/superpowers/HANDOFF-apply-desk-autopilot.md` (13 December), plus what
 
 | Task | Content | Status |
 | --- | --- | --- |
-| 1 to 6, 17, 13 | Autopilot table and switch, agent link roster, standing OK and team approval, Apply queue API, notifications, email tracking, eligibility gate, portal vault | Live (PR 46, `add5ba4`, migration `0032` applied) |
+| 1 to 6, 17, 13 | Autopilot table and switch, agent link roster, team approval, Apply queue API, notifications, email tracking, eligibility gate, portal vault | Live (PR 46, `add5ba4`, migration `0032` applied) |
 | 14 | Sign-in codes from the customer's mailbox and the dashboard code box | Built and reviewed on the branch, not released |
 | 15 | `support@` inbox (migration `0033`, `support-inbox.mjs`) | Built and reviewed on the branch, not released |
 | 16 | Application answers and details checklist (`details-checklist.mjs`, `applydesk/answers.py`) | Built and reviewed on the branch, not released |
