@@ -18,7 +18,7 @@ The menu on the left opens with names or folds to icons; the choice is kept on e
 | Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
 | Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No |
 | Team | Team access (owners only), Apply Desk agents, activity log | Yes | Yes | No |
-| Settings | Bridge status, alerts, booking hours, templates, social pages, task emails, Google Sheet, export | Yes | No | No |
+| Settings | Bridge status, alerts, AI spend caps, booking hours, templates, social pages, task emails, Google Sheet, export | Yes | No | No |
 | Engine | Engine health (owners and admins) and the application service | Yes | Yes | Yes |
 
 Only an owner deletes tasks or projects, exports data or changes settings. Admins see every customer's profile, CVs and applications, so Operations asks before granting that role.
@@ -97,6 +97,7 @@ Each panel shows the setting in one line and folds its form away. The server che
 | --- | --- |
 | Company Gmail bridge | Last check-in, Gmail sends left today, Google Calendar and Meet, busy times, emails and events waiting, sent in the last 7 days |
 | New form alerts | On or off, which forms, who gets them (empty means the owners), also alert for possible spam, most alerts in one day (40 by default) |
+| AI spend caps | Most WhatsApp AI answers a day (100 by default) and most cloud runs a day (50 by default), each 0 to stop them, counted per Irish day; the daily founder digest and Monday report on or off (on by default). Shows today's use and the cloud browser minutes (`APPLYDESK_BROWSER_MINUTES`). `docs/OPERATIONS.md`, Founder digest, spend caps and refund checks |
 | Call booking hours | Days, first call starts, last call ends by, call length, break between calls, shortest notice in hours, days offered to book, most new bookings in 24 hours, blocked dates, calendar events with Meet, the 24-hour reminder, hide times when the company calendar is busy |
 | Support hours | The days and times the team answers messages, and the reply time customers read ("within two working days"). Library answers and templates use them as `{support_hours}` and `{reply_time}`. Website pages and emails still hold their own wording until stage 1b |
 | Reply templates | Email and WhatsApp templates. A published library entry with the same id is used in its place, and an archived one removes the template (`docs/OPERATIONS.md`, Knowledge library). `{first_name}`, `{name}`, `{email}`, `{booking_link}`, `{fit_check_link}`, `{site}` and the social pages are filled in when a teammate uses one |

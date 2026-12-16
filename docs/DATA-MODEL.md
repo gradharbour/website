@@ -245,6 +245,13 @@ Apply Desk (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
 
 Names that look like keys but are not stored here: `applydesk-switch:`, `applydesk-ask:`, `applydesk-ask-reminder:`, `applydesk-remind:`, `applydesk-digest:` and `applydesk-cloud:` are idempotency keys passed to the mail sender (`serviceMailSend`, `applydeskTeamMail`). Where the mail sender stores them is unclear.
 
+Founder digest and refund checks (`founder-ops.mjs`):
+
+| Key | Use | Removed on account deletion |
+| --- | --- | --- |
+| `founder-day:<Irish date>` | The hourly cron claimed the founder run for that day (daily digest, Monday weekly report, refund checks) | No (no customer data) |
+| `refund-check:<service id>` | An ended Application Support period was checked once: `task` (a Refund check task was made) or `interviews:<n>` | No (service id) |
+
 ## 14. Export and deletion
 
 | Path | Who | What it does |
@@ -288,6 +295,7 @@ Not removed by the batch, and handled only by the cron or by hand: `public_enqui
 | `0037` | Operations alerts and backups: `ops_alerts`, `ops_runs`, `ops_error_counts`, `ops_backup_files` |
 | `0038` | Cover letter text per tailored CV: `cover_letter_text` on `application_cv_versions` (add-only) |
 | `0039` | New `mail_drafts` (add-only): customer emails waiting for a team member's approval |
+| `0040` | AI and cloud use per Irish day: `ops_usage` (add-only) |
 | `0041` | `mail_drafts.note` (add-only): a team-only note on a draft (AI draft answers, automation drafts) |
 
 The assignment of a few tables to a migration in this list is approximate where one migration also altered older tables. The authoritative source is the SQL in `drizzle/`.
