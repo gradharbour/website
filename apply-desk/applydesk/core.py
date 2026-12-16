@@ -11,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLIENTS = os.path.join(ROOT, "clients")
 DUBLIN = ZoneInfo("Europe/Dublin")
 # Keyword match (ATS Hound overall) a tailored CV needs; tailor.py and sync refuse lower. 60, not 85 (company audit item 60,
-# 16 Dec 2026): measured on the pilot's real jobs, truthful tailored CVs scored 60-93 (median 79) and untailored base CVs
+# 16 Dec 2026): measured on the pilot's real jobs, truthful tailored CVs scored 60-93 (median 78) and untailored base CVs
 # about 55, so 85 could only be reached by copying advert words the record does not prove. 60 still needs real tailoring;
 # tailor.py also requires every advert skill the record proves to be in the CV (missing_proven).
 ATS_FLOOR = 60
