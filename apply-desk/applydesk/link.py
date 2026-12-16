@@ -22,6 +22,8 @@ from . import core
 SCHEMA = "gradharbour.applydesk.push.v2"
 SYNC_LIMIT = 50                  # records per sync call (the platform takes 1 to 50)
 MAX_CV_BYTES = 5 * 1024 * 1024   # the platform's CV size limit
+MAX_DOCX_BYTES = 2 * 1024 * 1024  # the platform's limit for the Word copy of a CV
+DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 REPORT_LIMIT = 8000              # X-ATS-Report: base64url characters the platform takes
 STAGES = ("find", "tailor", "apply", "track")
 KEY = re.compile(r"gha_[A-Za-z0-9_-]{43}")
@@ -132,6 +134,43 @@ def pdf_problem(path, data=None):
         with open(path, "rb") as f:
             data = f.read()
     return "" if pdf_complete(data) else "the PDF is not complete"
+
+
+def docx_complete(data):
+    """The platform's own test (server/cvs.mjs hasDocxStructure): a zip (local file header first) whose central
+    directory lists word/document.xml. Nothing is unzipped."""
+    if len(data) < 22 or data[:4] != b"PK\x03\x04":
+        return False
+    end = data.rfind(b"PK\x05\x06", max(0, len(data) - 22 - 65535), len(data) - 18)
+    if end < 0:
+        return False
+    count, size, at = int.from_bytes(data[end + 10:end + 12], "little"), int.from_bytes(data[end + 12:end + 16], "little"), \
+        int.from_bytes(data[end + 16:end + 20], "little")
+    if at + size > end:
+        return False
+    for _ in range(count):
+        if at + 46 > end or data[at:at + 4] != b"PK\x01\x02":
+            return False
+        n = int.from_bytes(data[at + 28:at + 30], "little")
+        nxt = at + 46 + n + int.from_bytes(data[at + 30:at + 32], "little") + int.from_bytes(data[at + 32:at + 34], "little")
+        if nxt > end:
+            return False
+        if data[at + 46:at + 46 + n] == b"word/document.xml":
+            return True
+        at = nxt
+    return False
+
+
+def docx_problem(path, data=None):
+    """Why the platform would refuse this file as the Word copy of a CV ('' when it looks fine): a complete .docx up to 2 MB."""
+    if not path.lower().endswith(".docx"):
+        return "the Word CV is not a .docx file"
+    if os.path.getsize(path) > MAX_DOCX_BYTES:
+        return f"the Word CV is over 2 MB ({os.path.getsize(path)} bytes)"
+    if data is None:
+        with open(path, "rb") as f:
+            data = f.read()
+    return "" if docx_complete(data) else "the Word CV is not a complete .docx"
 
 
 def encode_report(report):
@@ -250,6 +289,22 @@ class Link:
                 raise ValueError("the ATS report's overall score is not the CV's ATS Hound score")
             headers["X-ATS-Report"] = encode_report(report)
         return self._call("PUT", "/api/agent/cv", data=data, headers=headers, timeout=120)
+
+    def put_cv_docx(self, cv_id, path, candidate_id, email, sha256):
+        """Attach the Word copy (tailor.py's .docx, same stem as the PDF) to the CV version `cv_id` this agent uploaded.
+        The cloud apply sends it to forms in place of the PDF. ValueError, and no call, when the file is not one the
+        platform takes or no longer has this SHA-256. The same file again answers "duplicate"."""
+        with open(path, "rb") as f:
+            data = f.read()
+        problem = docx_problem(path, data)
+        if problem:
+            raise ValueError(problem)
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise ValueError("the Word CV changed after it was checked (SHA-256 differs)")
+        headers = {"Content-Type": DOCX_TYPE, "X-Candidate-Id": candidate_id, "X-Candidate-Email": email,
+                   "X-Content-SHA256": sha256, "X-Filename": urllib.parse.quote(os.path.basename(path), safe="")}
+        return self._call("POST", "/api/agent/cv/" + urllib.parse.quote(cv_id, safe="") + "/docx", data=data,
+                          headers=headers, timeout=120)
 
 
 def context(lk, candidate_id, email):

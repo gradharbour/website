@@ -206,6 +206,55 @@ assert.deepEqual({ ...sql.prepare('SELECT ats_kind AS kind, ats_detail_json AS d
 assert.equal((await upload(hex(20), {}, 200)).state, 'duplicate');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM application_cv_versions WHERE candidate_id = 'alice'").get().n, 1);
 
+// The Word copy of a tailored CV (founder rule: forms get the .docx): only for a CV version this agent uploaded for this
+// person, under the tailor lease; a real .docx (a zip holding word/document.xml) of up to 2 MB, with its SHA-256; stored
+// apart from the PDF. The same file again is a duplicate; a different one is refused.
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+function zip(names) {
+  const local = [], central = [];
+  let offset = 0;
+  for (const name of names) {
+    const file = Buffer.from(name), body = Buffer.from('<w:document/>');
+    const head = Buffer.alloc(30); head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4);
+    head.writeUInt32LE(body.length, 18); head.writeUInt32LE(body.length, 22); head.writeUInt16LE(file.length, 26);
+    const entry = Buffer.alloc(46); entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(20, 4); entry.writeUInt16LE(20, 6);
+    entry.writeUInt32LE(body.length, 20); entry.writeUInt32LE(body.length, 24); entry.writeUInt16LE(file.length, 28); entry.writeUInt32LE(offset, 42);
+    local.push(head, file, body); central.push(entry, file);
+    offset += head.length + file.length + body.length;
+  }
+  const dir = Buffer.concat(central);
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(names.length, 8); end.writeUInt16LE(names.length, 10);
+  end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, dir, end]);
+}
+const docx = zip(['[Content_Types].xml', 'word/document.xml']);
+const docxSha = createHash('sha256').update(docx).digest('hex');
+const docxHeaders = (extra = {}) => ({ 'content-type': DOCX_TYPE, 'x-candidate-id': 'alice', 'x-candidate-email': 'alice@example.com',
+  'x-content-sha256': docxSha, 'x-filename': 'alice-cv.docx', ...extra });
+const word = (id, extra, status, body = docx, key = key1) => agent(`/api/agent/cv/${id}/docx`, { method: 'POST', headers: docxHeaders(extra), body, key }, status);
+await word(cv.id, { 'content-type': 'application/pdf' }, 415);
+await word(cv.id, {}, 422, pdf);
+const noDocument = zip(['[Content_Types].xml', 'word/styles.xml']);
+await word(cv.id, { 'x-content-sha256': createHash('sha256').update(noDocument).digest('hex') }, 422, noDocument);
+await word(cv.id, { 'x-content-sha256': 'a'.repeat(64) }, 422);
+await word(cv.id, { 'x-content-sha256': '' }, 422);
+await word(cv.id, { 'x-candidate-email': 'bob@example.com' }, 404);
+await word('no-such-version', {}, 404);
+await word(cv.id, {}, 409, docx, key2); // the tailor lease is desk-1's
+const big = Buffer.concat([docx, Buffer.alloc(2 * 1024 * 1024)]);
+await word(cv.id, { 'x-content-sha256': createHash('sha256').update(big).digest('hex') }, 413, big);
+assert.equal(sql.prepare('SELECT docx_key AS k FROM application_cv_versions WHERE id = ?').get(cv.id).k, null, 'nothing stored on a refusal');
+const attached = await word(cv.id, {}, 201);
+assert.deepEqual(attached, { state: 'created', id: cv.id, sha256: docxSha, filename: 'alice-cv.docx' });
+assert.deepEqual({ ...sql.prepare('SELECT docx_key AS k, docx_filename AS f, docx_sha256 AS s, docx_bytes AS b FROM application_cv_versions WHERE id = ?').get(cv.id) },
+  { k: 'candidate-cv-docx/' + cv.id, f: 'alice-cv.docx', s: docxSha, b: docx.length });
+assert.deepEqual(files.get('candidate-cv-docx/' + cv.id), new Uint8Array(docx), 'the Word file is stored apart from the PDF');
+assert.deepEqual(files.get('candidate-cvs/' + cv.id), new Uint8Array(pdf), 'the PDF is untouched');
+assert.equal((await word(cv.id, {}, 200)).state, 'duplicate', 'the same file again is a duplicate');
+const other = zip(['word/document.xml', 'word/styles.xml']);
+await word(cv.id, { 'x-content-sha256': createHash('sha256').update(other).digest('hex') }, 409, other);
+assert.equal(sql.prepare('SELECT docx_sha256 AS s FROM application_cv_versions WHERE id = ?').get(cv.id).s, docxSha);
+
 // Applications: only after the person approves the job with that exact CV; one per job.
 await lease({ ...A, stage: 'apply' });
 const application = (key, extra = {}) => ({ key, kind: 'application', ...A, url, cvSha256: sha, ...extra });
@@ -217,6 +266,12 @@ assert.equal(applied.state, 'created', JSON.stringify(applied));
 const [twice] = await sync([application(hex(33), { url: url + '/?utm_campaign=x' })]);
 assert.deepEqual([twice.state, twice.id], ['duplicate', applied.id]);
 assert.equal(sql.prepare('SELECT cv_version_id AS cv FROM applications WHERE id = ?').get(applied.id).cv, cv.id);
+// Once the application is recorded the CV is locked: no Word copy is attached after it (the same one is still a duplicate).
+assert.equal((await word(cv.id, {}, 200)).state, 'duplicate');
+sql.prepare('UPDATE application_cv_versions SET docx_key = NULL, docx_filename = NULL, docx_sha256 = NULL, docx_bytes = NULL WHERE id = ?').run(cv.id);
+assert.match((await word(cv.id, {}, 409)).error, /locked/);
+sql.prepare('UPDATE application_cv_versions SET docx_key = ?, docx_filename = ?, docx_sha256 = ?, docx_bytes = ? WHERE id = ?')
+  .run('candidate-cv-docx/' + cv.id, 'alice-cv.docx', docxSha, docx.length, cv.id);
 // A new CV after approval sends the job back for approval; the old approval no longer counts.
 const job11 = 'https://boards.example.com/embed?gh_jid=11';
 const cvA = await upload(hex(21), { 'x-job-url': job11 }, 201);

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 const bundle = new URL('../dist/server/index.js', import.meta.url);
 const probe = new URL('../dist/server/browser-probe.mjs', import.meta.url);
 await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
-  'export const __probe = { provider: applydeskBrowserProvider, cloudflare: applydeskCloudflareBrowser };\nexport default createWorker('));
+  'export const __probe = { provider: applydeskBrowserProvider, cloudflare: applydeskCloudflareBrowser, cvFile: cvFileKey };\nexport default createWorker('));
 const { __probe } = await import(probe.href);
 await rm(probe);
 
@@ -33,6 +33,10 @@ assert.equal(calls[0].method, 'POST');
 assert.equal(calls[0].url, 'https://fake.host/v1/devtools/browser?keep_alive=1200000', 'keep-alive is the 20-minute maximum');
 assert.equal(calls[1].url, 'https://fake.host/v1/devtools/browser/sess-1');
 assert.equal(calls[1].upgrade, 'websocket');
+// The file store key of the CV the cloud attaches: the Word copy when the cloud input names it (applydeskCloudInput), else the PDF.
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+assert.equal(__probe.cvFile({ id: 'v-1', filename: 'a.pdf' }), 'candidate-cvs/v-1');
+assert.equal(__probe.cvFile({ id: 'v-1', filename: 'a.docx', contentType: DOCX_TYPE }), 'candidate-cv-docx/v-1');
 const limited = __probe.cloudflare({ BROWSER: { fetch: async () => new Response('limit', { status: 429 }) } });
 await assert.rejects(limited.open({ url: 'https://jobs.example.com/apply' }), /limit is reached/);
 
@@ -130,10 +134,12 @@ const connect = () => new Promise((resolve, reject) => {
   socket.addEventListener('open', () => resolve(socket), { once: true });
   socket.addEventListener('error', () => reject(new Error('no connection')), { once: true });
 });
+const DOCX = Buffer.from('PK\x03\x04 synthetic Word CV word/document.xml');
 const mapped = [];
 const local = __probe.provider({ acquire: async () => 'local', connect,
   // Offline stand-in for the Greenhouse board: the provider says where it wants to go, the check sends it to a local page.
-  mapUrl: (url) => { mapped.push(url); return origin + '/gh-form'; } }, async (cv) => (cv.id === 'v-1' ? new Uint8Array(PDF) : null));
+  mapUrl: (url) => { mapped.push(url); return origin + '/gh-form'; } },
+  async (cv) => (cv.id === 'v-1' ? new Uint8Array(PDF) : cv.id === 'v-2' ? new Uint8Array(DOCX) : null));
 let searchBox = null;
 // Reads one value from the tab with its own short connection (the check's view; the provider has no such method).
 const peek = async (sessionId, expression) => {
@@ -177,9 +183,17 @@ try {
     assert.match(posted, /name="mail_code"\r\n\r\n\r\n/, 'a code box is never typed into, even when its label says email');
     assert.match(posted, /name="cover"; filename=""/, 'the CV never goes into a cover letter box');
     assert.match(posted, /filename="Alex_Tester_CV\.pdf"[\s\S]*%PDF-1\.4/, 'the tailored CV went with the form');
+    assert.match(posted, /filename="Alex_Tester_CV\.pdf"\r\nContent-Type: application\/pdf\r\n/, 'a PDF goes as a PDF');
     assert.deepEqual([...screenshot.subarray(0, 3)], [0xff, 0xd8, 0xff], 'the confirmation screenshot is a JPEG (round ' + round + ')');
     assert.match((await local.look(sessionId)).text, /Thank you for applying/);
   }
+  // The Word CV (founder rule: forms get the .docx) goes with its own name and type.
+  posted = null;
+  const word = await local.open({ url: origin + '/form' });
+  assert.equal((await local.fill(word.sessionId, { ...input, cv: { id: 'v-2', filename: 'Alex_Tester_CV.docx', contentType: DOCX_TYPE } })).cv, true);
+  await local.submit(word.sessionId);
+  assert.match(posted, /filename="Alex_Tester_CV\.docx"\r\nContent-Type: application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document\r\n\r\nPK/,
+    'the Word CV went with the form as a Word file');
   assert.ok((await local.look((await local.open({ url: origin + '/captcha' })).sessionId)).flags.includes('captcha'), 'a CAPTCHA is reported');
   assert.ok((await local.look((await local.open({ url: origin + '/captcha-checkbox' })).sessionId)).flags.includes('captcha'), 'a visible reCAPTCHA checkbox is reported');
   assert.ok((await local.look((await local.open({ url: origin + '/captcha-text' })).sessionId)).flags.includes('captcha'), 'a visible "verify you are human" is reported');

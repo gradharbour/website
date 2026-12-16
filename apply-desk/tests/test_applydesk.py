@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import threading
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
@@ -159,6 +160,8 @@ class Fake:
                 return 200, {"schema": link.SCHEMA, "results": results}
             if method == "PUT" and path == "/api/agent/cv":
                 return self.cv(headers, raw)
+            if method == "POST" and re.fullmatch(r"/api/agent/cv/[^/]+/docx", path):
+                return self.docx(unquote(path.split("/")[4]), headers, raw)
             raise Reject(404, "This agent route was not found.")
         except Reject as e:
             return e.status, {"error": str(e)}
@@ -322,6 +325,24 @@ class Fake:
             match.update(decision="pending", decidedAt=None)
         self.ledger[key] = (p["candidateId"], "cv", vid)
         return 201, {"state": "created", "id": vid, "sha256": sha, "atsScore": int(score)}
+
+    def docx(self, vid, headers, raw):
+        """agents.mjs agentCvDocx + cvs.mjs saveTailoredCvDocx: the Word copy of a CV version this agent uploaded."""
+        p = self.person(headers.get("X-Candidate-Id"), headers.get("X-Candidate-Email"))
+        self.allowed(p, "cv")
+        if (p["candidateId"], "tailor") not in self.leases:
+            raise Reject(409, "Take the tailor lease for this person first.")
+        if not any(v == (p["candidateId"], "cv", vid) for v in self.ledger.values()):
+            raise Reject(404, "This CV was not found among the ones this agent uploaded for this person.")
+        sha = headers.get("X-Content-SHA256")
+        if headers.get("Content-Type") != link.DOCX_TYPE or not link.docx_complete(raw) or hashlib.sha256(raw).hexdigest() != sha:
+            raise Reject(422, "Bad Word CV upload.")
+        self.words = getattr(self, "words", {})
+        if self.words.get(vid, (sha,))[0] != sha:
+            raise Reject(409, "This CV already has a different Word copy. Upload a new tailored CV instead.")
+        state = "duplicate" if vid in self.words else "created"
+        self.words[vid] = (sha, unquote(headers.get("X-Filename")))
+        return (201 if state == "created" else 200), {"state": state, "id": vid, "sha256": sha, "filename": self.words[vid][1]}
 
 
 @pytest.fixture
@@ -1338,3 +1359,84 @@ def test_sync_guards_a_cloud_folder_before_sending(tmp_path, server):
     open(os.path.join(base, "t1", ".candidate"), "w").write("cand-1\n")
     run, out = run_sync(server, base)
     assert run["errors"] == [] and server.writes()
+
+
+# ---- the Word CV (founder rule, 15 Dec 2026: application forms get the tailored .docx, not the PDF)
+def word_file(names=("[Content_Types].xml", "word/document.xml")):
+    import io
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for n in names:
+            z.writestr(n, "<w:document/>")
+    return buf.getvalue()
+
+
+def with_word(base, r, data=None):
+    """Put the Word copy tailor.py writes (same stem as the PDF) next to the row's PDF."""
+    path = os.path.join(base, "t1", r["cv_file"][:-4] + ".docx")
+    open(path, "wb").write(word_file() if data is None else data)
+    return path
+
+
+def test_docx_check_matches_the_platform():
+    assert link.docx_complete(word_file())
+    assert not link.docx_complete(word_file(("[Content_Types].xml", "word/styles.xml")))
+    assert not link.docx_complete(PDF) and not link.docx_complete(b"PK\x03\x04")
+
+
+def test_sync_sends_the_word_cv_after_its_pdf_once(tmp_path, server):
+    base = str(tmp_path)
+    r = marked(tailored(base, "https://ex.test/jobs/w1"), "match")
+    path = with_word(base, r)
+    make_client(base, rows=[r])
+    server.add_match(r["url"])
+    run, out = run_sync(server, base)
+    writes = [(m, p) for m, p, _ in server.writes() if "/api/agent/cv" in p]
+    vid = server.matches[0]["reviewCvId"]
+    assert writes == [("PUT", "/api/agent/cv"), ("POST", f"/api/agent/cv/{vid}/docx")], "the PDF first, then its Word copy"
+    assert [(x["kind"], x["state"]) for x in run["results"]] == [("cv", "created"), ("docx", "created")]
+    sha = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    assert server.words[vid] == (sha, "Test_Person_CV_Example.docx")
+    headers = [h for m, p, _, h in server.calls if p.endswith("/docx")][0]
+    assert headers["content-type"] == link.DOCX_TYPE and headers["x-content-sha256"] == sha
+    assert set(sync.marks(status_by_url(base)[r["url"]])) == {"match", "cv", "docx"}
+    run2, _ = run_sync(server, base)
+    assert run2["results"] == [] and len([c for c in server.calls if c[1].endswith("/docx")]) == 1, "never sent twice"
+
+
+def test_a_word_cv_for_a_pdf_already_on_the_platform_uses_its_id(tmp_path, server):
+    base = str(tmp_path)
+    r = marked(tailored(base, "https://ex.test/jobs/w2"), "match", "cv")
+    with_word(base, r)
+    make_client(base, rows=[r])
+    m = server.add_match(r["url"], sha=r["cv_sha256"])
+    server.ledger["e" * 32] = ("cand-1", "cv", m["reviewCvId"])  # the PDF went up in an earlier run
+    run, _ = run_sync(server, base)
+    assert [(x["kind"], x["state"]) for x in run["results"]] == [("docx", "created")]
+    assert [p for m_, p, _ in server.writes() if "/api/agent/cv" in p] == [f"/api/agent/cv/{m['reviewCvId']}/docx"]
+
+
+def test_a_bad_or_missing_word_cv_holds_back_only_itself(tmp_path, server):
+    base = str(tmp_path)
+    bad = marked(tailored(base, "https://ex.test/jobs/w3"), "match")
+    with_word(base, bad, b"not a word file")
+    none = marked(tailored(base, "https://ex.test/jobs/w4"), "match")
+    make_client(base, rows=[bad, none])
+    server.add_match(bad["url"])
+    server.add_match(none["url"])
+    run, out = run_sync(server, base)
+    assert [(x["kind"], x["state"]) for x in run["results"]] == [("cv", "created"), ("cv", "created")]
+    assert not [c for c in server.calls if c[1].endswith("/docx")]
+    reasons = {s["job_id"]: s["reason"] for s in run["skips"] if s["kind"] == "docx"}
+    assert reasons == {bad["job_id"]: "the Word CV is not a complete .docx"}
+    assert sync.marks(status_by_url(base)[bad["url"]]).keys() == {"match", "cv"}
+
+
+def test_no_word_cv_once_the_application_is_recorded(tmp_path, server):
+    base = str(tmp_path)
+    r = marked(tailored(base, "https://ex.test/jobs/w5"), "match", "cv")
+    with_word(base, r)
+    make_client(base, rows=[r])
+    server.add_match(r["url"], "approved", r["cv_sha256"], applied=True)
+    run, _ = run_sync(server, base)
+    assert run["results"] == [] and not [c for c in server.calls if c[1].endswith("/docx")]

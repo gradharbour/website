@@ -150,6 +150,7 @@ async function serviceRemoveFiles(env) {
   for (const {file_id} of files) {
     try {
       await env.BUCKET.delete(cvKey(file_id));
+      await env.BUCKET.delete(cvDocxKey(file_id));
       await run(stmt(db,'DELETE FROM service_file_deletions WHERE file_id=?',file_id));
     } catch { /* The outstanding object stays in the deletion ledger. */ }
   }

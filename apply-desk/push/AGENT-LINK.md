@@ -91,6 +91,13 @@ platform's limits before it sends it; lengths count as the platform counts them 
   `missing` (the advert's skill keywords the CV lacks: technical first, then abilities, the most used in the advert
   first, no repeats ignoring case, each up to 80 characters, at most 20). The client sees the score and the missing
   keywords; the breakdown is for the team.
+- **Word CV** (`POST /api/agent/cv/<cv id>/docx`): founder rule (15 Dec 2026), application forms get the tailored
+  Word CV, not the PDF. Right after a CV's PDF goes up (or for a PDF the platform already holds), sync sends the
+  `.docx` that `tailor.py build` wrote next to it (same stem) to that CV version, with its SHA-256. It must be a
+  complete .docx of up to 2 MB. status.csv `synced` gets `docx=<key>` (keyed on both files' SHA-256), so the same
+  pair is never sent again; a new PDF or a new .docx goes again. Nothing goes for a job whose application is
+  recorded or that the platform closed. A Word file the platform would refuse is held back (the PDF still goes);
+  with no .docx the cloud apply uses the PDF.
 - **Application**: the approved CV's SHA-256, the day it went in (Dublin time), the confirmation, an https evidence
   link, the follow-up day and `coverLetter` (true when a cover letter went with it; the team only).
 - **Past application** (`kind: "application"` with `past: true`; contract data rule 9): for a job the person applied
