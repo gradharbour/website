@@ -2,7 +2,8 @@
 
   python find_jobs.py <client-id> [--days 14] [--boards greenhouse:intercom,...] [--linkedin] [--dry-run]
 
-Sources: the client's `boards` (Greenhouse / Ashby / Lever public APIs, `default` = shared list) and, with
+Sources: the client's `boards` (Greenhouse / Ashby / Lever / Workday / Workable / Personio public feeds, `default` = the
+shared list of employers hiring in Ireland, vendor/companies.py) and, with
 --linkedin, the LinkedIn public guest search (no login). Writes clients/<id>/shortlist.csv (every on-target role
 with its verdict and reasons), saves the JD text of shortlisted roles to jobs/<job_id>/jd.txt and appends them to
 status.csv as `shortlisted`. --dry-run writes shortlist.csv only.
@@ -13,7 +14,9 @@ import os
 import sys
 
 from applydesk import core, fit, sources
-from applydesk.vendor.companies import ASHBY, GREENHOUSE, LEVER
+from applydesk.vendor.companies import ASHBY, GREENHOUSE, LEVER, PERSONIO, WORKABLE, WORKDAY
+
+BOARDS = {"greenhouse": GREENHOUSE, "ashby": ASHBY, "lever": LEVER, "workday": WORKDAY, "workable": WORKABLE, "personio": PERSONIO}
 
 SHORTLIST_FIELDS = ["job_id", "company", "role", "location", "url", "source", "posted", "fit", "verdict", "reasons", "flags"]
 
@@ -22,15 +25,15 @@ def board_list(specs):
     out = []
     for spec in specs:
         if spec == "default":
-            out += [("greenhouse", s, n) for s, n in GREENHOUSE.items()] + [("ashby", s, n) for s, n in ASHBY.items()] \
-                + [("lever", s, n) for s, n in LEVER.items()]
+            out += [(kind, s, n) for kind, known in BOARDS.items() for s, n in known.items()]
             continue
         kind, _, slug = spec.partition(":")
         if kind not in sources.FETCHERS or not slug:
-            print(f"ignoring board '{spec}' (use greenhouse:slug, ashby:slug or lever:slug)", file=sys.stderr)
+            print(f"ignoring board '{spec}' (use greenhouse:slug, ashby:slug, lever:slug, workable:slug, personio:slug or "
+                  "workday:tenant.wdN/site)", file=sys.stderr)
             continue
-        known = {**GREENHOUSE, **ASHBY, **LEVER}
-        out.append((kind, slug, known.get(slug, slug.replace("-", " ").title())))
+        known = BOARDS[kind]
+        out.append((kind, slug, known.get(slug, slug.split(".")[0].split("/")[0].replace("-", " ").title())))
     return list(dict.fromkeys(out))
 
 
@@ -43,12 +46,13 @@ def run(client_id, days=14, boards=None, linkedin=False, dry_run=False, base=Non
             loc = profile["locations"][0] if profile["locations"] else "Ireland"
             fetched += list(sources.linkedin_guest(profile["targets"], loc, days))
     status = core.read_status(client_id, base)
+    declined = fit.declined_from(status)  # the team's declines with a reason: roles like them rank lower
     fresh, dups = fit.dedupe(fetched, status)
     rows, keep = [], []
     used = {r["job_id"] for r in status}
     on = core.today()
     for j in fresh:
-        ev = fit.evaluate(j, profile, on)
+        ev = fit.evaluate(j, profile, on, declined)
         if ev["verdict"] == "off_target":
             continue
         jid = core.job_id(j["url"])

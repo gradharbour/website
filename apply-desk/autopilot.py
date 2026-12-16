@@ -39,7 +39,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from applydesk import answers, core, guard as guard_mod, link
+from applydesk import answers, core, fit, guard as guard_mod, link
 from applydesk.vendor.companies import LANGS
 
 REPO = os.path.dirname(core.ROOT)   # the repo root: customer folders must never be inside it
@@ -546,6 +546,9 @@ def known_jobs(candidate_id, ctx):
             sync.set_mark(row, "close", sync.record_key(candidate_id, "close", url))
         elif m.get("decision") == "declined" or m.get("withdrawnAt"):
             row["status"] = "skipped"
+            reason = m.get("declineReason") if m.get("decision") == "declined" else None
+            if isinstance(reason, str) and reason in fit.DECLINE_REASONS:  # find_jobs.py ranks roles like it lower
+                row["notes"] = fit.DECLINED_NOTE + reason
         elif sha:
             score = m.get("reviewCvAtsScore")
             row.update(status="tailored", cv_sha256=sha, cv_version_id=str(m.get("reviewCvId") or ""),

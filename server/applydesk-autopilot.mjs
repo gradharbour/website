@@ -6,7 +6,9 @@
 //   GET /api/staff/candidates/:id/autopilot    -> { autopilot: autopilotState }
 //   PUT /api/staff/candidates/:id/autopilot    body { action: 'start' | 'pause' | 'cap', version, dailyCap? } -> { autopilot }
 //   GET|PUT /api/staff/applydesk/settings      owner, parallel (owners change them; 'ops' reads) -> { settings, version }
-//   POST /api/staff/apply-queue/:matchId/decide body { decision: 'approve' | 'decline' } -> { match, already? }
+//   POST /api/staff/apply-queue/:matchId/decide body { decision: 'approve' | 'decline', reason? } -> { match, already? }; a decline needs a reason
+//        (APPLYDESK_DECLINE_REASONS in applydesk-forms.mjs), kept on the match so the cloud run ranks similar roles lower (audit item 56)
+//   GET  /api/staff/apply-queue/results          results by source and job-site system, recent roles (RESULTS_DAYS, applydesk-forms.mjs)
 //   GET  /api/staff/apply-queue?state=          -> { items: [{ matchId, candidateId, customer, company, role, state, reason, route, note, cvId, waitedHours, takenBy }], counts }
 //   POST /api/staff/apply-queue/:matchId/take    a take lasts 2 hours; one holder at a time -> { item }
 //   POST /api/staff/apply-queue/:matchId/release the holder (or an owner) gives it back -> { item }
@@ -240,6 +242,7 @@ async function applydeskTeamDecide(request, env, user, matchId) {
   const db = env.DB;
   const data = await readJson(request, 2000);
   if (data.decision !== 'approve' && data.decision !== 'decline') fail(422, 'Choose approve or decline.');
+  if (data.decision === 'decline' && !Object.hasOwn(APPLYDESK_DECLINE_REASONS, data.reason)) fail(422, 'Say why: ' + Object.keys(APPLYDESK_DECLINE_REASONS).join(', ') + '.');
   const row = await stmt(db, `SELECT m.candidate_id AS candidateId, m.review_cv_id AS reviewCvId, q.reason
     FROM matches m JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?`, matchId).first();
   if (!row) fail(404, 'This role is not in the Apply queue.');
@@ -248,6 +251,8 @@ async function applydeskTeamDecide(request, env, user, matchId) {
   if (approve && !row.reviewCvId) fail(409, 'This role has no tailored CV to review yet.');
   const { match, won } = await applyMatchDecision(db, row.candidateId, matchId, approve ? 'approved' : 'declined', approve ? row.reviewCvId : '', user.email,
     (at) => auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true));
+  // The reason stays with the match for the team and the cloud run only; the customer's pages never show it.
+  if (won && !approve) await run(stmt(db, "UPDATE matches SET decline_reason = ? WHERE id = ? AND decision = 'declined' AND decline_reason IS NULL", data.reason, matchId));
   return won ? json({ match }) : json({ match, already: true });
 }
 
@@ -613,7 +618,7 @@ async function applydeskNotifyNeedsPerson(db, env, row, entry) {
   const at = now();
   const actor = applydeskSystem();
   const task = { id: taskId, title: ('Apply Desk: ' + info.company + ' needs a person (' + (row.reason || 'other') + ')').slice(0, 160), status: 'todo', assignee: owner };
-  const notes = `${info.customer} needs a person for the ${info.role} role at ${info.company}.\nWhy: ${APPLYDESK_REASON_TEXT[row.reason] || row.reason}.\nOpen it in the Apply queue: ${applydeskQueueLink(env, row.match_id)}`;
+  const notes = `${info.customer} needs a person for the ${info.role} role at ${info.company}.\nWhy: ${APPLYDESK_REASON_TEXT[row.reason] || row.reason}.${row.note ? '\nNote: ' + row.note : ''}\nOpen it in the Apply queue: ${applydeskQueueLink(env, row.match_id)}`;
   await batch(db, [
     stmt(db, `INSERT INTO staff_tasks (id, project_id, title, notes, status, priority, assignee_email, due_on, contact_email, enquiry_id,
       checklist, position, created_by, created_at, updated_at, done_at) VALUES (?1, NULL, ?2, ?3, 'todo', 'high', ?4, ?5, NULL, NULL, '[]', ?6, 'applydesk', ?7, ?7, NULL)`,
@@ -816,6 +821,10 @@ async function applydeskAutopilotRoute(request, env, url, user) {
   if (url.pathname === '/api/staff/apply-queue') {
     if (request.method !== 'GET') fail(405, 'Use GET to read the Apply queue.');
     return json(await applydeskQueueList(env.DB, url.searchParams.get('state')));
+  }
+  if (url.pathname === '/api/staff/apply-queue/results') {
+    if (request.method !== 'GET') fail(405, 'Use GET to read the results.');
+    return applydeskResults(env, user);
   }
   const packView = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)\/pack$/);
   if (packView) {

@@ -9,6 +9,9 @@ import { canCloseBlocked, needsHands, cloudLive, cloudControls, showLiveView } f
 const STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
 const REASONS = { captcha: 'A CAPTCHA', 'sign-in': 'Log-in', account: 'Account', code: 'Log-in code', unreadable: 'Page unreadable' };
+// Why the team declined a role (the server's APPLYDESK_DECLINE_REASONS): kept on the match, so the cloud run ranks similar roles lower.
+const DECLINE_REASONS = { level: 'Wrong level', field: 'Wrong kind of role', location: 'Wrong place', employer: 'Not this employer',
+  pay: 'Pay too low', permission: 'Right-to-work wording', language: 'Needs another language', other: 'Other' };
 const CLOUD_STATES = { opening: 'Opening the page', running: 'Filling the form', paused: 'Waiting for a person', manual: 'Apply by hand in the live view', review: 'Ready to submit',
   submitting: 'Submitting', done: 'Submitted', closed: 'Closed', failed: 'Did not finish' };
 const BASE = '/api/staff/apply-queue';
@@ -90,11 +93,15 @@ function rowActions(item, row) {
     return bar;
   }
   if (item.state === 'ready-to-decide') {
-    for (const [label, decision] of [['Approve', 'approve'], ['Decline', 'decline']]) {
-      bar.append(el('button', { type: 'button', class: 'button ' + (decision === 'approve' ? 'primary' : 'secondary') + ' compact', text: label, onclick: async () => {
-        if (await act(item, 'decide', { decision }, 'Role ' + (decision === 'approve' ? 'approved' : 'declined') + '.')) await reload();
-      } }));
-    }
+    bar.append(el('button', { type: 'button', class: 'button primary compact', text: 'Approve', onclick: async () => {
+      if (await act(item, 'decide', { decision: 'approve' }, 'Role approved.')) await reload();
+    } }), el('button', { type: 'button', class: 'button secondary compact', text: 'Decline', onclick: () => {
+      const reason = el('select', { name: 'declineReason' }, el('option', { value: '', text: 'Choose a reason' }),
+        Object.entries(DECLINE_REASONS).map(([id, text]) => el('option', { value: id, text })));
+      openForm(row, 'decline', 'Decline', [labelled('Why decline this role', reason)], 'Decline role', () => (reason.value
+        ? async () => { if (await act(item, 'decide', { decision: 'decline', reason: reason.value }, 'Role declined.')) await reload(); }
+        : 'Say why you decline this role.'));
+    } }));
     return bar;
   }
   if (item.state === 'closed') return null;
@@ -197,6 +204,33 @@ function rowFor(item) {
   return row;
 }
 
+// Results by source and by job-site system: read when the person opens the section, never on page load.
+const COLUMNS = [['found', 'Found'], ['approved', 'Approved'], ['declined', 'Declined'], ['applied', 'Applied'], ['interviews', 'Interviews'], ['offers', 'Offers']];
+function resultsTable(caption, first, groups) {
+  return el('table', { class: 'gh-founder-table aq-results-table' }, el('caption', { text: caption }),
+    el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: first }), COLUMNS.map(([, label]) => el('th', { scope: 'col', text: label })))),
+    el('tbody', {}, groups.length ? groups.map((g) => el('tr', {}, el('th', { scope: 'row', text: g.name }), COLUMNS.map(([key]) => el('td', { text: String(g[key] ?? 0) }))))
+      : el('tr', {}, el('td', { colspan: String(COLUMNS.length + 1), text: 'No roles yet.' }))));
+}
+function resultsPanel() {
+  const body = el('div', { class: 'aq-results-body' }, el('p', { class: 'cd-ws-sub', text: 'Opening…' }));
+  const panel = el('details', { class: 'aq-results' }, el('summary', { text: 'Results by source' }), body);
+  panel.addEventListener('toggle', async () => {
+    if (!panel.open) return;
+    try {
+      const data = await api(BASE + '/results');
+      const declines = data.declineReasons.length ? data.declineReasons.map((r) => r.label + ' ' + r.count).join(' · ') : 'None yet.';
+      body.replaceChildren(el('p', { class: 'cd-ws-sub', text: 'Roles found since ' + data.since + '.' }),
+        el('div', { class: 'aq-results-scroll' }, resultsTable('By source', 'Source', data.bySource)),
+        el('div', { class: 'aq-results-scroll' }, resultsTable('By job-site system', 'System', data.bySystem)),
+        el('p', { class: 'cd-ws-sub', text: 'Why the team declined: ' + declines }));
+    } catch (error) {
+      body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message }));
+    }
+  });
+  return panel;
+}
+
 async function holdPacks() {
   await Promise.all(items.filter((item) => item.takenBy === me.email && !item.blocked && !packs.has(item.matchId) && ['ready-to-apply', 'needs-person'].includes(item.state))
     .map(async (item) => { try { packs.set(item.matchId, (await api(path(item, 'pack'))).pack); } catch { /* the row just has no portal link */ } }));
@@ -283,7 +317,7 @@ whenStaffReady((session) => {
   me = { email: session.email, owner: session.role === 'owner' };
   host = el('div', { class: 'aq-host' });
   root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles the Apply Desk hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
-    el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: () => reload().catch((error) => say(status, error.message, true)) }), host);
+    el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: () => reload().catch((error) => say(status, error.message, true)) }), host, resultsPanel());
   api(BASE).then((data) => { items = data.items; counts = data.counts; fromLink(); return Promise.all([holdPacks(), holdClouds()]); }).then(() => { paint(); host.querySelector('.is-focus')?.scrollIntoView({ block: 'center' }); })
     .catch((error) => { host.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message })); });
   window.addEventListener('hashchange', () => { if (location.hash.startsWith('#apply-queue')) { fromLink(); paint(); holdClouds().then(paint).catch(() => {}); } });

@@ -407,6 +407,8 @@ def plan(client_id, profile, rows, ctx, base=None, delivered=None, emails=None):
                 if kind == "match":  # the person reads notes: Apply Desk's fit and flags go in `fit`, for the team
                     rec.update(company=js_cut(r["company"], 160), role=js_cut(r["role"], 160),
                                location=js_cut(r["location"] or "Not stated", 160), fit=fit_record(r))
+                    if r["source"]:  # where the job was found (Greenhouse, Workday ...): the team's results by source
+                        rec["source"] = js_cut(r["source"], 40)
                     if r["needs_person"] in NEEDS_PERSON:  # why an agent cannot finish applying; never `route`: the website
                         rec["needsPerson"] = r["needs_person"]  # decides the job-board route from the link's host
                 elif kind == "application" and past:

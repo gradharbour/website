@@ -77,7 +77,7 @@ async function cloudWho(db, matchId) {
 // The phone alert: a staff email to the person who took the role (else the owner) and a WhatsApp message to the owner's own number.
 // kind 'needs' (reason) or 'ready'. The text names the customer, the employer and the reason; never a code, a password or a CV.
 // WhatsApp carries no link in "Ready to submit"; the email does. Failed sends are logged (name only) and never undo the session.
-async function applydeskCloudAlert(env, db, row, kind, reason, at) {
+async function applydeskCloudAlert(env, db, row, kind, reason, at, detail = null) {
   const who = await cloudWho(db, row.match_id);
   if (!who) return;
   const link = applydeskQueueLink(env, row.match_id);
@@ -87,7 +87,7 @@ async function applydeskCloudAlert(env, db, row, kind, reason, at) {
   const ownerEmail = await applydeskNotifyOwner(db, env);
   const to = queue && holds(queue) ? queue.taken_by : ownerEmail;
   try {
-    await applydeskTeamMail(env, to, text.split(' Open:')[0], kind === 'ready' ? text + '\nCheck the filled page in the live view, then tap Approve and submit.\nOpen: ' + link : text, 'applydesk-cloud:' + row.id + ':' + kind + ':' + at);
+    await applydeskTeamMail(env, to, text.split(' Open:')[0], kind === 'ready' ? text + '\nCheck the filled page in the live view, then tap Approve and submit.\nOpen: ' + link : text + (detail ? '\n' + detail : ''), 'applydesk-cloud:' + row.id + ':' + kind + ':' + at);
   } catch (error) { console.error('Apply Desk cloud email failed:', error?.name || 'Error'); }
   const number = (await applydeskSettings(db)).ownerWhatsapp;
   if (!number || !waConnected(env)) return;
@@ -100,16 +100,17 @@ async function applydeskCloudAlert(env, db, row, kind, reason, at) {
   } catch (error) { console.error('Apply Desk cloud WhatsApp failed:', error?.name || 'Error'); }
 }
 
-// The session found a human check: pause it, put the role in Needs a person with the reason, alert.
-async function applydeskCloudPause(env, db, row, from, reason, at) {
+// The session found a human check: pause it, put the role in Needs a person with the reason, alert. note: what the person must do
+// (the form questions no saved answer covers), kept on the queue row and in the staff task.
+async function applydeskCloudPause(env, db, row, from, reason, at, note = null) {
   if (!await cloudSet(db, row.id, from, 'paused', at, { reason })) return;
   const queue = await stmt(db, 'SELECT state FROM applydesk_queue WHERE match_id = ?', row.match_id).first();
   const safe = reason === 'manual' ? 'unreadable' : reason;
   if (reason !== 'manual' && queue?.state === 'ready-to-apply') {
-    try { await applydeskMove(db, env, applydeskSystem(), row.match_id, 'needs-person', { reason: safe, note: 'The cloud session paused for a person.' }); }
+    try { await applydeskMove(db, env, applydeskSystem(), row.match_id, 'needs-person', { reason: safe, note: note || 'The cloud session paused for a person.' }); }
     catch (error) { console.error('Apply Desk cloud move failed:', error?.name || 'Error'); }
   }
-  await applydeskCloudAlert(env, db, row, 'needs', reason, at);
+  await applydeskCloudAlert(env, db, row, 'needs', reason, at, note);
 }
 
 // The ordinary fields from the details checklist (the same ones as the apply pack) and the tailored CV. Never a password or a code.
@@ -143,7 +144,8 @@ async function applydeskCloudInput(db, row) {
     ? { id: version.id, filename: version.docxFilename, sha256: version.docxSha256, contentType: DOCX_TYPE }
     : { id: version.id, filename: version.filename, sha256: version.sha256 };
   // The cover letter the cloud run wrote for this CV (audit item 42): the browser puts it in an empty cover letter box, nowhere else.
-  return { fields, cv, coverLetter: version?.coverLetter || null };
+  // bank: the customer's saved answers in the words forms use, for dropdowns, radio buttons and check boxes (applydesk-forms.mjs).
+  return { fields, cv, coverLetter: version?.coverLetter || null, bank: applydeskFormBank(profile) };
 }
 
 // Browser minutes used today (Dublin day): each session from its start to its close, or to now while it is still open.
@@ -173,12 +175,22 @@ async function applydeskCloudDrive(env, db, browser, row, from, first = false) {
     return;
   }
   let reason = stop(await browser.look(sessionId));
+  let note = null;
   if (!reason) {
-    await browser.fill(sessionId, await applydeskCloudInput(db, row));
+    const filled = await browser.fill(sessionId, await applydeskCloudInput(db, row));
+    // What went into each field is kept for the audit trail (never a secret field). A failed save never stops the session.
+    try { await applydeskFormSave(db, row, filled?.typed); } catch (error) { console.error('Apply Desk form entries not saved:', error?.name || 'Error'); }
     const page = await browser.look(sessionId);
-    reason = stop(page) || (page?.atReview === true ? null : 'unreadable');
+    reason = stop(page);
+    // A required question no saved answer covers is never guessed (audit item 45): the role waits for a person, who answers it
+    // in the live view (or asks the customer) and taps Done, continue.
+    const unanswered = Array.isArray(filled?.unanswered) ? filled.unanswered.filter((q) => typeof q === 'string' && q.trim()).slice(0, 10) : [];
+    if (!reason && unanswered.length) {
+      reason = 'unreadable';
+      note = ('Answer in the live view (no saved answer, so nothing was guessed): ' + unanswered.map((q) => q.trim().slice(0, 120)).join('; ')).slice(0, 500);
+    } else if (!reason && page?.atReview !== true) reason = 'unreadable';
   }
-  if (reason) return applydeskCloudPause(env, db, row, from, reason, now());
+  if (reason) return applydeskCloudPause(env, db, row, from, reason, now(), note);
   const readyAt = now();
   if (await cloudSet(db, row.id, from, 'review', readyAt)) await applydeskCloudAlert(env, db, row, 'ready', null, readyAt);
 }

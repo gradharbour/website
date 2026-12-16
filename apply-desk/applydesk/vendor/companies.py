@@ -34,6 +34,25 @@ ASHBY = {
     "linear": "Linear", "deel": "Deel", "openai": "OpenAI", "cohere": "Cohere",
 }
 LEVER = {"palantir": "Palantir", "spotify": "Spotify", "mistral": "Mistral AI"}
+# Employers' own public careers feeds, checked 16 Dec 2026 to list roles in Ireland (sources.py: robots.txt is checked
+# before every read). Workday: "<tenant>.<wdN>/<site>" from the careers address <tenant>.<wdN>.myworkdayjobs.com/<site>.
+WORKDAY = {
+    "workday.wd5/Workday": "Workday", "mastercard.wd1/CorporateCareers": "Mastercard",
+    "salesforce.wd12/External_Career_Site": "Salesforce", "pfizer.wd1/PfizerCareers": "Pfizer",
+    "intel.wd1/External": "Intel", "analogdevices.wd1/External": "Analog Devices", "statestreet.wd1/Global": "State Street",
+    "accenture.wd103/AccentureCareers": "Accenture", "abbott.wd5/abbottcareers": "Abbott",
+    "adobe.wd5/external_experienced": "Adobe", "stryker.wd1/StrykerCareers": "Stryker", "regeneron.wd1/Careers": "Regeneron",
+}
+WORKABLE = {
+    "davy": "Davy", "al-goodbody": "A&L Goodbody", "culligan-water-ireland": "Culligan Ireland", "cpm-ireland": "CPM Ireland",
+    "sky-handling-partner": "Sky Handling Partner", "winthrop-technologies": "Winthrop Technologies", "interpath-advisory": "Interpath Advisory",
+    "cel-critical-power": "CEL Critical Power", "john-paul-4": "John Paul Construction", "calor-careers": "Calor", "solance": "Solance",
+    "civic": "Civic", "treatwell": "Treatwell", "nucleo-consulting": "Nucleo Consulting",
+}
+PERSONIO = {
+    "fmi": "FMI", "output-sports": "Output Sports", "elgin-energy": "Elgin Energy", "screen-ireland": "Screen Ireland",
+    "medmark": "MedMark", "orchard-care-group": "Orchard Care Group", "spectrum-life": "Spectrum.Life",
+}
 
 IRELAND = re.compile(r"\b(dublin|ireland|irl|cork|galway|limerick|remote\s*[-(,]?\s*(ie|ireland|emea|uk ?& ?i|uki))\b", re.I)
 LANGS = ("german", "french", "spanish", "italian", "dutch", "portuguese", "nordic", "swedish", "danish",
