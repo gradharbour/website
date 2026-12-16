@@ -298,18 +298,15 @@
     return;
   }
 
-  // WhatsApp fallback, only when the founders have set a number: GRADHARBOUR_WHATSAPP_NUMBER on the host, the same
-  // number as the footer and the Contact page (from /api/site-info through public-settings.js), or whatsappNumber in
-  // funnel-config.js, which wins when it is set.
+  // WhatsApp button, only when a number is set (Operations > WhatsApp): the same number as the footer and the Contact page,
+  // from /api/site-info through public-settings.js.
   const chatTo = (address) => {
     const chat = byId('call-whatsapp');
     const role = lead.targetRole ? ' I am looking for ' + lead.targetRole + ' roles.' : '';
     chat.href = address + '?text=' + encodeURIComponent('Hi GradHarbour, I would like to book an intro call.' + role);
     chat.hidden = false;
   };
-  const whatsapp = (window.GH_FUNNEL || {}).whatsappNumber;
-  if (/^[1-9][0-9]{7,14}$/.test(whatsapp || '')) chatTo('https://wa.me/' + whatsapp);
-  else Promise.resolve(window.GH_SITE_INFO).then((info) => {
+  Promise.resolve(window.GH_SITE_INFO).then((info) => {
     if (typeof info?.whatsappUrl === 'string' && /^https:\/\/wa\.me\/[1-9]\d{7,14}$/.test(info.whatsappUrl)) chatTo(info.whatsappUrl);
   }).catch(() => {});
   fetch('/api/funnel-event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: 'book_view' }), keepalive: true }).catch(() => {});

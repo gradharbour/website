@@ -148,6 +148,8 @@ assert.equal(response.status, 200);
 assert.match(response.headers.get('content-type'), /^text\/plain/);
 const securityTxt = await response.text();
 assert.match(securityTxt, /^Contact: mailto:gradharbour@gmail\.com$/m);
+assert.match(await (await send(home + '/.well-known/security.txt', {}, { GRADHARBOUR_PUBLIC_EMAIL: 'hello@gradharbour.example' })).text(),
+  /^Contact: mailto:hello@gradharbour\.example$/m, 'the address set on the host wins');
 assert.match(securityTxt, new RegExp('^Canonical: ' + home + '/\\.well-known/security\\.txt$', 'm'));
 const expires = Date.parse(/^Expires: (.+)$/m.exec(securityTxt)[1]);
 assert.ok(expires > Date.now() + 30 * 86400000, 'security.txt expires within 30 days: renew SECURITY_TXT_EXPIRES in server/security.mjs.');

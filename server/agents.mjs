@@ -612,7 +612,7 @@ async function agentRoster(env) {
     .filter((item) => AGENT_ANY_SERVICE.includes(item.service)), autopilot: autopilot.get(person.candidateId)?.running === 1,
   dailyCap: autopilot.get(person.candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
   builtToday: builtToday.get(person.candidateId) || 0 })).filter((person) => person.services.length);
-  return json({ weekStart, parallel: settings.parallel, people: working, leases });
+  return json({ weekStart, parallel: settings.parallel, people: working, leases, knowledgeVersion: await knowledgeVersion(env) });
 }
 
 // Everything an agent needs for one person, and nothing about anyone else. matches has the approvals.json shape.
@@ -622,7 +622,8 @@ async function agentContext(request, env, candidateId) {
   // joinedOn: past applications (past: true) must be sent on or before it. services: the live paid services and their ends.
   const summary = { candidateId: person.candidateId, email: person.email, name: person.name || '', mode: person.mode || 'off', deleting: Boolean(person.deleting),
     joinedOn: person.joinedOn, services: person.services };
-  if (person.deleting) return json({ person: summary });
+  const version = await knowledgeVersion(env);
+  if (person.deleting) return json({ person: summary, knowledgeVersion: version });
   const [profile, preferences, matches, versions, applications, deliverables, linkedin, updates] = await Promise.all([
     getProfile(db, person.candidateId), getSearchPreferences(db, person.candidateId), listMatches(db, person.candidateId),
     all(stmt(db, 'SELECT id, sha256, ats_score AS atsScore FROM application_cv_versions WHERE candidate_id = ?', person.candidateId)),
@@ -632,7 +633,7 @@ async function agentContext(request, env, candidateId) {
   const cvs = new Map(versions.map((version) => [version.id, version]));
   // Each application's employer updates, newest first, so the tracking step can skip emails it already sent.
   const byApplication = Map.groupBy(updates, (update) => update.applicationId);
-  return json({ person: { ...summary, linkedin: linkedin.url }, profile: profile || null, preferences, deliverables,
+  return json({ knowledgeVersion: version, person: { ...summary, linkedin: linkedin.url }, profile: profile || null, preferences, deliverables,
     applications: applications.map((application) => ({ ...application, updates: (byApplication.get(application.id) || [])
       .map(({ category, sender, subject, receivedAt, source }) => ({ category, sender, subject, receivedAt, source })) })),
     matches: matches.map((match) => ({ ...match, reviewCvSha256: cvs.get(match.reviewCvId)?.sha256 || null, reviewCvAtsScore: cvs.get(match.reviewCvId)?.atsScore ?? null })) });
@@ -670,6 +671,7 @@ async function agentRoute(request, env, url) {
   const { pathname } = url;
   const method = request.method;
   if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env);
+  if (pathname === '/api/agent/knowledge' && method === 'GET') return agentKnowledge(env);
   const person = pathname.match(/^\/api\/agent\/people\/([^/]+)$/);
   if (person && method === 'GET') return agentContext(request, env, decodePath(person[1]));
   const baseCv = pathname.match(/^\/api\/agent\/people\/([^/]+)\/cv$/);

@@ -10,7 +10,7 @@ function legacyBookingAccounts(env) {
 // Operations roles. Owners come from GRADHARBOUR_OWNER_EMAIL (one email, or several separated by commas) and are never changed here.
 // The owner grants each teammate one role, stored in booking_access (the table is older than the admin role):
 //   admin    : the whole operations dashboard and every task, except team access, permanent deletion, engine switches,
-//              CRM settings, exports and giving or removing a customer's paid services (admins see them)
+//              CRM settings, exports, publishing library entries and giving or removing a customer's paid services (admins see them)
 //   bookings : website messages and booking enquiries, their own tasks, plus engine status
 // The role is read again on every request, so a change or removal applies to the person's next request.
 const STAFF_ROLES = ['admin', 'bookings'];
@@ -74,7 +74,8 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/automations' && method === 'GET') return 'workflow';
   if (/^\/api\/staff\/automations\/[^/]+\/(runs|test)$/.test(pathname)) return 'workflow';
   if (pathname.startsWith('/api/staff/automations') || pathname.startsWith('/api/staff/automation-keys')) return 'automations';
-  if (pathname === '/api/staff/knowledge/seed' || /^\/api\/staff\/knowledge\/[^/]+\/(publish|archive|rollback)$/.test(pathname)) return 'knowledge-publish';
+  if (['seed', 'import-templates', 'facts-ack'].some((name) => pathname === '/api/staff/knowledge/' + name)
+    || /^\/api\/staff\/knowledge\/[^/]+\/(publish|archive|rollback)$/.test(pathname)) return 'knowledge-publish';
   if (pathname === '/api/staff/knowledge' || pathname.startsWith('/api/staff/knowledge/')) return 'knowledge';
   // WhatsApp (whatsapp.mjs): everyone who answers messages works the inbox; only owners change the number and the assistant.
   if (pathname === '/api/staff/whatsapp/settings') return 'settings';

@@ -118,6 +118,27 @@ const roster = await agent('/api/agent/roster');
 assert.deepEqual(roster.people.map((person) => person.candidateId), ['alice', 'bob']);
 assert.equal(roster.people[0].name, 'Alice');
 
+// The knowledge library for agents: published "Agent notes" entries only, filled in, behind the same key. Its version is on
+// the roster and on each person, and it changes when an owner publishes.
+for (const key of [null, 'gha_' + 'x'.repeat(43)]) await agent('/api/agent/knowledge', { key }, 401);
+await agent('/api/agent/knowledge', { key: null, headers: owner }, 401);
+await agent('/api/agent/knowledge', { method: 'POST', data: {} }, 404);
+assert.match(roster.knowledgeVersion, /^[0-9a-f]{16}$/);
+assert.deepEqual(await agent('/api/agent/knowledge'), { knowledgeVersion: roster.knowledgeVersion, entries: [] });
+const note = async (id, data) => {
+  const { entry } = await call('/api/staff/knowledge/' + id, { method: 'PUT', headers: owner, data: { version: 0, kind: 'fact', topic: 'booking', title: id, ...data } });
+  return () => call('/api/staff/knowledge/' + id + '/publish', { method: 'POST', headers: owner, data: { version: entry.version } });
+};
+await (await note('agent-calls', { answer: 'Calls last {call_minutes} minutes.', surfaces: ['agents'] }))();
+await (await note('agent-linkedin', { answer: 'Our page: {linkedin}', surfaces: ['agents'] }))();
+await (await note('site-only', { answer: 'For the site.', surfaces: ['site'] }))();
+await note('agent-draft', { answer: 'Not published.', surfaces: ['agents'] });
+const notes = await agent('/api/agent/knowledge');
+assert.deepEqual(notes.entries.map(({ publishedAt, ...entry }) => entry), [{ id: 'agent-calls', kind: 'fact', topic: 'booking', service: null, title: 'agent-calls',
+  question: '', answer: 'Calls last 30 minutes.', short: '' }], 'no drafts, no other surfaces, and nothing with a placeholder that has no value');
+assert.notEqual(notes.knowledgeVersion, roster.knowledgeVersion);
+assert.equal((await agent('/api/agent/roster')).knowledgeVersion, notes.knowledgeVersion);
+
 // One person per call, named by id AND email. Any other pairing is "no such person".
 await agent('/api/agent/people/alice', { headers: { 'x-candidate-email': 'bob@example.com' } }, 404);
 await agent('/api/agent/people/alice', {}, 404);
@@ -126,6 +147,8 @@ assert.equal((await agent('/api/agent/people/alice', { headers: { 'x-candidate-e
 const daveContext = await agent('/api/agent/people/dave', { headers: { 'x-candidate-email': 'dave@example.com' } });
 assert.equal(daveContext.person.deleting, true);
 assert.equal(daveContext.matches, undefined);
+assert.equal(daveContext.knowledgeVersion, notes.knowledgeVersion);
+assert.equal((await agent('/api/agent/people/alice', { headers: { 'x-candidate-email': 'alice@example.com' } })).knowledgeVersion, notes.knowledgeVersion);
 
 // Leases: one agent per person per step; renewing keeps the start; expired leases can be taken over.
 const lease = (data, key = key1, status = 200) => agent('/api/agent/leases', { method: 'POST', data, key }, status);

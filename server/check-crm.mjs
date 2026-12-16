@@ -131,6 +131,7 @@ const view = await call('/api/staff/crm/settings', { headers: owner });
 assert.deepEqual(view.settings.alerts, { ...alertsOn, dailyCap: 40 });
 assert.deepEqual(view.settings.booking, bookingDefaults);
 assert.deepEqual(view.settings.tasks, { assignMail: true });
+assert.deepEqual(view.settings.support, { hours: [1, 2, 3, 4, 5].map((day) => ({ day, start: '10:00', end: '18:00' })), replyTime: 'within two working days' });
 assert.deepEqual(view.settings.sheet, { enabled: false });
 assert.deepEqual(view.owners, ['owner@example.com', 'akshay@example.com']);
 assert.deepEqual(view.team.map((person) => person.email).sort(), ['akshay@example.com', 'bookings@example.com', 'mate@example.com', 'owner@example.com']);
@@ -930,6 +931,19 @@ await call('/api/staff/projects/' + project.id, { method: 'DELETE', headers: own
 assert.equal(sql.prepare('SELECT project_id AS projectId FROM staff_tasks WHERE id = ?').get(task.id).projectId, null);
 await call('/api/staff/projects/' + project.id, { method: 'DELETE', headers: owner }, 404);
 console.log('Passed projects, tasks, roles, assignment emails, comments, filters, stale edits and owner-only deletes.');
+
+// Support hours and the reply promise: one row per open day, Monday first, owners only.
+const openOn = (day, start = '10:00', end = '18:00') => ({ day, start, end });
+assert.deepEqual((await put('support', { hours: [openOn(0, '12:00', '14:00'), openOn(5), openOn(1)], replyTime: ' by the next working day ' })).value,
+  { hours: [openOn(1), openOn(5), openOn(0, '12:00', '14:00')], replyTime: 'by the next working day' });
+for (const [value, pattern] of [[{ hours: [], replyTime: 'soon' }, /Choose the days/], [{ hours: [openOn(1), openOn(1)], replyTime: 'soon' }, /each day once/],
+  [{ hours: [openOn(7)], replyTime: 'soon' }, /Day must be/], [{ hours: [openOn(1, '18:00', '10:00')], replyTime: 'soon' }, /end after they start/],
+  [{ hours: [openOn(1, '9am')], replyTime: 'soon' }, /time like 09:30/], [{ hours: [null], replyTime: 'soon' }, /Day must be/],
+  [{ hours: [openOn(1)], replyTime: '' }, /Reply time is required/], [{ hours: [openOn(1)], replyTime: 'see https://evil.example' }, /plain words/],
+  [{ hours: [openOn(1)], replyTime: 'in {call_minutes}' }, /plain words/], [{ hours: [openOn(1)], replyTime: 'guaranteed today' }, /plain words/]]) {
+  await refusedWith('/api/staff/crm/settings', { method: 'PUT', data: { key: 'support', value }, headers: owner }, 422, pattern);
+}
+await put('support', { hours: [openOn(1)], replyTime: 'soon' }, mate, 403);
 
 // 12. One person's history, reply templates, leads by channel and the pipeline's next step.
 const person = await call('/api/staff/crm/person?email=Guest%40Example.com', { headers: owner });

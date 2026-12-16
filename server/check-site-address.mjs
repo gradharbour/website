@@ -101,7 +101,7 @@ for (const url of ['https://gradharbour-ireland-pilot.akshaykumardbs1.chatgpt.si
 response = await send(home + '/api/version');
 assert.equal(response.status, 200);
 const version = { ...(await response.json()) };
-assert.deepEqual(Object.keys(version).sort(), ['commit', 'dirty']);
+assert.deepEqual(Object.keys(version).sort(), ['commit', 'dirty', 'facts']);
 assert.ok(version.commit === null ? version.dirty === null : /^[0-9a-f]{40}$/.test(version.commit) && typeof version.dirty === 'boolean', JSON.stringify(version));
 response = await send(old + '/api/version');
 assert.equal(response.status, 200, '/api/version answers on workers.dev too.');
@@ -109,7 +109,7 @@ assert.equal(response.status, 200, '/api/version answers on workers.dev too.');
 // The company WhatsApp number (GRADHARBOUR_WHATSAPP_NUMBER in wrangler.jsonc) becomes the wa.me link that the footer,
 // the Contact page and the booking page show. Anything that is not a number in international format hides them.
 const configured = /"GRADHARBOUR_WHATSAPP_NUMBER": "([^"]*)"/.exec(await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8'))?.[1];
-assert.match(configured || '', /^\+353\d{9}$/, 'wrangler.jsonc sets the company WhatsApp number in international format');
+assert.match(configured || '', /^\+[1-9]\d{7,14}$/, 'wrangler.jsonc sets the company WhatsApp number in international format, Irish or not');
 for (const [number, link] of [[configured, 'https://wa.me/' + configured.slice(1)], ['+353 89 407 2044', 'https://wa.me/353894072044'],
   ['', null], [undefined, null], ['call us', null], ['+0123456789', null], ['12345', null]]) {
   response = await send(home + '/api/site-info', {}, { ...settings(home), GRADHARBOUR_WHATSAPP_NUMBER: number });

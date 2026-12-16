@@ -28,12 +28,15 @@ const CRM_ENQUIRY_FIELDS = `e.id, e.reply_email AS email, e.message, e.created_a
     FROM intro_calls c LEFT JOIN funnel_leads f ON f.id = ${FORM_BOOKING_FIT_CHECK} WHERE c.enquiry_id = e.id LIMIT 1) AS callJson`;
 
 // ---------- Owner settings (Operations > Settings) ----------
-const CRM_SETTING_KEYS = ['alerts', 'booking', 'tasks', 'channels', 'sheet', 'templates'];
+const CRM_SETTING_KEYS = ['alerts', 'booking', 'support', 'tasks', 'channels', 'sheet', 'templates'];
 const CRM_DEFAULTS = {
   // New form alerts go to these people (empty: the owners) from the company Gmail.
   alerts: { enabled: true, recipients: [], forms: Object.fromEntries([...CRM_FORMS.keys()].map((form) => [form, true])), suspect: true, dailyCap: 40 },
   // When people can book a call. These defaults are the booking hours the site always had.
   booking: { ...INTRO_CALL_DEFAULTS, calendar: true, reminders: true, busy: true },
+  // When a person answers messages (Irish time, one row per open day, 0 is Sunday; closed on Irish public holidays) and the
+  // reply promise on the site. They fill {support_hours} and {reply_time} in the knowledge library.
+  support: { hours: [1, 2, 3, 4, 5].map((day) => ({ day, start: '10:00', end: '18:00' })), replyTime: 'within two working days' },
   tasks: { assignMail: true },
   channels: { linkedin: '', facebook: '', instagram: '', youtube: '', x: '' },
   sheet: { enabled: false },
@@ -98,6 +101,10 @@ function crmCleanSetting(key, value, team) {
     if (!Number.isSafeInteger(input) || input < min || input > max) fail(422, `${label} must be a whole number from ${min} to ${max}.`);
     return input;
   };
+  const clock = (input, label) => {
+    if (typeof input !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input)) fail(422, `${label} must be a time like 09:30.`);
+    return input;
+  };
   if (key === 'alerts') {
     const allowed = new Set(team.map((person) => person.email));
     if (!Array.isArray(value.recipients) || value.recipients.length > 10) fail(422, 'Choose up to 10 people for alerts.');
@@ -113,10 +120,6 @@ function crmCleanSetting(key, value, team) {
     if (!Array.isArray(days) || !days.length || days.some((day) => !Number.isSafeInteger(day) || day < 0 || day > 6) || new Set(days).size !== days.length) {
       fail(422, 'Choose the days people can book.');
     }
-    const clock = (input, label) => {
-      if (typeof input !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input)) fail(422, `${label} must be a time like 09:30.`);
-      return input;
-    };
     const start = clock(value.start, 'First call time');
     const end = clock(value.end, 'End of the last call');
     if (![15, 20, 30, 45, 60].includes(value.minutes)) fail(422, 'Choose a call length of 15, 20, 30, 45 or 60 minutes.');
@@ -129,6 +132,21 @@ function crmCleanSetting(key, value, team) {
     return { days: [...days].sort((a, b) => a - b), start, end, minutes: value.minutes, buffer, noticeHours: whole(value.noticeHours, 'Notice', 0, 168),
       bookableDays: whole(value.bookableDays, 'Bookable days', 1, 60), blocked, dailyCap: whole(value.dailyCap, 'Most new bookings in 24 hours', 1, 200),
       calendar: on(value.calendar, 'Google Calendar events'), reminders: on(value.reminders, 'Reminder emails'), busy: on(value.busy, 'Busy times') };
+  }
+  if (key === 'support') {
+    if (!Array.isArray(value.hours) || !value.hours.length || value.hours.length > 7) fail(422, 'Choose the days the team answers messages.');
+    const hours = value.hours.map((row) => {
+      const day = whole(row?.day, 'Day', 0, 6);
+      const start = clock(row.start, 'Start of support hours');
+      const end = clock(row.end, 'End of support hours');
+      if (introCallClock(end) <= introCallClock(start)) fail(422, 'Support hours must end after they start.');
+      return { day, start, end };
+    }).sort((a, b) => (a.day + 6) % 7 - (b.day + 6) % 7);
+    if (new Set(hours.map((row) => row.day)).size !== hours.length) fail(422, 'List each day once.');
+    // Customers read this in the middle of a sentence ("We reply by email within one working day"), so it is plain words.
+    const replyTime = field(value.replyTime, 'Reply time', 60, true);
+    if (!/^[\p{L}\d][\p{L}\d ,'-]*$/u.test(replyTime) || copyProblems(replyTime, 'whatsapp').length) fail(422, 'Write the reply time in plain words, like "within one working day".');
+    return { hours, replyTime };
   }
   if (key === 'tasks') return { assignMail: on(value.assignMail, 'Task emails') };
   if (key === 'sheet') return { enabled: on(value.enabled, 'Google Sheet') };
@@ -590,14 +608,13 @@ function crmWhatsApp(phone) {
   return /^\+[1-9]\d{7,14}$/.test(number) ? 'https://wa.me/' + number.slice(1) : null;
 }
 
-// Reply templates and the links they use, for everyone who answers website messages. bridge says whether the Gmail
+// Reply templates (Settings, with the published library templates on top: knowledgeTemplates) and the links they use, for
+// everyone who answers website messages. Live values are already filled in; the browser adds the person's name. bridge says whether the Gmail
 // bridge sends booking emails (a cancelled call emails the guest only then), so the screens promise no email that never goes.
 async function crmTemplates(env) {
-  const site = crmSite(env);
-  const [{ items }, pages] = await Promise.all([crmSetting(env.DB, 'templates'), crmSetting(env.DB, 'channels')]);
-  return json({ templates: items, mailbox: site.email, bridge: crmBridgeOn(env),
-    links: { booking_link: site.origin + '/book-call', fit_check_link: site.origin + '/fit-check', site: site.origin,
-      ...Object.fromEntries(Object.keys(CRM_SOCIAL_HOSTS).map((key) => [key, pages[key] || ''])) } });
+  const { values } = await knowledgeLive(env);
+  return json({ templates: await knowledgeTemplates(env, values), mailbox: values.company_email, bridge: crmBridgeOn(env),
+    links: Object.fromEntries(['booking_link', 'fit_check_link', 'site', ...Object.keys(CRM_SOCIAL_HOSTS)].map((key) => [key, values[key] || ''])) });
 }
 
 // Everything on record for one email address, newest first: forms, bookings, fit and CV checks, and tasks.
@@ -696,7 +713,7 @@ function crmSite(env) {
   } catch {
     // The live address is the default.
   }
-  return { origin, email: siteSettings(env).email || 'gradharbour@gmail.com' };
+  return { origin, email: siteSettings(env).email || COMPANY_EMAIL_DEFAULT };
 }
 
 // The bridge asks for work every few minutes. It reports Gmail's remaining daily sending quota, so emails stop before

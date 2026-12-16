@@ -98,7 +98,8 @@ Each panel shows the setting in one line and folds its form away. The server che
 | Company Gmail bridge | Last check-in, Gmail sends left today, Google Calendar and Meet, busy times, emails and events waiting, sent in the last 7 days |
 | New form alerts | On or off, which forms, who gets them (empty means the owners), also alert for possible spam, most alerts in one day (40 by default) |
 | Call booking hours | Days, first call starts, last call ends by, call length, break between calls, shortest notice in hours, days offered to book, most new bookings in 24 hours, blocked dates, calendar events with Meet, the 24-hour reminder, hide times when the company calendar is busy |
-| Reply templates | Email and WhatsApp templates. `{first_name}`, `{name}`, `{email}`, `{booking_link}`, `{fit_check_link}`, `{site}` and the social pages are filled in when a teammate uses one |
+| Support hours | The days and times the team answers messages, and the reply time customers read ("within two working days"). Library answers and templates use them as `{support_hours}` and `{reply_time}`. Website pages and emails still hold their own wording until stage 1b |
+| Reply templates | Email and WhatsApp templates. A published library entry with the same id is used in its place, and an archived one removes the template (`docs/OPERATIONS.md`, Knowledge library). `{first_name}`, `{name}`, `{email}`, `{booking_link}`, `{fit_check_link}`, `{site}` and the social pages are filled in when a teammate uses one |
 | Company social pages | LinkedIn, Facebook, Instagram, YouTube and X addresses, used for tracked links and templates |
 | Task emails and Google Sheet | Email a teammate when someone gives them a task; keep a Google Sheet of every form up to date |
 | Export data | One Excel workbook, or one sheet as CSV, for the chosen dates, with or without spam |

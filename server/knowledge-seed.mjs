@@ -80,9 +80,12 @@ const KB_SEED_MATCH = {
   'search-plan': '90 day, search plan, free plan',
 };
 
+// One library entry with every field set.
+const knowledgeEntry = (id, kind, topic, title, extra) => ({ id, kind, topic, title, service_id: null, channel: null, subject: '', surfaces: [],
+  bot_mode: 'answer', question: '', answer: '', short: '', legal_anchor: '', also_on: [], match: '', ...extra });
+
 function knowledgeSeed() {
-  const entry = (id, kind, topic, title, extra) => ({ id, kind, topic, title, service_id: null, channel: null, subject: '', surfaces: [],
-    bot_mode: 'answer', question: '', answer: '', short: '', legal_anchor: '', also_on: [], match: KB_SEED_MATCH[id] || '', ...extra });
+  const entry = (id, kind, topic, title, extra) => knowledgeEntry(id, kind, topic, title, { match: KB_SEED_MATCH[id] || '', ...extra });
   let sort = 0;
   const next = () => (sort += 10);
   return [
@@ -90,7 +93,7 @@ function knowledgeSeed() {
     // Refund questions go to a person: the team checks the jobs and replies before any money moves.
     ...KB_SEED_POLICIES.map(([id, topic, title, question, answer, legal, alsoOn]) => entry(id, 'policy', topic, title,
       { question, answer, legal_anchor: legal, also_on: alsoOn, surfaces: ['faq', 'bot', 'site'],
-        bot_mode: ['visa-questions', 'interview-guarantee'].includes(id) ? 'handoff' : 'answer', sort: next() })),
+        bot_mode: ['visa-questions', 'interview-guarantee', 'refunds'].includes(id) ? 'handoff' : 'answer', sort: next() })),
     ...KB_SEED_SERVICES.map(([id, answer]) => entry(id, 'service', 'services', SERVICE_ACCESS.get(id) || id,
       { service_id: id, answer, surfaces: ['site', 'bot'], sort: next() })),
     ...KB_SEED_FACTS.map(([id, topic, title, answer]) => entry(id, 'fact', topic, title, { answer, surfaces: ['bot', 'site'], sort: next() })),

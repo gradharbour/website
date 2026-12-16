@@ -9,7 +9,7 @@ This adds to the existing site and engine. Nothing here sends employer applicati
 | Fit check (6 questions, result from the person's own dates) | `dist/fit-check.*`, `server/funnel.mjs` | `funnel_leads`, plus a `public_enquiries` row for Website messages | `check-funnel.mjs` |
 | Resume a part-finished fit check | `dist/fit-check.js` (answers in `localStorage` on the device only, cleared on completion) | none on the server | `check-funnel-growth.mjs` |
 | Intro-call booking. By default Mon to Fri 10:00 to 18:00 Europe/Dublin, next 14 weekdays, 2 hours notice, 24 a day; the owner changes the hours in Operations > Settings (`docs/CRM.md`) | `dist/book-call.*`, `server/funnel.mjs`, `server/crm-booking.mjs` | `intro_calls` (unique index stops double booking) | `check-funnel.mjs`, `check-crm.mjs` |
-| Next three free times, WhatsApp button, next steps after booking | `dist/book-call.*`, `dist/funnel-config.js` | none | `check-funnel-growth.mjs` |
+| Next three free times, WhatsApp button, next steps after booking | `dist/book-call.*` (the number comes from `/api/site-info`) | none | `check-funnel-growth.mjs` |
 | CV checker results by email | `dist/cv-lead.js`, `server/funnel-growth.mjs` | `funnel_leads` with `source='cv-check'` and `cv_score`. Only the score and the fix sentences are sent; the CV stays in the browser | `check-funnel-growth.mjs` |
 | Anonymous step counts | `POST /api/funnel-event` | `funnel_events` (day, event, total). No personal data, no cookies, no third-party analytics | `check-funnel-growth.mjs` |
 | Prices, founding-member offer, testimonials | `dist/funnel-config.js`, `dist/pricing.js` | none | `check-funnel-growth.mjs` |
@@ -19,7 +19,8 @@ This adds to the existing site and engine. Nothing here sends employer applicati
 - `showPrices: false`. The prices in `services` are marked PLACEHOLDER. Akshay must approve the offer and prices first (COMPANY.md).
 - `foundingOffer.show: false`. The text is a placeholder.
 - `testimonials: []`. Add real clients only, with written permission and a `permissionDate`; an entry without one is not shown (docs/compliance.md).
-- `whatsappNumber: ''`. Set the number (digits only, international format) to show the WhatsApp button.
+
+The WhatsApp number is not set here. It comes from `/api/site-info` (`docs/WHATSAPP.md`).
 
 ## Mail
 

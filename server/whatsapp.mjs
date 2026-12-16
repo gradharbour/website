@@ -28,7 +28,7 @@ const WA_CONTEXT = new WeakMap();
 
 // ---------- The number ----------
 
-// '+353 89 407 2044', '089 407 2044' or '00353894072044' -> '+353894072044'; anything else -> null.
+// '+353 86 123 4567', '086 123 4567' or '00353861234567' -> '+353861234567'; anything else -> null.
 function waClean(value) {
   let number = String(value ?? '').trim().replace(/[\s().-]/g, '');
   if (number.startsWith('00')) number = '+' + number.slice(2);
@@ -36,7 +36,7 @@ function waClean(value) {
   return /^\+[1-9]\d{7,14}$/.test(number) ? number : null;
 }
 
-// '+353894072044' -> '+353 89 407 2044'. Other countries keep their digits as they are.
+// '+353861234567' -> '+353 86 123 4567'. Other countries keep their digits as they are.
 function waShow(number) {
   const irish = /^\+353(\d{2})(\d{3})(\d{3,4})$/.exec(number || '');
   return irish ? '+353 ' + irish[1] + ' ' + irish[2] + ' ' + irish[3] : number || '';
@@ -66,7 +66,7 @@ async function companyWhatsApp(env, settings = null) {
 async function publicSiteInfo(env) {
   const info = siteSettings(env);
   const [whatsapp, company] = await Promise.all([companyWhatsApp(env), companyDetails(env.DB)]);
-  return { ...info, whatsappUrl: whatsapp.url, company };
+  return { ...info, whatsappUrl: whatsapp.url, whatsappNumber: whatsapp.display || null, company };
 }
 
 // ---------- Connection to Meta ----------
@@ -214,43 +214,24 @@ async function waRespond(env, { chat, text, kind }) {
   if (!chat.greeted) await run(stmt(env.DB, 'UPDATE wa_chats SET greeted = 1 WHERE id = ?', chat.id));
 }
 
-// Published entries shown on "WhatsApp replies", with their placeholders filled. An entry whose text still has an
-// unknown placeholder is left out, so a customer never sees "{call_minutes}".
+// Published entries shown on "WhatsApp replies", with their placeholders filled (knowledgeFill). An entry with a placeholder
+// that has no value is left out, so a customer never sees "{linkedin}". So is a service that is not on sale in code.
 async function waLibrary(env) {
   const rows = await all(stmt(env.DB, "SELECT id, published FROM kb_entries WHERE state = 'published' AND published IS NOT NULL ORDER BY sort, id"));
-  const values = await waPlaceholders(env);
+  const { values } = await knowledgeLive(env);
   const entries = [];
   for (const row of rows) {
     let entry;
     try { entry = JSON.parse(row.published); } catch { continue; }
     if (!Array.isArray(entry?.surfaces) || !entry.surfaces.includes('bot')) continue;
-    const answer = waFill(String(entry.short || entry.answer || ''), values);
+    if (entry.kind === 'service' && !serviceOnSale(entry.service_id)) continue;
+    const answer = knowledgeFill(entry.short || entry.answer, values);
     if (answer == null || !answer.trim()) continue;
     const phrases = String(entry.match || '').split(/[,\n;]/).map((item) => item.trim().toLowerCase()).filter((item) => item.length >= 2);
     entries.push({ id: row.id, title: String(entry.title || row.id), question: String(entry.question || ''), answer, phrases,
       botMode: entry.bot_mode === 'handoff' ? 'handoff' : 'answer' });
   }
   return entries;
-}
-
-async function waPlaceholders(env) {
-  const site = crmSite(env);
-  const whatsapp = await companyWhatsApp(env);
-  const pages = await crmSetting(env.DB, 'channels');
-  const values = { site: site.origin, booking_link: site.origin + '/book-call', fit_check_link: site.origin + '/fit-check', company_email: site.email,
-    whatsapp_number: whatsapp.display || null, whatsapp_link: whatsapp.url };
-  for (const name of ['linkedin', 'facebook', 'instagram', 'youtube', 'x']) values[name] = pages?.[name] || null;
-  return values;
-}
-
-function waFill(text, values) {
-  let missing = false;
-  const filled = text.replace(/\{([a-z_]+)\}/g, (all, name) => {
-    if (values[name]) return values[name];
-    missing = true;
-    return all;
-  });
-  return missing ? null : filled;
 }
 
 // The entry whose words best match the message: the longest matching phrase wins. Whole words only.
@@ -388,7 +369,7 @@ async function waOverview(env, user) {
       FROM wa_chats c ORDER BY CASE state WHEN 'waiting' THEN 0 WHEN 'human' THEN 1 WHEN 'bot' THEN 2 ELSE 3 END, updated_at DESC LIMIT 200`)),
     all(stmt(env.DB, 'SELECT state, COUNT(*) AS n FROM wa_chats GROUP BY state')),
     all(stmt(env.DB, "SELECT id, title, state, has_changes AS hasChanges, published, surfaces, bot_mode AS botMode, match FROM kb_entries WHERE state <> 'archived' ORDER BY sort, id")),
-    crmSetting(env.DB, 'templates'), waCanSettings(env, user),
+    knowledgeLive(env).then(({ values }) => knowledgeTemplates(env, values)), waCanSettings(env, user),
   ]);
   const replies = library.map((row) => {
     let surfaces = [];
@@ -403,7 +384,7 @@ async function waOverview(env, user) {
     counts: Object.fromEntries(WA_STATES.map((state) => [state, counts.find((row) => row.state === state)?.n || 0])),
     chats: chats.map((chat) => ({ ...chat, greeted: undefined, optedOut: Boolean(chat.optedOut), display: chat.name || waShow('+' + chat.waId),
       phone: waShow('+' + chat.waId), lastBody: String(chat.lastBody || '').slice(0, 140), windowOpen: waWindowOpen(chat) })),
-    replies, templates: (templates.items || []).filter((item) => item.channel === 'whatsapp').map((item) => ({ id: item.id, name: item.name, body: item.body })),
+    replies, templates: templates.filter((item) => item.channel === 'whatsapp').map((item) => ({ id: item.id, name: item.name, body: item.body })),
   });
 }
 
