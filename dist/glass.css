@@ -213,6 +213,10 @@ html body.customer-page.dash.staff-page :is(.crm-seg, .cd-seg, .wf-switch) butto
   html body.customer-page.dash.staff-page :is(.crm-seg, .cd-seg, .wf-switch) button:not([aria-pressed="true"]):hover { background: transparent; color: var(--g-selected-ink); }
 }
 html body.customer-page.dash.staff-page .cd-seg { flex-wrap: nowrap; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+/* Stat tiles on Operations: results and work waiting sit side by side only when both fit, so no label or number wraps. */
+@media (min-width: 1180px) { html body.customer-page.dash.staff-page .s-band { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 1680px) { html body.customer-page.dash.staff-page .s-band { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } }
+html body.customer-page.dash.staff-page .s-band .d-kpi :is(dt, .d-num, .d-base, .d-split span) { white-space: nowrap; overflow-wrap: normal; }
 
 /* ---------- Side menu (Operations): an iPad-style sidebar ---------- */
 html body.customer-page.dash.staff-page .s-side { background: transparent; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
