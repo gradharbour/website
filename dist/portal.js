@@ -240,7 +240,7 @@ async function refreshMatches() {
     pointer.hidden = !recorded;
     const link = node('a', 'See them in Applications');
     link.href = '#applications';
-    pointer.replaceChildren(recorded + (recorded === 1 ? ' role you approved has' : ' roles you approved have') + ' been submitted. ', link);
+    pointer.replaceChildren(recorded + (recorded === 1 ? ' approved role has' : ' approved roles have') + ' been submitted. ', link);
   }
   showList(byId('match-list'), ordered.map((match) => {
     const item = node('li', null, 'tracker-row va-row va-match');
