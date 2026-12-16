@@ -21,7 +21,9 @@ Migration `0031_whatsapp` adds `wa_chats` and `wa_messages`. Full design: `docs/
 5. STOP stops every message to that person; START turns them back on.
 6. AI answers (Claude Haiku) are off by default. When an owner turns them on and `ANTHROPIC_API_KEY` is set, they are
    used only when no words match. The AI must name a library entry, and a reply with a price, a promise or a
-   placeholder is never sent: the chat goes to the team instead.
+   placeholder is never sent: the chat goes to the team instead. At most the owner's daily number of AI answers
+   (Operations > Settings > AI spend caps, 100 a day by default, counted per Irish day): past it the chat goes to the
+   team with the reason "Daily AI answer limit reached" and the owners get an alert.
 
 ## The number
 

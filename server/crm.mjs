@@ -28,7 +28,7 @@ const CRM_ENQUIRY_FIELDS = `e.id, e.reply_email AS email, e.message, e.created_a
     FROM intro_calls c LEFT JOIN funnel_leads f ON f.id = ${FORM_BOOKING_FIT_CHECK} WHERE c.enquiry_id = e.id LIMIT 1) AS callJson`;
 
 // ---------- Owner settings (Operations > Settings) ----------
-const CRM_SETTING_KEYS = ['alerts', 'booking', 'support', 'tasks', 'channels', 'sheet', 'templates'];
+const CRM_SETTING_KEYS = ['alerts', 'booking', 'support', 'tasks', 'channels', 'sheet', 'templates', 'spend'];
 const CRM_DEFAULTS = {
   // New form alerts go to these people (empty: the owners) from the company Gmail.
   alerts: { enabled: true, recipients: [], forms: Object.fromEntries([...CRM_FORMS.keys()].map((form) => [form, true])), suspect: true, dailyCap: 40 },
@@ -44,6 +44,10 @@ const CRM_DEFAULTS = {
   // standing OK, and how many customers one cloud run works on at once (1 to 8). accountAccessLive: the new
   // wording for the customer's consent to use their LinkedIn or Indeed account is public (details-checklist.mjs).
   applydesk: { owner: null, accountAccessLive: false, parallel: 4 },
+  // AI spend caps and the founder digest (founder-ops.mjs, audit items 89 and 90): the most WhatsApp AI answers and the most
+  // customer runs the cloud run may start each Irish day (0 stops them), and whether the owners get the daily digest and the
+  // Monday report by email.
+  spend: { whatsappAi: 100, cloudRuns: 50, digest: true },
   // Reply templates for Gmail and WhatsApp (Operations > Settings). {first_name}, {name}, {email}, {booking_link},
   // {fit_check_link}, {site} and the social pages ({linkedin}, {facebook}, {instagram}, {youtube}, {x}) are filled in
   // when a teammate uses one.
@@ -133,6 +137,10 @@ function crmCleanSetting(key, value, team) {
       bookableDays: whole(value.bookableDays, 'Bookable days', 1, 60), blocked, dailyCap: whole(value.dailyCap, 'Most new bookings in 24 hours', 1, 200),
       calendar: on(value.calendar, 'Google Calendar events'), reminders: on(value.reminders, 'Reminder emails'), busy: on(value.busy, 'Busy times') };
   }
+  if (key === 'spend') {
+    return { whatsappAi: whole(value.whatsappAi, 'WhatsApp AI answers a day', 0, SPEND_MAX.whatsappAi),
+      cloudRuns: whole(value.cloudRuns, 'Cloud runs a day', 0, SPEND_MAX.cloudRuns), digest: on(value.digest, 'The daily digest email') };
+  }
   if (key === 'support') {
     if (!Array.isArray(value.hours) || !value.hours.length || value.hours.length > 7) fail(422, 'Choose the days the team answers messages.');
     const hours = value.hours.map((row) => {
@@ -201,7 +209,7 @@ async function crmSettingsView(env) {
   const bridge = read('bridge');
   const busy = read('calendar_busy');
   return json({
-    settings, team, forms: [...CRM_FORMS], owners: ownerEmails(env),
+    settings, team, forms: [...CRM_FORMS], owners: ownerEmails(env), spendToday: await spendToday(env),
     bridge: { connected: crmBridgeOn(env), lastSeen: bridge?.lastSeen || null, quota: bridge?.quota ?? null, calendar: bridge?.calendar ?? null,
       busyUpdatedAt: busy?.updatedAt || null, busyCount: busy?.busy?.length || 0 },
     jobs: { waiting: jobs?.waiting || 0, failed: jobs?.failed || 0, done: jobs?.done || 0 },
@@ -215,6 +223,7 @@ function crmJobLabel(topic, dedupe = '') {
   if (dedupe.startsWith(CRM_SUPPORT_ALERT)) return 'Help message alert';
   if (dedupe.startsWith(WA_HANDOFF_ALERT)) return 'WhatsApp handoff alert';
   if (dedupe.startsWith(OPS_ALERT_MAIL)) return 'Site alert';
+  if (dedupe.startsWith(FOUNDER_MAIL)) return 'Founder digest';
   if (topic.startsWith('calendar-')) return 'Calendar event';
   return { 'form-alert': 'New form alert', 'booking-confirmation': 'Booking confirmation', 'booking-reminder': 'Booking reminder',
     'booking-moved': 'Booking moved email', 'booking-cancelled': 'Booking cancelled email', 'task-assigned': 'Task email' }[topic] || 'Email';
@@ -864,6 +873,7 @@ async function crmRenderJob(env, job, site) {
   if (job.topic === 'form-alert' && job.dedupe?.startsWith(CRM_SUPPORT_ALERT)) return crmRenderSupportAlert(env, job, site);
   if (job.topic === 'form-alert' && job.dedupe?.startsWith(WA_HANDOFF_ALERT)) return waRenderHandoff(env, job, site);
   if (job.topic === 'form-alert' && job.dedupe?.startsWith(OPS_ALERT_MAIL)) return opsRenderAlertMail(env, job, site);
+  if (job.topic === 'form-alert' && job.dedupe?.startsWith(FOUNDER_MAIL)) return founderRenderMail(env, job, site);
   if (job.topic === 'form-alert') return crmRenderAlert(env, job, site);
   if (job.topic.startsWith('booking-')) return crmRenderBookingMail(env, job, site);
   if (job.topic.startsWith('calendar-')) return crmRenderCalendar(env, job, site);
