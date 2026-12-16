@@ -264,6 +264,16 @@ body.gh-public.gh-v3 a.gh-on-dark:not(.button):not(.wordmark):not(.v5-card-link)
 .v6-video-icon { display: block; width: 12px; height: 14px; box-sizing: border-box; border-left: 4px solid currentColor; border-right: 4px solid currentColor; }
 .v6-video-toggle[data-state="paused"] .v6-video-icon { width: 0; height: 0; margin-left: 4px; border-left: 12px solid currentColor; border-top: 7px solid transparent; border-bottom: 7px solid transparent; border-right: 0; }
 
+/* No jump while loading (audit 79). theme.js sets data-theme in the head, so scripts run: the FAQ search keeps its
+   space before site-ux.js shows it, and the booking picker keeps room for the times before they arrive. */
+html[data-theme] body.gh-public.gh-v3 .gh-faq-search[hidden] { display: grid !important; visibility: hidden; }
+/* The booking form keeps its space until book-call.js shows it; once a booking is confirmed or managed it really hides. */
+html[data-theme] body.gh-public.gh-v3 .gh-book-card:not(:has(#call-confirmed:not([hidden]), #call-manage:not([hidden]))) #intro-call-form[hidden] { display: grid !important; visibility: hidden; }
+body.gh-public.gh-v3 .gh-book-card .gh-slot-grid.gh-soonest:empty { min-height: 159px; }
+body.gh-public.gh-v3 .gh-book-card .gh-slot-days:empty { min-height: 60px; }
+body.gh-public.gh-v3 .gh-book-card .gh-slot-grid:not(.gh-soonest):empty { min-height: 214px; }
+@media (max-width: 720px) { body.gh-public.gh-v3 .gh-book-card .gh-slot-grid:not(.gh-soonest):empty { min-height: 326px; } }
+
 /* Focus ring for keyboard users */
 body.gh-public.gh-v3 :is(.button, button, a, summary):focus-visible { outline: 2px solid var(--a-accent); outline-offset: 3px; }
 

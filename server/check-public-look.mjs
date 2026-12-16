@@ -212,13 +212,15 @@ try {
     waiting.set(id, (message) => (message.error ? reject(new Error(method + ': ' + message.error.message)) : resolve(message.result)));
     socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
+  const LAYOUT_SHIFT = ` window.__ghShifts = []; try { new PerformanceObserver((list) => { for (const entry of list.getEntries()) if (!entry.hadRecentInput) window.__ghShifts.push(entry); }).observe({ type: 'layout-shift', buffered: true }); } catch {}` +
+    ` window.__ghShift = () => ({ total: window.__ghShifts.reduce((sum, e) => sum + e.value, 0), sources: window.__ghShifts.flatMap((e) => e.sources.map((s) => String(s.node && (s.node.className || s.node.nodeName)))) });`;
   let checked = 0;
   for (const theme of ['light', 'dark']) for (const width of [1280, 390]) for (const path of ['/', '/services', '/fit-check', '/book-call', '/faq', '/contact']) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Page.enable', {}, sessionId);
     await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 500 }, sessionId);
-    await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('hirebridge-theme', '${theme}'); } catch {}` }, sessionId);
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('hirebridge-theme', '${theme}'); } catch {}` + LAYOUT_SHIFT }, sessionId);
     events.length = 0;
     await send('Page.navigate', { url: origin + path }, sessionId);
     for (let i = 0; i < 100 && !events.some((e) => e.method === 'Page.loadEventFired' && e.sessionId === sessionId); i++) await new Promise((resolve) => setTimeout(resolve, 100));
@@ -247,11 +249,16 @@ try {
       for (const size of cards.value.headings) assert.ok(size <= 28, `${where}: a card heading is ${size}px, more than 28px`);
       assert.ok(cards.value.chips.every(Boolean), `${where}: time and day chips are capsules`);
     }
+    // Audit 79: nothing jumps while the page loads (the booking times and the FAQ search used to push the page down).
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const { result: shift } = await send('Runtime.evaluate', { returnByValue: true, expression: 'window.__ghShift ? window.__ghShift() : null' }, sessionId);
+    assert.ok(shift.value, `${where}: layout shift measured`);
+    assert.ok(shift.value.total < 0.02, `${where}: the page moves while loading (layout shift ${shift.value.total.toFixed(3)}: ${shift.value.sources.join(', ')})`);
     await send('Target.closeTarget', { targetId });
     checked++;
   }
   socket.close();
-  console.log(`public look: apple.css last on ${pages.length} public pages; tokens, colours and logo pass; ${checked} page views in Chrome have no teal and no faint links`);
+  console.log(`public look: apple.css last on ${pages.length} public pages; tokens, colours and logo pass; ${checked} page views in Chrome have no teal, no faint links and no layout shift`);
 } finally {
   chrome.kill();
   server.close();
