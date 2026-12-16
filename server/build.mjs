@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,20 +43,43 @@ if (externalFolder) {
   await rm(externalFolder, { recursive: true, force: true });
   await mkdir(externalFolder, { recursive: true });
 }
-const assets = [];
+// Caching (audit item 76): every file gets a short content hash. Pages, and pictures named inside stylesheets, name each
+// file as /file?v=<hash>; the worker caches such an address for a year (its content never changes) and sends the hash as
+// the ETag, so a browser revalidates everything else with a short 304. Pictures first, then stylesheets, then pages.
+const hashOf = (data) => createHash('sha256').update(data).digest('hex').slice(0, 12);
+const files = [];
 for (const file of (await readdir(output, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
   const type = mime.get(extname(file.name));
   if (!file.isFile() || !type) continue;
   const bytes = await readFile(new URL(file.name, output));
   const binary = (type.startsWith('image/') && type !== 'image/svg+xml' || type === 'video/mp4') || type === 'application/zip';
-  let content = bytes.toString(binary ? 'base64' : 'utf8');
+  let content = binary ? null : bytes.toString('utf8');
   if (!binary && SITE_ORIGIN !== HOME_ORIGIN) content = content.split(HOME_ORIGIN).join(SITE_ORIGIN);
+  files.push({ name: file.name, type, bytes, binary, content });
+}
+const hashes = new Map();
+const rank = (entry) => entry.type === mime.get('.html') ? 2 : entry.type === mime.get('.css') ? 1 : 0;
+const versioned = (prefix, name) => (hashes.has(name) ? `${prefix}${name}?v=${hashes.get(name)}` : prefix + name);
+for (const entry of [...files].sort((a, b) => rank(a) - rank(b))) {
+  if (entry.type === mime.get('.css')) {
+    entry.content = entry.content.replace(/url\(("?)\/([A-Za-z0-9._-]+)\1\)/g, (all, quote, name) => `url(${quote}${versioned('/', name)}${quote})`);
+  } else if (entry.type === mime.get('.html')) {
+    entry.content = entry.content
+      .replace(/(\s(?:href|src|data-src|data-poster)=")(\/?)([A-Za-z0-9._-]+)(")/g, (all, before, slash, name, after) => before + versioned(slash, name) + after)
+      .replace(/(\ssrcset=")([^"]+)(")/g, (all, before, list, after) => before + list.split(',').map((item) => item.replace(/^(\s*)(\/?)([A-Za-z0-9._-]+)/, (whole, space, slash, name) => space + versioned(slash, name))).join(',') + after);
+  }
+  const hash = hashOf(entry.binary ? entry.bytes : entry.content);
+  if (entry.type !== mime.get('.html')) hashes.set(entry.name, hash);
+  entry.hash = hash;
+}
+const assets = [];
+for (const { name, type, bytes, binary, content, hash } of files) {
   if (externalFolder && type !== mime.get('.html') && (binary || bytes.length >= EXTERNAL_MIN_BYTES)) {
-    await writeFile(join(externalFolder, file.name), binary ? bytes : content);
-    assets.push([`/${file.name}`, { type, external: true }]);
+    await writeFile(join(externalFolder, name), binary ? bytes : content);
+    assets.push([`/${name}`, { type, external: true, hash }]);
     continue;
   }
-  assets.push([`/${file.name}`, { type, content, binary }]);
+  assets.push([`/${name}`, { type, content: binary ? bytes.toString('base64') : content, binary, hash }]);
 }
 if (!assets.some(([path]) => path === '/index.html')) throw new Error('Missing site homepage');
 

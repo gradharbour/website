@@ -165,6 +165,19 @@ function noAccessPage() {
 // iPhone Safari plays a video only when the server answers byte-range requests ("Range: bytes=0-1") with just those
 // bytes (206). One range is supported: "start-end", "start-" or "-last". Anything else, or an If-Range that no longer
 // matches the file, gets the whole file, as HTTP allows.
+// A year for an address that names the file's hash (or a vendored file with its version in the name), a day for pictures
+// and video, and revalidate-every-time for the rest, so a release shows at once.
+function assetCacheControl(path, entry, version) {
+  if (version === entry.hash || /-\d+\.\d+\.\d+\.m?js$/.test(path)) return 'public, max-age=31536000, immutable';
+  if (entry.type.startsWith('image/') || entry.type === 'video/mp4') return 'public, max-age=86400';
+  return 'no-cache';
+}
+
+function etagMatches(request, etag) {
+  const wanted = request.headers.get('If-None-Match');
+  return Boolean(wanted && etag) && wanted.split(',').some((tag) => tag.trim().replace(/^W\//, '') === etag);
+}
+
 function requestedRange(request, etag) {
   const match = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get('Range')?.trim() || '');
   if (!match || match[1] + match[2] === '') return null;
@@ -287,6 +300,14 @@ export function createWorker(assets) {
         // nosniff, the referrer policy and the other security headers are added to every answer by securityHeaders.
       };
       let found = assets.has(path) && path !== '/404.html';
+      // Browser caching (server/build.mjs names files /file?v=<hash>): a hashed address is kept a year, other files are
+      // revalidated (stylesheets, scripts) or kept a day (pictures, video); the hash is the ETag, so revalidating is a 304.
+      const entry = found ? assets.get(path) : null;
+      if (entry?.hash && env.GRADHARBOUR_STAGE_ACCESS_REQUIRED !== 'true' && (entry.type !== 'text/html; charset=utf-8' || headers['Cache-Control'] === 'no-cache')) {
+        if (entry.type !== 'text/html; charset=utf-8') headers['Cache-Control'] = assetCacheControl(path, entry, url.searchParams.get('v'));
+        if (!entry.external) headers.ETag = `"${entry.hash}"`;
+        if (!entry.external && etagMatches(request, headers.ETag)) return new Response(null, { status: 304, headers });
+      }
       // A split build (server/build.mjs --external-assets) keeps big files in the host's file store: the ASSETS binding on
       // Cloudflare. Only files listed in this build are read from it, and they get the same headers as the files inside.
       if (found && assets.get(path).external) {
@@ -308,7 +329,7 @@ export function createWorker(assets) {
       const fileHeaders = { 'Content-Type': asset.type, ...(asset.binary ? { 'Accept-Ranges': 'bytes' } : {}), ...headers };
       if (asset.binary && request.method === 'GET') {
         body = Uint8Array.from(atob(asset.content), (character) => character.charCodeAt(0));
-        const range = requestedRange(request);
+        const range = requestedRange(request, headers.ETag);
         if (range) return rangeResponse(body, range, fileHeaders);
       } else if (enquiryPage && request.method === 'GET') {
         body = await crmStampForm(env, renderPublicEnquiryPage(body, url.searchParams.get('service')));
