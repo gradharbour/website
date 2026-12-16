@@ -7,6 +7,9 @@ rewrite, and the LinkedIn deliverable that push/sync.py sends to GradHarbour (th
   python linkedin.py deliver <client-id> [--note TEXT] [--file-url https://...]
                                                          # checks the rewrite; deliverables/linkedin.json: delivered
   python linkedin.py report  <client-id>                 # linkedin/report.md for the team
+  python linkedin.py draft   <client-id>                 # linkedin/draft.md: headline, About, top skills, banner text
+                                                         # from record.md, a draft for staff and customer review only
+  python linkedin.py agree   <client-id>                 # do the CV and LinkedIn give the same titles, employers, dates?
 
 before.md is the client's profile as it was when the work started. after.md is the profile once the client has made
 the changes: read their public profile, never sign in to their LinkedIn. Each file has `key: value` facts the team
@@ -15,7 +18,11 @@ checks by eye, then the profile text under ## Headline, ## About, ## Current rol
 The 12 parts and their points follow the li-profile rubric (rubric.json 1.0 of the linkedin-agent skill). Every check
 here is a fixed rule, so the same file always gets the same score and a re-run sends nothing new. Deliver rule: after
 80+ and above before; every number in the new text is in record.md's "Proof I can use" and every job title is a
-record.md title; the humanise check is clean; no permission, visa or personal details; the text fits LinkedIn's limits.
+record.md title; the humanise check is clean; no permission, visa or personal details; the text fits LinkedIn's limits;
+the CV and the LinkedIn profile agree on every job's title, employer and dates (agree).
+
+draft never posts, never signs in to LinkedIn and never writes a deliverable: it writes linkedin/draft.md, which the
+team and the customer review. The customer makes any change on their own profile.
 """
 import argparse
 import datetime as dt
@@ -180,7 +187,9 @@ def score(snap, profile):
             pts += 4
         else:
             miss.append("no number as proof")
-        if AUDIENCE.search(h):
+        # A job seeker's "who it helps" is the role they want: a target role (profile.md) or a record.md title counts.
+        named = [t for t in profile.get("targets", []) + profile.get("_titles", []) if _plain(t)]
+        if AUDIENCE.search(h) or any(f" {_plain(t)} " in f" {_plain(h)} " for t in named):
             pts += 4
         else:
             miss.append("does not say who it helps or what changes for them")
@@ -329,7 +338,7 @@ def profile_text(snap):
 
 def problems(client_id, before, after, base=None):
     """Why the rewrite cannot be delivered yet ([] when it can)."""
-    profile = core.read_profile(client_id, base)
+    profile = _profile(client_id, base)
     b, a = total(score(before, profile)), total(score(after, profile))
     out = []
     if a < PASS:
@@ -364,6 +373,11 @@ def problems(client_id, before, after, base=None):
     out += [f"remove {what} from the profile text (the client adds it themselves if they want it)"
             for pat, what in PERSONAL if re.search(pat, low)]
     out += [f"humanise: {x}" for x in humanize_check.check(text) if x != 'uses "I"']  # LinkedIn is written as "I"
+    # The CV and LinkedIn must tell the same story. A title already reported as not a record.md title is not repeated.
+    bad = next((x.split(": ", 1)[1].split(", ") for x in out if x.startswith("job titles that are not record.md titles")), [])
+    for x in agreement(client_id, base, after):
+        if not (x.startswith("title differs") and bad and all(t in bad for t in x.rsplit("LinkedIn ", 1)[1].split(" / "))):
+            out.append("CV and LinkedIn disagree: " + x)
     return out
 
 
@@ -395,7 +409,7 @@ def show(title, scores):
 
 
 def cmd_score(client_id, which=None, base=None):
-    profile = core.read_profile(client_id, base)
+    profile = _profile(client_id, base)
     before, after = _paths(client_id, base)
     todo = [w for w in ("before", "after") if (which or w) == w and (which or os.path.isfile({"before": before, "after": after}[w]))]
     if not todo:
@@ -406,7 +420,7 @@ def cmd_score(client_id, which=None, base=None):
 
 
 def cmd_start(client_id, base=None):
-    profile = core.read_profile(client_id, base)
+    profile = _profile(client_id, base)
     if _saved(client_id, base).get("status") == "delivered":
         sys.exit("the LinkedIn rewrite was already delivered: change after.md and run deliver again")
     b = score(read_snapshot(_paths(client_id, base)[0]), profile)
@@ -418,7 +432,7 @@ def cmd_start(client_id, base=None):
 
 
 def cmd_deliver(client_id, note=None, file_url=None, base=None):
-    profile = core.read_profile(client_id, base)
+    profile = _profile(client_id, base)
     before, after = (read_snapshot(p) for p in _paths(client_id, base))
     b, a = score(before, profile), score(after, profile)
     print(show("Before", b) + "\n\n" + show("After", a))
@@ -441,7 +455,7 @@ def cmd_deliver(client_id, note=None, file_url=None, base=None):
 
 
 def cmd_report(client_id, base=None):
-    profile = core.read_profile(client_id, base)
+    profile = _profile(client_id, base)
     before_path, after_path = _paths(client_id, base)
     before = read_snapshot(before_path)
     after = read_snapshot(after_path) if os.path.isfile(after_path) else None
@@ -519,9 +533,242 @@ def cmd_new(client_id, base=None):
     return True
 
 
+# ---- draft (headline, About, top skills, banner) and agree (CV vs LinkedIn), from record.md only
+
+UNCONFIRMED = re.compile(r"\b(?:not confirmed|unconfirmed|unverified)\b", re.I)
+MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+
+
+def _profile(client_id, base=None):
+    """profile.md plus record.md's titles (as _titles), which the headline rubric also accepts as the client's role."""
+    profile = core.read_profile(client_id, base)
+    facts = resume_audit.load_facts(os.path.join(core.client_dir(client_id, base), "record.md"))
+    profile["_titles"] = (facts or {}).get("titles", [])
+    return profile
+
+
+def proof_lines(record_text):
+    """Lines of record.md's "Proof I can use" section, without any line marked not confirmed."""
+    m = re.search(r"^##\s*Proof I can use\s*$(.*?)(?=^##\s|\Z)", record_text, re.S | re.I | re.M)
+    if not m:
+        return []
+    return [x.strip() for x in m.group(1).splitlines() if x.strip() and not UNCONFIRMED.search(x)]
+
+
+def _dates(text, year=None):
+    """((start_year, start_month), (end_year, end_month)) from 'Jan 2024 - Mar 2026', '2023' or '2024 - present'.
+    A month is None when not given. present/now/current becomes the year (and month) the profile was read."""
+    parts = [p.strip() for p in re.split(r"\s+(?:-|–|—|to)\s+|(?<=\d)\s*[-–—]\s*(?=[A-Za-z0-9])", text.strip(), maxsplit=1)]
+
+    def one(part):
+        if re.search(r"present|now|current", part, re.I):
+            return year or (None, None)
+        y = re.search(r"(?:19|20)\d{2}", part)
+        mo = re.search(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)", part, re.I)
+        return (int(y.group()) if y else None, MONTHS[mo.group(1).lower()] if mo else None)
+    start = one(parts[0])
+    return start, one(parts[1]) if len(parts) > 1 else start
+
+
+def _role_parts(line):
+    """{title, company, dates, detail} from 'Title | Company | [place |] dates[: detail]' (a CV line or a record.md
+    line). None when the line is not a role."""
+    line = line.strip().lstrip("-*#").strip()
+    head, _, detail = line.partition(": ")
+    if "|" not in head:  # a labelled line ("Education: ... | ... | 2023") is not a job
+        return None
+    parts = [p.strip() for p in head.split("|")]
+    if len(parts) < 3 or not re.search(r"(?:19|20)\d{2}|present", parts[-1], re.I):
+        return None
+    return {"title": parts[0], "company": parts[1], "dates": parts[-1], "detail": detail.strip().rstrip(".")}
+
+
+def record_roles(record_text):
+    return [r for r in (_role_parts(x) for x in proof_lines(record_text)) if r]
+
+
+def cv_roles(resume_text):
+    """Roles in base_resume.md: 'Title | Company | ... | dates' lines outside Education, Projects and Certifications."""
+    roles, skip = [], False
+    for line in resume_text.splitlines():
+        if line.startswith("#"):
+            skip = bool(re.search(r"education|project|certification|training", line, re.I))
+            continue
+        if not skip and not line.lstrip().startswith(("- ", "* ")):
+            role = _role_parts(line)
+            if role:
+                roles.append(role)
+    return roles
+
+
+def _read(path):
+    return open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
+
+
+def agreement(client_id, base=None, snap=None):
+    """Where the CV (base_resume.md, else record.md's roles) and LinkedIn (after.md, else before.md) disagree on a
+    job's title, employer or dates. [] when they agree or when there is nothing to compare."""
+    cdir = core.client_dir(client_id, base)
+    cv = cv_roles(_read(os.path.join(cdir, "base_resume.md"))) or record_roles(_read(os.path.join(cdir, "record.md")))
+    if snap is None:
+        before, after = _paths(client_id, base)
+        path = after if os.path.isfile(after) else before
+        if not cv or not os.path.isfile(path):
+            return []
+        snap = read_snapshot(path)
+    read_on = (snap["facts"]["date"].year, snap["facts"]["date"].month)
+    li = ([snap["current"]] if snap["current"] else []) + snap["roles"]
+    out = []
+    for role in cv:
+        where = [r for r in li if _plain(r["company"]) == _plain(role["company"])]
+        if not where:
+            out.append(f"{role['title']} at {role['company']} ({role['dates']}) is on the CV but not on LinkedIn")
+            continue
+        same = [r for r in where if _plain(r["title"]) == _plain(role["title"])]
+        if not same:
+            out.append(f"title differs at {role['company']}: CV {role['title']}, LinkedIn " + " / ".join(r["title"] for r in where))
+        other = (same or where)[0]
+        a, b = _dates(role["dates"], read_on), _dates(other["dates"], read_on)
+        for n, label in ((0, "start"), (1, "end")):
+            (ya, ma), (yb, mb) = a[n], b[n]
+            if ya != yb or (ma and mb and ma != mb):
+                out.append(f"{label} date differs at {role['company']}: CV {role['dates']}, LinkedIn {other['dates']}")
+                break
+    return out
+
+
+def _clauses(detail):
+    return [c.strip().rstrip(".") for c in re.split(r";\s*", detail) if c.strip()]
+
+
+def _lower_first(text):
+    return text[:1].lower() + text[1:] if text[:1].isupper() and not text[1:2].isupper() else text
+
+
+def _upper_first(text):
+    return text[:1].upper() + text[1:]
+
+
+def _a(word):
+    """The article for a role: "an" before a vowel sound (HR is said "aitch-ar")."""
+    return "an" if re.match(r"[AEIOU]|HR\b|MSc\b|MBA\b|MA\b", word, re.I if word[:1].islower() else 0) else "a"
+
+
+def _join(items):
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def draft(client_id, base=None):
+    """{headline, about, skills, banner} written only from record.md's confirmed "Proof I can use" lines and the
+    client's target roles. Nothing is posted and no deliverable is written."""
+    cdir = core.client_dir(client_id, base)
+    record = _read(os.path.join(cdir, "record.md"))
+    if not record:
+        sys.exit(f"{os.path.join(cdir, 'record.md')} is missing: the draft is written from the client's official record only")
+    profile = core.read_profile(client_id, base)
+    lines = proof_lines(record)
+    roles = record_roles(record)
+    if not roles:
+        sys.exit("record.md's Proof I can use has no confirmed `Title | Company | dates` role to write from")
+    skills = []
+    for x in lines:
+        m = re.match(r"^-?\s*Skills?:\s*(.+)$", x, re.I)
+        if m:
+            skills += [s.strip().rstrip(".") for s in re.split(r"[,;]", m.group(1)) if s.strip()]
+    education = next((re.sub(r"^-?\s*Education:\s*", "", x, flags=re.I) for x in lines if re.match(r"^-?\s*Education:", x, re.I)), "")
+    targets = profile.get("targets") or [roles[0]["title"]]
+    target = " ".join(w[:1].upper() + w[1:] for w in targets[0].split())
+    want = set(_plain(" ".join(targets)).split())
+    did = _plain(" ".join(r["detail"] for r in roles))
+    # Top skills: the record's own skills, ranked by overlap with the target roles, then by how much the record's roles
+    # show them; the record's order breaks ties.
+    rank = sorted(range(len(skills)), key=lambda i: (-len(set(_plain(skills[i]).split()) & want),
+                                                      -sum(w in did.split() for w in _plain(skills[i]).split()), i))
+    top = [skills[i] for i in rank[:3]]
+    proof = next((c for r in roles for c in _clauses(r["detail"]) if re.search(r"\d", c)), "")
+    head_skills = [_upper_first(s) for s in top]
+    headline = ""
+    for n in (3, 2, 1, 0):
+        parts = [target] + ([_join(head_skills[:n])] if n and head_skills else []) + ([_upper_first(proof)] if proof else [])
+        headline = " | ".join(parts)
+        if len(headline) <= HEADLINE_MAX:
+            break
+    if len(headline) > HEADLINE_MAX:
+        headline = target[:HEADLINE_MAX]
+    now = roles[0]
+    first = f"I am {_a(now['title'])} {now['title']} looking for my next {target} role."
+    if top:
+        first += f" My strengths are {_join([s[:1].lower() + s[1:] for s in top])}."
+    work = []
+    for i, r in enumerate(roles[:2]):
+        found = _clauses(r["detail"])  # up to three things they did, keeping any with a number (the proof)
+        keep = sorted(sorted(range(len(found)), key=lambda k: (not re.search(r"\d", found[k]), k))[:3])
+        done = [_lower_first(found[k]) for k in keep]
+        lead = f"At {r['company']}, as {r['title']}, I" if i == 0 else f"Before that, as {r['title']} at {r['company']}, I"
+        work.append(lead + (" " + _join(done) + "." if done else " worked from " + r["dates"] + "."))
+    last = []
+    if education:
+        bits = [b.strip() for b in education.split("|") if b.strip()]
+        last.append("I hold " + _a(bits[0]) + " " + bits[0]
+                    + (f" from {bits[1]}" if len(bits) > 1 else "") + (f" ({bits[2]})" if len(bits) > 2 else "") + ".")
+    last.append(f"If your team is hiring {_a(target)} {target}, message me here.")
+    about = "\n\n".join([first, " ".join(work), " ".join(last)])
+    banner = target + (" | " + " | ".join(head_skills) if head_skills else "")
+    return {"headline": headline, "about": about[:ABOUT_MAX], "skills": top, "banner": banner}
+
+
+def draft_problems(client_id, d, base=None):
+    """The same truth and style rules as deliver, run on the draft."""
+    cdir = core.client_dir(client_id, base)
+    facts = resume_audit.load_facts(os.path.join(cdir, "record.md")) or {"verified": set(), "unconfirmed": set()}
+    text = "\n\n".join([d["headline"], d["about"], d["banner"], "\n".join(d["skills"])])
+    nums = numbers(text)
+    out = []
+    if nums & facts["unconfirmed"]:
+        out.append("marked NOT confirmed in record.md: " + ", ".join(sorted(nums & facts["unconfirmed"])))
+    if nums - facts["verified"] - facts["unconfirmed"]:
+        out.append("numbers not in record.md's Proof I can use: " + ", ".join(sorted(nums - facts["verified"] - facts["unconfirmed"])))
+    low = text.lower()
+    out += [f"remove {what}" for pat, what in PERSONAL if re.search(pat, low)]
+    out += [f"humanise: {x}" for x in humanize_check.check(text) if x != 'uses "I"']
+    if len(d["headline"]) > HEADLINE_MAX:
+        out.append(f"headline is {len(d['headline'])} characters (LinkedIn takes {HEADLINE_MAX})")
+    return out
+
+
+def cmd_draft(client_id, base=None):
+    d = draft(client_id, base)
+    why = draft_problems(client_id, d, base)
+    md = [f"# LinkedIn draft: {core.read_profile(client_id, base).get('name', client_id)}",
+          "DRAFT for staff and customer review. linkedin.py never posts, never signs in to LinkedIn and never writes a "
+          "deliverable. Every fact comes from record.md's Proof I can use. The customer makes any change on their own "
+          "profile, then the team fills after.md and runs deliver.", "",
+          "## Headline", d["headline"], "", "## About", d["about"], "", "## Top skills", *[f"- {s}" for s in d["skills"]], "",
+          "## Banner text", d["banner"], "", "## Checks", *([f"- FIX: {x}" for x in why] or ["- PASS: true facts only, humanise check clean, within LinkedIn's limits"])]
+    path = os.path.join(folder(client_id, base), "draft.md")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(md) + "\n")
+    print(path + "\n" + ("FIX: " + "\n     ".join(why) if why else "PASS: a draft for review, nothing was posted"))
+    return not why
+
+
+def cmd_agree(client_id, base=None):
+    cdir = core.client_dir(client_id, base)
+    if not (cv_roles(_read(os.path.join(cdir, "base_resume.md"))) or record_roles(_read(os.path.join(cdir, "record.md")))):
+        print("no roles in base_resume.md or record.md to compare")
+        return False
+    if not any(os.path.isfile(p) for p in _paths(client_id, base)):
+        print(f"no linkedin/before.md or after.md yet: run python linkedin.py new {client_id}")
+        return False
+    out = agreement(client_id, base)
+    print("The CV and LinkedIn agree on every title, employer and date." if not out else "Mismatches:\n  " + "\n  ".join(out))
+    return not out
+
+
 def parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=["new", "score", "start", "deliver", "report"])
+    ap.add_argument("step", choices=["new", "score", "start", "deliver", "report", "draft", "agree"])
     ap.add_argument("client_id")
     ap.add_argument("which", nargs="?", choices=["before", "after"], help="score only: one file")
     ap.add_argument("--note", help="deliver only: a note the client reads on GradHarbour (up to 1000 characters)")
@@ -540,7 +787,8 @@ def main(argv=None):
         sys.exit(f"no client folder {a.client_id}")
     run = {"new": lambda: cmd_new(a.client_id, a.base), "score": lambda: cmd_score(a.client_id, a.which, a.base),
            "start": lambda: cmd_start(a.client_id, a.base), "report": lambda: cmd_report(a.client_id, a.base),
-           "deliver": lambda: cmd_deliver(a.client_id, a.note, a.file_url, a.base)}[a.step]
+           "deliver": lambda: cmd_deliver(a.client_id, a.note, a.file_url, a.base),
+           "draft": lambda: cmd_draft(a.client_id, a.base), "agree": lambda: cmd_agree(a.client_id, a.base)}[a.step]
     return 0 if run() else 1
 
 

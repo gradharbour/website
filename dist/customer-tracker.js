@@ -22,12 +22,12 @@ function svgNode(tag, attrs, value) {
 
 const UPDATE_TONE = { received: 'info', assessment: 'warn', interview: 'good', offer: 'good', rejection: 'bad', info: 'info' };
 
-// A tailored CV's score: ATS Hound's score out of 100, or the share of the advert's listed requirements found in the CV.
+// A tailored CV's score: the keyword match out of 100 (ATS Hound), or the share of the advert's listed requirements found in the CV.
 export function cvScore(score, kind) {
   if (!Number.isFinite(score)) return null;
-  const chip = node('span', kind === 'requirements' ? 'CV match ' + score + '%' : 'ATS score ' + score + ' of 100', 'va-score');
+  const chip = node('span', kind === 'requirements' ? 'Requirements found ' + score + '%' : 'Keyword match ' + score + ' of 100', 'va-score');
   chip.dataset.tone = score >= 80 ? 'good' : score >= 65 ? 'warn' : 'bad';
-  chip.title = kind === 'requirements' ? 'Share of the job advert’s listed requirements found in this CV' : 'How well this CV matches the job advert, scored by ATS Hound';
+  chip.title = kind === 'requirements' ? 'Share of the job advert’s listed requirements found in this CV' : 'How many of the job advert’s keywords this CV uses, out of 100. A guide, not a prediction.';
   return chip;
 }
 

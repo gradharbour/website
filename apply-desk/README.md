@@ -35,7 +35,9 @@ Why approval comes after tailoring: the platform ties a client's approval to one
 resets it to pending), so the client approves the role and the exact CV we will send.
 
 ## LinkedIn optimisation
-For clients who bought it: `python linkedin.py new|score|start|deliver|report <client>`. The team fills
+For clients who bought it: `python linkedin.py new|score|start|deliver|report|draft|agree <client>`. `draft` writes
+`linkedin/draft.md` (headline, About, top skills, banner text from `record.md` only) for staff and customer review; it
+never posts. `agree` checks the CV and LinkedIn give the same titles, employers and dates. The team fills
 `linkedin/before.md` and `after.md` from the client's public profile and never signs in to their LinkedIn. The
 profile gets a fixed 12-part score out of 100. `deliver` passes only when the after score is 80+ and above the before
 score and the new text passes the truth check against `record.md`. It writes `deliverables/linkedin.json`, which
