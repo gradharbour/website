@@ -66,6 +66,19 @@ assert.deepEqual((await call('/api/staff/knowledge/seed', { method: 'POST', data
 for (const id of ['refunds', 'data-use', 'visa-questions', 'booking-call', 'reply', 'book-call', 'fit-check', 'whatsapp-hello',
   'application-support', 'job-search', 'interview-prep', 'cv-rewrite', 'linkedin', 'career-launch']) assert(all.some((item) => item.id === id), 'seed has ' + id);
 assert.equal(all.find((item) => item.id === 'visa-questions').bot_mode, 'handoff');
+// The starter library says what the site says since #91: the team picks the roles, the customer does not approve each one.
+for (const id of ['who-decides', 'job-logins', 'how-we-apply', 'job-accounts', 'interview-guarantee', 'never-invent', 'pause-withdraw',
+  'search-plan']) assert(all.some((item) => item.id === id), 'seed has ' + id);
+assert(!all.some((item) => item.id === 'approve-each'), 'the old "Do I approve each application?" answer is gone');
+for (const item of all) {
+  const words = [item.title, item.question, item.answer, item.short].join(' ');
+  assert(!/you approve|approve that job|roles you approve/i.test(words), item.id + ' still says the customer approves each job');
+}
+for (const id of ['who-decides', 'job-logins', 'cost', 'refunds', 'booking-call', 'contact']) {
+  assert(all.find((item) => item.id === id).match.length > 0, id + ' has words that bring it up on WhatsApp');
+}
+assert.equal(all.find((item) => item.id === 'job-accounts').legal_anchor, '/terms#job-accounts');
+assert.equal(all.find((item) => item.id === 'interview-guarantee').legal_anchor, '/refunds');
 for (const item of all) assert.deepEqual(item.problems, [], item.id + ' passes the gate: ' + item.problems.join('; '));
 
 // 2. Admins save drafts but cannot publish.
