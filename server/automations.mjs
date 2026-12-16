@@ -531,12 +531,12 @@ async function automationTick(env) {
   }
   await automationRunDue(meter.env, at, meter);
   // Customer emails (customer-links.mjs), then new drafts for a team member to approve (customer-mail.mjs), from the calls the
-  // rule runs left. They come last so they never slow Apply Desk or the rules. An email takes up to 4 calls (its Resend fetch
+  // rule runs left. They come last so they never slow Apply Desk or the rules. An email takes up to 4 D1 calls and its Resend fetch (5 in all; the fetch
   // is not on the meter), the drafts step up to 12 (one batch per kind of draft), and 3 calls stay free for the clean-up below.
   // A busy tick leaves them to the next one, and the 07:00 run (accessScheduled) sends every queued customer email once a day.
   const left = () => AUTOMATION_TICK_CALLS - 3 - meter.used;
   if (left() < 6) console.error('Customer email step skipped: no room left in this tick (' + meter.used + ' calls used)');
-  else { try { await customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 2) / 4)) }); } catch (error) { console.error('Customer email step failed:', error?.name || 'Error'); } }
+  else { try { await customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 2) / 5)) }); } catch (error) { console.error('Customer email step failed:', error?.name || 'Error'); } }
   if (left() < 12) console.error('Email drafts step skipped: no room left in this tick (' + meter.used + ' calls used)');
   else { try { await mailDraftsTick(meter.env, at); } catch (error) { console.error('Email drafts step failed:', error?.name || 'Error'); } }
   const day = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
