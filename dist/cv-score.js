@@ -68,7 +68,7 @@
         }));
       }
       var pages = await Promise.all(jobs);
-      return { text: pages.join('\n'), pages: doc.numPages };
+      return { text: pages.join('\n'), pages: doc.numPages, photo: await pdfHasPicture(pdf, doc) };
     } catch (error) {
       if (error.name === 'PasswordException') throw new Error('password');
       throw new Error('pdf');
@@ -77,17 +77,29 @@
     }
   }
 
+  // A picture on the first page is most often a photo of the person. Irish CVs leave photos out.
+  async function pdfHasPicture(pdf, doc) {
+    try {
+      var ops = (await (await doc.getPage(1)).getOperatorList()).fnArray;
+      var kinds = [pdf.OPS.paintImageXObject, pdf.OPS.paintJpegXObject, pdf.OPS.paintInlineImageXObject].filter(function (op) { return op !== undefined; });
+      return ops.some(function (op) { return kinds.indexOf(op) !== -1; });
+    } catch { return false; }
+  }
+
   function readDocx(buf) {
+    var photo = false;
     return (window.JSZip ? Promise.resolve() : loadScript(JSZIP)).then(function () {
       return window.JSZip.loadAsync(buf);
     }).then(function (zip) {
       var f = zip.file('word/document.xml');
       if (!f) throw new Error('docx');
+      // A picture saved inside the Word file (word/media) is most often a photo of the person.
+      photo = zip.file(/^word\/media\/[^/]+\.(?:png|jpe?g|gif|bmp|webp|tiff?)$/i).length > 0;
       return f.async('string');
     }).then(function (xml) {
       var text = xml.replace(/<\/w:p>/g, '\n').replace(/<w:tab\/>/g, ' ').replace(/<[^>]+>/g, '')
         .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
-      return { text: text, pages: 0 };
+      return { text: text, pages: 0, photo: photo };
     });
   }
 
@@ -103,7 +115,7 @@
       if (file.name && !/\.(txt|md)$/i.test(file.name)) throw new Error('doc');
       var text;
       try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { throw new Error('doc'); }
-      return { text: text, pages: 0 };
+      return { text: text, pages: 0, photo: false };
     });
   }
 
@@ -167,7 +179,8 @@
     });
   }
 
-  function score(raw) {
+  // info (optional): { photo: true } when readFile found a picture in the file.
+  function score(raw, info) {
     var text = raw.replace(/ /g, ' ');
     var low = text.toLowerCase();
     var sourceLines = text.split(/\r?\n/);
@@ -224,6 +237,17 @@
     var soft = (low.match(/\b(hard[- ]working|team player|passionate|detail[- ]oriented|responsible for|motivated)\b/g) || []).length;
     add(soft <= 1 ? 5 : (soft <= 3 ? 2 : 0), 5, 'Replace phrases like "team player" with proof of what you did.', 'dates');
 
+    // Irish CV rules: personal details that Irish employers do not ask for, and should not see, cost points.
+    var deducted = 0;
+    function deduct(points, fix) {
+      deducted += points;
+      checks.push({ lost: points, fix: fix });
+    }
+    var personal = personalDetails(sourceLines, info && info.photo === true);
+    PERSONAL.forEach(function (rule) {
+      if (personal[rule[0]]) deduct(rule[1], rule[2]);
+    });
+
     var fields = FIELDS.map(function (f) {
       var hit = f[1].filter(function (k) { return has(low, k); });
       return { name: f[0], hits: hit };
@@ -231,13 +255,122 @@
       .sort(function (a, b) { return b.hits.length - a.hits.length; }).slice(0, 3);
 
     checks.sort(function (a, b) { return b.lost - a.lost; });
+    var breakdown = PARTS.map(function (p) { var sum = parts[p[0]]; return { id: p[0], name: p[1], points: sum.points, max: sum.max }; });
+    // Only shown when a personal detail was found: the points it costs, as a minus number out of 0.
+    if (deducted) breakdown.push({ id: 'personal', name: 'Irish CV rules', points: -deducted, max: 0 });
     return {
-      score: Math.max(0, Math.min(100, total)), words: words, fields: fields,
+      score: Math.max(0, Math.min(100, total - deducted)), words: words, fields: fields,
       fixes: checks.map(function (c) { return c.fix; }),
       gains: checks.map(function (c) { return c.lost; }), // the most points each fix can add, in the order of fixes
-      parts: PARTS.map(function (p) { var sum = parts[p[0]]; return { id: p[0], name: p[1], points: sum.points, max: sum.max }; })
+      parts: breakdown
     };
   }
 
-  window.HBScore = { readFile: readFile, score: score };
+  // Irish CV rules: [what was found, points it costs, the tip]. A photo comes from the file itself (readFile).
+  var PERSONAL = [
+    ['photo', 12, 'Irish CVs leave out a photo. Remove it.'],
+    ['birth', 10, 'Irish CVs leave out your date of birth. Remove it.'],
+    ['age', 8, 'Irish CVs leave out your age. Remove it.'],
+    ['marital', 8, 'Irish CVs leave out your marital status. Remove it.'],
+    ['nationality', 6, 'Irish CVs leave out your nationality. Remove it.'],
+    ['gender', 6, 'Irish CVs leave out your gender. Remove it.'],
+    ['religion', 6, 'Irish CVs leave out your religion. Remove it.'],
+    ['pps', 10, 'Irish CVs leave out your PPS number. Remove it.']
+  ];
+
+  function personalDetails(lines, photo) {
+    var found = { photo: photo };
+    lines.forEach(function (raw) {
+      var line = raw.replace(/[\u00a0\u202f]/g, ' ').trim();
+      if (!line) return;
+      var label = line.toLowerCase().replace(/^[•▪◦●*-]+\s*/, '');
+      var short = line.split(/\s+/).length <= 5;
+      if (/^(?:date of birth|d\.?o\.?b\.?|birth ?date|birthday|born)\b/.test(label) || /\bdate of birth\b/.test(label)) found.birth = true;
+      if (/^age\s*[:\-]?\s*\d{2}\b/.test(label) || /\b\d{2} years? old\b/.test(label)) found.age = true;
+      if (/\b(?:marital|civil) status\b/.test(label) ||
+        (short && /^(?:status\s*[:\-]\s*)?(?:married|single|divorced|widowed|separated|engaged)\b[^a-z-]*(?:$|[,(])/.test(label))) found.marital = true;
+      if (/^(?:nationality|citizenship)\s*[:\-]/.test(label) || /\bnationality\s*[:\-]/.test(label)) found.nationality = true;
+      if (/^(?:gender|sex)\s*[:\-]/.test(label)) found.gender = true;
+      if (/^(?:religion|faith)\s*[:\-]/.test(label)) found.religion = true;
+      if (/\bpps(?:n| number| no\.?)\b/.test(label) || /\b\d{7}[a-w][a-iw]?\b/i.test(line) && /\bpps/i.test(line)) found.pps = true;
+    });
+    return found;
+  }
+
+  // Keyword match against a pasted job advert: the skills the advert asks for (from a fixed list), each matched with its
+  // true synonyms and spelling variants, after benefits, equal-opportunity and legal text is removed from the advert.
+  // [the name shown, ...the ways a CV or advert may write it]
+  var SKILLS = [
+    ['SQL', 'sql'], ['Python', 'python'], ['Tableau', 'tableau'], ['Power BI', 'power bi', 'powerbi'],
+    ['Excel', 'excel', 'ms excel', 'microsoft excel'], ['Microsoft Office', 'microsoft office', 'ms office', 'office 365', 'microsoft 365'],
+    ['Data analysis', 'data analysis', 'data analytics'], ['Statistics', 'statistics'], ['Machine learning', 'machine learning'],
+    ['ETL', 'etl'], ['Pandas', 'pandas'], ['Dashboards', 'dashboards', 'dashboard'], ['Reporting', 'reporting'],
+    ['JavaScript', 'javascript', 'js'], ['TypeScript', 'typescript'], ['Java', 'java'], ['React', 'react', 'react.js', 'reactjs'],
+    ['Node.js', 'node.js', 'nodejs', 'node'], ['APIs', 'api', 'apis', 'rest api', 'rest apis'], ['Git', 'git'],
+    ['AWS', 'aws', 'amazon web services'], ['Azure', 'azure', 'microsoft azure'], ['Google Cloud', 'google cloud', 'gcp'],
+    ['Docker', 'docker'], ['Kubernetes', 'kubernetes', 'k8s'], ['Terraform', 'terraform'], ['C++', 'c++'], ['C#', 'c#', 'csharp'],
+    ['Go', 'golang'], ['PostgreSQL', 'postgresql', 'postgres'], ['MySQL', 'mysql'], ['HTML', 'html', 'html5'], ['CSS', 'css', 'css3'],
+    ['CI/CD', 'ci/cd', 'continuous integration'], ['Linux', 'linux'],
+    ['Sales', 'sales'], ['CRM', 'crm'], ['Salesforce', 'salesforce'], ['HubSpot', 'hubspot'], ['Lead generation', 'lead generation'],
+    ['Pipeline management', 'pipeline management'], ['Cold calling', 'cold calling', 'cold calls'], ['Prospecting', 'prospecting'],
+    ['Account management', 'account management'], ['B2B', 'b2b'], ['Negotiation', 'negotiation', 'negotiating'],
+    ['Marketing', 'marketing'], ['SEO', 'seo', 'search engine optimisation', 'search engine optimization'],
+    ['Google Ads', 'google ads', 'google adwords', 'adwords'], ['Google Analytics', 'google analytics', 'ga4'],
+    ['Social media', 'social media'], ['Email marketing', 'email marketing'], ['Copywriting', 'copywriting'], ['Content', 'content creation'],
+    ['Accounting', 'accounting'], ['Audit', 'audit', 'auditing'], ['Reconciliation', 'reconciliation', 'reconciliations'],
+    ['Accounts payable', 'accounts payable'], ['Accounts receivable', 'accounts receivable'], ['SAP', 'sap'],
+    ['Forecasting', 'forecasting'], ['Budgeting', 'budgeting'], ['ACCA', 'acca'],
+    ['Customer service', 'customer service', 'client service', 'customer care'], ['Customer support', 'customer support', 'client support'],
+    ['Zendesk', 'zendesk'], ['Customer experience', 'customer experience'],
+    ['Operations', 'operations'], ['Supply chain', 'supply chain'], ['Logistics', 'logistics'], ['Procurement', 'procurement', 'purchasing'],
+    ['Inventory', 'inventory', 'stock control'], ['Lean', 'lean'], ['Six Sigma', 'six sigma'], ['Scheduling', 'scheduling'],
+    ['Recruitment', 'recruitment', 'recruiting'], ['Onboarding', 'onboarding'], ['Payroll', 'payroll'], ['HRIS', 'hris'],
+    ['Employee relations', 'employee relations'], ['Project management', 'project management'], ['Agile', 'agile'], ['Scrum', 'scrum'],
+    ['Stakeholder management', 'stakeholder management'], ['Jira', 'jira'], ['PRINCE2', 'prince2'], ['PMP', 'pmp'],
+    ['AutoCAD', 'autocad'], ['SolidWorks', 'solidworks'], ['Quality control', 'quality control'], ['Manufacturing', 'manufacturing'],
+    ['Communication', 'communication skills'], ['Teamwork', 'teamwork'], ['Problem solving', 'problem solving', 'problem-solving'],
+    ['Bachelor of Engineering', 'beng', 'b.eng', 'bachelor of engineering'], ['Bachelor of Science', 'bsc', 'b.sc', 'bachelor of science'],
+    ['Bachelor of Commerce', 'bcomm', 'b.comm', 'bachelor of commerce'], ['Master of Science', 'msc', 'm.sc', 'master of science'],
+    ['Level 8 degree', 'level 8', 'honours degree', 'honours bachelor']
+  ];
+  // Headings and lines about pay, benefits, equal opportunity and legal terms: not skills the job asks for.
+  var EXTRA_HEADING = /^(?:what we offer|what's in it for you|what’s in it for you|benefits|perks|our benefits|rewards|compensation|why join us|why work for us|life at|equal opportunit|diversity|privacy|data protection|gdpr|how to apply|about us|about the company)\b/;
+  var JOB_HEADING = /^(?:requirements|responsibilities|what you will do|what you'll do|what you’ll do|the role|about the role|role|duties|key responsibilities|you will|you have|skills|qualifications|essential|desirable|experience|who you are|what we're looking for|what we’re looking for|what you need|what you bring)\b/;
+  var EXTRA_LINE = /\b(?:equal opportunit|eeo|discriminat|regardless of|gender identity|sexual orientation|disabilit|veteran|reasonable accommodation|privacy (?:notice|policy)|gdpr|data protection|recruitment agenc|agencies|pension|health insurance|annual leave|bonus|salary|benefits?|perks|free .*courses?|lunch|gym|wellbeing|employee assistance|hybrid allowance|bike to work|share options|we welcome applicants)\b/;
+
+  function advertBody(advert) {
+    var keep = [];
+    var skipping = false;
+    String(advert || '').split(/\r?\n/).forEach(function (raw) {
+      var line = raw.replace(/[\u00a0\u202f]/g, ' ').trim();
+      if (!line) return;
+      var label = line.toLowerCase().replace(/^[#•▪◦●*\-\s]+/, '').replace(/[:：]\s*$/, '');
+      var heading = line.length <= 60 && !/[.!?]$/.test(line);
+      if (heading && EXTRA_HEADING.test(label)) { skipping = true; return; }
+      if (heading && JOB_HEADING.test(label)) { skipping = false; return; }
+      if (skipping || EXTRA_LINE.test(line.toLowerCase())) return;
+      keep.push(line);
+    });
+    return keep.join('\n').toLowerCase();
+  }
+
+  function mentions(text, ways) {
+    return ways.some(function (way) {
+      var esc = way.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '[\\s-]+');
+      return new RegExp('(^|[^a-z0-9+#])' + esc + '($|[^a-z0-9+#])', 'i').test(text);
+    });
+  }
+
+  function match(cvText, advertText) {
+    var advert = advertBody(advertText);
+    var cv = String(cvText || '').replace(/[\u00a0\u202f]/g, ' ').toLowerCase();
+    var keywords = SKILLS.filter(function (skill) { return mentions(advert, skill.slice(1)); })
+      .map(function (skill) { return { term: skill[0], found: mentions(cv, skill.slice(1)) }; });
+    var found = keywords.filter(function (k) { return k.found; }).map(function (k) { return k.term; });
+    var missing = keywords.filter(function (k) { return !k.found; }).map(function (k) { return k.term; });
+    return { keywords: keywords, found: found, missing: missing,
+      percent: keywords.length ? Math.round(100 * found.length / keywords.length) : null };
+  }
+
+  window.HBScore = { readFile: readFile, score: score, match: match };
 })();

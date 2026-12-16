@@ -114,11 +114,14 @@ import { mountBridge } from './bridge.js';
 
   function partItem(part, fills, index) {
     const item = stagger(node('li', 'cv-part'), index);
-    item.dataset.level = part.points >= part.max ? 'full' : part.points * 2 >= part.max ? 'mid' : 'low';
-    const slash = node('span', '', '/' + part.max);
+    // Irish CV rules has no points to earn, only points lost (max 0): it shows as a minus number.
+    const lost = part.max === 0;
+    item.dataset.level = lost ? 'low' : part.points >= part.max ? 'full' : part.points * 2 >= part.max ? 'mid' : 'low';
+    const slash = node('span', '', lost ? '' : '/' + part.max);
     slash.setAttribute('aria-hidden', 'true');
     const points = node('span', 'cv-part-pts');
-    points.append(node('b', '', String(part.points)), slash, node('span', 'visually-hidden', ` of ${part.max} points`));
+    points.append(node('b', '', lost ? '\u2212' + Math.abs(part.points) : String(part.points)), slash,
+      node('span', 'visually-hidden', lost ? ' points lost' : ` of ${part.max} points`));
     const bar = node('span', 'cv-part-bar');
     bar.setAttribute('aria-hidden', 'true');
     const fill = node('span');
@@ -168,14 +171,35 @@ import { mountBridge } from './bridge.js';
     setFixesOpen(false);
   }
 
-  function showScore(text, source) {
+  // Keyword match: only when a job advert was pasted. It lists the advert's skills the CV does not name.
+  function showKeywords(text) {
+    const box = byId('score-keywords');
+    if (!box) return;
+    const advert = byId('cv-advert-text')?.value.trim() || '';
+    box.hidden = !advert;
+    if (!advert) return box.replaceChildren();
+    const match = window.HBScore.match(text, advert);
+    const title = node('h4', 'cv-sub', 'Keyword match');
+    if (match.percent === null) {
+      return box.replaceChildren(title, node('p', '', 'We found no skills from our list in this advert. Check that you pasted the whole advert.'));
+    }
+    const parts = [title, node('p', '', `Your CV names ${match.found.length} of the ${match.keywords.length} skills in this advert (${match.percent}%).`)];
+    if (match.missing.length) {
+      const chips = node('ul', 'cv-chips');
+      chips.append(...match.missing.map((term) => node('li', '', term)));
+      parts.push(node('p', '', 'Not in your CV:'), chips, node('p', 'cv-paste-hint', 'Add a skill only if you have used it.'));
+    }
+    box.replaceChildren(...parts);
+  }
+
+  function showScore(text, source, info) {
     if ((text.match(/[\p{L}]{2,}/gu) || []).length < 40) throw new Error('scan');
     const sourceLabel = byId('cv-review-source');
     if (sourceLabel) {
       sourceLabel.textContent = source;
       sourceLabel.hidden = !source;
     }
-    const score = window.HBScore.score(text);
+    const score = window.HBScore.score(text, info);
     const value = score.score;
     byId('score-value').textContent = value;
     result.dataset.band = value >= 75 ? 'high' : value >= 50 ? 'mid' : 'low';
@@ -192,6 +216,7 @@ import { mountBridge } from './bridge.js';
       byId('score-fields').replaceChildren(node('h4', 'cv-sub', 'Skills'),
         node('p', '', 'Add more detail about the skills you used and what you achieved.'));
     }
+    showKeywords(text);
     const fixes = score.fixes.length ? score.fixes : ['Review your CV against the requirements of the specific role.'];
     const gains = score.fixes.length ? score.gains || [] : [];
     byId('score-fixes').replaceChildren(...fixes.map((fix, index) => fixItem(fix, gains[index], index)));
@@ -234,9 +259,9 @@ import { mountBridge } from './bridge.js';
     fileInput.disabled = true;
     setMessage(file.name ? 'Reading ' + file.name + '…' : 'Reading your CV…');
     try {
-      const { text, pages } = await window.HBScore.readFile(file);
+      const { text, pages, photo } = await window.HBScore.readFile(file);
       const filename = file.name || 'your CV';
-      showScore(text, pages > 8 ? 'Checked the first 8 pages of ' + filename : 'Checked ' + filename);
+      showScore(text, pages > 8 ? 'Checked the first 8 pages of ' + filename : 'Checked ' + filename, { photo });
     } catch (error) {
       setMessage(errors[error.message] || 'This file could not be read. Please choose another CV.', true);
     } finally {
@@ -255,6 +280,8 @@ import { mountBridge } from './bridge.js';
     pasteCount.textContent = words >= 40 ? words + ' words' : words + ' of 40 words';
     pasteCount.classList.toggle('is-ready', words >= 40);
   };
+  const advertBox = byId('cv-advert');
+  if (advertBox) advertBox.hidden = false;
   if (paste) {
     paste.hidden = false;
     pasteText.addEventListener('input', countWords);

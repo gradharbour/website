@@ -114,11 +114,11 @@ function jobMailCopy(row,origin) {
       +'\nReplies in the last 30 days: '+desk.replies30+' of '+desk.applied30+' roles'+percent(desk.replies30,desk.applied30)
       +'\nInterviews in the last 30 days: '+desk.interviews30+' of '+desk.applied30+' roles'+percent(desk.interviews30,desk.applied30),
       'These are real counts of the roles we applied for. Many employers take weeks to answer, so the numbers can change. You can stop any role we have not applied for yet with "Not for me" in your dashboard.'] : [];
-    const roles=(data.roles || []).map(item=>item.role+' at '+item.company+' · '+item.status+(Number.isInteger(item.ats)?' · CV ATS score '+item.ats+' out of 100':''));
+    const roles=(data.roles || []).map(item=>item.role+' at '+item.company+' · '+item.status+(Number.isInteger(item.ats)?' · CV keyword match '+item.ats+' out of 100':''));
     const replies=(data.replies || []).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
     // One average per kind of CV score. A summary queued before scores had a kind has no matchAverage: its one average is a keyword match.
-    const scores=!data.summary ? '' : data.summary.matchAverage===undefined ? 'Average CV keyword match: '+(data.summary.atsAverage===null?'no new tailored CVs':data.summary.atsAverage+'%') :
-      [data.summary.atsAverage===null?'':'Average ATS score: '+data.summary.atsAverage+' out of 100',data.summary.matchAverage===null?'':'Average CV keyword match: '+data.summary.matchAverage+'%'].filter(Boolean).join('. ') || 'No new tailored CVs';
+    const scores=!data.summary ? '' : data.summary.matchAverage===undefined ? 'Average requirements found: '+(data.summary.atsAverage===null?'no new tailored CVs':data.summary.atsAverage+'%') :
+      [data.summary.atsAverage===null?'':'Average keyword match: '+data.summary.atsAverage+' out of 100',data.summary.matchAverage===null?'':'Average requirements found: '+data.summary.matchAverage+'%'].filter(Boolean).join('. ') || 'No new tailored CVs';
     const summary=data.summary ? [
       'Interviews this week: '+data.summary.interviews+'. '+scores+'.',
       'Next steps:\n'+data.summary.nextSteps.map(step=>'- '+step).join('\n'),

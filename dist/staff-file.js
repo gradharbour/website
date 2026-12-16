@@ -50,8 +50,10 @@ const STAGE_FILTERS = [['all', 'All jobs'], ['applied', 'Applied'], ['waiting', 
 const APPLIED = new Set(['submitted', 'reply', 'interview', 'offer', 'rejected', 'withdrawn']);
 const ATS_NAME = { 'ats-hound': 'ATS Hound', requirements: 'Requirements found' };
 const atsText = (score, kind) => (Number.isFinite(score) ? score + (kind === 'requirements' ? '%' : ' of 100') : '');
+// ATS Hound: green at the target (85), amber from the floor (60) to 84, red under the floor. A requirements match (%) keeps 80 and 65.
+const atsTone = (score, kind) => kind === 'requirements' ? (score >= 80 ? 'good' : score >= 65 ? 'warn' : 'bad') : score >= 85 ? 'good' : score >= 60 ? 'warn' : 'bad';
 const atsChip = (score, kind) => (Number.isFinite(score)
-  ? chip((kind === 'requirements' ? 'Match ' : 'ATS ') + score + (kind === 'requirements' ? '%' : ''), score >= 80 ? 'good' : score >= 65 ? 'warn' : 'bad')
+  ? chip((kind === 'requirements' ? 'Match ' : 'ATS ') + score + (kind === 'requirements' ? '%' : ''), atsTone(score, kind))
   : chip('No score', 'muted'));
 const cvLink = (cvId, text) => el('a', { class: 'd-link', text, href: '/api/staff/candidates/' + encodeURIComponent(current) + '/cv/' + encodeURIComponent(cvId),
   'data-tip': 'Download the PDF (the download is logged)' });

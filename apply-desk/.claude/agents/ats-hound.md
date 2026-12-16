@@ -1,12 +1,12 @@
 ---
 name: ats-hound
-description: "ATS Hound: scores one customer's resume against the advert offline and ranks the missing keywords by points. Minimum 85, aim 90+. Use after a resume is built or edited."
+description: "ATS Hound: scores one customer's resume against the advert offline and ranks the missing keywords by points. Minimum 60 (core.ATS_FLOOR), true keywords only. Use after a resume is built or edited."
 tools: Read, Write, Edit, Grep, Bash
 ---
 ## Your place in the job pipeline
 - **When:** layer 4 (score and refine).
 - **You get:** the checked resume and the advert path.
-- **You hand over:** the score table and the ranked TRUE gaps. Minimum 85, aim for 90 and above, with true keywords only. Hands over to the cover-letter-writer, or to the tracker when the form has no letter field.
+- **You hand over:** the score table and the ranked TRUE gaps. Minimum 60 (core.ATS_FLOOR), with true keywords only. Hands over to the cover-letter-writer, or to the tracker when the form has no letter field.
 - Step order: `method/dashboard_workflow.md` (it wins over anything else). Rules: the other files in `method/`.
 
 ## Input and facts
@@ -23,7 +23,7 @@ tools: Read, Write, Edit, Grep, Bash
 1. `python applydesk/vendor/ats_hound.py <resume .md or .docx> <jobs/<job_id>/jd.txt>` (the role-only advert text).
 2. Report overall, Technical Skills, Abilities, Other Keywords, Title/Degree, and the top missing keywords with point values.
 3. Mark which missing keywords are TRUE for the customer (proved by `record.md`) and could be added naturally; skip employer names, boilerplate and untrue items. Never suggest a degree abbreviation `record.md` does not have.
-4. Below 85: return the true gaps to the resume-writer. Three tries per role in all; then stop.
+4. Below 60 or a proven advert skill missing: return the true gaps to the resume-writer. Three tries per role in all; then stop.
 
 ## Output
 The score table and the ranked true gaps.

@@ -26,7 +26,7 @@ You coordinate the run. Each customer is handled by one worker with its own temp
    2. `python autopilot.py prepare <candidate_id> --out <folder>`. A refusal (no CV, service off, autopilot off, daily cap reached) goes to the customer's summary errors and ends that customer's work. Its answer has `room`: the CVs this customer may still get today, from the website's own count. Before each resume-writer round run `python autopilot.py room <candidate_id>` again and build no more CVs than it says.
    3. scout: find roles for this customer, `--dry-run` while testing.
    4. screener, per role: filters, advert, `python autopilot.py route <url>`; a role that needs a person is not skipped, it carries its route.
-   5. resume-writer, then resume-qa and ats-hound: at most 3 tries per role (3 tries, then the role is dropped as `ats` and not built). A CV needs ATS Hound 85 or more; `tailor.py` and sync refuse lower. Stay under `room` (the daily cap minus the website's count of today's CVs).
+   5. resume-writer, then resume-qa and ats-hound: at most 3 tries per role (3 tries, then the role is dropped as `ats` and not built). A CV needs keyword match (ATS Hound) 60 or more; `tailor.py` and sync refuse lower. Stay under `room` (the daily cap minus the website's count of today's CVs).
    6. cover-letter-writer, only when the form has a letter field.
    7. tracker: `python autopilot.py needs-person` for each role a person must finish, `python autopilot.py guard <folder>`, then `push/sync.py` (it sends `needsPerson`, never a `route`, and runs the guard itself on what it sends).
    8. `python autopilot.py report <candidate_id> <summary.json>` with counts only: found, dropped by reason, built, average ATS Hound score, errors.

@@ -100,11 +100,10 @@ function serviceWait(db,id,minutes) {
 
 async function serviceSaveDocument(env, row, job, profile) {
   const db = env.DB;
-  const { pdf, cover, ats } = serviceDocument(job, profile);
+  const { pdf, docx, filename, docxFilename, cover, ats } = serviceDocument(job, profile);
   const hash = await serviceHex(pdf);
   const coverHash=cover ? await serviceHex(new TextEncoder().encode(cover)) : null;
   const cvId = 'auto-' + row.id + '-' + row.permission_revision + '-' + hash.slice(0,16);
-  const filename = 'GradHarbour-' + job.role.replace(/[^a-zA-Z0-9 -]/g,'').trim().slice(0,70) + '.pdf';
   const date = now();
   await batch(db, [
     stmt(db, 'INSERT OR IGNORE INTO matches(id,candidate_id,company,role,location,url,notes,created_at) VALUES (?,?,?,?,?,?,?,?)',
@@ -118,6 +117,10 @@ async function serviceSaveDocument(env, row, job, profile) {
     stmt(db, 'UPDATE delegated_work SET cv_id=?,cv_hash=?,cover_text=?,cover_hash=? WHERE id=?',cvId,hash,cover,coverHash,row.id),
     stmt(db, 'DELETE FROM cv_cleanup WHERE id=?',cvId),
   ]);
+  // The Word copy forms get (audit item 66), kept with the version like an Apply Desk upload.
+  await env.BUCKET.put(cvDocxKey(cvId),docx,{ httpMetadata:{ contentType:DOCX_TYPE } });
+  await run(stmt(db, 'UPDATE application_cv_versions SET docx_key=?,docx_filename=?,docx_bytes=?,docx_sha256=? WHERE id=? AND docx_sha256 IS NULL',
+    cvDocxKey(cvId),docxFilename,docx.byteLength,await serviceHex(docx),cvId));
   return { cvId, hash, filename, cover, coverHash, ats };
 }
 
@@ -169,12 +172,14 @@ async function serviceProcess(env, row, fresh) {
   if (issue) return serviceSetState(db,row.id,'skipped',issue);
 
   if (!row.cv_id) {
-    const doc = await serviceSaveDocument(env,row,job,p);
+    const doc = await serviceSaveDocument(env,row,job,{...p,email:account.email});
     row.cv_id = doc.cvId;
     row.cv_hash = doc.hash;
     row.cover_text = doc.cover;
     row.cover_hash = doc.coverHash;
   }
+  // A cover letter outside 220-300 words goes to the team to finish, never to an employer as it is (audit item 65).
+  if (row.cover_text && serviceCoverProblems(row.cover_text).length) return serviceSetState(db,row.id,'issue',serviceCoverProblems(row.cover_text)[0]+' The team will finish it.');
   if (job.publicBoard || job.personalAction || (!job.email && !job.delegated)) {
     return serviceCustomerAction(db,row,job.personalAction || job.url,job.actionReason || 'Open the employer form and submit using the prepared documents.');
   }

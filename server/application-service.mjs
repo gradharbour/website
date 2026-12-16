@@ -262,57 +262,372 @@ function serviceReviewKey(job) {
   return JSON.stringify([employerKey,requisition,country,company,role,location,url,active,delegated,sponsors,currency,minimumPay,required,cover,personalAction,actionReason,industry,workMode,seniority,employmentType,programmeType,email,questions||[],aliases||[],recruiter||'',pilotBoard||'']);
 }
 
-function serviceDocument(job, profile) {
-  const relevance = new Set(serviceWords(job.role + ' ' + (job.required || []).join(' ')));
-  const facts = profile.facts.split('\n').map(line => line.trim()).filter(Boolean);
-  const score = (line) => serviceWords(line).filter(word => relevance.has(word)).length;
-  const relevant = facts.filter(line => score(line) > 0);
-  const skills = serviceList(profile.skills, 'Skills', 1500).sort((a,b) => score(b)-score(a));
-  const lines = [profile.name, '', 'TARGET ROLE', job.role, '', 'PROFILE', profile.experience,
-    ...(relevant.length ? ['', 'RELEVANT HIGHLIGHTS', ...relevant.slice(0, 4)] : []),
-    ...(skills.length ? ['', 'SKILLS', skills.join(', ')] : []), '', 'VERIFIED EXPERIENCE AND EDUCATION', ...facts];
-  const cover = job.cover ? ['Dear Hiring Team,', '', 'I am applying for the ' + job.role + ' position at ' + job.company + '.',
-    '', profile.experience, ...relevant.slice(0, 3), '', 'Thank you for considering my application.', '', 'Kind regards,', profile.name].join('\n') : '';
-  // Keyword match of the tailored CV against the employer's listed requirements, stored with the CV version.
-  return { pdf:servicePdf(lines), cover, ats:atsScore(lines.join('\n'), atsTermsFor(job)) };
+// The website-built CV (audit items 57, 58, 70): a one-column Irish CV that an ATS can read. It has the person's name,
+// a contact line (city, phone, email, LinkedIn), then Profile, Key Skills, Experience and Education. Every line comes
+// from the customer's own saved profile and confirmed facts, never from the advert. Lines with a date of birth, marital
+// status, nationality, visa or similar details are left out, and there is never a photo. The Word (.docx) copy is the file
+// forms get; the PDF has the same text. Both use real text bullets ("•"). The layout follows the job: graduate CVs put
+// Education first, senior CVs put Experience first, tech CVs call the skills "Technical Skills" and show more of them.
+const SERVICE_CV_PRIVATE = /\b(?:date of birth|d\.o\.b|dob|marital status|married|nationality|citizenship|religion|gender|ppsn?|pps number|visa|stamp\s*\d|work permit|right to work)\b|\bborn (?:on|in)\b|^\W*(?:(?:status\s*:\s*)?single|age\s*:.*|photo\s*:.*)\W*$/i;
+const SERVICE_CV_DEGREE = /\b(?:BSc|BA|BEng|BComm|BCom|BBS|BBA|BSocSc|BEd|LLB|MSc|MA|MEng|MBA|MPhil|PhD|HDip|H\.Dip|Bachelor|Master|Doctorate|Degree|Diploma|Level [5-9]|Leaving Cert(?:ificate)?)\b/i;
+const SERVICE_EDUCATION_LABEL = { secondary: 'Secondary school', certificate: 'Certificate', bachelor: "Bachelor's degree", master: "Master's degree", phd: 'PhD', other: '' };
+const SERVICE_CV_ORDER = { standard: ['profile', 'skills', 'experience', 'education'], tech: ['profile', 'skills', 'experience', 'education'],
+  graduate: ['profile', 'education', 'skills', 'experience'], senior: ['profile', 'experience', 'skills', 'education'] };
+
+function serviceCvTemplate(job, p) {
+  const role = String(job.role || '');
+  if (/\b(?:senior|lead|principal|head|manager|director|vp)\b/i.test(role) || /^(?:senior|lead|manager|director|executive)/i.test(String(p.seniority || ''))) return 'senior';
+  const year = Number(p.educationYear);
+  if (!p.currentTitle && (/\b(?:entry|graduate|intern|internship|junior|trainee)\b/i.test(String(p.seniority || '') + ' ' + role)
+    || (Number.isInteger(year) && year >= new Date().getUTCFullYear() - 2))) return 'graduate';
+  if (/\b(?:developer|engineer|engineering|software|data|devops|cloud|qa|test|tester|analyst|security|it|machine learning|ai)\b/i.test(role)) return 'tech';
+  return 'standard';
 }
 
-function servicePdf(lines) {
-  const wrapped = lines.flatMap(line => {
-    const parts = [];
-    let remaining = line;
-    while (remaining.length > 85) {
-      const space = remaining.lastIndexOf(' ', 85);
-      const n = space > 0 ? space : 85;
-      parts.push(remaining.slice(0, n));
-      remaining = remaining.slice(n).trimStart();
+// The CV as sections of plain lines: { kind: 'text' | 'role' | 'bullet', text }. Bullets keep the customer's words and
+// are ordered by how many of the job's words they share (a stable sort, so equal ones keep their order).
+function serviceCvContent(job, p) {
+  const relevance = new Set(serviceWords(job.role + ' ' + (job.required || []).join(' ')));
+  const fit = (line) => serviceWords(line).filter((word) => relevance.has(word)).length;
+  const byFit = (items) => items.map((text, index) => ({ text, index, score: fit(text) })).sort((a, b) => b.score - a.score || a.index - b.index).map((item) => item.text);
+  const clean = (line) => String(line ?? '').normalize('NFC').replace(/^[\s\-–—•*·▪●◦]+/u, '').replace(/\s+/g, ' ').trim();
+  const template = serviceCvTemplate(job, p);
+  const facts = String(p.facts || '').split('\n').map(clean).filter((line) => line && !SERVICE_CV_PRIVATE.test(line));
+  const skills = [];
+  const addSkills = (text) => { for (const skill of String(text).split(/[,;]/).map(clean)) if (skill && skill.length <= 60 && !skills.some((s) => s.toLowerCase() === skill.toLowerCase())) skills.push(skill); };
+  addSkills(p.skills || '');
+  const education = [];
+  const school = clean(p.educationSchool).toLowerCase();
+  const structured = [[SERVICE_EDUCATION_LABEL[p.educationLevel] || '', clean(p.educationSubject)].filter(Boolean).join(' in '), clean(p.educationSchool),
+    p.educationYear ? String(p.educationYear) : ''].filter(Boolean).join(' | ');
+  if (structured) education.push(structured);
+  const roles = [];
+  const header = [clean(p.currentTitle), clean(p.currentEmployer)].filter(Boolean).join(' | ');
+  let role = header ? { title: header, bullets: [] } : null;
+  if (role) roles.push(role);
+  const loose = [];
+  for (const raw of facts) {
+    const labelled = raw.match(/^(skills|key skills|education|titles?)\s*:\s*(.*)$/i);
+    if (labelled && /skills/i.test(labelled[1])) { addSkills(labelled[2]); continue; }
+    if (labelled && /titles?/i.test(labelled[1])) continue;
+    const line = labelled ? clean(labelled[2]) : raw;
+    if (!line) continue;
+    if (labelled || (SERVICE_CV_DEGREE.test(line) && (line.includes('|') || line.length <= 140))) {
+      const low = line.toLowerCase();
+      if (!education.some((item) => item.toLowerCase() === low) && !(structured && school && low.includes(school))) education.push(line);
+      continue;
     }
-    return [...parts, remaining];
-  });
-  const special = '€\u0000‚ƒ„…†‡ˆ‰Š‹Œ\u0000Ž\u0000\u0000‘’“”•–—˜™š›œ\u0000žŸ';
-  const literal = (line) => Array.from(line, char => {
-    const point = char.codePointAt(0);
-    if (point >= 32 && point <= 126) return '\\()'.includes(char) ? '\\' + char : char;
-    const mapped = point >= 160 && point <= 255 ? point : special.indexOf(char) >= 0 ? 128 + special.indexOf(char) : 0;
-    if (!mapped) throw new Error('CV contains characters that require a document renderer with wider font support.');
-    return '\\' + mapped.toString(8).padStart(3, '0');
-  }).join('');
-  const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'];
-  const pages = [];
-  for (let index = 0; index < wrapped.length; index += 48) {
-    const page = objects.length + 1;
-    pages.push(page + ' 0 R');
-    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ' + (page + 1) + ' 0 R >>');
-    const stream = 'BT /F1 10 Tf 14 TL 44 790 Td ' + wrapped.slice(index, index + 48).map(line => '(' + literal(line) + ') Tj T*').join('\n') + ' ET\n';
-    objects.push('<< /Length ' + stream.length + ' >>\nstream\n' + stream + 'endstream');
+    const colon = line.indexOf(': ');
+    const head = colon > 0 ? line.slice(0, colon) : line;
+    if (head.includes(' | ') && head.length <= 160) {
+      const same = roles.find((item) => item.title.toLowerCase() === clean(head).toLowerCase());
+      role = same || { title: clean(head), bullets: [] };
+      if (!same) roles.push(role);
+      if (colon > 0) role.bullets.push(...line.slice(colon + 2).split(/;\s+/).map(clean).filter(Boolean).map((text) => text[0].toUpperCase() + text.slice(1)));
+      continue;
+    }
+    (role ? role.bullets : loose).push(line);
   }
-  objects[1] = '<< /Type /Pages /Count ' + pages.length + ' /Kids [' + pages.join(' ') + '] >>';
+  const experience = [];
+  if (loose.length) experience.push(...byFit(loose).map((text) => ({ kind: 'bullet', text })));
+  for (const item of roles) experience.push({ kind: 'role', text: item.title }, ...byFit(item.bullets).map((text) => ({ kind: 'bullet', text })));
+  const shown = byFit(skills).slice(0, template === 'tech' ? 12 : 8);
+  const sections = {
+    profile: { title: 'Profile', items: clean(p.experience) ? [{ kind: 'text', text: clean(p.experience) }] : [] },
+    skills: { title: template === 'tech' ? 'Technical Skills' : 'Key Skills', items: shown.length ? [{ kind: 'text', text: shown.join(', ') }] : [] },
+    experience: { title: 'Experience', items: experience },
+    education: { title: 'Education', items: education.map((text) => ({ kind: 'text', text })) },
+  };
+  const linkedin = clean(p.linkedin).replace(/^https?:\/\/(?:www\.)?/i, '').replace(/\/$/, '');
+  return {
+    template, name: clean(p.name), headline: clean(p.currentTitle),
+    contact: [clean(p.city), clean(p.phone), clean(p.email), linkedin].filter(Boolean).join(' | '),
+    sections: SERVICE_CV_ORDER[template].map((key) => sections[key]).filter((section) => section.items.length),
+  };
+}
+
+// The plain text of the CV, in reading order: what the keyword match reads and what a parser should get back.
+function serviceCvText(cv) {
+  return [cv.name, cv.headline, cv.contact, ...cv.sections.flatMap((section) => [section.title.toUpperCase(),
+    ...section.items.map((item) => (item.kind === 'bullet' ? '• ' : '') + item.text)])].filter(Boolean).join('\n');
+}
+
+// "Firstname-Lastname-CV-Company.docx": letters (accents kept) and digits, joined by hyphens.
+function serviceCvFilename(name, company, extension) {
+  const part = (value, max) => [...String(value || '').normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '')].slice(0, max).join('').replace(/-+$/, '');
+  return [part(name, 80) || 'Candidate', 'CV', part(company, 60)].filter(Boolean).join('-') + '.' + extension;
+}
+
+function serviceDocument(job, profile) {
+  const cv = serviceCvContent(job, profile);
+  const text = serviceCvText(cv);
+  const facts = String(profile.facts || '').split('\n').map((line) => line.trim().replace(/^[-•*]\s*/, '')).filter((line) => line && !SERVICE_CV_PRIVATE.test(line));
+  const relevance = new Set(serviceWords(job.role + ' ' + (job.required || []).join(' ')));
+  // The letter uses the customer's own facts, the ones closest to the job first, up to the 300-word limit.
+  const fitOf = (line) => serviceWords(line).filter((word) => relevance.has(word)).length;
+  const ordered = facts.map((line, index) => ({ line, index })).sort((a, b) => fitOf(b.line) - fitOf(a.line) || a.index - b.index).map((item) => item.line)
+    .filter((line) => !SERVICE_CV_DEGREE.test(line) || line.length > 140);
+  const head = ['Dear Hiring Team,', '', 'I am applying for the ' + job.role + ' position at ' + job.company + '.', '', profile.experience];
+  const tail = ['', 'Thank you for considering my application.', '', 'Kind regards,', profile.name];
+  const body = [];
+  for (const line of ordered) if (serviceCoverWords([...head, ...body, line, ...tail].join(' ')) <= 300) body.push(line);
+  const cover = job.cover ? [...head, ...body, ...tail].join('\n') : '';
+  // Keyword match of the tailored CV against the employer's listed requirements, stored with the CV version.
+  return { pdf: servicePdf(cv), docx: serviceDocx(cv), text, template: cv.template,
+    filename: serviceCvFilename(profile.name, job.company, 'pdf'), docxFilename: serviceCvFilename(profile.name, job.company, 'docx'),
+    cover, coverProblems: cover ? serviceCoverProblems(cover) : [], ats: atsScore(text, atsTermsFor(job)) };
+}
+
+// A cover letter is checked before anyone sees it (audit item 65): 220 to 300 words. A short engine letter is kept for
+// the team to finish by hand, never sent as it is.
+function serviceCoverWords(text) {
+  return (String(text).match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) || []).length;
+}
+
+function serviceCoverProblems(text) {
+  const words = serviceCoverWords(text);
+  return words < 220 || words > 300 ? ['The cover letter has ' + words + ' words. It needs 220 to 300.'] : [];
+}
+
+// ---- Word (.docx): a small, fixed set of parts in a stored (uncompressed) zip. Same input, same bytes.
+const SERVICE_CRC = (() => { const table = new Uint32Array(256); for (let n = 0; n < 256; n += 1) { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; table[n] = c >>> 0; } return table; })();
+function serviceCrc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = SERVICE_CRC[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function serviceZip(files) {
+  const encoder = new TextEncoder();
+  const local = [];
+  const central = [];
+  let offset = 0;
+  for (const [name, content] of files) {
+    const nameBytes = encoder.encode(name);
+    const data = typeof content === 'string' ? encoder.encode(content) : content;
+    const crc = serviceCrc32(data);
+    const head = new Uint8Array(30 + nameBytes.length);
+    const h = new DataView(head.buffer);
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint16(10, 0, true); h.setUint16(12, 0x21, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true);
+    h.setUint32(22, data.length, true); h.setUint16(26, nameBytes.length, true); h.setUint16(28, 0, true); head.set(nameBytes, 30);
+    const entry = new Uint8Array(46 + nameBytes.length);
+    const c = new DataView(entry.buffer);
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true);
+    c.setUint16(12, 0, true); c.setUint16(14, 0x21, true); c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true);
+    c.setUint16(28, nameBytes.length, true); c.setUint32(42, offset, true); entry.set(nameBytes, 46);
+    local.push(head, data);
+    central.push(entry);
+    offset += head.length + data.length;
+  }
+  const size = central.reduce((sum, part) => sum + part.length, 0);
+  const end = new Uint8Array(22);
+  const e = new DataView(end.buffer);
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, offset, true);
+  const out = new Uint8Array(offset + size + 22);
+  let at = 0;
+  for (const part of [...local, ...central, end]) { out.set(part, at); at += part.length; }
+  return out;
+}
+
+function serviceXml(value) {
+  return String(value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function serviceDocx(cv) {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  const run = (text, props = '') => `<w:r>${props ? '<w:rPr>' + props + '</w:rPr>' : ''}<w:t xml:space="preserve">${serviceXml(text)}</w:t></w:r>`;
+  const para = (text, { style = '', props = '', center = false, keep = false, list = false } = {}) => '<w:p><w:pPr>' + (style ? `<w:pStyle w:val="${style}"/>` : '')
+    + (keep ? '<w:keepNext/>' : '') + (list ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : '') + (center ? '<w:jc w:val="center"/>' : '') + '</w:pPr>' + run(text, props) + '</w:p>';
+  const body = [para(cv.name, { props: '<w:b/><w:sz w:val="32"/>', center: true })];
+  if (cv.headline) body.push(para(cv.headline, { props: '<w:sz w:val="22"/>', center: true }));
+  if (cv.contact) body.push(para(cv.contact, { props: '<w:sz w:val="19"/>', center: true }));
+  for (const section of cv.sections) {
+    body.push(para(section.title.toUpperCase(), { style: 'Heading1', keep: true }));
+    for (const item of section.items) {
+      body.push(item.kind === 'bullet' ? para(item.text, { style: 'ListBullet', list: true }) : item.kind === 'role' ? para(item.text, { props: '<w:b/>', keep: true }) : para(item.text));
+    }
+  }
+  const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document ${W}><w:body>${body.join('')}`
+    + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="1021" w:bottom="850" w:left="1021" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>';
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/>`
+    + '<w:sz w:val="21"/><w:szCs w:val="21"/><w:lang w:val="en-IE"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="40" w:line="252" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
+    + '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
+    + '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
+    + '<w:pPr><w:keepNext/><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="000000"/></w:pBdr><w:spacing w:before="200" w:after="80"/><w:outlineLvl w:val="0"/></w:pPr>'
+    + '<w:rPr><w:b/><w:color w:val="000000"/><w:sz w:val="23"/></w:rPr></w:style>'
+    + '<w:style w:type="paragraph" w:styleId="ListBullet"><w:name w:val="List Bullet"/><w:basedOn w:val="Normal"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:ind w:left="360" w:hanging="270"/></w:pPr></w:style></w:styles>';
+  const numbering = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="singleLevel"/>`
+    + '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="360" w:hanging="270"/></w:pPr>'
+    + '<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>';
+  const core = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+    + 'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + serviceXml(cv.name + ' CV') + '</dc:title><dc:creator>' + serviceXml(cv.name) + '</dc:creator></cp:coreProperties>';
+  return serviceZip([
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+      + '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+      + '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>'
+      + '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+      + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>'],
+    ['word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+      + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/></Relationships>'],
+    ['word/document.xml', document], ['word/styles.xml', styles], ['word/numbering.xml', numbering], ['docProps/core.xml', core],
+  ]);
+}
+
+// ---- PDF: Helvetica (WinAnsi) for Latin-1 text; any other letter (Łukasz, Nguyễn, Ştefan) goes through a second font
+// with its own glyph names and a ToUnicode map, so the name shows and copies out exactly. A character no font can carry
+// (outside the Basic Multilingual Plane, or past 223 different extra letters) becomes its closest plain letter, never a crash.
+const SERVICE_WINANSI = '€\u0000‚ƒ„…†‡ˆ‰Š‹Œ\u0000Ž\u0000\u0000‘’“”•–—˜™š›œ\u0000žŸ';
+// Helvetica widths (1/1000 em) for codes 32-126, for line wrapping and the extra font's widths.
+const SERVICE_HELVETICA = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,
+  1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,
+  333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+const SERVICE_GLYPHS = Object.fromEntries('Ł Lslash ł lslash Ś Sacute ś sacute Ź Zacute ź zacute Ż Zdotaccent ż zdotaccent Ą Aogonek ą aogonek Ę Eogonek ę eogonek Ć Cacute ć cacute Ń Nacute ń nacute Č Ccaron č ccaron Ř Rcaron ř rcaron Ě Ecaron ě ecaron Ů Uring ů uring Ď Dcaron ď dcaron Ť Tcaron ť tcaron Ň Ncaron ň ncaron Ő Ohungarumlaut ő ohungarumlaut Ű Uhungarumlaut ű uhungarumlaut Ğ Gbreve ğ gbreve İ Idotaccent ı dotlessi Ş Scedilla ş scedilla Ă Abreve ă abreve Ș Scommaaccent ș scommaaccent Ț Tcommaaccent ț tcommaaccent Ā Amacron ā amacron Ē Emacron ē emacron Ī Imacron ī imacron Ū Umacron ū umacron Ė Edotaccent ė edotaccent Į Iogonek į iogonek Ų Uogonek ų uogonek Ļ Lcommaaccent ļ lcommaaccent Ņ Ncommaaccent ņ ncommaaccent Ķ Kcommaaccent ķ kcommaaccent Ģ Gcommaaccent ģ gcommaaccent Đ Dcroat đ dcroat'
+  .split(' ').reduce((pairs, value, index, all) => (index % 2 ? pairs : [...pairs, [value, all[index + 1]]]), []));
+
+function serviceWinAnsi(char) {
+  const point = char.codePointAt(0);
+  if (point >= 32 && point <= 126) return point;
+  if (point >= 160 && point <= 255) return point;
+  const index = SERVICE_WINANSI.indexOf(char);
+  return index >= 0 && char !== '\u0000' ? 128 + index : 0;
+}
+
+function serviceCharWidth(char, bold) {
+  const point = char.codePointAt(0);
+  const base = point >= 32 && point <= 126 ? SERVICE_HELVETICA[point - 32]
+    : (() => { const plain = char.normalize('NFD').replace(/\p{M}/gu, '').slice(0, 1); const p = plain.codePointAt(0) || 0; return p >= 32 && p <= 126 ? SERVICE_HELVETICA[p - 32] : 556; })();
+  return Math.round(base * (bold ? 1.06 : 1));
+}
+
+function servicePdf(cv) {
+  const extra = [];
+  // A character the fonts can carry: [font kind, code]. Kind 0 is Helvetica WinAnsi, kind 1 the extra font.
+  const encode = (char) => {
+    const code = serviceWinAnsi(char);
+    if (code) return [0, code];
+    const point = char.codePointAt(0);
+    if (point > 0xffff || /[\p{C}]/u.test(char)) return null;
+    let index = extra.indexOf(char);
+    if (index < 0 && extra.length < 223) { extra.push(char); index = extra.length - 1; }
+    return index >= 0 ? [1, 33 + index] : null;
+  };
+  const fallback = (char) => {
+    const plain = char.normalize('NFD');
+    for (let cut = plain.length; cut > 0; cut -= 1) {
+      const candidate = plain.slice(0, cut).normalize('NFC');
+      if ([...candidate].length === 1 && serviceWinAnsi(candidate)) return candidate;
+    }
+    return '?';
+  };
+  const chars = (text) => Array.from(String(text), (char) => (encode(char) ? char : fallback(char)));
+  const width = (text, size, bold) => chars(text).reduce((sum, char) => sum + serviceCharWidth(char, bold), 0) / 1000 * size;
+  const wrap = (text, size, bold, limit) => {
+    const words = String(text).split(' ');
+    const lines = [];
+    let line = '';
+    for (const word of words) {
+      const next = line ? line + ' ' + word : word;
+      if (line && width(next, size, bold) > limit) { lines.push(line); line = word; } else line = next;
+      while (width(line, size, bold) > limit && line.length > 1) {
+        let cut = line.length - 1;
+        while (cut > 1 && width(line.slice(0, cut), size, bold) > limit) cut -= 1;
+        lines.push(line.slice(0, cut)); line = line.slice(cut);
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
+  };
+  // Layout: A4, 50 pt margins. Each drawn line: { x, size, bold, text } at a y the page loop works out.
+  const left = 50;
+  const right = 545;
+  const rows = [];
+  const add = (text, { size = 10, bold = false, indent = 0, center = false, gap = 0, rule = false, bullet = false } = {}) => {
+    wrap(text, size, bold, right - left - indent).forEach((line, index) => {
+      const x = center ? Math.max(left, (left + right - width(line, size, bold)) / 2) : left + indent;
+      rows.push({ x, size, bold, text: line, gap: index ? 0 : gap, lead: size * 1.35, bullet: bullet && !index });
+    });
+    if (rule) rows[rows.length - 1].rule = true;
+  };
+  add(cv.name, { size: 16, bold: true, center: true });
+  if (cv.headline) add(cv.headline, { size: 11, center: true, gap: 1 });
+  if (cv.contact) add(cv.contact, { size: 9.5, center: true, gap: 1 });
+  for (const section of cv.sections) {
+    add(section.title.toUpperCase(), { size: 11.5, bold: true, gap: 10, rule: true });
+    for (const item of section.items) {
+      if (item.kind === 'bullet') add(item.text, { indent: 12, bullet: true, gap: 1 });
+      else if (item.kind === 'role') add(item.text, { bold: true, gap: 5 });
+      else add(item.text, { gap: 2 });
+    }
+  }
+  const show = (text, bold, size) => {
+    let out = '';
+    let kind = -1;
+    let run = '';
+    const flush = () => { if (run) out += `/F${kind ? (bold ? 4 : 3) : (bold ? 2 : 1)} ${size} Tf (${run}) Tj `; run = ''; };
+    for (const char of chars(text)) {
+      const [font, code] = encode(char);
+      if (font !== kind) { flush(); kind = font; }
+      const plain = String.fromCharCode(code);
+      run += code >= 32 && code <= 126 && !'\\()'.includes(plain) ? plain : '\\' + code.toString(8).padStart(3, '0');
+    }
+    flush();
+    return out;
+  };
+  const pages = [];
+  let stream = '';
+  let y = 792;
+  for (const row of rows) {
+    const drop = row.gap + row.lead;
+    if (y - drop < 50 && stream) { pages.push(stream); stream = ''; y = 792; }
+    y -= drop;
+    if (row.bullet) stream += `BT /F1 ${row.size} Tf 1 0 0 1 ${left + 2} ${y.toFixed(2)} Tm (\\225) Tj ET\n`;
+    stream += `BT 1 0 0 1 ${row.x.toFixed(2)} ${y.toFixed(2)} Tm ${show(row.text, row.bold, row.size)}ET\n`;
+    if (row.rule) { stream += `0.6 w ${left} ${(y - 4).toFixed(2)} m ${right} ${(y - 4).toFixed(2)} l S\n`; y -= 4; }
+  }
+  pages.push(stream);
+  const ext = (bold) => {
+    const map = extra.map((char, index) => '<' + (33 + index).toString(16).padStart(2, '0') + '> <' + char.codePointAt(0).toString(16).padStart(4, '0') + '>');
+    const blocks = [];
+    for (let at = 0; at < map.length; at += 100) blocks.push(Math.min(100, map.length - at) + ' beginbfchar\n' + map.slice(at, at + 100).join('\n') + '\nendbfchar');
+    const cmap = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def '
+      + '/CMapName /Adobe-Identity-UCS def /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange\n' + blocks.join('\n')
+      + '\nendcmap CMapName currentdict /CMap defineresource pop end end\n';
+    const names = extra.map((char) => '/' + (SERVICE_GLYPHS[char] || 'uni' + char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')));
+    return { font: `<< /Type /Font /Subtype /Type1 /BaseFont /${bold ? 'Helvetica-Bold' : 'Helvetica'} /FirstChar 33 /LastChar ${32 + extra.length} `
+      + `/Widths [${extra.map((char) => serviceCharWidth(char, bold)).join(' ')}] /Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding `
+      + `/Differences [33 ${names.join(' ')}] >> /ToUnicode TOUNICODE >>`, cmap };
+  };
+  // Objects: 1 catalog, 2 pages, 3-4 Helvetica and Helvetica-Bold, then (when needed) 5-8 the extra fonts and their maps.
+  const objects = ['<< /Type /Catalog /Pages 2 0 R /Lang (en-IE) >>', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'];
+  let fonts = '/F1 3 0 R /F2 4 0 R';
+  if (extra.length) {
+    for (const bold of [false, true]) {
+      const { font, cmap } = ext(bold);
+      objects.push(font.replace('TOUNICODE', (objects.length + 2) + ' 0 R'));
+      objects.push('<< /Length ' + new TextEncoder().encode(cmap).length + ' >>\nstream\n' + cmap + 'endstream');
+    }
+    fonts += ' /F3 5 0 R /F4 7 0 R';
+  }
+  const kids = [];
+  for (const content of pages) {
+    const page = objects.length + 1;
+    kids.push(page + ' 0 R');
+    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << ' + fonts + ' >> >> /Contents ' + (page + 1) + ' 0 R >>');
+    objects.push('<< /Length ' + content.length + ' >>\nstream\n' + content + 'endstream');
+  }
+  objects[1] = '<< /Type /Pages /Count ' + kids.length + ' /Kids [' + kids.join(' ') + '] >>';
   let pdf = '%PDF-1.4\n';
   const offsets = [0];
-  objects.forEach((value,i) => { offsets.push(pdf.length); pdf += (i+1) + ' 0 obj\n' + value + '\nendobj\n'; });
+  objects.forEach((value, i) => { offsets.push(pdf.length); pdf += (i + 1) + ' 0 obj\n' + value + '\nendobj\n'; });
   const xref = pdf.length;
-  pdf += 'xref\n0 ' + offsets.length + '\n0000000000 65535 f \n' + offsets.slice(1).map(offset => String(offset).padStart(10,'0') + ' 00000 n \n').join('') +
-    'trailer\n<< /Size ' + offsets.length + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+  pdf += 'xref\n0 ' + offsets.length + '\n0000000000 65535 f \n' + offsets.slice(1).map((offset) => String(offset).padStart(10, '0') + ' 00000 n \n').join('')
+    + 'trailer\n<< /Size ' + offsets.length + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
   return new TextEncoder().encode(pdf);
 }
-
