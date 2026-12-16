@@ -69,6 +69,12 @@ body.gh-public.gh-v3 {
   --v3-teal-soft: var(--a-accent-tint);
   --v3-radius: 18px;
 
+  /* Card fills and shadows (hirebridge.css): grouped cards, not tinted glass */
+  --glass-card: var(--a-card);
+  --glass-strong: var(--a-card);
+  --card-light: inset 0 0 0 transparent;
+  --card-shadow: var(--a-shadow);
+
   /* Frosted bars (hirebridge.css glass layer) */
   --glass-bg: var(--a-material);
   --glass-line: rgb(255 255 255 / .5);
@@ -102,6 +108,14 @@ body.gh-public.gh-v3 {
   --glass-line: rgb(255 255 255 / .06);
   --glass-edge: rgb(255 255 255 / .1);
   --glass-shadow: 0 10px 30px -12px rgb(0 0 0 / .7);
+
+  /* site-v3.css sets its own dark tokens on :root[data-theme="dark"] .gh-v3; this selector is more specific, so the
+     Apple greys and the one blue win in dark too (no green-black cards, no teal tints). */
+  --v3-canvas: var(--a-bg);
+  --v3-card: var(--a-card);
+  --v3-line: var(--a-line);
+  --v3-teal: var(--a-accent-text);
+  --v3-teal-soft: var(--a-accent-tint);
 }
 
 /* Type: system font everywhere, tight Apple-style headings */
@@ -132,7 +146,6 @@ body.gh-public.gh-v3 .gh-nav .gh-links a[aria-current="page"],
   font-weight: 600;
   box-shadow: none;
 }
-body.gh-public.gh-v3 .wordmark img { filter: hue-rotate(62deg) saturate(1.25); }
 
 /* Buttons: capsules. Primary = filled blue, secondary = tinted fill, light = white capsule on photos */
 body.gh-public.gh-v3 .button {
@@ -175,6 +188,19 @@ body.gh-public.gh-v3 :is(.v3-card, .gh-panel) :is(.v3-card, .gh-panel) { backgro
 body.gh-public.gh-v3 .v3-plan-featured { box-shadow: 0 0 0 2px var(--a-accent), var(--a-shadow); }
 body.gh-public.gh-v3 .v7-icon { background: var(--a-accent-tint); color: var(--a-accent-text); border-color: transparent; }
 
+/* Fit check, book call and contact: the form sits flat in its one card (no card inside a card), card headings stay at
+   card size, and the time and day chips are capsules */
+body.gh-public.gh-v3 :is(.gh-book-card, .contact-panel) :is(.contact-form, .gh-book-form, .gh-fit-card, .gh-quiz, .gh-quiz-step),
+:root[data-theme="dark"] body.gh-public.gh-v3 :is(.gh-book-card, .contact-panel) :is(.contact-form, .gh-book-form, .gh-fit-card, .gh-quiz, .gh-quiz-step) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+body.gh-public.gh-v3 :is(.gh-book-card, .contact-panel) h2 { font-size: clamp(22px, 2.4vw, 28px); line-height: 1.2; letter-spacing: -.02em; }
+body.gh-public.gh-v3 :is(.gh-slot-days, .gh-slot-grid:not(.gh-soonest)) button { border-radius: 980px; }
+
 /* FAQ rows: inset grouped list */
 body.gh-public.gh-v3 .faq-list details { border-color: var(--a-line); }
 body.gh-public.gh-v3 .faq-list summary { color: var(--a-ink); }
@@ -204,6 +230,39 @@ body.gh-public.gh-v3 :is(button, .button)[aria-pressed="true"] {
 
 /* Footer: the page colour, hairline on top */
 body.gh-public.gh-v3 .v3-footer { background: var(--a-bg); border-top: .5px solid var(--a-line); box-shadow: none; }
+
+/* Ticks, numbers and tags: the one blue, readable in light and dark (the old ticks were drawn in a fixed dark teal) */
+body.gh-public.gh-v3 .v3-list li::before { background: var(--a-accent-tint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8.2 7 10.6l4.6-5' fill='none' stroke='%230066cc' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 16px no-repeat; }
+:root[data-theme="dark"] body.gh-public.gh-v3 .v3-list li::before { background: var(--a-accent-tint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8.2 7 10.6l4.6-5' fill='none' stroke='%23409cff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 16px no-repeat; }
+body.gh-public.gh-v3 .v3-list-x li::before { background-color: var(--a-fill); }
+body.gh-public.gh-v3 .v3-num,
+:root[data-theme="dark"] body.gh-public.gh-v3 .v3-num { background: var(--a-accent); color: var(--a-on-accent); }
+body.gh-public.gh-v3 .v7-plan .v3-tag-inline,
+:root[data-theme="dark"] body.gh-public.gh-v3 .v7-plan .v3-tag-inline,
+body.gh-public.gh-v3 .v7-plan.v3-plan-featured .v7-icon,
+:root[data-theme="dark"] body.gh-public.gh-v3 .v7-plan.v3-plan-featured .v7-icon,
+body.gh-public.gh-v3 .cv-fixes li:first-child::before,
+:root[data-theme="dark"] body.gh-public.gh-v3 .cv-fixes li:first-child::before { background: var(--a-accent); color: var(--a-on-accent); box-shadow: none; }
+:root[data-theme="dark"] body.gh-public.gh-v3 .v7-plan.v3-plan-featured { background: var(--a-card) padding-box, linear-gradient(150deg, var(--a-accent), rgb(255 255 255 / .06) 45%, var(--a-accent)) border-box; }
+
+/* Glass hero card on the campus video: Apple material, not green-black */
+:root[data-theme="dark"] body.gh-public.gh-v3 .v6-copy.glass { background: rgb(28 28 30 / .78) !important; }
+
+/* Closing bands: the blue band in light, a grey card in dark; photo bands get a neutral shade so white text stays readable */
+:root[data-theme="dark"] body.gh-public.gh-v3 .gh-closing { background: var(--a-card); }
+body.gh-public.gh-v3 .gh-closing.gh-photo-closing,
+:root[data-theme="dark"] body.gh-public.gh-v3 .gh-closing.gh-photo-closing { background: linear-gradient(100deg, rgb(0 0 0 / .78) 0%, rgb(0 0 0 / .62) 50%, rgb(0 0 0 / .3) 100%), var(--ph) 70% 40% / cover no-repeat; }
+body.gh-public.gh-v3 .gh-closing :is(h2, p, .gh-on-dark) { color: #fff; }
+/* A text link on a dark or blue band is white (the general blue link colour above would vanish on the blue band) */
+body.gh-public.gh-v3 a.gh-on-dark:not(.button):not(.wordmark):not(.v5-card-link) { color: #fff; }
+
+/* Home campus video: pause and play button (hero-video.js), a frosted capsule in the top corner of the photo */
+.v6-video-toggle { position: absolute; top: clamp(12px, 2vw, 20px); right: clamp(12px, 2vw, 20px); z-index: 3; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 980px; background: rgb(0 0 0 / .48); color: #fff; cursor: pointer; -webkit-backdrop-filter: blur(12px) saturate(160%); backdrop-filter: blur(12px) saturate(160%); }
+.v6-video-toggle[hidden] { display: none; }
+@media (hover: hover) and (pointer: fine) { .v6-video-toggle:hover { background: rgb(0 0 0 / .64); } }
+.v6-video-toggle:focus-visible { outline: 2px solid #fff; outline-offset: 3px; box-shadow: 0 0 0 5px var(--a-accent, #0071e3); }
+.v6-video-icon { display: block; width: 12px; height: 14px; box-sizing: border-box; border-left: 4px solid currentColor; border-right: 4px solid currentColor; }
+.v6-video-toggle[data-state="paused"] .v6-video-icon { width: 0; height: 0; margin-left: 4px; border-left: 12px solid currentColor; border-top: 7px solid transparent; border-bottom: 7px solid transparent; border-right: 0; }
 
 /* Focus ring for keyboard users */
 body.gh-public.gh-v3 :is(.button, button, a, summary):focus-visible { outline: 2px solid var(--a-accent); outline-offset: 3px; }
