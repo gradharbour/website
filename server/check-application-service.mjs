@@ -237,7 +237,7 @@ const linkedinCopy=await jsonCall('/api/application-service/linkedin-copy');
 assert(linkedinCopy.headline && linkedinCopy.about);
 assert.match(linkedinCopy.steps,/paste the headline/);
 assert.match(linkedinCopy.steps,/never signs in to your LinkedIn and never posts, messages or applies there/);
-assert.match(await readFile(new URL('../dist/dashboard.html',import.meta.url),'utf8'),/We never sign in to your LinkedIn, and never post, message or apply there for you\./);
+assert.match(await readFile(new URL('../dist/dashboard.html',import.meta.url),'utf8'),/We never log in to your LinkedIn, and never post, message or apply there for you\./);
 await tick();
 assert.equal(submitted,0);
 const first=await jsonCall('/api/application-service');
