@@ -16,9 +16,10 @@
 
 ## 15 December 2026: knowledge library, stage 1a gaps
 
-- Branch `claude/knowledge-gaps-f65245`, from `main` at `8114a85`. Plan: [knowledge gaps](docs/superpowers/plans/2026-12-15-knowledge-gaps.md). No migration.
+- Branch `claude/knowledge-gaps-f65245`, with `main` merged up to `89fbfd1` (#93). Plan: [knowledge gaps](docs/superpowers/plans/2026-12-15-knowledge-gaps.md). No migration.
 - Built: code facts and their hash, one service catalogue, shared copy rules, the stricter publish gate, support hours, templates merged with the library, `GET /api/agent/knowledge`, one home for the WhatsApp number, and the drift check with its allowlist.
 - Needs a founder's written OK before merge: the agent route, the template merge and the new publish rules.
+- Evidence: all 41 checks in `checks.yml` passed twice locally. The new Operations panels were not opened in a browser.
 - Left for later: pages read from the library (stage 1b; every place is marked `1b` in `server/knowledge-drift-allow.json`), the assistant handing over on changed facts, and removing the Templates panel.
 
 Update this checkpoint with branch, commit, test evidence, open questions and PR after each handoff. Keep issue status on GitHub authoritative.
