@@ -73,3 +73,97 @@ assert.equal(signedIn.email, 'owner@example.com');
 assert.equal(signedIn.isOwner, true);
 assert.equal((await request('/api/staff/launch', { headers: owner })).status, 200);
 console.log('PASS 82: header sign-in fails closed');
+
+// ---------- Item 83: deleting a customer removes everything held about them; the export includes it ----------
+const stamp = new Date().toISOString();
+const ins = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`)
+  .run(...Object.values(row));
+const people = {
+  gone: { id: 'safety-gone', email: 'niamh.gone@example.com', name: 'Niamh Gone', phone: '+353 87 555 0101', wa: '353875550101' },
+  kept: { id: 'safety-kept', email: 'cian.kept@example.com', name: 'Cian Kept', phone: '087 555 0202', wa: '353875550202' },
+};
+const who = (person) => ({ 'oai-authenticated-user-id': person.id, 'oai-authenticated-user-email': person.email });
+for (const person of Object.values(people)) {
+  const p = person.id;
+  await call('/api/account', { method: 'POST', headers: who(person) });
+  ins('candidate_profiles', { candidate_id: p, name: person.name, location: 'Dublin', education_level: 'Masters', target_roles: 'Analyst', skills: 'SQL',
+    employment_preferences: 'Full time', updated_at: stamp });
+  ins('matches', { id: p + '-m', candidate_id: p, company: 'Example Ltd', role: 'Analyst', location: 'Dublin', url: 'https://jobs.example.com/' + p, notes: '', created_at: stamp });
+  ins('delegated_work', { id: p + '-w', candidate_id: p, vacancy_key: p + '-v', vacancy_json: '{"company":"Example Ltd","role":"Analyst"}', state: 'matched', reason: '',
+    permission_revision: 1, next_at: stamp });
+  ins('recruiter_message_claims', { candidate_id: p, message_id: p + '-msg', work_id: p + '-w' });
+  ins('vacancy_send_claims', { candidate_id: p, identity_key: p + '-id', work_id: p + '-w' });
+  ins('customer_setups', { id: p + '-s', candidate_id: p, revision: 1, action: 'account', channel: 'email', note: 'Set up on request', staff_email: 'owner@example.com', created_at: stamp });
+  ins('applydesk_queue', { match_id: p + '-m', candidate_id: p, state: 'needs-person', reason: 'captcha', note: 'Staff-only note', state_at: stamp, updated_at: stamp });
+  ins('applydesk_autopilot', { candidate_id: p, running: 0, updated_by: 'owner@example.com', updated_at: stamp });
+  ins('applydesk_runs', { id: p + '-r', candidate_id: p, agent: 'desk', started_at: stamp, finished_at: stamp });
+  ins('applydesk_portal_accounts', { id: p + '-v', candidate_id: p, host: 'www.linkedin.com', site: 'linkedin', login_email: person.email, secret_enc: 'iv.sealed-secret',
+    created_by: 'owner@example.com', created_at: stamp, updated_by: 'owner@example.com', updated_at: stamp });
+  ins('applydesk_collect_links', { id: p + '-l', candidate_id: p, site: 'indeed', host: 'indeed.com', token_hash: (p === 'safety-gone' ? 'h' : 'k').repeat(64), created_by: 'owner@example.com',
+    created_at: stamp, expires_at: stamp });
+  ins('applydesk_cloud_sessions', { id: p + '-c', match_id: p + '-m', candidate_id: p, context_id: 'ctx-' + p, state: 'done', started_by: 'owner@example.com',
+    proof_key: 'applydesk-proof/' + p + '.png', last_activity_at: stamp, created_at: stamp, updated_at: stamp, closed_at: stamp });
+  files.set('applydesk-proof/' + p + '.png', new Uint8Array([1]));
+  // Before they were a customer: a website message, a fit check, a free call, a WhatsApp chat and an email to support@.
+  ins('public_enquiries', { id: p + '-e', reply_email: person.email, message: 'Hello from ' + person.name, created_at: stamp, customer_name: person.name });
+  ins('funnel_leads', { id: p + '-f', enquiry_id: p + '-e', name: person.name, email: person.email, phone: person.phone, country: 'IE', visa_type: 'stamp1g',
+    target_role: 'Analyst', blocker: 'other', recommended_service: 'cv', score: 50, consent_version: '1', created_at: stamp, updated_at: stamp });
+  ins('intro_calls', { id: p + '-call', lead_id: p + '-f', name: person.name, email: person.email.toUpperCase(), phone: person.phone, starts_at: p === 'safety-gone' ? '2026-12-01T10:00:00.000Z' : '2026-12-01T11:00:00.000Z', created_at: stamp });
+  ins('inbound_mail', { id: p + '-in', from_address: person.email, subject: 'Question', body: 'Is my CV ready?', received_at: stamp });
+  ins('wa_chats', { id: p + '-wa', wa_id: person.wa, name: person.name, created_at: stamp, updated_at: stamp });
+  ins('wa_messages', { id: p + '-wam', chat_id: p + '-wa', direction: 'in', author: person.wa, body: 'Hi, this is ' + person.name, created_at: stamp });
+  ins('crm_people', { id: p + '-crm', email: person.email, first_name: person.name.split(' ')[0], phone: person.phone, source: 'website', created_by: 'system',
+    created_at: stamp, updated_by: 'system', updated_at: stamp });
+  ins('crm_jobs', { id: p + '-job', kind: 'mail', topic: 'booking-reminder', ref_id: p + '-call', recipient: person.email, dedupe: 'reminder:' + p, not_before: stamp, created_at: stamp });
+  ins('staff_tasks', { id: p + '-t', title: 'Call ' + person.name, notes: person.name + ' asked about Example Ltd', contact_email: person.email, created_by: 'owner@example.com',
+    created_at: stamp, updated_at: stamp });
+  ins('automation_state', { key: 'details-tick:' + p + ':linkedin', value: '1', updated_at: stamp });
+}
+
+// The export: everything held about the person, without secrets (vault password, link tokens) or staff-only notes.
+const exported = await call('/api/application-service/export', { headers: who(people.gone) });
+const text = JSON.stringify(exported);
+for (const key of ['jobAccounts', 'collectLinks', 'applyQueue', 'autopilot', 'cloudSessions', 'runs', 'setups', 'whatsapp', 'inboundMail', 'contactRecord',
+  'activity', 'checklist', 'cvs', 'statusEvents', 'emails']) assert(key in exported, 'export has ' + key);
+assert.equal(exported.jobAccounts.length, 1);
+assert.equal(exported.jobAccounts[0].host, 'www.linkedin.com');
+assert.equal(exported.applyQueue[0].state, 'needs-person');
+assert.equal(exported.cloudSessions[0].proofScreenshot, true);
+assert.equal(exported.whatsapp.length, 1, 'their WhatsApp chat, matched on the phone number they gave');
+assert.equal(exported.whatsapp[0].messages.length, 1);
+assert.equal(exported.inboundMail.length, 1);
+assert.equal(exported.contactRecord.length, 1);
+assert.equal(exported.forms.introCalls.length, 1, 'a call booked with the email in another case is theirs too');
+assert(!text.includes('sealed-secret'), 'no vault password in the export');
+assert(!text.includes('h'.repeat(64)), 'no link token in the export');
+assert(!text.includes('Staff-only note'), 'no staff-only notes');
+assert(!text.includes('cian.kept@example.com') && !text.includes('Cian Kept'), 'nothing about another person');
+
+// Request, then the owner completes the deletion.
+await call('/api/application-service/deletion', { method: 'POST', headers: who(people.gone), data: { confirm: true } }, 202);
+await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: people.gone.id } });
+const leftFor = (person) => {
+  const p = person.id;
+  const email = person.email;
+  return {
+    candidates: count('SELECT COUNT(*) AS n FROM candidates WHERE id = ?', p),
+    claims: count('SELECT COUNT(*) AS n FROM recruiter_message_claims WHERE candidate_id = ?', p) + count('SELECT COUNT(*) AS n FROM vacancy_send_claims WHERE candidate_id = ?', p),
+    setups: count('SELECT COUNT(*) AS n FROM customer_setups WHERE candidate_id = ?', p),
+    applyDesk: count(`SELECT (SELECT COUNT(*) FROM applydesk_queue WHERE candidate_id = ?1) + (SELECT COUNT(*) FROM applydesk_portal_accounts WHERE candidate_id = ?1)
+      + (SELECT COUNT(*) FROM applydesk_collect_links WHERE candidate_id = ?1) + (SELECT COUNT(*) FROM applydesk_cloud_sessions WHERE candidate_id = ?1) AS n`.replace(/\?1/g, '?'), p, p, p, p),
+    enquiries: count('SELECT COUNT(*) AS n FROM public_enquiries WHERE lower(reply_email) = ?', email),
+    leads: count('SELECT COUNT(*) AS n FROM funnel_leads WHERE lower(email) = ?', email),
+    calls: count('SELECT COUNT(*) AS n FROM intro_calls WHERE lower(email) = ?', email),
+    inbound: count('SELECT COUNT(*) AS n FROM inbound_mail WHERE lower(from_address) = ?', email),
+    whatsapp: count('SELECT COUNT(*) AS n FROM wa_chats WHERE wa_id = ?', person.wa) + count('SELECT COUNT(*) AS n FROM wa_messages WHERE author = ?', person.wa),
+    contacts: count('SELECT COUNT(*) AS n FROM crm_people WHERE lower(email) = ?', email),
+    mailJobs: count('SELECT COUNT(*) AS n FROM crm_jobs WHERE recipient = ?', email),
+    taskMentions: count('SELECT COUNT(*) AS n FROM staff_tasks WHERE contact_email = ? OR instr(title, ?) > 0 OR instr(notes, ?) > 0', email, person.name, person.name),
+    markers: count("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE '%' || ? || '%'", p),
+    proof: files.has('applydesk-proof/' + p + '.png') ? 1 : 0,
+  };
+};
+for (const [what, n] of Object.entries(leftFor(people.gone))) assert.equal(n, 0, 'deleted customer: no ' + what + ' left');
+for (const [what, n] of Object.entries(leftFor(people.kept))) assert(n > 0, 'other customer keeps their ' + what);
+assert.equal(count('SELECT COUNT(*) AS n FROM staff_tasks WHERE id = ?', people.gone.id + '-t'), 1, 'the team task stays, without the person in it');
+console.log('PASS 83: deletion removes everything held; the export includes it');

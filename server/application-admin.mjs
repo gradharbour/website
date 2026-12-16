@@ -12,9 +12,13 @@ async function servicePrivateRoute(request, env, url, user) {
     const email = cleanEmail(user.email || '');
     const mine = (sql) => all(stmt(db, sql, user.id));
     const byEmail = (sql) => email ? all(stmt(db, sql, email)) : [];
+    // Both: rows linked to the account (?1) or carrying the account email (?2).
+    const both = (sql) => all(stmt(db, sql, user.id, email || ''));
+    const waIds = await serviceWhatsAppIds(db, user.id, email);
     const [profile, cv, cvs, work, permission, permissionEvents, applications, support, supportReplies, searchPreferences, matches,
       decisionEvents, applicationUpdates, jobMail, feedback, availabilityReplies, mailbox, draft, deliverables, sessions, links, services,
-      enquiries, leads, introCalls] = await Promise.all([
+      enquiries, leads, introCalls, jobAccounts, collectLinks, applyQueue, autopilot, cloudSessions, runs, setups, waChats, waMessages, inboundMail,
+      contactRecord, activity, checklist, statusEvents, emails] = await Promise.all([
       getProfile(db,user.id),getCv(db,user.id),listTailoredCvs(db,user.id),
       all(stmt(db,'SELECT * FROM delegated_work WHERE candidate_id=?',user.id)),
       stmt(db,'SELECT * FROM application_permissions WHERE candidate_id=?',user.id).first(),
@@ -35,14 +39,44 @@ async function servicePrivateRoute(request, env, url, user) {
       mine("SELECT id,starts_at,duration_min,status,created_at FROM intro_calls WHERE candidate_id=? AND kind='session' ORDER BY starts_at"),
       stmt(db,'SELECT linkedin_url,updated_at FROM candidate_links WHERE candidate_id=?',user.id).first(),
       mine('SELECT service,purchased_on,expires_on,removed_at FROM customer_services WHERE candidate_id=? ORDER BY purchased_on'),
-      byEmail('SELECT id,message,created_at FROM public_enquiries WHERE reply_email=? ORDER BY created_at'),
+      byEmail('SELECT id,message,created_at FROM public_enquiries WHERE lower(reply_email)=? ORDER BY created_at'),
       byEmail(`SELECT id,name,email,phone,country,visa_type,permission_end,graduation_date,target_role,blocker,recommended_service,score,
-        marketing_opt_in,status,created_at FROM funnel_leads WHERE email=? ORDER BY created_at`),
-      byEmail("SELECT id,name,email,phone,starts_at,duration_min,status,created_at FROM intro_calls WHERE email=? AND kind<>'session' ORDER BY starts_at"),
+        marketing_opt_in,status,created_at FROM funnel_leads WHERE lower(email)=? ORDER BY created_at`),
+      byEmail("SELECT id,name,email,phone,starts_at,duration_min,status,created_at FROM intro_calls WHERE lower(email)=? AND kind<>'session' ORDER BY starts_at"),
+      // Apply Desk (audit item 83): job-site logins without the sealed password, collect links without their token, the apply
+      // queue without the team's notes, cloud sessions (whether a confirmation screenshot is kept), runs and setups.
+      mine(`SELECT site,host,login_email AS loginEmail,status,attention_reason AS attentionReason,created_at AS createdAt,updated_at AS updatedAt,
+        received_at AS receivedAt,last_revealed_at AS lastViewedByTeam FROM applydesk_portal_accounts WHERE candidate_id=? ORDER BY created_at`),
+      mine('SELECT site,host,created_at AS createdAt,expires_at AS expiresAt,used_at AS usedAt,revoked_at AS revokedAt FROM applydesk_collect_links WHERE candidate_id=? ORDER BY created_at'),
+      mine(`SELECT q.match_id AS matchId,m.company,m.role,q.state,q.reason,q.route,q.decided_at AS decidedAt,q.state_at AS stateAt
+        FROM applydesk_queue q LEFT JOIN matches m ON m.id=q.match_id WHERE q.candidate_id=? ORDER BY q.state_at`),
+      stmt(db,`SELECT running,daily_cap AS dailyCap,team_decides AS teamDecides,team_consent_at AS teamConsentAt,team_consent_channel AS teamConsentChannel,
+        team_confirmed_at AS teamConfirmedAt,started_at AS startedAt,updated_at AS updatedAt FROM applydesk_autopilot WHERE candidate_id=?`,user.id).first(),
+      mine(`SELECT match_id AS matchId,route,state,pause_reason AS pauseReason,approved_at AS approvedAt,closed_reason AS closedReason,created_at AS createdAt,
+        closed_at AS closedAt,proof_key IS NOT NULL AS proofScreenshot FROM applydesk_cloud_sessions WHERE candidate_id=? ORDER BY created_at`),
+      mine('SELECT started_at AS startedAt,finished_at AS finishedAt,found,built,avg_ats AS avgAts FROM applydesk_runs WHERE candidate_id=? ORDER BY started_at'),
+      mine('SELECT action,channel,created_at AS createdAt FROM customer_setups WHERE candidate_id=? ORDER BY created_at'),
+      // WhatsApp chats with the company number, matched on the phone numbers they gave us.
+      waIds.length ? all(stmt(db,`SELECT id,wa_id AS number,name,state,opted_out AS optedOut,created_at AS createdAt FROM wa_chats WHERE wa_id IN (${waIds.map(()=>'?').join(',')})`,...waIds)) : [],
+      waIds.length ? all(stmt(db,`SELECT w.chat_id AS chatId,w.direction,w.body,w.created_at AS createdAt FROM wa_messages w JOIN wa_chats c ON c.id=w.chat_id
+        WHERE c.wa_id IN (${waIds.map(()=>'?').join(',')}) ORDER BY w.created_at`,...waIds)) : [],
+      both('SELECT subject,body,status,received_at AS receivedAt FROM inbound_mail WHERE candidate_id=?1 OR lower(from_address)=?2 ORDER BY received_at'),
+      both(`SELECT first_name AS firstName,last_name AS lastName,email,phone,job_title AS jobTitle,linkedin_url AS linkedinUrl,city,lifecycle,
+        lead_status AS leadStatus,consent,consent_at AS consentAt,do_not_contact AS doNotContact,source,created_at AS createdAt
+        FROM crm_people WHERE candidate_id=?1 OR lower(email)=?2`),
+      // What the team did on the account (the log names no team member here).
+      mine('SELECT action,actor_kind AS by,occurred_at AS occurredAt FROM staff_activity WHERE candidate_id=?1 OR subject_id=?1 ORDER BY occurred_at LIMIT 5000'),
+      mine(`SELECT key,value,updated_at AS updatedAt FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':'
+        OR key='account-access:'||?1`),
+      mine('SELECT e.application_id AS applicationId,e.status,e.occurred_at AS occurredAt FROM application_status_events e JOIN applications a ON a.id=e.application_id JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=? ORDER BY e.occurred_at'),
+      mine('SELECT kind,next_at AS queuedFor,sent_at AS sentAt FROM service_mail WHERE candidate_id=? ORDER BY next_at'),
     ]);
+    const whatsapp=waChats.map(chat=>({...chat,messages:waMessages.filter(message=>message.chatId===chat.id).map(({chatId,...message})=>message)}));
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},profile,searchPreferences,links,permission,
-      permissionEvents,draft,cv,cvs,matches,decisionEvents,work,applications,applicationUpdates,jobMail,feedback,availabilityReplies,mailbox,
-      services,deliverables,sessions,support,supportReplies,forms:{enquiries,leads,introCalls}},null,2),{headers:{
+      permissionEvents,draft,cv,cvs,matches,decisionEvents,work,applications,statusEvents,applicationUpdates,jobMail,feedback,availabilityReplies,mailbox,
+      services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,applyQueue,autopilot,
+      cloudSessions:cloudSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),runs,setups,checklist,whatsapp,inboundMail,
+      contactRecord,activity},null,2),{headers:{
       'content-type':'application/json','content-disposition':'attachment; filename="GradHarbour-account.json"','cache-control':'private, no-store',
     }});
   }
@@ -157,6 +191,21 @@ async function serviceRemoveFiles(env) {
   return (await stmt(db,'SELECT COUNT(*) AS pending FROM service_file_deletions').first()).pending;
 }
 
+// The WhatsApp numbers (wa_chats.wa_id: country code and number, digits only) of the phones a person gave us: on a fit
+// check, a call booking or their Contacts record, matched by account or email. An Irish number written 08x becomes 3538x.
+async function serviceWhatsAppIds(db,id,email) {
+  const phones=await all(stmt(db,`SELECT phone FROM funnel_leads WHERE lower(email)=?2 UNION SELECT phone FROM intro_calls WHERE candidate_id=?1 OR lower(email)=?2
+    UNION SELECT phone FROM crm_people WHERE candidate_id=?1 OR lower(email)=?2`,id,email||''));
+  const ids=new Set();
+  for (const {phone} of phones) {
+    if (typeof phone!=='string') continue;
+    let digits=phone.replace(/\D/g,'');
+    if (!phone.trim().startsWith('+')) digits=digits.startsWith('00') ? digits.slice(2) : digits.startsWith('0') ? '353'+digits.slice(1) : digits;
+    if (/^[1-9]\d{7,14}$/.test(digits)) ids.add(digits);
+  }
+  return [...ids].slice(0,20);
+}
+
 async function serviceApproveDeletion(request,env,user) {
   if (!user.isOwner) fail(403,'Primary owner access is required.');
   if (request.method !== 'POST') fail(405,'Use POST to complete deletion.');
@@ -179,7 +228,36 @@ async function serviceApproveDeletion(request,env,user) {
   for (const {proof_key} of await all(stmt(db,'SELECT proof_key FROM applydesk_cloud_sessions WHERE candidate_id=? AND proof_key IS NOT NULL',id))) {
     try { await env.BUCKET.delete(proof_key); } catch { fail(502,'A confirmation screenshot could not be removed. Try again.'); }
   }
+  // Audit item 83: what they sent before they were a customer (website messages, fit checks, call bookings, mail to support@,
+  // WhatsApp chats) goes too, matched on the account email (any case) and the phone numbers they gave. Read before anything is removed.
+  const lowerEmail = contactEmail || '';
+  const waIds = await serviceWhatsAppIds(db,id,lowerEmail);
+  const person = (await stmt(db,"SELECT name FROM candidate_profiles WHERE candidate_id=? AND length(trim(name))>=3",id).first())?.name?.trim() || '';
+  const forms = `SELECT id FROM public_enquiries WHERE lower(reply_email)=?2 UNION SELECT id FROM intro_calls WHERE candidate_id=?1 OR lower(email)=?2
+    UNION SELECT id FROM funnel_leads WHERE lower(email)=?2`;
   const queries = [
+    ...(waIds.length ? [
+      stmt(db,`DELETE FROM wa_messages WHERE chat_id IN (SELECT id FROM wa_chats WHERE wa_id IN (${waIds.map(()=>'?').join(',')}))`,...waIds),
+      stmt(db,`DELETE FROM wa_chats WHERE wa_id IN (${waIds.map(()=>'?').join(',')})`,...waIds),
+    ] : []),
+    ...(lowerEmail ? [
+      // Queued emails and calendar events to them or about their forms, and pilot notices to them.
+      stmt(db,`DELETE FROM crm_jobs WHERE lower(recipient)=?2 OR ref_id IN (${forms})`,id,lowerEmail),
+      stmt(db,'DELETE FROM pilot_notice_deliveries WHERE lower(recipient)=?',lowerEmail),
+      stmt(db,`DELETE FROM booking_mail WHERE enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email)=?)`,lowerEmail),
+      stmt(db,`DELETE FROM inbound_mail WHERE lower(from_address)=?2 OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email)=?2)
+        OR candidate_id=?1`,id,lowerEmail),
+      stmt(db,'DELETE FROM intro_calls WHERE candidate_id=?1 OR lower(email)=?2',id,lowerEmail),
+      stmt(db,'DELETE FROM funnel_leads WHERE lower(email)=?',lowerEmail),
+      stmt(db,'DELETE FROM public_enquiries WHERE lower(reply_email)=?',lowerEmail),
+      // Team tasks stay (they are the team's work), without the person: no contact email, their name and email taken out.
+      stmt(db,'UPDATE staff_tasks SET contact_email=NULL WHERE lower(contact_email)=?',lowerEmail),
+      stmt(db,`UPDATE staff_tasks SET title=replace(replace(title,?1,'a deleted customer'),?2,'a deleted customer'),
+        notes=replace(replace(notes,?1,'a deleted customer'),?2,'a deleted customer') WHERE instr(lower(title),?1)>0 OR instr(lower(COALESCE(notes,'')),?1)>0
+        OR (?2<>'' AND (instr(title,?2)>0 OR instr(COALESCE(notes,''),?2)>0))`,lowerEmail,person),
+      stmt(db,`UPDATE staff_task_comments SET body=replace(replace(body,?1,'a deleted customer'),?2,'a deleted customer') WHERE instr(lower(body),?1)>0
+        OR (?2<>'' AND instr(body,?2)>0)`,lowerEmail,person),
+    ] : []),
     stmt(db,'DELETE FROM crm_activities WHERE person_id IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2 OR merged_into IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2))',id,contactEmail||''),
     stmt(db,'DELETE FROM crm_people WHERE merged_into IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2)',id,contactEmail||''),
     stmt(db,'DELETE FROM crm_people WHERE candidate_id=?1 OR email=?2',id,contactEmail||''),
@@ -203,7 +281,7 @@ async function serviceApproveDeletion(request,env,user) {
     // Apply Desk's per-customer markers kept in automation_state: checklist ticks, the account-access consent, ask stamps and each role's open-check and proof.
     stmt(db,`DELETE FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':' OR key='account-access:'||?1
       OR substr(key,1,length('details-ask:'||?1||':'))='details-ask:'||?1||':'
-      OR key IN ('applydesk-weekly:'||?1,'applydesk-mbox:'||?1,'applydesk-mail:'||?1,'applydesk-mail-cursor:'||?1,'applydesk-run-fail:'||?1)
+      OR key IN ('deletion-task:'||?1,'applydesk-weekly:'||?1,'applydesk-mbox:'||?1,'applydesk-mail:'||?1,'applydesk-mail-cursor:'||?1,'applydesk-run-fail:'||?1)
       OR substr(key,1,length('applydesk-mbox-task:'||?1||':'))='applydesk-mbox-task:'||?1||':'
       OR substr(key,1,length('applydesk-mbox-try:'||?1||':'))='applydesk-mbox-try:'||?1||':'
       OR substr(key,1,length('applydesk-weekly-try:'||?1||':'))='applydesk-weekly-try:'||?1||':'
@@ -217,7 +295,7 @@ async function serviceApproveDeletion(request,env,user) {
     stmt(db,'DELETE FROM support_replies WHERE message_id IN (SELECT id FROM support_messages WHERE candidate_id=?)',id),
     stmt(db,'DELETE FROM early_access_signups WHERE email=(SELECT email FROM candidates WHERE id=?)',id),
   ];
-  for (const table of ['applydesk_cloud_sessions','applydesk_collect_links','applydesk_portal_accounts','applydesk_queue','applydesk_runs','applydesk_autopilot','candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs','inbound_mail']) {
+  for (const table of ['recruiter_message_claims','vacancy_send_claims','customer_setups','applydesk_cloud_sessions','applydesk_collect_links','applydesk_portal_accounts','applydesk_queue','applydesk_runs','applydesk_autopilot','candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs','inbound_mail']) {
     queries.push(stmt(db,'DELETE FROM '+table+' WHERE candidate_id=?',id));
   }
   queries.push(stmt(db,'DELETE FROM candidates WHERE id=?',id));
