@@ -125,9 +125,20 @@ const BROWSER_HELPERS = `
 // its form has at least one required field and none left empty. The text is what applydeskCloudCheck reads.
 const BROWSER_LOOK = `(() => {${BROWSER_HELPERS}
   const flags = [];
-  const frames = [...document.querySelectorAll('iframe')].map((f) => f.src || '');
-  if (frames.some((src) => /recaptcha|hcaptcha|challenges\\.cloudflare\\.com|turnstile|arkoselabs|funcaptcha|captcha/i.test(src))
-    || document.querySelector('.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]')) flags.push('captcha');
+  // Only a challenge a person can see counts. Google's invisible reCAPTCHA (corner badge, size=invisible frame, hidden challenge
+  // frame) is not one: it scores the visitor in the background. Software never solves a CAPTCHA either way.
+  const onScreen = (el) => {
+    if (!shown(el)) return false;
+    const r = el.getBoundingClientRect();
+    if (r.right <= 0 || r.bottom <= 0) return false;
+    for (let p = el; p && p.nodeType === 1; p = p.parentElement) if (getComputedStyle(p).opacity === '0') return false;
+    return true;
+  };
+  const invisibleKind = (el) => /size=invisible/i.test(el.getAttribute('src') || '') || el.getAttribute('data-size') === 'invisible' || el.closest('.grecaptcha-badge');
+  const challengeFrame = (f) => /recaptcha|hcaptcha|challenges\\.cloudflare\\.com|turnstile|arkoselabs|funcaptcha|captcha/i.test(f.getAttribute('src') || '');
+  if ([...document.querySelectorAll('iframe')].some((f) => challengeFrame(f) && !invisibleKind(f) && onScreen(f))
+    || [...document.querySelectorAll('.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]')].some((el) => !invisibleKind(el) && onScreen(el))
+    || /i'?m not a robot|verify (that )?you(?:'re| are) (a )?human/i.test(document.body ? document.body.innerText : '')) flags.push('captcha');
   const inputs = [...document.querySelectorAll('input')].filter((el) => el.type !== 'hidden' && shown(el));
   if (inputs.some((el) => el.type === 'password')) flags.push('password-field');
   if (inputs.some((el) => el.type !== 'password' && (el.getAttribute('autocomplete') === 'one-time-code' || /one.?time|\\botp\\b|verification code|security code|enter (the )?code|code (we|was) (sent|emailed)/.test(describe(el))))) flags.push('code-field');
@@ -193,8 +204,56 @@ const BROWSER_PRESS = `(() => {${BROWSER_HELPERS}
 })()`;
 // A page fingerprint: address and visible text. A submit that changes neither did not send the form.
 const BROWSER_PRINT = `location.href + '\\n' + (document.body ? document.body.innerText : '')`;
+
+// Cookie and consent banners (founder rule: reject or accept, get rid of it as soon as possible). Reject-first: a visible
+// button with a reject label (or a known reject id) is clicked anywhere. Only if there is none, an accept or close button
+// INSIDE a cookie/consent container is clicked. Never a submit button, never a button in a form that has text fields, never
+// any other button. Same-origin iframes are searched too. Returns 'reject', 'accept' or null.
+const BROWSER_DISMISS = `(() => {
+  const REJECT_IDS = ['#onetrust-reject-all-handler', '#CybotCookiebotDialogBodyButtonDecline', '#CybotCookiebotDialogBodyLevelButtonDecline', '#didomi-notice-disagree-button'];
+  const REJECT = /^(reject all|reject|decline all|decline|only necessary|necessary only|use necessary cookies only|refuse)$/i;
+  const ACCEPT = /^(accept all|accept|allow all|agree|ok|got it|i agree|close)$/i;
+  const CONTEXT = /cookie|consent|gdpr|cmp|onetrust|cookiebot|didomi|usercentrics|truste/i;
+  const docs = [document];
+  for (const f of document.querySelectorAll('iframe')) { try { if (f.contentDocument && f.contentDocument.body) docs.push(f.contentDocument); } catch (e) { /* another origin */ } }
+  const shown = (el) => { const r = el.getBoundingClientRect(); const s = el.ownerDocument.defaultView.getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  const text = (b) => (b.innerText || b.value || '').replace(/\\s+/g, ' ').trim();
+  const inApplicationForm = (b) => { const f = b.closest('form'); return Boolean(f) && [...f.querySelectorAll('input, textarea, select')].some((el) => !['hidden', 'checkbox', 'radio', 'submit', 'button'].includes(el.type) && shown(el)); };
+  const inCookieBox = (b, doc) => { for (let p = b.parentElement; p && p !== doc.body && p !== doc.documentElement; p = p.parentElement) if (CONTEXT.test([p.id, p.getAttribute('class'), p.getAttribute('aria-label')].join(' '))) return true; return false; };
+  for (const doc of docs) {
+    for (const id of REJECT_IDS) { const el = doc.querySelector(id); if (el && shown(el)) { el.click(); return 'reject'; } }
+    const buttons = [...doc.querySelectorAll('button, input[type=button], [role=button]')].filter((b) => (b.getAttribute('type') || '').toLowerCase() !== 'submit' && shown(b) && !b.disabled && !inApplicationForm(b));
+    const reject = buttons.find((b) => REJECT.test(text(b)));
+    if (reject) { reject.click(); return 'reject'; }
+  }
+  for (const doc of docs) {
+    const accept = [...doc.querySelectorAll('button, input[type=button], [role=button]')].find((b) => (b.getAttribute('type') || '').toLowerCase() !== 'submit' && shown(b) && !b.disabled && !inApplicationForm(b)
+      && (ACCEPT.test(text(b)) || /^close$/i.test(b.getAttribute('aria-label') || '')) && inCookieBox(b, doc));
+    if (accept) { accept.click(); return 'accept'; }
+  }
+  return null;
+})()`;
+
+// Greenhouse: an employer page opened with ?gh_jid=<id> often has no form, only an embedded Greenhouse board. When the page has
+// no fillable form, find the board token in its embed script, frame or links so the board's own job page can be opened.
+// Returns { jid, token, eu } or null.
+const BROWSER_GREENHOUSE = (openedUrl) => `(() => {${BROWSER_HELPERS}
+  const jid = [${JSON.stringify(openedUrl)}, location.href].map((u) => { try { return new URL(u).searchParams.get('gh_jid'); } catch { return null; } }).find((v) => v && /^[0-9]{1,20}$/.test(v));
+  if (!jid) return null;
+  const fields = [...document.querySelectorAll('input, select, textarea')].filter(fillable).filter((el) => !/search|newsletter|subscribe/.test(describe(el)));
+  if (finalButton() || fields.length >= 2) return null;
+  const urls = [...document.querySelectorAll('script[src], iframe[src], a[href]')].map((el) => el.getAttribute('src') || el.getAttribute('href'));
+  for (const raw of urls) {
+    let u; try { u = new URL(raw, location.href); } catch { continue; }
+    const m = /^(?:job-boards|boards)(\\.eu)?\\.greenhouse\\.io$/i.exec(u.hostname);
+    if (!m) continue;
+    const token = u.searchParams.get('for') || (/^\\/embed\\//.test(u.pathname) ? '' : u.pathname.split('/')[1]);
+    if (token && /^[A-Za-z0-9_-]{1,100}$/.test(token) && token !== 'embed') return { jid, token, eu: Boolean(m[1]) };
+  }
+  return null;
+})()`;
 // The provider. transport: { acquire(keepAliveMs) -> browser id, connect(browser id) -> WebSocket-like } so the checks can
-// drive a local Chrome; readCv(cv) -> Uint8Array | null reads the tailored CV from the file store. The session id Apply Desk
+// drive a local Chrome (and an optional mapUrl(url) -> url to send the Greenhouse board address to a local page); readCv(cv) -> Uint8Array | null reads the tailored CV from the file store. The session id Apply Desk
 // stores is "<browser id>|<tab id>": every later step works in the tab open() used, never a popup that opened since.
 function applydeskBrowserProvider(transport, readCv) {
   const split = (sessionId) => { const [browser, target] = String(sessionId).split('|'); return { browser, target: target || null }; };
@@ -220,6 +279,11 @@ function applydeskBrowserProvider(transport, readCv) {
     const answer = await cdp.send('Page.navigate', { url }, page.sessionId);
     if (answer.errorText) throw new Error('The job page did not open: ' + answer.errorText);
     await browserSettle(cdp, page.sessionId);
+    await dismiss(cdp, page);
+  };
+  // Clears a cookie banner if there is one. Never fails a step: a page that cannot be scripted is looked at as it is.
+  const dismiss = async (cdp, page) => {
+    try { if (await browserEval(cdp, page.sessionId, BROWSER_DISMISS, 5000)) await browserWait(600); } catch { /* looked at as it is */ }
   };
   const print = (cdp, page) => browserEval(cdp, page.sessionId, BROWSER_PRINT, 5000);
   const provider = {
@@ -237,7 +301,13 @@ function applydeskBrowserProvider(transport, readCv) {
           // An employer page that embeds the form from an applicant-tracking host: open the form itself.
           const frame = await browserEval(cdp, page.sessionId, `([...document.querySelectorAll('iframe')].map((f) => f.src).find((src) => {
             try { return ${BROWSER_FORM_FRAMES}.test(new URL(src).hostname); } catch { return false; } }) || null)`);
-          if (frame) await navigate(cdp, page, frame);
+          if (frame) { await navigate(cdp, page, frame); return; }
+          // Greenhouse ?gh_jid= with no form on the employer page: open the board's job page from the embedded board token.
+          const board = await browserEval(cdp, page.sessionId, BROWSER_GREENHOUSE(address.href));
+          if (board) {
+            const job = 'https://job-boards' + (board.eu ? '.eu' : '') + '.greenhouse.io/' + board.token + '/jobs/' + board.jid;
+            await navigate(cdp, page, transport.mapUrl ? transport.mapUrl(job) : job);
+          }
         });
       } catch (error) {
         try { await provider.close(browser); } catch { /* the keep-alive timeout ends it */ }
@@ -246,7 +316,7 @@ function applydeskBrowserProvider(transport, readCv) {
       return { sessionId: browser + '|' + targetId };
     },
     look(sessionId) {
-      return withPage(sessionId, (cdp, page) => browserEval(cdp, page.sessionId, BROWSER_LOOK));
+      return withPage(sessionId, async (cdp, page) => { await dismiss(cdp, page); return browserEval(cdp, page.sessionId, BROWSER_LOOK); });
     },
     async fill(sessionId, { fields = [], cv = null } = {}) {
       let file = null;
@@ -261,6 +331,7 @@ function applydeskBrowserProvider(transport, readCv) {
       const safe = fields.filter((field) => field && typeof field.key === 'string' && typeof field.value === 'string' && field.value.length <= 500)
         .map((field) => ({ key: field.key, value: field.value }));
       return withPage(sessionId, async (cdp, page) => {
+        await dismiss(cdp, page);
         const result = await browserEval(cdp, page.sessionId, BROWSER_FILL({ fields: safe, cv: file }));
         await browserWait(1500); // uploads and field checks that run on change
         return result;

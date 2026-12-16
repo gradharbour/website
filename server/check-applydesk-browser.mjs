@@ -64,13 +64,40 @@ const pages = {
     <label>Cover letter <input type="file" name="cover"></label>
     <label><input type="checkbox" name="consent"> I agree to the privacy notice</label>
     <button type="submit">Submit application</button></form>`,
-  '/captcha': `<!doctype html><title>Check</title><div class="g-recaptcha" data-sitekey="x"></div><button>Submit</button>`,
+  '/captcha': `<!doctype html><title>Check</title><div class="g-recaptcha" data-sitekey="x" style="width:304px;height:78px"></div><button>Submit</button>`,
+  // Google's invisible reCAPTCHA: a corner badge, an invisible anchor frame and a hidden challenge frame. A person never sees a challenge.
+  '/captcha-invisible': `<!doctype html><title>Apply</title><div class="grecaptcha-badge" style="position:fixed;right:0;bottom:0;width:256px;height:60px">
+    <iframe src="/recaptcha/enterprise/anchor?size=invisible&k=x" style="width:256px;height:60px"></iframe></div>
+    <div style="visibility:hidden;opacity:0;position:absolute;left:-10000px"><iframe src="/recaptcha/enterprise/bframe?k=x" style="width:400px;height:580px"></iframe></div>
+    <form onsubmit="return false"><label>Email <input name="email" required></label><label>Phone <input name="phone" required></label>
+    <button type="submit">Submit application</button></form>`,
+  '/captcha-checkbox': `<!doctype html><title>Apply</title><iframe src="/recaptcha/api2/anchor?k=x" style="width:304px;height:78px"></iframe><button>Continue</button>`,
+  '/captcha-text': `<!doctype html><title>Apply</title><p>Please verify you are human</p><button>Continue</button>`,
   '/login': `<!doctype html><title>Sign in</title><label>Email <input name="e"></label><label>Password <input type="password" name="p"></label><button>Sign in</button>`,
   '/apply-only': `<!doctype html><title>Sales role</title><h1>Sales role</h1><p>Join us.</p><button>Apply now</button>`,
   '/stuck': `<!doctype html><title>Apply</title><form onsubmit="return false"><label>Email <input name="email" required></label>
     <label>Phone <input name="phone" required></label><button type="submit">Submit application</button></form>`,
   '/one-name': `<!doctype html><title>Apply</title><form onsubmit="return false"><label>First name <input name="f" required></label>
     <label>Last name <input name="l" required></label><button type="submit">Submit</button></form>`,
+  // Cookie banners (founder rule: reject or accept, get rid of it). window.__c records what was clicked.
+  '/cookie-both': `<!doctype html><title>Apply</title><div id="cookie-banner" style="position:fixed;bottom:0"><p>We use cookies</p>
+    <button onclick="window.__c='accept';document.getElementById('cookie-banner').remove()">Accept all</button>
+    <button onclick="window.__c='reject';document.getElementById('cookie-banner').remove()">Reject all</button></div>
+    <form onsubmit="return false"><label>First name <input name="f" required></label><label>Last name <input name="l" required></label>
+    <label>Email <input name="email" required></label><button type="submit">Submit application</button></form>`,
+  '/cookie-accept-only': `<!doctype html><title>Apply</title><div id="onetrust-banner-sdk"><p>Cookies</p>
+    <button onclick="window.__c='accept';document.getElementById('onetrust-banner-sdk').remove()">Accept all</button></div><p>Sales role</p>`,
+  '/cookie-frame': `<!doctype html><title>Apply</title><iframe srcdoc="<div class='cookie-notice'><button onclick='parent.__c=&quot;frame&quot;'>Reject</button></div>"></iframe><p>Role</p>`,
+  '/accept-outside': `<!doctype html><title>Apply</title><button type="button" onclick="window.__c='bad'">Accept</button>
+    <form onsubmit="return false"><label>Email <input name="email" required></label><label>Phone <input name="phone" required></label>
+    <button type="button" onclick="window.__c='bad'">Accept</button><button type="submit">Submit application</button></form>`,
+  // Greenhouse gh_jid: the employer page only embeds the board (script kept inert with type=text/plain so the check stays offline).
+  '/careers': `<!doctype html><title>Job</title><h1>Sales role</h1><script type="text/plain" src="https://boards.greenhouse.io/embed/job_board/js?for=acme"></script><button>Apply now</button>`,
+  '/careers-eu': `<!doctype html><title>Job</title><h1>Role</h1><a href="https://job-boards.eu.greenhouse.io/euco/jobs/1">Open</a>`,
+  '/careers-form': `<!doctype html><title>Job</title><script type="text/plain" src="https://boards.greenhouse.io/embed/job_board/js?for=acme"></script>
+    <form onsubmit="return false"><label>Email <input name="email" required></label><label>Phone <input name="phone" required></label><button type="submit">Submit application</button></form>`,
+  '/gh-form': `<!doctype html><title>Greenhouse form</title><form onsubmit="return false"><label>Email <input name="email" required></label>
+    <label>Phone <input name="phone" required></label><button type="submit">Submit application</button></form>`,
   '/steps': `<!doctype html><title>Step 1</title><label>Email <input name="email" required></label><button>Next</button>`,
 };
 const server = createServer((request, response) => {
@@ -83,7 +110,7 @@ const server = createServer((request, response) => {
     });
     return;
   }
-  const body = pages[request.url];
+  const body = pages[request.url.split('?')[0]];
   response.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }).end(body || 'not found');
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -103,7 +130,10 @@ const connect = () => new Promise((resolve, reject) => {
   socket.addEventListener('open', () => resolve(socket), { once: true });
   socket.addEventListener('error', () => reject(new Error('no connection')), { once: true });
 });
-const local = __probe.provider({ acquire: async () => 'local', connect }, async (cv) => (cv.id === 'v-1' ? new Uint8Array(PDF) : null));
+const mapped = [];
+const local = __probe.provider({ acquire: async () => 'local', connect,
+  // Offline stand-in for the Greenhouse board: the provider says where it wants to go, the check sends it to a local page.
+  mapUrl: (url) => { mapped.push(url); return origin + '/gh-form'; } }, async (cv) => (cv.id === 'v-1' ? new Uint8Array(PDF) : null));
 let searchBox = null;
 // Reads one value from the tab with its own short connection (the check's view; the provider has no such method).
 const peek = async (sessionId, expression) => {
@@ -151,6 +181,12 @@ try {
     assert.match((await local.look(sessionId)).text, /Thank you for applying/);
   }
   assert.ok((await local.look((await local.open({ url: origin + '/captcha' })).sessionId)).flags.includes('captcha'), 'a CAPTCHA is reported');
+  assert.ok((await local.look((await local.open({ url: origin + '/captcha-checkbox' })).sessionId)).flags.includes('captcha'), 'a visible reCAPTCHA checkbox is reported');
+  assert.ok((await local.look((await local.open({ url: origin + '/captcha-text' })).sessionId)).flags.includes('captcha'), 'a visible "verify you are human" is reported');
+  const invisible = await local.open({ url: origin + '/captcha-invisible' });
+  assert.ok(!(await local.look(invisible.sessionId)).flags.includes('captcha'), 'the invisible reCAPTCHA badge is not a human check');
+  await local.fill(invisible.sessionId, input);
+  assert.equal((await local.look(invisible.sessionId)).atReview, true, 'a form with an invisible reCAPTCHA is filled');
   const login = await local.look((await local.open({ url: origin + '/login' })).sessionId);
   assert.ok(login.flags.includes('password-field') && /sign in/i.test(login.text), 'a sign-in page is reported');
   assert.equal(searchBox, '', 'a search box outside the form is left alone');
@@ -166,6 +202,33 @@ try {
   await local.fill(oneName.sessionId, { fields: [{ key: 'first-name', value: 'Alex' }, { key: 'full-name', value: 'Alex' }], cv: null });
   const named = await local.look(oneName.sessionId);
   assert.equal(named.atReview, false, 'a one-word name leaves the last-name box for a person');
+  // Cookie banners: reject first, accept only inside a cookie container, never a button outside one, frames too.
+  const both = await local.open({ url: origin + '/cookie-both' });
+  assert.equal(await peek(both.sessionId, 'window.__c'), 'reject', 'Reject is clicked when the banner offers both');
+  assert.equal(await peek(both.sessionId, "Boolean(document.getElementById('cookie-banner'))"), false, 'the banner is gone');
+  await local.fill(both.sessionId, input);
+  assert.equal((await local.look(both.sessionId)).atReview, true, 'the form is filled once the banner is gone');
+  const acceptOnly = await local.open({ url: origin + '/cookie-accept-only' });
+  assert.equal(await peek(acceptOnly.sessionId, 'window.__c'), 'accept', 'Accept is clicked inside a #onetrust-banner-sdk with no reject');
+  const framed = await local.open({ url: origin + '/cookie-frame' });
+  assert.equal(await peek(framed.sessionId, 'window.__c'), 'frame', 'a same-origin cookie frame is cleared');
+  const outside = await local.open({ url: origin + '/accept-outside' });
+  await local.look(outside.sessionId);
+  await local.fill(outside.sessionId, input);
+  assert.equal(await peek(outside.sessionId, 'window.__c'), undefined, 'an Accept button outside a cookie container is never clicked');
+  // Greenhouse gh_jid: no form on the employer page, an embedded board token, so go to the board's own job page.
+  mapped.length = 0;
+  const gh = await local.open({ url: origin + '/careers?gh_jid=4567' });
+  assert.deepEqual(mapped, ['https://job-boards.greenhouse.io/acme/jobs/4567'], 'the board job page is opened from the embed token');
+  assert.equal(await peek(gh.sessionId, 'location.pathname'), '/gh-form');
+  mapped.length = 0;
+  await local.open({ url: origin + '/careers-eu?gh_jid=89' });
+  assert.deepEqual(mapped, ['https://job-boards.eu.greenhouse.io/euco/jobs/89'], 'an EU board link keeps the EU host');
+  mapped.length = 0;
+  await local.open({ url: origin + '/careers' });
+  await local.open({ url: origin + '/careers-form?gh_jid=4567' });
+  await local.open({ url: origin + '/careers?gh_jid=abc' });
+  assert.deepEqual(mapped, [], 'no gh_jid, a form already on the page, or a bad gh_jid never redirects');
   const steps = await local.open({ url: origin + '/steps' });
   await local.fill(steps.sessionId, input);
   assert.equal((await local.look(steps.sessionId)).atReview, false, 'a Next step is not the final review');
