@@ -246,6 +246,20 @@
       "when": 1798905600000,
       "tag": "0034_applydesk_cloud",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "6",
+      "when": 1798992000000,
+      "tag": "0035_cv_word_copy",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1799078400000,
+      "tag": "0036_applydesk_connections",
+      "breakpoints": true
     }
   ]
 }

@@ -28,10 +28,10 @@ const el = (tag, attrs = {}, ...kids) => {
 };
 // Plain explanations shown when you hover or focus a status chip.
 const STAGE_TIP = {
-  shortlisted: 'The team found this role for you. It waits for your approval.', approved: 'You approved this role. The team prepares the application.',
+  shortlisted: 'The team found this role for you and is reviewing it.', approved: 'The team approved this role and is preparing the application.',
   submitted: 'The team submitted this application to the employer.', reply: 'The employer replied to this application.',
   interview: 'This application reached the interview stage.', offer: 'The employer made an offer.', rejected: 'The employer did not go ahead with this application.',
-  withdrawn: 'This application was withdrawn.', declined: 'You skipped this role.',
+  withdrawn: 'This application was withdrawn.', declined: 'This role was skipped.',
   closed: 'The employer closed this job before we could apply. Nothing is needed from you.',
 };
 // A CV's score is either its ATS check out of 100 or, for CVs from the application engine, the share of the advert's
@@ -418,8 +418,7 @@ function monitor(apps, now, thisWeek, animate) {
 // Next for you: only what needs the student now. Each line points to the one view that holds it. Empty means all caught up.
 function nextCard({ pending, profile, cv, progress, now }) {
   const items = [];
-  if (pending.length) items.push([plural(pending.length, 'role') + ' to review', 'GradHarbour proceeds only after you approve.', '#matches', 'is-key']);
-  if (cv === null) items.push(['Upload your CV', 'The team tailors it for each role you approve.', '#cv', 'is-key']);
+  if (cv === null) items.push(['Upload your CV', 'The team tailors it for each role we apply to.', '#cv', 'is-key']);
   if (profile !== undefined && !(profile?.targetRoles && profile?.skills)) items.push(['Finish your profile', 'Target roles and skills guide the roles we find.', '#profile', '']);
   const booked = progress.sessions.filter((session) => session.status === 'booked' && Date.parse(session.startsAt) > now).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0];
   if (booked) items.push(['1-on-1 on ' + when(booked.startsAt), 'Irish time', '#services', '']);

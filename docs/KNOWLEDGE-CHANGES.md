@@ -8,4 +8,4 @@ Never change or remove an older line.
 
 | Facts | Date | Pull request | Entries to review |
 |---|---|---|---|
-| `51d3b8c6d16c9fe2` | 2026-12-15 | Stage 1a gaps | First record. Review every entry before it is published. |
+| `51d3b8c6d16c9fe2` | 2026-12-15 | Stage 1a gaps | First record. Review every entry before it is published, first `approve-each`, `refunds`, `data-use` and `application-support`: the team now decides the roles, and there is an interview guarantee. |

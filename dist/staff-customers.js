@@ -625,27 +625,13 @@ function autopilotPanel() {
   const capInput = el('input', { type: 'number', min: '1', max: '20', step: '1', inputmode: 'numeric', name: 'dailyCap', value: String(auto.dailyCap) });
   const capForm = el('form', { class: 'cd-auto-form', onsubmit: (event) => { event.preventDefault(); act({ action: 'cap', dailyCap: Number(capInput.value) }); } },
     el('label', {}, 'Daily cap', capInput), el('button', { type: 'submit', class: 'button secondary compact', text: 'Save cap' }));
-  let standing;
-  if (auto.teamRecorded) {
-    const c = auto.teamConsent;
-    standing = el('div', {},
-      el('p', { class: 'cd-ws-sub', text: 'Recorded ' + dateLabel(c.at) + ' by ' + c.by + ' (' + c.channel + '): ' + c.note + (c.confirmedAt ? ' Customer confirmed ' + dateLabel(c.confirmedAt) + '.' : ' Waiting for the customer to confirm.') }),
-      el('button', { type: 'button', class: 'button secondary compact', text: 'Withdraw standing OK', onclick: () => act({ action: 'team-off' }) }));
-  } else {
-    const channel = el('select', { name: 'channel' }, ['form', 'email', 'call'].map((id) => el('option', { value: id, text: { form: 'Form', email: 'Email', call: 'Call' }[id] })));
-    const text = el('textarea', { name: 'note', rows: '2', maxlength: '500' });
-    standing = el('form', { class: 'cd-auto-form is-stack', onsubmit: (event) => { event.preventDefault(); act({ action: 'team-on', channel: channel.value, note: text.value }); } },
-      el('label', {}, 'How the customer agreed', channel), el('label', {}, 'Note', text),
-      el('button', { type: 'submit', class: 'button secondary compact', text: 'Record standing OK' }));
-  }
   return card2('Apply Desk',
     el('div', { class: 'cd-auto' }, autoChip(auto), start, can ? null : el('small', { class: 'cd-auto-why', text: auto.missing.join(' ') })),
     el('ul', { class: 'cd-ws-facts' },
       fact('Last run', run ? dateLabel(run.finishedAt) + ' · found ' + (run.found ?? 0) + ' · built ' + (run.built ?? 0) + (run.avgAts == null ? '' : ' · average ATS ' + run.avgAts) : 'No run yet'),
       fact('Applied this week', goal ? row.appliedThisWeek + ' of ' + goal : row.appliedThisWeek + ' · no goal set'),
       fact('Email tracking', auto.mailbox ? 'On' : auto.mailboxReconnect ? 'Off · mailbox needs reconnecting' : 'Off', auto.mailboxReconnect ? 'warn' : ''),
-      fact('Daily cap', capForm),
-      fact('Standing OK', standing)),
+      fact('Daily cap', capForm)),
     note);
 }
 

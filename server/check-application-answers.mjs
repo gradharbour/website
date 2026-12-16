@@ -230,7 +230,8 @@ for (const key of ['job-email-linkedin', 'indeed-job-email', 'linkedin-forwarded
 assert.ok(!JSON.stringify(list.items).match(/sign in|sign-in|team decides|approve roles/i), 'no account-access or team-decides wording');
 assert.equal(msg(await call(ACCESS, { method: 'POST', headers: person('c-gate'), data: { allow: true } }, 409)), 'The new public wording is not live yet.');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'account-access:%'").get().n, 0);
-// A role on a job board is blocked for take and move without the consent, whether or not the wording is live.
+// A role on a job board is no longer blocked without the consent: the founder removed the account-access gate on 15 Dec 2026 (Apply Desk
+// Connections spec). The consent checkbox and the accountAccessLive wording switch stay as they are, for the founder to settle.
 let seq = 0;
 function boardRole(candidateId, state = 'ready-to-apply') {
   const id = 'jb' + (++seq);
@@ -241,11 +242,9 @@ function boardRole(candidateId, state = 'ready-to-apply') {
   sql.prepare("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES (?, 'check', ?)").run('applydesk-open:' + id, at); // Task 18: the posting was checked open
   return id;
 }
-const NO_ACCESS = 'The customer has not allowed the team to use their LinkedIn or Indeed account.';
 const board = boardRole('c-gate');
-assert.equal(msg(await call('/api/staff/apply-queue/' + board + '/take', { method: 'POST', headers: admin, data: {} }, 409)), NO_ACCESS);
-assert.equal((await call('/api/staff/apply-queue', { headers: admin })).items.find((entry) => entry.matchId === board).blocked, NO_ACCESS);
-await call('/api/staff/apply-queue/' + board + '/move', { method: 'POST', headers: admin, data: { to: 'applied' } }, 409);
+assert.equal((await call('/api/staff/apply-queue/' + board + '/take', { method: 'POST', headers: admin, data: {} })).item.takenBy, 'akshay@example.com', 'no consent needed to take');
+assert.equal((await call('/api/staff/apply-queue', { headers: admin })).items.find((entry) => entry.matchId === board).blocked, null);
 // The owner makes the wording live (admins cannot); the checkbox appears and the consent can be given.
 await call(SETTINGS, { method: 'PUT', headers: admin, data: { owner: null, teamDecidesLive: false, parallel: 4, accountAccessLive: true } }, 403);
 const version = (await call(SETTINGS, { headers: owner })).version;
@@ -267,14 +266,12 @@ await call(ACCESS, { method: 'POST', headers: person('c-gate'), data: { allow: t
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE '%gradharbour-account-access-v1%' AND subject_id = 'c-gate'").get().n, 1, 'giving it twice is one record');
 const taken = await call('/api/staff/apply-queue/' + board + '/take', { method: 'POST', headers: admin, data: {} });
 assert.equal(taken.item.takenBy, 'akshay@example.com');
-// One click withdraws it, audited; the next action on a job-board role is refused again.
+// One click withdraws it, audited; withdrawing no longer blocks the team on a job-board role.
 await call(ACCESS, { method: 'POST', headers: person('c-gate'), data: { allow: false } });
 assert.equal(item(await mine('c-gate'), 'account-access').status, 'missing');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Customer withdrew%account-access%' AND subject_id = 'c-gate'").get().n, 1);
-assert.equal(msg(await call('/api/staff/apply-queue/' + board + '/move', { method: 'POST', headers: admin, data: { to: 'applied' } }, 409)), NO_ACCESS);
-// Roles on other routes are not affected.
-sql.prepare("UPDATE applydesk_queue SET route = 'https://example.com/apply' WHERE match_id = ?").run(board);
 await call('/api/staff/apply-queue/' + board + '/move', { method: 'POST', headers: admin, data: { to: 'applied', confirmation: 'REF-555666' } });
+assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(board).state, 'applied', 'Applied on a job-board role without consent');
 
 // ---------- 7. LinkedIn and Indeed items ----------
 const TICK = '/api/staff/candidates/c-riya/details-checklist/tick';
@@ -302,18 +299,12 @@ await call(ME_TICK, { method: 'POST', headers: person('c-riya'), data: { item: '
 assert.equal((await mine('c-riya')).complete, completeBefore, 'the forwarding item never blocks');
 assert.equal(item(await mine('c-riya'), 'linkedin-forwarded').status, 'missing');
 
-// ---------- 8. The team-decides item is done only once the customer has confirmed ----------
+// ---------- 8. The team always decides roles: no customer item, no standing OK to record or confirm ----------
 customer('c-team', { permission: true });
 await save('c-team');
-assert.equal(item(await mine('c-team'), 'team-decides'), undefined, 'hidden while teamDecidesLive is off');
-const settingsNow = await call(SETTINGS, { headers: owner });
-await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: true, parallel: 4, accountAccessLive: true, version: settingsNow.version } });
-await call(AUTOPILOT('c-team'), { method: 'PUT', headers: admin, data: { action: 'team-on', version: 0, channel: 'call', note: 'Agreed on the phone' } });
-list = await mine('c-team');
-assert.equal(item(list, 'team-decides').status, 'missing');
-assert.match(item(list, 'team-decides').why, /confirm/i);
-await call('/api/me/applydesk/confirm-team', { method: 'POST', headers: person('c-team'), data: {} });
-assert.equal(item(await mine('c-team'), 'team-decides').status, 'done');
+assert.equal(item(await mine('c-team'), 'team-decides'), undefined, 'no team-decides item for the customer');
+await call(AUTOPILOT('c-team'), { method: 'PUT', headers: admin, data: { action: 'team-on', version: 0, channel: 'call', note: 'Agreed on the phone' } }, 422);
+await call('/api/me/applydesk/confirm-team', { method: 'POST', headers: person('c-team'), data: {} }, 404);
 
 // ---------- 9. Staff form labels ----------
 const file = await call('/api/staff/candidates/c-riya/application-service', { headers: admin });
@@ -334,15 +325,20 @@ await call(STAFF_SETUP, { method: 'PUT', headers: admin, data: { mode: 'active',
 const keptActive = stored('c-riya');
 assert.deepEqual([keptActive.phone, keptActive.visaType, keptActive.visaExpiry, keptActive.educationYear, keptActive.languages.length], ['+353 85 000 0000', 'stamp-1g', day(200), 2026, 1], 'staff turn-on keeps the answers');
 assert.ok(jobWanted);
-// Consent withdrawn: staff can still close or hand back a job-board role (only take and applied need it).
+// Consent withdrawn: staff can still close or hand back a job-board role.
 const stuck = boardRole('c-gate');
 sql.prepare("UPDATE applydesk_queue SET state = 'needs-person', reason = 'sign-in' WHERE match_id = ?").run(stuck);
 sql.prepare("UPDATE applydesk_queue SET route = 'job-board' WHERE match_id = ?").run(stuck);
-await call('/api/staff/apply-queue/' + stuck + '/move', { method: 'POST', headers: admin, data: { to: 'applied' } }, 409);
 await call('/api/staff/apply-queue/' + stuck + '/move', { method: 'POST', headers: owner, data: { to: 'closed' } });
 assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(stuck).state, 'closed', 'closed without consent');
 // A stale permission date is not kept for Stamp 4 / EU.
 const staleOne = customer('c-stale');
 await save('c-stale', { visaType: 'stamp-4', visaExpiry: day(-30) });
 assert.equal(stored('c-stale').visaExpiry, '', 'expiry ignored for stamp 4');
+// The customer dashboard has no account-access tick box: since 15 Dec 2026 (#81) it stopped nothing, and the public Terms (#91)
+// describe job accounts without it. The server route stays for the records already kept.
+const dashboardHtml = await readFile(new URL('../dist/dashboard.html', import.meta.url), 'utf8');
+const serviceJs = await readFile(new URL('../dist/application-service.js', import.meta.url), 'utf8');
+assert.doesNotMatch(dashboardHtml, /id="account-access/, 'the dashboard has no account-access tick box');
+assert.doesNotMatch(serviceJs, /account-access|will not use your LinkedIn or Indeed account/, 'the dashboard script never offers the old consent');
 console.log('application answers ok');

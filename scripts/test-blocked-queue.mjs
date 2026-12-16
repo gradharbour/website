@@ -37,14 +37,14 @@ try {
     }, role);
     await page.locator('.aq-blocked').waitFor();
     for (const [i, state] of states.entries()) {
-      await page.locator('button[aria-pressed]').nth(i).click();
+      await page.locator('.aq-chips button[aria-pressed]').nth(i).click();
       assert.equal(await page.locator('.aq-row').getAttribute('data-match'), 'demo-' + i);
       assert.equal(await page.locator('.aq-blocked').innerText(), 'Service paused');
       const allowed = role === 'owner' && !['ready-to-decide', 'closed'].includes(state);
       assert.deepEqual(await page.locator('.aq-row button').allTextContents(), allowed ? ['Close'] : [], role + ' ' + state);
     }
     if (role === 'owner') {
-      await page.locator('button[aria-pressed]').nth(2).click();
+      await page.locator('.aq-chips button[aria-pressed]').nth(2).click();
       page.once('dialog', dialog => dialog.dismiss());
       await page.locator('.aq-row button').click();
       assert.deepEqual(moves, []);

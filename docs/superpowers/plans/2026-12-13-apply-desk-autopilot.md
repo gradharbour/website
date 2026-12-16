@@ -28,14 +28,11 @@ Python 3 + pytest in `apply-desk/`.
   `job-board` and a team member applies by hand in the customer's own account after consent
   `gradharbour-account-access-v1`; without it the customer clicks (Waiting on customer). Max 5 job-board a day per
   customer inside the daily cap. See "Job boards" at the end.
-- The cloud run never approves. Approval is the customer's own, or a named team member's under the standing OK.
-- Team approval requires consent `gradharbour-team-decides-v1` on record; without it the customer approves each job.
-- The team-decides switch is refused for everyone while setting `applydesk.teamDecidesLive` is false. It becomes true
-  only by the owner after Deepak's written OK of the new public wording (Task 11).
+- The cloud run never approves. Approval is a named team member's; the team always decides roles and needs no consent or switch for it.
 - No customer file, base CV, real CV, key or token in the repo. Temporary run folders live under the OS temp dir and
   are deleted at the end of each customer's run.
 - Every write is audited (`auditStaff` for staff, `agentRecord`/activity log for agents).
-- Daily cap per customer: default 8 tailored CVs, range 1–20.
+- Daily cap per customer: default 12 tailored CVs (raised from 8 on 15 Dec 2026, master prompt Phase 0), range 1–20.
 - Codes from portals never travel by WhatsApp or chat; customers answer through their dashboard only.
 - Form boxes carry labels only, no example text.
 - Customer accounts (Deepak, 13 Dec 2026): every application uses the customer's own email. Portal accounts

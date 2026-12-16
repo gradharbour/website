@@ -32,6 +32,7 @@ erDiagram
   candidates ||--o{ support_messages : writes
   support_messages ||--o{ support_replies : answered
   candidates ||--o{ applydesk_portal_accounts : vault
+  candidates ||--o{ applydesk_collect_links : collect
   candidates ||--o{ delegated_work : engine_work
   delegated_work ||--o{ job_mail_events : mail
   candidates {
@@ -83,7 +84,7 @@ In short: a customer (`candidates`) has a profile, CVs and consents. Agents or s
 | --- | --- | --- | --- | --- | --- | --- |
 | `matches` | A role found for a customer | `id`, `candidate_id`, `company`, `role`, `url`, `decision`, `decided_at`, `review_cv_id` | `agents`, `staff`, `candidates`, `application-jobs`, `cvs`, `application-admin` | `candidates`, `agents`, `applydesk-*`, `customer-file`, `tracking`, `workflow` and others | Yes | Account deletion |
 | `match_decision_events` | One row per approve or decline | `match_id`, `candidate_id`, `decision`, `occurred_at` | `application-admin` (decision) | `candidates`, `application-admin` | Yes | Account deletion |
-| `application_cv_versions` | Tailored CV per match (file in R2); `ats_score` and `ats_missing_json` hold the keyword match | `id`, `candidate_id`, `match_id`, `filename`, `bytes` | `cvs`, `application-jobs`, `application-admin` | `agents`, `applydesk-*`, `customer-services`, `staff` and others | Yes | Account deletion queues the file for R2 removal |
+| `application_cv_versions` | Tailored CV per match (file in R2); `ats_score` and `ats_missing_json` hold the keyword match; `docx_key`, `docx_filename`, `docx_bytes`, `docx_sha256` (nullable, `0035`) describe its Word copy, which application forms get (founder rule, 15 Dec 2026) | `id`, `candidate_id`, `match_id`, `filename`, `bytes` | `cvs`, `application-jobs`, `application-admin` | `agents`, `applydesk-*`, `customer-services`, `staff` and others | Yes | Account deletion queues the file for R2 removal |
 | `applications` | A job application the team made or recorded | `id`, `match_id`, `status`, `notes`, `evidence_url`; later columns include `first_interview_at` | `agents`, `staff`, `application-jobs`, `job-messages`, `application-admin` | `agents`, `applydesk-autopilot`, `customer-*`, `tracking`, `workflow` and others | Yes | Account deletion |
 | `application_status_events` | Status history of an application | `application_id`, `status`, `occurred_at` | `application-admin` | `tracking`, `customer-services`, `workflow` | Yes | Account deletion |
 | `application_updates` | Replies and follow-ups on an application (sender, subject, time, source) | `application_id`, `candidate_id`, `source`, `category`, `sender`, `subject`, `record_key` | `customer-links`, `application-admin` | `agents`, `applydesk-autopilot`, `customer-links`, `job-updates`, `workflow` and others | Yes | Account deletion |
@@ -166,10 +167,11 @@ These are the tables of the original application service (`application-service.m
 
 | Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
 | --- | --- | --- | --- | --- | --- | --- |
-| `applydesk_autopilot` | Per-customer switch: running, daily cap (default 8, range 1 to 20), team-decides consent fields, version | `candidate_id`, `running`, `daily_cap`, `team_decides`, `team_consent_at`, `team_confirmed_at`, `version` | `applydesk-autopilot` | `agents`, `applydesk-autopilot`, `details-checklist` | Yes | Account deletion |
+| `applydesk_autopilot` | Per-customer switch: running, daily cap (default 12, range 1 to 20; the column default from 0032 is 8, so the code always writes it), team-decides consent fields, version | `candidate_id`, `running`, `daily_cap`, `team_decides`, `team_consent_at`, `team_confirmed_at`, `version` | `applydesk-autopilot` | `agents`, `applydesk-autopilot`, `details-checklist` | Yes | Account deletion |
 | `applydesk_queue` | The Apply queue: one row per role in a state | `match_id`, `candidate_id`, `state`, `reason`, `route`, `decided_by`, `taken_by`, `taken_at`, `task_id`, `state_at` | `applydesk-autopilot`, `agents`, `candidates` | `applydesk-autopilot`, `applydesk-cloud`, `automations` | Yes | Account deletion |
 | `applydesk_runs` | One summary row per agent run for a customer (found, dropped, built, average ATS, errors) | `candidate_id`, `agent`, `found`, `built`, `avg_ats`, `errors_json` | `agents` | `applydesk-autopilot` | Low (counts and short reasons) | Account deletion |
-| `applydesk_portal_accounts` | Vault: portal sign-in the customer gave the team. Password sealed with AES-GCM. | `candidate_id`, `host`, `login_email`, `secret_enc`, `key_version`, `last_revealed_at` | `applydesk-vault`, `applydesk-cloud` | `applydesk-vault`, `applydesk-autopilot`, `applydesk-cloud` | Yes (sensitive) | Staff can delete a row (audited). Reveal is audited. Account deletion removes all. |
+| `applydesk_portal_accounts` | Vault: portal sign-in the customer gave the team. Password sealed with AES-GCM. `0036` adds the Connections fields. | `candidate_id`, `host`, `site` (`linkedin`, `indeed`, `glassdoor`, `irishjobs`, `jobs-ie`, `other`), `login_email`, `secret_enc`, `key_version`, `status` (`connected`, `needs-attention`), `attention_reason`, `attention_at`, `attention_by`, `last_revealed_at`, `last_revealed_by`, `received_at` | `applydesk-vault`, `applydesk-connections`, `applydesk-cloud` | `applydesk-vault`, `applydesk-connections`, `applydesk-autopilot`, `applydesk-cloud` | Yes (sensitive) | Staff can delete a row (audited). Reveal is audited. Account deletion removes all. |
+| `applydesk_collect_links` | One-use links (48 h) a customer opens to send a login straight into the vault (`0036`). Only the token hash is stored. | `candidate_id`, `site`, `host`, `token_hash`, `created_by`, `expires_at`, `used_at`, `revoked_at`, `account_id` | `applydesk-connections` | `applydesk-connections` | Low (site and staff email) | A new link for the same site revokes the old one. Account deletion removes all. |
 | `applydesk_cloud_sessions` | Cloud apply sessions (branch, `0034`): state `opening`, `running`, `paused`, `review`, `manual`, `submitting`, `done`, `closed`, `failed` | `match_id`, `candidate_id`, `route`, `provider_session_id`, `state`, `approved_by`, `proof_key`, `closed_reason` | `applydesk-cloud` | `applydesk-cloud`, `application-admin` | Yes | The proof screenshot is removed first, then the rows, on account deletion |
 
 ## 10. Knowledge base, automations, WhatsApp
@@ -193,7 +195,8 @@ One bucket, binding `BUCKET`, name `gradharbour-uploads`. All objects are privat
 | Key pattern | Holds | Written by | Removed by |
 | --- | --- | --- | --- |
 | `candidate-cvs/<cvId>` | A PDF: the customer's current CV, or a tailored CV (the id matches a row in `candidate_cvs` or `application_cv_versions`). PDF only, up to 5 MB. | `cvs.mjs`, `application-jobs.mjs` | `cvs.mjs` when replaced or deleted; `application-admin.mjs` through `service_file_deletions` on account deletion |
-| `applydesk-proof/<candidateId>/<matchId>-<sessionId>.png` | Proof screenshot of the filled form from a cloud session (branch) | `applydesk-cloud.mjs` | `application-admin.mjs` on account deletion (before the rows) |
+| `candidate-cv-docx/<cvId>` | The Word (.docx) copy of a tailored CV (the id matches a row in `application_cv_versions`, whose `docx_key` names it). Up to 2 MB. The cloud apply attaches it in place of the PDF. | `cvs.mjs` (`POST /api/agent/cv/:id/docx`) | `application-admin.mjs` through `service_file_deletions` on account deletion |
+| `applydesk-proof/<candidateId>/<matchId>-<sessionId>.jpg` (`.png` from older sessions) | Proof screenshot of the filled form from a cloud session (branch) | `applydesk-cloud.mjs` | `application-admin.mjs` on account deletion (before the rows) |
 
 R2 objects are not backed up (`docs/RELEASE.md`).
 
@@ -279,5 +282,7 @@ Not removed by the batch, and handled only by the cron or by hand: `public_enqui
 | `0032` | Autopilot: `applydesk_autopilot`, `applydesk_queue`, `applydesk_runs`, `applydesk_portal_accounts` (live) |
 | `0033` | `inbound_mail` (branch only) |
 | `0034` | `applydesk_cloud_sessions` (branch only) |
+| `0035` | Word copy of a tailored CV: `docx_key`, `docx_filename`, `docx_bytes`, `docx_sha256` on `application_cv_versions` (add-only) |
+| `0036` | Apply Desk Connections: `site`, `status`, `attention_*`, `last_revealed_by`, `received_at` on `applydesk_portal_accounts`; new `applydesk_collect_links` (add-only) |
 
 The assignment of a few tables to a migration in this list is approximate where one migration also altered older tables. The authoritative source is the SQL in `drizzle/`.

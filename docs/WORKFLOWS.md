@@ -86,7 +86,7 @@ flowchart TD
   Q1 --> T["tailor.py: audit 85+, ATS Hound 80+; PUT /api/agent/cv; sync deliverable"]
   T --> D{"Who decides"}
   D -->|"customer: POST /api/matches/:id/decision"| Q2["ready-to-apply, or needs-person if the row has a reason"]
-  D -->|"team under standing OK: POST /api/staff/apply-queue/:matchId/decide"| Q2
+  D -->|"the team always decides: POST /api/staff/apply-queue/:matchId/decide"| Q2
   Q2 --> A["Apply: by hand (this workflow) or cloud (workflow e)"]
   A --> P["Move to applied with proof: confirmation number or screen seen"]
   P --> TR["Track replies: mail tick, application_updates, status events"]
@@ -98,11 +98,11 @@ Steps and code:
 1. Roster. The agent calls `GET /api/agent/roster` with its `gha_` key. It gets the people with a live paid service, each with their services and the day each ends, whether the autopilot switch is on, whether the team may decide, the daily cap, and how many CVs were built today, plus the current leases and the `parallel` setting. The agent reads one person with `GET /api/agent/people/:id` (header `X-Candidate-Email` must match) and the base CV with `GET /api/agent/people/:id/cv`.
 2. Lease. `POST /api/agent/leases` takes a lease per customer and stage (`find`, `tailor`, `apply`, `track`; 60 to 3600 seconds) so two workers never work the same customer. `POST /api/agent/leases/release` frees it. Table `agent_leases`.
 3. Find and screen. `apply-desk/find_jobs.py` finds roles; `applydesk/fit.py` and `applydesk/gate.py` screen them (right to work, sponsorship, a duplicate at the same employer within 90 days).
-4. Sync a match. `POST /api/agent/sync` (schema `gradharbour.applydesk.push.v2`, 1 to 50 records, each with a 32-hex idempotency key kept in `agent_records` or `agent_records_extra`). Record kinds: `match`, `application` (with `past:true` for history), `status`, `email`, `close`, `deliverable`. A `match` creates a `matches` row and an `applydesk_queue` row in state `ready-to-decide` (state `closed` when it duplicates an employer in the last 90 days).
-5. Tailored CV and ATS score. `apply-desk/tailor.py` writes the CV with prompt `prompts/resume_prompt_v5.md`, humanises it and checks it: the pass mark is audit 85 or more and ATS Hound 80 or more. `PUT /api/agent/cv` uploads the PDF (`application_cv_versions`, file `candidate-cvs/<cvId>` in R2; the keyword match is in `ats_score` and `ats_missing_json`; `customer-services.mjs` scores it with the same whole-phrase rule as the CV checker).
+4. Sync a match. `POST /api/agent/sync` (schema `gradharbour.applydesk.push.v2`, 1 to 50 records, each with a 32-hex idempotency key kept in `agent_records` or `agent_records_extra`). Record kinds: `match`, `application` (with `past:true` for history), `status`, `email`, `close`, `deliverable`. A `match` creates a `matches` row and an `applydesk_queue` row in state `ready-to-decide` (state `closed` when it duplicates an employer in the last 90 days). A match synced while the customer's autopilot is off has no row yet, so starting or resuming the autopilot (`PUT /api/staff/candidates/:id/autopilot`, action `start`) queues every pending, open match without an application or row, with the same 90-day duplicate rule.
+5. Tailored CV and ATS score. `apply-desk/tailor.py` writes the CV with prompt `prompts/resume_prompt_v5.md`, humanises it and checks it: the pass mark is audit 85 or more and ATS Hound 80 or more. `PUT /api/agent/cv` uploads the PDF (`application_cv_versions`, file `candidate-cvs/<cvId>` in R2; the keyword match is in `ats_score` and `ats_missing_json`; `customer-services.mjs` scores it with the same whole-phrase rule as the CV checker). Right after it, sync sends the Word copy tailor.py wrote next to it with `POST /api/agent/cv/<cvId>/docx` (file `candidate-cv-docx/<cvId>`, the `docx_*` columns from migration `0035`): application forms get the Word CV, not the PDF (founder rule, 15 Dec 2026).
 6. Run summary. At the end of a customer's run the agent posts `POST /api/agent/runs` (found, dropped, built, average ATS, errors) into `applydesk_runs`. Counts and short reasons only.
-7. Customer approval. The dashboard lists matches (`GET /api/matches`, which also returns `teamDecides`, `codeRequests`, `stoppable`). `POST /api/matches/:id/decision` (`decideMatch`) approves or declines. In the same batch the queue row moves: declined gives `closed`; approved gives `ready-to-apply`, or `needs-person` when the row already carries a reason. Decisions are in `match_decision_events`.
-8. Team decision under the standing OK. The team can decide only when all four hold: `team_decides`, the recorded OK (`team_consent_at`), the customer's confirmation (`team_confirmed_at`, `POST /api/me/applydesk/confirm-team`) and the owner switch `teamDecidesLive`. Route: `POST /api/staff/apply-queue/:matchId/decide` with `decision` `approve` or `decline`. `ready-to-decide` is left only by this route or the customer's decision. Consent id `gradharbour-team-decides-v1`.
+7. The customer does not decide roles. The dashboard lists matches (`GET /api/matches`, which also returns `codeRequests`, `stoppable`) and shows a pending role as "Our team is reviewing this role". `POST /api/matches/:id/decision` (`decideMatch`) refuses a customer's approve or decline with 409 "Our team decides on roles for you."; the customer can still withdraw an approval before an application is recorded. Decisions are in `match_decision_events`.
+8. Team decision. Any staff member with `ops` can approve or decline a role in Ready to decide with `POST /api/staff/apply-queue/:matchId/decide` (`decision` `approve` or `decline`). No per-customer consent, no customer confirmation and no owner switch is needed; the eligibility rules (live paid service, active permission, right to work not expired, not paused, no deletion request) still apply. In the same batch the queue row moves: declined gives `closed`; approved gives `ready-to-apply`, or `needs-person` when the row already carries a reason. `ready-to-decide` is left only by this route. Final submit still needs a named staff person.
 9. Apply (by hand). Queue states and moves (`QUEUE_MOVES`):
 
 | From | Can move to |
@@ -138,7 +138,7 @@ flowchart TD
   ROUTE --> GUARD["autopilot.py guard: scheme and key checks, fails closed"]
   GUARD --> SYNC["PUT /api/agent/cv, POST /api/agent/sync, POST /api/agent/runs"]
   SYNC --> QUEUE["applydesk_queue: ready-to-decide"]
-  QUEUE --> PEOPLE["Customer decides, or team under standing OK, then workflow (c) step 9"]
+  QUEUE --> PEOPLE["Team decides, then workflow (c) step 9"]
   AG --> CLEAN["autopilot.py cleanup: wipe folder, release lease"]
 ```
 
@@ -146,9 +146,9 @@ Control:
 
 | Control | Where | Default |
 | --- | --- | --- |
-| Per-customer Start and Pause | Customers tab and customer file: `PUT /api/staff/candidates/:id/autopilot` with `action` `start`, `pause`, `cap`, `team-on`, `team-off` and the row `version` (stale versions are refused) | Off. `start` needs a CV, the application service on with the customer's consents, a live paid service that covers applying, and target roles and locations. |
-| Daily cap | `applydesk_autopilot.daily_cap` | 8 (range 1 to 20). At most 5 job-board applications a day inside that cap. |
-| Global settings | `GET` or `PUT /api/staff/applydesk/settings` (read `ops`, write owner), one JSON row in `crm_settings` key `applydesk`: `owner`, `teamDecidesLive`, `accountAccessLive`, `parallel`, `cloudLive`, `ownerWhatsapp` | All off or null; `parallel` 4 |
+| Per-customer Start and Pause | Customers tab and customer file: `PUT /api/staff/candidates/:id/autopilot` with `action` `start`, `pause`, `cap` and the row `version` (stale versions are refused) | Off. `start` needs a CV, the application service on with the customer's consents, a live paid service that covers applying, and target roles and locations. |
+| Daily cap | `applydesk_autopilot.daily_cap` | 12 (range 1 to 20). At most 5 job-board applications a day inside that cap. |
+| Global settings | `GET` or `PUT /api/staff/applydesk/settings` (read `ops`, write owner), one JSON row in `crm_settings` key `applydesk`: `owner`, `accountAccessLive`, `parallel`, `cloudLive`, `ownerWhatsapp` | All off or null; `parallel` 4 |
 | Worker isolation | Each customer: own temp folder, own lease, own run summary row. A worker never opens another customer's folder. | |
 
 Task map (plan order is 1 to 6, 17, 13, 14, 15, 16, 18, 19, 20, then 7 to 12). Status is from the HANDOFF (13 December) and the branch today.
@@ -157,7 +157,7 @@ Task map (plan order is 1 to 6, 17, 13, 14, 15, 16, 18, 19, 20, then 7 to 12). S
 | --- | --- | --- |
 | 1 | `applydesk_autopilot` table, state, Start and Pause API | Live |
 | 2 | Agent link: roster, base CV, run summary | Live |
-| 3 | Standing OK and team approval | Live |
+| 3 | Team approval (the team always decides roles) | Live |
 | 4 | Apply queue API | Live |
 | 5 | Notifications (task, email, dashboard) | Live |
 | 6 | Email tracking and follow-up | Live |
@@ -178,7 +178,7 @@ Task map (plan order is 1 to 6, 17, 13, 14, 15, 16, 18, 19, 20, then 7 to 12). S
 
 The branch now waits for the final whole-branch review (which must re-check Tasks 18, 19, 20 and 7) and for the founder's OK to merge and deploy.
 
-Job boards (LinkedIn Easy Apply, Indeed Apply): no software applies. The role gets route `job-board`. A team member applies by hand in the customer's own account only if the customer gave the consent `gradharbour-account-access-v1` and an owner switched `accountAccessLive` on. Without consent the role waits for the customer. `apply-desk/CLAUDE.md` and `apply-desk/README.md` still say "never use Easy Apply or Indeed Apply" and "never sign in to the client's personal accounts". The spec and HANDOFF changed this on 13 December for the human step only. Which text governs an agent is unclear until those files are updated.
+Job boards (LinkedIn Easy Apply, Indeed Apply, Glassdoor): no software applies. The role gets route `job-board`. A team member applies by hand in the customer's own account, with the login from Connections. Since 15 Dec 2026 no account-access consent is checked (founder decision); `accountAccessLive` stays as a setting but no longer blocks. `apply-desk/CLAUDE.md` and `apply-desk/README.md` say the same since 15 December: the team signs in by hand with the audited vault reveal; software never types passwords or codes and never auto-applies.
 
 Stop rules for agents (from `apply-desk/AUTOPILOT.md`): never approve a role or a CV; never submit; never apply through one-click apply; never solve or skip a CAPTCHA; never type a password or code; never sign in or create an account; every customer's work ends with `cleanup`, also after an error; if one customer fails, record it and carry on with the others; the final report has counts and short reasons only, with no name, email, phone, CV text or key.
 
@@ -219,12 +219,12 @@ Routes (staff, need `ops`; the handler also checks that the caller holds the rol
 
 Rules:
 
-1. A hosted browser session opens the job link, fills ordinary fields from the details checklist, uploads the tailored CV and stops. It never types a password or a code into a company portal and never presses the final Submit.
+1. A hosted browser session opens the job link, fills ordinary fields from the details checklist, uploads the tailored CV and stops. The CV is the Word (.docx) copy when the version has one of up to 700 KB (founder rule, 15 Dec 2026: forms get the Word CV), else the PDF. It never types a password or a code into a company portal and never presses the final Submit.
 2. A sign-in, a new account, a one-time code or a CAPTCHA anywhere on the page pauses the session. The checks run in this order: CAPTCHA, code, new account, sign-in (`CLOUD_CHECKS`). A wrong guess only pauses a session, which is the safe side. The role moves to `needs-person` with the reason.
 3. The owner (or the person who took the role) gets a staff task, an email, and a WhatsApp message to the owner's own number (`ownerWhatsapp`). The alert names the reason only, never a code or a password. Software never solves, skips or outsources a CAPTCHA.
-4. For LinkedIn Easy Apply and Indeed Apply (route `job-board`, decided on the server from the role's link by `applydeskIsBoard`) the code (`applydeskCloudDrive`) opens the page and pauses with reason `sign-in`. The person reveals the customer's own password with the audited vault reveal (needs the account-access consent) and signs in inside the live view, then taps Done, continue; the session goes to `manual` and the person does every click. Software never types a password (ruling of 15 Dec 2026).
+4. For LinkedIn Easy Apply, Indeed Apply and Glassdoor (route `job-board`, decided on the server from the role's link by `applydeskIsBoard`) the code (`applydeskCloudDrive`) opens the page and pauses with reason `sign-in`. The person reveals the customer's own password with the audited vault reveal and signs in inside the live view, then taps Done, continue; the session goes to `manual` and the person does every click. Software never types a password (ruling of 15 Dec 2026).
 5. "Approve and submit" is done by the named holder or an owner, from a phone through the live view. It rechecks `cloudLive` and `GRADHARBOUR_SUBMISSIONS_ENABLED`. While submissions are off it answers 409.
-6. Each session has its own browser context (no shared cookies). A session is closed and wiped after each role and after 15 minutes idle while software has it, or 2 hours idle while a person has it (`applydeskCloudSweep`, on the 5-minute tick). Only the confirmation screenshot is kept, in R2 `applydesk-proof/<candidateId>/<matchId>-<sessionId>.png`.
+6. Each session has its own browser context (no shared cookies). A session is closed and wiped after each role and after 15 minutes idle while software has it, or 2 hours idle while a person has it (`applydeskCloudSweep`, on the 5-minute tick). Only the confirmation screenshot is kept, in R2 `applydesk-proof/<candidateId>/<matchId>-<sessionId>.jpg` (`.png` from older sessions).
 7. The provider object `APPLYDESK_BROWSER` must have the methods `open`, `look`, `fill`, `liveView`, `submit`, `close`. Which provider (Cloudflare Browser Rendering or Browserbase), its cost, and whether it supports a live view are unclear and listed as open questions in the HANDOFF.
 
 Human-handoff rules in one table (from `apply-desk/AUTOPILOT.md`, `applydesk-autopilot.mjs`, `applydesk-cloud.mjs`):
@@ -233,11 +233,11 @@ Human-handoff rules in one table (from `apply-desk/AUTOPILOT.md`, `applydesk-aut
 | --- | --- | --- |
 | CAPTCHA or human check | A team member | Stops and flags `captcha` |
 | Sign-in needed on a company portal | A team member (vault entry may be revealed, audited) | Stops and flags `sign-in` |
-| Sign-in on LinkedIn or Indeed (cloud) | A person reveals the vault password (audited) and signs in in the live view | Pauses with `sign-in`; never types a password |
+| Sign-in on LinkedIn, Indeed or Glassdoor (cloud) | A person reveals the vault password (audited) and signs in in the live view | Pauses with `sign-in`; never types a password |
 | New account needed | A team member | Stops and flags `account` |
 | One-time code | The customer sends it (10-minute life), a team member enters it | Stops and flags `code`; never stores the code in D1 |
 | Page cannot be read | A team member | Flags `unreadable` |
-| LinkedIn Easy Apply or Indeed Apply | A team member, with consent and `accountAccessLive`; else the customer | Opens the page only |
+| LinkedIn Easy Apply, Indeed Apply or Glassdoor | A team member, by hand | Opens the page only |
 | Final Submit | The named holder or an owner ("Approve and submit") | Never presses it unaided |
 
 ## (f) Account data export and deletion

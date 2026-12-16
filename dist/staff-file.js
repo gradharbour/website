@@ -3,9 +3,10 @@
 // each one tailored for a job), every job with the CV sent and its score (like the Apply Desk tracker), account and
 // sign-in (every sign-in, sign-out, password reset, wrong password and pause), services, emails, support and calls,
 // what they sent before they joined, and one timeline of every recorded step. Data: GET /api/staff/candidates/<id>/file
-// and /timeline (customer-file.mjs).
+// and /timeline (customer-file.mjs). Connections (the customer's job accounts the team runs) come from /connections
+// (applydesk-connections.mjs); passwords are write-only there, and Reveal is the audited vault reveal.
 import { api, byId } from './portal-shared.js';
-import { el, chip, whenStaffReady, answerList } from '/staff-crm-kit.js';
+import { el, chip, say, whenStaffReady, answerList } from '/staff-crm-kit.js';
 
 const box = byId('customer-file');
 const select = byId('candidate-select');
@@ -152,7 +153,7 @@ function stats(file) {
 function jump() {
   const links = [['#file-personal', 'Personal details'], ['#file-linkedin', 'LinkedIn'], ['#file-resumes', 'CVs and ATS scores'], ['#file-jobs', 'Job applications'],
     ['#file-account', 'Account and sign-in'], ['#file-services', 'Services'], ['#file-mail', 'Emails'], ['#file-support', 'Support and calls'],
-    ['#file-before', 'Before joining'], ['#file-timeline', 'Timeline'], ['#staff-matches', 'Shortlist actions']];
+    ['#file-before', 'Before joining'], ['#file-connections', 'Connections'], ['#file-timeline', 'Timeline'], ['#staff-matches', 'Shortlist actions']];
   return el('nav', { class: 's-file-jump', 'aria-label': 'Parts of this customer file' },
     ...links.map(([href, text]) => el('a', { href, class: 'd-chip', text, onclick: (event) => {
       const target = document.querySelector(href);
@@ -425,6 +426,154 @@ function beforePart(before) {
     }, 'No website message.'));
 }
 
+// ---------- Connections: one row per job account the team runs for this customer ----------
+const CONNECTION_TONE = { connected: ['Connected', 'good'], 'needs-attention': ['Needs attention', 'warn'], 'not-set-up': ['Not set up', 'muted'] };
+const connectionPath = (rest = '') => '/api/staff/candidates/' + encodeURIComponent(current) + rest;
+
+// A small form with labelled boxes (no example text inside them) and Save / Cancel. fields: [[label, input]].
+function connectionForm(title, fields, saveText, onSave, onDone) {
+  const status = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
+  const save = el('button', { type: 'submit', class: 'button primary compact', text: saveText });
+  const cancel = el('button', { type: 'button', class: 'button secondary compact', text: 'Cancel', onclick: () => onDone(false) });
+  const form = el('form', { class: 'portal-form s-conn-form', 'aria-label': title },
+    ...fields.map(([label, input]) => el('label', {}, label, input)), el('div', { class: 'portal-actions' }, save, cancel), status);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    try { await onSave(); onDone(true); } catch (error) { say(status, error.message, true); } finally { save.disabled = false; }
+  });
+  return form;
+}
+const textBox = (name, type = 'text', extra = {}) => el('input', { name, type, required: true, autocomplete: 'off', spellcheck: 'false', ...extra });
+
+function connectionsPart() {
+  const list = el('ul', { class: 'portal-list s-file-list s-conn-list', 'aria-live': 'polite' });
+  const linksBox = el('div', { class: 's-conn-links' });
+  const status = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
+  const addOther = el('button', { type: 'button', class: 'button secondary compact', text: 'Add other portal' });
+  const sum = el('span', { class: 's-file-sum', text: 'Loading…' });
+  const part = el('details', { class: 's-fold s-file-sec', id: 'file-connections', open: true },
+    el('summary', {}, el('h4', { text: 'Connections' }), sum),
+    el('div', { class: 's-file-body' },
+      el('p', { class: 's-file-note', text: 'The job accounts our team runs for this customer. Passwords are write-only; Reveal is logged. The customer never signs in.' }),
+      list, el('div', { class: 'portal-actions' }, addOther), linksBox, status));
+  let vaultReady = true;
+
+  // The one-time collect link is shown once, here, with a Copy button. It can be sent by any channel; it never holds a password.
+  function showLink(row, made) {
+    const box = el('div', { class: 's-conn-made', role: 'status' },
+      el('p', { class: 's-file-note', text: 'Collect link for ' + made.link.label + '. It works once and ends ' + at(made.link.expiresAt) + '. Copy it now: it is not shown again.' }),
+      el('code', { class: 's-conn-secret', text: made.url }), ' ', copyButton('Copy link', made.url));
+    row.after(el('li', { class: 's-conn-extra' }, box));
+  }
+
+  async function act(run, done = load) {
+    say(status, '');
+    try { await run(); await done(); } catch (error) { say(status, error.message, true); }
+  }
+
+  function paint(item) {
+    const [label, tone] = CONNECTION_TONE[item.status] || CONNECTION_TONE['not-set-up'];
+    const row = el('li', { class: 's-file-row s-conn-row', 'data-site': item.site });
+    const meta = [item.loginEmail, item.lastUsedAt ? 'last used ' + ago(item.lastUsedAt) : '',
+      item.lastRevealedBy ? 'revealed by ' + item.lastRevealedBy + ' ' + ago(item.lastRevealedAt) : '', item.receivedAt ? 'Received from the customer ' + at(item.receivedAt) : ''];
+    row.append(el('strong', { text: item.label }), chip(label, tone), el('span', { class: 's-file-meta', text: meta.filter(Boolean).join(' · ') }));
+    if (item.attentionReason) row.append(el('p', { class: 's-file-quote', text: item.attentionReason }));
+    const bar = el('div', { class: 'portal-actions s-conn-actions' });
+    const open = (form) => { bar.hidden = true; row.append(form); form.querySelector('input')?.focus(); };
+    const close = () => load();
+    if (item.site === 'job-email') {
+      if (item.status !== 'connected') row.append(el('p', { class: 's-file-note', text: 'Connect it with Google from the customer’s Profile, signed in as their dedicated job Gmail.' }));
+      row.append(bar);
+      return row;
+    }
+    if (vaultReady) {
+      bar.append(el('button', { type: 'button', class: 'button secondary compact', text: item.accountId ? 'Update' : 'Add', onclick: () => {
+        const email = textBox('loginEmail', 'email', { value: item.loginEmail || '', inputmode: 'email', maxlength: '254' });
+        const password = textBox('password', 'password', { minlength: '8', maxlength: '200', autocomplete: 'new-password' });
+        open(connectionForm(item.label, [['Login email', email], ['Password', password]], 'Save', async () => {
+          const data = item.site === 'other' ? { site: 'other', host: item.host } : { site: item.site };
+          await api(connectionPath('/portal-accounts'), { method: 'PUT', data: { ...data, loginEmail: email.value, password: password.value } });
+          password.value = '';
+        }, close));
+      } }));
+      if (item.accountId) {
+        bar.append(el('button', { type: 'button', class: 'button secondary compact', text: 'Reveal', onclick: (event) => act(async () => {
+          const { password } = await api(connectionPath('/portal-accounts/' + encodeURIComponent(item.accountId) + '/reveal'), { method: 'POST', data: {} });
+          const shown = el('span', { class: 's-conn-reveal' }, el('code', { class: 's-conn-secret', text: password }), ' ', copyButton('Copy', password));
+          event.target.replaceWith(shown);
+          // The password leaves the page after 30 seconds.
+          setTimeout(() => shown.replaceChildren(el('span', { class: 's-file-meta', text: 'Hidden again.' })), 30000);
+        }, async () => {}) }));
+        if (item.status === 'needs-attention') {
+          bar.append(el('button', { type: 'button', class: 'button secondary compact', text: 'Mark connected', onclick: () => act(() =>
+            api(connectionPath('/portal-accounts/' + encodeURIComponent(item.accountId) + '/attention'), { method: 'POST', data: { needsAttention: false } })) }));
+        } else {
+          bar.append(el('button', { type: 'button', class: 'button secondary compact', text: 'Mark needs attention', onclick: () => {
+            const reason = textBox('reason', 'text', { maxlength: '200' });
+            open(connectionForm('Needs attention', [['Reason', reason]], 'Mark', () =>
+              api(connectionPath('/portal-accounts/' + encodeURIComponent(item.accountId) + '/attention'), { method: 'POST', data: { needsAttention: true, reason: reason.value } }), close));
+          } }));
+        }
+        bar.append(el('button', { type: 'button', class: 'button secondary compact', text: 'Remove', onclick: () => {
+          if (!confirm('Remove the ' + item.label + ' login for this customer? The saved password is deleted.')) return;
+          act(() => api(connectionPath('/portal-accounts/' + encodeURIComponent(item.accountId)), { method: 'DELETE' }));
+        } }));
+      }
+      bar.append(el('button', { type: 'button', class: 'button secondary compact', text: 'Collect link', onclick: () => act(async () => {
+        const data = item.site === 'other' ? { site: 'other', host: item.host } : { site: item.site };
+        showLink(row, await api(connectionPath('/collect-links'), { method: 'POST', data }));
+      }, async () => {}) }));
+    }
+    row.append(bar);
+    return row;
+  }
+
+  function paintLinks(links) {
+    linksBox.replaceChildren();
+    if (!links.length) return;
+    linksBox.append(el('h5', { text: 'Open collect links' }), el('ul', { class: 'portal-list s-file-list' }, ...links.map((link) => {
+      const row = line(link.label, 'made by ' + link.createdBy + ' ' + ago(link.createdAt), 'ends ' + at(link.expiresAt));
+      row.append(el('button', { type: 'button', class: 'gh-link-button', text: 'Cancel link', onclick: () => act(() =>
+        api(connectionPath('/collect-links/' + encodeURIComponent(link.id)), { method: 'DELETE' })) }));
+      return row;
+    })));
+  }
+
+  async function load() {
+    const id = current;
+    try {
+      const data = await api(connectionPath('/connections'));
+      if (id !== current) return;
+      vaultReady = data.vaultReady;
+      list.replaceChildren(...data.connections.map(paint));
+      paintLinks(data.links);
+      addOther.hidden = !vaultReady;
+      const ready = data.connections.filter((item) => item.status === 'connected').length;
+      const fix = data.connections.filter((item) => item.status === 'needs-attention').length;
+      sum.textContent = ready + ' connected' + (fix ? ' · ' + fix + (fix === 1 ? ' needs attention' : ' need attention') : '') + (vaultReady ? '' : ' · the vault is not set up');
+    } catch (error) {
+      if (id !== current) return;
+      sum.textContent = '';
+      say(status, error.message, true);
+    }
+  }
+  addOther.addEventListener('click', () => {
+    const host = textBox('host', 'text', { maxlength: '200', autocapitalize: 'off' });
+    const email = textBox('loginEmail', 'email', { inputmode: 'email', maxlength: '254' });
+    const password = textBox('password', 'password', { minlength: '8', maxlength: '200', autocomplete: 'new-password' });
+    addOther.hidden = true;
+    const form = connectionForm('Other portal', [['Website (host name only)', host], ['Login email (the customer’s job email)', email], ['Password', password]], 'Save', async () => {
+      await api(connectionPath('/portal-accounts'), { method: 'PUT', data: { site: 'other', host: host.value, loginEmail: email.value, password: password.value } });
+      password.value = '';
+    }, () => { form.remove(); addOther.hidden = false; load(); });
+    addOther.after(form);
+    host.focus();
+  });
+  load();
+  return part;
+}
+
 // The timeline: newest first, 50 a page, one filter at a time.
 function timelinePart(file) {
   const list = el('ol', { class: 'portal-list s-file-timeline', 'aria-live': 'polite' });
@@ -482,7 +631,7 @@ function timelinePart(file) {
 
 function render(file) {
   box.replaceChildren(header(file), stats(file), jump(), personalPart(file), linkedinPart(file), resumesPart(file), jobsPart(file),
-    accountPart(file.account), servicesPart(file.service, file.work), mailPart(file.mail), supportPart(file), beforePart(file.before), timelinePart(file));
+    accountPart(file.account), servicesPart(file.service, file.work), mailPart(file.mail), supportPart(file), beforePart(file.before), connectionsPart(), timelinePart(file));
 }
 
 async function load() {

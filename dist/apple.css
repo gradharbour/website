@@ -1,0 +1,217 @@
+/* GradHarbour Apple-style look for the public pages (body.gh-public.gh-v3), loaded last after harbour.css.
+   The same system as the staff Operations page and the customer dashboard (glass.css, PR 84): iOS system greys,
+   white grouped cards, one blue accent, the system font for headings and text, frosted bars, capsule buttons.
+   Only colours, type and shapes change here; every page keeps its layout. Green stays for status only. */
+
+body.gh-public.gh-v3 {
+  /* Apple palette (light) */
+  --a-bg: #f2f2f7;
+  --a-card: #ffffff;
+  --a-card-2: #f2f2f7;
+  --a-fill: rgb(118 118 128 / .12);
+  --a-material: rgb(249 249 251 / .78);
+  --a-line: #e5e5ea;
+  --a-control-line: #c6c6c8;
+  --a-ink: #1c1c1e;
+  --a-muted: #6c6c70;
+  --a-accent: #0071e3;
+  --a-accent-hover: #0062c4;
+  --a-accent-text: #0066cc;
+  --a-accent-tint: rgb(0 113 227 / .1);
+  --a-on-accent: #ffffff;
+  --a-shadow: 0 1px 2px rgb(0 0 0 / .04), 0 8px 24px -16px rgb(0 0 0 / .18);
+  --a-blur: blur(30px) saturate(180%);
+
+  /* Base tokens (hirebridge.css) */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", system-ui, sans-serif;
+  --ink: var(--a-ink);
+  --muted: var(--a-muted);
+  --surface: var(--a-card);
+  --canvas: var(--a-bg);
+  --blue: var(--a-accent-text);
+  --blue-dark: var(--a-accent-hover);
+  --action: var(--a-accent);
+  --action-hover: var(--a-accent-hover);
+  --action-ink: var(--a-on-accent);
+  --line: var(--a-line);
+  --control-line: var(--a-control-line);
+  --hover-surface: var(--a-card-2);
+  --hero-glow: var(--a-bg);
+  --hero-base: var(--a-bg);
+  --panel-tint: var(--a-card-2);
+  --navy: var(--a-ink);
+  --focus: var(--a-accent);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / .05);
+  --shadow-md: var(--a-shadow);
+  --shadow-lg: 0 2px 4px rgb(0 0 0 / .04), 0 24px 48px -24px rgb(0 0 0 / .22);
+
+  /* Harbour tokens (harbour.css) */
+  --gh-canvas: var(--a-bg);
+  --gh-paper: var(--a-card);
+  --gh-ink: var(--a-ink);
+  --gh-muted: var(--a-muted);
+  --gh-line: var(--a-line);
+  --gh-navy: var(--a-ink);
+  --gh-action: var(--a-accent);
+  --gh-action-hover: var(--a-accent-hover);
+  --gh-link: var(--a-accent-text);
+  --gh-teal: var(--a-accent-text);
+  --gh-focus: var(--a-accent);
+  --gh-radius: 18px;
+  --gh-shadow: var(--a-shadow);
+
+  /* Public v3 tokens (site-v3.css): the old teal becomes the one blue */
+  --v3-canvas: var(--a-bg);
+  --v3-card: var(--a-card);
+  --v3-line: var(--a-line);
+  --v3-teal: var(--a-accent-text);
+  --v3-teal-soft: var(--a-accent-tint);
+  --v3-radius: 18px;
+
+  /* Frosted bars (hirebridge.css glass layer) */
+  --glass-bg: var(--a-material);
+  --glass-line: rgb(255 255 255 / .5);
+  --glass-edge: rgb(0 0 0 / .08);
+  --glass-shadow: 0 10px 30px -14px rgb(0 0 0 / .22);
+  --glass-blur: var(--a-blur);
+  --glass-solid: var(--a-card);
+
+  background: var(--a-bg);
+  color: var(--a-ink);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+:root[data-theme="dark"] body.gh-public.gh-v3 {
+  --a-bg: #000000;
+  --a-card: #1c1c1e;
+  --a-card-2: #2c2c2e;
+  --a-fill: rgb(118 118 128 / .24);
+  --a-material: rgb(28 28 30 / .76);
+  --a-line: #38383a;
+  --a-control-line: #545458;
+  --a-ink: #ffffff;
+  --a-muted: #a1a1a6;
+  --a-accent: #0071e3;
+  --a-accent-hover: #0a84ff;
+  --a-accent-text: #409cff;
+  --a-accent-tint: rgb(10 132 255 / .18);
+  --a-on-accent: #ffffff;
+  --a-shadow: 0 1px 2px rgb(0 0 0 / .4);
+  --glass-line: rgb(255 255 255 / .06);
+  --glass-edge: rgb(255 255 255 / .1);
+  --glass-shadow: 0 10px 30px -12px rgb(0 0 0 / .7);
+}
+
+/* Type: system font everywhere, tight Apple-style headings */
+body.gh-public.gh-v3 :is(h1, h2, h3, h4, .v3-doc h1, .v3-doc h2) {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -.022em;
+  color: var(--a-ink);
+}
+body.gh-public.gh-v3 h1 { letter-spacing: -.035em; }
+body.gh-public.gh-v3 :is(h1, h2) em, body.gh-public.gh-v3 h1 :is(em, span) { font-style: normal; color: var(--a-accent-text); }
+body.gh-public.gh-v3 :is(p, li, dd, label, summary) { color: inherit; }
+body.gh-public.gh-v3 :is(.hero-lead, .v3-lead, .muted) { color: var(--a-muted); }
+body.gh-public.gh-v3 a:not(.button):not(.wordmark):not(.v5-card-link) { color: var(--a-accent-text); }
+body.gh-public.gh-v3 :is(.gh-links, .v3-foot, .gh-crumb) a:not(.button):not(.wordmark) { color: var(--a-ink); }
+body.gh-public.gh-v3 .gh-crumb a:not(.wordmark) { color: var(--a-muted); }
+
+/* Frosted top bar: no hard line, a hairline only */
+body.gh-public.gh-v3 .topbar {
+  border-bottom: 0;
+  box-shadow: inset 0 -.5px 0 var(--glass-edge);
+}
+body.gh-public.gh-v3 .gh-nav { background: transparent; border: 0; box-shadow: none; }
+body.gh-public.gh-v3 .gh-nav .gh-links a[aria-current="page"],
+:root[data-theme="dark"] body.gh-public.gh-v3 .gh-nav .gh-links a[aria-current="page"] {
+  background: var(--a-accent-tint);
+  color: var(--a-accent-text);
+  font-weight: 600;
+  box-shadow: none;
+}
+body.gh-public.gh-v3 .wordmark img { filter: hue-rotate(62deg) saturate(1.25); }
+
+/* Buttons: capsules. Primary = filled blue, secondary = tinted fill, light = white capsule on photos */
+body.gh-public.gh-v3 .button {
+  border-radius: 980px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  transition: background-color .2s ease, transform .1s ease;
+}
+body.gh-public.gh-v3 .button:active { transform: scale(.98); }
+body.gh-public.gh-v3 .button.primary {
+  background: var(--a-accent);
+  border-color: transparent;
+  color: var(--a-on-accent);
+  box-shadow: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  body.gh-public.gh-v3 .button.primary:hover { background: var(--a-accent-hover); }
+  body.gh-public.gh-v3 .button.secondary:hover { background: rgb(118 118 128 / .2); border-color: transparent; }
+  body.gh-public.gh-v3 .button.light:hover { background: #fff; }
+}
+body.gh-public.gh-v3 .button.secondary {
+  background: var(--a-fill);
+  border-color: transparent;
+  color: var(--a-accent-text);
+}
+body.gh-public.gh-v3 .button.light { background: rgb(255 255 255 / .92); color: #1c1c1e; }
+body.gh-public.gh-v3 .button.theme-toggle { background: var(--a-fill); border-color: transparent; color: var(--a-ink); }
+
+/* Grouped cards: solid, softly lifted, no heavy borders */
+body.gh-public.gh-v3 :is(.v3-card, .gh-panel, .gh-legal, .v3-shot, .faq-list, .v3-faq .faq-list, .contact-form, .gh-book-form, .gh-fit-card) {
+  background: var(--a-card);
+  border-color: transparent;
+  border-radius: 18px;
+  box-shadow: var(--a-shadow);
+}
+:root[data-theme="dark"] body.gh-public.gh-v3 :is(.v3-card, .gh-panel, .gh-legal, .v3-shot, .faq-list, .contact-form, .gh-book-form, .gh-fit-card) {
+  border-color: transparent;
+}
+body.gh-public.gh-v3 :is(.v3-card, .gh-panel) :is(.v3-card, .gh-panel) { background: var(--a-card-2); box-shadow: none; }
+body.gh-public.gh-v3 .v3-plan-featured { box-shadow: 0 0 0 2px var(--a-accent), var(--a-shadow); }
+body.gh-public.gh-v3 .v7-icon { background: var(--a-accent-tint); color: var(--a-accent-text); border-color: transparent; }
+
+/* FAQ rows: inset grouped list */
+body.gh-public.gh-v3 .faq-list details { border-color: var(--a-line); }
+body.gh-public.gh-v3 .faq-list summary { color: var(--a-ink); }
+body.gh-public.gh-v3 .faq-list details[open] > summary { background: transparent; }
+
+/* Fields: iOS rounded fields with a blue focus ring */
+body.gh-public.gh-v3 :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  background: var(--a-card);
+  border: 1px solid var(--a-control-line);
+  border-radius: 10px;
+  color: var(--a-ink);
+}
+body.gh-public.gh-v3 :is(input, select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--a-accent);
+  box-shadow: 0 0 0 4px rgb(0 113 227 / .22);
+}
+body.gh-public.gh-v3 :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--a-accent); }
+
+/* Chips and pills (time slots, days, tags): grey fill, blue when chosen */
+body.gh-public.gh-v3 :is(.v3-chip, .gh-chip, .v7-includes li)::marker { color: var(--a-accent-text); }
+body.gh-public.gh-v3 :is(button, .button)[aria-pressed="true"] {
+  background: var(--a-accent);
+  border-color: transparent;
+  color: var(--a-on-accent);
+}
+
+/* Footer: the page colour, hairline on top */
+body.gh-public.gh-v3 .v3-footer { background: var(--a-bg); border-top: .5px solid var(--a-line); box-shadow: none; }
+
+/* Focus ring for keyboard users */
+body.gh-public.gh-v3 :is(.button, button, a, summary):focus-visible { outline: 2px solid var(--a-accent); outline-offset: 3px; }
+
+@media (prefers-reduced-motion: reduce) {
+  body.gh-public.gh-v3 .button { transition: none; }
+  body.gh-public.gh-v3 .button:active { transform: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  body.gh-public.gh-v3 .topbar { background: var(--a-card) !important; backdrop-filter: none; -webkit-backdrop-filter: none; }
+}

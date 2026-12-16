@@ -42,7 +42,8 @@ function applydeskCloudCheck(page) {
 }
 
 function applydeskBrowser(env) {
-  const browser = env.APPLYDESK_BROWSER;
+  // A provider set by the checks, else Cloudflare Browser Run when the BROWSER binding is connected (applydesk-browser.mjs).
+  const browser = env.APPLYDESK_BROWSER || applydeskCloudflareBrowser(env);
   return browser && CLOUD_METHODS.every((name) => typeof browser[name] === 'function') ? browser : null;
 }
 
@@ -106,7 +107,8 @@ async function applydeskCloudPause(env, db, row, from, reason, at) {
 async function applydeskCloudInput(db, row) {
   const [match, version, permission, checklist] = await Promise.all([
     stmt(db, 'SELECT review_cv_id AS cvId FROM matches WHERE id = ?', row.match_id).first(),
-    stmt(db, `SELECT v.id, v.filename, v.sha256 FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, row.match_id).first(),
+    stmt(db, `SELECT v.id, v.filename, v.sha256, v.docx_key AS docxKey, v.docx_filename AS docxFilename, v.docx_sha256 AS docxSha256,
+      v.docx_bytes AS docxBytes FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, row.match_id).first(),
     stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', row.candidate_id).first(),
     detailsChecklist(db, row.candidate_id),
   ]);
@@ -115,7 +117,23 @@ async function applydeskCloudInput(db, row) {
   const text = (value) => (Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' ? Object.values(entry).join(' ') : String(entry))).join(', ') : String(value));
   const fields = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(profile[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
     .map((item) => ({ key: item.key, label: item.label, value: text(profile[APPLYDESK_PACK_ANSWERS[item.key]]) }));
-  return { fields, cv: match?.cvId && version ? { id: version.id, filename: version.filename, sha256: version.sha256 } : null, coverLetter: null };
+  // Name and email come from the customer's own record: the same ones the team uses on any application.
+  const person = await stmt(db, 'SELECT p.name, c.email FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?', row.candidate_id).first();
+  const name = String(person?.name || profile.name || '').trim().replace(/\s+/g, ' ');
+  if (name) {
+    const parts = name.split(' ');
+    fields.unshift({ key: 'full-name', label: 'Full name', value: name });
+    // One word: it is the first name, and a last-name box stays for the person to fill.
+    fields.unshift({ key: 'first-name', label: 'First name', value: parts[0] });
+    if (parts.length > 1) fields.unshift({ key: 'last-name', label: 'Last name', value: parts.slice(1).join(' ') });
+  }
+  if (person?.email) fields.unshift({ key: 'email', label: 'Email', value: person.email });
+  // Founder rule (15 Dec 2026): forms get the tailored Word CV when it has one the browser can carry, else the PDF as before.
+  const word = version?.docxKey && version.docxBytes <= BROWSER_CV_MAX;
+  const cv = !match?.cvId || !version ? null : word
+    ? { id: version.id, filename: version.docxFilename, sha256: version.docxSha256, contentType: DOCX_TYPE }
+    : { id: version.id, filename: version.filename, sha256: version.sha256 };
+  return { fields, cv, coverLetter: null };
 }
 
 // Runs the session from its current page: stops on a human check (paused), at the review page (review), or hands a job-board page to the person
@@ -165,7 +183,7 @@ async function applydeskCloudStart(env, user, matchId) {
   const holder = found.taken_by === user.email && holds(found);
   if (!user.isOwner && !holder) fail(409, holds(found) ? found.taken_by + ' is working on this role.' : 'Take this role first.');
   if (found.state !== 'ready-to-apply') fail(409, 'Only a role in Ready to apply can start a cloud session.');
-  await applydeskRequireEligible(db, user, found.candidate_id, { route: found.route });
+  await applydeskRequireEligible(db, user, found.candidate_id);
   if (!await applydeskPostingChecked(db, matchId)) fail(409, BLOCK_NOT_CHECKED);
   const match = await stmt(db, 'SELECT url FROM matches WHERE id = ?', matchId).first();
   const id = crypto.randomUUID();
@@ -200,7 +218,7 @@ async function applydeskCloudStart(env, user, matchId) {
 async function applydeskCloudContinue(env, user, matchId) {
   const db = env.DB;
   const { row: queue } = await cloudPerson(env, user, matchId);
-  await applydeskRequireEligible(db, user, queue.candidate_id, { route: queue.route });
+  await applydeskRequireEligible(db, user, queue.candidate_id);
   const browser = applydeskBrowser(env);
   if (!browser) fail(503, CLOUD_NO_BROWSER);
   const session = await cloudLive(db, matchId);
@@ -226,7 +244,7 @@ async function applydeskCloudContinue(env, user, matchId) {
 async function applydeskCloudApprove(env, user, matchId) {
   const db = env.DB;
   const { row: queue } = await cloudPerson(env, user, matchId);
-  await applydeskRequireEligible(db, user, queue.candidate_id, { route: queue.route });
+  await applydeskRequireEligible(db, user, queue.candidate_id);
   // A review can outlive either switch. Fail closed before touching the provider or recording approval.
   if (env.GRADHARBOUR_SUBMISSIONS_ENABLED !== 'true') fail(409, 'Employer submissions are disabled. Nothing was sent.');
   if (!(await applydeskSettings(db)).cloudLive) fail(409, CLOUD_NOT_LIVE);
@@ -234,7 +252,7 @@ async function applydeskCloudApprove(env, user, matchId) {
   if (!browser) fail(503, CLOUD_NO_BROWSER);
   const session = await cloudLive(db, matchId);
   if (!session || session.state !== 'review') fail(409, 'The form is not ready to submit. Finish the steps first.');
-  if (session.route === 'job-board') fail(409, 'LinkedIn and Indeed applications are sent by hand.');
+  if (session.route === 'job-board') fail(409, 'LinkedIn, Indeed and Glassdoor applications are sent by hand.');
   if (!['ready-to-apply', 'needs-person'].includes(queue.state)) fail(409, 'This role is no longer open to apply. Nothing was sent.');
   // The person may have kept working in the live view since the alert: look again, and submit only a clean review page.
   let page;
@@ -261,9 +279,10 @@ async function applydeskCloudApprove(env, user, matchId) {
     }
     fail(409, 'The submit did not finish. Check the portal before trying again.');
   }
-  const proofKey = 'applydesk-proof/' + queue.candidate_id + '/' + matchId + '-' + session.id + '.png';
+  const proofType = shot?.contentType === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+  const proofKey = 'applydesk-proof/' + queue.candidate_id + '/' + matchId + '-' + session.id + (proofType === 'image/jpeg' ? '.jpg' : '.png');
   let proofSaved = false;
-  try { if (shot?.screenshot) { await env.BUCKET.put(proofKey, shot.screenshot, { httpMetadata: { contentType: 'image/png' } }); proofSaved = true; } }
+  try { if (shot?.screenshot) { await env.BUCKET.put(proofKey, shot.screenshot, { httpMetadata: { contentType: proofType } }); proofSaved = true; } }
   catch (error) { console.error('Apply Desk cloud proof not saved:', error?.name || 'Error'); }
   try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); }
   const saved = Boolean(shot?.screenshot) && proofSaved;

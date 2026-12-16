@@ -170,10 +170,6 @@ async function loadChecklist() {
   const list=await api('/api/me/details-checklist');
   const open=list.items.filter(entry=>entry.required && entry.status!=='done').length;
   byId('details-checklist-summary').textContent=list.complete?'Everything we need is in. Update anything that changes.':open+' of '+list.required+' required details still to add or update.';
-  const row=byId('account-access-row');
-  row.hidden=!(list.accountAccess.live || list.accountAccess.granted);
-  byId('account-access-text').textContent=list.accountAccess.text;
-  byId('account-access').checked=list.accountAccess.granted;
   const groups=byId('details-checklist-groups');
   groups.replaceChildren();
   for (const name of [...new Set(list.items.map(entry=>entry.group))]) {
@@ -207,18 +203,21 @@ async function loadChecklist() {
     groups.append(section);
   }
 }
-byId('account-access').addEventListener('change',async event=>{
-  const box=event.currentTarget;
-  box.disabled=true;
-  try {
-    await api('/api/me/applydesk/account-access',{method:'POST',data:{allow:box.checked}});
-    tell(feedback,box.checked?'Saved. You can withdraw this at any time by clearing the box.':'Withdrawn. The team will not use your LinkedIn or Indeed account.');
-    await loadChecklist();
-  } catch (error) { tell(feedback,error.message,true);box.checked=!box.checked; } finally { box.disabled=false; }
-});
+
+// Your job accounts: each site the team runs for you, Connected or Not set up. Read only; it never holds an email or a password.
+async function loadJobAccounts() {
+  const {accounts}=await api('/api/me/job-accounts');
+  const list=byId('job-accounts-list');
+  list.replaceChildren(...accounts.map(entry=>{
+    const li=node('li',null,'details-item');
+    li.dataset.status=entry.status==='connected'?'done':'missing';
+    li.append(node('span',entry.status==='connected'?'Connected':'Not set up','details-status'),node('strong',entry.label));
+    return li;
+  }));
+}
 
 function refresh(fill) {
-  return Promise.all([loadService(fill),loadChecklist()]).catch(error=>tell(feedback,error.message,true));
+  return Promise.all([loadService(fill),loadChecklist(),loadJobAccounts()]).catch(error=>tell(feedback,error.message,true));
 }
 
 function showStep(value) {

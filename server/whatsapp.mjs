@@ -62,11 +62,11 @@ async function companyWhatsApp(env, settings = null) {
     hostDisplay: waShow(host), url: number ? 'https://wa.me/' + number.slice(1) : null };
 }
 
-// /api/site-info with the number from Operations when one is saved.
+// /api/site-info with the number from Operations when one is saved, and the company details from Operations > Settings.
 async function publicSiteInfo(env) {
   const info = siteSettings(env);
-  const whatsapp = await companyWhatsApp(env);
-  return { ...info, whatsappUrl: whatsapp.url, whatsappNumber: whatsapp.display || null };
+  const [whatsapp, company] = await Promise.all([companyWhatsApp(env), companyDetails(env.DB)]);
+  return { ...info, whatsappUrl: whatsapp.url, whatsappNumber: whatsapp.display || null, company };
 }
 
 // ---------- Connection to Meta ----------

@@ -90,7 +90,6 @@ function rowActions(item, row) {
     return bar;
   }
   if (item.state === 'ready-to-decide') {
-    if (!item.teamDecides) return el('p', { class: 'cd-ws-sub', text: 'The customer decides this role.' });
     for (const [label, decision] of [['Approve', 'approve'], ['Decline', 'decline']]) {
       bar.append(el('button', { type: 'button', class: 'button ' + (decision === 'approve' ? 'primary' : 'secondary') + ' compact', text: label, onclick: async () => {
         if (await act(item, 'decide', { decision }, 'Role ' + (decision === 'approve' ? 'approved' : 'declined') + '.')) await reload();
@@ -176,7 +175,7 @@ function cloudPanel(item) {
     approve: () => el('button', { type: 'button', class: 'button primary compact', text: 'Approve and submit', onclick: async () => {
       if (window.confirm('You checked the filled page in the live view. Submit this application now?')) await run('approve', 'Approved. The application is being submitted.')();
     } }),
-    close: () => el('button', { type: 'button', class: 'button secondary compact', text: 'Close', onclick: async () => {
+    close: () => el('button', { type: 'button', class: 'button secondary compact', text: 'Close session', onclick: async () => {
       if (window.confirm('Close this cloud session? It is wiped.')) await run('close', 'Cloud session closed.')();
     } }),
   };

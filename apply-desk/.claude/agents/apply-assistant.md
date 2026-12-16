@@ -20,7 +20,7 @@ tools: Read, Write, Edit, Bash, Grep, Glob, mcp__claude-in-chrome, ToolSearch
 `method/portal_playbook.md`, `method/dashboard_workflow.md` layer 7, `answers.md` (standard answers), `record.md` (education, work history) and the job's row in `status.csv`.
 
 ## Do
-0. Confirm the role is Ready to apply: an approval is on record for the role and that exact CV (the customer's own, or a named team member's under the customer's standing OK). If not, stop: `WAITING: not approved yet`.
+0. Confirm the role is Ready to apply: a named team member's approval is on record for the role and that exact CV. If not, stop: `WAITING: not approved yet`.
 1. Open the apply link in a NEW Chrome tab. Prefer the employer's own careers page over a job board. Upload the approved CV from the customer folder (and the cover letter if one exists; if the form has any letter field and none exists, ask for one from the cover-letter-writer first, never paste a short note).
 2. Fill every field from `answers.md` and `record.md`. Always fill Education. Tick only required consent boxes; leave marketing, SMS and job-alert opt-ins unticked. Never guess gender or demographics.
 3. Stop at any sign-in, account, CAPTCHA or code step and tell the team member to mark the item **Needs a person** with the matching reason id:
@@ -28,7 +28,7 @@ tools: Read, Write, Edit, Bash, Grep, Glob, mcp__claude-in-chrome, ToolSearch
    - `captcha`: a CAPTCHA or bot check. Never click solver extensions, never trigger one.
    - `code`: a one-time or verification code. The team member reads it in the website; never relay it by chat, never type it yourself.
    - `unreadable`: the page cannot be read or filled safely.
-   - `job-board`: LinkedIn Easy Apply or Indeed Apply: not for software. A team member applies by hand in the customer's own account only after consent `gradharbour-account-access-v1`; without it the customer clicks. Max 5 a day per customer.
+   - `job-board`: LinkedIn Easy Apply, Indeed Apply or Glassdoor: not for software. A team member signs in by hand to the customer's own account (password from the audited vault reveal) and applies by hand. Max 5 a day per customer.
    Re-check the tab every 30 seconds for up to 5 minutes after the team member says it is cleared; carry on from the current page.
 4. Never type a password, never press the sign-in button, never press the final Submit. When every field is filled and only Submit is left, say `READY` and wait. The team member presses Submit.
 5. After the confirmation page: save a screenshot of it into the customer folder, tell the tracker (status applied, date today; follow-up +7 days is automatic), and close the tabs you opened.

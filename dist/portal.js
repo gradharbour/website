@@ -165,29 +165,6 @@ function shortlistCount(count) {
   }
 }
 
-// The team recorded the customer's standing OK; one click here makes it count.
-function showTeamConfirm(pending) {
-  const card = byId('team-confirm');
-  if (!card) return;
-  card.hidden = !pending;
-  const confirm = byId('team-confirm-button');
-  if (!pending || confirm.dataset.bound) return;
-  confirm.dataset.bound = '1';
-  confirm.addEventListener('click', async () => {
-    const feedback = byId('team-confirm-feedback');
-    confirm.disabled = true;
-    try {
-      await api('/api/me/applydesk/confirm-team', { method: 'POST', data: {} });
-      await refreshMatches();
-      changed();
-    } catch (error) {
-      tell(feedback, error.message, true);
-    } finally {
-      confirm.disabled = false;
-    }
-  });
-}
-
 // Roles where our team is waiting for a one-time sign-in code from the customer: one labelled box and a Send button each.
 // The code goes to the server and nowhere else: it is not kept on the page after it is sent.
 function showCodeRequests(requests) {
@@ -232,9 +209,8 @@ function showCodeRequests(requests) {
 }
 
 async function refreshMatches() {
-  const { matches, teamDecides, teamConfirmPending, codeRequests, stoppable } = await api('/api/matches');
+  const { matches, codeRequests, stoppable } = await api('/api/matches');
   const stoppableIds = new Set(Array.isArray(stoppable) ? stoppable : []);
-  showTeamConfirm(Boolean(teamConfirmPending));
   showCodeRequests(Array.isArray(codeRequests) ? codeRequests : []);
   // A job the employer closed before anyone applied needs nothing from the person, so it is never "to review".
   const pending = matches.filter(({ decision, closedAt }) => decision === 'pending' && !closedAt);
@@ -264,7 +240,7 @@ async function refreshMatches() {
     pointer.hidden = !recorded;
     const link = node('a', 'See them in Applications');
     link.href = '#applications';
-    pointer.replaceChildren(recorded + (recorded === 1 ? ' role you approved has' : ' roles you approved have') + ' been submitted. ', link);
+    pointer.replaceChildren(recorded + (recorded === 1 ? ' approved role has' : ' approved roles have') + ' been submitted. ', link);
   }
   showList(byId('match-list'), ordered.map((match) => {
     const item = node('li', null, 'tracker-row va-row va-match');
@@ -324,8 +300,8 @@ async function refreshMatches() {
         for (const control of actions.querySelectorAll('button')) control.disabled = false;
       }
     }));
-    if (match.decision === 'pending' && teamDecides) item.append(node('p', 'Our team is reviewing this role', 'va-meta'));
-    else if (match.decision === 'pending' && user.canManageAccount !== false) actions.append(button(match.reviewCvId ? 'Approve role and CV' : 'Approve role', () => decide('approved'), true), button('Decline role', () => decide('declined')));
+    // Our team decides every role: the person only sees that it is being reviewed.
+    if (match.decision === 'pending') item.append(node('p', 'Our team is reviewing this role', 'va-meta'));
     if (match.reviewCvId) addLink(actions, 'Review CV: ' + match.reviewCvFilename, cvPath(match.reviewCvId), { buttonStyle: 'secondary' });
     addLink(actions, 'Job advert', match.url, { external: true, buttonStyle: 'secondary' });
     item.append(actions);

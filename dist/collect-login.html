@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en-IE">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>@media (prefers-reduced-motion: no-preference) and (scripting: enabled) { @view-transition { navigation: auto; } }</style>
+  <meta name="theme-color" content="#f5faf8">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Send your login securely | GradHarbour</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/hirebridge.css">
+  <link rel="stylesheet" href="/site-v3.css">
+  <link rel="stylesheet" href="/apple.css">
+  <script type="module" src="/collect-login.js"></script>
+</head>
+<body class="gh-public gh-v3">
+  <!-- The one-time collect-login form (server/applydesk-connections.mjs). The link's token is in the address after #, which browsers never send
+       to a server. The page checks the link, then sends the login straight into GradHarbour's encrypted vault. The link works once, for 48 hours. -->
+  <main id="main" class="shell gh-login-stage" tabindex="-1">
+    <div class="gh-login-glass">
+      <img class="gh-login-mark" src="/logo-76.png" width="40" height="40" alt="">
+      <h1 id="collect-title">Send your login securely</h1>
+      <div class="gh-login-body">
+        <p class="gh-login-sub" id="collect-intro" role="status">Checking your link…</p>
+        <form id="collect-form" class="gh-login-panel" data-login-panel="sign-in" novalidate hidden>
+          <label class="gh-login-label" for="collect-email">Login email</label>
+          <input class="gh-login-input" id="collect-email" name="loginEmail" type="email" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="254" required>
+          <label class="gh-login-label" for="collect-password">Password</label>
+          <input class="gh-login-input" id="collect-password" name="password" type="password" autocomplete="off" minlength="8" maxlength="200" required>
+          <button class="button primary gh-login-go" type="submit">Send securely</button>
+          <p class="gh-login-error" role="alert" id="collect-error" hidden></p>
+        </form>
+        <p class="gh-login-sub" id="collect-done" role="status" hidden></p>
+      </div>
+      <p class="gh-login-note">This link works once. Your password is never emailed or shown to you again. GradHarbour's team uses it only to apply for you.</p>
+    </div>
+  </main>
+</body>
+</html>

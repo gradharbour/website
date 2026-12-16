@@ -73,7 +73,7 @@ Owners add automations on the Workflow map. Drag from the small dot on the right
 **Actions.**
 
 - **Create task**: a staff task for a team member, due after a number of days.
-- **Email the team**: 1 to 5 team members, through Resend from noreply@ the site's domain. It needs `GRADHARBOUR_RESEND_KEY`; without it a run fails with "Email needs Resend". An automation never emails a customer.
+- **Email the team**: 1 to 5 team members, through Resend from noreply@ the site's domain. It needs `GRADHARBOUR_RESEND_KEY`; without it a run fails with "Email needs Resend". At most 50 automation emails go out each day (UTC), so the Resend free plan (100 a day) keeps room for sign-in codes and customer mail; past that a run fails with "Daily limit of 50 automation emails reached". An automation never emails a customer.
 - **Call a webhook**: a POST to an https address on a public host (never our own site or a private name). It needs `AUTOMATION_SIGNING_SECRET`.
 
 A check runs every 5 minutes (the `*/5 * * * *` cron). It queues one run per new event and matching rule that is On. A failed run is tried again after 5, 15, 60 and 360 minutes and fails for good after the fifth try; a missing setting fails at once. Each check stays within the 50 database calls and fetches the Workers free plan allows per run, so a burst of events is spread over several checks (about 10 runs a check). A task whose assignee has left the team fails, and a task made for a failed email sends no assignment email. The rule's sheet lists its last runs.
@@ -106,11 +106,11 @@ function fromGradHarbour(rawBody, signatureHeader, secret) {
 
 The Apply Desk finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application, solves a CAPTCHA or types a code. The build is on the branch `apply-desk-autopilot-design`: the Apply queue view, the cloud controls and the cloud run are not on `main` yet. Design and task status: `docs/superpowers/HANDOFF-apply-desk-autopilot.md` and the spec next to it. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, the routine prompt in `apply-desk/AUTOPILOT.md`.
 
-**The Apply Desk button.** Operations > Customers > a customer > Apply Desk: Start Apply Desk or Pause Apply Desk, and the daily cap (1 to 20, default 8 tailored CVs a day). Owners and admins can use it. Start works only when the customer has a CV, the application service on with their consents, a live paid service that covers applying, and target roles and locations; if not, the card lists what is missing. Two people changing one customer at once: the second save is refused with "Someone else changed Apply Desk for this customer. Reload to see it."
+**The Apply Desk button.** Operations > Customers > a customer > Apply Desk: Start Apply Desk or Pause Apply Desk, and the daily cap (1 to 20, default 12 tailored CVs a day). Owners and admins can use it. Start works only when the customer has a CV, the application service on with their consents, a live paid service that covers applying, and target roles and locations; if not, the card lists what is missing. Two people changing one customer at once: the second save is refused with "Someone else changed Apply Desk for this customer. Reload to see it."
 
-**Who decides a role.** By default the customer approves each role on their dashboard. The team may decide for a customer only with all three: the standing OK recorded on the card (how the customer agreed: form, email or call, with a note), the customer's own confirmation on their dashboard, and the owner switch `teamDecidesLive`. While that switch is off, recording the OK is refused with "The new public wording is not live yet." The owner turns it on only after the founder's written OK of the new public wording (Task 11).
+**Who decides a role.** The team always does: staff with Operations access approve or decline each role in Ready to decide. The customer never decides a role (their dashboard says our team is reviewing it), and no consent, customer confirmation or owner switch is needed for the team to decide. The customer's service, permission and right-to-work checks still apply, and the final submit still needs a named team member.
 
-**Owner settings** (owners change them, the team reads them): who gets the notifications (default the first site owner), `teamDecidesLive`, `accountAccessLive`, how many customers one cloud run works on at once (1 to 8, default 4), `cloudLive` and the owner's own WhatsApp number for phone alerts. Every one starts off or empty.
+**Owner settings** (owners change them, the team reads them): who gets the notifications (default the first site owner), `accountAccessLive`, how many customers one cloud run works on at once (1 to 8, default 4), `cloudLive` and the owner's own WhatsApp number for phone alerts. Every one starts off or empty.
 
 ### Apply queue
 
@@ -118,7 +118,7 @@ Operations > Apply queue (owners and admins). The red count on the tab is the ro
 
 | State | Means | Next states | Time limit |
 |---|---|---|---|
-| Ready to decide | A role found for the customer; the customer, or the team under the standing OK, approves or declines | Only Approve or Decline | Owner reminder at 24 h |
+| Ready to decide | A role found for the customer; the team approves or declines | Only Approve or Decline | Owner reminder at 24 h |
 | Ready to apply | Approved, CV built; a person applies | Needs a person, Applied, Closed | Owner reminder at 24 h |
 | Needs a person | A CAPTCHA, a sign-in, a new account, a sign-in code or an unreadable page (the reason shows on the row) | Waiting on customer, Applied, Closed | Owner reminder at 4 h if nobody holds it, again at 24 h |
 | Waiting on customer | The customer was asked for one thing on their dashboard | Needs a person, Closed | Customer reminder at 24 h; back to Needs a person at 72 h |
@@ -130,7 +130,7 @@ On a row:
 
 - **Take** (2 hours, one person at a time; an owner may act without taking). A take needs the posting checked as still open in the last 24 hours: tick "I saw the posting is still open" first. **Release** gives it back.
 - **Open portal** (the role's link, for the holder), **Mark needs a person** (choose the reason), **Ask the customer** (a note of up to 500 characters; never type a password or a code), **Mark applied** (the confirmation number, or tick that you saw the confirmation screen) and **Close** (asks first).
-- Ready to decide shows **Approve** and **Decline** when the team decides for that customer, and otherwise "The customer decides this role."
+- Ready to decide shows **Approve** and **Decline** on every card.
 - A row whose customer is paused, has no live service, withdrew, has expired permission, asked for deletion or has not confirmed shows the reason and no buttons. Only an owner can Close it.
 - Every move is checked again on the server and written to the activity log. The page only shows what you may do.
 
@@ -140,7 +140,11 @@ On a row:
 - **Open live view** shows while the session is running, waiting, ready to submit or by hand. It opens the hosted browser in a new tab.
 - **Done, continue** after you finish a step in the live view (a sign-in, a code or a CAPTCHA). If the page still needs a person the server says so and the session stays paused.
 - **Approve and submit** only on Ready to submit. It asks you to confirm that you checked the filled page, is audited by name, and is refused while `GRADHARBOUR_SUBMISSIONS_ENABLED` is not `true` ("Employer submissions are disabled. Nothing was sent."). It is never offered for LinkedIn or Indeed roles: a person sends those by hand.
-- **Close** wipes the session. A session is also wiped after 15 minutes idle while software has it, or 2 hours idle while a person has it (paused, manual, review).
+- **Close session** wipes the session (the role's own **Close** takes the role out of the queue). A session is also wiped after 15 minutes idle while software has it, or 2 hours idle while a person has it (paused, manual, review).
+
+### Connections (customer job accounts)
+
+Open a customer file and go to **Connections**. Add or update a site's login (the password box is always empty; it is never shown back), Reveal it when you apply (logged), Mark needs attention with a reason when a sign-in fails, and Remove it when the customer closes the account. To get a login from the customer, press **Collect link**, copy the link at once (it is shown once) and send it to the customer yourself. It works once, for 48 hours. When they use it, the row shows "Received from the customer". Glassdoor roles, like LinkedIn and Indeed, are applied by hand only. Details: `docs/APPLYDESK-CLOUD.md`.
 
 ### Notifications
 
@@ -156,8 +160,8 @@ A Claude Code cloud routine starts every 2 hours (`0 */2 * * *`) and follows `ap
 
 ### Open for the founder
 
-- Cloud apply on the job-board route (LinkedIn or Indeed) pauses for sign-in; a person signs in inside the live view (ruling of 15 Dec 2026). Software never types a password.
-- `apply-desk/CLAUDE.md` says never use Easy Apply or Indeed Apply, while the spec and the handoff allow a team member to use them by hand with the customer's consent. This needs a decision on which text governs.
+- Cloud apply on the job-board route (LinkedIn, Indeed or Glassdoor) pauses for sign-in; a person signs in inside the live view (ruling of 15 Dec 2026). Software never types a password.
+- Settled 15 Dec 2026: the team signs in by hand to the customer's own job accounts with the audited vault reveal; software never types passwords or codes and never auto-applies. `apply-desk/CLAUDE.md` and `apply-desk/README.md` now say the same.
 
 ## Mail to support@gradharbour.com
 
@@ -177,6 +181,10 @@ No binding or secret is needed to receive mail.
 Record the build commit, staging URL, job source and vacancy ID, scheduler execution timestamps, PDF hashes, alert delivery count and booking reference. Verify profile access and revocation as separate users. Keep synthetic accounts in staging. Reconcile uncertain sends before changes that would invalidate receipts.
 
 Measure time from first active consent to first recorded application, interview counts by source, and recurring failed attempts in Operations. Cost per active customer needs actual hosting, mail and provider billing data. Publish offers only after confirming the covered services, terms and written prices. Confirm the GitHub footer destination is publicly accessible before adding it. Marketing lists use separate opt-in and unsubscribe controls.
+
+## Launch checklist
+
+Operations > Settings > Launch checklist (owners only, `server/launch.mjs`) lists what the site needs before launch, each item green or red: sign-in, mail, forms, storage, the vault, WhatsApp, company details, the public email and the knowledge library. It says only whether a secret or binding is set, never its value. The four engine switches (submissions, cloud applying, team decides, account access) are shown read-only, and stay off until a founder's written OK. Work the site cannot check (solicitor, licence, prices, payments, Google verification, support@ mail, the job Gmail, the OK for real submissions) is ticked by an owner; each tick keeps who and when and goes in the activity log. "Check again" reloads the list.
 
 ## Before public onboarding
 

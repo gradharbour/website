@@ -561,3 +561,8 @@ body.staff-page .ct-feed .crm-meta { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   body.staff-page :is(.ct-seg, .ct-mini-row) { transition: none; }
 }
+
+/* Settings > Launch checklist (staff-launch.js): status, name, then what it needs on its own line. */
+.launch-group { margin-top: 1rem; }
+.launch-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.5rem; }
+.launch-detail { flex-basis: 100%; color: var(--d-ink-2); font-size: 0.875rem; overflow-wrap: anywhere; }

@@ -471,6 +471,22 @@ async function agentCv(request, env, agent) {
   return json({ state: 'created', id: cv.id, sha256, atsScore: Number(score), atsReport: Boolean(report.detail) }, 201);
 }
 
+// The Word copy of a tailored CV this agent uploaded for this person (founder rule: forms get the .docx). Same person,
+// service and tailor-lease rules as the CV upload; the file checks and storage are in server/cvs.mjs.
+async function agentCvDocx(request, env, agent, versionId) {
+  const db = env.DB;
+  const header = (name) => (request.headers.get(name) || '').trim();
+  const person = await agentPerson(db, header('X-Candidate-Id'), header('X-Candidate-Email'));
+  agentAllowed(person, 'cv', undefined, 403);
+  await agentHoldsLease(db, agent, person.candidateId, 'tailor');
+  const sha256 = header('X-Content-SHA256').toLowerCase();
+  if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the Word file’s SHA-256 in X-Content-SHA256.');
+  const mine = await stmt(db, `SELECT 1 AS ok FROM application_cv_versions v JOIN agent_records r ON r.result_id = v.id AND r.kind = 'cv'
+    AND r.candidate_id = v.candidate_id WHERE v.id = ? AND v.candidate_id = ? AND r.agent = ?`, versionId, person.candidateId, agent.name).first();
+  if (!mine) fail(404, 'This CV was not found among the ones this agent uploaded for this person.');
+  return saveTailoredCvDocx(request, env, agent, versionId, sha256);
+}
+
 // The base CV the customer uploaded, for the cloud run to build the truth record from. Only for a person on the roster
 // whose autopilot runs; every other case (wrong email, another person, switch off, no CV) answers the same 404, so an
 // agent learns nothing about who exists. Each read is in the activity log.
@@ -581,7 +597,7 @@ async function agentRoster(env) {
       WHERE s.mode = 'active' AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)
       ORDER BY c.email`, weekStart)),
     all(stmt(db, 'SELECT candidate_id AS candidateId, stage, agent, expires_at AS expiresAt FROM agent_leases WHERE expires_at > ? ORDER BY candidate_id, stage', at)),
-    all(stmt(db, 'SELECT candidate_id AS candidateId, running, daily_cap AS dailyCap, team_decides AS teamDecides, team_consent_at AS consentAt, team_confirmed_at AS confirmedAt FROM applydesk_autopilot')),
+    all(stmt(db, 'SELECT candidate_id AS candidateId, running, daily_cap AS dailyCap FROM applydesk_autopilot')),
     // Tailored CVs the agents synced for each person today (Irish date): the agent ledger's cv records.
     all(stmt(db, "SELECT candidate_id AS candidateId, COUNT(*) AS built FROM agent_records WHERE kind = 'cv' AND created_at >= ? GROUP BY candidate_id", agentDayStart())),
     applydeskSettings(db),
@@ -590,11 +606,11 @@ async function agentRoster(env) {
   const builtToday = new Map(built.map((row) => [row.candidateId, row.built]));
   // Only people with a live paid service are on the roster, each with their services and the day each one ends.
   const services = await liveAccessByCustomer(db, todayInDublin());
-  // autopilot: the switch is on for this person; teamDecides: the team has the customer's standing OK, the customer confirmed it and the wording is live; dailyCap: the most
+  // autopilot: the switch is on for this person; dailyCap: the most
   // applications a day; builtToday: tailored CVs synced for them today.
   const working = people.map((person) => ({ ...person, services: (services.get(person.candidateId) || [])
     .filter((item) => AGENT_ANY_SERVICE.includes(item.service)), autopilot: autopilot.get(person.candidateId)?.running === 1,
-  teamDecides: autopilot.get(person.candidateId)?.teamDecides === 1 && Boolean(autopilot.get(person.candidateId).consentAt && autopilot.get(person.candidateId).confirmedAt) && settings.teamDecidesLive, dailyCap: autopilot.get(person.candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
+  dailyCap: autopilot.get(person.candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
   builtToday: builtToday.get(person.candidateId) || 0 })).filter((person) => person.services.length);
   return json({ weekStart, parallel: settings.parallel, people: working, leases, knowledgeVersion: await knowledgeVersion(env) });
 }
@@ -660,11 +676,16 @@ async function agentRoute(request, env, url) {
   if (person && method === 'GET') return agentContext(request, env, decodePath(person[1]));
   const baseCv = pathname.match(/^\/api\/agent\/people\/([^/]+)\/cv$/);
   if (baseCv && method === 'GET') return agentBaseCv(request, env, agent, decodePath(baseCv[1]));
+  // One customer's job accounts (applydesk-connections.mjs): looked up by that customer's id and email only, never a password.
+  const linked = pathname.match(/^\/api\/agent\/people\/([^/]+)\/connections$/);
+  if (linked && method === 'GET') return agentConnections(request, env, decodePath(linked[1]));
   if (pathname === '/api/agent/runs' && method === 'POST') return agentRun(request, env, agent);
   if (pathname === '/api/agent/leases' && method === 'POST') return agentLease(request, env, agent, false);
   if (pathname === '/api/agent/leases/release' && method === 'POST') return agentLease(request, env, agent, true);
   if (pathname === '/api/agent/sync' && method === 'POST') return agentSync(request, env, agent);
   if (pathname === '/api/agent/cv' && method === 'PUT') return agentCv(request, env, agent);
+  const cvDocx = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/docx$/);
+  if (cvDocx && method === 'POST') return agentCvDocx(request, env, agent, decodePath(cvDocx[1]));
   fail(404, 'This agent route was not found.');
 }
 

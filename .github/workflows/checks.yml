@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 5
     steps:
       # Actions are pinned to exact commits, so a moved tag can not change what runs here. Dependabot proposes updates.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # The same Node version as local checks: .nvmrc (server/build.mjs warns when they differ).
@@ -27,6 +27,11 @@ jobs:
           for script in dist/*.js server/*.mjs; do
             node --check "$script"
           done
+          # node --check reads a .js file with import lines leniently and can miss a syntax error in it,
+          # so the browser modules in dist/ are parsed as modules too.
+          for script in $(grep -lE '^(import|export) ' dist/*.js); do
+            node --input-type=module --check < "$script"
+          done
       - name: Build and verify the Worker
         run: |
           node server/build.mjs
@@ -37,7 +42,9 @@ jobs:
           node server/check-customer-services.mjs
           node server/check-funnel-growth.mjs
           node server/check-command-centre.mjs
+          node server/check-launch.mjs
           node server/check-staff-roles.mjs
+          node server/check-theme.mjs
           node server/check-agent-link.mjs
           node server/check-static-assets.mjs
           node server/check-site-address.mjs
@@ -64,8 +71,12 @@ jobs:
           node server/check-applydesk-autopilot.mjs
           node server/check-application-answers.mjs
           node server/check-applydesk-vault.mjs
+          node server/check-applydesk-connections.mjs
           node server/check-applydesk-cloud.mjs
+          node server/check-applydesk-browser.mjs
           node server/check-support-inbox.mjs
+          node server/check-dashboard-look.mjs
+          node server/check-public-look.mjs
 
   apply-desk:
     runs-on: ubuntu-latest
@@ -74,7 +85,7 @@ jobs:
       run:
         working-directory: apply-desk
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

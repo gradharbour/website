@@ -6,7 +6,7 @@ CAPTCHA, sends an email or presses the final Submit. Where a step is a person's,
 the reason id (`captcha`, `sign-in`, `account`, `code`, `unreadable`) and a team member does it.
 
 ## Before applying
-1. The role is Ready to apply: the customer's own approval (or a named team member's under the customer's standing OK)
+1. The role is Ready to apply: a named team member's approval
    is on record for the role and that exact CV.
 2. The CV is built, humanised, scored (ATS Hound 85 or more) and 2 pages or fewer.
 3. `status.csv` shows no earlier application at the same employer for a similar role (some employers limit repeat
@@ -38,10 +38,10 @@ Single-page forms: resume upload, LinkedIn URL if `profile.md` has one, work aut
 Account first (a person's step). DOCX upload. Fill the structured Education and Experience fields from `record.md`
 rather than relying on the parser.
 
-## LinkedIn Easy Apply and Indeed Apply
-Never by software. These roles get route `job-board`. Only after the customer's consent
-`gradharbour-account-access-v1` does a team member apply by hand in the customer's own account; without it the
-customer clicks. At most 5 job-board applications a day per customer, inside the daily cap.
+## LinkedIn Easy Apply, Indeed Apply and Glassdoor
+Never by software. These roles get route `job-board`. A team member signs in by hand to the customer's own account,
+with the password from the audited vault reveal (Connections in Operations), and does every click. Software never
+types a password or a code. At most 5 job-board applications a day per customer, inside the daily cap.
 
 ## After applying
 Screenshot the confirmation page into the customer folder, then the team member marks the item applied on the website

@@ -301,6 +301,21 @@ const letter = JSON.parse(mail[0].init.body);
 assert.deepEqual(letter.to, ['mate@example.com']);
 assert.match(letter.from, /^GradHarbour <noreply@/);
 assert.doesNotMatch(mail[0].init.body, /Private question|customer\.s@example\.com/);
+// G2. At most 50 automation emails a UTC day (one sent above + 48 here + one more = 50), so automations never use up the Resend quota that sign-in codes need.
+const dayFill = sql.prepare("INSERT INTO automation_runs (id, rule_id, event_id, event_json, status, attempts, next_at, note, created_at, done_at) VALUES (?, 'rfill', ?, '{}', 'ok', 1, ?, 'Email sent to 1 person', ?, ?)");
+const nowIso = new Date().toISOString();
+for (let i = 0; i < 48; i += 1) dayFill.run('fill-' + i, 'fill:' + i, nowIso, nowIso, nowIso);
+await later();
+support.run('s3', new Date().toISOString());
+await tick();
+assert.equal(sent('https://api.resend.com/emails').length, 2, 'the 50th email of the day still goes');
+await later();
+support.run('s4', new Date().toISOString());
+await tick();
+assert.equal(sent('https://api.resend.com/emails').length, 2, 'the 51st is not sent');
+const capped = runsOf(mailR.id).find((run) => run.event_id.endsWith(':s4'));
+assert.deepEqual([capped.status, capped.note], ['failed', 'Daily limit of 50 automation emails reached']);
+sql.prepare("DELETE FROM automation_runs WHERE rule_id = 'rfill'").run();
 mailR = await edit(mailR, { enabled: false });
 
 // H. step.stuck fires once when a step turns red, not on every scan while it stays red.

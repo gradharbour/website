@@ -147,6 +147,8 @@ await start('m1', person('stranger'), 403);
 await start('m1', desk, 409); // desk does not hold it
 assert.equal(log.length, 0);
 
+// The name falls back to the permission profile when the account profile has none (customers set up through the service).
+sql.prepare("UPDATE candidate_profiles SET name = '' WHERE candidate_id = 'c-a'").run();
 // Happy path: opens the job link in a fresh context, fills ordinary fields and the CV, stops on the review page, never submits.
 reset();
 const s1 = await start('m1');
@@ -157,12 +159,17 @@ assert.equal(ops('open')[0].idleMs, 2 * 60 * 60000, 'the provider\'s own idle li
 const fill1 = ops('fill')[0].input;
 assert.ok(fill1.fields.some((f) => f.key === 'phone' && f.value === '+353 85 000 0000'), 'ordinary fields come from the details checklist');
 assert.equal(fill1.cv.id, 'v-m1');
+assert.deepEqual(fill1.cv, { id: 'v-m1', filename: 'tailored.pdf', sha256: null }, 'no Word copy: the PDF goes, exactly as before');
+const given = Object.fromEntries(fill1.fields.map((f) => [f.key, f.value]));
+assert.deepEqual([given['full-name'], given['first-name'], given['last-name'], given.email], ['Riya Test', 'Riya', 'Test', 'c-a@example.com'], 'name and email go to the form');
 assert.ok(!JSON.stringify(fill1).match(/password|passcode|code/i), 'no password or code is ever sent to the form');
 assert.equal(ops('submit').length, 0, 'no submit before approval');
 assert.equal(log.filter((entry) => entry.op === 'signIn').length, 0, 'software never signs in');
 assert.equal(emails.length >= 1 && whatsapps.length, 1);
 assert.equal(whatsapps[0].to, '353851234567', 'the owner\'s own number');
-assert.equal(whatsapps[0].text.body, 'Ready to submit: Riya Test – Acme');
+// With no account-profile name the phone alert says "A customer" (it never reads the permission profile).
+assert.equal(whatsapps[0].text.body, 'Ready to submit: A customer – Acme');
+sql.prepare("UPDATE candidate_profiles SET name = 'Riya Test' WHERE candidate_id = 'c-a'").run();
 assert.ok(emails.every((m) => !/\b\d{6,8}\b/.test(m.text)), 'no code in alerts');
 const dbSession = session('m1');
 assert.equal(dbSession.state, 'review');
@@ -283,11 +290,19 @@ env.GRADHARBOUR_SUBMISSIONS_ENABLED = 'true';
 assert.match(msg(await approve('m30', owner, 409)), /sent by hand/);
 sql.prepare("UPDATE applydesk_cloud_sessions SET state = 'manual' WHERE match_id = 'm30'").run();
 assert.equal(ops('submit').length, 0);
-// No consent, no session.
+// The account-access consent gate was removed (founder, 15 Dec 2026; Apply Desk Connections spec): a job-board session starts without it and
+// is still by hand only. Glassdoor is a job board too: its session pauses for sign-in and is never approvable.
 customer('c-e', 'Eve NoConsent');
 role('m32', 'c-e', 'Li Co', 'https://uk.linkedin.com/jobs/view/32', { route: null });
-assert.match(msg(await start('m32', owner, 409)), /LinkedIn or Indeed/);
-await call('/api/staff/apply-queue/m32/take', { method: 'POST', headers: owner, data: {} }, 409);
+assert.equal((await start('m32')).session.pauseReason, 'sign-in', 'no consent needed to open a job-board session');
+assert.equal(session('m32').route, 'job-board');
+role('m33', 'c-e', 'Glass Co', 'https://www.glassdoor.ie/job-listing/33', { route: 'https://apply.example.com/g' });
+assert.equal((await start('m33')).session.pauseReason, 'sign-in');
+assert.equal(session('m33').route, 'job-board', 'Glassdoor is decided as a job board from its link');
+sql.prepare("UPDATE applydesk_cloud_sessions SET state = 'review' WHERE match_id = 'm33'").run();
+assert.match(msg(await approve('m33', owner, 409)), /sent by hand/);
+sql.prepare("UPDATE applydesk_cloud_sessions SET state = 'manual' WHERE match_id = 'm33'").run();
+assert.equal(ops('submit').length, 0, 'software never submits on Glassdoor');
 assert.notEqual(session('m30').context_id, session('m31').context_id);
 assert.notEqual(session('m30').provider_session_id, session('m31').provider_session_id);
 assert.ok(!whatsapps.concat(emails).some((m) => JSON.stringify(m).includes(PW)));
@@ -371,11 +386,26 @@ sql.prepare("UPDATE applydesk_queue SET state = 'closed' WHERE match_id = 'm57'"
 await approve('m57', owner, 409);
 assert.equal(ops('submit').length, 0, 'a closed role is not submitted');
 assert.equal(session('m57').state, 'review');
+// Founder rule (15 Dec 2026): forms get the Word CV. A tailored CV with a Word copy sends the .docx with its own type; a copy
+// over the browser's 700 KB limit falls back to the PDF, as a CV with no Word copy does (m1 above).
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const withWord = (id, bytes) => sql.prepare('UPDATE application_cv_versions SET docx_key = ?, docx_filename = ?, docx_sha256 = ?, docx_bytes = ? WHERE id = ?')
+  .run('candidate-cv-docx/' + id, 'Riya_Test_CV.docx', 'd'.repeat(64), bytes, id);
+role('m58', 'c-a', 'Omicron', 'https://jobs.omicron.example/apply');
+withWord('v-m58', 12000);
+reset(); await start('m58');
+assert.deepEqual(ops('fill')[0].input.cv, { id: 'v-m58', filename: 'Riya_Test_CV.docx', sha256: 'd'.repeat(64), contentType: DOCX_TYPE }, 'the Word CV is preferred');
+role('m59', 'c-a', 'Pi', 'https://jobs.pi.example/apply');
+withWord('v-m59', 800 * 1024);
+reset(); await start('m59');
+assert.deepEqual(ops('fill')[0].input.cv, { id: 'v-m59', filename: 'tailored.pdf', sha256: null }, 'a Word copy too big for the browser falls back to the PDF');
 // Customer deletion removes cloud sessions and their proof screenshots (the foreign keys would otherwise block it).
 customer('c-d', 'Dee Gone');
 role('m60', 'c-d', 'Nu', 'https://jobs.nu.example/apply');
 reset(); await start('m60'); await approve('m60');
 const proof60 = session('m60').proof_key;
+withWord('v-m60', 10);
+stored.set('candidate-cv-docx/v-m60', new Uint8Array([80, 75, 3, 4]));
 assert.ok(proof60 && stored.has(proof60));
 // Final review I4: rows an older build wrote with the customer's name or email in the action text are cleaned on deletion too.
 for (const text of ['Signed in to LinkedIn for Dee Gone', 'Portal viewed for c-d@example.com']) {
@@ -386,6 +416,7 @@ await call('/api/staff/application-service/deletion', { method: 'POST', headers:
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_cloud_sessions WHERE candidate_id = 'c-d'").get().n, 0);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'c-d'").get().n, 0);
 assert.ok(!stored.has(proof60), 'the proof screenshot is deleted with the customer');
+assert.ok(!stored.has('candidate-cv-docx/v-m60'), 'the Word CV is deleted with the customer');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE '%c-d@example.com%' OR action LIKE '%Dee Gone%' OR details LIKE '%c-d@example.com%'").get().n, 0, 'no customer name or email is left in the audit text');
 
 console.log('apply desk cloud checks passed');

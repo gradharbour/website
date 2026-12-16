@@ -11,11 +11,14 @@ python -m pip install -r apply-desk/requirements.txt
 sh scripts/run-checks.sh .
 python -m pytest -q apply-desk/tests
 node scripts/test-blocked-queue.mjs
+node scripts/test-cloud-queue.mjs
 wrangler d1 migrations apply gradharbour --local
 wrangler dev --local --ip 127.0.0.1 --port 8791 --local-protocol https --var GRADHARBOUR_ACCOUNT_ORIGIN:https://127.0.0.1:8791 --var GRADHARBOUR_SUBMISSIONS_ENABLED:false --var GRADHARBOUR_EMAIL_DNS_CHECK:off
 ```
 
 All 33 Worker checks and 73 Python tests passed locally. The Chrome regression ran with stubbed API responses and a 390-pixel viewport. Local D1 applied through 0034. HTTPS smoke checks returned 200 for /, /services and /login, 303 for anonymous /dashboard and /staff, and 401 for anonymous /api/me and /api/staff/apply-queue. Direct sign-in requires configured secrets. The email and Google checks use test mail and signing keys. No real login, mail or provider delivery was tested.
+
+`server/check-dashboard-look.mjs` (part of `run-checks.sh`) guards the Apple-style look of `/staff` and `/dashboard`: `glass.css` loads last on both pages, text and button colours meet 4.5:1 contrast in light and dark, and no green or teal brand colour is left among its tokens.
 
 ## Acceptance evidence and remaining work
 

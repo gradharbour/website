@@ -54,11 +54,16 @@
   // Every 5 minutes: built-in automations scan for new events and run their actions (automationTick in
   // server/automations.mjs). Three of the 5 crons the Workers free plan allows.
   "triggers": { "crons": ["0 8 * * *", "0 7 * * *", "*/5 * * * *"] },
+  // Cloudflare Browser Run for the Apply Desk cloud browser (server/applydesk-browser.mjs, docs/APPLYDESK-CLOUD.md). On the
+  // Free plan: 10 browser minutes a day, 3 at once. Nothing opens a browser until an owner turns on cloud applying.
+  "browser": { "binding": "BROWSER" },
   // Plain settings only. Secrets and owner emails are set with `npx wrangler secret put <NAME>`.
   "vars": {
     "GRADHARBOUR_ACCOUNT_SIGN_IN": "google",
     "GRADHARBOUR_ACCOUNT_ORIGIN": "https://gradharbour.com",
-    "GRADHARBOUR_SUBMISSIONS_ENABLED": "false",
+    // On since Deepak's written OK, 15 Dec 2026. Each send still needs its own gate: an owner switch (cloud applying) and,
+    // for a cloud session, a named person's "Approve and submit".
+    "GRADHARBOUR_SUBMISSIONS_ENABLED": "true",
     "GRADHARBOUR_EMAIL_DNS_CHECK": "on",
     // The company WhatsApp number (the one the old ChatGPT Sites copy showed). The footer, the Contact page and the
     // booking page show a WhatsApp link to it; leave it empty to hide them.

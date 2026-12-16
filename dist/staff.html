@@ -17,11 +17,13 @@
 <script type="module" src="staff-whatsapp.js"></script>
 <script type="module" src="/staff-inbox.js"></script>
 <script type="module" src="/staff-reporting.js"></script>
+<script type="module" src="/staff-launch.js"></script>
 <script type="module" src="staff-command.js"></script>
 <script type="module" src="/staff-views.js"></script>
 <script type="module" src="/dash-premium.js"></script>
 <script type="module" src="/compact.js"></script>
   <link rel="stylesheet" href="/harbour.css">
+  <link rel="stylesheet" href="/glass.css">
 <script type="module" src="/workspace-nav.js"></script>
 </head>
 <body class="portal-page customer-page staff-page dash" data-session-guard>
@@ -483,6 +485,8 @@
 </section>
 </div>
 <div class="s-view" id="settings" data-need="settings" hidden>
+<section class="portal-panel" id="launch-checklist" data-need="settings" hidden aria-labelledby="launch-title"></section>
+<section class="portal-panel" id="company-details" data-need="settings" hidden></section>
 <section class="portal-panel" id="bridge">
   <h2>Company Gmail bridge</h2><p>Sends alerts and call emails from the company Gmail, adds Google Meet links, reads busy times and fills the Google Sheet. Set it up once with docs/CRM.md.</p>
   <button class="button secondary" id="refresh-settings" type="button">Refresh settings</button>
