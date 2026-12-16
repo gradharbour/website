@@ -24,7 +24,9 @@ const AGENT_EXTRA_KINDS = new Set(['close', 'deliverable']);
 const AGENT_SYNC_LIMIT = 50;
 // The ATS Hound score a tailored CV needs (apply-desk core.ATS_FLOOR). Only a past application's CV, sent before the person
 // joined, may be lower: it is kept as it was sent and can never be used for a new application (audit 16 Dec 2026, item 47).
-const AGENT_ATS_FLOOR = 85;
+// 60, not 85 (audit item 60): truthful tailored CVs score 60-93 on real jobs (median 78); 85 is the target the named
+// checker sees, never a reason to add advert words the person's record does not prove.
+const AGENT_ATS_FLOOR = 60;
 const AGENT_COVER_MAX = 6000;
 // The paid services (server/service-access.mjs) that cover new work. Finding jobs is Job search or Application support;
 // tailoring a CV for one job and applying are Application support; each deliverable has its own services. When the

@@ -123,20 +123,20 @@ const upload = (person, n, score, status, extra = {}) => {
     'x-content-sha256': sha(bytes), 'x-ats-score': String(score), 'x-filename': 'cv.pdf', ...extra } }, status);
 };
 
-// 47: the ATS floor (85, as core.ATS_FLOOR in apply-desk) is enforced by the server. A past application's CV (sent before the
+// 47: the ATS floor (60, as core.ATS_FLOOR in apply-desk) is enforced by the server. A past application's CV (sent before the
 // person joined) keeps its real score, and such a CV can never be used for a new application.
 const m1 = await matchOf(E, 1);
-assert.match((await upload(E, 1, 84, 422)).error, /85/);
+assert.match((await upload(E, 1, 59, 422)).error, /60/);
 assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM application_cv_versions WHERE match_id = ?').get(m1).n, 0, 'nothing saved under the floor');
-const low = await upload(E, 1, 84, 201, { 'x-past-application': 'true' });
-assert.equal(low.atsScore, 84);
+const low = await upload(E, 1, 59, 201, { 'x-past-application': 'true' });
+assert.equal(low.atsScore, 59);
 decideRole(m1, 'approved');
 const lowApply = (await sync([{ key: hex(++seq), kind: 'application', ...E, url: 'https://jobs.example.com/eva/1', cvSha256: shas.get('eva/1') }]))[0];
 assert.equal(lowApply.status, 409, JSON.stringify(lowApply));
-assert.match(lowApply.error, /85/);
+assert.match(lowApply.error, /60/);
 const m2 = await matchOf(E, 2);
-const good = await upload(E, 2, 85, 201);
-assert.equal(good.atsScore, 85, 'exactly the floor passes');
+const good = await upload(E, 2, 60, 201);
+assert.equal(good.atsScore, 60, 'exactly the floor passes');
 
 // 40: a new CV for a role the team already approved is refused (it would put the decision back to pending), and the decision stays.
 decideRole(m2, 'approved');
