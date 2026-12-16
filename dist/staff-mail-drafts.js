@@ -1,6 +1,7 @@
 // Operations > Messages > Emails to approve (server/customer-mail.mjs). New automated customer emails wait here as
 // drafts: a team member reads each one, may correct the subject or text, then presses Send or Discard. Owners switch
-// the fit check and intro call drafts on or off.
+// the fit check and intro call drafts and the AI draft answers to support@ mail on or off. A draft's note (team only) says
+// what made it, for example which library entries an AI draft used.
 import { api, byId } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
 
@@ -26,6 +27,7 @@ function draftCard(draft, reload, feedback) {
   };
   discard.addEventListener('click', () => decide('discard'));
   const form = el('form', { class: 'portal-form', 'aria-label': 'Email to ' + draft.toEmail },
+    draft.note ? el('p', { class: 'crm-meta', text: draft.note }) : null,
     el('label', {}, 'Subject', subject), el('label', {}, 'Email text', body),
     el('div', { class: 'button-row' }, send, discard));
   form.addEventListener('submit', (event) => { event.preventDefault(); decide('send'); });
@@ -45,12 +47,19 @@ function start(session) {
   const feedback = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
   const sender = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
   const funnel = el('input', { type: 'checkbox', id: 'mail-drafts-funnel' });
-  const funnelRow = el('label', { hidden: !session.can.has('settings') }, funnel, ' Make drafts of fit check and intro call emails');
+  // Each switch on its own line (a paragraph round the label).
+  const funnelRow = el('p', { hidden: !session.can.has('settings') }, el('label', {}, funnel, ' Make drafts of fit check and intro call emails'));
+  const supportAi = el('input', { type: 'checkbox', id: 'mail-drafts-support-ai' });
+  const supportAiRow = el('p', { hidden: !session.can.has('settings') }, el('label', {}, supportAi, ' Make AI draft answers to support@ mail'));
+  const aiNote = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
   const refresh = el('button', { type: 'button', class: 'button secondary', text: 'Refresh' });
   const reload = async () => {
     try {
       const data = await api('/api/staff/mail-drafts');
       funnel.checked = data.funnel;
+      supportAi.checked = data.supportAi;
+      aiNote.hidden = data.aiReady || !session.can.has('settings');
+      if (!data.aiReady) say(aiNote, 'No AI drafts are made: ANTHROPIC_API_KEY is not set. Receipts to the sender still go.');
       sender.hidden = data.senderReady;
       if (!data.senderReady) say(sender, 'No email sender is set up, so nothing can be sent yet. Set GRADHARBOUR_RESEND_KEY.', true);
       list.replaceChildren(...(data.drafts.length ? data.drafts.map((draft) => draftCard(draft, reload, feedback)) : [el('li', { class: 'empty', text: 'No emails are waiting.' })]));
@@ -71,9 +80,18 @@ function start(session) {
       say(feedback, error.message, true);
     }
   });
+  supportAi.addEventListener('change', async () => {
+    try {
+      await api('/api/staff/mail-drafts/settings', { method: 'PUT', data: { supportAi: supportAi.checked } });
+      say(feedback, supportAi.checked ? 'AI draft answers are on. They use only the published library; check every word before you send.' : 'AI draft answers are off.');
+    } catch (error) {
+      supportAi.checked = !supportAi.checked;
+      say(feedback, error.message, true);
+    }
+  });
   root.replaceChildren(el('h2', { text: 'Emails to approve' }),
     el('p', { text: 'New emails to customers wait here. Read each one, correct it if needed, then send or discard it. Nothing is sent without a team member.' }),
-    el('div', { class: 'button-row' }, refresh), funnelRow, sender, feedback, list,
+    el('div', { class: 'button-row' }, refresh), funnelRow, supportAiRow, aiNote, sender, feedback, list,
     el('details', {}, el('summary', { text: 'Recently sent or discarded' }), recent));
   reload();
 }

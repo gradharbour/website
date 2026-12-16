@@ -2,23 +2,29 @@
 // Each rule is an action node under its step ("Task: reply to enquiry"), with its last run as a word and a colour. Owners
 // drag from a step's right port (or use "Add automation" in its sheet) to make one, and edit, turn on and delete rules;
 // admins see rules read-only and may run tests. Settings > Automation keys makes keys for outside tools (owners only).
+// Starter automations (owners) switch on ready-made rules in one press. A customer email draft only makes a draft from a
+// published library email template in Operations > Messages > Emails to approve; a team member sends it.
 // Presentation only: the server checks every permission (server/automations.mjs, server/automation-api.mjs).
 import { api, byId } from '/portal-shared.js';
 import { openSheet, closeSheet } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when } from '/staff-crm-kit.js';
 import { canvasSetExtras, canvasPorts, canvasOnSheet } from '/staff-canvas.js';
 
-const ACTIONS = { task: ['Task', 'Create task'], email: ['Email team', 'Email the team'], webhook: ['Webhook', 'Call a webhook'] };
+const ACTIONS = { task: ['Task', 'Create task'], email: ['Email team', 'Email the team'], webhook: ['Webhook', 'Call a webhook'],
+  'customer-email': ['Customer email', 'Customer email draft'] };
+const ALL_STEPS = 'all-steps';
 const LAST = { ok: ['OK', 'good'], failed: ['Failed', 'bad'], queued: ['Waiting', 'warn'] };
 const WEEK = 7 * 86400000;
-const au = { me: null, owner: false, rules: [], events: {}, team: [], steps: {}, loading: null };
+const au = { me: null, owner: false, rules: [], events: {}, team: [], steps: {}, templates: [], customerEvents: [], starters: [], loading: null };
 
 const select = (name, choices, value) => {
   const input = el('select', { name }, choices.map(([key, label]) => el('option', { value: key, text: label })));
   input.value = choices.some(([key]) => key === value) ? value : choices[0]?.[0] ?? '';
   return input;
 };
-const stepName = (id) => au.steps[id]?.name || id;
+const stepName = (id) => (id === ALL_STEPS ? 'Any step' : au.steps[id]?.name || id);
+// The events of a step a customer email draft may follow (each is about one customer).
+const customerEventsOf = (step) => Object.entries(au.events).filter(([type, spec]) => spec.step === step && au.customerEvents.includes(type));
 const ruleById = (id) => au.rules.find((rule) => rule.id === id);
 const lastWord = (rule) => LAST[rule.lastRun?.status] || ['Never run', 'muted'];
 
@@ -44,6 +50,9 @@ async function load() {
     au.rules = data.rules || [];
     au.events = data.events || {};
     au.team = data.team || [];
+    au.templates = data.templates || [];
+    au.customerEvents = data.customerEvents || [];
+    au.starters = data.starters || [];
     paint();
   }).catch((error) => say(byId('wf-canvas-note'), 'Automations: ' + error.message, true)).finally(() => { au.loading = null; });
   return au.loading;
@@ -54,14 +63,16 @@ function menu(step) {
   if (!au.owner) return;
   openSheet({ kicker: 'New automation', title: 'After ' + stepName(step), body: [
     el('p', { text: 'Choose what happens when something happens at this step. You set the event next.' }),
-    el('div', { class: 'wf-menu' }, Object.entries(ACTIONS).map(([action, [, label]]) =>
+    el('div', { class: 'wf-menu' }, Object.entries(ACTIONS).filter(([action]) => action !== 'customer-email' || customerEventsOf(step).length).map(([action, [, label]]) =>
       el('button', { type: 'button', class: 'button secondary', text: label, onclick: () => ruleSheet(null, { step, action }) }))),
   ] });
   document.querySelector('.wf-menu button')?.focus();
 }
 
 // ---------- Rule sheet ----------
-function eventChoices(step) {
+function eventChoices(step, action) {
+  if (step === ALL_STEPS) return [['step.stuck', 'Any step turns Stuck']];
+  if (action === 'customer-email') return customerEventsOf(step).map(([type, spec]) => [type, spec.label]);
   const own = Object.entries(au.events).filter(([, spec]) => spec.step === step).map(([type, spec]) => [type, spec.label]);
   return [...own, ['step.stuck', 'Step turns Stuck']];
 }
@@ -85,6 +96,17 @@ function actionFields(action, config, readOnly) {
       el('label', {}, 'Subject', el('input', { name: 'subject', type: 'text', maxlength: '120', required: true, value: config.subject || '' })),
       el('label', {}, 'Text', Object.assign(el('textarea', { name: 'text', rows: '4', maxlength: '1000', required: true }), { value: config.text || '' }),
         el('small', { class: 'crm-meta', text: 'You can add {event}, {step} or {id}. A link to this map is added.' })),
+    ];
+  }
+  if (action === 'customer-email') {
+    const templates = au.templates.map((item) => [item.id, item.title]);
+    if (config.template && !templates.some(([id]) => id === config.template)) templates.push([config.template, config.template + ' (not published now)']);
+    return [
+      el('p', { class: 'crm-meta', text: 'This makes a draft for the customer in Operations > Messages > Emails to approve. Nothing is sent until a team member reads it and presses Send.' }),
+      templates.length
+        ? el('label', {}, 'Email template', select('template', templates, config.template),
+          el('small', { class: 'crm-meta', text: 'Published email templates from the knowledge library. Placeholders such as {first_name} are filled for the customer.' }))
+        : el('p', { class: 'portal-feedback', 'data-error': true, text: 'Publish an email template in the knowledge library first.' }),
     ];
   }
   return [el('label', {}, 'Webhook address', el('input', { name: 'url', type: 'url', maxlength: '500', required: true, autocomplete: 'off', value: config.url || '' }),
@@ -114,7 +136,7 @@ function readForm(form, action) {
   const ticked = (name) => Boolean(form.elements[name]?.checked);
   const config = action === 'task' ? { title: field('title'), assignee: field('assignee'), dueDays: Number(field('dueDays')) }
     : action === 'email' ? { to: [...form.querySelectorAll('input[name="to"]:checked')].map((box) => box.value), subject: field('subject'), text: field('text') }
-      : { url: field('url') };
+      : action === 'customer-email' ? { template: field('template') } : { url: field('url') };
   const filterField = field('filterField');
   return { name: field('name'), step: form.dataset.step, event: field('event'), filterField: filterField || null,
     filterValue: filterField ? field('filterValue') : null, action, config, enabled: ticked('enabled'), test: ticked('test') };
@@ -125,7 +147,8 @@ function ruleSheet(rule, fresh = {}) {
   const step = rule?.step || fresh.step;
   const action = rule?.action || fresh.action;
   const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
-  const event = select('event', eventChoices(step), rule?.event || eventChoices(step)[0][0]);
+  const choices = eventChoices(step, action);
+  const event = select('event', choices, rule?.event || choices[0]?.[0]);
   const filterField = el('select', { name: 'filterField' });
   const filterValue = el('input', { name: 'filterValue', type: 'text', maxlength: '80', autocomplete: 'off', value: rule?.filterValue || '' });
   const filterRow = el('div', { class: 'fields-2' }, el('label', {}, 'Only when', filterField), el('label', {}, 'is', filterValue));
@@ -149,7 +172,7 @@ function ruleSheet(rule, fresh = {}) {
     // Read-only: the state in words (a disabled checkbox's tick is hard to see, above all in dark mode).
     readOnly ? el('p', { class: 'crm-row' }, chip(rule.test ? 'Test mode on' : 'Test mode off', rule.test ? 'warn' : 'muted'), ' ',
       chip(rule.enabled ? 'On' : 'Off', rule.enabled ? 'good' : 'muted')) : null,
-    readOnly ? null : el('label', { class: 'wf-check' }, test, rule ? 'Test mode: tasks and emails go to the owner, webhooks are marked test' : 'Test mode (a new automation always starts in test mode)'),
+    readOnly ? null : el('label', { class: 'wf-check' }, test, rule ? 'Test mode: tasks, emails and drafts go to the owner, webhooks are marked test' : 'Test mode (a new automation always starts in test mode)'),
     readOnly ? null : el('label', { class: 'wf-check' }, on, 'On: run it for new events'));
   const form = el('form', { class: 'portal-form wf-rule-form', novalidate: true, 'data-step': step }, fields);
   const buttons = [];
@@ -226,6 +249,33 @@ async function remove(rule, button, feedback) {
     button.disabled = false;
     say(feedback, error.message, true);
   }
+}
+
+// ---------- Starter automations (owners) ----------
+function startersSheet() {
+  const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
+  const list = el('ul', { class: 'portal-list' });
+  const draw = () => list.replaceChildren(...au.starters.map((starter) => el('li', {},
+    el('strong', { text: starter.name }),
+    el('p', { class: 'crm-meta', text: 'When ' + (au.events[starter.event]?.label || starter.event).toLowerCase() + ' · ' + stepName(starter.step) }),
+    starter.added ? chip('Added', 'good')
+      : el('button', { type: 'button', class: 'button secondary', text: 'Switch on', onclick: async (e) => {
+        const control = e.currentTarget;
+        control.disabled = true;
+        try {
+          await api('/api/staff/automations/starters', { method: 'POST', data: { key: starter.key } });
+          await load();
+          draw();
+          say(feedback, 'Switched on in test mode: "' + starter.name + '". Run a test from its node on the map.');
+        } catch (error) {
+          control.disabled = false;
+          say(feedback, error.message, true);
+        }
+      } }))));
+  draw();
+  openSheet({ kicker: 'Automations', title: 'Starter automations', body: [
+    el('p', { text: 'Ready-made automations. Each one starts on and in test mode, and emails or makes a task for the owner. Change or delete it like any other automation.' }),
+    list, feedback] });
 }
 
 // ---------- Settings > Automation keys (owners) ----------
@@ -315,5 +365,9 @@ whenStaffReady((session) => {
     ? el('p', { class: 'crm-row' }, el('button', { type: 'button', class: 'button secondary', text: 'Add automation', onclick: () => menu(step.id) }))
     : null));
   byId('refresh-workflow').addEventListener('click', load);
+  if (au.owner) {
+    byId('refresh-workflow').after(' ', el('button', { type: 'button', class: 'button secondary', id: 'wf-starters', text: 'Starter automations',
+      onclick: async () => { await load(); startersSheet(); } }));
+  }
   load();
 });

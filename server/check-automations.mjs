@@ -90,7 +90,7 @@ await refused({ ...taskRule, name: '' }, /Name: 1 to 80 characters/);
 await refused({ ...taskRule, event: 'nope' }, /Choose an event\./);
 await refused({ ...taskRule, step: 'support' }, /This event belongs to Website enquiries\./);
 await refused({ ...taskRule, filterField: 'message', filterValue: 'x' }, /Filter: choose a field this event has\./);
-await refused({ ...taskRule, action: 'sms' }, /Choose an action: task, email or webhook\./);
+await refused({ ...taskRule, action: 'sms' }, /Choose an action: task, email, webhook or customer email draft\./);
 await refused({ ...taskRule, config: { title: 'Hi {name}', assignee: 'owner@example.com' } }, /Task: a title of 1 to 160 characters; only \{event\}, \{step\} and \{id\} may be filled in\./);
 await refused({ ...taskRule, config: { title: 'Hi', assignee: 'stranger@example.com' } }, /Task: assign it to a team member\./);
 const emailRule = { name: 'Tell the team', step: 'support', event: 'support.created', action: 'email', config: { to: ['mate@example.com'], subject: 'New question', text: 'Open {step}' } };
@@ -153,13 +153,14 @@ const sent = (url) => calls.filter((item) => item.url === url);
 // Workers Free allows 50 subrequests (D1 calls and fetches) per invocation: every tick must stay within them.
 const TICK_LIMIT = 50;
 let lastTickCost = 0;
-async function tick(cron = '*/5 * * * *') {
+// limit: two ticks that overlap share these counters, so each one also counts the other's calls (allow twice the limit).
+async function tick(cron = '*/5 * * * *', limit = TICK_LIMIT) {
   const waits = [];
   const [d1Before, fetchBefore] = [dbCalls, calls.length];
   await worker.scheduled({ cron }, env, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
   lastTickCost = dbCalls - d1Before + calls.length - fetchBefore;
-  assert(lastTickCost <= TICK_LIMIT, 'one tick made ' + lastTickCost + ' D1 calls and fetches; Workers Free allows ' + TICK_LIMIT);
+  assert(lastTickCost <= limit, 'one tick made ' + lastTickCost + ' D1 calls and fetches; Workers Free allows ' + TICK_LIMIT);
 }
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const later = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -241,7 +242,7 @@ assert.deepEqual({ ...sql.prepare("SELECT status, note FROM automation_runs WHER
 answers.set(hookUrl2, () => new Promise((resolve) => setTimeout(() => resolve(new Response('{}', { status: 200 })), 150)));
 queueRun.run('q-race', hookR.id, 'enquiry.created:q-race', madeUp('enquiry.created:q-race'), minutesAgo(1), minutesAgo(1));
 const before = sent(hookUrl2).length;
-await Promise.all([tick(), tick()]);
+await Promise.all([tick(undefined, 2 * TICK_LIMIT), tick(undefined, 2 * TICK_LIMIT)]);
 assert.equal(sent(hookUrl2).length - before, 1, 'one delivery for two overlapping ticks');
 answers.delete(hookUrl2);
 

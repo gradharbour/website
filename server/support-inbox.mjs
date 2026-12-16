@@ -1,7 +1,8 @@
 // Mail sent to support@gradharbour.com, read into Operations (docs/OPERATIONS.md). Cloudflare Email Routing hands each
 // message to the worker's email() handler. A sender who is a customer (sign-in email or connected job mailbox) and whose
 // mail passes DMARC lands in that customer's support thread; anyone else becomes a public enquiry (source 'email').
-// Bodies and addresses are never logged. No npm package: a small parser below.
+// Bodies and addresses are never logged. No npm package: a small parser below. A proven sender gets a short receipt
+// (supportReceipt, support-drafts.mjs).
 const INBOUND_ADDRESS = 'support@gradharbour.com';
 const INBOUND_DOMAIN = 'gradharbour.com';
 const INBOUND_MAX_RAW = 1024 * 1024;
@@ -208,7 +209,8 @@ async function supportInbound(message, env) {
   if (applydeskLooksLikeCode(text)) { row.body = null; row.subject = null; row.attachments = 0; await batch(env.DB, [store('rejected')]); return; }
   if (loop) { await batch(env.DB, [store('accepted')]); return; }
   // A sender who matches more than one customer (one's sign-in email, another's job mailbox) is never matched.
-  const matches = inboundProven(parsed.headers, from)
+  const proven = inboundProven(parsed.headers, from);
+  const matches = proven
     ? await all(stmt(env.DB, `SELECT id FROM candidates WHERE email = ? COLLATE NOCASE
         UNION SELECT candidate_id FROM job_mailboxes WHERE address = ? COLLATE NOCASE AND disconnected_at IS NULL`, from, from))
     : [];
@@ -217,13 +219,13 @@ async function supportInbound(message, env) {
   const guardArgs = messageId ? [messageId] : [];
   const id = crypto.randomUUID();
   const links = customer ? [customer.id, id, null] : [null, null, id];
+  const displayName = inboundWords(String(parsed.headers.first('from') || '').slice(0, 1000)).replace(/<[^>]*>/g, '').replace(/"/g, '').trim().slice(0, 120) || null;
   const insert = customer
     ? stmt(env.DB, `INSERT INTO support_messages (id, candidate_id, message, created_at, reply, replied_at) SELECT ?, ?, ?, ?, NULL, NULL WHERE 1 = 1 ${guard}`,
       id, customer.id, text.slice(0, INBOUND_MAX_THREAD) || '(empty email)', at, ...guardArgs)
     : stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name, spam_status, spam_reasons, source, source_detail)
       SELECT ?, ?, ?, ?, ?, 'clean', NULL, 'email', 'support@ mail' WHERE 1 = 1 ${guard}`,
-    id, from, text.slice(0, INBOUND_MAX_THREAD) || '(empty email)', at,
-    inboundWords(String(parsed.headers.first('from') || '').slice(0, 1000)).replace(/<[^>]*>/g, '').replace(/"/g, '').trim().slice(0, 120) || null, ...guardArgs);
+    id, from, text.slice(0, INBOUND_MAX_THREAD) || '(empty email)', at, displayName, ...guardArgs);
   const saved = await batch(env.DB, [insert, store('accepted', links)]);
   if (!(saved[0].meta?.changes > 0)) return;
   // The team alert only follows a thread or enquiry that was really saved.
@@ -231,6 +233,8 @@ async function supportInbound(message, env) {
     const alert = customer ? await crmSupportAlertJob(env, id, at) : await crmAlertJob(env, 'email', id, at, 'clean');
     if (alert) await run(alert);
   } catch (error) { console.error('Support mail alert failed:', error?.name || 'Error'); }
+  // The "we received your message" email to a proven sender (support-drafts.mjs, audit item 92). It never throws.
+  await supportReceipt(env, { from, name: displayName, proven, candidateId: customer?.id || null, threadId: customer ? id : null, enquiryId: customer ? null : id, at });
   const owner = ownerEmails(env)[0];
   if (!owner) return;
   try { await message.forward(owner); } catch (error) { console.error('Support mail forward failed:', error?.name || 'Error'); }

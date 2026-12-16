@@ -11,10 +11,15 @@
 //                              call email. The fit check result, call confirmations and reminders, the set-up reminder and
 //                              the referral ask are not made here: other emails already cover them, or they wait for a
 //                              founder decision (docs/FUNNEL.md).
+//   Support answer (support-drafts.mjs, item 92)  an AI draft answer to mail sent to support@, written only from the
+//                              published knowledge library, while an owner has it on and ANTHROPIC_API_KEY is set. Its note
+//                              says it is an AI draft. Sending one to a customer also adds it to their support thread.
+//   Automation (automations.mjs, item 93)  a rule's "Customer email draft" action: a published library email template
+//                              filled for the customer of the event. An automation never sends a customer email itself.
 // Routes:
 //   GET  /api/staff/mail-drafts                        -> { drafts, recent, funnel, senderReady }   (team: 'ops')
 //   POST /api/staff/mail-drafts/:id {action, subject?, body?}   action 'send' or 'discard'          (team: 'ops')
-//   PUT  /api/staff/mail-drafts/settings {funnel}                                                  (owners: 'settings')
+//   PUT  /api/staff/mail-drafts/settings {funnel?, supportAi?}                                     (owners: 'settings')
 //   GET  /api/unsubscribe?lead=&t=      public: one fit check lead stops tips and offers (t is signed, crmSign)
 
 const MAIL_DRAFT_DAYS = 2;
@@ -22,9 +27,9 @@ const MAIL_DRAFT_KEEP_DAYS = 90;
 const MAIL_DRAFT_LIMIT = 10;
 const MAIL_DRAFT_SWITCH = 'mail-drafts:funnel';
 const MAIL_DRAFT_COLUMNS = `d.id, d.kind, d.marketing, d.candidate_id AS candidateId, d.lead_id AS leadId, d.to_email AS toEmail, d.subject, d.body,
-  d.state, d.created_at AS createdAt, d.decided_by AS decidedBy, d.decided_at AS decidedAt, d.sent_at AS sentAt, d.last_error AS lastError`;
+  d.state, d.created_at AS createdAt, d.decided_by AS decidedBy, d.decided_at AS decidedAt, d.sent_at AS sentAt, d.last_error AS lastError, d.note`;
 const MAIL_DRAFT_LABELS = { 'application-sent': 'Application sent', 'employer-update': 'Employer update', 'ending-soon': 'Service ends soon',
-  funnel: 'Fit check and intro call' };
+  funnel: 'Fit check and intro call', 'support-answer': 'Support answer (AI draft)', automation: 'Automation' };
 // The funnel emails a draft is made for, and how long after its event (hours; the template's own delayHours).
 const MAIL_FUNNEL_FIT = ['fit-nurture-2-week', 'fit-nurture-3-timeline', 'fit-nurture-4-last'];
 const MAIL_FUNNEL_CALL = ['post-call-1-recap', 'post-call-2-questions', 'post-call-3-close'];
@@ -39,10 +44,10 @@ async function mailFunnelOn(db) {
 }
 
 // One draft row. INSERT OR IGNORE on source_key: the same event never makes a second draft.
-function mailDraftInsert(db, at, { sourceKey, kind, marketing = 0, candidateId = null, leadId = null, to, subject, body }) {
-  return stmt(db, `INSERT OR IGNORE INTO mail_drafts (id, source_key, kind, marketing, candidate_id, lead_id, to_email, subject, body, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, crypto.randomUUID(), sourceKey, kind, marketing, candidateId, leadId, to,
-  String(subject).slice(0, 180), String(body).slice(0, 12000), at);
+function mailDraftInsert(db, at, { sourceKey, kind, marketing = 0, candidateId = null, leadId = null, to, subject, body, note = null }) {
+  return stmt(db, `INSERT OR IGNORE INTO mail_drafts (id, source_key, kind, marketing, candidate_id, lead_id, to_email, subject, body, created_at, note)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, crypto.randomUUID(), sourceKey, kind, marketing, candidateId, leadId, to,
+  String(subject).slice(0, 180), String(body).slice(0, 12000), at, note ? String(note).slice(0, 300) : null);
 }
 
 // The ending-soon email: the end date, a renewal offer and, for Application Support, the refund window of /refunds.
@@ -178,7 +183,8 @@ async function mailDraftsList(env) {
     all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS} FROM mail_drafts d WHERE d.state IN ('draft', 'sending', 'failed') ORDER BY d.created_at DESC LIMIT 100`)),
     all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS} FROM mail_drafts d WHERE d.state IN ('sent', 'discarded') ORDER BY COALESCE(d.sent_at, d.decided_at) DESC LIMIT 20`)),
   ]);
-  return json({ drafts: open.map(mailDraftOut), recent: recent.map(mailDraftOut), funnel: await mailFunnelOn(db), senderReady: Boolean(serviceMailSender(env)) });
+  return json({ drafts: open.map(mailDraftOut), recent: recent.map(mailDraftOut), funnel: await mailFunnelOn(db), supportAi: await supportAiOn(db),
+    aiReady: waAiReady(env), senderReady: Boolean(serviceMailSender(env)) });
 }
 
 // Send or discard one draft. A send claims the draft first (state 'sending'), so two clicks send one email. The team
@@ -218,7 +224,8 @@ async function mailDraftDecide(request, env, user, id) {
   }
   const sentAt = now();
   await batch(db, [stmt(db, "UPDATE mail_drafts SET state = 'sent', sent_at = ?, last_error = NULL WHERE id = ?", sentAt, id),
-    trackActivity(db, 'staff', user, 'Email draft approved and sent: ' + row.kind, id, sentAt, { candidateId: row.candidate_id })]);
+    trackActivity(db, 'staff', user, 'Email draft approved and sent: ' + row.kind, id, sentAt, { candidateId: row.candidate_id }),
+    ...supportAnswerThread(db, row, body, user, sentAt)]);
   return json({ state: 'sent', sentAt });
 }
 
@@ -226,16 +233,19 @@ async function mailDraftsRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
   if (pathname === '/api/staff/mail-drafts/settings') {
-    if (method === 'GET') return json({ funnel: await mailFunnelOn(env.DB) });
+    if (method === 'GET') return json({ funnel: await mailFunnelOn(env.DB), supportAi: await supportAiOn(env.DB), aiReady: waAiReady(env) });
     if (method !== 'PUT') fail(405, 'Use GET or PUT for the email draft settings.');
     const data = await readJson(request, 256);
-    if (typeof data.funnel !== 'boolean') fail(422, 'Choose on or off for the funnel email drafts.');
+    const switches = [['funnel', MAIL_DRAFT_SWITCH, 'Funnel email drafts'], ['supportAi', SUPPORT_AI_SWITCH, 'AI draft answers to support@ mail']]
+      .filter(([name]) => data[name] !== undefined);
+    if (!switches.length || (data.funnel !== undefined && typeof data.funnel !== 'boolean')) fail(422, 'Choose on or off for the funnel email drafts.');
+    if (data.supportAi !== undefined && typeof data.supportAi !== 'boolean') fail(422, 'Choose on or off for the AI draft answers.');
     const at = now();
-    await batch(env.DB, [
-      stmt(env.DB, 'INSERT INTO service_control (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', MAIL_DRAFT_SWITCH, data.funnel ? 'on' : 'off'),
-      trackActivity(env.DB, 'staff', user, 'Funnel email drafts turned ' + (data.funnel ? 'on' : 'off'), MAIL_DRAFT_SWITCH, at),
-    ]);
-    return json({ funnel: data.funnel });
+    await batch(env.DB, switches.flatMap(([name, key, label]) => [
+      stmt(env.DB, 'INSERT INTO service_control (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, data[name] ? 'on' : 'off'),
+      trackActivity(env.DB, 'staff', user, label + ' turned ' + (data[name] ? 'on' : 'off'), key, at),
+    ]));
+    return json({ funnel: await mailFunnelOn(env.DB), supportAi: await supportAiOn(env.DB) });
   }
   if (pathname === '/api/staff/mail-drafts') {
     if (method !== 'GET') fail(405, 'Use GET for the email drafts.');

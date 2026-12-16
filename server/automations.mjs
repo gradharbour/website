@@ -1,7 +1,9 @@
 // Built-in automations (Operations > Workflow canvas; docs/superpowers/specs/2026-12-10-workflow-canvas-design.md, 5.2-5.7).
-// A rule listens for one event at one step and runs one action: a staff task, an email to the team or a signed webhook.
-// Owners make and change rules; admins see them and run tests. No action may reach a customer, and events carry ids and
-// plain categories only (never names, emails, messages or CV text).
+// A rule listens for one event at one step and runs one action: a staff task, an email to the team, a signed webhook or a
+// customer email draft. Owners make and change rules; admins see them and run tests. No action may reach a customer on its
+// own: the customer email draft action only makes a draft from a published library email template, which waits in
+// Operations > Messages > Emails to approve until a team member sends it (company audit item 93). Events carry ids and
+// plain categories only (never names, emails, messages or CV text). Owners can also switch on ready-made starter rules.
 
 // Every event a rule can start from: its step on the canvas and the fields a filter may compare. step.stuck fits every
 // step (step '*') and matches only its own step, so it has no filter.
@@ -21,9 +23,27 @@ const AUTOMATION_EVENTS = Object.freeze({
   'applydesk.needs_person': { step: 'applications', fields: ['reason'], label: 'Apply Desk needs a person' },
   'mail.failed': { step: 'mail', fields: [], label: 'Email failed for good' },
   'knowledge.published': { step: 'knowledge', fields: [], label: 'Library entry published' },
+  // Day 21 of a customer's deletion request (RETENTION.deletionTaskDays, retention.mjs); GDPR gives one month.
+  'deletion.due': { step: 'sign-ups', fields: [], label: 'Deletion request waiting 21 days' },
   'step.stuck': { step: '*', fields: [], label: 'Step turned red' },
 });
+// Stored actions (the CHECK of automation_rules.action). A customer email draft is stored as an 'email' rule whose config has
+// audience 'customer'; the API and the page call it 'customer-email'.
 const AUTOMATION_ACTIONS = ['task', 'email', 'webhook'];
+// step.stuck on this step value fires for every step that turns red.
+const AUTOMATION_ALL_STEPS = 'all-steps';
+// The events a customer email draft may follow: each one is about one customer (the run keeps their id).
+const AUTOMATION_CUSTOMER_EVENTS = ['signup.created', 'service.granted', 'resume.created', 'match.approved', 'application.sent', 'reply.received', 'support.created'];
+// Ready-made rules an owner switches on in one press (Operations > Workflow > Starter automations). Each starts in test mode
+// like every new rule; their emails and tasks go to the first owner either way.
+const AUTOMATION_STARTERS = Object.freeze([
+  { key: 'red-step-email', name: 'Any step turns red: email the owner', step: AUTOMATION_ALL_STEPS, event: 'step.stuck', action: 'email',
+    config: { subject: 'A workflow step turned red: {step}', text: 'The step "{step}" turned red on the Workflow map: something has waited too long or failed. Open the map to see what is waiting.' } },
+  { key: 'deletion-email', name: 'Deletion request near its deadline: email the owner', step: 'sign-ups', event: 'deletion.due', action: 'email',
+    config: { subject: 'A deletion request has waited 21 days', text: 'A customer asked us to delete their account 21 days ago. GDPR gives one month. Finish it in Operations > Application service > Deletion requests.' } },
+  { key: 'mail-failed-task', name: 'An email failed for good: task for the owner', step: 'mail', event: 'mail.failed', action: 'task',
+    config: { title: 'An email failed for good ({id})', dueDays: 0 } },
+]);
 const AUTOMATION_RULE_ID = /^r[0-9a-f]{20}$/;
 const AUTOMATION_STALE = 'Someone else changed this automation. Reload to see it.';
 const AUTOMATION_WEBHOOK_BAD = 'Webhook: use an https address on a public host.';
@@ -35,6 +55,7 @@ function automationId() {
 }
 
 function automationStepLabel(id) {
+  if (id === AUTOMATION_ALL_STEPS) return 'Any step';
   return WORKFLOW_STEPS.find(([step]) => step === id)?.[1] || id;
 }
 
@@ -73,14 +94,14 @@ async function automationRuleInput(env, input) {
   const spec = AUTOMATION_EVENTS[event];
   const step = typeof input.step === 'string' ? input.step : '';
   if (spec.step === '*') {
-    if (!WORKFLOW_STEPS.some(([id]) => id === step)) fail(422, 'Choose a step.');
+    if (step !== AUTOMATION_ALL_STEPS && !WORKFLOW_STEPS.some(([id]) => id === step)) fail(422, 'Choose a step.');
   } else if (step !== spec.step) fail(422, `This event belongs to ${automationStepLabel(spec.step)}.`);
   const hasFilter = input.filterField != null && input.filterField !== '' || input.filterValue != null && input.filterValue !== '';
   const filterField = hasFilter ? input.filterField : null;
   const filterValue = hasFilter ? automationText(input.filterValue, 1, 80) : null;
   if (hasFilter && (!spec.fields.includes(filterField) || !filterValue)) fail(422, 'Filter: choose a field this event has.');
-  const action = AUTOMATION_ACTIONS.includes(input.action) ? input.action : null;
-  if (!action) fail(422, 'Choose an action: task, email or webhook.');
+  const action = AUTOMATION_ACTIONS.includes(input.action) || input.action === 'customer-email' ? input.action : null;
+  if (!action) fail(422, 'Choose an action: task, email, webhook or customer email draft.');
   const config = input.config && typeof input.config === 'object' && !Array.isArray(input.config) ? input.config : {};
   let clean;
   if (action === 'task') {
@@ -94,6 +115,11 @@ async function automationRuleInput(env, input) {
     const dueDays = config.dueDays == null ? 1 : config.dueDays;
     if (!Number.isInteger(dueDays) || dueDays < 0 || dueDays > 30) fail(422, 'Task: due in 0 to 30 days.');
     clean = { title, assignee, dueDays };
+  } else if (action === 'customer-email') {
+    if (!AUTOMATION_CUSTOMER_EVENTS.includes(event)) fail(422, 'Customer email: choose an event about one customer.');
+    const template = typeof config.template === 'string' ? config.template.slice(0, 80) : '';
+    if (!(await automationTemplates(env)).some((item) => item.id === template)) fail(422, 'Customer email: choose a published email template from the library.');
+    return { name, step, event, filterField, filterValue, action: 'email', config: { audience: 'customer', template } };
   } else if (action === 'email') {
     const team = new Set((await crmTeam(env)).map((person) => person.email));
     const to = Array.isArray(config.to) ? [...new Set(config.to.map(cleanEmail))] : [];
@@ -110,12 +136,21 @@ async function automationRuleInput(env, input) {
   return { name, step, event, filterField, filterValue, action, config: clean };
 }
 
+// The published library email templates a customer email draft may use: [{ id, title }].
+async function automationTemplates(env) {
+  const rows = await all(stmt(env.DB, "SELECT id, published FROM kb_entries WHERE state = 'published' AND published IS NOT NULL ORDER BY sort, id"));
+  return rows.map((row) => ({ id: row.id, entry: kbParse(row.published, {}) }))
+    .filter(({ entry }) => entry.kind === 'template' && entry.channel === 'email' && !(entry.surfaces || []).includes('bot-system'))
+    .map(({ id, entry }) => ({ id, title: String(entry.title || id) }));
+}
+
 function automationRuleOut(row) {
   let lastRun = null;
   try { lastRun = row.last_run ? JSON.parse(row.last_run) : null; } catch { lastRun = null; }
+  const config = JSON.parse(row.config);
   return {
     id: row.id, name: row.name, step: row.step, event: row.event, filterField: row.filter_field, filterValue: row.filter_value,
-    action: row.action, config: JSON.parse(row.config), enabled: row.enabled === 1, test: row.test === 1, version: row.version,
+    action: row.action === 'email' && config.audience === 'customer' ? 'customer-email' : row.action, config, enabled: row.enabled === 1, test: row.test === 1, version: row.version,
     createdBy: row.created_by, createdAt: row.created_at, updatedBy: row.updated_by, updatedAt: row.updated_at, lastRun,
   };
 }
@@ -274,6 +309,12 @@ const AUTOMATION_SOURCES = {
     WHERE done_at >= ?1 AND error IS NOT NULL ORDER BY done_at, id LIMIT 100`],
   'knowledge.published': [['kb_versions'], `SELECT entry_id || ':' || version AS id, at AS ts, NULL AS candidate FROM kb_versions
     WHERE action = 'publish' AND at >= ?1 ORDER BY at, entry_id LIMIT 100`],
+  // Day 21 of a deletion request (21 = RETENTION.deletionTaskDays; RETENTION is defined later in the bundle, so the number is
+  // written here and check-automation-starters.mjs checks they agree). Only days that have come: the cursor never runs ahead.
+  'deletion.due': [['service_deletion_requests'], `SELECT candidate_id || '@' || requested_at AS id, strftime('%Y-%m-%dT%H:%M:%fZ', requested_at, '+21 days') AS ts,
+      candidate_id AS candidate FROM service_deletion_requests
+    WHERE strftime('%Y-%m-%dT%H:%M:%fZ', requested_at, '+21 days') >= ?1 AND strftime('%Y-%m-%dT%H:%M:%fZ', requested_at, '+21 days') <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    ORDER BY ts, candidate_id LIMIT 100`],
   // The job scraper keeps only its latest run, in service_control last_run.
   'scrape.finished': [['service_control'], "SELECT value FROM service_control WHERE key = 'last_run'"],
 };
@@ -322,7 +363,8 @@ async function automationStuck(env, at, writes) {
   return events;
 }
 
-const automationMatches = (rule, event) => rule.event === event.type && rule.step === event.step
+const automationMatches = (rule, event) => rule.event === event.type
+  && (rule.step === event.step || (rule.step === AUTOMATION_ALL_STEPS && AUTOMATION_EVENTS[rule.event]?.step === '*'))
   && (!rule.filterField || String(event.data[rule.filterField] ?? '') === rule.filterValue);
 
 // A run made with a lease (Run test) is claimed at once, so its first attempt is already counted.
@@ -421,6 +463,41 @@ async function automationEmail(env, rule, event) {
   return response.ok ? { ok: true, note: 'Email sent to ' + to.length + (to.length === 1 ? ' person' : ' people') } : { ok: false, note: 'Resend answered ' + response.status };
 }
 
+// A customer email draft: the rule's published library email template, filled for the customer of the event, saved in
+// Operations > Messages > Emails to approve (mail_drafts, kind 'automation'). It never sends anything. In test mode the draft
+// is addressed to the first owner, so even a sent test reaches only the owner. A template with a placeholder that has no
+// value, or wording the email rules refuse, makes no draft.
+async function automationCustomerDraft(env, rule, event, candidateId) {
+  const row = await stmt(env.DB, "SELECT published FROM kb_entries WHERE id = ? AND state = 'published'", rule.config.template).first();
+  const entry = kbParse(row?.published, null);
+  if (!entry || entry.kind !== 'template' || entry.channel !== 'email') return { ok: false, final: true, note: 'The email template is not published' };
+  let person;
+  if (event.test) {
+    const owner = ownerEmails(env)[0];
+    if (!owner) return { ok: false, final: true, note: 'A test needs an owner email (GRADHARBOUR_OWNER_EMAIL).' };
+    person = { email: owner, name: '' };
+  } else {
+    if (!candidateId) return { ok: false, final: true, note: 'This event has no customer' };
+    person = await stmt(env.DB, `SELECT c.email, p.name, EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id) AS leaving
+      FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?`, candidateId).first();
+    if (!person?.email) return { ok: false, final: true, note: 'The customer was not found' };
+    if (person.leaving) return { ok: false, final: true, note: 'The customer asked for their account to be deleted' };
+  }
+  const text = String(entry.subject || '') + '\n' + String(entry.answer || '');
+  const live = /\{(?!(?:first_name|name|email)\})[a-z_]+\}/.test(text) ? (await knowledgeLive(env)).values : {};
+  const values = { ...live, first_name: supportFirstName(person.name) || 'there', name: String(person.name || '').trim().slice(0, 100) || 'there', email: person.email };
+  const subject = knowledgeFill(entry.subject, values);
+  const body = knowledgeFill(entry.answer, values);
+  if (!subject?.trim() || !body?.trim()) return { ok: false, final: true, note: 'The template has a placeholder with no value' };
+  const problems = copyProblems(subject + '\n' + body, 'email');
+  if (problems.length) return { ok: false, final: true, note: ('The template breaks the email rules: ' + problems.join(' ')).slice(0, 300) };
+  const [saved] = await batch(env.DB, [mailDraftInsert(env.DB, now(), { sourceKey: 'auto:' + rule.id + ':' + event.id, kind: 'automation',
+    candidateId: event.test ? null : candidateId, to: person.email, subject: (event.test ? '[Test] ' : '') + subject, body,
+    note: 'Made by the automation "' + rule.name + '" from the library template "' + String(entry.title || rule.config.template) + '"'
+      + (event.test ? ', in test mode, so it is addressed to the owner.' : '.') })]);
+  return { ok: true, note: saved?.meta?.changes > 0 ? 'Draft made in Emails to approve' + (event.test ? ' (to the owner, test mode)' : '') : 'The draft was already made' };
+}
+
 const automationHex = (buffer) => [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
 // A webhook gets the event (ids only) signed with AUTOMATION_SIGNING_SECRET, follows no redirect and waits 10 seconds.
@@ -448,6 +525,7 @@ async function automationWebhook(env, rule, event, deliveryId) {
 // at once. A test run gets one attempt. Counting the attempt at the claim means a tick that stops after the action but
 // before this write repeats the action at most until the fifth attempt, never forever.
 async function automationRunOne(env, run, row, at, meter = { used: 0 }) {
+  // (A customer email draft fetches nothing: its database calls are on the meter already.)
   let event = null;
   try { event = JSON.parse(run.event_json); } catch { event = null; }
   const trial = String(run.event_id).startsWith('test:');
@@ -458,10 +536,11 @@ async function automationRunOne(env, run, row, at, meter = { used: 0 }) {
   const rule = row ? automationRuleOut(row) : null;
   const sent = event && rule ? { ...event, test: event.test === true || rule.test } : event;
   if (!result) {
-    if (rule.action !== 'task') meter.used += 1;
+    if (rule.action === 'email' || rule.action === 'webhook') meter.used += 1;
     try {
       result = rule.action === 'task' ? await automationTask(env, rule, sent, at)
-        : rule.action === 'email' ? await automationEmail(env, rule, sent) : await automationWebhook(env, rule, sent, run.id);
+        : rule.action === 'customer-email' ? await automationCustomerDraft(env, rule, sent, run.candidate_id)
+          : rule.action === 'email' ? await automationEmail(env, rule, sent) : await automationWebhook(env, rule, sent, run.id);
     } catch (error) {
       result = { ok: false, note: 'The action stopped: ' + String(error?.name || 'Error').slice(0, 60) };
     }
@@ -490,7 +569,16 @@ async function automationRunDue(env, at, meter = { used: 0 }) {
   if (!claimed.length) return 0;
   const rules = new Map((await all(stmt(env.DB, 'SELECT * FROM automation_rules WHERE id IN (SELECT value FROM json_each(?1))',
     JSON.stringify([...new Set(claimed.map((run) => run.rule_id))])))).map((row) => [row.id, row]));
-  for (const run of claimed) await automationRunOne(env, run, rules.get(run.rule_id) || null, claimAt, meter);
+  for (const run of claimed) {
+    const row = rules.get(run.rule_id) || null;
+    // A customer email draft takes up to 9 calls (the library's live values among them), more than a run's budget: one that
+    // no longer fits gives its claim back (its attempt uncounted) and runs on the next tick.
+    if (row?.action === 'email' && kbParse(row.config, {}).audience === 'customer' && AUTOMATION_TICK_CALLS - meter.used < 10) {
+      await stmt(env.DB, 'UPDATE automation_runs SET lease_until = NULL, attempts = attempts - 1 WHERE id = ? AND attempts > 0', run.id).run();
+      continue;
+    }
+    await automationRunOne(env, run, row, claimAt, meter);
+  }
   return claimed.length;
 }
 
@@ -539,12 +627,18 @@ async function automationTick(env) {
   else { try { await customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 2) / 4)) }); } catch (error) { console.error('Customer email step failed:', error?.name || 'Error'); } }
   if (left() < 12) console.error('Email drafts step skipped: no room left in this tick (' + meter.used + ' calls used)');
   else { try { await mailDraftsTick(meter.env, at); } catch (error) { console.error('Email drafts step failed:', error?.name || 'Error'); } }
+  // AI draft answers to support@ mail (support-drafts.mjs): one mail a tick, up to 10 calls with its model fetch. Without the
+  // model key it makes no call; with the key but the owner's switch off, one.
+  if (left() >= 10) { try { await supportDraftsTick(meter.env, at, { meter }); } catch (error) { console.error('Support AI drafts step failed:', error?.name || 'Error'); } }
   const day = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <> excluded.value`,
   at.slice(0, 10), at).run();
   if (day?.meta?.changes > 0) {
     await stmt(env.DB, "DELETE FROM automation_runs WHERE status <> 'queued' AND COALESCE(done_at, created_at) < ?",
       automationLater(at, -AUTOMATION_KEEP_DAYS * 86400000)).run();
+    // The "asked about once" marks of AI support drafts (support-drafts.mjs) are needed only while a mail is new.
+    await stmt(env.DB, "DELETE FROM automation_state WHERE key LIKE 'support-ai:%' AND updated_at < ?",
+      automationLater(at, -SUPPORT_AI_KEEP_DAYS * 86400000)).run();
   }
 }
 
@@ -569,6 +663,32 @@ async function automationTest(env, user, id) {
   return json({ run: automationRunOut(await stmt(env.DB, 'SELECT * FROM automation_runs WHERE id = ?', runId).first()) });
 }
 
+// Switch on one starter rule: made like any new rule (checked by automationRuleInput, test mode on) and on at once, with
+// its email or task for the first owner. A starter already added (a rule with its name) is not made twice.
+async function automationStarter(request, env, user) {
+  const { key } = await readJson(request, 256);
+  const starter = AUTOMATION_STARTERS.find((item) => item.key === key);
+  if (!starter) fail(404, 'This starter automation was not found.');
+  if (await stmt(env.DB, 'SELECT 1 AS found FROM automation_rules WHERE name = ?', starter.name).first()) fail(409, 'This starter automation is already added.');
+  const owner = ownerEmails(env)[0];
+  if (!owner) fail(409, 'Set an owner email (GRADHARBOUR_OWNER_EMAIL) first: starter automations email the owner.');
+  const config = starter.action === 'task' ? { ...starter.config, assignee: owner } : { ...starter.config, to: [owner] };
+  const rule = await automationRuleInput(env, { name: starter.name, step: starter.step, event: starter.event, action: starter.action, config });
+  const id = automationId();
+  const at = now();
+  await batch(env.DB, [
+    stmt(env.DB, `INSERT INTO automation_rules (id, name, step, event, filter_field, filter_value, action, config, enabled, test, version,
+        created_by, created_at, updated_by, updated_at) SELECT ?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6, 1, 1, 1, ?7, ?8, ?7, ?8
+      WHERE NOT EXISTS (SELECT 1 FROM automation_rules WHERE name = ?2)`,
+    id, rule.name, rule.step, rule.event, rule.action, JSON.stringify(rule.config), user.email, at),
+    auditStaff(env.DB, user, 'Starter automation switched on: ' + starter.key, id, at, true),
+    automationCursorStart(env.DB, rule.event, id, 1, at),
+  ]);
+  const made = await automationRule(env, id);
+  if (!made) fail(409, 'This starter automation is already added.');
+  return json({ rule: made }, 201);
+}
+
 async function automationsRoute(request, env, user, url) {
   const { pathname } = url;
   const method = request.method;
@@ -576,12 +696,21 @@ async function automationsRoute(request, env, user, url) {
   if (pathname === '/api/staff/automations') {
     if (method === 'GET') {
       const rows = await all(stmt(env.DB, `${AUTOMATION_RULE_SQL} ORDER BY r.created_at, r.id`));
-      // team: who a task or email may go to (the same list the server checks on save).
-      return json({ rules: rows.map(automationRuleOut), events: AUTOMATION_EVENTS, steps: WORKFLOW_STEPS.map(([id]) => id),
-        team: (await crmTeam(env)).map((person) => person.email) });
+      const rules = rows.map(automationRuleOut);
+      // team: who a task or email may go to (the same list the server checks on save). templates: what a customer email draft
+      // may use. starters: the ready-made rules, and whether one with that name is already there.
+      return json({ rules, events: AUTOMATION_EVENTS, steps: WORKFLOW_STEPS.map(([id]) => id),
+        team: (await crmTeam(env)).map((person) => person.email), templates: await automationTemplates(env),
+        customerEvents: AUTOMATION_CUSTOMER_EVENTS, allSteps: AUTOMATION_ALL_STEPS,
+        starters: AUTOMATION_STARTERS.map(({ key, name, step, event, action }) => ({ key, name, step, event, action,
+          added: rules.some((rule) => rule.name === name) })) });
     }
     if (method === 'POST') return automationCreate(request, env, user);
     fail(405, 'Use GET or POST for automations.');
+  }
+  if (pathname === '/api/staff/automations/starters') {
+    if (method === 'POST') return automationStarter(request, env, user);
+    fail(405, 'Use POST to switch on a starter automation.');
   }
   const match = pathname.match(/^\/api\/staff\/automations\/([^/]+)(?:\/(runs|test))?$/);
   if (!match) return null;
