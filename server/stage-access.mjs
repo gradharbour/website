@@ -1,6 +1,6 @@
 const STAGE_COOKIE = '__Host-gh_stage';
 const STAGE_SERVICES = new Set([
-  '/api/background/application-service', '/api/background/health',
+  '/api/background/application-service', '/api/background/health', '/api/health',
   '/api/booking-mail/pilot-claim', '/api/booking-mail/pilot-sent',
 ]);
 

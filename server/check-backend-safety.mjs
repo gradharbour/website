@@ -1,0 +1,310 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../dist/server/index.js';
+
+// Backend safety (audit section 7, items 82-85 and 88): sign-in fails closed, deleting a customer removes everything held
+// about them, the data export includes it, retention limits run every day, deletion requests get reminders, error logs
+// carry a request id and route without personal data, and agent keys expire. Synthetic people only.
+const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const files = new Map();
+const BUCKET = { put(key, bytes) { files.set(key, bytes); }, get(key) { return files.has(key) ? { body: files.get(key) } : null; },
+  delete(key) { files.delete(key); } };
+const origin = 'https://gradharbour.example';
+const base = { DB, BUCKET, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32) };
+const env = { ...base, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers' };
+const owner = { 'oai-authenticated-user-id': 'safety-owner', 'oai-authenticated-user-email': 'owner@example.com' };
+const rows = (query, ...args) => sql.prepare(query).all(...args);
+const count = (query, ...args) => rows(query, ...args)[0].n;
+
+async function request(path, { method = 'GET', headers = {}, data, useEnv = env } = {}) {
+  const init = { method, headers: { origin, 'cf-connecting-ip': '203.0.113.7', ...headers } };
+  if (data !== undefined) { init.body = JSON.stringify(data); init.headers['content-type'] = 'application/json'; }
+  return worker.fetch(new Request(origin + path, init), useEnv);
+}
+async function call(path, options = {}, status = 200) {
+  const response = await request(path, options);
+  const text = await response.text();
+  assert.equal(response.status, status, path + ' ' + text);
+  return text ? JSON.parse(text) : null;
+}
+
+// ---------- Item 82: header sign-in only when GRADHARBOUR_ACCOUNT_SIGN_IN is exactly 'headers' ----------
+// Without the setting (or with any other value) the oai-authenticated-* headers are ignored: nobody, owner included, is
+// signed in through them, so removing the setting by mistake can not open the site to forged headers.
+for (const setting of [undefined, '', 'google ', 'Headers', 'platform']) {
+  const open = { ...base, ...(setting === undefined ? {} : { GRADHARBOUR_ACCOUNT_SIGN_IN: setting }) };
+  const session = await request('/api/session', { headers: owner, useEnv: open });
+  assert.equal(session.status, 200);
+  assert.equal((await session.json()).user, null, 'forged owner headers sign nobody in when the setting is ' + JSON.stringify(setting));
+  assert.equal((await request('/api/staff/launch', { headers: owner, useEnv: open })).status, 401, 'no staff access through headers: ' + JSON.stringify(setting));
+  assert.equal((await request('/api/profile', { headers: owner, useEnv: open })).status, 401, 'no customer access through headers: ' + JSON.stringify(setting));
+}
+// Google mode ignores the headers too.
+assert.equal((await (await request('/api/session', { headers: owner, useEnv: { ...base, GRADHARBOUR_ACCOUNT_SIGN_IN: 'google',
+  GRADHARBOUR_ACCOUNT_ORIGIN: origin } })).json()).user, null, 'Google mode never reads the headers');
+// The explicit test mode still works, so local development and the checks keep their sign-in.
+const signedIn = (await call('/api/session', { headers: owner })).user;
+assert.equal(signedIn.email, 'owner@example.com');
+assert.equal(signedIn.isOwner, true);
+assert.equal((await request('/api/staff/launch', { headers: owner })).status, 200);
+console.log('PASS 82: header sign-in fails closed');
+
+// ---------- Item 83: deleting a customer removes everything held about them; the export includes it ----------
+const stamp = new Date().toISOString();
+const ins = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`)
+  .run(...Object.values(row));
+const people = {
+  gone: { id: 'safety-gone', email: 'niamh.gone@example.com', name: 'Niamh Gone', phone: '+353 87 555 0101', wa: '353875550101' },
+  kept: { id: 'safety-kept', email: 'cian.kept@example.com', name: 'Cian Kept', phone: '087 555 0202', wa: '353875550202' },
+};
+const who = (person) => ({ 'oai-authenticated-user-id': person.id, 'oai-authenticated-user-email': person.email });
+for (const person of Object.values(people)) {
+  const p = person.id;
+  await call('/api/account', { method: 'POST', headers: who(person) });
+  ins('candidate_profiles', { candidate_id: p, name: person.name, location: 'Dublin', education_level: 'Masters', target_roles: 'Analyst', skills: 'SQL',
+    employment_preferences: 'Full time', updated_at: stamp });
+  ins('matches', { id: p + '-m', candidate_id: p, company: 'Example Ltd', role: 'Analyst', location: 'Dublin', url: 'https://jobs.example.com/' + p, notes: '', created_at: stamp });
+  ins('delegated_work', { id: p + '-w', candidate_id: p, vacancy_key: p + '-v', vacancy_json: '{"company":"Example Ltd","role":"Analyst"}', state: 'matched', reason: '',
+    permission_revision: 1, next_at: stamp });
+  ins('recruiter_message_claims', { candidate_id: p, message_id: p + '-msg', work_id: p + '-w' });
+  ins('vacancy_send_claims', { candidate_id: p, identity_key: p + '-id', work_id: p + '-w' });
+  ins('customer_setups', { id: p + '-s', candidate_id: p, revision: 1, action: 'account', channel: 'email', note: 'Set up on request', staff_email: 'owner@example.com', created_at: stamp });
+  ins('applydesk_queue', { match_id: p + '-m', candidate_id: p, state: 'needs-person', reason: 'captcha', note: 'Staff-only note', state_at: stamp, updated_at: stamp });
+  ins('applydesk_autopilot', { candidate_id: p, running: 0, updated_by: 'owner@example.com', updated_at: stamp });
+  ins('applydesk_runs', { id: p + '-r', candidate_id: p, agent: 'desk', started_at: stamp, finished_at: stamp });
+  ins('applydesk_portal_accounts', { id: p + '-v', candidate_id: p, host: 'www.linkedin.com', site: 'linkedin', login_email: person.email, secret_enc: 'iv.sealed-secret',
+    created_by: 'owner@example.com', created_at: stamp, updated_by: 'owner@example.com', updated_at: stamp });
+  ins('applydesk_collect_links', { id: p + '-l', candidate_id: p, site: 'indeed', host: 'indeed.com', token_hash: (p === 'safety-gone' ? 'h' : 'k').repeat(64), created_by: 'owner@example.com',
+    created_at: stamp, expires_at: stamp });
+  ins('applydesk_cloud_sessions', { id: p + '-c', match_id: p + '-m', candidate_id: p, context_id: 'ctx-' + p, state: 'done', started_by: 'owner@example.com',
+    proof_key: 'applydesk-proof/' + p + '.png', last_activity_at: stamp, created_at: stamp, updated_at: stamp, closed_at: stamp });
+  files.set('applydesk-proof/' + p + '.png', new Uint8Array([1]));
+  // Before they were a customer: a website message, a fit check, a free call, a WhatsApp chat and an email to support@.
+  ins('public_enquiries', { id: p + '-e', reply_email: person.email, message: 'Hello from ' + person.name, created_at: stamp, customer_name: person.name });
+  ins('funnel_leads', { id: p + '-f', enquiry_id: p + '-e', name: person.name, email: person.email, phone: person.phone, country: 'IE', visa_type: 'stamp1g',
+    target_role: 'Analyst', blocker: 'other', recommended_service: 'cv', score: 50, consent_version: '1', created_at: stamp, updated_at: stamp });
+  ins('intro_calls', { id: p + '-call', lead_id: p + '-f', name: person.name, email: person.email.toUpperCase(), phone: person.phone, starts_at: p === 'safety-gone' ? '2026-12-01T10:00:00.000Z' : '2026-12-01T11:00:00.000Z', created_at: stamp });
+  ins('inbound_mail', { id: p + '-in', from_address: person.email, subject: 'Question', body: 'Is my CV ready?', received_at: stamp });
+  ins('wa_chats', { id: p + '-wa', wa_id: person.wa, name: person.name, created_at: stamp, updated_at: stamp });
+  ins('wa_messages', { id: p + '-wam', chat_id: p + '-wa', direction: 'in', author: person.wa, body: 'Hi, this is ' + person.name, created_at: stamp });
+  ins('crm_people', { id: p + '-crm', email: person.email, first_name: person.name.split(' ')[0], phone: person.phone, source: 'website', created_by: 'system',
+    created_at: stamp, updated_by: 'system', updated_at: stamp });
+  ins('crm_jobs', { id: p + '-job', kind: 'mail', topic: 'booking-reminder', ref_id: p + '-call', recipient: person.email, dedupe: 'reminder:' + p, not_before: stamp, created_at: stamp });
+  ins('staff_tasks', { id: p + '-t', title: 'Call ' + person.name, notes: person.name + ' asked about Example Ltd', contact_email: person.email, created_by: 'owner@example.com',
+    created_at: stamp, updated_at: stamp });
+  ins('automation_state', { key: 'details-tick:' + p + ':linkedin', value: '1', updated_at: stamp });
+}
+
+// The export: everything held about the person, without secrets (vault password, link tokens) or staff-only notes.
+const exported = await call('/api/application-service/export', { headers: who(people.gone) });
+const text = JSON.stringify(exported);
+for (const key of ['jobAccounts', 'collectLinks', 'applyQueue', 'autopilot', 'cloudSessions', 'runs', 'setups', 'whatsapp', 'inboundMail', 'contactRecord',
+  'activity', 'checklist', 'cvs', 'statusEvents', 'emails']) assert(key in exported, 'export has ' + key);
+assert.equal(exported.jobAccounts.length, 1);
+assert.equal(exported.jobAccounts[0].host, 'www.linkedin.com');
+assert.equal(exported.applyQueue[0].state, 'needs-person');
+assert.equal(exported.cloudSessions[0].proofScreenshot, true);
+assert.equal(exported.whatsapp.length, 1, 'their WhatsApp chat, matched on the phone number they gave');
+assert.equal(exported.whatsapp[0].messages.length, 1);
+assert.equal(exported.inboundMail.length, 1);
+assert.equal(exported.contactRecord.length, 1);
+assert.equal(exported.forms.introCalls.length, 1, 'a call booked with the email in another case is theirs too');
+assert(!text.includes('sealed-secret'), 'no vault password in the export');
+assert(!text.includes('h'.repeat(64)), 'no link token in the export');
+assert(!text.includes('Staff-only note'), 'no staff-only notes');
+assert(!text.includes('cian.kept@example.com') && !text.includes('Cian Kept'), 'nothing about another person');
+
+// Request, then the owner completes the deletion.
+await call('/api/application-service/deletion', { method: 'POST', headers: who(people.gone), data: { confirm: true } }, 202);
+await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: people.gone.id } });
+const leftFor = (person) => {
+  const p = person.id;
+  const email = person.email;
+  return {
+    candidates: count('SELECT COUNT(*) AS n FROM candidates WHERE id = ?', p),
+    claims: count('SELECT COUNT(*) AS n FROM recruiter_message_claims WHERE candidate_id = ?', p) + count('SELECT COUNT(*) AS n FROM vacancy_send_claims WHERE candidate_id = ?', p),
+    setups: count('SELECT COUNT(*) AS n FROM customer_setups WHERE candidate_id = ?', p),
+    applyDesk: count(`SELECT (SELECT COUNT(*) FROM applydesk_queue WHERE candidate_id = ?1) + (SELECT COUNT(*) FROM applydesk_portal_accounts WHERE candidate_id = ?1)
+      + (SELECT COUNT(*) FROM applydesk_collect_links WHERE candidate_id = ?1) + (SELECT COUNT(*) FROM applydesk_cloud_sessions WHERE candidate_id = ?1) AS n`.replace(/\?1/g, '?'), p, p, p, p),
+    enquiries: count('SELECT COUNT(*) AS n FROM public_enquiries WHERE lower(reply_email) = ?', email),
+    leads: count('SELECT COUNT(*) AS n FROM funnel_leads WHERE lower(email) = ?', email),
+    calls: count('SELECT COUNT(*) AS n FROM intro_calls WHERE lower(email) = ?', email),
+    inbound: count('SELECT COUNT(*) AS n FROM inbound_mail WHERE lower(from_address) = ?', email),
+    whatsapp: count('SELECT COUNT(*) AS n FROM wa_chats WHERE wa_id = ?', person.wa) + count('SELECT COUNT(*) AS n FROM wa_messages WHERE author = ?', person.wa),
+    contacts: count('SELECT COUNT(*) AS n FROM crm_people WHERE lower(email) = ?', email),
+    mailJobs: count('SELECT COUNT(*) AS n FROM crm_jobs WHERE recipient = ?', email),
+    taskMentions: count('SELECT COUNT(*) AS n FROM staff_tasks WHERE contact_email = ? OR instr(title, ?) > 0 OR instr(notes, ?) > 0', email, person.name, person.name),
+    markers: count("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE '%' || ? || '%'", p),
+    proof: files.has('applydesk-proof/' + p + '.png') ? 1 : 0,
+  };
+};
+for (const [what, n] of Object.entries(leftFor(people.gone))) assert.equal(n, 0, 'deleted customer: no ' + what + ' left');
+for (const [what, n] of Object.entries(leftFor(people.kept))) assert(n > 0, 'other customer keeps their ' + what);
+assert.equal(count('SELECT COUNT(*) AS n FROM staff_tasks WHERE id = ?', people.gone.id + '-t'), 1, 'the team task stays, without the person in it');
+console.log('PASS 83: deletion removes everything held; the export includes it');
+
+// ---------- Item 84: retention limits run in the daily job (03:15 UTC on the hourly ops cron) ----------
+const DAY = 86400000;
+const daysAgo = (days) => new Date(Date.now() - days * DAY).toISOString();
+const nightly = new Date(); nightly.setUTCHours(3, 15, 0, 0);
+const quiet = [];
+const realError = console.error;
+async function opsCron(at = nightly.getTime(), useEnv = env) {
+  const waits = [];
+  await worker.scheduled({ cron: '15 * * * *', scheduledTime: at }, useEnv, { waitUntil: (promise) => waits.push(promise) });
+  await Promise.all(waits);
+}
+const kept = people.kept.id;
+// WhatsApp: messages older than 90 days go; a chat with nothing left goes, unless it opted out (its number stays, name cleared).
+ins('wa_chats', { id: 'wa-old', wa_id: '353870000001', name: 'Old Chat', created_at: daysAgo(200), updated_at: daysAgo(120) });
+ins('wa_messages', { id: 'wa-old-m', chat_id: 'wa-old', direction: 'in', author: '353870000001', body: 'old', created_at: daysAgo(120) });
+ins('wa_chats', { id: 'wa-optout', wa_id: '353870000002', name: 'Opted Out', opted_out: 1, created_at: daysAgo(200), updated_at: daysAgo(120) });
+ins('wa_chats', { id: 'wa-new', wa_id: '353870000003', name: 'New Chat', created_at: daysAgo(200), updated_at: daysAgo(1) });
+ins('wa_messages', { id: 'wa-new-old', chat_id: 'wa-new', direction: 'in', author: '353870000003', body: 'old', created_at: daysAgo(100) });
+ins('wa_messages', { id: 'wa-new-m', chat_id: 'wa-new', direction: 'in', author: '353870000003', body: 'new', created_at: daysAgo(1) });
+// Activity log: 12 months. CRM imports: 12 months (people keep their record, without the import link).
+ins('staff_activity', { actor_id: 'x', actor_email: 'owner@example.com', action: 'Old step', subject_id: 'act-old', occurred_at: daysAgo(400) });
+ins('staff_activity', { actor_id: 'x', actor_email: 'owner@example.com', action: 'New step', subject_id: 'act-new', occurred_at: daysAgo(10) });
+ins('crm_imports', { id: 'imp-old', object: 'people', source: 'import', file_name: 'old.csv', rows_total: 1, rows_added: 1, rows_updated: 0, rows_skipped: 0, created_by: 'owner@example.com', created_at: daysAgo(400) });
+ins('crm_imports', { id: 'imp-new', object: 'people', source: 'import', file_name: 'new.csv', rows_total: 1, rows_added: 1, rows_updated: 0, rows_skipped: 0, created_by: 'owner@example.com', created_at: daysAgo(10) });
+ins('crm_people', { id: 'imp-person', email: 'imported@example.com', source: 'import', import_id: 'imp-old', created_by: 'owner@example.com', created_at: daysAgo(400), updated_by: 'owner@example.com', updated_at: daysAgo(400) });
+// Mail to support@: refused or duplicate copies 30 days; a customer's copies 12 months (their thread stays in support messages).
+ins('inbound_mail', { id: 'in-rejected', from_address: 'spam@example.net', status: 'rejected', received_at: daysAgo(40) });
+ins('inbound_mail', { id: 'in-customer-old', from_address: people.kept.email, candidate_id: kept, body: 'old', received_at: daysAgo(400) });
+ins('inbound_mail', { id: 'in-customer-new', from_address: people.kept.email, candidate_id: kept, body: 'new', received_at: daysAgo(100) });
+// Confirmation screenshots: 12 months after the cloud session closed.
+ins('matches', { id: 'proof-m', candidate_id: kept, company: 'Example Ltd', role: 'Analyst', location: 'Dublin', url: 'https://jobs.example.com/proof', notes: '', created_at: daysAgo(400) });
+ins('applydesk_cloud_sessions', { id: 'proof-old', match_id: 'proof-m', candidate_id: kept, context_id: 'ctx-proof-old', state: 'done', started_by: 'owner@example.com',
+  proof_key: 'applydesk-proof/old.png', last_activity_at: daysAgo(400), created_at: daysAgo(400), updated_at: daysAgo(400), closed_at: daysAgo(400) });
+ins('applydesk_cloud_sessions', { id: 'proof-new', match_id: 'proof-m', candidate_id: kept, context_id: 'ctx-proof-new', state: 'done', started_by: 'owner@example.com',
+  proof_key: 'applydesk-proof/new.png', last_activity_at: daysAgo(10), created_at: daysAgo(10), updated_at: daysAgo(10), closed_at: daysAgo(10) });
+files.set('applydesk-proof/old.png', new Uint8Array([1]));
+files.set('applydesk-proof/new.png', new Uint8Array([1]));
+// Job-site logins of a customer who never had a paid service: 30 days after they were last saved (the purge in
+// applydesk-vault.mjs already covers customers whose service ended).
+await call('/api/account', { method: 'POST', headers: who({ id: 'safety-free', email: 'free.user@example.com' }) });
+ins('applydesk_portal_accounts', { id: 'vault-old', candidate_id: 'safety-free', host: 'indeed.com', site: 'indeed', login_email: 'free.user@example.com', secret_enc: 'a.b',
+  created_by: 'owner@example.com', created_at: daysAgo(60), updated_by: 'owner@example.com', updated_at: daysAgo(40) });
+ins('applydesk_portal_accounts', { id: 'vault-new', candidate_id: 'safety-free', host: 'www.linkedin.com', site: 'linkedin', login_email: 'free.user@example.com', secret_enc: 'a.c',
+  created_by: 'owner@example.com', created_at: daysAgo(60), updated_by: 'owner@example.com', updated_at: daysAgo(5) });
+ins('customer_services', { id: 'svc-kept', candidate_id: kept, service: 'application-support', purchased_on: daysAgo(400).slice(0, 10), expires_on: daysAgo(-30).slice(0, 10),
+  granted_by: 'owner@example.com', granted_at: daysAgo(400), updated_by: 'owner@example.com', updated_at: daysAgo(400) });
+sql.prepare("UPDATE applydesk_portal_accounts SET updated_at = ? WHERE candidate_id = ?").run(daysAgo(90), kept);
+// Old run records.
+ins('ops_runs', { id: 'run-old', job: 'retention', status: 'ok', started_at: daysAgo(100), finished_at: daysAgo(100) });
+
+await opsCron();
+const ids = (table, where = '1 = 1') => rows(`SELECT id FROM ${table} WHERE ${where} ORDER BY id`).map((row) => row.id);
+assert.deepEqual(ids('wa_chats', "id LIKE 'wa-%'"), ['wa-new', 'wa-optout']);
+assert.equal(rows("SELECT name FROM wa_chats WHERE id = 'wa-optout'")[0].name, '', 'an opted-out number is kept without the name');
+assert.deepEqual(ids('wa_messages', "id LIKE 'wa-%'"), ['wa-new-m']);
+assert.deepEqual(rows("SELECT subject_id FROM staff_activity WHERE subject_id LIKE 'act-%'").map((row) => row.subject_id), ['act-new']);
+assert.deepEqual(ids('crm_imports'), ['imp-new']);
+assert.equal(rows("SELECT import_id FROM crm_people WHERE id = 'imp-person'")[0].import_id, null);
+assert.deepEqual(ids('inbound_mail', "id LIKE 'in-%'"), ['in-customer-new']);
+assert.equal(files.has('applydesk-proof/old.png'), false, 'the old screenshot leaves the file store');
+assert.equal(rows("SELECT proof_key FROM applydesk_cloud_sessions WHERE id = 'proof-old'")[0].proof_key, null);
+assert.equal(files.has('applydesk-proof/new.png'), true);
+assert.deepEqual(ids('applydesk_portal_accounts', "candidate_id = 'safety-free'"), ['vault-new']);
+assert.equal(count('SELECT COUNT(*) AS n FROM applydesk_portal_accounts WHERE candidate_id = ?', kept), 1, 'a paying customer keeps their logins');
+assert.deepEqual(ids('ops_runs', "id = 'run-old'"), []);
+const retentionRun = rows("SELECT status, detail FROM ops_runs WHERE job = 'retention' ORDER BY started_at DESC LIMIT 1")[0];
+assert.equal(retentionRun.status, 'ok');
+assert.equal(JSON.parse(retentionRun.detail).whatsappMessages, 2);
+// The limits are written in one place and in docs/OPERATIONS.md.
+const operations = await readFile(new URL('../docs/OPERATIONS.md', import.meta.url), 'utf8');
+for (const line of ['WhatsApp messages: 90 days', 'Activity log: 12 months', 'Contacts imports: 12 months', 'Confirmation screenshots: 12 months',
+  'Mail to support@ that was refused or a duplicate: 30 days', 'Job-site logins of a customer with no paid service: 30 days']) assert(operations.includes(line), 'OPERATIONS.md lists ' + line);
+console.log('PASS 84: retention limits');
+
+// ---------- Item 85: deletion requests get a staff task at day 21 and an alert at day 28 ----------
+ins('candidates', { id: 'del-21', email: 'del.21@example.com', created_at: daysAgo(60) });
+ins('service_deletion_requests', { candidate_id: 'del-21', requested_at: daysAgo(22) });
+await opsCron();
+await opsCron();
+const reminders = rows("SELECT title, notes, assignee_email, due_on FROM staff_tasks WHERE title LIKE 'Deletion request%'");
+assert.equal(reminders.length, 1, 'one task, however often the job runs');
+assert.equal(reminders[0].assignee_email, 'owner@example.com');
+assert(!reminders[0].notes.includes('del.21@example.com'), 'the task names no customer');
+assert.equal(reminders[0].due_on, daysAgo(22 - 28).slice(0, 10), 'due at day 28');
+assert.equal(count("SELECT COUNT(*) AS n FROM ops_alerts WHERE key = 'deletion-overdue' AND resolved_at IS NULL"), 0, 'no alert before day 28');
+sql.prepare("UPDATE service_deletion_requests SET requested_at = ? WHERE candidate_id = 'del-21'").run(daysAgo(29));
+await opsCron();
+const overdue = rows("SELECT level, title FROM ops_alerts WHERE key = 'deletion-overdue' AND resolved_at IS NULL");
+assert.equal(overdue.length, 1);
+assert.equal(overdue[0].level, 'red');
+assert.match(overdue[0].title, /deletion request/i);
+console.log('PASS 85: deletion reminders');
+
+// ---------- Item 88: error logs with a request id and route, no personal data; agent keys expire ----------
+const broken = { ...env, DB: { prepare(query) { if (/candidate_profiles/.test(query)) throw new Error('boom for niamh.secret@example.com 0871234567'); return DB.prepare(query); }, batch: DB.batch } };
+const logged = [];
+console.error = (...args) => logged.push(args.map((arg) => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' '));
+const failed = await worker.fetch(new Request(origin + '/api/profile', { headers: { origin, 'cf-ray': '8f00aa11bb22cc33-DUB', ...who(people.kept) } }), broken);
+console.error = realError;
+assert.equal(failed.status, 503);
+assert.equal(failed.headers.get('x-request-id'), '8f00aa11bb22cc33-DUB', 'the answer names the request id for support');
+const line = logged.find((entry) => entry.includes('request failed'));
+assert(line, 'the failure is logged');
+assert(line.includes('8f00aa11bb22cc33-DUB') && line.includes('/api/profile') && line.includes('GET'), 'request id, method and route are logged: ' + line);
+assert(!/@|0871234567|niamh/.test(line), 'no personal data in the log line: ' + line);
+assert.equal(count("SELECT total AS n FROM ops_error_counts WHERE route = '/api/profile'"), 1, 'errors are counted per route for the alerts');
+console.error = () => {};
+await worker.fetch(new Request(origin + '/api/cv/0f8c2b7e-1a2b-4c3d-9e8f-123456789abc', { headers: { origin, ...who(people.kept) } }),
+  { ...broken, DB: { prepare() { throw new Error('down'); }, batch() { throw new Error('down'); } } });
+console.error = realError;
+
+// Agent keys work for 90 days from when they were made, then stop; Operations shows the date.
+// Keys made before expiry started (17 Dec 2026) count from that day. The clock is moved 200 days past it for this part.
+const RealDate = Date;
+const since = RealDate.parse('2026-12-17T00:00:00.000Z');
+let fakeNow = since + 200 * DAY;
+globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [fakeNow])); } static now() { return fakeNow; } };
+const agentKey = (n) => 'gha_' + String(n).repeat(43).slice(0, 43);
+const keyHash = async (key) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+ins('agent_keys', { name: 'desk-new', key_hash: await keyHash(agentKey(1)), created_by: 'owner@example.com', created_at: daysAgo(10) });
+ins('agent_keys', { name: 'desk-old', key_hash: await keyHash(agentKey(2)), created_by: 'owner@example.com', created_at: daysAgo(91) });
+ins('agent_keys', { name: 'desk-soon', key_hash: await keyHash(agentKey(3)), created_by: 'owner@example.com', created_at: daysAgo(80) });
+const roster = (key) => worker.fetch(new Request(origin + '/api/agent/roster', { headers: { authorization: 'Bearer ' + key } }), env);
+assert.equal((await roster(agentKey(1))).status, 200);
+const expired = await roster(agentKey(2));
+assert.equal(expired.status, 401);
+assert.match((await expired.json()).error, /expired/i);
+const listed = (await call('/api/staff/agents', { headers: owner })).agents;
+assert.equal(listed.find((agent) => agent.name === 'desk-new').expiresAt.slice(0, 10), daysAgo(10 - 90).slice(0, 10));
+assert.equal(listed.find((agent) => agent.name === 'desk-old').expired, true);
+await opsCron(Date.now());
+assert.equal(count("SELECT COUNT(*) AS n FROM ops_alerts WHERE key = 'agent-key:desk-soon' AND resolved_at IS NULL"), 1, 'a key that ends within 14 days is an alert');
+assert.equal(count("SELECT COUNT(*) AS n FROM ops_alerts WHERE key = 'agent-key:desk-new' AND resolved_at IS NULL"), 0);
+// A key made before 17 Dec 2026 works until 17 Mar 2027, then stops.
+ins('agent_keys', { name: 'desk-legacy', key_hash: await keyHash(agentKey(4)), created_by: 'owner@example.com', created_at: new RealDate(since - 100 * DAY).toISOString() });
+assert.equal((await roster(agentKey(4))).status, 401, 'ended 90 days after 17 Dec 2026');
+fakeNow = since + 30 * DAY;
+assert.equal((await roster(agentKey(4))).status, 200, 'an older key still works in the first 90 days after release');
+globalThis.Date = RealDate;
+console.log('PASS 88: error logs and agent key expiry');

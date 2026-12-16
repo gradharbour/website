@@ -35,7 +35,7 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
 const SECRET = 's'.repeat(32);
 const VERIFY = 'v'.repeat(24);
 const PHONE_ID = '1234567890';
-const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_WHATSAPP_NUMBER: '+353894072044', GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example',
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_WHATSAPP_NUMBER: '+353894072044', GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example',
   WHATSAPP_APP_SECRET: SECRET, WHATSAPP_VERIFY_TOKEN: VERIFY, WHATSAPP_PHONE_NUMBER_ID: PHONE_ID, GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40) };
 const origin = 'https://gradharbour.example';
 const person = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });

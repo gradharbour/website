@@ -8,8 +8,12 @@ const ACCOUNT_DESTINATIONS = {customer:'/dashboard#profile',staff:'/staff'};
 const ACCOUNT_LOGIN_MINUTES = 10;
 const ACCOUNT_SESSION_MINUTES = 12 * 60;
 
+// Fails closed (audit item 82): the oai-authenticated-* request headers are trusted only when GRADHARBOUR_ACCOUNT_SIGN_IN
+// is exactly 'headers' (local development and the checks). Any other value, or none, uses the site's own sign-in, which
+// signs nobody in until Google or email accounts are set up. So a missing or mistyped setting never lets a forged header
+// act as the owner, staff or a customer.
 function usesDirectAccountSignIn(env) {
-  return env.GRADHARBOUR_ACCOUNT_SIGN_IN === 'google';
+  return env.GRADHARBOUR_ACCOUNT_SIGN_IN !== 'headers';
 }
 
 function accountSignInSettings(env,url) {

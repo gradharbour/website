@@ -111,6 +111,8 @@ async function api(request, env, url) {
   // The one-time collect-login form (applydesk-connections.mjs): no sign-in; the link's token is the only key.
   if (pathname === '/api/collect-login' || pathname === '/api/collect-login/check') return collectLoginRoute(request, env, url);
   if (pathname === '/api/background/health') return pilotHealthRoute(request,env);
+  // Public health for an outside uptime monitor: states only, no data (ops-alerts.mjs, docs/OPERATIONS.md).
+  if (pathname === '/api/health') return opsHealthRoute(request, env);
   if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
   // Apply Desk agents sign each call with their own key and never use a person's session (agents.mjs).
   if (pathname.startsWith('/api/agent/')) return agentRoute(request, env, url);
@@ -246,9 +248,12 @@ export function createWorker(assets) {
           if (error instanceof ApiError) {
             return nativeContact ? contactFormPage(env, error.status, error.message, booking) : json({ error: error.message }, error.status);
           }
-          console.error('GradHarbour request failed:', error?.name || 'Error');
+          // Request id, method, route and code location only: no message or request data (ops-alerts.mjs).
+          const requestId = await opsLogError(env, request, url, error);
           const message = 'The service is temporarily unavailable. Please try again.';
-          return nativeContact ? contactFormPage(env, 503, message, booking) : json({ error: message }, 503);
+          const failed = nativeContact ? await contactFormPage(env, 503, message, booking) : json({ error: message }, 503);
+          failed.headers.set('X-Request-Id', requestId);
+          return failed;
         }
       }
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
@@ -326,8 +331,10 @@ export function createWorker(assets) {
       try {
         response = await site.answer(request, env, new URL(request.url));
       } catch (error) {
-        console.error('GradHarbour request failed:', error?.name || 'Error');
+        const url = new URL(request.url);
+        const requestId = await opsLogError(env, request, url, error);
         response = securityText(500, 'GradHarbour is temporarily unavailable. Please try again.');
+        response.headers.set('X-Request-Id', requestId);
       }
       return securityHeaders(response, new URL(request.url));
     },
@@ -341,20 +348,26 @@ export function createWorker(assets) {
     },
     // Cron triggers (wrangler.jsonc), each running only its own jobs: every 5 minutes the automations tick
     // (automations.mjs); 07:00 UTC daily the service emails (service-access.mjs); 08:00 UTC daily the cleanup of old
-    // website records (public.mjs) and, on Mondays, the weekly updates (customer-links.mjs).
+    // website records (public.mjs) and, on Mondays, the weekly updates (customer-links.mjs); at 15 minutes past every hour
+    // the self-check, and at 03:15 UTC first the backup, retention limits and deletion reminders (opsHourly, ops-alerts.mjs).
+    // opsJob records each run (the automations tick only when it fails), so a failed or missing run becomes an alert.
     async scheduled(controller, env, ctx) {
       if (controller?.cron === '*/5 * * * *') {
-        ctx.waitUntil(automationTick(env).catch((error) => console.error('Automation tick failed:', error?.name || 'Error')));
+        ctx.waitUntil(opsJob(env, 'automations', () => automationTick(env), { recordOk: false, detail: false, label: 'Automation tick' }));
+        return;
+      }
+      if (controller?.cron === OPS_CRON) {
+        ctx.waitUntil(opsHourly(env, controller.scheduledTime));
         return;
       }
       if (controller?.cron === '0 7 * * *') {
-        ctx.waitUntil(accessScheduled(env).catch((error) => console.error('Service email run failed:', error?.name || 'Error')));
+        ctx.waitUntil(opsJob(env, 'service-emails', () => accessScheduled(env), { detail: false, label: 'Service email run' }));
         return;
       }
       if (controller?.cron !== '0 8 * * *') return;
-      ctx.waitUntil(publicCleanup(env).catch((error) => console.error('Daily cleanup failed:', error?.name || 'Error')));
+      ctx.waitUntil(opsJob(env, 'cleanup', () => publicCleanup(env), { label: 'Daily cleanup' }));
       if (new Date(controller.scheduledTime).getUTCDay() !== 1) return;
-      ctx.waitUntil(customerScheduled(env).catch((error) => console.error('Weekly run failed:', error?.name || 'Error')));
+      ctx.waitUntil(opsJob(env, 'weekly', () => customerScheduled(env), { detail: false, label: 'Weekly run' }));
     },
   };
 }

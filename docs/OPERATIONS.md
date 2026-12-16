@@ -176,6 +176,80 @@ The worker reads mail sent to `support@gradharbour.com` (`server/support-inbox.m
 
 No binding or secret is needed to receive mail.
 
+## Alerts, backups and retention
+
+`server/ops-alerts.mjs`, `server/backup.mjs` and `server/retention.mjs` (audit items 80, 81, 84, 85 and 88). They run on the hourly cron `15 * * * *` in `wrangler.jsonc`, which uses the existing `scheduled()` handler in `server/worker.mjs`.
+
+**Every hour (self-check).** The self-check looks for problems and keeps them as alerts in `ops_alerts`:
+
+- a daily job that failed or did not run (backup, retention, deletion reminders, website records clean-up, service emails, weekly updates); every scheduled run is recorded in `ops_runs` (the 5-minute automations tick only when it fails; 3 failures in 24 hours make an alert);
+- daily backups off (no `BACKUPS` binding);
+- 5 or more server errors in 24 hours (counted per route in `ops_error_counts`);
+- a deletion request 28 or more days old (red; GDPR gives one month);
+- an agent key that ends within 14 days, or has ended;
+- deleted CV files still in storage after a day, failed Gmail bridge emails, no way to email alerts;
+- the application service health issues (`pilotHealth`), when `GRADHARBOUR_SERVICE_RUN_KEY` is set.
+
+An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OWNER_EMAIL`) get one email listing every open alert when one of them was not emailed in the last 23 hours, so each problem is emailed at most once a day while it lasts. The email goes through Resend (`GRADHARBOUR_RESEND_KEY`), else the company Gmail bridge (`GRADHARBOUR_BRIDGE_KEY`). Alerts and their emails name problems and counts only, never a customer. Owners see the alerts, the last run of each job and the backup state in Operations > Today > Alerts; "Check now" runs the self-check without email.
+
+**Uptime monitor.** `GET https://gradharbour.com/api/health` needs no key and returns only states: `{"status":"ok","database":"ok","selfCheck":"ok","checkedAt":"..."}`. It answers 503 when the database does not answer or the self-check has not run for 2.5 hours (a stopped cron). Point a free outside monitor (for example UptimeRobot or Better Stack, every 5 minutes, alert to both founders) at it. `selfCheck` is `pending` until the first hourly run after a deploy. The older `/api/background/health` (with `GRADHARBOUR_HEALTH_KEY`) still serves the application service runner.
+
+**Error logs.** A server error is logged in Workers Logs as `GradHarbour request failed:` with the request id (Cloudflare's `cf-ray`), method, route with ids replaced by `:id`, error name and code location. The error message and request data are never logged, as they can hold personal details. The answer carries the same id in `X-Request-Id`, so a customer or teammate can quote it.
+
+**Daily at 03:15 UTC (before the self-check).**
+
+1. Backup (`server/backup.mjs`) into the private bucket `gradharbour-backups` (binding `BACKUPS`):
+   - `d1/<date>.ndjson.gz`: every database table as gzipped NDJSON. Line 1 describes the file; each further line is `{"t": table, "r": row}`. Sign-in sessions, sign-in attempts and codes, mailbox sign-in states and rate-limit rows are left out.
+   - `files/<key>`: a copy of every object in `gradharbour-uploads` (CVs, Word copies, confirmation screenshots), copied again when it changes, at most 300 per day (the rest the next day).
+   - Database exports are kept 30 days. A file deleted from the uploads bucket (a CV replaced, a customer deleted) has its copy deleted 30 days later, so a backup never keeps erased data longer than 30 days.
+   - Without the binding the run is recorded as skipped and the owners get a red alert.
+2. Retention limits (`server/retention.mjs`, all periods in the `RETENTION` object there).
+3. Deletion reminders: a deletion request 21 days old gets one task for the first owner, due at day 28, naming no customer. From day 28 the red alert above.
+
+**Retention limits.** The privacy notice periods stay where they were: website messages 90 days and mail to support@ from people who are not customers 90 days (`public.mjs`, `facts.mjs`), fit checks and call bookings 12 months (`public.mjs`), job-site logins 30 days after the service ends (`applydesk-vault.mjs`). The notice does not name these, so they are cautious periods:
+
+- WhatsApp messages: 90 days. A chat with no message left goes too; a number that opted out stays, with the name cleared, so the opt-out is kept.
+- Activity log: 12 months.
+- Contacts imports: 12 months (the import record only; the people and companies stay).
+- Mail to support@ that was refused or a duplicate: 30 days.
+- Mail to support@ from a customer: 12 months (their thread stays in their support messages until the account is deleted).
+- Confirmation screenshots: 12 months after the cloud session closed (proof an application was sent, for Interview Guarantee claims).
+- Job-site logins of a customer with no paid service: 30 days after they were last saved.
+- Job runs, error counts and resolved alerts: 90 days.
+- Backups: 30 days (above).
+
+**Deleting a customer** (Operations > Application service > Deletion requests, owners) removes their account data, CV files, screenshots, job-site logins, collect links, the apply queue and cloud sessions, and also what they sent before they were a customer: website messages, fit checks, call bookings, mail to support@, queued emails, their Contacts record and their WhatsApp chat (matched on the phone numbers they gave). Team tasks stay without their name or email; the activity log stays without their identity. "Export account records" in their dashboard includes all of this, without passwords, tokens or the team's notes.
+
+**Restore (manual, a founder with the Cloudflare login).**
+
+1. Download the export: `npx wrangler r2 object get gradharbour-backups/d1/<date>.ndjson.gz --file backup.ndjson.gz --remote`.
+2. Unzip it and turn each line into an `INSERT` into a fresh local D1 made from the `drizzle/` migrations; check it there first.
+3. Restore into the live database only with both founders' written OK, after exporting the live database as it is. For a single CV, copy `files/<key>` back to `gradharbour-uploads/<key>` with `wrangler r2 object get` and `put`.
+
+Cloudflare D1 Time Travel also keeps 7 days of database history (`npx wrangler d1 time-travel info gradharbour`).
+
+**Keys.** Each secret has one job, so one leak or rotation does not touch the others:
+
+| Secret | Job |
+| --- | --- |
+| `GRADHARBOUR_PASSWORD_KEY` | Seals email-account passwords (must differ from the login mail key) |
+| `GRADHARBOUR_LOGIN_MAIL_KEY` | Signs calls to the Gmail code sender (`docs/login-mail.gs`) |
+| `GRADHARBOUR_RESEND_KEY` | Sends email through Resend (codes, team and alert email) |
+| `GRADHARBOUR_BRIDGE_KEY` | Signs the company Gmail bridge (`docs/crm-bridge.gs`) |
+| `GRADHARBOUR_PORTAL_VAULT_KEY` (`_OLD`, `_VERSION`) | Seals job-site logins in the vault |
+| `GRADHARBOUR_JOB_MAILBOX_KEY` | Seals the job mailbox Google grant |
+| `GRADHARBOUR_FEED_KEY` | Signs the Contacts scraper feed |
+| `GRADHARBOUR_HEALTH_KEY` | Reads `/api/background/health` |
+| `GRADHARBOUR_SERVICE_RUN_KEY`, `GRADHARBOUR_SERVICE_GATEWAY_KEY` | The application service runner and gateway |
+| `GRADHARBOUR_STAGE_ACCESS_KEY` | The pilot access code |
+| `AUTOMATION_SIGNING_SECRET` | Signs automation webhooks |
+| `WHATSAPP_APP_SECRET` | Checks WhatsApp webhooks |
+| `GRADHARBOUR_CONTACT_KEY` | Two jobs today: the per-network form rate limit and the signed links to move or cancel a booked call (`crm.mjs`). Rotating it ends every open move/cancel link. Splitting it needs a new secret for the links, read first with this one as fallback; not done yet. |
+
+Agent keys (Operations > Team > Apply Desk agents) work for 90 days from when they are made (a key made before 17 Dec 2026 counts from that day, so it works until 17 Mar 2027). The owners get an alert 14 days before one ends; revoke it and make a new one, then give the new key to the agent. Automation keys (Zapier, Make) do not expire yet; revoke them when a tool stops being used.
+
+**Password hashing.** Email-account passwords use PBKDF2-SHA256 with 20,000 rounds (`ACCOUNT_PASSWORD_ROUNDS`, `server/account-email.mjs`). Each sign-in already re-seals a password stored with fewer rounds. Raising the number is safe once the site is on Workers Paid; on the Free plan each sign-in has 10 ms of CPU and more rounds would fail sign-ins. Cloudflare allows at most 100,000 rounds.
+
 ## Release evidence
 
 Record the build commit, staging URL, job source and vacancy ID, scheduler execution timestamps, PDF hashes, alert delivery count and booking reference. Verify profile access and revocation as separate users. Keep synthetic accounts in staging. Reconcile uncertain sends before changes that would invalidate receipts.

@@ -34,7 +34,7 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
 const files = new Map();
 const BUCKET = { put(key, bytes) { files.set(key, new Uint8Array(bytes)); }, get(key) { const bytes = files.get(key); return bytes ? { body: bytes } : null; },
   delete(key) { files.delete(key); } };
-const env = { DB, BUCKET, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
 const origin = 'https://gradharbour.example';
 const user = { 'oai-authenticated-user-id': 'pdf-candidate', 'oai-authenticated-user-email': 'pdf.candidate@example.com' };
 async function upload(bytes) {
