@@ -335,4 +335,10 @@ assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?')
 const staleOne = customer('c-stale');
 await save('c-stale', { visaType: 'stamp-4', visaExpiry: day(-30) });
 assert.equal(stored('c-stale').visaExpiry, '', 'expiry ignored for stamp 4');
+// The customer dashboard has no account-access tick box: since 15 Dec 2026 (#81) it stopped nothing, and the public Terms (#91)
+// describe job accounts without it. The server route stays for the records already kept.
+const dashboardHtml = await readFile(new URL('../dist/dashboard.html', import.meta.url), 'utf8');
+const serviceJs = await readFile(new URL('../dist/application-service.js', import.meta.url), 'utf8');
+assert.doesNotMatch(dashboardHtml, /id="account-access/, 'the dashboard has no account-access tick box');
+assert.doesNotMatch(serviceJs, /account-access|will not use your LinkedIn or Indeed account/, 'the dashboard script never offers the old consent');
 console.log('application answers ok');
