@@ -44,6 +44,7 @@ jobs:
           node server/check-command-centre.mjs
           node server/check-launch.mjs
           node server/check-staff-roles.mjs
+          node server/check-theme.mjs
           node server/check-agent-link.mjs
           node server/check-static-assets.mjs
           node server/check-site-address.mjs
