@@ -116,7 +116,7 @@
     note.className = 'v3-notice';
     note.setAttribute('role', 'status');
     const text = document.createElement('p');
-    text.textContent = 'You’re signed out.';
+    text.textContent = 'You’re logged out.';
     const again = document.createElement('a');
     again.href = '/login';
     again.className = 'gh-text-link';

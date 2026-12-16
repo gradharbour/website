@@ -9,7 +9,7 @@ window.GH_FUNNEL = Object.freeze({
   // Real testimonials only: written permission, dated, unedited in substance (docs/compliance.md). Empty renders nothing.
   // Shape: { quote: '', name: '', detail: 'MSc Data Analytics, 2026', permissionDate: 'YYYY-MM-DD' }
   testimonials: [],
-  // Company details for the site footer. TODO(Akshay): fill in from the CRO registration. Never guess.
+  // Company details for the site footer, from the CRO registration. Never guess.
   // An empty value is not shown on the live site; on 127.0.0.1 or localhost the footer shows it as a TODO so it is not forgotten.
   company: { legalName: '', croNumber: '', registeredAddress: '', location: '' },
   services: [
@@ -19,7 +19,7 @@ window.GH_FUNNEL = Object.freeze({
       price: 79, priceNote: 'PLACEHOLDER - not approved', quote: '/contact?service=linkedin' },
     { key: 'career-launch-package', name: 'Career Launch Package', summary: 'CV Rewrite and LinkedIn Profile Optimisation, a cover letter for one vacancy and a mock interview.',
       price: 199, priceNote: 'PLACEHOLDER - not approved', quote: '/contact?service=career-launch-package', featured: true },
-    { key: 'application-support', name: 'Application support', summary: 'We pick the roles and apply for you, with a CV tailored to each. A named team member checks each one first.',
+    { key: 'application-support', name: 'Application Support', summary: 'We pick the roles and apply for you, with a CV tailored to each. A named team member checks each one first.',
       price: null, priceNote: 'PLACEHOLDER - quote only until release approval', quote: '/contact?service=application-support' },
   ],
 });

@@ -28,8 +28,8 @@ const AGENT_SYNC_LIMIT = 50;
 // checker sees, never a reason to add advert words the person's record does not prove.
 const AGENT_ATS_FLOOR = 60;
 const AGENT_COVER_MAX = 6000;
-// The paid services (server/service-access.mjs) that cover new work. Finding jobs is Job search or Application support;
-// tailoring a CV for one job and applying are Application support; each deliverable has its own services. When the
+// The paid services (server/service-access.mjs) that cover new work. Finding jobs is Job Search Support or Application Support;
+// tailoring a CV for one job and applying are Application Support; each deliverable has its own services. When the
 // last service that covers a piece of work expires, or an owner removes it in Operations, agents stop that work for the
 // person. Outcomes (status, close, email) are still recorded, so nothing already sent is lost.
 const AGENT_KIND_SERVICES = { match: ['application-support', 'job-search'], cv: ['application-support'], application: ['application-support'] };

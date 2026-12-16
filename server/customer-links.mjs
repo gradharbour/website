@@ -5,8 +5,10 @@
 //   mailbox (record kind "email", docs/AGENT-LINK.md) or the team records them. The person sees each one, dated, under
 //   the application. A change of stage is sent apart as a status, so the stage history keeps one source.
 // - Customer email goes through the service gateway when one is set, else Cloudflare Email Sending (binding MAIL) from
-//   GRADHARBOUR_MAIL_FROM, else the company Gmail through the Operations bridge. With none, weekly updates wait in the
-//   queue and Operations says why.
+//   GRADHARBOUR_MAIL_FROM, else Resend from noreply@ the site's domain (GRADHARBOUR_RESEND_KEY, the sender the log-in codes
+//   use), else the company Gmail through the Operations bridge. With Resend and the bridge both set, an email Resend
+//   refused 3 times goes to the company Gmail for its last 2 tries. With none, emails wait in the queue, Operations says
+//   why and the owner gets one task. Every email sent or refused is a row in the activity log.
 
 const LINKEDIN_HOST = /^([a-z]{2,3}\.)?linkedin\.com$/;
 const LINKEDIN_HINT = 'Enter a LinkedIn profile link, such as https://www.linkedin.com/in/your-name.';
@@ -137,13 +139,32 @@ async function staffDeleteUpdate(db, user, id) {
   return new Response(null, { status: 204 });
 }
 
-// ---------- Weekly update email ----------
-// Who sends the weekly update: the application gateway, Cloudflare Email Sending (the MAIL binding with
-// GRADHARBOUR_MAIL_FROM), or else the company Gmail through the Operations bridge (docs/CRM.md). Null when none is set up.
+// ---------- Customer email: the weekly update, service emails, welcome and reconnect ----------
+// Who sends customer email: the application gateway, Cloudflare Email Sending (the MAIL binding with
+// GRADHARBOUR_MAIL_FROM), Resend (GRADHARBOUR_RESEND_KEY, as for log-in codes), or else the company Gmail through the
+// Operations bridge (docs/CRM.md). Null when none is set up.
+const SERVICE_MAIL_TRIES = 5;
+const SERVICE_MAIL_RESEND_TRIES = 3;
+const SERVICE_MAIL_NO_SENDER = 'Customer emails are not being sent';
+const SERVICE_MAIL_FAILING = 'Customer emails are failing';
+function serviceMailResendKey(env) {
+  return typeof env.GRADHARBOUR_RESEND_KEY === 'string' && ACCOUNT_EMAIL_RESEND_KEY.test(env.GRADHARBOUR_RESEND_KEY) ? env.GRADHARBOUR_RESEND_KEY : null;
+}
+
 function serviceMailSender(env) {
   if (env.GRADHARBOUR_SERVICE_GATEWAY) return 'gateway';
   if (env.MAIL && cleanEmail(env.GRADHARBOUR_MAIL_FROM)) return 'cloudflare';
+  if (serviceMailResendKey(env)) return 'resend';
   if (crmBridgeOn(env)) return 'gmail';
+  return null;
+}
+
+// What the company Gmail bridge takes: every customer email ('all', it is the only sender), only the ones Resend refused
+// 3 times ('fallback'), or none.
+function serviceMailBridge(env) {
+  const sender = serviceMailSender(env);
+  if (sender === 'gmail') return 'all';
+  if (sender === 'resend' && crmBridgeOn(env)) return 'fallback';
   return null;
 }
 
@@ -151,48 +172,107 @@ function serviceMailReady(env) {
   return Boolean(serviceMailSender(env));
 }
 
-const WEEKLY_SIGN_OFF = '\n\nThanks,\nThe GradHarbour team';
-// The customer emails this sender handles: the weekly update and the service emails (service-access.mjs).
-const CUSTOMER_MAIL_KINDS = "'weekly', 'access', 'service-mode', 'account-setup'";
+// The one sign-off of every customer email (audit item 30). The reply promise is read from its home, the support
+// settings default (crm.mjs), when the email is built, so emails and contact receipts promise the same reply time.
+function customerSignOff() {
+  return '\n\nIf you have a question, reply to this email. We reply ' + CRM_DEFAULTS.support.replyTime + '.\n\nThanks,\nThe GradHarbour team';
+}
+// The customer emails this sender handles: the weekly update, the service emails (service-access.mjs), the team's
+// account set-up email (customer-setup.mjs), the welcome, the set-up reminder and the job mailbox reconnect email.
+const CUSTOMER_MAIL_KINDS = "'weekly', 'access', 'service-mode', 'account-setup', 'welcome', 'onboarding', 'reconnect'";
+// A welcome and a set-up reminder are sent within 2 days of being queued, or not at all: a late welcome is no welcome. A set-up
+// reminder also goes only while the person still has no CV, checked when it is sent, not only when it was queued.
+const WELCOME_MAIL_DAYS = 2;
+
+// Replies go to the public email (the company Gmail until it is set), never to noreply@.
+function serviceMailReplyTo(env) {
+  return cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) || COMPANY_EMAIL_DEFAULT;
+}
 
 async function serviceMailSend(env, { idempotencyKey, to, subject, body }) {
-  if (env.GRADHARBOUR_SERVICE_GATEWAY) {
+  const sender = serviceMailSender(env);
+  if (sender === 'gateway') {
     const receipt = await serviceGateway(env, 'email', { idempotencyKey, to, subject, body });
     if (receipt.state !== 'accepted') throw new Error('Mail not accepted');
     return;
   }
-  const from = cleanEmail(env.GRADHARBOUR_MAIL_FROM);
-  if (!env.MAIL || !from) throw new Error('No mail sender is set up');
-  const message = { to, from: { email: from, name: 'GradHarbour' }, subject, text: body };
-  const replyTo = cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL);
-  if (replyTo) message.replyTo = replyTo;
-  await env.MAIL.send(message);
+  if (sender === 'cloudflare') {
+    const message = { to, from: { email: cleanEmail(env.GRADHARBOUR_MAIL_FROM), name: 'GradHarbour' }, subject, text: body, replyTo: serviceMailReplyTo(env) };
+    await env.MAIL.send(message);
+    return;
+  }
+  if (sender === 'resend') {
+    // From noreply@ the site's domain, as the log-in codes. Workers fetch takes only redirect 'follow' or 'manual', so a
+    // redirect comes back as a 3xx answer and counts as a refusal. The idempotency key makes a retry after a lost answer safe.
+    const host = new URL(automationOrigin(env)).hostname.replace(/^www\./, '');
+    const response = await fetch(ACCOUNT_EMAIL_RESEND, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
+      headers: { authorization: 'Bearer ' + serviceMailResendKey(env), 'content-type': 'application/json', 'user-agent': 'gradharbour-site',
+        'idempotency-key': String(idempotencyKey).slice(0, 256) },
+      body: JSON.stringify({ from: 'GradHarbour <noreply@' + host + '>', to: [to], reply_to: serviceMailReplyTo(env), subject: String(subject).slice(0, 180), text: body }) });
+    if (!response.ok) throw Object.assign(new Error('Resend answered ' + response.status), { code: 'resend ' + response.status });
+    return;
+  }
+  throw Object.assign(new Error('No mail sender is set up'), { code: 'no sender' });
 }
 
-// Sends queued weekly updates and service emails from the last 8 days (older ones are left: a stale week is no update).
-// One row at a time; a failure tries again on the next run, up to five times. Nothing goes to an account being deleted.
-async function deliverWeekly(env, origin, onlyId = null) {
+// One owner task for a mail problem, kept while it is open (applydeskOwnerTask makes it once per title). Never throws.
+async function serviceMailProblem(env, title, notes) {
+  try { await applydeskOwnerTask(env, env.DB, now(), title, notes); }
+  catch (error) { console.error('Mail problem task not made:', error?.name || 'Error'); }
+}
+
+// The customer emails waiting to go: from the last 8 days (older ones are left: a stale week is no update), a welcome or
+// set-up reminder only from the last 2 (a reminder only while there is still no CV), never to an account being deleted. maxAttempts: the tries this sender may use.
+function serviceMailDue(db, onlyId, maxAttempts, limit) {
+  const at = now();
+  return all(stmt(db, `SELECT m.*, c.email, p.name FROM service_mail m JOIN candidates c ON c.id = m.candidate_id
+    LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
+    WHERE m.kind IN (${CUSTOMER_MAIL_KINDS}) AND m.sent_at IS NULL AND m.attempts < ?5 AND m.next_at >= ?1 AND m.next_at <= ?2 AND (?3 IS NULL OR m.id = ?3)
+      AND (m.kind NOT IN ('welcome', 'onboarding') OR m.next_at >= ?4) AND (m.bridge_until IS NULL OR m.bridge_until < ?2)
+      AND (m.kind <> 'onboarding' OR NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = m.candidate_id AND ap.cv_id <> ''))
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = m.candidate_id) ORDER BY m.next_at LIMIT ?6`,
+  new Date(Date.now() - 8 * 86400000).toISOString(), at, onlyId, new Date(Date.now() - WELCOME_MAIL_DAYS * 86400000).toISOString(), maxAttempts, limit));
+}
+
+// Sends queued customer emails. One row at a time; a failure tries again on the next run (every 5 minutes, on the
+// automations tick), up to five times. Each email sent or refused is logged (the reason, never the address). With no
+// sender, or when an email has used all its tries, the owner gets one task. Team members get no welcome email.
+async function deliverWeekly(env, origin, onlyId = null, { limit = 50 } = {}) {
   const db = env.DB;
   const sender = serviceMailSender(env);
-  if (!sender) return { sent: 0, failed: 0, ready: false };
-  const rows = await all(stmt(db, `SELECT m.*, c.email FROM service_mail m JOIN candidates c ON c.id = m.candidate_id
-    WHERE m.kind IN (${CUSTOMER_MAIL_KINDS}) AND m.sent_at IS NULL AND m.attempts < 5 AND m.next_at >= ?1 AND m.next_at <= ?2 AND (?3 IS NULL OR m.id = ?3)
-      AND (m.bridge_until IS NULL OR m.bridge_until < ?2)
-      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = m.candidate_id) ORDER BY m.next_at LIMIT 50`, new Date(Date.now() - 8 * 86400000).toISOString(), now(), onlyId));
+  if (!sender) {
+    const waiting = await stmt(db, `SELECT COUNT(*) AS n FROM service_mail WHERE kind IN (${CUSTOMER_MAIL_KINDS}) AND sent_at IS NULL AND attempts < ?
+      AND next_at <= ? AND next_at >= ?`, SERVICE_MAIL_TRIES, now(), new Date(Date.now() - 8 * 86400000).toISOString()).first();
+    if (waiting?.n) await serviceMailProblem(env, SERVICE_MAIL_NO_SENDER, waiting.n + ' customer email' + (waiting.n === 1 ? ' is' : 's are')
+      + ' waiting because no email sender is set up. Set GRADHARBOUR_RESEND_KEY (the sender of the log-in codes) or another sender in docs/HOSTING.md, then close this task.');
+    return { sent: 0, failed: 0, ready: false, waiting: waiting?.n || 0 };
+  }
   // The company Gmail picks these up on its next run, every few minutes (crmBridgeWeekly).
-  if (sender === 'gmail') return { sent: 0, failed: 0, handed: rows.length, ready: true, sender };
+  if (sender === 'gmail') return { sent: 0, failed: 0, handed: (await serviceMailDue(db, onlyId, SERVICE_MAIL_TRIES, limit)).length, ready: true, sender };
+  const tries = serviceMailBridge(env) === 'fallback' ? SERVICE_MAIL_RESEND_TRIES : SERVICE_MAIL_TRIES;
+  const rows = await serviceMailDue(db, onlyId, tries, limit);
+  const team = rows.some((row) => row.kind === 'welcome') ? new Set((await crmTeam(env)).map((person) => person.email)) : new Set();
   let sent = 0;
   let failed = 0;
   for (const row of rows) {
+    if (row.kind === 'welcome' && team.has(row.email)) {
+      await run(stmt(db, 'DELETE FROM service_mail WHERE id = ? AND sent_at IS NULL', row.id));
+      continue;
+    }
     const [subject, body] = jobMailCopy(row, origin);
     try {
-      await serviceMailSend(env, { idempotencyKey: row.id, to: row.email, subject, body: body + WEEKLY_SIGN_OFF });
+      await serviceMailSend(env, { idempotencyKey: row.id, to: row.email, subject, body: body + customerSignOff() });
       const at = now();
       await batch(db, [stmt(db, 'UPDATE service_mail SET sent_at = ? WHERE id = ? AND sent_at IS NULL', at, row.id), mailActivity(db, row, at)]);
       sent += 1;
     } catch (error) {
-      console.error('Customer email not sent (' + row.kind + '):', error?.code || error?.name || 'Error');
-      await run(stmt(db, 'UPDATE service_mail SET attempts = attempts + 1, next_at = ? WHERE id = ?', serviceFuture(60), row.id));
+      const reason = String(error?.code || error?.name || 'Error').slice(0, 60);
+      console.error('Customer email not sent (' + row.kind + '):', reason);
+      const at = now();
+      await batch(db, [stmt(db, 'UPDATE service_mail SET attempts = attempts + 1, next_at = ? WHERE id = ?', serviceFuture(5 * (row.attempts + 1)), row.id),
+        systemActivity(db, ACTIVITY_MAILER, 'Email not sent: ' + String(row.kind).replace(/-/g, ' '), row.id, row.candidate_id, at, { reason, attempt: row.attempts + 1, sender })]);
+      if (row.attempts + 1 >= SERVICE_MAIL_TRIES) await serviceMailProblem(env, SERVICE_MAIL_FAILING, 'A customer email (' + row.kind + ', customer ID ' + row.candidate_id
+        + ') was refused ' + SERVICE_MAIL_TRIES + ' times and will not be tried again. The last answer was: ' + reason + '. Check the sender, then close this task.');
       failed += 1;
     }
   }
@@ -202,22 +282,27 @@ async function deliverWeekly(env, origin, onlyId = null) {
 // The company Gmail bridge (docs/CRM.md) sends weekly updates when no other sender is set up. Each claim leases a few due
 // updates for 10 minutes, after the team's own emails and within Gmail's daily limit, and writes each email from its
 // saved week. The job id stays the same across tries, so the bridge never sends one twice.
+// With Resend as the sender, the bridge takes only the emails Resend refused 3 times, for their last 2 tries.
 async function crmBridgeWeekly(env, lease, leaseUntil, at, limit, site) {
-  if (limit <= 0 || serviceMailSender(env) !== 'gmail') return [];
+  const mode = serviceMailBridge(env);
+  if (limit <= 0 || !mode) return [];
   const db = env.DB;
   const [, leased] = await batch(db, [
     stmt(db, `UPDATE service_mail SET bridge_job = COALESCE(bridge_job, lower(hex(randomblob(16)))), bridge_lease = ?, bridge_until = ?,
         attempts = attempts + 1
-      WHERE id IN (SELECT id FROM service_mail WHERE kind IN (${CUSTOMER_MAIL_KINDS}) AND sent_at IS NULL AND attempts < 5 AND next_at <= ? AND next_at >= ?
+      WHERE id IN (SELECT id FROM service_mail WHERE kind IN (${CUSTOMER_MAIL_KINDS}) AND sent_at IS NULL AND attempts < 5 AND attempts >= ${mode === 'fallback' ? SERVICE_MAIL_RESEND_TRIES : 0}
+        AND next_at <= ? AND next_at >= ? AND (kind NOT IN ('welcome', 'onboarding') OR next_at >= '${new Date(Date.now() - WELCOME_MAIL_DAYS * 86400000).toISOString()}')
+        AND (kind <> 'onboarding' OR NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = service_mail.candidate_id AND ap.cv_id <> ''))
         AND (bridge_until IS NULL OR bridge_until < ?)
         AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = service_mail.candidate_id) ORDER BY next_at LIMIT ?)`,
     lease, leaseUntil, at, new Date(Date.now() - 8 * 86400000).toISOString(), at, limit),
-    stmt(db, `SELECT m.*, c.email FROM service_mail m JOIN candidates c ON c.id = m.candidate_id WHERE m.bridge_lease = ? ORDER BY m.next_at`, lease),
+    stmt(db, `SELECT m.*, c.email, p.name FROM service_mail m JOIN candidates c ON c.id = m.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
+      WHERE m.bridge_lease = ? ORDER BY m.next_at`, lease),
   ]);
   return leased.results.map((row) => {
     const [subject, body] = jobMailCopy(row, site.origin);
     return { id: 'w-' + row.bridge_job, kind: 'mail', topic: row.kind === 'weekly' ? 'weekly-update' : 'service-update', to: [row.email], replyTo: site.email,
-      subject: subject.slice(0, 180), text: body + WEEKLY_SIGN_OFF };
+      subject: subject.slice(0, 180), text: body + customerSignOff() };
   });
 }
 
@@ -253,7 +338,7 @@ async function weeklyMailState(env, candidateId) {
 async function staffSendWeekly(env, user, candidateId, origin) {
   const db = env.DB;
   const service = await stmt(db, 'SELECT mode FROM application_permissions WHERE candidate_id = ?', candidateId).first();
-  if (service?.mode !== 'active') fail(409, 'This customer’s application service is not on, so they get no weekly update.');
+  if (service?.mode !== 'active') fail(409, 'This customer’s Application Support is not on, so they get no weekly update.');
   const today = todayInDublin();
   const key = 'weekly-' + candidateId + '-' + today + '-team';
   const at = now();
@@ -269,6 +354,12 @@ async function staffSendWeekly(env, user, candidateId, origin) {
   const result = await deliverWeekly(env, origin, key);
   const state = !result.ready ? 'queued' : result.sent ? 'sent' : result.handed ? 'handed' : 'failed';
   return json({ state, ...await weeklyMailState(env, candidateId) });
+}
+
+// The 5-minute automations tick (automations.mjs): send a few queued customer emails (welcome, set-up reminder, reconnect,
+// service emails and retries). One query when there is nothing to do.
+async function customerMailTick(env, at = now(), { limit = 4 } = {}) {
+  return deliverWeekly(env, automationOrigin(env), null, { limit });
 }
 
 // Monday 08:00 UTC (wrangler.jsonc triggers): queue each active customer's weekly update and send what is queued.
@@ -294,6 +385,7 @@ async function customerLinksRoute(request, env, url, user) {
 async function staffLinksRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
+  if (pathname.startsWith('/api/staff/mail-drafts')) return mailDraftsRoute(request, env, url, user);
   const person = pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/(linkedin|weekly-email)$/);
   if (person) {
     const id = decodePath(person[1]);

@@ -35,7 +35,7 @@ Without the bridge, every lead and booking uses the existing `booking_mail` queu
 
 Redeploy `docs/booking-mail.gs` in the company mailbox's Apps Script project so it knows the `intro-call` and `follow-up` kinds. Until then those rows wait in the queue. An older copy of the script sends CV check requests the plain acknowledgement, and the script must use `SITE = 'https://gradharbour.com'`.
 
-`server/funnel-emails.mjs` holds 18 templates and a renderer that escapes HTML, rejects unsafe links and throws on a missing variable. It is not wired to a sender. Planned triggers once a sender and an unsubscribe link exist:
+`server/funnel-emails.mjs` holds 18 templates and a renderer that escapes HTML, rejects unsafe links and throws on a missing variable. No template sends on its own. While an owner has switched **Funnel email drafts** on (Operations > Messages > Emails to approve; off by default), `server/customer-mail.mjs` makes drafts on the 5-minute tick for `fit-nurture-*` and `post-call-*` (marketing: only with `marketing_opt_in=1`, Ireland only, with a signed `/api/unsubscribe` link and the registered postal address) and `intro-call-no-show`. A team member reads each draft and presses Send or Discard. `fit-result`, the call confirmation and reminders, `onboarding-cv-reminder` (the site sends its own set-up reminder) and `referral-ask` are not made. The events:
 
 | Event | Templates |
 | --- | --- |

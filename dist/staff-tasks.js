@@ -369,7 +369,7 @@ function taskForm(data, task, comments, prefill = {}) {
   // Checklist: on a saved task each change saves at once; on a new task it is saved with the task.
   const items = el('ul', { class: 'crm-checklist' });
   const progress = el('p', { class: 'crm-meta' });
-  const newItem = el('input', { type: 'text', maxlength: '200', placeholder: 'Add a checklist item', 'aria-label': 'New checklist item' });
+  const newItem = el('input', { type: 'text', maxlength: '200', 'aria-label': 'New checklist item' });
   // Saves run one after another, each with the task's latest "updated" time, so quick ticks never clash.
   let saving = Promise.resolve();
   const saveChecklist = () => {

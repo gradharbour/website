@@ -153,13 +153,13 @@ const sent = (url) => calls.filter((item) => item.url === url);
 // Workers Free allows 50 subrequests (D1 calls and fetches) per invocation: every tick must stay within them.
 const TICK_LIMIT = 50;
 let lastTickCost = 0;
-async function tick(cron = '*/5 * * * *') {
+async function tick(cron = '*/5 * * * *', limit = TICK_LIMIT) {
   const waits = [];
   const [d1Before, fetchBefore] = [dbCalls, calls.length];
   await worker.scheduled({ cron }, env, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
   lastTickCost = dbCalls - d1Before + calls.length - fetchBefore;
-  assert(lastTickCost <= TICK_LIMIT, 'one tick made ' + lastTickCost + ' D1 calls and fetches; Workers Free allows ' + TICK_LIMIT);
+  assert(lastTickCost <= limit, 'one tick made ' + lastTickCost + ' D1 calls and fetches; Workers Free allows ' + limit);
 }
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const later = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -241,7 +241,8 @@ assert.deepEqual({ ...sql.prepare("SELECT status, note FROM automation_runs WHER
 answers.set(hookUrl2, () => new Promise((resolve) => setTimeout(() => resolve(new Response('{}', { status: 200 })), 150)));
 queueRun.run('q-race', hookR.id, 'enquiry.created:q-race', madeUp('enquiry.created:q-race'), minutesAgo(1), minutesAgo(1));
 const before = sent(hookUrl2).length;
-await Promise.all([tick(), tick()]);
+// Two overlapping ticks share the counters, so each one's count includes the other's calls: check them as a pair.
+await Promise.all([tick(undefined, 2 * TICK_LIMIT), tick(undefined, 2 * TICK_LIMIT)]);
 assert.equal(sent(hookUrl2).length - before, 1, 'one delivery for two overlapping ticks');
 answers.delete(hookUrl2);
 

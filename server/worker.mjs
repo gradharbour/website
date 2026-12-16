@@ -108,6 +108,8 @@ async function api(request, env, url) {
   // The guest's private link to move or cancel a booked call (crm-booking.mjs).
   if (pathname === '/api/intro-call/manage') return request.method === 'GET' ? crmManageRoute(request, env, url) : visitor(crmManageRoute(request, env, url));
   if (pathname === '/api/intro-call') return visitor(bookIntroCall(request, env));
+  // The unsubscribe link of a marketing email (customer-mail.mjs): no log-in, the signed link is the key.
+  if (pathname === '/api/unsubscribe') return mailUnsubscribe(request, env, url);
   // The one-time collect-login form (applydesk-connections.mjs): no sign-in; the link's token is the only key.
   if (pathname === '/api/collect-login' || pathname === '/api/collect-login/check') return collectLoginRoute(request, env, url);
   if (pathname === '/api/background/health') return pilotHealthRoute(request,env);
@@ -126,7 +128,7 @@ async function api(request, env, url) {
     const role = await operationsRole(env, user);
     return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email) } });
   }
-  if (!user) fail(401, 'Sign in to continue.');
+  if (!user) fail(401, 'Log in to continue.');
 
   if (pathname.startsWith('/api/staff/')) {
     // The role is read on every request; each route needs one permission from roleCan (see staff.mjs).
@@ -249,7 +251,7 @@ export function createWorker(assets) {
         }
         catch (error) {
           if (error instanceof ApiError) return accountSignInIssue(error.message,error.status);
-          return accountSignInIssue('GradHarbour sign-in is temporarily unavailable. Try again in a moment.');
+          return accountSignInIssue('GradHarbour log-in is temporarily unavailable. Try again in a moment.');
         }
       }
       if (url.pathname.startsWith('/api/')) {

@@ -138,21 +138,20 @@
     return (new Date(date + 'T12:00:00Z') - Date.now()) / (30.44 * 86400000);
   }
 
-  // Date arithmetic on the dates the person gave us. It never says what a permission allows.
+  // The dates the person gave us, read back plainly (audit item 23). It never says what a date means for their search or
+  // their permission: the result panel links to the official immigration service for that.
   function timeline() {
-    if (citizen()) return 'You told us you are an EU, EEA, Swiss, UK or Irish citizen. Your search can run at the pace that suits you, and on the intro call we plan it around your goals.';
-    const left = months(value('permissionEnd'));
+    if (citizen()) return 'You told us you are an EU, EEA, Swiss, UK or Irish citizen.';
+    const end = value('permissionEnd');
+    const left = months(end);
     const grad = months(value('graduationDate'));
-    if (left === null) {
-      if (grad !== null && grad > 0) return 'You finish your course in about ' + Math.max(1, Math.round(grad)) + ' months. You did not give a permission end date, so bring it to the intro call and we will plan around it.';
-      return 'You did not give a permission end date, so we cannot read your timeline yet. Bring it to the intro call and we will plan around it.';
-    }
-    if (left <= 0) return 'The end date you gave has already passed. Please check your position with the official immigration service before anything else.';
-    if (left < 3) return 'You told us your permission ends in about ' + Math.max(1, Math.round(left * 30.44 / 7)) + ' weeks. That is very tight for a job search. On the call we will tell you plainly whether starting now makes sense.';
-    const rounded = Math.round(left);
-    if (left < 6) return 'You told us your permission ends in about ' + rounded + ' months. That is workable, but applications need to start soon and keep going every week.';
-    if (left <= 12) return 'You told us your permission ends in about ' + rounded + ' months. That is enough time for a steady, focused search if it starts now.';
-    return 'You told us your permission ends in about ' + rounded + ' months. Time is on your side, so you can be selective about the roles you target.';
+    const count = (n, unit) => n + ' ' + unit + (n === 1 ? '' : 's');
+    const finish = grad !== null && grad > 0 ? ' You told us you finish your course in about ' + count(Math.max(1, Math.round(grad)), 'month') + '.' : '';
+    if (left === null) return 'You did not give a permission end date.' + finish;
+    const date = new Intl.DateTimeFormat('en-IE', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(end + 'T12:00:00Z'));
+    if (left <= 0) return 'The end date you gave is ' + date + ', which has passed.' + finish;
+    const away = left < 2 ? count(Math.max(1, Math.round(left * 30.44 / 7)), 'week') : count(Math.round(left), 'month');
+    return 'The end date you gave is ' + date + ', about ' + away + ' from today.' + finish;
   }
 
   function showResult(result) {

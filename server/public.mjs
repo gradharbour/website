@@ -88,8 +88,8 @@ async function limitPublicForm(request, db, secret, form, limit = 5) {
 const CONTACT_FORM_TYPE = 'application/x-www-form-urlencoded';
 const CONTACT_SERVICES = new Map([
   ['pricing', 'Pricing and quotes'],
-  ['job-search', 'Job search support'],
-  ['application-support', 'Application support'],
+  ['job-search', 'Job Search Support'],
+  ['application-support', 'Application Support'],
   ['cv', 'CV Rewrite'],
   ['linkedin', 'LinkedIn Profile Optimisation'],
   ['career-launch-package', 'Career Launch Package'],

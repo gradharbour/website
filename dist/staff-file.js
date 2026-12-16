@@ -35,11 +35,11 @@ const country = (code) => (code ? (regions?.of(code) || code) : '');
 const plural = (count, word) => count + ' ' + (count === 1 ? word : /[^aeiou]y$/.test(word) ? word.slice(0, -1) + 'ies' : word + 's');
 const words = (text) => String(text || '').replace(/[-_]+/g, ' ').replace(/^./, (first) => first.toUpperCase());
 
-const METHOD = { google: 'Google', password: 'Email and password', email: 'Emailed code (email account)', platform: 'Hosting sign-in' };
+const METHOD = { google: 'Google', password: 'Email and password', email: 'Emailed code (email account)', platform: 'Hosting log-in' };
 const MODE = { active: ['Application service on', 'good'], paused: ['Application service paused', 'warn'], withdrawn: ['Application service withdrawn', 'bad'] };
 const STATE = { active: 'good', expired: 'warn', removed: 'bad' };
 const KIND = { customer: 'Customer', staff: 'Team', agent: 'Agent', system: 'System', visitor: 'Website' };
-const GROUPS = [['all', 'All'], ['account', 'Sign-in and security'], ['customer', 'Customer'], ['team', 'Team'], ['agent', 'Agents'],
+const GROUPS = [['all', 'All'], ['account', 'Log-in and security'], ['customer', 'Customer'], ['team', 'Team'], ['agent', 'Agents'],
   ['system', 'System'], ['website', 'Website']];
 const ALERT = new Set(['Wrong password entered', 'Sign-in paused after wrong passwords', 'Emailed code locked after wrong tries']);
 const STAGE = { shortlisted: ['Shortlisted', 'muted'], approved: ['Approved, not sent yet', 'info'], declined: ['Declined by the customer', 'muted'],
@@ -125,7 +125,7 @@ function header(file) {
     chip(live.length ? plural(live.length, 'live paid service') : 'No live paid service', live.length ? 'good' : 'muted'),
     ...account.methods.map((method) => chip(METHOD[method] || method, 'info')),
     service.deletionRequestedAt ? chip('Asked to delete their data ' + day(service.deletionRequestedAt), 'bad') : null,
-    account.wrongPasswords?.pausedUntil ? chip('Sign-in paused until ' + at(account.wrongPasswords.pausedUntil), 'bad') : null);
+    account.wrongPasswords?.pausedUntil ? chip('Log-in paused until ' + at(account.wrongPasswords.pausedUntil), 'bad') : null);
   const last = account.lastSignIn;
   return el('div', { class: 's-file-head' },
     el('span', { class: 's-file-avatar', 'aria-hidden': 'true', text: initials || '?' }),
@@ -134,7 +134,7 @@ function header(file) {
       el('p', { class: 's-file-ids' }, customer.name ? customer.email + ' ' : '', customer.name ? copyButton('Copy email', customer.email) : null,
         ' Customer ID ', el('code', { text: customer.id }), ' ', copyButton('Copy ID', customer.id)),
       el('p', { class: 's-file-ids', text: ['Joined ' + day(customer.joinedAt),
-        last ? 'Last sign-in ' + ago(last.at) + (where(last) ? ' (' + where(last) + ')' : '') : 'No sign-in recorded',
+        last ? 'Last log-in ' + ago(last.at) + (where(last) ? ' (' + where(last) + ')' : '') : 'No log-in recorded',
         customer.lastSeenAt ? 'Last active ' + ago(customer.lastSeenAt) : ''].filter(Boolean).join(' · ') }),
       chips));
 }
@@ -154,7 +154,7 @@ function stats(file) {
 
 function jump() {
   const links = [['#file-personal', 'Personal details'], ['#file-linkedin', 'LinkedIn'], ['#file-resumes', 'CVs and ATS scores'], ['#file-jobs', 'Job applications'],
-    ['#file-account', 'Account and sign-in'], ['#file-services', 'Services'], ['#file-mail', 'Emails'], ['#file-support', 'Support and calls'],
+    ['#file-account', 'Account and log-in'], ['#file-services', 'Services'], ['#file-mail', 'Emails'], ['#file-support', 'Support and calls'],
     ['#file-before', 'Before joining'], ['#file-connections', 'Connections'], ['#file-timeline', 'Timeline'], ['#staff-matches', 'Shortlist actions']];
   return el('nav', { class: 's-file-jump', 'aria-label': 'Parts of this customer file' },
     ...links.map(([href, text]) => el('a', { href, class: 'd-chip', text, onclick: (event) => {
@@ -337,22 +337,22 @@ function jobRows(job) {
 function accountPart(account) {
   const password = account.password;
   const wrong = account.wrongPasswords;
-  return section('file-account', 'Account and sign-in', plural(account.events, 'sign-in or security step') + ' recorded', true,
+  return section('file-account', 'Account and log-in', plural(account.events, 'log-in or security step') + ' recorded', true,
     facts([
       ['Signs in with', account.methods.map((method) => METHOD[method] || method).join(', ') || 'Not recorded yet'],
-      ['Last sign-in', account.lastSignIn ? at(account.lastSignIn.at) + (where(account.lastSignIn) ? ' · ' + where(account.lastSignIn) : '') : ''],
+      ['Last log-in', account.lastSignIn ? at(account.lastSignIn.at) + (where(account.lastSignIn) ? ' · ' + where(account.lastSignIn) : '') : ''],
       ['Sign-ins in the last 30 days', String(account.signIns30Days)],
       ['Email password set', password ? at(password.setAt) : ''],
       ['Password last changed', password && password.changedAt !== password.setAt ? at(password.changedAt) : ''],
       ['Wrong passwords now', wrong ? wrong.count + (wrong.pausedUntil ? ' · paused until ' + at(wrong.pausedUntil) : '') + ' · last ' + at(wrong.lastAt) : ''],
     ]),
-    el('h5', { text: 'Signed in now' }),
+    el('h5', { text: 'Logged in now' }),
     rows(account.sessions, (item) => line(METHOD[item.method] || item.method, 'since ' + at(item.startedAt), 'ends ' + at(item.expiresAt)),
-      'Not signed in anywhere now.'),
+      'Not logged in anywhere now.'),
     el('h5', { text: 'Emailed codes (last 24 hours)' }),
     rows(account.codes, (item) => line(item.purpose === 'reset' ? 'Password reset code' : 'New account code', 'sent ' + at(item.sentAt),
       item.live ? 'still valid' : item.wrongTries >= 5 ? 'locked after wrong tries' : 'expired', item.wrongTries ? plural(item.wrongTries, 'wrong try') : ''), 'No code emailed in the last 24 hours.'),
-    el('p', { class: 's-file-note', text: 'Every sign-in, sign-out, password reset, wrong password and pause is in the timeline under Sign-in and security.' }));
+    el('p', { class: 's-file-note', text: 'Every log-in, log-out, password reset, wrong password and pause is in the timeline under Log-in and security.' }));
 }
 
 function servicesPart(service, work) {
@@ -485,7 +485,7 @@ function connectionsPart() {
     const open = (form) => { bar.hidden = true; row.append(form); form.querySelector('input')?.focus(); };
     const close = () => load();
     if (item.site === 'job-email') {
-      if (item.status !== 'connected') row.append(el('p', { class: 's-file-note', text: 'Connect it with Google from the customer’s Profile, signed in as their dedicated job Gmail.' }));
+      if (item.status !== 'connected') row.append(el('p', { class: 's-file-note', text: 'Connect it with Google from the customer’s Profile, logged in as their dedicated job Gmail.' }));
       row.append(bar);
       return row;
     }
@@ -588,7 +588,7 @@ function timelinePart(file) {
   const event = (item) => {
     const row = el('li', { class: 's-log' + (ALERT.has(item.action) ? ' is-alert' : '') });
     const who = item.kind === 'customer' ? 'Customer' : [KIND[item.kind] || item.kind, item.actorEmail].filter(Boolean).join(' · ');
-    const extra = [where(item.details), item.details?.role ? words(item.details.role) : '', item.details?.signedOutSessions ? plural(item.details.signedOutSessions, 'other sign-in') + ' ended' : '',
+    const extra = [where(item.details), item.details?.role ? words(item.details.role) : '', item.details?.signedOutSessions ? plural(item.details.signedOutSessions, 'other log-in') + ' ended' : '',
       item.details?.minutes ? 'for ' + item.details.minutes + ' min' : ''].filter(Boolean).join(' · ');
     row.append(el('h3', { text: item.action }), el('p', {}, el('code', { text: item.trackingId }), ' · ' + [who, at(item.occurredAt), extra].filter(Boolean).join(' · ')));
     return row;
