@@ -289,7 +289,7 @@ async function serviceDeliver(env, origin) {
       body = 'Your application for ' + role + ' needs your input. ' + row.reason + '\n\nOpen the form: ' + row.action_url + '\n\nDownload your CV: ' + (row.cv_id ? origin + '/api/cv/' + encodeURIComponent(row.cv_id) : link) + '\n\nApplication dashboard: ' + link;
     }
     try {
-      const company=cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) || 'gradharbour@gmail.com';
+      const company=cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) || COMPANY_EMAIL_DEFAULT;
       const founders=row.kind==='interview-staff' ? (await pilotFounderRecipients(env,company)).slice(1) : [];
       const recipients=row.kind==='interview-staff' ? (founders.length===3 ? founders : [company]) : [row.email];
       for(const to of recipients) {

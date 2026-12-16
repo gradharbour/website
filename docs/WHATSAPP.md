@@ -27,7 +27,7 @@ Migration `0031_whatsapp` adds `wa_chats` and `wa_messages`. Full design: `docs/
 
 Owners change the company number in Operations > WhatsApp > Number and assistant. The website footer, Contact page
 and booking page follow at once through `/api/site-info`. `GRADHARBOUR_WHATSAPP_NUMBER` in `wrangler.jsonc` is the
-fallback when no number is saved. Moving to a new number at Meta also needs the new `WHATSAPP_PHONE_NUMBER_ID`.
+fallback when no number is saved. It is kept nowhere else: no page or script holds its own copy. Moving to a new number at Meta also needs the new `WHATSAPP_PHONE_NUMBER_ID`.
 
 ## Connecting to Meta (Deepak does these steps)
 

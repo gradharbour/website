@@ -1,5 +1,5 @@
 // Operations > Settings (owners only, docs/CRM.md): the company Gmail bridge's health, then one panel per setting:
-// new-form alerts, call booking hours, reply templates, the company's social pages, task emails and the Google Sheet,
+// new-form alerts, call booking hours, support hours, reply templates, the company's social pages, task emails and the Google Sheet,
 // and the data export (one Excel workbook, or one sheet as CSV). Each panel shows the setting in one line and folds its
 // form away, so the page stays short. Each form saves one setting with PUT /api/staff/crm/settings, and the server
 // checks every value again. Built with DOM calls only (no HTML strings), like the other Operations screens.
@@ -207,6 +207,47 @@ function bookingPanel() {
   return section;
 }
 
+// ---------- Support hours ----------
+const clockInput = (time) => el('input', { type: 'time', step: '300', value: time, required: true });
+// Days with the same times together: "Mon to Thu, 09:00 to 17:00; Fri, 09:00 to 15:00 Irish time."
+function supportSummary(value) {
+  const times = [...new Set(value.hours.map((row) => row.start + ' to ' + row.end))];
+  return times.map((time) => dayRuns(value.hours.filter((row) => row.start + ' to ' + row.end === time).map((row) => row.day)) + ', ' + time).join('; ')
+    + ' Irish time. Replies ' + value.replyTime + '.';
+}
+function supportPanel() {
+  const value = s.data.settings.support;
+  const rows = DAYS.map(([day, label]) => {
+    const saved = value.hours.find((row) => row.day === day);
+    const on = toggle(label, Boolean(saved));
+    const start = clockInput(saved?.start || '10:00');
+    const end = clockInput(saved?.end || '18:00');
+    start.setAttribute('aria-label', label + ' from');
+    end.setAttribute('aria-label', label + ' until');
+    const sync = () => { start.disabled = end.disabled = !on.input.checked; };
+    on.input.addEventListener('change', sync);
+    sync();
+    return { day, on, start, end, line: el('div', { class: 'crm-inline' }, on.label, start, end) };
+  });
+  const reply = el('input', { maxlength: '60', required: true, value: value.replyTime, autocomplete: 'off' });
+  const feedback = status();
+  const form = el('form', { class: 'portal-form', 'aria-label': 'Support hours' },
+    el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Days and times the team answers (Irish time)' }), rows.map((row) => row.line)),
+    field('We reply', reply, 'Plain words that finish the sentence "We aim to reply by email …".'),
+    el('p', { class: 'crm-meta', text: 'The website pages still have their own text for the reply time. Change them too if you change this.' }),
+    el('button', { class: 'button primary', type: 'submit', text: 'Save support hours' }), feedback);
+  const { section, line } = panel('support', 'Support hours', 'When a person answers messages, and how fast. Knowledge library entries use them as {support_hours} and {reply_time}. Irish public holidays are closed.',
+    supportSummary(value), 'Change support hours', form);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const hours = rows.filter((row) => row.on.input.checked).map((row) => ({ day: row.day, start: row.start.value, end: row.end.value }));
+    if (!hours.length) return say(feedback, 'Choose at least one day.', true);
+    const saved = await save('support', { hours, replyTime: reply.value.trim() }, form, feedback);
+    if (saved) line.textContent = supportSummary(saved);
+  });
+  return section;
+}
+
 // ---------- Reply templates ----------
 const templatesSummary = (items) => items.length ? plural(items.length, 'template') + ': ' + joined(items.map((item) => item.name)) + '.' : 'No templates yet.';
 function templatesPanel() {
@@ -250,7 +291,7 @@ function templatesPanel() {
     list.lastElementChild?.querySelector('input')?.focus();
   });
   paint();
-  const { section, line } = panel('templates', 'Reply templates', 'Ready-made replies for Gmail and WhatsApp. Everyone with Messages can use them from a message or a person.',
+  const { section, line } = panel('templates', 'Reply templates', 'Ready-made replies for Gmail and WhatsApp. Everyone with Messages can use them from a message or a person. A template published in the knowledge library (Workflow) replaces the one here with the same id.',
     templatesSummary(items), 'Edit templates', form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -375,7 +416,7 @@ async function load() {
   try {
     s.data = await api('/api/staff/crm/settings');
     paintBridge();
-    const panels = [alertsPanel(), bookingPanel(), templatesPanel(), pagesPanel(), switchesPanel()];
+    const panels = [alertsPanel(), bookingPanel(), supportPanel(), templatesPanel(), pagesPanel(), switchesPanel()];
     if (s.me.can.has('export')) panels.splice(0, 0, exportPanel());
     s.root.replaceChildren(...panels);
     say(s.feedback, '');

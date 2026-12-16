@@ -128,7 +128,7 @@ There are no `import` statements and no npm packages. `server/build.mjs` concate
 
 | Area | Modules |
 | --- | --- |
-| Entry, routing, security | `worker.mjs` (routing, `fetch`, `email`, `scheduled`), `common.mjs` (database helpers, `checkOrigin`, `getUser`, owner check), `security.mjs` (headers, rate limit, CSP report), `stage-access.mjs` (optional pre-launch gate), `build.mjs` |
+| Entry, routing, security | `worker.mjs` (routing, `fetch`, `email`, `scheduled`), `common.mjs` (database helpers, `checkOrigin`, `getUser`, owner check), `facts.mjs` (customer facts that live in code, and their hash on `/api/version`), `copy-rules.mjs` (what public copy may not say, and the patterns for typed-in facts), `security.mjs` (headers, rate limit, CSP report), `stage-access.mjs` (optional pre-launch gate), `build.mjs` |
 | Sign-in | `account-auth.mjs` (Google), `account-email.mjs` (email and password accounts) |
 | Customer record | `candidates.mjs` (profile, matches, decisions, support), `cvs.mjs`, `search-preferences.mjs`, `customer-links.mjs`, `customer-setup.mjs`, `customer-services.mjs`, `customer-file.mjs`, `service-access.mjs`, `form-details.mjs`, `details-checklist.mjs` (on the branch past Task 16: see section 10), `tracking.mjs`, `support-history.mjs` |
 | Staff | `staff.mjs` (roles, `staffNeed`, `staffRoute`), `activity.mjs` (audit log), `crm.mjs`, `crm-booking.mjs`, `crm-records.mjs`, `crm-tasks.mjs`, `crm-export.mjs`, `mail.mjs`, `workflow.mjs`, `automations.mjs`, `automation-api.mjs`, `knowledge.mjs`, `knowledge-seed.mjs` |
@@ -269,7 +269,7 @@ Selected `staffNeed` mappings:
 | customer file and timeline | `audit` |
 | customer services (change) | `service-access` |
 | `/api/staff/workflow`, automations | `workflow` or `automations` |
-| knowledge publish, archive, rollback | `knowledge-publish`; other knowledge routes `knowledge` |
+| knowledge publish, archive, rollback, load starter library, copy templates, acknowledge code facts | `knowledge-publish`; other knowledge routes `knowledge` |
 | `/api/staff/whatsapp/settings` | `settings`; other WhatsApp routes `bookings` |
 | `/api/staff/crm/settings` | `settings`; `/api/staff/crm/export` needs `export` |
 | tasks, projects | `tasks` or `tasks-all`; delete needs `delete` |
@@ -397,7 +397,8 @@ Set outside the Worker:
 | `ownerWhatsapp` | same row | none | Number for needs-you alerts |
 | `applydesk_autopilot.running` | Per customer | off | Autopilot on or paused for one customer |
 | `application_permissions.mode` | Per customer | off | The customer's application service permission |
-| `showPrices`, `foundingOffer.show`, `testimonials`, `whatsappNumber` | `dist/funnel-config.js` | `false`, `false`, `[]`, empty | Public prices, offer, reviews, WhatsApp button |
+| `showPrices`, `foundingOffer.show`, `testimonials` | `dist/funnel-config.js` | `false`, `false`, `[]` | Public prices, offer, reviews |
+| Company WhatsApp number | WhatsApp settings (owner) | `GRADHARBOUR_WHATSAPP_NUMBER` | The number on the site, in templates and in library answers |
 | WhatsApp AI answers | WhatsApp settings (owner) | off | Needs `ANTHROPIC_API_KEY` |
 
 ## 8. Release and rules

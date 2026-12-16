@@ -229,7 +229,8 @@ assert.ok(sql.prepare("SELECT 1 FROM staff_activity WHERE action = 'Quote sent'"
 console.log('Passed founder funnel: owner only, 30-day steps, leads by source, call outcomes, no-shows and quotes older than three days.');
 
 // 1, 4, 5, 6, 8. Public pages: one path, booking page, objections, proof without faking, page quality.
-for (const name of ['index.html', 'about.html', 'services.html', 'contact.html', 'book.html', '404.html', 'fit-check.html', 'book-call.html']) {
+const { COPY_PAGES, copyProblems } = runInNewContext(await readFile(new URL('./copy-rules.mjs', import.meta.url), 'utf8') + '\n;({ COPY_PAGES, copyProblems });', {});
+for (const name of COPY_PAGES) {
   const html = await page(name);
   assert.match(html, /class="button primary[^"]*" href="\/fit-check"[^>]*>Start fit check/, name);
   for (const [, href, text] of html.matchAll(/class="button primary[^"]*" href="([^"]+)"[^>]*>([^<]+)/g)) {
@@ -243,8 +244,7 @@ for (const name of ['index.html', 'about.html', 'services.html', 'contact.html',
   if (name === '404.html') assert.match(html, /<meta name="robots" content="noindex">/);
   else assert.match(html, /<link rel="canonical" href="https:\/\/[^"]+">/, name);
   // His two existing honest lines about the application service stay; nothing new may say how applications are sent.
-  const added = html.replace('The automated application service is being prepared for Ireland.', '').replace('Automated applications are being piloted in Ireland.', '');
-  assert.doesNotMatch(added, /\bautomat|\bbots?\b/i, name);
+  assert.deepEqual([...copyProblems(html, 'page')], [], name);
 }
 for (const name of ['fit-check.html', 'book-call.html', 'sample-weekly-report.html']) assert.match(await page(name), /<meta property="og:title"/, name);
 const index = await page('index.html');
@@ -259,7 +259,7 @@ const bookPage = await page('book-call.html');
 const bookScript = await page('book-call.js');
 assert.match(bookPage, /id="call-soonest"/);
 assert.match(bookScript, /flatMap\(\(day\) => day\.slots\)\.slice\(0, 3\)/);
-assert.match(bookScript, /'https:\/\/wa\.me\/' \+ whatsapp/);
+assert.doesNotMatch(bookScript, /whatsappNumber/, 'the number has one home: Operations, with the host setting behind it');
 assert.match(bookScript, /window\.GH_SITE_INFO/, 'the booking page uses the same WhatsApp number as the footer');
 assert.match(bookPage, /<li>Closed on Irish public holidays<\/li>/);
 // The example stats card left the homepage hero (9 Dec 2026); examples stay in the dashboard tour.
@@ -288,7 +288,7 @@ const config = runInNewContext(await page('funnel-config.js') + ';window.GH_FUNN
 assert.equal(config.showPrices, false);
 assert.equal(config.foundingOffer.show, false);
 assert.equal(config.testimonials.length, 0);
-assert.equal(config.whatsappNumber, '');
+assert.ok(!('whatsappNumber' in config));
 // Render the blocks with a tiny DOM: nothing appears until real entries are switched on.
 function fakeDocument() {
   const make = (tag) => ({ tag, children: [], hidden: true, className: '', textContent: '',
@@ -370,7 +370,8 @@ assert.match(legal['privacy.html'], /Why we ask about your visa and dates:/);
 for (const name of ['terms.html', 'privacy.html']) assert.match(legal[name], /<p class="v3-company-line" data-company-line hidden><\/p>/, name);
 for (const name of ['index.html', 'fit-check.html', 'book-call.html']) assert.match(await page(name), /href="\/privacy#fit-check-privacy">privacy notice</, name);
 const publicSource = await readFile(new URL('./public.mjs', import.meta.url), 'utf8');
-assert.match(publicSource, /const KEEP_MESSAGES_DAYS = 90;/);
+assert.match(publicSource, /before\(RETENTION_DAYS\)/);
+assert.match(await readFile(new URL('./facts.mjs', import.meta.url), 'utf8'), /const RETENTION_DAYS = 90;/);
 assert.match(publicSource, /const KEEP_LEADS_DAYS = 365;/);
 assert.match(legal['privacy.html'], /<li>Website messages: 90 days\.<\/li>[\s\S]*12 months after the last update[\s\S]*<li>Call bookings: 12 months after the call\.<\/li>/);
 assert.match(legal['data-privacy.html'], /Website messages: 90 days\. Fit check, call bookings and emailed CV results: 12 months after the last update/);

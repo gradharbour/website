@@ -54,10 +54,15 @@ The limits are in `WORKFLOW_AGES` in `server/workflow.mjs` (for example a websit
 **Knowledge library.** One place for what we tell customers: FAQ answers, facts, policies, services and reply templates.
 
 - Owners and admins edit drafts. Two people editing one entry cannot overwrite each other: the second save is refused with "Someone else changed this entry".
-- Only owners publish, archive, roll back and load the starter library. Every publish, archive and roll back keeps a version (History) and an activity row in Team that names the entry, not its text. Saved drafts are not versioned, so rolling back an entry with unpublished changes asks first and then discards them.
+- Only owners publish, archive, roll back, load the starter library, copy templates and acknowledge code facts. Every publish, archive and roll back keeps a version (History) and an activity row in Team that names the entry, not its text. Saved drafts are not versioned, so rolling back an entry with unpublished changes asks first and then discards them.
 - Before publishing, the library checks each entry and lists what to fix: no prices on the site, only known placeholders such as `{booking_link}` or `{company_email}`, links only to our site, irishimmigration.ie, WhatsApp or our social pages, and no promises ("guarantee", "we will refund", "we will find you") outside a policy. A policy must name the legal page it follows (for example `/refunds`) and the owner must tick "I checked this against the Terms".
+- Live values are never typed in. The number, company email, call length, booking hours, support hours, reply time and how long website messages are kept each have a placeholder, and the check names the one to use. An answer for WhatsApp that holds any other number lists it, and the owner ticks that each is right.
+- The same wording rules apply as in the site checks (`server/copy-rules.mjs`): no prices, no "automated", no visa advice, no promises.
+- **Reply templates.** A published template entry replaces the template with the same id in Settings; an archived one removes it. The others stay as they are. **Copy current templates into the library** makes a draft of each template that is not there yet, with what to fix. Keep the Templates panel in Settings until every copy is published or archived.
+- **Code facts changed in this release** shows when a release changed a fact in code (`docs/KNOWLEDGE-CHANGES.md`). Read the entries it names, then select **I reviewed them**.
+- The library also says which services have no published entry, and which entries are for a service that is not on sale.
 - Export published downloads the published entries as `gradharbour-knowledge.json`.
-- **The library does not change any live page, email or WhatsApp reply yet.** Publishing only marks the entry ready. Reading it into pages and the WhatsApp assistant is later work (stages 1b and 2 of `docs/superpowers/specs/2026-12-10-whatsapp-agent-design.md` on the `whatsapp-agent` branch).
+- **Publishing is live for WhatsApp replies, reply templates and agents,** for the places ticked on the entry. It does not change any page or sent email yet: that is later work (stage 1b of `docs/superpowers/specs/2026-12-10-whatsapp-agent-design.md` on the `whatsapp-agent` branch).
 
 ## Automations
 

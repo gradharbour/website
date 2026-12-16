@@ -2,7 +2,7 @@
 // 1. Steps: one light per major step from first enquiry to interview (GET /api/staff/workflow). The light is always a
 //    word as well as a colour: Moving, Slow, Stuck or Not measured.
 // 2. Knowledge library: what we tell customers (GET /api/staff/knowledge). Owners and admins edit drafts; only owners
-//    publish, archive, roll back and load the starter library. In this build nothing reads the library yet.
+//    publish, archive, roll back, load the starter library, copy the reply templates in and acknowledge changed code facts.
 // Built with DOM calls only (no HTML strings), so entry text always shows as text. The server checks every request.
 import { api, byId } from '/portal-shared.js';
 import { openSheet, clickable } from '/dash-detail.js';
@@ -19,7 +19,7 @@ const SURFACES = [['bot', 'WhatsApp replies'], ['bot-system', 'Bot system messag
 const USES = { question: ['faq', 'policy'], legal_anchor: ['policy'], service_id: ['service'], channel: ['template'], subject: ['template'],
   bot_mode: ['faq', 'fact', 'policy', 'service'], match: ['faq', 'fact', 'policy', 'service'] };
 
-const wf = { me: null, steps: null, loadedAt: 0, entries: [], library: 0, loaded: false, customer: '', load: 0 };
+const wf = { me: null, steps: null, loadedAt: 0, entries: [], library: 0, facts: null, services: null, loaded: false, customer: '', load: 0 };
 // The customer switcher (Workflow for): whole team, or one paying customer's own workflow. Kept for this browser tab.
 const CUSTOMER_KEY = 'gh-wf-customer';
 const TEAM_WIDE = ['Team-wide', 'muted'];
@@ -180,6 +180,27 @@ function paintLibrary() {
     ? wf.entries.length + ' entries, ' + live + ' published. Library version ' + wf.library + '.' + (shown.length < wf.entries.length ? ' Showing ' + shown.length + '.' : '')
     : '';
   byId('kb-seed').hidden = !(canPublish() && wf.loaded && !wf.entries.length);
+  byId('kb-import').hidden = !(canPublish() && wf.loaded);
+  paintNotices();
+}
+
+// Two notices above the list: a release changed a fact that lives in code, and services that do not match the library.
+function paintNotices() {
+  const { facts, services } = wf;
+  const changed = byId('kb-facts');
+  changed.hidden = !(wf.entries.length && facts && !facts.acknowledged);
+  if (!changed.hidden) {
+    byId('kb-facts-text').textContent = facts.review.length
+      ? 'Code facts changed in this release. Review these entries: ' + facts.review.map((item) => item.title).join(', ') + '.'
+      : 'Code facts changed in this release. No entry here states them.';
+    byId('kb-facts-ack').hidden = !canPublish();
+  }
+  const lines = [];
+  if (services?.noEntry.length) lines.push('On sale, with no entry here: ' + services.noEntry.join(', ') + '.');
+  if (services?.notOnSale.length) lines.push('In the library but not on sale: ' + services.notOnSale.join(', ') + '.');
+  const gaps = byId('kb-services');
+  gaps.textContent = lines.join(' ');
+  gaps.hidden = !(wf.entries.length && lines.length);
 }
 
 async function loadLibrary() {
@@ -188,6 +209,8 @@ async function loadLibrary() {
     const data = await api('/api/staff/knowledge');
     wf.entries = data.entries;
     wf.library = data.library;
+    wf.facts = data.facts;
+    wf.services = data.services;
     wf.loaded = true;
     paintLibrary();
   } catch (error) {
@@ -257,6 +280,11 @@ function editor(start) {
     SURFACES.map(([key, label]) => el('label', {}, el('input', { type: 'checkbox', name: 'surface', value: key, checked: chosen.has(key) }), label)));
   const tick = el('input', { type: 'checkbox', name: 'checkedTerms' });
   const tickRow = el('label', { class: 'kb-tick' }, tick, 'I checked this against the Terms');
+  // The assistant repeats numbers word for word, so the owner confirms the ones shown here. Any edit clears the tick.
+  const numbersTick = el('input', { type: 'checkbox', name: 'checkedNumbers' });
+  const numbersText = el('span');
+  const numbersRow = el('label', { class: 'kb-tick' }, numbersTick, numbersText);
+  let numbers = [];
 
   const save = el('button', { type: 'submit', class: 'button primary', text: 'Save draft' });
   const publish = owner ? el('button', { type: 'button', class: 'button secondary', text: 'Publish' }) : null;
@@ -274,7 +302,7 @@ function editor(start) {
     field('Short form (for small spaces)', short), field('Legal page it follows (for example /refunds)', legal, 'legal_anchor'),
     field('Service id (for example cv-rewrite)', service, 'service_id'), field('Channel', channel, 'channel'), field('Email subject', subject, 'subject'),
     field('On WhatsApp', botMode, 'bot_mode'), field('Words that bring this answer up', match, 'match'), surfaces,
-    owner ? tickRow : null,
+    owner ? tickRow : null, owner ? numbersRow : null,
     el('div', { class: 'portal-actions' }, save, publish, archive, historyButton),
     owner ? null : el('p', { class: 'crm-meta', text: 'An owner checks and publishes each entry.' }),
     feedback);
@@ -292,6 +320,10 @@ function editor(start) {
     const list = problems || entry?.problems || [];
     problemList.replaceChildren(...list.map((text) => el('li', { text })));
     problemList.hidden = !list.length;
+    if (String(numbers) !== String(entry?.numbers || [])) numbersTick.checked = false;
+    numbers = entry?.numbers || [];
+    numbersText.textContent = 'These numbers are right: ' + numbers.join('; ');
+    numbersRow.hidden = !numbers.length;
     meta.textContent = entry
       ? [KINDS[entry.kind], entry.state === 'published' ? (entry.has_changes ? 'published, with changes waiting' : 'published') : entry.state,
         'version ' + entry.version, 'updated ' + when(entry.updated_at) + (entry.updated_by ? ' by ' + entry.updated_by : '')].join(' · ')
@@ -341,7 +373,11 @@ function editor(start) {
     }
   };
 
-  form.addEventListener('input', () => { dirty = true; });
+  form.addEventListener('input', (event) => {
+    if (event.target === tick || event.target === numbersTick) return;
+    dirty = true;
+    numbersTick.checked = false;
+  });
   kind.addEventListener('change', showFields);
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -349,7 +385,8 @@ function editor(start) {
   });
   publish?.addEventListener('click', () => act(async () => {
     if (!entry || dirty) await saveDraft();
-    const { ok, body } = await send(entryPath(entry.id, 'publish'), { version: entry.version, checkedTerms: tick.checked });
+    const { ok, body } = await send(entryPath(entry.id, 'publish'), { version: entry.version, checkedTerms: tick.checked,
+      checkedNumbers: numbersTick.checked ? numbers : [] });
     if (!ok) {
       showEntry(body.problems);
       say(feedback, refused(body), true);
@@ -360,7 +397,8 @@ function editor(start) {
     keep(entry);
     showEntry();
     if (!history.hidden) await showHistory();
-    say(feedback, 'Published.');
+    // These pages repeat the entry in their own words, so an owner changes them separately.
+    say(feedback, 'Published.' + (entry.also_on?.length ? ' The same facts are also in ' + entry.also_on.join(', ') + '. Check those too.' : ''));
     loadLibrary();
   }));
   archive?.addEventListener('click', () => act(async () => {
@@ -374,13 +412,18 @@ function editor(start) {
     loadLibrary();
   }));
 
-  const rollBack = (to) => act(async () => {
+  const rollBack = (to) => act(() => rollBackTo(to));
+  const rollBackTo = async (to, confirmed = []) => {
     const discardDraft = Boolean(entry.has_changes);
-    if ((dirty || discardDraft) && !window.confirm(discardDraft
+    if (!confirmed.length && (dirty || discardDraft) && !window.confirm(discardDraft
       ? 'This entry has saved changes that are not published. Roll back and discard them?'
       : 'Roll back and lose the changes you have not saved?')) return;
-    const { ok, body } = await send(entryPath(entry.id, 'rollback'), { version: entry.version, to, checkedTerms: tick.checked, discardDraft });
+    const { ok, body } = await send(entryPath(entry.id, 'rollback'), { version: entry.version, to, checkedTerms: tick.checked, discardDraft,
+      checkedNumbers: confirmed });
     if (!ok) {
+      // The older version's numbers are in none of the fields on screen, so the owner confirms them here and it runs again.
+      const asked = body.problems.length === 1 && /^Tick: these numbers are right \((.+)\)$/.exec(body.problems[0]);
+      if (asked && !confirmed.length && window.confirm('That version has these numbers: ' + asked[1] + '. Are they still right?')) return rollBackTo(to, asked[1].split('; '));
       showEntry(body.problems);
       say(feedback, refused(body), true);
       return;
@@ -393,7 +436,7 @@ function editor(start) {
     await showHistory();
     say(feedback, 'Rolled back to version ' + to + '.');
     loadLibrary();
-  });
+  };
 
   const showHistory = async () => {
     const { versions } = await api(entryPath(entry.id, 'history'));
@@ -447,6 +490,37 @@ function startLibrary() {
       say(byId('kb-feedback'), error.message, true);
     } finally {
       seed.disabled = false;
+    }
+  });
+  const copy = byId('kb-import');
+  copy.addEventListener('click', async () => {
+    copy.disabled = true;
+    try {
+      const { added, kept, problems } = await api('/api/staff/knowledge/import-templates', { method: 'POST', data: {} });
+      const differs = kept.filter((item) => item.differs).map((item) => item.title);
+      const text = [added ? 'Copied ' + added + (added === 1 ? ' template as a draft.' : ' templates as drafts.') : 'No new templates to copy.',
+        differs.length ? 'Already in the library with different text, left as they are: ' + differs.join(', ') + '.' : '',
+        problems.length ? 'To fix before publishing: ' + problems.map((item) => item.title + ' (' + item.problems.join('; ') + ')').join(', ') + '.' : ''];
+      await loadLibrary();
+      say(byId('kb-feedback'), text.filter(Boolean).join(' '));
+    } catch (error) {
+      say(byId('kb-feedback'), error.message, true);
+    } finally {
+      copy.disabled = false;
+    }
+  });
+  const ack = byId('kb-facts-ack');
+  ack.addEventListener('click', async () => {
+    ack.disabled = true;
+    try {
+      await api('/api/staff/knowledge/facts-ack', { method: 'POST', data: { hash: wf.facts.hash } });
+      await loadLibrary();
+      say(byId('kb-feedback'), 'Marked as reviewed.');
+      byId('kb-feedback').focus();
+    } catch (error) {
+      say(byId('kb-feedback'), error.message, true);
+    } finally {
+      ack.disabled = false;
     }
   });
   loadLibrary();

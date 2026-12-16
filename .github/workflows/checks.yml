@@ -58,7 +58,9 @@ jobs:
           node server/check-customer-isolation.mjs
           node server/check-customer-file.mjs
           node server/check-workflow.mjs
+          node server/check-facts.mjs
           node server/check-knowledge.mjs
+          node server/check-knowledge-drift.mjs
           node server/check-canvas.mjs
           node server/check-automations.mjs
           node server/check-service-emails.mjs

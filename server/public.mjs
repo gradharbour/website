@@ -39,24 +39,23 @@ function ipv6Prefix64(ip) {
 
 // Daily cron (wrangler.jsonc, 08:00 UTC), so old records go on time even when no form arrives. The periods are the ones
 // in the privacy notice, "How long we keep it" (dist/privacy.html and dist/data-privacy.html): change them together.
-// - Website messages: 90 days.
+// - Website messages: RETENTION_DAYS (facts.mjs).
 // - Fit-check and CV-result leads: 12 months after their last update, unless the person became a customer.
 // - Free call bookings: 12 months after the call, unless their lead became a customer or was updated in the last 12
 //   months. Customers' sessions (candidate_id set) stay with the account, and go when it is deleted (ON DELETE CASCADE).
 // - Rate-limit entries: everything before the current 15-minute window (limitPublicForm reads only that window).
-const KEEP_MESSAGES_DAYS = 90;
 const KEEP_LEADS_DAYS = 365;
 async function publicCleanup(env) {
   const at = Date.now();
   const before = (days) => new Date(at - days * 86400000).toISOString();
   const leads = before(KEEP_LEADS_DAYS);
   const results = await batch(env.DB, [
-    stmt(env.DB, 'DELETE FROM public_enquiries WHERE created_at < ?', before(KEEP_MESSAGES_DAYS)),
+    stmt(env.DB, 'DELETE FROM public_enquiries WHERE created_at < ?', before(RETENTION_DAYS)),
     stmt(env.DB, `DELETE FROM intro_calls WHERE starts_at < ? AND candidate_id IS NULL AND NOT EXISTS (SELECT 1 FROM funnel_leads l
       WHERE l.id = intro_calls.lead_id AND (l.status = 'converted' OR l.updated_at >= ?))`, leads, leads),
     stmt(env.DB, "DELETE FROM funnel_leads WHERE status <> 'converted' AND updated_at < ?", leads),
     stmt(env.DB, 'DELETE FROM signup_rate_limits WHERE window < ?', Math.floor(at / 900000)),
-    stmt(env.DB, 'DELETE FROM inbound_mail WHERE candidate_id IS NULL AND received_at < ?', before(KEEP_MESSAGES_DAYS)),
+    stmt(env.DB, 'DELETE FROM inbound_mail WHERE candidate_id IS NULL AND received_at < ?', before(RETENTION_DAYS)),
   ]);
   const [messages, calls, oldLeads, rateLimits] = results.map((result) => result.meta?.changes ?? 0);
   console.log('Daily cleanup:', JSON.stringify({ messages, calls, leads: oldLeads, rateLimits }));
@@ -121,7 +120,7 @@ function isNativeContactPost(request) {
 }
 
 function contactFormPage(env, status, message, booking = false) {
-  const address = siteSettings(env).email || 'gradharbour@gmail.com';
+  const address = siteSettings(env).email || COMPANY_EMAIL_DEFAULT;
   const title = booking
     ? (status === 201 ? 'Session request sent' : 'Session request could not be sent')
     : (status === 201 ? 'Message sent' : 'Message could not be sent');
@@ -191,7 +190,7 @@ async function publicContact(request, env, booking = false) {
     stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name, spam_status, spam_reasons, source, source_detail)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, enquiryId, email, inboxMessage, createdAt, name || null,
     screen.spamStatus, screen.spamReasons, screen.source, screen.sourceDetail),
-    stmt(env.DB, "DELETE FROM public_enquiries WHERE created_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-90 days')"),
+    stmt(env.DB, 'DELETE FROM public_enquiries WHERE created_at < ?', new Date(Date.now() - RETENTION_DAYS * 86400000).toISOString()),
   ];
   // The customer's receipt (formReceipt, crm.mjs). Without the bridge, a session request keeps the booking-mail pair
   // (the team's copy and the customer's), as before.
