@@ -8,7 +8,8 @@
 //   GET  /api/staff/candidates/:id/details-checklist               'ops'  the same list for the customer file
 //   POST /api/staff/candidates/:id/details-checklist/ask           'ops'  one email and one dashboard notice listing the open items, once a day
 //   POST /api/staff/candidates/:id/details-checklist/tick          'ops'  body { item, done } the team ticks "Job email added to LinkedIn" after a test
-// Response: { items: [{ key, label, group, status: 'done' | 'missing' | 'out-of-date', why, required }], complete, required, open, updatedAt, accountAccess }.
+// Response: { items: [{ key, label, group, status: 'done' | 'missing' | 'out-of-date', why, required }], complete, required, open, updatedAt, answers, accountAccess }.
+// answers: the merged answers (customerKnownAnswers), in the application form's shape.
 // complete: every required item is done. required: how many items are required. Ticks and the consent are rows in automation_state
 // (details-tick:<candidate>:<item>, account-access:<candidate>), so no migration is needed; every change is audited.
 const ACCOUNT_ACCESS_CONSENT = 'gradharbour-account-access-v1';
@@ -30,6 +31,44 @@ async function accountAccessGranted(db, candidateId) {
 const detailsDaysUntil = (date) => Math.round((Date.parse(date.slice(0, 10) + 'T00:00:00Z') - Date.parse(todayInDublin() + 'T00:00:00Z')) / 86400000);
 const detailsDaysSince = (iso) => Math.floor((Date.now() - Date.parse(iso)) / 86400000);
 
+// One answer, asked once (QA G17, 17 Dec 2026): the same detail is asked in Profile (About you, Search preferences, LinkedIn),
+// in My services (permission dates) and in the application form. The checklist and the form prefill read all of them, so a
+// detail saved in any one of them counts as answered. Order: the confirmed application profile, then the saved draft, then
+// the other forms. Values come back in the application form's own shape (profile_json keys).
+const KNOWN_VISA_FROM_PERMISSION = { 'Stamp 1G': 'stamp-1g', 'Stamp 2': 'stamp-2', 'Stamp 4': 'stamp-4' };
+const KNOWN_EDUCATION_FROM_PROFILE = { "Master's": 'master', "Bachelor's": 'bachelor', Doctorate: 'phd', Diploma: 'certificate', Other: 'other' };
+const KNOWN_SENIORITY_FROM_PREFERENCES = { entry: 'Entry or graduate', mid: 'Mid-level', senior: 'Senior', lead: 'Lead or manager' };
+async function customerKnownAnswers(db, candidateId, confirmed = undefined) {
+  const [permission, draft, other] = await Promise.all([
+    confirmed === undefined ? stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first() : { profile_json: confirmed },
+    stmt(db, 'SELECT profile_json FROM onboarding_drafts WHERE candidate_id = ?', candidateId).first(),
+    stmt(db, `SELECT p.name, p.location, p.education_level AS educationLevel, p.target_roles AS targetRoles, p.skills,
+        s.seniority, s.minimum_annual_pay AS minimumAnnualPay, s.currency, s.permission_type AS permissionType, s.permission_end AS permissionEnd,
+        l.linkedin_url AS linkedin
+      FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN candidate_search_preferences s ON s.candidate_id = c.id
+      LEFT JOIN candidate_links l ON l.candidate_id = c.id WHERE c.id = ?`, candidateId).first(),
+  ]);
+  const parse = (value) => { try { return JSON.parse(value || '{}') || {}; } catch { return {}; } };
+  const p = typeof permission?.profile_json === 'string' ? parse(permission.profile_json) : {};
+  const d = parse(draft?.profile_json);
+  const o = other || {};
+  const blank = (value) => value == null || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && !value.length);
+  const known = { ...d };
+  for (const [key, value] of Object.entries(p)) if (!blank(value) || blank(known[key])) known[key] = value;
+  const fill = (key, value) => { if (blank(known[key]) && !blank(value)) known[key] = typeof value === 'string' ? value.trim() : value; };
+  fill('name', o.name);
+  fill('roles', o.targetRoles);
+  fill('locations', o.location);
+  fill('skills', o.skills);
+  fill('linkedin', o.linkedin);
+  fill('seniority', KNOWN_SENIORITY_FROM_PREFERENCES[o.seniority]);
+  if (o.currency === 'EUR') fill('minimumPay', o.minimumAnnualPay);
+  fill('visaType', KNOWN_VISA_FROM_PERMISSION[o.permissionType]);
+  if (!SERVICE_VISA_NO_EXPIRY.includes(known.visaType)) fill('visaExpiry', o.permissionEnd);
+  fill('educationLevel', KNOWN_EDUCATION_FROM_PROFILE[o.educationLevel]);
+  return known;
+}
+
 async function detailsChecklist(db, candidateId) {
   const [permission, cv, mailbox, settings, access, ticks] = await Promise.all([
     stmt(db, 'SELECT mode, profile_json, updated_at FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
@@ -39,8 +78,8 @@ async function detailsChecklist(db, candidateId) {
     accountAccessGranted(db, candidateId),
     all(stmt(db, "SELECT key FROM automation_state WHERE key LIKE ? ESCAPE '\\'", 'details-tick:' + candidateId.replace(/[\\%_]/g, '\\$&') + ':%')),
   ]);
-  let p = {};
-  try { p = JSON.parse(permission?.profile_json || '{}') || {}; } catch { p = {}; }
+  // Every answer the customer gave, wherever they gave it (customerKnownAnswers).
+  const p = await customerKnownAnswers(db, candidateId, permission?.profile_json ?? null);
   const ticked = new Set(ticks.map((row) => row.key.slice(detailsTickKey(candidateId, '').length)));
   const text = (key) => String(p[key] ?? '').trim();
   const items = [];
@@ -116,7 +155,9 @@ async function detailsChecklist(db, candidateId) {
   if (settings.accountAccessLive || access) add('Consents', 'account-access', 'Team may sign in to my LinkedIn / Indeed to apply', access ? 'done' : 'missing', 'Optional. Tick it in Profile if you want us to use your own accounts.', false);
 
   const open = items.filter((entry) => entry.required && entry.status !== 'done').length;
-  return { items, complete: open === 0, required: items.filter((entry) => entry.required).length, open, updatedAt: permission?.updated_at ?? null,
+  // answers: the merged answers behind the list, so the application form can prefill what was already given elsewhere.
+  const { jobWantedAt: _jobWantedAt, country: _country, ...answers } = p;
+  return { items, complete: open === 0, required: items.filter((entry) => entry.required).length, open, updatedAt: permission?.updated_at ?? null, answers,
     accountAccess: { id: ACCOUNT_ACCESS_CONSENT, live: settings.accountAccessLive, granted: access, text: ACCOUNT_ACCESS_TEXT } };
 }
 

@@ -112,12 +112,14 @@ async function allApplications() {
 async function load({ quiet = false } = {}) {
   if (!quiet) skeleton();
   try {
-    const [progress, matches, applications, profile, cv] = await Promise.all([
+    const [progress, matches, applications, profile, cv, known] = await Promise.all([
       api('/api/progress'), api('/api/matches'), allApplications(),
       api('/api/profile').then((result) => result.profile || null).catch(() => undefined),
-      api('/api/cv').then((result) => result.cv || null).catch(() => undefined), goalReady(),
+      api('/api/cv').then((result) => result.cv || null).catch(() => undefined),
+      // Answers given in any form (Profile, My services, the application form), so the next step never asks for them again.
+      api('/api/me/details-checklist').then((result) => result.answers || {}).catch(() => undefined), goalReady(),
     ]);
-    render({ progress, matches: matches.matches, applications, profile, cv, animate: !quiet });
+    render({ progress, matches: matches.matches, applications, profile, cv, known, animate: !quiet });
   } catch (error) {
     if (!quiet) failed(error.message);
   }
@@ -161,13 +163,14 @@ function pullToRefresh() {
   });
 }
 
-function render({ progress, matches, applications, profile, cv, animate = true }) {
+function render({ progress, matches, applications, profile, cv, known, animate = true }) {
   const now = new Date();
   const apps = progress.applications;
   const byMatch = new Map(applications.map((row) => [row.matchId, row]));
   detail = { byMatch, profile, apps };
   const pending = matches.filter((match) => match.decision === 'pending' && !match.withdrawnAt && !match.closedAt);
-  const thisWeek = weekStart(now).valueOf();
+  // Monday 00:00 Irish time from the server: the same week as the report page and the weekly email.
+  const thisWeek = Number.isFinite(Date.parse(progress.week?.start)) ? Date.parse(progress.week.start) : weekStart(now).valueOf();
   const accountName = user?.name && user.name !== user.email ? user.name : '';
   const firstName = ((profile && profile.name) || accountName).trim().split(/\s+/)[0];
 
@@ -190,7 +193,7 @@ function render({ progress, matches, applications, profile, cv, animate = true }
 
   // 2. Numbers and the chart follow the range buttons. 3. Next for you: only what needs you, each a link to the one view that holds it.
   root.removeAttribute('aria-busy');
-  root.replaceChildren(header, view.stats, el('div', { class: 'c-row' }, nextCard({ pending, profile, cv, progress, now }), view.chart), view.distribution);
+  root.replaceChildren(header, view.stats, el('div', { class: 'c-row' }, nextCard({ pending, profile, cv, progress, now, known }), view.chart), view.distribution);
   focusChips(root);
   if (animate && !calm()) {
     [...root.children].forEach((child, index) => child.style.setProperty('--i', String(index)));
@@ -419,10 +422,10 @@ function monitor(apps, now, thisWeek, animate) {
 }
 
 // Next for you: only what needs the student now. Each line points to the one view that holds it. Empty means all caught up.
-function nextCard({ pending, profile, cv, progress, now }) {
+function nextCard({ pending, profile, cv, progress, now, known }) {
   const items = [];
   if (cv === null) items.push(['Upload your CV', 'The team tailors it for each role we apply to.', '#cv', 'is-key']);
-  if (profile !== undefined && !(profile?.targetRoles && profile?.skills)) items.push(['Finish your profile', 'Target roles and skills guide the roles we find.', '#profile', '']);
+  if (profile !== undefined && !((profile?.targetRoles || known?.roles?.length) && (profile?.skills || known?.skills?.length))) items.push(['Finish your profile', 'Target roles and skills guide the roles we find.', '#profile', '']);
   const booked = progress.sessions.filter((session) => session.status === 'booked' && Date.parse(session.startsAt) > now).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0];
   if (booked) items.push(['1-on-1 on ' + when(booked.startsAt), 'Irish time', '#services', '']);
   // An application reached interview in the last 3 weeks and no 1-on-1 is booked: offer one to prepare.

@@ -125,8 +125,10 @@ async function applydeskCloudInput(db, row) {
   let profile = {};
   try { profile = JSON.parse(permission?.profile_json || '{}') || {}; } catch { profile = {}; }
   const text = (value) => (Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' ? Object.values(entry).join(' ') : String(entry))).join(', ') : String(value));
-  const fields = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(profile[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
-    .map((item) => ({ key: item.key, label: item.label, value: text(profile[APPLYDESK_PACK_ANSWERS[item.key]]) }));
+  // The checklist's merged answers: a detail the customer gave in any dashboard form (QA G17), the confirmed profile first.
+  const known = checklist.answers || profile;
+  const fields = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(known[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
+    .map((item) => ({ key: item.key, label: item.label, value: text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
   // Name and email come from the customer's own record: the same ones the team uses on any application.
   const person = await stmt(db, 'SELECT p.name, c.email FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?', row.candidate_id).first();
   const name = String(person?.name || profile.name || '').trim().replace(/\s+/g, ' ');

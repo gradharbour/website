@@ -560,8 +560,10 @@ async function applydeskPack(db, user, matchId) {
   let profile = {};
   try { profile = JSON.parse(permission?.profile_json || '{}') || {}; } catch { profile = {}; }
   const text = (value) => (Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' ? Object.values(entry).join(' ') : String(entry))).join(', ') : String(value));
-  const answers = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(profile[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
-    .map((item) => ({ key: item.key, label: item.label, group: item.group, value: text(profile[APPLYDESK_PACK_ANSWERS[item.key]]) }));
+  // The checklist's merged answers: a detail the customer gave in any dashboard form (QA G17), the confirmed profile first.
+  const known = checklist.answers || profile;
+  const answers = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(known[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
+    .map((item) => ({ key: item.key, label: item.label, group: item.group, value: text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
   const jobHost = applydeskHostOf(match.url);
   let claims = [];
   try { const parsed = JSON.parse(version?.missing || '[]'); claims = Array.isArray(parsed) ? parsed.filter((term) => typeof term === 'string') : []; } catch { claims = []; }

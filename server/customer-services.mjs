@@ -113,6 +113,81 @@ function permissionDaysLeft(end, today) {
   return Math.round((Date.parse(end + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
 }
 
+// The latest permission end date a customer can enter (QA, 17 Dec 2026: 2099 was accepted): 5 years from today. Used by
+// My services (permission dates) and the application form ("Permission valid until"), on the server and as the form's max.
+const PERMISSION_END_MAX_YEARS = 5;
+const PERMISSION_END_TOO_FAR = 'Enter an end date no more than ' + PERMISSION_END_MAX_YEARS + ' years from today.';
+function permissionEndMax(today = todayInDublin()) {
+  return (Number(today.slice(0, 4)) + PERMISSION_END_MAX_YEARS) + today.slice(4, 10).replace('-02-29', '-02-28');
+}
+function permissionEndCheck(end, today = todayInDublin()) {
+  if (end && end > permissionEndMax(today)) fail(422, PERMISSION_END_TOO_FAR);
+  return end;
+}
+
+// The permission answer is kept in two places: My services (candidate_search_preferences) and the application form
+// (profile_json visaType and visaExpiry). A save in one updates the other, so the customer is never asked twice and
+// the two never disagree (QA G17).
+const PERMISSION_TO_VISA = { 'Stamp 1G': 'stamp-1g', 'Stamp 2': 'stamp-2', 'Stamp 4': 'stamp-4' };
+const VISA_TO_PERMISSION = { 'stamp-1g': 'Stamp 1G', 'stamp-2': 'Stamp 2', 'stamp-4': 'Stamp 4', 'eu-eea-uk': 'Citizen or settled',
+  'critical-skills': 'Stamp 1', 'general-employment': 'Stamp 1' };
+const PERMISSION_NO_END = ['eu-eea-uk', 'stamp-4'];
+// My services saved: the same answer in the confirmed application profile and the saved draft. A type the form cannot
+// name ("Not sure", "Stamp 1") leaves the form's own visa type as it is.
+async function permissionToProfileWrites(db, candidateId, type, end) {
+  const writes = [];
+  for (const table of ['application_permissions', 'onboarding_drafts']) {
+    const row = await stmt(db, `SELECT profile_json FROM ${table} WHERE candidate_id = ?`, candidateId).first();
+    if (!row) continue;
+    let profile;
+    try { profile = JSON.parse(row.profile_json || '{}') || {}; } catch { continue; }
+    const visaType = PERMISSION_TO_VISA[type] || profile.visaType || '';
+    const visaExpiry = PERMISSION_NO_END.includes(visaType) ? '' : end || '';
+    if (profile.visaType === visaType && (profile.visaExpiry || '') === visaExpiry) continue;
+    writes.push(stmt(db, `UPDATE ${table} SET profile_json = ? WHERE candidate_id = ? AND profile_json = ?`,
+      JSON.stringify({ ...profile, visaType, visaExpiry }), candidateId, row.profile_json));
+  }
+  return writes;
+}
+// The application form confirmed: the same answer in My services. An "other" status keeps the type saved there.
+function profileToPermissionWrite(db, candidateId, profile) {
+  if (!profile?.visaType) return null;
+  const type = VISA_TO_PERMISSION[profile.visaType] ?? null;
+  const end = PERMISSION_NO_END.includes(profile.visaType) ? null : profile.visaExpiry || null;
+  return stmt(db, `INSERT INTO candidate_search_preferences (candidate_id, permission_type, permission_end) VALUES (?1, COALESCE(?2, ''), ?3)
+    ON CONFLICT(candidate_id) DO UPDATE SET permission_type = COALESCE(?2, candidate_search_preferences.permission_type), permission_end = ?3`,
+  candidateId, type, end);
+}
+
+// One week for the customer's weekly numbers: the report page, the weekly email (and its summary) and the dashboard's
+// Week view all use it (QA, 17 Dec 2026: they counted over different windows). Monday 00:00 to the next Monday 00:00,
+// Irish time. day: any date (YYYY-MM-DD) in the week.
+function customerWeek(day) {
+  const startDay = accessAddDays(day, -((new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7));
+  const endDay = accessAddDays(startDay, 7);
+  return { startDay, endDay, start: dublinMidnight(startDay), end: dublinMidnight(endDay) };
+}
+// The week a weekly email reports: on a Monday the week that just ended, on any other day this week so far.
+function customerReportWeek(today = todayInDublin()) {
+  return customerWeek(new Date(today + 'T00:00:00Z').getUTCDay() === 1 ? accessAddDays(today, -7) : today);
+}
+// The dashboard's rule, shared: the earliest date an application reached a step or any later one. An interview or an
+// offer also counts as an employer reply; a rejection is not a reply here.
+const PROGRESS_REACH = ['shortlisted', 'approved', 'submitted', 'reply', 'interview', 'offer'];
+function progressFirstReach(item, stage) {
+  const index = PROGRESS_REACH.indexOf(stage);
+  const dates = item.timeline.filter((step) => PROGRESS_REACH.indexOf(step.stage) >= index && step.date).map((step) => Date.parse(step.date)).filter(Number.isFinite);
+  return dates.length ? Math.min(...dates) : null;
+}
+// Applications sent, employer replies, interviews and offers in one week: one count per application, on the day it first
+// reached that step. The same numbers as the dashboard's Week view, the report page and the weekly email.
+async function customerWeekCounts(db, candidateId, week) {
+  const rows = await customerProgress(db, candidateId);
+  const [from, to] = [Date.parse(week.start), Date.parse(week.end)];
+  const count = (stage) => rows.filter((row) => { const at = progressFirstReach(row, stage); return at !== null && at >= from && at < to; }).length;
+  return { submitted: count('submitted'), replies: count('reply'), interviews: count('interview'), offers: count('offer') };
+}
+
 // Progress timeline per shortlisted job, using the existing matches, decisions, delegated work, status events and tracked replies.
 const PROGRESS_ORDER = ['shortlisted', 'approved', 'declined', 'closed', 'submitted', 'reply', 'interview', 'offer', 'rejected', 'withdrawn'];
 
@@ -147,7 +222,8 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
       timeline.push({ stage: reply.category === 'interview' ? 'interview' : 'reply', date: reply.date, note: reply.category.replaceAll('-', ' ') });
     }
     const updates = row.applicationId ? employer.filter((item) => item.applicationId === row.applicationId) : [];
-    for (const update of [...updates].reverse()) timeline.push({ stage: 'reply', date: update.receivedAt, note: update.label });
+    // "Application received" is a receipt, not a reply: it stays at submitted, as the engine's own receipts do (one reply rule, QA 17 Dec 2026).
+    for (const update of [...updates].reverse()) timeline.push({ stage: update.category === 'received' ? 'submitted' : 'reply', date: update.receivedAt, note: update.label });
     for (const event of events.filter((item) => item.id === row.applicationId && item.status !== 'submitted')) timeline.push({ stage: event.status, date: event.date });
     if (row.applicationId && row.status !== 'submitted' && !timeline.some((item) => item.stage === row.status)) {
       timeline.push({ stage: row.status, date: row.status === 'interview' ? row.interviewAt || row.updatedAt : row.status === 'offer' ? row.offerAt || row.updatedAt : row.updatedAt });
@@ -171,16 +247,26 @@ async function customerSessions(db, candidateId) {
     WHERE candidate_id = ? AND kind = 'session' ORDER BY starts_at DESC LIMIT 20`, candidateId));
 }
 
+// The permission dates as the customer gave them in My services or, when they gave them only in the application form,
+// from there (QA G17: never ask twice). max is the latest end date the form accepts.
 async function customerPermission(db, candidateId) {
-  const saved = await stmt(db, `SELECT permission_type AS type, permission_end AS endDate FROM candidate_search_preferences WHERE candidate_id = ?`, candidateId).first();
-  return { type: saved?.type || '', end: saved?.endDate || null, daysLeft: permissionDaysLeft(saved?.endDate, todayInDublin()) };
+  const saved = await stmt(db, `SELECT s.permission_type AS type, s.permission_end AS endDate,
+      json_extract(p.profile_json, '$.visaType') AS visaType, json_extract(p.profile_json, '$.visaExpiry') AS visaExpiry
+    FROM candidates c LEFT JOIN candidate_search_preferences s ON s.candidate_id = c.id LEFT JOIN application_permissions p ON p.candidate_id = c.id
+    WHERE c.id = ?`, candidateId).first();
+  const type = saved?.type || VISA_TO_PERMISSION[saved?.visaType] || '';
+  const end = saved?.endDate || (saved?.type && saved.type !== VISA_TO_PERMISSION[saved?.visaType] ? null : saved?.visaExpiry || null);
+  const today = todayInDublin();
+  return { type, end, daysLeft: permissionDaysLeft(end, today), max: permissionEndMax(today) };
 }
 
 async function progressFor(db, candidateId, { staff = false } = {}) {
   const [applications, deliverables, sessions, permission, services] = await Promise.all([
     customerProgress(db, candidateId, { staff }), listDeliverables(db, candidateId), customerSessions(db, candidateId), customerPermission(db, candidateId),
     serviceAccessFor(db, candidateId, { staff })]);
-  return { permission, applications, deliverables, sessions, services };
+  // week: this week as the dashboard's Week view counts it (customerWeek), Monday 00:00 Irish time to the next Monday.
+  const { start, end } = customerWeek(todayInDublin());
+  return { permission, applications, deliverables, sessions, services, week: { start, end } };
 }
 
 // 1-on-1 sessions use the intro-call slot engine and the same one-booking-per-slot index.
@@ -238,22 +324,15 @@ async function bookSession(request, env, user) {
   return json({ booked: true, id: callId, startsAt, durationMin: config.minutes, ...promise }, 201);
 }
 
-// Weekly summary: Monday 00:00 to Monday 00:00 UTC, matching the existing weekly report window. The page shows it as
-// Irish calendar dates, Monday to Sunday (audit item 30).
-async function weeklySummary(db, candidateId, today = todayInDublin()) {
-  const day = new Date(today + 'T00:00:00Z');
-  const start = new Date(day.getTime() - ((day.getUTCDay() + 6) % 7) * 86400000).toISOString();
-  const end = new Date(Date.parse(start) + 7 * 86400000).toISOString();
-  const [counts, ats, pending, permission, deliverables, sessions] = await Promise.all([
+// Weekly summary for one week (customerWeek: Monday 00:00 to Monday 00:00, Irish time), this week unless a week is given.
+// Sent, replies, interviews and offers come from customerWeekCounts, the dashboard's own rule, so the report page, the
+// weekly email and the dashboard's Week view show the same numbers (QA, 17 Dec 2026). The page shows Monday to Sunday.
+async function weeklySummary(db, candidateId, today = todayInDublin(), week = customerWeek(today)) {
+  const { start, end } = week;
+  const [counts, ats, pending, permission, deliverables, sessions, reached] = await Promise.all([
     stmt(db, `SELECT
         (SELECT COUNT(*) FROM matches WHERE candidate_id = ?1 AND created_at >= ?2 AND created_at < ?3) AS shortlisted,
-        (SELECT COUNT(*) FROM matches WHERE candidate_id = ?1 AND decision = 'approved' AND decided_at >= ?2 AND decided_at < ?3) AS approved,
-        (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?1 AND a.created_at >= ?2 AND a.created_at < ?3)
-          + (SELECT COUNT(*) FROM delegated_work WHERE candidate_id = ?1 AND state = 'emailed' AND delivery_day >= substr(?2, 1, 10) AND delivery_day < substr(?3, 1, 10)) AS submitted,
-        (SELECT COUNT(*) FROM job_mail_events e JOIN delegated_work d ON d.id = e.work_id WHERE d.candidate_id = ?1 AND e.category NOT IN ('receipt', 'review') AND e.received_at >= ?2 AND e.received_at < ?3)
-          + (SELECT COUNT(*) FROM application_updates u WHERE u.candidate_id = ?1 AND u.category <> 'received' AND u.received_at >= ?2 AND u.received_at < ?3) AS replies,
-        (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?1 AND a.first_interview_at >= ?2 AND a.first_interview_at < ?3) AS interviews,
-        (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?1 AND a.first_offer_at >= ?2 AND a.first_offer_at < ?3) AS offers`,
+        (SELECT COUNT(*) FROM matches WHERE candidate_id = ?1 AND decision = 'approved' AND decided_at >= ?2 AND decided_at < ?3) AS approved`,
     candidateId, start, end).first(),
     // One average per kind of CV score: Apply Desk's ATS Hound score (out of 100) and the engine's requirements found (%).
     stmt(db, `SELECT ROUND(AVG(CASE WHEN kind = 'ats-hound' THEN score END)) AS atsAvg, ROUND(AVG(CASE WHEN kind = 'requirements' THEN score END)) AS matchAvg
@@ -263,6 +342,7 @@ async function weeklySummary(db, candidateId, today = todayInDublin()) {
     customerPermission(db, candidateId),
     listDeliverables(db, candidateId),
     customerSessions(db, candidateId),
+    customerWeekCounts(db, candidateId, week),
   ]);
   const nextSteps = [];
   if (pending.total) nextSteps.push('Our team is checking ' + pending.total + ' new job' + (pending.total === 1 ? '' : 's') + ' for you.');
@@ -273,7 +353,7 @@ async function weeklySummary(db, candidateId, today = todayInDublin()) {
   if (permission.daysLeft !== null && permission.daysLeft >= 0 && permission.daysLeft <= 90) {
     nextSteps.push('You told us your permission ends in ' + permission.daysLeft + ' days. Check your own position with the official source.');
   }
-  return { weekStart: start.slice(0, 10), weekEnd: end.slice(0, 10), ...counts, atsAverage: ats?.atsAvg ?? null, matchAverage: ats?.matchAvg ?? null, nextSteps };
+  return { weekStart: week.startDay, weekEnd: week.endDay, ...counts, ...reached, atsAverage: ats?.atsAvg ?? null, matchAverage: ats?.matchAvg ?? null, nextSteps };
 }
 
 function weeklyReportPage(summary, name) {
@@ -409,6 +489,15 @@ async function founderOverview(db) {
   });
 }
 
+// ?week=YYYY-MM-DD on the report page: the week holding that date (the weekly email links to the week it reports).
+function reportWeekParam(url) {
+  const day = url.searchParams.get('week');
+  if (!day) return customerWeek(todayInDublin());
+  const date = new Date(day + 'T00:00:00Z');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day) fail(422, 'Choose a valid week.');
+  return customerWeek(day);
+}
+
 async function customerServicesRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
@@ -419,7 +508,7 @@ async function customerServicesRoute(request, env, url, user) {
   if (pathname === '/api/sessions' && method === 'POST') return bookSession(request, env, user);
   if (pathname === '/api/report/weekly' && method === 'GET') {
     const profile = await getProfile(env.DB, user.id);
-    return weeklyReportPage(await weeklySummary(env.DB, user.id), profile?.name || user.email);
+    return weeklyReportPage(await weeklySummary(env.DB, user.id, todayInDublin(), reportWeekParam(url)), profile?.name || user.email);
   }
   return null;
 }
@@ -438,7 +527,7 @@ async function staffServicesRoute(request, env, url, user) {
   if (match[2] === 'weekly' && method === 'GET') {
     const profile = await getProfile(env.DB, id);
     const account = await stmt(env.DB, 'SELECT email FROM candidates WHERE id = ?', id).first();
-    return weeklyReportPage(await weeklySummary(env.DB, id), profile?.name || account.email);
+    return weeklyReportPage(await weeklySummary(env.DB, id, todayInDublin(), reportWeekParam(url)), profile?.name || account.email);
   }
   return null;
 }
