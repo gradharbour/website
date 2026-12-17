@@ -409,6 +409,10 @@ def plan(client_id, profile, rows, ctx, base=None, delivered=None, emails=None):
                                location=js_cut(r["location"] or "Not stated", 160), fit=fit_record(r))
                     if r["source"]:  # where the job was found (Greenhouse, Workday ...): the team's results by source
                         rec["source"] = js_cut(r["source"], 40)
+                    if re.fullmatch(r"[1-5]", r.get("score") or ""):  # job engine v2: the number is for the team only,
+                        rec["score"] = int(r["score"])                   # the one-line reason is what the customer reads
+                        if (r.get("score_reason") or "").strip():
+                            rec["reason"] = js_cut(r["score_reason"].strip(), 200)
                     if r["needs_person"] in NEEDS_PERSON:  # why an agent cannot finish applying; never `route`: the website
                         rec["needsPerson"] = r["needs_person"]  # decides the job-board route from the link's host
                 elif kind == "application" and past:

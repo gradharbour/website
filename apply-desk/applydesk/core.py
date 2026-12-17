@@ -36,7 +36,7 @@ STATUS_FIELDS = [
     "job_id", "company", "role", "location", "url", "source", "posted", "found_on", "fit", "flags",
     "status", "status_on", "attempts", "cv_file", "cv_sha256", "audit_score", "ats_score", "tailored_on",
     "cover_file", "match_id", "cv_version_id", "approved_on", "submitted_at", "confirmation", "evidence_url",
-    "follow_up_on", "past", "synced", "notes", "needs_person",
+    "follow_up_on", "past", "synced", "notes", "needs_person", "score", "score_reason",
 ]
 # emails.csv: employer emails about the client's applications, one per row. message_id is the email's Message-ID
 # header (or another id that stays the same for that email); `synced` is the record key the platform took.

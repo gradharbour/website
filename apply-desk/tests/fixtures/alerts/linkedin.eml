@@ -1,0 +1,16 @@
+From: LinkedIn Job Alerts <jobalerts-noreply@linkedin.example>
+To: job-mailbox@example.com
+Subject: Sales Development Representative: Exampleco and more
+Date: Thu, 17 Dec 2026 09:40:00 +0000
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<html><body>
+<table><tr><td><a href="https://www.linkedin.com/comm/jobs/view/4100000001/?trackingId=abc&refId=x"><img src="logo.png" alt=""></a></td>
+<td><a href="https://www.linkedin.com/comm/jobs/view/4100000001/?trackingId=abc&refId=x">Sales Development Representative</a>
+<p>Alertco &middot; Dublin, County Dublin, Ireland</p><p>Be an early applicant</p></td></tr>
+<tr><td><a href="https://www.linkedin.com/comm/jobs/view/4100000002/?trackingId=def">Account Executive</a>
+<div>Sidecar Systems</div><div>Cork, Ireland (Hybrid)</div><p>2 hours ago</p></td></tr>
+<tr><td><a href="https://www.linkedin.com/comm/jobs/view/4100000003/">Office Manager</a></td></tr>
+<tr><td><a href="https://www.linkedin.com/comm/jobs/search?keywords=sdr">See all jobs</a></td></tr>
+</table></body></html>

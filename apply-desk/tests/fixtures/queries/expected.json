@@ -1,0 +1,83 @@
+[
+ {
+  "role": "Account Executive",
+  "city": "Dublin",
+  "hours": 1,
+  "queries": [
+   {
+    "q": "\"Account Executive\" (\"Dublin\" OR Ireland) (site:boards.greenhouse.io OR site:job-boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com OR site:apply.workable.com OR site:myworkdayjobs.com OR site:jobs.personio.de OR site:jobs.smartrecruiters.com OR site:teamtailor.com OR site:bamboohr.com) -site:linkedin.com -site:indeed.com -site:glassdoor.com -\"easy apply\"",
+    "tbs": "qdr:h",
+    "group": "ats-1"
+   },
+   {
+    "q": "\"Account Executive\" (\"Dublin\" OR Ireland) (site:recruitee.com OR site:applytojob.com OR site:ats.rippling.com OR site:breezy.hr OR site:icims.com OR site:taleo.net OR site:successfactors.eu OR site:app.dover.com) -site:linkedin.com -site:indeed.com -site:glassdoor.com -\"easy apply\"",
+    "tbs": "qdr:h",
+    "group": "ats-2"
+   },
+   {
+    "q": "\"Account Executive\" (\"Dublin\" OR Ireland) (inurl:careers OR inurl:jobs OR intitle:careers) -site:linkedin.com -site:indeed.com -site:glassdoor.com -\"easy apply\"",
+    "tbs": "qdr:h",
+    "group": "careers"
+   },
+   {
+    "q": "site:linkedin.com/posts \"we're hiring\" \"Account Executive\" Dublin",
+    "tbs": "qdr:h",
+    "group": "linkedin-posts"
+   }
+  ]
+ },
+ {
+  "role": "Sales Development Representative",
+  "city": "Ireland",
+  "hours": 24,
+  "queries": [
+   {
+    "q": "\"Sales Development Representative\" Ireland (site:boards.greenhouse.io OR site:job-boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com OR site:apply.workable.com OR site:myworkdayjobs.com OR site:jobs.personio.de OR site:jobs.smartrecruiters.com OR site:teamtailor.com OR site:bamboohr.com OR site:recruitee.com) -site:linkedin.com -site:indeed.com -site:glassdoor.com -\"easy apply\"",
+    "tbs": "qdr:d",
+    "group": "ats-1"
+   },
+   {
+    "q": "\"Sales Development Representative\" Ireland (site:applytojob.com OR site:ats.rippling.com OR site:breezy.hr OR site:icims.com OR site:taleo.net OR site:successfactors.eu OR site:app.dover.com) -site:linkedin.com -site:indeed.com -site:glassdoor.com -\"easy apply\"",
+    "tbs": "qdr:d",
+    "group": "ats-2"
+   },
+   {
+    "q": "\"Sales Development Representative\" Ireland (inurl:careers OR inurl:jobs OR intitle:careers) -site:linkedin.com -site:indeed.com -site:glassdoor.com -\"easy apply\"",
+    "tbs": "qdr:d",
+    "group": "careers"
+   },
+   {
+    "q": "site:linkedin.com/posts \"we're hiring\" \"Sales Development Representative\" Ireland",
+    "tbs": "qdr:d",
+    "group": "linkedin-posts"
+   }
+  ]
+ },
+ {
+  "role": "Customer Success Manager",
+  "city": "Cork",
+  "hours": 168,
+  "queries": [
+   {
+    "q": "\"Customer Success Manager\" (\"Cork\" OR Ireland) (site:boards.greenhouse.io OR site:job-boards.greenhouse.io OR site:jobs.lever.co OR site:jobs.ashbyhq.com OR site:apply.workable.com OR site:myworkdayjobs.com OR site:jobs.personio.de OR site:jobs.smartrecruiters.com OR site:teamtailor.com OR site:bamboohr.com) -site:linkedin.com -site:indeed.com -site:glassdoor.com -\"easy apply\"",
+    "tbs": "qdr:w",
+    "group": "ats-1"
+   },
+   {
+    "q": "\"Customer Success Manager\" (\"Cork\" OR Ireland) (site:recruitee.com OR site:applytojob.com OR site:ats.rippling.com OR site:breezy.hr OR site:icims.com OR site:taleo.net OR site:successfactors.eu OR site:app.dover.com) -site:linkedin.com -site:indeed.com -site:glassdoor.com -\"easy apply\"",
+    "tbs": "qdr:w",
+    "group": "ats-2"
+   },
+   {
+    "q": "\"Customer Success Manager\" (\"Cork\" OR Ireland) (inurl:careers OR inurl:jobs OR intitle:careers) -site:linkedin.com -site:indeed.com -site:glassdoor.com -\"easy apply\"",
+    "tbs": "qdr:w",
+    "group": "careers"
+   },
+   {
+    "q": "site:linkedin.com/posts \"we're hiring\" \"Customer Success Manager\" Cork",
+    "tbs": "qdr:w",
+    "group": "linkedin-posts"
+   }
+  ]
+ }
+]
