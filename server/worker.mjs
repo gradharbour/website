@@ -33,7 +33,7 @@ async function candidateRoute(request, env, url, user) {
   const cv = pathname.match(/^\/api\/cv\/([^/]+)$/);
   if (cv && method === 'GET') return downloadCv(env, user.id, decodePath(cv[1]));
   if (cv && method === 'DELETE') return deleteCv(env, user.id, decodePath(cv[1]));
-  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id), codeRequests: await applydeskCodeRequests(DB, user.id), stoppable: await applydeskStoppable(DB, user.id) });
+  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id, { customer: true }), codeRequests: await applydeskCodeRequests(DB, user.id), stoppable: await applydeskStoppable(DB, user.id) });
   if (pathname === '/api/me/details-checklist') {
     if (method !== 'GET') fail(405, 'Use GET to read your details checklist.');
     return json(await detailsChecklist(DB, user.id));

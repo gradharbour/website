@@ -2035,11 +2035,26 @@ assert.equal(swMails().length, 1);
 assert.equal(swMails()[0].subject, 'Application Support has started for you');
 await put(swPath, { action: 'cap', version: 1, dailyCap: 5 });
 assert.equal(swMails().length, 1, 'a cap change is not announced');
+// Audit 17 Dec 2026: a pause is told only after it has lasted 10 minutes, so a short pause by the team sends no
+// "paused" and "started" pair (a customer got both 5 seconds apart).
 await put(swPath, { action: 'pause', version: 2, });
-assert.equal(swMails().length, 2);
+assert.equal(swMails().length, 1, 'the pause is not told at once');
+await t19.tick(env);
+assert.equal(swMails().length, 1, 'nor on the next tick inside 10 minutes');
+await put(swPath, { action: 'start', version: 3 });
+assert.equal(swMails().length, 1, 'a start after a short pause sends nothing: the customer never heard of the pause');
+await put(swPath, { action: 'pause', version: 4 });
+sql.prepare("UPDATE automation_state SET updated_at = ? WHERE key = 'applydesk-pause-mail:c-sw19'").run(new Date(Date.now() - 11 * 60000).toISOString());
+await t19.tick(env);
+assert.equal(swMails().length, 2, 'a pause of 10 minutes or more is told once');
 assert.equal(swMails()[1].subject, 'Application Support is paused for you');
+await t19.tick(env);
+assert.equal(swMails().length, 2, 'and only once');
 await put(swPath, { action: 'start', version: 1 }, admin, 409);
 assert.equal(swMails().length, 2, 'a refused change sends nothing');
+await put(swPath, { action: 'start', version: 5 });
+assert.equal(swMails().length, 3, 'a start after a pause the customer was told of is told');
+assert.equal(swMails()[2].subject, 'Application Support has started for you');
 
 // A customer can stop a role before it is applied: "Not for me" closes it.
 customer('c-nf19');
@@ -2220,6 +2235,50 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.equal(lateQueue('lm-resume').state, 'ready-to-decide', 'a resume queues the match synced while paused');
   assert.equal(lateQueue('lm-pending').note, 'kept', 'an existing row is never changed');
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_queue WHERE candidate_id = 'c-prestart'").get().n, 3, 'no duplicate rows');
+}
+
+// Audit 17 Dec 2026: an application or a close sent over the agent link moves the queue row too, so the queue, the
+// customer card and the customer file agree. Before, the row stayed Ready to apply after the agent recorded the application.
+{
+  for (const stage of ['apply', 'track']) sql.prepare("INSERT OR REPLACE INTO agent_leases (candidate_id, stage, agent, acquired_at, expires_at) VALUES ('c-dup', ?, 'desk-t18', ?, ?)")
+    .run(stage, at, new Date(Date.now() + 3600000).toISOString());
+  const linkRecord = (record) => agentCall('/api/agent/sync', { schema: 'gradharbour.applydesk.push.v2',
+    records: [{ key: (++hexSeq).toString(16).padStart(32, '0'), candidateId: 'c-dup', email: 'c-dup@example.com', ...record }] });
+  const shaOf = 'b'.repeat(64);
+  const appliedByAgent = inState('ready-to-apply', { candidateId: 'c-dup' });
+  sql.prepare('UPDATE application_cv_versions SET sha256 = ? WHERE id = ?').run(shaOf, 'v-' + appliedByAgent);
+  sql.prepare("UPDATE applydesk_queue SET taken_by = 'akshay@example.com', taken_at = ? WHERE match_id = ?").run(at, appliedByAgent);
+  const sent = await linkRecord({ kind: 'application', url: 'https://example.com/' + appliedByAgent, cvSha256: shaOf });
+  assert.equal(sent.results[0].state, 'created', JSON.stringify(sent));
+  assert.deepEqual([queueRow(appliedByAgent).state, queueRow(appliedByAgent).taken_by], ['applied', null], 'an agent application moves the row to Applied');
+  // A row left behind by the old code is put right when the application is sent again.
+  const stuck = inState('ready-to-apply', { candidateId: 'c-dup' });
+  sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, cv_version_id) VALUES ('app-stuck', ?, 'submitted', '', '', ?, ?, ?)")
+    .run(stuck, at, at, 'v-' + stuck);
+  const again = await linkRecord({ kind: 'application', url: 'https://example.com/' + stuck, cvSha256: shaOf });
+  assert.equal(again.results[0].state, 'duplicate');
+  assert.equal(queueRow(stuck).state, 'applied', 'a re-sent application repairs a row stuck in Ready to apply');
+  // A close: the row is closed with the reason in its note.
+  const closedByAgent = inState('ready-to-decide', { candidateId: 'c-dup' });
+  const closed = await linkRecord({ kind: 'close', url: 'https://example.com/' + closedByAgent, reason: 'Posting closed' });
+  assert.equal(closed.results[0].state, 'updated', JSON.stringify(closed));
+  assert.deepEqual([queueRow(closedByAgent).state, queueRow(closedByAgent).note], ['closed', 'Posting closed'], 'an agent close closes the row');
+  // A past application imported over the link moves its row out of Ready to decide too (it could never leave it).
+  const pastRole = role('c-dup', { cv: false });
+  const dublinToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date());
+  const past = await linkRecord({ kind: 'application', past: true, url: 'https://example.com/' + pastRole, submittedOn: dublinToday });
+  assert.equal(past.results[0].state, 'created', JSON.stringify(past));
+  assert.equal(queueRow(pastRole).state, 'applied', 'an imported past application moves the row to Applied');
+  // The customer's own list leaves out roles not prepared yet (no tailored CV) and roles dropped as a duplicate; the team sees all.
+  const noCv = role('c-dup', { cv: false });
+  const withCv = inState('ready-to-decide', { candidateId: 'c-dup' });
+  const droppedWithCv = inState('ready-to-decide', { candidateId: 'c-dup' });
+  sql.prepare("UPDATE applydesk_queue SET state = 'closed', note = 'Dropped: duplicate. Already applied to Acme on 2026-12-01.' WHERE match_id = ?").run(droppedWithCv);
+  const seen = (await call('/api/matches', { headers: person('c-dup') })).matches.map((m) => m.id);
+  for (const hidden of [noCv, droppedWithCv, dropped1]) assert.ok(!seen.includes(hidden), hidden + ' is not shown to the customer');
+  for (const shown of [withCv, appliedByAgent, stuck]) assert.ok(seen.includes(shown), shown + ' is shown to the customer');
+  const team = (await call('/api/staff/matches?candidateId=c-dup', { headers: admin })).matches.map((m) => m.id);
+  for (const id of [noCv, droppedWithCv]) assert.ok(team.includes(id), 'the team still sees ' + id);
 }
 
 console.log('Apply Desk autopilot checks passed.');

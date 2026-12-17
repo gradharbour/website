@@ -171,15 +171,41 @@ async function autopilotSave(request, env, user, id) {
   if (!saved.results?.length) fail(409, AUTOPILOT_STALE);
   if (data.action === 'start') await applydeskQueueWaiting(db, id, at);
   // The customer is told when Apply Desk is switched on or off (not for a cap change); a mail that fails is logged and never undoes it.
-  if ((data.action === 'start' && !before.running) || (data.action === 'pause' && before.running)) {
-    const customer = await stmt(db, 'SELECT email FROM candidates WHERE id = ?', id).first();
-    const on = data.action === 'start';
-    if (customer) await applydeskCustomerMail(env, 'applydesk-switch:' + id + ':' + saved.results[0].version, customer.email, on ? 'Application Support has started for you' : 'Application Support is paused for you',
-      (on ? 'Application Support is now on for you. Our team looks for roles that fit and prepares your applications, and you can see them in your dashboard.\n\nIf a role is not for you, choose "Not for me" on your dashboard before it is applied.'
-        : 'Application Support is paused for you. No new roles are prepared or applied for until it is switched on again. Applications already sent stay as they are.')
+  // A pause is told only once it has lasted APPLYDESK_PAUSE_MAIL_MINUTES (the automations tick sends it, applydeskPauseMails), so
+  // a short pause by the team sends no "paused" and "started" pair (audit 17 Dec 2026: two emails 5 seconds apart). A start
+  // after such a short pause sends nothing either: the customer was never told of the pause.
+  if (data.action === 'pause' && before.running) {
+    await run(stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, APPLYDESK_PAUSE_MAIL + id, String(saved.results[0].version), at));
+  }
+  if (data.action === 'start' && !before.running) {
+    const [untold] = await batch(db, [stmt(db, 'DELETE FROM automation_state WHERE key = ? RETURNING key', APPLYDESK_PAUSE_MAIL + id)]);
+    const customer = untold.results?.length ? null : await stmt(db, 'SELECT email FROM candidates WHERE id = ?', id).first();
+    if (customer) await applydeskCustomerMail(env, 'applydesk-switch:' + id + ':' + saved.results[0].version, customer.email, 'Application Support has started for you',
+      'Application Support is now on for you. Our team looks for roles that fit and prepares your applications, and you can see them in your dashboard.\n\nIf a role is not for you, choose "Not for me" on your dashboard before it is applied.'
       + '\n\nYour dashboard: ' + automationOrigin(env) + '/dashboard' + customerSignOff());
   }
   return json({ autopilot: await autopilotState(db, env, id) });
+}
+
+// The "paused" email, from the automations tick, for a pause that has lasted APPLYDESK_PAUSE_MAIL_MINUTES and is still on.
+const APPLYDESK_PAUSE_MAIL = 'applydesk-pause-mail:';
+const APPLYDESK_PAUSE_MAIL_MINUTES = 10;
+async function applydeskPauseMails(env, at = now(), { limit = 2 } = {}) {
+  const db = env.DB;
+  const rows = await all(stmt(db, `SELECT s.key, s.value, c.id, c.email FROM automation_state s
+    JOIN candidates c ON c.id = substr(s.key, ${APPLYDESK_PAUSE_MAIL.length + 1}) JOIN applydesk_autopilot a ON a.candidate_id = c.id
+    WHERE s.key >= ?1 AND s.key < ?2 AND s.updated_at <= ?3 AND a.running = 0 ORDER BY s.updated_at LIMIT ?4`,
+  APPLYDESK_PAUSE_MAIL, APPLYDESK_PAUSE_MAIL.slice(0, -1) + ';', new Date(Date.parse(at) - APPLYDESK_PAUSE_MAIL_MINUTES * 60000).toISOString(), limit));
+  let sent = 0;
+  for (const row of rows) {
+    const ok = await applydeskCustomerMail(env, 'applydesk-switch:' + row.id + ':' + row.value, row.email, 'Application Support is paused for you',
+      'Application Support is paused for you. No new roles are prepared or applied for until it is switched on again. Applications already sent stay as they are.'
+      + '\n\nYour dashboard: ' + automationOrigin(env) + '/dashboard' + customerSignOff());
+    if (ok || await applydeskTried(db, 'applydesk-pause-mail-try:' + row.id, at)) await run(stmt(db, 'DELETE FROM automation_state WHERE key = ? AND value = ?', row.key, row.value));
+    if (ok) sent += 1;
+  }
+  return sent;
 }
 
 // Matches synced while the autopilot was off never got a queue row (a re-sent record stops at the ledger): queue each pending, open match

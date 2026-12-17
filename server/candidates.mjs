@@ -23,10 +23,14 @@ const APPLICATION_STATUSES = new Set(['submitted', 'interview', 'offer', 'reject
 
 const getProfile = (db, id) => stmt(db, `SELECT ${PROFILE_COLUMNS} FROM candidate_profiles WHERE candidate_id = ?`, id).first();
 const getMatch = (db, id) => stmt(db, `SELECT ${MATCH_COLUMNS} FROM matches WHERE id = ?`, id).first();
-const listMatches = (db, id) => all(stmt(db, `SELECT ${MATCH_COLUMNS},
+// customer: the customer's own list leaves out open roles the team has not prepared yet (no tailored CV, nothing decided or
+// applied) and roles Apply Desk dropped as a duplicate (audit 17 Dec 2026): they showed as roles with no CV.
+const listMatches = (db, id, { customer = false } = {}) => all(stmt(db, `SELECT ${MATCH_COLUMNS},
   (SELECT filename FROM application_cv_versions v WHERE v.id = matches.review_cv_id) AS reviewCvFilename,
   EXISTS(SELECT 1 FROM applications a WHERE a.match_id = matches.id) AS applicationRecorded
-  FROM matches WHERE candidate_id = ? ORDER BY (decision = 'pending') DESC, created_at DESC, id`, id));
+  FROM matches WHERE candidate_id = ?1 AND (?2 = 0 OR decision <> 'pending' OR closed_at IS NOT NULL OR EXISTS (SELECT 1 FROM applications a WHERE a.match_id = matches.id)
+    OR (review_cv_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = matches.id AND q.state = 'closed' AND q.note LIKE 'Dropped:%')))
+  ORDER BY (decision = 'pending') DESC, created_at DESC, id`, id, customer ? 1 : 0));
 const getApplication = (db, id) => stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE a.id = ?`, id).first();
 
 const candidateExists = (db, id) => stmt(db, 'SELECT id FROM candidates WHERE id = ?', id).first();
