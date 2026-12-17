@@ -56,6 +56,11 @@ async function searchPreferencesRoute(request, env, user) {
   if (permissionEnd !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(permissionEnd) || !(Date.parse(permissionEnd + 'T00:00:00Z') >= 0 && new Date(permissionEnd + 'T00:00:00Z').toISOString().slice(0, 10) === permissionEnd))) {
     fail(422, 'Enter the permission end date as a date.');
   }
+  // Only a new end date is held to the limit: a date saved before the limit can still be kept while other fields change.
+  if (permissionEnd !== saved.permissionEnd) permissionEndCheck(permissionEnd);
+  // A new permission answer here updates the same answer in the application form (customer-services.mjs).
+  const permissionChanged = permissionType !== saved.permissionType || permissionEnd !== saved.permissionEnd;
+  const synced = permissionChanged ? await permissionToProfileWrites(DB, user.id, permissionType, permissionEnd) : [];
   await batch(DB, [
     ensureCandidate(DB, user),
     stmt(DB, 'INSERT INTO candidate_search_preferences ' +
@@ -66,6 +71,7 @@ async function searchPreferencesRoute(request, env, user) {
       'keywords = excluded.keywords, weekly_goal = excluded.weekly_goal, ' +
       'permission_type = excluded.permission_type, permission_end = excluded.permission_end',
     user.id, roleFamily, seniority, minimumAnnualPay, currency, keywords, weeklyGoal, permissionType, permissionEnd),
+    ...synced,
   ]);
   return json({ preferences: { roleFamily, seniority, minimumAnnualPay, currency, keywords, weeklyGoal, permissionType, permissionEnd } });
 }

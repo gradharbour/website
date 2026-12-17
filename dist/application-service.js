@@ -49,7 +49,8 @@ form.elements.visaType.addEventListener('change',syncVisaExpiry);
 byId('application-language-add').addEventListener('click',()=>addLanguage());
 
 async function loadService(fill = false) {
-  const [overview,mail,draftResponse] = await Promise.all([api('/api/application-service'),api('/api/application-service/mailbox'),api('/api/application-service/draft')]);
+  const [overview,mail,draftResponse,checklist] = await Promise.all([api('/api/application-service'),api('/api/application-service/mailbox'),api('/api/application-service/draft'),
+    fill ? api('/api/me/details-checklist').catch(()=>null) : null]);
   draftAt=draftResponse.draft?.updatedAt||'';
   byId('application-draft-discard').hidden=!draftAt;
   mailboxState.textContent=mail.mailbox?.connected ? 'Connected: '+mail.mailbox.address : mail.available ? 'No mailbox connected. Documents can be prepared while email submission waits.' : 'Google mailbox connectivity is waiting for setup.';
@@ -62,10 +63,16 @@ async function loadService(fill = false) {
   const saved=draftResponse.draft?.profile || permission?.profile;
   if (fill) form.elements.availabilityReplies.checked=saved?.availabilityReplies===true;
   if (fill && saved) for (const key of settings) if (saved[key] != null) form.elements[key].value=saved[key];
-  if (fill) { languageRows.replaceChildren(); for (const entry of saved?.languages||[]) addLanguage(entry.language,entry.level); syncVisaExpiry(); }
+  // Never ask twice (QA G17): a blank field takes the answer already given in Profile, My services or LinkedIn.
+  if (fill && checklist?.answers) for (const key of settings) {
+    const value=checklist.answers[key];
+    if (value!=null && value!=='' && form.elements[key] && !form.elements[key].value) form.elements[key].value=value;
+  }
+  if (fill) { languageRows.replaceChildren(); for (const entry of saved?.languages||checklist?.answers?.languages||[]) addLanguage(entry.language,entry.level); syncVisaExpiry(); }
   showNextAction(overview,mail);
   if (draftResponse.draft && fill) tell(feedback,'Saved draft restored. Confirm it when you are ready.');
   loadedMode = permission?.mode || 'paused';
+  showModeButtons(permission, deletion);
   byId('application-permission-state').textContent = deletion ? 'Deletion requested. Applications are paused.' :
     (loadedMode === 'active' ? (permission.cvId === cvId ? 'Permission is active.' : 'Confirm your replacement CV before applications resume.') :
       loadedMode === 'withdrawn' ? 'Permission withdrawn.' : 'Applications are paused.') +
@@ -137,7 +144,11 @@ function showNextAction(overview,mail) {
   else if (needsAnswer) {
     message='Needs your answer for '+needsAnswer.role+' at '+needsAnswer.company+'.';
     link=['See the application','#applications'];
-  } else if (permission.mode!=='active') { message='Applications are '+(permission.mode==='withdrawn'?'withdrawn':'paused')+'. Confirm your permission when you are ready to resume.'; }
+  } else if (permission.mode!=='active') {
+    // Paused: one click on Resume applications. Withdrawn: the form is confirmed again.
+    message=permission.mode==='withdrawn'?'Applications are withdrawn. Confirm your profile and permission to start again.':'Applications are paused. Press Resume applications when you are ready.';
+    link=['Open Profile','#profile'];
+  }
   else if (!mail.mailbox?.connected && mail.available) { message='Connect your dedicated job-search Gmail. We can still prepare documents while sending waits.';link=['Connect in Profile','#profile']; }
   else if (!mail.mailbox?.connected || !overview.connected || !overview.runnerRecent || !overview.submissionsEnabled) {
     message='Your profile is saved. GradHarbour is setting up application delivery.';
@@ -279,15 +290,37 @@ form.addEventListener('submit', event => {
   });
 });
 
-for (const mode of ['paused','withdrawn']) byId('application-mode-'+mode).addEventListener('click', async event => {
-  const button = event.currentTarget;
+// Pause, Resume and Withdraw. Resume shows after a pause with the same CV: the confirmed profile and permissions still
+// stand, so one press turns applications back on. Withdraw asks first, on the page (QA, 17 Dec 2026).
+let canResume=false;
+function showModeButtons(permission, deletion) {
+  const mode=permission?.mode;
+  canResume=!deletion && mode==='paused' && Boolean(cvId) && permission?.cvId===cvId;
+  byId('application-mode-active').hidden=!canResume;
+  byId('application-mode-paused').hidden=deletion || mode!=='active';
+  byId('application-mode-withdrawn').hidden=deletion || !permission || mode==='withdrawn';
+  if (byId('application-mode-withdrawn').hidden) askWithdraw(false);
+}
+const withdrawBox=byId('application-withdraw-confirm');
+function askWithdraw(open) {
+  withdrawBox.hidden=!open;
+  byId('application-mode-withdrawn').setAttribute('aria-expanded',String(open));
+  if (open) byId('application-withdraw-no').focus();
+}
+async function setMode(mode, button) {
   button.disabled = true;
   try {
-    await api('/api/application-service',{method:'PUT',data:{mode,revision}});
-    await loadService();
-    tell(feedback,mode === 'paused' ? 'Applications paused.' : 'Application permission withdrawn.');
+    await api('/api/application-service',{method:'PUT',data:mode==='active'?{mode,revision,resume:true}:{mode,revision}});
+    askWithdraw(false);
+    await Promise.all([loadService(),loadChecklist()]);
+    tell(feedback,mode === 'paused' ? 'Applications paused. Press Resume applications to turn them back on.' : mode === 'active' ? 'Applications are back on.' : 'Application permission withdrawn.');
   } catch (error) { tell(feedback,error.message,true); } finally { button.disabled = false; }
-});
+}
+byId('application-mode-active').addEventListener('click',event=>setMode('active',event.currentTarget));
+byId('application-mode-paused').addEventListener('click',event=>setMode('paused',event.currentTarget));
+byId('application-mode-withdrawn').addEventListener('click',()=>askWithdraw(withdrawBox.hidden));
+byId('application-withdraw-no').addEventListener('click',()=>{ askWithdraw(false); byId('application-mode-withdrawn').focus(); });
+byId('application-withdraw-yes').addEventListener('click',event=>setMode('withdrawn',event.currentTarget));
 
 byId('application-extract').addEventListener('click', async event => {
   const button = event.currentTarget;
@@ -364,5 +397,9 @@ byId('application-mailbox-disconnect').addEventListener('click',async event=>{
 refresh(true);
 const mailboxResult=new URL(location.href).searchParams.get('mailbox');
 if (mailboxResult) tell(feedback,mailboxResult==='connected'?'Your dedicated Gmail mailbox is connected.':'Google mailbox connection did not complete. Please try again with a separate address.',mailboxResult!=='connected');
-window.addEventListener('hashchange',()=>{ if (['#profile','#applications'].includes(location.hash)) refresh(false); });
+window.addEventListener('hashchange',()=>{ if (['#profile','#applications','#overview'].includes(location.hash)) refresh(false); });
+// A CV upload, a profile save or permission dates saved elsewhere change the next step and the checklist: reload them (QA, 17 Dec 2026).
+document.addEventListener('gh:changed',()=>refresh(false));
+// The latest permission end date the server accepts (5 years from today), as the date box's limit.
+api('/api/progress').then(({permission})=>{ if (permission?.max) form.elements.visaExpiry.max=permission.max; }).catch(()=>{});
 

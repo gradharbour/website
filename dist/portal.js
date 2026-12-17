@@ -153,16 +153,23 @@ async function refreshCVs() {
   }), 'Tailored CVs will appear here when the team attaches them to a role.');
 }
 
-// The number of roles waiting for a decision, shown on the Shortlist tab and its rail icon.
+// The number of shortlist roles the person can act on (stop or "Not for me"), shown on the Shortlist tab and its rail icon.
+// Roles the team is still checking have no button for the person, so they are not counted (QA, 17 Dec 2026).
 function shortlistCount(count) {
   for (const link of document.querySelectorAll('.customer-nav a[href="#matches"]')) {
     let badge = link.querySelector('.c-nav-count');
     if (!badge) { badge = node('span', '', 'c-nav-count'); badge.setAttribute('aria-hidden', 'true'); link.append(badge); }
     badge.textContent = count > 9 ? '9+' : String(count);
     badge.hidden = !count;
-    if (link.hasAttribute('aria-label')) link.setAttribute('aria-label', 'Job shortlist' + (count ? ', ' + count + ' new' : ''));
-    else link.title = count ? count + ' new' : '';
+    if (link.hasAttribute('aria-label')) link.setAttribute('aria-label', 'Job shortlist' + (count ? ', ' + count + ' you can act on' : ''));
+    else link.title = count ? count + ' you can act on' : '';
   }
+}
+// The same rule as the buttons on each shortlist row: "Stop this application" on an approved role not yet applied for,
+// "Not for me" on a role Apply Desk has not applied for yet.
+function shortlistActionable(match, stoppableIds) {
+  if (match.applicationRecorded || match.closedAt) return false;
+  return (match.decision === 'approved' && !match.withdrawnAt) || (stoppableIds.has(match.id) && user.canManageAccount !== false);
 }
 
 // Roles where our team is waiting for a one-time log-in code from the customer: one labelled box and a Send button each.
@@ -234,7 +241,7 @@ async function refreshMatches() {
     && Date.now() - Date.parse(match.closedAt) < 14 * 86400000);
   const recorded = matches.filter((match) => match.applicationRecorded).length;
   const ordered = [...pending, ...prepared, ...closed];
-  shortlistCount(pending.length);
+  shortlistCount(ordered.filter((match) => shortlistActionable(match, stoppableIds)).length);
   const pointer = byId('match-recorded');
   if (pointer) {
     pointer.hidden = !recorded;
