@@ -51,7 +51,7 @@ Server:
 
 ### PR B: proof of sending and answer memory
 
-1. Migration `0044_proof_answers.sql`: `applydesk_proofs` (one per role: receipt kind and text, screenshot key, CV version and
+1. Migration `0045_proofs_answers.sql`: `applydesk_proofs` (one per role: receipt kind and text, screenshot key, CV version and
    its hash, letter hash, who and when) and `applydesk_answers` (per customer: exact question, kind, the real options, the
    approved answer, waiting / approved / retired, who approved). Adds only.
 2. Proof: the cloud submit and the manual "Add proof" (screenshot upload, receipt kind, receipt text) write `applydesk_proofs`;

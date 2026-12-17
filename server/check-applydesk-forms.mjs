@@ -9,7 +9,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 // Form answers, decline learning and results by source (company audit 16 Dec 2026, section 4, items 45 and 56).
 // Part 1: the answer plan (applydeskFormPlan) answers dropdowns, radio buttons and check boxes from the customer's saved answers
-// only, and sends every question they do not cover, and every consent box, to a person. Part 2: the worker: a decline needs a
+// only, ticks a required consent (never an opt-in), reuses the team's approved answers on an exact match, and sends every question
+// they do not cover to a person. Part 2: the worker: a decline needs a
 // reason and keeps it, the agent context carries it, each match keeps where it was found, the results route counts by source and
 // job-site system, and a cloud session with an unanswered question pauses for a person with a task, saving what it typed (never a
 // secret). Part 3: a real local Chrome fills test forms: select, radio, check boxes, two steps with Next, and never presses Submit.
@@ -50,18 +51,32 @@ const unknown = (question, b = B) => one(question, b).unknown;
 assert.deepEqual(unknown(q('select', 'Do you hold a forklift licence? *', ['Yes', 'No'])), ['Do you hold a forklift licence?'], 'an unknown question');
 assert.deepEqual(unknown(q('select', 'Will you require sponsorship?', ['Yes', 'No']), bank({})), ['Will you require sponsorship?'], 'no saved answer');
 assert.deepEqual(unknown(q('select', 'What is your notice period?', ['Two weeks', 'Four weeks'])), ['What is your notice period?'], 'no option says it');
-assert.deepEqual(unknown(q('checkbox', 'I agree to the privacy notice')), ['I agree to the privacy notice'], 'a required consent is the person\'s');
-assert.deepEqual(one(q('checkbox', 'I agree to the privacy notice', [], { required: false })), { answers: [], unknown: [] }, 'an optional consent stays empty');
+// Consents (the team's portal playbook): a required consent is ticked (a person approves the final submit); an optional one and
+// every opt-in stays unticked, required or not.
+assert.deepEqual(one(q('checkbox', 'I agree to the privacy notice')).answers.map((x) => [x.check, x.key]), [[true, 'consent']], 'a required consent is ticked');
+assert.deepEqual(one(q('checkbox', 'Send me the newsletter and marketing emails')), { answers: [], unknown: [], asks: [] }, 'an opt-in stays unticked');
+assert.deepEqual(one(q('checkbox', 'Join our talent community for future opportunities', [], { required: true })), { answers: [], unknown: [], asks: [] },
+  'a required opt-in is never ticked by software');
+// Answer memory: the team's approved answer to the exact same question, and a dropdown only from its real options.
+const M = { ...B, memory: [{ question: 'Do you hold a forklift licence?', answer: 'No' }, { question: 'Years of B2B sales experience', answer: '3' },
+  { question: 'Preferred office', answer: 'Cork' }] };
+assert.equal(pick(q('select', 'Do you hold a forklift licence? *', ['Yes', 'No']), M), 'No', 'an approved answer is reused on an exact match');
+assert.equal(pick(q('text', 'Years of B2B sales experience'), M), '3');
+assert.deepEqual(unknown(q('select', 'Do you hold a forklift licence today?', ['Yes', 'No']), M), ['Do you hold a forklift licence today?'], 'not the same words: not reused');
+assert.deepEqual(unknown(q('select', 'Preferred office', ['Dublin', 'Galway']), M), ['Preferred office'], 'not one of the real options: not picked');
+assert.deepEqual(one(q('select', 'Preferred office', ['Dublin', 'Galway']), M).asks, [{ question: 'Preferred office', kind: 'select', options: ['Dublin', 'Galway'] }],
+  'the question is kept for the team with its real options');
+assert.deepEqual(one(q('checkbox', 'I agree to the privacy notice', [], { required: false })), { answers: [], unknown: [], asks: [] }, 'an optional consent stays empty');
 assert.deepEqual(unknown(q('checkbox', 'I will need sponsorship')), ['I will need sponsorship'], 'a required box the answer says no to');
-assert.deepEqual(one(q('checkbox', 'I will need sponsorship', [], { required: false })), { answers: [], unknown: [] }, 'optional and the answer is no: empty');
+assert.deepEqual(one(q('checkbox', 'I will need sponsorship', [], { required: false })), { answers: [], unknown: [], asks: [] }, 'optional and the answer is no: empty');
 assert.deepEqual(unknown(q('checkboxes', 'Gender', ['Woman', 'Man'])), ['Gender'], 'diversity with no "prefer not" option waits');
 assert.deepEqual(unknown(q('checkboxes', 'Gender', ['Woman', 'Prefer not to say']), { ...B, diversity: 'answer-own' }), ['Gender'], 'the customer answers it');
 assert.deepEqual(unknown(q('file', 'Portfolio *')), ['Portfolio'], 'a required file other than the CV waits');
 assert.deepEqual(unknown(q('combobox', 'Country *')), ['Country'], 'a search box with options waits');
 assert.deepEqual(unknown(q('text', 'Tell us about a deal you closed *')), ['Tell us about a deal you closed'], 'a free-text question waits');
-assert.deepEqual(one(q('text', 'Anything else?', [], { required: false })), { answers: [], unknown: [] }, 'an optional question is left empty');
-assert.deepEqual(one(q('select', 'Sponsorship?', ['Yes', 'No'], { answered: true })), { answers: [], unknown: [] }, 'an answered question is left');
-assert.deepEqual(plan('nonsense', B), { answers: [], unknown: [] });
+assert.deepEqual(one(q('text', 'Anything else?', [], { required: false })), { answers: [], unknown: [], asks: [] }, 'an optional question is left empty');
+assert.deepEqual(one(q('select', 'Sponsorship?', ['Yes', 'No'], { answered: true })), { answers: [], unknown: [], asks: [] }, 'an answered question is left');
+assert.deepEqual(plan('nonsense', B), { answers: [], unknown: [], asks: [] });
 // Typed answers for the audit trail: known kinds only, never a secret, short values.
 const typed = __probe.entries([
   { field: 'Email', kind: 'text', key: 'email', value: 'eva@example.com', step: 0 },
@@ -240,7 +255,7 @@ fillResult = { filled: 3, cv: true, typed: [
 unanswered: ['Do you hold a forklift licence?', 'I agree to the privacy notice'] };
 const paused = await start('mq1');
 assert.equal(paused.session.state, 'paused');
-assert.deepEqual(fills[0].bank, __probe.bank(FORM), 'the cloud input carries the bank from the customer\'s saved answers');
+assert.deepEqual(fills[0].bank, { ...__probe.bank(FORM), memory: [] }, 'the cloud input carries the bank from the customer\'s saved answers (no approved answers yet)');
 const queued = sql.prepare('SELECT state, reason, note, task_id FROM applydesk_queue WHERE match_id = ?').get('mq1');
 assert.deepEqual([queued.state, queued.reason], ['needs-person', 'unreadable']);
 assert.equal(queued.note, 'Answer in the live view (no saved answer, so nothing was guessed): Do you hold a forklift licence?; I agree to the privacy notice');
@@ -264,12 +279,40 @@ assert.equal(sql.prepare("SELECT state FROM applydesk_queue WHERE match_id = 'mq
 readyRole('mq3');
 fillResult = { typed: 'not a list', unanswered: 'nor this' };
 assert.equal((await start('mq3')).session.state, 'review', 'a provider answer of the wrong shape saves nothing and still works');
+// Answer memory: a required question nothing answers is kept as waiting for the team, once; a named person approves an answer
+// (a dropdown only from its real options); an agent cannot; the next fill gets the approved answer.
+readyRole('mq4');
+fillResult = { filled: 1, typed: [], unanswered: ['Preferred office'], asks: [{ question: 'Preferred office', kind: 'select', options: ['Dublin', 'Galway'] },
+  { question: 'x'.repeat(201), kind: 'text' }, { question: 'Bad kind', kind: 'script' }] };
+assert.equal((await start('mq4')).session.state, 'paused');
+let waiting = (await call('/api/staff/apply-queue/answers', { headers: owner })).answers;
+assert.deepEqual(waiting.map((a) => [a.question, a.kind, a.options, a.state, a.company]), [['Preferred office', 'select', ['Dublin', 'Galway'], 'waiting', 'Initech']],
+  'only well-formed questions are kept');
+readyRole('mq5');
+assert.equal((await start('mq5')).session.state, 'paused');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_answers WHERE question = 'Preferred office'").get().n, 1, 'kept once');
+const decideAnswer = (id, data, headers = owner, status = 200) => call('/api/staff/apply-queue/answers/' + id, { method: 'POST', headers, data }, status);
+const ask1 = waiting[0];
+await decideAnswer(ask1.id, { action: 'approve', answer: 'Cork', version: ask1.version }, owner, 422); // not a real option
+await decideAnswer(ask1.id, { action: 'approve', answer: 'Dublin', version: 99 }, owner, 409);
+await agent('/api/staff/apply-queue/answers/' + ask1.id, { method: 'POST', data: { action: 'approve', answer: 'Dublin', version: ask1.version } }, 401); // an agent key does not open staff pages
+await decideAnswer(ask1.id, { action: 'approve', answer: 'Dublin', version: ask1.version });
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk approved a form answer'").get().n, 1, 'the approval is audited');
+assert.equal((await call('/api/staff/apply-queue/answers?state=approved', { headers: owner })).answers[0].answer, 'Dublin');
+readyRole('mq6');
+fillResult = { filled: 1, typed: [], unanswered: [] };
+fills.length = 0;
+await start('mq6');
+assert.deepEqual(fills[0].bank.memory.map((m) => ({ ...m })), [{ question: 'Preferred office', answer: 'Dublin' }], 'the next form gets the approved answer');
+await call('/api/staff/apply-queue/answers', { headers: as('eva') }, 403);
 // The export and the deletion of an account include the typed answers.
 const exported = await call('/api/application-service/export', { headers: as('eva') });
 assert.deepEqual(exported.formEntries.map((e) => e.field).sort(), ['Email', 'Email', 'Will you require sponsorship?'], 'the account export lists them');
 assert.ok(!JSON.stringify(exported).match(/decline_reason|declineReason/), 'the team\'s decline reason is a staff note: not in the export');
 const admin = await readFile(new URL('./application-admin.mjs', import.meta.url), 'utf8');
 assert.match(admin, /'applydesk_form_entries','applydesk_cloud_sessions'/, 'deleting an account deletes them before the sessions they point to');
+assert.deepEqual(exported.formAnswers.map((a) => [a.question, a.answer, a.state]), [['Preferred office', 'Dublin', 'approved']], 'the export lists the kept form answers');
+assert.match(admin, /'applydesk_answers','applydesk_form_entries'/, 'deleting an account deletes the kept answers');
 assert.equal(env.GRADHARBOUR_SUBMISSIONS_ENABLED, undefined, 'the submissions switch is not touched');
 
 // ---------- Part 3: a real Chrome on local test forms ----------
@@ -365,9 +408,10 @@ try {
   }
   const unknownPage = await provider.open({ url: local + '/unknown' });
   const stopped = await provider.fill(unknownPage.sessionId, input);
-  assert.deepEqual(stopped.unanswered, ['Do you hold a forklift licence?', 'I agree to the privacy notice'], 'the questions for a person, named');
+  assert.deepEqual(stopped.unanswered, ['Do you hold a forklift licence?'], 'the question for a person, named');
+  assert.deepEqual(stopped.asks.map((a) => a.question), ['Do you hold a forklift licence?'], 'and kept for the team to answer');
   assert.equal(await peek(unknownPage.sessionId, "document.querySelector('[name=fk]').value"), '', 'nothing guessed');
-  assert.equal(await peek(unknownPage.sessionId, "document.querySelector('[name=consent]').checked"), false, 'consent never ticked by software');
+  assert.equal(await peek(unknownPage.sessionId, "document.querySelector('[name=consent]').checked"), true, 'a required consent is ticked (a person approves the submit)');
   const steps = await provider.open({ url: local + '/step1' });
   const two = await provider.fill(steps.sessionId, input);
   assert.equal(two.steps, 2, 'Next was pressed once');

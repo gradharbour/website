@@ -2,7 +2,12 @@
 //   Form questions (45): the cloud browser lists the questions on an employer's form (dropdowns, radio buttons, check boxes, text
 //   boxes), applydeskFormPlan answers each one from the customer's saved answers and the answer bank only, and the browser sets those
 //   answers. A required question with no saved answer is never guessed: the session pauses and the role goes to Needs a person with
-//   the questions named, which makes a task for the team. Consent and privacy boxes are always left for the person to tick.
+//   the questions named, which makes a task for the team. Consents (job engine v2, from the team's portal playbook): a required
+//   consent box (privacy notice, terms, "the information is true") is ticked, because the form cannot be sent without it and a
+//   person approves the final submit; an optional consent and every opt-in (newsletter, marketing, job alerts, talent community,
+//   SMS) stays unticked. Answer memory (job engine v2): a question a team member answered for this customer before is answered
+//   the same way, only when the question text is exactly the same, and for a dropdown only when the approved answer is one of the
+//   form's real options. Every required question nothing covers is returned in `asks` and kept as waiting in applydesk_answers.
 //   Multi-step forms: the browser presses Next or Continue only (never Submit) and answers the next page the same way.
 //   Typed answers (56): what the browser put in each field is saved in applydesk_form_entries for the audit trail. Never a password,
 //   a code or anything from a secret field (the browser never fills those, and applydeskFormEntries drops any that look like one).
@@ -20,6 +25,8 @@ const FORM_YES = /^\s*(?:yes|y|true|i am|i do|i have|i will)\b/i;
 const FORM_NO = /^\s*(?:no|n|false|i am not|i do not|i don'?t|i have not|i will not)\b/i;
 const FORM_DECLINE = /prefer not|decline to|do not wish|don'?t wish|not to (?:say|disclose|answer|self-identify)|rather not|choose not|not disclosed|i don'?t want to answer/i;
 const FORM_CONSENT = /privacy|consent|i agree|agree to|terms|gdpr|data protection|acknowledge|i confirm|confirm that|i certify|i declare|accurate and complete|true and complete/i;
+// Opt-ins are never ticked, required or not (a required "marketing" box is a person's call).
+const FORM_OPTIN = /newsletter|marketing|promotion|job alerts?|talent (?:community|network|pool)|future (?:roles|jobs|opportunities|vacancies|openings)|keep (?:me|my (?:cv|details|data)) (?:informed|updated|on file|in mind)|\bsms\b|text messages?|whatsapp|subscribe|mailing list|events and news/i;
 const FORM_DIVERSITY = /\bgender\b|\bsex\b|pronoun|ethnic|\brace\b|racial|disabilit|veteran|sexual orientation|transgender|religio|belief/i;
 const FORM_RULES = [
   ['sponsorship', /sponsor/i, (b) => ({ yesNo: { needs: true, no: false }[b.sponsorship] })],
@@ -61,18 +68,45 @@ function formOption(options, want) {
 }
 
 // questions: [{ id, kind: select|radio|checkbox|checkboxes|text|combobox|file, label, required, options, answered }] from the page.
-// Returns { answers: [{ id, kind, option? | check? | value?, field, key }], unknown: [label] }. Only saved answers and the bank's rules
-// are used; a required question no rule can answer, and every required consent box, goes to `unknown` for a person.
+// Returns { answers: [{ id, kind, option? | check? | value?, field, key }], unknown: [label], asks: [{ question, kind, options }] }.
+// Only saved answers, the team's approved answers (bank.memory: [{ question, answer }]) and the bank's rules are used; a required
+// question none of them answers goes to `unknown` for a person, and to `asks` so the team can approve an answer for next time.
 function applydeskFormPlan(questions, bank = {}) {
   const answers = [];
   const unknown = [];
+  const asks = [];
+  const memory = new Map((Array.isArray(bank.memory) ? bank.memory : []).filter((m) => m && typeof m.question === 'string' && typeof m.answer === 'string')
+    .map((m) => [m.question, m.answer]));
   for (const q of Array.isArray(questions) ? questions : []) {
     if (!q || q.answered) continue;
     const label = formClean(q.label).slice(0, 200);
     const required = q.required === true;
-    const ask = () => { if (required) unknown.push(label || 'A question with no label'); };
+    const ask = () => {
+      if (!required) return;
+      unknown.push(label || 'A question with no label');
+      if (label && q.kind !== 'file') asks.push({ question: label, kind: q.kind, options: (q.options || []).map(formClean).filter(Boolean).slice(0, 50) });
+    };
     if (q.kind === 'file' || q.kind === 'combobox') { ask(); continue; }
-    if (q.kind === 'checkbox' && FORM_CONSENT.test(label)) { ask(); continue; } // consent is the person's to give
+    if (q.kind === 'checkbox' && FORM_OPTIN.test(label)) continue; // an opt-in stays unticked
+    if (q.kind === 'checkbox' && FORM_CONSENT.test(label)) {
+      // A required consent is ticked (the form needs it; a person approves the final submit); an optional one stays empty.
+      if (required) answers.push({ id: q.id, kind: 'checkbox', check: true, field: label, key: 'consent' });
+      continue;
+    }
+    if (label && memory.has(label)) {
+      // The team's approved answer to this exact question. A dropdown takes it only if the form offers it word for word.
+      const saved = memory.get(label);
+      if (q.kind === 'select' || q.kind === 'radio' || q.kind === 'checkboxes') {
+        const option = (q.options || []).map(formClean).find((o) => o === formClean(saved));
+        if (option == null) { ask(); continue; }
+        answers.push({ id: q.id, kind: q.kind, option, field: label, key: 'memory' });
+      } else if (q.kind === 'checkbox') {
+        if (/^yes$/i.test(saved)) answers.push({ id: q.id, kind: 'checkbox', check: true, field: label, key: 'memory' });
+        else if (required) ask();
+      } else if (q.kind === 'text') answers.push({ id: q.id, kind: 'text', value: saved.slice(0, 500), field: label, key: 'memory' });
+      else ask();
+      continue;
+    }
     const rule = FORM_RULES.find(([, words]) => words.test(label));
     const want = rule ? rule[2](bank) : null;
     if (!rule || !want || (want.yesNo === undefined && !want.decline && !want.heard && !want.text)) { ask(); continue; }
@@ -92,7 +126,8 @@ function applydeskFormPlan(questions, bank = {}) {
       answers.push({ id: q.id, kind: 'text', value, field: label, key });
     } else ask();
   }
-  return { answers, unknown: [...new Set(unknown)].slice(0, 20) };
+  const seen = new Set();
+  return { answers, unknown: [...new Set(unknown)].slice(0, 20), asks: asks.filter((a) => !seen.has(a.question) && seen.add(a.question)).slice(0, 20) };
 }
 
 // ---------- Form questions: page scripts (run inside the employer's page by applydesk-browser.mjs) ----------

@@ -72,11 +72,13 @@ async function servicePrivateRoute(request, env, url, user) {
       mine('SELECT kind,next_at AS queuedFor,sent_at AS sentAt FROM service_mail WHERE candidate_id=? ORDER BY next_at'),
     ]);
     const formEntries=await mine('SELECT match_id AS matchId,step,field,kind,value,created_at AS createdAt FROM applydesk_form_entries WHERE candidate_id=? ORDER BY created_at,step');
+    const proofs=await mine('SELECT match_id AS matchId,receipt,receipt_text AS receiptText,screenshot_key IS NOT NULL AS screenshot,cv_version_id AS cvVersionId,cv_sha256 AS cvSha256,docx_sha256 AS docxSha256,letter_sha256 AS letterSha256,confirmed_at AS confirmedAt FROM applydesk_proofs WHERE candidate_id=? ORDER BY created_at');
+    const formAnswers=await mine('SELECT question,kind,answer,state,approved_at AS approvedAt,created_at AS createdAt FROM applydesk_answers WHERE candidate_id=? ORDER BY created_at');
     const whatsapp=waChats.map(chat=>({...chat,messages:waMessages.filter(message=>message.chatId===chat.id).map(({chatId,...message})=>message)}));
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},profile,searchPreferences,links,permission,
       permissionEvents,draft,cv,cvs,matches,decisionEvents,work,applications,statusEvents,applicationUpdates,jobMail,feedback,availabilityReplies,mailbox,
       services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,applyQueue,autopilot,
-      cloudSessions:cloudSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,runs,setups,checklist,whatsapp,inboundMail,
+      cloudSessions:cloudSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,proofs:proofs.map(row=>({...row,screenshot:Boolean(row.screenshot)})),formAnswers,runs,setups,checklist,whatsapp,inboundMail,
       contactRecord,activity},null,2),{headers:{
       'content-type':'application/json','content-disposition':'attachment; filename="GradHarbour-account.json"','cache-control':'private, no-store',
     }});
@@ -226,7 +228,8 @@ async function serviceApproveDeletion(request,env,user) {
   // Contacts forgets them too. A hash of the email stops an import or the scraper feed adding them again (crm-records.mjs).
   const contactEmail = (await stmt(db,'SELECT lower(email) AS email FROM candidates WHERE id=?',id).first())?.email;
   // Confirmation screenshots from cloud sessions are personal data in the file store: remove them first, and stop (rows kept) if one cannot be removed.
-  for (const {proof_key} of await all(stmt(db,'SELECT proof_key FROM applydesk_cloud_sessions WHERE candidate_id=? AND proof_key IS NOT NULL',id))) {
+  for (const {proof_key} of await all(stmt(db,`SELECT proof_key FROM applydesk_cloud_sessions WHERE candidate_id=?1 AND proof_key IS NOT NULL
+    UNION SELECT screenshot_key FROM applydesk_proofs WHERE candidate_id=?1 AND screenshot_key IS NOT NULL`,id))) {
     try { await env.BUCKET.delete(proof_key); } catch { fail(502,'A confirmation screenshot could not be removed. Try again.'); }
   }
   // Audit item 83: what they sent before they were a customer (website messages, fit checks, call bookings, mail to support@,
@@ -292,11 +295,12 @@ async function serviceApproveDeletion(request,env,user) {
     stmt(db,'DELETE FROM applications WHERE match_id IN (SELECT id FROM matches WHERE candidate_id=?)',id),
     stmt(db,'DELETE FROM match_decision_events WHERE candidate_id=?',id),
     stmt(db,'UPDATE matches SET review_cv_id=NULL WHERE candidate_id=?',id),
+    stmt(db,'DELETE FROM applydesk_proofs WHERE candidate_id=?',id), // before the CV versions it points at
     stmt(db,'DELETE FROM application_cv_versions WHERE candidate_id=?',id),
     stmt(db,'DELETE FROM support_replies WHERE message_id IN (SELECT id FROM support_messages WHERE candidate_id=?)',id),
     stmt(db,'DELETE FROM early_access_signups WHERE email=(SELECT email FROM candidates WHERE id=?)',id),
   ];
-  for (const table of ['mail_drafts','recruiter_message_claims','vacancy_send_claims','customer_setups','hiring_contact_sends','applydesk_form_entries','applydesk_cloud_sessions','applydesk_collect_links','applydesk_portal_accounts','applydesk_queue','applydesk_runs','applydesk_autopilot','candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs','inbound_mail']) {
+  for (const table of ['mail_drafts','recruiter_message_claims','vacancy_send_claims','customer_setups','hiring_contact_sends','applydesk_answers','applydesk_form_entries','applydesk_cloud_sessions','applydesk_collect_links','applydesk_portal_accounts','applydesk_queue','applydesk_runs','applydesk_autopilot','candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs','inbound_mail']) {
     queries.push(stmt(db,'DELETE FROM '+table+' WHERE candidate_id=?',id));
   }
   queries.push(stmt(db,'DELETE FROM candidates WHERE id=?',id));

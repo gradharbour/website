@@ -278,13 +278,17 @@ async function applydeskTaker(db, staffEmail, candidateId) {
 }
 
 const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(NULLIF(p.name, ''), c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
-    m.review_cv_id AS cvId, m.role_score AS roleScore, m.role_reason AS roleReason, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy
+    m.review_cv_id AS cvId, m.role_score AS roleScore, m.role_reason AS roleReason, pr.confirmed_at AS proofConfirmedAt, lp.value AS proofLegacy,
+    m.created_at AS foundAt, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = q.candidate_id
   LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
+  LEFT JOIN applydesk_proofs pr ON pr.match_id = q.match_id LEFT JOIN automation_state lp ON lp.key = 'applydesk-proof:' || q.match_id
   WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`;
 
 function queueItem(row) {
-  const { stateAt, jobUrl, ...item } = row;
+  const { stateAt, jobUrl, proofConfirmedAt, proofLegacy, ...item } = row;
+  // Applied roles: 'sent' (Sent with proof) or 'unconfirmed' (Submitted, not confirmed).
+  item.proof = ['applied', 'reply'].includes(row.state) ? applydeskProofState(proofConfirmedAt, proofLegacy) : null;
   if (applydeskIsBoard(item.route, jobUrl)) item.route = 'job-board';
   const why = row.state === 'closed' ? /^Dropped: (duplicate|company cap|interview)\./.exec(row.note || '') : null;
   const dropped = why ? { duplicate: 'duplicate', 'company cap': 'company-cap', interview: 'interview' }[why[1]] : null;
@@ -431,6 +435,12 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
     }
   }
   const saved = await stmt(db, 'SELECT * FROM applydesk_queue WHERE match_id = ?', matchId).first();
+  // Every applied role gets its proof row (the CV and letter fingerprints, and what the person saw). A thank-you seen without a kept
+  // screenshot stays "Submitted, not confirmed" until a screenshot or the confirmation email is added.
+  if (to === 'applied' && saved?.state === 'applied') {
+    try { await applydeskProofSave(db, { matchId, receipt: proof ? 'thank-you' : null, receiptText: proof?.text ?? null, by: user.email, at }); }
+    catch (error) { console.error('Apply Desk proof row not saved:', error?.name || 'Error'); }
+  }
   try {
     if (saved.state === 'needs-person') {
       await applydeskNotifyNeedsPerson(db, env, saved, true);
@@ -484,7 +494,10 @@ function applydeskProofOf(extra) {
 // A portal confirmation email for an Applied role whose proof was only the screen: the proof is now confirmed (audited once).
 async function applydeskProofFromMail(db, actor, app, at) {
   const saved = await stmt(db, "UPDATE automation_state SET value = 'mail', updated_at = ?1 WHERE key = ?2 AND value = 'screen' RETURNING key", at, applydeskProofKey(app.matchId)).first();
+  // The confirmation email in the job mailbox is proof of sending (job engine v2): the role becomes Sent with proof.
+  await applydeskProofSave(db, { matchId: app.matchId, receipt: 'email', receiptText: 'Confirmation email in the job mailbox', by: 'job mailbox', at });
   if (saved) await run(auditStaff(db, actor, 'Apply Desk found the portal confirmation email', app.candidateId, at, true));
+  else await run(auditStaff(db, actor, 'Apply Desk kept the confirmation email as proof of sending', app.candidateId, at));
 }
 
 // The checklist item that holds each portal answer, and the profile key it is read from.
@@ -848,6 +861,8 @@ async function applydeskAutopilotRoute(request, env, url, user) {
     return json(await applydeskQueueList(env.DB, url.searchParams.get('state')));
   }
   if (url.pathname === '/api/staff/apply-queue/route-check') return applydeskRouteCheck(request, env); // "Can we apply here?"
+  const proofAnswer = await applydeskProofRoute(request, env, url, user); // proof of sending and answer memory (applydesk-proof.mjs)
+  if (proofAnswer) return proofAnswer;
   if (url.pathname === '/api/staff/apply-queue/results') {
     if (request.method !== 'GET') fail(405, 'Use GET to read the results.');
     return applydeskResults(env, user);

@@ -145,7 +145,8 @@ async function applydeskCloudInput(db, row) {
     : { id: version.id, filename: version.filename, sha256: version.sha256 };
   // The cover letter the cloud run wrote for this CV (audit item 42): the browser puts it in an empty cover letter box, nowhere else.
   // bank: the customer's saved answers in the words forms use, for dropdowns, radio buttons and check boxes (applydesk-forms.mjs).
-  return { fields, cv, coverLetter: version?.coverLetter || null, bank: applydeskFormBank(profile) };
+  // memory: the answers the team approved for this customer's exact form questions (applydesk-proof.mjs). Never guessed.
+  return { fields, cv, coverLetter: version?.coverLetter || null, bank: { ...applydeskFormBank(profile), memory: await applydeskMemory(db, row.candidate_id) } };
 }
 
 // Browser minutes used today (Dublin day): each session from its start to its close, or to now while it is still open.
@@ -180,6 +181,8 @@ async function applydeskCloudDrive(env, db, browser, row, from, first = false) {
     const filled = await browser.fill(sessionId, await applydeskCloudInput(db, row));
     // What went into each field is kept for the audit trail (never a secret field). A failed save never stops the session.
     try { await applydeskFormSave(db, row, filled?.typed); } catch (error) { console.error('Apply Desk form entries not saved:', error?.name || 'Error'); }
+    // Required questions nothing answered: kept for the team to approve an answer for next time (answer memory).
+    try { await applydeskSaveAsks(db, row, filled?.asks); } catch (error) { console.error('Apply Desk form questions not kept:', error?.name || 'Error'); }
     const page = await browser.look(sessionId);
     reason = stop(page);
     // A required question no saved answer covers is never guessed (audit item 45): the role waits for a person, who answers it
@@ -339,6 +342,8 @@ async function applydeskCloudApprove(env, user, matchId) {
     // Applied needs proof: the saved confirmation screenshot (linked in the note). No screenshot, no Applied: the team records it by hand.
     if (!saved) throw new Error('no confirmation screenshot');
     await applydeskMove(db, env, user, matchId, 'applied', { screenSeen: true, note: 'Submitted in the cloud session after approval by ' + user.email + '. Confirmation screenshot: ' + proofKey });
+    // The browser saw the confirmation and its screenshot is kept: Sent with proof.
+    await applydeskProofSave(db, { matchId, receipt: 'thank-you', receiptText: 'Confirmation page seen in the cloud session', screenshotKey: proofKey, by: user.email, at: now() });
   } catch (error) {
     // The portal has the application; the role still needs recording. Say so for the team.
     console.error('Apply Desk cloud record failed:', error?.name || 'Error', error?.message);

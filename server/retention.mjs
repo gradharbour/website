@@ -58,6 +58,19 @@ async function retentionRun(env, at = now()) {
     try {
       await env.BUCKET.delete(row.proofKey);
       await run(stmt(db, 'UPDATE applydesk_cloud_sessions SET proof_key = NULL WHERE id = ? AND proof_key = ?', row.id, row.proofKey));
+      await run(stmt(db, 'UPDATE applydesk_proofs SET screenshot_key = NULL WHERE screenshot_key = ?', row.proofKey)); // the role stays Sent with proof
+      proofs += 1;
+    } catch {
+      console.error('Retention: a confirmation screenshot could not be removed; it is tried again tomorrow');
+    }
+  }
+  // Screenshots a team member added as proof of sending (job engine v2): the same year, the same order.
+  for (const row of await all(stmt(db, `SELECT match_id AS matchId, screenshot_key AS proofKey FROM applydesk_proofs WHERE screenshot_key IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM applydesk_cloud_sessions s WHERE s.proof_key = applydesk_proofs.screenshot_key) AND updated_at < ? ORDER BY updated_at LIMIT ?`,
+  before(RETENTION.proofDays), RETENTION_PROOFS_PER_RUN))) {
+    try {
+      await env.BUCKET.delete(row.proofKey);
+      await run(stmt(db, 'UPDATE applydesk_proofs SET screenshot_key = NULL WHERE match_id = ? AND screenshot_key = ?', row.matchId, row.proofKey));
       proofs += 1;
     } catch {
       console.error('Retention: a confirmation screenshot could not be removed; it is tried again tomorrow');

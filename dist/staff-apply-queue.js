@@ -199,6 +199,7 @@ function rowFor(item) {
   // The score is for the team only; the customer sees the reason alone.
   if (item.roleScore || item.roleReason) row.append(el('p', { class: 'cd-ws-sub aq-score', text: [item.roleScore ? 'Score ' + item.roleScore + ' of 5' : null, item.roleReason].filter(Boolean).join(' · ') }));
   if (item.cvId) row.append(cvView('/api/staff/candidates/' + encodeURIComponent(item.candidateId) + '/cv/' + encodeURIComponent(item.cvId), 'Tailored CV.pdf'));
+  if (item.proof) row.append(proofPanel(item));
   const actions = rowActions(item, row);
   if (actions) row.append(actions);
   const cloud = cloudPanel(item);
@@ -230,6 +231,84 @@ function resultsPanel() {
       body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message }));
     }
   });
+  return panel;
+}
+
+// Proof of sending: an applied role is "Submitted, not confirmed" until the employer's side confirmed it and the proof is kept
+// (a screenshot of the thank-you page or the status, or the confirmation email). A named person adds it here; it is audited.
+const PROOF_LABELS = { sent: 'Sent with proof', unconfirmed: 'Submitted, not confirmed' };
+const RECEIPTS = { 'thank-you': 'Thank-you page', email: 'Confirmation email in the job mailbox', 'ats-status': 'Status on the employer\'s system' };
+const asBase64 = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+  reader.onerror = () => reject(new Error('The screenshot could not be read.'));
+  reader.readAsDataURL(file);
+});
+function proofPanel(item) {
+  const body = el('div', { class: 'aq-proof-body' });
+  const panel = el('details', { class: 'aq-proof' }, el('summary', {}, 'Proof of sending ', chip(PROOF_LABELS[item.proof], item.proof === 'sent' ? 'good' : 'warn')), body);
+  const paintProof = (data) => {
+    const facts = data.proof ? [data.proof.receiptLabel, data.proof.receiptText, data.proof.hasScreenshot ? 'Screenshot kept' : 'No screenshot',
+      data.proof.changedSince ? 'The CV changed after sending' : null].filter(Boolean).join(' · ') : 'No proof yet.';
+    const receipt = el('select', { name: 'receipt', required: true }, Object.entries(RECEIPTS).map(([value, label]) => el('option', { value, text: label })));
+    const text = el('input', { type: 'text', name: 'receiptText', maxlength: 300 });
+    const file = el('input', { type: 'file', name: 'screenshot', accept: 'image/png,image/jpeg' });
+    const result = el('p', { class: 'portal-feedback', role: 'status', 'aria-live': 'polite', hidden: true });
+    const form = el('form', { class: 'aq-proof-form' }, el('label', {}, 'What confirmed it', receipt), el('label', {}, 'Confirmation text', text),
+      el('label', {}, 'Screenshot', file), el('button', { type: 'submit', class: 'button secondary', text: 'Add proof' }), result);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      try {
+        const shot = file.files[0];
+        if (shot && shot.size > 1500000) throw new Error('Use a screenshot under 1.5 MB.');
+        const next = await api(path(item, 'proof'), { method: 'POST', data: { receipt: receipt.value, receiptText: text.value.trim() || undefined,
+          screenshot: shot ? await asBase64(shot) : undefined } });
+        item.proof = next.state;
+        paintProof(next);
+        say(result, 'Proof added.');
+      } catch (error) {
+        say(result, error.message, true);
+      }
+    });
+    body.replaceChildren(el('p', { class: 'cd-ws-sub', text: facts }),
+      data.proof?.hasScreenshot ? el('a', { href: path(item, 'proof/screenshot'), target: '_blank', rel: 'noopener', text: 'Open the screenshot' }) : '',
+      data.entries?.length ? el('p', { class: 'cd-ws-sub', text: data.entries.length + ' form answers kept' }) : '', form);
+  };
+  panel.addEventListener('toggle', async () => {
+    if (!panel.open) return;
+    try { paintProof(await api(path(item, 'proof'))); } catch (error) { body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message })); }
+  });
+  return panel;
+}
+
+// Answers to approve: form questions the browser could not answer for a customer. A team member writes the answer (a dropdown:
+// one of the form's own options), and the browser reuses it only for the same question, word for word. Software never approves.
+function answersPanel() {
+  const body = el('div', { class: 'aq-answers-body' }, el('p', { class: 'cd-ws-sub', text: 'Opening…' }));
+  const panel = el('details', { class: 'aq-results aq-answers' }, el('summary', { text: 'Answers to approve' }), body);
+  const load = async () => {
+    const data = await api(BASE + '/answers?state=waiting');
+    if (!data.answers.length) { body.replaceChildren(el('p', { class: 'cd-ws-sub', text: 'No questions waiting.' })); return; }
+    body.replaceChildren(el('ul', { class: 'aq-list' }, data.answers.map((a) => {
+      const choices = a.kind === 'checkbox' ? ['Yes', 'No'] : a.options;
+      const control = choices.length
+        ? el('select', { name: 'answer', required: true }, el('option', { value: '', text: 'Choose' }), choices.map((o) => el('option', { value: o, text: o })))
+        : el('input', { type: 'text', name: 'answer', required: true, maxlength: 500 });
+      const result = el('p', { class: 'portal-feedback', role: 'status', 'aria-live': 'polite', hidden: true });
+      const send = async (action) => {
+        try {
+          await api(BASE + '/answers/' + encodeURIComponent(a.id), { method: 'POST', data: { action, answer: control.value, version: a.version } });
+          await load();
+        } catch (error) { say(result, error.message, true); }
+      };
+      const form = el('form', {}, el('label', {}, 'Answer', control), el('button', { type: 'submit', class: 'button secondary', text: 'Approve' }),
+        el('button', { type: 'button', class: 'button secondary', text: 'Not needed', onclick: () => send('retire') }), result);
+      form.addEventListener('submit', (event) => { event.preventDefault(); send('approve'); });
+      return el('li', { class: 'aq-row' }, el('strong', { text: a.customer }), el('p', { class: 'aq-role', text: a.question }),
+        el('p', { class: 'cd-ws-sub', text: [a.role && a.company ? a.role + ' at ' + a.company : null, 'Kept ' + a.updatedAt.slice(0, 10)].filter(Boolean).join(' · ') }), form);
+    })));
+  };
+  panel.addEventListener('toggle', () => { if (panel.open) load().catch((error) => body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message }))); });
   return panel;
 }
 
@@ -343,7 +422,7 @@ whenStaffReady((session) => {
   me = { email: session.email, owner: session.role === 'owner' };
   host = el('div', { class: 'aq-host' });
   root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles the Apply Desk hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
-    el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: () => reload().catch((error) => say(status, error.message, true)) }), host, routeCheckPanel(), resultsPanel());
+    el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: () => reload().catch((error) => say(status, error.message, true)) }), host, routeCheckPanel(), answersPanel(), resultsPanel());
   api(BASE).then((data) => { items = data.items; counts = data.counts; fromLink(); return Promise.all([holdPacks(), holdClouds()]); }).then(() => { paint(); host.querySelector('.is-focus')?.scrollIntoView({ block: 'center' }); })
     .catch((error) => { host.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message })); });
   window.addEventListener('hashchange', () => { if (location.hash.startsWith('#apply-queue')) { fromLink(); paint(); holdClouds().then(paint).catch(() => {}); } });

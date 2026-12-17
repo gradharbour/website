@@ -373,7 +373,7 @@ function applydeskBrowserProvider(transport, readCv) {
       return withPage(sessionId, async (cdp, page) => {
         await dismiss(cdp, page);
         const letter = typeof coverLetter === 'string' && coverLetter.trim() && coverLetter.length <= 6000 ? coverLetter : null;
-        const total = { filled: 0, cv: false, coverLetter: false, typed: [], unanswered: [], steps: 1 };
+        const total = { filled: 0, cv: false, coverLetter: false, typed: [], unanswered: [], asks: [], steps: 1 };
         for (let step = 0; step < BROWSER_STEPS; step++) {
           // A later page that asks for a sign-in, a code or a CAPTCHA is never filled: the session pauses on it (applydeskCloudDrive).
           if (step && applydeskCloudCheck(await browserEval(cdp, page.sessionId, BROWSER_LOOK))) break;
@@ -393,7 +393,7 @@ function applydeskBrowserProvider(transport, readCv) {
             for (const a of plan.answers) total.typed.push({ field: a.field, kind: a.kind, key: a.key, value: a.option ?? a.value ?? 'Ticked', step });
             await browserWait(800);
           }
-          if (plan.unknown.length) { total.unanswered = plan.unknown; break; }
+          if (plan.unknown.length) { total.unanswered = plan.unknown; total.asks = plan.asks || []; break; }
           const before = await browserEval(cdp, page.sessionId, BROWSER_PAGE_MARK);
           if (!await browserEval(cdp, page.sessionId, BROWSER_NEXT)) break;
           await browserSettle(cdp, page.sessionId, 10000);
