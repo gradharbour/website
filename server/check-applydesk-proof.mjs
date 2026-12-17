@@ -150,6 +150,31 @@ assert.ok(!JSON.stringify(exported.proofs).includes('applydesk-proof/'), 'the ex
 const admin = await readFile(new URL('./application-admin.mjs', import.meta.url), 'utf8');
 assert.match(admin, /DELETE FROM applydesk_proofs WHERE candidate_id=\?',id\), \/\/ before the CV versions/, 'deletion removes the proof rows before the CV versions');
 assert.match(admin, /UNION SELECT screenshot_key FROM applydesk_proofs/, 'deletion removes the proof screenshots from the file store');
+// The customer never sees a role as sent while the team still shows "Submitted, not confirmed": until proof exists the
+// role stays "Being prepared" on the dashboard, out of the Applications list, and no "Application sent" draft is made.
+readyRole('w1', 'Waitco');
+await call(QUEUE + '/w1/move', { method: 'POST', headers: owner, data: { to: 'applied', confirmation: 'REF-5005' } });
+assert.equal((await proofOf('w1')).state, 'unconfirmed');
+const eva = as('eva');
+const customerView = async () => {
+  const match = (await call('/api/matches', { headers: eva })).matches.find((m) => m.id === 'w1');
+  const listed = (await call('/api/applications', { headers: eva })).applications.some((a) => a.matchId === 'w1');
+  const progress = (await call('/api/progress', { headers: eva })).applications.find((a) => a.id === 'w1');
+  return { awaiting: Boolean(match.awaitingProof), listed, stage: progress.stage };
+};
+assert.deepEqual(await customerView(), { awaiting: true, listed: false, stage: 'approved' }, 'not confirmed: the customer sees Being prepared');
+const waitApp = sql.prepare("SELECT id FROM applications WHERE match_id = 'w1'").get().id;
+await call('/api/applications/' + waitApp + '/history', { headers: eva }, 404);
+const teamApps = await call('/api/staff/applications?candidateId=eva', { headers: owner });
+assert.ok(teamApps.applications.some((a) => a.matchId === 'w1'), 'the team still sees the recorded application');
+const portal = await readFile(new URL('../dist/portal.js', import.meta.url), 'utf8');
+assert.match(portal, /const sent = \(match\) => match\.applicationRecorded && !match\.awaitingProof;/, 'the portal counts a role as sent only with proof');
+assert.match(portal, /match\.awaitingProof \? badge\('approved', 'Being prepared'\)/, 'a role waiting for proof shows Being prepared');
+const mailer = await readFile(new URL('./customer-mail.mjs', import.meta.url), 'utf8');
+assert.match(mailer, /app-sent:' \|\| a\.id\)\s+AND NOT \$\{APPLYDESK_AWAITING_PROOF\('m\.id'\)\}/, 'no Application sent draft before proof');
+await call(QUEUE + '/w1/proof', { method: 'POST', headers: owner, data: { receipt: 'thank-you', screenshot: PNG } });
+assert.equal((await proofOf('w1')).state, 'sent');
+assert.deepEqual(await customerView(), { awaiting: false, listed: true, stage: 'submitted' }, 'confirmed: the customer sees it as sent');
 // The staff page: proof and answers panels, labels only (no example text in any box).
 const page = await readFile(new URL('../dist/staff-apply-queue.js', import.meta.url), 'utf8');
 for (const words of ["'Proof of sending '", "'Sent with proof'", "'Submitted, not confirmed'", "'Answers to approve'", "'Add proof'", "path(item, 'proof')", "BASE + '/answers"]) {

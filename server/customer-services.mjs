@@ -125,7 +125,7 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
       a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl,
       d.state AS workState, d.delivery_day AS deliveryDay,
       v.id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
-      v.ats_detail_json AS atsDetail
+      v.ats_detail_json AS atsDetail, ${APPLYDESK_AWAITING_PROOF('m.id')} AS awaitingProof
     FROM matches m LEFT JOIN applications a ON a.match_id = m.id
     LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id
     LEFT JOIN application_cv_versions v ON v.id = COALESCE(a.cv_version_id, m.review_cv_id, d.cv_id)
@@ -136,7 +136,9 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
   const replies = ids.length ? await all(stmt(db, `SELECT e.work_id AS id, e.category, e.received_at AS date FROM job_mail_events e
     JOIN delegated_work d ON d.id = e.work_id WHERE d.candidate_id = ? AND e.category NOT IN ('receipt', 'review') ORDER BY e.received_at`, candidateId)) : [];
   const employer = ids.length ? await updatesFor(db, candidateId) : [];
-  return rows.map((row) => {
+  return rows.map((found) => {
+    // Until sending is confirmed, the person sees the role as approved and being prepared, not submitted.
+    const row = !staff && found.awaitingProof ? { ...found, applicationId: null, status: null } : found;
     const timeline = [{ stage: 'shortlisted', date: row.shortlistedAt }];
     if (row.decision !== 'pending') timeline.push({ stage: row.decision === 'approved' ? 'approved' : 'declined', date: row.decidedAt });
     if (row.closedAt && !row.applicationId) timeline.push({ stage: 'closed', date: row.closedAt });
@@ -245,7 +247,8 @@ async function weeklySummary(db, candidateId, today = todayInDublin()) {
     stmt(db, `SELECT
         (SELECT COUNT(*) FROM matches WHERE candidate_id = ?1 AND created_at >= ?2 AND created_at < ?3) AS shortlisted,
         (SELECT COUNT(*) FROM matches WHERE candidate_id = ?1 AND decision = 'approved' AND decided_at >= ?2 AND decided_at < ?3) AS approved,
-        (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?1 AND a.created_at >= ?2 AND a.created_at < ?3)
+        (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?1 AND a.created_at >= ?2 AND a.created_at < ?3
+          AND NOT ${APPLYDESK_AWAITING_PROOF('m.id')})
           + (SELECT COUNT(*) FROM delegated_work WHERE candidate_id = ?1 AND state = 'emailed' AND delivery_day >= substr(?2, 1, 10) AND delivery_day < substr(?3, 1, 10)) AS submitted,
         (SELECT COUNT(*) FROM job_mail_events e JOIN delegated_work d ON d.id = e.work_id WHERE d.candidate_id = ?1 AND e.category NOT IN ('receipt', 'review') AND e.received_at >= ?2 AND e.received_at < ?3)
           + (SELECT COUNT(*) FROM application_updates u WHERE u.candidate_id = ?1 AND u.category <> 'received' AND u.received_at >= ?2 AND u.received_at < ?3) AS replies,

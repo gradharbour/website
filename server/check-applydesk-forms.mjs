@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 // Form answers, decline learning and results by source (company audit 16 Dec 2026, section 4, items 45 and 56).
 // Part 1: the answer plan (applydeskFormPlan) answers dropdowns, radio buttons and check boxes from the customer's saved answers
-// only, ticks a required consent (never an opt-in), reuses the team's approved answers on an exact match, and sends every question
+// only, never ticks a consent or an opt-in (consent is the person's, at the final submit step), reuses the team's approved answers on an exact match, and sends every question
 // they do not cover to a person. Part 2: the worker: a decline needs a
 // reason and keeps it, the agent context carries it, each match keeps where it was found, the results route counts by source and
 // job-site system, and a cloud session with an unanswered question pauses for a person with a task, saving what it typed (never a
@@ -51,12 +51,15 @@ const unknown = (question, b = B) => one(question, b).unknown;
 assert.deepEqual(unknown(q('select', 'Do you hold a forklift licence? *', ['Yes', 'No'])), ['Do you hold a forklift licence?'], 'an unknown question');
 assert.deepEqual(unknown(q('select', 'Will you require sponsorship?', ['Yes', 'No']), bank({})), ['Will you require sponsorship?'], 'no saved answer');
 assert.deepEqual(unknown(q('select', 'What is your notice period?', ['Two weeks', 'Four weeks'])), ['What is your notice period?'], 'no option says it');
-// Consents (the team's portal playbook): a required consent is ticked (a person approves the final submit); an optional one and
-// every opt-in stays unticked, required or not.
-assert.deepEqual(one(q('checkbox', 'I agree to the privacy notice')).answers.map((x) => [x.check, x.key]), [[true, 'consent']], 'a required consent is ticked');
-assert.deepEqual(one(q('checkbox', 'Send me the newsletter and marketing emails')), { answers: [], unknown: [], asks: [] }, 'an opt-in stays unticked');
-assert.deepEqual(one(q('checkbox', 'Join our talent community for future opportunities', [], { required: true })), { answers: [], unknown: [], asks: [] },
-  'a required opt-in is never ticked by software');
+// Consents: software never ticks one. A required consent is named for the person, who ticks it at the final submit step they
+// approve; it is never offered to answer memory (asks), so no approved answer can tick it later. Opt-ins are never ticked.
+assert.deepEqual(one(q('checkbox', 'I agree to the privacy notice')), { answers: [], unknown: ['I agree to the privacy notice'], asks: [] },
+  'a required consent is the person\'s, at the final submit');
+assert.deepEqual(one(q('checkbox', 'I agree to the privacy notice'), { memory: [{ question: 'I agree to the privacy notice', answer: 'Yes' }] }),
+  { answers: [], unknown: ['I agree to the privacy notice'], asks: [] }, 'answer memory never ticks a consent');
+assert.deepEqual(one(q('checkbox', 'Send me the newsletter and marketing emails', [], { required: false })), { answers: [], unknown: [], asks: [] }, 'an opt-in stays unticked');
+assert.deepEqual(one(q('checkbox', 'Join our talent community for future opportunities', [], { required: true })),
+  { answers: [], unknown: ['Join our talent community for future opportunities'], asks: [] }, 'a required opt-in is never ticked by software');
 // Answer memory: the team's approved answer to the exact same question, and a dropdown only from its real options.
 const M = { ...B, memory: [{ question: 'Do you hold a forklift licence?', answer: 'No' }, { question: 'Years of B2B sales experience', answer: '3' },
   { question: 'Preferred office', answer: 'Cork' }] };
@@ -408,10 +411,10 @@ try {
   }
   const unknownPage = await provider.open({ url: local + '/unknown' });
   const stopped = await provider.fill(unknownPage.sessionId, input);
-  assert.deepEqual(stopped.unanswered, ['Do you hold a forklift licence?'], 'the question for a person, named');
+  assert.deepEqual(stopped.unanswered, ['Do you hold a forklift licence?', 'I agree to the privacy notice'], 'the questions for a person, named');
   assert.deepEqual(stopped.asks.map((a) => a.question), ['Do you hold a forklift licence?'], 'and kept for the team to answer');
   assert.equal(await peek(unknownPage.sessionId, "document.querySelector('[name=fk]').value"), '', 'nothing guessed');
-  assert.equal(await peek(unknownPage.sessionId, "document.querySelector('[name=consent]').checked"), true, 'a required consent is ticked (a person approves the submit)');
+  assert.equal(await peek(unknownPage.sessionId, "document.querySelector('[name=consent]').checked"), false, 'consent never ticked by software');
   const steps = await provider.open({ url: local + '/step1' });
   const two = await provider.fill(steps.sessionId, input);
   assert.equal(two.steps, 2, 'Next was pressed once');

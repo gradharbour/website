@@ -73,6 +73,7 @@ async function mailCustomerDrafts(env, at, limit) {
   for (const row of await all(stmt(db, `SELECT a.id, c.id AS candidate_id, c.email, p.name, m.company, m.role FROM applications a
       JOIN matches m ON m.id = a.match_id ${person.replace('%s', 'm.candidate_id')}
     WHERE a.created_at >= ? AND a.status <> 'withdrawn' ${live} AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'app-sent:' || a.id)
+      AND NOT ${APPLYDESK_AWAITING_PROOF('m.id')}
     ORDER BY a.created_at LIMIT ?`, since, limit))) {
     queries.push(mailDraftInsert(db, at, { sourceKey: 'app-sent:' + row.id, kind: 'application-sent', candidateId: row.candidate_id, to: row.email,
       subject: 'Application sent: ' + row.role + ' at ' + row.company,

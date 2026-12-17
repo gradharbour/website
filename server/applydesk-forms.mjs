@@ -2,10 +2,9 @@
 //   Form questions (45): the cloud browser lists the questions on an employer's form (dropdowns, radio buttons, check boxes, text
 //   boxes), applydeskFormPlan answers each one from the customer's saved answers and the answer bank only, and the browser sets those
 //   answers. A required question with no saved answer is never guessed: the session pauses and the role goes to Needs a person with
-//   the questions named, which makes a task for the team. Consents (job engine v2, from the team's portal playbook): a required
-//   consent box (privacy notice, terms, "the information is true") is ticked, because the form cannot be sent without it and a
-//   person approves the final submit; an optional consent and every opt-in (newsletter, marketing, job alerts, talent community,
-//   SMS) stays unticked. Answer memory (job engine v2): a question a team member answered for this customer before is answered
+//   the questions named, which makes a task for the team. Consent and privacy boxes are always left for the person to tick at the
+//   final submit step, the step they approve; software never ticks them, and answer memory never covers them. Opt-ins
+//   (newsletter, marketing, job alerts, talent community, SMS) are never ticked. Answer memory (job engine v2): a question a team member answered for this customer before is answered
 //   the same way, only when the question text is exactly the same, and for a dropdown only when the approved answer is one of the
 //   form's real options. Every required question nothing covers is returned in `asks` and kept as waiting in applydesk_answers.
 //   Multi-step forms: the browser presses Next or Continue only (never Submit) and answers the next page the same way.
@@ -87,10 +86,10 @@ function applydeskFormPlan(questions, bank = {}) {
       if (label && q.kind !== 'file') asks.push({ question: label, kind: q.kind, options: (q.options || []).map(formClean).filter(Boolean).slice(0, 50) });
     };
     if (q.kind === 'file' || q.kind === 'combobox') { ask(); continue; }
-    if (q.kind === 'checkbox' && FORM_OPTIN.test(label)) continue; // an opt-in stays unticked
-    if (q.kind === 'checkbox' && FORM_CONSENT.test(label)) {
-      // A required consent is ticked (the form needs it; a person approves the final submit); an optional one stays empty.
-      if (required) answers.push({ id: q.id, kind: 'checkbox', check: true, field: label, key: 'consent' });
+    // Consent is the person's to give, at the final submit step; an opt-in is never ticked. A required one is named for the
+    // person (unknown) but never offered to answer memory, so no approved answer can make software tick it later.
+    if (q.kind === 'checkbox' && (FORM_CONSENT.test(label) || FORM_OPTIN.test(label))) {
+      if (required) unknown.push(label || 'A question with no label');
       continue;
     }
     if (label && memory.has(label)) {

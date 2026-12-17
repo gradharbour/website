@@ -23,10 +23,17 @@ const APPLICATION_STATUSES = new Set(['submitted', 'interview', 'offer', 'reject
 
 const getProfile = (db, id) => stmt(db, `SELECT ${PROFILE_COLUMNS} FROM candidate_profiles WHERE candidate_id = ?`, id).first();
 const getMatch = (db, id) => stmt(db, `SELECT ${MATCH_COLUMNS} FROM matches WHERE id = ?`, id).first();
+// An Apply Desk role the team recorded as applied (or replied) without confirmed proof of sending (applydesk-proof.mjs): the
+// team sees "Submitted, not confirmed", and the customer keeps seeing "Being prepared" until the page or the job mailbox
+// confirms receipt. A customer never sees a role as sent before the team does.
+const APPLYDESK_AWAITING_PROOF = (match) => `(EXISTS (SELECT 1 FROM applydesk_queue aq WHERE aq.match_id = ${match} AND aq.state IN ('applied', 'reply'))
+  AND NOT EXISTS (SELECT 1 FROM applydesk_proofs ap WHERE ap.match_id = ${match} AND ap.confirmed_at IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM automation_state ls WHERE ls.key = 'applydesk-proof:' || ${match} AND ls.value = 'mail'))`;
 // roleReason: the one plain line saying why the role fits (job engine v2); the 1 to 5 score behind it is for the team only.
 const listMatches = (db, id) => all(stmt(db, `SELECT ${MATCH_COLUMNS}, role_reason AS roleReason,
   (SELECT filename FROM application_cv_versions v WHERE v.id = matches.review_cv_id) AS reviewCvFilename,
-  EXISTS(SELECT 1 FROM applications a WHERE a.match_id = matches.id) AS applicationRecorded
+  EXISTS(SELECT 1 FROM applications a WHERE a.match_id = matches.id) AS applicationRecorded,
+  ${APPLYDESK_AWAITING_PROOF('matches.id')} AS awaitingProof
   FROM matches WHERE candidate_id = ? ORDER BY (decision = 'pending') DESC, created_at DESC, id`, id));
 const getApplication = (db, id) => stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE a.id = ?`, id).first();
 

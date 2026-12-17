@@ -34,10 +34,12 @@ async function applicationPage(db, candidateId, params, { team = false } = {}) {
       ' OR length(CAST(' + TRACKER_SEARCH_COLUMNS + ' AS BLOB)) <> length(' + TRACKER_SEARCH_COLUMNS + '))' +
       " AND (?6 = '' OR lower(" + TRACKER_COMPANY_SQL + ') = ?6 OR length(CAST(m.company AS BLOB)) <> length(m.company))' +
       " AND (?7 = '' OR a.id = ?7) AND (?8 = 0 OR (" + ACTIVE_FOLLOW_UP + '))' +
+      // The person's own tracker lists an Apply Desk application only once its sending is confirmed (applydesk-proof.mjs).
+      ' AND (?11 = 1 OR NOT ' + APPLYDESK_AWAITING_PROOF('m.id') + ')' +
       ' AND (?4 IS NULL OR ((?8 = 0 OR a.follow_up_on = ?9) AND (a.created_at < ?4 OR (a.created_at = ?4 AND a.id > ?5)))' +
       ' OR (?8 = 1 AND a.follow_up_on > ?9))' +
       ' ORDER BY ' + (followUpsOnly ? 'a.follow_up_on, ' : '') + 'a.created_at DESC, a.id LIMIT ?10',
-      candidateId, status, keyword, before, after, company, applicationId, Number(followUpsOnly), on, scanSize));
+      candidateId, status, keyword, before, after, company, applicationId, Number(followUpsOnly), on, scanSize, Number(team)));
     for (const row of rows) {
       if (company && trackerSearchText(row.company) !== company) continue;
       if (keyword && !trackerSearchText([row.company, row.role, row.location].join(' ')).includes(keyword)) continue;
@@ -69,7 +71,7 @@ async function applicationPage(db, candidateId, params, { team = false } = {}) {
 
 async function applicationHistory(db, candidateId, id) {
   const application = await stmt(db, 'SELECT ' + APPLICATION_COLUMNS + ' ' + APPLICATION_SOURCE +
-    ' WHERE a.id = ? AND m.candidate_id = ?', id, candidateId).first();
+    ' WHERE a.id = ? AND m.candidate_id = ? AND NOT ' + APPLYDESK_AWAITING_PROOF('m.id'), id, candidateId).first();
   if (!application) fail(404, 'This application was not found.');
   const updates = await all(stmt(db, 'SELECT status, occurred_at AS date FROM application_status_events ' +
     'WHERE application_id = ? ORDER BY id', id));

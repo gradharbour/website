@@ -229,10 +229,13 @@ async function refreshMatches() {
   // Only roles before submission live here: waiting for you, then approved and being prepared, then roles the employer
   // closed before we applied (for 14 days, so the person sees why). Submitted roles live in Applications and declined
   // ones are history, so neither is listed again.
-  const prepared = matches.filter((match) => match.decision === 'approved' && !match.applicationRecorded && !match.withdrawnAt && !match.closedAt);
+  // A role the team recorded but whose sending is not confirmed yet (awaitingProof) still shows as being prepared: the
+  // person sees a role as sent only once the employer's page or email confirmed it.
+  const sent = (match) => match.applicationRecorded && !match.awaitingProof;
+  const prepared = matches.filter((match) => match.decision === 'approved' && !sent(match) && !match.withdrawnAt && !match.closedAt);
   const closed = matches.filter((match) => match.closedAt && !match.applicationRecorded && match.decision !== 'declined'
     && Date.now() - Date.parse(match.closedAt) < 14 * 86400000);
-  const recorded = matches.filter((match) => match.applicationRecorded).length;
+  const recorded = matches.filter(sent).length;
   const ordered = [...pending, ...prepared, ...closed];
   shortlistCount(pending.length);
   const pointer = byId('match-recorded');
@@ -246,13 +249,13 @@ async function refreshMatches() {
     const item = node('li', null, 'tracker-row va-row va-match');
     item.id = 'shortlist-' + match.id;
     item.tabIndex = -1;
-    item.dataset.state = match.applicationRecorded ? 'recorded' : match.closedAt ? 'closed' : match.withdrawnAt ? 'withdrawn' : match.decision;
+    item.dataset.state = sent(match) ? 'recorded' : match.awaitingProof ? 'approved' : match.closedAt ? 'closed' : match.withdrawnAt ? 'withdrawn' : match.decision;
     item.append(monogram(match.company));
     const header = node('div', null, 'tracker-heading');
     const title = node('div');
     title.append(node('h3', match.role), node('p', [match.company, match.location].filter(Boolean).join(' · ')));
     const labels = { approved: 'Being prepared', declined: 'Not chosen', pending: 'Team checking' };
-    header.append(title, match.applicationRecorded ? badge('submitted', 'Applied') : match.closedAt ? badge('closed', 'Closed before we applied') :
+    header.append(title, sent(match) ? badge('submitted', 'Applied') : match.awaitingProof ? badge('approved', 'Being prepared') : match.closedAt ? badge('closed', 'Closed before we applied') :
       badge(match.decision, match.withdrawnAt ? 'Stopped by you' : labels[match.decision]));
     item.append(header);
     if (match.notes) item.append(node('p', match.notes, 'va-note'));
