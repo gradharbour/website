@@ -6,7 +6,7 @@
 // 3. Replies: the knowledge library entries the assistant uses, with the words that bring each one up. They are edited
 //    in Workflow > Knowledge library, so one change updates every place.
 // Built with DOM calls only (no HTML strings), so message text always shows as text. The server checks every request.
-import { api, byId } from '/portal-shared.js';
+import { api, byId, refocus } from '/portal-shared.js';
 import { whenStaffReady, el, chip, say, when } from '/staff-crm-kit.js';
 
 const STATES = { waiting: ['Needs a person', 'bad'], human: ['With the team', 'warn'], bot: ['Assistant', 'good'], closed: ['Closed', 'muted'] };
@@ -196,7 +196,9 @@ async function saveSettings(event) {
   const form = event.target;
   const feedback = byId('wa-settings-feedback');
   const button = form.querySelector('button[type="submit"]');
+  if (button.disabled) return;
   button.disabled = true;
+  let failed = false;
   try {
     wa.data = await api('/api/staff/whatsapp/settings', { method: 'PUT', data: { number: form.elements.number.value, bot: form.elements.bot.checked,
       ai: form.elements.ai.checked, handoffTo: [...form.querySelectorAll('input[name="handoffTo"]:checked')].map((input) => input.value),
@@ -204,10 +206,12 @@ async function saveSettings(event) {
     paint();
     say(feedback, 'Saved. The website shows ' + (wa.data.number.display || 'no number') + '.');
   } catch (error) {
+    failed = true;
     say(feedback, error.message, true);
     if (/changed since/.test(error.message)) load();
   } finally {
     button.disabled = false;
+    refocus(button, feedback, failed);
   }
 }
 

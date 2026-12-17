@@ -142,10 +142,11 @@ async function serviceDraft(request,env,user) {
 async function serviceLinkedInCopy(env,user) {
   const [cv,saved]=await Promise.all([getCv(env.DB,user.id),
     stmt(env.DB,'SELECT cv_id,profile_json FROM application_permissions WHERE candidate_id=?',user.id).first()]);
-  if (!cv || !saved || saved.cv_id!==cv.id) fail(409,'Confirm the details from your current CV in Profile first.');
+  // The button sits inside the Profile tab's steps, so the messages name the step to finish (QA 17 Dec H14).
+  if (!cv || !saved || saved.cv_id!==cv.id) fail(409,'Finish these steps and press "Confirm profile and permission" first. The LinkedIn draft uses your confirmed profile.');
   const profile=JSON.parse(saved.profile_json);
   const role=serviceList(profile.roles,'Target roles',400)[0];
-  if (!role || !profile.experience) fail(409,'Confirm a target role and your experience in Profile first.');
+  if (!role || !profile.experience) fail(409,'Add a target role and your experience summary in these steps, then press "Confirm profile and permission".');
   const skills=serviceList(profile.skills,'Verified skills',1500).slice(0,3).join(' · ');
   const headline=['Seeking '+role+' opportunities',skills].filter(Boolean).join(' | ').slice(0,220);
   return json({headline,about:[profile.experience,'I’m looking for '+role.toLowerCase()+' opportunities where I can build on this experience.'].join('\n\n'),

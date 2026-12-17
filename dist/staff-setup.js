@@ -1,4 +1,4 @@
-import { api, byId, node, tell } from './portal-shared.js';
+import { api, byId, node, tell, refocus } from './portal-shared.js';
 
 // Customer set-up by the team (server/customer-setup.mjs): set up a new customer from a lead, and fill the selected
 // customer's application form, upload their CV and turn their application service on, pause it or withdraw it, on
@@ -162,6 +162,8 @@ newForm.addEventListener('submit', async (event) => {
     }
   } catch (error) {
     tell(newFeedback, error.message, true);
+    submit.disabled = false;
+    refocus(submit, newFeedback, true);
   } finally {
     submit.disabled = false;
   }

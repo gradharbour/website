@@ -159,6 +159,8 @@
 .v3-tour-frame .v3-tag { position: absolute; top: 12px; right: 12px; }
 .v3-pin { position: absolute; display: grid; place-items: center; width: 32px; height: 32px; translate: -50% -50%; border: 2px solid #fff; border-radius: 50%; background: var(--v3-teal); color: #fff; font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; box-shadow: 0 4px 12px #1a1a1d40; }
 /* Hotspot places on the tour screenshots. They live here because the pages allow no style attributes (security.mjs). */
+/* Dark mode: dark numbers on the light blue, as .v3-num does. White on it was 2.83:1 (QA 17 Dec H16); this is over 6:1. */
+:root[data-theme="dark"] .v3-pin { color: #131316; }
 .v3-pin[data-pin="1"] { left: 13.5%; top: 41.6%; }
 .v3-pin[data-pin="2"] { left: 31.8%; top: 72.2%; }
 .v3-pin[data-pin="3"] { left: 67.5%; top: 65.3%; }

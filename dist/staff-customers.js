@@ -10,7 +10,7 @@
 // Presentation only: the server decides who may see and change what (a 403 keeps the panel hidden; staff-access.js
 // shows the access buttons only to owners).
 import { api, byId, dateLabel } from './portal-shared.js';
-import { el, chip, say } from '/staff-crm-kit.js';
+import { el, chip, say, whenStaffReady } from '/staff-crm-kit.js';
 import { accessSection, accessReady } from '/staff-access.js';
 import { cvView } from '/staff-cv-view.js';
 
@@ -139,7 +139,7 @@ function paintTotals() {
   byId('cd-kpis').replaceChildren(
     kpi('Paying customers', String(customers.length), [plural(people.length - customers.length, 'account') + ' without a service', team ? plural(team, 'team account') : ''].filter(Boolean).join(' · '), { show: 'customers' }),
     kpi('Need attention', String(attention), attention ? 'Press to see who' : 'Every customer is on track', { tone: attention ? 'warn' : 'good', show: 'attention' }),
-    kpi('Applied this week', String(applied), goal ? appliedGoal + ' of ' + goal + ' toward weekly goals · press to sort' : 'No weekly goals set', { bar: goal ? appliedGoal / goal : null,
+    kpi('Applied this week', String(applied), 'Since Monday · ' + (goal ? appliedGoal + ' of ' + goal + ' toward weekly goals · press to sort' : 'No weekly goals set'), { bar: goal ? appliedGoal / goal : null,
       pressed: behindFirst, onclick: () => { cd.sort = behindFirst ? 'attention' : 'behind'; cd.show = 'customers'; refresh(); } }),
     kpi('Waiting for the team', String(review), review ? 'Roles for the team to decide, across ' + plural(waiting.length, 'customer') : 'Nothing to decide', { tone: review ? 'info' : '', show: 'review' }),
     kpi('Interviews · offers', interviews + ' · ' + offers, 'All time, every customer', { tone: offers ? 'good' : '', show: 'results' }),
@@ -1002,5 +1002,6 @@ function start() {
 }
 
 byId('cd-sort').replaceChildren(...SORTS.map(([id, label]) => el('option', { value: id, text: label })));
-// The dashboard is for owners and admins; a bookings teammate gets 403 and the panel stays hidden.
-fetch('/api/staff/progress', { credentials: 'same-origin', cache: 'no-store' }).then((response) => { if (response.ok) start(); }).catch(() => {});
+// The dashboard is for owners and admins (the 'ops' permission). A bookings teammate never asks for it, so their console
+// shows no 403 errors (QA 17 Dec H15); the panel stays hidden, and the server refuses the request anyway.
+whenStaffReady((staff) => { if (staff.can.has('ops')) start(); });

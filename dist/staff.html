@@ -459,7 +459,7 @@
   <p>Only you can give or remove access. It applies on their next click. Admin: everything except team access, deleting, engine switches, CRM settings and exports. Bookings: website messages, their own tasks and the Engine status (view only).</p>
   <form class="portal-form s-access-form" id="booking-access-form">
     <label>Teammate’s log-in email<input name="email" type="email" autocomplete="off" maxlength="254" required></label>
-    <label>Role<select name="role"><option value="admin">Admin</option><option value="bookings">Bookings</option></select></label>
+    <label>Role<select name="role"><option value="bookings" selected>Bookings (least access)</option><option value="admin">Admin (sees every customer’s CV)</option></select></label>
     <button class="button primary" type="submit">Give access</button>
   </form>
   <p class="portal-feedback" id="access-feedback" role="status" tabindex="-1" hidden></p>

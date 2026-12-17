@@ -1,4 +1,5 @@
 import { api, byId, node, tell, showList, dateLabel, button } from './portal-shared.js';
+import { whenStaffReady } from '/staff-crm-kit.js';
 
 // Services for the selected candidate, and the funnel. The Customers dashboard is staff-customers.js.
 const states = { not_started: 'Not started', in_progress: 'In progress', delivered: 'Delivered' };
@@ -80,8 +81,8 @@ async function loadFunnel() {
 }
 byId('refresh-funnel')?.addEventListener('click', () => loadFunnel().catch((error) => tell(funnelFeedback, error.message, true)));
 
-// The funnel is for owners and admins; booking staff get 403 and it stays hidden.
-fetch('/api/staff/progress', { signal: AbortSignal.timeout(30000), credentials: 'same-origin', cache: 'no-store' }).then((response) => {
-  if (!response.ok) return;
-  loadFunnel().catch((error) => tell(funnelFeedback, error.message, true));
-}).catch(() => {});
+// The funnel is for owners and admins (the 'ops' permission). Booking staff never ask for it, so their console shows no
+// 403 errors (QA 17 Dec H15); it stays hidden, and the server refuses the request anyway.
+whenStaffReady((staff) => {
+  if (staff.can.has('ops')) loadFunnel().catch((error) => tell(funnelFeedback, error.message, true));
+});

@@ -130,6 +130,8 @@ function crmCleanSetting(key, value, team) {
     const buffer = value.buffer ?? 0;
     if (![0, 5, 10, 15, 30].includes(buffer)) fail(422, 'Choose a break of 0, 5, 10, 15 or 30 minutes between calls.');
     if (introCallClock(start) < 360 || introCallClock(end) > 1320) fail(422, 'Calls can be booked between 06:00 and 22:00.');
+    // An end before the start says so (QA 17 Dec H14), rather than that the day is too short.
+    if (introCallClock(end) <= introCallClock(start)) fail(422, 'The last call must end after the first call starts.');
     if (introCallClock(end) - introCallClock(start) < value.minutes) fail(422, 'The day must be long enough for at least one call.');
     if (!Array.isArray(value.blocked) || value.blocked.length > 120) fail(422, 'List up to 120 blocked dates.');
     const blocked = [...new Set(value.blocked.map((day) => crmDay(day, 'Blocked date')))].sort();
@@ -250,7 +252,9 @@ function crmDay(value, label) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(422, `${label} must be a date.`);
   const [y, m, d] = value.split('-').map(Number);
   const date = new Date(Date.UTC(y, m - 1, d));
-  if (y < 2020 || y > 2100 || date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) fail(422, `${label} must be a real date.`);
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) fail(422, `${label} must be a real date.`);
+  // A real date outside the years the CRM keeps names the range (QA 17 Dec H14: 1999-01-01 said "must be a real date").
+  if (y < 2020 || y > 2100) fail(422, `${label} must be between 2020 and 2100.`);
   return value;
 }
 

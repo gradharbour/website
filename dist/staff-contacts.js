@@ -2,7 +2,7 @@
 // one segment, and customers come only from paid services. A CSV import is read and mapped here in the browser and sent
 // in parts; the server only ever fills blank fields and can undo it. Pages are built with DOM calls only (no HTML
 // strings), for the site's Content-Security-Policy and Trusted Types. Presentation only: the server checks every request.
-import { api, byId, link, button } from '/portal-shared.js';
+import { api, byId, link, button, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet } from '/dash-detail.js';
 import { el, chip, say, when, dayLabel, whenStaffReady, templates, gmailCompose, linkedinSearch, copy, draggable, dropTarget } from '/staff-crm-kit.js';
 
@@ -77,7 +77,7 @@ function show() {
   say(feedback, '');
   actions.replaceChildren();
   if (state.object === 'people') {
-    actions.append(button('Add person', () => personForm(), true), button('Import a CSV', () => { state.object = 'imports'; show(); }));
+    actions.append(button('Add person', (event) => personForm(event.currentTarget), true), button('Import a CSV', () => { state.object = 'imports'; show(); }));
     return showPeople();
   }
   if (state.object === 'companies') {
@@ -539,7 +539,7 @@ function erasePanel(person) {
     el('p', { class: 'crm-meta', text: 'For a request to be forgotten. Customers are deleted from Customers, which removes this record too.' }), go, note);
 }
 
-async function personForm() {
+async function personForm(opener) {
   const f = {
     email: el('input', { type: 'email', maxlength: '254', required: true, autocomplete: 'off' }),
     firstName: el('input', { type: 'text', maxlength: '80', autocomplete: 'off' }),
@@ -552,18 +552,26 @@ async function personForm() {
   };
   const company = await companyField();
   const note = sheetNote();
+  const submit = el('button', { type: 'submit', class: 'button primary', text: 'Add person' });
   const content = el('form', { class: 'ct-grid', onsubmit: async (event) => {
     event.preventDefault();
+    // One request per add: a double click found the first still saving and sent a second (QA 17 Dec H14).
+    if (submit.disabled) return;
+    submit.disabled = true;
     try {
       const companyId = await company.resolve(f.kind.value === 'partner' ? 'partner' : 'employer');
       const { id } = await api('/api/staff/crm/people', { method: 'POST', data: { email: f.email.value, firstName: f.firstName.value, lastName: f.lastName.value,
         phone: f.phone.value, jobTitle: f.jobTitle.value, kind: f.kind.value, stage: f.stage.value, owner: f.owner.value, companyId } });
       openPerson(id, 'Added to Contacts.');
-    } catch (error) { say(note, error.message, true); }
+    } catch (error) {
+      say(note, error.message, true);
+      submit.disabled = false;
+      refocus(submit, note, true);
+    }
   } }, labelled('Email', f.email, { wide: true }), labelled('First name', f.firstName), labelled('Last name', f.lastName), labelled('Phone', f.phone),
   labelled('Job title', f.jobTitle), company.field, labelled('Type', f.kind), labelled('Stage', f.stage), labelled('Owner', f.owner),
-  el('div', { class: 'portal-actions is-wide' }, el('button', { type: 'submit', class: 'button primary', text: 'Add person' })), note);
-  openSheet({ kicker: 'Contacts', title: 'Add a person', body: content });
+  el('div', { class: 'portal-actions is-wide' }, submit), note);
+  openSheet({ kicker: 'Contacts', title: 'Add a person', body: content, opener });
   f.email.focus();
 }
 

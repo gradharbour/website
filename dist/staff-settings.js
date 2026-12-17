@@ -4,7 +4,7 @@
 // and the data export (one Excel workbook, or one sheet as CSV). Each panel shows the setting in one line and folds its
 // form away, so the page stays short. Each form saves one setting with PUT /api/staff/crm/settings, and the server
 // checks every value again. Built with DOM calls only (no HTML strings), like the other Operations screens.
-import { api, byId } from '/portal-shared.js';
+import { api, byId, refocus } from '/portal-shared.js';
 import { whenStaffReady, el, chip, say, answerList, when, dayLabel, dublinDay, dateFilter, templates } from '/staff-crm-kit.js';
 import { buildXlsx, buildCsv, download, XLSX_TYPE } from '/staff-export.js';
 
@@ -49,17 +49,20 @@ async function save(key, value, form, feedback) {
   if (submit) submit.disabled = true;
   form?.setAttribute('aria-busy', 'true');
   say(feedback, 'Saving…');
+  let failed = false;
   try {
     const result = await api('/api/staff/crm/settings', { method: 'PUT', data: { key, value } });
     s.data.settings[key] = result.value;
     say(feedback, 'Saved at ' + new Date().toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' }) + '.');
     return result.value;
   } catch (error) {
+    failed = true;
     say(feedback, error.message, true);
     return null;
   } finally {
     if (submit) submit.disabled = false;
     form?.removeAttribute('aria-busy');
+    if (submit) refocus(submit, feedback, failed);
   }
 }
 
@@ -174,13 +177,18 @@ function bookingPanel() {
   paintBlocked();
   const blockDay = el('input', { type: 'date', min: dublinDay(), max: '2100-12-31' });
   const feedback = status();
+  // A double click's second click finds the field already emptied by the first. Within 2 seconds of an add it does
+  // nothing, rather than showing "Choose today or a later date" under the date it just added (QA 17 Dec H14).
+  let addedAt = 0;
   const blockButton = el('button', { type: 'button', class: 'button secondary', text: 'Block this date', onclick: () => {
     const day = blockDay.value;
+    if (!day && Date.now() - addedAt < 2000) return;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < dublinDay()) return say(feedback, 'Choose today or a later date to block.', true);
     if (blocked.length >= 120) return say(feedback, 'List up to 120 blocked dates.', true);
     if (!blocked.includes(day)) blocked = [...blocked, day].sort();
     blockDay.value = '';
-    say(feedback, '');
+    addedAt = Date.now();
+    say(feedback, dayLabel(day) + ' ' + day.slice(0, 4) + ' added. Save booking hours to keep it.');
     paintBlocked();
   } });
   const form = el('form', { class: 'portal-form', 'aria-label': 'Call booking hours' },

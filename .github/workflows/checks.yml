@@ -89,6 +89,8 @@ jobs:
           node server/check-hiring-contacts.mjs
           node server/check-hero-video.mjs
           node server/check-asset-cache.mjs
+          node server/check-module-urls.mjs
+          node server/check-staff-console-polish.mjs
           node server/check-ops-look.mjs
           node server/check-backend-safety.mjs
           node server/check-alerts-backups.mjs

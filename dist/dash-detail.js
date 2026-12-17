@@ -144,10 +144,12 @@ sheet.addEventListener('keydown', (event) => {
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 });
 
-export function openSheet({ kicker = '', title, body = [], closed } = {}) {
+// opener: the control focus returns to on close. By default the focused element; pass it when the sheet opens after an
+// await, or from a click in a browser that does not focus buttons on click (QA 17 Dec H14: Escape on "Add a person").
+export function openSheet({ kicker = '', title, body = [], closed, opener } = {}) {
   if (!sheet.isConnected) document.body.append(scrim, sheet);
   hideTip();
-  back = document.activeElement;
+  back = opener?.isConnected ? opener : document.activeElement;
   onClose = closed || null;
   const close = document.createElement('button');
   close.type = 'button';
