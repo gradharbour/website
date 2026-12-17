@@ -303,4 +303,6 @@ Not removed by the batch, and handled only by the cron or by hand: `public_enqui
 | `0042` | Job sources and form answers: `source` and `decline_reason` on `matches`, new table `applydesk_form_entries` (what the cloud browser typed in each form, never a secret) (add-only) |
 | `0043` | Hiring contacts (job engine v2, P4): new `hiring_contacts`, `hiring_contact_optouts` (the do-not-contact list, kept forever) and `hiring_contact_sends` (one message per contact per role, marked by hand) (add-only) |
 
+| `0046` | Customer detail pool: new `customer_pool_items` (one checked fact each, with source, status confirmed/unconfirmed/rejected and who checked it when), `customer_pool_events` (every add, import, edit, confirm and reject) and `customer_pool_picks` (the Apply Desk's picks per job and the team's project swap) (add-only; merges after 0044 and 0045 from #108–#110) |
+
 The assignment of a few tables to a migration in this list is approximate where one migration also altered older tables. The authoritative source is the SQL in `drizzle/`.

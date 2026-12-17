@@ -81,6 +81,10 @@ class Fake:
             if self.cv is None:
                 raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO(b'{"error":"No CV on file."}'))
             return Resp(self.cv)
+        if path.startswith("/api/agent/people/") and path.endswith("/pool"):
+            if getattr(self, "pool", None) is None:  # a platform without the detail pool route
+                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO(b'{"error":"This page was not found."}'))
+            return Resp(json.dumps({"pool": self.pool}).encode())
         if path.startswith("/api/agent/people/"):
             cid = urllib.parse.unquote(path.rsplit("/", 1)[1])
             p = next(p for p in self.people if p["candidateId"] == cid)
@@ -163,6 +167,28 @@ def test_prepare_builds_record_from_form_and_cv_text(tmp_path):
     for root, _, files in os.walk(folder):
         for name in files:
             assert KEY.encode() not in open(os.path.join(root, name), "rb").read()
+
+
+def test_prepare_uses_the_confirmed_detail_pool_for_the_record(tmp_path):
+    """Detail pool (17 Dec 2026): with confirmed pool facts, record.md holds those only; the uploaded CV text is a starting
+    point in base_resume.md, never proof. Without a pool route (older platform) the old record is written."""
+    def it(id, kind, data, status="confirmed", parent=None):
+        return {"id": id, "kind": kind, "status": status, "source": "staff", "order": 0, "parentId": parent, "data": data,
+                **({"reviewedBy": "sam@example.com", "reviewedAt": "2026-12-17T09:00:00Z"} if status != "unconfirmed" else {})}
+    fake = Fake(cv=make_pdf(CV_LINES))
+    fake.pool = {"candidateId": "cand-1", "overrides": {}, "items": [
+        it("r1", "role", {"title": "Sales Assistant", "employer": "Acme Ltd", "start": "2024", "end": "2026"}),
+        it("b1", "bullet", {"text": "Grew regional accounts by 20 percent.", "metric": "20 percent"}, "unconfirmed", "r1"),
+        it("s1", "skill", {"name": "CRM", "level": "working"})]}
+    folder = str(tmp_path / "c1")
+    prepare(fake, folder)
+    record = open(os.path.join(folder, "record.md"), encoding="utf-8").read()
+    proof = record.split("## NOT confirmed")[0]
+    assert "Sales Assistant | Acme Ltd" in proof and "CRM" in proof
+    assert "Grew regional accounts" not in proof and "Uploaded CV text" not in record
+    assert "Grew regional accounts by 20 percent" in open(os.path.join(folder, "base_resume.md"), encoding="utf-8").read()
+    assert json.load(open(os.path.join(folder, "pool.json"), encoding="utf-8"))["items"][0]["id"] == "r1"
+    assert any(path.endswith("/api/agent/people/cand-1/pool") for _, path, _, _ in fake.calls)
 
 
 def test_prepare_reads_a_docx_cv(tmp_path):

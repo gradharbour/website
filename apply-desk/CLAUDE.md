@@ -13,6 +13,12 @@ Tools reused from it and from the `strong-resume` skill live in `applydesk/vendo
 - `profile.md`: targets, locations, seniority, languages, self-declared permission type + end date, sponsorship need,
   boards, and `platform_candidate_id` + `email` (the client's GradHarbour sign-in email; sync refuses without them).
 - `record.md`: the client's confirmed facts. **The only truth source.** "Proof I can use" feeds the truth check.
+- `pool.json`: the client's **detail pool** from the platform (Operations > Customers > Detail pool, migration 0046):
+  roles with bullets, projects, skills with levels, credentials, answers and preferences, each `confirmed`,
+  `unconfirmed` or `rejected`. When it has a confirmed role, project, skill or credential, `pool_record.md` (made from
+  the confirmed facts only, unconfirmed ones listed under "NOT confirmed") replaces `record.md` as the truth source.
+  `python pool.py pull <client>` refreshes it; `import-cv` and `migrate` send CV or old-record facts as unconfirmed
+  for the team to check; the team never needs to edit `pool.json` by hand.
 - `base_resume.md`, `answers.md` (exact portal answers), `status.csv` (every role and its state; `synced` = what the
   platform took), `approvals.json` (the platform's answer, written by `push/sync.py` and `apply.py`, see step 5),
   `shortlist.csv` (last search), `jobs/<job_id>/` (jd.txt, brief.md, resume.md, CV files, audit.json), `sync/` (run
@@ -30,6 +36,12 @@ Tools reused from it and from the `strong-resume` skill live in `applydesk/vendo
    platform marks closed gets no CV upload and is never READY.
    If `jobs/<job_id>/jd.txt` is missing (LinkedIn hits), save the role text there (Firecrawl scrape or the page text).
 3. **Tailor.** `python tailor.py prep <client> <job_id>`, then write `jobs/<job_id>/resume.md`:
+   - With a pool, prep picks 2–3 projects, the skills and the best bullets for the job (`applydesk/pool.py`
+     `pick_for_job`, no AI, same answer every run) and writes them into the brief with a one-line reason each, plus
+     `jobs/<job_id>/picks.json`. `python pool.py push-picks <client>` sends them to the platform, where the team sees
+     them per job and can swap the projects; `pool.py pull` brings the swap back and the next prep uses it.
+     Use the picked projects and bullets. Build flags any number that is not a confirmed pool fact, and the ATS floor
+     is the higher of 60 and the pool's `minAts` preference.
    - For the writer, send only the generated brief and writing instructions. The brief includes the sanitized advert and selected confirmed facts. Keep raw profile, record, base CV, advert and answers out of the model input. The renderer adds the approved header locally.
    - Rules: `prompts/resume_prompt_v5.md` for structure and keywords.
      Apply Desk uses true facts from `record.md` only. Never invent tools, numbers, clients, titles or dates.

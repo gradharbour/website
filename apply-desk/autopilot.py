@@ -39,7 +39,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from applydesk import answers, core, fit, guard as guard_mod, link
+from applydesk import answers, core, fit, guard as guard_mod, link, pool
 from applydesk.vendor.companies import LANGS
 
 REPO = os.path.dirname(core.ROOT)   # the repo root: customer folders must never be inside it
@@ -495,7 +495,12 @@ def _write_folder(lk, person, candidate_id, folder, form, prefs, ctx, text, lang
             f.write(content)
     write(".candidate", candidate_id + "\n")
     write("profile.md", _profile_md(person, form, prefs, (ctx.get("person") or {}).get("linkedin"), languages))
-    write("record.md", _record_md(person, form, prefs, languages, text))
+    # The detail pool (customer_pool_items): once the team has confirmed facts there, record.md holds those only, and the
+    # uploaded CV text stays in base_resume.md as a starting point, never as proof. Until then the old record is written.
+    pl = pool.fetch(lk, candidate_id, person["email"])
+    if pl is not None:
+        write("pool.json", json.dumps(pl, indent=1))
+    write("record.md", pool.to_record(pl, one_line(person.get("name"))) if pool.usable(pl) else _record_md(person, form, prefs, languages, text))
     write("base_resume.md", _base_resume_md(person, text))
     # answers.md lists the same languages as profile.md: the customer's own list with its levels, plus any language they
     # stated in their CV or form text (the speaking-context rule), marked as stated there.

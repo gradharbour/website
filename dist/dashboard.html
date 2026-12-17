@@ -28,6 +28,7 @@
   <script type="module" src="/customer-cv-keywords.js"></script>
 <script type="module" src="/customer-services.js"></script>
 <script type="module" src="/customer-linkedin.js"></script>
+<script type="module" src="/customer-pool.js"></script>
 <script type="module" src="/customer-home.js"></script>
 <script type="module" src="/dash-premium.js"></script>
 <script type="module" src="/compact.js"></script>
@@ -265,6 +266,12 @@
             <button class="button primary" type="submit">Save link</button>
           </form>
           <p class="portal-feedback" id="linkedin-feedback" role="status" hidden></p>
+        </section>
+        <section class="portal-panel c-pf-card" id="pool-card" aria-labelledby="pool-title" hidden>
+          <h2 id="pool-title">Your details on file</h2>
+          <p class="c-pf-sub" id="pool-summary"></p>
+          <p class="c-pf-sub">The team uses only checked details in your CVs and cover letters. To change one, ask us in Support.</p>
+          <div id="pool-list"></div>
         </section>
         <section class="portal-panel c-pf-card c-pf-details" id="details-checklist" aria-labelledby="details-checklist-title">
           <div class="c-pf-head">

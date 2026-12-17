@@ -490,6 +490,9 @@ async function staffRoute(request, env, url, user) {
   if (connectionsResponse) return connectionsResponse;
   const hiringContactsResponse = await hiringContactsStaffRoute(request, env, url, user);
   if (hiringContactsResponse) return hiringContactsResponse;
+  // Detail pool tab (customer-pool.mjs): read, add, edit, confirm, reject, import, swap a job's projects. 'ops'.
+  const poolResponse = await customerPoolStaffRoute(request, env, url, user);
+  if (poolResponse) return poolResponse;
   const detailsResponse = await detailsStaffRoute(request, env, url, user);
   if (detailsResponse) return detailsResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);

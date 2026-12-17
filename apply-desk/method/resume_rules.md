@@ -18,6 +18,14 @@ they conflict, these win; `method/dashboard_workflow.md` wins over both. Everyth
   questions and come from `answers.md`.
 - Years of experience: say what `record.md` supports, rounded down, never more.
 
+## Detail pool (GradHarbour, 17 Dec 2026)
+
+- When the client has a detail pool with confirmed facts, it is the truth source: `pool_record.md` replaces `record.md`.
+- Only `confirmed` pool facts may appear in a CV or cover letter. `unconfirmed` facts are listed as NOT confirmed and a
+  number from them is a red flag; `rejected` facts never leave the platform.
+- The brief's "Picked from the detail pool" section names 2–3 projects, skills and bullets with a reason each. Use them;
+  if one does not fit, ask the team to swap it on the job (Detail pool > Picks per job) rather than writing another.
+
 ## Structure
 - Summary: 40 words or fewer, no "I", opens with the target title.
 - Key Skills: 3 groups, using the advert's exact wording, each skill true.

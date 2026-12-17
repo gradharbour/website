@@ -32,7 +32,7 @@ class RealShape(Fake):
 
     def open(self, req, timeout=None):
         path = req.full_url.split("127.0.0.1:9", 1)[1]
-        if path.startswith("/api/agent/people/") and not path.endswith("/cv"):
+        if path.startswith("/api/agent/people/") and not path.endswith(("/cv", "/pool")):
             self.calls.append((req.get_method(), path, None, dict(req.header_items())))
             cid = urllib.parse.unquote(path.rsplit("/", 1)[1])
             p = next(p for p in self.people if p["candidateId"] == cid)

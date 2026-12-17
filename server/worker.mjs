@@ -26,6 +26,9 @@ async function candidateRoute(request, env, url, user) {
     if (method === 'PUT') return updateProfile(request, DB, user);
   }
   if (pathname === '/api/search-preferences') return searchPreferencesRoute(request, env, user);
+  // The customer's detail pool, read-only (customer-pool.mjs).
+  const poolResponse = await customerPoolRoute(request, env, url, user);
+  if (poolResponse) return poolResponse;
   if (pathname === '/api/cv') {
     if (method === 'GET') return json({ cv: await getCv(DB, user.id) });
     if (method === 'POST') return saveCv(request, env, user);
@@ -117,7 +120,7 @@ async function api(request, env, url) {
   if (pathname === '/api/health') return opsHealthRoute(request, env);
   if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
   // Apply Desk agents sign each call with their own key and never use a person's session (agents.mjs).
-  if (pathname.startsWith('/api/agent/')) return agentRoute(request, env, url);
+  if (pathname.startsWith('/api/agent/')) return (await cpAgentRoute(request, env, url)) || agentRoute(request, env, url);
   // Outside tools (Zapier, Make) sign each call with an owner-made automation key (automation-api.mjs).
   if (pathname.startsWith('/api/automation/')) return automationApiRoute(request, env, url);
   const user = await canonicalUser(env, await accountUser(request, env, url));

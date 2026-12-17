@@ -23,3 +23,9 @@
 - Left for later: pages read from the library (stage 1b; every place is marked `1b` in `server/knowledge-drift-allow.json`), the assistant handing over on changed facts, and removing the Templates panel.
 
 Update this checkpoint with branch, commit, test evidence, open questions and PR after each handoff. Keep issue status on GitHub authoritative.
+
+## 17 December 2026: customer detail pool
+
+- Branch `feat/customer-pool`, migration `0046_customer_pool.sql` (add-only). Merges after #110 (0044, 0045).
+- One checked pool of facts per customer: roles and bullets, projects, skills, credentials, answers, preferences, identity. Source and status on every fact; staff confirm, edit or reject in Operations > Customers > Detail pool; customers read it in Profile.
+- Apply Desk: `pool.py` (pull, import-cv, migrate, picks, push-picks), `applydesk/pool.py` (`pick_for_job`, `number_flags`, `to_record`), tailor prep/build/cover use the pool when it has confirmed facts. Checks: `server/check-customer-pool.mjs`, `apply-desk/tests/test_pool.py`.
