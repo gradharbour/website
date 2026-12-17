@@ -215,7 +215,7 @@ async function applydeskQueueWaiting(db, candidateId, at) {
     AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id) ORDER BY m.created_at, m.id LIMIT 90`, candidateId));
   for (const { id } of waiting) {
     const duplicate = await applydeskDuplicateOf(db, candidateId, id, at);
-    const note = duplicate ? ('Dropped: duplicate. Already applied to ' + duplicate.company + ' on ' + duplicate.on + '.').slice(0, 500) : null;
+    const note = duplicate ? applydeskDuplicateNote(duplicate) : null;
     const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
       ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, id, candidateId, duplicate ? 'closed' : 'ready-to-decide', note, at)]);
     if (duplicate && saved.results?.length) await run(trackActivity(db, 'system', applydeskSystem(), 'Apply Desk dropped a role: duplicate', id, at, { candidateId }));
@@ -350,17 +350,29 @@ async function queueRowLive(db, matchId) {
   const { job_url: jobUrl, ...rest } = row;
   return applydeskIsBoard(rest.route, jobUrl) ? { ...rest, route: 'job-board' } : rest;
 }
+// A role is worked on (taken, started in the cloud) only while its job is open and has no application, whatever its queue
+// row says (audit 17 Dec 2026: rows left on Ready to apply after an application could be applied to a second time).
+const APPLYDESK_JOB_OPEN = `EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND m.closed_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = applydesk_queue.match_id)`;
+async function applydeskRequireJobOpen(db, matchId) {
+  const job = await stmt(db, `SELECT m.closed_at AS closedAt, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AS applied
+    FROM matches m WHERE m.id = ?`, matchId).first();
+  if (job?.applied) fail(409, 'This role already has an application recorded.');
+  if (job?.closedAt) fail(409, 'This job was closed.');
+}
 const NOT_DELETING = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = applydesk_queue.candidate_id)';
 
 async function applydeskTake(db, user, matchId) {
   const found = await queueRowLive(db, matchId);
   if (!found) fail(404, 'This role is not in the Apply queue.');
+  if (!['applied', 'reply', 'closed'].includes(found.state)) await applydeskRequireJobOpen(db, matchId);
   await applydeskRequireEligible(db, user, found.candidate_id);
   // The posting must have been seen open in the last 24 hours (by the last run or by a person); a holder taking again is not asked.
   if (!user.isAgent && !(found.taken_by === user.email && holds(found)) && found.state !== 'closed' && !(await applydeskPostingChecked(db, matchId))) fail(409, BLOCK_NOT_CHECKED);
   const at = now();
   const [taken] = await batch(db, [
-    stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND state <> 'closed' AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4) RETURNING match_id`, user.email, at, matchId, takeCutoff()),
+    stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND state <> 'closed' AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4)
+      AND (state IN ('applied', 'reply') OR (${APPLYDESK_JOB_OPEN})) RETURNING match_id`, user.email, at, matchId, takeCutoff()),
     auditStaff(db, user, 'Apply Desk took a role', found.candidate_id, at, true),
   ]);
   if (!taken.results?.length) {
@@ -588,19 +600,31 @@ function applydeskRoleKey(role) {
 // item 54: another job at that employer is not a duplicate). { company, on } or null.
 async function applydeskDuplicateOf(db, candidateId, matchId, at = now()) {
   const since = new Date(Date.parse(at) - APPLYDESK_DUPLICATE_DAYS * 86400000).toISOString().slice(0, 10);
-  const [match, applied] = await Promise.all([
+  const [match, applied, open] = await Promise.all([
     stmt(db, 'SELECT company, role, url FROM matches WHERE id = ? AND candidate_id = ?', matchId, candidateId).first(),
     all(stmt(db, `SELECT m.company, m.role, m.url, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS appliedOn FROM applications a JOIN matches m ON m.id = a.match_id
       WHERE m.candidate_id = ?1 AND m.id <> ?2 AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?3 ORDER BY appliedOn DESC LIMIT 300`, candidateId, matchId, since)),
+    // The same job found on another site (audit 17 Dec 2026): an open, not declined role of this customer still in the queue.
+    all(stmt(db, `SELECT m.company, m.role, m.url FROM matches m JOIN applydesk_queue q ON q.match_id = m.id
+      WHERE m.candidate_id = ?1 AND m.id <> ?2 AND m.closed_at IS NULL AND m.decision <> 'declined' AND q.state <> 'closed'
+        AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) ORDER BY m.created_at LIMIT 300`, candidateId, matchId)),
   ]);
   if (!match) return null;
   const key = applydeskCompanyKey(match.company);
   const domain = applydeskBaseDomain(applydeskHostOf(match.url));
   const title = applydeskRoleKey(match.role);
-  const found = applied.find((other) => ((key.length >= 3 && applydeskCompanyKey(other.company) === key)
-    || (domain && applydeskBaseDomain(applydeskHostOf(other.url)) === domain)) && title && applydeskRoleKey(other.role) === title);
-  return found ? { company: found.company, on: found.appliedOn } : null;
+  const sameTitle = (other) => title && applydeskRoleKey(other.role) === title;
+  const sameName = (other) => key.length >= 3 && applydeskCompanyKey(other.company) === key;
+  const found = applied.find((other) => (sameName(other) || (domain && applydeskBaseDomain(applydeskHostOf(other.url)) === domain)) && sameTitle(other));
+  if (found) return { company: found.company, on: found.appliedOn };
+  // A role still in the queue is a twin only by the employer's name: two employers' jobs can share one host (an agency's site).
+  const twin = open.find((other) => sameName(other) && sameTitle(other));
+  return twin ? { company: twin.company, on: null } : null;
 }
+// The queue note for a dropped duplicate: applied before (on a date) or the same role already in the queue (on null).
+const applydeskDuplicateNote = (duplicate) => (duplicate.on
+  ? 'Dropped: duplicate. Already applied to ' + duplicate.company + ' on ' + duplicate.on + '.'
+  : 'Dropped: duplicate. The same role at ' + duplicate.company + ' is already in the queue.').slice(0, 500);
 
 // ---------- Notifications when a person is needed (spec: "Notifications when a person is needed") ----------
 // The team's own actor for what the system does (the 72-hour move back, tasks it makes); exempt from the take rule like an agent.

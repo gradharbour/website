@@ -216,6 +216,7 @@ async function applydeskCloudStart(env, user, matchId) {
   const holder = found.taken_by === user.email && holds(found);
   if (!user.isOwner && !holder) fail(409, holds(found) ? found.taken_by + ' is working on this role.' : 'Take this role first.');
   if (found.state !== 'ready-to-apply') fail(409, 'Only a role in Ready to apply can start a cloud session.');
+  await applydeskRequireJobOpen(db, matchId);
   await applydeskRequireEligible(db, user, found.candidate_id);
   if (!await applydeskPostingChecked(db, matchId)) fail(409, BLOCK_NOT_CHECKED);
   if (applydeskCloudMinutes(env) - await applydeskCloudMinutesUsed(db) < CLOUD_START_MINUTES) fail(409, CLOUD_MINUTES_UP);
@@ -226,7 +227,7 @@ async function applydeskCloudStart(env, user, matchId) {
   const contextId = 'gh-' + crypto.randomUUID();
   const claimed = await batch(db, [stmt(db, `INSERT INTO applydesk_cloud_sessions (id, match_id, candidate_id, route, context_id, state, started_by, last_activity_at, created_at, updated_at)
     SELECT ?1, ?2, ?3, ?4, ?5, 'opening', ?6, ?7, ?7, ?7 WHERE NOT EXISTS (SELECT 1 FROM applydesk_cloud_sessions WHERE match_id = ?2 AND state IN ${CLOUD_LIVE_STATES})
-    AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?2 AND state = 'ready-to-apply') RETURNING id`, id, matchId, found.candidate_id, found.route ?? null, contextId, user.email, at),
+    AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?2 AND state = 'ready-to-apply' AND ${APPLYDESK_JOB_OPEN}) RETURNING id`, id, matchId, found.candidate_id, found.route ?? null, contextId, user.email, at),
   auditStaff(db, user, 'Apply Desk started a cloud session', found.candidate_id, at, true)]);
   if (!claimed[0].results?.length) fail(409, 'A cloud session is already open for this role.');
   let opened;

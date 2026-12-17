@@ -905,7 +905,7 @@ const queueRow = (matchId) => sql.prepare('SELECT * FROM applydesk_queue WHERE m
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applydesk_queue').get().n, 0);
   const [withReason, plain, hankMatch] = await sync([
     { key: hex(304), kind: 'match', ...G, ...job, url: ginaJob, needsPerson: 'captcha', route: 'https://apply.example.com/gina-1' },
-    { key: hex(305), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-2' },
+    { key: hex(305), kind: 'match', ...G, ...job, role: 'Data Engineer', url: 'https://jobs.example.com/careers/gina-2' }, // its own title: the same title at the same employer is one role
     { key: hex(306), kind: 'match', ...H, ...job, url: 'https://jobs.example.com/careers/hank-1', needsPerson: 'sign-in' }]);
   assert.deepEqual([withReason.state, plain.state, hankMatch.state], ['created', 'created', 'created']);
   const row = queueRow(withReason.id);

@@ -227,7 +227,7 @@ const AGENT_NEEDS_PERSON = ['captcha', 'sign-in', 'account', 'code', 'unreadable
 async function agentQueueRow(db, agent, person, matchId, record, route, pendingOnly) {
   const at = now();
   const duplicate = await applydeskDuplicateOf(db, person.candidateId, matchId, at);
-  const note = duplicate ? ('Dropped: duplicate. Already applied to ' + duplicate.company + ' on ' + duplicate.on + '.').slice(0, 500) : null;
+  const note = duplicate ? applydeskDuplicateNote(duplicate) : null;
   const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, route, note, state_at, updated_at)
     SELECT ?1, ?2, ?7, ?3, ?4, ?8, ?5, ?5 WHERE EXISTS (SELECT 1 FROM applydesk_autopilot WHERE candidate_id = ?2 AND running = 1)
       AND (?6 = 0 OR EXISTS (SELECT 1 FROM matches m WHERE m.id = ?1 AND m.decision = 'pending' AND m.closed_at IS NULL

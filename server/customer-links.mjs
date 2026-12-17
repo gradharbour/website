@@ -267,6 +267,12 @@ async function deliverWeekly(env, origin, onlyId = null, { limit = 50 } = {}) {
       await run(stmt(db, 'DELETE FROM service_mail WHERE id = ? AND sent_at IS NULL', row.id));
       continue;
     }
+    // Claim the email first (audit 17 Dec 2026): a button press, the 5-minute tick and the daily runs can pick the same row
+    // at once, and only the one that wins the claim sends it. The claim lapses after 10 minutes if this run dies mid-send.
+    const claimAt = now();
+    const claimed = await stmt(db, `UPDATE service_mail SET bridge_until = ?1 WHERE id = ?2 AND sent_at IS NULL AND (bridge_until IS NULL OR bridge_until < ?3) RETURNING id`,
+      new Date(Date.parse(claimAt) + 10 * 60000).toISOString(), row.id, claimAt).first();
+    if (!claimed) continue;
     const [subject, body] = jobMailCopy(row, origin);
     try {
       await serviceMailSend(env, { idempotencyKey: row.id, to: row.email, subject, body: body + customerSignOff() });
@@ -277,7 +283,7 @@ async function deliverWeekly(env, origin, onlyId = null, { limit = 50 } = {}) {
       const reason = String(error?.code || error?.name || 'Error').slice(0, 60);
       console.error('Customer email not sent (' + row.kind + '):', reason);
       const at = now();
-      await batch(db, [stmt(db, 'UPDATE service_mail SET attempts = attempts + 1, next_at = ? WHERE id = ?', serviceFuture(5 * (row.attempts + 1)), row.id),
+      await batch(db, [stmt(db, 'UPDATE service_mail SET attempts = attempts + 1, next_at = ?, bridge_until = NULL WHERE id = ?', serviceFuture(5 * (row.attempts + 1)), row.id),
         systemActivity(db, ACTIVITY_MAILER, 'Email not sent: ' + String(row.kind).replace(/-/g, ' '), row.id, row.candidate_id, at, { reason, attempt: row.attempts + 1, sender })]);
       if (row.attempts + 1 >= SERVICE_MAIL_TRIES) await serviceMailProblem(env, SERVICE_MAIL_FAILING, 'A customer email (' + row.kind + ', customer ID ' + row.candidate_id
         + ') was refused ' + SERVICE_MAIL_TRIES + ' times and will not be tried again. The last answer was: ' + reason + '. Check the sender, then close this task.');
