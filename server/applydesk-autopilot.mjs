@@ -847,6 +847,7 @@ async function applydeskAutopilotRoute(request, env, url, user) {
     if (request.method !== 'GET') fail(405, 'Use GET to read the Apply queue.');
     return json(await applydeskQueueList(env.DB, url.searchParams.get('state')));
   }
+  if (url.pathname === '/api/staff/apply-queue/route-check') return applydeskRouteCheck(request, env); // "Can we apply here?"
   if (url.pathname === '/api/staff/apply-queue/results') {
     if (request.method !== 'GET') fail(405, 'Use GET to read the results.');
     return applydeskResults(env, user);

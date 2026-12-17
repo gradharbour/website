@@ -196,6 +196,8 @@ function rowFor(item) {
     item.takenBy ? 'Taken by ' + item.takenBy : null].filter(Boolean).join(' · ');
   row.append(el('div', { class: 'aq-head' }, el('strong', { text: item.customer }), chip(LABELS[item.state], item.state === 'needs-person' ? 'warn' : 'muted')),
     el('p', { class: 'aq-role', text: item.role + ' at ' + item.company }), el('p', { class: 'cd-ws-sub', text: facts }));
+  // The score is for the team only; the customer sees the reason alone.
+  if (item.roleScore || item.roleReason) row.append(el('p', { class: 'cd-ws-sub aq-score', text: [item.roleScore ? 'Score ' + item.roleScore + ' of 5' : null, item.roleReason].filter(Boolean).join(' · ') }));
   if (item.cvId) row.append(cvView('/api/staff/candidates/' + encodeURIComponent(item.candidateId) + '/cv/' + encodeURIComponent(item.cvId), 'Tailored CV.pdf'));
   const actions = rowActions(item, row);
   if (actions) row.append(actions);
@@ -229,6 +231,30 @@ function resultsPanel() {
     }
   });
   return panel;
+}
+
+// "Can we apply here?": a team member pastes a job link and reads its route (portal, account, job-board, closed). The answer only
+// informs the team's decision; nothing is saved.
+const ROUTES = { portal: 'Employer form', account: 'Needs an account first', 'job-board': 'Job board: apply by hand', closed: 'Closed' };
+function routeCheckPanel() {
+  const input = el('input', { type: 'url', name: 'url', required: true, maxlength: 2000, autocomplete: 'off' });
+  const result = el('p', { class: 'portal-feedback', role: 'status', 'aria-live': 'polite', hidden: true });
+  const button = el('button', { type: 'submit', class: 'button secondary', text: 'Check' });
+  const form = el('form', { class: 'aq-route-form' }, el('label', {}, 'Job link', input), button, result);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    say(result, 'Checking…');
+    try {
+      const data = await api(BASE + '/route-check', { method: 'POST', data: { url: input.value.trim() } });
+      say(result, (ROUTES[data.route] || data.route) + '. ' + data.why);
+    } catch (error) {
+      say(result, error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return el('details', { class: 'aq-results aq-route' }, el('summary', { text: 'Can we apply here?' }), form);
 }
 
 async function holdPacks() {
@@ -317,7 +343,7 @@ whenStaffReady((session) => {
   me = { email: session.email, owner: session.role === 'owner' };
   host = el('div', { class: 'aq-host' });
   root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles the Apply Desk hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
-    el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: () => reload().catch((error) => say(status, error.message, true)) }), host, resultsPanel());
+    el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: () => reload().catch((error) => say(status, error.message, true)) }), host, routeCheckPanel(), resultsPanel());
   api(BASE).then((data) => { items = data.items; counts = data.counts; fromLink(); return Promise.all([holdPacks(), holdClouds()]); }).then(() => { paint(); host.querySelector('.is-focus')?.scrollIntoView({ block: 'center' }); })
     .catch((error) => { host.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message })); });
   window.addEventListener('hashchange', () => { if (location.hash.startsWith('#apply-queue')) { fromLink(); paint(); holdClouds().then(paint).catch(() => {}); } });
