@@ -68,6 +68,10 @@ const WORKFLOW_TABLES = {
 };
 
 // One SELECT per step, each answering rows, week, waiting, oldestAt, lastAt, errors (?1 now, ?2 a week ago, ?3 a day ago).
+// A booking email past its 2 days (BOOKING_MAIL_DAYS, mail.mjs) will never go: the 5-minute tick closes it, and until then it
+// is not counted as waiting (QA 17 Dec 2026, H4).
+// (Written out here, not BOOKING_MAIL_DAYS, because check-workflow.mjs loads this file on its own.)
+const WORKFLOW_BOOKING_MAIL_LIVE = "created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', ?1, '-2 days')";
 const WORKFLOW_SQL = {
   enquiries: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week,
     SUM(workflow_status = 'new' AND spam_status <> 'spam') AS waiting,
@@ -130,9 +134,9 @@ const WORKFLOW_SQL = {
     FROM support_messages`,
   mail: `SELECT (SELECT COUNT(*) FROM crm_jobs WHERE kind = 'mail') + (SELECT COUNT(*) FROM booking_mail) AS rows,
     (SELECT COUNT(*) FROM crm_jobs WHERE kind = 'mail' AND created_at >= ?2) + (SELECT COUNT(*) FROM booking_mail WHERE created_at >= ?2) AS week,
-    (SELECT COUNT(*) FROM crm_jobs WHERE kind = 'mail' AND done_at IS NULL) + (SELECT COUNT(*) FROM booking_mail WHERE sent_at IS NULL) AS waiting,
+    (SELECT COUNT(*) FROM crm_jobs WHERE kind = 'mail' AND done_at IS NULL) + (SELECT COUNT(*) FROM booking_mail WHERE sent_at IS NULL AND ${WORKFLOW_BOOKING_MAIL_LIVE}) AS waiting,
     MIN(COALESCE((SELECT MIN(created_at) FROM crm_jobs WHERE kind = 'mail' AND done_at IS NULL), ?1),
-      COALESCE((SELECT MIN(created_at) FROM booking_mail WHERE sent_at IS NULL), ?1)) AS oldestAt,
+      COALESCE((SELECT MIN(created_at) FROM booking_mail WHERE sent_at IS NULL AND ${WORKFLOW_BOOKING_MAIL_LIVE}), ?1)) AS oldestAt,
     MAX(COALESCE((SELECT MAX(done_at) FROM crm_jobs WHERE kind = 'mail'), ''), COALESCE((SELECT MAX(sent_at) FROM booking_mail), '')) AS lastAt,
     (SELECT COUNT(*) FROM crm_jobs WHERE kind = 'mail' AND error IS NOT NULL AND ((done_at IS NULL
       AND COALESCE(lease_until, not_before, created_at) >= ?3) OR done_at >= ?3)) AS errors`, // retrying, or gave up in the last day

@@ -328,6 +328,31 @@ try {
   assert.deepEqual(weekly.map((item) => item.to[0]).sort(), ['alice@example.com', 'bob@example.com']);
   for (const item of weekly) await bridge('done', { id: item.id, lease: mondayClaim.lease, ok: true });
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id LIKE 'weekly-%-2026-12-14' AND sent_at IS NOT NULL").get().n, 2);
+  // QA 17 Dec 2026 (H10): more active customers than one run takes. The Monday run queues the first ones and is recorded as
+  // not finished; the hourly ops run carries on until every customer has an update, then records the weekly run as done.
+  const many = Array.from({ length: 110 }, (_, index) => 'zz-many-' + String(index).padStart(3, '0'));
+  for (const id of many) {
+    sql.prepare('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)').run(id, id + '@example.com', '2026-11-01T00:00:00.000Z');
+    sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, ?, '{}', ?)")
+      .run(id, 'cv-' + id, '2026-11-01T00:00:00.000Z');
+  }
+  const queuedMany = () => sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id LIKE 'weekly-zz-many-%-2026-12-14'").get().n;
+  const weeklyRuns = () => sql.prepare("SELECT status FROM ops_runs WHERE job = 'weekly' ORDER BY started_at, rowid").all().map((row) => row.status);
+  const runsBefore = weeklyRuns().length;
+  await worker.scheduled({ cron: '0 8 * * *', scheduledTime: monday }, env, ctx);
+  await Promise.all(waits.splice(0));
+  assert.ok(queuedMany() > 0 && queuedMany() < many.length, 'one run takes a part');
+  assert.deepEqual(weeklyRuns().slice(runsBefore), ['failed'], 'a part is recorded as not done');
+  const hourly = async (ms) => {
+    await worker.scheduled({ cron: '15 * * * *', scheduledTime: ms }, env, ctx);
+    await Promise.all(waits.splice(0));
+  };
+  await hourly(monday + 75 * 60000);
+  assert.equal(queuedMany(), many.length, 'every customer gets the update');
+  assert.deepEqual(weeklyRuns().slice(runsBefore), ['failed', 'ok'], 'and the run is recorded as done');
+  await hourly(monday + 135 * 60000);
+  assert.deepEqual(weeklyRuns().slice(runsBefore), ['failed', 'ok'], 'nothing more to do');
+  sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id LIKE 'zz-many-%'").run();
 } finally {
   globalThis.Date = RealDate;
 }

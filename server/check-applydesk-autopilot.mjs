@@ -2060,6 +2060,11 @@ for (let i = 0; i < 30; i += 1) await t19.weekly(env, monday('11:' + String(10 +
 mailFailTo = null;
 assert.equal(mails.filter((letter) => letter.to === 'c-wk19y@example.com').length, 1, 'a failing first customer does not block the next weekly email');
 assert.equal(mails.filter((letter) => letter.to === 'c-wk19x@example.com').length, 0);
+// QA 17 Dec 2026 (H13): a weekly email given up after its tries opens the owner task the other customer emails use.
+const failingTasks = sql.prepare("SELECT notes FROM staff_tasks WHERE title = 'Customer emails are failing'").all();
+assert.equal(failingTasks.length, 1, 'one task for the owner');
+assert.match(failingTasks[0].notes, /Apply Desk weekly email/);
+assert.match(failingTasks[0].notes, /c-wk19x/);
 
 // Started / paused notices when Apply Desk is switched on or off.
 customer('c-sw19');

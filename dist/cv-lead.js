@@ -7,6 +7,8 @@
   const error = document.getElementById('cv-lead-error');
   const done = document.getElementById('cv-lead-done');
   let counted = false;
+  // One reference per submission, kept until the results are saved: a retry after a lost answer sends one email, not two.
+  let requestId = '';
   new MutationObserver(() => {
     if (result.hidden) return;
     if (!counted) {
@@ -33,9 +35,10 @@
     const fixes = [...document.querySelectorAll('#score-fixes li')].map((item) => (item.dataset.fix || item.textContent).trim().slice(0, 200)).filter(Boolean).slice(0, 12);
     const submit = form.querySelector('button[type=submit]');
     submit.disabled = true;
+    requestId ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
     try {
       const response = await fetch('/api/cv-check-lead', { signal: AbortSignal.timeout(30000), method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
-        name, email, country: form.querySelector('input[name=country]:checked')?.value || 'IE', consent: true,
+        requestId, name, email, country: form.querySelector('input[name=country]:checked')?.value || 'IE', consent: true,
         marketingOptIn: form.elements.marketingOptIn.checked, score, fixes, website: form.elements.website.value,
         ...(window.ghFormExtras ? window.ghFormExtras() : {}),
       }) });
@@ -44,6 +47,7 @@
       try { sessionStorage.setItem('gh-fit-lead', JSON.stringify({ name, email, leadId: body.leadId || '' })); } catch {}
       [...form.elements].forEach((element) => { if (element.type !== 'hidden') element.disabled = true; });
       done.hidden = false;
+      requestId = '';
     } catch (failure) {
       error.textContent = (failure instanceof TypeError || failure.name === 'TimeoutError') ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
       submit.disabled = false;

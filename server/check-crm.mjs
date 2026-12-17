@@ -642,11 +642,19 @@ await book({ ...pairBooking, email: 'someone.else@example.com', requestId: '5e'.
 await book({ ...retryBooking, requestId: 'not-a-reference' }, 422);
 for (const id of [firstBooking.id, pairOne.id]) sql.prepare("UPDATE intro_calls SET status = 'cancelled' WHERE id = ?").run(id);
 // "Most new bookings in 24 hours" counts the calls booked in the last 24 hours, whatever day they are for.
-const bookedLastDay = sql.prepare('SELECT COUNT(*) AS n FROM intro_calls WHERE created_at >= ?').get(new Date(Date.now() - 86400000).toISOString()).n;
+// QA 17 Dec 2026 (H6): a cancelled call does not count, so booking and cancelling cannot pause online booking for everyone,
+// and while the cap is reached the slots list says so and offers no times.
+const bookedLastDay = sql.prepare("SELECT COUNT(*) AS n FROM intro_calls WHERE created_at >= ? AND status <> 'cancelled'").get(new Date(Date.now() - 86400000).toISOString()).n;
+await put('booking', { ...bookingDefaults, dailyCap: bookedLastDay + 1 });
+assert.notEqual((await call('/api/intro-call/slots')).paused, true, 'cancelled calls leave room under the cap');
 await put('booking', { ...bookingDefaults, dailyCap: bookedLastDay });
+const pausedSlots = await call('/api/intro-call/slots');
+assert.equal(pausedSlots.paused, true, 'the slots list says booking is paused');
+assert.equal(pausedSlots.days.flatMap((day) => day.slots).length, 0, 'and offers no times');
 await refusedWith('/api/intro-call', { method: 'POST', data: { name: 'Third Person', email: 'third@example.com', consent: true, startsAt: slotE,
-  elapsedMs: 30000 } }, 429, /Online booking is paused for today/);
+  elapsedMs: 30000 } }, 429, /Online booking is paused for now/);
 await put('booking', bookingDefaults);
+assert.notEqual((await call('/api/intro-call/slots')).paused, true);
 await change({ action: 'move', startsAt: slotC }, 409);
 closeJobs('booking-reminder');
 const movedCall = await change({ action: 'move', startsAt: slotB });

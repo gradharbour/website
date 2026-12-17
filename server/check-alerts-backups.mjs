@@ -136,6 +136,16 @@ ins('ops_runs', { id: 'check-now', job: 'self-check', status: 'ok', started_at: 
 health = await call('/api/health');
 assert.equal(health.selfCheck, 'ok');
 sql.exec("DELETE FROM ops_runs WHERE id IN ('check-late', 'check-now')");
+// QA 17 Dec 2026 (H11): with no self-check at all, "pending" lasts only the first 2.5 hours after the monitor first saw the
+// site. After that the hourly cron has never run: 503 "late", in the same shape.
+assert.ok(sql.prepare("SELECT 1 FROM automation_state WHERE key = 'ops-health-first-seen'").get(), 'the first answer notes when the site was first seen');
+sql.prepare("UPDATE automation_state SET value = ?1, updated_at = ?1 WHERE key = 'ops-health-first-seen'").run(iso(Date.now() - 3 * HOUR));
+down = await request('/api/health');
+assert.equal(down.status, 503, 'a self-check that never ran shows as down');
+const never = await down.json();
+assert.deepEqual(Object.keys(never).sort(), ['checkedAt', 'database', 'selfCheck', 'status']);
+assert.deepEqual([never.status, never.database, never.selfCheck], ['down', 'ok', 'late']);
+sql.exec("DELETE FROM automation_state WHERE key = 'ops-health-first-seen'");
 console.log('PASS 80: /api/health answers for an uptime monitor without data');
 
 // ---------- Item 81 + 80: without the BACKUPS binding the backup is skipped, a red alert opens and the owners get one email ----------

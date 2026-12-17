@@ -42,19 +42,26 @@ async function saveCvCheckLead(request, env) {
   if (!Number.isSafeInteger(cvScore) || cvScore < 0 || cvScore > 100) fail(422, 'Check your CV first.');
   if (!Array.isArray(data.fixes) || data.fixes.length > 12) fail(422, 'Check your CV first.');
   const fixes = data.fixes.map((fix) => field(fix, 'Fix', 200, true));
+  // QA 17 Dec 2026 (H8), as the fit check: the page sends one reference per submission and keeps it until the results are
+  // saved. A retry after a lost answer, or a second click, gets the saved lead back: one lead, one enquiry, one results
+  // email and one alert. Changed results make a new submission. The ids come from the reference (enquiryIdFor, public.mjs).
+  const requestId = field(data.requestId, 'Submission reference', 32);
+  if (requestId && !/^[0-9a-f]{32}$/.test(requestId)) fail(422, 'Reload the page and try again.');
+  const answered = JSON.stringify([name, country, cvScore, fixes, data.marketingOptIn === true]);
+  const leadId = requestId ? await enquiryIdFor(requestId, 'cv-check-lead', email, answered) : crypto.randomUUID();
+  const enquiryId = requestId ? await enquiryIdFor(requestId, 'cv-check', email, answered) : crypto.randomUUID();
+  if (requestId && await stmt(env.DB, 'SELECT 1 FROM funnel_leads WHERE id = ?', leadId).first()) return json({ saved: true, leadId }, 201);
   const screen = await crmScreen(env, { data, email, name });
   await limitPublicForm(request, env.DB, env.GRADHARBOUR_CONTACT_KEY, 'cv-check');
-  const leadId = crypto.randomUUID();
-  const enquiryId = crypto.randomUUID();
   const at = now();
   const summary = ['CV check results requested (CV structure score ' + cvScore + ' of 100)', 'Name: ' + name,
     'Country: ' + FUNNEL_COUNTRIES.get(country), 'Please email the score and this fix list:', ...fixes.map((fix) => '- ' + fix)].join('\n');
   const writes = [
     stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name, spam_status, spam_reasons, source, source_detail)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, enquiryId, email, summary, at, name, screen.spamStatus, screen.spamReasons, screen.source, screen.sourceDetail),
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, enquiryId, email, summary, at, name, screen.spamStatus, screen.spamReasons, screen.source, screen.sourceDetail),
     stmt(env.DB, `INSERT INTO funnel_leads (id, enquiry_id, name, email, country, visa_type, target_role, blocker, recommended_service, score,
       consent_version, marketing_opt_in, landing_page, created_at, updated_at, source, cv_score)
-      VALUES (?, ?, ?, ?, ?, '', '', 'resume', 'cv', ?, ?, ?, '/', ?, ?, 'cv-check', ?)`,
+      VALUES (?, ?, ?, ?, ?, '', '', 'resume', 'cv', ?, ?, ?, '/', ?, ?, 'cv-check', ?) ON CONFLICT DO NOTHING`,
     leadId, enquiryId, name, email, country, scoreFunnelLead({ visaType: '', targetRole: '' }), CV_LEAD_CONSENT_VERSION,
     data.marketingOptIn === true ? 1 : 0, at, at, cvScore),
   ];
@@ -74,13 +81,25 @@ async function changeIntroCall(request, env, user, id) {
   const call = await stmt(db, 'SELECT starts_at AS startsAt, lead_id AS leadId, status FROM intro_calls WHERE id = ?', id).first();
   if (!call) fail(404, 'This call was not found.');
   if (status !== 'cancelled' && call.startsAt > at) fail(409, 'You can record the outcome after the call starts.');
+  // QA 17 Dec 2026 (H7): a cancelled call is never a no-show (that would queue a "missed call" email to someone who
+  // cancelled). It can still be marked as showed up, when its time is free: another call may have taken that time.
+  if (call.status === 'cancelled' && status === 'no_show') fail(409, 'This call was cancelled, so it cannot be a no-show.');
+  const taken = 'Another call holds this time, so this cancelled call cannot be marked as showed up.';
+  if (call.status === 'cancelled' && status === 'done'
+    && await stmt(db, "SELECT 1 FROM intro_calls WHERE starts_at = ? AND id <> ? AND status IN ('booked', 'done')", call.startsAt, id).first()) fail(409, taken);
   const cancelling = status === 'cancelled' && call.status === 'booked';
-  await batch(db, [
-    stmt(db, `UPDATE intro_calls SET status = ?, cancelled_at = CASE WHEN ? THEN ? ELSE cancelled_at END,
-      cancelled_by = CASE WHEN ? THEN ? ELSE cancelled_by END WHERE id = ?`, status, cancelling ? 1 : 0, at, cancelling ? 1 : 0, user.email, id),
-    auditStaff(db, user, 'Call outcome: ' + INTRO_CALL_STATES.get(status), id, at),
-    ...(cancelling ? [crmLeadAfterCancel(db, id, at), ...crmCancelJobs(env, id, at)] : []),
-  ]);
+  try {
+    await batch(db, [
+      stmt(db, `UPDATE intro_calls SET status = ?, cancelled_at = CASE WHEN ? THEN ? ELSE cancelled_at END,
+        cancelled_by = CASE WHEN ? THEN ? ELSE cancelled_by END WHERE id = ?`, status, cancelling ? 1 : 0, at, cancelling ? 1 : 0, user.email, id),
+      auditStaff(db, user, 'Call outcome: ' + INTRO_CALL_STATES.get(status), id, at),
+      ...(cancelling ? [crmLeadAfterCancel(db, id, at), ...crmCancelJobs(env, id, at)] : []),
+    ]);
+  } catch (error) {
+    // The same time booked again between the check above and this write (one call per time, drizzle/0014).
+    if (/UNIQUE constraint failed/i.test(String(error?.message || ''))) fail(409, taken);
+    throw error;
+  }
   return json({ id, status });
 }
 

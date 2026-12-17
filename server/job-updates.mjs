@@ -33,21 +33,26 @@ async function jobFeedback(request,env,url,user) {
   return json({saved:true});
 }
 
-async function jobScheduleCustomerUpdates(db,candidateEmail=null,withSummary=false) {
+// QA 17 Dec 2026 (H10): one run queues the weekly update of at most JOB_WEEKLY_RUN customers who do not have this Monday's yet
+// (each one takes about ten queries, and a run has a query budget). It returns { queued, more }: more is true while some
+// active customers still wait, and the Monday run is then recorded as not finished and carried on by the hourly ops run
+// (customerWeeklyDue, customer-links.mjs) until every customer has their update.
+const JOB_WEEKLY_RUN=60;
+async function jobScheduleCustomerUpdates(db,candidateEmail=null,withSummary=false,{limit=JOB_WEEKLY_RUN}={}) {
   const at=now();
   const reminderCutoff=serviceFuture(-1440);
   await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at) SELECT 'onboarding-'||c.id,c.id,'onboarding',? FROM candidates c JOIN service_mail w ON w.id='welcome-'||c.id WHERE (? IS NULL OR c.email=?) AND c.created_at<=? AND c.created_at>=? AND NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'') AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id=c.id) LIMIT 100",
     at,candidateEmail,candidateEmail,reminderCutoff,serviceFuture(-10080)));
   const today=jobDay();
-  if (new Date(today+'T12:00:00Z').getUTCDay()!==1) return;
+  if (new Date(today+'T12:00:00Z').getUTCDay()!==1) return {queued:0,more:false};
   const cutoff=new Date(Date.parse(today+'T00:00:00Z')-7*86400000).toISOString();
-  const accounts=await all(stmt(db,"SELECT p.candidate_id FROM application_permissions p JOIN candidates c ON p.candidate_id=c.id WHERE p.mode='active' AND (? IS NULL OR c.email=?) ORDER BY p.candidate_id LIMIT 100",candidateEmail,candidateEmail));
-  for (const {candidate_id:id} of accounts) {
+  const accounts=await all(stmt(db,"SELECT p.candidate_id FROM application_permissions p JOIN candidates c ON p.candidate_id=c.id WHERE p.mode='active' AND (? IS NULL OR c.email=?) AND NOT EXISTS (SELECT 1 FROM service_mail s WHERE s.id='weekly-'||p.candidate_id||'-'||?) ORDER BY p.candidate_id LIMIT ?",candidateEmail,candidateEmail,today,limit+1));
+  for (const {candidate_id:id} of accounts.slice(0,limit)) {
     const key='weekly-'+id+'-'+today;
-    if (await stmt(db,'SELECT id FROM service_mail WHERE id=?',key).first()) continue;
     const snapshot=await weeklySnapshot(db,id,cutoff,today,withSummary);
     await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at,payload_json) VALUES (?,?,'weekly',?,?)",key,id,at,JSON.stringify(snapshot)));
   }
+  return {queued:Math.min(limit,accounts.length),more:accounts.length>limit};
 }
 
 

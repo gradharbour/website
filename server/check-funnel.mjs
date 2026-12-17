@@ -222,3 +222,39 @@ assert.notEqual(edited.leadId, firstTry.leadId);
 assert.equal(leadsFor('retry.fit@example.com'), 2);
 await call('/api/fit-check', { method: 'POST', data: { ...answers, requestId: 'not-a-reference' } }, 422);
 console.log('Passed one fit-check lead per submission on retries and double clicks; changed answers make a new one.');
+
+// QA 17 Dec 2026 (H5): a call cancelled before its "booked" emails went never gets them from the booking mailbox.
+const later = (await call('/api/intro-call/slots')).days.flatMap((day) => day.slots).at(-1);
+const cancelledCall = await call('/api/intro-call', { method: 'POST', data: { name: 'Cara Cancel', email: 'cara.cancel@example.com', startsAt: later.startsAt, consent: true } }, 201);
+assert.ok(cancelledCall.booked);
+const cancelledEnquiry = sql.prepare("SELECT enquiry_id AS id FROM intro_calls WHERE email = 'cara.cancel@example.com'").get().id;
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM booking_mail WHERE enquiry_id = ? AND sent_at IS NULL').get(cancelledEnquiry).n, 2);
+sql.prepare("UPDATE intro_calls SET status = 'cancelled' WHERE email = 'cara.cancel@example.com'").run();
+// H4: a booking email queued 5 days ago (the mailbox script was off) is past its 2-day window.
+const fiveDaysAgo = new Date(Date.now() - 5 * 86400000).toISOString();
+sql.prepare(`INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name) VALUES ('old-enquiry', 'old.session@example.com', 'A session request', ?, 'Orla Old')`).run(fiveDaysAgo);
+sql.prepare("INSERT INTO booking_mail (id, enquiry_id, kind, created_at) VALUES ('old-mail', 'old-enquiry', 'customer', ?)").run(fiveDaysAgo);
+const mailStep = async () => (await call('/api/staff/workflow', { headers: owner })).steps.find((step) => step.id === 'mail');
+const before = await mailStep();
+assert.ok(!before.oldestAt || before.oldestAt > fiveDaysAgo, 'an email past its window is not counted as waiting');
+const reclaim = await call('/api/booking-mail/claim', { method: 'POST', headers: {}, secret: env.GRADHARBOUR_BOOKING_MAIL_KEY, data: { version: 2 } });
+assert.deepEqual(reclaim.messages.filter((row) => row.reference === cancelledEnquiry || row.reference === 'old-enquiry'), [], 'no "booked" email for a cancelled call, none past 2 days');
+// The 5-minute tick closes both: removed, each with an activity row giving its reason, and one owner task for the late one.
+const tick = async () => {
+  const waits = [];
+  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => waits.push(promise) });
+  await Promise.all(waits);
+};
+await tick();
+await tick();
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM booking_mail WHERE enquiry_id IN (?, 'old-enquiry')").get(cancelledEnquiry).n, 0);
+const closed = sql.prepare("SELECT subject_id AS subject, details FROM staff_activity WHERE action = 'Booking email closed unsent' ORDER BY subject_id").all();
+assert.equal(closed.length, 3, 'each one closed once');
+assert.deepEqual(closed.map((row) => JSON.parse(row.details).reason).sort(),
+  ['Not sent: not needed, the call was cancelled.', 'Not sent: not needed, the call was cancelled.', 'Not sent: too late. A booking email goes within 2 days or not at all.']);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE title = 'Booking emails were not sent in time'").get().n, 1, 'one task for the late one');
+const after = await mailStep();
+assert.equal(after.waiting, sql.prepare('SELECT COUNT(*) AS n FROM booking_mail WHERE sent_at IS NULL').get().n, 'only the fresh receipts still wait');
+assert.ok(after.oldestAt > fiveDaysAgo);
+assert.notEqual(after.light, 'red');
+console.log('Passed booking emails: none for a cancelled call, none past 2 days, each closed with a reason and one owner task.');

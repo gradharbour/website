@@ -76,11 +76,13 @@ async function cron(at, useEnv = env, expression = '15 * * * *') {
 const sent = [];
 const anthropic = [];
 let resendStatus = 200;
+let refuseSubject = null; // a pattern: Resend refuses only the emails whose subject matches it
 globalThis.fetch = async (input, init = {}) => {
   const url = String(input?.url || input);
   if (url === 'https://api.resend.com/emails') {
     sent.push({ headers: init.headers, body: JSON.parse(init.body) });
-    return new Response(resendStatus === 200 ? '{"id":"email-1"}' : '{"message":"refused"}', { status: resendStatus });
+    const status = refuseSubject?.test(JSON.parse(init.body).subject) ? 500 : resendStatus;
+    return new Response(status === 200 ? '{"id":"email-1"}' : '{"message":"refused"}', { status });
   }
   if (url.startsWith('https://api.anthropic.com/')) {
     anthropic.push(JSON.parse(init.body));
@@ -389,4 +391,17 @@ assert(!rows("SELECT key FROM ops_alerts WHERE resolved_at IS NULL").some((row) 
 for (let hour = 0; hour < 5; hour += 1) await cron(SUMMER + 4 * DAY + hour * HOUR, broken);
 assert.equal(one("SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'founder-digest'").n, runsBefore + 5, 'three tries a day');
 assert(rows("SELECT key FROM ops_alerts WHERE resolved_at IS NULL").some((row) => row.key === 'job:founder-digest'), 'still an alert');
+// QA 17 Dec 2026 (H12): on a Monday, a weekly report that was not sent fails the run as well, so it is an alert and is
+// tried again on the next hour (the digest is not sent twice: each email keeps its idempotency key).
+const latestFounder = () => rows("SELECT status FROM ops_runs WHERE job = 'founder-digest' ORDER BY started_at DESC LIMIT 1")[0].status;
+const weekKey = (key) => founderMails().filter((mail) => mail.headers['idempotency-key'] === key).length;
+refuseSubject = /^GradHarbour weekly report/;
+await cron(SUMMER + 7 * DAY, env);
+assert.equal(latestFounder(), 'failed', 'a Monday without its weekly report is not a good run');
+refuseSubject = null;
+await cron(SUMMER + 7 * DAY + HOUR, env);
+assert(rows("SELECT key FROM ops_alerts WHERE resolved_at IS NULL").some((row) => row.key === 'job:founder-digest'), 'the failed run is an alert');
+assert.equal(latestFounder(), 'ok', 'tried again and sent');
+assert.equal(weekKey('founder-mail:week:2027-07-12'), 2, 'the weekly report: refused once, then sent');
+assert.equal(weekKey('founder-mail:day:2027-07-12'), 1, 'the digest that went is not sent again');
 console.log('PASS 89 failure paths: off switch, summer time, Gmail bridge fallback, no sender, a failed run alerts');
