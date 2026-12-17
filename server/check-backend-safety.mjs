@@ -215,6 +215,15 @@ ins('applydesk_portal_accounts', { id: 'vault-new', candidate_id: 'safety-free',
 ins('customer_services', { id: 'svc-kept', candidate_id: kept, service: 'application-support', purchased_on: daysAgo(400).slice(0, 10), expires_on: daysAgo(-30).slice(0, 10),
   granted_by: 'owner@example.com', granted_at: daysAgo(400), updated_by: 'owner@example.com', updated_at: daysAgo(400) });
 sql.prepare("UPDATE applydesk_portal_accounts SET updated_at = ? WHERE candidate_id = ?").run(daysAgo(90), kept);
+// Hiring contacts (work addresses of employers' hiring staff): 24 months after they last changed, unless a customer's
+// application record still names them (a send). The do-not-contact list is kept for ever.
+const hc = (id, email, updated) => ins('hiring_contacts', { id, email, company: 'Example Ltd', company_domain: 'example.com', kind: 'hr', verification: 'printed',
+  synced_by: 'agent', created_at: updated, updated_at: updated });
+hc('hc-old', 'old.hr@example.com', daysAgo(800));
+hc('hc-sent', 'sent.hr@example.com', daysAgo(800));
+hc('hc-new', 'new.hr@example.com', daysAgo(10));
+ins('hiring_contact_sends', { id: 'hcs-1', email: 'SENT.hr@example.com', match_id: 'proof-m', candidate_id: kept, sent_by: 'owner@example.com', sent_at: daysAgo(790) });
+ins('hiring_contact_optouts', { email: 'gone.hr@example.com', source: 'gradharbour', recorded_by: 'owner@example.com', recorded_at: daysAgo(2000) });
 // Old run records.
 ins('ops_runs', { id: 'run-old', job: 'retention', status: 'ok', started_at: daysAgo(100), finished_at: daysAgo(100) });
 
@@ -232,14 +241,18 @@ assert.equal(rows("SELECT proof_key FROM applydesk_cloud_sessions WHERE id = 'pr
 assert.equal(files.has('applydesk-proof/new.png'), true);
 assert.deepEqual(ids('applydesk_portal_accounts', "candidate_id = 'safety-free'"), ['vault-new']);
 assert.equal(count('SELECT COUNT(*) AS n FROM applydesk_portal_accounts WHERE candidate_id = ?', kept), 1, 'a paying customer keeps their logins');
+assert.deepEqual(ids('hiring_contacts', "id LIKE 'hc-%'"), ['hc-new', 'hc-sent'], 'an unused hiring contact goes after 24 months');
+assert.equal(count('SELECT COUNT(*) AS n FROM hiring_contact_optouts WHERE email = ?', 'gone.hr@example.com'), 1, 'the do-not-contact list stays');
 assert.deepEqual(ids('ops_runs', "id = 'run-old'"), []);
 const retentionRun = rows("SELECT status, detail FROM ops_runs WHERE job = 'retention' ORDER BY started_at DESC LIMIT 1")[0];
 assert.equal(retentionRun.status, 'ok');
 assert.equal(JSON.parse(retentionRun.detail).whatsappMessages, 2);
+assert.equal(JSON.parse(retentionRun.detail).hiringContacts, 1);
 // The limits are written in one place and in docs/OPERATIONS.md.
 const operations = await readFile(new URL('../docs/OPERATIONS.md', import.meta.url), 'utf8');
 for (const line of ['WhatsApp messages: 90 days', 'Activity log: 12 months', 'Contacts imports: 12 months', 'Confirmation screenshots: 12 months',
-  'Mail to support@ that was refused or a duplicate: 30 days', 'Job-site logins of a customer with no paid service: 30 days']) assert(operations.includes(line), 'OPERATIONS.md lists ' + line);
+  'Mail to support@ that was refused or a duplicate: 30 days', 'Job-site logins of a customer with no paid service: 30 days',
+  'Hiring contacts at employers: 24 months']) assert(operations.includes(line), 'OPERATIONS.md lists ' + line);
 console.log('PASS 84: retention limits');
 
 // ---------- Item 85: deletion requests get a staff task at day 21 and an alert at day 28 ----------

@@ -202,7 +202,7 @@ No binding or secret is needed to receive mail.
 
 An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OWNER_EMAIL`) get one email listing every open alert when one of them was not emailed in the last 23 hours, so each problem is emailed at most once a day while it lasts. The email goes through Resend (`GRADHARBOUR_RESEND_KEY`), else the company Gmail bridge (`GRADHARBOUR_BRIDGE_KEY`). Alerts and their emails name problems and counts only, never a customer. Owners see the alerts, the last run of each job and the backup state in Operations > Today > Alerts; "Check now" runs the self-check without email.
 
-**Uptime monitor.** `GET https://gradharbour.com/api/health` needs no key and returns only states: `{"status":"ok","database":"ok","selfCheck":"ok","checkedAt":"..."}`. It answers 503 when the database does not answer or the self-check has not run for 2.5 hours (a stopped cron). Point a free outside monitor (for example UptimeRobot or Better Stack, every 5 minutes, alert to both founders) at it. `selfCheck` is `pending` until the first hourly run after a deploy. The older `/api/background/health` (with `GRADHARBOUR_HEALTH_KEY`) still serves the application service runner.
+**Uptime monitor.** `GET https://gradharbour.com/api/health` needs no key and returns only states: `{"status":"ok","database":"ok","selfCheck":"ok","checkedAt":"..."}`. It answers 503 when the database does not answer or the self-check has not run for 2.5 hours (a stopped cron). Point a free outside monitor (for example UptimeRobot or Better Stack, every 5 minutes, alert to both founders) at it. `selfCheck` is `pending` until the first hourly run after a deploy, for at most 2.5 hours after the monitor first asks; a self-check that never ran after that is `late` with 503. The older `/api/background/health` (with `GRADHARBOUR_HEALTH_KEY`) still serves the application service runner.
 
 **Error logs.** A server error is logged in Workers Logs as `GradHarbour request failed:` with the request id (Cloudflare's `cf-ray`), method, route with ids replaced by `:id`, error name and code location. The error message and request data are never logged, as they can hold personal details. The answer carries the same id in `X-Request-Id`, so a customer or teammate can quote it.
 
@@ -216,7 +216,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 2. Retention limits (`server/retention.mjs`, all periods in the `RETENTION` object there).
 3. Deletion reminders: a deletion request 21 days old gets one task for the first owner, due at day 28, naming no customer. From day 28 the red alert above.
 
-**Retention limits.** The privacy notice periods stay where they were: website messages 90 days and mail to support@ from people who are not customers 90 days (`public.mjs`, `facts.mjs`), fit checks and call bookings 12 months (`public.mjs`), job-site logins 30 days after the service ends (`applydesk-vault.mjs`). The notice does not name these, so they are cautious periods:
+**Retention limits.** The privacy notice periods stay where they were: website messages 90 days and mail to support@ from people who are not customers 90 days (`public.mjs`, `facts.mjs`), fit checks and call bookings 12 months (`public.mjs`), job-site logins 30 days after the service ends (`applydesk-vault.mjs`). The periods below are cautious ones; the privacy notice states them too (`server/check-public-legal.mjs` compares the pages with `RETENTION`):
 
 - WhatsApp messages: 90 days. A chat with no message left goes too; a number that opted out stays, with the name cleared, so the opt-out is kept.
 - Activity log: 12 months.
@@ -225,6 +225,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - Mail to support@ from a customer: 12 months (their thread stays in their support messages until the account is deleted).
 - Confirmation screenshots: 12 months after the cloud session closed (proof an application was sent, for Interview Guarantee claims).
 - Job-site logins of a customer with no paid service: 30 days after they were last saved.
+- Hiring contacts at employers: 24 months after the record last changed, unless a customer's application record still names them (a "sent by hand" mark, which goes when that customer is deleted). The do-not-contact list is kept for ever.
 - Job runs, error counts and resolved alerts: 90 days.
 - Backups: 30 days (above).
 

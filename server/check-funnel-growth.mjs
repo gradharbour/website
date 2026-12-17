@@ -228,6 +228,44 @@ assert.ok(!funnel.followUps.some((item) => item.id === fresh.leadId));
 assert.ok(sql.prepare("SELECT 1 FROM staff_activity WHERE action = 'Quote sent'").get());
 console.log('Passed founder funnel: owner only, 30-day steps, leads by source, call outcomes, no-shows and quotes older than three days.');
 
+// QA 17 Dec 2026 (H7): a cancelled call cannot become a no-show (that would queue a "missed call" email to someone who
+// cancelled), and "Showed up" on a cancelled call whose time was booked again is a clear 409, not a 503.
+const pastSlot = iso(-2 * 86400000);
+const addCall = sql.prepare(`INSERT INTO intro_calls (id, name, email, starts_at, created_at, status, cancelled_at, cancelled_by)
+  VALUES (?, 'Slot Person', ?, ?, ?, ?, ?, ?)`);
+addCall.run('call-gone', 'gone@example.com', pastSlot, iso(-3 * 86400000), 'cancelled', iso(-3 * 86400000), 'guest');
+addCall.run('call-took', 'took@example.com', pastSlot, iso(-3 * 86400000), 'booked', null, null);
+const errorsBefore = sql.prepare('SELECT COALESCE(SUM(total), 0) AS n FROM ops_error_counts').get().n;
+const noShow = await call('/api/staff/intro-calls/call-gone', { method: 'PATCH', data: { status: 'no_show' }, headers: owner }, 409);
+assert.match(noShow.error, /cancelled/);
+const showed = await call('/api/staff/intro-calls/call-gone', { method: 'PATCH', data: { status: 'done' }, headers: owner }, 409);
+assert.match(showed.error, /Another call holds this time/);
+assert.equal(sql.prepare("SELECT status FROM intro_calls WHERE id = 'call-gone'").get().status, 'cancelled', 'no change');
+assert.equal(sql.prepare('SELECT COALESCE(SUM(total), 0) AS n FROM ops_error_counts').get().n, errorsBefore, 'no server error counted');
+// With the time free again, a call cancelled by mistake can still be marked as showed up.
+sql.prepare("UPDATE intro_calls SET status = 'cancelled' WHERE id = 'call-took'").run();
+await call('/api/staff/intro-calls/call-gone', { method: 'PATCH', data: { status: 'done' }, headers: owner });
+assert.equal(sql.prepare("SELECT status FROM intro_calls WHERE id = 'call-gone'").get().status, 'done');
+console.log('Passed call outcomes: no no-show for a cancelled call, a 409 when another call holds the time.');
+
+// QA 17 Dec 2026 (H8): the CV check results form sends one reference per submission, so a retry after a lost answer or a
+// double click saves one lead and one enquiry and queues one results email. Changed results make a new submission.
+const cvRetry = { ...cvLead, name: 'Retry Person', email: 'cv.retry@example.com', requestId: '3c'.repeat(16) };
+const cvFirst = await call('/api/cv-check-lead', { method: 'POST', data: cvRetry }, 201);
+assert.deepEqual(await call('/api/cv-check-lead', { method: 'POST', data: cvRetry }, 201), cvFirst);
+const cvPair = { ...cvLead, name: 'Pair Person', email: 'cv.pair@example.com', requestId: '4d'.repeat(16) };
+const [cvA, cvB] = await Promise.all([call('/api/cv-check-lead', { method: 'POST', data: cvPair }, 201), call('/api/cv-check-lead', { method: 'POST', data: cvPair }, 201)]);
+assert.equal(cvA.leadId, cvB.leadId);
+const cvCounts = (email) => [sql.prepare('SELECT COUNT(*) AS n FROM funnel_leads WHERE email = ?').get(email).n,
+  sql.prepare('SELECT COUNT(*) AS n FROM public_enquiries WHERE reply_email = ?').get(email).n,
+  sql.prepare('SELECT COUNT(*) AS n FROM booking_mail b JOIN public_enquiries e ON e.id = b.enquiry_id WHERE e.reply_email = ?').get(email).n];
+assert.deepEqual(cvCounts('cv.retry@example.com'), [1, 1, 1]);
+assert.deepEqual(cvCounts('cv.pair@example.com'), [1, 1, 1]);
+assert.notEqual((await call('/api/cv-check-lead', { method: 'POST', data: { ...cvRetry, score: 70 } }, 201)).leadId, cvFirst.leadId);
+await call('/api/cv-check-lead', { method: 'POST', data: { ...cvRetry, requestId: 'not-a-reference' } }, 422);
+assert.match(await page('cv-lead.js'), /requestId/, 'the page sends the reference');
+console.log('Passed CV check results: one lead and one results email per submission on retries and double clicks.');
+
 // 1, 4, 5, 6, 8. Public pages: one path, booking page, objections, proof without faking, page quality.
 const { COPY_PAGES, copyProblems } = runInNewContext(await readFile(new URL('./copy-rules.mjs', import.meta.url), 'utf8') + '\n;({ COPY_PAGES, copyProblems });', {});
 for (const name of COPY_PAGES) {
@@ -365,7 +403,7 @@ for (const name of ['faq.html', 'index.html']) {
 assert.doesNotMatch(legal['about.html'], /share your data/i);
 assert.match(legal['about.html'], /<li>Sell your data<\/li>/);
 assert.match(legal['about.html'], /<li>Send your CV and answers only to the employer of a job we apply to for you<\/li>/);
-assert.match(legal['privacy.html'], /Resend delivers account emails/);
+assert.match(legal['privacy.html'], /Resend delivers the emails the website sends, such as log-in codes/);
 assert.doesNotMatch(legal['privacy.html'], /acknowledge your session request/);
 assert.match(legal['privacy.html'], /with the employer, or the employer's application provider, for a job we apply to for you/);
 for (const id of ['who-we-are', 'contact-privacy', 'fit-check-privacy', 'marketing', 'sharing', 'legal-basis', 'retention', 'your-rights']) {

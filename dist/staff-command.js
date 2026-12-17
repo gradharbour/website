@@ -241,16 +241,16 @@ function render() {
   const issues = engine ? engine.health.issues.length : 0;
   const approvals = progress ? progress.customers.reduce((sum, row) => sum + (row.pendingReview || 0), 0) : null;
   const hero = el('dl', { class: 'd-kpis s-hero', 'aria-label': 'Results' },
-    clickable(el('div', { class: 'd-kpi is-lead', 'data-tip': 'Applications submitted: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' in 7 days, ' + t.applicationsMonth + ' in 30 days. Click for the pipeline.' }, el('dt', { text: 'Applications sent' }), el('dd', {}, el('div', { class: 'd-split' },
-      el('span', {}, el('b', { text: t.applicationsToday }), 'today'), el('span', {}, el('b', { text: t.applicationsWeek }), '7 days'), el('span', {}, el('b', { text: t.applicationsMonth }), '30 days')))),
-    () => setFilters({}, true), 'Applications: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' in 7 days, ' + t.applicationsMonth + ' in 30 days. Open the pipeline'),
+    clickable(el('div', { class: 'd-kpi is-lead', 'data-tip': 'Applications submitted: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' this week (since Monday), ' + t.applicationsMonth + ' in 30 days. Click for the pipeline.' }, el('dt', { text: 'Applications sent' }), el('dd', {}, el('div', { class: 'd-split' },
+      el('span', {}, el('b', { text: t.applicationsToday }), 'today'), el('span', {}, el('b', { text: t.applicationsWeek }), 'this week'), el('span', {}, el('b', { text: t.applicationsMonth }), '30 days')))),
+    () => setFilters({}, true), 'Applications: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' this week since Monday, ' + t.applicationsMonth + ' in 30 days. Open the pipeline'),
     kpi('Reply rate', t.replyRate == null ? '—' : t.replyRate + '%', t.replies + ' replies · 30 days', '', { tip: t.replies + ' employer replies in the last 30 days' + (t.replyRate == null ? '.' : ', a ' + t.replyRate + '% reply rate.') + ' Click for submitted applications still waiting.', open: () => setFilters({ status: 'submitted' }, true), action: 'Show submitted applications' }),
     kpi('Interviews', t.interviews, '30 days', '', { tip: t.interviews + ' interviews in the last 30 days. Click to filter the pipeline.', open: () => setFilters({ status: 'interview' }, true), action: 'Filter the pipeline to interviews' }),
     kpi('Offers', t.offers || 0, '30 days', '', { tip: (t.offers || 0) + ' offers in the last 30 days. Click to filter the pipeline.', open: () => setFilters({ status: 'offer' }, true), action: 'Filter the pipeline to offers' }));
   const ops = el('dl', { class: 'd-kpis s-ops', 'aria-label': 'Work waiting' },
     kpi('Active customers', t.activeCustomers, null, '', { tip: t.activeCustomers + ' customers with roles in the last 30 days. Click for the list.', open: () => customersSheet(progress), action: 'Show the list' }),
     kpi('Approvals waiting', approvals ?? '—', null, approvals ? 'is-warn' : '', progress ? { tip: approvals + ' roles shortlisted and waiting for the team to decide. A named person checks each application. Click for today’s actions.', open: () => goTo('actions'), action: 'Go to today’s actions' } : {}),
-    kpi('Behind plan', progress ? progress.behind + ' of ' + progress.customers.length : '—', null, progress?.behind ? 'is-warn' : '', progress ? { tip: progress.behind + ' of ' + progress.customers.length + ' customers are below their weekly goal or have roles waiting. Click for the list.', open: () => goTo('customers'), action: 'Go to customers behind' } : {}),
+    kpi('Behind plan', progress ? progress.behind + ' of ' + progress.onPlan : '—', null, progress?.behind ? 'is-warn' : '', progress ? { tip: progress.behind + ' of ' + progress.onPlan + ' paying customers are below their weekly goal or have roles waiting. Click for the list.', open: () => goTo('customers'), action: 'Go to customers behind' } : {}),
     kpi('New leads · 7 days', t.newLeads, null, '', { tip: t.newLeads + ' new leads in the last 7 days. Click for leads.', open: () => leadsFrom('7d'), action: 'Go to leads' }),
     kpi('Calls today', t.callsToday, null, '', { tip: t.callsToday + ' intro calls and 1-on-1 sessions today. Click for the week.', open: () => goTo('bookings'), action: 'Go to bookings' }),
     kpi('Engine', engine ? (issues ? issues + ' issue' + (issues === 1 ? '' : 's') : 'Healthy') : '—', null, issues ? 'is-warn' : '', engine ? { tip: (issues ? engine.health.issues.join(' · ') : 'No open issues.') + ' Last run ' + (engine.health.lastRun ? ago(engine.health.lastRun) : 'not recorded') + '. Click for the engine.', open: () => goTo('engine'), action: 'Go to the engine' } : {}));
@@ -274,7 +274,7 @@ function togglePause() {
 function behindCard(progress) {
   if (!progress) return card('behind-title', 'Customers behind on their plan', null, empty('Progress did not load', 'Use Refresh to try again.'));
   const rows = progress.customers.map((row) => ({ ...row, gap: Math.max(0, (row.weeklyGoal || 0) - row.appliedThisWeek) }))
-    .filter((row) => row.behind.length).sort((a, b) => b.gap - a.gap || b.pendingReview - a.pendingReview);
+    .filter((row) => row.onPlan && row.behind.length).sort((a, b) => b.gap - a.gap || b.pendingReview - a.pendingReview);
   return card('behind-title', 'Customers behind on their plan', el('span', { class: 'd-sub', text: 'By gap to goal' }),
     rows.length ? el('ul', { class: 'd-rows' }, rows.map((row) => {
       const share = row.weeklyGoal ? Math.min(100, Math.round((row.appliedThisWeek / row.weeklyGoal) * 100)) : 0;

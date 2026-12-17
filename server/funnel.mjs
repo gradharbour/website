@@ -317,10 +317,23 @@ async function saveFunnelLead(request, env) {
   return json({ saved: true, leadId, score, recommendedService: service }, 201);
 }
 
+// Online booking pauses after dailyCap calls booked in the last 24 hours. A cancelled call does not count, so booking and
+// cancelling cannot pause it for everyone (QA 17 Dec 2026, H6).
+async function introCallCapReached(env, config) {
+  const recent = await stmt(env.DB, "SELECT COUNT(*) AS n FROM intro_calls WHERE created_at >= ? AND status <> 'cancelled'",
+    new Date(Date.now() - 86400000).toISOString()).first();
+  return recent.n >= config.dailyCap;
+}
+
 async function introCallSlots(request, env) {
   if (request.method !== 'GET') fail(405, 'Use GET to see open times.');
   const at = new Date();
   const config = await crmBookingConfig(env);
+  // While online booking is paused the page offers no times and says so (paused: true), instead of a time that is refused.
+  if (await introCallCapReached(env, config)) {
+    return json({ timeZone: INTRO_CALL_ZONE, durationMin: config.minutes, hours: introCallHours(config), ...await crmBookingPromise(env, config),
+      paused: true, days: [] });
+  }
   const days = introCallDays(at, config);
   const busy = days.length ? await crmBusy(env, config, at.getTime(), dublinToUtc(crmNextDay(days.at(-1)), 0, 0).getTime()) : [];
   return json({ timeZone: INTRO_CALL_ZONE, durationMin: config.minutes, hours: introCallHours(config), ...await crmBookingPromise(env, config),
@@ -372,9 +385,7 @@ async function bookIntroCall(request, env) {
     if (same) return same;
     fail(409, 'You already have an intro call booked. Use the private link from your booking to move or cancel it, or contact us.');
   }
-  const recent = await stmt(env.DB, 'SELECT COUNT(*) AS n FROM intro_calls WHERE created_at >= ?',
-    new Date(Date.now() - 86400000).toISOString()).first();
-  if (recent.n >= config.dailyCap) fail(429, 'Online booking is paused for today. Please email us and we will find a time.');
+  if (await introCallCapReached(env, config)) fail(429, 'Online booking is paused for now. Please email us and we will find a time.');
   const start = Date.parse(startsAt);
   if (introCallOverlaps(await crmBusy(env, config, start, start + config.minutes * 60000), start, start + config.minutes * 60000)) {
     fail(409, 'That time has just been taken. Please pick another time.');

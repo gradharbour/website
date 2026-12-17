@@ -1,3 +1,11 @@
+// A booking email goes within BOOKING_MAIL_DAYS of being queued, or not at all (the claim below). QA 17 Dec 2026 (H4, H5):
+// one past that, or one about a call that was cancelled before it went, is closed by the 5-minute tick (bookingMailExpire):
+// removed, with an activity row that gives the reason, and the owner gets one task for the late ones. The claim never hands
+// out a "booked" email for a cancelled call.
+const BOOKING_MAIL_DAYS = 2;
+const BOOKING_MAIL_LATE = 'Booking emails were not sent in time';
+const bookingMailCancelled = (mail) => `EXISTS (SELECT 1 FROM intro_calls ic WHERE ic.enquiry_id = ${mail}.enquiry_id AND ic.status = 'cancelled')`;
+
 function bookingMailAddress(env) {
   return typeof env.GRADHARBOUR_BOOKING_MAIL_KEY === 'string' && env.GRADHARBOUR_BOOKING_MAIL_KEY.length >= 32
     ? cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) : null;
@@ -57,7 +65,8 @@ async function bookingMailRoute(request, env, url) {
   const [, selected] = await batch(env.DB, [
     stmt(env.DB, `UPDATE booking_mail SET lease_id = ?, lease_until = ?
       WHERE id IN (SELECT id FROM booking_mail WHERE sent_at IS NULL AND (enquiry_kind='session' OR ?=2)
-        AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-2 days')
+        AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ','now','-${BOOKING_MAIL_DAYS} days')
+        AND NOT ${bookingMailCancelled('booking_mail')}
         AND (lease_until IS NULL OR lease_until < ?)
         ORDER BY created_at, id LIMIT 4)`, lease, leaseUntil, data.version===2?2:1, now()),
     stmt(env.DB, `SELECT mail.id, mail.enquiry_id AS enquiryId, mail.kind, mail.enquiry_kind AS enquiryKind, enquiry.reply_email AS replyEmail,enquiry.customer_name AS customerName,
@@ -77,6 +86,31 @@ async function bookingMailRoute(request, env, url) {
     ...(row.startsAt ? { startsAt: row.startsAt, durationMin: row.durationMin || 30 } : {}),
     ...(row.kind === 'customer' && row.enquiryKind === 'contact' ? cvCheckResults(row.cvScore, row.message) : {}),
   })) });
+}
+
+// Closes the booking emails that can no longer go (QA 17 Dec 2026, H4 and H5): queued over BOOKING_MAIL_DAYS ago, or about a
+// call that was cancelled. booking_mail has no column for a reason, so each one is removed and its activity row keeps the
+// reason ("Booking email closed unsent"); the enquiry itself stays in Operations. The owner gets one task while any went
+// unsent for being late (usually the booking mailbox script stopped). One query when there is nothing to close.
+async function bookingMailExpire(env, at = now(), { limit = 20 } = {}) {
+  const db = env.DB;
+  const rows = await all(stmt(db, `SELECT m.id, m.enquiry_id AS enquiryId, m.kind, m.enquiry_kind AS enquiryKind, ${bookingMailCancelled('m')} AS cancelled
+    FROM booking_mail m WHERE m.sent_at IS NULL AND (m.lease_until IS NULL OR m.lease_until < ?1)
+      AND (m.created_at < ?2 OR ${bookingMailCancelled('m')}) ORDER BY m.created_at, m.id LIMIT ?3`,
+  at, new Date(Date.parse(at) - BOOKING_MAIL_DAYS * 86400000).toISOString(), limit));
+  if (!rows.length) return { closed: 0, late: 0 };
+  const late = rows.filter((row) => !row.cancelled).length;
+  await batch(db, rows.flatMap((row) => [
+    stmt(db, 'DELETE FROM booking_mail WHERE id = ? AND sent_at IS NULL', row.id),
+    systemActivity(db, ACTIVITY_MAILER, 'Booking email closed unsent', row.enquiryId, null, at, { kind: row.kind, enquiry: row.enquiryKind,
+      reason: row.cancelled ? 'Not sent: not needed, the call was cancelled.' : 'Not sent: too late. A booking email goes within ' + BOOKING_MAIL_DAYS + ' days or not at all.' }),
+  ]));
+  if (late) {
+    await serviceMailProblem(env, BOOKING_MAIL_LATE, late + ' booking email' + (late === 1 ? '' : 's') + ' (a booking confirmation, a session request or an'
+      + ' enquiry receipt) passed the time to send and will not be sent. The enquiries are still in Operations: answer those people by hand.'
+      + ' This usually means the booking mailbox script stopped: check it (docs/booking-mail.gs) and Operations > Today > Alerts, then close this task.');
+  }
+  return { closed: rows.length, late };
 }
 
 // Every fix sentence the public CV check can show: dist/cv-score.js, plus the one preview.js shows when nothing is

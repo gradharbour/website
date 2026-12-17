@@ -376,9 +376,13 @@ function weeklyReportPage(summary, name) {
 // Founder view across customers: who is behind and what needs doing today.
 // team: emails of owners and teammates. Their own accounts (made at a Google sign-in) are marked team, so the Customers
 // dashboard can leave them out of its counts.
+// "This week" is customerWeek: from Monday 00:00 Irish time, the same week Today's "Applications sent" counts (QA 17 Dec
+// H15: Today counted the last 7 days and Customers counted from Monday, so the two showed different numbers).
+// onPlan: a paying customer, not a teammate, with a live service (the Customers tab's "Paying customers"). Only they can
+// be behind plan, so "Behind plan N of M" counts them alone (QA 17 Dec H15: new accounts with no service were counted).
 async function founderProgress(db, team = new Set()) {
   const today = todayInDublin();
-  const weekStart = new Date(Date.parse(today + 'T00:00:00Z') - ((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7) * 86400000).toISOString();
+  const week = customerWeek(today);
   const customers = await all(stmt(db, `SELECT c.id, c.email, c.created_at AS joinedAt, p.name, s.weekly_goal AS weeklyGoal, s.permission_type AS permissionType, s.permission_end AS permissionEnd,
       ap.mode AS serviceMode, l.linkedin_url AS linkedinSaved, l.updated_at AS linkedinSavedAt, json_extract(ap.profile_json, '$.linkedin') AS linkedinGiven,
       (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id) AS appliedTotal,
@@ -388,14 +392,14 @@ async function founderProgress(db, team = new Set()) {
         UNION ALL SELECT MAX(u.received_at) FROM application_updates u WHERE u.candidate_id = c.id)) AS lastUpdate,
       (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = c.id AND m.decision = 'pending' AND m.closed_at IS NULL) AS pendingReview,
       (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id AND a.created_at >= ?1)
-        + (SELECT COUNT(*) FROM delegated_work d WHERE d.candidate_id = c.id AND d.state = 'emailed' AND d.delivery_day >= substr(?1, 1, 10)) AS appliedThisWeek,
+        + (SELECT COUNT(*) FROM delegated_work d WHERE d.candidate_id = c.id AND d.state = 'emailed' AND d.delivery_day >= ?3) AS appliedThisWeek,
       (SELECT ROUND(AVG(v.ats_score)) FROM application_cv_versions v WHERE v.candidate_id = c.id AND ${cvAtsKind('v')} = 'ats-hound') AS atsAverage,
       (SELECT ROUND(AVG(v.ats_score)) FROM application_cv_versions v WHERE v.candidate_id = c.id AND ${cvAtsKind('v')} = 'requirements') AS matchAverage,
       (SELECT COUNT(*) FROM service_deliverables x WHERE x.candidate_id = c.id AND x.status = 'in_progress') AS deliverablesOpen,
       (SELECT MIN(starts_at) FROM intro_calls i WHERE i.candidate_id = c.id AND i.status = 'booked' AND i.starts_at >= ?2) AS nextSession
     FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN candidate_search_preferences s ON s.candidate_id = c.id
     LEFT JOIN application_permissions ap ON ap.candidate_id = c.id LEFT JOIN candidate_links l ON l.candidate_id = c.id
-    ORDER BY c.created_at DESC LIMIT 200`, weekStart, now()));
+    ORDER BY c.created_at DESC LIMIT 200`, week.start, now(), week.startDay));
   const access = await liveAccessByCustomer(db, today);
   const autopilot = await autopilotStatesFor(db, customers.map((row) => ({ id: row.id, services: access.get(row.id) || [] })));
   const rows = customers.map(({ linkedinSaved, linkedinSavedAt, linkedinGiven, ...row }) => {
@@ -406,7 +410,8 @@ async function founderProgress(db, team = new Set()) {
     if (row.weeklyGoal && row.appliedThisWeek < row.weeklyGoal) behind.push('Below weekly goal (' + row.appliedThisWeek + ' of ' + row.weeklyGoal + ')');
     if (row.pendingReview) behind.push(row.pendingReview + ' job' + (row.pendingReview === 1 ? '' : 's') + ' waiting for the customer');
     if (daysLeft !== null && daysLeft <= 60) behind.push('Permission ends in ' + daysLeft + ' days (self-declared)');
-    return { ...row, daysLeft, behind, team: team.has(row.email), autopilotState: autopilot.get(row.id) };
+    const isTeam = team.has(row.email);
+    return { ...row, daysLeft, behind, team: isTeam, onPlan: !isTeam && row.services.length > 0, autopilotState: autopilot.get(row.id) };
   });
   const dayStart = dublinToUtc(today, 0, 0).toISOString();
   const dayEnd = dublinToUtc(today, 23, 59).toISOString();
@@ -426,7 +431,8 @@ async function founderProgress(db, team = new Set()) {
       + (item.daysLeft === 0 ? ' ends today' : ' ends in ' + item.daysLeft + ' day' + (item.daysLeft === 1 ? '' : 's')))),
     ...(leads.total ? ['Contact ' + leads.total + ' new fit check lead' + (leads.total === 1 ? '' : 's')] : []),
   ];
-  return json({ today, customers: rows, behind: rows.filter((row) => !row.team && row.behind.length).length, actions });
+  const onPlan = rows.filter((row) => row.onPlan);
+  return json({ today, weekStart: week.startDay, customers: rows, onPlan: onPlan.length, behind: onPlan.filter((row) => row.behind.length).length, actions });
 }
 
 // Founder command centre: totals, the application pipeline across customers, this week's bookings and the weekly mail run.
@@ -438,12 +444,14 @@ async function founderOverview(db) {
   const sinceDay = (days) => new Date(day - days * 86400000).toISOString().slice(0, 10);
   const since = (days) => dublinToUtc(sinceDay(days), 0, 0).toISOString();
   const weekEnd = new Date(day + 8 * 86400000).toISOString();
+  // "This week" is customerWeek, from Monday 00:00 Irish time, as the Customers tab counts it (founderProgress).
+  const week = customerWeek(today);
   const [applied, outcomes, replies, customers, leads, calls, pipeline, bookings, weekly] = await Promise.all([
     stmt(db, `SELECT
         (SELECT COUNT(*) FROM applications WHERE created_at >= ?1) + (SELECT COUNT(*) FROM delegated_work WHERE state = 'emailed' AND delivery_day >= ?4) AS today,
         (SELECT COUNT(*) FROM applications WHERE created_at >= ?2) + (SELECT COUNT(*) FROM delegated_work WHERE state = 'emailed' AND delivery_day >= ?5) AS week,
         (SELECT COUNT(*) FROM applications WHERE created_at >= ?3) + (SELECT COUNT(*) FROM delegated_work WHERE state = 'emailed' AND delivery_day >= ?6) AS month`,
-      since(0), since(6), since(29), sinceDay(0), sinceDay(6), sinceDay(29)).first(),
+      since(0), week.start, since(29), sinceDay(0), week.startDay, sinceDay(29)).first(),
     stmt(db, `SELECT SUM(CASE WHEN first_interview_at >= ?1 THEN 1 ELSE 0 END) AS interviews,
         SUM(CASE WHEN first_offer_at >= ?1 THEN 1 ELSE 0 END) AS offers FROM applications`, since(29)).first(),
     stmt(db, "SELECT COUNT(DISTINCT work_id) AS total FROM job_mail_events WHERE category = 'recruiter-reply' AND received_at >= ?", since(29)).first(),
@@ -471,6 +479,7 @@ async function founderOverview(db) {
   const month = applied?.month || 0;
   return json({
     today,
+    weekStart: week.startDay,
     totals: {
       activeCustomers: customers?.total || 0,
       applicationsToday: applied?.today || 0,

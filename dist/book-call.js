@@ -91,6 +91,7 @@
     if (!response.ok) throw new Error('We could not load open times. Please try again or send a written request instead.');
     const data = await response.json();
     applyInfo(data);
+    if (data.paused) throw new Error('Online booking is paused for now. Please send a written request instead and we will find a time.');
     if (!useDays(data.days)) throw new Error('There are no open times in the next two weeks. Please send a written request instead.');
   }
 

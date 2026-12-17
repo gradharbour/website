@@ -4,7 +4,7 @@
 // priority, status, checklist and the person it is about, and holds the comments.
 // Owners and admins manage every task and project. Bookings teammates see and update their own tasks. Only an owner
 // deletes. The server checks all of this on every request.
-import { api, button, byId } from '/portal-shared.js';
+import { api, button, byId, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, openPerson, draggable, dropTarget } from '/staff-crm-kit.js';
 
@@ -473,6 +473,8 @@ function taskForm(data, task, comments, prefill = {}) {
       loadTasks();
     } catch (error) {
       say(feedback, error.message, true);
+      save.disabled = false;
+      refocus(save, feedback, true);
     } finally {
       save.disabled = false;
     }

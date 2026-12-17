@@ -91,6 +91,45 @@ lead('lead-new', at);
 lead('lead-spam', at, 'spam-enquiry');
 lead('lead-old', new Date(Date.now() - 8 * 86400000).toISOString());
 assert.equal((await call('/api/staff/overview', { headers: owner })).totals.newLeads, 1);
+
+// QA 17 Dec H15: Today and Customers count "this week" over one window, from Monday 00:00 Irish time (customerWeek).
+// Today used the last 7 days, so an application sent last Sunday counted on Today and not on Customers.
+{
+  const { weekStart } = await call('/api/staff/progress', { headers: owner });
+  assert.equal(new Date(weekStart + 'T00:00:00Z').getUTCDay(), 1, 'the week starts on a Monday');
+  const edge = (id, createdAt) => {
+    insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
+      VALUES (?, 'bob', 'Synthetic Co', 'Edge Role', 'Dublin', 'https://example.com/job', '', 'approved', ?, ?)`, 'm-' + id, createdAt, createdAt);
+    insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES (?, ?, 'submitted', '', '', ?, ?)`, id, 'm-' + id, createdAt, createdAt);
+  };
+  const monday = Date.parse(weekStart + 'T00:00:00Z');
+  edge('a-before-monday', new Date(monday - 2 * 3600000).toISOString()); // Sunday night: last week
+  edge('a-monday', new Date(monday + 2 * 3600000).toISOString()); // Monday morning: this week
+  const [week, progress] = [await call('/api/staff/overview', { headers: owner }), await call('/api/staff/progress', { headers: owner })];
+  assert.equal(week.weekStart, weekStart);
+  const sum = progress.customers.filter((row) => !row.team).reduce((total, row) => total + row.appliedThisWeek, 0);
+  assert.equal(week.totals.applicationsWeek, sum, 'Today and Customers show the same "this week"');
+  assert.equal(progress.customers.find((row) => row.id === 'bob').appliedThisWeek, 2, "bob's Monday application counts, last Sunday's does not");
+  sql.exec("DELETE FROM applications WHERE id IN ('a-before-monday', 'a-monday'); DELETE FROM matches WHERE id IN ('m-a-before-monday', 'm-a-monday')");
+}
+
+// QA 17 Dec H15: "Behind plan N of M" counts paying customers only. Alice pays; Bob has an account and no service. Both
+// have a role waiting, but only Alice is behind plan, out of one paying customer.
+{
+  const day = new Date().toISOString().slice(0, 10);
+  insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+    VALUES ('svc-alice', 'alice', 'applications', ?, '2099-12-31', 'owner@example.com', ?, 'owner@example.com', ?)`, day, at, at);
+  for (const who of ['alice', 'bob']) insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at)
+    VALUES (?, ?, 'Synthetic Co', 'Waiting Role', 'Dublin', 'https://example.com/job', '', 'pending', ?)`, 'm-wait-' + who, who, at);
+  const progress = await call('/api/staff/progress', { headers: owner });
+  assert.deepEqual(progress.customers.filter((row) => row.onPlan).map((row) => row.id), ['alice']);
+  assert.ok(progress.customers.find((row) => row.id === 'bob').behind.length, 'bob has a role waiting');
+  assert.deepEqual([progress.behind, progress.onPlan], [1, 1], 'Behind plan 1 of 1');
+  sql.exec("DELETE FROM matches WHERE id IN ('m-wait-alice', 'm-wait-bob'); DELETE FROM customer_services WHERE id = 'svc-alice'");
+  const script = await readFile(new URL('../dist/staff-command.js', import.meta.url), 'utf8');
+  assert.match(script, /progress\.behind \+ ' of ' \+ progress\.onPlan/, 'Today shows behind of paying customers');
+  assert.doesNotMatch(script, /'7 days'\)/, 'Today says "this week", not "7 days"');
+}
 // The customer routes still only show the signed-in customer's own applications.
 assert.deepEqual((await call('/api/progress', { headers: bob })).applications.map((item) => item.id), ['m-b']);
 

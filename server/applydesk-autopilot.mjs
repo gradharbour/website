@@ -1533,6 +1533,14 @@ async function applydeskWeeklyDigests(env, at = now(), { limit = 2 } = {}) {
       AND NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = a.candidate_id AND ap.mode = 'active')
     ORDER BY a.candidate_id LIMIT ?2`, clock.date, limit));
   let sent = 0;
+  // After APPLYDESK_TRIES failed sends the week is closed for that customer, and the owner gets the task the other customer
+  // emails use (serviceMailProblem; QA 17 Dec 2026, H13), so a lost weekly email is never only a log line.
+  const giveUp = async (row, reason) => {
+    await applydeskStampState(db, 'applydesk-weekly:' + row.candidateId, clock.date, at);
+    await serviceMailProblem(env, SERVICE_MAIL_FAILING, 'The Apply Desk weekly email to a customer (customer ID ' + row.candidateId + ') for ' + clock.date
+      + ' was not sent after ' + APPLYDESK_TRIES + ' tries and will not be tried again this week. The last answer was: ' + reason
+      + '. Check the sender (Operations > Settings) and Operations > Today > Alerts, then close this task.');
+  };
   for (const row of rows) {
     try {
       const f = await applydeskWeeklyFigures(db, row.candidateId, at);
@@ -1544,13 +1552,15 @@ async function applydeskWeeklyDigests(env, at = now(), { limit = 2 } = {}) {
         + 'Many employers take weeks to answer, so the numbers can change.\n\n'
         + 'See your roles in your dashboard: ' + automationOrigin(env) + '/dashboard\nYou can stop any role that has not been applied for yet with "Not for me" there.' + customerSignOff();
       if (!await applydeskCustomerMail(env, 'applydesk-weekly:' + row.candidateId + ':' + clock.date, row.email, 'Your GradHarbour week', text)) {
-        if (await applydeskTried(db, 'applydesk-weekly-try:' + row.candidateId + ':' + clock.date, at)) await applydeskStampState(db, 'applydesk-weekly:' + row.candidateId, clock.date, at);
+        if (await applydeskTried(db, 'applydesk-weekly-try:' + row.candidateId + ':' + clock.date, at)) await giveUp(row, 'the sender refused it');
         continue;
       }
       await applydeskStampState(db, 'applydesk-weekly:' + row.candidateId, clock.date, at);
       sent += 1;
     } catch (error) { console.error('Apply Desk weekly email failed:', error?.name || 'Error');
-      if (await applydeskTried(db, 'applydesk-weekly-try:' + row.candidateId + ':' + clock.date, at).catch(() => false)) await applydeskStampState(db, 'applydesk-weekly:' + row.candidateId, clock.date, at).catch(() => {});
+      if (await applydeskTried(db, 'applydesk-weekly-try:' + row.candidateId + ':' + clock.date, at).catch(() => false)) {
+        await giveUp(row, String(error?.name || 'Error').slice(0, 60)).catch(() => {});
+      }
     }
   }
   return sent;

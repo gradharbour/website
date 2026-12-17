@@ -59,10 +59,24 @@ export async function run(form, feedback, operation) {
   submit.disabled = true;
   form.setAttribute('aria-busy', 'true');
   feedback.hidden = true;
-  try { await operation(); } catch (error) { tell(feedback, error.message, true); } finally {
+  let failed = false;
+  try { await operation(); } catch (error) { failed = true; tell(feedback, error.message, true); } finally {
     submit.disabled = false;
     form.removeAttribute('aria-busy');
+    refocus(submit, feedback, failed);
   }
+}
+
+// A button disabled while it saves drops the keyboard focus to the page body (QA 17 Dec H14). Call this once the button
+// is enabled again: after a failure the message takes the focus, so it is read out and the keyboard stays in place;
+// otherwise the button gets it back. Focus the person moved elsewhere in the meantime is left alone.
+export function refocus(button, feedback, failed) {
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== button) return;
+  if (failed && feedback?.isConnected && !feedback.hidden) {
+    if (!feedback.hasAttribute('tabindex')) feedback.tabIndex = -1;
+    feedback.focus();
+  } else if (button?.isConnected && !button.disabled) button.focus();
 }
 
 export function showList(container, rows, empty) {

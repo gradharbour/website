@@ -288,6 +288,13 @@ async function opsHourly(env, scheduledTime) {
     await opsJob(env, 'retention', () => retentionRun(env, at));
     await opsJob(env, 'deletion-reminders', () => deletionReminders(env, at));
   }
+  // A Monday weekly run that could not queue every customer, or failed, is carried on here each hour until it is done
+  // (QA 17 Dec 2026, H10; customer-links.mjs).
+  try {
+    if (await customerWeeklyDue(env, at)) await opsJob(env, 'weekly', () => customerScheduled(env), { detail: false, label: 'Weekly run' });
+  } catch (error) {
+    console.error('Weekly run check failed:', JSON.stringify({ error: String(error?.name || 'Error').slice(0, 60) }));
+  }
   try {
     await opsSelfCheck(env, at);
   } catch (error) {
@@ -306,9 +313,18 @@ async function opsHealthRoute(request, env) {
   if (!['GET', 'HEAD'].includes(request.method)) fail(405, 'Use GET to check health.');
   let database = 'ok';
   let selfCheck = 'pending';
+  const lateBefore = Date.now() - OPS_SELF_CHECK_LATE_HOURS * 3600000;
   try {
     const last = await stmt(env.DB, "SELECT MAX(started_at) AS at FROM ops_runs WHERE job = 'self-check'").first();
-    if (last?.at) selfCheck = Date.parse(last.at) >= Date.now() - OPS_SELF_CHECK_LATE_HOURS * 3600000 ? 'ok' : 'late';
+    if (last?.at) selfCheck = Date.parse(last.at) >= lateBefore ? 'ok' : 'late';
+    else {
+      // QA 17 Dec 2026 (H11): no self-check has ever run. That is "pending" only for the first hours after the monitor first
+      // saw the site (a new deploy or database); after that the hourly cron never ran, so it is "late" and 503. The first
+      // answer notes the time once (one small write, only while no self-check has run).
+      const first = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('ops-health-first-seen', ?1, ?1)
+        ON CONFLICT(key) DO UPDATE SET updated_at = automation_state.updated_at RETURNING value`, now()).first();
+      if (first?.value && Date.parse(first.value) < lateBefore) selfCheck = 'late';
+    }
   } catch {
     database = 'down';
     selfCheck = 'unknown';

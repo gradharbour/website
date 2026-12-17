@@ -58,10 +58,31 @@ for (const file of (await readdir(output, { withFileTypes: true })).sort((a, b) 
   files.push({ name: file.name, type, bytes, binary, content });
 }
 const hashes = new Map();
-const rank = (entry) => entry.type === mime.get('.html') ? 2 : entry.type === mime.get('.css') ? 1 : 0;
+const isScript = (entry) => /\.m?js$/.test(entry.name);
+const rank = (entry) => entry.type === mime.get('.html') ? 3 : entry.type === mime.get('.css') ? 2 : isScript(entry) ? 1 : 0;
 const versioned = (prefix, name) => (hashes.has(name) ? `${prefix}${name}?v=${hashes.get(name)}` : prefix + name);
-for (const entry of [...files].sort((a, b) => rank(a) - rank(b))) {
-  if (entry.type === mime.get('.css')) {
+// Scripts name the scripts they import with the same ?v=<hash> address the pages use (QA 17 Dec H1): a browser runs a
+// module once per address, so a page's /staff.js?v=<hash> and an import of /staff.js ran the script twice. Imported
+// scripts are hashed before the scripts that import them; the imports form no loop, and the build stops if one ever does.
+const IMPORT = /(\bfrom\s*|\bimport\s*)(['"])\.?\/([A-Za-z0-9._-]+\.m?js)\2/g;
+const byName = new Map(files.map((entry) => [entry.name, entry]));
+const scriptOrder = [];
+const seen = new Map();
+const visit = (entry, path) => {
+  if (seen.get(entry.name) === 'done') return;
+  if (seen.get(entry.name) === 'open') throw new Error('Scripts import each other in a loop: ' + [...path, entry.name].join(' > '));
+  seen.set(entry.name, 'open');
+  for (const [, , , name] of entry.content.matchAll(IMPORT)) if (byName.has(name)) visit(byName.get(name), [...path, entry.name]);
+  seen.set(entry.name, 'done');
+  scriptOrder.push(entry);
+};
+for (const entry of files) if (isScript(entry)) visit(entry, []);
+const ordered = [...files].sort((a, b) => rank(a) - rank(b));
+ordered.splice(ordered.findIndex(isScript), scriptOrder.length, ...scriptOrder);
+for (const entry of ordered) {
+  if (isScript(entry)) {
+    entry.content = entry.content.replace(IMPORT, (all, before, quote, name) => (byName.has(name) ? before + quote + versioned('/', name) + quote : all));
+  } else if (entry.type === mime.get('.css')) {
     entry.content = entry.content.replace(/url\(("?)\/([A-Za-z0-9._-]+)\1\)/g, (all, quote, name) => `url(${quote}${versioned('/', name)}${quote})`);
   } else if (entry.type === mime.get('.html')) {
     entry.content = entry.content

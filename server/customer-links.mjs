@@ -196,7 +196,9 @@ function serviceMailReplyTo(env) {
   return cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) || COMPANY_EMAIL_DEFAULT;
 }
 
-async function serviceMailSend(env, { idempotencyKey, to, subject, body }) {
+// headers: extra email headers (List-Unsubscribe on marketing drafts, customer-mail.mjs). Only Resend is given them; with the
+// other senders the email goes without, and its body still has the unsubscribe link.
+async function serviceMailSend(env, { idempotencyKey, to, subject, body, headers = null }) {
   const sender = serviceMailSender(env);
   if (sender === 'gateway') {
     const receipt = await serviceGateway(env, 'email', { idempotencyKey, to, subject, body });
@@ -215,7 +217,8 @@ async function serviceMailSend(env, { idempotencyKey, to, subject, body }) {
     const response = await fetch(ACCOUNT_EMAIL_RESEND, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
       headers: { authorization: 'Bearer ' + serviceMailResendKey(env), 'content-type': 'application/json', 'user-agent': 'gradharbour-site',
         'idempotency-key': String(idempotencyKey).slice(0, 256) },
-      body: JSON.stringify({ from: 'GradHarbour <noreply@' + host + '>', to: [to], reply_to: serviceMailReplyTo(env), subject: String(subject).slice(0, 180), text: body }) });
+      body: JSON.stringify({ from: 'GradHarbour <noreply@' + host + '>', to: [to], reply_to: serviceMailReplyTo(env), subject: String(subject).slice(0, 180), text: body,
+        ...(headers ? { headers } : {}) }) });
     if (!response.ok) throw Object.assign(new Error('Resend answered ' + response.status), { code: 'resend ' + response.status });
     return;
   }
@@ -425,19 +428,34 @@ async function serviceMailExpire(env, at = now(), { limit = 20 } = {}) {
   return { closed: rows.length, late: late.length };
 }
 
-// The 5-minute automations tick (automations.mjs): close the customer emails that can no longer go, then send a few queued
-// ones (welcome, set-up reminder, reconnect, service emails and retries). Two queries when there is nothing to do.
+// The 5-minute automations tick (automations.mjs): close the customer and booking emails that can no longer go, then send a
+// few queued ones (welcome, set-up reminder, reconnect, service emails and retries). Three queries when there is nothing to do.
 async function customerMailTick(env, at = now(), { limit = 4 } = {}) {
   await serviceMailExpire(env, at);
+  await bookingMailExpire(env, at);
   return deliverWeekly(env, automationOrigin(env), null, { limit });
 }
 
-// Monday 08:00 UTC (wrangler.jsonc triggers): queue each active customer's weekly update and send what is queued.
+// Monday 08:00 UTC (wrangler.jsonc triggers): queue each active customer's weekly update and send what is queued. A run that
+// could not queue every customer (QA 17 Dec 2026, H10: one run takes JOB_WEEKLY_RUN) throws, so opsJob records the weekly run
+// as failed; the hourly ops run then carries on (customerWeeklyContinue) and records it as done once every customer has one.
+// What is queued and not sent here goes on the 5-minute tick.
 async function customerScheduled(env) {
   const origin = String(env.GRADHARBOUR_ACCOUNT_ORIGIN || 'https://gradharbour.com').replace(/\/$/, '');
-  await jobScheduleCustomerUpdates(env.DB, null, true);
+  const queued = await jobScheduleCustomerUpdates(env.DB, null, true);
   const result = await deliverWeekly(env, origin);
-  console.log('Weekly updates:', JSON.stringify(result));
+  console.log('Weekly updates:', JSON.stringify({ ...result, queued: queued?.queued ?? 0, more: Boolean(queued?.more) }));
+  if (queued?.more) throw Object.assign(new Error('Weekly updates not all queued'), { name: 'WeeklyNotFinished' });
+}
+
+// The hourly ops run (opsHourly) runs customerScheduled again on a Monday whose weekly run is not finished: the last 'weekly'
+// record of the day failed. Nothing is recorded when there is nothing to carry on.
+async function customerWeeklyDue(env, at) {
+  const today = jobDay();
+  if (new Date(today + 'T12:00:00Z').getUTCDay() !== 1) return false;
+  const last = await stmt(env.DB, "SELECT status FROM ops_runs WHERE job = 'weekly' AND started_at >= ? ORDER BY started_at DESC, rowid DESC LIMIT 1",
+    new Date(Date.parse(at) - 20 * 3600000).toISOString()).first();
+  return last?.status === 'failed';
 }
 
 // ---------- Routes ----------

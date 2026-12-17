@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile, unlink } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { createHmac } from 'node:crypto';
 import worker from '../dist/server/index.js';
 
 // Customer emails (company audit 16 Dec 2026, items 25 and 31-37). Queued customer emails go out through the same
@@ -237,14 +238,50 @@ const unsubscribe = funnel[0].body.match(/https:\/\/gradharbour\.example\/api\/u
 assert.ok(unsubscribe, 'a signed unsubscribe link');
 assert.equal(take().length, 0);
 
+// QA 17 Dec 2026 (H2): a second fit check from the same address does not start a second tip series.
+lead('lead-dup');
+sql.prepare("UPDATE funnel_leads SET email = 'Lead-Yes@Example.com' WHERE id = 'lead-dup'").run();
+await tick();
+assert.equal(drafts().filter((row) => row.lead_id).length, 1, 'one tip series per person');
+// A marketing email carries the List-Unsubscribe headers (RFC 8058 one-click), so mail apps show their own unsubscribe button.
+take();
+await call('/api/staff/mail-drafts/' + funnel[0].id, { method: 'POST', headers: owner, data: { action: 'send' } });
+const tip = take();
+assert.equal(tip.length, 1);
+assert.deepEqual(tip[0].headers, { 'List-Unsubscribe': '<' + unsubscribe + '>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' });
+assert.equal(take().length, 0);
+const nextTip = sql.prepare("INSERT INTO mail_drafts (id, source_key, kind, marketing, lead_id, to_email, subject, body, state, created_at) VALUES (?, ?, 'fit-nurture-2-week', 1, ?, ?, 'Tip', 'Tip text', 'draft', ?)");
+nextTip.run('draft-dup', 'fit-nurture-2-week:lead-dup', 'lead-dup', 'Lead-Yes@Example.com', iso(0));
+
 // ---------- 7. Unsubscribe: a wrong link changes nothing; the right one stops tips and offers ----------
 await call('/api/unsubscribe?lead=lead-yes&t=' + '0'.repeat(32), {}, 400);
 assert.equal(sql.prepare("SELECT marketing_opt_in AS n FROM funnel_leads WHERE id = 'lead-yes'").get().n, 1);
+// H9: opening the link (a person, or a mail scanner that opens every link) only shows a page with one button.
 const page = await call(unsubscribe.slice(origin.length));
-assert.match(page, /You are unsubscribed\./);
-assert.equal(sql.prepare("SELECT marketing_opt_in AS n FROM funnel_leads WHERE id = 'lead-yes'").get().n, 0);
-assert.equal(sql.prepare('SELECT state FROM mail_drafts WHERE id = ?').get(funnel[0].id).state, 'discarded');
+assert.match(page, /<form method="post" action="\/api\/unsubscribe\?lead=lead-yes&amp;t=[0-9a-f]{32}">/);
+assert.match(page, /<button type="submit">Unsubscribe<\/button>/);
+await call(unsubscribe.slice(origin.length), { method: 'HEAD' });
+assert.equal(sql.prepare("SELECT marketing_opt_in AS n FROM funnel_leads WHERE id = 'lead-yes'").get().n, 1, 'opening the link changes nothing');
+// Pressing the button (a form post from the page) unsubscribes the whole address: every fit check with that email.
+const done = await call(unsubscribe.slice(origin.length), { method: 'POST' });
+assert.match(done, /<h1>You are unsubscribed<\/h1>/);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM funnel_leads WHERE lower(email) = 'lead-yes@example.com' AND marketing_opt_in = 1").get().n, 0, 'every record of that address');
+assert.equal(sql.prepare("SELECT state FROM mail_drafts WHERE id = 'draft-dup'").get().state, 'discarded', 'and its waiting tips');
 assert.equal(activity('Unsubscribed from tips and offers'), 1);
+// A repeat (a second press, or the mail app's one-click post with no Origin) changes nothing and logs nothing more.
+const oneClick = await worker.fetch(new Request(unsubscribe, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'CF-Connecting-IP': '192.0.2.250' },
+  body: 'List-Unsubscribe=One-Click' }), env);
+assert.equal(oneClick.status, 200);
+assert.equal(activity('Unsubscribed from tips and offers'), 1);
+// The mail app's one-click post (no Origin, no page) unsubscribes a new address at once.
+lead('lead-click');
+sql.prepare("UPDATE funnel_leads SET email = 'click@example.com' WHERE id = 'lead-click'").run();
+const clickToken = createHmac('sha256', env.GRADHARBOUR_CONTACT_KEY).update('unsubscribe:lead-click').digest('hex').slice(0, 32);
+const oneClickNew = await worker.fetch(new Request(origin + '/api/unsubscribe?lead=lead-click&t=' + clickToken, { method: 'POST', body: 'List-Unsubscribe=One-Click',
+  headers: { 'content-type': 'application/x-www-form-urlencoded', 'CF-Connecting-IP': '192.0.2.251' } }), env);
+assert.equal(oneClickNew.status, 200);
+assert.equal(sql.prepare("SELECT marketing_opt_in AS n FROM funnel_leads WHERE id = 'lead-click'").get().n, 0);
+assert.equal(activity('Unsubscribed from tips and offers'), 2);
 
 // ---------- 8. Deleting an account removes its drafts ----------
 assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM mail_drafts WHERE candidate_id = 'aoife'").get().n > 0);

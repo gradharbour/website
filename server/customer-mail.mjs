@@ -20,7 +20,9 @@
 //   GET  /api/staff/mail-drafts                        -> { drafts, recent, funnel, senderReady }   (team: 'ops')
 //   POST /api/staff/mail-drafts/:id {action, subject?, body?}   action 'send' or 'discard'          (team: 'ops')
 //   PUT  /api/staff/mail-drafts/settings {funnel?, supportAi?}                                     (owners: 'settings')
-//   GET  /api/unsubscribe?lead=&t=      public: one fit check lead stops tips and offers (t is signed, crmSign)
+//   GET  /api/unsubscribe?lead=&t=      public: a page with one Unsubscribe button (t is signed, crmSign)
+//   POST /api/unsubscribe?lead=&t=      public: the button, or the mail app's one-click unsubscribe (RFC 8058): the
+//                                       lead's email address gets no more tips and offers
 
 const MAIL_DRAFT_DAYS = 2;
 const MAIL_DRAFT_KEEP_DAYS = 90;
@@ -124,7 +126,7 @@ async function mailFunnelDrafts(env, at, limit) {
   const add = async (template, sourceKey, row, extra = {}) => {
     const marketing = FUNNEL_EMAILS.find((item) => item.id === template)?.kind === 'marketing';
     const vars = { ...base, firstName: mailFirstName(row.name) || 'there', ...extra };
-    if (row.lead_id) vars.unsubscribeUrl = origin + '/api/unsubscribe?lead=' + encodeURIComponent(row.lead_id) + '&t=' + await crmSign(env, 'unsubscribe:' + row.lead_id);
+    if (row.lead_id) vars.unsubscribeUrl = await mailUnsubscribeUrl(env, row.lead_id);
     try {
       const email = renderFunnelEmail(template, vars);
       made.push(mailDraftInsert(db, at, { sourceKey, kind: template, marketing: marketing ? 1 : 0, leadId: row.lead_id || null, to: row.email,
@@ -133,13 +135,17 @@ async function mailFunnelDrafts(env, at, limit) {
       console.error('Funnel draft not made (' + template + '):', error?.message || 'Error');
     }
   };
-  // Fit check tips: the first one fits the person's main blocker. A booked call or a closed lead stops the series.
+  // Fit check tips: the first one fits the person's main blocker. A booked call or a closed lead stops the series. One series
+  // per person (QA 17 Dec 2026, H2): a later fit check from an address that already has one running gets no second series.
   const fitWindow = (hours) => [mailHoursAgo(at, hours + MAIL_DRAFT_DAYS * 24), mailHoursAgo(at, hours)];
   for (const template of ['fit-nurture-1', ...MAIL_FUNNEL_FIT]) {
     const hours = template === 'fit-nurture-1' ? 24 : FUNNEL_EMAILS.find((item) => item.id === template).delayHours;
     for (const row of await all(stmt(db, `SELECT l.id AS lead_id, l.name, l.email, l.blocker FROM funnel_leads l
       WHERE l.source = 'fit-check' AND l.marketing_opt_in = 1 AND l.status IN ('new', 'contacted') AND l.country = 'IE'
-        AND l.created_at >= ? AND l.created_at <= ? AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || l.id) ORDER BY l.created_at LIMIT ?`,
+        AND l.created_at >= ? AND l.created_at <= ? AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || l.id)
+        AND NOT EXISTS (SELECT 1 FROM funnel_leads o WHERE lower(o.email) = lower(l.email) AND o.id <> l.id AND o.source = 'fit-check'
+          AND o.marketing_opt_in = 1 AND o.status IN ('new', 'contacted') AND (o.created_at < l.created_at OR (o.created_at = l.created_at AND o.id < l.id)))
+      ORDER BY l.created_at LIMIT ?`,
     ...fitWindow(hours), template + ':', limit))) {
       await add(template === 'fit-nurture-1' ? 'fit-nurture-1-' + row.blocker.replace(/_/g, '-') : template, template + ':' + row.lead_id, row);
     }
@@ -214,8 +220,11 @@ async function mailDraftDecide(request, env, user, id) {
   const [claim] = await batch(db, [stmt(db, `UPDATE mail_drafts SET state = 'sending', subject = ?, body = ?, decided_by = ?, decided_at = ?
     WHERE id = ? AND state IN ('draft', 'failed')`, subject, body, user.email, at, id)]);
   if (!claim.meta?.changes) fail(409, 'This draft was already sent or discarded. Reload the list.');
+  // A marketing email carries List-Unsubscribe and List-Unsubscribe-Post (RFC 8058), so mail apps show their own one-click
+  // unsubscribe; it posts to the same signed link (mailUnsubscribe).
+  const headers = row.marketing === 1 && row.lead_id ? await mailUnsubscribeHeaders(env, row.lead_id) : null;
   try {
-    await serviceMailSend(env, { idempotencyKey: 'draft-' + id, to: row.to_email, subject, body });
+    await serviceMailSend(env, { idempotencyKey: 'draft-' + id, to: row.to_email, subject, body, headers });
   } catch (error) {
     const reason = String(error?.code || error?.name || 'Error').slice(0, 60);
     await batch(db, [stmt(db, "UPDATE mail_drafts SET state = 'failed', last_error = ? WHERE id = ?", reason, id),
@@ -257,20 +266,46 @@ async function mailDraftsRoute(request, env, url, user) {
   return mailDraftDecide(request, env, user, decodePath(one[1]));
 }
 
-// The unsubscribe link of a marketing email: no log-in, the signed link is the key. It stops tips and offers for that
-// fit check lead and discards their waiting marketing drafts. Emails about a booking or an account still come.
+// The signed unsubscribe link of a lead's marketing emails, and the headers that point mail apps at it.
+async function mailUnsubscribeUrl(env, lead) {
+  return automationOrigin(env) + '/api/unsubscribe?lead=' + encodeURIComponent(lead) + '&t=' + await crmSign(env, 'unsubscribe:' + lead);
+}
+async function mailUnsubscribeHeaders(env, lead) {
+  return { 'List-Unsubscribe': '<' + await mailUnsubscribeUrl(env, lead) + '>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' };
+}
+
+// The unsubscribe link of a marketing email: no log-in, the signed link is the key. QA 17 Dec 2026 (H9): opening the link
+// (GET or HEAD) only shows a page with one button, because mail scanners open every link in an email. The button posts to
+// the same link, and so does a mail app's one-click unsubscribe (RFC 8058, no Origin). The post stops tips and offers for
+// the lead's email address, every fit check made with it (H2), and discards their waiting marketing drafts. A repeat
+// changes nothing and logs nothing more. Emails about a booking or an account still come.
 async function mailUnsubscribe(request, env, url) {
-  if (request.method !== 'GET' && request.method !== 'POST') fail(405, 'Use GET or POST.');
+  if (!['GET', 'HEAD', 'POST'].includes(request.method)) fail(405, 'Use GET or POST.');
   const lead = String(url.searchParams.get('lead') || '').slice(0, 80);
   const token = String(url.searchParams.get('t') || '');
   const expected = lead ? await crmSign(env, 'unsubscribe:' + lead) : null;
-  const page = (status, text) => new Response(text + '\n', { status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
-  if (!expected || token !== expected) return page(400, 'This unsubscribe link is not valid. Reply to any GradHarbour email and we will take you off the list.');
+  const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' };
+  const page = (status, title, ...lines) => new Response(request.method === 'HEAD' ? null : '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>' + title + ' | GradHarbour</title>'
+    + '<style>body{font:17px/1.5 system-ui,sans-serif;max-width:34rem;margin:12vh auto;padding:0 1.25rem;color:#1c1c1e}'
+    + 'button{font:inherit;padding:.6rem 1.2rem;border:0;border-radius:10px;background:#0a66c2;color:#fff;cursor:pointer}</style></head><body>'
+    + '<h1>' + title + '</h1>' + lines.join('') + '</body></html>\n', { status, headers });
+  if (!expected || token !== expected) {
+    return page(400, 'Link not valid', '<p>This unsubscribe link is not valid. Reply to any GradHarbour email and we will take you off the list.</p>');
+  }
+  if (request.method !== 'POST') {
+    const action = '/api/unsubscribe?lead=' + encodeURIComponent(lead) + '&amp;t=' + token;
+    return page(200, 'Unsubscribe from tips and offers', '<p>Press the button to stop GradHarbour tips and offers to your email address.'
+      + ' Emails about a booking or an account you have with us still come.</p>',
+    '<form method="post" action="' + action + '"><button type="submit">Unsubscribe</button></form>');
+  }
   const at = now();
+  const email = `(SELECT lower(email) FROM funnel_leads WHERE id = ?)`;
   await batch(env.DB, [
-    stmt(env.DB, 'UPDATE funnel_leads SET marketing_opt_in = 0, updated_at = ? WHERE id = ?', at, lead),
-    stmt(env.DB, "UPDATE mail_drafts SET state = 'discarded', decided_by = 'unsubscribe link', decided_at = ? WHERE lead_id = ? AND marketing = 1 AND state IN ('draft', 'failed')", at, lead),
+    stmt(env.DB, `UPDATE funnel_leads SET marketing_opt_in = 0, updated_at = ? WHERE marketing_opt_in = 1 AND lower(email) = ${email}`, at, lead),
     systemActivity(env.DB, ACTIVITY_MAILER, 'Unsubscribed from tips and offers', lead, null, at),
+    stmt(env.DB, `UPDATE mail_drafts SET state = 'discarded', decided_by = 'unsubscribe link', decided_at = ? WHERE marketing = 1 AND state IN ('draft', 'failed')
+      AND (lead_id = ? OR lower(to_email) = ${email})`, at, lead, lead),
   ]);
-  return page(200, 'You are unsubscribed. GradHarbour will send you no more tips or offers. Emails about a booking or an account you have with us still come.');
+  return page(200, 'You are unsubscribed', '<p>GradHarbour will send you no more tips or offers. Emails about a booking or an account you have with us still come.</p>');
 }

@@ -343,12 +343,23 @@ async function founderDaily(env, at = now()) {
   // No owner email or no sender: the self-check already shows "Alerts can not be emailed".
   if (!ownerEmails(env).length || (!opsResendKey(env) && !crmBridgeOn(env))) return { status: 'skipped', detail: { refunds, digest: 'no sender' } };
   const day = founderDay(at);
-  const digest = await founderSend(env, 'day', day, founderDigestMail(env, await founderDigestData(env, at)), at);
-  let weekly = null;
-  if (founderHourOf.formatToParts(new Date(at)).find((part) => part.type === 'weekday')?.value === 'Mon') {
-    weekly = await founderSend(env, 'week', day, founderWeekMail(env, await founderWeekData(env, at)), at);
-  }
+  // QA 17 Dec 2026 (H12): on a Monday a weekly report that was not sent fails the run too, so it is an alert and the next
+  // hour tries again (founderHourly). Each email sent is noted for the day ('founder-sent:<kind>:<day>'), so a retry sends
+  // only the one that did not go (a changed digest under the same Resend key would be refused).
+  const sentKey = (kind) => 'founder-sent:' + kind + ':' + day;
+  const before = new Map((await all(stmt(env.DB, 'SELECT key, value FROM automation_state WHERE key IN (?, ?)', sentKey('day'), sentKey('week'))))
+    .map((row) => [row.key, row.value]));
+  const send = async (kind, mail) => {
+    if (before.has(sentKey(kind))) return before.get(sentKey(kind));
+    const sender = await founderSend(env, kind, day, await mail(), at);
+    if (sender) await run(stmt(env.DB, 'INSERT OR IGNORE INTO automation_state (key, value, updated_at) VALUES (?, ?, ?)', sentKey(kind), sender, at));
+    return sender;
+  };
+  const digest = await send('day', async () => founderDigestMail(env, await founderDigestData(env, at)));
+  const monday = founderHourOf.formatToParts(new Date(at)).find((part) => part.type === 'weekday')?.value === 'Mon';
+  const weekly = monday ? await send('week', async () => founderWeekMail(env, await founderWeekData(env, at))) : null;
   if (!digest) throw new Error('Founder digest not sent');
+  if (monday && !weekly) throw new Error('Founder weekly report not sent');
   return { detail: { refunds, digest, weekly } };
 }
 
