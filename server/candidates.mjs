@@ -23,7 +23,8 @@ const APPLICATION_STATUSES = new Set(['submitted', 'interview', 'offer', 'reject
 
 const getProfile = (db, id) => stmt(db, `SELECT ${PROFILE_COLUMNS} FROM candidate_profiles WHERE candidate_id = ?`, id).first();
 const getMatch = (db, id) => stmt(db, `SELECT ${MATCH_COLUMNS} FROM matches WHERE id = ?`, id).first();
-const listMatches = (db, id) => all(stmt(db, `SELECT ${MATCH_COLUMNS},
+// roleReason: the one plain line saying why the role fits (job engine v2); the 1 to 5 score behind it is for the team only.
+const listMatches = (db, id) => all(stmt(db, `SELECT ${MATCH_COLUMNS}, role_reason AS roleReason,
   (SELECT filename FROM application_cv_versions v WHERE v.id = matches.review_cv_id) AS reviewCvFilename,
   EXISTS(SELECT 1 FROM applications a WHERE a.match_id = matches.id) AS applicationRecorded
   FROM matches WHERE candidate_id = ? ORDER BY (decision = 'pending') DESC, created_at DESC, id`, id));

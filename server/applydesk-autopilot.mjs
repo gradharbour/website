@@ -278,7 +278,7 @@ async function applydeskTaker(db, staffEmail, candidateId) {
 }
 
 const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(NULLIF(p.name, ''), c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
-    m.review_cv_id AS cvId, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy
+    m.review_cv_id AS cvId, m.role_score AS roleScore, m.role_reason AS roleReason, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = q.candidate_id
   LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
   WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`;
@@ -286,7 +286,8 @@ const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId,
 function queueItem(row) {
   const { stateAt, jobUrl, ...item } = row;
   if (applydeskIsBoard(item.route, jobUrl)) item.route = 'job-board';
-  const dropped = row.state === 'closed' && /^Dropped: duplicate\./.test(row.note || '') ? 'duplicate' : null;
+  const why = row.state === 'closed' ? /^Dropped: (duplicate|company cap|interview)\./.exec(row.note || '') : null;
+  const dropped = why ? { duplicate: 'duplicate', 'company cap': 'company-cap', interview: 'interview' }[why[1]] : null;
   return { ...item, dropped, postingOpen: Boolean(row.openCheckedAt && row.openCheckedAt > openCutoff()), waitedHours: Math.max(0, Math.round((Date.now() - Date.parse(stateAt)) / 360000) / 10) };
 }
 
@@ -575,6 +576,30 @@ async function applydeskDuplicateOf(db, candidateId, matchId, at = now()) {
     || (domain && applydeskBaseDomain(applydeskHostOf(other.url)) === domain)) && title && applydeskRoleKey(other.role) === title);
   return found ? { company: found.company, on: found.appliedOn } : null;
 }
+
+// ---------- Per-company cap and interview pause (job engine v2, spec section 3) ----------
+// A customer has at most APPLYDESK_COMPANY_CAP open roles at one employer (open: not closed or dropped, not declined, and no
+// rejected or withdrawn application), and none while they have an interview (or an offer) there. Same employer: the same name
+// once suffixes like Ltd and Ireland are ignored. { kind: 'cap' | 'interview', company } or null.
+const APPLYDESK_COMPANY_CAP = 2;
+async function applydeskCompanyHold(db, candidateId, matchId) {
+  const [match, others] = await Promise.all([
+    stmt(db, 'SELECT company FROM matches WHERE id = ? AND candidate_id = ?', matchId, candidateId).first(),
+    all(stmt(db, `SELECT m.company, m.decision, m.closed_at AS closedAt, a.status, q.state AS queueState FROM matches m
+      LEFT JOIN applications a ON a.match_id = m.id LEFT JOIN applydesk_queue q ON q.match_id = m.id
+      WHERE m.candidate_id = ?1 AND m.id <> ?2 ORDER BY m.created_at DESC LIMIT 1000`, candidateId, matchId)),
+  ]);
+  const key = applydeskCompanyKey(match?.company);
+  if (key.length < 3) return null;
+  const same = others.filter((other) => applydeskCompanyKey(other.company) === key);
+  if (same.some((other) => other.status === 'interview' || other.status === 'offer')) return { kind: 'interview', company: match.company };
+  const open = same.filter((other) => !other.closedAt && other.queueState !== 'closed' && other.decision !== 'declined'
+    && !['rejected', 'withdrawn'].includes(other.status)).length;
+  return open >= APPLYDESK_COMPANY_CAP ? { kind: 'cap', company: match.company } : null;
+}
+const applydeskHoldNote = (hold) => (hold.kind === 'interview'
+  ? 'Dropped: interview. The customer has an interview with ' + hold.company + ', so new roles there wait.'
+  : 'Dropped: company cap. The customer already has ' + APPLYDESK_COMPANY_CAP + ' open roles at ' + hold.company + '.').slice(0, 500);
 
 // ---------- Notifications when a person is needed (spec: "Notifications when a person is needed") ----------
 // The team's own actor for what the system does (the 72-hour move back, tasks it makes); exempt from the take rule like an agent.

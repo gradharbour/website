@@ -256,6 +256,8 @@ async function refreshMatches() {
       badge(match.decision, match.withdrawnAt ? 'Stopped by you' : labels[match.decision]));
     item.append(header);
     if (match.notes) item.append(node('p', match.notes, 'va-note'));
+    // Why this role fits, in one plain line from the team's check (the score behind it stays with the team).
+    if (match.roleReason) item.append(node('p', 'Why this role: ' + match.roleReason, 'va-meta va-reason'));
     const actions = node('div', null, 'portal-actions va-links');
     if (match.closedAt && !match.applicationRecorded) {
       // Nothing to decide: the job closed. The tailored CV stays available to the person.

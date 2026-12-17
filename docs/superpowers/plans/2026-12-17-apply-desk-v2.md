@@ -43,7 +43,7 @@ Python (`apply-desk/`):
 7. `push/sync`: the match record carries `score` (staff only) and `reason` (the customer reads it).
 
 Server:
-8. Migration `0043_role_scores.sql`: `matches.role_score` (1 to 5), `matches.role_reason` (up to 200 characters). Adds only.
+8. Migration `0044_role_scores.sql`: `matches.role_score` (1 to 5), `matches.role_reason` (up to 200 characters). Adds only.
 9. `agents.mjs`: store score and reason; `agentQueueRow` drops a role at an employer over the cap or with an interview (closed,
    reason in the note), like the duplicate drop. Staff progress shows the score; the customer's match list shows the reason only.
 10. `applydesk-intake.mjs`: `POST /api/staff/apply-queue/route-check` `{url}` -> `{route: portal|account|job-board|closed, why}`.

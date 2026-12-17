@@ -170,6 +170,13 @@ function agentFit(value) {
   return JSON.stringify({ score: value.score, verdict: verdict.trim(), flags: flags.map((flag) => flag.trim()) });
 }
 
+// A role's score from the run: a whole number from 1 to 5, or null when it sent none.
+function agentRoleScore(value) {
+  if (value === undefined || value === null) return null;
+  if (!Number.isInteger(value) || value < 1 || value > 5) fail(422, 'Send score as a whole number from 1 to 5.');
+  return value;
+}
+
 // The ATS Hound report for a tailored CV, sent as base64url JSON in X-ATS-Report. Its overall score must equal
 // X-ATS-Score. Only the listed fields are kept, each checked; the missing keywords are stored apart, as the engine's are.
 function agentAtsReport(header, score) {
@@ -227,20 +234,30 @@ const AGENT_NEEDS_PERSON = ['captcha', 'sign-in', 'account', 'code', 'unreadable
 async function agentQueueRow(db, agent, person, matchId, record, route, pendingOnly) {
   const at = now();
   const duplicate = await applydeskDuplicateOf(db, person.candidateId, matchId, at);
-  const note = duplicate ? ('Dropped: duplicate. Already applied to ' + duplicate.company + ' on ' + duplicate.on + '.').slice(0, 500) : null;
+  // Job engine v2: a role at an employer where the customer has an interview, or already has the cap of open roles, is dropped too.
+  const hold = duplicate ? null : await applydeskCompanyHold(db, person.candidateId, matchId);
+  const note = duplicate ? ('Dropped: duplicate. Already applied to ' + duplicate.company + ' on ' + duplicate.on + '.').slice(0, 500)
+    : hold ? applydeskHoldNote(hold) : null;
+  const dropped = Boolean(duplicate || hold);
   const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, route, note, state_at, updated_at)
     SELECT ?1, ?2, ?7, ?3, ?4, ?8, ?5, ?5 WHERE EXISTS (SELECT 1 FROM applydesk_autopilot WHERE candidate_id = ?2 AND running = 1)
       AND (?6 = 0 OR EXISTS (SELECT 1 FROM matches m WHERE m.id = ?1 AND m.decision = 'pending' AND m.closed_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)))
-    ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, matchId, person.candidateId, duplicate ? null : record.needsPerson ?? null, route || null, at, pendingOnly ? 1 : 0,
-  duplicate ? 'closed' : 'ready-to-decide', note)]);
-  if (duplicate && saved.results?.length) await run(trackActivity(db, 'agent', agent, 'Apply Desk dropped a role: duplicate', matchId, at, { candidateId: person.candidateId }));
+    ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, matchId, person.candidateId, dropped ? null : record.needsPerson ?? null, route || null, at, pendingOnly ? 1 : 0,
+  dropped ? 'closed' : 'ready-to-decide', note)]);
+  if (dropped && saved.results?.length) {
+    await run(trackActivity(db, 'agent', agent, 'Apply Desk dropped a role: ' + (duplicate ? 'duplicate' : hold.kind === 'interview' ? 'interview at this employer' : 'company cap'),
+      matchId, at, { candidateId: person.candidateId }));
+  }
 }
 
 async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   const fit = agentFit(record.fit);
   // Where the run found the job (Greenhouse, Workday, LinkedIn ...), for the results by source (audit item 56).
   const source = applydeskSourceName(record.source);
+  // Job engine v2: the role's score from 1 to 5 (the team only) and its one plain reason (the customer reads it).
+  const roleScore = agentRoleScore(record.score);
+  const roleReason = record.reason == null ? null : field(record.reason, 'Reason', 200) || null;
   if (record.needsPerson != null && !AGENT_NEEDS_PERSON.includes(record.needsPerson)) fail(422, 'Choose needsPerson: ' + AGENT_NEEDS_PERSON.join(', ') + '.');
   const asked = record.route == null ? '' : record.route === 'job-board' ? 'job-board' : httpsUrl(record.route, 'Route');
   // LinkedIn and Indeed roles are job-board roles, decided here from the job link (or the apply link); a client link cannot downgrade one.
@@ -261,6 +278,7 @@ async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   const { match } = await saved.json();
   if (fit) await run(stmt(db, 'UPDATE matches SET fit_json = ? WHERE id = ?', fit, match.id));
   if (source) await run(stmt(db, 'UPDATE matches SET source = ? WHERE id = ?', source, match.id));
+  if (roleScore || roleReason) await run(stmt(db, 'UPDATE matches SET role_score = ?, role_reason = ? WHERE id = ?', roleScore, roleReason, match.id));
   await agentQueueRow(db, agent, person, match.id, record, route, false);
   cache.get(person.candidateId).set(urlKey, match.id);
   return { state: 'created', id: match.id };
