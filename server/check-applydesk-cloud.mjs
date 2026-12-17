@@ -471,4 +471,14 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_cloud_sessions WHE
 assert.ok(!contexts.has(session('m70').provider_session_id), 'and wiped');
 delete env.APPLYDESK_BROWSER_MINUTES;
 
+// Audit 17 Dec 2026: a role that already has an application, or whose job was closed, never starts a cloud session,
+// even when its queue row still says Ready to apply, so nothing is sent to the employer twice.
+role('m-dbl-app', 'c-a', 'Twice Co', 'https://careers.twice.example/jobs/1');
+sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('a-dbl', 'm-dbl-app', 'submitted', '', '', ?, ?)").run(at, at);
+assert.equal(msg(await start('m-dbl-app', owner, 409)), 'This role already has an application recorded.');
+role('m-dbl-closed', 'c-a', 'Gone Co', 'https://careers.gone.example/jobs/1');
+sql.prepare("UPDATE matches SET closed_at = ? WHERE id = 'm-dbl-closed'").run(at);
+assert.equal(msg(await start('m-dbl-closed', owner, 409)), 'This job was closed.');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_cloud_sessions WHERE match_id IN ('m-dbl-app', 'm-dbl-closed')").get().n, 0);
+
 console.log('apply desk cloud checks passed');

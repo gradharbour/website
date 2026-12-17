@@ -1721,7 +1721,10 @@ assert.equal(queueRow(await syncRole('c-dup', 'Oldco', 'https://careers.oldco-du
 await put('/api/staff/candidates/c-t18/autopilot', { action: 'pause', version: 1 });
 sql.prepare("INSERT INTO agent_leases (candidate_id, stage, agent, acquired_at, expires_at) VALUES ('c-t18', 'find', 'desk-t18', ?, ?)").run(at, new Date(Date.now() + 3600000).toISOString());
 await put('/api/staff/candidates/c-t18/autopilot', { action: 'start', version: 2 });
-assert.equal(queueRow(await syncRole('c-t18', 'Acme Ireland', 'https://careers.acme-dup.example/jobs/77')).state, 'ready-to-decide', 'another customer\'s application is not this customer\'s duplicate');
+// c-t18 has open Acme / Analyst rows of its own (an open twin is a duplicate too), so this uses a title only c-dup applied for.
+sql.prepare("UPDATE matches SET role = 'Sales Development Representative' WHERE id = ?").run(prior.matchId);
+assert.equal(queueRow(await syncRole('c-t18', 'Acme Ireland', 'https://careers.acme-dup.example/jobs/77', 'Sales Development Representative')).state, 'ready-to-decide', 'another customer\'s application is not this customer\'s duplicate');
+sql.prepare('UPDATE matches SET role = ? WHERE id = ?').run(priorRole, prior.matchId);
 // The same URL is still deduped by the sync itself.
 const sameUrl = await agentCall('/api/agent/sync', { schema: 'gradharbour.applydesk.push.v2', records: [{ key: 'f'.repeat(32), kind: 'match', candidateId: 'c-dup', email: 'c-dup@example.com', company: 'Brand New Employer', role: 'Analyst', location: 'Dublin', url: 'https://careers.brandnew-dup.example/jobs/1' }] });
 assert.equal(sameUrl.results[0].state, 'duplicate');
@@ -2263,6 +2266,26 @@ delete env.GRADHARBOUR_RESEND_KEY;
   const closed = await linkRecord({ kind: 'close', url: 'https://example.com/' + closedByAgent, reason: 'Posting closed' });
   assert.equal(closed.results[0].state, 'updated', JSON.stringify(closed));
   assert.deepEqual([queueRow(closedByAgent).state, queueRow(closedByAgent).note], ['closed', 'Posting closed'], 'an agent close closes the row');
+  // The same job found on two sites (LinkedIn and Workday, "Twin Co Ltd" and "Twin Co") is one role: the second is dropped
+  // while the first is still open. Before, both were queued and both could be approved and applied (Rippling, &Open).
+  const dupState = (await call('/api/staff/candidates/c-dup/autopilot', { headers: admin })).autopilot;
+  if (!dupState.running) await put('/api/staff/candidates/c-dup/autopilot', { action: 'start', version: dupState.version });
+  const twinA = await syncRole('c-dup', 'Twin Co Ltd', 'https://www.linkedin.com/jobs/view/9001', 'Account Manager');
+  const twinB = await syncRole('c-dup', 'Twin Co', 'https://twinco.wd3.myworkdayjobs.com/en-US/careers/job/Dublin/Account-Manager_R1', 'Account Manager');
+  assert.equal(queueRow(twinA).state, 'ready-to-decide');
+  assert.equal(queueRow(twinB).state, 'closed', 'the twin of an open role is dropped');
+  assert.equal(queueRow(twinB).note, 'Dropped: duplicate. The same role at Twin Co Ltd is already in the queue.');
+  assert.equal(queueRow(await syncRole('c-dup', 'Twin Co', 'https://twinco.wd3.myworkdayjobs.com/en-US/careers/job/Dublin/Analyst_R2', 'Data Analyst')).state, 'ready-to-decide', 'another role at the same employer is not a twin');
+  // A twin of a role that was closed (or declined) is a new chance, not a duplicate.
+  sql.prepare("UPDATE applydesk_queue SET state = 'closed' WHERE match_id = ?").run(twinA);
+  assert.equal(queueRow(await syncRole('c-dup', 'Twin Co', 'https://careers.twinco.example/jobs/am', 'Account Manager')).state, 'ready-to-decide', 'a twin of a closed role is queued');
+  // A role with an application, or whose job was closed, cannot be taken even if its row still says Ready to apply.
+  const takenTwice = inState('ready-to-apply', { candidateId: 'c-dup' });
+  sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('app-twice', ?, 'submitted', '', '', ?, ?)").run(takenTwice, at, at);
+  assert.equal(msg(await take(takenTwice, admin, 409)), 'This role already has an application recorded.');
+  const takenClosed = inState('ready-to-apply', { candidateId: 'c-dup' });
+  sql.prepare('UPDATE matches SET closed_at = ? WHERE id = ?').run(at, takenClosed);
+  assert.equal(msg(await take(takenClosed, admin, 409)), 'This job was closed.');
   // A past application imported over the link moves its row out of Ready to decide too (it could never leave it).
   const pastRole = role('c-dup', { cv: false });
   const dublinToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date());

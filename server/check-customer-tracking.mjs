@@ -223,6 +223,24 @@ const finnMail = sent.filter((m) => m.to === 'finn@example.com').at(-1);
 assert.match(finnMail.text, /Confirmed applications: 11\./);
 for (let i = 0; i < 11; i++) assert.match(finnMail.text, new RegExp('Role ' + i + ' at Co ' + i + ' '), 'role ' + i + ' is listed');
 sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'finn'").run(); // out of the Monday run below
+// Audit 17 Dec 2026: two sends at the same moment (two presses of "Send weekly update now" and the 5-minute tick) send one
+// email. Each email is claimed before it is sent; only the claim's winner sends it.
+await call('/api/account', { method: 'POST', headers: person('gail') });
+permit('gail', 'active', {});
+const slowSent = [];
+const slowEnv = { ...mailEnv, MAIL: { async send(message) { await new Promise((resolve) => setTimeout(resolve, 150)); slowSent.push(message); return { messageId: 's' + slowSent.length }; } } };
+{
+  const waits = [];
+  await Promise.all([
+    call('/api/staff/candidates/gail/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, slowEnv),
+    call('/api/staff/candidates/gail/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, slowEnv),
+    worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, slowEnv, { waitUntil: (promise) => waits.push(promise) }),
+  ]);
+  await Promise.all(waits);
+}
+assert.equal(slowSent.filter((m) => m.to === 'gail@example.com' && m.subject === 'Your GradHarbour weekly update').length, 1, 'one weekly email for two presses and a tick at once');
+assert.ok(sql.prepare("SELECT sent_at FROM service_mail WHERE id = ?").get('weekly-gail-' + today + '-team').sent_at, 'and it is marked sent');
+sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'gail'").run(); // out of the Monday run below
 sql.prepare("DELETE FROM service_mail WHERE candidate_id = 'dan' AND kind = 'weekly'").run();
 console.log('Passed weekly email: queued without a sender, both sender settings needed, sent once a day from GradHarbour with scores and employer updates, failures retried, service off refused, roles.');
 
