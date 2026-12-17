@@ -39,11 +39,16 @@ Tools reused from it and from the `strong-resume` skill live in `applydesk/vendo
    - Never put permission, visa, stamp, nationality, date of birth or a photo on the CV (they go in form answers only).
    - `python tailor.py build <client> <job_id>` renders DOCX (+PDF with LibreOffice), runs the humanise check,
      `resume_audit.py` against the JD with `record.md` as the official record, and ATS Hound. Fix and rebuild until it
-     prints PASS (audit 85+, no red flags, keyword match `core.ATS_FLOOR`+ (60), every advert skill the record proves
-     is in the CV, the Word file reads back whole). Never raise the score with a fact, keyword or degree name
+     prints PASS (audit 85+, no red flags, keyword match `core.ATS_FLOOR`+ (60; target 85; a profile with
+     `min_ats: 85` needs 85), every advert skill the record proves is in the CV, the Word file reads back whole, and
+     the metadata gate `docmeta.check` finds no tool or AI name and no author but the client in the Word and PDF files).
+     The humanise check also flags "not X, but Y" reveal openers, lists of three in more than one line, stacked
+     ", -ing" clause tails, same-length sentences and the same bullet opener twice in a row; the word list is
+     `applydesk/vendor/ai_tells.txt`. Never raise the score with a fact, keyword or degree name
      that is not in `record.md`: build fails on JD skill terms the record does not prove, and on a degree name
-     (BSc, BEng, MSc, Level 8 ...) unless `record.md` has exactly that degree. The layout follows the job: graduate,
-     senior, tech or standard (`tailor.template_for`). Attach the .docx to forms; the PDF only where Word is refused. After 3 failing builds the role becomes `needs_human`: stop and tell the
+     (BSc, BEng, MSc, Level 8 ...) unless `record.md` has exactly that degree. The section order follows the job: graduate,
+     senior, tech or standard (`tailor.template_for`); the look (classic, modern, serif) is fixed per client
+     (`md2docx.layout_for`). Attach the .docx to forms; the PDF only where Word is refused. After 3 failing builds the role becomes `needs_human`: stop and tell the
      team member.
    - Cover letter only when the portal asks: write `jobs/<job_id>/cover.md` (220-300 words, true facts, client's
      voice, "I" is fine) and run `python tailor.py cover <client> <job_id>`. It refuses a letter with the wrong length,

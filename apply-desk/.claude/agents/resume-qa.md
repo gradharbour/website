@@ -26,7 +26,8 @@ tools: Read, Write, Edit, Glob, Grep, Bash
 4. Page count: `python applydesk/vendor/pagecount.py <docx>` (LibreOffice) must show 2 or fewer.
 5. Check every job title, employer and date against `record.md`.
 6. Strong-resume audit: `python applydesk/vendor/resume_audit.py <docx> --jd <advert>` gives 85+ and no red flags (title match, keyword coverage, X-Y-Z bullets with true numbers, no AI words, ATS-safe layout, truth check against `record.md`). Red flags, including claims or numbers `record.md` does not show, fail QA: fix or remove, never re-word to dodge the check.
-Pass = all six. Otherwise return a numbered fix list (line, change, which missing keyword is TRUE). Never add untrue keywords. Do not edit the `.md` yourself. A role gets at most 3 tries; after the third failure report `FAILED: ats` and the role is not built.
+7. File metadata: `tailor.py build` runs `docmeta.check` on the Word and PDF files (only the customer as author, no tool or AI name); any `metadata:` line is a fail.
+Pass = all seven. Otherwise return a numbered fix list (line, change, which missing keyword is TRUE). Never add untrue keywords. Do not edit the `.md` yourself. A role gets at most 3 tries; after the third failure report `FAILED: ats` and the role is not built.
 
 ## Output
 PASS with scores and paths, or FAIL with the fix list.

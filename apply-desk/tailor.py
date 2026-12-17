@@ -4,13 +4,16 @@
   python tailor.py build <client-id> <job_id>   # resume.md -> DOCX (+PDF) -> humanise check -> resume_audit + ATS Hound vs JD
   python tailor.py cover <client-id> <job_id>   # cover.md -> checks -> DOCX (+PDF), only when the portal asks for one
 
-Pass rule: resume_audit score 85+ with no red flags, keyword match (ATS Hound overall) at least core.ATS_FLOOR,
+Pass rule: resume_audit score 85+ with no red flags, keyword match (ATS Hound overall) at least core.ATS_FLOOR
+(core.ats_floor(profile): a profile with "min_ats: 85" needs 85; under core.ATS_TARGET is reported, not failed),
 every advert skill record.md proves is in the CV, the Word file reads back whole, humanise check clean, 2 pages or
 fewer. The keyword score is never bought with words record.md does not prove: every ATS Hound skill term the CV
 shares with the JD must be in record.md, and degree names (BSc, BEng, MSc, Level 8 ...) appear only when record.md
 has that exact degree. A cover letter is built only when it has 220-300 words, names the role and company and passes
 the fact guard; its checks are saved to cover_check.json for the team. Each build counts an attempt; a failing rebuild sends a tailored role back to shortlisted, and
-after 3 attempts the role becomes `needs_human`. status.csv ats_score is ATS Hound's overall for the exact file built;
+after 3 attempts the role becomes `needs_human`. Every file handed out (CV and cover letter, Word and PDF) passes the
+metadata gate (docmeta.check): the customer is the only author, and no tool or AI name is in the file. The PDF from
+LibreOffice is cleaned first (docmeta.clean_pdf). The CV layout (classic, modern, serif) is fixed per customer. status.csv ats_score is ATS Hound's overall for the exact file built;
 audit.json keeps it with the file's SHA-256, and push/sync.py uploads the PDF with that score.
 """
 import argparse
@@ -21,7 +24,7 @@ import shutil
 import sys
 
 from applydesk import core, factguard, prompt_data, select
-from applydesk.vendor import ats_hound, humanize_check, letter2docx, md2docx, resume_audit
+from applydesk.vendor import ats_hound, docmeta, humanize_check, letter2docx, md2docx, resume_audit
 from applydesk.vendor import pagecount
 
 PASS_SCORE = 85
@@ -141,6 +144,27 @@ def parse_problems(docx_path, profile, md_text):
     return out
 
 
+def house_problems(md_text):
+    """The house rules from method/resume_rules.md and the strong-resume skill: a summary of 40 words or fewer and Key
+    Skills in 3 groups. A section the CV leaves out is not checked here (resume_audit asks for a summary)."""
+    out, sections, current = [], {}, None
+    for ln in md_text.split("## Key Optimizations Summary")[0].splitlines():
+        if ln.startswith("## "):
+            current = ln[3:].strip().lower()
+            sections[current] = []
+        elif current is not None and ln.strip():
+            sections[current].append(ln.strip())
+    summary = next((v for k, v in sections.items() if k in ("summary", "profile", "professional summary")), None)
+    if summary:
+        words = len(" ".join(summary).split())
+        if words > 40:
+            out.append(f"the summary has {words} words: keep it to 40 or fewer")
+    skills = next((v for k, v in sections.items() if "skill" in k), None)
+    if skills is not None and len(skills) != 3:
+        out.append(f"Key Skills has {len(skills)} lines: write 3 groups")
+    return out
+
+
 def cover_words(text):
     return len(re.findall(r"[\w'’-]+", text))
 
@@ -236,8 +260,9 @@ def build(client_id, jid, base=None):
     docx_path = os.path.join(jdir, stem + ".docx")
     md_text = open(md, encoding="utf-8").read()
     keywords = [t for t, _, _ in ats_hound.score("", jd, row["role"])["technical"]["rows"]] + rep_keywords(jd, row["role"])
+    layout = md2docx.layout_for(profile.get("client_id") or client_id)
     _, cv_text = md2docx.build(md, docx_path, profile["name"], header(profile), template=template_for(row["role"], record),
-                               headline=headline(record), keywords=keywords)
+                               headline=headline(record), keywords=keywords, layout=layout)
     rep = resume_audit.audit(docx_path, jd, row["role"], os.path.join(cdir, "record.md"))
     hum = humanize_check.check(open(md, encoding="utf-8").read(), rep.get("keywords", {}).get("top", []))
     ats = ats_hound.score(cv_text, jd, row["role"])
@@ -245,8 +270,13 @@ def build(client_id, jid, base=None):
     claims = factguard.unsupported(md_text, record, role=row["role"], company=row["company"])
     missing = missing_proven(cv_text, jd, record)
     pdf, pages = to_pdf(docx_path)
+    if pdf:
+        docmeta.clean_pdf(pdf, profile["name"])
+    metadata = [p for f in (docx_path, pdf) if f for p in docmeta.check(f, profile["name"])]
+    floor = core.ats_floor(profile)
     problems = list(rep["red_flags"]) + [f"humanise: {h}" for h in hum] + degree_problems(cv_text, record)
     problems += ["read-back: " + p for p in parse_problems(docx_path, profile, md_text)]
+    problems += ["metadata: " + p for p in metadata] + ["house rules: " + p for p in house_problems(md_text)]
     if claims:
         problems.append("Unsupported facts: " + "; ".join(claims))
     if missing:
@@ -255,14 +285,15 @@ def build(client_id, jid, base=None):
         problems.append("JD keywords record.md does not prove: " + ", ".join(unproven) + " (remove them, or confirm them in record.md)")
     if rep["score"] < PASS_SCORE:
         problems.append(f"score {rep['score']} < {PASS_SCORE}")
-    if ats["overall"] < core.ATS_FLOOR:
-        problems.append(f"keyword match {ats['overall']} < {core.ATS_FLOOR}")
+    if ats["overall"] < floor:
+        problems.append(f"keyword match {ats['overall']} < {floor}")
     if pages and pages > 2:
         problems.append(f"{pages} pages (max 2)")
     final = pdf or docx_path
     cv_file, sha = os.path.relpath(final, cdir).replace("\\", "/"), core.sha256(final)
     with open(os.path.join(jdir, "audit.json"), "w", encoding="utf-8") as f:
         json.dump(dict(rep, pages=pages, humanize=hum, ats_hound=ats, unproven=unproven, missing_proven=missing, fact_guard=claims,
+                       metadata=metadata, layout=layout,
                        cv_file=cv_file, form_file=os.path.relpath(docx_path, cdir).replace("\\", "/"), sha256=sha),
                   f, indent=1, default=list)
     row["attempts"] = str(int(row["attempts"] or 0) + 1)
@@ -277,6 +308,9 @@ def build(client_id, jid, base=None):
     core.write_status(client_id, rows, base)
     print(resume_audit.to_md(rep, docx_path))
     print("\n" + ats_hound.report(ats))
+    if floor <= ats["overall"] < core.ATS_TARGET:
+        print(f"\nKeyword match {ats['overall']} passes the floor of {floor} but is below the {core.ATS_TARGET} target: "
+              "add advert skills record.md proves, in real bullets, if there are any left.")
     if not pdf:
         print("\nPDF not built: LibreOffice is not installed. The platform's tailored-CV upload takes PDF only.")
     print(f"\n{'PASS' if not problems else 'FIX'} ({row['status']}, attempt {row['attempts']}): " + ("; ".join(problems) or final))
@@ -302,7 +336,15 @@ def cover(client_id, jid, base=None):
         return False
     out = os.path.join(jdir, file_stem(profile, row["company"]).replace("-CV-", "-Cover-Letter-") + ".docx")
     letter2docx.build(md, out, profile["name"])
-    to_pdf(out)  # a PDF copy for portals that refuse Word; forms get the Word file (audit item 66)
+    pdf, _ = to_pdf(out)  # a PDF copy for portals that refuse Word; forms get the Word file (audit item 66)
+    if pdf:
+        docmeta.clean_pdf(pdf, profile["name"], "Cover letter")
+    metadata = [p for f in (out, pdf) if f for p in docmeta.check(f, profile["name"])]
+    if metadata:
+        row["cover_file"] = ""
+        core.write_status(client_id, rows, base)
+        print("FIX cover letter: " + "; ".join("metadata: " + p for p in metadata))
+        return False
     row["cover_file"] = os.path.relpath(out, cdir).replace("\\", "/")
     core.write_status(client_id, rows, base)
     print(row["cover_file"])

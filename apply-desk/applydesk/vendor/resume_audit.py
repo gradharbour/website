@@ -3,6 +3,8 @@
 Changes: no default official record (the original read the founder's own ~/.claude/linkedin/voice.md; Apply Desk
 always passes the client's record.md), the ATS Hound dictionary is the copy next to this file (the original read it
 from the founder's ~/Documents/job-hunt-cloud), record.md in the messages and help, this header.
+Changed 17 Dec 2026 (job engine v2, P3): the title proper-noun pattern held two backspace characters instead of the
+word edges, so it never matched; it now has real word-edge markers, as in job-hunt-cloud/tools/resume_audit.py.
 resume_audit.py - score a resume against a job description and the candidate's official record.
 
   python resume_audit.py resume.(md|txt|docx) --jd jd.txt [--title "Exact JD title"] [--facts clients/<id>/record.md] [--json]
@@ -149,7 +151,7 @@ def jd_keywords(jd, n=25):
     for a in acronyms:
         scored[a.lower()] = scored.get(a.lower(), 0) + 2.5
     first = jd.strip().splitlines()[0] if jd.strip() else ""
-    proper = {w.lower() for w in re.findall(r"[A-Z][a-z]+", " ".join(re.split(r"[,.(|]| - | – | at ", first)[1:2]))}
+    proper = {w.lower() for w in re.findall(r"\b[A-Z][a-z]+\b", " ".join(re.split(r"[,.(|]| - | – | at ", first)[1:2]))}
     for g in list(scored):
         if set(g.split()) & proper:
             scored.pop(g)

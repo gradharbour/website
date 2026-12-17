@@ -1,0 +1,77 @@
+# Words and phrases that make a CV read as AI-written. humanize_check.py flags each one (case-insensitive, matched as
+# a part of a word, so "leverag" catches leverage, leveraged and leveraging). A word the job advert itself uses is
+# allowed (tailor.py passes the advert's top keywords). One entry per line; lines starting with # are notes.
+# Add a word when a reviewer spots a new tell; remove one only with a reason in the commit message.
+# Sources: the job-hunt method's humanise list (method/prompts/humanise.md, method/resume_rules.md), the strong-resume
+# skill's "Avoid" list (ported to method/strong_resume.md) and the job engine v2 spec.
+
+# verbs
+spearhead
+leverag
+utilis
+utiliz
+orchestrat
+champion
+foster
+elevat
+empower
+streamlin
+harness
+unlock
+revolutioni
+delve
+navigate the complexities
+underscor
+showcas
+embark
+# adjectives and nouns
+synerg
+cutting-edge
+cutting edge
+seamless
+robust
+tapestry
+transformative
+holistic
+meticulous
+dynamic
+impactful
+pivotal
+unparalleled
+ever-evolving
+paradigm
+visionary
+multifaceted
+intricate
+commendable
+testament to
+realm
+# self-description stock phrases
+passionate
+results-driven
+results driven
+detail-oriented
+self-starter
+hard-working
+go-getter
+thought leader
+game-changer
+game changer
+best-in-class
+world-class
+fast-paced world
+in today's
+proactive approach
+drive impactful
+strategic mindset
+proven ability to
+proven track record
+track record of success
+team player
+think outside the box
+# duty openers (strong-resume: a duty, not a result)
+responsible for
+duties included
+# connectives that pad
+furthermore
+moreover

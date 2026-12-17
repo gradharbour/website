@@ -39,14 +39,20 @@ they conflict, these win; `method/dashboard_workflow.md` wins over both. Everyth
   elevate, streamline, unlock, holistic, meticulous.
 - Plain verbs: ran, built, grew, sold, booked, cut, won, managed, set up, wrote, led.
 - No em dashes. Vary bullet openings and lengths. No comma-stacked list bullets.
-- It must read like the customer describing their own work. `applydesk/vendor/humanize_check.py` must say clean.
+- It must read like the customer describing their own work. `applydesk/vendor/humanize_check.py` must say clean. It
+  also flags "not X, but Y" reveal openers, lists of three in more than one line, stacked ", -ing" clause tails,
+  same-length sentences and the same bullet opener twice in a row. The word list is `applydesk/vendor/ai_tells.txt`.
+- Evidence and bullet recipes behind these rules: `method/strong_resume.md`.
 
 ## Scoring and length
 - Advert keywords (the advert's top 25): use every one `record.md` proves (tailor.py lists them; the build fails while one is missing). Never
   add one the record does not prove.
 - Keyword match (ATS Hound, `method/ats_hound.md`): `core.ATS_FLOOR` (60) minimum. Stop at the honest ceiling. Never
   write a degree name that is not exactly the customer's degree in `record.md` to beat the degree check.
-- 2 pages maximum. Black text only. One column.
+- 2 pages maximum. Black text only. One column. `tailor.py build` fails a summary over 40 words and a Key Skills
+  section that is not 3 groups. The look (classic, modern, serif) is fixed per customer; all three follow these rules.
+- File metadata: the customer is the only author and no tool or AI name is in the Word or PDF file (`docmeta.check`;
+  the build cleans the LibreOffice PDF first and fails on anything left).
 
 ## Strong-resume audit
 - Top third sells the fit in 7 seconds: name, contact line in the body (not a Word header), a headline with the
