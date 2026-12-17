@@ -15,6 +15,18 @@ DUBLIN = ZoneInfo("Europe/Dublin")
 # about 55, so 85 could only be reached by copying advert words the record does not prove. 60 still needs real tailoring;
 # tailor.py also requires every advert skill the record proves to be in the CV (missing_proven).
 ATS_FLOOR = 60
+# Job engine v2 (17 Dec 2026): customer CVs need 60 and aim for 85 (tailor.py reports a CV under the target). A profile can
+# raise its own floor with "min_ats: 85" (Deepak's own CV); nobody goes below ATS_FLOOR.
+ATS_TARGET = 85
+
+
+def ats_floor(profile):
+    try:
+        own = int(str((profile or {}).get("min_ats") or 0).strip())
+    except ValueError:
+        own = 0
+    return max(ATS_FLOOR, own)
+
 WORKER_PREFIX = "applydesk-"  # cloud-run worker folders in the temp folder (autopilot.py workers)
 STALE_SECONDS = 6 * 3600  # a worker folder older than this is a leftover of a run that died: swept, and ignored as a twin
 

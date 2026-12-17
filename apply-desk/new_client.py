@@ -42,7 +42,8 @@ daily_cap: 5
 
 <!-- platform_candidate_id + email: the client's GradHarbour candidate id and sign-in email (push/sync.py checks both).
 seniority: entry | mid | senior. permission_type: one of {types}.
-boards: kind:slug pairs (greenhouse, ashby, lever) or `default` for the shared list in applydesk/vendor/companies.py. -->
+boards: kind:slug pairs (greenhouse, ashby, lever) or `default` for the shared list in applydesk/vendor/companies.py.
+min_ats (optional): a keyword-match floor above the customer minimum of 60, e.g. `min_ats: 85` for the founder's own CV. -->
 """
 
 RECORD = """# Official record: {name}
