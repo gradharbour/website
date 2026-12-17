@@ -365,7 +365,7 @@ for (const name of ['faq.html', 'index.html']) {
 assert.doesNotMatch(legal['about.html'], /share your data/i);
 assert.match(legal['about.html'], /<li>Sell your data<\/li>/);
 assert.match(legal['about.html'], /<li>Send your CV and answers only to the employer of a job we apply to for you<\/li>/);
-assert.match(legal['privacy.html'], /Resend delivers account emails/);
+assert.match(legal['privacy.html'], /Resend delivers the emails the website sends, such as log-in codes/);
 assert.doesNotMatch(legal['privacy.html'], /acknowledge your session request/);
 assert.match(legal['privacy.html'], /with the employer, or the employer's application provider, for a job we apply to for you/);
 for (const id of ['who-we-are', 'contact-privacy', 'fit-check-privacy', 'marketing', 'sharing', 'legal-basis', 'retention', 'your-rights']) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
 // Public legal pages and the facts they share (QA round 3, 17 Dec 2026: G18, G19, G20 and the smaller wording items).
@@ -53,13 +53,110 @@ assert.ok(pin(2).left < 40, 'pin 2 is on the next steps card');
 assert.ok(pin(3).left > 45, 'pin 3 is on the daily chart');
 assert.match(page['dashboard-tour.html'], /<span class="v3-num" aria-hidden="true">2<\/span><p>Your next steps[\s\S]*<span class="v3-num" aria-hidden="true">3<\/span><p>Applications sent each day/);
 
-// Sitemap: only pages that may be indexed. Terms, Privacy and Refunds are noindex, so none of them is listed.
+// H17. One rule for every page: a page is either indexed (a canonical link to itself, listed in the sitemap) or noindex
+// (no canonical link, not in the sitemap). Terms, Privacy and Refunds are noindex; Data and privacy is indexed.
 const sitemap = await read('dist/sitemap.xml');
-for (const [, path] of sitemap.matchAll(/<loc>https:\/\/gradharbour\.com\/([^<]*)<\/loc>/g)) {
-  const html = await read('dist/' + (path || 'index') + '.html');
-  assert.doesNotMatch(html, /<meta name="robots" content="noindex/, path + ' is in the sitemap but marked noindex');
+const listed = new Set([...sitemap.matchAll(/<loc>https:\/\/gradharbour\.com\/([^<]*)<\/loc>/g)].map(([, path]) => (path || 'index') + '.html'));
+const htmlPages = (await readdir(new URL('dist/', root))).filter((name) => name.endsWith('.html')).sort();
+assert.ok(htmlPages.length > 15, 'every page is checked');
+for (const name of htmlPages) {
+  const html = await read('dist/' + name);
+  const noindex = /<meta name="robots" content="noindex/.test(html);
+  const canonical = /<link rel="canonical" href="([^"]+)">/.exec(html)?.[1];
+  if (noindex) {
+    assert.equal(canonical, undefined, name + ' is noindex but names a canonical address');
+    assert.ok(!listed.has(name), name + ' is in the sitemap but marked noindex');
+  } else {
+    assert.equal(canonical, 'https://gradharbour.com/' + (name === 'index.html' ? '' : name.replace(/\.html$/, '')), name + ' canonical');
+    assert.ok(listed.has(name), name + ' may be indexed but is not in the sitemap');
+  }
 }
+for (const name of listed) assert.ok(htmlPages.includes(name), 'the sitemap lists a page that does not exist: ' + name);
 for (const name of ['terms', 'privacy', 'refunds']) assert.match(page[name + '.html'], /<meta name="robots" content="noindex">/, name);
+assert.ok(listed.has('data-privacy.html'), 'the plain-words privacy page is indexed');
+
+// H3. Every period the privacy notice states is the one in code, and both pages say it. Words for a period: whole years
+// as months ("12 months"), the rest in days.
+const constant = (source, name) => {
+  const m = new RegExp('\\b' + name + '(?: = |: )(\\d+)[,;]').exec(source);
+  assert.ok(m, 'constant ' + name);
+  return Number(m[1]);
+};
+const period = (days) => (days % 365 === 0 ? (days / 365) * 12 + ' months' : days + ' days');
+const retention = await read('server/retention.mjs');
+const days = {
+  messages: constant(await read('server/facts.mjs'), 'RETENTION_DAYS'),
+  leads: constant(cleanup, 'KEEP_LEADS_DAYS'),
+  logins: constant(vault, 'VAULT_PURGE_DAYS'),
+  backups: constant(await read('server/backup.mjs'), 'BACKUP_KEEP_DAYS'),
+  ...Object.fromEntries(['whatsappDays', 'activityDays', 'inboundRefusedDays', 'inboundCustomerDays', 'proofDays', 'vaultNoServiceDays', 'hiringContactDays']
+    .map((name) => [name, constant(retention, name)])),
+};
+// The jobs use these constants for these records (so a renamed or unused constant fails here, not silently).
+assert.match(cleanup, /DELETE FROM public_enquiries WHERE created_at < \?', before\(RETENTION_DAYS\)/);
+assert.match(cleanup, /DELETE FROM inbound_mail WHERE candidate_id IS NULL AND received_at < \?', before\(RETENTION_DAYS\)/);
+assert.match(retention, /DELETE FROM wa_messages WHERE created_at < \?', wa\)/);
+assert.match(retention, /const wa = before\(RETENTION\.whatsappDays\)/);
+assert.match(retention, /DELETE FROM staff_activity WHERE occurred_at < \?', before\(RETENTION\.activityDays\)/);
+assert.match(retention, /status IN \('rejected', 'duplicate'\) AND received_at < \?", before\(RETENTION\.inboundRefusedDays\)/);
+assert.match(retention, /candidate_id IS NOT NULL AND received_at < \?', before\(RETENTION\.inboundCustomerDays\)/);
+assert.match(retention, /before\(RETENTION\.proofDays\), RETENTION_PROOFS_PER_RUN/);
+assert.match(retention, /before\(RETENTION\.vaultNoServiceDays\), RETENTION_VAULT_PER_RUN/);
+assert.match(retention, /DELETE FROM hiring_contacts WHERE updated_at < \? AND NOT EXISTS \(SELECT 1 FROM hiring_contact_sends s\n\s*WHERE s\.email = hiring_contacts\.email\)`, before\(RETENTION\.hiringContactDays\)/);
+assert.match(await read('server/backup.mjs'), /BACKUP_KEEP_DAYS \* 86400000/);
+const both = [
+  'Website messages: ' + period(days.messages) + '.',
+  'WhatsApp messages: ' + period(days.whatsappDays) + '.',
+  'Emails to our support address: ' + period(days.messages) + ', or ' + period(days.inboundCustomerDays) + ' if you are a customer.',
+  'Fit check and emailed CV results: ' + period(days.leads) + ' after the last update.',
+  'Job-site logins: deleted ' + period(days.logins) + ' after your service ends, or ' + period(days.vaultNoServiceDays) + ' after you last saved it if you never had a paid service',
+  'Confirmation screenshots: ' + period(days.proofDays),
+  'Activity log: ' + period(days.activityDays) + '.',
+  'Hiring contacts at employers: ' + period(days.hiringContactDays),
+  'Backups: ' + period(days.backups) + '.',
+];
+const full = text(page['privacy.html']);
+const short = text(page['data-privacy.html']);
+for (const line of both) {
+  assert.ok(short.includes(line), 'data-privacy.html: ' + line);
+  assert.ok(full.includes(line.replace('Fit check and emailed', 'Fit-check answers and emailed').replace('Job-site logins: deleted', 'Job-site logins:')), 'privacy.html: ' + line);
+}
+assert.ok(full.includes('Copies we refuse as spam or duplicates: ' + period(days.inboundRefusedDays) + '.'), 'privacy.html: refused support mail');
+assert.ok(full.includes('so deleted data leaves our backups within ' + period(days.backups) + '.'), 'privacy.html: backups hold deleted data');
+assert.ok(full.includes('We delete the login ' + period(days.logins) + ' after your service ends (or ' + period(days.vaultNoServiceDays) + ' after you last saved it'));
+// A period the code no longer uses must not linger on a page: every "N days" or "N months" in a retention list is one above.
+const stated = new Set(Object.values(days).map(period));
+for (const [name, html] of [['privacy.html', /<section id="retention">([\s\S]*?)<\/section>/.exec(page['privacy.html'])[1]],
+  ['data-privacy.html', /<h2>How long we keep it<\/h2>([\s\S]*?)<\/section>/.exec(page['data-privacy.html'])[1]]]) {
+  for (const [found] of text(html).matchAll(/\b\d+ (?:days|months)\b/g)) assert.ok(stated.has(found), name + ' states ' + found + ', which no retention constant has');
+}
+
+// H3. Every outside service the server sends data to is named on both privacy pages. A new address in server code fails
+// here until it is named on the pages or listed as carrying no personal data.
+const processors = { 'api.anthropic.com': 'Anthropic', 'graph.facebook.com': 'Meta', 'api.resend.com': 'Resend', 'accounts.google.com': 'Google',
+  'oauth2.googleapis.com': 'Google', 'www.googleapis.com': 'Google', 'gmail.googleapis.com': 'Google' };
+const noPersonalData = {
+  'boards-api.greenhouse.io': 'reads public job listings', 'job-boards.greenhouse.io': 'links to public job listings',
+  'job-boards': "an employer's application page (\"the employer's application provider\" on the pages)",
+  'cloudflare-dns.com': 'looks up a company domain (Cloudflare, named)', 'wa.me': 'a link the visitor opens', 'www.linkedin.com': 'a link',
+  'www.irishimmigration.ie': 'a link in an email', 'agent.internal': 'an internal address', 'applydesk-codes.gradharbour.invalid': 'an internal address',
+  'fake.host': 'an internal address',
+};
+const serverFiles = (await readdir(new URL('server/', root))).filter((name) => name.endsWith('.mjs') && !/^(check|eval)-/.test(name));
+const hosts = new Set();
+for (const name of serverFiles) {
+  for (const [, host] of (await read('server/' + name)).matchAll(/['`]https:\/\/([a-z0-9.-]+)/g)) {
+    if (!/(^|\.)(example(\.[a-z]+)?|gradharbour\.com)$/.test(host) && !host.endsWith('.example')) hosts.add(host);
+  }
+}
+for (const host of hosts) assert.ok(processors[host] || noPersonalData[host], 'server code calls ' + host + ': name it on the privacy pages, or say why it carries no personal data');
+for (const host of Object.keys(processors)) assert.ok(hosts.has(host), host + ' is no longer used: take it out of this list');
+for (const name of [...new Set(Object.values(processors)), 'Cloudflare']) {
+  assert.ok(full.includes(name), 'privacy.html names ' + name);
+  assert.ok(text(page['data-privacy.html']).includes(name), 'data-privacy.html names ' + name);
+}
+assert.ok(full.includes('These companies may handle data outside the European Economic Area.'));
+assert.ok(!/Cloudflare and Google may handle data/.test(full), 'the transfer line covers every service, not two');
 
 // FAQ: "Can I buy just one service?" names every service on /services, on the page and in its search data.
 const services = [...page['services.html'].matchAll(/<article class="v3-card v5-service[^"]*" id="[^"]+">\s*<span[^>]*><\/span>\s*<h3>([^<]+)<\/h3>/g)].map((m) => m[1]);
@@ -113,4 +210,4 @@ assert.ok(!shownCompany.rows.some((row) => /TODO/.test(row)), 'no TODO on the li
 shownCompany = await paint({ host: '127.0.0.1', saved: null });
 assert.deepEqual(shownCompany.rows, ['Company details', 'TODO: add in Operations > Settings'], 'local preview: one reminder');
 
-console.log('Public legal pages checks passed: last updated dates, job-site login viewers, call booking retention, terms wording, 14-day cancellation period, tour pins, sitemap, FAQ services and company details.');
+console.log('Public legal pages checks passed: last updated dates, job-site login viewers, call booking retention, terms wording, 14-day cancellation period, tour pins, one index rule for every page, retention periods and services on the privacy pages, FAQ services and company details.');

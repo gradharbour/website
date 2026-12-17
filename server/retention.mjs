@@ -1,9 +1,10 @@
 // Retention limits and deletion reminders (audit items 84 and 85; docs/OPERATIONS.md "Alerts, backups and retention").
 // Run once a day by the hourly ops cron at 03:15 UTC (opsHourly in ops-alerts.mjs). The periods the privacy notice states
 // are kept where they were: website messages (RETENTION_DAYS, facts.mjs), fit-check and call bookings (KEEP_LEADS_DAYS,
-// public.mjs) and job-site logins after a service ends (VAULT_PURGE_DAYS, applydesk-vault.mjs). The notice does not name
-// the periods below, so they are cautious ones that keep records only while the team still needs them. Change a period here
-// and in docs/OPERATIONS.md together.
+// public.mjs) and job-site logins after a service ends (VAULT_PURGE_DAYS, applydesk-vault.mjs). The periods below are
+// cautious ones that keep records only while the team still needs them. The privacy notice states them too (dist/privacy.html
+// and dist/data-privacy.html, "How long we keep it"; server/check-public-legal.mjs compares them). Change a period here, in
+// docs/OPERATIONS.md and in both privacy pages together.
 const RETENTION = Object.freeze({
   // WhatsApp messages with the company number. A chat with no message left goes too, unless the person opted out: then
   // only the number stays (name cleared), so the opt-out is still honoured.
@@ -19,6 +20,10 @@ const RETENTION = Object.freeze({
   // Cloud-run confirmation screenshots in the file store, counted from when the session closed. They are the proof that an
   // application was sent, so they stay long enough for an Interview Guarantee claim.
   proofDays: 365,
+  // Hiring contacts (hiring_contacts: work addresses of employers' HR, talent and hiring-manager staff), counted from when the
+  // record last changed. A contact that a customer's application record still names (hiring_contact_sends, which goes when
+  // that customer is deleted) stays. The do-not-contact list (hiring_contact_optouts) is kept for ever, so an opt-out holds.
+  hiringContactDays: 730,
   // Job-site logins of a customer who never had a paid service, counted from when the login was last saved.
   vaultNoServiceDays: 30,
   // Ops records: scheduled job runs, server error counts and resolved alerts.
@@ -46,11 +51,13 @@ async function retentionRun(env, at = now()) {
     stmt(db, 'DELETE FROM crm_imports WHERE created_at < ?', before(RETENTION.crmImportsDays)),
     stmt(db, "DELETE FROM inbound_mail WHERE status IN ('rejected', 'duplicate') AND received_at < ?", before(RETENTION.inboundRefusedDays)),
     stmt(db, 'DELETE FROM inbound_mail WHERE candidate_id IS NOT NULL AND received_at < ?', before(RETENTION.inboundCustomerDays)),
+    stmt(db, `DELETE FROM hiring_contacts WHERE updated_at < ? AND NOT EXISTS (SELECT 1 FROM hiring_contact_sends s
+      WHERE s.email = hiring_contacts.email)`, before(RETENTION.hiringContactDays)),
     stmt(db, 'DELETE FROM ops_runs WHERE started_at < ?', before(RETENTION.opsDays)),
     stmt(db, 'DELETE FROM ops_error_counts WHERE day < ?', before(RETENTION.opsDays).slice(0, 10)),
     stmt(db, 'DELETE FROM ops_alerts WHERE resolved_at IS NOT NULL AND resolved_at < ?', before(RETENTION.opsDays)),
   ]);
-  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, opsRuns, opsErrors, opsAlerts] = results.map(retentionChanges);
+  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, opsRuns, opsErrors, opsAlerts] = results.map(retentionChanges);
   // Screenshots: the file first, then the key, so a file that can not be removed is tried again tomorrow.
   let proofs = 0;
   for (const row of await all(stmt(db, `SELECT id, proof_key AS proofKey FROM applydesk_cloud_sessions WHERE proof_key IS NOT NULL
@@ -73,7 +80,7 @@ async function retentionRun(env, at = now()) {
         { candidateId: row.candidateId, details: { host: row.host }, afterWrite: true })]);
     logins += 1;
   }
-  return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, proofs, logins,
+  return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, proofs, logins,
     opsRuns, opsErrors, opsAlerts } };
 }
 
