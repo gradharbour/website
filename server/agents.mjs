@@ -750,6 +750,9 @@ async function agentRoute(request, env, url) {
   const method = request.method;
   if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env);
   if (pathname === '/api/agent/knowledge' && method === 'GET') return agentKnowledge(env);
+  // Hiring contacts from the DSM Ops Console, and the do-not-contact list back to it (applydesk-contacts.mjs).
+  const contactsResponse = await hiringContactsAgentRoute(request, env, url, agent);
+  if (contactsResponse) return contactsResponse;
   const person = pathname.match(/^\/api\/agent\/people\/([^/]+)$/);
   if (person && method === 'GET') return agentContext(request, env, decodePath(person[1]));
   const baseCv = pathname.match(/^\/api\/agent\/people\/([^/]+)\/cv$/);

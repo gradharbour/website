@@ -97,7 +97,7 @@ sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 const names = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
 for (const name of names) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
-assert.equal(names.at(-1), '0042_job_sources_forms.sql', 'the new migration is the last one');
+assert.ok(names.includes('0042_job_sources_forms.sql'), 'the 0042 migration is there');
 assert.ok((await readFile(new URL('meta/_journal.json', migrations), 'utf8')).includes('0042_job_sources_forms'), '0042 is in the journal');
 assert.match(await readFile(new URL('0042_job_sources_forms.sql', migrations), 'utf8').then((text) => text.replace(/--.*$/gm, '')),
   /^\s*ALTER TABLE matches ADD COLUMN source[^;]+;\s*ALTER TABLE matches ADD COLUMN decline_reason[^;]+;\s*CREATE TABLE applydesk_form_entries[^;]+;\s*CREATE INDEX[^;]+;\s*$/,
