@@ -76,7 +76,8 @@ async function detailsChecklist(db, candidateId) {
     jobMailboxRow(db, candidateId),
     applydeskSettings(db),
     accountAccessGranted(db, candidateId),
-    all(stmt(db, "SELECT key FROM automation_state WHERE key LIKE ? ESCAPE '\\'", 'details-tick:' + candidateId.replace(/[\\%_]/g, '\\$&') + ':%')),
+    // A plain prefix match (live 17 Dec 2026: the LIKE ... ESCAPE form failed on D1 on every load, so the checklist answered 503).
+    all(stmt(db, 'SELECT key FROM automation_state WHERE substr(key, 1, length(?1)) = ?1', 'details-tick:' + candidateId + ':')),
   ]);
   // Every answer the customer gave, wherever they gave it (customerKnownAnswers).
   const p = await customerKnownAnswers(db, candidateId, permission?.profile_json ?? null);
