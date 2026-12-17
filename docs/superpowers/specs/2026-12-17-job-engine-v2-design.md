@@ -31,8 +31,7 @@ named person; the team can follow up with the hiring contact.
   or Glassdoor. Reading their public listings to discover roles stays (DSM `indeed.py`, Apply Desk `--linkedin` guest
   search); those roles carry a `board` source flag and are applied to by a team member by hand.
 - No email sent by software, and no message sent as the customer.
-- No new public pricing or payment flow. "Charge only for sent applications" is written up as a pricing proposal for
-  Deepak and Akshay; no code until they agree prices.
+- Pricing and payments are out of scope (Deepak, 17 Dec 2026).
 - No customer self-serve sign-up in this project.
 
 ## Anti-goals (a failure even if it works)
@@ -171,11 +170,6 @@ one vocabulary. The team takes every decision (which roles, which CV, whether to
 dashboard is read-only for these steps: plain versions New, Being prepared, Sent, with the CV change view and the role
 reason, and the existing "Stop this application" as the customer's only action.
 
-### 8. Pricing proposal (no code)
-
-A one-page note for Deepak and Akshay: per-sent-application pricing with automatic credit for failures, against
-today's quote-after-call; how it fits the Interview Guarantee.
-
 ## Test plan
 
 - Every reader and the query builder: fixture tests, run twice; failure paths (403, 429, timeout, empty board).
@@ -206,4 +200,4 @@ push rule.
 
 ## Open questions for Deepak
 
-- Pricing (section 8) waits for Deepak and Akshay.
+None.

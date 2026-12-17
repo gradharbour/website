@@ -1,10 +1,10 @@
-# Job engine v2: master plan (split into five sub-plans)
+# Job engine v2: master plan (split into four sub-plans)
 
-> **For agentic workers:** this file splits the spec into five sub-projects and fixes the contracts between them. Each
+> **For agentic workers:** this file splits the spec into four sub-projects and fixes the contracts between them. Each
 > sub-project writes its own detailed plan (writing-plans) from the spec section named below, then executes it with
 > subagent-driven-development. Read the spec and this file first.
 
-**Goal:** build everything in the job engine v2 spec, in five independently testable pieces.
+**Goal:** build everything in the job engine v2 spec, in four independently testable pieces.
 
 **Spec:** `docs/superpowers/specs/2026-12-17-job-engine-v2-design.md` (GradHarbour repo, branch `design/job-engine-v2`,
 commit a249527). Approved by Deepak 17 Dec 2026.
@@ -37,7 +37,6 @@ commit a249527). Approved by Deepak 17 Dec 2026.
 | P2 | Apply Desk intake, proof, answer memory, backend sections | GradHarbour | 2 (consumer side), 3, 4, 7 | the feed contract below |
 | P3 | Human CV builder | GradHarbour (`apply-desk/applydesk/vendor/`) | 5 | none |
 | P4 | Hiring contacts: finder v2 commit, Ops Console to GradHarbour sync, drafts | Scrape Studio, DSM ops-console, GradHarbour | 6 | the contacts contract below |
-| P5 | Pricing note | GradHarbour `docs/` | 8 | none |
 
 P2 and P4 both touch GradHarbour `server/` and the staff Apply queue: P4 owns only new files
 (`server/applydesk-contacts.mjs`, its migration, its staff section); P2 owns the queue sections and
@@ -95,6 +94,6 @@ Submitted, not confirmed · Sent with proof · Hiring contacts
 
 ## Order and release
 
-P1, P3, P4 (Scrape Studio + Ops Console parts) and P5 can run at the same time. P2 builds against Contract 1 with a
+P1, P3 and P4 (Scrape Studio + Ops Console parts) can run at the same time. P2 builds against Contract 1 with a
 fixture feed and switches to the live feed once P1 is released. P4's GradHarbour part lands after P2's queue sections
 merge. Each PR is small, tested twice, and waits for Deepak's written OK to merge and deploy.
