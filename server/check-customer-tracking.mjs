@@ -191,6 +191,39 @@ assert.match((await call('/api/staff/candidates/dan/weekly-email', { method: 'PO
 await call('/api/staff/candidates/alice/weekly-email', { method: 'POST', headers: bookings, data: {} }, 403, mailEnv);
 await call('/api/staff/candidates/nobody/weekly-email', { method: 'POST', headers: owner, data: {} }, 404, mailEnv);
 await call('/api/staff/candidates/alice/weekly-email', { method: 'PUT', headers: owner, data: {} }, 405, mailEnv);
+// Audit 17 Dec 2026: one weekly update a week. A customer got three in 15 hours: a Monday update that waited, a team
+// "send now" from the next day, and another "send now". Now a "send now" within 6 days of the last one sent is
+// refused as already sent, and when two wait for one customer only the newest goes; the older one is left.
+const daysAgo = (n) => new Date(Date.now() - n * 86400000);
+sql.prepare('UPDATE service_mail SET id = ?, sent_at = ? WHERE id = ?').run('weekly-bob-' + daysAgo(2).toISOString().slice(0, 10) + '-team', daysAgo(2).toISOString(), 'weekly-bob-' + today + '-team');
+const tooSoon = await call('/api/staff/candidates/bob/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv);
+assert.equal(tooSoon.state, 'already-sent', 'a weekly update went 2 days ago');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id = ?").get('weekly-bob-' + today + '-team').n, 0, 'nothing new is queued');
+const sentBefore = sent.length;
+for (const [n, id] of [[4, 'weekly-dan-' + daysAgo(4).toISOString().slice(0, 10)], [3, 'weekly-dan-' + daysAgo(3).toISOString().slice(0, 10) + '-team']]) {
+  sql.prepare("INSERT INTO service_mail (id, candidate_id, kind, next_at, payload_json) VALUES (?, 'dan', 'weekly', ?, ?)").run(id, daysAgo(n).toISOString(), JSON.stringify({ total: n, emailTotal: 0, roles: [], replies: [] }));
+}
+{
+  const waits = [];
+  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, mailEnv, { waitUntil: (promise) => waits.push(promise) });
+  await Promise.all(waits);
+}
+assert.deepEqual(sent.slice(sentBefore).filter((m) => m.to === 'dan@example.com' && m.subject === 'Your GradHarbour weekly update').map((m) => /Confirmed applications: (\d+)/.exec(m.text)?.[1]), ['3'], 'only the newest waiting update is sent');
+// Every counted application is listed, not the first 8 (the email said 10 confirmed and listed 8).
+await call('/api/account', { method: 'POST', headers: person('finn') });
+permit('finn', 'active', {});
+for (let i = 0; i < 11; i++) {
+  insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?, 'finn', ?, ?, 'Dublin', ?, '', 'approved', ?, ?)`,
+    'm-finn-' + i, 'Co ' + i, 'Role ' + i, 'https://jobs.example.com/finn/' + i, at, at);
+  insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on) VALUES (?, ?, 'submitted', '', '', ?, ?, ?)`,
+    'a-finn-' + i, 'm-finn-' + i, at, at, today);
+}
+assert.equal((await call('/api/staff/candidates/finn/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'sent');
+const finnMail = sent.filter((m) => m.to === 'finn@example.com').at(-1);
+assert.match(finnMail.text, /Confirmed applications: 11\./);
+for (let i = 0; i < 11; i++) assert.match(finnMail.text, new RegExp('Role ' + i + ' at Co ' + i + ' '), 'role ' + i + ' is listed');
+sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'finn'").run(); // out of the Monday run below
+sql.prepare("DELETE FROM service_mail WHERE candidate_id = 'dan' AND kind = 'weekly'").run();
 console.log('Passed weekly email: queued without a sender, both sender settings needed, sent once a day from GradHarbour with scores and employer updates, failures retried, service off refused, roles.');
 
 // ---------- 3b. Weekly email through the company Gmail bridge ----------

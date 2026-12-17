@@ -221,6 +221,13 @@ async function serviceMailProblem(env, title, notes) {
   catch (error) { console.error('Mail problem task not made:', error?.name || 'Error'); }
 }
 
+// One weekly update a week (audit 17 Dec 2026): a weekly update waits while a newer one for the same customer waits too
+// (keys sort by day, and a team "send now" after that day's run), and is not sent within 6 days of the last one sent.
+// alias: the service_mail row being sent; gap and at: SQL for the time 6 days ago and now.
+const weeklyOnce = (alias, gap, at) => `(${alias}.kind <> 'weekly' OR NOT EXISTS (SELECT 1 FROM service_mail w WHERE w.candidate_id = ${alias}.candidate_id
+  AND w.kind = 'weekly' AND w.id <> ${alias}.id AND ((w.sent_at IS NULL AND w.id > ${alias}.id) OR (w.sent_at > ${gap} AND w.sent_at <= ${at}))))`;
+const weeklyGap = () => new Date(Date.now() - 6 * 86400000).toISOString();
+
 // The customer emails waiting to go: from the last 8 days (older ones are left: a stale week is no update), a welcome or
 // set-up reminder only from the last 2 (a reminder only while there is still no CV), never to an account being deleted. maxAttempts: the tries this sender may use.
 function serviceMailDue(db, onlyId, maxAttempts, limit) {
@@ -230,8 +237,9 @@ function serviceMailDue(db, onlyId, maxAttempts, limit) {
     WHERE m.kind IN (${CUSTOMER_MAIL_KINDS}) AND m.sent_at IS NULL AND m.attempts < ?5 AND m.next_at >= ?1 AND m.next_at <= ?2 AND (?3 IS NULL OR m.id = ?3)
       AND (m.kind NOT IN ('welcome', 'onboarding') OR m.next_at >= ?4) AND (m.bridge_until IS NULL OR m.bridge_until < ?2)
       AND (m.kind <> 'onboarding' OR NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = m.candidate_id AND ap.cv_id <> ''))
+      AND ${weeklyOnce('m', '?7', '?8')}
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = m.candidate_id) ORDER BY m.next_at LIMIT ?6`,
-  new Date(Date.now() - 8 * 86400000).toISOString(), at, onlyId, new Date(Date.now() - WELCOME_MAIL_DAYS * 86400000).toISOString(), maxAttempts, limit));
+  new Date(Date.now() - 8 * 86400000).toISOString(), at, onlyId, new Date(Date.now() - WELCOME_MAIL_DAYS * 86400000).toISOString(), maxAttempts, limit, weeklyGap(), at));
 }
 
 // Sends queued customer emails. One row at a time; a failure tries again on the next run (every 5 minutes, on the
@@ -293,7 +301,7 @@ async function crmBridgeWeekly(env, lease, leaseUntil, at, limit, site) {
       WHERE id IN (SELECT id FROM service_mail WHERE kind IN (${CUSTOMER_MAIL_KINDS}) AND sent_at IS NULL AND attempts < 5 AND attempts >= ${mode === 'fallback' ? SERVICE_MAIL_RESEND_TRIES : 0}
         AND next_at <= ? AND next_at >= ? AND (kind NOT IN ('welcome', 'onboarding') OR next_at >= '${new Date(Date.now() - WELCOME_MAIL_DAYS * 86400000).toISOString()}')
         AND (kind <> 'onboarding' OR NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = service_mail.candidate_id AND ap.cv_id <> ''))
-        AND (bridge_until IS NULL OR bridge_until < ?)
+        AND (bridge_until IS NULL OR bridge_until < ?) AND ${weeklyOnce('service_mail', `'${weeklyGap()}'`, `'${at}'`)}
         AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = service_mail.candidate_id) ORDER BY next_at LIMIT ?)`,
     lease, leaseUntil, at, new Date(Date.now() - 8 * 86400000).toISOString(), at, limit),
     stmt(db, `SELECT m.*, c.email, p.name FROM service_mail m JOIN candidates c ON c.id = m.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
@@ -342,6 +350,10 @@ async function staffSendWeekly(env, user, candidateId, origin) {
   const today = todayInDublin();
   const key = 'weekly-' + candidateId + '-' + today + '-team';
   const at = now();
+  // One a week: a weekly update sent in the last 6 days answers this click (audit 17 Dec 2026).
+  const recent = await stmt(db, `SELECT sent_at AS sentAt FROM service_mail WHERE candidate_id = ? AND kind = 'weekly' AND sent_at > ? AND sent_at <= ?
+    ORDER BY sent_at DESC LIMIT 1`, candidateId, weeklyGap(), at).first();
+  if (recent) return json({ state: 'already-sent', sentAt: recent.sentAt, ...await weeklyMailState(env, candidateId) });
   const snapshot = await weeklySnapshot(db, candidateId, new Date(Date.parse(today + 'T00:00:00Z') - 7 * 86400000).toISOString(), today, true);
   await batch(db, [
     stmt(db, `INSERT INTO service_mail(id, candidate_id, kind, next_at, payload_json) VALUES (?, ?, 'weekly', ?, ?)

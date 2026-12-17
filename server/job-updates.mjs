@@ -61,7 +61,7 @@ async function weeklySnapshot(db,id,cutoff,today,withSummary=false) {
   const replies=await all(stmt(db,"SELECT d.vacancy_json,e.category,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? AND e.received_at>=? AND category NOT IN ('receipt','review') ORDER BY e.received_at DESC LIMIT 10",id,cutoff));
   const updates=await all(stmt(db,"SELECT m.company,m.role,u.category FROM application_updates u JOIN applications a ON a.id=u.application_id JOIN matches m ON m.id=a.match_id WHERE u.candidate_id=? AND u.received_at>=? AND u.category<>'received' ORDER BY u.received_at DESC LIMIT 10",id,cutoff));
   const skip=await stmt(db,"SELECT reason,COUNT(*) AS total FROM delegated_work WHERE candidate_id=? AND state='skipped' AND next_at>=? GROUP BY reason ORDER BY total DESC LIMIT 1",id,cutoff).first();
-  const snapshot={total:records.length,emailTotal:emails.length,roles:records.slice(0,8),
+  const snapshot={total:records.length,emailTotal:emails.length,roles:records.slice(0,50),
     replies:[...replies.map(row=>({ ...JSON.parse(row.vacancy_json),category:row.category })),
       ...updates.map(row=>({ company:row.company,role:row.role,category:(UPDATE_CATEGORIES.get(row.category)||'employer update').toLowerCase() }))],reason:skip?.reason || ''};
   // The summary adds interviews, the average CV scores and next steps. The background worker's Monday run adds it only

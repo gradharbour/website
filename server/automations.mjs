@@ -625,6 +625,8 @@ async function automationTick(env) {
   const left = () => AUTOMATION_TICK_CALLS - 3 - meter.used;
   if (left() < 6) console.error('Customer email step skipped: no room left in this tick (' + meter.used + ' calls used)');
   else { try { await customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 2) / 5)) }); } catch (error) { console.error('Customer email step failed:', error?.name || 'Error'); } }
+  // The Apply Desk "paused" email after a pause of 10 minutes (applydesk-autopilot.mjs): one query when there is none.
+  if (left() >= 6) { try { await applydeskPauseMails(meter.env, at, { limit: 1 }); } catch (error) { console.error('Apply Desk pause emails failed:', error?.name || 'Error'); } }
   if (left() < 12) console.error('Email drafts step skipped: no room left in this tick (' + meter.used + ' calls used)');
   else { try { await mailDraftsTick(meter.env, at); } catch (error) { console.error('Email drafts step failed:', error?.name || 'Error'); } }
   // AI draft answers to support@ mail (support-drafts.mjs): one mail a tick, up to 10 calls with its model fetch. Without the
