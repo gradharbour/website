@@ -184,7 +184,9 @@ function applicationRow(application, expandHistory = false) {
   const header = node('div', null, 'tracker-heading');
   const title = node('div');
   const recordedDate = dateLabel(application.submittedOn);
-  title.append(node('h3', application.role), node('p', [application.company, application.location, recordedDate && 'Submitted ' + recordedDate].filter(Boolean).join(' · ')));
+  // An application the person sent on their own (and told the team about) says so: "Applied by you".
+  const byYou = application.appliedBy === 'customer' ? 'Applied by you' : null;
+  title.append(node('h3', application.role), node('p', [application.company, application.location, byYou, recordedDate && 'Submitted ' + recordedDate].filter(Boolean).join(' · ')));
   header.append(title, badge(application.status));
   item.append(header);
   if (application.followUpOn) item.append(node('p', 'Follow-up ' + dateLabel(application.followUpOn), 'va-meta'));

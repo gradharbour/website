@@ -1,4 +1,6 @@
 const SERVICE_CONSENT = 'gradharbour-delegated-v1';
+// Minutes the customer's own "paused" or "withdrawn" email waits, so a quick off and on sends nothing (serviceAccount).
+const SERVICE_OFF_MAIL_MINUTES = 10;
 const SERVICE_LABELS = ['submitted', 'interview', 'rejected', 'offer', 'withdrawn'];
 const serviceFuture = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
 const serviceWords = (value) => [...new Set(String(value).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}+#]{2,}/gu) || [])];
@@ -41,7 +43,7 @@ function serviceAnswersProfile(data, draft, minimumPay) {
   if (phone && (!/^\+?[\d\s().-]+$/.test(phone) || digits < 7 || digits > 20)) fail(422, 'Enter a phone number with 7 to 20 digits.');
   const visaType = serviceChoice(data.visaType, SERVICE_VISA_TYPES, 'Visa or residence status');
   // Stamp 4 and EU/EEA/UK have no end date: a leftover date from an earlier choice is dropped.
-  const visaExpiry = SERVICE_VISA_NO_EXPIRY.includes(visaType) ? '' : serviceDate(data.visaExpiry, 'Permission valid until');
+  const visaExpiry = SERVICE_VISA_NO_EXPIRY.includes(visaType) ? '' : permissionEndCheck(serviceDate(data.visaExpiry, 'Permission valid until'));
   if (!draft && visaType && !SERVICE_VISA_NO_EXPIRY.includes(visaType) && !visaExpiry) fail(422, 'Enter the date your permission is valid until.');
   const expectedPay = serviceWhole(data.expectedPay, 'Expected salary', 1, 10000000);
   if (expectedPay !== null && minimumPay !== null && expectedPay < minimumPay) fail(422, 'Expected salary cannot be lower than your minimum salary.');
@@ -179,14 +181,28 @@ async function serviceAccount(request, env, user) {
   if (!['paused','withdrawn','active'].includes(data.mode)) fail(422, 'Choose an application setting.');
   if (!Number.isSafeInteger(data.revision) || data.revision !== (previous?.revision || 0)) fail(409, 'Reload the page and try again.');
   if (await stmt(db, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', user.id).first()) fail(409, 'This account has requested deletion.');
-  if (data.mode === 'active' && (!cv || data.cvId !== cv.id || data.consent !== SERVICE_CONSENT ||
+  // Resume after a pause: the confirmed profile and both permissions still stand, so nothing is asked again (QA, 17 Dec 2026).
+  // Only from paused and with the same CV; after a withdrawal, or with a new CV, the customer confirms the form again.
+  const resume = data.mode === 'active' && data.resume === true;
+  if (resume) {
+    if (previous?.mode !== 'paused' || !cv || previous.cv_id !== cv.id) fail(409, 'Confirm your profile and permission below to turn applications back on.');
+    try { serviceProfile(JSON.parse(previous.profile_json || '{}')); } catch { fail(409, 'Some details are missing. Confirm your profile and permission below to turn applications back on.'); }
+  } else if (data.mode === 'active' && (!cv || data.cvId !== cv.id || data.consent !== SERVICE_CONSENT ||
     data.confirmed !== true || data.apply !== true || data.tailor !== true)) fail(422, 'Upload your CV, confirm your facts and grant both permissions.');
-  const profile = data.mode === 'active' ? serviceProfile(data) : JSON.parse(previous?.profile_json || '{}');
+  const profile = data.mode === 'active' && !resume ? serviceProfile(data) : JSON.parse(previous?.profile_json || '{}');
   const at = now();
   // The customer's email when the service goes on, is paused or is withdrawn (service-access.mjs). A first save while
   // paused, or a save that keeps the mode, is not a change.
   const modeChanged = previous ? previous.mode !== data.mode : data.mode === 'active';
   const modeNotice = modeChanged ? 'mode-' + user.id + '-' + data.mode + '-' + at : null;
+  // QA 17 Dec 2026 (G12, as the Apply Desk pause): the "paused" or "withdrawn" email waits SERVICE_OFF_MAIL_MINUTES, and the
+  // 5-minute tick sends it then. Switching back on in that time drops it and sends no "started" email either: the customer
+  // was never told it was off. A later switch-off replaces an earlier one that has not gone yet.
+  const off = data.mode !== 'active';
+  const sendAt = off ? new Date(Date.parse(at) + SERVICE_OFF_MAIL_MINUTES * 60000).toISOString() : at;
+  const saved = (alias) => `EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id = ${alias} AND updated_at = ? AND mode = ?)`;
+  const untold = `SELECT 1 FROM service_mail u WHERE u.candidate_id = ? AND u.kind = 'service-mode' AND u.sent_at IS NULL AND u.next_at > ?
+    AND json_extract(u.payload_json, '$.mode') IN ('paused', 'withdrawn')`;
   const [,_updated] = await batch(db, [
     ensureCandidate(db, user),
     stmt(db, "INSERT INTO application_permissions(candidate_id,mode,revision,cv_id,profile_json,updated_at) VALUES (?,?,1,?,?,?) " +
@@ -194,11 +210,15 @@ async function serviceAccount(request, env, user) {
       user.id, data.mode, data.mode === 'active' ? cv.id : previous?.cv_id || '', JSON.stringify(profile), at, data.revision),
     stmt(db, 'INSERT OR IGNORE INTO application_permission_events SELECT candidate_id, revision, mode, updated_at FROM application_permissions WHERE candidate_id=? AND updated_at=?', user.id, at),
     ...(modeNotice ? [stmt(db, `INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at,payload_json) SELECT ?,?,'service-mode',?,?
-      WHERE EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id=? AND updated_at=? AND mode=?)`,
-      modeNotice, user.id, at, JSON.stringify({ mode: data.mode }), user.id, at, data.mode)] : []),
+      WHERE ${saved('?')} ${off ? '' : `AND NOT EXISTS (${untold})`}`,
+      modeNotice, user.id, sendAt, JSON.stringify({ mode: data.mode }), user.id, at, data.mode, ...(off ? [] : [user.id, at])),
+    stmt(db, `DELETE FROM service_mail WHERE id <> ? AND EXISTS (${untold} AND u.id = service_mail.id) AND ${saved('?')}`,
+      modeNotice, user.id, at, user.id, at, data.mode)] : []),
+    // The permission answer given here shows in My services too (customer-services.mjs).
+    ...(data.mode === 'active' && !resume ? [profileToPermissionWrite(db, user.id, profile)].filter(Boolean) : []),
   ]);
   if (!_updated.results?.length) fail(409, 'Reload the page and try again.');
-  await accessSendNow(env, new URL(request.url).origin, modeNotice);
+  if (!off) await accessSendNow(env, new URL(request.url).origin, modeNotice);
   if (data.mode==='active') await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=? AND updated_at<=?',user.id,at));
   return json({ mode: data.mode, revision: _updated.results[0].revision });
 }

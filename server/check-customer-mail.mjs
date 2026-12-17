@@ -119,6 +119,11 @@ for (let attempt = 1; attempt <= 4; attempt += 1) {
 assert.equal(sql.prepare("SELECT attempts FROM service_mail WHERE candidate_id = 'cara'").get().attempts, 3, 'Resend stops after 3');
 const claim = await call('/api/bridge/claim', { method: 'POST', data: { quota: 100, calendar: false }, headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_BRIDGE_KEY } });
 assert.deepEqual(claim.jobs.filter((job) => job.subject.startsWith('Welcome')).map((job) => job.to), [['cara@example.com']]);
+// A refusal reported by the bridge is logged like the others, so the self-check counts it (QA 17 Dec 2026).
+const caraFails = activity('Email not sent: welcome');
+await call('/api/bridge/done', { method: 'POST', data: { id: claim.jobs.find((job) => job.subject.startsWith('Welcome')).id, lease: claim.lease, ok: false, error: 'Gmail said no' },
+  headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_BRIDGE_KEY } });
+assert.equal(activity('Email not sent: welcome'), caraFails + 1, 'a bridge refusal is logged');
 delete env.GRADHARBOUR_BRIDGE_KEY;
 refuse.clear();
 
@@ -262,5 +267,32 @@ await tick();
 const reminders = take().filter((item) => item.subject === 'One step left: upload your CV').map((item) => item.to[0]);
 assert.deepEqual(reminders, ['dara@example.com'], 'a fresh reminder to a person with no CV goes; a stale one and one to a person with a CV do not');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id IN ('onb-eoin', 'onb-fion') AND sent_at IS NULL AND attempts = 0").get().n, 2, 'left untouched');
+
+// ---------- QA 17 Dec 2026 (G10): an email that can no longer go ends as "Not sent" with its reason, never queued for ever ----------
+const ended = (id) => sql.prepare('SELECT sent_at AS sentAt, bridge_error AS reason FROM service_mail WHERE id = ?').get(id);
+assert.equal(ended('onb-eoin').reason, 'Not sent: too late. A welcome or set-up reminder goes within 2 days or not at all.');
+assert.equal(ended('onb-fion').reason, 'Not sent: not needed, the customer has uploaded a CV.');
+assert.equal(activity('Email closed unsent: onboarding'), 2);
+assert.equal(tasks('Customer emails were not sent in time'), 1, 'the owner is told once (a late one, not the one no longer needed)');
+// An access email past 8 days, a welcome past 2 days and a team member's old welcome.
+const old = sql.prepare('INSERT INTO service_mail (id, candidate_id, kind, next_at, payload_json) VALUES (?, ?, ?, ?, ?)');
+old.run('acc-dara-old', 'dara', 'access', iso(9 * 24), JSON.stringify({ event: 'given', service: 'cv-rewrite', purchasedOn: '2026-12-01', expiresOn: '2027-01-01' }));
+old.run('acc-dara-new', 'dara', 'access', iso(7 * 24), JSON.stringify({ event: 'given', service: 'cv-rewrite', purchasedOn: '2026-12-01', expiresOn: '2027-01-01' }));
+old.run('wel-dara-old', 'dara', 'welcome', iso(3 * 24), null);
+old.run('wel-owner-old', 'owner', 'welcome', iso(3 * 24), null);
+await tick();
+assert.equal(ended('acc-dara-old').reason, 'Not sent: too late. This email goes within 8 days or not at all.');
+assert.equal(ended('wel-dara-old').reason, 'Not sent: too late. A welcome or set-up reminder goes within 2 days or not at all.');
+assert.equal(ended('wel-owner-old'), undefined, 'a team member\'s welcome is removed');
+assert.ok(ended('acc-dara-new').sentAt && !ended('acc-dara-new').reason, 'an access email within 8 days still goes');
+assert.equal(take().filter((item) => item.to[0] === 'dara@example.com').length, 1, 'only that one');
+await tick();
+assert.equal(activity('Email closed unsent: access') + activity('Email closed unsent: welcome'), 2, 'each one closed once');
+assert.equal(tasks('Customer emails were not sent in time'), 1, 'one task while it is open');
+// The customer's file shows them as not sent, with the reason, and counts them apart from the waiting ones.
+const dara = await call('/api/staff/candidates/dara/file', { headers: owner });
+const shown = dara.file.mail.items.filter((item) => item.ended).map((item) => [item.kind, item.ended]);
+assert.deepEqual(shown.sort(), [['access', ended('acc-dara-old').reason], ['welcome', ended('wel-dara-old').reason]].sort());
+assert.equal(dara.file.mail.ended, 2);
 
 console.log('Passed customer email checks: Resend sender, retries and owner tasks, one Monday email, drafts approved by the team, funnel switch, unsubscribe.');

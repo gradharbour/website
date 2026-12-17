@@ -46,3 +46,9 @@
 /* Signed out: a quiet link to the example dashboard beside the sign-in button. */
 .customer-signin .c-tour-link { display: inline-flex; align-items: center; gap: 6px; min-height: 48px; margin: 0 0 0 16px; color: var(--ink); font-weight: 650; text-underline-offset: 3px; }
 @media (max-width: 600px) { .customer-signin .c-tour-link { display: flex; margin: 8px 0 0; } }
+
+/* Withdraw permission: a second, inline step instead of a browser pop-up (QA, 17 Dec 2026). */
+.c-confirm { margin: 12px 0 0; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; background: var(--surface); }
+.c-confirm[hidden] { display: none; }
+.c-confirm p { margin: 0 0 10px; }
+#session-booked-note[hidden], #access-work[hidden] { display: none; }

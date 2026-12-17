@@ -26,7 +26,7 @@ const GROUPS = [
 ];
 const SHOW = [['customers', 'Customers'], ['attention', 'Need attention'], ['track', 'On track'], ['new', 'No service yet'], ['all', 'All accounts']];
 // Filters reached from the totals at the top; the count line names them.
-const SHOW_MORE = { review: 'Waiting for customers', results: 'Interviews or offers', ending: 'Service ending in 14 days' };
+const SHOW_MORE = { review: 'Waiting for the team to decide', results: 'Interviews or offers', ending: 'Service ending in 14 days' };
 const SORTS = [
   ['attention', 'Most to do first'], ['behind', 'Furthest behind weekly goal'], ['recent', 'Latest activity'],
   ['service-end', 'Service ending soonest'], ['permission', 'Permission ending soonest'], ['newest', 'Newest account'], ['name', 'Name A to Z'],
@@ -53,7 +53,7 @@ const waDigits = (phone) => { const digits = String(phone).replace(/\D/g, ''); r
 // What each paid service lets the Apply Desk agents do (server/agents.mjs, AGENT_*_SERVICES).
 const COVERS = {
   'application-support': 'Finds jobs, tailors a CV and cover letter for each, and applies.',
-  'job-search': 'Finds and shortlists jobs for the customer to approve.',
+  'job-search': 'Finds and shortlists jobs. The team decides the roles, and a named person checks each application.',
   'interview-prep': 'Mock interviews and interview preparation.',
   'cv-rewrite': 'A full rewrite of the base CV.',
   linkedin: 'LinkedIn profile rewrite, scored before and after.',
@@ -66,11 +66,11 @@ const WORK = [
 ];
 const DELIVERABLE_SERVICES = { cv: WORK[3][1], linkedin: WORK[4][1], 'cover-letter': WORK[5][1], interview: WORK[6][1] };
 const DELIVERABLE = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
-const STAGE = { shortlisted: ['Waiting for customer', 'warn'], approved: ['Approved', 'info'], declined: ['Declined', 'muted'], closed: ['Job closed', 'muted'],
+const STAGE = { shortlisted: ['Waiting for the team to decide', 'warn'], approved: ['Approved', 'info'], declined: ['Declined', 'muted'], closed: ['Job closed', 'muted'],
   submitted: ['Submitted', 'info'], reply: ['Employer replied', 'info'], interview: ['Interview', 'good'], offer: ['Offer', 'good'],
   rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'] };
 const FUNNEL = [['shortlisted', 'Shortlisted'], ['approved', 'Approved'], ['submitted', 'Submitted'], ['reply', 'Replied'], ['interview', 'Interview'], ['offer', 'Offer']];
-const STAGE_FILTERS = [['all', 'All'], ['waiting', 'Waiting for customer'], ['approved', 'Approved, not sent'], ['submitted', 'Submitted'],
+const STAGE_FILTERS = [['all', 'All'], ['waiting', 'Waiting for the team'], ['approved', 'Approved, not sent'], ['submitted', 'Submitted'],
   ['reply', 'Replied'], ['interview', 'Interview'], ['offer', 'Offer'], ['ended', 'Ended']];
 const ATS_KIND = { 'ats-hound': ['ATS', ''], requirements: ['Match', '%'] };
 
@@ -141,7 +141,7 @@ function paintTotals() {
     kpi('Need attention', String(attention), attention ? 'Press to see who' : 'Every customer is on track', { tone: attention ? 'warn' : 'good', show: 'attention' }),
     kpi('Applied this week', String(applied), goal ? appliedGoal + ' of ' + goal + ' toward weekly goals · press to sort' : 'No weekly goals set', { bar: goal ? appliedGoal / goal : null,
       pressed: behindFirst, onclick: () => { cd.sort = behindFirst ? 'attention' : 'behind'; cd.show = 'customers'; refresh(); } }),
-    kpi('Waiting for customers', String(review), review ? 'Jobs to approve, across ' + plural(waiting.length, 'customer') : 'Nothing to review', { tone: review ? 'info' : '', show: 'review' }),
+    kpi('Waiting for the team', String(review), review ? 'Roles for the team to decide, across ' + plural(waiting.length, 'customer') : 'Nothing to decide', { tone: review ? 'info' : '', show: 'review' }),
     kpi('Interviews · offers', interviews + ' · ' + offers, 'All time, every customer', { tone: offers ? 'good' : '', show: 'results' }),
     kpi('Ending in 14 days', String(ending), ending ? 'Services to renew or close' : 'No service ends soon', { tone: ending ? 'warn' : '', show: 'ending' }));
 }
@@ -323,7 +323,10 @@ function autopilotControl(row) {
     if (saved) { await reload(); return; }
     button.disabled = false;
   });
-  box.append(autoChip(auto), button, can ? null : el('small', { class: 'cd-auto-why', text: auto.missing[0] || '' }), note);
+  // DOM append() prints a null as the word "null" (QA: "Pause Apply Desk null"), so the reason goes in only when there is one.
+  box.append(autoChip(auto), button);
+  if (!can) box.append(el('small', { class: 'cd-auto-why', text: auto.missing[0] || '' }));
+  box.append(note);
   return box;
 }
 
@@ -892,12 +895,13 @@ function emailsTab() {
   const items = file.mail.items;
   const weekly = items.filter((item) => item.kind === 'weekly');
   const mailRow = (item) => el('li', {}, el('div', { class: 'cd-cv-main' }, el('strong', { text: MAIL[item.kind] || words(item.kind) }),
-    el('span', { class: 'cd-ws-sub', text: item.sentAt ? 'Sent ' + when(item.sentAt) : 'Queued for ' + when(item.queuedFor) + (item.attempts ? ' · ' + plural(item.attempts, 'try') + ' so far' : '') })),
-  chip(item.sentAt ? 'Sent' : 'Waiting', item.sentAt ? 'good' : 'warn'));
+    el('span', { class: 'cd-ws-sub', text: item.sentAt ? 'Sent ' + when(item.sentAt) : item.ended ? item.ended + ' Queued for ' + when(item.queuedFor) + '.'
+      : 'Queued for ' + when(item.queuedFor) + (item.attempts ? ' · ' + plural(item.attempts, 'try') + ' so far' : '') })),
+  item.sentAt ? chip('Sent', 'good') : item.ended ? chip('Not sent', 'bad') : chip('Waiting', 'warn'));
   const list = (rows, empty) => rows.length ? el('ul', { class: 'cd-cv-list' }, rows) : el('p', { class: 'cd-ws-sub', text: empty });
   return [
     el('div', { class: 'cd-kpis is-inner' },
-      kpi('Emails sent', String(file.mail.sent), plural(items.length - file.mail.sent, 'waiting')),
+      kpi('Emails sent', String(file.mail.sent), plural(items.length - file.mail.sent - (file.mail.ended || 0), 'waiting') + (file.mail.ended ? ' · ' + file.mail.ended + ' not sent' : '')),
       kpi('Weekly reports', String(weekly.filter((item) => item.sentAt).length), weekly[0]?.sentAt ? 'Last ' + when(weekly[0].sentAt) : 'None sent yet'),
       kpi('Employer emails', String(file.mail.employerUpdates.length), 'Replies to their applications', { tone: file.mail.employerUpdates.length ? 'info' : '' }),
       kpi('Support messages', String(file.support.length), file.support.some((item) => !item.repliedAt) ? 'Some waiting for a reply' : 'All answered', { tone: file.support.some((item) => !item.repliedAt) ? 'warn' : '' })),

@@ -268,7 +268,7 @@ async function serviceDeliver(env, origin) {
     const role = job.role + ' at ' + job.company;
     const link = origin + '/dashboard#applications';
     let subject = 'Welcome to GradHarbour';
-    let body = 'Welcome to GradHarbour. Open your dashboard to upload your CV and set up your applications.\n\n' + origin + '/dashboard';
+    let body = 'Welcome to GradHarbour. Open your dashboard to upload your CV and set up your applications.\n\n' + origin + '/dashboard#cv';
     if (row.kind === 'application') {
       if (profile.mail === 'digest') {
         const originalDay = row.application_day;

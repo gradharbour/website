@@ -313,7 +313,8 @@ assert.equal(outside, 0, 'no email or other outside call');
 const page = await readFile(new URL('../dist/staff-hiring-contacts.js', import.meta.url), 'utf8');
 for (const words of ['Mark sent by hand', 'Do not contact', "chip('Draft'", 'nothing is sent', 'One message per contact per role']) assert.ok(page.includes(words), words);
 assert.ok(!/mail-drafts|\/send\b|resend|mailto:/i.test(page), 'the page has no send action');
-const html = await readFile(new URL('../dist/staff.html', import.meta.url), 'utf8');
+// Files may be checked out with CRLF line ends (Windows); the check reads staff.html with LF.
+const html = (await readFile(new URL('../dist/staff.html', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 assert.match(html, /<a href="#hiring-contacts" data-need="ops" hidden>/);
 assert.match(html, /<div class="s-view" id="hiring-contacts" data-need="ops" hidden>\n<section class="portal-panel" id="hc-root"/);
 assert.match(html, /<script type="module" src="\/staff-hiring-contacts\.js"><\/script>/);

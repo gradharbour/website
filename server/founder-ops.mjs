@@ -232,7 +232,7 @@ function founderDigestMail(env, data) {
     '- Refund checks open: ' + (w.refunds || 0),
     '- Deletion requests: ' + (w.deletions || 0),
     '', 'Failures in the last 24 hours',
-    '- Scheduled jobs: ' + (data.failedRuns.length ? data.failedRuns.map((row) => (OPS_JOBS[row.job]?.[0] || row.job) + ' (' + row.n + ')').join(', ') : 'none failed'),
+    '- Scheduled jobs: ' + (data.failedRuns.length ? data.failedRuns.map((row) => opsLabel(row.job) + ' (' + row.n + ')').join(', ') : 'none failed'),
     '- Emails through the Gmail bridge that failed: ' + data.mailFails,
     '- Automation runs that failed: ' + data.autoFails,
     '- Server errors: ' + data.errors,
@@ -352,12 +352,21 @@ async function founderDaily(env, at = now()) {
   return { detail: { refunds, digest, weekly } };
 }
 
-// Called by the hourly ops cron: the first run from 07:00 Irish time claims the day and does the founder run.
+// Called by the hourly ops cron: the first run from 07:00 Irish time claims the day and does the founder run. A run that
+// fails is tried again on the next hours, FOUNDER_TRIES runs a day in all (QA 17 Dec 2026). The day's key holds 'try:<n>'
+// while a run works and 'failed:<n>' after one failed. A retry never sends an email twice: Resend keeps each email's
+// idempotency key and the Gmail bridge its dedupe key (founderSend), and the refund checks count each period once.
+const FOUNDER_TRIES = 3;
 async function founderHourly(env, at) {
   const hour = Number(founderHourOf.formatToParts(new Date(at)).find((part) => part.type === 'hour')?.value);
   if (!(hour >= FOUNDER_HOUR)) return;
   const key = 'founder-day:' + founderDay(at);
-  const claimed = await stmt(env.DB, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING RETURNING key', key, 'started', at).first();
+  const claimed = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, 'try:1', ?2)
+    ON CONFLICT(key) DO UPDATE SET value = 'try:' || (CAST(substr(automation_state.value, 8) AS INTEGER) + 1), updated_at = excluded.updated_at
+    WHERE automation_state.value LIKE 'failed:%' AND CAST(substr(automation_state.value, 8) AS INTEGER) < ?3 RETURNING value`, key, at, FOUNDER_TRIES).first();
   if (!claimed) return;
-  await opsJob(env, 'founder-digest', () => founderDaily(env, at));
+  const status = await opsJob(env, 'founder-digest', () => founderDaily(env, at));
+  if (status === 'failed') {
+    await run(stmt(env.DB, "UPDATE automation_state SET value = 'failed:' || substr(value, 5), updated_at = ? WHERE key = ? AND value = ?", at, key, claimed.value));
+  }
 }

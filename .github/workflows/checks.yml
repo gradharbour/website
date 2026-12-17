@@ -40,6 +40,7 @@ jobs:
           node server/check-funnel.mjs
           node server/check-form-details.mjs
           node server/check-customer-services.mjs
+          node server/check-customer-dashboard.mjs
           node server/check-funnel-growth.mjs
           node server/check-command-centre.mjs
           node server/check-launch.mjs
@@ -82,6 +83,7 @@ jobs:
           node server/check-automation-starters.mjs
           node server/check-customer-mail.mjs
           node server/check-customer-wording.mjs
+          node server/check-public-legal.mjs
           node server/check-founder-ops.mjs
           node server/check-applydesk-forms.mjs
           node server/check-hiring-contacts.mjs

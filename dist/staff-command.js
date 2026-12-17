@@ -249,7 +249,7 @@ function render() {
     kpi('Offers', t.offers || 0, '30 days', '', { tip: (t.offers || 0) + ' offers in the last 30 days. Click to filter the pipeline.', open: () => setFilters({ status: 'offer' }, true), action: 'Filter the pipeline to offers' }));
   const ops = el('dl', { class: 'd-kpis s-ops', 'aria-label': 'Work waiting' },
     kpi('Active customers', t.activeCustomers, null, '', { tip: t.activeCustomers + ' customers with roles in the last 30 days. Click for the list.', open: () => customersSheet(progress), action: 'Show the list' }),
-    kpi('Approvals waiting', approvals ?? '—', null, approvals ? 'is-warn' : '', progress ? { tip: approvals + ' roles shortlisted and waiting for the customer to approve or skip. Click for today’s actions.', open: () => goTo('actions'), action: 'Go to today’s actions' } : {}),
+    kpi('Approvals waiting', approvals ?? '—', null, approvals ? 'is-warn' : '', progress ? { tip: approvals + ' roles shortlisted and waiting for the team to decide. A named person checks each application. Click for today’s actions.', open: () => goTo('actions'), action: 'Go to today’s actions' } : {}),
     kpi('Behind plan', progress ? progress.behind + ' of ' + progress.customers.length : '—', null, progress?.behind ? 'is-warn' : '', progress ? { tip: progress.behind + ' of ' + progress.customers.length + ' customers are below their weekly goal or have roles waiting. Click for the list.', open: () => goTo('customers'), action: 'Go to customers behind' } : {}),
     kpi('New leads · 7 days', t.newLeads, null, '', { tip: t.newLeads + ' new leads in the last 7 days. Click for leads.', open: () => leadsFrom('7d'), action: 'Go to leads' }),
     kpi('Calls today', t.callsToday, null, '', { tip: t.callsToday + ' intro calls and 1-on-1 sessions today. Click for the week.', open: () => goTo('bookings'), action: 'Go to bookings' }),
@@ -290,7 +290,7 @@ function behindCard(progress) {
     })) : empty('Everyone is on plan'));
 }
 
-const ACTION_TIP = { Approval: 'Opens the customer. They approve or skip their own roles.', 'Follow-up': 'Filters the pipeline to follow-ups due today.', Delivery: 'Goes to customers behind.', Call: 'Goes to bookings.', Lead: 'Goes to leads.', 'No-show': 'Goes to leads.', Quote: 'Goes to leads.', Outcome: 'Goes to leads to record the call outcome.' };
+const ACTION_TIP = { Approval: 'Opens the customer. The team decides the roles there, and a named person checks each application.', 'Follow-up': 'Filters the pipeline to follow-ups due today.', Delivery: 'Goes to customers behind.', Call: 'Goes to bookings.', Lead: 'Goes to leads.', 'No-show': 'Goes to leads.', Quote: 'Goes to leads.', Outcome: 'Goes to leads to record the call outcome.' };
 function actionsCard(progress, funnel) {
   const items = [];
   const approvals = progress ? progress.customers.filter((row) => row.pendingReview) : [];
@@ -370,11 +370,11 @@ function pipelineCard(overview) {
 
   function fillViews() {
     const saved = savedViews();
-    views.replaceChildren(el('option', { value: '', text: 'Views…' }),
+    views.replaceChildren(...[el('option', { value: '', text: 'Views…' }),
       el('optgroup', { label: 'Built in' }, PRESET_VIEWS.map((view, index) => el('option', { value: 'p' + index, text: view.name }))),
       saved.length ? el('optgroup', { label: 'Saved' }, saved.map((view, index) => el('option', { value: 's' + index, text: view.name }))) : null,
       el('option', { value: 'save', text: 'Save current filters as a view…' }),
-      saved.length ? el('option', { value: 'delete', text: 'Delete a saved view…' }) : null);
+      saved.length ? el('option', { value: 'delete', text: 'Delete a saved view…' }) : null].filter((kid) => kid != null));
   }
   views.addEventListener('change', () => {
     const value = views.value; views.value = '';
@@ -850,7 +850,8 @@ async function drill(id, email) {
       goTo('candidates');
     });
     const p = detail.permission;
-    panel.replaceChildren(panel.firstChild,
+    // DOM replaceChildren() prints a null as the word "null": a missing part (no access section) is left out.
+    panel.replaceChildren(...[panel.firstChild,
       el('section', {}, el('h3', { text: 'Profile' }), el('ul', { class: 'd-health' },
         el('li', {}, el('span', { text: 'Name' }), el('b', { text: row?.name || '—' })),
         el('li', {}, el('span', { text: 'LinkedIn' }), linkedinValue(id, linkedin)),
@@ -858,7 +859,7 @@ async function drill(id, email) {
         el('li', {}, el('span', { text: 'This week' }), el('b', { text: row ? row.appliedThisWeek + ' of ' + (row.weeklyGoal || '—') : '—' })),
         el('li', {}, el('span', { text: 'All time' }), el('b', { text: results })),
         el('li', {}, el('span', { text: 'Last update' }), el('b', { text: row?.lastUpdate ? dateLabel(row.lastUpdate) : '—' })),
-        el('li', {}, el('span', { text: 'Waiting for approval' }), el('b', { text: row?.pendingReview ?? '—' })),
+        el('li', {}, el('span', { text: 'Waiting for the team to decide' }), el('b', { text: row?.pendingReview ?? '—' })),
         el('li', {}, el('span', { text: 'Average CV score' }), el('b', { text: [row?.atsAverage != null ? scoreText(row.atsAverage, 'ats-hound') : '',
           row?.matchAverage != null ? scoreText(row.matchAverage, 'requirements') : ''].filter(Boolean).join(' · ') || '—' })),
         el('li', {}, el('span', { text: 'Permission (self-declared)' }), el('b', { text: p?.end ? (p.type || 'Permission') + ' · ' + p.daysLeft + ' days left' : 'Not given' })))),
@@ -876,7 +877,7 @@ async function drill(id, email) {
         applicationFacts(id, item), item.applicationId ? updatesBlock(item) : null))) : empty('No applications yet')),
       weeklySection(id, row, weekly),
       el('section', {}, el('h3', { text: 'Sessions' }), detail.sessions.length ? el('ul', { class: 'd-rows' }, detail.sessions.map((s) => el('li', { text: fmtTime(s.startsAt) + ' · ' + s.status }))) : el('p', { class: 'd-sub', text: 'No sessions booked' })),
-      el('section', {}, el('div', { class: 'd-actions' }, tools)));
+      el('section', {}, el('div', { class: 'd-actions' }, tools))].filter((kid) => kid != null));
   } catch (error) {
     panel.replaceChildren(panel.firstChild, el('div', { class: 'd-error', role: 'alert', text: error.message }));
   }
@@ -979,7 +980,7 @@ palette.addEventListener('click', (event) => { if (event.target === palette) pal
 const SHORTCUTS = [['Ctrl K or ⌘ K', 'Command palette: customers, leads, pages, views and actions'], ['?', 'This sheet'], ['/', 'Search the pipeline'],
   ['j / k', 'Next or previous application (Pipeline tab; the row keys below work there)'], ['x', 'Select or clear the current row'], ['s', 'Change the status of the current row'], ['n', 'Edit the note of the current row'],
   ['f', 'Mark followed up (next check in 7 days)'], ['z', 'Snooze the follow-up to tomorrow'], ['e', 'Email the customer'], ['o or Enter', 'Open the customer'],
-  ['a', 'Approvals waiting (customers approve their own roles)'], ['g then c', 'Go to customers behind'], ['g then l', 'Go to leads'], ['g then a', 'Go to applications'], ['g then b', 'Go to bookings'],
+  ['a', 'Approvals waiting (the team decides the roles)'], ['g then c', 'Go to customers behind'], ['g then l', 'Go to leads'], ['g then a', 'Go to applications'], ['g then b', 'Go to bookings'],
   ['r', 'Refresh now'], ['p', 'Pause or resume auto-refresh'], ['Esc', 'Close a panel or dialog']];
 const help = el('dialog', { class: 'd-dialog d-help', 'aria-labelledby': 'cc-help-title' },
   el('div', { class: 'd-card-head' }, el('h2', { id: 'cc-help-title', text: 'Keyboard shortcuts' }), el('button', { class: 'button secondary compact', type: 'button', text: 'Close', onclick: () => help.close() })),

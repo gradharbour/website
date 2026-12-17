@@ -218,6 +218,19 @@ assert.ok(logged.length && !logged.join('').includes('Hello team') && !logged.jo
 // no owner set: nothing forwarded, no throw
 m = await send(mail({ id: '<noowner@example.com>' }), { DB });
 assert.equal(m.forwards.length, 0);
+// QA 17 Dec 2026: a database error never loses the mail. It goes to the owner as it came; with no owner (or a forward that
+// fails too) it is refused, so the sender's server reports it instead of the mail vanishing.
+const brokenDB = { prepare() { throw new Error('D1_ERROR: database unavailable'); }, batch() { throw new Error('D1_ERROR: database unavailable'); } };
+console.error = () => {};
+m = await send(mail({ id: '<dbdown@example.com>' }), { ...env, DB: brokenDB });
+assert.deepEqual(m.forwards, ['owner@example.com'], 'database down: the mail is forwarded to the owner');
+assert.ok(!m.rejected, 'and not refused');
+m = await send(mail({ id: '<dbdown2@example.com>' }), { DB: brokenDB });
+assert.ok(m.rejected, 'database down and no owner: refused so the sender is told');
+m = await send(mail({ id: '<dbdown3@example.com>', forward: new Error('destination not verified') }), { ...env, DB: brokenDB });
+assert.ok(m.rejected, 'database down and the forward fails: refused');
+console.error = quiet;
+assert.equal(inbound("message_id LIKE '<dbdown%'").length, 0);
 
 // a customer replying with a sign-in code: not saved, not forwarded, body not stored
 {

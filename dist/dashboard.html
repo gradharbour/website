@@ -388,9 +388,17 @@
           <div class="c-pf-account">
             <h3 class="c-pf-h3">Your account</h3>
             <div class="portal-actions">
+              <button type="button" class="button primary" id="application-mode-active" hidden>Resume applications</button>
               <button type="button" class="button secondary" id="application-mode-paused">Pause applications</button>
-              <button type="button" class="button secondary" id="application-mode-withdrawn">Withdraw permission</button>
+              <button type="button" class="button secondary" id="application-mode-withdrawn" aria-expanded="false" aria-controls="application-withdraw-confirm">Withdraw permission</button>
               <a href="/api/application-service/export" class="button secondary" download>Export account records</a>
+            </div>
+            <div class="c-confirm" id="application-withdraw-confirm" role="group" aria-labelledby="application-withdraw-question" hidden>
+              <p id="application-withdraw-question"><strong>Withdraw your permission?</strong> We stop all applications for you. To start again, you confirm your profile and permission again.</p>
+              <div class="portal-actions">
+                <button type="button" class="button primary" id="application-withdraw-yes">Yes, withdraw</button>
+                <button type="button" class="button secondary" id="application-withdraw-no">Keep it</button>
+              </div>
             </div>
             <div class="c-pf-delete">
               <p><label><input type="checkbox" id="application-delete-confirm"> I want GradHarbour to delete my account data.</label></p>
@@ -407,6 +415,7 @@
           <div class="vs-head"><h2 id="access-title">Your services</h2><span class="vs-sub" id="access-count"></span></div>
           <ul class="vs-access-list" id="access-list"></ul>
           <p class="vs-note vs-access-empty" id="access-empty" hidden>You have no active services right now. <a href="/services">See our services</a> or <a href="/book-call">book a free call</a>.</p>
+          <p class="vs-note vs-access-empty" id="access-work" hidden>Your CV and LinkedIn work is below. <a href="#support">Ask us</a> if a service you bought is missing here.</p>
           <details class="vs-access-past" id="access-past" hidden><summary id="access-past-title">Past services</summary><ul class="vs-access-list is-past" id="access-past-list"></ul></details>
         </section>
         <section class="portal-panel" aria-labelledby="deliverables-title">
@@ -419,13 +428,14 @@
         <section class="portal-panel vs-book" aria-labelledby="session-title">
           <div class="vs-head"><h2 id="session-title">Book a 1-on-1 session</h2><span class="vs-sub">30 min · Mon to Fri, 10:00 to 18:00 Irish time</span></div>
           <ul class="gh-session-list" id="session-list" data-compact="3"></ul>
+          <p class="vs-note" id="session-booked-note" hidden>You have a session booked. To move it, reply to your confirmation email or <a href="/contact">contact us</a>.</p>
           <form id="session-form" class="portal-form">
             <fieldset><legend>Day</legend><div class="gh-slot-grid" id="session-days"></div></fieldset>
             <fieldset><legend>Time (Irish time)</legend><div class="gh-slot-grid" id="session-times"></div></fieldset>
             <label>Anything you want to cover (optional)<textarea name="note" maxlength="500" rows="2"></textarea></label>
             <button type="submit" class="button primary">Book this session</button>
-            <p id="session-feedback" class="portal-feedback" role="status" hidden></p>
           </form>
+          <p id="session-feedback" class="portal-feedback" role="status" hidden></p>
         </section>
         <section class="portal-panel vs-permit" aria-labelledby="permission-title">
           <h2 id="permission-title">Your permission dates</h2>

@@ -107,8 +107,9 @@ function rowActions(item, row) {
   if (item.state === 'closed') return null;
   if (!item.takenBy) {
     const seen = el('input', { type: 'checkbox', name: 'open', checked: item.postingOpen });
-    const label = item.postingOpen ? null : el('label', { class: 'aq-check' }, seen, 'I saw the posting is still open');
-    bar.append(label, el('button', { type: 'button', class: 'button primary compact', text: 'Take', onclick: async () => {
+    // Only an unchecked posting gets the tick box: DOM append() would print a null as the word "null" (QA: "Download null Take").
+    if (!item.postingOpen) bar.append(el('label', { class: 'aq-check' }, seen, 'I saw the posting is still open'));
+    bar.append(el('button', { type: 'button', class: 'button primary compact', text: 'Take', onclick: async () => {
       if (!item.postingOpen) {
         if (!seen.checked) { say(status, 'Check the posting is still open first.', true); return; }
         if (!await act(item, 'open', {}, 'Posting recorded as open.')) return;
@@ -194,7 +195,9 @@ function rowFor(item) {
   const row = el('li', { class: 'aq-row' + (focus === item.matchId ? ' is-focus' : ''), 'data-match': item.matchId });
   const facts = [item.reason ? 'Reason: ' + (REASONS[item.reason] || item.reason) : null, 'Waiting ' + waited(item.waitedHours),
     item.takenBy ? 'Taken by ' + item.takenBy : null].filter(Boolean).join(' · ');
-  row.append(el('div', { class: 'aq-head' }, el('strong', { text: item.customer }), chip(LABELS[item.state], item.state === 'needs-person' ? 'warn' : 'muted')),
+  // A role the customer applied to on their own (recorded by Apply Desk) says so.
+  row.append(el('div', { class: 'aq-head' }, el('strong', { text: item.customer }), chip(LABELS[item.state], item.state === 'needs-person' ? 'warn' : 'muted'),
+    item.appliedBy === 'customer' ? chip('Applied by the customer', 'muted') : null),
     el('p', { class: 'aq-role', text: item.role + ' at ' + item.company }), el('p', { class: 'cd-ws-sub', text: facts }));
   if (item.cvId) row.append(cvView('/api/staff/candidates/' + encodeURIComponent(item.candidateId) + '/cv/' + encodeURIComponent(item.cvId), 'Tailored CV.pdf'));
   const actions = rowActions(item, row);

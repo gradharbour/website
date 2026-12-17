@@ -24,6 +24,18 @@ const OPS_JOBS = {
   cleanup: ['Website records clean-up', 30], 'service-emails': ['Service emails', 30], weekly: ['Weekly updates', 8 * 24 + 6],
   'founder-digest': ['Founder digest', 30],
 };
+// Records that are not scheduled jobs of their own: the 5-minute tick (recorded only when it fails) and its steps that failed.
+const OPS_LABELS = { automations: 'Automation tick', 'automation-steps': 'Steps of the 5-minute job' };
+const opsLabel = (job) => OPS_JOBS[job]?.[0] || OPS_LABELS[job] || job;
+// QA 17 Dec 2026: the 5-minute job's heartbeat (automations.mjs) may be this old before a red alert; a step failing this
+// often in 24 hours opens an amber one; a customer email due this many hours ago and still not sent opens an amber one; and
+// the company Gmail bridge, when it is on, must have asked for work within this many hours.
+const OPS_HEARTBEAT_MINUTES = 30;
+const OPS_STEP_FAILS = 3;
+const OPS_MAIL_WAIT_HOURS = 6;
+const OPS_BRIDGE_LATE_HOURS = 1;
+// The newest docs/crm-bridge.gs (its VERSION): an older copy in the Apps Script project is an alert, so an owner pastes it.
+const OPS_BRIDGE_VERSION = 2;
 
 const opsHoursAgo = (at, hours) => new Date(Date.parse(at) - hours * 3600000).toISOString();
 
@@ -86,16 +98,29 @@ async function opsProblems(env, at) {
   const problems = [];
   const add = (key, level, title, detail = '') => problems.push({ key, level, title: title.slice(0, 200), detail: detail.slice(0, 1000) });
   const day = (iso) => String(iso).slice(0, 10);
-  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails] = await Promise.all([
+  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge] = await Promise.all([
     all(stmt(db, `SELECT r.job, r.status, r.started_at AS startedAt, r.detail FROM ops_runs r
-      WHERE r.job NOT IN ('self-check', 'automations') AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job)`)),
+      WHERE r.job NOT IN ('self-check', 'automations', 'automation-steps') AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job)`)),
     stmt(db, "SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'automations' AND status = 'failed' AND started_at >= ?", opsHoursAgo(at, 24)).first(),
     all(stmt(db, 'SELECT route, SUM(total) AS n FROM ops_error_counts WHERE last_at >= ? GROUP BY route ORDER BY n DESC', opsHoursAgo(at, 24))),
     stmt(db, 'SELECT COUNT(*) AS n, MIN(requested_at) AS oldest FROM service_deletion_requests WHERE requested_at <= ?', opsHoursAgo(at, RETENTION.deletionAlertDays * 24)).first(),
     all(stmt(db, 'SELECT name, created_at AS createdAt FROM agent_keys WHERE revoked_at IS NULL')),
     stmt(db, 'SELECT COUNT(*) AS n FROM service_file_deletions WHERE requested_at < ?', opsHoursAgo(at, 24)).first(),
     stmt(db, 'SELECT COUNT(*) AS n FROM crm_jobs WHERE error IS NOT NULL AND done_at >= ?', opsHoursAgo(at, 24)).first(),
+    stmt(db, 'SELECT updated_at AS at FROM automation_state WHERE key = ?', AUTOMATION_HEARTBEAT).first(),
+    stmt(db, "SELECT MIN(started_at) AS at FROM ops_runs WHERE job = 'self-check'").first(),
+    all(stmt(db, "SELECT detail FROM ops_runs WHERE job = 'automation-steps' AND started_at >= ? LIMIT 500", opsHoursAgo(at, 24))),
+    // Customer emails a sender refused (customer-links.mjs and the Apply Desk customer emails), by their activity rows.
+    stmt(db, `SELECT COUNT(*) AS n FROM staff_activity WHERE actor_kind = 'system' AND occurred_at >= ?
+      AND (action LIKE 'Email not sent:%' OR action = 'Apply Desk: customer email not sent')`, opsHoursAgo(at, 24)).first(),
+    stmt(db, `SELECT COUNT(*) AS n, MIN(next_at) AS oldest FROM service_mail WHERE kind IN (${CUSTOMER_MAIL_KINDS}) AND sent_at IS NULL
+      AND attempts < ${SERVICE_MAIL_TRIES} AND next_at <= ?1 AND (bridge_error IS NULL OR substr(bridge_error, 1, ${SERVICE_MAIL_ENDED.length}) <> ?2)
+      AND ${weeklyOnce('service_mail', '?3', '?4')}
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = service_mail.candidate_id)`,
+    opsHoursAgo(at, OPS_MAIL_WAIT_HOURS), SERVICE_MAIL_ENDED, opsHoursAgo(at, 6 * 24), at).first(),
+    stmt(db, "SELECT value FROM crm_settings WHERE key = 'bridge'").first(),
   ]);
+  const ran = new Set(latest.map((row) => row.job));
   for (const row of latest) {
     const [label, lateHours] = OPS_JOBS[row.job] || [row.job, 30];
     if (row.status === 'failed') {
@@ -107,6 +132,44 @@ async function opsProblems(env, at) {
   }
   if (!env.BACKUPS) add('backup:off', 'red', 'Daily backups are off', 'The BACKUPS bucket binding (gradharbour-backups) is missing. See docs/OPERATIONS.md, Alerts, backups and retention.');
   if (automationFails.n >= 3) add('job:automations', 'amber', 'Automations failed ' + automationFails.n + ' times in 24 hours', 'Workers Logs have the details.');
+  // A scheduled job that has never run, once it was due: the self-check has run longer than the job's own late limit.
+  for (const [job, [label, lateHours]] of Object.entries(OPS_JOBS)) {
+    if (!ran.has(job) && firstCheck?.at && firstCheck.at < opsHoursAgo(at, lateHours)) {
+      add('never:' + job, 'amber', label + ' has never run', 'It was due by ' + day(opsHoursAgo(at, lateHours)) + '. Check the cron triggers in Cloudflare and Workers Logs.');
+    }
+  }
+  // The 5-minute job's heartbeat (QA 17 Dec 2026, G15): stopped, or never finished since the self-check began.
+  const heartbeatLate = opsHoursAgo(at, OPS_HEARTBEAT_MINUTES / 60);
+  if (heartbeat?.at ? heartbeat.at < heartbeatLate : Boolean(firstCheck?.at && firstCheck.at < heartbeatLate)) {
+    add('heartbeat:automations', 'red', 'The 5-minute job has ' + (heartbeat?.at ? 'not finished since ' + heartbeat.at.slice(0, 16).replace('T', ' ') + ' UTC' : 'never finished'),
+      'Customer emails, Apply Desk reminders and automations wait until it runs again. Check the */5 cron trigger in Cloudflare and Workers Logs.');
+  }
+  const steps = new Map();
+  for (const row of stepRuns) {
+    let names = [];
+    try { names = JSON.parse(row.detail).steps || []; } catch { names = []; }
+    for (const name of names) steps.set(name, (steps.get(name) || 0) + 1);
+  }
+  const failing = [...steps].filter(([, n]) => n >= OPS_STEP_FAILS).sort((a, b) => b[1] - a[1]);
+  if (failing.length) {
+    add('job:automation-steps', 'amber', 'Steps of the 5-minute job failed in 24 hours', failing.map(([name, n]) => name + ' (' + n + ')').join(', ')
+      + '. The other steps kept running. Workers Logs have the details.');
+  }
+  if (customerFails.n) add('mail:customer-failed', 'amber', customerFails.n + ' customer email' + (customerFails.n === 1 ? ' was' : 's were') + ' refused in 24 hours',
+    'They are tried again. A customer\'s file shows each email under Emails, and the activity log has the reason. Check the email sender.');
+  if (waiting.n) add('mail:customer-waiting', 'amber', waiting.n + ' customer email' + (waiting.n === 1 ? ' has' : 's have') + ' waited over ' + OPS_MAIL_WAIT_HOURS + ' hours',
+    'The oldest was due on ' + waiting.oldest.slice(0, 16).replace('T', ' ') + ' UTC. Check the email sender' + (crmBridgeOn(env) ? ' and the company Gmail bridge (Operations > Settings)' : '') + '.');
+  if (crmBridgeOn(env)) {
+    let seen = {};
+    try { seen = JSON.parse(bridge?.value || '{}'); } catch { seen = {}; }
+    if (!seen.lastSeen || seen.lastSeen < opsHoursAgo(at, OPS_BRIDGE_LATE_HOURS)) {
+      add('bridge:late', 'amber', 'The company Gmail bridge ' + (seen.lastSeen ? 'has not run since ' + seen.lastSeen.slice(0, 16).replace('T', ' ') + ' UTC' : 'has never run'),
+        'Emails sent through the company Gmail wait until it runs. Open the Apps Script project in the company Google account and check its trigger and Executions (docs/CRM.md).');
+    } else if (!(seen.version >= OPS_BRIDGE_VERSION)) {
+      add('bridge:old', 'amber', 'The company Gmail bridge script is out of date',
+        'Paste docs/crm-bridge.gs into the Apps Script project in the company Google account and save (docs/CRM.md, step 4). The new copy keeps each run short.');
+    }
+  }
   const errorTotal = errors.reduce((sum, row) => sum + row.n, 0);
   if (errorTotal >= OPS_ERROR_ALERT) {
     add('errors', 'amber', errorTotal + ' server errors in the last 24 hours',
@@ -146,7 +209,7 @@ async function opsAlertState(env) {
     all(stmt(db, 'SELECT day, SUM(total) AS total FROM ops_error_counts WHERE day >= ? GROUP BY day ORDER BY day DESC', since.slice(0, 10))),
     stmt(db, "SELECT MAX(started_at) AS at FROM ops_runs WHERE job = 'self-check'").first(),
   ]);
-  return { alerts, runs: runs.map((row) => ({ ...row, label: OPS_JOBS[row.job]?.[0] || row.job })),
+  return { alerts, runs: runs.map((row) => ({ ...row, label: opsLabel(row.job) })),
     backup: { bound: Boolean(env.BACKUPS), files: files.total, filesGone: files.gone, lastCopy: files.lastCopy, keepDays: BACKUP_KEEP_DAYS },
     errors, selfCheckAt: selfCheck?.at || null, mail: opsResendKey(env) ? 'resend' : crmBridgeOn(env) ? 'gmail' : 'none' };
 }

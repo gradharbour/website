@@ -42,7 +42,7 @@ const KIND = { customer: 'Customer', staff: 'Team', agent: 'Agent', system: 'Sys
 const GROUPS = [['all', 'All'], ['account', 'Log-in and security'], ['customer', 'Customer'], ['team', 'Team'], ['agent', 'Agents'],
   ['system', 'System'], ['website', 'Website']];
 const ALERT = new Set(['Wrong password entered', 'Sign-in paused after wrong passwords', 'Emailed code locked after wrong tries']);
-const STAGE = { shortlisted: ['Shortlisted', 'muted'], approved: ['Approved, not sent yet', 'info'], declined: ['Declined by the customer', 'muted'],
+const STAGE = { shortlisted: ['Shortlisted', 'muted'], approved: ['Approved, not sent yet', 'info'], declined: ['Declined by the team', 'muted'],
   closed: ['Job closed', 'muted'], submitted: ['Applied', 'info'], reply: ['Employer replied', 'info'], interview: ['Interview', 'good'],
   offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'] };
 const STAGE_FILTERS = [['all', 'All jobs'], ['applied', 'Applied'], ['waiting', 'Waiting for the customer'], ['interview', 'Interviews and offers'],
@@ -297,7 +297,8 @@ function jobRows(job) {
     el('td', { 'data-label': 'Date', text: date }),
     el('td', { 'data-label': 'Job' }, job.url ? outLink(job.url, job.company) : el('strong', { text: job.company }),
       el('span', { class: 's-file-meta', text: ' ' + job.role + (job.location ? ' · ' + job.location : '') }), ' ', open),
-    el('td', { 'data-label': 'Where it stands' }, chip(label, tone)),
+    el('td', { 'data-label': 'Where it stands' }, chip(label, tone),
+      job.appliedBy === 'customer' ? el('span', { class: 's-file-meta', text: ' Applied by the customer' }) : null),
     el('td', { 'data-label': 'CV sent' }, job.cvVersionId ? cvLink(job.cvVersionId, job.cvFilename || 'Tailored CV') : el('span', { class: 's-file-meta', text: 'None yet' })),
     el('td', { 'data-label': 'Score' }, job.cvVersionId ? atsChip(job.atsScore, job.atsKind) : el('span', { class: 's-file-meta', text: '–' })),
     el('td', { 'data-label': 'Cover letter', text: job.applicationId ? (job.coverLetter === 1 ? 'Sent' : job.coverLetter === 0 ? 'Not sent' : 'Not recorded') : '–' }),

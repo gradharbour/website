@@ -189,7 +189,10 @@ No binding or secret is needed to receive mail.
 
 **Every hour (self-check).** The self-check looks for problems and keeps them as alerts in `ops_alerts`:
 
-- a daily job that failed or did not run (backup, retention, deletion reminders, website records clean-up, service emails, weekly updates); every scheduled run is recorded in `ops_runs` (the 5-minute automations tick only when it fails; 3 failures in 24 hours make an alert);
+- a daily job that failed or did not run (backup, retention, deletion reminders, website records clean-up, service emails, weekly updates, founder digest), or has never run once it was due (amber, from the first self-check plus the job's own late limit); every scheduled run is recorded in `ops_runs` (the 5-minute automations tick only when it fails; 3 failures in 24 hours make an alert);
+- the 5-minute job (QA 17 Dec 2026): each finished tick stamps `automation_state` `tick_done`, and with no stamp for 30 minutes a red alert opens ("has not finished since", or "has never finished"). Each step of the tick keeps its own errors so the others still run; the steps that failed are recorded as one `ops_runs` row (`automation-steps`, step names only, shown as "Steps of the 5-minute job"), and a step that failed 3 times in 24 hours makes an amber alert naming it;
+- customer emails: any a sender refused in 24 hours (the activity log's "Email not sent" rows, Apply Desk's too), and any due over 6 hours ago and still not sent;
+- the company Gmail bridge, when it is on: no claim for an hour, or a script older than `docs/crm-bridge.gs` (its `VERSION`);
 - daily backups off (no `BACKUPS` binding);
 - 5 or more server errors in 24 hours (counted per route in `ops_error_counts`);
 - a deletion request 28 or more days old (red; GDPR gives one month);
@@ -271,7 +274,7 @@ The first refusal of the day opens an amber alert ("WhatsApp AI answers stopped 
 
 **Founder digest.** One email a day to the owners (`GRADHARBOUR_OWNER_EMAIL`), from the first hourly run from 07:00 Irish time (07:15; 06:15 UTC in summer). It lists the open red and amber alerts; what waits for a person (Apply queue by state, WhatsApp chats waiting, website messages not answered, help messages with no reply, open and overdue tasks, open refund checks, deletion requests); what failed in the last 24 hours (scheduled jobs, Gmail bridge emails, automation runs, server errors); and yesterday's AI and cloud use against the caps. On Mondays a second email, the weekly report for the 7 days before: customers with a live paid service, paid services started, applications sent, employer replies and interview invitations with their rates, offers, refund risk (Application Support periods ending in the next 14 days with no interview invitation yet, and open refund checks), AI and cloud use, recorded spend and cost per customer. Revenue is not recorded on the site yet (payments are not connected), so the report says so.
 
-- Once a day: the run claims the day in `automation_state` (`founder-day:<date>`) before it starts, so a failed run is not repeated that day. Each run is in `ops_runs` as `founder-digest`; a failed or missing run becomes an alert.
+- Once a day: the run claims the day in `automation_state` (`founder-day:<date>`) before it starts. A run that fails is tried again on the next hours, 3 runs a day in all (QA 17 Dec 2026); Resend's idempotency key and the Gmail bridge's dedupe key keep a retry from sending an email twice. Each run is in `ops_runs` as `founder-digest`; a failed or missing run becomes an alert.
 - Sent through Resend (`GRADHARBOUR_RESEND_KEY`), else the company Gmail bridge, like the alert email. It uses 1 Resend email a day (2 on Mondays), inside the room the 50-a-day automation cap leaves on the Resend free plan. With no sender set up, the run is skipped.
 - It names no customer: counts and alert titles only. Owners can turn it off in the same Settings panel.
 

@@ -39,6 +39,7 @@ set-up and the routine on an agent computer.
 | 7. Track | `python apply.py outcome <client> <job_id> interview\|offer\|rejected\|withdrawn`, then `python push/sync.py <client>` |
 | Closed role | `python apply.py close <client> <job_id> --reason "..."`, then `python push/sync.py <client>` |
 | Past application | a status.csv row with `past` = `yes` (see Records), then `python push/sync.py <client>` |
+| Applied on their own | `python autopilot.py self-applied <candidate_id> <email> <job url> --on YYYY-MM-DD [--notes "..."]` (the job must already be a match; no approval or CV needed) |
 | Employer email | a row in `clients/<client>/emails.csv` (see Records), then `python push/sync.py <client>` |
 | LinkedIn | `python linkedin.py start\|deliver <client>`, then `python push/sync.py <client>` (steps: `CLAUDE.md`) |
 

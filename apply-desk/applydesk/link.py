@@ -341,6 +341,37 @@ def report_run(lk, summary):
     return str(lk._call("POST", "/api/agent/runs", summary).get("id") or "")
 
 
+def record_self_applied(lk, candidate_id, email, url, submitted_on, notes=None, cv_sha256=None, evidence_url=None):
+    """Record that the person applied to this job on their own (QA G14, appliedBy: "customer"): no team approval and no
+    tailored CV needed, and the website shows it as "Applied by you" / "Applied by the customer". The job must already be a
+    match. submitted_on is the Irish date they sent it (YYYY-MM-DD). cv_sha256 only when they used the CV uploaded for this
+    job. Takes and gives back the apply lease. Returns the server's result ({state, id}); LinkError when it is refused."""
+    if not url or not core.url_key(url).startswith("https://"):
+        raise LinkError("the job link must be an https link")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", submitted_on or ""):
+        raise LinkError("submitted_on must be a date (YYYY-MM-DD)")
+    key = hashlib.sha256(f"v2|{candidate_id}|application|{core.url_key(url)}".encode("utf-8")).hexdigest()[:32]
+    record = {"key": key, "kind": "application", "candidateId": candidate_id, "email": email, "url": url,
+              "appliedBy": "customer", "submittedOn": submitted_on}
+    if notes:
+        record["notes"] = str(notes)[:900]
+    if cv_sha256:
+        record["cvSha256"] = cv_sha256.lower()
+    if evidence_url:
+        record["evidenceUrl"] = evidence_url
+    lk.take_lease(candidate_id, email, "apply")
+    try:
+        result = (lk.sync([record]) or [{}])[0]
+    finally:
+        try:
+            lk.release_lease(candidate_id, email, "apply")
+        except LinkError:
+            pass  # the lease runs out by itself
+    if result.get("state") not in ("created", "duplicate", "updated"):
+        raise LinkError("the website refused it: " + str(result.get("error") or result.get("state")), result.get("status"), result.get("error"))
+    return result
+
+
 def allowed_stages(mode):
     """Stages the platform takes in this service mode: all when active, none when withdrawn, outcomes otherwise."""
     return set(STAGES) if mode == "active" else set() if mode == "withdrawn" else {"track"}

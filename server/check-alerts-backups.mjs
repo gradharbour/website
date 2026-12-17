@@ -85,7 +85,10 @@ async function call(path, options = {}, status = 200) {
   assert.equal(response.status, status, path + ' ' + text);
   return text ? JSON.parse(text) : null;
 }
+// The 5-minute job is not run here: its heartbeat (automations.mjs) is stamped as if it had just run, unless a check says not.
+let tickRunning = true;
 async function cron(at, useEnv = env, expression = '15 * * * *') {
+  if (tickRunning) sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('tick_done', ?1, ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(new Date(at).toISOString());
   const waits = [];
   await worker.scheduled({ cron: expression, scheduledTime: at }, useEnv, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
@@ -300,6 +303,69 @@ assert(rows("SELECT key FROM ops_alerts WHERE resolved_at IS NULL").some((alert)
 assert.equal(count('SELECT COUNT(*) AS n FROM ops_alerts WHERE emailed_at IS NOT NULL'), 0, 'not marked as emailed when nothing was sent');
 assert.equal((await call('/api/staff/alerts', { headers: owner, useEnv: noMail })).mail, 'none');
 console.log('PASS 80: stopped and failed jobs alert; Resend, then the Gmail bridge');
+
+// ---------- QA 17 Dec 2026 (G15, G16): the 5-minute job's heartbeat and failed steps, jobs that never ran, customer email problems ----------
+const t5 = t4 + 3 * HOUR;
+const openKeys = () => rows('SELECT key FROM ops_alerts WHERE resolved_at IS NULL').map((row) => row.key);
+const alertOf = (key) => rows('SELECT level, title, detail FROM ops_alerts WHERE key = ? AND resolved_at IS NULL', key)[0];
+// The 5-minute job last finished 40 minutes ago: a red alert. With no heartbeat at all: never finished.
+tickRunning = false;
+sql.prepare("UPDATE automation_state SET value = ?1, updated_at = ?1 WHERE key = 'tick_done'").run(iso(t5 - 40 * 60000));
+await cron(t5, withBackups);
+assert.equal(alertOf('heartbeat:automations')?.level, 'red', 'a stopped 5-minute job is a red alert');
+assert.equal(alertOf('heartbeat:automations').title, 'The 5-minute job has not finished since ' + iso(t5 - 40 * 60000).slice(0, 16).replace('T', ' ') + ' UTC');
+sql.exec("DELETE FROM automation_state WHERE key = 'tick_done'");
+await cron(t5 + HOUR, withBackups);
+assert.equal(alertOf('heartbeat:automations').title, 'The 5-minute job has never finished');
+tickRunning = true;
+await cron(t5 + 2 * HOUR, withBackups);
+assert(!openKeys().includes('heartbeat:automations'), 'resolved once the job runs again');
+// Steps of the 5-minute job that failed 3 times in 24 hours: one amber alert naming them; fewer: none. Never a "late" or red job alert.
+const stepRun = (id, steps, at) => ins('ops_runs', { id, job: 'automation-steps', status: 'failed', started_at: iso(at), finished_at: iso(at), detail: JSON.stringify({ steps }) });
+stepRun('step-1', ['Customer email step', 'Email drafts step'], t5);
+stepRun('step-2', ['Customer email step'], t5 + HOUR);
+await cron(t5 + 2 * HOUR + 5 * 60000, withBackups);
+assert(!openKeys().includes('job:automation-steps'), 'two failures are not yet an alert');
+stepRun('step-3', ['Customer email step'], t5 + 2 * HOUR);
+await cron(t5 + 2 * HOUR + 10 * 60000, withBackups);
+assert.equal(alertOf('job:automation-steps')?.level, 'amber');
+assert.match(alertOf('job:automation-steps').detail, /^Customer email step \(3\)\. The other steps kept running\./);
+assert(!openKeys().some((key) => key === 'late:automation-steps'), 'the steps record is not a scheduled job');
+assert.equal((await call('/api/staff/alerts', { headers: owner, useEnv: withBackups })).runs.find((run) => run.job === 'automation-steps').label, 'Steps of the 5-minute job');
+// A scheduled job that never ran, once it was due, is an alert (G16); its first run closes it.
+assert(openKeys().includes('never:service-emails'), 'a job that never ran is an alert');
+assert.equal(alertOf('never:service-emails').title, 'Service emails has never run');
+await cron(t5, withBackups, '0 7 * * *');
+await cron(t5 + 3 * HOUR, withBackups);
+assert(!openKeys().includes('never:service-emails'), 'its first run closes it');
+// Customer emails a sender refused in 24 hours, and customer emails waiting over 6 hours: one amber alert each.
+ins('staff_activity', { actor_id: 'system:mail', actor_email: 'mail sender', action: 'Email not sent: welcome', subject_id: 'm1', occurred_at: iso(t5 + 3 * HOUR), actor_kind: 'system' });
+ins('service_mail', { id: 'late-access', candidate_id: 'alerts-customer', kind: 'access', next_at: iso(t5 - 7 * HOUR), payload_json: '{}' });
+await cron(t5 + 4 * HOUR, withBackups);
+assert.equal(alertOf('mail:customer-failed')?.title, '1 customer email was refused in 24 hours');
+assert.match(alertOf('mail:customer-waiting')?.title || '', /^\d+ customer emails? (has|have) waited over 6 hours$/);
+sql.prepare('UPDATE service_mail SET sent_at = ? WHERE sent_at IS NULL').run(iso(t5));
+await cron(t5 + 5 * HOUR, withBackups);
+assert(!openKeys().includes('mail:customer-waiting'), 'closed once they are sent');
+// The company Gmail bridge, when it is on, must ask for work within the hour.
+await cron(t5 + 6 * HOUR, bridged);
+assert.match(alertOf('bridge:late')?.title || '', /^The company Gmail bridge has not run since /);
+// A bridge that runs, but with a script older than docs/crm-bridge.gs: an alert to paste the new copy. The copy in docs is
+// that version and checks Sent mail at most every 15 minutes (G11: short runs keep the trigger within Google's daily time).
+const script = await readFile(new URL('../docs/crm-bridge.gs', import.meta.url), 'utf8');
+assert.match(script, /^const VERSION = 2;/m);
+assert.match(script, /REPLIES_AT'\) \|\| 0\) >= 15 \* 60000/);
+// A bridge that runs, but with a script older than docs/crm-bridge.gs: an alert to paste the new copy.
+sql.prepare("UPDATE crm_settings SET value = ? WHERE key = 'bridge'").run(JSON.stringify({ lastSeen: iso(t5 + 6 * HOUR + 60000), quota: 100, calendar: true, version: 1 }));
+await cron(t5 + 6 * HOUR + 5 * 60000, bridged);
+assert(!openKeys().includes('bridge:late'));
+assert.equal(alertOf('bridge:old')?.title, 'The company Gmail bridge script is out of date');
+sql.prepare("UPDATE crm_settings SET value = ? WHERE key = 'bridge'").run(JSON.stringify({ lastSeen: iso(t5 + 6 * HOUR + 60000), quota: 100, calendar: true, version: 2 }));
+await cron(t5 + 6 * HOUR + 10 * 60000, bridged);
+assert(!openKeys().includes('bridge:old'), 'the current script: no alert');
+await cron(t5 + 7 * HOUR, withBackups);
+assert(!openKeys().includes('bridge:late'), 'no bridge, no bridge alert');
+console.log('PASS QA 17 Dec: the 5-minute job heartbeat and failed steps, jobs that never ran, refused and waiting customer emails, a stopped Gmail bridge');
 
 console.error = realError;
 console.warn = realWarn;

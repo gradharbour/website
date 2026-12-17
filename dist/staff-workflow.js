@@ -86,7 +86,8 @@ function paintJourney(label) {
   const next = byStep[stage.next];
   const detail = (stage.waiting ? why(now) + '.' : 'Nothing is waiting here.') + (next ? ' Next: ' + next.name + '.' : '');
   const heldUp = stage.heldUp.map((id) => byStep[id]).filter(Boolean);
-  box.replaceChildren(
+  // DOM replaceChildren() prints a null as the word "null": the held-up list goes in only when there is one.
+  box.replaceChildren(...[
     el('p', { class: 'wf-journey-head' }, el('span', { text: label + ' is at' }), el('strong', { text: now.name }),
       chip(...(stage.waiting ? [now.light === 'red' ? 'Stuck' : 'Waiting', now.light === 'red' ? 'bad' : 'warn'] : ['Up to date', 'good']))),
     el('p', { class: 'wf-journey-detail', text: detail }),
@@ -94,7 +95,7 @@ function paintJourney(label) {
       el('strong', { text: step.name + ': ' }), why(step) + '.'))) : null,
     el('ol', { class: 'wf-journey-steps' }, steps.filter((step) => step.progress).map((step) => el('li', {
       class: 'is-' + step.progress, 'aria-current': step.progress === 'now' ? 'step' : null,
-    }, el('span', { text: step.name }), el('span', { class: 'wf-journey-word', text: PROGRESS[step.progress][0] })))));
+    }, el('span', { text: step.name }), el('span', { class: 'wf-journey-word', text: PROGRESS[step.progress][0] }))))].filter((kid) => kid != null));
 }
 
 function customerLabel(id) {

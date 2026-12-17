@@ -33,11 +33,15 @@ function accessFact(term, value) {
   return item;
 }
 
-function renderAccess(items) {
+// work: the CV and LinkedIn work. When some of it is in progress or delivered, the card never says "no active services"
+// next to it (QA, 17 Dec 2026); it points to that work instead.
+function renderAccess(items, work = []) {
   const active = items.filter((item) => item.state === 'active');
   const past = items.filter((item) => item.state !== 'active');
+  const working = work.some((item) => item.status === 'in_progress' || item.status === 'delivered');
   byId('access-count').textContent = active.length ? active.length + ' active' : '';
-  byId('access-empty').hidden = active.length > 0;
+  byId('access-empty').hidden = active.length > 0 || working;
+  byId('access-work').hidden = active.length > 0 || !working;
   byId('access-list').replaceChildren(...active.map((item) => {
     const ending = item.daysLeft <= 14;
     const card = node('li', null, 'vs-access-card');
@@ -123,6 +127,8 @@ function renderDeliverables(items) {
 
 function renderPermission(permission) {
   const form = byId('permission-form');
+  // The server accepts an end date up to 5 years from today; the date box says the same.
+  if (permission.max) form.elements.permissionEnd.max = permission.max;
   form.elements.permissionType.value = permission.type;
   form.elements.permissionEnd.value = permission.end || '';
   const days = byId('permission-days');
@@ -137,8 +143,11 @@ function renderPermission(permission) {
   }
 }
 
+// One upcoming session at a time: while one is booked, the booking form gives way to the booked session (QA, 17 Dec 2026).
 function renderSessions(sessions) {
   const upcoming = sessions.filter((item) => item.status === 'booked' && item.startsAt > new Date().toISOString());
+  byId('session-form').hidden = upcoming.length > 0;
+  byId('session-booked-note').hidden = !upcoming.length;
   byId('session-list').replaceChildren(...upcoming.map((item) => {
     const row = node('li', null, 'vs-booked');
     row.append(node('span', 'Booked', 'vs-booked-tag'), node('strong', shortTime(item.startsAt)), node('span', 'Irish time', 'vs-booked-zone'));
@@ -177,7 +186,7 @@ async function loadSlots() {
 async function load() {
   try {
     const progress = await api('/api/progress');
-    renderAccess(progress.services || []);
+    renderAccess(progress.services || [], progress.deliverables || []);
     renderDeliverables(progress.deliverables);
     renderPermission(progress.permission);
     renderSessions(progress.sessions);

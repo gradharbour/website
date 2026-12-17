@@ -54,23 +54,30 @@ async function jobScheduleCustomerUpdates(db,candidateEmail=null,withSummary=fal
 // What a weekly update says: confirmed applications, application emails awaiting confirmation, employer replies (the
 // engine's mailbox and the employer updates Apply Desk or the team recorded) and, with the summary, interviews, the
 // average CV scores and next steps. Used by the Monday run and by Operations' "Send weekly update now".
+// The week is customerReportWeek (customer-services.mjs): on a Monday the week that just ended, on any other day this week so
+// far, Monday 00:00 to Monday 00:00 Irish time. The summary, the report link and the counts use that same week, and counts
+// is customerWeekCounts, the dashboard's own rule (QA, 17 Dec 2026). cutoff is no longer read; callers still pass it.
 async function weeklySnapshot(db,id,cutoff,today,withSummary=false) {
+  const week=customerReportWeek(today);
+  const day=`COALESCE(a.submitted_on,substr(a.created_at,1,10))`;
   // Each role with the ATS Hound score of the CV used (the engine's keyword match is a percentage and is left out here).
-  const records=await all(stmt(db,`SELECT m.company,m.role,a.status,CASE WHEN ${cvAtsKind('v')}='ats-hound' THEN v.ats_score END AS ats FROM applications a JOIN matches m ON m.id=a.match_id LEFT JOIN application_cv_versions v ON v.id=a.cv_version_id WHERE m.candidate_id=? AND a.created_at>=? ORDER BY a.created_at DESC`,id,cutoff));
-  const emails=await all(stmt(db,"SELECT vacancy_json FROM delegated_work WHERE candidate_id=? AND state='emailed' AND delivery_day>=? ORDER BY delivery_day DESC",id,cutoff.slice(0,10)));
-  const replies=await all(stmt(db,"SELECT d.vacancy_json,e.category,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? AND e.received_at>=? AND category NOT IN ('receipt','review') ORDER BY e.received_at DESC LIMIT 10",id,cutoff));
-  const updates=await all(stmt(db,"SELECT m.company,m.role,u.category FROM application_updates u JOIN applications a ON a.id=u.application_id JOIN matches m ON m.id=a.match_id WHERE u.candidate_id=? AND u.received_at>=? AND u.category<>'received' ORDER BY u.received_at DESC LIMIT 10",id,cutoff));
-  const skip=await stmt(db,"SELECT reason,COUNT(*) AS total FROM delegated_work WHERE candidate_id=? AND state='skipped' AND next_at>=? GROUP BY reason ORDER BY total DESC LIMIT 1",id,cutoff).first();
-  const snapshot={total:records.length,emailTotal:emails.length,roles:records.slice(0,50),
+  const records=await all(stmt(db,`SELECT m.company,m.role,a.status,CASE WHEN ${cvAtsKind('v')}='ats-hound' THEN v.ats_score END AS ats,EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key='applydesk-self-applied:'||a.match_id) AS byYou FROM applications a JOIN matches m ON m.id=a.match_id LEFT JOIN application_cv_versions v ON v.id=a.cv_version_id WHERE m.candidate_id=? AND ${day}>=? AND ${day}<? ORDER BY a.created_at DESC`,id,week.startDay,week.endDay));
+  const emails=await all(stmt(db,"SELECT vacancy_json FROM delegated_work WHERE candidate_id=? AND state='emailed' AND delivery_day>=? AND delivery_day<? ORDER BY delivery_day DESC",id,week.startDay,week.endDay));
+  const replies=await all(stmt(db,"SELECT d.vacancy_json,e.category,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? AND e.received_at>=? AND e.received_at<? AND category NOT IN ('receipt','review') ORDER BY e.received_at DESC LIMIT 10",id,week.start,week.end));
+  const updates=await all(stmt(db,"SELECT m.company,m.role,u.category FROM application_updates u JOIN applications a ON a.id=u.application_id JOIN matches m ON m.id=a.match_id WHERE u.candidate_id=? AND u.received_at>=? AND u.received_at<? AND u.category<>'received' ORDER BY u.received_at DESC LIMIT 10",id,week.start,week.end));
+  const skip=await stmt(db,"SELECT reason,COUNT(*) AS total FROM delegated_work WHERE candidate_id=? AND state='skipped' AND next_at>=? AND next_at<? GROUP BY reason ORDER BY total DESC LIMIT 1",id,week.start,week.end).first();
+  const counts=await customerWeekCounts(db,id,week);
+  const snapshot={total:records.length,emailTotal:emails.length,roles:records.slice(0,50).map(({byYou,...item})=>byYou?{...item,byYou:true}:item),week:{start:week.startDay,end:week.endDay},counts,
     replies:[...replies.map(row=>({ ...JSON.parse(row.vacancy_json),category:row.category })),
       ...updates.map(row=>({ company:row.company,role:row.role,category:(UPDATE_CATEGORIES.get(row.category)||'employer update').toLowerCase() }))],reason:skip?.reason || ''};
   // The summary adds interviews, the average CV scores and next steps. The background worker's Monday run adds it only
   // when GRADHARBOUR_WEEKLY_SUMMARY_ENABLED is 'true'; the site's own Monday run and Operations always add it.
-  if (withSummary) snapshot.summary=await weeklySummary(db,id,today);
+  if (withSummary) snapshot.summary=await weeklySummary(db,id,today,week);
   // One Monday email (audit item 25): a customer whose Application Support runs on Apply Desk gets its counts here too,
   // and no separate Apply Desk email (applydeskWeeklyDigests skips customers whose application service is on).
   const desk=await stmt(db,'SELECT running FROM applydesk_autopilot WHERE candidate_id=?',id).first();
-  if (desk?.running===1) snapshot.applydesk=await applydeskWeeklyFigures(db,id,now());
+  // Apply Desk's 30-day rates stay; its "this week" lines are the same week's counts as the rest of the email.
+  if (desk?.running===1) snapshot.applydesk={...await applydeskWeeklyFigures(db,id,now()),applied7:counts.submitted,replies7:counts.replies,interviews7:counts.interviews};
   return snapshot;
 }
 
@@ -97,24 +104,28 @@ function jobMailCopy(row,origin) {
   const job=JSON.parse(row.vacancy_json || '{}');
   const data=JSON.parse(row.payload_json || '{}');
   const role=job.role+' at '+job.company;
+  // Each link opens the view that holds what the email is about (QA, 17 Dec 2026: CV links opened Profile).
   const dashboard=origin+'/dashboard#profile';
+  const cvPage=origin+'/dashboard#cv';
   const hi=mailGreeting(row);
   // The welcome (audit item 37): the first name and one next step.
   if (row.kind==='welcome') return ['Welcome to GradHarbour'+(row.name?', '+String(row.name).trim().split(/\s+/)[0].slice(0,40):''),hi+'Welcome to GradHarbour. Your account is open.\n\n'
-    +'Your next step: upload your CV in your dashboard. Our team needs it before we can start.\n\n'+dashboard];
-  if (row.kind==='onboarding') return ['One step left: upload your CV',hi+'You opened your GradHarbour account but have not uploaded your CV yet. Upload it and save your job preferences in your dashboard, and our team can start.\n\n'+dashboard];
+    +'Your next step: upload your CV in your dashboard. Our team needs it before we can start.\n\n'+cvPage];
+  if (row.kind==='onboarding') return ['One step left: upload your CV',hi+'You opened your GradHarbour account but have not uploaded your CV yet. Upload it and save your job preferences in your dashboard, and our team can start.\n\n'+cvPage];
   if (row.kind==='reconnect') return ['Reconnect your job email',hi+'We can no longer read your job-search email, so we cannot see replies from employers. Please reconnect it in your dashboard, under Profile. It takes about a minute, and we never ask for your password. Our team keeps preparing roles for you in the meantime.\n\n'+dashboard];
   if (row.kind==='sent-email') return ['Application sent: '+role,hi+'We sent your application for '+role+' from your job-search email. We will show any reply from the employer in your dashboard.\n\nDownload the CV we sent (log in first): '+origin+'/api/cv/'+encodeURIComponent(row.cv_id)];
   if (row.kind==='weekly') {
-    const headline=data.total || data.emailTotal ? 'Confirmed applications: '+data.total+'. Application emails awaiting employer confirmation: '+data.emailTotal+'.' :
-      'There were no confirmed applications or pending application emails this week.'+(data.reason?' '+data.reason:'');
+    const headline=(data.total || data.emailTotal ? 'Confirmed applications: '+data.total+'. Application emails awaiting employer confirmation: '+data.emailTotal+'.' :
+      'There were no confirmed applications or pending application emails this week.'+(data.reason?' '+data.reason:''))
+      +(data.counts?' Employer replies this week: '+data.counts.replies+'.':'');
     const desk=data.applydesk;
     const percent=(part,whole)=>whole?' ('+Math.round(100*part/whole)+'%)':'';
     const deskLines=desk ? ['Roles applied this week: '+desk.applied7+'\nReplies this week: '+desk.replies7+'\nInterviews this week: '+desk.interviews7
       +'\nReplies in the last 30 days: '+desk.replies30+' of '+desk.applied30+' roles'+percent(desk.replies30,desk.applied30)
       +'\nInterviews in the last 30 days: '+desk.interviews30+' of '+desk.applied30+' roles'+percent(desk.interviews30,desk.applied30),
       'These are real counts of the roles we applied for. Many employers take weeks to answer, so the numbers can change. You can stop any role we have not applied for yet with "Not for me" in your dashboard.'] : [];
-    const roles=(data.roles || []).map(item=>item.role+' at '+item.company+' · '+item.status+(Number.isInteger(item.ats)?' · CV keyword match '+item.ats+' out of 100':''));
+    // A role the person applied to on their own (QA G14) says so, so it is not read as the team's work.
+    const roles=(data.roles || []).map(item=>item.role+' at '+item.company+(item.byYou?' · applied by you':'')+' · '+item.status+(Number.isInteger(item.ats)?' · CV keyword match '+item.ats+' out of 100':''));
     const replies=(data.replies || []).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
     // One average per kind of CV score. A summary queued before scores had a kind has no matchAverage: its one average is a keyword match.
     const scores=!data.summary ? '' : data.summary.matchAverage===undefined ? 'Average requirements found: '+(data.summary.atsAverage===null?'no new tailored CVs':data.summary.atsAverage+'%') :
@@ -122,8 +133,8 @@ function jobMailCopy(row,origin) {
     const summary=data.summary ? [
       'Interviews this week: '+data.summary.interviews+'. '+scores+'.',
       'Next steps:\n'+data.summary.nextSteps.map(step=>'- '+step).join('\n'),
-      'Full summary (log in first): '+origin+'/api/report/weekly'] : [];
-    return ['Your GradHarbour weekly update',hi.trimEnd()+'\n\nHere is your week with GradHarbour.\n\n'+[headline,...deskLines,...roles,...replies,...summary,'View your dashboard: '+dashboard].join('\n\n')];
+      'Full summary (log in first): '+origin+'/api/report/weekly'+(data.week?'?week='+data.week.start:'')] : [];
+    return ['Your GradHarbour weekly update',hi.trimEnd()+'\n\nHere is your week with GradHarbour.\n\n'+[headline,...deskLines,...roles,...replies,...summary,'View your dashboard: '+origin+'/dashboard#overview'].join('\n\n')];
   }
   if (['recruiter','interview-staff'].includes(row.kind)) {
     const category=String(data.category).replaceAll('-',' ');
@@ -134,7 +145,7 @@ function jobMailCopy(row,origin) {
       (data.details?'\n\n'+data.details:'\n\nOpen the original message in your job-search mailbox for the full details.')+
       (data.link?'\n\nRecruiter link: '+data.link:'')+
       (data.meeting && pilotMeetingStates.includes(data.category)?'\n\nCalendar entry: '+origin+'/api/application-service/'+encodeURIComponent(row.work_id)+'/interview.ics':'')+
-      (data.category==='interview'?'\n\nInterview preparation: '+origin+'/api/application-service/'+encodeURIComponent(row.work_id)+'/interview-prep':'')+'\n\nView your dashboard: '+dashboard];
+      (data.category==='interview'?'\n\nInterview preparation: '+origin+'/api/application-service/'+encodeURIComponent(row.work_id)+'/interview-prep':'')+'\n\nView your dashboard: '+origin+'/dashboard#applications'];
   }
   return null;
 }

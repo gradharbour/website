@@ -453,6 +453,25 @@ assert.equal(sent('https://api.resend.com/emails').slice(busyBefore).map((item) 
 for (const rule of busy) await edit(rule, { enabled: false });
 sql.exec('DELETE FROM applydesk_queue');
 
+// QA 17 Dec 2026 (G15): a step that fails does not stop the others and is recorded (job 'automation-steps', step names only), and
+// every tick that finishes stamps the heartbeat the self-check watches.
+const realPrepare = DB.prepare;
+DB.prepare = (query) => { if (/FROM service_mail m JOIN candidates c/.test(query)) throw new Error('customer mail broke'); return realPrepare(query); };
+const quietError = console.error;
+console.error = () => {};
+const stepsBefore = sql.prepare("SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'automation-steps'").get().n;
+const beforeTick = new Date().toISOString();
+await tick();
+console.error = quietError;
+DB.prepare = realPrepare;
+const stepRows = sql.prepare("SELECT status, detail FROM ops_runs WHERE job = 'automation-steps' ORDER BY started_at").all();
+assert.equal(stepRows.length, stepsBefore + 1, 'one record for the tick');
+assert.deepEqual([stepRows.at(-1).status, JSON.parse(stepRows.at(-1).detail)], ['failed', { steps: ['Customer email step'] }]);
+const beat = sql.prepare("SELECT updated_at AS at FROM automation_state WHERE key = 'tick_done'").get();
+assert(beat && beat.at >= beforeTick.slice(0, 16), 'the tick finished and stamped its heartbeat');
+await tick();
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'automation-steps'").get().n, stepsBefore + 1, 'a clean tick records nothing');
+
 console.log('Passed: automation engine (no backfill, test mode, signed webhooks without personal data, redirects retried then failed, rule as it is now, overlapping ticks, bursts within 50 calls a tick, every event type read, staff-only Resend email, step.stuck once, final mail failures only, run test, cron split, 90-day clean-up, late-recorded applications, assignee left, no mail loop).');
 
 // Part 3: keys for outside tools (spec 5.6). Owners make keys; a key is shown once and stored as SHA-256 only.

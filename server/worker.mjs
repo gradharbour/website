@@ -362,11 +362,21 @@ export function createWorker(assets) {
       return securityHeaders(response, new URL(request.url));
     },
     // Mail to support@gradharbour.com from Cloudflare Email Routing (support-inbox.mjs). Never throws back to the router.
+    // When it fails (the database is down), the mail is not lost (QA 17 Dec 2026): it goes to the owner as it came, and with
+    // no owner, or a forward that fails too, it is refused, so the sender's mail server reports it to the sender.
     async email(message, env, ctx) {
       try {
         await supportInbound(message, env);
       } catch (error) {
         console.error('Support mail failed:', error?.name || 'Error');
+        const owner = ownerEmails(env)[0];
+        try {
+          if (!owner) throw new Error('No owner email');
+          await message.forward(owner);
+        } catch (forward) {
+          console.error('Support mail kept by refusing it:', forward?.name || 'Error');
+          try { message.setReject('GradHarbour could not take this email just now. Please send it again later.'); } catch { /* nothing more to do */ }
+        }
       }
     },
     // Cron triggers (wrangler.jsonc), each running only its own jobs: every 5 minutes the automations tick
