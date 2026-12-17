@@ -125,7 +125,8 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
       a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl,
       d.state AS workState, d.delivery_day AS deliveryDay,
       v.id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
-      v.ats_detail_json AS atsDetail
+      v.ats_detail_json AS atsDetail,
+      CASE WHEN a.id IS NULL THEN NULL WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || m.id) THEN 'customer' ELSE 'team' END AS appliedBy
     FROM matches m LEFT JOIN applications a ON a.match_id = m.id
     LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id
     LEFT JOIN application_cv_versions v ON v.id = COALESCE(a.cv_version_id, m.review_cv_id, d.cv_id)
@@ -155,6 +156,8 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
     const missing = jsonOr(row.atsMissing, []);
     const item = { id: row.id, company: row.company, role: row.role, location: row.location, stage, atsScore: row.atsScore,
       atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], timeline };
+    // appliedBy: 'customer' only when the person applied on their own and Apply Desk recorded it (QA G14).
+    if (row.appliedBy === 'customer') item.appliedBy = 'customer';
     if (!staff) return item;
     return { ...item, url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,

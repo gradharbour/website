@@ -17,7 +17,9 @@ const APPLICATION_COLUMNS = `a.id, a.match_id AS matchId, m.company, m.role, m.l
   a.status, a.notes, a.evidence_url AS evidenceUrl, a.created_at AS createdAt, a.updated_at AS updatedAt,
   COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn, a.follow_up_on AS followUpOn,
   a.cv_version_id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
-  a.cover_letter AS coverLetter`;
+  a.cover_letter AS coverLetter,
+  CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || a.match_id) THEN 'customer' ELSE 'team' END AS appliedBy`;
+// appliedBy: 'customer' when the person applied on their own and Apply Desk recorded it (agents.mjs, QA G14), else 'team'.
 const APPLICATION_SOURCE = 'FROM applications a JOIN matches m ON a.match_id = m.id LEFT JOIN application_cv_versions v ON v.id = a.cv_version_id';
 const APPLICATION_STATUSES = new Set(['submitted', 'interview', 'offer', 'rejected', 'withdrawn']);
 

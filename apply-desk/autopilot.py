@@ -7,10 +7,13 @@ run. It never submits an application, never signs in anywhere and never prints t
   python autopilot.py prepare <candidate_id> --out DIR    # profile.md, record.md, base_resume.md, answers.md, status.csv, jobs/
   python autopilot.py room <candidate_id>                 # CVs still allowed today, from the website's own count
   python autopilot.py renew <folder>                      # renew the worker's leases (they last 1 hour)
-  python autopilot.py route <url>                         # none|captcha|sign-in|account|code|unreadable|job-board
+  python autopilot.py route <url> [--folder DIR --job-id ID]   # none|captcha|sign-in|account|code|unreadable|job-board; with
+                                                          # --folder and --job-id a posting read as open is noted in status.csv
   python autopilot.py needs-person <folder> <job_id> <reason>   # mark a role in status.csv: captcha|sign-in|account|code|unreadable
   python autopilot.py guard <folder> [records.json]       # exit 1 when sync would send another customer's record or outside file
-  python autopilot.py report <candidate_id> <summary.json>
+  python autopilot.py report <candidate_id> <summary.json> [--folder DIR]   # with --folder: also the postings seen open
+  python autopilot.py self-applied <candidate_id> <email> <url> --on YYYY-MM-DD [--notes T] [--cv-sha256 S] [--evidence-url U]
+                                                          # the person applied to this job on their own: record it (QA G14)
   python autopilot.py cleanup <folder>                    # release the worker's leases, delete the folder (also after an error)
   python autopilot.py sweep                               # delete worker folders older than 6 hours and release their leases
 
@@ -55,6 +58,12 @@ VISA_TYPES = {"stamp-4": "Stamp 4", "stamp-1g": "Stamp 1G", "stamp-2": "Stamp 2"
               "critical-skills": "Critical Skills Employment Permit", "general-employment": "General Employment Permit"}
 # The platform's application status -> status.csv's word (core.STATUSES).
 APPLICATION_STATUS = {"submitted": "applied", "interview": "interview", "offer": "offer", "rejected": "rejected", "withdrawn": "withdrawn"}
+OPEN_HOURS = 24   # a posting seen open counts this long on the website (openCutoff in server/applydesk-autopilot.mjs)
+MAX_OPEN = 100    # the website takes up to 100 match ids and 100 job links per run summary
+# An advert that says it no longer takes applications is not "open", whatever its apply route.
+CLOSED = re.compile(r"no longer accepting applications|no longer (?:available|open|active)|(?:position|role|vacancy|job) (?:has been|is) (?:filled|closed)"
+                    r"|(?:this|the) (?:job|position|role|vacancy|posting|advert) (?:has )?(?:expired|closed)|applications? (?:are|is) (?:now )?closed"
+                    r"|closing date has passed")
 
 
 class AutopilotError(Exception):
@@ -656,6 +665,43 @@ def fetch_page(url):
     return final, raw.decode("utf-8", "replace")
 
 
+def posting_open(page):
+    """True when the advert page was read and does not say it is closed: the run saw the posting open (QA G13)."""
+    if not isinstance(page, str) or not page.strip():
+        return False
+    text = visible_text(page).lower()
+    return len(text) >= 200 and not CLOSED.search(text)
+
+
+def note_open(folder, job_id, when=None):
+    """Note in the customer's status.csv that this role's posting was seen open now (`open_checked_at`)."""
+    base, name = os.path.split(os.path.abspath(folder))
+    rows = core.read_status(name, base)
+    core.find_row(rows, job_id)["open_checked_at"] = when or core.now_iso()
+    core.write_status(name, rows, base)
+
+
+def open_links(folder, now=None):
+    """The https job links this run saw open in the last 24 hours, for roles still to apply to (not closed, skipped or
+    applied): `report --folder` sends them as checkedOpenUrls, and the team may then take those roles."""
+    base, name = os.path.split(os.path.abspath(folder))
+    now = now or dt.datetime.now(dt.timezone.utc)
+    out = []
+    for r in core.read_status(name, base):
+        seen = r.get("open_checked_at") or ""
+        try:
+            at = dt.datetime.fromisoformat(seen.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if at.tzinfo is None or not dt.timedelta(0) <= now - at <= dt.timedelta(hours=OPEN_HOURS):
+            continue
+        if r["status"] in ("closed", "skipped", "withdrawn", "applied", "interview", "offer", "rejected") or not r["url"].startswith("https://"):
+            continue
+        if r["url"] not in out and len(r["url"]) <= 2048:
+            out.append(r["url"])
+    return out[:MAX_OPEN]
+
+
 # ---- guard
 def guard(folder, records):
     """Problems with these records for the customer whose id is in folder/.candidate (applydesk/guard.py)."""
@@ -687,10 +733,18 @@ def clean_summary(candidate_id, summary):
         return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
     dropped = summary.get("dropped") if isinstance(summary.get("dropped"), dict) else {}
     now = core.now_iso()
-    return {"candidateId": candidate_id, "startedAt": summary.get("startedAt") or now, "finishedAt": summary.get("finishedAt") or now,
-            "found": whole(summary.get("found")), "dropped": {k: whole(v) for k, v in dropped.items() if k in DROPPED},
-            "built": whole(summary.get("built")), "avgAts": min(100, whole(summary.get("avgAts"))),
-            "errors": [str(e)[:200] for e in (summary.get("errors") or [])[:20]]}
+    out = {"candidateId": candidate_id, "startedAt": summary.get("startedAt") or now, "finishedAt": summary.get("finishedAt") or now,
+           "found": whole(summary.get("found")), "dropped": {k: whole(v) for k, v in dropped.items() if k in DROPPED},
+           "built": whole(summary.get("built")), "avgAts": min(100, whole(summary.get("avgAts"))),
+           "errors": [str(e)[:200] for e in (summary.get("errors") or [])[:20]]}
+    # The postings the run saw open (QA G13): match ids and/or https job links; left out when there are none.
+    ids = [v for v in summary.get("checkedOpen") or [] if isinstance(v, str) and 0 < len(v) <= 100]
+    links = [v for v in summary.get("checkedOpenUrls") or [] if isinstance(v, str) and v.startswith("https://") and len(v) <= 2048]
+    if ids:
+        out["checkedOpen"] = list(dict.fromkeys(ids))[:MAX_OPEN]
+    if links:
+        out["checkedOpenUrls"] = list(dict.fromkeys(links))[:MAX_OPEN]
+    return out
 
 
 # ---- command line
@@ -708,13 +762,25 @@ def main(argv=None, lk=None):
     s = sub.add_parser("prepare")
     s.add_argument("candidate_id")
     s.add_argument("--out", required=True)
-    sub.add_parser("route").add_argument("url")
+    s = sub.add_parser("route")
+    s.add_argument("url")
+    s.add_argument("--folder", help="the customer's worker folder: note in status.csv that the posting was seen open")
+    s.add_argument("--job-id", help="the role's job_id in status.csv (with --folder)")
     s = sub.add_parser("guard")
     s.add_argument("folder")
     s.add_argument("records", nargs="?")
     s = sub.add_parser("report")
     s.add_argument("candidate_id")
     s.add_argument("summary")
+    s.add_argument("--folder", help="the customer's worker folder: also send the postings seen open (checkedOpenUrls)")
+    s = sub.add_parser("self-applied", help="the person applied on their own: record it as applied by the customer")
+    s.add_argument("candidate_id")
+    s.add_argument("email")
+    s.add_argument("url")
+    s.add_argument("--on", required=True, help="the Irish date they sent it (YYYY-MM-DD)")
+    s.add_argument("--notes")
+    s.add_argument("--cv-sha256", help="only when they used the CV uploaded for this job")
+    s.add_argument("--evidence-url")
     sub.add_parser("cleanup").add_argument("folder")
     sub.add_parser("sweep")
     sub.add_parser("renew").add_argument("folder")
@@ -725,7 +791,7 @@ def main(argv=None, lk=None):
     s.add_argument("reason")
     a = ap.parse_args(argv)
     try:
-        if a.cmd in ("roster", "workers", "prepare", "report", "room", "renew") and lk is None:
+        if a.cmd in ("roster", "workers", "prepare", "report", "room", "renew", "self-applied") and lk is None:
             lk = link.load(a.agent)
         if a.cmd in ("cleanup", "sweep") and lk is None:
             try:
@@ -742,10 +808,14 @@ def main(argv=None, lk=None):
             if classify(a.url, None) == "job-board":
                 print("job-board")  # a job board is never fetched: the team applies there by hand
                 return 0
+            if bool(a.folder) != bool(a.job_id):
+                raise AutopilotError("route takes --folder and --job-id together")
             try:
                 final, page = fetch_page(a.url)
             except (OSError, ValueError, urllib.error.URLError):  # a refused address (AutopilotError) is not caught here
                 final, page = a.url, None
+            if a.folder and posting_open(page):
+                note_open(a.folder, a.job_id)
             print(classify(final, page))
         elif a.cmd == "guard":
             if a.records:
@@ -763,7 +833,16 @@ def main(argv=None, lk=None):
         elif a.cmd == "report":
             with open(a.summary, encoding="utf-8") as f:
                 body = clean_summary(a.candidate_id, json.load(f))
+            if a.folder:
+                links = list(dict.fromkeys((body.get("checkedOpenUrls") or []) + open_links(a.folder)))[:MAX_OPEN]
+                if links:
+                    body["checkedOpenUrls"] = links
             print("run " + link.report_run(lk, body))
+        elif a.cmd == "self-applied":
+            if not ID.fullmatch(a.candidate_id):
+                raise AutopilotError("not a platform candidate id: " + a.candidate_id[:40])
+            result = link.record_self_applied(lk, a.candidate_id, a.email, a.url, a.on, a.notes, a.cv_sha256, a.evidence_url)
+            print("%s %s" % (result.get("state"), result.get("id") or ""))
         elif a.cmd == "cleanup":
             for problem in cleanup(a.folder, lk):
                 print("autopilot: " + problem, file=sys.stderr)

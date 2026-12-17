@@ -89,4 +89,34 @@ const services = await read('server/customer-services.mjs');
 assert.doesNotMatch(services, /\(UTC\)<\/p>/);
 assert.match(services, /accessDayWords\(summary\.weekStart\)/);
 
-console.log('Passed customer wording checks: terms, guarantee links, fit check dates, names, Log in, labels only, sign-off.');
+// QA 17 Dec 2026, staff console. (a) No word "null" on a button row: DOM append() prints a null child as "null" ("Pause Apply Desk
+// null", "Download null Take"), so an optional part is appended only when it exists, and a missing CV file name has a fallback.
+assert.doesNotMatch(js['staff-customers.js'], /box\.append\([^;]*\? null :/, 'staff-customers.js: no null in the Apply Desk switch row');
+// Every page script: no `? x : null` handed straight to append / prepend / replaceChildren / before / after (el() drops nulls itself).
+for (const [name, code] of Object.entries(js).filter(([file]) => /^(staff|customer|dash|portal|application-operations)/.test(file))) {
+  for (const call of code.matchAll(/\.(?:append|prepend|replaceChildren|before|after)\(/g)) {
+    let at = call.index + call[0].length;
+    let depth = 1;
+    let top = '';
+    for (; at < code.length && depth; at++) {
+      const c = code[at];
+      if ('([{'.includes(c)) depth++;
+      else if (')]}'.includes(c)) depth--;
+      else if (depth === 1) top += c;
+    }
+    assert.doesNotMatch(top, /[?:]\s*null\b/, name + ' line ' + code.slice(0, call.index).split('\n').length + ': a null child would show as "null"');
+  }
+}
+assert.doesNotMatch(js['staff-apply-queue.js'], /const label = item\.postingOpen \? null|bar\.append\(label/, 'staff-apply-queue.js: no null before Take');
+assert.doesNotMatch(js['staff.js'], /'Download ' \+ match\.reviewCvFilename,/, 'staff.js: a CV without a file name');
+assert.match(js['staff.js'], /'Download ' \+ \(match\.reviewCvFilename \|\| 'tailored CV'\)/);
+// (b) The team decides the roles, and a named person checks each application: no screen, script or email says the customer approves.
+const OLD_APPROVAL = /waiting for the customer to approve|Awaiting candidate approval|candidate approves the role|for the customer to approve|customers approve their own roles|They approve or skip their own roles|Declined by the customer|candidate can review and approve|candidate must approve|person has not approved|for the person to approve|the person approved for this job|'Waiting for customers?'/i;
+const teamFiles = [...Object.entries(html).filter(([name]) => /^(staff|dashboard)/.test(name)), ...Object.entries(js).filter(([name]) => /^(staff|dash|customer-)/.test(name))];
+for (const name of (await readdir(new URL('server/', root))).filter((file) => file.endsWith('.mjs') && !file.startsWith('check-'))) teamFiles.push(['server/' + name, await read('server/' + name)]);
+for (const [name, text] of teamFiles) assert.doesNotMatch(text, OLD_APPROVAL, name);
+// (c) An application the customer sent on their own says who sent it (QA G14): "Applied by you" to them, "by the customer" to the team.
+assert.match(js['customer-tracker.js'], /appliedBy === 'customer' \? 'Applied by you'/);
+for (const name of ['staff-file.js', 'staff-apply-queue.js']) assert.match(js[name], /appliedBy === 'customer' \? [^\n]*'(?: )?Applied by the customer'/, name);
+
+console.log('Passed customer wording checks: terms, guarantee links, fit check dates, names, Log in, labels only, sign-off, no null on staff buttons, the team decides, applied by you.');

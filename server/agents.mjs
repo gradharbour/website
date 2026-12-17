@@ -291,7 +291,7 @@ async function agentSyncPastApplication(db, agent, person, record, urlKey, cache
   }
   const submittedOn = agentPastDate(record.submittedOn, 'submittedOn');
   if (submittedOn > person.joinedOn) {
-    fail(422, 'A past application must be sent on or before ' + person.joinedOn + ', the day this person joined. Send a later one without past, after they approve it.');
+    fail(422, 'A past application must be sent on or before ' + person.joinedOn + ', the day this person joined. Send a later one without past, after the team approves it, or with appliedBy: \'customer\' if the person applied on their own.');
   }
   const status = record.status ?? 'submitted';
   if (!APPLICATION_STATUSES.has(status)) fail(422, 'Choose a valid application status.');
@@ -300,7 +300,7 @@ async function agentSyncPastApplication(db, agent, person, record, urlKey, cache
   if (statusOn < submittedOn) fail(422, 'statusOn cannot be before submittedOn.');
   const match = await getMatch(db, matchId);
   if (match.closedAt) fail(409, 'This job was closed. Nothing can be applied to it.');
-  if (match.decision === 'declined') fail(409, 'The person declined this job.');
+  if (match.decision === 'declined') fail(409, 'The team declined this job.');
   const version = match.reviewCvId ? await stmt(db, 'SELECT id, sha256 FROM application_cv_versions WHERE id = ? AND match_id = ? AND candidate_id = ?',
     match.reviewCvId, match.id, person.candidateId).first() : null;
   const sha256 = record.cvSha256 == null ? '' : typeof record.cvSha256 === 'string' ? record.cvSha256.toLowerCase() : 'x';
@@ -344,8 +344,61 @@ function agentQueueFollows(db, matchId, state, note, at) {
       AND (?1 = 'applied') = EXISTS (SELECT 1 FROM applications WHERE match_id = ?4)`, state, note, at, matchId);
 }
 
+// The person applied on their own (appliedBy: 'customer'), outside GradHarbour (QA G14, the Accenture case): the record says
+// so, needs no team approval and no tailored CV, and is shown as "Applied by you" to the person and "Applied by the customer"
+// to the team. The date is required (from 2020-01-01 to today). cvSha256 is optional: when sent it must be the CV uploaded for
+// this job, else no CV is linked (the person may have used their own). A closed or declined job is refused. The role then
+// counts as approved on the day it was sent, as for a past application, so nobody is asked to decide it again, and its
+// queue row moves to Applied. The mark lives in automation_state ('applydesk-self-applied:' + match id): no migration.
+const APPLIED_BY_CUSTOMER_KEY = 'applydesk-self-applied:';
+async function agentSyncSelfApplication(db, agent, person, record, urlKey, cache) {
+  const matchId = await agentMatchId(db, person.candidateId, urlKey, cache);
+  if (!matchId) fail(404, 'This person has no match for this job. Sync the match first.');
+  const applied = (await all(stmt(db, 'SELECT a.id, m.url FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?',
+    person.candidateId))).find((row) => agentUrlKey(row.url) === urlKey);
+  if (applied) {
+    await run(agentQueueFollows(db, matchId, 'applied', null, now()));
+    return { state: 'duplicate', id: applied.id };
+  }
+  const submittedOn = agentPastDate(record.submittedOn, 'submittedOn');
+  const match = await getMatch(db, matchId);
+  if (match.closedAt) fail(409, 'This job was closed. Nothing can be applied to it.');
+  if (match.decision === 'declined') fail(409, 'The team declined this job, so it cannot be recorded as applied.');
+  const version = match.reviewCvId ? await stmt(db, 'SELECT id, sha256 FROM application_cv_versions WHERE id = ? AND match_id = ? AND candidate_id = ?',
+    match.reviewCvId, match.id, person.candidateId).first() : null;
+  const sha256 = record.cvSha256 == null ? '' : typeof record.cvSha256 === 'string' ? record.cvSha256.toLowerCase() : 'x';
+  if (sha256 && !AGENT_SHA256.test(sha256)) fail(422, 'Send cvSha256 as the SHA-256 of the CV uploaded for this job, or leave it out.');
+  if (sha256 && (!version || (version.sha256 && version.sha256 !== sha256))) fail(409, 'This CV is not the one uploaded for this job. Leave cvSha256 out if the person used their own CV.');
+  const note = field(record.notes, 'Notes', 900);
+  const notes = ['Applied by the customer on their own.', note].filter(Boolean).join(' ');
+  const evidenceUrl = httpsUrl(record.evidenceUrl, 'Evidence URL');
+  const cvId = sha256 ? version.id : null;
+  const at = now();
+  // Midday UTC is the same calendar day in Ireland all year; never later than now.
+  const sentAt = [submittedOn + 'T12:00:00.000Z', at].sort()[0];
+  const id = crypto.randomUUID();
+  const [, inserted] = await batch(db, [
+    stmt(db, `UPDATE matches SET decision = 'approved', decided_at = ?1 WHERE id = ?2 AND decision = 'pending'
+      AND closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?2)`, sentAt, matchId),
+    stmt(db, `INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, cv_version_id, cover_letter)
+      SELECT ?1, m.id, 'submitted', ?2, ?3, ?4, ?4, ?5, ?6, NULL FROM matches m
+      WHERE m.id = ?7 AND m.decision = 'approved' AND m.closed_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM applications a JOIN matches e ON e.id = a.match_id WHERE e.candidate_id = m.candidate_id AND e.url = m.url)
+      ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, sentAt, submittedOn, cvId, matchId),
+    stmt(db, `INSERT INTO automation_state (key, value, updated_at) SELECT ?1, 'customer', ?2 WHERE EXISTS (SELECT 1 FROM applications WHERE id = ?3)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, APPLIED_BY_CUSTOMER_KEY + matchId, at, id),
+    auditStaff(db, agent, 'Application recorded: the customer applied on their own (sent ' + submittedOn + ')', id, at, true),
+  ]);
+  if (!inserted.results?.length) fail(409, 'This application could not be recorded. Check the job, then send it again.');
+  await run(agentQueueFollows(db, matchId, 'applied', 'Applied by the customer on their own.', at));
+  return { state: 'created', id };
+}
+
 async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
   if (record.past != null && typeof record.past !== 'boolean') fail(422, 'Send past as true, or leave it out.');
+  if (record.appliedBy != null && record.appliedBy !== 'customer') fail(422, "Send appliedBy as 'customer' when the person applied on their own, or leave it out.");
+  if (record.appliedBy === 'customer' && record.past) fail(422, 'Send either past or appliedBy, not both.');
+  if (record.appliedBy === 'customer') return agentSyncSelfApplication(db, agent, person, record, urlKey, cache);
   if (record.past) return agentSyncPastApplication(db, agent, person, record, urlKey, cache);
   const matchId = await agentMatchId(db, person.candidateId, urlKey, cache);
   if (!matchId) fail(404, 'This person has no match for this job. Sync the match first.');
@@ -361,13 +414,13 @@ async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
   const match = await getMatch(db, matchId);
   const version = match.reviewCvId ? await stmt(db, `SELECT id, sha256, ats_score AS atsScore, ats_kind AS atsKind FROM application_cv_versions
     WHERE id = ? AND match_id = ? AND candidate_id = ?`, match.reviewCvId, match.id, person.candidateId).first() : null;
-  if (!version) fail(409, 'This job has no tailored CV for the person to approve. Upload the CV first.');
-  if (version.sha256 && version.sha256 !== sha256) fail(409, 'This CV is not the one the person approved for this job.');
+  if (!version) fail(409, 'This job has no tailored CV for the team to check. Upload the CV first.');
+  if (version.sha256 && version.sha256 !== sha256) fail(409, 'This CV is not the one the team approved for this job.');
   if (version.atsKind === 'ats-hound' && version.atsScore !== null && version.atsScore < AGENT_ATS_FLOOR) {
     fail(409, 'This CV scores ' + version.atsScore + ' on ATS Hound. A new application needs a CV with ' + AGENT_ATS_FLOOR + ' or more.');
   }
   if (match.closedAt) fail(409, 'This job was closed. Nothing can be applied to it.');
-  if (match.decision !== 'approved') fail(409, 'The person has not approved this job and CV yet.');
+  if (match.decision !== 'approved') fail(409, "The team has not approved this job and CV yet. If the person applied on their own, send the application with appliedBy: 'customer'.");
   const saved = await recordApplication(agentInternal({ matchId: match.id, cvVersionId: version.id, submittedOn: record.submittedOn,
     evidenceUrl: record.evidenceUrl, notes: record.notes, followUpOn: record.followUpOn, coverLetter: record.coverLetter }), db, agent);
   const { application } = await saved.json();
@@ -592,7 +645,8 @@ const AGENT_DROPPED = ['fit', 'ats', 'closed', 'job-board', 'duplicate', 'langua
 
 async function agentRun(request, env, agent) {
   const db = env.DB;
-  const data = await readJson(request, 8192);
+  // Room for 100 job links in checkedOpenUrls.
+  const data = await readJson(request, 262144);
   const count = (value, label, max = 100000) => {
     if (value === undefined || value === null) return null;
     if (!Number.isInteger(value) || value < 0 || value > max) fail(422, 'Send ' + label + ' as a whole number from 0 to ' + max + '.');
@@ -623,6 +677,16 @@ async function agentRun(request, env, agent) {
     }
     checkedOpen = [...new Set(data.checkedOpen)];
   }
+  // The same, named by job link (QA G13): Apply Desk knows the links it opened, not always the match ids. Each link is
+  // matched like a sync record (canonical link, this person's jobs only); a link with no match here is skipped.
+  let checkedOpenUrls = [];
+  if (data.checkedOpenUrls !== undefined && data.checkedOpenUrls !== null) {
+    if (!Array.isArray(data.checkedOpenUrls) || data.checkedOpenUrls.length > 100
+      || data.checkedOpenUrls.some((item) => typeof item !== 'string' || !/^https:\/\//i.test(item) || item.length > 2048 || !agentUrlKey(item))) {
+      fail(422, 'Send up to 100 https job links in checkedOpenUrls.');
+    }
+    checkedOpenUrls = data.checkedOpenUrls;
+  }
   let errors = null;
   if (data.errors !== undefined && data.errors !== null) {
     if (!Array.isArray(data.errors) || data.errors.length > 20 || data.errors.some((item) => typeof item !== 'string' || item.length > 200)) {
@@ -634,6 +698,14 @@ async function agentRun(request, env, agent) {
     || !await stmt(db, 'SELECT id FROM candidates WHERE id = ?', data.candidateId).first()) fail(404, 'No person with this candidate id.');
   // What the run cost, when it knows (whole euro cents): recorded spend for the weekly report (founder-ops.mjs).
   const costCents = count(data.costCents, 'costCents');
+  if (checkedOpenUrls.length) {
+    const cache = new Map();
+    for (const href of checkedOpenUrls) {
+      const matchId = await agentMatchId(db, data.candidateId, agentUrlKey(href), cache);
+      if (matchId) checkedOpen.push(matchId);
+    }
+    checkedOpen = [...new Set(checkedOpen)];
+  }
   const id = crypto.randomUUID();
   await run(stmt(db, `INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, dropped_json, built, avg_ats, errors_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, data.candidateId, agent.name, startedAt, finishedAt, found, dropped && JSON.stringify(dropped), built, avgAts,

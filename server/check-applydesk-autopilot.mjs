@@ -1646,6 +1646,39 @@ assert.equal(stateKey(openKey(stale25)).value, 'agent:desk-t18');
 assert.equal(stateKey(openKey(otherRole)), null, 'another customer\'s role is not marked');
 assert.equal((await take(stale25)).item.postingOpen, true);
 await agentCall('/api/agent/runs', runBody({ checkedOpen: 'x' }), 422);
+// QA G13: the run names the postings it opened by job link (Apply Desk knows links, not always match ids). The link is matched like
+// a sync record (tracking bits, www and a trailing slash ignored), only among the customer's own jobs; an unknown link is skipped.
+const byLink = inState('ready-to-apply', { candidateId: 'c-t18', open: false });
+sql.prepare("UPDATE matches SET url = 'https://careers.example.com/jobs/g13-open' WHERE id = ?").run(byLink);
+const otherByLink = inState('ready-to-apply', { candidateId: 'c-queue', open: false });
+sql.prepare("UPDATE matches SET url = 'https://careers.example.com/jobs/g13-other' WHERE id = ?").run(otherByLink);
+assert.equal(msg(await take(byLink, admin, 409)), T18_OPEN);
+for (const bad of ['x', ['http://careers.example.com/jobs/g13-open'], [7], Array.from({ length: 101 }, (_, n) => 'https://careers.example.com/jobs/' + n)]) {
+  await agentCall('/api/agent/runs', runBody({ checkedOpenUrls: bad }), 422);
+}
+assert.equal(stateKey(openKey(byLink)), null, 'a refused summary marks nothing');
+await agentCall('/api/agent/runs', runBody({ checkedOpenUrls: ['https://www.careers.example.com/jobs/g13-open/?utm_source=x', 'https://careers.example.com/jobs/g13-other',
+  'https://careers.example.com/jobs/not-a-match'] }), 201);
+assert.equal(stateKey(openKey(byLink)).value, 'agent:desk-t18');
+assert.equal(stateKey(openKey(otherByLink)), null, 'another customer\'s job link is not marked');
+assert.equal((await call(QUEUE + '?state=ready-to-apply', { headers: admin })).items.find((i) => i.matchId === byLink).postingOpen, true);
+assert.equal((await take(byLink)).item.takenBy, 'akshay@example.com');
+await call(QUEUE + '/' + byLink + '/release', { method: 'POST', headers: admin, data: {} });
+// QA minor (staff console): "Mark applied" on a job link already applied to under another of the customer's roles says so, with the
+// role, company and date, instead of "This role changed while you were moving it". Nothing new is recorded.
+const firstLink = inState('ready-to-apply', { candidateId: 'c-t18' });
+const secondLink = inState('ready-to-apply', { candidateId: 'c-t18' });
+sql.prepare("UPDATE matches SET company = 'Link Co', role = 'Data Analyst', url = 'https://careers.example.com/jobs/same-link' WHERE id = ?").run(firstLink);
+sql.prepare("UPDATE matches SET company = 'Link Co', role = 'Graduate Analyst', url = 'https://careers.example.com/jobs/same-link' WHERE id = ?").run(secondLink);
+await take(firstLink);
+await move(firstLink, 'applied');
+const sentOn = sql.prepare('SELECT COALESCE(submitted_on, substr(created_at, 1, 10)) AS d FROM applications WHERE match_id = ?').get(firstLink).d;
+await take(secondLink);
+const twiceLink = msg(await move(secondLink, 'applied', {}, admin, 409));
+assert.equal(twiceLink, 'This job link was already applied to under another role (Data Analyst at Link Co) on ' + sentOn + '. Nothing new was recorded. Close this role instead.');
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applications WHERE match_id = ?').get(secondLink).n, 0);
+assert.equal(queueRow(secondLink).state, 'ready-to-apply');
+await move(secondLink, 'closed');
 await agentCall('/api/agent/runs', runBody({ dropped: { 'right-to-work': 2, duplicate: 1 } }), 201);
 
 // The apply pack: the taker or an owner reads it; every read renews the take.

@@ -26,7 +26,7 @@ Open the live apply page before anything else. If it is closed, expired, redirec
 1. Duplicate check against `status.csv`: same employer and a similar role means skip (`duplicate`).
 2. `python applydesk/vendor/jd_fetch.py "<url>" > <customer folder>/jobs/<job_id>/jd.txt` (or the Firecrawl scrape). Keep only the role text, title to requirements; drop benefits, equal-opportunity and legal boilerplate.
 3. Fill the `method/prompts/jd_analysis.md` JSON into `jobs/<job_id>/jd.json`: 25 keywords, fit, decision build or skip with the reason.
-4. `python autopilot.py route <url>` and keep its answer as ROUTE. A role that needs a sign-in, an account, a CAPTCHA or a code is not skipped and not tried: it moves on with its route and a team member does that step. `job-board` (LinkedIn Easy Apply, Indeed Apply) also moves on with its route and is never applied to by software.
+4. `python autopilot.py route <url> --folder <folder> --job-id <job_id>` and keep its answer as ROUTE (the folder and job id note that the posting was seen open). A role that needs a sign-in, an account, a CAPTCHA or a code is not skipped and not tried: it moves on with its route and a team member does that step. `job-board` (LinkedIn Easy Apply, Indeed Apply) also moves on with its route and is never applied to by software.
 5. Skip with reason: another language required that the customer has not named in their form or CV (`language`), closed to the customer's permission (`right-to-work`), too senior, closed, outside their locations.
 
 ## Output
