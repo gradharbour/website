@@ -776,6 +776,16 @@ console.log('Passed past applications: on or before the join day, checked dates 
   const { file } = await call('/api/staff/candidates/erin/file', { headers: owner });
   assert.equal(JSON.stringify(file).split('"appliedBy":"customer"').length - 1, 2, 'the customer file shows the two applications the customer sent');
   assert.equal((await call('/api/staff/apply-queue?state=applied', { headers: owner })).items.find((item) => item.matchId === selfMade[0].id).appliedBy, 'customer');
+  // The weekly email marks a role the person sent on their own, so it is not read as the team's work.
+  const weeklyProbe = new URL('../dist/server/_weekly-probe.mjs', import.meta.url);
+  const { writeFile: writeProbe, unlink: dropProbe } = await import('node:fs/promises');
+  await writeProbe(weeklyProbe, (await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8')).replace('export default createWorker(',
+    "export const __probe = { snapshot: weeklySnapshot };\nexport default createWorker("));
+  const { __probe: weekly } = await import(weeklyProbe.href);
+  await dropProbe(weeklyProbe);
+  const snap = await weekly.snapshot(DB, 'erin', null, dublinDay(0));
+  assert.equal(snap.roles.filter((item) => item.byYou).length >= 1, true, 'the weekly roles mark the one the person sent');
+  assert.equal(snap.roles.every((item) => item.byYou === true || item.byYou === undefined), true);
   sql.prepare("DELETE FROM applydesk_queue WHERE candidate_id = 'erin'").run(); // the queue checks below start from an empty queue
 }
 console.log('Passed applied by the customer (QA G14): no approval or CV needed, checked date and CV, marked, queue row Applied, duplicates, declined and closed refused, shown to the person and the team.');
