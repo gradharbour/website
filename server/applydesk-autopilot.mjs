@@ -304,14 +304,17 @@ async function applydeskTaker(db, staffEmail, candidateId) {
 }
 
 const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(NULLIF(p.name, ''), c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
-    m.review_cv_id AS cvId, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy
+    m.review_cv_id AS cvId, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
+    CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || q.match_id) THEN 'customer' END AS appliedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = q.candidate_id
   LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
   WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`;
 
 function queueItem(row) {
-  const { stateAt, jobUrl, ...item } = row;
+  const { stateAt, jobUrl, appliedBy, ...item } = row;
   if (applydeskIsBoard(item.route, jobUrl)) item.route = 'job-board';
+  // appliedBy: 'customer' only on a role the person applied to on their own (agents.mjs, QA G14).
+  if (appliedBy) item.appliedBy = appliedBy;
   const dropped = row.state === 'closed' && /^Dropped: duplicate\./.test(row.note || '') ? 'duplicate' : null;
   return { ...item, dropped, postingOpen: Boolean(row.openCheckedAt && row.openCheckedAt > openCutoff()), waitedHours: Math.max(0, Math.round((Date.now() - Date.parse(stateAt)) / 360000) / 10) };
 }

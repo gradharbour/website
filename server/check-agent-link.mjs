@@ -283,7 +283,7 @@ await lease({ ...A, stage: 'apply' });
 const application = (key, extra = {}) => ({ key, kind: 'application', ...A, url, cvSha256: sha, ...extra });
 assert.match((await sync([application(hex(30))]))[0].error, /not approved/);
 decideRole(made.id, 'approved');
-assert.match((await sync([application(hex(31), { cvSha256: 'b'.repeat(64) })]))[0].error, /not the one the person approved/);
+assert.match((await sync([application(hex(31), { cvSha256: 'b'.repeat(64) })]))[0].error, /not the one the team approved/);
 const [applied] = await sync([application(hex(32))]);
 assert.equal(applied.state, 'created', JSON.stringify(applied));
 const [twice] = await sync([application(hex(33), { url: url + '/?utm_campaign=x' })]);
@@ -716,6 +716,69 @@ await call('/api/staff/candidates/erin/services', { headers: alice }, 403);
 assert((await call('/api/staff/candidates/erin/services', { headers: mate })).services.length >= 3);
 await call('/api/staff/candidates/erin/services', { method: 'POST', headers: mate, data: { service: 'job-search', purchasedOn: dublinDay(), expiresOn: dublinDay(30) } }, 403);
 console.log('Passed past applications: on or before the join day, checked dates and status, the CV that was sent or none, real dates in the timeline, duplicates, declined and closed jobs, the person and team views, the log, and only with the service live and on.');
+
+// QA G14 (the Accenture case): the person applied on their own. appliedBy: 'customer' records it with no team approval and no
+// tailored CV, marks who sent it, moves the queue row to Applied, and the person sees "Applied by you", the team "by the customer".
+{
+  for (const stage of ['find', 'apply']) await lease({ ...E, stage });
+  const selfMade = await sync([6, 7, 8].map((n) => erinMatch(hex(230 + n), n)));
+  assert(selfMade.every((result) => result.state === 'created'), JSON.stringify(selfMade));
+  const queued = new Date().toISOString();
+  for (const made of selfMade) sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES (?, 'erin', 'ready-to-decide', ?, ?) ON CONFLICT(match_id) DO NOTHING").run(made.id, queued, queued);
+  const self = (key, n, extra = {}) => ({ key, kind: 'application', ...E, url: erinJob(n), appliedBy: 'customer', submittedOn: dublinDay(-1), ...extra });
+  // Without appliedBy a role the team has not approved is still refused, and the answer names the way to record it.
+  const erinPdf6 = Buffer.concat([pdf, Buffer.from('\n\n\n')]);
+  const erinSha6 = createHash('sha256').update(erinPdf6).digest('hex');
+  await lease({ ...E, stage: 'tailor' });
+  await agent('/api/agent/cv', { method: 'PUT', body: erinPdf6, headers: { 'content-type': 'application/pdf', 'x-record-key': hex(239), 'x-candidate-id': 'erin',
+    'x-candidate-email': 'erin@example.com', 'x-job-url': erinJob(6), 'x-content-sha256': erinSha6, 'x-ats-score': '90', 'x-filename': 'erin-cv-6.pdf' } }, 201);
+  const refusedOld = (await sync([{ key: hex(240), kind: 'application', ...E, url: erinJob(6), cvSha256: erinSha6 }]))[0];
+  assert.deepEqual([refusedOld.status, /team has not approved/.test(refusedOld.error), /appliedBy: 'customer'/.test(refusedOld.error)], [409, true, true], refusedOld.error);
+  for (const [bad, expected] of [
+    [{ appliedBy: 'team' }, /appliedBy as 'customer'/],
+    [{ past: true }, /either past or appliedBy/],
+    [{ submittedOn: undefined }, /submittedOn/],
+    [{ submittedOn: dublinDay(1) }, /to today/],
+    [{ cvSha256: 'zz' }, /cvSha256/],
+    [{ cvSha256: 'c'.repeat(64) }, /not the one uploaded/],
+  ]) assert.match((await sync([self(hex(241), 6, bad)]))[0].error, expected, JSON.stringify(bad));
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applications WHERE match_id = ?').get(selfMade[0].id).n, 0);
+  const [mine] = await sync([self(hex(242), 6, { notes: 'Sent through the Example Media careers page.' })]);
+  assert.equal(mine.state, 'created', JSON.stringify(mine));
+  assert.deepEqual({ ...sql.prepare('SELECT status, submitted_on AS submittedOn, cv_version_id AS cv, notes FROM applications WHERE id = ?').get(mine.id) },
+    { status: 'submitted', submittedOn: dublinDay(-1), cv: null, notes: 'Applied by the customer on their own. Sent through the Example Media careers page.' });
+  assert.equal(sql.prepare('SELECT value FROM automation_state WHERE key = ?').get('applydesk-self-applied:' + selfMade[0].id).value, 'customer');
+  assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(selfMade[0].id).decision, 'approved', 'nobody is asked to decide it again');
+  assert.deepEqual({ ...sql.prepare('SELECT state, note FROM applydesk_queue WHERE match_id = ?').get(selfMade[0].id) }, { state: 'applied', note: 'Applied by the customer on their own.' });
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Application recorded: the customer applied on their own (sent %)' AND candidate_id = 'erin'").get().n, 1);
+  // Sent again (same key or a new one): the same application, nothing new.
+  assert.deepEqual((await sync([self(hex(242), 6)])).map((r) => [r.state, r.id]), [['duplicate', mine.id]]);
+  assert.deepEqual((await sync([self(hex(243), 6)])).map((r) => [r.state, r.id]), [['duplicate', mine.id]]);
+  // With the CV uploaded for the job, that CV is linked.
+  await agent('/api/agent/cv', { method: 'PUT', body: erinPdf6, headers: { 'content-type': 'application/pdf', 'x-record-key': hex(244), 'x-candidate-id': 'erin',
+    'x-candidate-email': 'erin@example.com', 'x-job-url': erinJob(7), 'x-content-sha256': erinSha6, 'x-ats-score': '90', 'x-filename': 'erin-cv-7.pdf' } }, 201);
+  const [withCv] = await sync([self(hex(245), 7, { cvSha256: erinSha6 })]);
+  assert.equal(withCv.state, 'created', JSON.stringify(withCv));
+  assert.equal(sql.prepare('SELECT cv_version_id AS cv FROM applications WHERE id = ?').get(withCv.id).cv, sql.prepare('SELECT review_cv_id AS cv FROM matches WHERE id = ?').get(selfMade[1].id).cv);
+  // A declined or closed job is refused.
+  decideRole(selfMade[2].id, 'declined');
+  assert.match((await sync([self(hex(246), 8)]))[0].error, /team declined this job/);
+  sql.prepare("UPDATE matches SET decision = 'pending' WHERE id = ?").run(selfMade[2].id);
+  assert.equal((await sync([{ key: hex(247), kind: 'close', ...E, url: erinJob(8), reason: 'Advert expired' }]))[0].state, 'updated');
+  assert.match((await sync([self(hex(248), 8)]))[0].error, /was closed/);
+  // The person, the team and the queue see who sent it; applications the team sent say 'team'.
+  const erinList = (await call('/api/applications', { headers: erin })).applications;
+  assert.equal(erinList.find((row) => row.id === mine.id).appliedBy, 'customer');
+  assert.equal(erinList.find((row) => row.id === erinPast.id).appliedBy, 'team');
+  assert.equal(progressOf((await call('/api/progress', { headers: erin })).applications, selfMade[0].id).appliedBy, 'customer');
+  assert.equal(progressOf((await call('/api/progress', { headers: erin })).applications, erinMade[0].id).appliedBy, undefined);
+  assert.equal((await call('/api/staff/applications?candidateId=erin', { headers: mate })).applications.find((row) => row.id === mine.id).appliedBy, 'customer');
+  const { file } = await call('/api/staff/candidates/erin/file', { headers: owner });
+  assert.equal(JSON.stringify(file).split('"appliedBy":"customer"').length - 1, 2, 'the customer file shows the two applications the customer sent');
+  assert.equal((await call('/api/staff/apply-queue?state=applied', { headers: owner })).items.find((item) => item.matchId === selfMade[0].id).appliedBy, 'customer');
+  sql.prepare("DELETE FROM applydesk_queue WHERE candidate_id = 'erin'").run(); // the queue checks below start from an empty queue
+}
+console.log('Passed applied by the customer (QA G14): no approval or CV needed, checked date and CV, marked, queue row Applied, duplicates, declined and closed refused, shown to the person and the team.');
 
 // One email, one person: a second sign-in method with the same verified email opens the same record.
 const aliceGoogle = as('google:' + 'a'.repeat(64), 'Alice@Example.com');

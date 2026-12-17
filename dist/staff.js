@@ -78,7 +78,7 @@ function renderCandidate(candidate) {
 function renderMatches(matches) {
   showList(byId('staff-matches'), matches.map((match) => {
     const row = node('li');
-    const decisions = { pending: 'Awaiting candidate approval', approved: 'Approved', declined: 'Declined' };
+    const decisions = { pending: 'Waiting for the team to decide', approved: 'Approved', declined: 'Declined' };
     const status = match.applicationRecorded ? 'Submission recorded' : match.withdrawnAt ? 'Approval withdrawn' : decisions[match.decision];
     row.append(node('h3', match.role + ' · ' + match.company), node('p', [match.location, status].filter(Boolean).join(' · ')));
     if (match.notes) row.append(node('p', 'Candidate-visible note: ' + match.notes));
@@ -87,7 +87,7 @@ function renderMatches(matches) {
     const submitted = Boolean(match.applicationRecorded);
     if (match.reviewCvId) {
       const cvPath = '/api/staff/candidates/' + encodeURIComponent(match.candidateId) + '/cv/' + encodeURIComponent(match.reviewCvId);
-      addLink(actions, 'Download ' + match.reviewCvFilename, cvPath, { buttonStyle: 'secondary' });
+      addLink(actions, 'Download ' + (match.reviewCvFilename || 'tailored CV'), cvPath, { buttonStyle: 'secondary' });
     }
     row.append(actions);
     if (!submitted && match.decision !== 'declined') {
@@ -111,7 +111,7 @@ function renderMatches(matches) {
           await api('/api/staff/matches/' + encodeURIComponent(match.id) + '/cv', {
             method: 'POST', body: selected, headers: { 'content-type': 'application/pdf', 'x-filename': encodeURIComponent(selected.name) },
           });
-          await showCandidateChange(match.candidateId, 'CV attached. The candidate can review and approve this version.');
+          await showCandidateChange(match.candidateId, 'CV attached. The team decides the role, and a named person checks the application.');
         });
       });
       row.append(upload);

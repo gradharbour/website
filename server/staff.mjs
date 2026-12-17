@@ -311,7 +311,16 @@ async function recordApplication(request, db, user, link = null) {
   const match = await getMatch(db, matchId);
   if (!match) fail(404, 'This match was not found.');
   if (match.closedAt) fail(409, 'This job was closed before anyone applied. Nothing can be recorded for it.');
-  if (match.decision !== 'approved') fail(409, 'The candidate must approve this match before an application can be recorded.');
+  // The same job link already has an application under another of the customer's roles (QA minor, staff console): say which.
+  const other = await stmt(db, `SELECT e.company, e.role, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn
+    FROM applications a JOIN matches e ON e.id = a.match_id JOIN matches m ON m.id = ?1
+    WHERE e.candidate_id = m.candidate_id AND e.url = m.url AND e.id <> m.id LIMIT 1`, matchId).first();
+  if (other) {
+    const named = [other.role, other.company].filter(Boolean).join(' at ');
+    fail(409, 'This job link was already applied to under another role' + (named ? ' (' + named + ')' : '') + (other.submittedOn ? ' on ' + other.submittedOn : '')
+      + '. Nothing new was recorded. Close this role instead.');
+  }
+  if (match.decision !== 'approved') fail(409, 'The team must approve this role before an application can be recorded.');
   if ((match.reviewCvId || '') !== cvVersionId) fail(409, 'Choose the exact CV approved for this job.');
   if (link && !await stmt(db, 'SELECT 1 FROM applications WHERE match_id = ?', matchId).first()) fail(409, 'This role changed while you were moving it. Reload and try again.');
   fail(409, 'An application is already recorded for this job advert. Find it in the candidate’s applications.');
