@@ -82,6 +82,7 @@ jobs:
           node server/check-automation-starters.mjs
           node server/check-customer-mail.mjs
           node server/check-customer-wording.mjs
+          node server/check-public-legal.mjs
           node server/check-founder-ops.mjs
           node server/check-applydesk-forms.mjs
           node server/check-hiring-contacts.mjs
