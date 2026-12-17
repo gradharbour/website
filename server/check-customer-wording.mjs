@@ -18,11 +18,11 @@ const visible = (text) => text.replace(/<script[\s\S]*?<\/script>/g, ' ').replac
 const ACTIVITY_NAMES = new Set(['Signed in', 'Signed out', 'Sign-in paused after wrong passwords']);
 const shown = (code) => [...code.replace(/^\s*\/\/.*$/gm, '').replace(/console\.\w+\([^\n]*/g, '').matchAll(/'([^'\\\n]*(?:\\.[^'\\\n]*)*)'/g)].map((match) => match[1]).filter((text) => /\s/.test(text) || /^[A-Z]/.test(text));
 
-// 20. The job-account sentence in Terms says what the software does: never logs in, fills a form, sends it only after a
-// named team member approves. The starter library says the same.
+// 20. The job-account sentence in Terms: the software never logs in to job sites, and a named team member checks and
+// approves every application before it is sent (QA round 3, 17 Dec 2026: no "software fills"). The starter library says the same.
 const terms = html['terms.html'];
 assert.doesNotMatch(terms, /never signs in or applies on job sites/);
-const applyWords = 'Our software never signs in to job sites for you. On a job application form it can fill in your details and upload your CV, but it sends the form only after a named team member has checked and approved it.';
+const applyWords = 'Our software never signs in to job sites for you. We fill in each application form with your details and CV, and a named team member checks and approves every application before it is sent.';
 assert.ok(terms.includes(applyWords), 'terms');
 assert.ok((await read('server/knowledge-seed.mjs')).includes(applyWords), 'starter library');
 
