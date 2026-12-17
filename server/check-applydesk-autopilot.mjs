@@ -1721,7 +1721,8 @@ assert.equal(queueRow(await syncRole('c-dup', 'Oldco', 'https://careers.oldco-du
 await put('/api/staff/candidates/c-t18/autopilot', { action: 'pause', version: 1 });
 sql.prepare("INSERT INTO agent_leases (candidate_id, stage, agent, acquired_at, expires_at) VALUES ('c-t18', 'find', 'desk-t18', ?, ?)").run(at, new Date(Date.now() + 3600000).toISOString());
 await put('/api/staff/candidates/c-t18/autopilot', { action: 'start', version: 2 });
-assert.equal(queueRow(await syncRole('c-t18', 'Acme Ireland', 'https://careers.acme-dup.example/jobs/77')).state, 'ready-to-decide', 'another customer\'s application is not this customer\'s duplicate');
+// (c-t18 already has three open roles at "Acme" from earlier steps, so another employer name is used: the company cap is not under test here.)
+assert.equal(queueRow(await syncRole('c-t18', 'Dupe Holdings', 'https://careers.acme-dup.example/jobs/77')).state, 'ready-to-decide', 'another customer\'s application is not this customer\'s duplicate');
 // The same URL is still deduped by the sync itself.
 const sameUrl = await agentCall('/api/agent/sync', { schema: 'gradharbour.applydesk.push.v2', records: [{ key: 'f'.repeat(32), kind: 'match', candidateId: 'c-dup', email: 'c-dup@example.com', company: 'Brand New Employer', role: 'Analyst', location: 'Dublin', url: 'https://careers.brandnew-dup.example/jobs/1' }] });
 assert.equal(sameUrl.results[0].state, 'duplicate');
