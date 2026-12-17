@@ -1,4 +1,6 @@
 const SERVICE_CONSENT = 'gradharbour-delegated-v1';
+// Minutes the customer's own "paused" or "withdrawn" email waits, so a quick off and on sends nothing (serviceAccount).
+const SERVICE_OFF_MAIL_MINUTES = 10;
 const SERVICE_LABELS = ['submitted', 'interview', 'rejected', 'offer', 'withdrawn'];
 const serviceFuture = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
 const serviceWords = (value) => [...new Set(String(value).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}+#]{2,}/gu) || [])];
@@ -193,6 +195,14 @@ async function serviceAccount(request, env, user) {
   // paused, or a save that keeps the mode, is not a change.
   const modeChanged = previous ? previous.mode !== data.mode : data.mode === 'active';
   const modeNotice = modeChanged ? 'mode-' + user.id + '-' + data.mode + '-' + at : null;
+  // QA 17 Dec 2026 (G12, as the Apply Desk pause): the "paused" or "withdrawn" email waits SERVICE_OFF_MAIL_MINUTES, and the
+  // 5-minute tick sends it then. Switching back on in that time drops it and sends no "started" email either: the customer
+  // was never told it was off. A later switch-off replaces an earlier one that has not gone yet.
+  const off = data.mode !== 'active';
+  const sendAt = off ? new Date(Date.parse(at) + SERVICE_OFF_MAIL_MINUTES * 60000).toISOString() : at;
+  const saved = (alias) => `EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id = ${alias} AND updated_at = ? AND mode = ?)`;
+  const untold = `SELECT 1 FROM service_mail u WHERE u.candidate_id = ? AND u.kind = 'service-mode' AND u.sent_at IS NULL AND u.next_at > ?
+    AND json_extract(u.payload_json, '$.mode') IN ('paused', 'withdrawn')`;
   const [,_updated] = await batch(db, [
     ensureCandidate(db, user),
     stmt(db, "INSERT INTO application_permissions(candidate_id,mode,revision,cv_id,profile_json,updated_at) VALUES (?,?,1,?,?,?) " +
@@ -200,13 +210,15 @@ async function serviceAccount(request, env, user) {
       user.id, data.mode, data.mode === 'active' ? cv.id : previous?.cv_id || '', JSON.stringify(profile), at, data.revision),
     stmt(db, 'INSERT OR IGNORE INTO application_permission_events SELECT candidate_id, revision, mode, updated_at FROM application_permissions WHERE candidate_id=? AND updated_at=?', user.id, at),
     ...(modeNotice ? [stmt(db, `INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at,payload_json) SELECT ?,?,'service-mode',?,?
-      WHERE EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id=? AND updated_at=? AND mode=?)`,
-      modeNotice, user.id, at, JSON.stringify({ mode: data.mode }), user.id, at, data.mode)] : []),
+      WHERE ${saved('?')} ${off ? '' : `AND NOT EXISTS (${untold})`}`,
+      modeNotice, user.id, sendAt, JSON.stringify({ mode: data.mode }), user.id, at, data.mode, ...(off ? [] : [user.id, at])),
+    stmt(db, `DELETE FROM service_mail WHERE id <> ? AND EXISTS (${untold} AND u.id = service_mail.id) AND ${saved('?')}`,
+      modeNotice, user.id, at, user.id, at, data.mode)] : []),
     // The permission answer given here shows in My services too (customer-services.mjs).
     ...(data.mode === 'active' && !resume ? [profileToPermissionWrite(db, user.id, profile)].filter(Boolean) : []),
   ]);
   if (!_updated.results?.length) fail(409, 'Reload the page and try again.');
-  await accessSendNow(env, new URL(request.url).origin, modeNotice);
+  if (!off) await accessSendNow(env, new URL(request.url).origin, modeNotice);
   if (data.mode==='active') await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=? AND updated_at<=?',user.id,at));
   return json({ mode: data.mode, revision: _updated.results[0].revision });
 }

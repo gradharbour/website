@@ -583,39 +583,48 @@ async function automationRunDue(env, at, meter = { used: 0 }) {
 }
 
 // The 5-minute cron, within the Free plan's 50 calls (automationMeter). Once a day it also clears finished runs older than
-// 90 days.
+// 90 days. Each step keeps its own errors, so one broken step never stops the others; the steps that failed are recorded as
+// one ops_runs row (job 'automation-steps', their names only), which the self-check turns into an alert (ops-alerts.mjs).
+// A tick that finishes stamps automation_state 'tick_done' (AUTOMATION_HEARTBEAT): with no stamp for OPS_HEARTBEAT_MINUTES the
+// self-check raises a red alert, so a stopped job is seen (QA 17 Dec 2026, G15).
+const AUTOMATION_HEARTBEAT = 'tick_done';
 async function automationTick(env) {
   const at = now();
   const meter = automationMeter(env);
-  try { await automationScan(meter.env, at, meter); } catch (error) { console.error('Automation scan failed:', error?.name || 'Error'); }
+  const failed = [];
+  const stepFailed = (label, error) => {
+    failed.push(label);
+    console.error(label + ' failed:', error?.name || 'Error');
+  };
+  try { await automationScan(meter.env, at, meter); } catch (error) { stepFailed('Automation scan', error); }
   // Apply Desk reminders and run-problem tasks ride on this tick (no cron of their own). They run before the rule runs, so a busy
   // tick never starves them; how many roles they handle depends on the calls left (1 to 10, about 8 calls each at worst).
   const reminderRoles = Math.min(APPLYDESK_TICK_ITEMS, Math.max(1, Math.floor((AUTOMATION_TICK_CALLS - meter.used - 12) / 8)));
-  try { await applydeskReminders(meter.env, at, { limit: reminderRoles }); } catch (error) { console.error('Apply Desk reminders failed:', error?.name || 'Error'); }
+  try { await applydeskReminders(meter.env, at, { limit: reminderRoles }); } catch (error) { stepFailed('Apply Desk reminders', error); }
   // Email tracking and follow-ups: D1 and Gmail calls are counted on the meter and stop at the cap, so rule runs keep 20 calls.
   const mailCap = AUTOMATION_TICK_CALLS - 20;
   if (mailCap - meter.used < APPLYDESK_MAIL_CALLS) console.error('Apply Desk mail tick skipped: no room left in this tick (' + meter.used + ' calls used)');
   else {
     try { await applydeskMailTick(meter.env, at, { meter, cap: mailCap }); }
-    catch (error) { console.error('Apply Desk mail tick failed:', error?.name || 'Error'); }
+    catch (error) { stepFailed('Apply Desk mail tick', error); }
   }
   // Portal passwords of customers whose service ended over 30 days ago (applydesk-vault.mjs): a few per tick, after the mail tick, from
   // calls the rule runs do not need (1 read and 1 delete batch a row).
   const purgeRoom = mailCap - meter.used;
   if (purgeRoom < 2) console.error('Portal vault purge skipped: no room left in this tick (' + meter.used + ' calls used)');
   else {
-    try { await applydeskVaultPurge(meter.env, at, { limit: Math.min(3, purgeRoom - 1) }); } catch (error) { console.error('Portal vault purge failed:', error?.name || 'Error'); }
+    try { await applydeskVaultPurge(meter.env, at, { limit: Math.min(3, purgeRoom - 1) }); } catch (error) { stepFailed('Portal vault purge', error); }
     // Rows still sealed with the old vault key are sealed again with the current one, from what is left (1 read and 1 write a row).
     const resealRoom = mailCap - meter.used;
     if (resealRoom >= 2) {
-      try { await applydeskVaultReseal(meter.env, { limit: Math.min(3, resealRoom - 1) }); } catch (error) { console.error('Portal vault re-seal failed:', error?.name || 'Error'); }
+      try { await applydeskVaultReseal(meter.env, { limit: Math.min(3, resealRoom - 1) }); } catch (error) { stepFailed('Portal vault re-seal', error); }
     }
   }
   // Apply Desk health and digests, from the calls left (each step is one query when it has nothing to do).
   for (const [name, need, step] of [['watchdog', 3, () => applydeskWatchdog(meter.env, at)], ['mailbox health', 3, () => applydeskMailboxHealth(meter.env, at, { limit: 1 })],
     ['needs digest', 3, () => applydeskNeedsDigest(meter.env, at)], ['weekly digest', 3, () => applydeskWeeklyDigests(meter.env, at, { limit: 1 })], ['cloud sessions', 3, () => applydeskCloudSweep(meter.env, at, { limit: 2 })]]) {
     if (mailCap - meter.used < need) { console.error('Apply Desk ' + name + ' skipped: no room left in this tick (' + meter.used + ' calls used)'); continue; }
-    try { await step(); } catch (error) { console.error('Apply Desk ' + name + ' failed:', error?.name || 'Error'); }
+    try { await step(); } catch (error) { stepFailed('Apply Desk ' + name, error); }
   }
   await automationRunDue(meter.env, at, meter);
   // Customer emails (customer-links.mjs), then new drafts for a team member to approve (customer-mail.mjs), from the calls the
@@ -623,18 +632,25 @@ async function automationTick(env) {
   // is not on the meter), the drafts step up to 12 (one batch per kind of draft), and 3 calls stay free for the clean-up below.
   // A busy tick leaves them to the next one, and the 07:00 run (accessScheduled) sends every queued customer email once a day.
   const left = () => AUTOMATION_TICK_CALLS - 3 - meter.used;
-  if (left() < 6) console.error('Customer email step skipped: no room left in this tick (' + meter.used + ' calls used)');
-  else { try { await customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 2) / 5)) }); } catch (error) { console.error('Customer email step failed:', error?.name || 'Error'); } }
+  if (left() < 7) console.error('Customer email step skipped: no room left in this tick (' + meter.used + ' calls used)');
+  else { try { await customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 3) / 5)) }); } catch (error) { stepFailed('Customer email step', error); } }
   // The Apply Desk "paused" email after a pause of 10 minutes (applydesk-autopilot.mjs): one query when there is none.
-  if (left() >= 6) { try { await applydeskPauseMails(meter.env, at, { limit: 1 }); } catch (error) { console.error('Apply Desk pause emails failed:', error?.name || 'Error'); } }
+  if (left() >= 6) { try { await applydeskPauseMails(meter.env, at, { limit: 1 }); } catch (error) { stepFailed('Apply Desk pause emails', error); } }
   if (left() < 12) console.error('Email drafts step skipped: no room left in this tick (' + meter.used + ' calls used)');
-  else { try { await mailDraftsTick(meter.env, at); } catch (error) { console.error('Email drafts step failed:', error?.name || 'Error'); } }
+  else { try { await mailDraftsTick(meter.env, at); } catch (error) { stepFailed('Email drafts step', error); } }
   // AI draft answers to support@ mail (support-drafts.mjs): one mail a tick, up to 10 calls with its model fetch. Without the
   // model key it makes no call; with the key but the owner's switch off, one.
-  if (left() >= 10) { try { await supportDraftsTick(meter.env, at, { meter }); } catch (error) { console.error('Support AI drafts step failed:', error?.name || 'Error'); } }
-  const day = await stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
-    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <> excluded.value`,
-  at.slice(0, 10), at).run();
+  if (left() >= 10) { try { await supportDraftsTick(meter.env, at, { meter }); } catch (error) { stepFailed('Support AI drafts step', error); } }
+  // One call: the clean-up day, the heartbeat and, when a step failed, its record.
+  const [day] = await batch(env.DB, [
+    stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <> excluded.value`,
+    at.slice(0, 10), at),
+    stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, AUTOMATION_HEARTBEAT, at),
+    ...(failed.length ? [stmt(env.DB, "INSERT INTO ops_runs (id, job, status, started_at, finished_at, detail) VALUES (?, 'automation-steps', 'failed', ?, ?, ?)",
+      crypto.randomUUID(), at, now(), JSON.stringify({ steps: failed }).slice(0, 2000))] : []),
+  ]);
   if (day?.meta?.changes > 0) {
     await stmt(env.DB, "DELETE FROM automation_runs WHERE status <> 'queued' AND COALESCE(done_at, created_at) < ?",
       automationLater(at, -AUTOMATION_KEEP_DAYS * 86400000)).run();

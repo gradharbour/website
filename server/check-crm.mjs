@@ -385,6 +385,15 @@ for (let i = 0; i < 8; i++) await contact();
 assert.equal((await bridge('claim', { quota: 100, calendar: true })).jobs.length, 6);
 // Each contact queues two emails: the team alert and the customer's receipt.
 assert.equal(jobs('done_at IS NULL AND lease_id IS NULL').length, 10);
+// QA 17 Dec 2026 (G11): a customer's weekly update waiting for the company Gmail is not held behind a stream of team email.
+// Up to two of the six places are kept for customer emails while that many wait; the team email takes the rest.
+sql.prepare('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)').run('weekly-wait', 'weekly.wait@example.com', new Date().toISOString());
+sql.prepare("INSERT INTO service_mail (id, candidate_id, kind, next_at, payload_json) VALUES ('weekly-weekly-wait', 'weekly-wait', 'weekly', ?, '{}')").run(new Date(Date.now() - 60000).toISOString());
+const busyClaim = (await bridge('claim', { quota: 100, calendar: true })).jobs;
+assert.equal(busyClaim.length, 6, '5 team emails and the waiting weekly update');
+assert.deepEqual(busyClaim.filter((job) => job.topic === 'weekly-update').map((job) => job.to), [['weekly.wait@example.com']]);
+sql.exec("DELETE FROM service_mail WHERE id = 'weekly-weekly-wait'");
+sql.exec("DELETE FROM candidates WHERE id = 'weekly-wait'");
 // Alert subjects name the form as it reads mid-sentence: "fit check" and "session request" in lower case, "CV check" as written.
 clearJobs();
 await call('/api/fit-check', { method: 'POST', data: { ...answers, email: 'fit.subject@example.com', name: 'Fiona Walsh' } }, 201);

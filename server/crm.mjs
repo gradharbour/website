@@ -736,6 +736,17 @@ async function crmBridgeClaim(env, data) {
   const calendar = data.calendar === true;
   const lease = crypto.randomUUID();
   const leaseUntil = new Date(Date.now() + 10 * 60000).toISOString();
+  // Emails a run may send: within Gmail's daily quota, 6 at most. When the company Gmail also sends customer emails (weekly
+  // updates, service emails), up to 2 of them are kept for those (QA 17 Dec 2026, G11): they came only after every team
+  // email, so a steady stream of team email could hold a Monday weekly update for days. Kept only while some wait.
+  const cap = Math.max(0, Math.min(6, quota - 5));
+  const mode = serviceMailBridge(env);
+  const room = mode ? Math.min(2, Math.floor(cap / 2)) : 0;
+  const waiting = room ? (await stmt(db, `SELECT COUNT(*) AS n FROM (SELECT 1 FROM service_mail WHERE kind IN (${CUSTOMER_MAIL_KINDS}) AND sent_at IS NULL
+      AND attempts < ${SERVICE_MAIL_TRIES} AND attempts >= ${mode === 'fallback' ? SERVICE_MAIL_RESEND_TRIES : 0} AND next_at <= ?1 AND next_at >= ?2
+      AND (bridge_until IS NULL OR bridge_until < ?1) AND (bridge_error IS NULL OR substr(bridge_error, 1, ${SERVICE_MAIL_ENDED.length}) <> ?3) LIMIT 2)`,
+  at, new Date(Date.parse(at) - SERVICE_MAIL_DAYS * 86400000).toISOString(), SERVICE_MAIL_ENDED).first())?.n || 0 : 0;
+  const keep = Math.min(room, waiting);
   const statements = [
     stmt(db, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('bridge', ?, 'bridge', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
@@ -768,7 +779,7 @@ async function crmBridgeClaim(env, data) {
       AND (j.topic NOT LIKE 'booking-%' OR NOT EXISTS (SELECT 1 FROM crm_jobs c WHERE c.ref_id = j.ref_id AND c.kind = 'calendar'
         AND c.done_at IS NULL AND c.created_at <= j.created_at AND c.created_at > ?))
       ORDER BY CASE WHEN j.topic LIKE 'booking-%' THEN 0 WHEN j.dedupe LIKE 'form-receipt:%' THEN 1 ELSE 2 END, j.not_before, j.created_at, j.id LIMIT ?)`,
-  lease, leaseUntil, at, at, new Date(Date.now() - 15 * 60000).toISOString(), Math.max(0, Math.min(6, quota - 5))));
+  lease, leaseUntil, at, at, new Date(Date.now() - 15 * 60000).toISOString(), cap - keep));
   statements.push(stmt(db, `SELECT id, kind, topic, ref_id AS refId, recipient, dedupe, attempts FROM crm_jobs WHERE lease_id = ?
     ORDER BY kind, not_before, created_at, id`, lease));
   const results = await batch(db, statements);
@@ -784,7 +795,7 @@ async function crmBridgeClaim(env, data) {
   if (skipped.length) await batch(db, skipped);
   // Weekly updates to customers, when the company Gmail is their sender: after the team's emails, within the same limit.
   const mailed = jobs.filter((job) => job.kind === 'mail').length;
-  jobs.push(...await crmBridgeWeekly(env, lease, leaseUntil, at, Math.max(0, Math.min(6, quota - 5) - mailed), site));
+  jobs.push(...await crmBridgeWeekly(env, lease, leaseUntil, at, Math.max(0, cap - mailed), site));
   const sheet = await crmSetting(db, 'sheet');
   // Open website messages from the last 14 days: the bridge looks for the team's replies to these people in Gmail.
   const watch = await all(stmt(db, `SELECT reply_email AS email, MIN(created_at) AS since FROM public_enquiries

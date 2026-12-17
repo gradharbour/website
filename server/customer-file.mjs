@@ -111,7 +111,10 @@ async function staffCustomerFile(env, user, id) {
     list('SELECT id, filename, bytes, created_at AS createdAt FROM candidate_cvs WHERE candidate_id = ? ORDER BY created_at DESC LIMIT ?', id, FILE_LIST),
     one(`SELECT COUNT(*) AS total, ROUND(AVG(ats_score)) AS averageAts, MAX(ats_score) AS bestAts, MAX(created_at) AS latestAt
       FROM application_cv_versions WHERE candidate_id = ?`, id),
-    list(`SELECT kind, sent_at AS sentAt, next_at AS queuedFor, attempts FROM service_mail WHERE candidate_id = ?
+    // ended: why an unsent email will not go (QA 17 Dec 2026, G10): closed past its time (serviceMailExpire) or out of tries.
+    list(`SELECT kind, sent_at AS sentAt, next_at AS queuedFor, attempts, CASE WHEN sent_at IS NOT NULL THEN NULL
+        WHEN substr(bridge_error, 1, ${SERVICE_MAIL_ENDED.length}) = '${SERVICE_MAIL_ENDED}' THEN bridge_error
+        WHEN attempts >= ${SERVICE_MAIL_TRIES} THEN 'Not sent: refused ${SERVICE_MAIL_TRIES} times.' END AS ended FROM service_mail WHERE candidate_id = ?
       ORDER BY COALESCE(sent_at, next_at) DESC LIMIT ?`, id, FILE_LIST),
     list(`SELECT category, sender, subject, received_at AS receivedAt FROM application_updates WHERE candidate_id = ?
       ORDER BY received_at DESC LIMIT ?`, id, FILE_LIST),
@@ -202,7 +205,7 @@ async function staffCustomerFile(env, user, id) {
         latestAt: cvVersions?.latestAt || null },
       agents: { records: agentRecords, leases },
     },
-    mail: { sent: mail.filter((row) => row.sentAt).length, items: mail, employerUpdates: updates },
+    mail: { sent: mail.filter((row) => row.sentAt).length, ended: mail.filter((row) => row.ended).length, items: mail, employerUpdates: updates },
     support: support.map((row) => ({ ...row, message: fileText(row.message, 300) })),
     calls,
     before: { leads, enquiries: enquiries.map((row) => ({ ...row, message: fileText(row.message, 300) })), earlyAccessAt: signup?.at || null },

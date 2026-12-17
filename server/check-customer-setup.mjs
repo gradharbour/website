@@ -156,7 +156,10 @@ assert.deepEqual(sql.prepare('SELECT revision, mode FROM application_permission_
 
 // The customer pauses it themselves: the team sees it, the "set by the team" line goes, and a stale team change is refused.
 await call('/api/application-service', { method: 'PUT', headers: customer, data: { mode: 'paused', revision: 1 } });
-assert.deepEqual(take().map((item) => item.subject), ['Your GradHarbour Application Support is paused']);
+// QA 17 Dec 2026 (G12): the customer's own "paused" email waits 10 minutes, so nothing goes at once.
+assert.equal(take().length, 0);
+const untold = () => sql.prepare("SELECT json_extract(payload_json, '$.mode') AS mode FROM service_mail WHERE candidate_id = ? AND kind = 'service-mode' AND sent_at IS NULL").all(riya).map((row) => row.mode);
+assert.deepEqual(untold(), ['paused']);
 view = await call(staffPath, { headers: admin });
 assert.deepEqual([view.permission.mode, view.permission.revision], ['paused', 2]);
 mine = await call('/api/application-service', { headers: customer });
@@ -168,6 +171,7 @@ assert.equal(take().length, 0);
 await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'withdrawn', revision: 2, channel: 'whatsapp' } });
 mail = take();
 assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour Application Support is off']);
+assert.deepEqual(untold(), [], 'the team email replaces the customer pause that had not gone yet');
 assert.match(mail[0].text, new RegExp('The GradHarbour team withdrew your application permission on your instruction \\(WhatsApp message, ' + dayWords + '\\)\\.'));
 view = await call(staffPath, { headers: admin });
 assert.deepEqual([view.permission.mode, view.permission.profile.roles], ['withdrawn', 'Data Analyst']);
