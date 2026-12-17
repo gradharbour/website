@@ -358,8 +358,24 @@ function serviceCvFilename(name, company, extension) {
   return [part(name, 80) || 'Candidate', 'CV', part(company, 60)].filter(Boolean).join('-') + '.' + extension;
 }
 
-function serviceDocument(job, profile) {
-  const cv = serviceCvContent(job, profile);
+// Three looks for the website CV (job engine v2, P3), so our customers' CVs do not all look alike: font, where the name
+// sits, and the line under (classic), none (modern) or over (serif) each heading. Every look is one column, black text,
+// real text bullets. The look comes from a hash of the customer id, so one customer keeps the same look on every CV.
+const SERVICE_CV_LAYOUTS = {
+  classic: { font: 'Calibri', align: 'center', name: 32, rule: 'bottom', pdfName: 16, pdfCenter: true },
+  modern: { font: 'Arial', align: 'left', name: 36, rule: '', pdfName: 18, pdfCenter: false },
+  serif: { font: 'Cambria', align: 'center', name: 34, rule: 'top', pdfName: 17, pdfCenter: true },
+};
+
+function serviceCvLayout(seed) {
+  if (seed === undefined || seed === null || seed === '') return 'classic';
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(String(seed))) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  return Object.keys(SERVICE_CV_LAYOUTS).sort()[hash % 3];
+}
+
+function serviceDocument(job, profile, layoutSeed) {
+  const cv = { ...serviceCvContent(job, profile), layout: serviceCvLayout(layoutSeed) };
   const text = serviceCvText(cv);
   const facts = String(profile.facts || '').split('\n').map((line) => line.trim().replace(/^[-•*]\s*/, '')).filter((line) => line && !SERVICE_CV_PRIVATE.test(line));
   const relevance = new Set(serviceWords(job.role + ' ' + (job.required || []).join(' ')));
@@ -373,7 +389,7 @@ function serviceDocument(job, profile) {
   for (const line of ordered) if (serviceCoverWords([...head, ...body, line, ...tail].join(' ')) <= 300) body.push(line);
   const cover = job.cover ? [...head, ...body, ...tail].join('\n') : '';
   // Keyword match of the tailored CV against the employer's listed requirements, stored with the CV version.
-  return { pdf: servicePdf(cv), docx: serviceDocx(cv), text, template: cv.template,
+  return { pdf: servicePdf(cv), docx: serviceDocx(cv), text, template: cv.template, layout: cv.layout,
     filename: serviceCvFilename(profile.name, job.company, 'pdf'), docxFilename: serviceCvFilename(profile.name, job.company, 'docx'),
     cover, coverProblems: cover ? serviceCoverProblems(cover) : [], ats: atsScore(text, atsTermsFor(job)) };
 }
@@ -434,14 +450,17 @@ function serviceXml(value) {
   return String(value).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+// The Word file carries only a title ("Resume - Name") and the customer as author: no app.xml, no program name, no dates.
 function serviceDocx(cv) {
+  const look = SERVICE_CV_LAYOUTS[cv.layout] || SERVICE_CV_LAYOUTS.classic;
   const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const run = (text, props = '') => `<w:r>${props ? '<w:rPr>' + props + '</w:rPr>' : ''}<w:t xml:space="preserve">${serviceXml(text)}</w:t></w:r>`;
   const para = (text, { style = '', props = '', center = false, keep = false, list = false } = {}) => '<w:p><w:pPr>' + (style ? `<w:pStyle w:val="${style}"/>` : '')
     + (keep ? '<w:keepNext/>' : '') + (list ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : '') + (center ? '<w:jc w:val="center"/>' : '') + '</w:pPr>' + run(text, props) + '</w:p>';
-  const body = [para(cv.name, { props: '<w:b/><w:sz w:val="32"/>', center: true })];
-  if (cv.headline) body.push(para(cv.headline, { props: '<w:sz w:val="22"/>', center: true }));
-  if (cv.contact) body.push(para(cv.contact, { props: '<w:sz w:val="19"/>', center: true }));
+  const center = look.align === 'center';
+  const body = [para(cv.name, { props: '<w:b/><w:sz w:val="' + look.name + '"/>', center })];
+  if (cv.headline) body.push(para(cv.headline, { props: '<w:sz w:val="22"/>', center }));
+  if (cv.contact) body.push(para(cv.contact, { props: '<w:sz w:val="19"/>', center }));
   for (const section of cv.sections) {
     body.push(para(section.title.toUpperCase(), { style: 'Heading1', keep: true }));
     for (const item of section.items) {
@@ -450,18 +469,19 @@ function serviceDocx(cv) {
   }
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document ${W}><w:body>${body.join('')}`
     + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:right="1021" w:bottom="850" w:left="1021" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>';
-  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/>`
-    + '<w:sz w:val="21"/><w:szCs w:val="21"/><w:lang w:val="en-IE"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="40" w:line="252" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles ${W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${look.font}" w:hAnsi="${look.font}" w:eastAsia="${look.font}" w:cs="${look.font}"/>`
+    + '<w:color w:val="000000"/><w:sz w:val="21"/><w:szCs w:val="21"/><w:lang w:val="en-IE"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="40" w:line="252" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
     + '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>'
     + '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
-    + '<w:pPr><w:keepNext/><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="000000"/></w:pBdr><w:spacing w:before="200" w:after="80"/><w:outlineLvl w:val="0"/></w:pPr>'
+    + '<w:pPr><w:keepNext/>' + (look.rule ? '<w:pBdr><w:' + look.rule + ' w:val="single" w:sz="6" w:space="1" w:color="000000"/></w:pBdr>' : '')
+    + '<w:spacing w:before="' + (look.rule ? 200 : 240) + '" w:after="80"/><w:outlineLvl w:val="0"/></w:pPr>'
     + '<w:rPr><w:b/><w:color w:val="000000"/><w:sz w:val="23"/></w:rPr></w:style>'
     + '<w:style w:type="paragraph" w:styleId="ListBullet"><w:name w:val="List Bullet"/><w:basedOn w:val="Normal"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:ind w:left="360" w:hanging="270"/></w:pPr></w:style></w:styles>';
   const numbering = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="singleLevel"/>`
     + '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="360" w:hanging="270"/></w:pPr>'
     + '<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>';
   const core = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
-    + 'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + serviceXml(cv.name + ' CV') + '</dc:title><dc:creator>' + serviceXml(cv.name) + '</dc:creator></cp:coreProperties>';
+    + 'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>' + serviceXml('Resume - ' + cv.name) + '</dc:title><dc:creator>' + serviceXml(cv.name) + '</dc:creator></cp:coreProperties>';
   return serviceZip([
     ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
       + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
@@ -506,6 +526,7 @@ function serviceCharWidth(char, bold) {
 }
 
 function servicePdf(cv) {
+  const look = SERVICE_CV_LAYOUTS[cv.layout] || SERVICE_CV_LAYOUTS.classic;
   const extra = [];
   // A character the fonts can carry: [font kind, code]. Kind 0 is Helvetica WinAnsi, kind 1 the extra font.
   const encode = (char) => {
@@ -552,13 +573,13 @@ function servicePdf(cv) {
       const x = center ? Math.max(left, (left + right - width(line, size, bold)) / 2) : left + indent;
       rows.push({ x, size, bold, text: line, gap: index ? 0 : gap, lead: size * 1.35, bullet: bullet && !index });
     });
-    if (rule) rows[rows.length - 1].rule = true;
+    if (rule) rows[rows.length - (rule === 'top' ? wrap(text, size, bold, right - left - indent).length : 1)].rule = rule;
   };
-  add(cv.name, { size: 16, bold: true, center: true });
-  if (cv.headline) add(cv.headline, { size: 11, center: true, gap: 1 });
-  if (cv.contact) add(cv.contact, { size: 9.5, center: true, gap: 1 });
+  add(cv.name, { size: look.pdfName, bold: true, center: look.pdfCenter });
+  if (cv.headline) add(cv.headline, { size: 11, center: look.pdfCenter, gap: 1 });
+  if (cv.contact) add(cv.contact, { size: 9.5, center: look.pdfCenter, gap: 1 });
   for (const section of cv.sections) {
-    add(section.title.toUpperCase(), { size: 11.5, bold: true, gap: 10, rule: true });
+    add(section.title.toUpperCase(), { size: look.rule ? 11.5 : 12, bold: true, gap: look.rule === 'top' ? 14 : 10, rule: look.rule });
     for (const item of section.items) {
       if (item.kind === 'bullet') add(item.text, { indent: 12, bullet: true, gap: 1 });
       else if (item.kind === 'role') add(item.text, { bold: true, gap: 5 });
@@ -588,7 +609,8 @@ function servicePdf(cv) {
     y -= drop;
     if (row.bullet) stream += `BT /F1 ${row.size} Tf 1 0 0 1 ${left + 2} ${y.toFixed(2)} Tm (\\225) Tj ET\n`;
     stream += `BT 1 0 0 1 ${row.x.toFixed(2)} ${y.toFixed(2)} Tm ${show(row.text, row.bold, row.size)}ET\n`;
-    if (row.rule) { stream += `0.6 w ${left} ${(y - 4).toFixed(2)} m ${right} ${(y - 4).toFixed(2)} l S\n`; y -= 4; }
+    if (row.rule === 'top') stream += `0.6 w ${left} ${(y + row.size + 3).toFixed(2)} m ${right} ${(y + row.size + 3).toFixed(2)} l S\n`;
+    else if (row.rule) { stream += `0.6 w ${left} ${(y - 4).toFixed(2)} m ${right} ${(y - 4).toFixed(2)} l S\n`; y -= 4; }
   }
   pages.push(stream);
   const ext = (bold) => {
@@ -623,11 +645,17 @@ function servicePdf(cv) {
     objects.push('<< /Length ' + content.length + ' >>\nstream\n' + content + 'endstream');
   }
   objects[1] = '<< /Type /Pages /Count ' + kids.length + ' /Kids [' + kids.join(' ') + '] >>';
+  // Document information: only the title and the customer as author (UTF-16 so any name is exact). No Producer,
+  // Creator, dates or XMP: nothing names the program that drew the file.
+  const utf16 = (value) => '<FEFF' + Array.from(String(value), (char) => { const point = char.codePointAt(0); const units = point > 0xffff
+    ? [0xd800 + ((point - 0x10000) >> 10), 0xdc00 + ((point - 0x10000) & 0x3ff)] : [point]; return units.map((unit) => unit.toString(16).toUpperCase().padStart(4, '0')).join(''); }).join('') + '>';
+  objects.push('<< /Title ' + utf16('Resume - ' + cv.name) + ' /Author ' + utf16(cv.name) + ' >>');
+  const info = objects.length;
   let pdf = '%PDF-1.4\n';
   const offsets = [0];
   objects.forEach((value, i) => { offsets.push(pdf.length); pdf += (i + 1) + ' 0 obj\n' + value + '\nendobj\n'; });
   const xref = pdf.length;
   pdf += 'xref\n0 ' + offsets.length + '\n0000000000 65535 f \n' + offsets.slice(1).map((offset) => String(offset).padStart(10, '0') + ' 00000 n \n').join('')
-    + 'trailer\n<< /Size ' + offsets.length + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+    + 'trailer\n<< /Size ' + offsets.length + ' /Root 1 0 R /Info ' + info + ' 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
   return new TextEncoder().encode(pdf);
 }

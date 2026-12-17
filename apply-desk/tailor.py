@@ -144,6 +144,27 @@ def parse_problems(docx_path, profile, md_text):
     return out
 
 
+def house_problems(md_text):
+    """The house rules from method/resume_rules.md and the strong-resume skill: a summary of 40 words or fewer and Key
+    Skills in 3 groups. A section the CV leaves out is not checked here (resume_audit asks for a summary)."""
+    out, sections, current = [], {}, None
+    for ln in md_text.split("## Key Optimizations Summary")[0].splitlines():
+        if ln.startswith("## "):
+            current = ln[3:].strip().lower()
+            sections[current] = []
+        elif current is not None and ln.strip():
+            sections[current].append(ln.strip())
+    summary = next((v for k, v in sections.items() if k in ("summary", "profile", "professional summary")), None)
+    if summary:
+        words = len(" ".join(summary).split())
+        if words > 40:
+            out.append(f"the summary has {words} words: keep it to 40 or fewer")
+    skills = next((v for k, v in sections.items() if "skill" in k), None)
+    if skills is not None and len(skills) != 3:
+        out.append(f"Key Skills has {len(skills)} lines: write 3 groups")
+    return out
+
+
 def cover_words(text):
     return len(re.findall(r"[\w'’-]+", text))
 
@@ -255,7 +276,7 @@ def build(client_id, jid, base=None):
     floor = core.ats_floor(profile)
     problems = list(rep["red_flags"]) + [f"humanise: {h}" for h in hum] + degree_problems(cv_text, record)
     problems += ["read-back: " + p for p in parse_problems(docx_path, profile, md_text)]
-    problems += ["metadata: " + p for p in metadata]
+    problems += ["metadata: " + p for p in metadata] + ["house rules: " + p for p in house_problems(md_text)]
     if claims:
         problems.append("Unsupported facts: " + "; ".join(claims))
     if missing:

@@ -339,3 +339,28 @@ def test_tailor_owner_profile_needs_85(tmp_path, monkeypatch, capsys):
     base, r, _, _ = _tailor_client(tmp_path, monkeypatch, 80, "min_ats: 85")
     assert tailor.build("t1", r["job_id"], base) is False
     assert "keyword match 80 < 85" in capsys.readouterr().out
+
+
+# ---- 6. House rules ported from the job-hunt method (method/resume_rules.md, strong-resume skill)
+def test_house_rules_summary_and_skill_groups():
+    good = ("## Summary\nSupport lead who answered 60 tickets a day.\n## Key Skills\n**Support:** Zendesk, Excel\n"
+            "**Sales:** Salesforce, renewals\n**Reporting:** churn reports, Excel\n## Experience\n- Built a report.\n")
+    assert tailor.house_problems(good) == []
+    long_summary = good.replace("Support lead who answered 60 tickets a day.", " ".join(["word"] * 41))
+    assert any("41 words" in p for p in tailor.house_problems(long_summary))
+    two_groups = good.replace("**Reporting:** churn reports, Excel\n", "")
+    assert any("3 groups" in p for p in tailor.house_problems(two_groups))
+    assert tailor.house_problems("## Experience\n- Built a report.\n") == []  # sections the CV leaves out are not checked
+
+
+def test_word_list_covers_the_strong_resume_avoid_list():
+    # Every word on the strong-resume "Avoid" list and the humanise prompt is on the maintained list.
+    for w in ("proven track record", "team player", "think outside the box", "responsible for", "duties included",
+              "detail-oriented", "go-getter", "hard-working", "orchestrat", "foster", "empower", "elevat", "unlock"):
+        assert w in humanize_check.CLICHES, w
+
+
+def test_resume_audit_title_words_match_whole_words():
+    # Ported fix from job-hunt-cloud/tools/resume_audit.py: proper nouns in the first line are whole words only.
+    src = open(os.path.join(ROOT, "applydesk", "vendor", "resume_audit.py"), encoding="utf-8").read()
+    assert r're.findall(r"\b[A-Z][a-z]+\b"' in src

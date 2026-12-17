@@ -100,7 +100,7 @@ function serviceWait(db,id,minutes) {
 
 async function serviceSaveDocument(env, row, job, profile) {
   const db = env.DB;
-  const { pdf, docx, filename, docxFilename, cover, ats } = serviceDocument(job, profile);
+  const { pdf, docx, filename, docxFilename, cover, ats } = serviceDocument(job, profile, row.candidate_id);
   const hash = await serviceHex(pdf);
   const coverHash=cover ? await serviceHex(new TextEncoder().encode(cover)) : null;
   const cvId = 'auto-' + row.id + '-' + row.permission_revision + '-' + hash.slice(0,16);

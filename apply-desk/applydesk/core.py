@@ -16,7 +16,7 @@ DUBLIN = ZoneInfo("Europe/Dublin")
 # tailor.py also requires every advert skill the record proves to be in the CV (missing_proven).
 ATS_FLOOR = 60
 # Job engine v2 (17 Dec 2026): customer CVs need 60 and aim for 85 (tailor.py reports a CV under the target). A profile can
-# raise its own floor with "min_ats: 85" (Deepak's own CV); nobody goes below ATS_FLOOR.
+# raise its own floor with "min_ats: 85" (the founder's own CV); nobody goes below ATS_FLOOR.
 ATS_TARGET = 85
 
 
