@@ -892,12 +892,13 @@ function emailsTab() {
   const items = file.mail.items;
   const weekly = items.filter((item) => item.kind === 'weekly');
   const mailRow = (item) => el('li', {}, el('div', { class: 'cd-cv-main' }, el('strong', { text: MAIL[item.kind] || words(item.kind) }),
-    el('span', { class: 'cd-ws-sub', text: item.sentAt ? 'Sent ' + when(item.sentAt) : 'Queued for ' + when(item.queuedFor) + (item.attempts ? ' · ' + plural(item.attempts, 'try') + ' so far' : '') })),
-  chip(item.sentAt ? 'Sent' : 'Waiting', item.sentAt ? 'good' : 'warn'));
+    el('span', { class: 'cd-ws-sub', text: item.sentAt ? 'Sent ' + when(item.sentAt) : item.ended ? item.ended + ' Queued for ' + when(item.queuedFor) + '.'
+      : 'Queued for ' + when(item.queuedFor) + (item.attempts ? ' · ' + plural(item.attempts, 'try') + ' so far' : '') })),
+  item.sentAt ? chip('Sent', 'good') : item.ended ? chip('Not sent', 'bad') : chip('Waiting', 'warn'));
   const list = (rows, empty) => rows.length ? el('ul', { class: 'cd-cv-list' }, rows) : el('p', { class: 'cd-ws-sub', text: empty });
   return [
     el('div', { class: 'cd-kpis is-inner' },
-      kpi('Emails sent', String(file.mail.sent), plural(items.length - file.mail.sent, 'waiting')),
+      kpi('Emails sent', String(file.mail.sent), plural(items.length - file.mail.sent - (file.mail.ended || 0), 'waiting') + (file.mail.ended ? ' · ' + file.mail.ended + ' not sent' : '')),
       kpi('Weekly reports', String(weekly.filter((item) => item.sentAt).length), weekly[0]?.sentAt ? 'Last ' + when(weekly[0].sentAt) : 'None sent yet'),
       kpi('Employer emails', String(file.mail.employerUpdates.length), 'Replies to their applications', { tone: file.mail.employerUpdates.length ? 'info' : '' }),
       kpi('Support messages', String(file.support.length), file.support.some((item) => !item.repliedAt) ? 'Some waiting for a reply' : 'All answered', { tone: file.support.some((item) => !item.repliedAt) ? 'warn' : '' })),

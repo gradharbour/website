@@ -183,6 +183,13 @@ const CUSTOMER_MAIL_KINDS = "'weekly', 'access', 'service-mode', 'account-setup'
 // A welcome and a set-up reminder are sent within 2 days of being queued, or not at all: a late welcome is no welcome. A set-up
 // reminder also goes only while the person still has no CV, checked when it is sent, not only when it was queued.
 const WELCOME_MAIL_DAYS = 2;
+// Every other customer email goes within 8 days or not at all: a late weekly update is a stale week, and a service email
+// (kind 'access') older than that only repeats what the dashboard has shown for a week.
+const SERVICE_MAIL_DAYS = 8;
+// QA 17 Dec 2026 (G10): an email past its window, or a set-up reminder no longer needed, ends as "Not sent" with this
+// reason in bridge_error (serviceMailExpire), so Operations shows it as closed, not as queued for ever.
+const SERVICE_MAIL_ENDED = 'Not sent: ';
+const SERVICE_MAIL_LATE = 'Customer emails were not sent in time';
 
 // Replies go to the public email (the company Gmail until it is set), never to noreply@.
 function serviceMailReplyTo(env) {
@@ -333,8 +340,11 @@ async function crmWeeklyDone(env, job, lease, data, at) {
   const error = (typeof data.error === 'string' && data.error.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 300)) || 'The bridge could not send it.';
   const row = await stmt(db, `UPDATE service_mail SET bridge_error = ?, bridge_lease = NULL, bridge_until = NULL,
       next_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+' || (attempts * 5) || ' minutes')
-    WHERE bridge_job = ? AND bridge_lease = ? AND sent_at IS NULL RETURNING attempts`, error, job, lease).first();
+    WHERE bridge_job = ? AND bridge_lease = ? AND sent_at IS NULL RETURNING id, candidate_id, kind, attempts`, error, job, lease).first();
   if (!row) fail(409, 'This job lease has expired.');
+  // Logged like a refusal by the other senders, so the self-check counts it (the reason stays in bridge_error, not here).
+  await run(systemActivity(db, ACTIVITY_MAILER, 'Email not sent: ' + String(row.kind).replace(/-/g, ' '), row.id, row.candidate_id, at,
+    { reason: 'gmail bridge', attempt: row.attempts, sender: 'gmail' }));
   return json({ saved: true, retry: row.attempts < 5 });
 }
 
@@ -363,7 +373,7 @@ async function staffSendWeekly(env, user, candidateId, origin) {
   const snapshot = await weeklySnapshot(db, candidateId, new Date(Date.parse(today + 'T00:00:00Z') - 7 * 86400000).toISOString(), today, true);
   await batch(db, [
     stmt(db, `INSERT INTO service_mail(id, candidate_id, kind, next_at, payload_json) VALUES (?, ?, 'weekly', ?, ?)
-      ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, next_at = excluded.next_at, attempts = 0 WHERE service_mail.sent_at IS NULL`,
+      ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, next_at = excluded.next_at, attempts = 0, bridge_error = NULL WHERE service_mail.sent_at IS NULL`,
     key, candidateId, at, JSON.stringify(snapshot)),
     trackActivity(db, 'staff', user, 'Weekly update queued', key, at, { candidateId }),
   ]);
@@ -374,9 +384,51 @@ async function staffSendWeekly(env, user, candidateId, origin) {
   return json({ state, ...await weeklyMailState(env, candidateId) });
 }
 
-// The 5-minute automations tick (automations.mjs): send a few queued customer emails (welcome, set-up reminder, reconnect,
-// service emails and retries). One query when there is nothing to do.
+// Closes the customer emails that can no longer go (QA 17 Dec 2026, G10): past their window (a welcome or set-up reminder
+// after 2 days, any other after 8), or a set-up reminder once the customer has a CV. Each one gets its reason (shown as
+// "Not sent" in the customer's file) and an activity row, a team member's welcome is removed, and the owner gets one task
+// while any went unsent for being late (usually the sender was down). One query when there is nothing to close.
+async function serviceMailExpire(env, at = now(), { limit = 20 } = {}) {
+  const db = env.DB;
+  const hasCv = `EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = m.candidate_id AND ap.cv_id <> '')`;
+  const rows = await all(stmt(db, `SELECT m.id, m.candidate_id, m.kind, c.email, (m.kind = 'onboarding' AND ${hasCv}) AS hasCv
+    FROM service_mail m JOIN candidates c ON c.id = m.candidate_id
+    WHERE m.kind IN (${CUSTOMER_MAIL_KINDS}) AND m.sent_at IS NULL AND (m.bridge_error IS NULL OR substr(m.bridge_error, 1, ${SERVICE_MAIL_ENDED.length}) <> ?1)
+      AND (m.bridge_until IS NULL OR m.bridge_until < ?2)
+      AND (m.next_at < ?3 OR (m.kind IN ('welcome', 'onboarding') AND m.next_at < ?4) OR (m.kind = 'onboarding' AND ${hasCv}))
+    ORDER BY m.next_at LIMIT ?5`, SERVICE_MAIL_ENDED, at, new Date(Date.parse(at) - SERVICE_MAIL_DAYS * 86400000).toISOString(),
+  new Date(Date.parse(at) - WELCOME_MAIL_DAYS * 86400000).toISOString(), limit));
+  if (!rows.length) return { closed: 0, late: 0 };
+  const team = rows.some((row) => row.kind === 'welcome') ? new Set((await crmTeam(env)).map((person) => person.email)) : new Set();
+  const writes = [];
+  const late = [];
+  for (const row of rows) {
+    if (row.kind === 'welcome' && team.has(row.email)) {
+      writes.push(stmt(db, 'DELETE FROM service_mail WHERE id = ? AND sent_at IS NULL', row.id));
+      continue;
+    }
+    const reason = row.hasCv ? 'not needed, the customer has uploaded a CV.'
+      : 'too late. ' + (['welcome', 'onboarding'].includes(row.kind) ? 'A welcome or set-up reminder goes within ' + WELCOME_MAIL_DAYS : 'This email goes within ' + SERVICE_MAIL_DAYS)
+        + ' days or not at all.';
+    if (!row.hasCv) late.push(row.kind);
+    writes.push(stmt(db, 'UPDATE service_mail SET bridge_error = ?, bridge_lease = NULL, bridge_until = NULL WHERE id = ? AND sent_at IS NULL',
+      SERVICE_MAIL_ENDED + reason, row.id),
+    systemActivity(db, ACTIVITY_MAILER, 'Email closed unsent: ' + String(row.kind).replace(/-/g, ' '), row.id, row.candidate_id, at, { reason: row.hasCv ? 'not needed' : 'too late' }));
+  }
+  await batch(db, writes);
+  if (late.length) {
+    const kinds = [...new Set(late)].map((kind) => kind.replace(/-/g, ' ')).join(', ');
+    await serviceMailProblem(env, SERVICE_MAIL_LATE, late.length + ' customer email' + (late.length === 1 ? '' : 's') + ' (' + kinds + ') passed the time to send'
+      + ' and will not be sent. Each one shows "Not sent" in the customer\'s file, under Emails. This usually means the email sender was down:'
+      + ' check the sender (Operations > Settings, Gmail bridge) and Operations > Today > Alerts, then close this task.');
+  }
+  return { closed: rows.length, late: late.length };
+}
+
+// The 5-minute automations tick (automations.mjs): close the customer emails that can no longer go, then send a few queued
+// ones (welcome, set-up reminder, reconnect, service emails and retries). Two queries when there is nothing to do.
 async function customerMailTick(env, at = now(), { limit = 4 } = {}) {
+  await serviceMailExpire(env, at);
   return deliverWeekly(env, automationOrigin(env), null, { limit });
 }
 

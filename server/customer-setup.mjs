@@ -142,7 +142,12 @@ async function setupSave(request, env, user, id) {
     setupActivity(db, user, { active: 'application service turned on', paused: 'application service paused', withdrawn: 'application service withdrawn' }[data.mode], id, at),
     ...(notice ? [stmt(db, `INSERT OR IGNORE INTO service_mail (id, candidate_id, kind, next_at, payload_json) SELECT ?, ?, 'service-mode', ?, ?
       WHERE EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id = ? AND updated_at = ? AND mode = ?)`,
-      notice, id, at, JSON.stringify({ mode: data.mode, by: 'team', channel, day: todayInDublin() }), id, at, data.mode)] : []),
+      notice, id, at, JSON.stringify({ mode: data.mode, by: 'team', channel, day: todayInDublin() }), id, at, data.mode),
+      // QA 17 Dec 2026 (G12): the customer's own "paused" or "withdrawn" email waits 10 minutes (application-service.mjs).
+      // This team change is sent now, so an earlier customer email that has not gone yet is dropped.
+      stmt(db, `DELETE FROM service_mail WHERE candidate_id = ? AND kind = 'service-mode' AND sent_at IS NULL AND id <> ?
+        AND json_extract(payload_json, '$.by') IS NULL AND json_extract(payload_json, '$.mode') IN ('paused', 'withdrawn')
+        AND EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id = ? AND updated_at = ? AND mode = ?)`, id, notice, id, at, data.mode)] : []),
   ]);
   if (!updated.results?.length) fail(409, 'The customer or a teammate changed this setting. Reload it and try again.');
   await accessSendNow(env, new URL(request.url).origin, notice);

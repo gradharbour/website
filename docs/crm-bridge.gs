@@ -12,7 +12,11 @@ const SITE = 'https://gradharbour.com';
 const MAILBOX = 'gradharbour@gmail.com';
 const ZONE = 'Europe/Dublin';
 const AUTOMATED_LABEL = 'gh-automated';
-const VERSION = 1;
+// 2 (17 Dec 2026): the Sent-mail reply check runs every 15 minutes, not on every run. On a free Google account the
+// triggers of a project may run about 90 minutes a day in all; up to 25 Gmail searches every 5 minutes used most of
+// that, and once it ran out Google stopped the trigger until the next day, holding every email (the website alerts
+// owners when the bridge is out of date or has not run for an hour).
+const VERSION = 2;
 
 // Run once after adding BRIDGE_KEY: it checks the account and the key, does one run, and starts the 5-minute trigger.
 function startBridge() {
@@ -99,7 +103,10 @@ function runBridge() {
       }
     }
     if (calendar) sendBusyTimes(key, properties);
-    if (claim.watch && claim.watch.length) sendReplies(key, claim.watch, properties);
+    if (claim.watch && claim.watch.length && Date.now() - Number(properties.getProperty('REPLIES_AT') || 0) >= 15 * 60000) {
+      sendReplies(key, claim.watch, properties);
+      properties.setProperty('REPLIES_AT', String(Date.now()));
+    }
     if (claim.sheet) updateSheet(key, properties);
     forgetOldEntries(properties);
   } finally {
@@ -190,7 +197,8 @@ function sendBusyTimes(key, properties) {
 }
 
 // The team's own replies from the company Gmail to people with open website messages (the website's watch list).
-// Emails this script sent are left out, so a booking confirmation never marks a message Replied.
+// Emails this script sent are left out, so a booking confirmation never marks a message Replied. Checked at most every
+// 15 minutes (runBridge), to keep each run short.
 function sendReplies(key, watch, properties) {
   const replies = [];
   for (const item of watch.slice(0, 25)) {

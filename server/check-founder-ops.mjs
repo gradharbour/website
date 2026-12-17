@@ -64,7 +64,9 @@ async function agent(path, data, status = 200) {
   assert.equal(response.status, status, path + ' ' + text);
   return JSON.parse(text);
 }
+// The 5-minute job is not run here: its heartbeat (automations.mjs) is stamped as if it had just run.
 async function cron(at, useEnv = env, expression = '15 * * * *') {
+  sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('tick_done', ?1, ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").run(new Date(at).toISOString());
   const waits = [];
   await worker.scheduled({ cron: expression, scheduledTime: at }, useEnv, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
@@ -258,6 +260,11 @@ const customerEmail = (text) => /(niamh|ciaran|liam|maeve|orla|sean|aoibhe|fionn
 // ---------- Item 89: the digest runs once a day from 07:00 Irish time on the hourly cron ----------
 await call('/api/staff/crm/settings', { method: 'PUT', headers: owner, data: { key: 'spend', value: { whatsappAi: 100, cloudRuns: 50, digest: true } } });
 const founderMails = () => sent.filter((mail) => /^GradHarbour (digest|weekly report)/.test(mail.body.subject));
+// The other scheduled jobs ran and the sign-up welcomes went: the digest below shows only the problems this check makes.
+for (const job of ['backup', 'retention', 'deletion-reminders', 'cleanup', 'service-emails', 'weekly', 'founder-digest']) {
+  sql.prepare("INSERT INTO ops_runs (id, job, status, started_at, finished_at, detail) VALUES (?1, ?2, ?3, ?4, ?4, '{}')").run('seed-' + job, job, job === 'founder-digest' ? 'skipped' : 'ok', new Date(MONDAY - 2 * HOUR).toISOString());
+}
+sql.prepare('UPDATE service_mail SET sent_at = ? WHERE sent_at IS NULL').run(new Date(MONDAY - 2 * HOUR).toISOString());
 await cron(MONDAY - HOUR);
 assert.equal(founderMails().length, 0, 'not before 07:00 Irish time');
 assert.equal(one("SELECT COUNT(*) AS n FROM staff_tasks WHERE title = 'Refund check'").n, 0, 'refund checks wait for the founder run');
@@ -300,6 +307,7 @@ await cron(MONDAY + DAY);
 mails = founderMails();
 assert.equal(mails.length, 3);
 assert.match(mails[2].body.subject, /^GradHarbour digest 2027-01-05/);
+sql.prepare("DELETE FROM ops_runs WHERE id LIKE 'seed-%'").run();
 console.log('PASS 89: one digest a day from the hourly cron at 07:00 Irish time, the weekly report on Mondays, to the owners, naming no customer');
 
 // ---------- Item 94: refund checks ----------
@@ -364,12 +372,21 @@ assert(!customerEmail(bridgeMail.text) && !names.some((name) => bridgeMail.text.
 resendStatus = 200;
 await cron(SUMMER + 2 * DAY, { ...env, GRADHARBOUR_RESEND_KEY: undefined });
 assert.equal(rows("SELECT status, detail FROM ops_runs WHERE job = 'founder-digest' ORDER BY started_at DESC LIMIT 1")[0].status, 'skipped');
-// A failure is recorded and becomes an alert (Founder digest failed); it is not tried again the same day.
+// A failure is recorded and becomes an alert (Founder digest failed); it is tried again on the next hour (QA 17 Dec 2026).
 const broken = { ...env, DB: { prepare(query) { if (/FROM applydesk_queue WHERE state IN/.test(query)) throw new Error('digest broke'); return DB.prepare(query); }, batch: DB.batch } };
 const runsBefore = one("SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'founder-digest'").n;
 await cron(SUMMER + 3 * DAY, broken);
 assert.equal(rows("SELECT status FROM ops_runs WHERE job = 'founder-digest' ORDER BY started_at DESC LIMIT 1")[0].status, 'failed');
 await cron(SUMMER + 3 * DAY + HOUR, env);
 assert(rows("SELECT key FROM ops_alerts WHERE resolved_at IS NULL").some((row) => row.key === 'job:founder-digest'), 'a failed digest is an alert');
-assert.equal(one("SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'founder-digest'").n, runsBefore + 1, 'not retried the same day');
+assert.equal(one("SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'founder-digest'").n, runsBefore + 2, 'tried again the next hour');
+assert.equal(rows("SELECT status FROM ops_runs WHERE job = 'founder-digest' ORDER BY started_at DESC LIMIT 1")[0].status, 'ok', 'and sent');
+assert.equal(founderMails().filter((mail) => mail.headers['idempotency-key'] === 'founder-mail:day:2027-07-08').length, 1, 'one digest that day');
+await cron(SUMMER + 3 * DAY + 2 * HOUR, env);
+assert.equal(one("SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'founder-digest'").n, runsBefore + 2, 'a day that worked is not run again');
+assert(!rows("SELECT key FROM ops_alerts WHERE resolved_at IS NULL").some((row) => row.key === 'job:founder-digest'), 'the alert closes');
+// A digest that keeps failing is tried 3 times that day, then left to the alert.
+for (let hour = 0; hour < 5; hour += 1) await cron(SUMMER + 4 * DAY + hour * HOUR, broken);
+assert.equal(one("SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'founder-digest'").n, runsBefore + 5, 'three tries a day');
+assert(rows("SELECT key FROM ops_alerts WHERE resolved_at IS NULL").some((row) => row.key === 'job:founder-digest'), 'still an alert');
 console.log('PASS 89 failure paths: off switch, summer time, Gmail bridge fallback, no sender, a failed run alerts');
