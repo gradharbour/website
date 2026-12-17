@@ -1,0 +1,323 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+
+// Hiring contacts (job engine v2, spec section 6, master plan Contract 3). Part 1: the rules (webmail, one-person firms, work
+// addresses, verification words, linking a role to its employer's contacts, the draft and its opt-out line). Part 2: the worker:
+// the agent push and opt-out routes, the staff list, "Mark sent by hand" (one message per contact per role), "Do not contact",
+// the audit log, roles and permissions, and that nothing is ever sent. Fictional people and companies only.
+const bundle = new URL('../dist/server/index.js', import.meta.url);
+const probeFile = new URL('../dist/server/hiring-contacts-probe.mjs', import.meta.url);
+await writeFile(probeFile, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
+  'export const __probe = { webmail: hcWebmail, site: hcSite, domain: hcDomain, roleDomain: hcRoleDomain, companyKey: hcCompanyKey, fn: hcFunction,'
+  + ' check: hcCheckContact, link: hcRoleContacts, draft: hcDraft, OPT_OUT: HC_OPT_OUT, VERIFY: HC_VERIFICATION, KINDS: HC_KINDS };\nexport default createWorker('));
+const { __probe: P, default: worker } = await import(probeFile.href);
+await rm(probeFile);
+
+// ---------- Part 1: rules ----------
+for (const d of ['gmail.com', 'googlemail.com', 'outlook.com', 'outlook.ie', 'hotmail.com', 'hotmail.co.uk', 'live.ie', 'yahoo.com', 'yahoo.ie', 'yahoo.co.uk',
+  'icloud.com', 'me.com', 'mac.com', 'aol.com', 'protonmail.com', 'proton.me', 'pm.me', 'gmx.de', 'eircom.net', 'iol.ie', 'upcmail.ie', 'mail.com', 'zoho.com']) {
+  assert.equal(P.webmail(d), true, d + ' is personal webmail');
+}
+for (const d of ['stripe.com', 'eir.ie', 'sky.uk', 'vodafone.com', 'mailchimp.com', 'outlookgroup.ie', 'gmailify.io', 'acme.ie', 'hubspot.com']) {
+  assert.equal(P.webmail(d), false, d + ' is a company domain');
+}
+assert.deepEqual(['careers.acme.ie', 'jobs.acme.co.uk', 'acme.com', 'a.b.acme.com.au', 'localhost', ''].map(P.site),
+  ['acme.ie', 'acme.co.uk', 'acme.com', 'acme.com.au', '', '']);
+assert.deepEqual(['https://www.Acme.ie/about', 'www.acme.ie', 'ACME.IE.', 'not a domain', 'x', 42].map(P.domain), ['acme.ie', 'acme.ie', 'acme.ie', '', '', '']);
+assert.deepEqual(['https://boards.greenhouse.io/acme/jobs/1', 'https://acme.wd3.myworkdayjobs.com/x', 'https://www.linkedin.com/jobs/view/1',
+  'https://careers.acme.ie/jobs/9', 'https://jobs.acme.co.uk/r/1', 'nonsense'].map(P.roleDomain), ['', '', '', 'acme.ie', 'acme.co.uk', '']);
+assert.equal(P.companyKey('Acme Ltd.'), P.companyKey('ACME Limited'));
+assert.equal(P.companyKey('Café Teoranta'), 'cafe');
+assert.notEqual(P.companyKey('Acme'), P.companyKey('Acme Health'));
+assert.deepEqual(['Sales Development Representative', 'Head of Sales', 'Customer Success Manager', 'Software Engineer', 'Financial Analyst',
+  'Data Analyst', 'Marketing Executive', 'Talent Partner', 'Barista'].map(P.fn),
+['sales', 'sales', 'customer', 'engineering', 'finance', 'data', 'marketing', 'people', null]);
+assert.deepEqual(Object.values(P.VERIFY), ['Printed on their site', 'Vendor verified', 'Pattern guess', 'Unknown'], 'verification in words');
+
+const rec = (extra = {}) => ({ email: 'nora.hr@acme.ie', full_name: 'Nora Byrne', title: 'Talent Partner', company: 'Acme Ltd', company_domain: 'acme.ie',
+  kind: 'talent', verification: 'vendor', source: 'Enrow', do_not_contact: false, opted_out_at: null, ...extra });
+const ok = P.check(rec());
+assert.equal(ok.ok, true, JSON.stringify(ok));
+assert.deepEqual(ok.contact, { email: 'nora.hr@acme.ie', fullName: 'Nora Byrne', title: 'Talent Partner', company: 'Acme Ltd', companyDomain: 'acme.ie',
+  kind: 'talent', jobFunction: null, verification: 'vendor', source: 'Enrow' });
+const why = (extra) => P.check(rec(extra)).reason;
+assert.equal(why({ do_not_contact: true }), 'do-not-contact');
+assert.equal(P.check(rec({ do_not_contact: true })).optOut, true, 'a do-not-contact record goes on the list');
+assert.equal(why({ opted_out_at: '2026-12-01T00:00:00Z' }), 'do-not-contact', 'an opted-out record is never stored');
+for (const mail of ['nora@gmail.com', 'nora@outlook.ie', 'nora@hotmail.co.uk', 'nora@yahoo.com', 'nora@icloud.com']) {
+  assert.equal(why({ email: mail, company_domain: mail.split('@')[1] }), 'personal-webmail', mail);
+  assert.equal(why({ email: mail }), 'personal-webmail', mail + ' with a company domain');
+}
+assert.equal(why({ company_size: 1 }), 'one-person-firm');
+assert.equal(why({ one_person: true }), 'one-person-firm');
+assert.equal(why({ company_size: 0 }), 'one-person-firm');
+assert.equal(P.check(rec({ company_size: 2 })).ok, true);
+assert.equal(why({ email: 'nora@acme-holdings.com' }), 'not-company-address', 'a work address is at the company\'s own domain');
+assert.equal(P.check(rec({ email: 'nora@eu.acme.ie' })).ok, true, 'a sub-domain of the company is a work address');
+assert.equal(why({ email: 'not-an-email' }), 'invalid-email');
+assert.equal(why({ kind: 'friend' }), 'invalid-kind');
+assert.equal(why({ verification: 'sure' }), 'invalid-verification');
+assert.equal(why({ company: '' }), 'invalid');
+assert.equal(why({ full_name: 'x'.repeat(121) }), 'invalid');
+assert.equal(why({ full_name: 'a@b.ie' }), 'invalid');
+assert.equal(why({ company_domain: 'gmail.com', email: 'x@gmail.com' }), 'personal-webmail');
+assert.equal(why({ company_domain: '' }), 'invalid-company-domain');
+assert.equal(P.check(null).reason, 'invalid');
+assert.equal(P.check(rec({ kind: 'hiring-manager', title: 'Head of Sales' })).contact.jobFunction, 'sales');
+
+// Linking: HR and talent first, then the hiring manager for the role's function, then the inbox; best-verified first.
+const C = (id, extra) => ({ id, email: id + '@acme.ie', fullName: id, title: null, company: 'Acme Ltd', companyDomain: 'acme.ie', kind: 'hr', jobFunction: null,
+  verification: 'unknown', ...extra });
+const pool = [C('inbox', { kind: 'inbox', verification: 'printed' }), C('eng-mgr', { kind: 'hiring-manager', jobFunction: 'engineering', verification: 'printed' }),
+  C('sales-mgr', { kind: 'hiring-manager', jobFunction: 'sales', verification: 'pattern' }), C('hr-guess', { verification: 'pattern' }),
+  C('talent', { kind: 'talent', verification: 'printed' }), C('other', { kind: 'other', verification: 'printed' }),
+  C('elsewhere', { companyDomain: 'globex.ie', company: 'Globex', verification: 'printed' })];
+const salesRole = { url: 'https://careers.acme.ie/jobs/1', company: 'Acme', role: 'Sales Development Representative' };
+assert.deepEqual(P.link(salesRole, pool).map((c) => c.id), ['talent', 'hr-guess', 'sales-mgr', 'inbox']);
+assert.deepEqual(P.link({ ...salesRole, url: 'https://boards.greenhouse.io/acme/jobs/1', company: 'ACME Limited' }, pool).map((c) => c.id),
+  ['talent', 'hr-guess', 'sales-mgr', 'inbox'], 'a role on a hiring system is linked by the company name');
+assert.deepEqual(P.link({ ...salesRole, url: 'https://boards.greenhouse.io/x/1', company: 'Initech' }, pool), [], 'no employer match: no contacts');
+assert.deepEqual(P.link({ ...salesRole, role: 'Barista' }, pool).map((c) => c.id), ['talent', 'hr-guess', 'inbox'], 'no function: no hiring manager');
+
+// The draft: the record's facts only, never guessed, always the opt-out line, never as the customer.
+const role = { company: 'Acme', role: 'Sales Development Representative' };
+const draft = P.draft({ customer: { name: 'Eva Example', educationLevel: 'MSc Marketing', skills: 'Sales, CRM, Cold calling, Excel, Spanish', location: 'Dublin' },
+  role, contact: { fullName: 'Nora Byrne' }, staffName: 'Sam Staff' });
+assert.equal(draft.subject, 'Sales Development Representative application: Eva Example');
+assert.match(draft.body, /^Hello Nora,\n/);
+assert.match(draft.body, /Eva Example recently applied for the Sales Development Representative role at Acme\./);
+assert.match(draft.body, /- Education: MSc Marketing\n- Skills: Sales, CRM, Cold calling, Excel\n- Based in: Dublin/);
+assert.ok(draft.body.endsWith(P.OPT_OUT.replace('{company}', 'Acme')), 'the opt-out line closes every draft');
+assert.match(draft.body, /Sam Staff\nGradHarbour/);
+assert.ok(!/\bI am Eva\b|\bmy CV\b|\bI applied\b/i.test(draft.body), 'never written as the customer');
+const bare = P.draft({ customer: { name: 'Eva Example' }, role, contact: {}, staffName: 'sam@gradharbour.example' });
+assert.match(bare.body, /^Hello,\n/);
+assert.ok(!bare.body.includes('In short:') && !bare.body.includes('Education'), 'a fact the record lacks is left out');
+assert.match(bare.body, /The GradHarbour team\nGradHarbour/, 'an email address is never used as a signature');
+assert.ok(bare.body.includes('reply "no thanks"'));
+assert.equal(P.draft({ customer: { name: '  ' }, role, contact: {} }), null, 'no customer name: no draft');
+
+// ---------- Part 2: the worker ----------
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+const names = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
+for (const name of names) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+assert.ok(names.includes('0043_hiring_contacts.sql'));
+assert.ok((await readFile(new URL('meta/_journal.json', migrations), 'utf8')).includes('0043_hiring_contacts'), '0043 is in the journal');
+assert.match((await readFile(new URL('0043_hiring_contacts.sql', migrations), 'utf8')).replace(/--.*$/gm, ''),
+  /^\s*CREATE TABLE hiring_contacts[^;]+;\s*CREATE INDEX[^;]+;\s*CREATE TABLE hiring_contact_optouts[^;]+;\s*CREATE INDEX[^;]+;\s*CREATE TABLE hiring_contact_sends[^;]+;\s*CREATE INDEX[^;]+;\s*$/,
+  'the migration only adds');
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET: { put() {}, get() { return null; }, delete() {} }, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com',
+  GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_RESEND_KEY: 're_' + 'a'.repeat(30) };
+// Nothing on this page may leave the worker: every outside call is counted and must stay at zero.
+let outside = 0;
+globalThis.fetch = async () => { outside++; return new Response('{"id":"e"}', { status: 200 }); };
+const origin = 'https://gradharbour.example';
+const as = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });
+const owner = as('owner');
+let ip = 10;
+async function call(path, { method = 'GET', data, headers = {} } = {}, status = 200) {
+  const response = await worker.fetch(new Request(origin + path, { method, headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1),
+    ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), env);
+  const text = await response.text();
+  assert.equal(response.status, status, method + ' ' + path + ' ' + text);
+  return text ? JSON.parse(text) : {};
+}
+let key;
+async function agent(path, { method = 'GET', data, auth } = {}, status = 200) {
+  const response = await worker.fetch(new Request(origin + path, { method, headers: { authorization: auth ?? ('Bearer ' + key),
+    ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), env);
+  const text = await response.text();
+  assert.equal(response.status, status, method + ' ' + path + ' ' + text);
+  return text ? JSON.parse(text) : {};
+}
+const at = new Date().toISOString();
+for (const id of ['owner', 'desk', 'admin']) await call('/api/account', { method: 'POST', headers: as(id) });
+await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'desk@example.com', role: 'bookings', enabled: true } });
+await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'admin@example.com', role: 'admin', enabled: true } });
+for (const id of ['eva', 'liam', 'noname']) await call('/api/account', { method: 'POST', headers: as(id) });
+await call('/api/profile', { method: 'PUT', headers: as('eva'), data: { name: 'Eva Example', location: 'Dublin', educationLevel: 'MSc Marketing',
+  targetRoles: 'SDR', skills: 'Sales, CRM, Cold calling', employmentPreferences: '' } });
+await call('/api/profile', { method: 'PUT', headers: as('liam'), data: { name: 'Liam Test', location: 'Cork', educationLevel: 'BSc', targetRoles: 'Engineer',
+  skills: 'Python', employmentPreferences: '' } });
+const addRole = (id, candidate, company, title, url, status = 'submitted') => {
+  sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES (?, ?, ?, ?, 'Dublin', ?, '', 'approved', ?)")
+    .run(id, candidate, company, title, url, at);
+  sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES (?, ?, ?, '', '', ?, ?)").run('a-' + id, id, status, at, at);
+};
+addRole('m-acme', 'eva', 'Acme', 'Sales Development Representative', 'https://careers.acme.ie/jobs/1');
+addRole('m-acme-gh', 'liam', 'ACME Limited', 'Software Engineer', 'https://boards.greenhouse.io/acme/jobs/2');
+addRole('m-globex', 'eva', 'Globex', 'Account Executive', 'https://jobs.lever.co/globex/3');
+addRole('m-noname', 'noname', 'Acme', 'Sales Development Representative', 'https://careers.acme.ie/jobs/4');
+addRole('m-gone', 'eva', 'Acme', 'Sales Manager', 'https://careers.acme.ie/jobs/5', 'withdrawn');
+sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES ('m-pending', 'eva', 'Acme', 'SDR', 'Dublin', 'https://careers.acme.ie/jobs/6', '', 'pending', ?)").run(at);
+
+// The agent door: an agent key only.
+key = (await call('/api/staff/agents', { method: 'POST', headers: owner, data: { name: 'ops-console' } }, 201)).key;
+await agent('/api/agent/contacts', { method: 'POST', data: { contacts: [] }, auth: '' }, 401);
+await agent('/api/agent/contacts', { method: 'POST', data: { contacts: [] }, auth: 'Bearer gh_agent_' + 'x'.repeat(40) }, 401);
+await call('/api/agent/contacts', { method: 'POST', headers: owner, data: { contacts: [] } }, 401);
+await agent('/api/agent/contacts', { method: 'GET' }, 405);
+await agent('/api/agent/contacts', { method: 'POST', data: { people: [] } }, 422);
+await agent('/api/agent/contacts', { method: 'POST', data: { contacts: Array.from({ length: 201 }, () => rec()) } }, 413);
+const push = async (contacts) => agent('/api/agent/contacts', { method: 'POST', data: { contacts } });
+const first = await push([
+  rec({ email: 'nora@acme.ie', kind: 'talent', verification: 'vendor' }),
+  rec({ email: 'hr@acme.ie', full_name: null, title: null, kind: 'inbox', verification: 'printed' }),
+  rec({ email: 'sean@acme.ie', full_name: 'Sean Head', title: 'Head of Sales', kind: 'hiring-manager', verification: 'pattern' }),
+  rec({ email: 'ciara@acme.ie', full_name: 'Ciara Dev', title: 'Engineering Manager', kind: 'hiring-manager', verification: 'printed' }),
+  rec({ email: 'aoife@acme.ie', full_name: 'Aoife People', title: 'HR Manager', kind: 'hr', verification: 'unknown' }),
+  rec({ email: 'cfo@acme.ie', full_name: 'Finn Money', title: 'CFO', kind: 'other', verification: 'printed' }),
+  rec({ email: 'nora@acme.ie' }),
+  rec({ email: 'pat@gmail.com', company_domain: 'gmail.com' }),
+  rec({ email: 'solo@solo.ie', company: 'Solo', company_domain: 'solo.ie', company_size: 1 }),
+  rec({ email: 'dnc@acme.ie', do_not_contact: true }),
+  rec({ email: 'old@acme.ie', opted_out_at: '2026-11-01T10:00:00Z' }),
+  rec({ email: 'x@globex.ie', company: 'Globex', company_domain: 'globex.ie', kind: 'talent', verification: 'vendor' }),
+  rec({ email: 'bad', kind: 'talent' }),
+]);
+assert.deepEqual(first.results.map((r) => r.state + (r.reason ? ' ' + r.reason : '')), ['created', 'created', 'created', 'created', 'created', 'created',
+  'rejected duplicate', 'rejected personal-webmail', 'rejected one-person-firm', 'rejected do-not-contact', 'rejected do-not-contact', 'created', 'rejected invalid-email']);
+assert.deepEqual(first.counts, { created: 7, updated: 0, unchanged: 0, rejected: 6, removed: 0 });
+const stored = () => sql.prepare('SELECT email FROM hiring_contacts ORDER BY email').all().map((r) => r.email);
+assert.ok(!stored().some((email) => /gmail|solo|dnc@|old@/.test(email)), 'nothing rejected is stored');
+assert.deepEqual(sql.prepare('SELECT email, source FROM hiring_contact_optouts ORDER BY email').all().map((r) => ({ ...r })),
+  [{ email: 'dnc@acme.ie', source: 'ops-console' }, { email: 'old@acme.ie', source: 'ops-console' }], 'an Ops Console opt-out is kept for good');
+assert.equal(sql.prepare("SELECT job_function FROM hiring_contacts WHERE email = 'sean@acme.ie'").get().job_function, 'sales');
+// Audited, one entry a batch, counts only: no address or name in the log.
+const synced = () => sql.prepare("SELECT actor_kind, actor_email, details FROM staff_activity WHERE action = 'Hiring contacts synced' ORDER BY occurred_at").all();
+assert.equal(synced().length, 1);
+assert.equal(synced()[0].actor_kind, 'agent');
+assert.equal(synced()[0].actor_email, 'agent:ops-console');
+assert.ok(!/@|Nora|Byrne/.test(synced()[0].details), 'the log holds counts only');
+// Again: unchanged; then a change: updated; a do-not-contact on a stored one: removed and on the list; an opted-out one: refused.
+const again = await push([rec({ email: 'nora@acme.ie', kind: 'talent', verification: 'vendor' })]);
+assert.equal(again.results[0].state, 'unchanged');
+const changed = await push([rec({ email: 'nora@acme.ie', kind: 'talent', verification: 'printed', title: 'Senior Talent Partner' })]);
+assert.equal(changed.results[0].state, 'updated');
+assert.equal(sql.prepare("SELECT verification FROM hiring_contacts WHERE email = 'nora@acme.ie'").get().verification, 'printed');
+await push([rec({ email: 'gone@acme.ie', kind: 'hr' })]);
+const removed = await push([{ email: 'GONE@acme.ie', do_not_contact: true }]);
+assert.deepEqual(removed.results[0], { email: 'gone@acme.ie', state: 'rejected', reason: 'do-not-contact', removed: true });
+assert.ok(!stored().includes('gone@acme.ie'), 'an opt-out on the Ops Console side removes our copy');
+assert.deepEqual((await push([rec({ email: 'gone@acme.ie', kind: 'hr' })])).results[0], { email: 'gone@acme.ie', state: 'rejected', reason: 'opted-out' },
+  'an address on the list is never stored again');
+assert.equal(synced().length, 6, 'every batch is audited');
+
+// Opt-outs back to the Ops Console.
+const optAll = await agent('/api/agent/contacts/optouts');
+assert.deepEqual(optAll.optouts.map((o) => o.email).sort(), ['dnc@acme.ie', 'gone@acme.ie', 'old@acme.ie']);
+assert.equal(optAll.next, null);
+await agent('/api/agent/contacts/optouts?since=yesterday-ish', {}, 422);
+await agent('/api/agent/contacts/optouts', { method: 'POST', data: {} }, 405);
+assert.deepEqual((await agent('/api/agent/contacts/optouts?since=' + encodeURIComponent(new Date(Date.now() + 60000).toISOString()))).optouts, []);
+await agent('/api/agent/contacts/optouts', { auth: '' }, 401);
+
+// ---------- The staff page ----------
+await call('/api/staff/hiring-contacts', { headers: as('desk') }, 403);
+await call('/api/staff/hiring-contacts', { headers: as('eva') }, 403);
+await call('/api/staff/hiring-contacts', {}, 401);
+const list = async (headers = owner) => call('/api/staff/hiring-contacts', { headers });
+let data = await list(as('admin'));
+const byMatch = (id) => data.roles.find((r) => r.matchId === id);
+assert.deepEqual(data.roles.map((r) => r.matchId).sort(), ['m-acme', 'm-acme-gh', 'm-globex', 'm-noname'], 'sent roles only: not withdrawn, not pending');
+assert.deepEqual(byMatch('m-acme').contacts.map((c) => c.email), ['nora@acme.ie', 'aoife@acme.ie', 'sean@acme.ie', 'hr@acme.ie'],
+  'HR and talent first, then the sales manager for a sales role, then the inbox; the engineering manager and the CFO left out');
+assert.deepEqual(byMatch('m-acme-gh').contacts.map((c) => c.email), ['nora@acme.ie', 'aoife@acme.ie', 'ciara@acme.ie', 'hr@acme.ie'],
+  'a Greenhouse role is linked by the company name, with the engineering manager');
+assert.deepEqual(byMatch('m-globex').contacts.map((c) => c.email), ['x@globex.ie'], 'a Lever role is linked to Globex by name, not to Acme');
+const nora = byMatch('m-acme').contacts[0];
+assert.deepEqual([nora.kindLabel, nora.verificationLabel, byMatch('m-acme').contacts[2].verificationLabel, byMatch('m-acme').contacts[1].verificationLabel],
+  ['Talent', 'Printed on their site', 'Pattern guess', 'Unknown']);
+assert.equal(nora.sent, null);
+assert.match(nora.draft.body, /^Hello Nora,/);
+assert.match(nora.draft.body, /Eva Example recently applied for the Sales Development Representative role at Acme\./);
+for (const r of data.roles) for (const c of r.contacts) {
+  if (c.draft) assert.ok(c.draft.body.endsWith(P.OPT_OUT.replace('{company}', r.company)), 'opt-out line in every draft');
+}
+assert.ok(byMatch('m-noname').contacts.every((c) => c.draft === null), 'a customer with no name in the record gets no draft');
+assert.deepEqual(data.counts, { roles: 4, withContacts: 4, contacts: 7, sent: 0, doNotContact: 3 });
+// The customer never sees any of it.
+assert.ok(!JSON.stringify(await call('/api/matches', { headers: as('eva') })).match(/nora@|hiring/i), 'nothing on the customer\'s pages');
+
+// Mark sent by hand: once per contact per role, only a linked contact, only a sent role.
+const sent = (matchId, contactId, status = 200, headers = owner) => call('/api/staff/hiring-contacts/sent', { method: 'POST', headers, data: { matchId, contactId } }, status);
+await sent('m-acme', nora.id, 403, as('desk'));
+const done = await sent('m-acme', nora.id);
+assert.equal(done.sent.by, 'owner@example.com');
+assert.match((await sent('m-acme', nora.id, 409)).error, /^One message per contact per role: owner@example\.com already sent this one on /);
+await sent('m-pending', nora.id, 404);
+await sent('m-gone', nora.id, 404);
+await sent('m-nope', nora.id, 404);
+await sent('m-acme', 'no-such-contact', 404);
+const ciara = byMatch('m-acme-gh').contacts.find((c) => c.email === 'ciara@acme.ie');
+assert.match((await sent('m-acme', ciara.id, 422)).error, /not linked/, 'the engineering manager is not a contact for the sales role');
+await call('/api/staff/hiring-contacts/sent', { method: 'POST', headers: owner, data: { matchId: 'm-acme' } }, 422);
+await call('/api/staff/hiring-contacts/sent', { method: 'GET', headers: owner }, 405);
+// The same contact for another role is a new message.
+await sent('m-acme-gh', nora.id);
+data = await list();
+assert.deepEqual(byMatch('m-acme').contacts[0].sent.by, 'owner@example.com');
+assert.equal(byMatch('m-acme').contacts[0].draft, null, 'sent: no second draft');
+assert.ok(byMatch('m-acme').contacts[1].draft, 'the other contacts keep their drafts');
+assert.equal(data.counts.sent, 2);
+const sentLog = sql.prepare("SELECT actor_email, subject_id, candidate_id, details FROM staff_activity WHERE action = 'Hiring contact email sent by hand' ORDER BY occurred_at").all();
+assert.deepEqual(sentLog.map((r) => [r.actor_email, r.subject_id, r.candidate_id]), [['owner@example.com', 'm-acme', 'eva'], ['owner@example.com', 'm-acme-gh', 'liam']],
+  'each mark is audited, a refused one is not');
+assert.ok(!sentLog.some((r) => r.details.includes('@')), 'no address in the log');
+
+// Do not contact: off the list for good, here and (through the opt-out route) in the Ops Console.
+const sean = byMatch('m-acme').contacts.find((c) => c.email === 'sean@acme.ie');
+await call('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', headers: as('desk'), data: { contactId: sean.id } }, 403);
+await call('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', headers: owner, data: { contactId: sean.id, reason: 'Replied no thanks' } });
+assert.ok(!stored().includes('sean@acme.ie'));
+await call('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', headers: owner, data: { contactId: sean.id } }, 404);
+await call('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', headers: owner, data: { email: 'Someone.Else@Initech.ie' } });
+await call('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', headers: owner, data: { email: 'nope' } }, 422);
+await sent('m-acme', sean.id, 404);
+const opt = await agent('/api/agent/contacts/optouts?since=' + encodeURIComponent(at));
+assert.deepEqual(opt.optouts.filter((o) => o.source === 'gradharbour').map((o) => o.email).sort(), ['sean@acme.ie', 'someone.else@initech.ie'],
+  'our opt-outs go back to the Ops Console');
+assert.equal(sql.prepare("SELECT reason, recorded_by FROM hiring_contact_optouts WHERE email = 'sean@acme.ie'").get().recorded_by, 'owner@example.com');
+assert.equal((await push([rec({ email: 'sean@acme.ie', kind: 'hiring-manager', title: 'Head of Sales' })])).results[0].reason, 'opted-out',
+  'the Ops Console cannot bring the address back');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Hiring contact set to do not contact'").get().n, 2);
+data = await list();
+assert.ok(!data.roles.some((r) => r.contacts.some((c) => c.email === 'sean@acme.ie')));
+assert.equal(data.counts.doNotContact, 5);
+
+// Software never sends: no outside call was made by any of the above.
+assert.equal(outside, 0, 'no email or other outside call');
+const page = await readFile(new URL('../dist/staff-hiring-contacts.js', import.meta.url), 'utf8');
+for (const words of ['Mark sent by hand', 'Do not contact', "chip('Draft'", 'nothing is sent', 'One message per contact per role']) assert.ok(page.includes(words), words);
+assert.ok(!/mail-drafts|\/send\b|resend|mailto:/i.test(page), 'the page has no send action');
+const html = await readFile(new URL('../dist/staff.html', import.meta.url), 'utf8');
+assert.match(html, /<a href="#hiring-contacts" data-need="ops" hidden>/);
+assert.match(html, /<div class="s-view" id="hiring-contacts" data-need="ops" hidden>\n<section class="portal-panel" id="hc-root"/);
+assert.match(html, /<script type="module" src="\/staff-hiring-contacts\.js"><\/script>/);
+// Account deletion removes the customer's sent marks.
+assert.match(await readFile(new URL('./application-admin.mjs', import.meta.url), 'utf8'), /'hiring_contact_sends'/);
+
+console.log('Hiring contacts checks passed.');
