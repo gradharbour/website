@@ -83,6 +83,30 @@ Goal: every application is on the dashboard the moment it goes in.
   information-request replies notify the team; rejections and confirmations are recorded only.
 - Follow-ups are due 7 days after applying; drafts are for a person to send.
 
+## Where each step shows on the Apply queue
+The staff Apply queue has these sections, with these words, in this order:
+New in the last hour · Scored · Closed or duplicate · Being prepared · Needs a person · Waiting on customer ·
+Submitted, not confirmed · Sent with proof · Hiring contacts.
+- Step 1 (search and shortlist): new roles land in New in the last hour, then Scored. Roles dropped as closed,
+  duplicate, over the company cap (2 open per employer per customer) or at an employer where the customer has an
+  interview go to Closed or duplicate.
+- Step 2 (read the advert, find the route): Scored. A team member pastes a job link into "Can we apply here?" to see
+  the route (`portal`, `account`, `job-board` or `closed`); the team takes every decision.
+- Steps 3 to 5 (CV, humanise, ATS Hound, decide): Scored until a named team member approves, then Being prepared.
+- Steps 6 and 7 (letter, apply): Being prepared. A sign-in, account, CAPTCHA, code or a required question without an
+  approved answer goes to Needs a person; a step only the customer can do goes to Waiting on customer.
+- Step 8 (log): Submitted, not confirmed until the page or the job mailbox confirms receipt, then Sent with proof.
+  Proof is a thank-you page or ATS status with its screenshot, or the confirmation email; a confirmation number
+  alone is not proof. Every field sent, the exact CV and the letter are kept with the proof, per customer, and are
+  deleted with the customer.
+- Step 9 (monitor): the confirmation email moves a role to Sent with proof; an interview reply pauses new roles at
+  that employer.
+- Outreach to hiring contacts lives on the contacts page (Hiring contacts links to it), not in the autopilot.
+
+Answer memory: a form question answered once and approved by a named team member is reused for that customer only
+when the question is exactly the same. Dropdowns and radio buttons take only one of their real options. A required
+question without an approved answer stops the form and the role goes to Needs a person; nothing is guessed.
+
 ## Who does each step
 1. coordinator: runs one customer's session, in this order.
 2. scout: layer 1 (search). screener: layers 1 and 2 (filters, advert, route).

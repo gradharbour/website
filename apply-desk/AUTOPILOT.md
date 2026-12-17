@@ -76,3 +76,24 @@ A run keeps its state: jobs already tailored, decided or applied on the site are
 - Needs-a-person reasons (exact ids): `captcha`, `sign-in`, `account`, `code`, `unreadable`.
 - Time limits: Ready to decide 24 h; Ready to apply 24 h; Needs a person 4 h reminder, 24 h to owner; Waiting on
   customer 24 h reminder, 72 h back to Needs a person; Applied 7-day follow-up; interview/info reply 4 h.
+
+## Backend sections (job engine v2, 17 Dec 2026)
+
+The staff Apply queue shows its roles in these sections, with these words, in this order:
+New in the last hour · Scored · Closed or duplicate · Being prepared · Needs a person · Waiting on customer ·
+Submitted, not confirmed · Sent with proof · Hiring contacts.
+
+They are a view over the state names above, which do not change:
+- New in the last hour: Ready to decide, role found less than 60 minutes ago.
+- Scored: Ready to decide, found earlier. Each role carries a score of 1 to 5 (staff only) and a one-line reason.
+- Closed or duplicate: Closed, including roles dropped as duplicate, company cap (2 open per employer) or interview.
+- Being prepared: Ready to apply.
+- Needs a person: Needs a person. Waiting on customer: Waiting on customer.
+- Submitted, not confirmed: Applied or Reply without proof of sending.
+- Sent with proof: Applied or Reply where the page showed a thank-you message with a screenshot, the ATS showed a
+  status with a screenshot, or a confirmation email arrived in the job mailbox.
+- Hiring contacts: a link to the contacts page; it holds no roles.
+
+The cloud run fills New in the last hour and Scored. It never moves a role into Sent with proof: only the page or the
+job mailbox proves sending. The customer sees three plain words for the same roles: New, Being prepared and Sent.
+A role in Submitted, not confirmed is still Being prepared for the customer; Sent appears only with proof.

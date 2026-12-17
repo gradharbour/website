@@ -254,8 +254,10 @@ async function refreshMatches() {
     const header = node('div', null, 'tracker-heading');
     const title = node('div');
     title.append(node('h3', match.role), node('p', [match.company, match.location].filter(Boolean).join(' · ')));
-    const labels = { approved: 'Being prepared', declined: 'Not chosen', pending: 'Team checking' };
-    header.append(title, sent(match) ? badge('submitted', 'Applied') : match.awaitingProof ? badge('approved', 'Being prepared') : match.closedAt ? badge('closed', 'Closed before we applied') :
+    // The customer's plain, read-only view of the team's sections: New, Being prepared, Sent (job engine v2). Sent only with
+    // proof of sending, the same moment the team sees Sent with proof.
+    const labels = { approved: 'Being prepared', declined: 'Not chosen', pending: 'New' };
+    header.append(title, sent(match) ? badge('submitted', 'Sent') : match.awaitingProof ? badge('approved', 'Being prepared') : match.closedAt ? badge('closed', 'Closed before we applied') :
       badge(match.decision, match.withdrawnAt ? 'Stopped by you' : labels[match.decision]));
     item.append(header);
     if (match.notes) item.append(node('p', match.notes, 'va-note'));

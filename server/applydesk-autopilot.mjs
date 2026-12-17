@@ -10,6 +10,8 @@
 //        (APPLYDESK_DECLINE_REASONS in applydesk-forms.mjs), kept on the match so the cloud run ranks similar roles lower (audit item 56)
 //   GET  /api/staff/apply-queue/results          results by source and job-site system, recent roles (RESULTS_DAYS, applydesk-forms.mjs)
 //   GET  /api/staff/apply-queue?state=          -> { items: [{ matchId, candidateId, customer, company, role, state, reason, route, note, cvId, waitedHours, takenBy }], counts }
+//   GET  /api/staff/apply-queue?section=        filters by backend section; every item carries `section`, and the reply carries
+//        sections: [{ id, label, count }] in the order of APPLYDESK_SECTIONS (Hiring contacts is { id, label, link })
 //   POST /api/staff/apply-queue/:matchId/take    a take lasts 2 hours; one holder at a time -> { item }
 //   POST /api/staff/apply-queue/:matchId/release the holder (or an owner) gives it back -> { item }
 //   POST /api/staff/apply-queue/:matchId/code   the team member who holds the role (or an owner) reads a log-in code -> { code, from, receivedAt } (see "Log-in codes" at the end)
@@ -289,6 +291,7 @@ function queueItem(row) {
   const { stateAt, jobUrl, proofConfirmedAt, proofLegacy, ...item } = row;
   // Applied roles: 'sent' (Sent with proof) or 'unconfirmed' (Submitted, not confirmed).
   item.proof = ['applied', 'reply'].includes(row.state) ? applydeskProofState(proofConfirmedAt, proofLegacy) : null;
+  item.section = applydeskSectionOf(row.state, Boolean(row.foundAt && Date.parse(row.foundAt) > Date.now() - APPLYDESK_NEW_MS), item.proof === 'sent');
   if (applydeskIsBoard(item.route, jobUrl)) item.route = 'job-board';
   const why = row.state === 'closed' ? /^Dropped: (duplicate|company cap|interview)\./.exec(row.note || '') : null;
   const dropped = why ? { duplicate: 'duplicate', 'company cap': 'company-cap', interview: 'interview' }[why[1]] : null;
@@ -302,15 +305,43 @@ async function queueBlocked(db, items) {
     blocked: reasons.get(item.candidateId) ?? null }));
 }
 
-async function applydeskQueueList(db, state) {
+// The backend sections of the staff Apply queue (job engine v2), in this order and with these words. They are a view over the queue
+// states (which never widen): New in the last hour and Scored split Ready to decide by when the role was found; Submitted, not
+// confirmed and Sent with proof split Applied and Reply by the proof (applydesk-proof.mjs). Hiring contacts is a link to the contacts
+// page (another part of job engine v2), not a state.
+const APPLYDESK_SECTIONS = [['new', 'New in the last hour'], ['scored', 'Scored'], ['closed', 'Closed or duplicate'], ['preparing', 'Being prepared'],
+  ['needs-person', 'Needs a person'], ['waiting-customer', 'Waiting on customer'], ['unconfirmed', 'Submitted, not confirmed'], ['sent', 'Sent with proof'],
+  ['contacts', 'Hiring contacts']];
+const APPLYDESK_NEW_MS = 3600000;
+const APPLYDESK_CONTACTS_LINK = '/staff#hiring-contacts';
+function applydeskSectionOf(state, fresh, sent) {
+  if (state === 'ready-to-decide') return fresh ? 'new' : 'scored';
+  if (state === 'ready-to-apply') return 'preparing';
+  if (state === 'applied' || state === 'reply') return sent ? 'sent' : 'unconfirmed';
+  return state; // closed, needs-person, waiting-customer
+}
+
+async function applydeskQueueList(db, state, section = null) {
   if (state !== null && !QUEUE_STATES.includes(state)) fail(422, 'Choose a queue state: ' + QUEUE_STATES.join(', ') + '.');
+  const sectionIds = APPLYDESK_SECTIONS.map(([id]) => id).filter((id) => id !== 'contacts');
+  if (section !== null && !sectionIds.includes(section)) fail(422, 'Choose a section: ' + sectionIds.join(', ') + '.');
+  const freshCutoff = new Date(Date.now() - APPLYDESK_NEW_MS).toISOString();
   const [rows, counted] = await Promise.all([
     all(stmt(db, QUEUE_ITEM + ` AND (?2 IS NULL OR q.state = ?2) ORDER BY CASE q.state WHEN 'needs-person' THEN 0 ELSE 1 END, q.state_at ASC, q.match_id LIMIT 500`, takeCutoff(), state)),
-    all(stmt(db, `SELECT q.state, COUNT(*) AS n FROM applydesk_queue q WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) GROUP BY q.state`)),
+    all(stmt(db, `SELECT q.state, m.created_at > ?1 AS fresh, (pr.confirmed_at IS NOT NULL OR lp.value = 'mail') AS sent, COUNT(*) AS n
+      FROM applydesk_queue q JOIN matches m ON m.id = q.match_id LEFT JOIN applydesk_proofs pr ON pr.match_id = q.match_id
+      LEFT JOIN automation_state lp ON lp.key = 'applydesk-proof:' || q.match_id
+      WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) GROUP BY 1, 2, 3`, freshCutoff)),
   ]);
   const counts = Object.fromEntries(QUEUE_STATES.map((name) => [name, 0]));
-  for (const row of counted) counts[row.state] = row.n;
-  return { items: await queueBlocked(db, rows.map(queueItem)), counts };
+  const sectionCounts = Object.fromEntries(sectionIds.map((id) => [id, 0]));
+  for (const row of counted) {
+    counts[row.state] += row.n;
+    sectionCounts[applydeskSectionOf(row.state, Boolean(row.fresh), Boolean(row.sent))] += row.n;
+  }
+  const items = rows.map(queueItem).filter((item) => section === null || item.section === section);
+  return { items: await queueBlocked(db, items), counts,
+    sections: APPLYDESK_SECTIONS.map(([id, label]) => (id === 'contacts' ? { id, label, link: APPLYDESK_CONTACTS_LINK } : { id, label, count: sectionCounts[id] })) };
 }
 
 async function applydeskQueueOne(db, matchId) {
@@ -858,7 +889,7 @@ async function applydeskRunProblems(env, db, at) {
 async function applydeskAutopilotRoute(request, env, url, user) {
   if (url.pathname === '/api/staff/apply-queue') {
     if (request.method !== 'GET') fail(405, 'Use GET to read the Apply queue.');
-    return json(await applydeskQueueList(env.DB, url.searchParams.get('state')));
+    return json(await applydeskQueueList(env.DB, url.searchParams.get('state'), url.searchParams.get('section')));
   }
   if (url.pathname === '/api/staff/apply-queue/route-check') return applydeskRouteCheck(request, env); // "Can we apply here?"
   const proofAnswer = await applydeskProofRoute(request, env, url, user); // proof of sending and answer memory (applydesk-proof.mjs)

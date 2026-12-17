@@ -6,7 +6,12 @@ import { whenStaffReady, el, chip, say } from '/staff-crm-kit.js';
 import { cvView } from '/staff-cv-view.js';
 import { canCloseBlocked, needsHands, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
-const STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
+// The backend sections, in this order and with these words (server APPLYDESK_SECTIONS: a view over the queue states).
+const SECTIONS = [['new', 'New in the last hour'], ['scored', 'Scored'], ['closed', 'Closed or duplicate'], ['preparing', 'Being prepared'],
+  ['needs-person', 'Needs a person'], ['waiting-customer', 'Waiting on customer'], ['unconfirmed', 'Submitted, not confirmed'], ['sent', 'Sent with proof'],
+  ['contacts', 'Hiring contacts']];
+const SECTION_LABELS = Object.fromEntries(SECTIONS);
+const CONTACTS_LINK = '/staff#hiring-contacts';
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
 const REASONS = { captcha: 'A CAPTCHA', 'sign-in': 'Log-in', account: 'Account', code: 'Log-in code', unreadable: 'Page unreadable' };
 // Why the team declined a role (the server's APPLYDESK_DECLINE_REASONS): kept on the match, so the cloud run ranks similar roles lower.
@@ -20,7 +25,7 @@ const root = document.getElementById('aq-root');
 const tab = document.querySelector('#staff-tabs a[href="#apply-queue"]');
 let me = { email: '', owner: false };
 let items = [];
-let counts = {};
+let sectionCounts = {};
 let filter = 'needs-person';
 let focus = null;
 const packs = new Map(); // matchId -> apply pack of a role this person holds
@@ -353,17 +358,21 @@ function paintRows() {
   const query = search.trim().toLowerCase();
   const shown = items.filter((item) => [item.customer, item.role, item.company, item.takenBy].some((value) =>
     String(value || '').toLowerCase().includes(query)));
-  const empty = (state) => el('li', { class: 'empty', text: 'No matching roles in ' + LABELS[state] + '.' });
+  const empty = (section) => el('li', { class: 'empty', text: 'No matching roles in ' + SECTION_LABELS[section] + '.' });
   if (boardMode) {
-    list.replaceChildren(...STATES.map((state) => {
-      const rows = shown.filter((item) => item.state === state);
-      const id = 'aq-lane-' + state;
+    list.replaceChildren(...SECTIONS.map(([section, label]) => {
+      const id = 'aq-lane-' + section;
+      if (section === 'contacts') {
+        return el('section', { class: 'harbour-lane', 'aria-labelledby': id }, el('h3', { id }, label),
+          el('p', { class: 'cd-ws-sub' }, el('a', { href: CONTACTS_LINK, text: 'Open the hiring contacts' })));
+      }
+      const rows = shown.filter((item) => item.section === section);
       return el('section', { class: 'harbour-lane', 'aria-labelledby': id },
-        el('h3', { id }, LABELS[state], chip(String(rows.length), 'muted')),
-        el('ul', {}, rows.length ? rows.map(rowFor) : empty(state)));
+        el('h3', { id }, label, chip(String(rows.length), 'muted')),
+        el('ul', {}, rows.length ? rows.map(rowFor) : empty(section)));
     }));
   } else {
-    const rows = shown.filter((item) => item.state === filter);
+    const rows = shown.filter((item) => item.section === filter);
     list.replaceChildren(el('ul', { class: 'aq-list' }, rows.length ? rows.map(rowFor) : empty(filter)));
   }
 }
@@ -371,12 +380,14 @@ function paintRows() {
 function paint() {
   const toolbar = el('div', { class: 'aq-toolbar' });
   const input = el('input', { type: 'search', maxlength: 120, value: search, oninput: (event) => { search = event.target.value; paintRows(); } });
-  const chips = el('div', { class: 'crm-seg aq-chips', role: 'group', 'aria-label': 'Show roles in state' }, STATES.map((state) =>
-    el('button', { type: 'button', 'aria-pressed': String(filter === state), onclick: () => {
-      filter = state;
-      for (const button of chips.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.getAttribute('data-state') === state));
+  // Hiring contacts is a link to the contacts page, not a list here.
+  const chips = el('div', { class: 'crm-seg aq-chips', role: 'group', 'aria-label': 'Show roles in section' }, SECTIONS.map(([section, label]) => (section === 'contacts'
+    ? el('a', { class: 'aq-contacts-link', href: CONTACTS_LINK, text: label })
+    : el('button', { type: 'button', 'aria-pressed': String(filter === section), onclick: () => {
+      filter = section;
+      for (const button of chips.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.getAttribute('data-section') === section));
       paintRows();
-    }, 'data-state': state, text: LABELS[state] + ' ' + (counts[state] ?? 0) })));
+    }, 'data-section': section, text: label + ' ' + (sectionCounts[section] ?? 0) }))));
   chips.hidden = boardMode;
   list = el('div', { class: boardMode ? 'harbour-board aq-board' : 'aq-list-wrap',
     role: 'region', 'aria-label': 'Apply queue roles', tabindex: boardMode ? '0' : null });
@@ -402,7 +413,7 @@ async function reload() {
   const keep = status && !status.hidden ? [status.textContent, status.hasAttribute('data-error')] : null;
   const data = await api(BASE);
   items = data.items;
-  counts = data.counts;
+  sectionCounts = Object.fromEntries((data.sections || []).map((x) => [x.id, x.count]));
   await holdPacks();
   await holdClouds();
   paint();
@@ -414,7 +425,7 @@ async function reload() {
 function fromLink() {
   focus = new URLSearchParams(location.hash.split('?')[1] || '').get('match');
   const item = items.find((entry) => entry.matchId === focus);
-  if (item) { filter = item.state; search = ''; }
+  if (item) { filter = item.section; search = ''; }
 }
 
 whenStaffReady((session) => {
@@ -423,7 +434,7 @@ whenStaffReady((session) => {
   host = el('div', { class: 'aq-host' });
   root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles the Apply Desk hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
     el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: () => reload().catch((error) => say(status, error.message, true)) }), host, routeCheckPanel(), answersPanel(), resultsPanel());
-  api(BASE).then((data) => { items = data.items; counts = data.counts; fromLink(); return Promise.all([holdPacks(), holdClouds()]); }).then(() => { paint(); host.querySelector('.is-focus')?.scrollIntoView({ block: 'center' }); })
+  api(BASE).then((data) => { items = data.items; sectionCounts = Object.fromEntries((data.sections || []).map((x) => [x.id, x.count])); fromLink(); return Promise.all([holdPacks(), holdClouds()]); }).then(() => { paint(); host.querySelector('.is-focus')?.scrollIntoView({ block: 'center' }); })
     .catch((error) => { host.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message })); });
   window.addEventListener('hashchange', () => { if (location.hash.startsWith('#apply-queue')) { fromLink(); paint(); holdClouds().then(paint).catch(() => {}); } });
 });

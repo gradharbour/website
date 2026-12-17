@@ -16,6 +16,22 @@ Ported from the job-hunt method (job-hunt-cloud/docs/sources.md). Searches are a
 | Local job sites | Firecrawl search `site:<site> <keyword> <city>` + scrape | | Many recruiter agencies: check the real employer. |
 | Career pages | Firecrawl search `"<Employer>" careers <city> <keyword>` + scrape | | Top employer list in `applydesk/vendor/companies.py`. |
 
+## Intake order (job engine v2, 17 Dec 2026)
+`find_jobs.py` gathers roles in this order; each new role lands in New in the last hour on the staff Apply queue, then
+Scored (sections in order: New in the last hour · Scored · Closed or duplicate · Being prepared · Needs a person ·
+Waiting on customer · Submitted, not confirmed · Sent with proof · Hiring contacts).
+1. Dublin Startup Map feed (`https://dublinstartupmap.ie/data/jobs-feed.json`): only roles with `status` "open" and no
+   `dupe_of`. The feed is stale when `status.json` `jobs_feed_generated` is older than 9 hours; then, or when the feed
+   is missing (404), the boards above are read instead.
+2. Job-alert emails saved in the customer's `alerts/` folder (LinkedIn, Indeed, Glassdoor, IrishJobs, Jobs.ie): read,
+   then moved to `alerts/read/`. Ported from the li-job-sniper alert reader.
+3. Google-style search through Firecrawl (`applydesk/queries.py` `build_queries(role, city, hours)`), only when
+   `FIRECRAWL_API_KEY` is set, at most 3,000 credits a month. Roles found only this way stay inside Apply Desk; their
+   employers go to `employer_review.csv` for a person to check.
+Every hit is checked still open before it is kept. Duplicates are dropped by company domain, normalised title and
+city. The full advert is read only for roles that pass the filters. Each kept role gets a score of 1 to 5 against the
+confirmed `record.md` with a one-line plain reason; agency and ghost postings score lower.
+
 ## Rules for every feed (audit item 44)
 - Ireland only: a role is kept when its place, an extra place or its country names Ireland or an Irish county or town
   (`sources.in_ireland`).

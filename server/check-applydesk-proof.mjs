@@ -175,9 +175,48 @@ assert.match(mailer, /app-sent:' \|\| a\.id\)\s+AND NOT \$\{APPLYDESK_AWAITING_P
 await call(QUEUE + '/w1/proof', { method: 'POST', headers: owner, data: { receipt: 'thank-you', screenshot: PNG } });
 assert.equal((await proofOf('w1')).state, 'sent');
 assert.deepEqual(await customerView(), { awaiting: false, listed: true, stage: 'submitted' }, 'confirmed: the customer sees it as sent');
+// The backend sections of the staff Apply queue: these words, this order; a view over the queue states (they never widen).
+function decideRole(id, createdAt) {
+  sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES (?, 'eva', ?, 'SDR', 'Dublin', ?, '', ?)").run(id, 'Co ' + id, 'https://careers.example.com/jobs/' + id, createdAt);
+  sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, route, state_at, updated_at) VALUES (?, 'eva', 'ready-to-decide', 'company-portal', ?, ?)").run(id, createdAt, createdAt);
+}
+decideRole('s-new', new Date(Date.now() - 600000).toISOString());
+decideRole('s-old', new Date(Date.now() - 2 * 3600000).toISOString());
+readyRole('s-prep', 'Prepco');
+readyRole('s-unconf', 'Unconfco');
+await call(QUEUE + '/s-unconf/move', { method: 'POST', headers: owner, data: { to: 'applied', confirmation: 'REF-4004' } });
+const board = await call(QUEUE, { headers: owner });
+assert.deepEqual(board.sections.map((s) => s.label), ['New in the last hour', 'Scored', 'Closed or duplicate', 'Being prepared', 'Needs a person',
+  'Waiting on customer', 'Submitted, not confirmed', 'Sent with proof', 'Hiring contacts']);
+assert.equal(board.sections.at(-1).link, '/staff#hiring-contacts', 'Hiring contacts links to the contacts page');
+assert.equal(board.sections.at(-1).count, undefined, 'Hiring contacts is a link, not a queue state');
+const sectionOf = Object.fromEntries(board.items.map((it) => [it.matchId, it.section]));
+assert.equal(sectionOf['s-new'], 'new', 'found in the last hour');
+assert.equal(sectionOf['s-old'], 'scored', 'found earlier');
+assert.equal(sectionOf['s-prep'], 'preparing');
+assert.equal(sectionOf['s-unconf'], 'unconfirmed', 'a number alone is not proof');
+assert.equal(sectionOf.p1, 'sent');
+assert.equal(board.sections.filter((s) => s.count !== undefined).reduce((n, s) => n + s.count, 0), Object.values(board.counts).reduce((n, c) => n + c, 0),
+  'every queue row is in exactly one section');
+const onlyNew = await call(QUEUE + '?section=new', { headers: owner });
+assert.deepEqual(onlyNew.items.map((it) => it.matchId), ['s-new']);
+assert.ok((await call(QUEUE + '?section=sent', { headers: owner })).items.every((it) => it.section === 'sent'));
+await call(QUEUE + '?section=contacts', { headers: owner }, 422);
+await call(QUEUE + '?section=bogus', { headers: owner }, 422);
+assert.deepEqual(sql.prepare("SELECT DISTINCT state FROM applydesk_queue ORDER BY 1").all().map((r) => r.state).filter((st) =>
+  !['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'].includes(st)), [], 'no new queue state');
+const migrationText = names.map((name) => name).join(' ');
+assert.ok(!/section/i.test(migrationText), 'sections need no migration');
+// The customer's words follow the team's sections: a role in Submitted, not confirmed is Being prepared for the customer,
+// and only a role in Sent with proof is Sent.
+const customerMatches = Object.fromEntries((await call('/api/matches', { headers: eva })).matches.map((m) => [m.id, m]));
+assert.equal(customerMatches['s-unconf'].applicationRecorded && !customerMatches['s-unconf'].awaitingProof, false, 'Submitted, not confirmed is not Sent for the customer');
+assert.equal(Boolean(customerMatches['s-unconf'].awaitingProof), true);
+assert.equal(Boolean(customerMatches.p1.awaitingProof), false, 'Sent with proof is Sent for the customer');
+assert.match(portal, /sent\(match\) \? badge\('submitted', 'Sent'\) : match\.awaitingProof \? badge\('approved', 'Being prepared'\)/, 'the customer badge says Sent only with proof');
 // The staff page: proof and answers panels, labels only (no example text in any box).
 const page = await readFile(new URL('../dist/staff-apply-queue.js', import.meta.url), 'utf8');
-for (const words of ["'Proof of sending '", "'Sent with proof'", "'Submitted, not confirmed'", "'Answers to approve'", "'Add proof'", "path(item, 'proof')", "BASE + '/answers"]) {
+for (const words of ["'Proof of sending '", "'aq-contacts-link'", "'Show roles in section'", "'Sent with proof'", "'Submitted, not confirmed'", "'Answers to approve'", "'Add proof'", "path(item, 'proof')", "BASE + '/answers"]) {
   assert.ok(page.includes(words), 'the staff page has ' + words);
 }
 assert.doesNotMatch(page, /placeholder/i, 'form boxes carry labels only');
