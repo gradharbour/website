@@ -190,7 +190,7 @@ assert.deepEqual(candidate.service.answers, [
   ['Preferred locations', answers.locations], ['Industries', answers.industries], ['Acceptable commute', answers.commute],
   ['Work arrangements', answers.workModes], ['Experience level', answers.seniority], ['Employment types', answers.employmentTypes],
   ['Programme types', answers.programmeTypes], ['Availability to share', answers.availability], ['Share availability with recruiters', 'Yes'],
-  ['Daily application limit', '4'], ['Authorised to work in Ireland', 'Yes'], ['Work authorisation details', answers.workRight],
+  ['Daily application limit', '4'], ['Authorised to work where you are applying', 'Yes'], ['Work authorisation details', answers.workRight],
   ['Sponsorship', 'Needs sponsorship'], ['Minimum annual salary', '€38,000'], ['Excluded employers', answers.exclusions],
   ['Reusable application answers', answers.answers], ['Application emails', 'Daily digest']]);
 const draftId = sql.prepare('SELECT id FROM candidates WHERE email = ?').get(drafter['oai-authenticated-user-email']).id;

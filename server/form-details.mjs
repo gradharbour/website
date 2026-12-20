@@ -108,7 +108,7 @@ function serviceAnswers(profile) {
     ['Work arrangements', p.workModes], ['Experience level', p.seniority], ['Employment types', p.employmentTypes],
     ['Programme types', p.programmeTypes], ['Availability to share', p.availability],
     ['Share availability with recruiters', typeof p.availabilityReplies === 'boolean' ? (p.availabilityReplies ? 'Yes' : 'No') : ''],
-    ['Daily application limit', p.dailyLimit], ['Authorised to work in Ireland', { yes: 'Yes', no: 'No' }[p.authorised]],
+    ['Daily application limit', p.dailyLimit], ['Authorised to work where you are applying', { yes: 'Yes', no: 'No' }[p.authorised]],
     ['Work authorisation details', p.workRight], ['Sponsorship', { needs: 'Needs sponsorship', no: 'Does not need sponsorship' }[p.sponsorship]],
     ['Minimum annual salary', pay], ['Excluded employers', p.exclusions], ['Reusable application answers', p.answers],
     ['Application emails', FORM_MAIL_LABELS.get(p.mail)],

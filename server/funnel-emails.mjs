@@ -183,7 +183,7 @@ const drafts = [
   // (h) Referral ask, after the customer says they had a first interview.
   { id: 'referral-ask', sequence: 'referral', kind: 'marketing', reason: REASON_CLIENT, trigger: 'Customer reports a first interview', delayHours: 24,
     subject: 'Know someone in the same position', subjectB: 'A small favour, {{firstName}}', preheader: 'Share the fit check with a friend.',
-    blocks: ['Hi {{firstName}},', 'Good luck with your interview. If you know someone looking for work in Ireland who might find GradHarbour useful, you can share our [fit check]({{fitCheckUrl}}) with them.', SIGN_OFF] },
+    blocks: ['Hi {{firstName}},', 'Good luck with your interview. If you know someone looking for work who might find GradHarbour useful, you can share our [fit check]({{fitCheckUrl}}) with them.', SIGN_OFF] },
 ];
 
 export const FUNNEL_EMAILS = drafts.map(build);

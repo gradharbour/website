@@ -281,7 +281,7 @@ function hcDraft({ customer, role, contact, staffName }) {
   const lines = [
     first ? `Hello ${first},` : 'Hello,',
     '',
-    `${name} recently applied for the ${role.role} role at ${role.company}. I work at GradHarbour, which helps graduates in Ireland with their `
+    `${name} recently applied for the ${role.role} role at ${role.company}. I work at GradHarbour, which helps graduates with their `
       + 'job search, and I wanted to make sure the application reached the right person.',
     ...(facts.length ? ['', 'In short:', ...facts] : []),
     '',

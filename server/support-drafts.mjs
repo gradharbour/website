@@ -116,7 +116,7 @@ function supportAnswerProblems(reply, hosts) {
 
 // One question to Claude. Returns { entries, reply } or null (no answer, a person should answer, or the call failed).
 async function supportAsk(env, library, mail) {
-  const system = 'You draft email answers for GradHarbour, a career support service in Ireland. A team member reads every draft before it is sent. '
+  const system = 'You draft email answers for GradHarbour, a career support service. A team member reads every draft before it is sent. '
     + 'Answer ONLY with facts from the library entries given; never add a fact, a price, a date, a promise or advice of your own. '
     + 'Never give visa, immigration or work permission advice, and never write about prices or refunds. '
     + 'If no entry answers the email, or it needs a person (complaints, refunds, account problems, anything personal), set handoff to true. '

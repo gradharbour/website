@@ -260,7 +260,7 @@ async function waAsk(env, entries, text) {
   const usable = entries.filter((entry) => entry.botMode === 'answer');
   if (!usable.length) return null;
   const library = usable.map((entry) => ({ id: entry.id, question: entry.question || entry.title, answer: entry.answer }));
-  const system = 'You answer WhatsApp messages for GradHarbour, a career support service in Ireland. Answer ONLY from the library entries given. '
+  const system = 'You answer WhatsApp messages for GradHarbour, a career support service. Answer ONLY from the library entries given. '
     + 'If no entry answers the message, or it needs a person (complaints, refunds, account problems, anything personal), set handoff to true. '
     + 'Never promise jobs, interviews, visas, refunds or prices. Reply in plain English, at most 600 characters. '
     + 'Return only JSON: {"entry": "<id or null>", "reply": "<text>", "handoff": true|false}.';
