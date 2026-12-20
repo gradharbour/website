@@ -47,6 +47,7 @@ if (externalFolder) {
 // file as /file?v=<hash>; the worker caches such an address for a year (its content never changes) and sends the hash as
 // the ETag, so a browser revalidates everything else with a short 304. Pictures first, then stylesheets, then pages.
 const hashOf = (data) => createHash('sha256').update(data).digest('hex').slice(0, 12);
+const PAGE_ETAG_SALT = 'pages-2\n';
 const files = [];
 for (const file of (await readdir(output, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
   const type = mime.get(extname(file.name));
@@ -89,7 +90,9 @@ for (const entry of ordered) {
       .replace(/(\s(?:href|src|data-src|data-poster)=")(\/?)([A-Za-z0-9._-]+)(")/g, (all, before, slash, name, after) => before + versioned(slash, name) + after)
       .replace(/(\ssrcset=")([^"]+)(")/g, (all, before, list, after) => before + list.split(',').map((item) => item.replace(/^(\s*)(\/?)([A-Za-z0-9._-]+)/, (whole, space, slash, name) => space + versioned(slash, name))).join(',') + after);
   }
-  const hash = hashOf(entry.binary ? entry.bytes : entry.content);
+  // Pages hash with a salt (PAGE_ETAG_SALT): changing it gives every page a new ETag, so browsers fetch a fresh copy once.
+  // Bumped 20 Dec 2026: a 304 had carried a sandbox policy that browsers saved with the page (PR 117).
+  const hash = entry.type === mime.get('.html') ? hashOf(PAGE_ETAG_SALT + entry.content) : hashOf(entry.binary ? entry.bytes : entry.content);
   if (entry.type !== mime.get('.html')) hashes.set(entry.name, hash);
   entry.hash = hash;
 }
