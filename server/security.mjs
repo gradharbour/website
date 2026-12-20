@@ -190,6 +190,9 @@ function securityHeaders(response, url) {
     add('Origin-Agent-Cluster', '?1');
     add('Content-Security-Policy', securityPagePolicy(url));
     add('Reporting-Endpoints', 'csp="' + url.origin + SECURITY_REPORT_PATH + '"');
+  } else if (secured.status === 304) {
+    // A 304 has no type of its own. Browsers merge its headers into the saved copy, so a deny-all policy here would
+    // sandbox a saved page and block its stylesheets, pictures and scripts on reload. It gets no policy.
   } else if (!type || type.startsWith('application/json') || type.startsWith('text/plain')) {
     add('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox");
   }
