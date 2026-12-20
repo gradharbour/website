@@ -73,6 +73,14 @@ response = await get('/services');
 assert.equal(response.headers.get('cache-control'), 'no-cache');
 assert.match(response.headers.get('etag'), /^"[0-9a-f]{12}"$/);
 assert.equal((await get('/services', { 'if-none-match': response.headers.get('etag') })).status, 304);
+// A 304 must not carry a policy the page did not have: browsers merge a 304's headers into the saved page,
+// so a sandbox here would block every stylesheet, picture and script on the next reload.
+for (const path of ['/', '/services', '/apple.css', '/logo-76.png']) {
+  const first = await get(path);
+  const again = await get(path, { 'if-none-match': first.headers.get('etag') });
+  assert.equal(again.status, 304, path);
+  assert.doesNotMatch(again.headers.get('content-security-policy') || '', /sandbox|default-src 'none'/, `${path}: a 304 never sandboxes the saved page`);
+}
 for (const path of ['/contact', '/book', '/login']) {
   response = await get(path);
   assert.match(response.headers.get('cache-control'), /no-store/, path);
