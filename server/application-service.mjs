@@ -225,9 +225,9 @@ async function serviceAccount(request, env, user) {
 }
 
 function serviceReason(job, p) {
-  if (job.country !== p.country || !job.active) return 'Vacancy is closed or outside Ireland.';
+  if (job.country !== p.country || !job.active) return 'Vacancy is closed or outside the chosen country.';
   if (serviceList(p.exclusions, 'Excluded employers', 1500).some(name => name.toLowerCase() === job.company.toLowerCase())) return 'Employer is excluded.';
-  if (!serviceList(p.locations, 'Locations', 400).some(part => part.toLowerCase() === 'anywhere in ireland' || job.location.toLowerCase().includes(part.toLowerCase()))) return 'Location is outside preferences.';
+  if (!serviceList(p.locations, 'Locations', 400).some(part => ['anywhere', 'anywhere in ireland'].includes(part.toLowerCase()) || job.location.toLowerCase().includes(part.toLowerCase()))) return 'Location is outside preferences.';
   const words = serviceWords(job.role);
   if (!serviceList(p.roles, 'Target roles', 400).some(part => serviceWords(part).length && serviceWords(part).every(word => words.includes(word)))) return 'Role is outside preferences.';
   if (job.publicBoard) return '';

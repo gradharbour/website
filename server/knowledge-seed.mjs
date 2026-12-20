@@ -4,7 +4,7 @@
 // templates in CRM_DEFAULTS (crm.mjs). Loading inserts the missing ids as drafts; an owner reviews and publishes each one.
 // Live values are placeholders ({call_minutes}, {company_email}, ...), never typed in. Prices stay out.
 const KB_SEED_FAQ = [
-  ['who-for', 'services', 'Who is GradHarbour for?', 'Anyone looking for a job in Ireland, whether it is your first role, a new field or a step up.'],
+  ['who-for', 'services', 'Who is GradHarbour for?', 'Anyone looking for a job, whether it is your first role, a new field or a step up.'],
   ['get-started', 'how-it-works', 'How do I get started?', 'Take the two-minute fit check, or pick a time for a free intro call. You can also create your account now and upload your CV. Fit check: {fit_check_link} Intro call: {booking_link}'],
   ['cost', 'prices', 'How much does it cost?', 'You get a written quote with the scope, price and start date before any work starts. The fit check and intro call are free.'],
   ['one-service', 'services', 'Can I buy just one service?', 'Yes. Each of our six services can be bought on its own: Application Support, Job Search Support, Interview preparation, CV Rewrite, LinkedIn Profile Optimisation and the Career Launch Package, which brings your CV, LinkedIn and interview work together.'],
@@ -42,7 +42,7 @@ const KB_SEED_POLICIES = [
 
 const KB_SEED_SERVICES = [
   ['application-support', 'We pick the roles and apply for you, with a CV tailored to each. We agree which steps we handle. Where the employer allows it, we submit within the permission you give; otherwise we prepare the materials for you. You track it all in your dashboard.'],
-  ['job-search', 'Find the roles worth your time: role titles, employers and places in Ireland that fit your experience, and a realistic search plan.'],
+  ['job-search', 'Find the roles worth your time: role titles, employers and places that fit your experience, and a realistic search plan.'],
   ['interview-prep', 'Practise answers from your own examples. Bring the job description and format, and we work through likely questions and what to read.'],
   ['cv-rewrite', 'Your summary and bullets rewritten around real evidence. You get an editable CV for your target role, with one round of revisions.'],
   ['linkedin', 'Your headline, About and the key entries recruiters notice. You get copy you review and publish from your own account.'],
@@ -51,7 +51,7 @@ const KB_SEED_SERVICES = [
 
 const KB_SEED_FACTS = [
   ['booking-call', 'booking', 'Free intro call', 'Intro calls last {call_minutes} minutes, {booking_hours}, on Google Meet. They are free, confirmed straight away by email, and closed on Irish public holidays. No payment is taken on the call; any quote comes in writing afterwards. Book here: {booking_link}'],
-  ['area', 'services', 'Where we work', 'GradHarbour works with job seekers in Ireland only.'],
+  ['area', 'services', 'Where we work', 'GradHarbour works with job seekers in any country.'],
   ['not-agency', 'other', 'What we are not', 'GradHarbour is a career support service, not a recruitment or employment agency: we do not find, offer or arrange jobs, and hiring decisions are made by employers alone. We do not give immigration advice.'],
   ['search-plan', 'services', 'Free 90-day search plan', 'A free plan on our Services page, in three stages. Days 1 to 14: pick two job titles and one or two cities, save live adverts and match each key skill to an example. Days 15 to 45: tailor your CV, most relevant experience first and one achievement per bullet. Days 46 to 90: log each application, check replies weekly and do more of what gets interviews. {site}/services'],
   ['contact', 'other', 'How to reach us', 'Email {company_email}, use the contact form on {site}, or book a free intro call: {booking_link}'],
