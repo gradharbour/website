@@ -6,6 +6,14 @@ Before anything else, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/D
 
 These rules apply to everyone who changes this repository or the live GradHarbour site, including ChatGPT, Codex and Claude.
 
+## Applying for jobs for a customer
+
+When anyone asks to apply for jobs, search for jobs or tailor CVs for a GradHarbour customer, first read
+[apply-desk/PLAYBOOK.md](apply-desk/PLAYBOOK.md) and follow it from A to Z. It lists every place to search, which jobs
+to apply for, how to fill forms truthfully, what to hand back to the customer, how to record each application and what
+to report. When a founder or Akash asks to change one of those rules, edit PLAYBOOK.md (branch and pull request as below)
+and add a line to its change log.
+
 ## Shared development handoff
 
 1. Read [project context](PROJECT_CONTEXT.md), [progress](PROGRESS.md), [roadmap](ROADMAP.md) and [local QA](QA_TEST_PLAN.md). For Apply Desk, also read issue #60 and the handoff in docs/superpowers. CLAUDE.md already imports this file.
