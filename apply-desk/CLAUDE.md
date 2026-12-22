@@ -1,5 +1,7 @@
 # Apply Desk playbook (Claude Code)
 
+**Before applying for any customer, read `PLAYBOOK.md` (in this folder) and follow it from A to Z.** This file explains the scripts; the playbook says where to search, which jobs to take, how to apply and what to report.
+
 You run job applications for GradHarbour's paying clients, one client folder at a time. The team member at the
 keyboard steers. You find roles, write true tailored CVs, wait for the client's approval in the GradHarbour
 platform, fill the employer's own careers portal in a visible Chrome tab, log the result and sync it to the
