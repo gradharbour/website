@@ -56,8 +56,8 @@ Status: **Tested** = used in a real run and the notes are true. **To test** = no
 ### B2. Recruitment agencies (search their own sites, not only their LinkedIn posts)
 | Agency | Where | Notes | Status |
 |---|---|---|---|
-| Cpl | `https://www.cpl.com/jobs`, type the keyword in the search box (the `keywords=` link is ignored; the box adds `jobs.q=<word>`) | Own application form, no account. Cpl also posts for Covalen. | Tested |
-| Morgan McKinley | `https://www.morganmckinley.com/ie/jobs` | | To test |
+| Cpl | `https://www.cpl.com/jobs?jobs.q=<word>` (the `keywords=` link is ignored) | Own form, no account: Apply Now opens a frame; open the frame's own address (`cpladmin.my.site.com/perFORM/...`) and fill it there. Asks work authorisation, notice period, CV, adjustments, consent. Cpl also posts for Covalen. | Tested |
+| Morgan McKinley | `https://www.morganmckinley.com/ie/jobs` | Mostly pharma, finance and engineering; the `query=` link and the search box did not filter in testing. Read the Technology list instead. | Tested (hard to filter) |
 | Hays Ireland | `https://www.hays.ie` | | To test |
 | Sigmar Recruitment | `https://www.sigmarrecruitment.com/jobs` | | To test |
 | Harvey Nash Ireland | `https://www.harveynash.ie` | | To test |
@@ -89,6 +89,25 @@ Open the apply page and note the system (shown in the address bar or page footer
   Recruitee, Teamtailor, Personio, BambooHR (often has reCAPTCHA), agency forms such as Cpl.
 - **Account needed (customer signs in, then the AI fills the rest):** Workday (`myworkdayjobs`), Taleo, SuccessFactors,
   CoreHR, iCIMS, IrishJobs, Indeed apply, Oracle Cloud.
+
+### B5. Fast check of many company boards at once
+Most tech employers publish their job list openly. In the browser, open the board's own API address once, then run a
+script on that page that reads many companies and keeps only matching titles in Ireland:
+- Greenhouse: `https://boards-api.greenhouse.io/v1/boards/<company>/jobs`
+- Lever: `https://api.lever.co/v0/postings/<company>?mode=json`
+- Ashby: `https://api.ashbyhq.com/posting-api/job-board/<company>`
+- SmartRecruiters: `https://api.smartrecruiters.com/v1/companies/<company>/postings`
+Filter titles with words such as qa, quality assurance, test, tester, testing, sdet, and locations with Ireland,
+Dublin, Cork, Galway, Limerick, EMEA. A wrong company name just returns nothing. Record in the run report which
+companies were checked and how many jobs each had.
+
+Checked on 22 Dec 2026, no QA/test job in Ireland at the time: Greenhouse (Intercom, Stripe, Kaseya, Tines, Flipdish,
+Squarespace, MongoDB, Qualtrics, Datadog, Toast, Cloudflare, Okta, Elastic, GitLab, Asana, Figma, Dropbox, Airbnb,
+Coinbase, Pinterest, Reddit, Twilio, ZoomInfo, Wise, N26, NearForm, LearnUpon); Lever (Palantir, Sonatype,
+Contentsquare, Zartis); Ashby (Wayflyer, Workhuman, Evervault, Paddle, Pleo, Lunar, PostHog, Synthesia, Multiverse,
+1Password, Snyk, Sentry, Plaid, Notion, Ramp and others). Kaseya hires QA in the US, India and Canada, not Ireland.
+Large employers on Workday (Fiserv, State Street, Workday, BD, Analog Devices, Aptiv, McKesson) need the customer to
+sign in to apply.
 
 ## C. Which jobs to apply for
 
@@ -188,3 +207,4 @@ Then tell the person who asked, in plain words: how many sent, how many waiting 
   Rules added from that run: search every source, not LinkedIn only; score 70+ accepted for truthful CVs; set long text
   directly; sync before self-applied for LinkedIn applications; hand-back list for sign-ins, CAPTCHAs and personal
   questions.
+- 2026-12-22: Added B5 (fast board check) and Cpl form steps; marked Morgan McKinley as hard to filter.
