@@ -434,6 +434,20 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   assert.match(pipeline.document.activeElement.getAttribute('aria-label'), /^Note to the customer for /);
   assert.match(pipeline.document.getElementById('cc-note-hint').textContent, /^The customer sees this\. Enter saves/);
 
+  // The email that is ready to send greets a customer by first name. Somebody saved under their address has no name to greet (B12).
+  const greeting = (id) => {
+    pipeline.rows().find((row) => row.dataset.id === id).querySelector('[data-part="more"]').click();
+    const menu = pipeline.document.getElementById('cc-menu');
+    const link = menu.querySelectorAll('a').map((item) => item.getAttribute('href')).find((href) => href.startsWith('mailto:'));
+    press(menu, 'Escape');
+    return decodeURIComponent(link).split('&body=')[1].split(' about your ')[0];
+  };
+  assert.equal(greeting('cian-offer'), 'Hi Cian, a quick update from the GradHarbour team');
+  insert("INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES ('dan', '', ?, ?)", JSON.stringify({ name: 'dan@example.com' }), at);
+  pipeline.document.getElementById('cc-customer').choose('dan');
+  await pipeline.until(() => pipeline.said() === '2 applications', "another customer's applications");
+  assert.equal(greeting('late-typed'), 'Hi, a quick update from the GradHarbour team');
+
   // While another tab is open, none of this is asked.
   const elsewhere = await command('customers');
   await elsewhere.settle();
