@@ -205,7 +205,7 @@ assert.equal(aliceRow.deliverablesOpen, 1);
 // The Customers dashboard sorts and labels by when each account was made.
 assert.match(aliceRow.joinedAt, /^\d{4}-\d{2}-\d{2}T/);
 assert.ok(aliceRow.behind.some((reason) => reason.startsWith('Below weekly goal (2 of 5)')));
-assert.ok(aliceRow.behind.some((reason) => reason === '1 job waiting for the customer'));
+assert.ok(aliceRow.behind.some((reason) => reason === '1 job waiting for our team to decide'));
 assert.ok(aliceRow.behind.some((reason) => /^Permission ends in 4[456] days \(self-declared\)$/.test(reason)));
 assert.ok(founder.actions.some((action) => action.startsWith('Follow up Data Analyst <script> at Synthetic Co')));
 assert.ok(founder.actions.includes('Finish CV Rewrite for alice@example.com'));

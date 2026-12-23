@@ -9,6 +9,7 @@ sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a comp
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+const asked = []; // every statement sent to the database, so a check can look at its query plan
 class Statement {
   constructor(query, args = []) { this.query = query; this.args = args; }
   bind(...args) {
@@ -16,8 +17,9 @@ class Statement {
     const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
     return new Statement(query, indexed.length ? indexed : args);
   }
-  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  first() { asked.push(this); return sql.prepare(this.query).get(...this.args) || null; }
   all() {
+    asked.push(this);
     const prepared = sql.prepare(this.query);
     if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
     return { success: true, results: [], meta: prepared.run(...this.args) };
@@ -216,3 +218,143 @@ assert.ok(joined.some((item) => item.id === 'update:ops-employer-test' && item.s
 assert.ok(joined.some((item) => item.id === 'mail:a-active-slot:update' && item.category === 'interview-rescheduled'));
 assert.ok(joined.every((item) => !('meeting_json' in item)));
 console.log('Passed operations reporting, combined calendar and employer inbox: permissions, Irish DST, cancellations, rescheduling, counts, empty ranges and cursor paging.');
+
+// QA 23 Dec 2026 (A3, A4, A5, A6, A7, A9, A14, B6, B7, B12, F3, H4, H7, H13): the numbers and lists of Today and Customers.
+{
+  const dayMs = 86400000;
+  const [ago, day] = [(days) => new Date(Date.now() - days * dayMs).toISOString(), (days) => new Date(Date.now() - days * dayMs).toISOString().slice(0, 10)];
+  const account = (id, created, name = null) => {
+    insert('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)', id, id + '@example.com', created);
+    if (name) insert(`INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES (?, '', ?, ?)`, id, JSON.stringify({ name }), created);
+  };
+  const roleRow = (id, candidate, created, decision = 'approved', title = 'Listed Role') => insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
+    VALUES (?, ?, 'Synthetic Co', ?, 'Dublin', 'https://example.com/job', '', ?, ?, ?)`, id, candidate, title, decision, created, decision === 'pending' ? null : created);
+  const application = (id, candidate, { created = at, status = 'submitted', submittedOn = null, followUpOn = null, title } = {}) => {
+    roleRow('m-' + id, candidate, created, 'approved', title);
+    insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, follow_up_on)
+      VALUES (?, ?, ?, '', '', ?, ?, ?, ?)`, id, 'm-' + id, status, created, created, submittedOn, followUpOn);
+  };
+  const get = (path, status) => call(path, { headers: owner }, status);
+  const count = (query, ...args) => Object.values(sql.prepare(query).get(...args))[0];
+
+  // Counts go by the day an application was sent, not the day it was typed in (A7).
+  account('dan', ago(70));
+  const sent = (list) => [list.totals.applicationsToday, list.totals.applicationsWeek, list.totals.applicationsMonth];
+  const danWeek = async () => (await get('/api/staff/progress')).customers.find((row) => row.id === 'dan').appliedThisWeek;
+  const counted = sent(await get('/api/staff/overview'));
+  application('late-typed', 'dan', { submittedOn: day(10) });
+  assert.deepEqual(sent(await get('/api/staff/overview')), [counted[0], counted[1], counted[2] + 1], 'sent 10 days ago, typed in today');
+  assert.equal(await danWeek(), 0, 'not this week on the Customers card either');
+  application('sent-today', 'dan', { submittedOn: day(0) });
+  assert.deepEqual(sent(await get('/api/staff/overview')), [counted[0] + 1, counted[1] + 1, counted[2] + 2]);
+  assert.equal(await danWeek(), 1);
+
+  // A reply is a reply wherever it was recorded; one role counts once and a receipt is not a reply (A5).
+  const replies = async () => (await get('/api/staff/overview')).totals.replies;
+  const before = await replies();
+  const employer = (id, applicationId, category) => insert(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, subject, received_at, added_by, created_at)
+    VALUES (?, ?, 'dan', 'team', ?, 'Synthetic', ?, 'owner@example.com', ?)`, id, applicationId, category, at, at);
+  employer('u-1', 'late-typed', 'received');
+  assert.equal(await replies(), before, '"Application received" is not a reply');
+  employer('u-2', 'late-typed', 'info'); employer('u-3', 'late-typed', 'rejection'); employer('u-4', 'sent-today', 'assessment');
+  assert.equal(await replies(), before + 2, 'two roles with a reply');
+
+  // Over 200 applications: work that is due, interviews and offers stay on the page, and the page can say how many there are (A3, B7, H7).
+  account('cian', ago(80), 'Cian Synthetic');
+  application('cian-due', 'cian', { created: ago(60), submittedOn: day(60), followUpOn: day(1) });
+  application('cian-interview', 'cian', { created: ago(61), submittedOn: day(61), status: 'interview' });
+  application('cian-offer', 'cian', { created: ago(62), submittedOn: day(62), status: 'offer' });
+  application('cian-quiet', 'cian', { created: ago(63), submittedOn: day(63) });
+  account('lena', ago(75));
+  sql.exec('BEGIN');
+  for (let index = 0; index < 220; index++) application('lena-' + index, 'lena', { created: new Date(Date.now() - 3 * dayMs + index * 1000).toISOString(), submittedOn: day(3) });
+  sql.exec('COMMIT');
+  insert(`INSERT INTO funnel_leads (id, name, email, phone, country, visa_type, target_role, blocker, recommended_service, score, consent_version, created_at, updated_at)
+    VALUES ('lead-cian', 'Cian', 'cian@example.com', '+353 1 555 0100', 'IE', 'Stamp 1G', 'Analyst', 'other', 'cv', 50, 'v1', ?, ?)`, ago(80), ago(80));
+  asked.length = 0;
+  const full = await get('/api/staff/overview');
+  const ids = new Set(full.pipeline.map((item) => item.id));
+  assert.equal(full.pipeline.length, 200);
+  assert.deepEqual(['cian-due', 'cian-interview', 'cian-offer', 'cian-quiet'].map((id) => ids.has(id)), [true, true, true, false]);
+  assert.equal(full.pipelineTotal, count('SELECT COUNT(*) FROM applications'));
+  assert.deepEqual(full.pipeline.map((item) => item.updatedAt), full.pipeline.map((item) => item.updatedAt).sort().reverse(), 'newest first, as before');
+  assert.deepEqual([full.pipeline.find((item) => item.id === 'cian-due').name, full.pipeline.find((item) => item.id === 'cian-due').phone], ['Cian Synthetic', '+353 1 555 0100']);
+  // The phone is found through the index on the lead's email, never by reading every lead for every application (H4).
+  const plan = (statement) => sql.prepare('EXPLAIN QUERY PLAN ' + statement.query).all(...statement.args).map((step) => step.detail);
+  const phones = asked.find((statement) => /l\.phone/.test(statement.query) && /FROM applications|JOIN applications/.test(statement.query));
+  assert.ok(plan(phones).some((step) => /SEARCH l USING INDEX funnel_leads_email/.test(step)), plan(phones).join('\n'));
+
+  // One customer's applications, whatever their age: the console asks for them when it filters by customer (H7).
+  const cian = await get('/api/staff/overview?customer=cian');
+  assert.deepEqual(Object.keys(cian).sort(), ['pipeline', 'pipelineTotal']);
+  assert.deepEqual([cian.pipeline.map((item) => item.id), cian.pipelineTotal], [['cian-due', 'cian-interview', 'cian-offer', 'cian-quiet'], 4]);
+  assert.deepEqual(Object.keys(cian.pipeline[0]).sort(), Object.keys(full.pipeline[0]).sort(), 'the same row');
+  const lena = await get('/api/staff/overview?customer=lena');
+  assert.deepEqual([lena.pipeline.length, lena.pipelineTotal, lena.pipeline[0].id], [220, 220, 'lena-219']);
+  assert.deepEqual(await get('/api/staff/overview?customer=team-nobody', 404), { error: 'This customer was not found.' });
+  await call('/api/staff/overview?customer=cian', { headers: bookingStaff }, 403);
+  await call('/api/staff/overview?customer=bob', { headers: bob }, 403);
+
+  // Overdue follow-ups stay on the Customers list until done, oldest first; an offer needs none, as on Today (A14).
+  const actions = async () => (await get('/api/staff/progress')).actions;
+  sql.prepare("UPDATE applications SET follow_up_on = ? WHERE id = 'cian-offer'").run(day(0));
+  sql.prepare("UPDATE applications SET follow_up_on = ? WHERE id = 'cian-interview'").run(day(0));
+  sql.exec("UPDATE matches SET role = 'Role of ' || id WHERE candidate_id = 'cian'");
+  assert.deepEqual((await actions()).filter((line) => line.endsWith('for cian@example.com')), ['Follow up Role of m-cian-due at Synthetic Co for cian@example.com', 'Follow up Role of m-cian-interview at Synthetic Co for cian@example.com']);
+
+  // New leads leave out spam and name every source, as the board the line opens (A9).
+  sql.exec("UPDATE funnel_leads SET status = 'contacted' WHERE id = 'lead-cian'");
+  assert.deepEqual((await actions()).filter((line) => /lead/.test(line)), ['Contact 2 new leads']);
+
+  // Who counts as active is the tile's own rule: a role found in the last 30 days (A14).
+  const today = await get('/api/staff/progress');
+  const row = (id, list = today) => list.customers.find((item) => item.id === id);
+  assert.deepEqual([row('lena').active, row('cian').active], [true, false]);
+  assert.equal(today.customers.filter((item) => item.active).length, full.totals.activeCustomers);
+  assert.equal(today.totalAccounts, count('SELECT COUNT(*) FROM candidates'));
+  assert.equal(row('cian').name, 'Cian Synthetic', 'the name the team typed shows before the customer confirms a profile (B12)');
+
+  // Roles waiting for a decision: not the ones the queue dropped, not those of a customer being deleted (A6, F3).
+  account('mei', ago(20));
+  for (const id of ['mei-1', 'mei-2', 'mei-3']) roleRow(id, 'mei', at, 'pending');
+  const queue = (id, state, note = null) => insert("INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?, 'mei', ?, ?, ?, ?)", id, state, note, at, at);
+  queue('mei-1', 'ready-to-decide'); queue('mei-2', 'closed', 'Dropped: duplicate. Already applied.');
+  const mei = async () => { const found = row('mei', await get('/api/staff/progress')); return [found.pendingReview, found.behind]; };
+  assert.deepEqual(await mei(), [2, ['2 jobs waiting for our team to decide']]);
+  insert("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('mei', ?)", at);
+  assert.deepEqual(await mei(), [0, []]);
+
+  // Every number of a card, next to the same number counted alone; and no query that starts again for every customer (H13).
+  const cv = (id, candidate, kind, score) => insert(`INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_kind)
+    VALUES (?, ?, 'm-cian-due', 'a.pdf', 10, ?, ?, ?)`, id, candidate, at, score, kind);
+  cv('cv-c1', 'cian', 'ats-hound', 80); cv('cv-c2', 'cian', 'ats-hound', 91); cv('cv-c3', 'cian', 'requirements', 60);
+  insert("INSERT INTO service_deliverables (candidate_id, service, status, updated_by, updated_at) VALUES ('cian', 'cv', 'in_progress', 'owner@example.com', ?)", at);
+  asked.length = 0;
+  const card = row('cian', await get('/api/staff/progress'));
+  assert.deepEqual([card.appliedTotal, card.interviews, card.offers, card.lastUpdate, card.pendingReview, card.appliedThisWeek, card.atsAverage, card.matchAverage, card.deliverablesOpen, card.nextSession],
+    [4, 1, 1, ago(60).slice(0, 10) + card.lastUpdate.slice(10), 0, 0, 86, 60, 1, null]);
+  const dan = row('dan', await get('/api/staff/progress'));
+  assert.deepEqual([dan.appliedTotal, dan.interviews, dan.offers, dan.lastUpdate], [2, 0, 0, at]);
+  assert.ok(asked.some((statement) => /FROM candidates c/.test(statement.query)));
+  for (const statement of asked.filter((item) => /FROM candidates c/.test(item.query))) {
+    // The only look-up per row is a waiting role's own line in the Apply queue, by its key.
+    const steps = plan(statement);
+    const again = steps.filter((step, index) => /CORRELATED/.test(steps[index - 1] || ''));
+    assert.ok(again.every((step) => /^SEARCH q USING .*match_id=\?/.test(step)), steps.join('\n'));
+  }
+
+  // Over 200 accounts: paying customers and customers with a role waiting are never the ones left out (A4, B6).
+  account('old-paying', ago(400)); account('old-waiting', ago(401)); account('old-free', ago(402));
+  insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+    VALUES ('svc-old', 'old-paying', 'applications', ?, '2099-12-31', 'owner@example.com', ?, 'owner@example.com', ?)`, day(400), at, at);
+  roleRow('m-old-waiting', 'old-waiting', ago(3), 'pending');
+  sql.exec('BEGIN');
+  for (let index = 0; index < 205; index++) account('free-' + index, at);
+  sql.exec('COMMIT');
+  const crowded = await get('/api/staff/progress');
+  assert.equal(crowded.customers.length, 200);
+  assert.equal(crowded.totalAccounts, count('SELECT COUNT(*) FROM candidates'));
+  assert.deepEqual(['old-paying', 'old-waiting', 'old-free'].map((id) => Boolean(row(id, crowded))), [true, true, false]);
+  assert.equal(crowded.onPlan, 1);
+}
+console.log('Passed Today and Customers with real amounts of data: sent dates, replies from both sources, the pipeline and account limits, one customer\'s applications, waiting roles, overdue follow-ups, leads without spam, names and grouped queries.');
