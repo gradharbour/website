@@ -1,495 +1,147 @@
-import { api, node, button, addLink, byId, tell, run, showList, dateLabel, own, viewing } from './portal-shared.js';
-import { badge, monogram, cvScore, refreshOverview, refreshApplications } from './customer-tracker.js';
-import { bindSearchPreferences } from './customer-preferences.js';
-// Tell the overview that something it counts has changed (a decision, a CV, the profile), so it reloads quietly.
-const changed = () => document.dispatchEvent(new CustomEvent('gh:changed'));
+// The customer's dashboard: who is logged in, the five tabs and the address, Refresh, and the team's look at a customer's page. What each
+// tab shows is in its own file (customer-home, -jobs, -reports, -details, -support); they share the server's answers (customer-kit.js).
+import { addLink, api, byId, node, tell, viewing } from '/portal-shared.js';
+import { bindTips } from '/dash-detail.js';
+import { el, me, read, toast, use } from '/customer-kit.js';
 
-const profileFields = ['name', 'location', 'educationLevel', 'targetRoles', 'skills', 'employmentPreferences'];
-const profileForm = byId('profile-form');
-const cvForm = byId('cv-form');
-const supportForm = byId('support-form');
+// A link such as /dashboard#services keeps its place through the log-in, which itself opens Details: login.js keeps it in this
+// browser tab, and it is put back before anything here reads the address (QA 23 Dec 2026, I7).
+try {
+  const place = sessionStorage.getItem('gh-place');
+  sessionStorage.removeItem('gh-place');
+  if (place && ['', '#profile'].includes(location.hash)) history.replaceState(null, '', location.pathname + location.search + place);
+} catch { /* this browser keeps nothing: Details opens */ }
+
+// ---------- Tabs and the address ----------
+// The address names a tab (#applications) or a part inside one (#cv, #services, #book). What follows a "?" is for the tab itself.
 const views = [...document.querySelectorAll('[data-view]')];
-const navigation = [...document.querySelectorAll('.customer-nav a')];
-const reloadPreferences = bindSearchPreferences();
-let user;
-let hasProfile;
-let hasCv;
-let profileEdits = 0;
-let savedProfileEdits = 0;
-let profileRequest = 0;
-let cvRequest = 0;
-let supportRequest = 0;
-let supportCursor = null;
-let refreshPending = false;
-let registrationComplete = false;
+const tabs = [...document.querySelectorAll('[data-tabs] a')];
 
-function currentSection() {
-  const name = location.hash.split('?')[0];
-  return views.find(({ id }) => '#' + id === name);
-}
-
-function focusShortlistRole() {
-  if (currentSection()?.id !== 'matches') return false;
-  const matchId = new URLSearchParams(location.hash.split('?')[1]).get('role');
-  if (!matchId) return false;
-  const item = byId('shortlist-' + matchId);
-  if (!item) return false;
-  item.focus({ preventScroll: true });
-  item.scrollIntoView({ block: 'center' });
-  return true;
-}
-
-function navigate(focus) {
-  const section = currentSection();
-  if (!section && location.hash === '#main' && focus) return;
-  const view = section || views[0];
+// moved: the customer went somewhere, so the page goes to the top and the focus to the new title. Not so when the page opens.
+function navigate(moved) {
+  const name = location.hash.slice(1).split('?')[0];
+  if (name === 'main' && moved) return; // "Skip to content"
+  const part = name ? byId(name) : null;
+  const view = part?.closest('[data-view]') || views[0];
   for (const candidate of views) candidate.hidden = candidate !== view;
-  for (const link of navigation) {
-    if (link.hash === '#' + view.id) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
+  for (const tab of tabs) {
+    if (tab.hash === '#' + view.id) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
   }
-  if (focus && section && !focusShortlistRole()) {
-    view.querySelector('h1, h2.c-title')?.focus({ preventScroll: true });
-    view.scrollIntoView({ block: 'start' });
+  if (part && part !== view) {
+    if (part.tagName === 'DETAILS') part.open = true;
+    part.scrollIntoView({ block: 'start' });
+    if (moved) (part.querySelector('summary, h2, button') || part).focus({ preventScroll: true });
+  } else if (moved) {
+    scrollTo(0, 0);
+    view.querySelector('.c-title')?.focus({ preventScroll: true });
   }
 }
-window.addEventListener('hashchange', () => navigate(!byId('workspace').hidden));
+addEventListener('hashchange', () => navigate(!byId('workspace').hidden));
 
-function updateOnboarding() {
-  if (!byId('onboarding')) return;
-  byId('onboarding').hidden = hasProfile === undefined || hasCv === undefined || (hasProfile && hasCv);
-  byId('onboarding-profile').hidden = hasProfile;
-  byId('onboarding-cv').hidden = hasCv;
+// ---------- The answers ----------
+let registered = false;
+async function load() {
+  const asks = ['progress', 'details', 'support'].map((name) => read(name, { fresh: true }));
+  // A first visit after a Google log-in: this makes the account.
+  if (!registered && !me.fixed) asks.push(api('/api/account', { method: 'POST' }).then(() => { registered = true; }));
+  const results = await Promise.allSettled(asks);
+  return results.every((result) => result.status === 'fulfilled');
 }
 
-function displayProfile(profile, { loadFields = true, loaded = true } = {}) {
-  const displayName = user.name === user.email ? '' : user.name;
-  if (loadFields) {
-    for (const name of profileFields) {
-      profileForm.elements[name].value = profile?.[name] || (name === 'name' ? displayName : '');
-    }
-  }
-  const firstName = (profile?.name || displayName).split(/\s+/)[0];
-  byId('portal-title').textContent = firstName ? 'Your job search, ' + firstName : 'Your job search';
-  byId('account-name').textContent = profile?.name || displayName || 'Your account';
-  if (loaded) hasProfile = Boolean(profile?.targetRoles);
-  updateOnboarding();
+const refreshers = [byId('c-refresh'), byId('c-refresh-quick')];
+let refreshing = false;
+async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
+  document.body.classList.add('is-refreshing');
+  document.dispatchEvent(new CustomEvent('gh:refresh')); // the reports have an answer of their own
+  toast(await load() ? 'Up to date.' : 'We could not load everything. Please try again.');
+  document.body.classList.remove('is-refreshing');
+  refreshing = false;
 }
+for (const button of refreshers) button.addEventListener('click', refresh);
 
-async function refreshProfile() {
-  const ticket = ++profileRequest;
-  const { profile } = await api('/api/profile');
-  if (ticket === profileRequest) displayProfile(profile, { loadFields: profileEdits === savedProfileEdits });
-}
-
-async function refreshOriginalCv() {
-  const ticket = ++cvRequest;
-  const { cv } = await api('/api/cv');
-  if (ticket === cvRequest) displayCV(cv);
-}
-
-function cvPath(id) {
-  return own('/api/cv/' + encodeURIComponent(id));
-}
-
-function displayCV(cv) {
-  hasCv = Boolean(cv);
-  updateOnboarding();
-  const current = byId('cv-current');
-  current.toggleAttribute('data-empty', !cv);
-  if (!cv) {
-    current.replaceChildren(node('p', 'No CV uploaded yet.', 'c-cv-none'));
-    return;
-  }
-  const icon = node('span', 'PDF', 'c-cv-icon');
-  icon.setAttribute('aria-hidden', 'true');
-  const text = node('div', null, 'c-cv-text');
-  text.append(node('p', cv.filename, 'portal-cv-name'), node('p', 'Uploaded ' + dateLabel(cv.createdAt), 'customer-muted'));
-  current.replaceChildren(icon, text);
-  const actions = node('div', null, 'portal-actions');
-  addLink(actions, 'Download CV', cvPath(cv.id), { buttonStyle: 'secondary' });
-  const remove = button('Remove CV', async () => {
-    if (!window.confirm('Remove this original CV from GradHarbour?')) return;
-    remove.disabled = true;
-    try {
-      await api(cvPath(cv.id), { method: 'DELETE' });
-      cvRequest++;
-      displayCV(null);
-      tell(byId('cv-feedback'), 'Original CV removed.');
-      changed();
-    } catch (error) {
-      tell(byId('cv-feedback'), error.message, true);
-    } finally { remove.disabled = false; }
+// Pull down at the top of the page on a phone.
+function pullToRefresh() {
+  let from = null;
+  let pulled = 0;
+  const hint = el('div', { class: 'c-pull', 'aria-hidden': 'true' });
+  document.body.append(hint);
+  addEventListener('touchstart', (event) => {
+    from = scrollY <= 0 && !event.target.closest('input, textarea, select, .d-sheet') ? event.touches[0].clientY : null;
+    pulled = 0;
+  }, { passive: true });
+  addEventListener('touchmove', (event) => {
+    if (from === null) return;
+    pulled = Math.max(0, event.touches[0].clientY - from);
+    hint.classList.toggle('is-visible', pulled > 20);
+    hint.textContent = pulled > 80 ? 'Release to refresh' : 'Pull to refresh';
+    hint.style.setProperty('--pull', Math.min(pulled, 90) + 'px');
+  }, { passive: true });
+  addEventListener('touchend', async () => {
+    const enough = from !== null && pulled > 80;
+    from = null;
+    if (enough) { hint.textContent = 'Refreshing…'; await refresh(); }
+    hint.classList.remove('is-visible');
   });
-  actions.append(remove);
-  current.append(actions);
 }
 
-async function refreshCVs() {
-  const { versions } = await api('/api/cv-versions');
-  showList(byId('cv-versions'), versions.map((cv) => {
-    const row = node('li', null, 'c-cv-row');
-    const icon = node('span', null, 'c-cv-icon');
-    icon.setAttribute('aria-hidden', 'true');
-    const text = node('div', null, 'c-cv-text');
-    const meta = node('p', cv.filename + ' · ' + dateLabel(cv.createdAt));
-    if (cv.submitted) meta.append(node('span', ' · Used in application', 'c-cv-used'));
-    text.append(node('h3', cv.role + ' · ' + cv.company), meta);
-    // The CV's score against the job advert, and the advert's keywords it still misses (folded).
-    const score = cvScore(cv.atsScore, cv.atsKind);
-    if (score) {
-      const line = node('p', null, 'c-cv-score');
-      line.append(score);
-      text.append(line);
-    }
-    if (cv.atsMissing?.length) {
-      const missing = node('details', null, 'c-cv-missing');
-      missing.append(node('summary', 'Keywords not in this CV (' + cv.atsMissing.length + ')'), node('p', cv.atsMissing.join(', ')));
-      text.append(missing);
-    }
-    row.append(icon, text);
-    addLink(row, 'Download tailored CV', cvPath(cv.id), { buttonStyle: 'secondary' });
-    return row;
-  }), 'Tailored CVs will appear here when the team attaches them to a role.');
+// ---------- Who is logged in ----------
+function showAccount({ name, email, isStaff }) {
+  const known = name && name !== email ? name : '';
+  byId('account-name').textContent = known || 'Your account';
+  byId('account-email').textContent = email;
+  byId('details-email').textContent = email;
+  const parts = (known || email).split(/[\s@._-]+/).filter(Boolean);
+  byId('account-initials').textContent = ((parts[0]?.[0] || '') + (known && parts.length > 1 ? parts.at(-1)[0] : '')).toUpperCase();
+  // In the team's look the way back is Operations, and logging out stays there.
+  byId('signout').hidden = Boolean(viewing);
+  byId('staff-link').hidden = !isStaff && !viewing;
 }
 
-// The number of shortlist roles the person can still stop, shown on the Shortlist tab and its rail icon.
-// Roles the team is still checking have no button for the person, so they are not counted (QA, 17 Dec 2026).
-function shortlistCount(count) {
-  for (const link of document.querySelectorAll('.customer-nav a[href="#matches"]')) {
-    let badge = link.querySelector('.c-nav-count');
-    if (!badge) { badge = node('span', '', 'c-nav-count'); badge.setAttribute('aria-hidden', 'true'); link.append(badge); }
-    badge.textContent = count > 9 ? '9+' : String(count);
-    badge.hidden = !count;
-    if (link.hasAttribute('aria-label')) link.setAttribute('aria-label', 'Job shortlist' + (count ? ', ' + count + ' you can still stop' : ''));
-    else link.title = count ? count + ' you can still stop' : '';
-  }
-}
-// The same rule as the button on each shortlist row: "Stop this application" on a role our team chose and has not applied
-// for yet, and on any other role we are working on that can still be stopped.
-function shortlistActionable(match, stoppableIds) {
-  if (match.applicationRecorded || match.closedAt) return false;
-  return (match.decision === 'approved' && !match.withdrawnAt) || (stoppableIds.has(match.id) && user.canManageAccount !== false);
-}
+// The name the customer gave in Details, once it is there.
+use('details', ({ answers }) => { if (answers.name) showAccount({ ...me.user, name: answers.name }); });
 
-async function refreshMatches() {
-  const { matches, stoppable } = await api('/api/matches');
-  const stoppableIds = new Set(Array.isArray(stoppable) ? stoppable : []);
-  // A job the employer closed before anyone applied needs nothing from the person, so it is never "to review".
-  const pending = matches.filter(({ decision, closedAt }) => decision === 'pending' && !closedAt);
-  byId('review-queue').hidden = !pending.length;
-  const queue = pending.slice(0, 3).map((match) => {
-    const row = node('li');
-    addLink(row, match.role + ' · ' + match.company, '#matches?role=' + encodeURIComponent(match.id));
-    if (match.location) row.append(node('p', match.location));
-    return row;
-  });
-  byId('review-queue-list').replaceChildren(...queue);
-  const remaining = pending.length - queue.length;
-  const more = byId('review-queue-more');
-  more.hidden = remaining === 0;
-  if (remaining) more.textContent = remaining + (remaining === 1 ? ' more role in your shortlist.' : ' more roles in your shortlist.');
-  // Only roles before submission live here: the ones our team is checking, then those being prepared, then roles the employer
-  // closed before we applied (for 14 days, so the person sees why). Submitted roles live in Applications and declined
-  // ones are history, so neither is listed again.
-  const prepared = matches.filter((match) => match.decision === 'approved' && !match.applicationRecorded && !match.withdrawnAt && !match.closedAt);
-  const closed = matches.filter((match) => match.closedAt && !match.applicationRecorded && match.decision !== 'declined'
-    && Date.now() - Date.parse(match.closedAt) < 14 * 86400000);
-  const recorded = matches.filter((match) => match.applicationRecorded).length;
-  const ordered = [...pending, ...prepared, ...closed];
-  shortlistCount(ordered.filter((match) => shortlistActionable(match, stoppableIds)).length);
-  const pointer = byId('match-recorded');
-  if (pointer) {
-    pointer.hidden = !recorded;
-    const link = node('a', 'See them in Applications');
-    link.href = '#applications';
-    pointer.replaceChildren(recorded + (recorded === 1 ? ' role has' : ' roles have') + ' been submitted. ', link);
-  }
-  showList(byId('match-list'), ordered.map((match) => {
-    const item = node('li', null, 'tracker-row va-row va-match');
-    item.id = 'shortlist-' + match.id;
-    item.tabIndex = -1;
-    item.dataset.state = match.applicationRecorded ? 'recorded' : match.closedAt ? 'closed' : match.withdrawnAt ? 'withdrawn' : match.decision;
-    item.append(monogram(match.company));
-    const header = node('div', null, 'tracker-heading');
-    const title = node('div');
-    title.append(node('h3', match.role), node('p', [match.company, match.location].filter(Boolean).join(' · ')));
-    const labels = { approved: 'Being prepared', declined: 'Not chosen', pending: 'Team checking' };
-    header.append(title, match.applicationRecorded ? badge('submitted', 'Applied') : match.closedAt ? badge('closed', 'Closed before we applied') :
-      badge(match.decision, match.withdrawnAt ? 'Stopped by you' : labels[match.decision]));
-    item.append(header);
-    if (match.notes) item.append(node('p', match.notes, 'va-note'));
-    const actions = node('div', null, 'portal-actions va-links');
-    if (match.closedAt && !match.applicationRecorded) {
-      // Nothing to decide: the job closed. The tailored CV stays available to the person.
-      item.append(node('p', 'The employer closed this job before we could apply. Nothing is needed from you.', 'va-meta'));
-      if (match.reviewCvId) addLink(actions, 'Download tailored CV', cvPath(match.reviewCvId), { buttonStyle: 'secondary' });
-      if (actions.childElementCount) item.append(actions);
-      return item;
-    }
-    if (!match.reviewCvId && match.decision === 'pending') item.append(node('p', 'No tailored CV attached yet.', 'va-meta'));
-    const feedback = byId('match-feedback');
-    // Our team decides on every role; the one thing the person can do is stop a role we have not applied for yet. A role our
-    // team chose is withdrawn; any other role we are working on is stopped.
-    async function stop() {
-      for (const control of actions.querySelectorAll('button')) control.disabled = true;
-      try {
-        if (match.decision === 'approved') await api('/api/matches/' + encodeURIComponent(match.id) + '/decision', { method: 'POST', data: { decision: 'withdraw' } });
-        else await api('/api/me/applications/stop', { method: 'POST', data: { matchId: match.id } });
-        const sync = await Promise.allSettled([refreshMatches(), refreshOverview()]);
-        changed();
-        tell(feedback, sync.some(({ status }) => status === 'rejected') ?
-          'Saved. Refresh the dashboard to see the latest information.' : 'Stopped. We will not apply for this role.');
-        feedback.tabIndex = -1;
-        feedback.focus();
-      } catch (error) {
-        tell(feedback, error.message, true);
-        refreshMatches().catch(() => {});
-      } finally {
-        for (const control of actions.querySelectorAll('button')) control.disabled = false;
-      }
-    }
-    if (shortlistActionable(match, stoppableIds)) actions.append(button('Stop this application', stop));
-    // Our team decides every role: the person only sees that it is being reviewed.
-    if (match.decision === 'pending') item.append(node('p', 'Our team is reviewing this role', 'va-meta'));
-    if (match.reviewCvId) addLink(actions, 'Download tailored CV', cvPath(match.reviewCvId), { buttonStyle: 'secondary' });
-    addLink(actions, 'Job advert', match.url, { external: true, buttonStyle: 'secondary' });
-    item.append(actions);
-    return item;
-  }), recorded ? 'No new roles right now. New roles our team finds appear here first.' : 'No roles yet. Add your target roles and skills in Profile so our team can find some.');
-  if (document.activeElement?.id === 'matches-title') focusShortlistRole();
-}
-
-// Applications use the roles saved in "Applications on your behalf", not the ones in About you. When the two
-// differ, the page says so after a save (QA 23 Dec 2026, I12). Without an answer the save message stays as it is.
-async function savedRolesNote(targetRoles) {
-  const { permission } = await api('/api/application-service').catch(() => ({}));
-  if (!permission || permission.mode === 'withdrawn') return '';
-  const plain = (roles) => (roles || '').toLowerCase().split(',').map((role) => role.trim()).filter(Boolean).join();
-  const inUse = plain(permission.profile?.roles);
-  return inUse && inUse !== plain(targetRoles)
-    ? ' Applications still use the roles saved in Applications on your behalf. Update them there too.' : '';
-}
-
-profileForm.addEventListener('input', () => { profileEdits += 1; });
-profileForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  run(profileForm, byId('profile-feedback'), async () => {
-    const edit = profileEdits;
-    const data = Object.fromEntries(new FormData(profileForm));
-    const result = await api('/api/profile', { method: 'PUT', data });
-    profileRequest++;
-    savedProfileEdits = edit;
-    displayProfile(result.profile, { loadFields: profileEdits === edit });
-    const savedText = profileEdits === edit ? 'Profile saved.' : 'Profile saved. Your latest changes are still unsaved.';
-    tell(byId('profile-feedback'), savedText);
-    changed();
-    const note = await savedRolesNote(data.targetRoles);
-    if (note) tell(byId('profile-feedback'), savedText + note);
-  });
-});
-
-cvForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  run(cvForm, byId('cv-feedback'), async () => {
-    const file = byId('cv-upload').files[0];
-    if (!file || !file.name.toLowerCase().endsWith('.pdf')) throw new Error('Choose a PDF file.');
-    if (file.size > 5 * 1024 * 1024) throw new Error('Choose a PDF no larger than 5 MB.');
-    if (hasCv && !window.confirm('Replace your original CV with this PDF?')) return;
-    const result = await api('/api/cv', { method: 'POST', headers: { 'content-type': 'application/pdf', 'x-filename': encodeURIComponent(file.name) }, body: file,
-      timeout: 120000 });
-    cvRequest++;
-    displayCV(result.cv);
-    cvForm.reset();
-    tell(byId('cv-feedback'), 'CV uploaded.');
-    changed();
-  });
-});
-
-function supportRow(message) {
-  const item = node('li', null, 'vs-msgs');
-  const mine = node('div', null, 'vs-msg is-me');
-  mine.append(node('h3', 'Your message · ' + dateLabel(message.createdAt)), node('p', message.message));
-  item.append(mine);
-  if (message.replyCount > 1) {
-    const detail = node('details', null, 'tracker-details vs-msg is-team');
-    const timeline = node('ol', null, 'support-replies');
-    const feedback = node('p', null, 'portal-feedback');
-    feedback.setAttribute('role', 'status');
-    feedback.hidden = true;
-    const more = button('Load more replies', () => loadReplies(true));
-    more.hidden = true;
-    let requested = false;
-    let cursor = null;
-    async function loadReplies(append = false) {
-      more.disabled = true;
-      tell(feedback, 'Loading replies.');
-      try {
-        const path = '/api/support/' + encodeURIComponent(message.id) + '/replies';
-        const { replies, next } = await api(path + (append ? '?after=' + cursor : ''));
-        const rows = replies.map(({ reply, createdAt }) => {
-          const row = node('li');
-          row.append(node('strong', 'GradHarbour · ' + dateLabel(createdAt)), node('p', reply));
-          return row;
-        });
-        if (append) timeline.append(...rows);
-        else timeline.replaceChildren(...rows);
-        cursor = next;
-        more.hidden = next === null;
-        feedback.hidden = true;
-        if (append && rows[0]) {
-          rows[0].tabIndex = -1;
-          rows[0].focus();
-        }
-      } catch (error) {
-        requested = false;
-        tell(feedback, error.message + ' Close and reopen replies to retry.', true);
-      } finally { more.disabled = false; }
-    }
-    detail.addEventListener('toggle', () => {
-      if (!detail.open || requested) return;
-      requested = true;
-      loadReplies();
-    });
-    detail.append(node('summary', 'Read ' + message.replyCount + ' replies'), feedback, timeline, more);
-    item.append(detail);
-  } else if (message.reply) {
-    const reply = node('div', null, 'vs-msg is-team');
-    reply.append(node('h3', 'GradHarbour reply · ' + dateLabel(message.repliedAt)), node('p', message.reply));
-    item.append(reply);
-  } else {
-    item.append(node('p', 'With the GradHarbour team. Awaiting a reply.', 'vs-wait'));
-  }
-  return item;
-}
-
-async function refreshSupport(append = false) {
-  const list = byId('support-history');
-  const more = byId('more-support');
-  const feedback = byId('support-list-feedback');
-  const ticket = ++supportRequest;
-  const query = append && supportCursor ? '?' + new URLSearchParams(supportCursor) : '';
-  more.disabled = true;
-  feedback.hidden = true;
-  try {
-    const { messages, next } = await api('/api/support' + query);
-    if (ticket !== supportRequest) return;
-    const rows = messages.map(supportRow);
-    if (append) list.append(...rows);
-    else showList(list, rows, 'No messages yet.');
-    supportCursor = next;
-    more.hidden = next === null;
-    if (append && rows[0]) {
-      rows[0].tabIndex = -1;
-      rows[0].focus();
-    }
-  } catch (error) {
-    if (ticket !== supportRequest) return;
-    tell(feedback, error.message, true);
-    throw error;
-  } finally { if (ticket === supportRequest) more.disabled = false; }
-}
-
-byId('more-support').addEventListener('click', () => refreshSupport(true).catch(() => {}));
-
-supportForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  run(supportForm, byId('support-feedback'), async () => {
-    const sent = await api('/api/support', { method: 'POST', data: { message: supportForm.elements.message.value } });
-    supportForm.reset();
-    // Say who answers: an automatic answer shows below; anything else went to the team, who reply here.
-    tell(byId('support-feedback'), sent && sent.answered ? 'Answered below.'
-      : sent && sent.refund ? 'Sent to the GradHarbour team. A founder reviews refund requests and replies here within 5 working days.'
-      : 'Sent to the GradHarbour team. We reply here within two working days.');
-    await refreshSupport().catch(() => {});
-  });
-});
-
-const refresh = byId('refresh-dashboard');
-const retryDashboard = byId('retry-dashboard');
-
-async function loadDashboard(announce = false) {
-  if (refreshPending) return;
-  refreshPending = true;
-  refresh.disabled = true;
-  const notice = byId('workspace-notice');
-  notice.hidden = true;
-  const tasks = [
-    ['profile', refreshProfile], ['original CV', refreshOriginalCv], ['search preferences', reloadPreferences],
-    ['overview', refreshOverview], ['applications', refreshApplications], ['shortlist', refreshMatches],
-    ['tailored CVs', refreshCVs], ['support', refreshSupport],
-  ];
-  if (!registrationComplete && user.canManageAccount !== false) tasks.push(['account setup', async () => {
-    await api('/api/account', { method: 'POST' });
-    registrationComplete = true;
-  }]);
-  const results = await Promise.allSettled(tasks.map(([, task]) => Promise.resolve().then(() => task())));
-  const failed = tasks.filter((_, index) => results[index].status === 'rejected').map(([label]) => label);
-  if (failed.length) {
-    tell(byId('workspace-feedback'), 'Could not load ' + failed.join(', ') + '. Retry to update those sections.', true);
-    retryDashboard.hidden = false;
-    notice.hidden = false;
-  } else if (announce) {
-    tell(byId('workspace-feedback'), 'Dashboard refreshed.');
-    retryDashboard.hidden = true;
-    notice.hidden = false;
-  }
-  refreshPending = false;
-  refresh.disabled = false;
-}
-
-refresh.addEventListener('click', () => loadDashboard(true));
-retryDashboard.addEventListener('click', () => loadDashboard(true));
-
-// Says whose dashboard this is and that nothing can be changed, with the way back to this customer in Operations.
-function showViewing() {
-  const name = user.name === user.email ? user.email : user.name;
-  document.title = name + '’s dashboard | GradHarbour';
-  document.body.classList.add('is-viewing');
+// The team's look: whose dashboard this is, that nothing can be changed, and the way back to this customer.
+function showViewing({ name, email }) {
+  const title = (name || email) + '’s dashboard';
   const back = '/staff#customers?customer=' + encodeURIComponent(viewing);
+  document.title = title + ' | GradHarbour';
+  document.body.classList.add('is-viewing');
   byId('staff-link').href = back;
   if (byId('viewing-banner')) return;
-  const banner = node('div', null, 'c-viewing');
-  banner.id = 'viewing-banner';
-  banner.setAttribute('role', 'note');
   const text = node('p');
-  text.append(node('strong', name + '’s dashboard'), node('span', 'This is what they see. Nothing can be changed here.'));
-  banner.append(text);
+  text.append(node('strong', title), node('span', 'This is what they see. Nothing can be changed here.'));
+  const banner = el('div', { class: 'c-viewing', id: 'viewing-banner', role: 'note' }, text);
   addLink(banner, 'Back to Operations', back, { buttonStyle: 'secondary' });
   byId('main').prepend(banner);
 }
 
-async function init() {
+async function start() {
   const loading = byId('loading');
   byId('session-recovery').hidden = true;
   tell(loading, 'Loading your dashboard.');
   try {
-    ({ user } = await api('/api/session'));
-    if (!user) {
-      byId('signin').hidden = false;
-      loading.hidden = true;
-      return;
-    }
-    byId('account-email').textContent = user.email;
-    byId('profile-account-email').textContent = user.email;
-    // The team's look at this customer's dashboard (viewing): the way back is Operations, and signing out stays there.
-    byId('signout').hidden = Boolean(viewing);
-    byId('staff-link').hidden = !user.isStaff && !viewing;
-    if (viewing) showViewing();
-    displayProfile(null, { loaded: false });
-    if (user.canManageAccount === false) {
-      for (const form of [profileForm, cvForm, supportForm, byId('search-preferences-form')]) {
-        for (const control of form.elements) control.disabled = true;
-      }
-    }
-    byId('workspace').hidden = false;
-    navigate(Boolean(currentSection()));
+    const { user } = await api('/api/session');
     loading.hidden = true;
-    loadDashboard();
+    byId('signin').hidden = Boolean(user);
+    if (!user) return;
+    me.user = user;
+    me.fixed = Boolean(viewing) || user.canManageAccount === false;
+    document.body.classList.toggle('is-fixed', me.fixed);
+    showAccount(user);
+    if (viewing) showViewing(user);
+    bindTips();
+    if (matchMedia('(pointer: coarse)').matches) pullToRefresh();
+    byId('workspace').hidden = false;
+    document.body.classList.add('c-in');
+    navigate(false);
+    await load();
   } catch (error) {
     tell(loading, error.message, true);
     byId('session-recovery').hidden = false;
   }
 }
-byId('retry-session').addEventListener('click', init);
-init();
+byId('retry-session').addEventListener('click', start);
+start();

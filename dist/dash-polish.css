@@ -32,26 +32,14 @@
   body.customer-page :is(.d-card, .portal-panel, .c-stat, .c-next-item, .c-range, .c-tabs, .c-icons, .c-news, .d-tip, .d-toast, .d-sheet) { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
-/* Phones: 16px between a view's intro line and its first card (24px on larger screens). */
-@media (max-width: 600px) {
-  body.customer-page :is(#applications, #matches, #cv, #profile, #services, #reports, #support) > .customer-intro { margin-bottom: 16px; }
-}
-
-/* Touch screens of any width: row actions and the history toggle are 44px tall. */
-@media (pointer: coarse) {
-  body.customer-page .va-links .button:is(.secondary, .primary) { min-height: 44px; }
-  body.customer-page #applications .tracker-details summary { min-height: 44px; }
-}
-
 /* Signed out: a quiet link to the example dashboard beside the sign-in button. */
 .customer-signin .c-tour-link { display: inline-flex; align-items: center; gap: 6px; min-height: 48px; margin: 0 0 0 16px; color: var(--ink); font-weight: 650; text-underline-offset: 3px; }
 @media (max-width: 600px) { .customer-signin .c-tour-link { display: flex; margin: 8px 0 0; } }
 
-/* Withdraw permission: a second, inline step instead of a browser pop-up (QA, 17 Dec 2026). */
+/* Stopping or removing something: a second, inline step instead of a browser pop-up (QA, 17 Dec 2026). */
 .c-confirm { margin: 12px 0 0; padding: 14px 16px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 12px; background: var(--surface); }
 .c-confirm[hidden] { display: none; }
 .c-confirm p { margin: 0 0 10px; }
-#session-booked-note[hidden], #access-work[hidden] { display: none; }
 
 /* The team's read-only look at a customer's dashboard (portal.js, showViewing): whose page it is and the way back. The
    buttons that would change something stay where the customer sees them, dimmed; pressing one says why it does nothing. */
@@ -59,4 +47,4 @@
 .c-viewing p { display: grid; flex: 1 1 240px; gap: 2px; min-width: 0; margin: 0; font-size: 14px; line-height: 1.4; }
 .c-viewing strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .c-viewing .button { flex: none; margin: 0; background: var(--g-card); }
-.is-viewing .customer-content form:not(.tracker-filters, #keyword-cv-form) button[type="submit"] { opacity: .45; }
+.is-fixed .customer-content button[type="submit"] { opacity: .45; }

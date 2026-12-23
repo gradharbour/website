@@ -1,0 +1,364 @@
+// Details: the customer's CV, the answers our team needs for application forms, and the settings: applications on or off, which emails to get,
+// the job-search mailbox, and the account's data. Each part of the form is saved on its own (PUT /api/me/details saves what is sent). Saving is
+// all the customer does: our team decides on every role and every CV. The save that completes the details turns applications on.
+import { api, byId, dateLabel, own, run, tell, viewing } from '/portal-shared.js';
+import { chip, el, have, me, plural, problem, read, set, sure, toast, use, weApply } from '/customer-kit.js';
+
+const view = byId('profile');
+const DATELESS = ['citizen', 'eu-eea-uk', 'stamp-4']; // a status without an end date
+const IRISH = ['stamp-4', 'stamp-1g', 'stamp-2', 'critical-skills', 'general-employment'];
+const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'native'];
+const filled = {}; // the answers the page shows as saved
+const answerOf = (item) => item.key.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+
+// ---------- The form ----------
+// One group is one fold with its own form and Save. edits counts what was typed: while something is not saved, a newer answer from the server
+// leaves the group alone.
+const groups = [...view.querySelectorAll('[data-group]')].map((box) => ({ box, name: box.dataset.group, form: box.querySelector('form'), edits: 0, saved: 0 }));
+const typing = (group) => group.edits !== group.saved;
+const fieldsOf = (group) => [...group.form.elements].filter((field) => field.name);
+
+const languageRows = byId('language-rows');
+function addLanguage({ language = '', level = 'B2' } = {}) {
+  if (languageRows.children.length >= 10) return null;
+  const name = el('input', { type: 'text', maxlength: '60', 'aria-label': 'Language', value: language });
+  const select = el('select', { 'aria-label': 'Level' }, LEVELS.map((value) => el('option', { value, text: value === 'native' ? 'Native' : value })));
+  select.value = level;
+  const row = el('div', { class: 'cp-language' }, name, select, el('button', { type: 'button', class: 'button secondary compact', 'aria-label': 'Remove this language', text: 'Remove', onclick: () => {
+    row.remove();
+    languageRows.dispatchEvent(new Event('input', { bubbles: true }));
+    byId('language-add').focus();
+  } }));
+  languageRows.append(row);
+  return name;
+}
+const languages = () => [...languageRows.children].map((row) => ({ language: row.querySelector('input').value.trim(), level: row.querySelector('select').value })).filter((entry) => entry.language);
+byId('language-add').addEventListener('click', () => addLanguage()?.focus());
+
+function fill(group) {
+  for (const field of fieldsOf(group)) {
+    const value = String(filled[field.name] ?? '');
+    // A saved answer that is not in the list any more stays an answer.
+    if (field.tagName === 'SELECT' && value && ![...field.options].some((option) => option.value === value)) field.append(el('option', { value, text: value }));
+    field.value = value;
+  }
+  if (group.form.contains(languageRows)) {
+    languageRows.replaceChildren();
+    for (const entry of filled.languages || []) addLanguage(entry);
+  }
+  if (group.form.elements.visaType) showVisa();
+}
+
+// The end date is asked only for a status that has one, the note only for "Other", which says nothing by itself.
+const visa = view.querySelector('[data-group="Right to work"] form').elements;
+function showVisa() {
+  const type = visa.visaType.value;
+  const dated = Boolean(type) && !DATELESS.includes(type);
+  visa.visaExpiry.parentElement.hidden = !dated;
+  visa.visaExpiry.required = dated;
+  if (!dated) visa.visaExpiry.value = '';
+  const noted = type === 'other' || Boolean(visa.workRight.value);
+  visa.workRight.parentElement.hidden = !noted;
+  visa.workRight.required = type === 'other';
+  byId('visa-source').hidden = !IRISH.includes(type);
+}
+visa.visaType.addEventListener('change', showVisa);
+
+const openItems = (group) => have('details').items.filter((item) => item.group === group.name && item.required && item.status !== 'done');
+const inWords = (field) => {
+  const value = filled[field.name];
+  if (field.tagName === 'SELECT') return field.selectedOptions[0]?.textContent;
+  return field.type === 'date' ? dateLabel(value) : /Pay$/.test(field.name) ? '€' + Number(value).toLocaleString('en-IE') : String(value);
+};
+// What a closed group shows: how much is missing, or its first answers.
+function showGroup(group) {
+  const open = openItems(group);
+  const words = fieldsOf(group).filter((field) => field.type !== 'textarea' && filled[field.name]).map(inWords);
+  group.box.querySelector('.cp-fold-now').replaceChildren(open.length ? chip(plural(open.length, 'answer') + ' needed', 'warn') : words.slice(0, 3).join(' · '));
+  // Under a field: why it is out of date.
+  for (const note of group.form.querySelectorAll('.cp-why')) note.remove();
+  for (const item of have('details').items) if (item.group === group.name && item.status === 'out-of-date') {
+    group.form.elements[answerOf(item)]?.after(el('small', { class: 'cp-why', text: item.why }));
+  }
+}
+
+function openGroup(group) {
+  group.box.open = true;
+  group.box.scrollIntoView({ block: 'start' });
+  fieldsOf(group)[0]?.focus({ preventScroll: true });
+}
+
+for (const group of groups) {
+  const said = group.form.querySelector('.portal-feedback');
+  group.form.addEventListener('input', () => { group.edits += 1; });
+  group.form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    run(group.form, said, async () => {
+      const values = Object.fromEntries(fieldsOf(group).map((field) => [field.name, field.value.trim()]));
+      if (group.form.contains(languageRows)) values.languages = languages();
+      if ('linkedin' in values) values.linkedinWas = filled.linkedin || ''; // so a newer link that our team saved meanwhile is not lost
+      const edits = group.edits;
+      const off = have('details').service.mode === null;
+      const details = await api('/api/me/details', { method: 'PUT', data: { values } });
+      group.saved = edits;
+      set('details', details);
+      read('progress', { fresh: true }).catch(() => {});
+      const next = groups.find((other) => other !== group && openItems(other).length);
+      tell(said, typing(group) ? 'Saved. What you typed since then is not saved yet.' : off && details.service.mode === 'active' ? 'Saved. We have everything we need, so applications are on.' : 'Saved.');
+      if (next) said.append(' ', el('button', { type: 'button', class: 'cp-link', text: 'Next: ' + next.name + ' ›', onclick: () => { group.box.open = false; openGroup(next); } }));
+    });
+  });
+}
+addEventListener('beforeunload', (event) => { if (groups.some(typing)) event.preventDefault(); });
+
+// ---------- The CV ----------
+const cvSaid = byId('cv-said');
+const cvInput = byId('cv-upload');
+const cvPath = (id) => '/api/cv/' + encodeURIComponent(id);
+const removeCv = byId('cv-remove');
+const removeSure = sure(removeCv, { question: 'Remove your CV?', text: 'We need a CV to apply for you.', yes: 'Yes, remove', no: 'Keep it', run: async () => {
+  try {
+    await api(cvPath(have('details').cv.id), { method: 'DELETE' });
+    toast('Your CV is removed.');
+    await read('details', { fresh: true });
+    cvInput.focus();
+  } catch (error) { tell(cvSaid, error.message, true); }
+} });
+byId('cv-actions').after(removeSure);
+
+function showCv({ cv, items }) {
+  byId('cv-now').replaceChildren(...(cv ? [el('span', { class: 'cp-pdf', 'aria-hidden': 'true', text: 'PDF' }),
+    el('div', {}, el('strong', { text: cv.filename }), el('span', { class: 'cp-small', text: 'Uploaded ' + dateLabel(cv.createdAt) }))]
+    : [el('p', { text: 'Upload your CV as a PDF. Our team tailors it for each role.' })]));
+  const why = items.find((item) => item.key === 'cv' && item.status === 'out-of-date')?.why;
+  if (why) byId('cv-now').append(el('p', { class: 'cp-why', text: why }));
+  const download = byId('cv-download');
+  download.hidden = !cv;
+  if (cv) download.href = own(cvPath(cv.id));
+  removeCv.hidden = !cv || me.fixed;
+  if (removeCv.hidden) removeSure.hidden = true;
+  byId('cv-choose').textContent = cv ? 'Replace' : 'Choose a PDF';
+  byId('cv-read').hidden = !cv || viewing;
+}
+
+cvInput.addEventListener('change', async () => {
+  const file = cvInput.files[0];
+  if (!file) return;
+  cvInput.disabled = true;
+  try {
+    if (!file.name.toLowerCase().endsWith('.pdf')) throw new Error('Choose a PDF file.');
+    if (file.size > 5 * 1024 * 1024) throw new Error('Choose a PDF no larger than 5 MB.');
+    tell(cvSaid, 'Uploading…');
+    const off = have('details').service.mode === null;
+    await api('/api/cv', { method: 'POST', headers: { 'content-type': 'application/pdf', 'x-filename': encodeURIComponent(file.name) }, body: file, timeout: 120000 });
+    await read('details', { fresh: true }).catch(() => {});
+    tell(cvSaid, off && have('details').service.mode === 'active' ? 'CV uploaded. We have everything we need, so applications are on.' : 'CV uploaded.');
+  } catch (error) { tell(cvSaid, error.message, true); }
+  cvInput.value = '';
+  cvInput.disabled = me.fixed;
+});
+
+// "Fill in from my CV": the text of the uploaded PDF, read in this browser, into the boxes that are empty. The customer checks and saves it.
+byId('cv-read').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  const group = groups.find(({ form }) => form.contains(button));
+  const said = group.form.querySelector('.portal-feedback');
+  const { facts, skills, experience } = group.form.elements;
+  button.disabled = true;
+  try {
+    const { cv } = have('details');
+    const response = await fetch(own(cvPath(cv.id)), { signal: AbortSignal.timeout(30000), credentials: 'same-origin', cache: 'no-store' });
+    if (!response.ok) throw new Error('Your CV could not be opened. Please try again.');
+    const { text, pages } = await globalThis.HBScore.readFile(new File([await response.blob()], cv.filename, { type: 'application/pdf' }));
+    const words = text.trim();
+    if (!words) throw new Error('This PDF is a picture, so its text cannot be read. Type or paste your details instead.');
+    if (pages > 8 || words.length > 12000) throw new Error('This CV is too long to read here. Paste the parts that matter instead.');
+    const lines = words.split('\n').map((line) => line.trim());
+    const under = (heading, most) => { const line = lines[lines.findIndex((entry) => heading.test(entry)) + 1] || ''; return lines.some((entry) => heading.test(entry)) && line.includes(' ') && line.length <= most ? line : ''; };
+    if (facts.value.trim() && facts.value.trim() !== words) {
+      // Older text is there already: the customer decides.
+      tell(said, 'The box “CV text” has an older text. ');
+      said.append(el('button', { type: 'button', class: 'cp-link', text: 'Use the text of my new CV', onclick: () => {
+        facts.value = words;
+        group.edits += 1;
+        tell(said, 'The new text is in the box. Check it, then save.');
+        facts.focus();
+      } }));
+    } else {
+      facts.value = words;
+      skills.value ||= under(/^(?:technical |key )?skills:?$/i, 1500);
+      experience.value ||= under(/^(?:professional )?(?:summary|profile):?$/i, 500);
+      const contact = groups.find(({ name }) => name === 'Contact');
+      if (!contact.form.elements.name.value && /^[\p{L} .'-]{3,70}$/u.test(lines[0])) { contact.form.elements.name.value = lines[0]; contact.edits += 1; }
+      group.edits += 1;
+      tell(said, 'Filled in from your CV. Check it, remove what employers should not see, then save.');
+    }
+  } catch (error) { tell(said, error.message, true); }
+  button.disabled = false;
+});
+
+// ---------- Applications on or off ----------
+const modeSaid = byId('mode-said');
+const pause = byId('mode-pause');
+const stop = byId('mode-stop');
+const start = byId('mode-start');
+async function setMode(mode, words) {
+  try {
+    await api('/api/application-service', { method: 'PUT', data: { mode, revision: have('details').service.revision, ...(mode === 'active' ? { resume: true } : {}) } });
+    toast(words);
+  } catch (error) { tell(modeSaid, error.message, true); }
+  await read('details', { fresh: true }).catch(() => {});
+  [start, pause, stop].find((button) => !button.hidden)?.focus();
+}
+for (const [button, mode, words] of [[pause, 'paused', 'Applications are paused.'], [start, 'active', 'Applications are on again.']]) {
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    modeSaid.hidden = true;
+    await setMode(mode, words);
+    button.disabled = false;
+  });
+}
+const stopSure = sure(stop, { question: 'Stop all applications?', text: 'We stop applying for you. You can start again here at any time.', yes: 'Yes, stop', no: 'Keep going', run: () => setMode('withdrawn', 'Applications are stopped.') });
+byId('mode-actions').after(stopSure);
+
+function showMode({ service, deletion, cv }) {
+  const services = have('progress')?.services;
+  const support = services?.filter((item) => item.service === 'application-support') || [];
+  const running = !services || support.some((item) => item.state === 'active');
+  const ended = support.find((item) => item.state !== 'active');
+  const { mode } = service;
+  const [label, tone, text] = deletion ? ['Stopped', 'muted', 'You asked us to delete your account data, so we stopped applying.']
+    : !running ? ['Not running', 'muted', ended ? 'Your Application Support ended on ' + dateLabel(ended.endedOn) + '.' : 'You have no active Application Support.']
+      : mode === 'active' ? ['On', 'good', 'Our team finds roles, prepares your documents and applies for you.']
+        : mode === 'paused' ? ['Paused', 'warn', 'Nothing is sent until you start again.']
+          : mode === 'withdrawn' ? ['Stopped', 'muted', 'We do not apply for you until you start again.']
+            : ['Not on yet', 'warn', 'They start by themselves when your CV and details are complete.'];
+  byId('mode-now').replaceChildren(chip(label, tone));
+  const words = byId('mode-words');
+  words.textContent = text + (service.setBy && !deletion && running ? ' Set by our team on ' + dateLabel(service.setBy.at) + '.' : '');
+  if (!running && !deletion) words.append(' ', el('a', { href: '#support', text: 'Ask us about it' }));
+  const changes = running && !deletion && !me.fixed;
+  pause.hidden = !changes || mode !== 'active';
+  stop.hidden = !changes || !['active', 'paused'].includes(mode);
+  start.hidden = !changes || !['paused', 'withdrawn'].includes(mode) || !cv;
+  if (stop.hidden) stopSure.hidden = true;
+}
+
+// ---------- Emails, mailbox, data ----------
+const mail = byId('mail-choice');
+mail.addEventListener('change', async () => {
+  mail.disabled = true;
+  try {
+    set('details', await api('/api/me/details', { method: 'PUT', data: { values: { mail: mail.value } } }));
+    toast('Saved.');
+  } catch (error) {
+    mail.value = filled.mail || 'each';
+    tell(modeSaid, error.message, true);
+  }
+  mail.disabled = me.fixed;
+  mail.focus();
+});
+
+const boxSaid = byId('mailbox-said');
+const connect = byId('mailbox-connect');
+const disconnect = byId('mailbox-disconnect');
+function showMailbox({ mailbox, items }) {
+  byId('mailbox').hidden = !mailbox.available && !mailbox.connected;
+  byId('mailbox-now').textContent = mailbox.connected ? 'Connected: ' + mailbox.address : 'Not connected.';
+  connect.hidden = !mailbox.available || mailbox.connected || me.fixed;
+  disconnect.hidden = !mailbox.connected || me.fixed;
+  // Two ticks that only the customer can give, when our team asks for them.
+  byId('mailbox-ticks').replaceChildren(...items.filter((item) => ['indeed-job-email', 'linkedin-forwarded'].includes(item.key)).map((item) => {
+    const box = el('input', { type: 'checkbox', disabled: me.fixed });
+    box.checked = item.status === 'done';
+    box.addEventListener('change', async () => {
+      box.disabled = true;
+      try { set('details', await api('/api/me/details/tick', { method: 'POST', data: { item: item.key, done: box.checked } })); } catch (error) {
+        box.checked = !box.checked;
+        box.disabled = false;
+        tell(boxSaid, error.message, true);
+      }
+    });
+    return el('label', { class: 'cp-tick' }, box, item.label);
+  }));
+}
+connect.addEventListener('click', async () => {
+  connect.disabled = true;
+  try {
+    const { url } = await api('/api/application-service/mailbox/connect', { method: 'POST' });
+    if (new URL(url).origin !== 'https://accounts.google.com') throw new Error('Google is not available right now. Please try again later.');
+    location.assign(url);
+  } catch (error) {
+    tell(boxSaid, error.message, true);
+    connect.disabled = false;
+  }
+});
+disconnect.addEventListener('click', async () => {
+  disconnect.disabled = true;
+  try {
+    const { providerRevoked } = await api('/api/application-service/mailbox/disconnect', { method: 'POST' });
+    await read('details', { fresh: true });
+    tell(boxSaid, providerRevoked ? 'Disconnected. Our access is removed at Google too.' : 'Disconnected. You can also remove our access in your Google account.');
+  } catch (error) { tell(boxSaid, error.message, true); }
+  disconnect.disabled = false;
+});
+// Back from Google: /dashboard?mailbox=connected#profile. The address loses the note, so a reload does not say it again.
+const address = new URL(location.href);
+const came = address.searchParams.get('mailbox');
+if (came) {
+  address.searchParams.delete('mailbox');
+  history.replaceState(null, '', address);
+  tell(boxSaid, came === 'connected' ? 'Your job-search mailbox is connected.' : 'The mailbox is not connected. Please try again with a separate address.', came !== 'connected');
+  byId('mailbox').open = true;
+}
+
+const deletion = byId('delete-account');
+deletion.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const said = byId('delete-said');
+  if (!byId('delete-sure').checked) { tell(said, 'Tick the box first.', true); return; }
+  run(deletion, said, async () => {
+    await api('/api/application-service/deletion', { method: 'POST', data: { confirm: true } });
+    await read('details', { fresh: true });
+    tell(said, 'We have your request. Applications are stopped.');
+  });
+});
+
+// ---------- Painting ----------
+// How much is still missing, here and on the tab, and whether applications are on. Both depend on the services too.
+function showState() {
+  const details = have('details');
+  if (!details) return;
+  const open = !details.deletion && weApply() ? details.open : 0;
+  byId('details-state').textContent = details.deletion ? 'You asked us to delete your account data.'
+    : open ? plural(open, 'thing') + ' still needed before we can apply for you.' : 'We have what we need. Update anything that changes.';
+  for (const count of document.querySelectorAll('[data-details-count]')) {
+    count.hidden = !open;
+    count.textContent = String(open);
+  }
+  showMode(details);
+}
+let first = true;
+use('details', (details) => {
+  for (const key of Object.keys(filled)) delete filled[key];
+  Object.assign(filled, details.answers);
+  if (details.visaMax) visa.visaExpiry.max = details.visaMax;
+  for (const group of groups) {
+    if (!typing(group)) fill(group);
+    showGroup(group);
+  }
+  byId('details-problem').replaceChildren();
+  byId('details-parts').hidden = false;
+  showCv(details);
+  showState();
+  mail.value = filled.mail || 'each';
+  showMailbox(details);
+  deletion.hidden = details.deletion || Boolean(viewing);
+  byId('data-export').hidden = Boolean(viewing);
+  byId('delete-asked').hidden = !details.deletion;
+  if (me.fixed) for (const control of view.querySelectorAll('input, select, textarea, button:not(.cp-link)')) control.disabled = true;
+  // A new customer starts with the first part that is not finished.
+  if (first && !details.complete && !me.fixed && details.cv) groups.find((group) => openItems(group).length)?.box.setAttribute('open', '');
+  first = false;
+}, (error) => byId('details-problem').replaceChildren(problem('details', error)));
+use('progress', showState);

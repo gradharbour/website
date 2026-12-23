@@ -19,17 +19,17 @@ const answers = ({ replies, interviews, offers }) => [[replies, 'reply', 'replie
   .filter(([number]) => number).map(([number, ...words]) => count(number, ...words)).join(' · ');
 
 function nowCard(title, { href, counts }) {
-  const card = node('a', null, 'vs-now');
+  const card = node('a', null, 'd-card cp-now-card');
   card.href = own(href);
-  card.append(node('span', title, 'vs-now-title'), ' ', node('strong', String(counts.submitted)), ' ',
+  card.append(node('span', title, 'cp-now-title'), ' ', node('strong', String(counts.submitted)), ' ',
     node('span', counts.submitted === 1 ? 'application sent' : 'applications sent'), ' ', node('span', answers(counts) || 'No answers yet'));
   return card;
 }
 
 function reportRow({ kind, label, href, counts, state, at }) {
-  const link = node('a', null, 'vs-report');
+  const link = node('a', null, 'cp-row');
   link.href = own(href);
-  const words = node('span', null, 'vs-report-words');
+  const words = node('span', null, 'cp-row-main');
   words.append(node('strong', label), ' ', node('span', [KIND[kind], counts.submitted ? counts.submitted + ' sent' : 'nothing sent', answers(counts)].filter(Boolean).join(' · ')));
   link.append(words);
   // A report whose email did not go is simply here: that is our problem, and Operations shows it to the team.
@@ -38,7 +38,7 @@ function reportRow({ kind, label, href, counts, state, at }) {
     chip.dataset.tone = state === 'emailed' ? 'good' : 'info';
     link.append(' ', chip);
   }
-  const arrow = node('span', '›', 'vs-report-go');
+  const arrow = node('span', '›', 'cp-go');
   arrow.setAttribute('aria-hidden', 'true');
   link.append(arrow);
   const row = node('li');
@@ -88,8 +88,6 @@ const check = () => { if (!view.hidden && !loaded) load(); };
 if (view) {
   new MutationObserver(check).observe(view, { attributes: true, attributeFilter: ['hidden'] });
   check();
-  // "Refresh" and a change elsewhere on the page load the tab again, now or when it opens next.
-  const again = () => { loaded = false; check(); };
-  byId('refresh-dashboard')?.addEventListener('click', again);
-  document.addEventListener('gh:changed', again);
+  // "Refresh" loads the tab again, now or when it opens next.
+  document.addEventListener('gh:refresh', () => { loaded = false; check(); });
 }

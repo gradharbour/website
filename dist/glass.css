@@ -236,9 +236,8 @@ html body.customer-page.dash.staff-page .s-tabs.has-ink > a[aria-current] { back
 html body.customer-page.dash.staff-page .s-tabs a[aria-current] svg { color: #fff; }
 html body.customer-page.dash.staff-page .s-side .s-tabs > a[aria-current] .s-count { background: rgb(255 255 255 / .25); color: #fff; }
 
-/* ---------- Picked day and time (Services booking) ---------- */
-:root[data-theme] body.customer-page.dash #services :is(#session-days, #session-times) button[aria-pressed="true"],
-:root:not([data-theme]) body.customer-page.dash #services :is(#session-days, #session-times) button[aria-pressed="true"] { background: var(--g-accent); color: #fff; box-shadow: none; }
+/* ---------- Picked day and time (Support, Book a 1-on-1) ---------- */
+html body.customer-page.dash :is(#session-days, #session-times) button[aria-pressed="true"] { background: var(--g-accent); color: #fff; box-shadow: none; }
 
 /* ---------- Charts and workflow marks ---------- */
 html body.customer-page.dash.staff-page .wf-now-flag text { fill: #fff; }

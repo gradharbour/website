@@ -22,6 +22,10 @@ const CUSTOMER_ROLES = `AND (a.id IS NOT NULL OR d.state = 'emailed' OR m.withdr
         AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id AND q.state = 'closed'))))
       OR (m.closed_at >= ?2 AND (m.decision = 'approved' OR (m.decision = 'pending' AND m.review_cv_id IS NOT NULL))))`;
 
+// The work of the team on a customer's CV, LinkedIn profile, letter and interview, and the services that include it. The customer sees what is
+// begun and what one of their services includes. The letters of Application Support go out with each role, so they are no work of their own.
+const CUSTOMER_WORK = { cv: ['cv-rewrite', 'career-launch'], linkedin: ['linkedin', 'career-launch'], 'cover-letter': ['career-launch'], interview: ['interview-prep', 'career-launch'] };
+
 async function customerHome(db, candidateId) {
   const reads = gatherReads(db);
   const [applications, deliverables, sessions, permission, services, wishes] = await Promise.all([
@@ -31,7 +35,9 @@ async function customerHome(db, candidateId) {
   ]);
   // week: this week as the reports count it (customerWeek), Monday 00:00 Irish time to the next Monday.
   const { start, end } = customerWeek(todayInDublin());
-  return { applications, deliverables: deliverables.map(({ detail, ...item }) => item), sessions, services,
+  const included = new Set(services.filter((item) => item.state === 'active').map((item) => item.service));
+  const work = deliverables.filter((item) => item.status !== 'not_started' || CUSTOMER_WORK[item.service]?.some((service) => included.has(service)));
+  return { applications, deliverables: work.map(({ detail, ...item }) => item), sessions, services,
     permission: { end: permission.end, daysLeft: permission.daysLeft }, goal: wishes?.goal ?? null, week: { start, end } };
 }
 

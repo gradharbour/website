@@ -128,6 +128,8 @@ calls = 0;
 const home = await call('/api/progress', { headers: person('home') });
 assert.ok(calls <= 14, 'the page is read in a few database calls: ' + calls);
 assert.deepEqual(Object.keys(home).sort(), ['applications', 'deliverables', 'goal', 'permission', 'services', 'sessions', 'week']);
+// The work on a CV or LinkedIn profile shows when it is begun or when a service of now includes it. Not four lines "Not started" for everybody.
+assert.deepEqual(home.deliverables.map((item) => item.service), ['linkedin'], 'Application Support alone includes no separate CV, letter or interview work');
 const roles = new Map(home.applications.map((item) => [item.id, item]));
 assert.deepEqual([...roles.keys()].sort(), ['r-approved', 'r-closed', 'r-emailed', 'r-engine', 'r-interview', 'r-ready', 'r-rejected', 'r-self', 'r-stopped']);
 for (const id of hidden) assert.ok(!roles.has(id), id + ' stays with the team');

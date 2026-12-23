@@ -2,7 +2,7 @@
 <html lang="en-IE">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <style>@media (prefers-reduced-motion: no-preference) and (scripting: enabled) { @view-transition { navigation: auto; } }</style>
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
@@ -12,49 +12,39 @@
   <script src="/theme.js"></script>
   <link rel="stylesheet" href="/hirebridge.css">
   <link rel="stylesheet" href="/portal.css">
-  <link rel="stylesheet" href="/customer-dashboard.css">
-  <link rel="stylesheet" href="/funnel.css">
   <link rel="stylesheet" href="/dash.css">
   <link rel="stylesheet" href="/customer-v2.css">
   <link rel="stylesheet" href="/dash-premium.css">
-  <link rel="stylesheet" href="/dash-v-apps.css">
-  <link rel="stylesheet" href="/dash-v-cv.css">
-  <link rel="stylesheet" href="/dash-v-svc.css">
   <link rel="stylesheet" href="/dash-polish.css">
+  <link rel="stylesheet" href="/customer-page.css">
+  <link rel="stylesheet" href="/harbour.css">
+  <link rel="stylesheet" href="/glass.css">
   <script defer src="/account-menu.js"></script>
   <script defer src="/cv-score.js"></script>
   <script type="module" src="/portal.js"></script>
-  <script type="module" src="/application-service.js"></script>
-  <script type="module" src="/customer-cv-keywords.js"></script>
-<script type="module" src="/customer-services.js"></script>
-<script type="module" src="/customer-reports.js"></script>
-<script type="module" src="/customer-linkedin.js"></script>
-<script type="module" src="/customer-home.js"></script>
-<script type="module" src="/dash-premium.js"></script>
-<script type="module" src="/compact.js"></script>
-  <link rel="stylesheet" href="/harbour.css">
-  <link rel="stylesheet" href="/glass.css">
-<script type="module" src="/workspace-nav.js"></script>
+  <script type="module" src="/customer-home.js"></script>
+  <script type="module" src="/customer-jobs.js"></script>
+  <script type="module" src="/customer-reports.js"></script>
+  <script type="module" src="/customer-details.js"></script>
+  <script type="module" src="/customer-support.js"></script>
+  <script type="module" src="/dash-premium.js"></script>
+  <script type="module" src="/compact.js"></script>
 </head>
 <body class="portal-page customer-page dash" data-session-guard>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar c-top"><div class="shell nav-row c-top-row">
   <a class="wordmark" href="/" aria-label="GradHarbour home"><img src="/logo-76.png" width="36" height="36" alt="">GradHarbour</a>
-  <nav class="customer-nav c-tabs" aria-label="Dashboard">
+  <nav class="c-tabs" aria-label="Dashboard" data-tabs>
     <a href="#overview" aria-current="page">Overview</a>
-    <a href="#applications">Applications</a>
-    <a href="#matches">Shortlist</a>
-    <a href="#cv">CVs</a>
+    <a href="#applications">Jobs</a>
     <a href="#reports">Reports</a>
-    <a href="#profile">Profile</a>
-    <a href="#services">Services</a>
+    <a href="#profile">Details<span class="c-nav-count" data-details-count hidden></span></a>
     <a href="#support">Support</a>
   </nav>
   <div class="nav-actions c-top-actions">
     <div class="c-icons" role="group" aria-label="Quick actions">
       <button type="button" class="c-icon-btn" data-theme-toggle data-tip="Light or dark"><span class="theme-icon" aria-hidden="true"></span><span class="theme-label c-sr">Dark</span></button>
       <button type="button" class="c-icon-btn" id="c-refresh-quick" aria-label="Refresh" data-tip="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
-      <a class="c-icon-btn" href="/contact" aria-label="Help" data-tip="Help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.5a2.4 2.4 0 1 1 3.3 2.2c-.6.3-1 .8-1 1.5v.3M12 16.5h.01"/></svg></a>
     </div>
     <div class="c-account">
       <button type="button" class="customer-account c-user" id="account-button" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">
@@ -65,18 +55,24 @@
       </button>
       <div class="c-menu" id="account-menu" role="menu" aria-labelledby="account-button" hidden>
         <div class="c-menu-head" aria-hidden="true"><strong data-menu-name></strong><span data-menu-email></span></div>
-        <a role="menuitem" href="#profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>Preferences</a>
+        <a role="menuitem" href="#profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>Your details</a>
         <button role="menuitem" type="button" data-theme-toggle><span class="theme-icon" aria-hidden="true"></span><span><span class="theme-label">Dark</span> mode</span></button>
         <button role="menuitem" type="button" id="c-refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Refresh</button>
         <a role="menuitem" id="staff-link" href="/staff" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Operations</a>
         <a role="menuitem" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/></svg>Back to website</a>
-        <a role="menuitem" href="/contact"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M9.7 9.5a2.4 2.4 0 1 1 3.3 2.2c-.6.3-1 .8-1 1.5v.3M12 16.5h.01"/></svg>Help</a>
         <hr role="separator">
         <form id="signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button role="menuitem" class="c-menu-signout" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg>Log out</button></form>
       </div>
     </div>
   </div>
 </div></header>
+<nav class="cp-bar" aria-label="Dashboard" data-tabs>
+  <a href="#overview" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg><span>Overview</span></a>
+  <a href="#applications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg><span>Jobs</span></a>
+  <a href="#reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg><span>Reports</span></a>
+  <a href="#profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><span>Details</span><span class="c-nav-count" data-details-count hidden></span></a>
+  <a href="#support"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Support</span></a>
+</nav>
 <main class="shell customer-main" id="main" tabindex="-1">
   <h1 class="c-sr">My dashboard</h1>
   <p class="portal-feedback" id="loading" role="status" hidden></p>
@@ -98,380 +94,214 @@
     <a class="c-tour-link" href="/dashboard-tour">See an example dashboard <span aria-hidden="true">&#8594;</span></a>
     <p class="portal-fine"><a href="/privacy">Privacy</a></p>
   </section>
-  <div class="customer-layout" id="workspace" hidden>
-    <aside class="customer-sidebar c-rail-wrap">
-      <nav class="customer-nav c-rail" aria-label="Section shortcuts">
-        <a href="#overview" aria-label="Overview" data-tip="Overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg></a>
-        <a href="#applications" aria-label="Applications" data-tip="Applications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg></a>
-        <a href="#matches" aria-label="Job shortlist" data-tip="Job shortlist"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-4-5 4z"/></svg></a>
-        <a href="#cv" aria-label="My CVs" data-tip="My CVs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg></a>
-        <a href="#reports" aria-label="Reports" data-tip="Reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg></a>
-        <a href="#profile" aria-label="Profile" data-tip="Profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></a>
-        <a href="#services" aria-label="My services" data-tip="My services"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></a>
-        <a href="#support" aria-label="Support" data-tip="Support"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></a>
-      </nav>
-    </aside>
-    <div class="customer-content">
-      <div id="workspace-notice" hidden>
-        <p class="portal-feedback" id="workspace-feedback" role="status"></p>
-        <button class="button secondary" type="button" id="retry-dashboard" hidden>Retry dashboard</button>
+  <div class="customer-content" id="workspace" hidden>
+    <section id="overview" data-view aria-labelledby="home-title">
+      <div class="c-home is-loading" id="customer-home">
+        <header class="d-head c-greet">
+          <div class="c-greet-text"><h2 class="c-title" id="home-title" tabindex="-1">Overview</h2><p class="c-greet-sub" id="home-sub">Loading…</p></div>
+          <div class="c-range" id="home-range" role="group" aria-label="Show numbers for"></div>
+        </header>
+        <div id="home-problem"></div>
+        <section class="c-stats" aria-label="Your numbers"><div class="c-stats-grid" id="home-stats" aria-live="polite"><div class="c-stat"><span class="d-skel"></span><span class="d-skel is-big"></span></div><div class="c-stat"><span class="d-skel"></span><span class="d-skel is-big"></span></div><div class="c-stat"><span class="d-skel"></span><span class="d-skel is-big"></span></div><div class="c-stat"><span class="d-skel"></span><span class="d-skel is-big"></span></div></div></section>
+        <div class="c-row">
+          <div id="home-next"><section class="d-card c-next"><span class="d-skel is-block"></span></section></div>
+          <section class="d-card c-act" id="home-chart" aria-labelledby="act-title">
+            <div class="d-card-head"><h2 id="act-title">Sent each day</h2><span class="d-sub" id="act-dates"></span></div>
+            <div class="c-act-body" id="act-body"><span class="d-skel is-block"></span></div>
+            <div class="c-act-goal" id="act-goal"></div>
+          </section>
+        </div>
+        <details class="d-card cp-fold cp-alone" id="services">
+          <summary><h2>Your services</h2><span class="cp-fold-now" id="services-now"></span></summary>
+          <div id="services-body"></div>
+        </details>
       </div>
-      <section id="overview" data-view aria-labelledby="portal-home-title">
-        <div class="c-home" id="customer-home"></div>
-        <div class="customer-legacy" hidden>
-        <div class="customer-hero">
-          <h2 class="c-title" id="portal-title" tabindex="-1">Your job search</h2>
-          <p>Track applications and see what needs your attention.</p>
-          <div class="portal-actions"><a class="button primary" href="#applications">View applications</a><button type="button" class="button secondary" id="refresh-dashboard">Refresh dashboard</button></div>
+    </section>
+    <section id="applications" data-view hidden aria-labelledby="applications-title">
+      <header class="cp-head">
+        <h2 class="c-title" id="applications-title" tabindex="-1">Jobs</h2>
+        <div class="c-range" id="matches" role="group" aria-label="Show">
+          <button type="button" class="c-range-btn" data-kind="applied" aria-pressed="true">Applied <span></span></button>
+          <button type="button" class="c-range-btn" data-kind="preparing" aria-pressed="false">In preparation <span></span></button>
         </div>
-        </div>
-        <div class="customer-legacy" hidden>
-        <section class="portal-panel" id="review-queue" hidden aria-labelledby="review-queue-title">
-          <div class="customer-panel-title"><h2 id="review-queue-title">New roles found</h2><a href="#matches">Open shortlist</a></div>
-          <ul id="review-queue-list" class="portal-list"></ul>
-          <p id="review-queue-more" hidden></p>
-        </section>
-        <dl class="portal-metrics customer-metrics" aria-label="Application totals">
-          <div><dt>Total applications</dt><dd id="metric-applications">–</dd></div>
-          <div><dt>Applied in 14 days</dt><dd id="metric-recent">–</dd></div>
-          <div><dt>At interview stage</dt><dd id="metric-interviews">–</dd></div>
-          <div><dt>At offer stage</dt><dd id="metric-offers">–</dd></div>
-          <div><dt><a href="#matches">New roles found</a></dt><dd id="metric-matches">–</dd></div>
-        </dl>
-        <section class="portal-panel" aria-labelledby="trend-title">
-          <div class="customer-panel-title"><h2 id="trend-title">Application activity</h2><p>Last 14 days</p></div>
-          <div id="trend"></div>
-          <p id="weekly-goal-progress" class="customer-muted" hidden></p>
-        </section>
-        <section class="portal-panel" aria-labelledby="breakdown-title">
-          <div class="customer-panel-title"><h2 id="breakdown-title">Where things stand</h2><a href="#applications">View tracker</a></div>
-          <div class="customer-two">
-            <div class="customer-breakdown"><h3>Application stages</h3><div id="stage-chart"></div></div>
-            <div class="customer-breakdown"><h3>Companies applied to most</h3><ol id="company-list" class="portal-list"></ol></div>
-          </div>
-        </section>
-        <section class="portal-panel" aria-labelledby="followups-title">
-          <div class="customer-panel-title"><h2 id="followups-title">Follow-ups</h2></div>
-          <ul id="followups" class="portal-list"></ul>
-        </section>
-        </div>
-      </section>
-      <section id="applications" data-view hidden aria-labelledby="applications-title">
-        <h2 class="c-title" id="applications-title" tabindex="-1">Applications</h2>
-        <p class="customer-intro">Every confirmed submission, its stage and the CV used.</p>
-        <div class="portal-panel">
-          <form id="tracker-filters" class="portal-form tracker-filters" role="search" aria-label="Filter applications">
-            <label>Search applications<input name="q" type="search" maxlength="160" enterkeyhint="search"></label>
-            <label>Stage<select name="status"><option value="">All stages</option><option value="submitted">Submitted</option><option value="interview">Interview</option><option value="offer">Offer</option><option value="rejected">Unsuccessful</option><option value="withdrawn">Withdrawn</option></select></label>
-            <button type="submit" class="button secondary">Search</button>
-          </form>
-          <p id="tracker-feedback" class="portal-feedback" role="status" hidden></p>
-          <ul id="application-list" class="portal-list" data-compact="8" data-compact-pager="more-applications"></ul>
-          <button type="button" class="button secondary customer-more" id="more-applications" hidden>Load older applications</button>
-        </div>
-      </section>
-      <section id="matches" data-view hidden aria-labelledby="matches-title">
-        <h2 class="c-title" id="matches-title" tabindex="-1">Job shortlist</h2>
-        <p class="customer-intro">Our team reviews each role and applies for you. You can follow every step here.</p>
-        <div class="portal-panel">
-          <p id="match-feedback" class="portal-feedback" role="status" hidden></p>
-          <ul id="match-list" class="portal-list" data-compact="6"></ul>
-          <p id="match-recorded" class="c-pointer" hidden></p>
-        </div>
-      </section>
-      <section id="cv" data-view hidden aria-labelledby="cv-title">
-        <h2 class="c-title" id="cv-title" tabindex="-1">My CVs</h2>
-        <p class="customer-intro">Your original CV and the versions tailored for each role.</p>
-        <div class="c-cv-grid">
-        <section class="portal-panel c-cv-card" aria-labelledby="original-title">
-          <h2 id="original-title">Original CV</h2>
-          <div id="cv-current" class="portal-list"></div>
-          <form class="portal-form c-cv-upload" id="cv-form">
-            <label>Choose PDF<input type="file" id="cv-upload" accept="application/pdf,.pdf" required></label>
-            <button class="button primary" type="submit">Upload CV</button>
-          </form>
-          <p class="portal-feedback" id="cv-feedback" role="status" hidden></p>
-          <p class="portal-fine">PDF up to 5 MB, seen only by you and authorised GradHarbour staff. Leave out passport numbers, bank details, and anything an employer doesn’t need. <a href="/privacy">How we use your data</a></p>
-        </section>
-        <section class="portal-panel c-cv-card" aria-labelledby="keyword-cv-title">
-          <h2 id="keyword-cv-title">Check a CV against a role</h2>
-          <p class="c-cv-sub">Paste skills from the job advert. Your file is read on this device only.</p>
-          <form id="keyword-cv-form" class="portal-form">
-            <label>Choose a PDF, DOCX or text file<input name="cvFile" type="file" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" required></label>
-            <label>Terms to check<textarea name="terms" rows="3" maxlength="1620" required></textarea></label>
-            <button type="submit" class="button secondary">Check CV keywords</button>
-            <p id="keyword-cv-feedback" class="portal-feedback" role="status" hidden></p>
-          </form>
-          <ul id="keyword-cv-results" class="portal-list c-kw-list"></ul>
-        </section>
-        </div>
-        <section class="portal-panel" aria-labelledby="versions-title">
-          <h2 id="versions-title">Tailored CVs</h2>
-          <ul id="cv-versions" class="portal-list c-cv-list" data-compact="5"></ul>
-        </section>
-      </section>
-      <section id="reports" data-view hidden aria-labelledby="reports-title">
-        <h2 class="c-title" id="reports-title" tabindex="-1">Reports</h2>
-        <p class="customer-intro">While we apply for you, you get a report every Monday and at the start of each month. We email it to you, and it stays here.</p>
-        <p class="portal-feedback" id="reports-feedback" role="status" hidden></p>
-        <div class="vs-now-row" id="reports-now"><span class="d-skel is-block"></span><span class="d-skel is-block"></span></div>
-        <section class="portal-panel" aria-labelledby="reports-list-title">
-          <div class="vs-head"><h2 id="reports-list-title">Your reports</h2><div class="c-range" id="reports-filter" role="group" aria-label="Show" hidden></div></div>
-          <ul class="vs-reports" id="reports-list" data-compact="8"></ul>
-        </section>
-      </section>
-      <section id="profile" data-view hidden aria-labelledby="profile-title">
-        <h2 class="c-title" id="profile-title" tabindex="-1">Profile</h2>
-        <p class="customer-intro">Tell the team what you’re looking for so we can suggest relevant roles.</p>
-        <p class="customer-identity c-pf-id">Logged in as <strong id="profile-account-email"></strong></p>
-        <div class="c-pf-grid">
-        <section class="portal-panel c-pf-card" aria-labelledby="profile-form-title">
-          <h2 id="profile-form-title">About you</h2>
-          <form id="profile-form" class="portal-form">
-            <div class="fields-2">
-              <label>Full name<input name="name" autocomplete="name" maxlength="120" required></label>
-              <label>Preferred location<input name="location" maxlength="160"></label>
-            </div>
-            <div class="fields-2">
-              <label>Education level<select name="educationLevel"><option value="">Select an option</option><option>Master's</option><option>Bachelor's</option><option>Doctorate</option><option>Diploma</option><option>Other</option></select></label>
-              <label>Target roles<input name="targetRoles" maxlength="400" required></label>
-            </div>
-            <label>Skills<textarea name="skills" maxlength="1000" rows="3"></textarea></label>
-            <label>Job preferences<textarea name="employmentPreferences" maxlength="800" rows="3"></textarea></label>
-            <button class="button primary" type="submit">Save profile</button>
-            <p class="portal-feedback" id="profile-feedback" role="status" hidden></p>
-          </form>
-        </section>
-        <section class="portal-panel c-pf-card" id="search-preferences" aria-labelledby="preference-title">
-          <h2 id="preference-title">Search preferences</h2>
-        <p class="c-pf-sub">Optional. A weekly goal shows your progress on Overview.</p>
-        <form id="search-preferences-form" class="portal-form">
-          <div class="fields-2">
-            <label>Job family<input name="roleFamily" maxlength="80"></label>
-            <label>Seniority<select name="seniority"><option value="">Any level</option><option value="entry">Entry or graduate</option><option value="mid">Mid-level</option><option value="senior">Senior</option><option value="lead">Lead or manager</option></select></label>
-          </div>
-          <div class="fields-2">
-            <label>Minimum annual pay<input name="minimumAnnualPay" type="number" min="1" max="10000000" step="1" inputmode="numeric"></label>
-            <label>Salary currency<select name="currency"><option value="">Choose if adding minimum pay</option><option value="EUR">EUR</option><option value="GBP">GBP</option><option value="USD">USD</option><option value="CAD">CAD</option><option value="AUD">AUD</option><option value="INR">INR</option></select></label>
-          </div>
-          <label>Job keywords<textarea name="keywords" maxlength="500" rows="2"></textarea></label>
-          <label>Weekly application goal<input name="weeklyGoal" type="number" min="1" max="250" step="1" inputmode="numeric"></label>
-          <button type="submit" class="button primary">Save search preferences</button>
-          <p id="search-preferences-feedback" class="portal-feedback" role="status" hidden></p>
+      </header>
+      <div class="d-card cp-list">
+        <form class="cp-tools" id="job-tools" role="search" aria-label="Find a job" hidden>
+          <label>Search<input name="q" type="search" maxlength="120" enterkeyhint="search"></label>
+          <label>Step<select name="stage"></select></label>
+          <p class="cp-small" id="job-count" role="status"></p>
         </form>
-        </section>
-        </div>
-        <section class="portal-panel c-pf-card c-pf-li" id="linkedin-card" aria-labelledby="linkedin-title">
-          <div class="c-pf-li-head">
-            <h2 id="linkedin-title">LinkedIn profile</h2>
-            <p class="c-pf-sub" id="linkedin-state">Add your profile link so the team can review it and use it with your applications.</p>
-            <p class="c-pf-sub">We only read your public profile. We never log in to your LinkedIn, and never post, message or apply there for you.</p>
+        <ul class="cp-rows" id="job-list" data-compact="10"><li><span class="d-skel is-row"></span></li><li><span class="d-skel is-row"></span></li><li><span class="d-skel is-row"></span></li><li><span class="d-skel is-row"></span></li></ul>
+      </div>
+    </section>
+    <section id="reports" data-view hidden aria-labelledby="reports-title">
+      <header class="cp-head">
+        <h2 class="c-title" id="reports-title" tabindex="-1">Reports</h2>
+        <div class="c-range" id="reports-filter" role="group" aria-label="Show" hidden></div>
+      </header>
+      <p class="cp-intro">While we apply for you, you get a report every Monday and at the start of each month. We email it to you, and it stays here.</p>
+      <p class="portal-feedback" id="reports-feedback" role="status" hidden></p>
+      <div class="cp-now" id="reports-now"><span class="d-skel is-block"></span><span class="d-skel is-block"></span></div>
+      <div class="d-card cp-list"><ul class="cp-rows" id="reports-list" data-compact="8"><li><span class="d-skel is-row"></span></li></ul></div>
+    </section>
+    <section id="profile" data-view hidden aria-labelledby="profile-title">
+      <h2 class="c-title" id="profile-title" tabindex="-1">Details</h2>
+      <p class="cp-intro" id="details-state" role="status">Loading…</p>
+      <div id="details-problem"></div>
+      <div class="cp-grid" id="details-parts" hidden>
+        <section class="d-card cp-cv" id="cv" aria-labelledby="cv-title">
+          <h2 id="cv-title" tabindex="-1">Your CV</h2>
+          <div class="cp-cv-now" id="cv-now"></div>
+          <div class="cp-actions" id="cv-actions">
+            <label class="button primary compact cp-file"><span id="cv-choose">Choose a PDF</span><input type="file" id="cv-upload" accept="application/pdf,.pdf"></label>
+            <a class="button secondary compact" id="cv-download" href="#cv" hidden>Download</a>
+            <button type="button" class="button secondary compact" id="cv-remove" hidden>Remove</button>
           </div>
-          <form id="linkedin-form" class="portal-form c-pf-li-form">
-            <label>Profile link<input name="url" type="text" inputmode="url" autocomplete="url" maxlength="300" spellcheck="false"></label>
-            <button class="button primary" type="submit">Save link</button>
-          </form>
-          <p class="portal-feedback" id="linkedin-feedback" role="status" hidden></p>
+          <p class="portal-feedback" id="cv-said" role="status" hidden></p>
+          <p class="cp-small">PDF up to 5 MB, seen only by you and authorised GradHarbour staff. Leave out passport numbers, bank details, and anything an employer doesn’t need. <a href="/privacy">How we use your data</a></p>
         </section>
-        <section class="portal-panel c-pf-card c-pf-details" id="details-checklist" aria-labelledby="details-checklist-title">
-          <div class="c-pf-head">
-            <h2 id="details-checklist-title">Your application details</h2>
-            <p id="details-checklist-summary" role="status">Loading your checklist…</p>
-          </div>
-          <div id="details-checklist-groups"></div>
-          <p id="details-checklist-feedback" role="status" hidden></p>
-        </section>
-        <section class="portal-panel c-pf-card c-pf-details" id="job-accounts" aria-labelledby="job-accounts-title">
-          <div class="c-pf-head">
-            <h2 id="job-accounts-title">Your job accounts</h2>
-            <p id="job-accounts-summary" role="status">Our team connects and runs these for you. You never need to log in.</p>
-          </div>
-          <ul class="details-list" id="job-accounts-list"></ul>
-        </section>
-        <section class="portal-panel c-pf-card c-pf-perm" id="application-permission" aria-labelledby="application-permission-title">
-          <div class="c-pf-head">
-            <h2 id="application-permission-title">Applications on your behalf</h2>
-            <p id="application-permission-state" role="status">Loading your settings…</p><p id="application-next-action" role="status" hidden></p>
-          </div>
-          <p class="c-pf-sub">Our team chooses the roles, tailors your CV and sends the applications. Keep these details right and up to date: we use them in your CV and on application forms.</p>
-          <button type="button" class="button secondary" id="application-extract">Read my uploaded CV</button>
-          <details id="application-cv-diff" hidden>
-            <summary>Compare your saved text and the new CV text</summary>
-            <h4>Saved now</h4><p id="application-cv-old"></p>
-            <h4>From your uploaded CV</h4><p id="application-cv-new"></p>
-            <button type="button" class="button secondary" id="application-cv-use">Use this text in the editor</button>
+        <section class="d-card cp-form cp-list" aria-labelledby="form-title">
+          <h2 id="form-title">For your applications</h2>
+          <p class="cp-small">We use these answers in your CV and on application forms. Our team chooses the roles and applies.</p>
+          <details class="cp-fold" id="your-contact" data-group="Contact">
+            <summary><h3>Contact</h3><span class="cp-fold-now"></span></summary>
+            <form class="portal-form">
+              <div class="cp-fields">
+                <label>Full name<input name="name" autocomplete="name" maxlength="120" required></label>
+                <label>Phone<input name="phone" type="tel" autocomplete="tel" maxlength="40" required></label>
+                <label>City or county<input name="city" autocomplete="address-level2" maxlength="80" required></label>
+                <label>LinkedIn profile <small>optional</small><input name="linkedin" inputmode="url" maxlength="2048" spellcheck="false" autocapitalize="off"></label>
+                <label>Portfolio or website <small>optional</small><input name="portfolio" type="url" maxlength="2048" spellcheck="false"></label>
+              </div>
+              <p class="cp-small">We only read your public profile. We never log in to your LinkedIn, and never post, message or apply there for you.</p>
+              <div class="cp-save"><button class="button primary" type="submit">Save</button><p class="portal-feedback" role="status" hidden></p></div>
+            </form>
           </details>
-          <div class="c-pf-mailbox">
-            <h3>Dedicated job-search mailbox</h3>
+          <details class="cp-fold" id="your-right-to-work" data-group="Right to work">
+            <summary><h3>Right to work</h3><span class="cp-fold-now"></span></summary>
+            <form class="portal-form">
+              <div class="cp-fields">
+                <label>Visa or residence status<select name="visaType" required><option value="">Choose one</option><option value="citizen">Citizen or permanent resident where I want to work</option><option value="eu-eea-uk">EU, EEA or UK citizen</option><option value="stamp-4">Stamp 4</option><option value="stamp-1g">Stamp 1G</option><option value="stamp-2">Stamp 2</option><option value="critical-skills">Critical Skills Employment Permit</option><option value="general-employment">General Employment Permit</option><option value="other">Other</option></select></label>
+                <label>Permission valid until<input name="visaExpiry" type="date"></label>
+                <label>Authorised to work where you apply<select name="authorised" required><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+                <label>Sponsorship<select name="sponsorship" required><option value="">Choose one</option><option value="needs">I need sponsorship</option><option value="no">I do not need sponsorship</option></select></label>
+                <label class="is-wide">Note on your right to work<textarea name="workRight" maxlength="600" rows="2"></textarea></label>
+              </div>
+              <p class="cp-small">As you told us. We record it; we do not check it or advise on it. <span id="visa-source" hidden>Official source: <a href="https://www.irishimmigration.ie/" target="_blank" rel="noopener noreferrer">Irish Immigration Service</a></span></p>
+              <div class="cp-save"><button class="button primary" type="submit">Save</button><p class="portal-feedback" role="status" hidden></p></div>
+            </form>
+          </details>
+          <details class="cp-fold" id="your-job" data-group="Job wanted">
+            <summary><h3>Job wanted</h3><span class="cp-fold-now"></span></summary>
+            <form class="portal-form">
+              <div class="cp-fields">
+                <label>Target roles<input name="roles" maxlength="400" required></label>
+                <label>Locations<input name="locations" maxlength="400" required></label>
+                <label>Expected salary (EUR per year)<input name="expectedPay" type="number" min="1" max="10000000" step="1" inputmode="numeric" required></label>
+                <label>Notice period<select name="noticePeriod" required><option value="">Choose one</option><option value="immediate">Immediate</option><option value="1-week">1 week</option><option value="2-weeks">2 weeks</option><option value="1-month">1 month</option><option value="2-months">2 months</option><option value="3-months">3 months</option></select></label>
+                <label>Minimum salary (EUR per year) <small>optional</small><input name="minimumPay" type="number" min="1" max="10000000" step="1" inputmode="numeric"></label>
+                <label>Earliest start date <small>optional</small><input name="startDate" type="date"></label>
+                <label>Work arrangements <small>optional</small><select name="workModes"><option value="">Choose one</option><option value="Any">Any</option><option value="Remote">Remote</option><option value="Remote or hybrid">Remote or hybrid</option><option value="Hybrid">Hybrid</option><option value="Hybrid or on-site">Hybrid or on-site</option><option value="On-site">On-site</option></select></label>
+                <label>Experience level <small>optional</small><select name="seniority"><option value="">Choose one</option><option value="Entry or graduate">Entry or graduate</option><option value="Mid-level">Mid-level</option><option value="Senior">Senior</option><option value="Lead or manager">Lead or manager</option></select></label>
+                <label>Willing to relocate <small>optional</small><select name="relocate"><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+                <label class="is-wide">Employers to leave out <small>optional</small><input name="exclusions" maxlength="1500"></label>
+              </div>
+              <p class="cp-small">Put a comma between several roles, places or employers.</p>
+              <div class="cp-save"><button class="button primary" type="submit">Save</button><p class="portal-feedback" role="status" hidden></p></div>
+            </form>
+          </details>
+          <details class="cp-fold" id="your-experience" data-group="Experience and education">
+            <summary><h3>Experience and education</h3><span class="cp-fold-now"></span></summary>
+            <form class="portal-form">
+              <p class="cp-actions"><button type="button" class="button secondary compact" id="cv-read">Fill in from my CV</button></p>
+              <div class="cp-fields">
+                <label class="is-wide">Experience summary<textarea name="experience" maxlength="500" rows="2" required></textarea></label>
+                <label class="is-wide">CV text<textarea name="facts" maxlength="12000" rows="6" required></textarea></label>
+                <label class="is-wide">Skills <small>optional</small><textarea name="skills" maxlength="1500" rows="2"></textarea></label>
+                <label>Current job title <small>optional</small><input name="currentTitle" maxlength="120"></label>
+                <label>Current employer <small>optional</small><input name="currentEmployer" maxlength="120"></label>
+                <label>Highest education<select name="educationLevel" required><option value="">Choose one</option><option value="secondary">Secondary school</option><option value="certificate">Certificate or diploma</option><option value="bachelor">Bachelor's degree</option><option value="master">Master's degree</option><option value="phd">PhD</option><option value="other">Other</option></select></label>
+                <label>Subject<input name="educationSubject" maxlength="120" required></label>
+                <label>College or university<input name="educationSchool" maxlength="160" required></label>
+                <label>Year finished<input name="educationYear" type="number" min="1960" max="2035" step="1" inputmode="numeric" required></label>
+              </div>
+              <fieldset class="cp-languages"><legend>Languages and level <small>optional</small></legend><div id="language-rows"></div><button type="button" class="button secondary compact" id="language-add">Add a language</button></fieldset>
+              <div class="cp-save"><button class="button primary" type="submit">Save</button><p class="portal-feedback" role="status" hidden></p></div>
+            </form>
+          </details>
+          <details class="cp-fold" id="more-answers" data-group="More answers">
+            <summary><h3>More answers</h3><span class="cp-fold-now"></span></summary>
+            <form class="portal-form">
+              <div class="cp-fields">
+                <label>Full driving licence <small>optional</small><select name="drivingLicence"><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+                <label>Diversity questions <small>optional</small><select name="diversity"><option value="prefer-not">Prefer not to say</option><option value="answer-own">I answer them myself each time</option></select></label>
+              </div>
+              <p class="cp-small">Employers ask these on their forms. They never go on your CV or cover letter.</p>
+              <div class="cp-save"><button class="button primary" type="submit">Save</button><p class="portal-feedback" role="status" hidden></p></div>
+            </form>
+          </details>
+        </section>
+        <section class="d-card cp-set cp-list" id="applying" aria-labelledby="mode-title">
+          <div class="cp-set-row"><h2 id="mode-title" tabindex="-1">Applications</h2><span id="mode-now"></span></div>
+          <p id="mode-words"></p>
+          <div class="cp-actions" id="mode-actions">
+            <button type="button" class="button primary compact" id="mode-start" hidden>Start again</button>
+            <button type="button" class="button secondary compact" id="mode-pause" hidden>Pause</button>
+            <button type="button" class="button secondary compact" id="mode-stop" hidden>Stop</button>
+          </div>
+          <p class="portal-feedback" id="mode-said" role="status" hidden></p>
+          <label class="cp-set-row">Application emails<select id="mail-choice" name="mail"><option value="each">Each submitted application</option><option value="digest">Daily digest</option><option value="none">Reports only</option></select></label>
+          <details class="cp-fold" id="mailbox" hidden>
+            <summary><h3>Job-search mailbox</h3><span class="cp-fold-now" id="mailbox-now"></span></summary>
             <p>A separate Gmail address for employer conversations. You keep control of the account.</p>
-            <p id="application-mailbox-state" role="status">Checking connection…</p>
-            <div class="portal-actions">
-              <button type="button" class="button secondary" id="application-mailbox-connect" hidden>Connect with Google</button>
-              <button type="button" class="button secondary" id="application-mailbox-disconnect" hidden>Disconnect mailbox</button>
-            </div>
-          </div>
-          <p id="application-step-status" aria-live="polite"></p>
-          <form id="application-permission-form" class="portal-form" novalidate>
-            <fieldset class="application-step" data-application-step="0">
-              <legend>CV and experience</legend>
-              <p>Read your uploaded CV to prefill the facts. Review the text and add anything missing.</p>
-              <label>Full name<input name="name" maxlength="120" required></label>
-              <label>Experience summary<textarea name="experience" maxlength="500" rows="2" required></textarea></label>
-              <label>Verified skills<textarea name="skills" maxlength="1500" rows="2"></textarea></label>
-              <label>Verified experience, education and achievements<textarea name="facts" maxlength="12000" rows="8" required></textarea></label>
-              <label>LinkedIn profile URL<input name="linkedin" type="url" maxlength="2048"></label>
-              <button type="button" class="button secondary" id="linkedin-copy-request">Draft LinkedIn text from my details</button>
-              <div id="linkedin-copy-result" hidden>
-                <p id="linkedin-copy-steps"></p>
-                <label>Suggested headline<input id="linkedin-copy-headline" type="text" readonly></label>
-                <label>Suggested About section<textarea id="linkedin-copy-about" rows="4" readonly></textarea></label>
-              </div>
-            </fieldset>
-            <fieldset class="application-step" data-application-step="1" hidden>
-              <legend>Job preferences</legend>
-              <p>Complete the required fields. You can leave preferences you are flexible about blank.</p>
-              <label>Target roles, separated by commas<input name="roles" maxlength="400" required></label>
-              <label>Preferred locations<input name="locations" maxlength="400" required></label>
-              <label>Industries<input name="industries" maxlength="400"></label>
-              <label>Acceptable commute<input name="commute" maxlength="300"></label>
-              <label>Work arrangements<input name="workModes" maxlength="100"></label>
-              <label>Experience level<input name="seniority" maxlength="80"></label>
-              <label>Employment types<input name="employmentTypes" maxlength="120"></label>
-              <label>Programme types<input name="programmeTypes" maxlength="120"></label>
-              <label>Availability you are happy to share<input name="availability" maxlength="500"></label><label><input type="checkbox" name="availabilityReplies"> Reply with this availability when a verified recruiter asks generally. If the recruiter asks about a specific time, I will respond myself.</label>
-              <label>Daily application limit<input name="dailyLimit" type="number" min="1" max="20" value="5" required></label>
-              <label>Authorised to work where you are applying<select name="authorised" required><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
-              <label>Work authorisation details<textarea name="workRight" maxlength="600" rows="2" required></textarea></label>
-              <label>Sponsorship<select name="sponsorship" required><option value="">Choose one</option><option value="needs">I need sponsorship</option><option value="no">I do not need sponsorship</option></select></label>
-              <label>Minimum annual salary in euro, if any<input name="minimumPay" type="number" min="1" max="10000000"></label>
-              <label>Excluded employers, separated by commas<textarea name="exclusions" maxlength="1500" rows="2"></textarea></label>
-              <label>Reusable application answers<textarea name="answers" maxlength="4000" rows="3"></textarea></label>
-              <label>Application emails<select name="mail"><option value="each">Each submitted application</option><option value="digest">Daily digest</option><option value="none">Reports only</option></select></label>
-            </fieldset>
-            <fieldset class="application-step" data-application-step="2" hidden>
-              <legend>Application answers</legend>
-              <p>Employers ask for these on their forms. Our team uses them only to fill in forms. They never go on your CV or cover letter.</p>
-              <label>Phone<input name="phone" type="tel" maxlength="40" autocomplete="tel"></label>
-              <label>City or county<input name="city" maxlength="80"></label>
-              <label>Visa or residence status<select name="visaType"><option value="">Choose one</option><option value="eu-eea-uk">EU, EEA or UK citizen</option><option value="stamp-4">Stamp 4</option><option value="stamp-1g">Stamp 1G</option><option value="stamp-2">Stamp 2</option><option value="critical-skills">Critical Skills Employment Permit</option><option value="general-employment">General Employment Permit</option><option value="other">Other</option></select></label>
-              <label id="application-visa-expiry-row">Permission valid until<input name="visaExpiry" type="date"></label>
-              <label>Notice period<select name="noticePeriod"><option value="">Choose one</option><option value="immediate">Immediate</option><option value="1-week">1 week</option><option value="2-weeks">2 weeks</option><option value="1-month">1 month</option><option value="2-months">2 months</option><option value="3-months">3 months</option></select></label>
-              <label>Earliest start date<input name="startDate" type="date"></label>
-              <label>Expected salary (EUR per year)<input name="expectedPay" type="number" min="1" max="10000000"></label>
-              <label>Current job title<input name="currentTitle" maxlength="120"></label>
-              <label>Current employer<input name="currentEmployer" maxlength="120"></label>
-              <label>Highest education<select name="educationLevel"><option value="">Choose one</option><option value="secondary">Secondary school</option><option value="certificate">Certificate or diploma</option><option value="bachelor">Bachelor's degree</option><option value="master">Master's degree</option><option value="phd">PhD</option><option value="other">Other</option></select></label>
-              <label>Subject<input name="educationSubject" maxlength="120"></label>
-              <label>College or university<input name="educationSchool" maxlength="160"></label>
-              <label>Year finished<input name="educationYear" type="number" min="1960" max="2035"></label>
-              <fieldset class="application-languages">
-                <legend>Languages and level</legend>
-                <div id="application-language-rows"></div>
-                <button type="button" class="button secondary" id="application-language-add">Add a language</button>
-              </fieldset>
-              <label>Willing to relocate<select name="relocate"><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
-              <label>Full driving licence<select name="drivingLicence"><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
-              <label>Portfolio or website<input name="portfolio" type="url" maxlength="2048"></label>
-              <label>Diversity questions<select name="diversity"><option value="prefer-not">Prefer not to say</option><option value="answer-own">I answer them myself each time</option></select></label>
-            </fieldset>
-            <div class="portal-actions">
-              <button type="button" class="button secondary" id="application-step-back" hidden>Back</button>
-              <button type="button" class="button secondary" id="application-draft-save">Save progress</button>
-              <button type="button" class="button secondary" id="application-draft-discard" hidden>Discard saved progress</button>
-              <button type="button" class="button primary" id="application-step-next">Continue</button>
-              <button type="submit" class="button primary" hidden>Save my details</button>
-            </div>
+            <div class="cp-actions"><button type="button" class="button secondary compact" id="mailbox-connect" hidden>Connect with Google</button><button type="button" class="button secondary compact" id="mailbox-disconnect" hidden>Disconnect</button></div>
+            <div id="mailbox-ticks"></div>
+            <p class="portal-feedback" id="mailbox-said" role="status" hidden></p>
+          </details>
+          <details class="cp-fold" id="your-data">
+            <summary><h3>Your account and data</h3></summary>
+            <p>You are logged in as <strong id="details-email"></strong>.</p>
+            <p class="cp-actions"><a class="button secondary compact" id="data-export" href="/api/application-service/export" download>Download my records</a></p>
+            <form id="delete-account" class="portal-form">
+              <label class="cp-tick"><input type="checkbox" id="delete-sure"> I want GradHarbour to delete my account data.</label>
+              <button type="submit" class="button secondary compact">Request deletion</button>
+              <p class="portal-feedback" id="delete-said" role="status" hidden></p>
+            </form>
+            <p id="delete-asked" hidden>You asked us to delete your account data. Applications are stopped.</p>
+          </details>
+        </section>
+      </div>
+    </section>
+    <section id="support" data-view hidden aria-labelledby="support-title">
+      <h2 class="c-title" id="support-title" tabindex="-1">Support</h2>
+      <div class="cp-grid is-support">
+        <section class="d-card cp-talk" aria-labelledby="talk-title">
+          <h2 id="talk-title">Ask our team</h2>
+          <form id="support-form" class="cp-compose">
+            <label>Your message<textarea name="message" rows="3" maxlength="2000" required></textarea></label>
+            <button type="submit" class="button primary">Send</button>
           </form>
-          <p id="application-permission-feedback" role="status" hidden></p>
-          <div id="delegated-work" hidden>
-            <h3 class="c-pf-h3">Roles we checked for you</h3>
-            <ul id="delegated-work-list" class="portal-list" data-compact="5"></ul>
-          </div>
-          <div class="c-pf-account">
-            <h3 class="c-pf-h3">Your account</h3>
-            <div class="portal-actions">
-              <button type="button" class="button primary" id="application-mode-active" hidden>Resume applications</button>
-              <button type="button" class="button secondary" id="application-mode-paused">Pause applications</button>
-              <button type="button" class="button secondary" id="application-mode-withdrawn" aria-expanded="false" aria-controls="application-withdraw-confirm">Stop applications</button>
-              <a href="/api/application-service/export" class="button secondary" download>Export account records</a>
-            </div>
-            <div class="c-confirm" id="application-withdraw-confirm" role="group" aria-labelledby="application-withdraw-question" hidden>
-              <p id="application-withdraw-question"><strong>Stop all applications?</strong> We stop applying for you. You can start again here at any time.</p>
-              <div class="portal-actions">
-                <button type="button" class="button primary" id="application-withdraw-yes">Yes, stop</button>
-                <button type="button" class="button secondary" id="application-withdraw-no">Keep going</button>
-              </div>
-            </div>
-            <div class="c-pf-delete">
-              <p><label><input type="checkbox" id="application-delete-confirm"> I want GradHarbour to delete my account data.</label></p>
-              <button type="button" class="button secondary" id="application-delete">Request deletion</button>
-            </div>
-          </div>
+          <p id="support-said" class="portal-feedback" role="status" hidden></p>
+          <ul class="cp-thread" id="support-history" data-compact="4" data-compact-pager="more-support"></ul>
+          <button type="button" class="button secondary compact" id="more-support" hidden>Load older messages</button>
         </section>
-      </section>
-      <section id="services" data-view hidden aria-labelledby="services-title">
-        <h2 class="c-title" id="services-title" tabindex="-1">My services</h2>
-        <p class="customer-intro">The services you have with us, your CV and LinkedIn work, 1-on-1 sessions and permission dates.</p>
-        <p class="portal-feedback" id="services-feedback" role="status" hidden></p>
-        <section class="portal-panel vs-access" aria-labelledby="access-title">
-          <div class="vs-head"><h2 id="access-title">Your services</h2><span class="vs-sub" id="access-count"></span></div>
-          <ul class="vs-access-list" id="access-list"></ul>
-          <p class="vs-note vs-access-empty" id="access-empty" hidden>You have no active services right now. <a href="/services">See our services</a> or <a href="/book-call">book a free call</a>.</p>
-          <p class="vs-note vs-access-empty" id="access-work" hidden>Your CV and LinkedIn work is below. <a href="#support">Ask us</a> if a service you bought is missing here.</p>
-          <details class="vs-access-past" id="access-past" hidden><summary id="access-past-title">Past services</summary><ul class="vs-access-list is-past" id="access-past-list"></ul></details>
-        </section>
-        <section class="portal-panel" aria-labelledby="deliverables-title">
-          <div class="vs-head"><h2 id="deliverables-title">CV and LinkedIn work</h2><span class="vs-sub" id="deliverables-count"></span></div>
-          <div class="c-svc-meter" id="deliverables-meter" role="img" hidden></div>
-          <ul class="gh-deliverables c-svc-list" id="deliverables-list"></ul>
-          <p class="c-svc-li" id="services-linkedin" hidden></p>
-        </section>
-        <div class="vs-grid">
-        <section class="portal-panel vs-book" aria-labelledby="session-title">
-          <div class="vs-head"><h2 id="session-title">Book a 1-on-1 session</h2><span class="vs-sub" id="session-facts">30 min · Mon to Fri, 10:00 to 18:00 Irish time</span></div>
-          <ul class="gh-session-list" id="session-list" data-compact="3"></ul>
-          <p class="vs-note" id="session-booked-note" hidden>You have a session booked. To move it, reply to your confirmation email or <a href="/contact">contact us</a>.</p>
+        <details class="d-card cp-fold cp-alone" id="book">
+          <summary><h2>Book a 1-on-1</h2><span class="cp-fold-now" id="book-now"></span></summary>
+          <p id="session-booked" hidden><strong id="session-when"></strong><br>To move it, reply to your confirmation email or send us a message.</p>
           <form id="session-form" class="portal-form">
-            <fieldset><legend>Day</legend><div class="gh-slot-grid" id="session-days"></div></fieldset>
-            <fieldset><legend>Time (Irish time)</legend><div class="gh-slot-grid" id="session-times"></div></fieldset>
-            <label>Anything you want to cover (optional)<textarea name="note" maxlength="500" rows="2"></textarea></label>
+            <p class="cp-small" id="session-facts"></p>
+            <fieldset><legend>Day</legend><div id="session-days"></div></fieldset>
+            <fieldset><legend>Time (Irish time)</legend><div id="session-times"></div></fieldset>
+            <label>What you want to cover <small>optional</small><textarea name="note" maxlength="500" rows="2"></textarea></label>
             <button type="submit" class="button primary">Book this session</button>
           </form>
-          <p id="session-feedback" class="portal-feedback" role="status" hidden></p>
-        </section>
-        <section class="portal-panel vs-permit" aria-labelledby="permission-title">
-          <h2 id="permission-title">Your permission dates</h2>
-          <p id="permission-days" class="gh-permission-days" hidden></p>
-          <p class="vs-note">As you told us. We record it; we do not check it or advise on it.</p>
-          <form id="permission-form" class="portal-form">
-            <div class="fields-2">
-              <label>Permission type<select name="permissionType"><option value="">Prefer not to say</option><option>Stamp 2</option><option>Stamp 1G</option><option>Stamp 1</option><option>Stamp 4</option><option>Citizen or settled</option><option>Not sure</option></select></label>
-              <label>Permission end date<input name="permissionEnd" type="date"></label>
-            </div>
-            <button type="submit" class="button primary">Save permission dates</button>
-            <p id="permission-feedback" class="portal-feedback" role="status" hidden></p>
-          </form>
-          <p class="gh-small">Official source: <a href="https://www.irishimmigration.ie/" target="_blank" rel="noopener noreferrer">Irish Immigration Service</a></p>
-        </section>
-        </div>
-      </section>
-      <section id="support" data-view hidden aria-labelledby="support-title">
-        <h2 class="c-title" id="support-title" tabindex="-1">Support</h2>
-        <p class="customer-intro">Ask about your applications, your CV or your account.</p>
-        <div class="portal-panel vs-thread">
-          <form id="support-form" class="portal-form vs-compose">
-            <label>Your message<textarea name="message" rows="3" maxlength="2000" required></textarea></label>
-            <button type="submit" class="button primary">Send to GradHarbour</button>
-            <p id="support-feedback" class="portal-feedback" role="status" hidden></p>
-          </form>
-          <p id="support-list-feedback" class="portal-feedback" role="status" hidden></p>
-          <ul id="support-history" class="portal-list" data-compact="6" data-compact-pager="more-support"></ul>
-          <button type="button" class="button secondary customer-more" id="more-support" hidden>Load older messages</button>
-        </div>
-      </section>
-    </div>
+          <p id="session-said" class="portal-feedback" role="status" hidden></p>
+        </details>
+      </div>
+    </section>
   </div>
 </main>
+<div class="d-toasts" id="page-said" role="status"></div>
 <footer class="footer"><div class="shell footer-row"><a class="wordmark" href="/">GradHarbour</a><a href="/privacy">Privacy</a><a href="/contact">Contact</a></div></footer>
 </body>
 </html>
