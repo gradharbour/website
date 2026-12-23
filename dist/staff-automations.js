@@ -167,7 +167,7 @@ function ruleSheet(rule, fresh = {}) {
   // the list stays visible, marked, so the owner sees why the rule never runs.
   const filterBox = el('span');
   const valueLabel = el('label', {}, 'is', filterBox); // there once a field is chosen
-  const filterRow = el('div', { class: 'fields-2' }, el('label', {}, 'Only when', filterField), valueLabel);
+  const filterRow = el('div', { class: 'wf-filter' }, el('label', {}, 'Only when', filterField), valueLabel);
   const drawValue = () => {
     const values = (au.filterValues[event.value]?.[filterField.value] || []).map((item) => [item.value, item.label]);
     const saved = rule?.event === event.value && rule.filterField === filterField.value ? rule.filterValue || '' : '';

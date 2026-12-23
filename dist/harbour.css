@@ -298,6 +298,7 @@ body.staff-page .wf-note .wf-tool { margin-inline-start: 6px; }
 body.staff-page .wf-journey-detail { margin-bottom: 0; }
 body.staff-page .wf-journey-held { margin: 10px 0 0; font-size: 14.5px; }
 body.staff-page .wf-check input { flex: none; min-width: 16px; }
+.wf-filter { display: grid; gap: 12px; } /* under each other: "the portal needs a one-time code" was cut off in half a row */
 body.staff-page .wf-starter { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 body.staff-page .wf-starter .button { flex: none; }
 body.staff-page :is(.wf-steps, .kb-table) tbody th { color: var(--ink); font-size: 14px; }
@@ -478,6 +479,7 @@ body.customer-page .c-stat.is-lead .c-stat-go { border: 1px solid currentColor; 
 /* All eight columns fit beside each other; on a phone the days stay in view while the rest scrolls. */
 body.staff-page .harbour-report-trend .d-table thead th { min-width: 66px; white-space: normal; vertical-align: bottom; }
 body.staff-page .harbour-report-trend .d-table th:first-child { position: sticky; left: 0; z-index: 1; background: var(--gh-canvas); white-space: nowrap; }
+body.staff-page .harbour-report-trend .d-table tbody tr:last-child > th { border-bottom: 0; }
 .harbour-report-cards .harbour-report-note { font-size: .82rem; font-weight: 400; color: var(--gh-muted); }
 
 #unified-inbox { grid-column: 1 / -1; }
