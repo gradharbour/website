@@ -2427,6 +2427,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
   await qa('A2 a role added by hand that has no queue row yet keeps its place at Start', async () => {
     const url = customer('c-handold');
     const [first, second] = [await addByHand('c-handold', 'Repeatco', 'https://jobs.repeatco.example/1'), await addByHand('c-handold', 'Repeatco Ltd', 'https://jobs.repeatco.example/2')].map((added) => added.match.id);
+    sql.prepare('UPDATE matches SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 1000).toISOString(), first); // on a fast PC both were added in one millisecond
     sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('c-handold-found', 'c-handold', 'Repeatco', 'Analyst', 'Dublin', 'https://boards.elsewhere.example/9', '', ?)").run(new Date(Date.now() + 1000).toISOString());
     sql.prepare("DELETE FROM applydesk_queue WHERE candidate_id = 'c-handold'").run(); // roles added before QA 23 Dec 2026 had none
     await put(url, { action: 'start', version: 0 });
