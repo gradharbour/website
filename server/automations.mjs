@@ -46,12 +46,13 @@ const AUTOMATION_ALL_STEPS = 'all-steps';
 // The events a customer email draft may follow: each one is about one customer (the run keeps their id).
 const AUTOMATION_CUSTOMER_EVENTS = ['signup.created', 'service.granted', 'resume.created', 'match.approved', 'application.sent', 'reply.received', 'support.created'];
 // Ready-made rules an owner switches on in one press (Operations > Workflow > Starter automations). Each starts in test mode
-// like every new rule; their emails and tasks go to the first owner either way.
+// like every new rule; their emails and tasks go to the first owner either way. The place in the deletion email is DELETION_PLACE
+// (retention.mjs), written out because that module comes later in the bundle; check-automation-starters.mjs checks they agree.
 const AUTOMATION_STARTERS = Object.freeze([
   { key: 'red-step-email', name: 'Any step turns red: email the owner', step: AUTOMATION_ALL_STEPS, event: 'step.stuck', action: 'email',
     config: { subject: 'A workflow step turned red: {step}', text: 'The step "{step}" turned red on the Workflow map: something has waited too long or failed. Open the map to see what is waiting.' } },
   { key: 'deletion-email', name: 'Deletion request near its deadline: email the owner', step: 'sign-ups', event: 'deletion.due', action: 'email',
-    config: { subject: 'A deletion request has waited 21 days', text: 'A customer asked us to delete their account 21 days ago. GDPR gives one month. Finish it in Operations > Application service > Deletion requests.' } },
+    config: { subject: 'A deletion request has waited 21 days', text: 'A customer asked us to delete their account 21 days ago. GDPR gives one month. Finish it in Operations > Engine > Application service > Needs attention.' } },
   { key: 'mail-failed-task', name: 'An email failed for good: task for the owner', step: 'mail', event: 'mail.failed', action: 'task',
     config: { title: 'An email failed for good ({id})', dueDays: 0 } },
 ]);
@@ -163,10 +164,15 @@ async function automationTemplates(env) {
     .map(({ id, entry }) => ({ id, title: String(entry.title || id) }));
 }
 
+// The place the deletion starter named until 23 Dec 2026: the menu never had it. A rule switched on before that keeps it in its saved
+// text, so it is put right wherever a rule is read (the page, the email and a test run).
+const AUTOMATION_OLD_PLACE = 'Operations > Application service > Deletion requests';
+
 function automationRuleOut(row) {
   let lastRun = null;
   try { lastRun = row.last_run ? JSON.parse(row.last_run) : null; } catch { lastRun = null; }
   const config = JSON.parse(row.config);
+  if (typeof config.text === 'string') config.text = config.text.replaceAll(AUTOMATION_OLD_PLACE, DELETION_PLACE);
   return {
     id: row.id, name: row.name, step: row.step, event: row.event, filterField: row.filter_field, filterValue: row.filter_value,
     action: row.action === 'email' && config.audience === 'customer' ? 'customer-email' : row.action, config, enabled: row.enabled === 1, test: row.test === 1, version: row.version,
