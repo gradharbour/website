@@ -16,9 +16,9 @@ function profileLink(url, text) {
   return link;
 }
 
-function show(linkedin) {
+function show(linkedin, fill = true) {
   if (!form) return;
-  form.elements.url.value = shown = linkedin.url || '';
+  if (fill) form.elements.url.value = shown = linkedin.url || '';
   const who = linkedin.by === 'team' ? 'Added by the GradHarbour team' : linkedin.updatedAt ? 'Saved' : 'From your application form';
   if (linkedin.url) {
     state.replaceChildren(profileLink(linkedin.url, linkedin.url.replace(/^https:\/\/www\./, '')),
@@ -33,8 +33,12 @@ function show(linkedin) {
   }
 }
 
-async function load() {
-  try { show((await api('/api/linkedin')).linkedin); } catch { /* A new account has no record yet: the card stays as it is. */ }
+// first: the page has just opened. Later a link that is being typed here stays, also one begun while the answer was on its way.
+async function load(first = false) {
+  try {
+    const { linkedin } = await api('/api/linkedin');
+    show(linkedin, first || form?.elements.url.value === shown);
+  } catch { /* A new account has no record yet: the card stays as it is. */ }
 }
 
 form?.addEventListener('submit', async (event) => {
@@ -52,6 +56,6 @@ form?.addEventListener('submit', async (event) => {
   } finally { save.disabled = false; }
 });
 
-load();
-// The application form saves the link too (application-service.js; QA 23 Dec 2026). A link that is being typed here stays.
-document.addEventListener('gh:changed', () => { if (form?.elements.url.value === shown) load(); });
+load(true);
+// The application form saves the link too (application-service.js; QA 23 Dec 2026).
+document.addEventListener('gh:changed', () => load());

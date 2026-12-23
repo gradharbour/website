@@ -492,9 +492,11 @@ assert.equal(take().length, 0);
   const told = [];
   let submit;
   let answer = { url: one, updatedAt: at, by: 'you' };
+  let onItsWay; // the site's answer, held back
   const cardForm = { elements: { url: cardBox }, addEventListener: (_, run) => { submit = run; }, querySelector: () => ({}) };
   const line = () => ({ replaceChildren() {}, append() {} });
-  runInNewContext(cardJs, { byId: (id) => (id === 'linkedin-form' ? cardForm : line()), node: line, tell() {}, CustomEvent: class { constructor(name, { detail }) { told.push([name, detail.linkedin]); } }, api: async (_, options) => ({ linkedin: options ? { ...answer, url: options.data.url } : answer }),
+  const cardState = { replaceChildren(link) { cardState.link = link.href; } };
+  runInNewContext(cardJs, { byId: (id) => ({ 'linkedin-form': cardForm, 'linkedin-state': cardState })[id] || line(), node: line, tell() {}, CustomEvent: class { constructor(name, { detail }) { told.push([name, detail.linkedin]); } }, api: async (_, options) => { await onItsWay; return { linkedin: options ? { ...answer, url: options.data.url } : answer }; },
     document: { addEventListener: (name, run) => { heard[name] = run; }, dispatchEvent() {} } });
   const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
   await settled();
@@ -507,6 +509,16 @@ assert.equal(take().length, 0);
   heard['gh:changed']?.();
   await settled();
   assert.equal(cardBox.value, three, 'a link being typed in the card stays');
+  // Also one begun while the answer was on its way, seconds on a slow phone: it was wiped out. The line above the box shows the saved one.
+  cardBox.value = two;
+  answer = { ...answer, url: one };
+  let arrive;
+  onItsWay = new Promise((resolve) => { arrive = resolve; });
+  heard['gh:changed']?.();
+  cardBox.value = three;
+  arrive();
+  await settled();
+  assert.deepEqual([cardBox.value, cardState.link], [three, one]);
   await submit({ preventDefault() {} });
   assert.deepEqual(told, [['gh:changed', three]], 'the card tells the form about the link it saved');
   assert.match(page, /^document\.addEventListener\('gh:changed',event=>linkedinFromCard\(event\.detail\?\.linkedin\)\);$/m);
