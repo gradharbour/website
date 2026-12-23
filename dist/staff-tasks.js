@@ -6,8 +6,8 @@
 // deletes. The server checks all of this on every request.
 import { api, button, byId, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
-import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, openPerson, draggable, dropTarget } from '/staff-crm-kit.js';
-import { customerLine, foldFilters, isOld, onScreen, onTabOpen, shortList } from '/staff-desk.js';
+import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, shiftDay, openCustomer, openPerson, draggable, dropTarget } from '/staff-crm-kit.js';
+import { cardOf, customerLine, foldFilters, forget, isOld, oneLine, onScreen, onTabOpen, redraw, shared, shortList, shortWhen, timeOf } from '/staff-desk.js';
 
 const STATUS = [['todo', 'To do'], ['doing', 'In progress'], ['waiting', 'Waiting'], ['done', 'Done']];
 const STATUS_LABEL = Object.fromEntries(STATUS);
@@ -19,7 +19,7 @@ const PROJECT_LABEL = Object.fromEntries(PROJECT_STATUS);
 const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
 
 const tasks = {
-  calendar: byId('task-calendar'), calendarDate: null, calendarSpan: 'week', calendarKind: 'all', calendarTicket: 0, board: byId('task-board'), table: byId('task-table'), rows: byId('task-rows'), feedback: byId('task-feedback'), counts: byId('task-counts'),
+  board: byId('task-board'), table: byId('task-table'), rows: byId('task-rows'), feedback: byId('task-feedback'), counts: byId('task-counts'),
   projects: byId('task-projects'), projectFeedback: byId('project-feedback'), refresh: byId('refresh-tasks'), add: byId('new-task'),
   addProject: byId('new-project'), filters: byId('task-filters'), who: byId('task-who'), due: byId('task-due'), project: byId('task-project'),
   dueCustom: byId('task-due-custom'), dueFrom: byId('task-due-from'), dueTo: byId('task-due-to'),
@@ -33,7 +33,7 @@ const nameOf = (email) => !email ? 'Not assigned' : email === tasks.data?.me ? '
 const late = (task) => Boolean(task.dueOn) && task.status !== 'done' && task.dueOn < dublinDay();
 
 // Colour is for what needs someone now: overdue, due today, high or urgent. The rest of a task is plain words.
-const dueChip = (task) => late(task) ? chip('Overdue, ' + dayLabel(task.dueOn), 'bad')
+const dueChip = (task) => late(task) ? chip('Overdue, ' + shortWhen(task.dueOn), 'bad')
   : task.dueOn && task.status !== 'done' && task.dueOn === dublinDay() ? chip('Due today', 'warn') : null;
 const priorityChip = (task) => ['high', 'urgent'].includes(task.priority) ? chip(PRIORITY_LABEL[task.priority], PRIORITY_TONE[task.priority]) : null;
 
@@ -56,7 +56,7 @@ function saveFilters() {
   const t = tasks;
   try {
     localStorage.setItem('gh-crm-tasks', JSON.stringify({ who: t.who.value, due: t.due.value, from: t.dueFrom.value, to: t.dueTo.value,
-      project: t.project.value, view: t.view }));
+      project: t.project.value, view: t.view, span: cal.span, kind: cal.kind }));
   } catch { /* private mode */ }
 }
 
@@ -103,7 +103,9 @@ async function loadTasks() {
     t.counts.textContent = '';
     t.board.replaceChildren();
     t.rows.replaceChildren();
-    t.calendar.replaceChildren();
+    cal.ticket++;
+    cal.days?.replaceChildren();
+    if (cal.note) say(cal.note, '');
     say(t.feedback, error.message, true);
     return null;
   } finally {
@@ -127,12 +129,12 @@ function fillChoices(data) {
   t.countFilters();
 }
 
-// Board or list: which one shows, and which button is pressed.
+// Board, list or calendar: which one shows, and which button is pressed.
 function showView() {
   const t = tasks;
   t.board.hidden = t.view !== 'board';
   t.table.hidden = t.view !== 'list';
-  t.calendar.hidden = t.view !== 'calendar';
+  cal.box.hidden = t.view !== 'calendar';
   for (const choice of t.views.querySelectorAll('button')) choice.setAttribute('aria-pressed', String(choice.dataset.view === t.view));
 }
 
@@ -157,7 +159,7 @@ function paint() {
   if (!t.drawn) return;
   showView();
   if (t.view === 'board') paintBoard(shown);
-  else if (t.view === 'calendar') paintCalendar(shown);
+  else if (t.view === 'calendar') paintCalendar();
   else paintList(shown);
   paintProjects(data.projects);
 }
@@ -169,8 +171,8 @@ function taskCard(task) {
   const priority = priorityChip(task);
   const card = el('li', { class: 'crm-card' + (late(task) ? ' is-late' : ''), 'data-id': task.id },
     el('h4', { text: task.title }),
-    el('p', { class: 'crm-meta', text: [nameOf(task.assignee), task.projectName, !due && task.dueOn ? 'due ' + dayLabel(task.dueOn) : '', task.priority === 'low' ? 'low priority' : '',
-      total ? ticked + ' of ' + total + ' done' : '', task.commentCount ? plural(task.commentCount, 'comment') : ''].filter(Boolean).join(' · ') }),
+    oneLine([nameOf(task.assignee), task.projectName, !due && task.dueOn ? 'due ' + dayLabel(task.dueOn) : '', task.priority === 'low' ? 'low priority' : '',
+      total ? ticked + ' of ' + total + ' done' : '', task.commentCount ? plural(task.commentCount, 'comment') : '']),
     due || priority ? el('div', { class: 'crm-chips' }, due, priority) : null);
   draggable(card, 'task:' + task.id);
   return clickable(card, () => openTask(task.id), 'Open task ' + task.title);
@@ -178,7 +180,7 @@ function taskCard(task) {
 
 function paintBoard(list) {
   const t = tasks;
-  t.board.replaceChildren(...STATUS.map(([status, label]) => {
+  redraw(t.board, ...STATUS.map(([status, label]) => {
     const rows = list.filter((task) => task.status === status);
     const column = el('ul', { class: 'crm-cards', 'aria-label': label },
       rows.length ? shortList(rows.map(taskCard), 'tasks ' + status, 6) : el('li', { class: 'crm-none', text: status === 'done' ? 'Nothing done in the last 30 days' : 'No tasks here' }));
@@ -192,129 +194,139 @@ function paintBoard(list) {
 
 function paintList(list) {
   const t = tasks;
-  t.rows.replaceChildren(...(list.length ? list.map((task) => clickable(el('tr', { class: late(task) ? 'is-late' : null },
+  redraw(t.rows, ...(list.length ? list.map((task) => clickable(el('tr', { class: late(task) ? 'is-late' : null, 'data-id': task.id },
     // data-label names each cell on a phone, where the rows stack as small cards (staff-crm.css).
     el('th', { scope: 'row', text: task.title }), el('td', { 'data-label': 'Project', text: task.projectName || '' }),
     el('td', { 'data-label': 'Assigned to', text: nameOf(task.assignee) }), el('td', { 'data-label': 'Due' }, dueChip(task) || dayLabel(task.dueOn)),
-    el('td', { 'data-label': 'Priority' }, priorityChip(task) || PRIORITY_LABEL[task.priority]),
+    // Most tasks have the normal priority, so a phone leaves it out.
+    el('td', { 'data-label': 'Priority', class: task.priority === 'normal' ? 'is-usual' : null }, priorityChip(task) || PRIORITY_LABEL[task.priority]),
     el('td', { 'data-label': 'Status', text: STATUS_LABEL[task.status] })), () => openTask(task.id), 'Open task ' + task.title))
     : [el('tr', {}, el('td', { colspan: '6', text: 'No tasks match these filters.' }))]));
 }
 
-function paintCalendar(tasksList) {
-  const t = tasks;
-  const calendar = t.calendar;
-  const focusKey = calendar.contains(document.activeElement) ? document.activeElement.dataset.calendarControl : null;
-  const date = new Date((t.calendarDate || dublinDay()) + 'T12:00:00Z');
-  const iso = (day) => day.toISOString().slice(0, 10);
-  const shift = (day, offset) => new Date(day.valueOf() + offset * 86400000);
-  let start = date;
-  let length = 1;
-  if (t.calendarSpan === 'week') {
-    start = shift(date, -((date.getUTCDay() + 6) % 7));
-    length = 7;
-  } else if (t.calendarSpan === 'month') {
-    start = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1, 12));
-    length = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+// ---------- The calendar ----------
+// Tasks with a due date and, for owners and admins, the calls, interviews and follow-ups of the same days (/api/staff/calendar). The bar
+// above the days is made once and only its words change, so a button keeps the focus and a screen reader hears the new dates.
+const PERIOD = [['day', 'Day'], ['week', 'Week'], ['month', 'Month']];
+const ENTRIES = [['all', 'Everything'], ['tasks', 'Tasks'], ['bookings', 'Calls'], ['interviews', 'Interviews'], ['followUps', 'Follow-ups']];
+const cal = { box: byId('task-calendar'), day: '', span: 'week', kind: 'all', ticket: 0, title: null, note: null, days: null };
+const inWords = (day, parts) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { ...parts, timeZone: 'UTC' });
+
+// The days on screen: one day, the week from Monday, or a whole month. skip: the empty places before the first of a month, so that each
+// weekday has a column of its own.
+function calendarDays() {
+  const day = cal.day || dublinDay();
+  const weekday = (value) => (new Date(value + 'T12:00:00Z').getUTCDay() + 6) % 7;
+  if (cal.span === 'day') return { from: day, to: day, skip: 0 };
+  if (cal.span === 'month') {
+    const first = day.slice(0, 8) + '01';
+    return { from: first, to: shiftDay(shiftDay(first, 31).slice(0, 8) + '01', -1), skip: weekday(first) };
   }
-  const last = shift(start, length - 1);
-  const title = length === 1 ? dayLabel(iso(start)) : dayLabel(iso(start)) + ' – ' + dayLabel(iso(last));
-  const selectSpan = el('select', { 'aria-label': 'Calendar range', 'data-calendar-control': 'range',
-    onchange: (event) => { t.calendarSpan = event.target.value; paintCalendar(tasksList); } },
-    [['day', 'Day'], ['week', 'Week'], ['month', 'Month']].map(([value, text]) => el('option', { value, text })));
-  selectSpan.value = t.calendarSpan;
-  const navigate = (direction) => {
-    const next = t.calendarSpan === 'month'
-      ? new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + direction, 1, 12))
-      : shift(start, direction * length);
-    t.calendarDate = iso(next);
-    paintCalendar(tasksList);
+  const monday = shiftDay(day, -weekday(day));
+  return { from: monday, to: shiftDay(monday, 6), skip: 0 };
+}
+
+// "Wednesday 23 December 2026", "21 to 27 December 2026", "28 December 2026 to 3 January 2027", "December 2026".
+function daysInWords({ from, to }) {
+  if (cal.span === 'month') return inWords(from, { month: 'long', year: 'numeric' });
+  if (from === to) return inWords(from, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const start = { day: 'numeric' };
+  if (from.slice(0, 7) !== to.slice(0, 7)) start.month = 'long';
+  if (from.slice(0, 4) !== to.slice(0, 4)) start.year = 'numeric';
+  return inWords(from, start) + ' to ' + inWords(to, { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+function calendarBar() {
+  const step = (text, day) => el('button', { type: 'button', class: 'button secondary compact', text, onclick: () => { cal.day = day(calendarDays()); paintCalendar(); } });
+  // The first day of the days before or after, so changing from a month to a week shows the first week of that month.
+  const next = (day) => { cal.day = day; return calendarDays().from; };
+  const choice = (label, key, choices) => {
+    const input = select(key, choices, cal[key]);
+    input.addEventListener('change', () => { cal[key] = input.value; saveFilters(); paintCalendar(); });
+    return el('label', {}, label, input);
   };
-  const canSeeAppointments = t.me.can.has('ops');
-  const kinds = el('select', { 'aria-label': 'Calendar entries', 'data-calendar-control': 'kind',
-    onchange: (event) => { t.calendarKind = event.target.value; paintCalendar(tasksList); } },
-    [['all', 'All entries'], ['tasks', 'Tasks'], ['bookings', 'Bookings'], ['interviews', 'Interviews'], ['followUps', 'Application follow-ups']]
-      .map(([value, text]) => el('option', { value, text })));
-  kinds.value = t.calendarKind;
-  const nav = el('div', { class: 'crm-row' },
-    el('button', { type: 'button', class: 'button secondary compact', text: 'Previous', 'data-calendar-control': 'previous', onclick: () => navigate(-1) }),
-    el('button', { type: 'button', class: 'button secondary compact', text: 'Today', 'data-calendar-control': 'today',
-      onclick: () => { t.calendarDate = dublinDay(); paintCalendar(tasksList); } }),
-    el('button', { type: 'button', class: 'button secondary compact', text: 'Next', 'data-calendar-control': 'next', onclick: () => navigate(1) }),
-    selectSpan, canSeeAppointments ? kinds : null, el('strong', { role: 'status', text: title }));
-  const schedule = new Map();
-  const add = (day, entry) => {
-    if (!schedule.has(day)) schedule.set(day, []);
-    schedule.get(day).push(entry);
-  };
-  if (['all', 'tasks'].includes(t.calendarKind)) {
-    for (const task of tasksList) if (task.dueOn) {
-      add(task.dueOn, el('li', { class: 'harbour-calendar-entry', 'data-kind': 'task' },
-        chip('Task', 'muted'), el('button', { type: 'button', class: 'd-linkish', text: task.title, onclick: () => openTask(task.id) }),
-        el('span', { class: 'crm-meta', text: nameOf(task.assignee) + ' · ' + STATUS_LABEL[task.status] }),
-        late(task) ? chip('Overdue', 'bad') : null));
-    }
+  cal.title = el('strong', { class: 'crm-cal-title', role: 'status' });
+  cal.note = el('p', { class: 'crm-counts', role: 'status', hidden: true });
+  cal.days = el('ol', { class: 'crm-cal' });
+  cal.box.replaceChildren(el('div', { class: 'crm-toolbar crm-cal-bar' },
+    el('div', { class: 'crm-cal-steps' }, step('Previous', ({ from }) => next(shiftDay(from, -1))), step('Today', () => ''), step('Next', ({ to }) => next(shiftDay(to, 1)))),
+    cal.title, choice('Period', 'span', PERIOD), tasks.me.can.has('ops') ? choice('Show', 'kind', ENTRIES) : null), cal.note, cal.days);
+}
+
+// One entry. order: its place in the day: calls and interviews by the clock, then what is late, the other tasks, the follow-ups. Its name
+// is a button (run) or a link (href), and the whole box belongs to it (.crm-cal-open::after in staff-crm.css).
+const calendarEntry = ({ day, order, kind, id, title, about, state = '', run, href }) => ({ day, order,
+  item: el('li', { class: 'crm-cal-entry' + (state ? ' is-' + state : ''), 'data-kind': kind },
+    el(run ? 'button' : 'a', { ...(run ? { type: 'button', onclick: run } : { href }), class: 'crm-cal-open', 'data-id': id, title: title + ' · ' + about, text: title }),
+    el('p', { class: 'crm-meta', text: about }), state === 'late' ? chip('Overdue', 'bad') : null) });
+
+const taskEntry = (task) => calendarEntry({ day: task.dueOn, order: late(task) ? '1' : task.status === 'done' ? '4' : '2', kind: 'task', id: task.id,
+  title: task.title, about: nameOf(task.assignee) + ' · ' + STATUS_LABEL[task.status].toLowerCase(), state: late(task) ? 'late' : task.status === 'done' ? 'done' : '',
+  run: () => openTask(task.id) });
+
+function otherEntries({ bookings, interviews, followUps = [] }) {
+  const wanted = (kind, list) => (['all', kind].includes(cal.kind) ? list : []);
+  const timed = (item, entry) => (Number.isFinite(Date.parse(item.startsAt)) ? [calendarEntry({ ...entry, id: item.id, day: dublinDay(new Date(item.startsAt)),
+    order: '0' + new Date(item.startsAt).toISOString(), title: timeOf(item.startsAt) + ' ' + entry.title })] : []);
+  // An application opens the window of its customer on that role, or the pipeline when the server does not say whose it is.
+  const place = (item) => (item.candidateId ? { run: () => openCustomer({ id: item.candidateId, tab: 'jobs', job: item.id }) } : { href: '#pipeline' });
+  return [
+    // A call opens the message it was booked with: how to join it and how to cancel it stand there (staff-crm.js).
+    ...wanted('bookings', bookings).flatMap((item) => timed(item, { kind: 'booking', title: item.name,
+      about: (item.kind === 'session' ? '1-on-1 session' : 'Intro call') + ' · ' + (item.durationMin || 30) + ' min',
+      run: () => document.dispatchEvent(new CustomEvent('gh:open-message', { detail: { id: item.enquiryId, name: item.name } })) })),
+    ...wanted('interviews', interviews).flatMap((item) => timed(item, { kind: 'interview', title: item.company + ' · ' + item.role, about: 'Interview · ' + item.customer, ...place(item) })),
+    ...wanted('followUps', followUps).map((item) => calendarEntry({ day: item.dueOn, order: '3', kind: 'follow-up', id: item.id, title: item.company + ' · ' + item.role,
+      about: 'Follow up · ' + item.customer, ...place(item) })),
+  ];
+}
+
+function drawDays(entries) {
+  const { from, to, skip } = calendarDays();
+  const today = dublinDay();
+  const days = [];
+  for (let day = from; day <= to; day = shiftDay(day, 1)) {
+    const list = entries.filter((entry) => entry.day === day).sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0)).map((entry) => entry.item);
+    days.push(el('li', { class: 'crm-cal-day' + (list.length ? '' : ' is-empty') + (day === today ? ' is-today' : '') },
+      el('h3', {}, el('time', { datetime: day, 'aria-current': day === today ? 'date' : null },
+        el('span', { class: 'crm-cal-weekday', text: inWords(day, { weekday: 'short' }) }), ' ', el('span', { class: 'crm-cal-number', text: String(Number(day.slice(8))) }))),
+      list.length ? el('ul', { class: 'crm-cal-entries' }, shortList(list, 'calendar ' + day, cal.span === 'month' ? 3 : 5)) : null));
   }
-  const grid = el('ol', { class: 'harbour-calendar-grid' });
-  const calendarStatus = el('p', { class: 'crm-counts', role: 'status' });
-  const dayLists = new Map();
-  for (let index = 0; index < length; index++) {
-    const day = iso(shift(start, index));
-    const entries = schedule.get(day) || [];
-    const list = el('ul', {}, entries.length ? entries : el('li', { class: 'crm-meta', text: 'No entries' }));
-    dayLists.set(day, list);
-    grid.append(el('li', { class: 'harbour-calendar-day', 'data-today': day === dublinDay() ? '' : null },
-      el('h3', {}, el('time', { datetime: day, text: dayLabel(day) })), list));
-  }
-  calendar.replaceChildren(nav, calendarStatus, grid);
-  if (focusKey) [...calendar.querySelectorAll('[data-calendar-control]')].find((item) => item.dataset.calendarControl === focusKey)?.focus();
-  const ticket = ++t.calendarTicket;
-  if (!canSeeAppointments || t.calendarKind === 'tasks') return;
-  calendarStatus.textContent = 'Loading bookings and interviews…';
-  const query = new URLSearchParams({ from: iso(start), to: iso(last) });
-  api('/api/staff/calendar?' + query).then(({ bookings, interviews, followUps = [] }) => {
-    if (t.calendarTicket !== ticket || t.view !== 'calendar') return;
-    const show = [
-      ...(['all', 'bookings'].includes(t.calendarKind) ? bookings.map((item) => ({ ...item, type: 'booking' })) : []),
-      ...(['all', 'interviews'].includes(t.calendarKind) ? interviews.map((item) => ({ ...item, type: 'interview' })) : []),
-    ].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
-    for (const item of show) {
-      const starts = new Date(item.startsAt);
-      if (!Number.isFinite(starts.valueOf())) continue;
-      const day = dublinDay(starts);
-      const list = dayLists.get(day);
-      if (!list) continue;
-      if (!list.querySelector('.harbour-calendar-entry')) list.replaceChildren();
-      const time = starts.toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
-      const interview = item.type === 'interview';
-      const title = interview ? item.company + ' · ' + item.role : item.name;
-      list.append(el('li', { class: 'harbour-calendar-entry', 'data-kind': item.type },
-        chip(interview ? 'Interview' : item.kind === 'session' ? '1-on-1' : 'Intro call', interview ? 'warn' : 'info'),
-        el('a', { class: 'd-linkish', href: interview ? '#pipeline' : '#enquiries', text: title }),
-        el('span', { class: 'crm-meta', text: [time, interview ? item.customer : (item.durationMin || 30) + ' min'].join(' · ') })));
-    }
-    if (['all', 'followUps'].includes(t.calendarKind)) for (const item of followUps) {
-      const list = dayLists.get(item.dueOn);
-      if (!list) continue;
-      if (!list.querySelector('.harbour-calendar-entry')) list.replaceChildren();
-      list.append(el('li', { class: 'harbour-calendar-entry', 'data-kind': 'follow-up' },
-        chip('Follow-up', 'muted'), el('a', { class: 'd-linkish', href: '#pipeline', text: item.company + ' · ' + item.role }),
-        el('span', { class: 'crm-meta', text: item.customer })));
-    }
-    calendarStatus.textContent = 'Times shown in Ireland. Task filters apply to tasks only.';
-  }).catch((error) => {
-    if (t.calendarTicket === ticket) calendarStatus.textContent = 'Bookings and interviews could not load. ' + error.message;
-  });
+  // The first row of a month names the weekdays for the rows under it, so its empty places have a name too.
+  const blanks = Array.from({ length: skip }, (_, index) => el('li', { class: 'crm-cal-blank', 'aria-hidden': 'true' },
+    el('span', { class: 'crm-cal-weekday', text: inWords(shiftDay(from, index - skip), { weekday: 'short' }) })));
+  cal.days.dataset.span = cal.span;
+  redraw(cal.days, ...blanks, ...days);
+}
+
+function paintCalendar() {
+  if (!cal.days) calendarBar();
+  const range = calendarDays();
+  const words = daysInWords(range);
+  if (cal.title.textContent !== words) cal.title.textContent = words;
+  const own = (['all', 'tasks'].includes(cal.kind) && tasks.data?.tasks || []).filter((task) => task.dueOn && task.dueOn >= range.from && task.dueOn <= range.to).map(taskEntry);
+  drawDays(own);
+  const ticket = ++cal.ticket;
+  const none = 'Nothing in these days.';
+  if (!tasks.me.can.has('ops') || cal.kind === 'tasks') return say(cal.note, own.length ? '' : none);
+  say(cal.note, 'Loading calls and interviews…');
+  shared('/api/staff/calendar?' + new URLSearchParams({ from: range.from, to: range.to })).then((answer) => {
+    if (cal.ticket !== ticket) return;
+    const entries = [...own, ...otherEntries(answer)];
+    drawDays(entries);
+    say(cal.note, entries.length ? 'Irish time. The filters above are for tasks only.' : none);
+  }).catch((error) => { if (cal.ticket === ticket) say(cal.note, 'Calls and interviews could not load. ' + error.message, true); });
 }
 
 function paintProjects(projects) {
   const t = tasks;
   t.projects.replaceChildren(...(projects.length ? projects.map((project) => {
     const card = el('li', { class: 'crm-project' + (project.status === 'done' ? ' is-done' : '') },
-      el('div', { class: 'crm-msg-head' }, el('h3', { text: project.name }), chip(PROJECT_LABEL[project.status] || project.status, project.status === 'active' ? 'info' : 'muted')),
+      // Active is what a project usually is, so only the others say so.
+      el('div', { class: 'crm-msg-head' }, el('h3', { text: project.name }), project.status === 'active' ? null : chip(PROJECT_LABEL[project.status] || project.status)),
       el('progress', { max: String(Math.max(project.total, 1)), value: String(project.done), 'aria-label': project.name + ' progress' }),
-      el('p', { class: 'crm-meta', text: [project.done + ' of ' + plural(project.total, 'task') + ' done', project.owner ? 'Lead ' + nameOf(project.owner) : '',
-        project.dueOn ? 'due ' + dayLabel(project.dueOn) : ''].filter(Boolean).join(' · ') }));
+      oneLine([project.done + ' of ' + plural(project.total, 'task') + ' done', project.owner ? 'led by ' + (project.owner === tasks.data?.me ? 'you' : nameOf(project.owner)) : '',
+        project.dueOn ? 'due ' + dayLabel(project.dueOn) : '']));
     return clickable(card, () => projectSheet(project), 'Open project ' + project.name);
   }) : [el('li', { class: 'crm-none', text: t.me.can.has('tasks-all') ? 'No projects yet. Add one to group tasks.' : 'No projects yet.' })]));
 }
@@ -539,7 +551,10 @@ function commentsBox(task, comments) {
 
 async function openTask(id) {
   const body = el('div', {}, el('p', { class: 'crm-meta', text: 'Loading…' }));
-  openSheet({ kicker: 'Task', title: 'Task', body });
+  // After a change the card this sheet was opened from is gone, and a new one has its place: that one gets the focus.
+  const opener = document.activeElement;
+  const shown = { board: tasks.board, list: tasks.rows, calendar: cal.box }[tasks.view];
+  openSheet({ kicker: 'Task', title: 'Task', body, closed: () => { if (!opener?.isConnected && onScreen(shown)) cardOf(shown, id)?.focus({ preventScroll: true }); } });
   try {
     const [data, result] = await Promise.all([ensureData(), api('/api/staff/tasks/' + encodeURIComponent(id))]);
     if (!body.isConnected) return;
@@ -635,6 +650,8 @@ function start() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('gh-crm-tasks') || '{}') || {}; } catch { saved = {}; }
   t.view = ['board', 'list', 'calendar'].includes(saved.view) ? saved.view : 'board';
+  if (PERIOD.some(([value]) => value === saved.span)) cal.span = saved.span;
+  if (t.me.can.has('ops') && ENTRIES.some(([value]) => value === saved.kind)) cal.kind = saved.kind;
   if ([...t.due.options].some((option) => option.value === saved.due)) t.due.value = saved.due;
   for (const [input, value] of [[t.dueFrom, saved.from], [t.dueTo, saved.to]]) input.value = /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? value : '';
   t.dueCustom.hidden = t.due.value !== 'custom';
@@ -662,7 +679,7 @@ function start() {
       if (t.data) paint(); else showView();
     });
   }
-  t.refresh.addEventListener('click', () => { say(t.feedback, ''); loadTasks(); });
+  t.refresh.addEventListener('click', () => { say(t.feedback, ''); forget('/api/staff/calendar'); loadTasks(); });
   t.add.addEventListener('click', () => newTaskSheet());
   t.addProject.addEventListener('click', () => { if (tasks.data) projectSheet(null); });
   loadTasks();
@@ -673,6 +690,12 @@ function start() {
 }
 
 const ready = () => Boolean(tasks.me?.can.has('tasks') && tasks.started);
+// A call that was cancelled in Messages is off the calendar when Tasks is opened next.
+document.addEventListener('gh:inbox-changed', ({ detail }) => {
+  if (detail !== 'website') return;
+  forget('/api/staff/calendar');
+  if (tasks.view === 'calendar') tasks.askedAt = 0;
+});
 document.addEventListener('gh:new-task', (event) => { if (ready()) newTaskSheet(event.detail || {}); });
 document.addEventListener('gh:open-task', (event) => { if (ready() && event.detail?.id) openTask(event.detail.id); });
 whenStaffReady((session) => {

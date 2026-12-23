@@ -45,7 +45,7 @@ function paint() {
 // ---------- Inbox ----------
 function paintInbox() {
   const { chats, counts, me } = wa.data;
-  byId('wa-counts').textContent = counts.waiting + ' need a person · ' + counts.human + ' with the team' + (counts.needsReply > counts.waiting ? ' (' + (counts.needsReply - counts.waiting) + ' to answer)' : '') + ' · ' + counts.bot + ' with the assistant';
+  byId('wa-counts').textContent = counts.waiting + (counts.waiting === 1 ? ' needs' : ' need') + ' a person · ' + counts.human + ' with the team' + (counts.needsReply > counts.waiting ? ' (' + (counts.needsReply - counts.waiting) + ' to answer)' : '') + ' · ' + counts.bot + ' with the assistant';
   const query = byId('wa-search').value.trim().toLowerCase();
   const shown = chats.filter((chat) => (wa.filter === 'all' || (wa.filter === 'mine'
     ? chat.assignedTo === me && chat.state === 'human' : chat.state === 'waiting' || chat.state === 'human'))

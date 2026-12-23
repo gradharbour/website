@@ -3,7 +3,7 @@
 // dashboard, and what keeps a screen short: long texts, long lists and the filters on a phone open on request.
 import { api, button } from '/portal-shared.js';
 import { closeSheet } from '/dash-detail.js';
-import { chip, customerDashboard, dayLabel, dublinDay, el, firstLoad, openCustomer, when, whenStaffReady } from '/staff-crm-kit.js';
+import { chip, customerDashboard, dublinDay, el, firstLoad, openCustomer, when, whenStaffReady } from '/staff-crm-kit.js';
 
 let session = null;
 whenStaffReady((staff) => { session = staff; });
@@ -123,12 +123,12 @@ export function shortWhen(value) {
   return date.toLocaleDateString('en-IE', { day: 'numeric', month: 'short', ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }), timeZone: 'Europe/Dublin' });
 }
 export const time = (value) => (value ? el('time', { datetime: value, title: justDay(value) ? null : when(value), text: shortWhen(value) }) : null);
-// The day in words and the time, for a call: "today 14:00", "Tue, 8 Dec 14:00".
-export function dayAndTime(value) {
-  const date = new Date(value);
-  const day = dublinDay(date);
-  return (day === dublinDay() ? 'today' : dayLabel(day)) + ' ' + clock.format(date);
-}
+// The time of day, and the day with it, for a call: "14:00", "today, 14:00", "8 Dec, 14:00".
+export const timeOf = (value) => clock.format(new Date(value));
+export const dayAndTime = (value) => shortWhen(dublinDay(new Date(value))) + ', ' + timeOf(value);
+
+// The facts of a card as one line of words. When the line breaks, it breaks between two facts and not inside one ("due Fri, 1 Jan").
+export const oneLine = (facts) => el('p', { class: 'crm-meta' }, facts.filter(Boolean).flatMap((fact, index) => [index ? ' · ' : '', el('span', { class: 'crm-whole', text: fact })]));
 
 // ---------- One conversation in a list ----------
 // Two short lines, the same in "All in one" (staff-inbox.js) and in the WhatsApp tab (staff-whatsapp.js): who, what it is and when, then
@@ -159,6 +159,16 @@ export function foldFilters(toolbar, on, { always = false } = {}) {
   toolbar.addEventListener('change', update);
   update();
   return update;
+}
+
+// ---------- Drawn anew ----------
+// A board, a list or a calendar is drawn anew after each change. The card (data-id) that had the focus has it again afterwards, so
+// somebody on the keyboard goes on from there and not from the top of the page.
+export const cardOf = (box, id) => [...box.querySelectorAll('[data-id]')].find((card) => card.dataset.id === id);
+export function redraw(box, ...parts) {
+  const held = box.contains(document.activeElement) ? document.activeElement.dataset.id : '';
+  box.replaceChildren(...parts);
+  if (held) cardOf(box, held)?.focus({ preventScroll: true });
 }
 
 // ---------- Long columns ----------

@@ -214,12 +214,16 @@ const VIEWS = ['contacts', 'hiring-contacts', 'messages', 'tasks', 'whatsapp', '
 // Every desk tab as the page has it, signed in as this teammate, with none of them open. staff.js shows what the role may use and then
 // says that the page is ready.
 // page.refuse: an address that answers "busy" as long as it is set. page.slow: [words of an address, a promise] holds its answer back.
+// page.plus: [an address, more fields] for what this small database does not hold.
 const deskPage = async (session = OWNER, remembered = {}) => {
   const busy = () => new Response(JSON.stringify({ error: 'The server is busy. Try again.' }), { status: 503, headers: { 'content-type': 'application/json' } });
   const page = await openPage({ views: { today: 'cc-today' }, html: VIEWS, modules: DESK, session,
     fetch: async (path, init) => {
       if (page.slow && path.includes(page.slow[0])) await page.slow[1];
-      return page.refuse && path.startsWith(page.refuse) ? busy() : site(path, init);
+      if (page.refuse && path.startsWith(page.refuse)) return busy();
+      const answer = await site(path, init);
+      if (!page.plus || !path.startsWith(page.plus[0])) return answer;
+      return new Response(JSON.stringify({ ...await answer.json(), ...page.plus[1] }), { status: answer.status, headers: { 'content-type': 'application/json' } });
     } });
   for (const [key, value] of Object.entries(remembered)) localStorage.setItem(key, JSON.stringify(value));
   for (const element of page.document.querySelectorAll('[data-need]')) element.hidden = !session.can.includes(element.dataset.need);
@@ -442,6 +446,7 @@ const openWhatsApp = async (words, session = OWNER) => {
 await section('A reply that is being typed on WhatsApp stays when the chat is taken, and when a colleague was faster.', async () => {
   const page = await openWhatsApp('Grace');
   assert.match(page.chat('Grace').textContent, /Asked for a person.*Do you help with CVs\?.*Needs a person/);
+  assert.match(page.document.getElementById('wa-counts').textContent, /^1 needs a person · 1 with the team/);
   page.pane.querySelector('textarea').write('Hi Grace, yes we do');
   page.button('Take this chat', page.pane).click();
   await page.until(() => /This chat is with you now\./.test(page.pane.textContent), 'the confirmation');
@@ -829,6 +834,114 @@ await section('The filters of Tasks fold behind one button that counts them.', a
   assert.equal(toggle.getAttribute('aria-expanded'), 'true');
 });
 
+await section('When the sheet of a task closes, the focus is on its card, also when the board was drawn again meanwhile.', async () => {
+  const page = await openTasks();
+  const before = page.card('Later one');
+  before.focus();
+  const sheet = await page.openTask('Later one');
+  page.field('Status', sheet).value = 'doing';
+  page.button('Save changes', sheet).closest('form').submit();
+  await page.until(() => page.card('Later one') !== before, 'the new board');
+  page.button('Close').click();
+  assert.ok(page.document.activeElement === page.card('Later one'), 'the focus is on the new card');
+});
+
+// ---------- The calendar of Tasks ----------
+const openCalendar = async (remembered = {}, plus = null) => {
+  const page = await deskPage(OWNER, { 'gh-crm-tasks': { view: 'calendar', ...remembered } });
+  page.plus = plus;
+  page.box = page.document.getElementById('task-calendar');
+  page.day = (day) => page.box.querySelectorAll('.crm-cal-day').find((item) => item.querySelector('time').getAttribute('datetime') === day);
+  page.entries = (day) => (page.day(day)?.querySelectorAll('.crm-cal-entry') || []);
+  page.show('tasks');
+  await page.until(() => page.box.querySelector('.crm-cal-day'), 'the calendar');
+  await page.settle();
+  return page;
+};
+const atNoon = (days, hour = 12) => inDublin(days) + 'T' + hour + ':00:00.000Z';
+
+await section('The calendar shows what falls on each day, by the clock first, and every entry leads to what it stands for.', async () => {
+  const day = inDublin(0);
+  run(`INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, status, created_at)
+    VALUES ('call-noor', '11111111-1111-4111-8111-111111111111', 'Noor Test', 'noor@example.com', ?, 30, 'booked', ?)`, atNoon(0, 14), ago(2));
+  const page = await openCalendar({}, ['/api/staff/calendar', {
+    interviews: [{ id: 'app-1', startsAt: atNoon(0, 11), company: 'Example Bank', role: 'Analyst', customer: 'Aoife Byrne', candidateId: 'aoife' }],
+    followUps: [{ id: 'app-2', dueOn: day, company: 'Sample Cloud', role: 'Support', customer: 'Mei Test' }] }]);
+  await page.until(() => page.entries(day).length > 3, 'today');
+  assert.equal(page.box.querySelectorAll('.crm-cal-day').length, 7);
+  assert.match(page.box.querySelector('.crm-cal-day').textContent, /^Mon \d/, 'a week starts on Monday');
+  assert.deepEqual(page.entries(day).map((item) => item.dataset.kind), ['interview', 'booking', 'task', 'follow-up']);
+  const [interview, call, todo, follow] = page.entries(day);
+  const clock = (value) => new Date(value).toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
+  assert.equal(interview.textContent, clock(atNoon(0, 11)) + ' Example Bank · AnalystInterview · Aoife Byrne');
+  assert.equal(call.textContent, clock(atNoon(0, 14)) + ' Noor TestIntro call · 30 min');
+  assert.equal(todo.textContent, 'Today oneYou · to do');
+  assert.equal(follow.textContent, 'Sample Cloud · SupportFollow up · Mei Test');
+  // A customer's interview opens their window on that role. Without their account in the answer it leads to the pipeline.
+  interview.querySelector('button').click();
+  assert.deepEqual(page.opened, [{ id: 'aoife', tab: 'jobs', job: 'app-1' }]);
+  assert.equal(follow.querySelector('a').getAttribute('href'), '#pipeline');
+  todo.querySelector('button').click();
+  await page.until(() => page.document.getElementById('d-sheet-title')?.textContent === 'Today one', 'the task');
+  page.button('Close').click();
+  // A call opens the message it was booked with, whatever the list of messages showed before.
+  call.querySelector('button').click();
+  assert.equal(location.hash, '#enquiries');
+  page.show('messages');
+  await page.until(() => page.document.querySelectorAll('#staff-enquiries .crm-msg').length === 1, 'the message');
+  assert.equal(page.document.querySelector('#staff-enquiries .crm-msg-toggle').getAttribute('aria-expanded'), 'true');
+  assert.match(page.document.getElementById('staff-enquiries').textContent, /Noor Test/);
+});
+
+await section('What is overdue says so in the calendar, and one day can be shown alone.', async () => {
+  const page = await openCalendar({ span: 'day' });
+  assert.equal(page.box.querySelectorAll('.crm-cal-day').length, 1);
+  page.button('Previous', page.box).click();
+  page.button('Previous', page.box).click();
+  const [entry] = await page.until(() => page.entries(inDublin(-2)).length && page.entries(inDublin(-2)), 'two days ago');
+  assert.equal(entry.querySelector('button').textContent, 'Late one');
+  assert.equal(entry.querySelector('.d-chip').textContent, 'Overdue');
+  assert.equal(entry.querySelector('.d-chip').dataset.tone, 'bad');
+});
+
+await section('Turning a page of the calendar keeps the button, says the new days, and asks for the same days once.', async () => {
+  const page = await openCalendar();
+  const title = page.box.querySelector('.crm-cal-title');
+  const week = title.textContent;
+  assert.match(week, /^\d{1,2}( [A-Z][a-z]+)?( \d{4})? to \d{1,2} [A-Z][a-z]+ \d{4}$/);
+  assert.equal(title.getAttribute('role'), 'status');
+  page.asked();
+  const next = page.button('Next', page.box);
+  next.focus();
+  next.click();
+  await page.settle();
+  assert.notEqual(title.textContent, week);
+  assert.ok(page.button('Next', page.box) === next && page.document.activeElement === next, 'the same button, still with the focus');
+  assert.deepEqual(page.asked(), ['/api/staff/calendar']);
+  page.button('Previous', page.box).click();
+  await page.settle();
+  assert.equal(title.textContent, week);
+  assert.deepEqual(page.asked(), [], 'these days were read a moment ago');
+  // A month has a column for each weekday, and is remembered on this device.
+  page.field('Period', page.box).choose('month');
+  await page.settle();
+  const today = inDublin(0);
+  assert.equal(title.textContent, new Date(today + 'T12:00:00Z').toLocaleDateString('en-IE', { month: 'long', year: 'numeric', timeZone: 'UTC' }));
+  const [year, month] = today.split('-').map(Number);
+  assert.equal(page.box.querySelectorAll('.crm-cal-day').length, new Date(Date.UTC(year, month, 0)).getUTCDate());
+  assert.equal(page.box.querySelectorAll('.crm-cal-blank').length, (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7);
+  assert.equal(JSON.parse(localStorage.getItem('gh-crm-tasks')).span, 'month');
+});
+
+await section('When calls and interviews do not load, the calendar says so and keeps the tasks.', async () => {
+  const page = await deskPage(OWNER, { 'gh-crm-tasks': { view: 'calendar' } });
+  page.refuse = '/api/staff/calendar';
+  page.show('tasks');
+  const box = page.document.getElementById('task-calendar');
+  await page.until(() => /Calls and interviews could not load\. The server is busy/.test(box.textContent), 'the reason');
+  assert.ok(box.querySelectorAll('.crm-cal-entry').some((item) => item.textContent.includes('Today one')));
+});
+
 // ---------- The person sheet and the leads board (staff-crm.js) ----------
 const openPersonSheet = async (email) => {
   const page = await deskPage();
@@ -850,6 +963,17 @@ await section('The person sheet has the way to the customer, and says first when
   assert.equal(stop.sheet.querySelector('.crm-customer').hidden, true, 'no customer, no line');
 });
 
+await section('"Show their messages" shows them all, whatever dates the list was on.', async () => {
+  run("INSERT INTO public_enquiries (id, customer_name, reply_email, message, created_at) VALUES ('55555555-5555-4555-8555-555555555555', 'Old Test', 'old@example.com', 'From long ago', ?)", ago(24 * 40));
+  const page = await deskPage(OWNER, { 'gh-crm-dates:messages': { choice: 'today' } });
+  page.show('messages');
+  page.document.dispatchEvent(Object.assign(new Event('gh:open-person'), { detail: { email: 'old@example.com' } }));
+  await page.until(() => page.button('Show their messages'), 'the person');
+  page.button('Show their messages').click();
+  await page.until(() => page.document.querySelectorAll('#staff-enquiries .crm-msg').length === 1, 'their message');
+  assert.match(page.document.getElementById('staff-enquiries').textContent, /Old Test/);
+});
+
 await section('A lead says when its call is in as few words as it needs.', async () => {
   run("INSERT INTO public_enquiries (id, customer_name, reply_email, message, created_at) VALUES ('33333333-3333-4333-8333-333333333333', 'Lena Test', 'lena@example.com', 'Intro call', ?)", ago(4));
   run(`INSERT INTO funnel_leads (id, enquiry_id, name, email, country, visa_type, target_role, blocker, recommended_service, score, consent_version, created_at, updated_at)
@@ -858,7 +982,46 @@ await section('A lead says when its call is in as few words as it needs.', async
   page.show('growth');
   await page.until(() => page.document.querySelectorAll('#lead-board .crm-card').length, 'the board');
   const card = page.document.querySelectorAll('#lead-board .crm-card').find((item) => item.textContent.includes('Lena Test'));
-  assert.match(card.querySelector('.crm-meta').textContent, /^Fit check, score 50 · (\d\d:\d\d|\d{1,2} \w+)$/);
+  assert.match(card.querySelector('.crm-meta').textContent, /^Fit check 50\/100 · (\d\d:\d\d|\d{1,2} \w+)$/, 'the same words as a CV check');
+});
+
+await section('The next step of a lead is a line of words, red only when it is late; a call fits on one line.', async () => {
+  const page = await deskPage();
+  page.plus = ['/api/staff/leads', { nextOffset: null, leads: [
+    { id: 'l-step', name: 'Step Test', email: 'step@example.com', status: 'contacted', source: 'fit-check', score: 40, createdAt: ago(50), nextTask: { title: 'Send the quote', dueOn: inDublin(3) } },
+    { id: 'l-late', name: 'Late Test', email: 'late@example.com', status: 'contacted', source: 'fit-check', score: 40, createdAt: ago(50), nextTask: { title: 'Call back', dueOn: inDublin(-3) } },
+    { id: 'l-call', name: 'Call Test', email: 'call@example.com', status: 'call_booked', source: 'cv-check', cvScore: 73, createdAt: ago(50), callAt: atNoon(2) }] }];
+  page.show('growth');
+  await page.until(() => page.document.querySelectorAll('#lead-board .crm-card').length === 3, 'the board');
+  const card = (name) => page.document.querySelectorAll('#lead-board .crm-card').find((item) => item.querySelector('h4').textContent === name);
+  const chips = (name) => card(name).querySelectorAll('.d-chip').map((item) => [item.textContent, item.dataset.tone]);
+  assert.match(card('Step Test').textContent, /Next: Send the quote, \d{1,2} \w{3}/);
+  assert.deepEqual(chips('Step Test'), []);
+  assert.match(card('Late Test').textContent, /Next: Call back/);
+  assert.match(chips('Late Test')[0][0], /^Overdue, \d{1,2} \w{3}/);
+  assert.equal(chips('Late Test')[0][1], 'bad');
+  assert.match(chips('Call Test')[0][0], /^Call \d{1,2} \w{3,4}, \d\d:\d\d$/);
+  // The keyboard stays on the card that was moved, in its new column.
+  page.plus = null;
+  card('Step Test').focus();
+  card('Step Test').click();
+  page.refuse = '/api/staff/leads/l-step'; // what the server says to an invented lead is not the point here
+  page.button('Move to Closed').click();
+  assert.ok(page.document.activeElement === card('Step Test'), 'the focus is on the card');
+});
+
+await section('A lead who has an account is one press from their customer window.', async () => {
+  run("INSERT INTO public_enquiries (id, customer_name, reply_email, message, created_at) VALUES ('44444444-4444-4444-8444-444444444444', 'Aoife Lead', 'aoife@example.com', 'Fit check', ?)", ago(9));
+  run(`INSERT INTO funnel_leads (id, enquiry_id, name, email, country, visa_type, target_role, blocker, recommended_service, score, status, consent_version, created_at, updated_at)
+    VALUES ('lead-aoife', '44444444-4444-4444-8444-444444444444', 'Aoife Lead', 'aoife@example.com', 'IE', 'Stamp 1G', 'Analyst', 'other', 'cv', 70, 'converted', 'v1', ?1, ?1)`, ago(9));
+  const page = await deskPage();
+  page.show('growth');
+  await page.until(() => page.document.querySelectorAll('#lead-board .crm-card').length, 'the board');
+  page.document.querySelectorAll('#lead-board .crm-card').find((item) => item.textContent.includes('Aoife Lead')).click();
+  const sheet = page.document.querySelector('.d-sheet-body');
+  await page.until(() => sheet.querySelector('.crm-customer') && !sheet.querySelector('.crm-customer').hidden, 'the customer line');
+  page.button('Open customer', sheet).click();
+  assert.deepEqual(page.opened, [{ id: 'aoife', email: 'aoife@example.com', tab: 'overview' }]);
 });
 
 assert.deepEqual(failed, [], failed.length + ' sections failed');

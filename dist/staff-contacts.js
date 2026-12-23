@@ -6,7 +6,7 @@
 import { api, byId, dateLabel, link, button, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
 import { el, chip, say, answerList, when, dayLabel, dublinDay, whenStaffReady, templates, gmailCompose, linkedinSearch, copy, draggable, dropTarget } from '/staff-crm-kit.js';
-import { customerLine, foldFilters, forget, isOld, longText, noContact, onTabOpen, shortList, shortWhen, time } from '/staff-desk.js';
+import { customerLine, foldFilters, forget, isOld, longText, noContact, oneLine, onTabOpen, shortList, shortWhen, time } from '/staff-desk.js';
 
 const SEGMENTS = [['', 'Everyone'], ['customers', 'Customers'], ['past', 'Past customers'], ['leads', 'Leads'], ['prospects', 'Prospects'],
   ['employers', 'Employers and partners'], ['other', 'Other']];
@@ -845,9 +845,7 @@ function dealCard(deal) {
   const open = () => openDeal(deal.id);
   const card = el('li', { class: 'crm-card' + (late ? ' is-late' : ''), tabindex: '0', role: 'button', 'aria-label': deal.name + ', ' + money(deal.amountCents) + ', ' + DEAL_STAGES[deal.stage],
     onclick: open, onkeydown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } } },
-  el('h4', { text: deal.name }), el('p', { class: 'crm-meta' }, [money(deal.amountCents), deal.personName || deal.companyName].filter(Boolean).join(' · '),
-    // The day stays in one piece when the line breaks.
-    deal.closeOn && !late ? [' · ', el('span', { class: 'crm-whole', text: (closed ? 'closed ' : 'closes ') + dayLabel(deal.closeOn) })] : null),
+  el('h4', { text: deal.name }), oneLine([money(deal.amountCents), deal.personName || deal.companyName, deal.closeOn && !late ? (closed ? 'closed ' : 'closes ') + dayLabel(deal.closeOn) : '']),
   // Colour is for what needs someone now: a day that has passed.
   late ? chip('Overdue, ' + shortWhen(deal.closeOn), 'bad') : null);
   draggable(card, 'deal:' + deal.id);

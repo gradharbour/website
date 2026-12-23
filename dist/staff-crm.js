@@ -11,7 +11,7 @@ import {
   whenStaffReady, whenViewOpens, el, chip, say, answerList, when, dayLabel, dublinDay, waitingChip, dateFilter, templates, fill, realName,
   gmailCompose, gmailThread, whatsappText, linkedinSearch, copy, openPerson, newTask, draggable, dropTarget,
 } from '/staff-crm-kit.js';
-import { customerLine, dayAndTime, foldFilters, forget, isOld, noContact, onScreen, onTabOpen, panelCount, shared, shortList, time } from '/staff-desk.js';
+import { customerLine, dayAndTime, foldFilters, forget, isOld, noContact, onScreen, onTabOpen, panelCount, redraw, shared, shortList, shortWhen, time } from '/staff-desk.js';
 import { showViewFor } from '/staff-views.js';
 
 const plural = (count, word) => count.toLocaleString('en-IE') + ' ' + word + (count === 1 ? '' : 's');
@@ -280,6 +280,7 @@ function startMessages() {
   const countWaiting = () => shared('/api/staff/contact?status=all&form=all&spam=hide').then(({ waiting }) => showWaiting(waiting), () => {});
   countWaiting();
   onTabOpen(m.list, () => { if (isOld(m.askedAt)) loadMessages({ fresh: false }); });
+  document.addEventListener('gh:open-message', ({ detail }) => { if (detail?.name) showMessagesFor(detail.name, detail.id); });
   // Changed from "All in one", or answered by an approved email: the numbers follow now, this list when it is opened.
   document.addEventListener('gh:inbox-changed', ({ detail }) => {
     if (detail !== 'website' || onScreen(m.list)) return;
@@ -288,18 +289,23 @@ function startMessages() {
   });
 }
 
-// Shows one person's messages: used from the person sheet.
-function showMessagesFor(email) {
+// Shows one person's messages, by email address or name: from the person sheet, and from a call in the calendar of Tasks, with the message
+// it was booked with open. Whatever the list was on before, its dates too, hides none of them.
+function showMessagesFor(words, id = '') {
   const m = messages;
-  m.search.value = email;
+  m.search.value = words;
   m.status.value = 'all';
   m.form.value = 'all';
   m.spam.value = 'all';
   saveMessageFilters();
+  if (id) m.open.add(id);
   closeSheet();
   // The address opens the tab (staff-views.js) and the list (staff-inbox.js). When it is there already, say so again.
   if (location.hash !== '#enquiries') location.hash = '#enquiries'; else window.dispatchEvent(new Event('hashchange'));
-  loadMessages();
+  const dates = m.dates.element.querySelector('select');
+  if (dates.value === 'all') return loadMessages();
+  dates.value = 'all';
+  dates.dispatchEvent(new Event('change', { bubbles: true })); // the date filter remembers it, and loads the list
 }
 
 // ---------- One person: timeline, templates and quick actions ----------
@@ -457,6 +463,9 @@ async function moveLead(lead, status) {
   }
 }
 
+// Which check the person did, and how they scored.
+const leadCheck = (lead) => (lead.source === 'cv-check' ? 'CV check ' + lead.cvScore : 'Fit check ' + lead.score) + '/100';
+
 function leadSheet(lead) {
   const stages = el('div', { class: 'portal-actions' }, LEAD_STAGES.filter(([status]) => status !== lead.status)
     .map(([status, label]) => button('Move to ' + label, () => { closeSheet(); moveLead(lead, status); })));
@@ -473,27 +482,32 @@ function leadSheet(lead) {
       } catch (error) { say(leads.feedback, error.message, true); closeSheet(); }
     }));
   }
-  openSheet({ kicker: lead.source === 'cv-check' ? 'CV check lead · ' + lead.cvScore + ' of 100' : 'Fit check lead · score ' + lead.score, title: lead.name,
-    body: [answerList(leadFacts(lead), { list: lead.fixes || [], listLabel: 'Fixes to email' }), el('h3', { text: 'Stage' }), stages, el('h3', { text: 'Next' }), actions] });
+  openSheet({ kicker: leadCheck(lead), title: lead.name,
+    // Someone who bought, or who made an account, is one press from their window and their dashboard.
+    body: el('div', { class: 'crm-person' }, customerLine({ email: lead.email }), answerList(leadFacts(lead), { list: lead.fixes || [], listLabel: 'Fixes to email' }),
+      el('h3', { text: 'Next' }), actions, el('h3', { text: 'Stage' }), stages) });
 }
 
 function leadCard(lead) {
   const live = OPEN_STAGES.has(lead.status);
-  const next = lead.nextTask;
+  // Colour is for what needs someone now. A step that is planned is a line of words.
+  const next = live ? lead.nextTask : null;
+  const late = overdue(next?.dueOn);
   const card = el('li', { class: 'crm-card', 'data-id': lead.id },
     el('h4', { text: lead.name }),
-    el('p', { class: 'crm-meta' }, (lead.source === 'cv-check' ? 'CV check ' + lead.cvScore + '/100' : 'Fit check, score ' + lead.score) + ' · ', time(lead.createdAt)),
+    el('p', { class: 'crm-meta' }, leadCheck(lead) + ' · ', time(lead.createdAt)),
+    next ? el('p', { class: 'crm-meta', text: 'Next: ' + next.title + (next.dueOn && !late ? ', ' + shortWhen(next.dueOn) : '') }) : null,
     el('div', { class: 'crm-chips' },
       lead.callAt && live ? chip('Call ' + dayAndTime(lead.callAt), callAhead(lead) ? 'info' : 'warn', callAhead(lead) ? '' : 'The call time has passed. Record how it went.') : null,
       lead.status === 'new' ? waitingChip(lead.createdAt) : null,
-      next && live ? chip('Next: ' + next.title + (next.dueOn ? ', ' + dayLabel(next.dueOn) : ''), overdue(next.dueOn) ? 'bad' : 'info') : null,
+      late ? chip('Overdue, ' + shortWhen(next.dueOn), 'bad') : null,
       live && !hasNextStep(lead) ? chip('No next step', 'warn') : null));
   draggable(card, 'lead:' + lead.id);
   return clickable(card, () => leadSheet(lead), 'Open lead ' + lead.name);
 }
 
 function paintLeads() {
-  leads.board.replaceChildren(...LEAD_STAGES.map(([stage, label]) => {
+  redraw(leads.board, ...LEAD_STAGES.map(([stage, label]) => {
     const rows = leads.rows.filter((lead) => lead.status === stage);
     const list = el('ul', { class: 'crm-cards', 'aria-label': label }, rows.length ? rows.map(leadCard) : el('li', { class: 'crm-none', text: 'No leads here' }));
     dropTarget(list, 'lead', (id) => {
