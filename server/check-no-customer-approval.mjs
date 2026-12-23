@@ -261,7 +261,8 @@ const FINE = [/withdraw consent(?=\. Not happy| or request removal)/gi, /marketi
   /you agree to the service/gi, /(?:client|customer) approves no(?:thing| role)/gi];
 const PAGES = [...(await readdir(new URL('../dist/', import.meta.url))).filter((name) => (name.endsWith('.html') || /^(?:portal|customer|application-service|staff)[\w-]*\.js$/.test(name) || name === 'llms.txt')).map((name) => 'dist/' + name),
   ...['service-access', 'customer-setup', 'customer-dashboard', 'customer-view', 'job-updates', 'funnel-emails', 'candidates', 'activity', 'knowledge-seed',
-    'application-service', 'details-checklist', 'application-jobs', 'applydesk-autopilot', 'agents', 'form-details', 'founder-ops'].map((name) => 'server/' + name + '.mjs'),
+    'application-service', 'details-checklist', 'application-jobs', 'applydesk-autopilot', 'agents', 'form-details', 'founder-ops']
+    .map((name) => 'server/' + name + '.mjs'),
   ...['applydesk/gate.py', 'applydesk/sync.py', 'push/AGENT-LINK.md', 'README.md', 'CLAUDE.md', 'method/workflow.md', 'AUTOPILOT.md'].map((name) => 'apply-desk/' + name)];
 const found = [];
 for (const path of PAGES) {

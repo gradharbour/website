@@ -188,8 +188,8 @@ const revision = () => sql.prepare("SELECT revision FROM application_permissions
 const details = (id, values) => call('/api/me/details', { method: 'PUT', headers: person(id), data: { values } });
 const setting = (data, status = 200) => call('/api/application-service', { method: 'PUT', headers: dan, data: { revision: revision(), ...data } }, status);
 const startAgain = { mode: 'active', resume: true };
-const untold = () => sql.prepare("SELECT json_extract(payload_json, '$.mode') AS mode, next_at AS nextAt FROM service_mail WHERE candidate_id = 'dan' AND kind = 'service-mode' AND sent_at IS NULL")
-  .all().map((row) => ({ ...row }));
+const untold = () => sql.prepare(`SELECT json_extract(payload_json, '$.mode') AS mode, next_at AS nextAt FROM service_mail
+  WHERE candidate_id = 'dan' AND kind = 'service-mode' AND sent_at IS NULL`).all().map((row) => ({ ...row }));
 take();
 // Before the details are in there is nothing to pause: refused, and no email. A pause that the team saves for a customer who was never on
 // is not a change of service either: no email.
@@ -205,7 +205,8 @@ mail = take();
 assert.deepEqual(mail.map((item) => [item.to, item.subject]), [['dan@example.com', 'Your GradHarbour Application Support is on']]);
 assert.match(mail[0].text, /You turned on GradHarbour Application Support\./);
 // A new customer needs no press: the save that completes the details turns it on, and that sends the same email.
-sql.prepare("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('bob', 'cv-bob', 'cv.pdf', 1000, ?)").run(new Date().toISOString());
+sql.prepare("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('bob', 'cv-bob', 'cv.pdf', 1000, ?)")
+  .run(new Date().toISOString());
 assert.equal((await details('bob', { ...profile, name: 'Bob Example' })).service.mode, 'active');
 assert.deepEqual(take(), [{ ...mail[0], to: 'bob@example.com' }]);
 // Saving the details again while on, or the same press again, sends nothing; pausing and stopping each send one, even with email set to none.
@@ -257,4 +258,5 @@ await setting({ mode: 'paused', revision: 0 }, 409);
 assert.equal(untold().length, 0, 'a refused save queues nothing');
 assert.equal(take().length, 0);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Application service email sent' AND candidate_id = 'dan'").get().n, 5);
-console.log('Passed application service emails: on, paused and stopped once each, on with the first complete details, off emails after 10 minutes, a quick off and on silent, nothing for a first save while paused, a repeat save or a stale revision.');
+console.log('Passed application service emails: on, paused and stopped once each, on with the first complete details, off emails after 10 minutes, '
+  + 'a quick off and on silent, nothing for a first save while paused, a repeat save or a stale revision.');

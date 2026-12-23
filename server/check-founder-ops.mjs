@@ -164,7 +164,8 @@ console.log('PASS 90: WhatsApp AI answers stop at the owner\'s daily cap, go to 
 // ---------- Item 90: cloud runs (new find leases) stop at the cap ----------
 for (const [id, name] of [['una', 'Una'], ['ruairi', 'Ruairi'], ['grainne', 'Grainne']]) {
   await call('/api/account', { method: 'POST', headers: person(id) });
-  await call('/api/me/details', { method: 'PUT', headers: person(id), data: { values: { name, locations: 'Dublin', educationLevel: 'master', roles: 'Analyst', skills: 'SQL' } } });
+  const values = { name, locations: 'Dublin', educationLevel: 'master', roles: 'Analyst', skills: 'SQL' };
+  await call('/api/me/details', { method: 'PUT', headers: person(id), data: { values } });
   sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, 'cv', '{}', ?)").run(id, stamp);
   sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
     VALUES (?, ?, 'application-support', '2025-01-01', '2099-12-31', 'owner@example.com', ?, 'owner@example.com', ?)`).run('svc-' + id, id, stamp, stamp);

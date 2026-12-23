@@ -92,7 +92,8 @@ assert.match(cv.id, /^[0-9a-f-]{36}$/);
 assert.deepEqual({ ...plain(cv), id: 'id', grantedAt: 'at', updatedAt: 'at' }, { id: 'id', service: 'cv-rewrite', label: 'CV Rewrite', purchasedOn: day(-10),
   expiresOn: day(20), state: 'active', daysLeft: 20, endedOn: null, note: 'Paid by bank transfer', grantedBy: 'owner@example.com', grantedAt: 'at',
   updatedBy: 'owner@example.com', updatedAt: 'at', removedBy: null, removedAt: null });
-assert.deepEqual(await own(alice), [{ service: 'cv-rewrite', label: 'CV Rewrite', purchasedOn: day(-10), expiresOn: day(20), state: 'active', daysLeft: 20, endedOn: null }]);
+assert.deepEqual(await own(alice), [{ service: 'cv-rewrite', label: 'CV Rewrite', purchasedOn: day(-10), expiresOn: day(20), state: 'active', daysLeft: 20,
+  endedOn: null }]);
 assert.deepEqual(await own(bob), []);
 // Admins can see it, in the customer's record and in the list across customers.
 assert.equal((await call(services('', 'alice'), { headers: admin })).services[0].note, 'Paid by bank transfer');
