@@ -279,7 +279,7 @@ const RESULTS_DAYS = 90;
 async function applydeskResults(env, user) {
   const db = env.DB;
   const since = new Date(Date.now() - RESULTS_DAYS * 86400000).toISOString();
-  const rows = await all(stmt(db, `SELECT m.url, m.source, m.decision, m.decline_reason AS declineReason, a.status AS status
+  const rows = await all(stmt(db, `SELECT m.url, m.source, m.decision, m.decline_reason AS declineReason, a.status AS status, a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt
     FROM matches m LEFT JOIN applications a ON a.match_id = m.id WHERE m.created_at >= ? ORDER BY m.created_at DESC LIMIT 20000`, since));
   const tally = (keyOf) => {
     const groups = new Map();
@@ -290,8 +290,9 @@ async function applydeskResults(env, user) {
       if (row.decision === 'approved') g.approved++;
       if (row.decision === 'declined') g.declined++;
       if (row.status) g.applied++;
-      if (row.status === 'interview') g.interviews++;
-      if (row.status === 'offer') g.offers++;
+      // Counted by whether it was ever reached: an interview that became an offer or a no was still an interview (QA 23 Dec 2026).
+      if (row.interviewAt || row.status === 'interview') g.interviews++;
+      if (row.offerAt || row.status === 'offer') g.offers++;
       if (row.status === 'rejected') g.rejected++;
       groups.set(name, g);
     }

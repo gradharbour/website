@@ -207,6 +207,16 @@ assert.deepEqual([row(results.bySystem, 'Workday').found, row(results.bySystem, 
 assert.deepEqual([...results.declineReasons].sort((a, b) => a.reason.localeCompare(b.reason)),
   [{ reason: 'employer', label: 'Not this employer', count: 1 }, { reason: 'pay', label: 'Pay too low', count: 1 }]);
 assert.equal(results.days, 90);
+// An interview or an offer that was reached still counts after the answer changed (QA 23 Dec 2026, D11).
+for (const [id, status, interviewAt, offerAt] of [['r1', 'interview', null, null], ['r2', 'rejected', results.since, null], ['r3', 'offer', results.since, results.since], ['r4', 'rejected', results.since, results.since], ['r5', 'rejected', null, null]]) {
+  sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at, decision, source) VALUES (?, 'eva', 'Reached', 'Analyst', 'Dublin', ?, '', ?, 'approved', 'Lever')")
+    .run('m-' + id, 'https://jobs.lever.co/reached/' + id, new Date().toISOString());
+  sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, first_interview_at, first_offer_at) VALUES (?, ?, ?, '', '', ?, ?, ?, ?)")
+    .run('a-' + id, 'm-' + id, status, new Date().toISOString(), new Date().toISOString(), interviewAt, offerAt);
+}
+assert.deepEqual(row((await call('/api/staff/apply-queue/results', { headers: owner })).bySource, 'Lever'),
+  { name: 'Lever', found: 5, approved: 5, declined: 0, applied: 5, interviews: 4, offers: 2, rejected: 3 });
+sql.exec("DELETE FROM applications WHERE id LIKE 'a-r_'; DELETE FROM matches WHERE id LIKE 'm-r_'");
 
 // 45: a cloud session that meets a question with no saved answer pauses for a person: Needs a person, the questions named in
 // the note and the staff task, what was typed saved without secrets, and Submit never pressed.

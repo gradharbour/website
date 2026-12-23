@@ -208,6 +208,11 @@ const approvedRow = session('m1');
 assert.equal(approvedRow.approved_by, 'desk@example.com');
 assert.ok(approvedRow.approved_at);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk approved the final submit' AND actor_email = 'desk@example.com'").get().n, 1, 'the approval is audited by name');
+// The customer reads this note: no team member's email and no storage path in it (QA 23 Dec 2026, D10). The team still has both here.
+const cloudNote = sql.prepare("SELECT notes FROM applications WHERE match_id = 'm1'").get().notes;
+assert.equal(cloudNote, 'Confirmation screen seen. Confirmation screenshot saved');
+assert.ok(!/@|applydesk-proof/.test(cloudNote + queue('m1').note), 'nothing internal in the note');
+assert.ok(approvedRow.proof_key.startsWith('applydesk-proof/c-a/m1'));
 assert.equal(stored.size, 1, 'only the confirmation screenshot is kept');
 assert.match([...stored.keys()][0], /^applydesk-proof\/c-a\/m1/);
 assert.equal(ops('close').length, 1, 'the session is closed and wiped after the role');
@@ -427,6 +432,14 @@ reset(); await start('m59');
 assert.deepEqual(ops('fill')[0].input.cv, { id: 'v-m59', filename: 'tailored.pdf', sha256: null }, 'a Word copy too big for the browser falls back to the PDF');
 // Customer deletion removes cloud sessions and their proof screenshots (the foreign keys would otherwise block it).
 customer('c-d', 'Dee Gone');
+// A form ready to submit for a role the customer stopped (a row from before QA 23 Dec 2026, D1): nothing is sent.
+role('q23stop', 'c-d', 'Nuw', 'https://jobs.nuw.example/apply');
+reset(); await start('q23stop');
+sql.prepare("UPDATE matches SET decision = 'declined', withdrawn_at = ? WHERE id = 'q23stop'").run(new Date().toISOString());
+assert.equal((await approve('q23stop', undefined, 409)).error, 'The customer stopped this application.');
+assert.equal(ops('submit').length, 0, 'nothing was submitted');
+assert.equal(session('q23stop').approved_by, null);
+await call('/api/staff/apply-queue/q23stop/cloud/close', { method: 'POST', headers: owner, data: {} });
 role('m60', 'c-d', 'Nu', 'https://jobs.nu.example/apply');
 reset(); await start('m60'); await approve('m60');
 const proof60 = session('m60').proof_key;
