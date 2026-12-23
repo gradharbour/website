@@ -85,4 +85,17 @@ for (const text of ['130 minutes', '30 people', '190 days', '9 days', 'two round
 assert.deepEqual([...rules.copyOwnedFound('Call us 10:00', owned)].map((hit) => hit.text), ['10:00']);
 // Nothing set: nothing to look for.
 assert.equal(rules.copyOwned({}).length, 0);
+// 5. The documents people and agents read first say what is true (QA 23 Dec 2026, I10 and I11): job seekers in every country, the team
+// decides the roles, and every cron of wrangler.jsonc. An agent that reads "Ireland only" writes it on the site again.
+const document = (path) => readFile(new URL('../' + path, import.meta.url), 'utf8');
+for (const path of ['AGENTS.md', 'README.md', 'docs/ARCHITECTURE.md', 'docs/RELEASE.md', 'apply-desk/PLAYBOOK.md']) {
+  assert.doesNotMatch(await document(path), /Ireland only|service (?:in|for [^.]*in) Ireland|candidates? (?:approve or decline|expressly approves)|after candidate approval|review shortlisted roles/i, path);
+}
+const crons = JSON.parse(/"crons": (\[.*?\])/.exec(await document('wrangler.jsonc'))[1]);
+assert.equal(crons.length, 4);
+for (const path of ['docs/ARCHITECTURE.md', 'docs/RELEASE.md']) {
+  const words = await document(path);
+  for (const cron of crons) assert(words.includes('`' + cron + '`'), path + ' names the cron ' + cron);
+  assert.match(words, /four crons/, path);
+}
 console.log('Passed: one service catalogue, code facts and their hash, shared copy rules and typed live values.');
