@@ -157,7 +157,8 @@ body.staff-page .s-line .d-action-link:focus-visible::after { outline: 2px solid
 body.staff-page .s-line-side { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 14px; font-size: 14px; pointer-events: none; }
 body.staff-page .s-line-side > :is(a, button) { pointer-events: auto; } /* between them a press opens the line */
 body.staff-page .s-line-side :is(.d-link, .d-linkish) { display: inline-flex; align-items: center; gap: .25em; min-height: 32px; font-size: 14px; font-weight: 500; }
-body.staff-page .s-line-side .s-name { overflow: hidden; max-width: 140px; text-overflow: ellipsis; white-space: nowrap; }
+/* A long name is cut, so that two of them always fit next to each other: three below each other made one line three high. */
+body.staff-page .s-line-side .s-name { overflow: hidden; max-width: min(140px, 16cqi); text-overflow: ellipsis; white-space: nowrap; }
 body.staff-page .s-line-side .button { min-height: 34px; }
 body.staff-page .s-line-side .s-dots { display: none; }
 body.staff-page .d-fold-more { margin-top: 10px; }
@@ -302,7 +303,8 @@ body.staff-page .s-dots:is(:hover, [aria-expanded="true"]) { background: var(--g
   body.staff-page .s-apps .s-c-status { grid-area: 2 / 3 / 3 / 5; width: auto; margin-right: 6px; }
   body.staff-page .s-apps .s-c-follow { grid-area: 3 / 2 / 4 / 5; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; width: auto; font-size: 13px; color: var(--muted); }
   body.staff-page .s-apps .s-c-note { grid-area: 4 / 2 / 5 / 5; width: auto; margin-right: 6px; }
-  body.staff-page .s-apps td[colspan] { grid-column: 1 / -1; padding: 6px 0 0 8px; }
+  body.staff-page .s-apps :is(tr:has(> td[colspan]), td[colspan]) { grid-column: 1 / -1; } /* "No applications match" is not one card of two */
+  body.staff-page .s-apps td[colspan] { padding: 6px 0 0 8px; }
   /* What a card leaves out is in its menu: the CV with its score, the customer's dashboard and an empty note. */
   body.staff-page .s-apps :is(.s-c-cv, .s-c-who .d-link, .is-empty) { display: none; }
   body.staff-page .s-apps td:not(.is-due) .s-lbl { display: inline; }
