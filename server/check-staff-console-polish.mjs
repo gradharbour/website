@@ -59,6 +59,41 @@ await loadAudit(true);
 await loadAudit();
 assert.deepEqual(asked, ['/api/staff/activity?q=omar&kind=customer', '/api/staff/activity?q=omar&kind=customer&before=40', '/api/staff/activity?q=typed%2C+not+searched&kind=agent']);
 
+// QA 23 Dec 2026: a search that fails leaves no rows of the search before it under the new words, and an older search has no say any more.
+{
+  const source = auditSource + /\nlet activityOpened = false;[\s\S]*?\nfunction refreshAudit\([\s\S]*?\n\}/.exec(staff)[0];
+  const log = { rows: ['old'], append(...rows) { this.rows.push(...rows); }, replaceChildren(...rows) { this.rows = rows; } };
+  const [message, earlier, answers] = [{}, {}, []];
+  const refresh = runInNewContext(source + '\nactivityOpened = true; refreshAudit', { URLSearchParams, activitySearch, moreActivity: earlier, byId: (id) => (id === 'activity-feedback' ? message : log),
+    showList: (list, rows) => list.replaceChildren(...rows, 'read'), tell: (element, text) => Object.assign(element, { hidden: false, textContent: text }), api: () => new Promise((resolve, reject) => answers.push({ resolve, reject })) });
+  const [older, newest] = [refresh(), refresh()];
+  answers[1].resolve({ activity: [], nextBefore: 7 }); await newest;
+  answers[0].reject(new Error('Too late.')); await older;
+  assert.deepEqual([message.hidden, earlier.hidden, log.rows.length], [true, false, 1], 'the newest search stands');
+  const more = refresh(true);
+  answers[2].reject(new Error('No answer.')); await more;
+  assert.deepEqual([message.textContent, earlier.hidden, log.rows.length], ['No answer.', false, 1], '"Show earlier" that fails keeps what is shown');
+  const failed = refresh();
+  answers[3].reject(new Error('No answer.')); await failed;
+  assert.deepEqual([message.hidden, earlier.hidden, log.rows.length], [false, true, 0]);
+}
+// QA 23 Dec 2026: Team access has no Refresh, so a first read that fails offers Try again, and the keyboard goes on in the list.
+{
+  const source = /\nasync function openStaffAccess\([\s\S]*?\n\}/.exec(staff)[0];
+  const places = [];
+  const accessFeedback = { kids: [], append(...kids) { this.kids.push(...kids); }, focus() { places.push('message'); } };
+  let answer = async () => { throw new Error('No answer.'); };
+  const open = runInNewContext(source + '\nopenStaffAccess', { accessFeedback, membersList: { querySelector: () => ({ focus() { places.push('first teammate'); } }) }, renderStaffAccess: () => answer(),
+    button: (text, action) => ({ text, action }), tell: (element, text) => Object.assign(element, { kids: [text], hidden: false }) });
+  await open();
+  const again = accessFeedback.kids.at(-1);
+  assert.deepEqual([accessFeedback.kids[0], again.text, places.length], ['No answer.', 'Try again', 0], 'opening the tab does not move the keyboard');
+  await again.action();
+  answer = async () => {};
+  await accessFeedback.kids.at(-1).action();
+  assert.deepEqual([places, accessFeedback.hidden], [['message', 'first teammate'], true]);
+}
+
 // H15: the bookings role never asks for /api/staff/progress, so its console shows no 403s.
 for (const [name, source] of [['staff-customers.js', customers], ['staff-services.js', services]]) {
   assert.doesNotMatch(source, /fetch\('\/api\/staff\/progress'/, `${name} does not probe the owners' progress route`);
@@ -78,3 +113,6 @@ assert.ok(ratio('131316', '409cff') >= 4.5, 'dark pin numbers pass AA on the dar
 assert.match(siteV3, /\.v3-pin \{[^}]*color: #fff;/, 'light mode keeps white numbers');
 
 console.log('staff console polish: least-access default, focus after failed saves, one request per click, no bookings 403s, week label, long names wrap, dark tour pins pass AA');
+
+// Workflow, Growth, Team and Alerts by keyboard, on the real page.
+await import('./check-staff-keyboard.mjs');

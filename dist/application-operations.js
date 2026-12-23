@@ -1,4 +1,4 @@
-import { api, byId, dateLabel, node, tell, showList } from './portal-shared.js';
+import { api, byId, dateLabel, node, refocus, tell, showList } from './portal-shared.js';
 import { chip, firstLoad, openCustomer, when, whenStaffReady, whenViewOpens } from './staff-crm-kit.js';
 
 // Operations > Engine > Application service. What needs attention stands first; the switches, the figures and the job sources are rows that
@@ -53,6 +53,7 @@ function fileRemoval(model) {
       await loadServiceOperations();
       tell(feedback,pendingFiles?(pendingFiles===1?'1 file is':pendingFiles+' files are')+' still waiting. Try again later.':'All waiting files are removed.',Boolean(pendingFiles));
     } catch (error) { tell(feedback,error.message,true);retry.disabled=false; }
+    refocus(retry,feedback,true); // the rows are drawn again, so the message has the keyboard
   });
   return [row(waiting===1?'1 CV file of a deleted customer is still in storage.':waiting+' CV files of deleted customers are still in storage.',null,'',retry)];
 }
@@ -65,6 +66,7 @@ function deletionRow(request) {
       await loadServiceOperations();
       tell(feedback,result.pendingFiles?'Account records deleted. Some file deletions are waiting for retry.':'Everything of '+request.email+' is deleted.',Boolean(result.pendingFiles));
     } catch (error) { tell(feedback,error.message,true);remove.disabled=false; }
+    refocus(remove,feedback,true);
   },' wf-danger');
   return row('Data deletion requested · ',{id:request.id,email:request.email},' · '+dateLabel(request.requestedAt)+', due by '+dateLabel(dueBy(request.requestedAt)),remove);
 }
@@ -80,6 +82,7 @@ function switchRow([integration,enabled]) {
       await loadServiceOperations();
       tell(feedback,(enabled?'Paused: ':'On again: ')+integration+'.');
     } catch (error) { tell(feedback,error.message,true);toggle.disabled=false; }
+    refocus(toggle,feedback,true);
   });
   const item=node('li');
   item.append(words,chip(enabled?'On':'Paused',enabled?'good':'warn'),toggle);

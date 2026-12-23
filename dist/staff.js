@@ -329,7 +329,16 @@ function refreshAudit(append = false) {
   if (!activityOpened) return Promise.resolve();
   const feedback = byId('activity-feedback');
   feedback.hidden = true;
-  return loadAudit(append === true).catch((error) => tell(feedback, error.message, true));
+  const load = loadAudit(append === true);
+  const ticket = activityTicket;
+  return load.catch((error) => {
+    if (ticket !== activityTicket) return; // a newer search is on its way
+    tell(feedback, error.message, true);
+    if (append === true) return;
+    // The rows of an earlier search are no answer to this one, and they stood between the search and this message (QA 23 Dec 2026).
+    byId('staff-activity').replaceChildren();
+    moreActivity.hidden = true;
+  });
 }
 
 byId('refresh-staff-activity').addEventListener('click', () => refreshAudit());
@@ -499,6 +508,20 @@ async function renderStaffAccess() {
   }), 'No teammates yet.');
 }
 
+// This panel has no Refresh, so a first read that fails can be tried again in its message (QA 23 Dec 2026).
+async function openStaffAccess(again = false) {
+  try {
+    await renderStaffAccess();
+    if (!again) return;
+    accessFeedback.hidden = true;
+    membersList.querySelector('button')?.focus();
+  } catch (error) {
+    tell(accessFeedback, error.message, true);
+    accessFeedback.append(' ', button('Try again', () => openStaffAccess(true)));
+    if (again) accessFeedback.focus();
+  }
+}
+
 async function saveStaffAccess(email, role, enabled) {
   if (accessUpdating) return;
   if (enabled && role === 'admin' && !window.confirm('Give ' + email + ' admin access? They will see every customer’s profile, CVs and applications.')) return;
@@ -560,7 +583,7 @@ async function init() {
   document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: user.role } }));
   // Who has access and the activity log are only on the Team tab, so they are read when it opens.
   whenViewOpens(byId('access'), () => {
-    if (can.has('team')) renderStaffAccess().catch((error) => tell(accessFeedback, error.message, true));
+    if (can.has('team')) openStaffAccess();
     if (can.has('audit')) { activityOpened = true; refreshAudit(); }
   });
   if (!can.has('ops')) return;

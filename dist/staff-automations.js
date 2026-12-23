@@ -5,7 +5,7 @@
 // Starter automations (owners) switch on ready-made rules in one press. A customer email draft only makes a draft from a
 // published library email template in Operations > Messages > Emails to approve; a team member sends it.
 // Presentation only: the server checks every permission (server/automations.mjs, server/automation-api.mjs).
-import { api, byId } from '/portal-shared.js';
+import { api, byId, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet } from '/dash-detail.js';
 import { whenStaffReady, whenViewOpens, el, chip, say, when } from '/staff-crm-kit.js';
 import { canvasSetExtras, canvasPorts, canvasOnSheet } from '/staff-canvas.js';
@@ -16,7 +16,7 @@ const ACTIONS = { task: ['Task', 'Create task', 'task'], email: ['Email team', '
 const ALL_STEPS = 'all-steps';
 const LAST = { ok: ['OK', 'good'], failed: ['Failed', 'bad'], queued: ['Waiting', 'warn'] };
 const WEEK = 7 * 86400000;
-const au = { me: null, owner: false, rules: [], events: {}, team: [], steps: {}, templates: [], customerEvents: [], starters: [], filterValues: {}, neverRed: [], loading: null };
+const au = { me: null, owner: false, rules: [], events: {}, team: [], steps: {}, templates: [], customerEvents: [], starters: [], filterValues: {}, neverRed: [], loading: null, unread: false };
 
 const select = (name, choices, value) => {
   const input = el('select', { name }, choices.map(([key, label]) => el('option', { value: key, text: label })));
@@ -31,6 +31,11 @@ const fieldName = (name) => name[0].toUpperCase() + name.slice(1).replaceAll('_'
 const customerEventsOf = (step) => Object.entries(au.events).filter(([type, spec]) => spec.step === step && au.customerEvents.includes(type));
 const ruleById = (id) => au.rules.find((rule) => rule.id === id);
 const lastWord = (rule) => LAST[rule.lastRun?.status] || ['Never run', 'muted'];
+
+// Where the keyboard goes on after a sheet: the card it was about, or the step that card hung on. The map draws its cards again after a
+// change, so the card is looked up by its id (QA 23 Dec 2026).
+const cardOf = (id) => document.querySelector(`.wf-node[data-id="${CSS.escape(id || '')}"]`);
+const toCard = (...ids) => (ids.map(cardOf).find(Boolean) || byId('wf-arrange')).focus({ preventScroll: true });
 
 // ---------- Canvas nodes ----------
 function paint() {
@@ -50,6 +55,7 @@ function paint() {
   badge.setAttribute('data-tip', testing + (testing === 1 ? ' automation is' : ' automations are') + ' in test mode: tasks and emails go to the owner, webhooks are marked test.');
 }
 
+// True when the automations were read. A failure is said under the map until a later read works.
 async function load() {
   au.loading ??= api('/api/staff/automations').then((data) => {
     au.rules = data.rules || [];
@@ -61,23 +67,31 @@ async function load() {
     au.filterValues = data.filterValues || {};
     au.neverRed = data.neverRed || [];
     paint();
-  }).catch((error) => say(byId('wf-canvas-note'), 'Automations: ' + error.message, true)).finally(() => { au.loading = null; });
+    if (au.unread) say(byId('wf-canvas-note'), '');
+    au.unread = false;
+    return true;
+  }).catch((error) => {
+    au.unread = true;
+    say(byId('wf-canvas-note'), 'Automations: ' + error.message, true);
+    return false;
+  }).finally(() => { au.loading = null; });
   return au.loading;
 }
 
 // ---------- New rule menu ----------
 function menu(step) {
   if (!au.owner) return;
+  const closed = () => toCard(step);
   // Interviews and offers has no event yet: nothing to start an automation from (QA 23 Dec 2026, F7).
   if (!eventChoices(step).length) {
-    openSheet({ kicker: 'New automation', title: 'After ' + stepName(step), body: [el('p', { text: 'No events at this step yet.' })] });
+    openSheet({ kicker: 'New automation', title: 'After ' + stepName(step), body: [el('p', { text: 'No events at this step yet.' })], closed });
     return;
   }
   openSheet({ kicker: 'New automation', title: 'After ' + stepName(step), body: [
     el('p', { text: 'Choose what it does. Next you set when it runs.' }),
     el('div', { class: 'wf-menu' }, Object.entries(ACTIONS).filter(([action]) => action !== 'customer-email' || customerEventsOf(step).length).map(([action, [, label]]) =>
       el('button', { type: 'button', class: 'button secondary', text: label, onclick: () => ruleSheet(null, { step, action }) }))),
-  ] });
+  ], closed });
   document.querySelector('.wf-menu button')?.focus();
 }
 
@@ -243,15 +257,18 @@ function ruleSheet(rule, fresh = {}) {
     loadRuns(rule.id, runs);
   }
   openSheet({ kicker: 'Automation · ' + stepName(step) + ' · ' + ACTIONS[action][1], title: rule?.name || 'New automation', body,
-    closed: () => document.querySelector(`.wf-node[data-id="${CSS.escape('rule:' + (rule?.id || ''))}"]`)?.focus({ preventScroll: true }) });
+    closed: () => toCard(rule && 'rule:' + rule.id, step),
+    leave: () => readOnly || typed() === asSaved || window.confirm('Close without saving? What you typed is lost.') });
   if (!readOnly && !rule) form.elements.name.focus();
 }
 
 async function runTest(rule, button, feedback, runs) {
+  let failed = true;
   button.disabled = true;
   say(feedback, 'Running a test…');
   try {
     const { run } = await api('/api/staff/automations/' + encodeURIComponent(rule.id) + '/test', { method: 'POST', data: {} });
+    failed = run.status !== 'ok';
     say(feedback, (run.status === 'ok' ? 'Test OK: ' : 'Test failed: ') + (run.note || ''), run.status !== 'ok');
     await Promise.all([loadRuns(rule.id, runs), load()]);
     // The status chip at the top of the sheet follows the latest run.
@@ -266,6 +283,7 @@ async function runTest(rule, button, feedback, runs) {
     say(feedback, error.message, true);
   } finally {
     button.disabled = false;
+    refocus(button, feedback, failed);
   }
 }
 
@@ -277,9 +295,11 @@ async function remove(rule, button, feedback) {
     closeSheet();
     await load();
     say(byId('wf-canvas-note'), 'Automation deleted.');
+    toCard(rule.step);
   } catch (error) {
     button.disabled = false;
     say(feedback, error.message, true);
+    refocus(button, feedback, true);
   }
 }
 
@@ -302,6 +322,7 @@ function startersSheet() {
           control.disabled = false;
           say(feedback, error.message, true);
         }
+        refocus(control, feedback, true); // the button that was pressed is gone or off: the message has the keyboard
       } }))));
   draw();
   openSheet({ kicker: 'Automations', title: 'Starter automations', body: [
@@ -334,7 +355,7 @@ async function loadKeys() {
             say(keys.feedback, 'Key revoked: ' + key.name + '.');
             await loadKeys();
             keys.feedback.focus();
-          } catch (error) { control.disabled = false; say(keys.feedback, error.message, true); }
+          } catch (error) { control.disabled = false; say(keys.feedback, error.message, true); refocus(control, keys.feedback, true); }
         } })));
       }
       return row;
@@ -351,6 +372,7 @@ function startKeys() {
     const submit = keys.form.querySelector('button[type="submit"]');
     const name = keys.form.elements.name.value.trim();
     const permissions = [...keys.form.querySelectorAll('input[name="perm"]:checked')].map((box) => box.value);
+    let failed = false;
     submit.disabled = true;
     say(keys.feedback, '');
     try {
@@ -363,9 +385,11 @@ function startKeys() {
       keys.value.select();
       await loadKeys();
     } catch (error) {
+      failed = true;
       say(keys.feedback, error.message, true);
     } finally {
       submit.disabled = false;
+      refocus(submit, keys.feedback, failed);
     }
   });
   byId('automation-key-copy').addEventListener('click', async () => {
@@ -406,6 +430,9 @@ whenStaffReady((session) => {
   byId('refresh-workflow').addEventListener('click', load);
   const starters = byId('wf-starters');
   starters.hidden = !au.owner;
-  starters.addEventListener('click', async () => { await load(); startersSheet(); });
+  starters.addEventListener('click', async () => {
+    // Without the list there is nothing to switch on: the note under the map says why (QA 23 Dec 2026).
+    if (await load() || au.starters.length) startersSheet(); else refocus(starters, byId('wf-canvas-note'), true);
+  });
   whenViewOpens(byId('workflow'), load);
 });

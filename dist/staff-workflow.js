@@ -22,7 +22,7 @@ const SURFACES = [['bot', 'WhatsApp replies'], ['bot-system', 'Bot system messag
 const USES = { question: ['faq', 'policy'], legal_anchor: ['policy'], service_id: ['service'], channel: ['template'], subject: ['template'],
   bot_mode: ['faq', 'fact', 'policy', 'service'], match: ['faq', 'fact', 'policy', 'service'] };
 
-const wf = { me: null, steps: null, loadedAt: 0, entries: [], library: 0, facts: null, services: null, loaded: false, customer: '', load: 0 };
+const wf = { me: null, steps: null, loadedAt: 0, entries: [], library: 0, facts: null, services: null, loaded: false, customer: '', load: 0, listError: '' };
 // The customer switcher (Workflow for): whole team, or one paying customer's own workflow. Kept for this browser tab.
 const CUSTOMER_KEY = 'gh-wf-customer';
 const TEAM_WIDE = ['Team-wide', 'muted'];
@@ -108,21 +108,34 @@ async function loadSteps() {
   refresh.disabled = true;
   try {
     const steps = await api('/api/staff/workflow' + (wf.customer ? '?customer=' + encodeURIComponent(wf.customer) : ''));
-    if (load !== wf.load) return;
+    if (load !== wf.load) return true;
     wf.steps = steps;
     wf.loadedAt = Date.now();
-    say(feedback, '');
+    say(feedback, wf.listError, Boolean(wf.listError));
     paintSteps();
+    return true;
   } catch (error) {
-    if (load === wf.load) say(feedback, error.message, true);
+    if (load !== wf.load) return true;
+    // The map and the table still show the last answer, so the choice goes back to whose steps those are (QA 23 Dec 2026).
+    if (wf.steps) keepCustomer(wf.steps.customer || '');
+    say(feedback, error.message, true);
+    return false;
   } finally {
     if (load === wf.load) refresh.disabled = false;
   }
 }
 
-function chooseCustomer(id) {
+// Whose workflow is chosen. The list names them, also when the names could not be read.
+function keepCustomer(id) {
+  const select = byId('wf-customer');
   wf.customer = id;
+  if (id && ![...select.options].some((option) => option.value === id)) select.append(el('option', { value: id, text: 'This customer' }));
+  select.value = id;
   try { if (id) sessionStorage.setItem(CUSTOMER_KEY, id); else sessionStorage.removeItem(CUSTOMER_KEY); } catch { /* storage off: still switches */ }
+}
+
+function chooseCustomer(id) {
+  keepCustomer(id);
   loadSteps();
 }
 
@@ -132,15 +145,18 @@ async function loadCustomers() {
   const select = byId('wf-customer');
   try {
     const { customers } = await api('/api/staff/workflow/customers');
+    wf.listError = '';
     select.replaceChildren(el('option', { value: '', text: 'Whole team' }),
       ...customers.map((customer) => el('option', { value: customer.id, text: customer.label })));
     const listed = customers.some((customer) => customer.id === wf.customer);
     select.value = listed ? wf.customer : '';
     if (wf.customer && !listed) chooseCustomer('');
     else if (wf.steps) paintSteps(); // the counts line can now name the customer
-  } catch (error) {
-    select.value = wf.customer = '';
-    say(byId('workflow-feedback'), error.message, true);
+  } catch {
+    // The choice stays, because the steps on screen may be this customer's. Refresh steps reads the list again.
+    keepCustomer(wf.customer);
+    wf.listError = 'We couldn’t load the list of customers. Press Refresh steps.';
+    say(byId('workflow-feedback'), wf.listError, true);
   }
 }
 
@@ -469,7 +485,8 @@ function editor(start) {
     const row = entry && [...byId('kb-rows').children].find((item) => item.dataset.id === entry.id);
     (row || byId('kb-new')).focus();
   });
-  openSheet({ kicker: entry ? KINDS[entry.kind] : 'Knowledge library', title: entry ? entry.title : 'New entry', body: [meta, problemList, live, form, history], closed });
+  openSheet({ kicker: entry ? KINDS[entry.kind] : 'Knowledge library', title: entry ? entry.title : 'New entry', body: [meta, problemList, live, form, history], closed,
+    leave: () => !dirty || window.confirm('Close without saving? What you typed is lost.') });
   showFields();
   showEntry();
   (entry ? title : id).focus();
@@ -542,7 +559,13 @@ whenStaffReady((session) => {
   wf.me = session;
   if (!session.can.has('workflow')) return;
   const view = byId('workflow');
-  byId('refresh-workflow').addEventListener('click', loadSteps);
+  const refresh = byId('refresh-workflow');
+  refresh.addEventListener('click', async () => {
+    refresh.disabled = true;
+    if (wf.listError) await loadCustomers();
+    const read = await loadSteps();
+    refocus(refresh, byId('workflow-feedback'), !read);
+  });
   try { wf.customer = sessionStorage.getItem(CUSTOMER_KEY) || ''; } catch { wf.customer = ''; }
   byId('wf-customer').addEventListener('change', (event) => chooseCustomer(event.target.value));
   whenViewOpens(view, () => {

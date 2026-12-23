@@ -1,6 +1,6 @@
 // Operations > Today: site alerts, the last run of each scheduled job and the backup state (server/ops-alerts.mjs). Owners only.
 // One row that says how things are. It stands open while something is wrong, and is read when Today opens (QA 23 Dec 2026).
-import { api, byId } from '/portal-shared.js';
+import { api, byId, refocus } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 
 const root = byId('ops-alerts');
@@ -29,7 +29,7 @@ function paint(data, stay = false) {
       const after = paint(await api('/api/staff/alerts', { method: 'POST', data: {} }), true);
       say(after.status, 'Checked just now.');
       after.check.focus();
-    } catch (error) { say(status, error.message, true); check.disabled = false; }
+    } catch (error) { say(status, error.message, true); check.disabled = false; refocus(check, status, true); }
   });
   const backup = data.backup.bound
     ? 'Backups: on. ' + data.backup.files + ' file' + (data.backup.files === 1 ? '' : 's') + ' copied' + (data.backup.lastCopy ? ', last ' + when(data.backup.lastCopy) : '')
@@ -54,10 +54,15 @@ function paint(data, stay = false) {
   return { status, check };
 }
 
-async function load() {
-  try { paint(await api('/api/staff/alerts')); }
-  catch (error) {
-    root.replaceChildren(el('h2', { id: 'ops-alerts-title', text: 'Alerts' }), el('p', { class: 'portal-feedback', 'data-error': '', text: error.message }));
+async function load(again = false) {
+  try {
+    paint(await api('/api/staff/alerts'));
+    if (again) root.querySelector('summary').focus();
+  } catch (error) {
+    const news = el('p', { class: 'portal-feedback', 'data-error': '', tabindex: '-1', text: error.message });
+    root.replaceChildren(el('h2', { id: 'ops-alerts-title', text: 'Alerts' }), news,
+      el('div', { class: 'portal-actions' }, el('button', { type: 'button', class: 'button secondary', text: 'Try again', onclick: () => load(true) })));
+    if (again) news.focus();
   }
 }
 

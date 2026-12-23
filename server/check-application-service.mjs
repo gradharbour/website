@@ -656,7 +656,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
 {
   const element=tag=>({tag,children:[],listeners:{},hidden:false,textContent:'',append(...rows) {this.children.push(...rows);},replaceChildren(...rows) {this.children=rows;},
     addEventListener(name,action) {this.listeners[name]=action;}});
-  const parts={}, sent=[], asked=[], opened=[];
+  const parts={}, sent=[], asked=[], opened=[], keyboard=[];
   const byId=id=>parts[id]||=element('div');
   const words=item=>[item.textContent,...item.children.map(words)].join(' ').trim();
   const model=(pendingFiles,canToggle)=>({pendingFiles,canToggle,sourceCapabilities:[],interviews:[],integrations:{discovery:true,replies:false},work:[],sources:[],email:{},applicationTiming:{},
@@ -664,6 +664,8 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   let answer=model(3,true), left=1, yes=true, reads=0, open=null, ready=null;
   const context={byId,window:{confirm:question=>{ asked.push(question); return yes; }},Intl,Date,JSON,String,Object,
     whenStaffReady:start=>{ ready=start; },whenViewOpens:(part,load)=>{ open=load; },firstLoad:path=>context.api(path),
+    // Where the keyboard goes after a press (QA 23 Dec 2026): the rows are drawn again, so it goes to the message.
+    refocus:(control,message,failed)=>keyboard.push([control.textContent,message===byId('service-operations-feedback') && !message.hidden && failed]),
     openCustomer:detail=>opened.push(detail),chip:text=>Object.assign(element('span'),{textContent:text}),
     when:value=>value,dateLabel:value=>new Date(value).toISOString().slice(0,10),
     node:(tag,text,className)=>Object.assign(element(tag),{textContent:text??'',className}),
@@ -732,6 +734,8 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.equal(retry(),undefined);
   await press('Resume replies',switches()).listeners.click();
   assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1))),['/api/staff/application-service/integrations',{integration:'replies',enabled:true}]);
+  await press('Delete GradHarbour records').listeners.click();
+  assert.deepEqual(keyboard,[['Retry file removal',true],['Retry file removal',true],['Retry file removal',true],['Resume replies',true],['Delete GradHarbour records',true]]);
   // Only an owner can remove files or use the switches, so nobody else is offered the buttons.
   answer=model(3,false);
   await byId('service-operations-refresh').listeners.click();
