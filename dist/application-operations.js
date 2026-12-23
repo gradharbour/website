@@ -135,7 +135,12 @@ async function loadServiceOperations(get=api) {
     feedback.hidden = true;
     return true;
   } catch (error) {
-    // A first load that fails is said too: the owner came here for a deletion with a deadline.
+    // A first load that fails is said too: the owner came here for a deletion with a deadline. What was read before stays; without it the
+    // headings stood over nothing (QA 23 Dec 2026).
+    if (target.hidden) {
+      showList(byId('service-operations-issues'),[],'Not loaded.');
+      for (const line of ['service-figures-summary','service-sources-summary']) byId(line).textContent='Not loaded.';
+    }
     target.hidden=false;
     tell(feedback,error.message,true);
     return false;

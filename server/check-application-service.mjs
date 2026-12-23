@@ -661,7 +661,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   const words=item=>[item.textContent,...item.children.map(words)].join(' ').trim();
   const model=(pendingFiles,canToggle)=>({pendingFiles,canToggle,sourceCapabilities:[],interviews:[],integrations:{discovery:true,replies:false},work:[],sources:[],email:{},applicationTiming:{},
     health:{issues:['A health issue']},issues:[],mailboxes:[],deletions:canToggle?[{id:'c1',email:'someone@example.com',requestedAt:'2026-12-01T09:00:00.000Z'}]:[]});
-  let answer=model(3,true), left=1, yes=true, reads=0, open=null, ready=null;
+  let answer=model(3,true), left=1, yes=true, reads=0, broken=false, open=null, ready=null;
   const context={byId,window:{confirm:question=>{ asked.push(question); return yes; }},Intl,Date,JSON,String,Object,
     whenStaffReady:start=>{ ready=start; },whenViewOpens:(part,load)=>{ open=load; },firstLoad:path=>context.api(path),
     // Where the keyboard goes after a press (QA 23 Dec 2026): the rows are drawn again, so it goes to the message.
@@ -671,7 +671,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     node:(tag,text,className)=>Object.assign(element(tag),{textContent:text??'',className}),
     tell:(target,text,error=false)=>Object.assign(target,{textContent:text,hidden:false,error}),
     showList:(target,rows,empty)=>target.replaceChildren(...(rows.length?rows:[Object.assign(element('li'),{textContent:empty})])),
-    api:async (path,options)=>{ if (!options) { reads++; return answer; } sent.push([path,options.data]); if (left instanceof Error) throw left; answer=model(left,true); return {pendingFiles:left}; }};
+    api:async (path,options)=>{ if (!options) { if (broken) throw new Error('No answer.'); reads++; return answer; } sent.push([path,options.data]); if (left instanceof Error) throw left; answer=model(left,true); return {pendingFiles:left}; }};
   const script=(await readFile(new URL('../dist/application-operations.js',import.meta.url),'utf8')).replace(/^import .*$/gm,'');
   runInNewContext(script,context);
   const settle=()=>new Promise(resolve=>setTimeout(resolve,5));
@@ -682,8 +682,20 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   await settle();
   assert.equal(reads,0,'nothing is asked before the Engine tab opens');
   ready({can:new Set(['ops','settings'])});
+  // Nothing could be read yet: the headings say so, they do not stand over nothing (QA 23 Dec 2026).
+  const summaries=()=>['service-figures-summary','service-sources-summary'].map(id=>byId(id).textContent);
+  byId('service-operations').hidden=true;broken=true;
+  open();await settle();
+  assert.deepEqual([byId('service-operations').hidden,...rows().map(words),...summaries()],[false,'Not loaded.','Not loaded.','Not loaded.']);
+  broken=false;
   open();await settle();
   assert.equal(reads,1);
+  assert(!summaries().includes('Not loaded.'));
+  // A later read that fails leaves what was read before.
+  broken=true;const listed=rows().map(words);
+  open();await settle();
+  assert.deepEqual([rows().map(words),byId('service-operations-feedback').textContent],[listed,'No answer.']);
+  broken=false;
   assert.deepEqual(rows().map(words).map(text=>text.split(' ')[0]),['3','Data'],'the Engine health card on the same tab already lists the health issues');
   // The Bookings role has no Engine health card, so the list keeps them for it.
   ready({can:new Set(['bookings'])});
