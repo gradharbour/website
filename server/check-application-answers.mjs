@@ -277,6 +277,7 @@ await call(ME_TICK, { method: 'POST', headers: person('c-riya'), data: { item: '
 await call(ME_TICK, { method: 'POST', headers: person('c-riya'), data: { item: 'indeed-job-email', done: true } });
 list = await mine('c-riya');
 assert.equal(item(list, 'indeed-job-email').status, 'done');
+assert.equal(item(await mine('c-gate'), 'indeed-job-email').status, 'missing', 'a tick counts only for the customer who gave it');
 assert.equal(item(list, 'linkedin-forwarded').status, 'missing');
 const completeBefore = list.complete;
 await call(ME_TICK, { method: 'POST', headers: person('c-riya'), data: { item: 'linkedin-forwarded', done: true } });

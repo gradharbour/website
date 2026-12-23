@@ -81,6 +81,7 @@ let employerUpdate=null;
 let payload;
 const receipts=new Map();
 const mail=new Map();
+let mailCalls=0; // how many emails were handed over: more than mail holds when one went twice
 const booked=[];
 let outboundGmail;
 let emailSends=0;
@@ -91,7 +92,7 @@ const foundMessages=new Map();
 const sentQueries=[];
 
 let availabilitySent=0;
-let availabilityIncoming=false;
+let availabilityIncoming=0; // how often the employer asked for free times
 let gmailReply=false;
 let pilotFeedFailed=false;
 let extraPilotJob=false;
@@ -138,9 +139,9 @@ globalThis.fetch=async (url,options)=>{
     }
     if(parsedUrl.pathname.endsWith('/threads/thread-123')) return Response.json({messages:gmailReply?[{
       id:'reply-1',internalDate:String(Date.now()),labelIds:['INBOX'],payload:{headers:[{name:'From',value:'Recruiter <careers@example.org>'},{name:'Subject',value:'Interview invitation'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.org'}]}
-    },...(availabilityIncoming?[{id:'availability-1',internalDate:String(Date.now()),labelIds:['INBOX'],payload:{headers:[
+    },...Array.from({length:availabilityIncoming},(_,index)=>({id:'availability-'+(index+1),internalDate:String(Date.now()),labelIds:['INBOX'],payload:{headers:[
       {name:'From',value:'Recruiter <careers@example.org>'},{name:'Subject',value:'Your availability'},
-      {name:'Message-ID',value:'<availability@example.org>'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.org'}]}}]:[])]:[]});
+      {name:'Message-ID',value:'<availability@example.org>'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.org'}]}}))]:[]});
     if(parsedUrl.pathname.endsWith('/messages')) {
       const query=parsedUrl.searchParams.get('q');
       if(query.startsWith('in:sent ')) {
@@ -177,7 +178,7 @@ globalThis.fetch=async (url,options)=>{
     }
     case '/lookup': return Response.json(receipts.get(data.idempotencyKey) || {state:'absent'});
     case '/outcomes': return Response.json({updates:data.submissions.map(row=>({...row,status:'interview',...(employerUpdate||{})}))});
-    case '/email': mail.set(data.idempotencyKey,data); return Response.json({state:'accepted'});
+    case '/email': mailCalls++; mail.set(data.idempotencyKey,data); return Response.json({state:'accepted'});
     default: throw Error('Unexpected mock channel');
   }
 };
@@ -210,7 +211,8 @@ function engineWork() {
     confirmation:row.confirmation,cvId:row.cv_id,hasCover:Boolean(row.cover_text),feedback:row.feedback,applicationStatus:row.applicationStatus,
     deliveryMethod:row.delivery_method,interview:interview.get(row.id)||null}));
 }
-await jsonCall('/api/account',post);
+// The page asks for this every time it opens. The welcome email goes once (below).
+for (let visit=0;visit<2;visit++) await jsonCall('/api/account',post);
 // Details are saved part by part. They stay with their own customer, and nothing is on before everything is there.
 assert.equal((await saveDetails({name:'Candidate Draft'})).answers.name,'Candidate Draft');
 const stranger=await details(owner);
@@ -330,9 +332,10 @@ assert.equal(downloaded.status,200);
 assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),Buffer.from(payload.cv.base64,'base64'));
 assert.equal((await request('/api/cv/'+successful.cvId,{headers:owner})).status,404);
 assert.equal((await request('/api/application-service/'+successful.id+'/cover')).status,200);
+assert.equal((await request('/api/application-service/'+successful.id+'/cover',{headers:owner})).status,404);
 // Five: the four service emails and the email that the customer turned the application service on.
 assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).email.accepted,5);
-assert([...mail.values()].some(entry=>entry.subject==='Welcome to GradHarbour'));
+assert.equal([...mail.values()].filter(entry=>entry.subject==='Welcome to GradHarbour').length,1);
 assert.equal([...mail.values()].filter(entry=>entry.subject==='Your GradHarbour Application Support is on').length,1);
 assert([...mail.values()].some(entry=>entry.subject.includes('QA Analyst') && entry.body.includes(successful.cvId)));
 assert.equal(sql.prepare('SELECT status FROM applications').get().status,'interview');
@@ -410,7 +413,7 @@ const deliveredFile=await request('/api/cv/'+emailed.cvId);
 const sentPDF=outboundGmail.split('Content-Type: application/pdf')[1].split('\r\n\r\n')[1].split('\r\n--GradHarbour-')[0].replace(/\r\n/g,'');
 assert.deepEqual(Buffer.from(await deliveredFile.arrayBuffer()),Buffer.from(sentPDF,'base64'));
 gmailReply=true;
-availabilityIncoming=true;
+availabilityIncoming=1;
 env.GRADHARBOUR_AVAILABILITY_REPLIES_ENABLED='true';
 sql.exec("UPDATE delegated_work SET reply_next_at='2000-01-01' WHERE delivery_method='gmail'");
 await tick();
@@ -425,6 +428,7 @@ await tick();
 assert.equal(availabilitySent,1);
 assert.equal(sql.prepare("SELECT status FROM availability_replies").get().status,'sent');
 assert.match(await (await request('/api/application-service/'+emailed.id+'/interview-prep')).text(),new RegExp(emailed.cvId));
+assert.equal((await request('/api/application-service/'+emailed.id+'/interview-prep',{headers:owner})).status,404);
 await jsonCall('/api/support',{...post,data:{message:'How many applications have you submitted?'}},201);
 assert.match(sql.prepare('SELECT reply FROM support_messages').get().reply,/3 confirmed applications/);
 await jsonCall('/api/support',{...post,data:{message:'I need a refund.'}},201);
@@ -451,9 +455,14 @@ assert.equal(newEvents[0].source_thread,'thread-verified-new-thread');
 assert.equal(interviewCount().length-existingNotifications,3);
 assert.equal([...mail.values()].filter(x=>x.subject.startsWith('Interview time changed: ') && x.body.includes('changed the time of your interview') && x.to==='candidate@example.com').length,2);
 newThreadWork='';
-await teamSave({revision:4,dailyLimit:3});
+// Without the team's tick the employer's next question about free times is read, and gets no answer by itself.
+await teamSave({revision:4,dailyLimit:3,availabilityReplies:false});
+availabilityIncoming=2;
+sql.exec("UPDATE delegated_work SET reply_next_at='2000-01-01' WHERE delivery_method='gmail'");
 vacancies.push({...job,requisition:'daily-cap',url:'https://jobs.example.com/cap'});
 await tick();
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM job_mail_events WHERE category='availability'").get().n,2);
+assert.equal(availabilitySent,1);
 const capped=engineWork().find(row=>row.requisition==='daily-cap');
 assert.match(capped.reason,/Daily application limit/);
 // The team decides the roles: a role the team declined never tells the customer "you declined it", one they stopped does (QA 23 Dec 2026).
@@ -467,6 +476,9 @@ for (const [stoppedAt,reason] of [[null,'Our team did not choose this role.'],[n
 }
 sql.prepare("UPDATE matches SET decision='pending',decided_at=NULL,withdrawn_at=NULL WHERE id=?").run(capped.id);
 sql.prepare('UPDATE delegated_work SET state=?,reason=?,next_at=? WHERE id=?').run(cappedRow.state,cappedRow.reason,cappedRow.next_at,capped.id);
+// Only the customer of a role can stop it.
+await jsonCall('/api/me/applications/stop',{...post,headers:owner,data:{matchId:capped.id}},404);
+assert.equal(sql.prepare('SELECT decision FROM matches WHERE id=?').get(capped.id).decision,'pending');
 // A customer who said "I already applied" about a vacancy: the answer is kept, and the engine does not take the vacancy up again (below).
 sql.prepare("INSERT INTO job_feedback (work_id,candidate_id,value,at) VALUES (?,'candidate','already_applied',?)").run(capped.id,new Date().toISOString());
 sql.prepare("UPDATE delegated_work SET state='skipped',reason='You already applied for this vacancy.' WHERE id=?").run(capped.id);
@@ -964,6 +976,7 @@ try {
   await jsonCall('/api/account',{...post,headers:cookieHeader});
   const newcomer=await details(cookieHeader);
   assert.deepEqual([newcomer.answers,newcomer.cv,newcomer.service.mode],[{},null,null],'a new account sees nothing of another customer');
+  assert.deepEqual((await jsonCall('/api/progress',{headers:cookieHeader})).applications,[]);
   assert.equal((await request('/api/cv/'+pilotJob.cvId,{headers:cookieHeader})).status,404);
   assert.equal((await request('/api/staff/application-service',{headers:cookieHeader})).status,403);
   const dashboardPage=await request('/dashboard',{headers:cookieHeader});
@@ -1066,6 +1079,7 @@ scriptContext.runIrelandPilot({triggerUid:'pilot-trigger'});
 assert.equal(scriptRuns,2);
 assert.equal(scriptReceipts,2);
 assert.deepEqual(scriptMessages,[{to:'candidate@example.com',subject:'[Simulated] Interview'}]);
+assert.equal(mailCalls,mail.size,'an email went twice');
 console.log('Passed Apps Script schedule simulation, one trigger, allowlisted notices and receipt retry without duplicate mail.');
 console.log('Passed provider and Gmail timeouts, cross-source identity, exact-reference new Gmail thread and three founder alerts.');
 console.log('Passed stale retry, final vacancy check, discover-only employer feed, private details, monitor, calendar changes, threaded availability reply deduplication and a synthetic database/object restore.');
