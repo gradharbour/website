@@ -358,10 +358,13 @@ await section('C7: the opt-out line does not promise one message, and a contact 
 
 // The page, run with no browser (scripts/page-probe.mjs).
 const { openPage } = await import('../scripts/page-probe.mjs');
+await import('../scripts/page-focus.mjs');
 const site = (path, init) => worker.fetch(new Request(origin + path, { method: init.method, body: init.body, headers: { origin, ...owner, ...init.headers,
   'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) } }), env);
+let held = null; // a promise that the next change waits for: time for what a person does meanwhile
 const hiringPage = async () => {
-  const probe = await openPage({ views: { today: 'cc-today', 'hiring-contacts': 'hc-root' }, modules: ['staff-hiring-contacts.js'], fetch: site,
+  const probe = await openPage({ views: { today: 'cc-today', 'hiring-contacts': 'hc-root' }, modules: ['staff-hiring-contacts.js'],
+    fetch: async (path, init) => { if (init?.method === 'POST') await held; return site(path, init); },
     session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'audit'] } });
   probe.start();
   probe.show('today');
@@ -394,18 +397,57 @@ await section('C7 on screen: "Already written to" on a contact with an open draf
   assert.doesNotMatch(probe.item(SALES, 'nora@acme.ie').textContent, /Already written to/, 'sent for this role: it says so already');
 });
 
+// Opens a draft like a click on it does, and waits for its text.
+const readDraft = async (probe, role, email) => {
+  const details = probe.item(role, email).querySelector('details');
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+  return probe.until(() => !details.querySelector('textarea').disabled && details.querySelector('textarea'), 'the draft text');
+};
+
+await section('Whoever reads or writes one draft stays there while another contact is marked sent.', async () => {
+  const probe = await hiringPage();
+  probe.show('hiring-contacts');
+  await probe.until(() => probe.item(SALES, 'aoife@acme.ie'), 'the list');
+  const text = await readDraft(probe, SALES, 'aoife@acme.ie');
+  const mark = async (meanwhile) => {
+    let answer;
+    held = new Promise((resolve) => { answer = resolve; });
+    const button = probe.button('Mark sent by hand', probe.item(SALES, 'hr@acme.ie'));
+    button.focus();
+    button.click();
+    meanwhile();
+    answer();
+    await probe.until(() => probe.item(SALES, 'hr@acme.ie').textContent.includes('Sent by hand'), 'the mark');
+    await probe.settle();
+    sql.prepare("DELETE FROM hiring_contact_sends WHERE email = 'hr@acme.ie' AND match_id = 'm-acme'").run();
+  };
+  // Only read: the draft is still open, and the focus is on the line that says what the button did.
+  await mark(() => {});
+  assert.equal(text.isConnected && text.closest('details').open, true, 'the open draft stays open');
+  assert.match(probe.document.activeElement.textContent, /^Marked as sent by you\./);
+  probe.button('Refresh').click();
+  await probe.until(() => probe.button('Mark sent by hand', probe.item(SALES, 'hr@acme.ie')), 'the contact again');
+  // Written in meanwhile: still there, with what was typed.
+  await mark(() => { text.focus(); text.write('My own words'); });
+  assert.ok(probe.document.activeElement === text && text.isConnected, 'still in the box');
+  assert.equal(text.value, 'My own words');
+  // This contact changed itself: drawn again, open, with what was typed.
+  sql.prepare("INSERT INTO hiring_contact_sends (id, email, match_id, candidate_id, sent_by, sent_at) VALUES ('newest', 'aoife@acme.ie', 'm-other', 'liam', 'owner@example.com', '2026-12-20T09:00:00.000Z')").run();
+  probe.button('Refresh').click();
+  const item = () => probe.item(SALES, 'aoife@acme.ie');
+  await probe.until(() => /20 Dec 2026/.test(item().textContent), 'the later message');
+  assert.equal(item().querySelector('textarea').value, 'My own words');
+  assert.equal(item().querySelector('details').open, true);
+  sql.prepare("DELETE FROM hiring_contact_sends WHERE id = 'newest'").run();
+});
+
 await section('C13: edits in the other drafts stay after Mark sent, Do not contact, Refresh and the tick box.', async () => {
   const probe = await hiringPage();
   probe.show('hiring-contacts');
   await probe.until(() => probe.item(SALES, 'aoife@acme.ie'), 'the list');
   const boxes = (email) => { const item = probe.item(SALES, email); return [item?.querySelector('input'), item?.querySelector('textarea')]; };
-  // Opens a draft like a click on it does, and waits for its text.
-  const openDraft = async (role, email) => {
-    const details = probe.item(role, email).querySelector('details');
-    details.open = true;
-    details.dispatchEvent(new Event('toggle'));
-    return probe.until(() => !details.querySelector('textarea').disabled && details.querySelector('textarea'), 'the draft text');
-  };
+  const openDraft = (role, email) => readDraft(probe, role, email);
   const first = boxes('aoife@acme.ie')[1];
   assert.equal(first.disabled, true, 'no typing before the text is there');
   await openDraft(SALES, 'aoife@acme.ie');
@@ -414,7 +456,7 @@ await section('C13: edits in the other drafts stay after Mark sent, Do not conta
   first.write('My own words');
   (await openDraft(SALES, 'hr@acme.ie')).write('Words for the inbox');
   const kept = async (what) => {
-    await probe.until(() => boxes('aoife@acme.ie')[1] && boxes('aoife@acme.ie')[1] !== first, what);
+    await probe.until(() => boxes('aoife@acme.ie')[1] && !probe.button('Refresh').disabled, what);
     assert.deepEqual(boxes('aoife@acme.ie').map((box) => box.value), ['My own subject', 'My own words'], what);
     assert.equal(probe.item(SALES, 'aoife@acme.ie').querySelector('details').open, true, 'an edited draft is shown open');
   };

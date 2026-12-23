@@ -7,12 +7,15 @@
 // when it is opened.
 import { api, byId, link, refocus } from '/portal-shared.js';
 import { chip, copy, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
-import { customerButtons, isOld, onTabOpen, pause, shortList, time } from '/staff-desk.js';
+import { customerButtons, isOld, keepFocus, onTabOpen, pause, shortList, time } from '/staff-desk.js';
 
 const root = byId('hc-root');
-// What the team typed in a draft, by role and contact. The page draws every draft again after each button, so without this
-// an edit in one draft was lost when another was marked sent (QA 23 Dec 2026). It lasts until this page is closed.
+// What the team typed in a draft, by role and contact: a contact that changed is drawn again, and without this an edit in its draft was
+// lost (QA 23 Dec 2026). It lasts until this page is closed.
 const edits = new Map();
+// Every contact as it was last drawn, by role and contact. One that did not change stays as it is, with its draft open, so marking one
+// email as sent leaves whoever reads or writes another one where they are.
+const items = new Map();
 // The roles someone opened, for the same reason, and the line under each role and contact that says what a button did there: the top of
 // the page can be far away.
 const opened = new Set();
@@ -27,6 +30,11 @@ const noteFor = (key) => {
 // press(button, path, data, note, done): asks the server once and draws the list again; done() gives the place and the words after it.
 function contactItem(role, contact, press) {
   const key = role.matchId + '|' + contact.id;
+  const state = JSON.stringify(contact);
+  if (items.get(key)?.state !== state) items.set(key, { state, item: drawContact(role, contact, key, press) });
+  return items.get(key).item;
+}
+function drawContact(role, contact, key, press) {
   const ids = { matchId: role.matchId, contactId: contact.id };
   const who = [contact.fullName, contact.title].filter(Boolean).join(', ');
   const note = noteFor(key);
@@ -138,10 +146,12 @@ function start(session) {
     const resume = pause(refresh);
     try {
       const data = await api('/api/staff/hiring-contacts');
-      notes.clear();
-      rows = data.roles.map((role) => ({ role, row: roleRow(role, press),
-        words: [role.role, role.company, role.customerName, ...role.contacts.flatMap((contact) => [contact.fullName, contact.email])].filter(Boolean).join('\n').toLowerCase() }));
-      paint();
+      for (const note of notes.values()) say(note, '');
+      keepFocus(list, () => {
+        rows = data.roles.map((role) => ({ role, row: roleRow(role, press),
+          words: [role.role, role.company, role.customerName, ...role.contacts.flatMap((contact) => [contact.fullName, contact.email])].filter(Boolean).join('\n').toLowerCase() }));
+        paint();
+      });
       const c = data.counts;
       totals.textContent = [c.withContacts + ' of ' + c.roles + (c.roles === 1 ? ' sent role' : ' sent roles') + ' with a contact', c.sent + ' sent by hand',
         c.doNotContact ? c.doNotContact + ' on the do-not-contact list' : ''].filter(Boolean).join(' · ');
@@ -171,10 +181,11 @@ function start(session) {
       place = [data.matchId ? data.matchId + '|' + data.contactId : '', error.message];
     }
     await reload();
+    button.disabled = false;
     const line = notes.get(place[0]);
     const at = line?.isConnected ? line : feedback;
     say(at, place[1], failed);
-    at.focus();
+    refocus(button, at, true); // whoever is writing in another draft by now stays there
   }
   search.addEventListener('input', paint);
   onlyWith.addEventListener('change', paint);
