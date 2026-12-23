@@ -63,7 +63,8 @@ const everything = [
   make('hand', 'ready-to-apply', { takenBy: ME }),
   ...['old-1', 'old-2', 'old-3'].map((id) => make(id, 'closed')),
 ];
-const pack = { jobUrl: 'https://jobs.example.invalid/1', cv: { id: 'cv-1' }, coverLetter: 'Dear team,\nI would like to join you.', answers: [{ key: 'city', label: 'City', value: 'Cork' }, { key: 'notice', label: 'Notice period', value: '1 month' }],
+const pack = { jobUrl: 'https://jobs.example.invalid/1', cv: { id: 'cv-1' }, coverLetter: 'Dear team,\nI would like to join you.', answers: [{ key: 'city', label: 'City', value: 'Cork' }, { key: 'notice-period', label: 'Notice period', value: '1-month' },
+    { key: 'visa-type', label: 'Visa or residence status', value: 'stamp-1g' }, { key: 'visa-expiry', label: 'Permission valid until', value: '2027-05-12' }, { key: 'sponsorship', label: 'Sponsorship', value: 'no' }],
   answersMissing: ['Phone number'], claims: ['Kubernetes', 'A driving licence'], accounts: [] };
 let codeAnswer = { code: '447755', from: 'no-reply@workday.example.invalid', receivedAt: '2026-12-23T10:00:00.000Z' };
 let sentToServer = [];
@@ -175,6 +176,9 @@ await qa('the apply pack is a folded panel on a taken row', async () => {
   assert.ok(!panel.hasAttribute('open'), 'folded');
   assert.equal(panel.querySelector('summary').textContent, 'Apply pack');
   for (const text of ['City', 'Cork', 'Notice period', '1 month', 'Phone number', 'Kubernetes', 'A driving licence']) assert.ok(panel.textContent.includes(text), text);
+  // The saved answers are ids and dates of the database; the person who fills in a form reads words (seen in the browser, QA 23 Dec 2026).
+  for (const text of ['Stamp 1G', '12 May 2027', 'Does not need sponsorship']) assert.ok(panel.textContent.includes(text), text + ' in ' + panel.textContent);
+  assert.doesNotMatch(panel.textContent, /stamp-1g|1-month|2027-05-12/);
   const letter = panel.querySelector('textarea');
   assert.equal(letter.value, pack.coverLetter);
   assert.ok(letter.hasAttribute('readonly'));
@@ -281,13 +285,13 @@ await qa('a role that came in after the queue was read is found', async () => {
 
 await qa('the note on a role is on its row, and a closed role says why it is closed', async () => {
   // "Looks like a duplicate" is written for the person who decides (applydeskLooksDuplicate on the server), and nobody saw it here.
-  const looks = 'Looks like a duplicate: the same role at Openco is already in the queue.';
+  const looks = 'Looks like a duplicate: already applied to Openco on 2026-12-01.';
   everything.push(make('twin', 'ready-to-decide', { note: looks }));
   const old = everything.find((item) => item.matchId === 'old-1');
   Object.assign(old, { note: 'The customer stopped this application', blocked: 'Applications are paused.' });
   await refresh();
   await showState('ready-to-decide');
-  assert.equal(row('twin').querySelector('.aq-note')?.textContent, 'Note: ' + looks);
+  assert.equal(row('twin').querySelector('.aq-note')?.textContent, 'Note: Looks like a duplicate: already applied to Openco on 1 Dec 2026.');
   await showState('closed');
   assert.equal(row('old-1').querySelector('.aq-note')?.textContent, 'Note: The customer stopped this application');
   assert.doesNotMatch(row('old-1').textContent, /paused/, 'nobody works on a closed role, so what stops the team is not on it');

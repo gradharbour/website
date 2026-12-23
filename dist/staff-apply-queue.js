@@ -5,7 +5,7 @@
 import { api, dateLabel } from './portal-shared.js';
 import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerDashboard, el, chip, say, copy, answerList } from '/staff-crm-kit.js';
 import { cvView } from '/staff-cv-view.js';
-import { canCloseBlocked, recordsBlocked, needsHands, asksPosting, readsCode, asksCustomer, wantsPack, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
+import { canCloseBlocked, recordsBlocked, needsHands, asksPosting, readsCode, asksCustomer, answerText, wantsPack, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
 const STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
@@ -47,6 +47,7 @@ let search = '';
 const path = (item, verb) => BASE + '/' + encodeURIComponent(item.matchId) + '/' + verb;
 const waited = (hours) => (hours < 1 ? 'under an hour' : hours < 48 ? Math.round(hours) + ' h' : Math.round(hours / 24) + ' days');
 const isLink = (url) => /^https:\/\//.test(url || '');
+const datesInWords = (text) => String(text).replace(/\b\d{4}-\d{2}-\d{2}\b/g, (day) => dateLabel(day) || day); // 1 Dec 2026, not 2026-12-01
 function showCount() {
   if (!tab) return;
   // Counts only the items loaded here: the server lists open work first and stops at 500, so past that the red count is a floor.
@@ -97,7 +98,7 @@ function packPanel(item) {
   const claims = pack.claims || [];
   const line = (title, text) => el('p', { class: 'cd-ws-sub' }, el('strong', { text: title + ': ' }), text);
   const panel = el('details', { class: 's-fold aq-pack', open: openPacks.has(item.matchId) }, el('summary', { text: 'Apply pack' }),
-    answers.length ? answerList(answers.map((answer) => [answer.label, answer.value])) : line('Answers', 'none saved yet.'),
+    answers.length ? answerList(answers.map((answer) => [answer.label, datesInWords(answerText(answer))])) : line('Answers', 'none saved yet.'),
     missing.length ? line('Missing answers', missing.join(', ')) : null,
     claims.length ? line('Never claim these, the customer did not confirm them', claims.join(', ')) : null,
     pack.coverLetter ? labelled('Cover letter', el('textarea', { rows: '10', readonly: true, value: pack.coverLetter })) : line('Cover letter', 'none for this CV.'),
@@ -313,7 +314,7 @@ function rowFor(item) {
         'aria-label': 'Dashboard of ' + item.customer + ', opens in a new tab', text: 'Dashboard' }) : null),
     el('p', { class: 'aq-role' }, el('span', { text: item.role + ' at ' + item.company }), facts.map((fact) => el('span', { class: 'aq-fact', text: fact }))),
     item.blocked && item.state !== 'closed' ? el('p', { class: 'aq-blocked', text: item.blocked }) : null,
-    item.note ? el('p', { class: 'aq-note', text: 'Note: ' + item.note }) : null));
+    item.note ? el('p', { class: 'aq-note', text: 'Note: ' + datesInWords(item.note) }) : null));
   const kept = leftOn(item);
   const [bar, more] = actionParts(item);
   const cv = cvOf(item);

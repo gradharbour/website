@@ -25,6 +25,18 @@ export const asksCustomer = (item) => item.state === 'needs-person' && !['code',
 // like one applied for before. queue: { state, note }, the answer of POST /api/staff/matches.
 export const addedText = (queue) => ['Job match added.', queue?.state === 'closed' ? null : 'It waits in the Apply queue, under Ready to decide.', queue?.note].filter(Boolean).join(' ');
 
+// The apply pack holds the customer's answers as they are saved ("stamp-1g", "no"). The person who fills in a form with them reads the
+// words of the customer's own form (dashboard.html; check-applydesk-autopilot.mjs compares the two). key: the item of the details checklist.
+const YES_NO = { yes: 'Yes', no: 'No' };
+const ANSWER_WORDS = {
+  'visa-type': { 'eu-eea-uk': 'EU, EEA or UK citizen', 'stamp-4': 'Stamp 4', 'stamp-1g': 'Stamp 1G', 'stamp-2': 'Stamp 2',
+    'critical-skills': 'Critical Skills Employment Permit', 'general-employment': 'General Employment Permit', other: 'Other' },
+  'notice-period': { immediate: 'Immediate', '1-week': '1 week', '2-weeks': '2 weeks', '1-month': '1 month', '2-months': '2 months', '3-months': '3 months' },
+  'education-level': { secondary: 'Secondary school', certificate: 'Certificate or diploma', bachelor: "Bachelor's degree", master: "Master's degree", phd: 'PhD', other: 'Other' },
+  sponsorship: { needs: 'Needs sponsorship', no: 'Does not need sponsorship' }, relocate: YES_NO, 'driving-licence': YES_NO,
+};
+export const answerText = ({ key, value }) => ANSWER_WORDS[key]?.[value] ?? value;
+
 // The apply pack is kept only for a role this person holds and can apply to now.
 export const wantsPack = (item, email) => item.takenBy === email && !item.blocked && ['ready-to-apply', 'needs-person'].includes(item.state);
 

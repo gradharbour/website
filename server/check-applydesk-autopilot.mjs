@@ -2229,6 +2229,16 @@ delete env.GRADHARBOUR_RESEND_KEY;
     'Job match added. It waits in the Apply queue, under Ready to decide. Looks like a duplicate: the same role at Openco is already in the queue.');
   assert.equal(rules.addedText({ state: 'closed', note: 'Dropped: duplicate.' }), 'Job match added. Dropped: duplicate.');
   assert.match(await readFile(new URL('../dist/staff.js', import.meta.url), 'utf8'), /addedText\(queue\)/, 'Customers uses it');
+  // The apply pack holds the saved ids; the page says them in the words of the customer's own form (dashboard.html).
+  const own = await readFile(new URL('../dist/dashboard.html', import.meta.url), 'utf8');
+  for (const [key, name] of [['visa-type', 'visaType'], ['notice-period', 'noticePeriod'], ['education-level', 'educationLevel'], ['relocate', 'relocate'], ['driving-licence', 'drivingLicence']]) {
+    const lists = [...own.matchAll(new RegExp('<select name="' + name + '"[^>]*>(.*?)</select>', 'gs'))].map(([, options]) => [...options.matchAll(/<option value="([^"]+)">([^<]*)/g)]);
+    const options = lists.sort((a, b) => b.length - a.length)[0];
+    assert.ok(options?.length >= 2, name + ' is on the form');
+    for (const [, value, label] of options) assert.equal(rules.answerText({ key, value }), label, key + ' ' + value);
+  }
+  assert.deepEqual([rules.answerText({ key: 'sponsorship', value: 'needs' }), rules.answerText({ key: 'sponsorship', value: 'no' })], ['Needs sponsorship', 'Does not need sponsorship']);
+  assert.equal(rules.answerText({ key: 'city', value: 'no' }), 'no', 'words the customer typed stay as they are');
   const waiting = { state: 'needs-person', blocked: null, takenBy: null };
   assert.equal(rules.needsHands(waiting), true, 'a free role needing a person counts');
   assert.equal(rules.needsHands({ ...waiting, blocked: 'Service paused' }), false, 'a blocked role does not count');

@@ -367,6 +367,7 @@ body.staff-page :is(.aq-name, .aq-dash):hover { text-decoration: underline; }
 body.staff-page .aq-more[hidden] { display: none; }
 body.staff-page .aq-form { display: flex; flex-wrap: wrap; width: min(100%, 480px); max-width: none; padding-top: 4px; }
 body.staff-page .aq-form > :is(label, p) { flex: 1 0 100%; min-width: 0; }
+body.staff-page .aq-form input[type="text"] { min-height: 40px; padding: 6px 12px; }
 .aq-code { padding: 8px 12px; border-radius: 10px; background: var(--g-card-2); }
 .aq-code strong { margin-inline: 4px; font: 650 20px/1.3 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .06em; user-select: all; }
 .aq-pack dd { user-select: all; }
@@ -402,6 +403,7 @@ body.staff-page .aq-form > :is(label, p) { flex: 1 0 100%; min-width: 0; }
   body.staff-page :is(.aq-name, .aq-dash) { display: inline-flex; align-items: center; min-height: 44px; margin-block: -10px; }
   .aq-row .cv-view-btn { min-height: 44px; padding-inline: 16px; }
   body.staff-page .aq-chips button { min-height: 40px; }
+  body.staff-page .aq-form :is(input[type="text"], select) { min-height: 44px; }
 }
 .harbour-inbox { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 16px; }
 .harbour-inbox > * { min-width: 0; }
