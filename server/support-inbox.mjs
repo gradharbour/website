@@ -172,9 +172,24 @@ function inboundProven(headers, from) {
   });
 }
 
-const inboundFailed = (headers) => (inboundTrusted(headers) || []).some((result) => /^(spf|dkim|dmarc)=fail\b/.test(result));
+// Ordinary forwarding breaks SPF (the forwarder's server sends it), so an SPF fail does not count when DMARC passed in the
+// same result (QA 23 Dec 2026). A DKIM or DMARC fail always counts.
+function inboundFailed(headers) {
+  const results = inboundTrusted(headers) || [];
+  const forwarded = results.some((result) => /^dmarc=pass\b/.test(result));
+  return results.some((result) => (forwarded ? /^(dkim|dmarc)=fail\b/ : /^(spf|dkim|dmarc)=fail\b/).test(result));
+}
 
-// One message. Never throws: the sender already got "accepted" by the time we run, so a failure is logged by name only.
+// A mail from a person that we do not keep is refused with the reason, so their mail server tells them (QA 23 Dec 2026: it
+// vanished, and neither they nor the team knew). It makes no thread and no website message, because that text would show in
+// the customer's dashboard as their own words. The owner gets one task for each kind, with no address in it.
+async function inboundRefuse(message, env, what, reason) {
+  message.setReject(reason);
+  await serviceMailProblem(env, 'Mail to support@ was refused: ' + what, 'An email to ' + INBOUND_ADDRESS + ' was not kept (' + what
+    + '). The sender was told: "' + reason + '" If a customer says their email came back, ask them to write in their dashboard. Close this task when you have read it.');
+}
+
+// One message. A database error goes up to worker.mjs, which forwards the mail to the owner or refuses it, so none is lost.
 async function supportInbound(message, env) {
   const at = now();
   const envelope = cleanEmail(String(message.from || ''));
@@ -196,17 +211,28 @@ async function supportInbound(message, env) {
 
   // Cheap checks on the headers alone, before the body is parsed.
   if (messageId && await stmt(env.DB, 'SELECT 1 FROM inbound_mail WHERE message_id = ?', messageId).first()) return;
-  if (oversized || recipient !== INBOUND_ADDRESS || (parsed && inboundFailed(parsed.headers))) { await batch(env.DB, [store('rejected')]); return; }
   const auto = String(header('auto-submitted') || 'no').trim().toLowerCase();
   const precedence = String(header('precedence') || '').trim().toLowerCase();
   const loop = (auto && auto !== 'no') || /^(bulk|list|junk)$/.test(precedence) || header('list-id') !== null || inboundOwnDomain(from) || inboundOwnDomain(envelope);
+  if (oversized || recipient !== INBOUND_ADDRESS || (parsed && inboundFailed(parsed.headers))) {
+    await batch(env.DB, [store('rejected')]);
+    if (oversized && recipient === INBOUND_ADDRESS && !loop) await inboundRefuse(message, env, 'over 1 MB',
+      'Your email is over 1 MB. Please send it without the file, or upload your CV in your dashboard.');
+    return;
+  }
   const content = inboundBody(parsed);
   row.body = content.body;
   row.attachments = content.attachments;
   const text = (subject ? subject + '\n\n' : '') + row.body;
   // A sign-in code is never kept, from any sender (matched or not, loop mail too): the mail is stored as rejected with no subject or body,
-  // no enquiry or thread is made, and it is not forwarded (applydeskLooksLikeCode).
-  if (applydeskLooksLikeCode(text)) { row.body = null; row.subject = null; row.attachments = 0; await batch(env.DB, [store('rejected')]); return; }
+  // no enquiry or thread is made, and it is not forwarded (applydeskLooksLikeCode). A person is told, automatic mail is not.
+  if (applydeskLooksLikeCode(text)) {
+    row.body = null; row.subject = null; row.attachments = 0;
+    await batch(env.DB, [store('rejected')]);
+    if (!loop) await inboundRefuse(message, env, 'looked like a log-in code',
+      'Your email looks like it holds a log-in code, so we did not keep it. Please send it again without the code or number.');
+    return;
+  }
   if (loop) { await batch(env.DB, [store('accepted')]); return; }
   // A sender who matches more than one customer (one's sign-in email, another's job mailbox) is never matched.
   const proven = inboundProven(parsed.headers, from);

@@ -288,6 +288,48 @@ const thread = one('SELECT reply, replied_at FROM support_messages WHERE id = ?'
 assert.match(thread.reply, /call booking page/, 'the answer shows in the customer\'s support thread');
 assert.equal(one('SELECT actor_email FROM support_replies WHERE message_id = ? ORDER BY id DESC LIMIT 1', threadId).actor_email, 'owner@example.com');
 assert.equal(one("SELECT state FROM mail_drafts WHERE id = ?", draft.id).state, 'sent');
+assert.equal(one("SELECT COUNT(*) AS n FROM service_mail WHERE substr(id, 1, 14) = 'support-reply-'").n, 0, 'the answer went as this email, so no second one is queued');
+
+// E7 (QA 23 Dec 2026): the answer to someone who is not a customer marks their website message as replied.
+const grace = one("SELECT d.id, i.enquiry_id AS enquiry FROM mail_drafts d JOIN inbound_mail i ON d.source_key = 'support-answer:' || i.id WHERE d.to_email = 'grace@example.org'");
+const state = () => ({ ...one('SELECT workflow_status AS status, replied_by AS by, replied_at IS NOT NULL AS dated FROM public_enquiries WHERE id = ?', grace.enquiry) });
+assert.deepEqual(state(), { status: 'new', by: null, dated: 0 });
+await call('/api/staff/mail-drafts/' + grace.id, { method: 'POST', data: { action: 'send' } }, 200, ai);
+assert.deepEqual(take().map((item) => item.to), [['grace@example.org']]);
+assert.deepEqual(state(), { status: 'replied', by: 'owner@example.com', dated: 1 });
+
+// The other way round (QA 23 Dec 2026): once a person answered by hand, the waiting AI draft for the same message cannot be sent, and
+// a message answered before the AI step gets no draft at all.
+{
+  const answer = { entries: ['faq-book-call'], reply: 'You can book a free intro call on our booking page: ' + origin + '/book-call.', handoff: false };
+  const ask = async (from) => { await send(mail({ from, subject: 'Calls', body: 'Where do I book a call, please?' }), ai); take(); };
+  const inboundOf = (from) => one("SELECT * FROM inbound_mail WHERE from_address = ? AND subject = 'Calls'", from);
+  const byHand = (from) => call('/api/staff/contact/' + inboundOf(from).enquiry_id, { method: 'PATCH', data: { status: 'replied', previousStatus: 'new' } });
+  const draftOf = (from) => one('SELECT id FROM mail_drafts WHERE source_key = ?', 'support-answer:' + inboundOf(from).id);
+  const blocked = async (id) => (await call('/api/staff/mail-drafts', {}, 200, ai)).drafts.find((item) => item.id === id).blocked;
+  const answered = 'This message was already answered or closed. Discard it.';
+  await ask('late@example.org');
+  answers.push(answer);
+  await tick(ai);
+  await ask('aoife@example.com');
+  answers.push(answer);
+  await tick(ai);
+  const [late, own] = [draftOf('late@example.org'), draftOf('aoife@example.com')];
+  assert.deepEqual([await blocked(late.id), await blocked(own.id)], [null, null]);
+  await byHand('late@example.org');
+  sql.prepare("UPDATE support_messages SET reply = 'By hand.', replied_at = ? WHERE id = ?").run(iso(), inboundOf('aoife@example.com').support_message_id);
+  for (const item of [late, own]) {
+    assert.equal(await blocked(item.id), answered);
+    assert.equal((await call('/api/staff/mail-drafts/' + item.id, { method: 'POST', data: { action: 'send' } }, 409, ai)).error, answered);
+    await call('/api/staff/mail-drafts/' + item.id, { method: 'POST', data: { action: 'discard' } }, 200, ai);
+  }
+  assert.equal(take().length, 0);
+  await ask('early@example.org');
+  await byHand('early@example.org');
+  const before = asked.length;
+  await tick(ai);
+  assert.equal(asked.length, before, 'an answered message is not put to the AI');
+}
 
 // A customer who asked for deletion gets no AI draft.
 sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('ciara', ?)").run(iso());

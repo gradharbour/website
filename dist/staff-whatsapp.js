@@ -7,7 +7,7 @@
 //    in Workflow > Knowledge library, so one change updates every place.
 // Built with DOM calls only (no HTML strings), so message text always shows as text. The server checks every request.
 import { api, byId, refocus } from '/portal-shared.js';
-import { whenStaffReady, el, chip, say, when } from '/staff-crm-kit.js';
+import { whenStaffReady, el, chip, fill, say, when } from '/staff-crm-kit.js';
 
 const STATES = { waiting: ['Needs a person', 'bad'], human: ['With the team', 'warn'], bot: ['Assistant', 'good'], closed: ['Closed', 'muted'] };
 const SENT = { 'not-sent': ['Not sent', 'warn'], failed: ['Failed', 'bad'], sent: ['Sent', 'muted'], delivered: ['Delivered', 'muted'], read: ['Read', 'good'], received: null };
@@ -37,7 +37,7 @@ function paint() {
 // ---------- Inbox ----------
 function paintInbox() {
   const { chats, counts, me } = wa.data;
-  byId('wa-counts').textContent = counts.waiting + ' need a person · ' + counts.human + ' with the team · ' + counts.bot + ' with the assistant';
+  byId('wa-counts').textContent = counts.waiting + ' need a person · ' + counts.human + ' with the team' + (counts.needsReply > counts.waiting ? ' (' + (counts.needsReply - counts.waiting) + ' to answer)' : '') + ' · ' + counts.bot + ' with the assistant';
   const query = byId('wa-search').value.trim().toLowerCase();
   const shown = chats.filter((chat) => (wa.filter === 'all' || (wa.filter === 'mine'
     ? chat.assignedTo === me && chat.state === 'human' : chat.state === 'waiting' || chat.state === 'human'))
@@ -46,7 +46,7 @@ function paintInbox() {
   const list = byId('wa-chats');
   list.replaceChildren(...shown.map((chat) => el('li', {},
     el('button', { type: 'button', class: 'wa-chat', 'data-chat': chat.id, 'aria-current': chat.id === wa.open ? 'true' : null, onclick: () => openChat(chat.id) },
-      el('span', { class: 'wa-chat-top' }, el('strong', { text: chat.display }), stateChip(chat.state)),
+      el('span', { class: 'wa-chat-top' }, el('strong', { text: chat.display }), chat.state === 'human' && chat.needsReply ? chip('Needs a reply', 'bad') : null, stateChip(chat.state)),
       el('span', { class: 'wa-chat-last', text: chat.lastBody || '' }),
       el('span', { class: 'wa-chat-meta', text: [chat.handoffReason && chat.state === 'waiting' ? chat.handoffReason : '',
         chat.assignedTo ? 'With ' + chat.assignedTo : '', when(chat.updatedAt)].filter(Boolean).join(' · ') })))));
@@ -142,7 +142,8 @@ export function whatsappConversation(pane, id, conversation, settings, reload) {
   const send = el('button', { type: 'submit', class: 'button', text: 'Send reply' });
   const templates = settings.templates.length ? el('select', { 'aria-label': 'Reply template', onchange: (event) => {
     const item = settings.templates.find((template) => template.id === event.target.value);
-    if (item) text.value = item.body.replace(/\{first_name\}/g, (chat.name || '').split(/\s+/)[0] || 'there');
+    // Filled like an email reply. A chat has no email address, so {email} is left out.
+    if (item) text.value = fill(item.body, { name: chat.name });
   } }, el('option', { value: '', text: 'Use a template' }), ...settings.templates.map((item) => el('option', { value: item.id, text: item.name }))) : null;
   const form = el('form', { class: 'wa-reply' },
     el('label', {}, 'Reply', text), el('div', { class: 'crm-row' }, templates, send));

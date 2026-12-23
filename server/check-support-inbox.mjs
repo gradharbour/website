@@ -49,7 +49,7 @@ function mail({ from = 'customer@example.com', to = SUPPORT, subject = 'Help ple
   let reads = 0;
   const message = { from, to, rawSize: rawSize ?? bytes.length, headers: new Headers({ subject, from: 'Someone <' + from + '>', ...(id ? { 'message-id': id } : {}) }), forwards: [],
     get raw() { reads++; return new Blob([bytes]).stream(); }, get reads() { return reads; },
-    async forward(address) { message.forwards.push(address); if (forward) throw forward; }, setReject() { message.rejected = true; } };
+    async forward(address) { message.forwards.push(address); if (forward) throw forward; }, setReject(reason) { message.rejected = true; message.reason = reason; } };
   return message;
 }
 const waits = [];
@@ -134,6 +134,30 @@ assert.equal(m.reads, 0, 'an oversized message is not read');
 row = inbound("message_id = '<huge@example.com>'")[0];
 assert.equal(row.status, 'rejected');
 assert.equal(row.body, null);
+// QA 23 Dec 2026 (E1): the sender of a mail we do not keep is told, by a refusal their mail server passes on. Before, it vanished.
+assert.equal(m.reason, 'Your email is over 1 MB. Please send it without the file, or upload your CV in your dashboard.');
+assert.ok(m.forwards.length === 0 && !row.support_message_id && !row.enquiry_id);
+const refusals = () => rows("SELECT title, notes FROM staff_tasks WHERE title LIKE 'Mail to support@ was refused%'");
+assert.equal(refusals().length, 1, 'the owner gets one task');
+assert.ok(!JSON.stringify(refusals()).includes('customer@example.com'), 'without the address');
+// Bulk or automatic mail over 1 MB, and an oversized mail to another address, are dropped without an answer (no mail loops).
+for (const [name, extra] of [['hugebulk', { headers: { Precedence: 'bulk' } }], ['hugeauto', { headers: { 'Auto-Submitted': 'auto-replied' } }], ['hugeto', { to: 'billing@gradharbour.com' }]]) {
+  m = mail({ id: '<' + name + '@example.com>', rawSize: 2 * 1024 * 1024, ...extra });
+  for (const [key, value] of Object.entries(extra.headers || {})) m.headers.set(key, value);
+  await send(m);
+  assert.equal(inbound("message_id = '<" + name + "@example.com>'")[0].status, 'rejected', name);
+  assert.ok(!m.rejected, name + ' gets no refusal');
+}
+// Ordinary forwarding breaks SPF but not DMARC: that mail is kept (DKIM fail and DMARC fail stay refused).
+m = await send(mail({ id: '<forwarded@example.com>', auth: 'mx.cloudflare.net; spf=fail smtp.mailfrom=customer@example.com; dkim=pass; dmarc=pass header.from=example.com' }));
+row = inbound("message_id = '<forwarded@example.com>'")[0];
+assert.equal(row.status, 'accepted', 'an SPF fail with a DMARC pass is kept');
+assert.equal(row.candidate_id, 'c1');
+await send(mail({ id: '<dmarcfail@example.com>', auth: 'mx.cloudflare.net; spf=fail; dmarc=fail header.from=example.com' }));
+assert.equal(inbound("message_id = '<dmarcfail@example.com>'")[0].status, 'rejected');
+// Only our own receiver's result is read, so a dmarc=pass written by the sender does not save a failing mail.
+await send(mail({ id: '<fakepass@example.com>', raw: 'From: customer@example.com\r\nMessage-ID: <fakepass@example.com>\r\nAuthentication-Results: mx.cloudflare.net; spf=fail\r\nAuthentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.com\r\n\r\nhi' }));
+assert.equal(inbound("message_id = '<fakepass@example.com>'")[0].status, 'rejected');
 
 // forged From without DMARC pass -> enquiry, never the customer's thread
 const threads = count('support_messages');
@@ -241,6 +265,9 @@ assert.equal(inbound("message_id LIKE '<dbdown%'").length, 0);
   assert.ok(!row.support_message_id && !row.enquiry_id && row.body === null, 'code mail keeps no body');
   assert.equal(count('support_messages'), threadsBefore, 'code mail is not saved as a support message');
   assert.equal(m.forwards.length, 0, 'code mail is not forwarded');
+  assert.equal(m.reason, 'Your email looks like it holds a log-in code, so we did not keep it. Please send it again without the code or number.', 'the sender is told');
+  assert.equal(refusals().length, 2, 'one owner task for each kind of refusal');
+  assert.ok(!JSON.stringify(refusals()).match(/482913|customer@example\.com/), 'the task holds neither the code nor the address');
   // a code in the subject alone is not stored either
   m = await send(mail({ id: '<codesubj@example.com>', subject: 'Code 482913', body: 'Here you go' }));
   row = inbound("message_id = '<codesubj@example.com>'")[0];
@@ -257,7 +284,9 @@ assert.equal(inbound("message_id LIKE '<dbdown%'").length, 0);
     assert.equal(row.status, 'rejected', id);
     assert.ok(row.body === null && row.subject === null && !row.support_message_id && !row.enquiry_id, id + ': no body kept');
     assert.equal(m.forwards.length, 0, id + ': not forwarded');
+    assert.equal(Boolean(m.rejected), id !== 'loop', id + ': only a person is told');
   }
+  assert.equal(refusals().length, 2, 'the tasks are not repeated while they are open');
   assert.equal(count('public_enquiries'), enquiriesBefore, 'no enquiry is made from a code mail');
   assert.ok(!JSON.stringify(rows('SELECT * FROM inbound_mail')).includes('482913') && !JSON.stringify(rows('SELECT * FROM public_enquiries')).includes('482913'), 'the code is nowhere in D1');
 }
@@ -265,6 +294,95 @@ assert.equal(inbound("message_id LIKE '<dbdown%'").length, 0);
 // a bad parse never throws and nothing breaks
 await send(mail({ id: '<garbage@example.com>', raw: new Uint8Array([0xff, 0xfe, 0x00, 0x41]) }));
 await send(mail({ id: '<nofrom@example.com>', raw: 'Subject: nothing\r\n\r\nbody' }));
+
+// QA 23 Dec 2026 (E2, I9): the team's answer to a customer who wrote by email is emailed to them in full, once for each saved
+// reply, to the address they wrote from. The answer to a dashboard message is a short notice (check-form-details.mjs).
+{
+  const site = 'https://gradharbour.example';
+  const outbox = [];
+  let refuse = false;
+  const MAIL = { async send(message) { if (refuse) throw Object.assign(new Error('rejected'), { code: 'E_DELIVERY_FAILED' }); outbox.push(message); return { messageId: 'm' + outbox.length }; } };
+  const mailEnv = { ...env, MAIL, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_ACCOUNT_ORIGIN: site, GRADHARBOUR_PUBLIC_EMAIL: 'team@gradharbour.example' };
+  let ip = 20;
+  const staff = async (path, data, status = 200, useEnv = mailEnv) => {
+    const response = await worker.fetch(new Request(site + path, { method: data ? 'PATCH' : 'GET', body: data ? JSON.stringify(data) : undefined,
+      headers: { origin: site, ...(data ? { 'content-type': 'application/json' } : {}), 'CF-Connecting-IP': '192.0.2.' + (ip++), 'oai-authenticated-user-id': 'owner', 'oai-authenticated-user-email': 'owner@example.com' } }), useEnv);
+    const body = await response.json();
+    assert.equal(response.status, status, path + ' ' + JSON.stringify(body));
+    return body;
+  };
+  const queued = () => rows("SELECT * FROM service_mail WHERE substr(id, 1, 14) = 'support-reply-' ORDER BY next_at, id");
+  sql.prepare("INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at) VALUES ('c1', 'Aoife Byrne', '', '', '', '', '', ?)").run(stamp);
+  await send(mail({ id: '<ask@example.net>', from: 'jobs.customer@example.net', subject: 'Re: My CV!', body: 'Please change my phone number. ' + 'x'.repeat(3000), auth: 'mx.cloudflare.net; dmarc=pass header.from=example.net' }));
+  const asked = inbound("message_id = '<ask@example.net>'")[0];
+  const id = asked.support_message_id;
+  const path = '/api/staff/support/' + id;
+  sql.prepare("UPDATE inbound_mail SET attachments = 2 WHERE id = ?").run(asked.id);
+  // An AI draft that waits for the same email is put away once a person answers, so the customer is not answered twice.
+  sql.prepare(`INSERT INTO mail_drafts (id, source_key, kind, candidate_id, to_email, subject, body, state, created_at) VALUES ('ai1', ?, 'support-answer', 'c1', 'jobs.customer@example.net', 'Re: My CV', 'x', 'draft', ?)`)
+    .run('support-answer:' + asked.id, stamp);
+  // The list says what came by email and what was cut or left out.
+  const listed = (await staff('/api/staff/support')).messages;
+  const shown = listed.find((message) => message.id === id);
+  assert.deepEqual([shown.byEmail, shown.cut, shown.attachments], [true, true, 2]);
+  assert.ok(listed.some((message) => message.byEmail && !message.cut && message.attachments === 0));
+  // Words an email may not hold are refused before anything is saved, because this answer goes out as an email.
+  assert.match((await staff(path, { reply: 'Done!' }, 422)).error, /emailed.*exclamation mark/i);
+  assert.equal(rows('SELECT reply FROM support_messages WHERE id = ?', id)[0].reply, null);
+  let answer = await staff(path, { reply: 'Yes, we changed it today.' });
+  assert.equal(answer.message.reply, 'Yes, we changed it today.');
+  assert.deepEqual([answer.emailed, answer.emailKind], [true, 'reply']);
+  assert.match(answer.emailNote, /emailed/);
+  assert.equal(outbox.length, 1);
+  assert.equal(outbox[0].to, 'jobs.customer@example.net', 'to the address they wrote from, not the log-in email');
+  assert.equal(outbox[0].subject, 'Re: My CV');
+  assert.ok(outbox[0].text.startsWith('Hi Aoife,\n\nYes, we changed it today.\n\n') && outbox[0].text.includes('The GradHarbour team'), outbox[0].text);
+  assert.equal(outbox[0].replyTo, 'team@gradharbour.example');
+  assert.equal(rows("SELECT state FROM mail_drafts WHERE id = 'ai1'")[0].state, 'discarded');
+  assert.ok(rows("SELECT 1 FROM staff_activity WHERE action = 'Service email sent' AND candidate_id = 'c1'").length);
+  // The same reply saved again sends nothing.
+  answer = await staff(path, { reply: 'Yes, we changed it today.' });
+  assert.deepEqual([answer.emailed, answer.emailKind, outbox.length, queued().length], [false, null, 1, 1]);
+  // A sender that refuses never loses the reply: it is saved, waits, and goes on a later run, once. A newer reply replaces a waiting one.
+  refuse = true;
+  console.error = () => {};
+  answer = await staff(path, { reply: 'Dear Aoife, first try.' });
+  assert.deepEqual([answer.message.reply, answer.emailed, answer.emailKind], ['Dear Aoife, first try.', false, 'reply']);
+  assert.match(answer.emailNote, /try again/);
+  await new Promise((done) => setTimeout(done, 5));
+  answer = await staff(path, { reply: 'Dear Aoife, second try.' });
+  console.error = quiet;
+  assert.deepEqual(queued().filter((item) => !item.sent_at).map((item) => JSON.parse(item.payload_json).reply), ['Dear Aoife, second try.'], 'only the newest answer waits');
+  refuse = false;
+  sql.prepare("UPDATE service_mail SET next_at = ? WHERE sent_at IS NULL AND substr(id, 1, 14) = 'support-reply-'").run(new Date(Date.now() - 1000).toISOString());
+  const cron = async () => { const jobs = []; await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, mailEnv, { waitUntil: (job) => jobs.push(job) }); await Promise.all(jobs); };
+  await cron();
+  await cron();
+  const second = outbox.filter((message) => message.text.includes('second try'));
+  assert.equal(second.length, 1, 'sent once by the 5-minute run');
+  assert.ok(second[0].text.startsWith('Dear Aoife, second try.'), 'a reply with its own greeting gets no second one');
+  assert.ok(!outbox.some((message) => message.text.includes('first try')));
+  // Through the company Gmail bridge the answer goes to the same address.
+  const gmailEnv = { ...env, GRADHARBOUR_ACCOUNT_ORIGIN: site, GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40), GRADHARBOUR_PUBLIC_EMAIL: 'team@gradharbour.example' };
+  answer = await staff(path, { reply: 'By the bridge.' }, 200, gmailEnv);
+  assert.deepEqual([answer.emailed, answer.emailKind], [false, 'reply']);
+  assert.match(answer.emailNote, /few minutes/);
+  const claimed = await (await worker.fetch(new Request(site + '/api/bridge/claim', { method: 'POST', body: JSON.stringify({ quota: 100, calendar: false }),
+    headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + 'k'.repeat(40), 'CF-Connecting-IP': '192.0.2.200' } }), gmailEnv)).json();
+  const bridged = claimed.jobs.find((job) => job.text.includes('By the bridge.'));
+  assert.deepEqual([bridged.to, bridged.subject], [['jobs.customer@example.net'], 'Re: My CV']);
+  // With no sender at all the reply is saved and the screen is told no email went.
+  answer = await staff(path, { reply: 'No sender now.' }, 200, { ...env, GRADHARBOUR_ACCOUNT_ORIGIN: site });
+  assert.deepEqual([answer.message.reply, answer.emailed], ['No sender now.', false]);
+  assert.match(answer.emailNote, /no email sender/i);
+  // A customer who asked for deletion and then wrote to us is still answered.
+  sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c1', ?)").run(stamp);
+  answer = await staff(path, { reply: 'Your account will be deleted this week.' });
+  assert.equal(answer.emailed, true);
+  assert.equal(outbox.at(-1).to, 'jobs.customer@example.net');
+  sql.exec("DELETE FROM service_deletion_requests");
+  await staff('/api/staff/support/nothing', { reply: 'Hello' }, 404);
+}
 
 // customer deletion removes inbound rows
 assert.ok(inbound("candidate_id = 'c1'").length >= 3);

@@ -17,7 +17,7 @@
 //   Automation (automations.mjs, item 93)  a rule's "Customer email draft" action: a published library email template
 //                              filled for the customer of the event. An automation never sends a customer email itself.
 // Routes:
-//   GET  /api/staff/mail-drafts                        -> { drafts, recent, funnel, senderReady }   (team: 'ops')
+//   GET  /api/staff/mail-drafts                        -> { drafts (blocked: why it cannot be sent, or null; stopped), recent, funnel, senderReady }   (team: 'ops')
 //   POST /api/staff/mail-drafts/:id {action, subject?, body?}   action 'send' or 'discard'          (team: 'ops')
 //   PUT  /api/staff/mail-drafts/settings {funnel?, supportAi?}                                     (owners: 'settings')
 //   GET  /api/unsubscribe?lead=&t=      public: a page with one Unsubscribe button (t is signed, crmSign)
@@ -37,6 +37,48 @@ const MAIL_FUNNEL_FIT = ['fit-nurture-2-week', 'fit-nurture-3-timeline', 'fit-nu
 const MAIL_FUNNEL_CALL = ['post-call-1-recap', 'post-call-2-questions', 'post-call-3-close'];
 const MAIL_OFFICIAL_INFO = 'https://www.irishimmigration.ie/';
 
+// Contacts marks the person of an address Do not contact, on the record itself or on the one it was merged into.
+const mailNoContact = (email) => `EXISTS (SELECT 1 FROM crm_people q LEFT JOIN crm_people k ON k.id = q.merged_into
+  WHERE q.email = lower(${email}) AND (q.do_not_contact = 1 OR k.do_not_contact = 1))`;
+// The customer applied on their own (kept by the agent sync), so "we sent your application" is not true.
+const mailSelfApplied = (match) => `EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || ${match})`;
+// A draft can wait for days (QA 23 Dec 2026, E4). These are no longer true, so they cannot be sent: an application that is gone,
+// withdrawn or the customer's own, an employer update that was removed, a service that no longer ends on that day (moved,
+// removed, passed or bought again), and any of the three for an account being deleted. An answer to a person's own message is
+// never blocked: they may still need it while their account is deleted. today: an Irish day, "2026-12-23".
+const mailOutOfDate = (today) => `CASE WHEN d.kind NOT IN ('application-sent', 'employer-update', 'ending-soon') THEN 0
+  WHEN EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = d.candidate_id) THEN 1
+  WHEN substr(d.source_key, 1, 9) = 'app-sent:' THEN NOT EXISTS (SELECT 1 FROM applications a WHERE a.id = substr(d.source_key, 10)
+    AND a.status <> 'withdrawn' AND NOT ${mailSelfApplied('a.match_id')})
+  WHEN substr(d.source_key, 1, 7) = 'update:' THEN NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.id = substr(d.source_key, 8))
+  WHEN substr(d.source_key, 1, 7) = 'ending:' THEN NOT EXISTS (SELECT 1 FROM customer_services x WHERE 'ending:' || x.id || ':' || x.expires_on = d.source_key
+    AND x.candidate_id = d.candidate_id AND x.removed_at IS NULL AND x.expires_on >= '${today}'
+    AND NOT EXISTS (SELECT 1 FROM customer_services o WHERE o.candidate_id = x.candidate_id AND o.service = x.service AND o.removed_at IS NULL AND o.expires_on > x.expires_on))
+  ELSE 0 END`;
+// An AI answer to a support@ mail that a person answered by hand since then, or closed: a second answer would only confuse.
+const mailAnswered = `(d.kind = 'support-answer' AND EXISTS (SELECT 1 FROM inbound_mail i LEFT JOIN support_messages s ON s.id = i.support_message_id
+  LEFT JOIN public_enquiries e ON e.id = i.enquiry_id WHERE i.id = substr(d.source_key, 16) AND (s.reply IS NOT NULL OR e.workflow_status <> 'new')))`;
+// What mailDraftBlocked needs, read with the draft (no extra query). mailDraftJoin goes with it.
+const mailDraftChecks = () => `l.marketing_opt_in AS opt_in, ${mailOutOfDate(todayInDublin())} AS out_of_date, ${mailAnswered} AS answered, ${mailNoContact('d.to_email')} AS no_contact`;
+const mailDraftJoin = 'LEFT JOIN funnel_leads l ON l.id = d.lead_id';
+// Why this draft cannot be sent, in words for the team, or null. Do not contact stops tips, offers and the missed call email; a
+// customer still gets the emails about their own applications and services.
+function mailDraftBlocked(row) {
+  if (row.out_of_date) return 'This is out of date. Discard it.';
+  if (row.answered) return 'This message was already answered or closed. Discard it.';
+  if (row.no_contact && (row.marketing === 1 || row.kind === 'intro-call-no-show')) return 'This person asked us not to contact them (Contacts), so this email cannot be sent. Discard it.';
+  if (row.marketing === 1 && row.opt_in !== 1) return 'This person no longer wants tips and offers, so this email cannot be sent. Discard it.';
+  return null;
+}
+// Drafts go out at once through serviceMailSend, which the company Gmail bridge cannot do: with that as the only sender none can be sent.
+const mailDraftSender = (env) => { const sender = serviceMailSender(env); return sender === 'gmail' ? null : sender; };
+// A send that stopped half way (the worker died) leaves the draft on 'sending'. After 10 minutes it can be sent again or
+// discarded. The idempotency key stays 'draft-<id>', so for 24 hours Resend does not send a copy that did go again. After that,
+// and with the other senders, a second copy can go, so the screen says that the email may already have gone.
+const MAIL_DRAFT_STUCK_MINUTES = 10;
+const MAIL_DRAFT_OPEN = "(state IN ('draft', 'failed') OR (state = 'sending' AND decided_at < ?))";
+const mailDraftStuckBefore = (at) => new Date(Date.parse(at) - MAIL_DRAFT_STUCK_MINUTES * 60000).toISOString();
+
 const mailFirstName = (name) => String(name || '').trim().split(/\s+/)[0].slice(0, 40);
 const mailHoursAgo = (at, hours) => new Date(Date.parse(at) - hours * 3600000).toISOString();
 
@@ -52,14 +94,13 @@ function mailDraftInsert(db, at, { sourceKey, kind, marketing = 0, candidateId =
   String(subject).slice(0, 180), String(body).slice(0, 12000), at, note ? String(note).slice(0, 300) : null);
 }
 
-// The ending-soon email: the end date, a renewal offer and, for Application Support, the refund window of /refunds.
-function mailEndingSoonCopy(row, origin, today) {
+// The ending-soon email (no "in 5 days": the draft can wait a while before it is sent): the end date, a renewal offer and, for Application Support, the refund window of /refunds.
+function mailEndingSoonCopy(row, origin) {
   const label = SERVICE_ACCESS.get(row.service) || row.service;
-  const days = accessDayCount(today, row.expires_on);
   const refund = row.service === 'application-support' ? '\n\nIf you have had no interview invitation by the end of your Application Support period, '
     + 'you can ask for a refund within 14 days after it ends. How to ask: ' + origin + '/refunds#interview-refund' : '';
   return ['Your ' + label + ' ends on ' + accessDayWords(row.expires_on), mailGreeting(row) + 'Your ' + label + ' ends on '
-    + accessDayWords(row.expires_on) + ', in ' + days + ' day' + (days === 1 ? '' : 's') + '. Access runs to the end of that day.\n\n'
+    + accessDayWords(row.expires_on) + '. Access runs to the end of that day.\n\n'
     + 'Would you like to keep it going? Reply to this email and we will send you a renewal quote.' + refund
     + '\n\nSee your services: ' + origin + '/dashboard#services' + customerSignOff()];
 }
@@ -74,7 +115,8 @@ async function mailCustomerDrafts(env, at, limit) {
   const queries = [];
   for (const row of await all(stmt(db, `SELECT a.id, c.id AS candidate_id, c.email, p.name, m.company, m.role FROM applications a
       JOIN matches m ON m.id = a.match_id ${person.replace('%s', 'm.candidate_id')}
-    WHERE a.created_at >= ? AND a.status <> 'withdrawn' ${live} AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'app-sent:' || a.id)
+    WHERE a.created_at >= ? AND a.status <> 'withdrawn' ${live} AND NOT ${mailSelfApplied('a.match_id')}
+      AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'app-sent:' || a.id)
     ORDER BY a.created_at LIMIT ?`, since, limit))) {
     queries.push(mailDraftInsert(db, at, { sourceKey: 'app-sent:' + row.id, kind: 'application-sent', candidateId: row.candidate_id, to: row.email,
       subject: 'Application sent: ' + row.role + ' at ' + row.company,
@@ -99,7 +141,7 @@ async function mailCustomerDrafts(env, at, limit) {
       AND NOT EXISTS (SELECT 1 FROM customer_services o WHERE o.candidate_id = x.candidate_id AND o.service = x.service AND o.removed_at IS NULL AND o.expires_on > x.expires_on)
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'ending:' || x.id || ':' || x.expires_on) ORDER BY x.expires_on LIMIT ?`,
   today, accessAddDays(today, 7), limit))) {
-    const [subject, body] = mailEndingSoonCopy(row, origin, today);
+    const [subject, body] = mailEndingSoonCopy(row, origin);
     queries.push(mailDraftInsert(db, at, { sourceKey: 'ending:' + row.id + ':' + row.expires_on, kind: 'ending-soon', candidateId: row.candidate_id,
       to: row.email, subject, body }));
   }
@@ -137,12 +179,14 @@ async function mailFunnelDrafts(env, at, limit) {
   };
   // Fit check tips: the first one fits the person's main blocker. A booked call or a closed lead stops the series. One series
   // per person (QA 17 Dec 2026, H2): a later fit check from an address that already has one running gets no second series.
+  // None for a form held as spam or a person marked Do not contact (QA 23 Dec 2026).
   const fitWindow = (hours) => [mailHoursAgo(at, hours + MAIL_DRAFT_DAYS * 24), mailHoursAgo(at, hours)];
   for (const template of ['fit-nurture-1', ...MAIL_FUNNEL_FIT]) {
     const hours = template === 'fit-nurture-1' ? 24 : FUNNEL_EMAILS.find((item) => item.id === template).delayHours;
     for (const row of await all(stmt(db, `SELECT l.id AS lead_id, l.name, l.email, l.blocker FROM funnel_leads l
       WHERE l.source = 'fit-check' AND l.marketing_opt_in = 1 AND l.status IN ('new', 'contacted') AND l.country = 'IE'
         AND l.created_at >= ? AND l.created_at <= ? AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || l.id)
+        AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam') AND NOT ${mailNoContact('l.email')}
         AND NOT EXISTS (SELECT 1 FROM funnel_leads o WHERE lower(o.email) = lower(l.email) AND o.id <> l.id AND o.source = 'fit-check'
           AND o.marketing_opt_in = 1 AND o.status IN ('new', 'contacted') AND (o.created_at < l.created_at OR (o.created_at = l.created_at AND o.id < l.id)))
       ORDER BY l.created_at LIMIT ?`,
@@ -155,18 +199,19 @@ async function mailFunnelDrafts(env, at, limit) {
     const hours = FUNNEL_EMAILS.find((item) => item.id === template).delayHours;
     for (const row of await all(stmt(db, `SELECT c.id, c.lead_id, c.name, c.email, l.recommended_service FROM intro_calls c JOIN funnel_leads l ON l.id = c.lead_id
       WHERE c.status = 'done' AND c.kind = 'intro' AND l.marketing_opt_in = 1 AND l.status <> 'converted' AND l.country = 'IE'
-        AND c.starts_at >= ? AND c.starts_at <= ? AND NOT EXISTS (SELECT 1 FROM candidates x WHERE lower(x.email) = lower(c.email))
+        AND c.starts_at >= ? AND c.starts_at <= ? AND NOT EXISTS (SELECT 1 FROM candidates x WHERE lower(x.email) = lower(c.email)) AND NOT ${mailNoContact('c.email')}
         AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || c.id) ORDER BY c.starts_at LIMIT ?`,
     ...fitWindow(hours), template + ':', limit))) {
       await add(template, template + ':' + row.id, row, { serviceName: FUNNEL_SERVICES.get(row.recommended_service) || 'Application Support' });
     }
   }
-  // A missed intro call: a service email (no opt-in needed), an hour after the booked time.
+  // A missed intro call: a service email (no opt-in needed), an hour after the booked time. It keeps its lead, so erasing the
+  // person removes the draft too (QA 23 Dec 2026, C4).
   for (const row of await all(stmt(db, `SELECT c.id, c.lead_id, c.name, c.email, c.starts_at FROM intro_calls c
-    WHERE c.status = 'no_show' AND c.kind = 'intro' AND c.starts_at >= ? AND c.starts_at <= ?
+    WHERE c.status = 'no_show' AND c.kind = 'intro' AND c.starts_at >= ? AND c.starts_at <= ? AND NOT ${mailNoContact('c.email')}
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'intro-call-no-show:' || c.id) ORDER BY c.starts_at LIMIT ?`,
   ...fitWindow(1), limit))) {
-    await add('intro-call-no-show', 'intro-call-no-show:' + row.id, { ...row, lead_id: null }, { callTime: introCallLabel(row.starts_at) });
+    await add('intro-call-no-show', 'intro-call-no-show:' + row.id, row, { callTime: introCallLabel(row.starts_at) });
   }
   if (made.length) await batch(db, made);
   return made.length;
@@ -181,16 +226,19 @@ async function mailDraftsTick(env, at = now(), { limit = MAIL_DRAFT_LIMIT } = {}
   return { made };
 }
 
-const mailDraftOut = (row) => ({ ...row, marketing: row.marketing === 1, label: MAIL_DRAFT_LABELS[row.kind] || MAIL_DRAFT_LABELS.funnel });
+// blocked: why it cannot be sent (or null). stopped: a send that stopped half way, so it may already have gone.
+const mailDraftOut = ({ opt_in, out_of_date, answered, no_contact, ...row }, stuckBefore = '') => ({ ...row, marketing: row.marketing === 1, label: MAIL_DRAFT_LABELS[row.kind] || MAIL_DRAFT_LABELS.funnel,
+  blocked: ['sent', 'discarded'].includes(row.state) ? null : mailDraftBlocked({ ...row, opt_in, out_of_date, answered, no_contact }),
+  stopped: row.state === 'sending' && row.decidedAt < stuckBefore });
 
 async function mailDraftsList(env) {
   const db = env.DB;
   const [open, recent] = await Promise.all([
-    all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS} FROM mail_drafts d WHERE d.state IN ('draft', 'sending', 'failed') ORDER BY d.created_at DESC LIMIT 100`)),
+    all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS}, ${mailDraftChecks()} FROM mail_drafts d ${mailDraftJoin} WHERE d.state IN ('draft', 'sending', 'failed') ORDER BY d.created_at DESC LIMIT 100`)),
     all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS} FROM mail_drafts d WHERE d.state IN ('sent', 'discarded') ORDER BY COALESCE(d.sent_at, d.decided_at) DESC LIMIT 20`)),
   ]);
-  return json({ drafts: open.map(mailDraftOut), recent: recent.map(mailDraftOut), funnel: await mailFunnelOn(db), supportAi: await supportAiOn(db),
-    aiReady: waAiReady(env), senderReady: Boolean(serviceMailSender(env)) });
+  return json({ drafts: open.map((row) => mailDraftOut(row, mailDraftStuckBefore(now()))), recent: recent.map((row) => mailDraftOut(row)), funnel: await mailFunnelOn(db), supportAi: await supportAiOn(db),
+    aiReady: waAiReady(env), senderReady: Boolean(mailDraftSender(env)) });
 }
 
 // Send or discard one draft. A send claims the draft first (state 'sending'), so two clicks send one email. The team
@@ -198,27 +246,29 @@ async function mailDraftsList(env) {
 async function mailDraftDecide(request, env, user, id) {
   const db = env.DB;
   const data = await readJson(request, 16384);
-  const row = await stmt(db, `SELECT d.*, l.marketing_opt_in AS opt_in FROM mail_drafts d LEFT JOIN funnel_leads l ON l.id = d.lead_id WHERE d.id = ?`, id).first();
+  const row = await stmt(db, `SELECT d.*, ${mailDraftChecks()} FROM mail_drafts d ${mailDraftJoin} WHERE d.id = ?`, id).first();
   if (!row) fail(404, 'This draft was not found.');
   const at = now();
+  const stuckBefore = mailDraftStuckBefore(at);
   if (data.action === 'discard') {
     const [result] = await batch(db, [
-      stmt(db, "UPDATE mail_drafts SET state = 'discarded', decided_by = ?, decided_at = ? WHERE id = ? AND state IN ('draft', 'failed')", user.email, at, id),
+      stmt(db, "UPDATE mail_drafts SET state = 'discarded', decided_by = ?, decided_at = ? WHERE id = ? AND " + MAIL_DRAFT_OPEN, user.email, at, id, stuckBefore),
       trackActivity(db, 'staff', user, 'Email draft discarded: ' + row.kind, id, at, { candidateId: row.candidate_id, afterWrite: true }),
     ]);
     if (!result.meta?.changes) fail(409, 'This draft was already sent or discarded. Reload the list.');
     return json({ state: 'discarded' });
   }
   if (data.action !== 'send') fail(422, 'Choose Send or Discard.');
-  if (!['draft', 'failed'].includes(row.state)) fail(409, 'This draft was already sent or discarded. Reload the list.');
-  if (!serviceMailSender(env)) fail(409, 'No email sender is set up, so nothing can be sent. Set GRADHARBOUR_RESEND_KEY first (docs/HOSTING.md).');
-  if (row.marketing === 1 && row.opt_in !== 1) fail(409, 'This person no longer wants tips and offers, so this email cannot be sent. Discard it.');
+  if (!['draft', 'failed'].includes(row.state) && !(row.state === 'sending' && row.decided_at < stuckBefore)) fail(409, 'This draft was already sent or discarded. Reload the list.');
+  if (!mailDraftSender(env)) fail(409, 'No email sender is set up, so nothing can be sent. Set GRADHARBOUR_RESEND_KEY first (docs/HOSTING.md).');
+  const blocked = mailDraftBlocked(row);
+  if (blocked) fail(409, blocked);
   const subject = data.subject === undefined ? row.subject : field(data.subject, 'Subject', 180, true);
   const body = data.body === undefined ? row.body : field(data.body, 'Email text', 12000, true);
   const problems = copyProblems(subject + '\n' + body, 'email');
   if (problems.length) fail(422, problems.join(' '));
   const [claim] = await batch(db, [stmt(db, `UPDATE mail_drafts SET state = 'sending', subject = ?, body = ?, decided_by = ?, decided_at = ?
-    WHERE id = ? AND state IN ('draft', 'failed')`, subject, body, user.email, at, id)]);
+    WHERE id = ? AND ${MAIL_DRAFT_OPEN}`, subject, body, user.email, at, id, stuckBefore)]);
   if (!claim.meta?.changes) fail(409, 'This draft was already sent or discarded. Reload the list.');
   // A marketing email carries List-Unsubscribe and List-Unsubscribe-Post (RFC 8058), so mail apps show their own one-click
   // unsubscribe; it posts to the same signed link (mailUnsubscribe).
@@ -277,7 +327,8 @@ async function mailUnsubscribeHeaders(env, lead) {
 // The unsubscribe link of a marketing email: no log-in, the signed link is the key. QA 17 Dec 2026 (H9): opening the link
 // (GET or HEAD) only shows a page with one button, because mail scanners open every link in an email. The button posts to
 // the same link, and so does a mail app's one-click unsubscribe (RFC 8058, no Origin). The post stops tips and offers for
-// the lead's email address, every fit check made with it (H2), and discards their waiting marketing drafts. A repeat
+// the lead's email address, every fit check made with it (H2), discards their waiting marketing drafts and takes the opt-in
+// off their Contacts record (QA 23 Dec 2026, C5), so nobody uses the address for another mailing. A repeat
 // changes nothing and logs nothing more. Emails about a booking or an account still come.
 async function mailUnsubscribe(request, env, url) {
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) fail(405, 'Use GET or POST.');
@@ -306,6 +357,8 @@ async function mailUnsubscribe(request, env, url) {
     systemActivity(env.DB, ACTIVITY_MAILER, 'Unsubscribed from tips and offers', lead, null, at),
     stmt(env.DB, `UPDATE mail_drafts SET state = 'discarded', decided_by = 'unsubscribe link', decided_at = ? WHERE marketing = 1 AND state IN ('draft', 'failed')
       AND (lead_id = ? OR lower(to_email) = ${email})`, at, lead, lead),
+    stmt(env.DB, `UPDATE crm_people SET consent = 'none', consent_at = NULL, consent_note = 'Unsubscribed by link', updated_at = ? WHERE consent = 'opt_in'
+      AND id IN (SELECT COALESCE(merged_into, id) FROM crm_people WHERE email = ${email})`, at, lead),
   ]);
   return page(200, 'You are unsubscribed', '<p>GradHarbour will send you no more tips or offers. Emails about a booking or an account you have with us still come.</p>');
 }

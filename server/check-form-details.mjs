@@ -243,4 +243,29 @@ assert(refundMail.text.includes('I had no interviews in my support period. Can I
 assert(refundMail.text.includes('/staff#customers'));
 delete env.GRADHARBOUR_BRIDGE_KEY;
 
+// QA 23 Dec 2026 (I9): the team's answer to a dashboard message sends one short notice with a link, never the answer itself.
+{
+  const notices = [];
+  env.MAIL = { async send(message) { notices.push(message); return { messageId: 'n' + notices.length }; } };
+  env.GRADHARBOUR_MAIL_FROM = 'updates@gradharbour.example';
+  // Its own message, sent here from the dashboard: the ones above are used for other cases.
+  await call('/api/support', { method: 'POST', headers: customer, data: { message: 'Can you read my second cover letter?' } }, 201);
+  const asked = (await call('/api/staff/support', { headers: owner })).messages.find((message) => message.message === 'Can you read my second cover letter?');
+  assert.deepEqual([asked.byEmail, asked.cut, asked.attachments], [false, false, 0]);
+  const path = '/api/staff/support/' + asked.id;
+  // Dashboard text may hold what an email may not, because it is not emailed.
+  const saved = await call(path, { method: 'PATCH', headers: owner, data: { reply: 'Of course! We changed the second paragraph.' } });
+  assert.deepEqual([saved.emailed, saved.emailKind], [true, 'notice']);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].to, 'niamh.customer@example.com');
+  assert.equal(notices[0].subject, 'We answered your message');
+  assert(notices[0].text.startsWith('Hi Niamh,') && notices[0].text.includes(origin + '/dashboard#support'), notices[0].text);
+  assert(!notices[0].text.includes('second paragraph') && !notices[0].text.includes('cover letter') && !notices[0].text.includes('!'), 'no text of the reply or the message');
+  assert(!sql.prepare("SELECT group_concat(payload_json) AS p FROM service_mail").get().p.includes('second paragraph'));
+  const again = await call(path, { method: 'PATCH', headers: owner, data: { reply: 'Of course! We changed the second paragraph.' } });
+  assert.deepEqual([again.emailed, again.emailKind, notices.length], [false, null, 1]);
+  delete env.MAIL;
+  delete env.GRADHARBOUR_MAIL_FROM;
+}
+
 console.log('Form details checks passed.');

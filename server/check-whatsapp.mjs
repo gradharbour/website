@@ -247,14 +247,62 @@ await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: ad
 await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: desk, data: { action: 'assign', to: 'outsider@example.com', version: chat.version } }, 422);
 chat = (await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: desk, data: { action: 'assign', to: 'akshay@example.com', version: chat.version } })).chat;
 assert.equal(chat.assignedTo, 'akshay@example.com');
+// QA 23 Dec 2026 (E6): the teammate who is given a chat gets one email about it. Taking a chat, or giving it to yourself, sends none.
+const teamJobs = () => sql.prepare("SELECT dedupe, recipient, done_at AS doneAt FROM crm_jobs WHERE dedupe LIKE 'wa-handoff:%' AND recipient IS NOT NULL ORDER BY created_at, rowid").all().map((row) => ({ ...row }));
+const bridge = async () => (await call('/api/bridge/claim', { method: 'POST', data: { quota: 100, calendar: false }, headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_BRIDGE_KEY } })).jobs;
+assert.deepEqual(teamJobs().map((job) => job.recipient), ['akshay@example.com']);
+let mails = (await bridge()).filter((job) => /Lee Test/.test(job.subject));
+assert.deepEqual(mails.map((job) => [job.to, job.subject]), [[['akshay@example.com'], 'WhatsApp chat given to you: Lee Test']]);
+assert.match(mails[0].text, /Can I talk to a person[\s\S]*\/staff#whatsapp/);
+chat = (await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: desk, data: { action: 'assign', to: 'akshay@example.com', version: chat.version } })).chat;
+assert.equal(teamJobs().length, 1, 'given to the person who has it already: no second email');
+// A chat a teammate has needs a reply while the customer's message is the newest one.
+const seen = async () => { const all = await call('/api/staff/whatsapp', { headers: desk }); return { chat: all.chats.find((item) => item.waId === lee), counts: all.counts }; };
+let now6 = await seen();
+assert.equal(now6.chat.needsReply, true, 'taken but not answered');
+assert.deepEqual([now6.counts.waiting, now6.counts.human, now6.counts.needsReply], [5, 1, 6]);
 // Reply: sent through the Cloud API under the teammate's name in the log; the assistant stays quiet afterwards.
 const reply = await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: admin, data: { action: 'reply', text: 'Hi Lee, Akshay here. How can I help?', version: chat.version } });
 assert.equal(reply.sent.status, 'sent');
 assert.equal(reply.sent.author, 'akshay@example.com');
 assert.equal(graph.at(-1).body.text.body, 'Hi Lee, Akshay here. How can I help?');
 await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: admin, data: { action: 'reply', text: '', version: reply.chat.version } }, 422);
-await post(hook([text(lee, 'booking')], { name: 'Lee Test' }));
+now6 = await seen();
+assert.deepEqual([now6.chat.needsReply, now6.counts.needsReply], [false, 5], 'answered');
+// A thumbs-up is no question: nothing is sent, nothing needs a reply.
+const outBefore = outOf(lee).length;
+await post(hook([{ from: lee, id: 'wamid.react1', type: 'reaction', reaction: { message_id: 'x', emoji: '+1' } }], { name: 'Lee Test' }));
+assert.equal((await seen()).chat.needsReply, false);
+assert.equal(teamJobs().length, 1);
+// Two messages in one post, then a third: the chat needs a reply again and the teammate gets one email.
+await post(hook([text(lee, 'booking'), text(lee, 'It is urgent')], { name: 'Lee Test' }));
+await post(hook([text(lee, 'Are you there?')], { name: 'Lee Test' }));
+assert.equal(outOf(lee).length, outBefore);
 assert.equal(lastOut(lee).author, 'akshay@example.com', 'no assistant reply while a teammate has the chat');
+now6 = await seen();
+assert.deepEqual([now6.chat.needsReply, now6.chat.state, now6.counts.needsReply, now6.counts.waiting], [true, 'human', 6, 5]);
+assert.equal(teamJobs().length, 2, 'one email for each time the customer writes back');
+mails = (await bridge()).filter((job) => /Lee Test/.test(job.subject));
+assert.deepEqual(mails.map((job) => [job.to, job.subject]), [[['akshay@example.com'], 'WhatsApp: Lee Test wrote again']]);
+assert.match(mails[0].text, /Are you there\?/);
+// Answered before the bridge ran: the email is skipped. A reply WhatsApp refused is no answer.
+const say6 = async (words, headers = admin) => { const { chat: at } = await call('/api/staff/whatsapp/chats/' + lee1.id, { headers });
+  return call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers, data: { action: 'reply', text: words, version: at.version } }); };
+await say6('Here I am.');
+await post(hook([text(lee, 'Thanks, and one more thing')], { name: 'Lee Test' }));
+graphAnswer = () => new Response(JSON.stringify({ error: { message: 'Synthetic refusal' } }), { status: 400 });
+await say6('This one is refused.');
+assert.equal((await seen()).chat.needsReply, true, 'a refused reply did not reach them');
+graphAnswer = () => new Response(JSON.stringify({ messages: [{ id: 'wamid.out' + graph.length }] }), { status: 200 });
+await say6('Go on.');
+assert.equal(teamJobs().length, 3);
+assert.equal((await bridge()).filter((job) => /Lee Test/.test(job.subject)).length, 0, 'already answered');
+// The teammate left the team: the people on the handoff list are told, so the chat does not go quiet.
+await post(hook([text(lee, 'Still there?')], { name: 'Lee Test' }));
+sql.exec("UPDATE booking_access SET enabled = 0 WHERE email = 'akshay@example.com'");
+mails = (await bridge()).filter((job) => /Lee Test/.test(job.subject));
+assert.deepEqual(mails.map((job) => job.to), [['desk@example.com']]);
+sql.exec("UPDATE booking_access SET enabled = 1 WHERE email = 'akshay@example.com'");
 // Hand back to the assistant: it answers again.
 chat = (await call('/api/staff/whatsapp/chats/' + lee1.id, { headers: admin })).chat;
 chat = (await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: admin, data: { action: 'release', version: chat.version } })).chat;
@@ -265,8 +313,49 @@ assert.equal(lastOut(lee).kb_entry, 'book-call');
 chat = (await call('/api/staff/whatsapp/chats/' + lee1.id, { headers: admin })).chat;
 chat = (await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: admin, data: { action: 'close', version: chat.version } })).chat;
 assert.equal(chat.state, 'closed');
+// A reaction, a sticker or a number change does not open it and gets no answer (QA 23 Dec 2026). It is kept.
+const quietBefore = outOf(lee).length;
+for (const kind of ['reaction', 'sticker', 'system']) await post(hook([{ from: lee, id: 'wamid.' + kind, type: kind }], { name: 'Lee Test' }));
+assert.equal(chatOf(lee).state, 'closed');
+assert.equal(outOf(lee).length, quietBefore);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM wa_messages WHERE body IN ('[reaction]', '[sticker]', '[system]')").get().n, 4);
 await post(hook([text(lee, 'booking')], { name: 'Lee Test' }));
 assert.equal(chatOf(lee).state, 'bot');
+// H14 (QA 23 Dec 2026): the message and the time on the chat are saved together. When the second write fails nothing is kept, so
+// WhatsApp's next try is a new message and is answered.
+sql.exec("CREATE TRIGGER wa_break BEFORE UPDATE OF last_in_at ON wa_chats BEGIN SELECT RAISE(ABORT, 'broken'); END");
+const quiet = console.error;
+console.error = () => {};
+await post(hook([text(lee, 'booking', 'wamid.half')], { name: 'Lee Test' }), { status: 503 });
+console.error = quiet;
+sql.exec('DROP TRIGGER wa_break');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM wa_messages WHERE wa_message_id = 'wamid.half'").get().n, 0);
+await post(hook([text(lee, 'booking', 'wamid.half')], { name: 'Lee Test' }));
+assert.equal(outOf(lee).length, quietBefore + 2, 'answered on the second try');
+// One post can bring messages from two people. When saving the second one fails, the first is already kept and WhatsApp's next try
+// skips it, so it has to be answered now.
+{
+  const [ann, bob] = ['353862000001', '353862000002'];
+  const both = hook([text(ann, 'booking', 'wamid.pair1'), text(bob, 'booking', 'wamid.pair2')], { name: 'Pair Test' });
+  sql.exec("CREATE TRIGGER wa_break BEFORE INSERT ON wa_messages WHEN NEW.wa_message_id = 'wamid.pair2' BEGIN SELECT RAISE(ABORT, 'broken'); END");
+  console.error = () => {};
+  await post(both, { status: 503 });
+  console.error = quiet;
+  sql.exec('DROP TRIGGER wa_break');
+  assert.equal(outOf(ann).length, 1, 'the first person is answered although the second message failed');
+  await post(both);
+  assert.deepEqual([outOf(ann).length, outOf(bob).length], [1, 1], 'the next try answers only the second person');
+  // WhatsApp can deliver one message twice at the same moment, even in the same millisecond: it is answered once.
+  const RealDate = Date;
+  const frozen = RealDate.now();
+  globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [frozen])); } static now() { return frozen; } };
+  try {
+    const twice = hook([text(ann, 'booking', 'wamid.twice')], { name: 'Pair Test' });
+    await post(twice);
+    await post(twice);
+  } finally { globalThis.Date = RealDate; }
+  assert.equal(outOf(ann).length, 2, 'the same message twice in one millisecond gets one answer');
+}
 // The 24-hour window: after it, a free reply is refused.
 sql.prepare("UPDATE wa_chats SET last_in_at = '2026-01-01T00:00:00.000Z' WHERE wa_id = ?").run(kim);
 const kimChat = (await call('/api/staff/whatsapp', { headers: desk })).chats.find((item) => item.waId === kim);
@@ -301,5 +390,12 @@ assert.ok(!outOf(pia).some((item) => item.body.includes('€')));
 // ---------- 8. Automations see handoffs ----------
 const rules = await call('/api/staff/automations', { headers: owner });
 assert.equal(rules.events['whatsapp.handoff'].label, 'WhatsApp chat needs a person');
+
+// ---------- 9. The screens (QA 23 Dec 2026) ----------
+const screen = await readFile(new URL('../dist/staff-whatsapp.js', import.meta.url), 'utf8');
+assert.match(screen, /text\.value = fill\(item\.body, \{ name: chat\.name \}\)/, 'E12: a template is filled like an email reply');
+assert.match(screen, /import \{[^}]*\bfill\b[^}]*\} from '\/staff-crm-kit\.js'/);
+assert.match(screen, /chat\.state === 'human' && chat\.needsReply \? chip\('Needs a reply'/, 'E6: the chat list shows it');
+assert.match(await readFile(new URL('../dist/staff-inbox.js', import.meta.url), 'utf8'), /waiting: row\.needsReply/);
 
 console.log('Passed: WhatsApp number setting, signed webhook, library answers, handoff with alerts, STOP, staff inbox, AI guardrails, automation event.');

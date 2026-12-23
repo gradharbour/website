@@ -119,23 +119,29 @@ async function whatsappWebhook(request, env, url) {
   let payload;
   try { payload = JSON.parse(new TextDecoder().decode(bytes)); } catch { return new Response('Bad body', { status: 400 }); }
   const fresh = [];
-  for (const entry of Array.isArray(payload?.entry) ? payload.entry : []) {
-    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
-      const value = change?.value || {};
-      if (String(value.metadata?.phone_number_id || '') !== String(env.WHATSAPP_PHONE_NUMBER_ID || '')) continue;
-      const names = new Map((value.contacts || []).map((contact) => [String(contact?.wa_id || ''), String(contact?.profile?.name || '').slice(0, 120)]));
-      for (const status of Array.isArray(value.statuses) ? value.statuses : []) await waStatus(env, status);
-      for (const message of Array.isArray(value.messages) ? value.messages : []) {
-        const saved = await waInbound(env, message, names.get(String(message?.from || '')) || '');
-        if (saved) fresh.push(saved);
+  let failure = null;
+  try {
+    for (const entry of Array.isArray(payload?.entry) ? payload.entry : []) {
+      for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+        const value = change?.value || {};
+        if (String(value.metadata?.phone_number_id || '') !== String(env.WHATSAPP_PHONE_NUMBER_ID || '')) continue;
+        const names = new Map((value.contacts || []).map((contact) => [String(contact?.wa_id || ''), String(contact?.profile?.name || '').slice(0, 120)]));
+        for (const status of Array.isArray(value.statuses) ? value.statuses : []) await waStatus(env, status);
+        for (const message of Array.isArray(value.messages) ? value.messages : []) {
+          const saved = await waInbound(env, message, names.get(String(message?.from || '')) || '');
+          if (saved) fresh.push(saved);
+        }
       }
     }
-  }
+  } catch (error) { failure = error; }
+  // Also when a later message could not be saved: the ones kept before it are answered now, because Meta's next try skips them
+  // (QA 23 Dec 2026, H14).
   if (fresh.length) {
     const work = (async () => { for (const item of fresh) await waRespond(env, item).catch((error) => console.error('WhatsApp reply failed:', error?.name || 'Error')); })();
     const ctx = WA_CONTEXT.get(request);
     if (ctx) ctx.waitUntil(work); else await work;
   }
+  if (failure) throw failure;
   return json({ ok: true });
 }
 
@@ -162,23 +168,37 @@ async function waInbound(env, message, name) {
   const body = text || '[' + (kind || 'message').replace(/[^a-z_]/g, '').slice(0, 20) + ']';
   const at = now();
   const chatId = 'wa-' + crypto.randomUUID();
-  await batch(env.DB, [
+  // All in one batch (QA 23 Dec 2026, H14): when a write fails nothing is kept, so Meta's next try is new and is answered.
+  // The row id is new on every call, so a repeat finds no row with it: it changes nothing and reads no chat.
+  const rowId = crypto.randomUUID();
+  const mine = '(SELECT chat_id FROM wa_messages WHERE id = ?)';
+  const results = await batch(env.DB, [
     stmt(env.DB, `INSERT INTO wa_chats (id, wa_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(wa_id) DO UPDATE SET name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE wa_chats.name END`, chatId, waId, name, at, at),
     stmt(env.DB, `INSERT INTO wa_messages (id, chat_id, wa_message_id, direction, author, body, status, created_at)
       SELECT ?, id, ?, 'in', 'customer', ?, 'received', ? FROM wa_chats WHERE wa_id = ? ON CONFLICT(wa_message_id) DO NOTHING`,
-    crypto.randomUUID(), messageId, body, at, waId),
+    rowId, messageId, body, at, waId),
+    stmt(env.DB, `UPDATE wa_chats SET last_in_at = ?, updated_at = ?, version = version + 1 WHERE id = ${mine}`, at, at, rowId),
+    stmt(env.DB, `SELECT ${WA_CHAT_FIELDS} FROM wa_chats WHERE id = ${mine}`, rowId),
   ]);
-  const saved = await stmt(env.DB, 'SELECT m.created_at AS at, c.id AS chatId FROM wa_messages m JOIN wa_chats c ON c.id = m.chat_id WHERE m.wa_message_id = ?', messageId).first();
-  if (!saved || saved.at !== at) return null;
-  await run(stmt(env.DB, 'UPDATE wa_chats SET last_in_at = ?, updated_at = ?, version = version + 1 WHERE id = ?', at, at, saved.chatId));
-  const chat = await waChatRow(env.DB, saved.chatId);
-  return { chat, text, kind };
+  const chat = results[3].results?.[0];
+  return chat ? { chat, text, kind } : null;
 }
 
 const WA_CHAT_FIELDS = `id, wa_id AS waId, name, state, assigned_to AS assignedTo, handoff_reason AS handoffReason, handoff_at AS handoffAt,
   last_in_at AS lastInAt, greeted, opted_out AS optedOut, version, created_at AS createdAt, updated_at AS updatedAt`;
 const waChatRow = (db, id) => stmt(db, `SELECT ${WA_CHAT_FIELDS} FROM wa_chats WHERE id = ?`, id).first();
+
+// Reactions, stickers and number changes ask nothing, so they get no answer and need no reply. They are still kept.
+const WA_QUIET_KINDS = ['reaction', 'sticker', 'system'];
+// The messages that show whose turn it is: what the customer wrote, and team replies that WhatsApp took. The assistant's own
+// words do not count, and neither does a reply that was refused or not sent. m: the wa_messages alias.
+const WA_TURN = `m.body NOT IN (${WA_QUIET_KINDS.map((kind) => "'[" + kind + "]'").join(', ')})
+  AND (m.direction = 'in' OR (m.author NOT IN ('bot', 'system') AND m.status NOT IN ('failed', 'not-sent')))`;
+// A chat needs a reply while it waits for a person, or while a teammate has it and the customer wrote last (QA 23 Dec 2026, E6:
+// a new message in a chat a teammate took showed nowhere). c: the wa_chats alias.
+const WA_NEEDS_REPLY = `CASE WHEN c.state = 'waiting' THEN 1 WHEN c.state = 'human' AND c.opted_out = 0 THEN COALESCE((SELECT m.direction = 'in'
+  FROM wa_messages m WHERE m.chat_id = c.id AND ${WA_TURN} ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1), 0) ELSE 0 END`;
 
 // ---------- The automatic assistant ----------
 
@@ -195,11 +215,13 @@ async function waRespond(env, { chat, text, kind }) {
     await waSend(env, chat, WA_START_TEXT, 'system');
     return;
   }
+  if (WA_QUIET_KINDS.includes(kind)) return;
   if (chat.state === 'closed') {
     await waSetState(env.DB, chat, { state: 'bot', assigned_to: null, handoff_reason: '', handoff_at: null });
     chat = await waChatRow(env.DB, chat.id);
   }
-  // A teammate has it, or it waits for one: the assistant stays quiet.
+  // A teammate has it, or it waits for one: the assistant stays quiet. The teammate is told once each time the customer writes back.
+  if (chat.state === 'human') return waTellAgain(env, chat);
   if (chat.state !== 'bot') return;
   const settings = await waSettings(env.DB);
   if (!settings.bot) return waHandoff(env, chat, 'The automatic assistant is off', text);
@@ -297,6 +319,18 @@ async function waHandoff(env, chat, reason, text) {
 }
 
 const WA_HANDOFF_ALERT = 'wa-handoff:';
+// Emails to one teammate about their own chat. The same prefix, so crm.mjs brings them to waRenderHandoff too.
+const WA_GIVEN_ALERT = WA_HANDOFF_ALERT + 'given:';
+const WA_AGAIN_ALERT = WA_HANDOFF_ALERT + 'again:';
+
+// The first message after a team reply queues one email to the teammate who has the chat. The key holds that reply, so more
+// messages before the next reply add none.
+async function waTellAgain(env, chat) {
+  if (!chat.assignedTo || !crmBridgeOn(env)) return;
+  const answered = await stmt(env.DB, `SELECT m.id FROM wa_messages m WHERE m.chat_id = ? AND m.direction = 'out' AND ${WA_TURN}
+    ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1`, chat.id).first();
+  if (answered) await run(crmJob(env.DB, { topic: 'form-alert', refId: chat.id, recipient: chat.assignedTo, dedupe: WA_AGAIN_ALERT + answered.id, at: now() }));
+}
 
 async function waSetState(db, chat, changes) {
   const keys = Object.keys(changes);
@@ -343,22 +377,33 @@ async function waSend(env, chat, body, author, { kbEntry = null, allowOptedOut =
 
 // ---------- Handoff alert email (rendered when the Gmail bridge claims it, crm.mjs) ----------
 
+// Three emails: a chat waits for a person (the handoff list), a chat was given to a teammate, and the customer wrote again in a
+// chat a teammate has (that teammate). A teammate who left the team is replaced by the handoff list, so no chat goes quiet.
 async function waRenderHandoff(env, job, site) {
-  const chat = await waChatRow(env.DB, job.refId);
+  const chat = await stmt(env.DB, `SELECT ${WA_CHAT_FIELDS}, ${WA_NEEDS_REPLY} AS needsReply FROM wa_chats c WHERE id = ?`, job.refId).first();
   if (!chat) return { skip: 'the chat was removed' };
-  if (chat.state !== 'waiting') return { skip: 'a teammate already has it' };
+  const again = job.dedupe.startsWith(WA_AGAIN_ALERT);
+  const given = job.dedupe.startsWith(WA_GIVEN_ALERT);
+  if (again || given) {
+    if (chat.state !== 'human' || chat.assignedTo !== job.recipient) return { skip: 'the teammate no longer has it' };
+    if (again && !chat.needsReply) return { skip: 'already answered' };
+  } else if (chat.state !== 'waiting') return { skip: 'a teammate already has it' };
   const settings = await waSettings(env.DB);
   const team = await crmTeam(env);
   const known = new Set(team.map((person) => person.email));
+  const toOne = (again || given) && known.has(job.recipient);
   const chosen = (settings.handoffTo || []).filter((email) => known.has(email));
-  const to = chosen.length ? chosen : await crmAlertRecipients(env, await crmSetting(env.DB, 'alerts'));
+  const to = toOne ? [job.recipient] : chosen.length ? chosen : await crmAlertRecipients(env, await crmSetting(env.DB, 'alerts'));
   if (!to.length) return { skip: 'no one to alert' };
   const last = await stmt(env.DB, "SELECT body FROM wa_messages WHERE chat_id = ? AND direction = 'in' ORDER BY created_at DESC, rowid DESC LIMIT 1", chat.id).first();
   const who = chat.name || waShow('+' + chat.waId);
-  const lines = ['A WhatsApp chat needs a person.', '', 'From: ' + who, 'Why: ' + chat.handoffReason, '', 'Last message:', last?.body || '',
-    '', 'Take it in Operations: ' + site.origin + '/staff#whatsapp', 'Reference: ' + chat.id, '',
-    'You get this email because you are on the WhatsApp handoff list in Operations > WhatsApp.'];
-  return { payload: { to, replyTo: site.email, subject: ('WhatsApp needs a person: ' + who).slice(0, 180), text: lines.join('\n') } };
+  const [opening, subject] = again ? ['The customer wrote again in a WhatsApp chat ' + (toOne ? 'you have.' : job.recipient + ' has, and that person is no longer on the team.'), 'WhatsApp: ' + who + ' wrote again']
+    : given ? ['A WhatsApp chat was given to ' + (toOne ? 'you.' : job.recipient + ', who is no longer on the team.'), 'WhatsApp chat given to ' + (toOne ? 'you' : 'someone who left') + ': ' + who]
+      : ['A WhatsApp chat needs a person.', 'WhatsApp needs a person: ' + who];
+  const lines = [opening, '', 'From: ' + who, ...(again || given ? [] : ['Why: ' + chat.handoffReason]), '', 'Last message:', last?.body || '',
+    '', (toOne ? 'Open it' : 'Take it') + ' in Operations: ' + site.origin + '/staff#whatsapp', 'Reference: ' + chat.id, '',
+    toOne ? 'You get this email because you have this chat.' : 'You get this email because you are on the WhatsApp handoff list in Operations > WhatsApp.'];
+  return { payload: { to, replyTo: site.email, subject: subject.slice(0, 180), text: lines.join('\n') } };
 }
 
 // ---------- Operations routes ----------
@@ -371,9 +416,9 @@ async function waOverview(env, user) {
   const settings = await waSettings(env.DB);
   const [whatsapp, team, chats, counts, library, templates, canSettings] = await Promise.all([
     companyWhatsApp(env, settings), crmTeam(env),
-    all(stmt(env.DB, `SELECT ${WA_CHAT_FIELDS}, (SELECT body FROM wa_messages m WHERE m.chat_id = c.id AND m.direction = 'in' ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS lastBody
-      FROM wa_chats c ORDER BY CASE state WHEN 'waiting' THEN 0 WHEN 'human' THEN 1 WHEN 'bot' THEN 2 ELSE 3 END, updated_at DESC LIMIT 200`)),
-    all(stmt(env.DB, 'SELECT state, COUNT(*) AS n FROM wa_chats GROUP BY state')),
+    all(stmt(env.DB, `SELECT ${WA_CHAT_FIELDS}, (SELECT body FROM wa_messages m WHERE m.chat_id = c.id AND m.direction = 'in' ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS lastBody, ${WA_NEEDS_REPLY} AS needsReply
+      FROM wa_chats c ORDER BY CASE state WHEN 'waiting' THEN 0 WHEN 'human' THEN 1 WHEN 'bot' THEN 2 ELSE 3 END, needsReply DESC, updated_at DESC LIMIT 200`)),
+    all(stmt(env.DB, `SELECT c.state, COUNT(*) AS n, SUM(${WA_NEEDS_REPLY}) AS needsReply FROM wa_chats c GROUP BY c.state`)),
     all(stmt(env.DB, "SELECT id, title, state, has_changes AS hasChanges, published, surfaces, bot_mode AS botMode, match FROM kb_entries WHERE state <> 'archived' ORDER BY sort, id")),
     knowledgeLive(env).then(({ values }) => knowledgeTemplates(env, values)), waCanSettings(env, user),
   ]);
@@ -387,8 +432,10 @@ async function waOverview(env, user) {
     settings: { bot: settings.bot !== false, ai: Boolean(settings.ai), handoffTo: settings.handoffTo || [], updatedAt: settings.updatedAt },
     connected: { send: waConnected(env), webhook: waWebhookReady(env), ai: waAiReady(env), bridge: crmBridgeOn(env) },
     canSettings, me: user.email, team: team.map((person) => ({ email: person.email, role: person.role })),
-    counts: Object.fromEntries(WA_STATES.map((state) => [state, counts.find((row) => row.state === state)?.n || 0])),
-    chats: chats.map((chat) => ({ ...chat, greeted: undefined, optedOut: Boolean(chat.optedOut), display: chat.name || waShow('+' + chat.waId),
+    // needsReply: the waiting chats and the ones where the customer wrote last to a teammate. The other numbers count states.
+    counts: { ...Object.fromEntries(WA_STATES.map((state) => [state, counts.find((row) => row.state === state)?.n || 0])),
+      needsReply: counts.reduce((sum, row) => sum + (row.needsReply || 0), 0) },
+    chats: chats.map((chat) => ({ ...chat, greeted: undefined, needsReply: Boolean(chat.needsReply), optedOut: Boolean(chat.optedOut), display: chat.name || waShow('+' + chat.waId),
       phone: waShow('+' + chat.waId), lastBody: String(chat.lastBody || '').slice(0, 140), windowOpen: waWindowOpen(chat) })),
     replies, templates: templates.filter((item) => item.channel === 'whatsapp').map((item) => ({ id: item.id, name: item.name, body: item.body })),
   });
@@ -446,6 +493,10 @@ async function waChatAction(request, env, user, id) {
     WHERE id = ? AND version = ?`, ...keys.map((key) => change[key]), at, id, chat.version));
   if (!updated.meta?.changes) fail(409, 'Someone else changed this chat. It has been reloaded.');
   await run(auditStaff(env.DB, user, label, id, at));
+  // A teammate who is given a chat by someone else gets one email about it.
+  if (action === 'assign' && change.assigned_to !== user.email && change.assigned_to !== chat.assignedTo && crmBridgeOn(env)) {
+    await run(crmJob(env.DB, { topic: 'form-alert', refId: id, recipient: change.assigned_to, dedupe: WA_GIVEN_ALERT + id + ':' + at, at }));
+  }
   return json({ chat: await waChatRow(env.DB, id) });
 }
 

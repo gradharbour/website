@@ -1,7 +1,8 @@
 // Operations > Messages > Emails to approve (server/customer-mail.mjs). New automated customer emails wait here as
 // drafts: a team member reads each one, may correct the subject or text, then presses Send or Discard. Owners switch
 // the fit check and intro call drafts and the AI draft answers to support@ mail on or off. A draft's note (team only) says
-// what made it, for example which library entries an AI draft used.
+// what made it, for example which library entries an AI draft used. A draft that is no longer true, or whose person asked for
+// no contact, says why it cannot be sent (draft.blocked) and offers only Discard.
 import { api, byId } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
 
@@ -27,14 +28,17 @@ function draftCard(draft, reload, feedback) {
   };
   discard.addEventListener('click', () => decide('discard'));
   const form = el('form', { class: 'portal-form', 'aria-label': 'Email to ' + draft.toEmail },
+    draft.blocked ? el('p', { class: 'crm-meta', text: draft.blocked }) : null,
+    draft.stopped ? el('p', { class: 'crm-meta', text: 'Sending stopped part way, so this email may already have gone. Send tries once more, Discard takes it off the list.' }) : null,
     draft.note ? el('p', { class: 'crm-meta', text: draft.note }) : null,
     el('label', {}, 'Subject', subject), el('label', {}, 'Email text', body),
-    el('div', { class: 'button-row' }, send, discard));
-  form.addEventListener('submit', (event) => { event.preventDefault(); decide('send'); });
-  const tone = draft.state === 'failed' ? 'bad' : 'muted';
+    el('div', { class: 'button-row' }, draft.blocked ? null : send, discard));
+  form.addEventListener('submit', (event) => { event.preventDefault(); if (!draft.blocked) decide('send'); });
+  const tone = draft.state === 'failed' || draft.blocked || draft.stopped ? 'bad' : 'muted';
+  const state = draft.blocked ? 'Cannot be sent' : draft.stopped ? 'Sending stopped' : draft.state === 'failed' ? 'Not sent: ' + (draft.lastError || 'error') : draft.state === 'sending' ? 'Sending' : 'Waiting';
   return el('li', {},
     el('details', {},
-      el('summary', {}, el('strong', { text: draft.label }), ' ', chip(draft.state === 'failed' ? 'Not sent: ' + (draft.lastError || 'error') : draft.state === 'sending' ? 'Sending' : 'Waiting', tone),
+      el('summary', {}, el('strong', { text: draft.label }), ' ', chip(state, tone),
         el('span', { text: ' To ' + draft.toEmail + ' · ' + when(draft.createdAt) + (draft.marketing ? ' · Tips and offers' : '') })),
       form));
 }
