@@ -73,7 +73,7 @@ const stage = () => byId('wf-stage');
 const world = () => byId('wf-world');
 const lightOf = (step) => (step?.team ? ['Team-wide', 'muted'] : LIGHTS[step?.light] || LIGHTS.grey);
 // Screens a step opens that are a section inside a tab, so they have no tab of their own to take a name from.
-const SCREENS = { '#workflow-library': 'Knowledge library', '#leads': 'Leads', '#funnel': 'Funnel' };
+const SCREENS = { '#workflow-library': 'Knowledge library', '#leads': 'Leads', '#funnel': 'Calls and follow-ups' };
 const screenName = (hash) => document.querySelector(`.s-tabs a[href="${hash}"] .s-tab-name, nav a[href="${hash}"] .s-tab-name`)?.textContent?.trim()
   || SCREENS[hash] || 'screen';
 

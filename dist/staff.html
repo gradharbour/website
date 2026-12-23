@@ -409,13 +409,32 @@
 </section>
 </div>
 <div class="s-view" id="growth" data-need="ops" hidden>
+<section class="portal-panel" id="funnel" data-need="ops" hidden>
+  <h2>Calls and follow-ups</h2><p>Say how each call went, and get back to the people listed under Follow up today.</p>
+  <button class="button secondary" id="refresh-funnel" type="button">Refresh calls</button>
+  <p id="funnel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <div class="growth-pair">
+    <div><h3>Calls waiting for an outcome</h3><ul id="funnel-calls" class="portal-list" data-compact="5"></ul></div>
+    <div><h3>Follow up today</h3><ul id="funnel-followups" class="portal-list" data-compact="5"></ul></div>
+  </div>
+  <div class="set-list">
+  <details class="set-row">
+    <summary><h3>Funnel, last 30 days</h3><span class="crm-summary">Every step from the fit check to a customer, and leads by source</span></summary>
+    <div class="set-body is-wide"><p>Step counts are anonymous totals from the site.</p>
+      <div class="growth-pair">
+        <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Step</th><th scope="col">Count</th><th scope="col">From previous step</th></tr></thead><tbody id="funnel-steps"></tbody></table></div>
+        <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Source</th><th scope="col">Leads</th><th scope="col">Customers</th></tr></thead><tbody id="funnel-sources"></tbody></table></div>
+      </div>
+    </div>
+  </details>
+  </div>
+</section>
 <section class="portal-panel" id="leads" data-need="ops" hidden>
-  <h2>Leads pipeline</h2><p>Fit check and CV check leads by stage. Drag a card to move it, or open it for the details. Every open lead needs a next step. Permission details are as the person told us.</p>
+  <h2>Leads pipeline</h2><p>Drag a card to its next stage, or open it. Every open lead needs a next step.</p>
   <button class="button secondary" id="refresh-leads" type="button">Refresh leads</button>
-  <div class="crm-toolbar"><span id="lead-dates"></span></div>
-  <p id="lead-summary" class="crm-counts"></p>
+  <div class="crm-toolbar"><span id="lead-dates"></span><p id="lead-summary" class="crm-counts"></p></div>
   <p id="lead-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div id="lead-board" class="crm-board" aria-label="Leads by stage"></div>
+  <div id="lead-board" class="crm-board" data-compact-lists="4" aria-label="Leads by stage"></div>
   <button class="button secondary" id="more-leads" type="button" hidden>Load older leads</button>
 </section>
 <section class="portal-panel" id="channels" data-need="ops" hidden>
@@ -424,9 +443,10 @@
   <div class="crm-toolbar"><span id="channel-dates"></span></div>
   <p id="channel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Channel</th><th scope="col">Forms</th><th scope="col">Calls booked</th><th scope="col">Fit checks</th></tr></thead><tbody id="channel-rows"></tbody></table></div>
-</section>
-<section class="portal-panel" id="tracked-links" data-need="ops" hidden>
-  <h2>Tracked links</h2><p>Put one in a post, a bio or a message. Anyone who sends a form after clicking it shows under that channel.</p>
+  <div class="set-list">
+  <details class="set-row" id="tracked-links">
+    <summary><h3>Make a tracked link</h3><span class="crm-summary">For a post, a bio or a message. A form sent after a click on it counts for that channel.</span></summary>
+    <div class="set-body">
   <form class="portal-form" id="utm-form">
     <div class="fields-2">
       <label>Channel<select name="channel">
@@ -439,20 +459,13 @@
       </select></label>
     </div>
     <label>Campaign name (optional)<input name="campaign" maxlength="60" autocomplete="off"></label>
-    <div class="crm-inline"><input id="utm-link" readonly aria-label="Tracked link"><button class="button primary" type="submit">Copy link</button></div>
+    <div class="crm-inline"><label>Your link<input id="utm-link" readonly></label><button class="button primary" type="submit">Copy link</button></div>
     <p id="utm-feedback" class="portal-feedback" role="status" hidden></p>
   </form>
   <p class="crm-pages" id="utm-pages" hidden></p>
-</section>
-<section class="portal-panel" id="funnel" data-need="ops" hidden>
-  <h2>Funnel, last 30 days</h2><p>Step counts are anonymous totals from the site. No personal data or third-party analytics.</p>
-  <button class="button secondary" id="refresh-funnel" type="button">Refresh funnel</button>
-  <p id="funnel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Step</th><th scope="col">Count</th><th scope="col">From previous step</th></tr></thead><tbody id="funnel-steps"></tbody></table></div>
-  <h3>Leads by source</h3>
-  <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Source</th><th scope="col">Leads</th><th scope="col">Customers</th></tr></thead><tbody id="funnel-sources"></tbody></table></div>
-  <h3>Follow up today</h3><ul id="funnel-followups" class="portal-list" data-compact="5"></ul>
-  <h3>Calls waiting for an outcome</h3><ul id="funnel-calls" class="portal-list" data-compact="5"></ul>
+    </div>
+  </details>
+  </div>
 </section>
 </div>
 <div class="s-view" id="team" data-need="audit" hidden>
@@ -498,7 +511,7 @@
     <label>Who<select name="kind"><option value="">Everyone</option><option value="customer">Customers</option><option value="staff">Team</option><option value="agent">Agents</option><option value="system">System</option><option value="visitor">Website</option></select></label>
     <button class="button secondary" type="submit">Search</button>
   </form>
-  <ul id="staff-activity" class="portal-list"></ul>
+  <ul id="staff-activity" class="portal-list" data-compact="8" data-compact-pager="more-activity"></ul>
   <button class="button secondary" id="more-activity" type="button" hidden>Show earlier</button>
   <p id="activity-feedback" class="portal-feedback" role="status" hidden></p>
 </section>
@@ -548,19 +561,30 @@
 </section>
 </div>
 <div class="s-view" id="engine">
+<section id="service-operations" class="portal-panel set-panel" hidden aria-labelledby="service-operations-title">
+  <h2 id="service-operations-title">Application service</h2>
+  <p id="service-operations-state"></p>
+  <button type="button" class="button secondary" id="service-operations-refresh">Refresh service</button>
+  <p id="service-operations-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <h3>Needs attention</h3>
+  <ul id="service-operations-issues" class="portal-list" data-compact="5"></ul>
+  <div id="service-interviews-part" hidden><h3>Interviews by response deadline</h3><ul id="service-interviews" class="portal-list" data-compact="5"></ul></div>
+  <div class="set-list">
+  <details class="set-row" name="engine" id="service-switches" hidden>
+    <summary><h3>Switches</h3><span class="crm-summary" id="service-switches-summary"></span></summary>
+    <div class="set-body"><p>For the older engine only. The Apply queue does not use them.</p><ul id="service-integration-controls" class="portal-list"></ul></div>
+  </details>
+  <details class="set-row" name="engine">
+    <summary><h3>Figures</h3><span class="crm-summary" id="service-figures-summary"></span></summary>
+    <div class="set-body is-wide"><ul id="service-operations-metrics" class="portal-list s-figures"></ul></div>
+  </details>
+  <details class="set-row" name="engine">
+    <summary><h3>Job sources</h3><span class="crm-summary" id="service-sources-summary"></span></summary>
+    <div class="set-body"><ul id="service-capabilities" class="portal-list" data-compact="5"></ul></div>
+  </details>
+  </div>
+</section>
 <section class="f-cc s-engine" id="engine-root" aria-label="Engine health" data-need="ops" hidden></section>
-<section id="service-operations" class="portal-panel" hidden aria-labelledby="service-operations-title">
-    <h2 id="service-operations-title">Application service</h2>
-    <p id="service-operations-state"></p>
-    <button type="button" class="button secondary" id="service-operations-refresh">Refresh service</button>
-    <p id="service-operations-feedback" role="status" hidden></p>
-    <div id="service-integration-controls" class="portal-actions"></div>
-    <ul id="service-operations-metrics" class="portal-list s-figures"></ul>
-    <h3>Needs attention</h3>
-    <ul id="service-operations-issues" class="portal-list" data-compact="5"></ul>
-    <h3>Interviews by response deadline</h3><ul id="service-interviews" class="portal-list" data-compact="5"></ul>
-    <h3>Source capabilities</h3><ul id="service-capabilities" class="portal-list" data-compact="5"></ul>
-  </section>
 </div>
 </div>
 </main>

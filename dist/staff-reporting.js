@@ -1,3 +1,4 @@
+// Operations > Today: the founder report. One folded row at the end of the page; the numbers are read when it is opened (QA 23 Dec 2026).
 import { api, byId } from '/portal-shared.js';
 import { dayLabel, dublinDay, el, whenStaffReady } from '/staff-crm-kit.js';
 
@@ -22,7 +23,6 @@ const isoShift = (day, offset) => new Date(Date.parse(day + 'T12:00:00Z') + offs
 function start(session) {
   if (!root || !session.can.has('ops')) return;
   root.hidden = false;
-  const title = el('h2', { text: 'Founder reporting' });
   const range = el('select', { 'aria-label': 'Report range' },
     [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['custom', 'Custom dates']]
       .map(([value, text]) => el('option', { value, text })));
@@ -34,19 +34,22 @@ function start(session) {
   const form = el('form', { class: 'crm-toolbar harbour-report-tools' }, el('label', {}, 'Date range', range), dates, refresh);
   const state = el('p', { class: 'crm-counts', role: 'status' });
   const body = el('div');
-  root.replaceChildren(title, form, state, body);
+  const fold = el('details', { class: 'set-row' },
+    el('summary', {}, el('h2', { text: 'Founder report' }), el('span', { class: 'crm-summary', text: 'Applications, interviews and leads by day, and the workload now' })),
+    el('div', { class: 'set-body is-wide' }, form, state, body));
+  root.replaceChildren(fold);
   let ticket = 0;
   let loaded = false;
 
   function report(data) {
     const totals = (key) => data.daily.reduce((sum, item) => sum + item[key], 0);
-    const conversion = data.cohort.applications ? Math.round(100 * data.cohort.interviews / data.cohort.applications) + '%' : '—';
+    const conversion = data.cohort.applications ? Math.round(100 * data.cohort.interviews / data.cohort.applications) + '%' : 'None yet';
     const stats = (metrics) => el('dl', { class: 'harbour-report-cards' }, metrics.map(([label, value, note]) =>
       el('div', {}, el('dt', { text: label }), el('dd', { text: typeof value === 'number' ? fmt.format(value) : value }),
         note ? el('dd', { class: 'crm-meta harbour-report-note', text: note }) : null)));
     const group = el('select', { 'aria-label': 'Chart metric' }, columns.map(([value, text]) => el('option', { value, text })));
-    const chart = el('div', { class: 'harbour-report-chart', role: 'region', 'aria-label': 'Daily activity chart' });
-    const dataTable = el('details', {}, el('summary', { text: 'Daily data table' }),
+    const chart = el('div', { class: 'harbour-report-chart', role: 'region', tabindex: '0', 'aria-label': 'Daily activity chart' });
+    const dataTable = el('details', { class: 's-fold' }, el('summary', { text: 'Daily data table' }),
       el('div', { class: 'd-table-wrap' }, el('table', { class: 'd-table' },
         el('thead', {}, el('tr', {}, ['Date', ...columns.map(([, label]) => label)].map((text) => el('th', { scope: 'col', text })))),
         el('tbody', {}, data.daily.map((day) => el('tr', {}, el('th', { scope: 'row', text: dayLabel(day.day) }),
@@ -57,21 +60,21 @@ function start(session) {
       if (!highest) { chart.replaceChildren(el('p', { class: 'crm-meta', text: 'No activity in this range.' })); return; }
       chart.replaceChildren(el('ol', {}, data.daily.map((item) => {
         const label = dayLabel(item.day) + ' · ' + fmt.format(item[key]);
-        return el('li', { tabindex: '0', title: label, 'aria-label': label },
+        return el('li', { title: label },
           el('meter', { min: '0', max: String(highest), value: String(item[key]), 'aria-hidden': 'true' }),
           el('span', { text: label }));
       })));
     }
     group.addEventListener('change', draw);
     draw();
-    const moreMetrics = el('details', { class: 'harbour-report-secondary' },
+    const moreMetrics = el('details', { class: 's-fold' },
       el('summary', { text: 'More period metrics' }),
       stats([...columns.slice(3).map(([key, label]) => [label, totals(key)]),
         ['Bookings', data.bookingCount, 'Active bookings in this range'],
         ['Scheduled interviews', data.scheduledInterviews, 'Confirmed dates in this range']]));
     body.replaceChildren(el('h3', { text: 'Selected period' }),
       stats([...columns.slice(0, 3).map(([key, label]) => [label, totals(key)]),
-        ['Interview conversion', conversion, 'Reached interview or offer to date']]),
+        ['Interview conversion', conversion, 'Of these applications, so far']]),
       el('section', { class: 'harbour-report-trend', 'aria-labelledby': 'harbour-trend-title' },
         el('div', { class: 'crm-row harbour-report-chart-tools' },
           el('h3', { id: 'harbour-trend-title', text: 'Daily activity' }), el('label', {}, 'Metric', group)),
@@ -119,14 +122,17 @@ function start(session) {
     }
   });
   from.disabled = to.disabled = true;
-  const view = root.closest('.s-view');
-  const activate = () => {
-    if (loaded || !view.classList.contains('is-active')) return;
+  fold.addEventListener('toggle', () => {
+    if (!fold.open || loaded) return;
     loaded = true;
     load();
-  };
-  new MutationObserver(activate).observe(view, { attributes: true, attributeFilter: ['class'] });
-  activate();
+  });
+  // Today's menu puts the focus on this panel, and a link names it: both want to read the report, not a closed row.
+  const reveal = () => { fold.open = true; };
+  const named = () => { if (location.hash === '#' + root.id) reveal(); };
+  root.addEventListener('focus', reveal);
+  window.addEventListener('hashchange', named);
+  named();
 }
 
 whenStaffReady(start);

@@ -198,7 +198,8 @@ body.staff-page .customer-content .harbour-lane > h3 { display: flex; justify-co
 
 
 
-/* Settings: a row per setting with what is set now, one row open at a time (QA 23 Dec 2026). A closed row is one line, an open one says it in full. */
+/* Settings: a row per setting with what is set now, one row open at a time (QA 23 Dec 2026). A closed row is one line, an open one says it in full.
+   Growth, Engine and Today fold what is rarely read into the same rows. */
 body.staff-page .set-list { margin-top: 6px; border-top: 1px solid var(--line); }
 body.staff-page .set-list > #settings-root { display: block; }
 body.staff-page .set-row { border-bottom: 1px solid var(--line); }
@@ -207,24 +208,61 @@ body.staff-page .set-row > summary::-webkit-details-marker { display: none; }
 body.staff-page .set-row > summary:hover { background: var(--g-fill); }
 body.staff-page .set-row > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 body.staff-page .customer-content .set-row > summary > h3 { flex: 0 0 220px; margin: 0; font-size: 15px; }
+body.staff-page .set-row > summary > h2 { flex: none; margin: 0; }
 body.staff-page .set-row > summary > .crm-summary { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; color: var(--muted); font-size: 14px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 body.staff-page .set-row[open] > summary > .crm-summary { overflow: visible; white-space: normal; }
 body.staff-page .set-row > summary > .set-edited:not([hidden]) { order: 1; flex: none; }
 body.staff-page .set-row > summary::after { content: ""; order: 2; flex: none; width: 7px; height: 7px; margin-inline: 4px; border: solid var(--muted); border-width: 0 1.6px 1.6px 0; transform: translateY(-2px) rotate(45deg); transition: transform .18s ease; }
 body.staff-page .set-row[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 body.staff-page .set-body { max-width: 760px; padding: 2px 6px 20px; }
+body.staff-page .set-body.is-wide { max-width: none; }
+/* A whole panel that is one row (Alerts, Founder report): the row fills the panel. */
+body.staff-page .portal-panel > .set-row { margin: -8px -6px; border: 0; }
+body.staff-page .portal-panel > .set-row > .set-body { padding-bottom: 8px; }
 body.staff-page .set-body > p:first-child { margin-top: 0; color: var(--muted); font-size: 14px; }
 /* Support hours: a day and its two times on one line, also on a phone. */
 body.staff-page .set-day { display: grid; grid-template-columns: 76px minmax(0, 132px) auto minmax(0, 132px); align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
 body.staff-page .set-day > .crm-check { color: var(--ink); font-size: 15px; }
 @media (max-width: 699px) {
   body.staff-page .set-row > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 8px; min-height: 60px; }
-  body.staff-page .customer-content .set-row > summary > h3 { grid-area: 1 / 1; }
-  body.staff-page .set-row > summary > .set-edited:not([hidden]) { grid-area: 1 / 2; }
+  body.staff-page .customer-content .set-row > summary > :is(h2, h3) { grid-area: 1 / 1; }
+  body.staff-page .set-row > summary > .d-chip:not([hidden]) { grid-area: 1 / 2; }
   body.staff-page .set-row > summary::after { grid-area: 1 / 3 / span 2; align-self: center; }
   body.staff-page .set-row > summary > .crm-summary { grid-area: 2 / 1 / auto / span 2; }
 }
-/* Team access and keys: a person or a key on one line, the buttons at the end (QA 23 Dec 2026). */
+/* Growth: two lists or tables beside each other where there is room; the five lead stages fit in one view and say "Show all" in the column. */
+.growth-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; gap: 8px 28px; }
+.growth-pair h3 { margin-top: 4px; }
+body.staff-page #lead-summary { margin: 0 0 9px; }
+/* The names of the columns and of the leads do not take the space a panel gives its headings. */
+body.staff-page .portal-panel #lead-board h3 { margin: 2px 4px 8px; }
+body.staff-page .portal-panel #lead-board h4 { margin: 0 0 2px; font-size: 14.5px; }
+body.staff-page #lead-board .gh-more { width: 100%; }
+body.staff-page .crm-inline > label { display: grid; gap: 6px; font-weight: 650; }
+@media (min-width: 721px) { body.staff-page #lead-board { grid-auto-columns: minmax(168px, 1fr); } }
+@media (max-width: 720px) { body.staff-page #lead-summary { grid-column: 1 / -1; margin: 0; } }
+/* Rows with something to press: the words at the left, the state and the button at the end. */
+body.staff-page :is(#service-operations-issues, #service-integration-controls, #funnel-calls) > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+body.staff-page :is(#service-operations-issues, #service-integration-controls, #service-capabilities, #service-interviews, #funnel-calls, #funnel-followups) > li { font-size: 14.5px; }
+body.staff-page :is(#service-operations-issues, #service-integration-controls) > li > span:first-child { flex: 1 1 280px; min-width: 0; }
+/* What a panel answers has the same blue everywhere, also when it stands straight under the title of the panel. */
+body.staff-page .portal-panel > .portal-feedback:not([data-error]) { color: var(--blue-dark); }
+/* What cannot be undone is red. The look of all buttons (glass.css) had painted these blue as well (QA 23 Dec 2026). */
+html body.customer-page.dash .button.secondary.wf-danger { color: var(--d-bad); }
+html body.customer-page.dash .button.secondary.wf-danger:hover { background: var(--d-bad-soft); }
+/* Team access and keys: a person or a key on one line, the buttons at the end. The log is a short list with "Show all", not a box that
+   scrolls: "Show earlier" added its rows out of sight there (QA 23 Dec 2026). */
+body.staff-page #activity { grid-column: 1 / -1; }
+body.staff-page .portal-panel :is(.s-member, .s-log) h3 { margin: 0; }
+body.staff-page .s-access-form { display: flex; flex-wrap: wrap; align-items: end; }
+body.staff-page .s-access-form > label { flex: 0 1 auto; }
+body.staff-page .s-access-form > label:first-child { flex: 1 1 300px; }
+body.staff-page .s-agent-key input { min-height: 40px; padding: 0 12px; }
+body.staff-page #staff-activity { max-height: none; margin-top: 8px; overflow: visible; border-block: 0; }
+body.staff-page #more-activity { justify-self: start; }
+body.staff-page .portal-panel > .s-fold > summary { font-size: 14.5px; }
+body.staff-page .portal-panel > .s-fold > p { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
+@media (max-width: 699px) { body.staff-page .s-agent-key input { min-height: 44px; } }
 @media (min-width: 700px) {
   body.staff-page .s-member { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
   body.staff-page .portal-list > .s-member > * { grid-column: 1; margin-block: 0; }
@@ -417,11 +455,17 @@ body.customer-page .c-stat.is-lead .c-stat-go { border: 1px solid currentColor; 
 .harbour-report-chart { max-height: 300px; overflow: auto; }
 .harbour-report-chart ol { display: grid; gap: 6px; list-style: none; padding: 6px; margin: 0; }
 .harbour-report-chart li { display: grid; grid-template-columns: minmax(30px, 2fr) minmax(100px, 1fr); align-items: center; gap: 8px; }
-.harbour-report-chart meter { width: 100%; }
+/* The bars take the blue of the console, not the browser's own green. A selector one browser does not know drops its whole rule. */
+.harbour-report-chart meter { appearance: none; width: 100%; height: 10px; border: 0; border-radius: 99px; background: var(--g-fill); }
+.harbour-report-chart meter::-webkit-meter-bar { height: 10px; border: 0; border-radius: 99px; background: var(--g-fill); }
+.harbour-report-chart meter::-webkit-meter-optimum-value { border-radius: 99px; background: var(--g-accent); }
+.harbour-report-chart meter::-moz-meter-bar { border-radius: 99px; background: var(--g-accent); }
 .harbour-report-chart-tools { justify-content: space-between; }
 .harbour-report-tools [hidden] { display: none; }
-#operations-reporting { margin-top: var(--gh-space); }
-#operations-reporting details { margin: 12px 0; }
+.harbour-report-trend .s-fold { margin-top: 4px; }
+/* All eight columns fit beside each other; on a phone the days stay in view while the rest scrolls. */
+body.staff-page .harbour-report-trend .d-table thead th { min-width: 66px; white-space: normal; vertical-align: bottom; }
+body.staff-page .harbour-report-trend .d-table th:first-child { position: sticky; left: 0; z-index: 1; background: var(--gh-canvas); white-space: nowrap; }
 .harbour-report-cards .harbour-report-note { font-size: .82rem; font-weight: 400; color: var(--gh-muted); }
 
 #unified-inbox { grid-column: 1 / -1; }
@@ -524,15 +568,14 @@ body.customer-page .c-stat.is-lead .c-stat-go { border: 1px solid currentColor; 
 .harbour-report-cards > div { background: color-mix(in srgb, var(--gh-paper) 72%, var(--gh-canvas)); }
 .harbour-report-cards > div > dt { font-size: .87rem; }
 .harbour-report-tools { align-items: end; }
-.harbour-report-tools .crm-row { margin: 0; }
+body.staff-page .harbour-report-tools .crm-row { align-items: end; margin: 0; }
+.harbour-report-tools .crm-row label, .harbour-report-chart-tools label { color: var(--gh-muted); font-size: 13px; font-weight: 650; }
 .harbour-report-chart-tools label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .harbour-report-chart ol { margin-block: 8px; }
 .harbour-report-chart li { font-size: .88rem; font-variant-numeric: tabular-nums; }
-.harbour-report-secondary summary { cursor: pointer; color: var(--gh-link); font-weight: 650; }
 @media (max-width: 540px) {
   .harbour-report-tools { display: grid; grid-template-columns: minmax(0, 1fr) max-content; }
-  .harbour-report-tools .crm-row { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); order: 1; }
-  .harbour-report-tools .crm-row[hidden] { display: none; }
+  body.staff-page .harbour-report-tools .crm-row { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); order: 1; }
   .harbour-report-cards { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 7px; }
   .harbour-report-cards > div { padding: 9px 10px; }
   .harbour-report-cards dd { font-size: 1.45rem; }
