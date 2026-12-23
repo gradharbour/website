@@ -332,6 +332,30 @@ sql.exec('DROP TRIGGER wa_break');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM wa_messages WHERE wa_message_id = 'wamid.half'").get().n, 0);
 await post(hook([text(lee, 'booking', 'wamid.half')], { name: 'Lee Test' }));
 assert.equal(outOf(lee).length, quietBefore + 2, 'answered on the second try');
+// One post can bring messages from two people. When saving the second one fails, the first is already kept and WhatsApp's next try
+// skips it, so it has to be answered now.
+{
+  const [ann, bob] = ['353862000001', '353862000002'];
+  const both = hook([text(ann, 'booking', 'wamid.pair1'), text(bob, 'booking', 'wamid.pair2')], { name: 'Pair Test' });
+  sql.exec("CREATE TRIGGER wa_break BEFORE INSERT ON wa_messages WHEN NEW.wa_message_id = 'wamid.pair2' BEGIN SELECT RAISE(ABORT, 'broken'); END");
+  console.error = () => {};
+  await post(both, { status: 503 });
+  console.error = quiet;
+  sql.exec('DROP TRIGGER wa_break');
+  assert.equal(outOf(ann).length, 1, 'the first person is answered although the second message failed');
+  await post(both);
+  assert.deepEqual([outOf(ann).length, outOf(bob).length], [1, 1], 'the next try answers only the second person');
+  // WhatsApp can deliver one message twice at the same moment, even in the same millisecond: it is answered once.
+  const RealDate = Date;
+  const frozen = RealDate.now();
+  globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [frozen])); } static now() { return frozen; } };
+  try {
+    const twice = hook([text(ann, 'booking', 'wamid.twice')], { name: 'Pair Test' });
+    await post(twice);
+    await post(twice);
+  } finally { globalThis.Date = RealDate; }
+  assert.equal(outOf(ann).length, 2, 'the same message twice in one millisecond gets one answer');
+}
 // The 24-hour window: after it, a free reply is refused.
 sql.prepare("UPDATE wa_chats SET last_in_at = '2026-01-01T00:00:00.000Z' WHERE wa_id = ?").run(kim);
 const kimChat = (await call('/api/staff/whatsapp', { headers: desk })).chats.find((item) => item.waId === kim);

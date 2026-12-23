@@ -119,23 +119,29 @@ async function whatsappWebhook(request, env, url) {
   let payload;
   try { payload = JSON.parse(new TextDecoder().decode(bytes)); } catch { return new Response('Bad body', { status: 400 }); }
   const fresh = [];
-  for (const entry of Array.isArray(payload?.entry) ? payload.entry : []) {
-    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
-      const value = change?.value || {};
-      if (String(value.metadata?.phone_number_id || '') !== String(env.WHATSAPP_PHONE_NUMBER_ID || '')) continue;
-      const names = new Map((value.contacts || []).map((contact) => [String(contact?.wa_id || ''), String(contact?.profile?.name || '').slice(0, 120)]));
-      for (const status of Array.isArray(value.statuses) ? value.statuses : []) await waStatus(env, status);
-      for (const message of Array.isArray(value.messages) ? value.messages : []) {
-        const saved = await waInbound(env, message, names.get(String(message?.from || '')) || '');
-        if (saved) fresh.push(saved);
+  let failure = null;
+  try {
+    for (const entry of Array.isArray(payload?.entry) ? payload.entry : []) {
+      for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+        const value = change?.value || {};
+        if (String(value.metadata?.phone_number_id || '') !== String(env.WHATSAPP_PHONE_NUMBER_ID || '')) continue;
+        const names = new Map((value.contacts || []).map((contact) => [String(contact?.wa_id || ''), String(contact?.profile?.name || '').slice(0, 120)]));
+        for (const status of Array.isArray(value.statuses) ? value.statuses : []) await waStatus(env, status);
+        for (const message of Array.isArray(value.messages) ? value.messages : []) {
+          const saved = await waInbound(env, message, names.get(String(message?.from || '')) || '');
+          if (saved) fresh.push(saved);
+        }
       }
     }
-  }
+  } catch (error) { failure = error; }
+  // Also when a later message could not be saved: the ones kept before it are answered now, because Meta's next try skips them
+  // (QA 23 Dec 2026, H14).
   if (fresh.length) {
     const work = (async () => { for (const item of fresh) await waRespond(env, item).catch((error) => console.error('WhatsApp reply failed:', error?.name || 'Error')); })();
     const ctx = WA_CONTEXT.get(request);
     if (ctx) ctx.waitUntil(work); else await work;
   }
+  if (failure) throw failure;
   return json({ ok: true });
 }
 
@@ -163,16 +169,17 @@ async function waInbound(env, message, name) {
   const at = now();
   const chatId = 'wa-' + crypto.randomUUID();
   // All in one batch (QA 23 Dec 2026, H14): when a write fails nothing is kept, so Meta's next try is new and is answered.
-  // created_at = at is true only for the message saved here, so a repeat changes nothing and reads no chat.
-  const mine = '(SELECT chat_id FROM wa_messages WHERE wa_message_id = ? AND created_at = ?)';
+  // The row id is new on every call, so a repeat finds no row with it: it changes nothing and reads no chat.
+  const rowId = crypto.randomUUID();
+  const mine = '(SELECT chat_id FROM wa_messages WHERE id = ?)';
   const results = await batch(env.DB, [
     stmt(env.DB, `INSERT INTO wa_chats (id, wa_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(wa_id) DO UPDATE SET name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE wa_chats.name END`, chatId, waId, name, at, at),
     stmt(env.DB, `INSERT INTO wa_messages (id, chat_id, wa_message_id, direction, author, body, status, created_at)
       SELECT ?, id, ?, 'in', 'customer', ?, 'received', ? FROM wa_chats WHERE wa_id = ? ON CONFLICT(wa_message_id) DO NOTHING`,
-    crypto.randomUUID(), messageId, body, at, waId),
-    stmt(env.DB, `UPDATE wa_chats SET last_in_at = ?, updated_at = ?, version = version + 1 WHERE id = ${mine}`, at, at, messageId, at),
-    stmt(env.DB, `SELECT ${WA_CHAT_FIELDS} FROM wa_chats WHERE id = ${mine}`, messageId, at),
+    rowId, messageId, body, at, waId),
+    stmt(env.DB, `UPDATE wa_chats SET last_in_at = ?, updated_at = ?, version = version + 1 WHERE id = ${mine}`, at, at, rowId),
+    stmt(env.DB, `SELECT ${WA_CHAT_FIELDS} FROM wa_chats WHERE id = ${mine}`, rowId),
   ]);
   const chat = results[3].results?.[0];
   return chat ? { chat, text, kind } : null;
