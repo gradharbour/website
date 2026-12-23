@@ -2406,16 +2406,34 @@ delete env.GRADHARBOUR_RESEND_KEY;
     const item = (await call(QUEUE, { headers: admin })).items.find((entry) => entry.matchId === id);
     assert.equal(item?.blocked, REASON.paused, 'in the queue, and it says why it cannot be decided yet');
   });
-  await qa('A2 the 90-day duplicate rule', async () => {
-    const id = (await addByHand('c-hand', 'Handco Ltd', 'https://jobs.handco.example/second')).match.id;
-    assert.equal(queueRow(id)?.state, 'closed');
-    assert.match(queueRow(id).note, /^Dropped: duplicate\. Already applied to Handco on /);
-    assert.equal(auditCount('Apply Desk dropped a role: duplicate', id), 1);
+  // Second round: a person chose this role, so the rule never closes it. It waits for the decision and the note says what it looks like.
+  await qa('A2 the 90-day duplicate rule on a role added by hand', async () => {
+    const again = await addByHand('c-hand', 'Handco Ltd', 'https://jobs.handco.example/second');
+    const id = again.match.id;
+    assert.match(again.queue.note || '', /^Looks like a duplicate: already applied to Handco on \d{4}-\d{2}-\d{2}\.$/);
+    assert.deepEqual([again.queue.state, queueRow(id)?.state, queueRow(id)?.note], ['ready-to-decide', 'ready-to-decide', again.queue.note]);
+    assert.equal(auditCount('Apply Desk dropped a role: duplicate', id), 0, 'nothing was dropped');
     assert.equal(sql.prepare("SELECT actor_email AS who FROM staff_activity WHERE action = 'Match added' AND subject_id = ?").get(id).who, 'akshay@example.com');
     const open = await addByHand('c-hand', 'Openco', 'https://jobs.openco.example/1');
     const twin = await addByHand('c-hand', 'Openco Limited', 'https://boards.elsewhere.example/2');
-    assert.deepEqual([open.queue?.state, twin.queue?.state, twin.queue?.note], ['ready-to-decide', 'closed', 'Dropped: duplicate. The same role at Openco is already in the queue.']);
-    assert.equal(auditCount('Apply Desk dropped a role: duplicate', open.match.id), 0);
+    assert.deepEqual([open.queue, twin.queue], [{ state: 'ready-to-decide', note: null }, { state: 'ready-to-decide', note: 'Looks like a duplicate: the same role at Openco is already in the queue.' }]);
+    const item = (await call(QUEUE + '?state=ready-to-decide', { headers: admin })).items.find((entry) => entry.matchId === twin.match.id);
+    assert.deepEqual([item?.note, item?.dropped], [twin.queue.note, null], 'the queue shows it with the note, not as dropped');
+    await uploadCv(twin.match.id, 'twin');
+    assert.ok((await call('/api/matches', { headers: person('c-hand') })).matches.some((match) => match.id === twin.match.id), 'the customer sees it like any other role');
+    await decide(twin.match.id, 'approve');
+    assert.equal(queueRow(twin.match.id).state, 'ready-to-apply', 'and it can be approved');
+  });
+  await qa('A2 a role added by hand that has no queue row yet keeps its place at Start', async () => {
+    const url = customer('c-handold');
+    const [first, second] = [await addByHand('c-handold', 'Repeatco', 'https://jobs.repeatco.example/1'), await addByHand('c-handold', 'Repeatco Ltd', 'https://jobs.repeatco.example/2')].map((added) => added.match.id);
+    sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('c-handold-found', 'c-handold', 'Repeatco', 'Analyst', 'Dublin', 'https://boards.elsewhere.example/9', '', ?)").run(new Date(Date.now() + 1000).toISOString());
+    sql.prepare("DELETE FROM applydesk_queue WHERE candidate_id = 'c-handold'").run(); // roles added before QA 23 Dec 2026 had none
+    await put(url, { action: 'start', version: 0 });
+    assert.deepEqual([first, second, 'c-handold-found'].map((id) => [queueRow(id)?.state, queueRow(id)?.note]), [['ready-to-decide', null],
+      ['ready-to-decide', 'Looks like a duplicate: the same role at Repeatco is already in the queue.'],
+      ['closed', 'Dropped: duplicate. The same role at Repeatco is already in the queue.']], 'only a role nobody chose is closed');
+    assert.deepEqual([first, second, 'c-handold-found'].map((id) => auditCount('Apply Desk dropped a role: duplicate', id)), [0, 0, 1]);
   });
   await qa('A2 an agent match keeps its reason and route', async () => {
     const agentMatch = async (url, extra) => (await agentCall('/api/agent/sync', { schema: 'gradharbour.applydesk.push.v2', records: [{ key: (++hexSeq).toString(16).padStart(32, '0'), kind: 'match',

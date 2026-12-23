@@ -231,31 +231,35 @@ async function applydeskPauseMails(env, at = now(), { limit = 2 } = {}) {
 }
 
 // Matches synced while the autopilot was off never got a queue row (a re-sent record stops at the ledger): queue each pending, open match
-// without an application now, on every start or resume. Same 90-day duplicate rule as an arriving match; an existing row is never changed.
+// without an application now, on every start or resume. Same 90-day duplicate rule as an arriving match: a duplicate is closed, or only
+// marked when a team member had added it by hand (addMatch); an existing row is never changed.
 // Everything is read once, compared here and written together: three database calls however many roles wait. One role at a time took
 // four calls each, so a dozen waiting roles went past the 50 a request may make and Start failed half way (QA 23 Dec 2026).
 const APPLYDESK_WAITING_ROLES = 300;
 async function applydeskQueueWaiting(db, candidateId, at) {
   const { list } = readTogether(db);
-  const [waiting, before] = await Promise.all([
+  const [waiting, before, chosen] = await Promise.all([
     list(`SELECT m.id, m.company, m.role, m.url FROM matches m WHERE m.candidate_id = ? AND m.decision = 'pending' AND m.closed_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id)
       ORDER BY m.created_at, m.id LIMIT ${APPLYDESK_WAITING_ROLES}`, candidateId),
     applydeskJobsBefore(list, candidateId, '', at),
+    list("SELECT subject_id AS id FROM staff_activity WHERE candidate_id = ? AND actor_kind = 'staff' AND action = 'Match added'", candidateId),
   ]);
   if (!waiting.length) return;
+  const byHand = new Set(chosen.map((row) => row.id));
   const rows = waiting.map((job) => {
     const own = applydeskJobKeys(job);
     const duplicate = applydeskDuplicateIn(own, before);
     // A role queued here counts at once: a later twin in the same list is the duplicate.
     if (!duplicate) before.open.push(own);
-    return { id: job.id, note: duplicate ? applydeskDuplicateNote(duplicate) : null };
+    if (duplicate && !byHand.has(job.id)) return { id: job.id, state: 'closed', note: applydeskDuplicateNote(duplicate) };
+    return { id: job.id, state: 'ready-to-decide', note: duplicate ? applydeskLooksDuplicate(duplicate) : null };
   });
   const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at)
-    SELECT json_extract(value, '$.id'), ?2, CASE WHEN json_extract(value, '$.note') IS NULL THEN 'ready-to-decide' ELSE 'closed' END, json_extract(value, '$.note'), ?3, ?3
+    SELECT json_extract(value, '$.id'), ?2, json_extract(value, '$.state'), json_extract(value, '$.note'), ?3, ?3
     FROM json_each(?1) WHERE true ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, JSON.stringify(rows), candidateId, at)]);
   const added = new Set((saved.results || []).map((row) => row.match_id));
-  const dropped = rows.filter((row) => row.note && added.has(row.id));
+  const dropped = rows.filter((row) => row.state === 'closed' && added.has(row.id));
   if (dropped.length) await batch(db, dropped.map((row) => trackActivity(db, 'system', applydeskSystem(), 'Apply Desk dropped a role: duplicate', row.id, at, { candidateId })));
 }
 
@@ -733,6 +737,10 @@ async function applydeskDuplicateOf(db, candidateId, matchId, at = now()) {
 const applydeskDuplicateNote = (duplicate) => (duplicate.on
   ? 'Dropped: duplicate. Already applied to ' + duplicate.company + ' on ' + duplicate.on + '.'
   : 'Dropped: duplicate. The same role at ' + duplicate.company + ' is already in the queue.').slice(0, 500);
+// The same for a role a team member added by hand: it is not dropped, because a person chose it. The note tells whoever decides.
+const applydeskLooksDuplicate = (duplicate) => (duplicate.on
+  ? 'Looks like a duplicate: already applied to ' + duplicate.company + ' on ' + duplicate.on + '.'
+  : 'Looks like a duplicate: the same role at ' + duplicate.company + ' is already in the queue.').slice(0, 500);
 
 // ---------- Notifications when a person is needed (spec: "Notifications when a person is needed") ----------
 // The team's own actor for what the system does (the 72-hour move back, tasks it makes); exempt from the take rule like an agent.
