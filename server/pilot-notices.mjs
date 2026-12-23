@@ -4,7 +4,7 @@ function pilotNoticeCopy(row,origin) {
   const dashboard=origin+'/dashboard#profile';
   const base=jobMailCopy(row,origin);
   if (base) return base;
-  // The first step is the CV, so the link opens My CVs.
+  // The first step is the CV, so the link opens the CV.
   if(row.kind==='welcome') return ['Welcome to GradHarbour','Thanks for signing up. Open your dashboard to upload your CV, confirm your preferences, and connect your dedicated job-search mailbox.\n\n'+origin+'/dashboard#cv'];
   if(row.kind==='application') return ['Test application confirmation: '+role,'Your controlled application for '+role+' has a recorded simulated reply.\n\nSee the exact CV sent: '+origin+'/api/cv/'+encodeURIComponent(row.cv_id)+'\n\n'+dashboard];
   if(row.kind==='pilot-source-failure') {

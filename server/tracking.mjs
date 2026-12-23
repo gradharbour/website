@@ -1,5 +1,4 @@
 const TRACKER_PAGE_SIZE = 25;
-const SUBMISSION_DAY = 'COALESCE(a.submitted_on, substr(a.created_at, 1, 10))';
 const ACTIVE_FOLLOW_UP = "a.follow_up_on IS NOT NULL AND a.status IN ('submitted', 'interview', 'offer')";
 const TRACKER_SEARCH_COLUMNS = "(m.company || ' ' || m.role || ' ' || m.location)";
 const TRACKER_COMPANY_SQL = "trim(m.company, ' ' || char(9, 10, 11, 12, 13))";
@@ -8,7 +7,8 @@ function trackerSearchText(value) {
   return value.normalize('NFKC').trim().toLowerCase().replaceAll('ς', 'σ').replaceAll('ß', 'ss').normalize('NFKC');
 }
 
-async function applicationPage(db, candidateId, params, { team = false } = {}) {
+// One customer's applications for the team, 25 at a time.
+async function applicationPage(db, candidateId, params) {
   const keyword = trackerSearchText(field(params.get('q'), 'Application search', 160));
   const company = trackerSearchText(field(params.get('company'), 'Company filter', 160));
   const applicationId = field(params.get('application'), 'Application filter', 200);
@@ -52,8 +52,6 @@ async function applicationPage(db, candidateId, params, { team = false } = {}) {
   }
 
   const applications = page.slice(0, TRACKER_PAGE_SIZE);
-  // Whether a cover letter went is team-only detail (docs/AGENT-LINK.md, rule 11): the person's own tracker leaves it out.
-  if (!team) for (const row of applications) delete row.coverLetter;
   // The newest employer update of each application (an email Apply Desk read, or one the team recorded).
   const latest = await latestUpdates(db, candidateId, applications.map((row) => row.id));
   for (const row of applications) {
@@ -76,57 +74,3 @@ function statusSteps(events, status) {
     .filter((event, index, kept) => event.status !== kept[index - 1]?.status);
 }
 
-async function applicationHistory(db, candidateId, id) {
-  const application = await stmt(db, 'SELECT ' + APPLICATION_COLUMNS + ' ' + APPLICATION_SOURCE +
-    ' WHERE a.id = ? AND m.candidate_id = ?', id, candidateId).first();
-  if (!application) fail(404, 'This application was not found.');
-  const updates = await all(stmt(db, 'SELECT status, occurred_at AS date FROM application_status_events ' +
-    'WHERE application_id = ? ORDER BY id', id));
-  const history = statusSteps([{ status: 'submitted', date: application.submittedOn }, ...updates], application.status);
-  if (!updates.length && application.status !== 'submitted') {
-    history.push({ status: application.status, date: application.updatedAt });
-  }
-  // Employer emails sit in the same list by date: { update: { category, label, sender, subject }, date }.
-  const emails = (await updatesFor(db, candidateId, [id])).map((update) => ({ date: update.receivedAt,
-    update: { category: update.category, label: update.label, sender: update.sender, subject: update.subject, source: update.source } }));
-  history.push(...emails);
-  history.sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  return json({ history });
-}
-
-async function candidateOverview(db, candidateId) {
-  const today = todayInDublin();
-  const date = calendarDate(today, 'Could not load the current date.');
-  const start = new Date(date.valueOf() - 13 * 86_400_000).toISOString().slice(0, 10);
-  const candidateApplications = ' FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?1 ';
-  const [stages, activity, companies, followUps, queue] = await batch(db, [
-    stmt(db, 'SELECT a.status, count(*) AS total' + candidateApplications + 'GROUP BY a.status', candidateId),
-    stmt(db, 'SELECT ' + SUBMISSION_DAY + ' AS day, count(*) AS total' + candidateApplications +
-      'AND ' + SUBMISSION_DAY + ' BETWEEN ?2 AND ?3 GROUP BY day', candidateId, start, today),
-    stmt(db, 'SELECT m.company, count(*) AS total' + candidateApplications + 'GROUP BY m.company ORDER BY m.company', candidateId),
-    stmt(db, 'SELECT a.id, m.role, m.company, a.follow_up_on AS followUpOn, count(*) OVER () AS total' +
-      candidateApplications + 'AND ' + ACTIVE_FOLLOW_UP + ' ORDER BY a.follow_up_on, a.created_at DESC, a.id LIMIT 8', candidateId),
-    // "New roles found": the waiting roles the customer's own list shows, by the same rule (listMatches in candidates.mjs).
-    stmt(db, `SELECT count(*) AS total FROM matches WHERE candidate_id = ?1 AND decision = 'pending' AND closed_at IS NULL AND review_cv_id IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = matches.id AND q.state = 'closed' AND q.note LIKE 'Dropped:%')`, candidateId),
-  ]);
-  const dailyTotals = new Map(activity.results.map((entry) => [entry.day, entry.total]));
-  const days = Array.from({ length: 14 }, (_, index) => {
-    const day = new Date(date.valueOf() - (13 - index) * 86_400_000).toISOString().slice(0, 10);
-    return { day, total: dailyTotals.get(day) || 0 };
-  });
-  const groupedCompanies = new Map();
-  for (const { company, total } of companies.results) {
-    const key = trackerSearchText(company);
-    const previous = groupedCompanies.get(key);
-    groupedCompanies.set(key, { company: previous?.company ?? company, total: (previous?.total || 0) + total });
-  }
-  const rankedCompanies = Array.from(groupedCompanies.values())
-    .sort((a, b) => b.total - a.total || a.company.localeCompare(b.company, 'en-IE'));
-  return json({
-    today, days, stages: stages.results,
-    companies: rankedCompanies.slice(0, 6), companyTotal: rankedCompanies.length,
-    followUps: followUps.results.map(({ total, ...entry }) => entry), followUpTotal: followUps.results[0]?.total || 0,
-    readyToReview: queue.results[0].total,
-  });
-}

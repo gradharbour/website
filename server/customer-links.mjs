@@ -1,5 +1,5 @@
 // LinkedIn profile links, employer updates about applications and the weekly update email (migration 0024).
-// - A person's LinkedIn link is saved by the person (Profile), the team (Operations) or an Apply Desk agent (with the
+// - A person's LinkedIn link is saved by the person (Details), the team (Operations) or an Apply Desk agent (with the
 //   LinkedIn deliverable). Until someone saves one, the link the person gave with their application service is shown.
 // - Employer updates are emails about an application: an Apply Desk agent reads them in the person's job-search
 //   mailbox (record kind "email", docs/AGENT-LINK.md) or the team records them. The person sees each one, dated, under
@@ -46,10 +46,6 @@ async function linkedinFor(db, candidateId) {
   if (row.updatedAt) return { url: row.url || null, updatedAt: row.updatedAt, by: row.updatedBy };
   const given = linkedinOrNull(jsonOr(row.profile, {})?.linkedin);
   return { url: given, updatedAt: null, by: given ? 'application-service' : null };
-}
-
-function linkedinForCustomer(link) {
-  return { url: link.url, updatedAt: link.updatedAt, by: !link.by ? null : ['customer', 'application-service'].includes(link.by) ? 'you' : 'team' };
 }
 
 // The application form and its draft hold the link too, and the contact line of a tailored CV is made from the form, so a
@@ -460,17 +456,6 @@ async function customerWeeklyDue(env, at) {
 }
 
 // ---------- Routes ----------
-async function customerLinksRoute(request, env, url, user) {
-  if (url.pathname !== '/api/linkedin') return null;
-  if (!await candidateExists(env.DB, user.id)) fail(409, 'Open your dashboard once to create your account first.');
-  if (request.method === 'GET') return json({ linkedin: linkedinForCustomer(await linkedinFor(env.DB, user.id)) });
-  if (request.method === 'PUT') {
-    const data = await readJson(request, 2048);
-    return json({ linkedin: linkedinForCustomer(await saveLinkedin(env.DB, user, user.id, data.url, 'customer')) });
-  }
-  fail(405, 'Use GET or PUT for your LinkedIn link.');
-}
-
 async function staffLinksRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;

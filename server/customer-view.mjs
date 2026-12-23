@@ -8,12 +8,8 @@
 const VIEW_OPENED = 'Customer dashboard viewed';
 const customerLook = (id) => '/dashboard?customer=' + encodeURIComponent(id);
 const VIEW_READS = [
-  /^(?:profile|cv|cv-versions|matches|applications|overview|progress|services|linkedin|report\/(?:weekly|monthly)|search-preferences|sessions|sessions\/slots|support)$/,
-  /^cv\/[^/]+$/,
-  /^applications\/[^/]+\/history$/,
-  /^support\/[^/]+\/replies$/,
-  /^application-service(?:\/(?:draft|mailbox|linkedin-copy|[^/]+\/(?:cover|interview-prep|interview\.ics)))?$/,
-  /^me\/(?:details-checklist|job-accounts|reports)$/,
+  /^(?:progress|me\/(?:details|reports)|report\/(?:weekly|monthly)|sessions\/slots|support|support\/[^/]+\/replies|cv\/[^/]+)$/,
+  /^application-service\/[^/]+\/(?:cover|interview-prep|interview\.ics)$/,
 ];
 
 // One activity row when a teammate opens something about a customer, at most once an hour for the same teammate,

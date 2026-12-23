@@ -6,7 +6,7 @@ const FORM_SESSION_TITLE = 'Career session request';
 const FORM_MAIL_LABELS = new Map([['each', 'Each submitted application'], ['digest', 'Daily digest'], ['none', 'Reports only']]);
 // Application answers (Task 16): the customer's labels, shown to the team the same way.
 const FORM_VISA_LABELS = new Map([['eu-eea-uk', 'EU, EEA or UK citizen'], ['stamp-4', 'Stamp 4'], ['stamp-1g', 'Stamp 1G'], ['stamp-2', 'Stamp 2'],
-  ['critical-skills', 'Critical Skills Employment Permit'], ['general-employment', 'General Employment Permit'], ['other', 'Other']]);
+  ['critical-skills', 'Critical Skills Employment Permit'], ['general-employment', 'General Employment Permit'], ['citizen', 'Citizen or permanent resident where I want to work'], ['other', 'Other']]);
 const FORM_NOTICE_LABELS = new Map([['immediate', 'Immediate'], ['1-week', '1 week'], ['2-weeks', '2 weeks'], ['1-month', '1 month'], ['2-months', '2 months'], ['3-months', '3 months']]);
 const FORM_EDUCATION_LABELS = new Map([['secondary', 'Secondary school'], ['certificate', 'Certificate or diploma'], ['bachelor', 'Bachelor\'s degree'],
   ['master', 'Master\'s degree'], ['phd', 'PhD'], ['other', 'Other']]);

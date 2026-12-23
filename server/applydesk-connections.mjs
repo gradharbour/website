@@ -215,14 +215,7 @@ async function collectLoginRoute(request, env, url) {
   return json({ saved: true, site: label });
 }
 
-// ---------- The customer's dashboard and the agents ----------
-// The customer sees each site with Connected or Not set up: never an email, a password or a team note.
-async function connectionsMine(db, candidateId) {
-  const list = await connectionsFor(db, candidateId);
-  return json({ accounts: list.map((row) => ({ site: row.site, label: row.site === 'other' ? row.host : row.label,
-    status: row.status === 'not-set-up' || (row.site === 'job-email' && row.status !== 'connected') ? 'not-set-up' : 'connected' })) });
-}
-
+// ---------- The agents ----------
 // An agent reads one customer's connections: that customer's id and email must match (agentPerson), and no secret is returned.
 async function agentConnections(request, env, candidateId) {
   const db = env.DB;

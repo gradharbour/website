@@ -552,7 +552,7 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
-  const detailsResponse = await detailsStaffRoute(request, env, url, user);
+  const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user);
   if (detailsResponse) return detailsResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);
   if (whatsappResponse) return whatsappResponse;
@@ -608,7 +608,7 @@ async function staffRoute(request, env, url, user) {
     if (!await candidateExists(DB, candidateId)) fail(404, 'This candidate was not found.');
     return pathname.endsWith('/matches')
       ? json({ matches: await listMatches(DB, candidateId) })
-      : applicationPage(DB, candidateId, searchParams, { team: true });
+      : applicationPage(DB, candidateId, searchParams);
   }
   fail(404, 'This page was not found.');
 }

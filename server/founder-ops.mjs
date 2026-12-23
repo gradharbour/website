@@ -185,12 +185,11 @@ function founderMinutes(rows, from, to) {
   return rows.reduce((total, row) => total + Math.max(0, Math.min(end, Date.parse(row.closedAt || to)) - Math.max(start, Date.parse(row.createdAt))), 0) / 60000;
 }
 
-// Customers who stopped something themselves since a time: withdrew a role or said "not for me" to it, or paused or stopped
+// Customers who stopped something themselves since a time: stopped a role, or paused or stopped
 // their applications. Nothing else told the team (QA 23 Dec 2026, I6). Not counted: a change the team made for a customer
 // (customer_setups has that revision), and a form first saved while paused, which stops nothing.
 const FOUNDER_STOPPED = `SELECT COUNT(*) AS n FROM (
   SELECT candidate_id FROM matches WHERE withdrawn_at >= ?1
-  UNION SELECT candidate_id FROM staff_activity WHERE occurred_at >= ?1 AND action = 'Customer said not for me' AND candidate_id IS NOT NULL
   UNION SELECT e.candidate_id FROM application_permission_events e WHERE e.occurred_at >= ?1 AND e.mode IN ('paused', 'withdrawn')
     AND e.mode <> (SELECT p.mode FROM application_permission_events p WHERE p.candidate_id = e.candidate_id AND p.revision < e.revision ORDER BY p.revision DESC LIMIT 1)
     AND NOT EXISTS (SELECT 1 FROM customer_setups s WHERE s.candidate_id = e.candidate_id AND s.revision = e.revision))`;

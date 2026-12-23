@@ -1,5 +1,5 @@
 // Service access: the paid services a customer has, with the purchase date and the expiry date. A GradHarbour owner
-// gives, changes and removes access in Operations; the team can see it; the customer sees their own in My services.
+// gives, changes and removes access in Operations; the team can see it; the customer sees their own on the Overview of their dashboard.
 // Dates are Irish calendar dates, and access runs to the end of the expiry date. Removing access keeps the record, with
 // who removed it and when, so the customer and the team still see the history. Every change goes to the activity log.
 
@@ -317,12 +317,6 @@ async function liveAccessByCustomer(db, today) {
 
 function serviceAccessList() {
   return [...SERVICE_ACCESS].map(([service, label]) => ({ service, label }));
-}
-
-async function customerAccessRoute(request, env, url, user) {
-  if (url.pathname !== '/api/services') return null;
-  if (request.method !== 'GET') fail(405, 'Use GET to see your services.');
-  return json({ services: await serviceAccessFor(env.DB, user.id) });
 }
 
 async function staffAccessRoute(request, env, url, user) {
