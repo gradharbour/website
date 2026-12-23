@@ -198,7 +198,7 @@ Table `staff_activity` (migration 0019). One row per major change or sign-in: `t
 date), `actor_kind` (`customer`, `staff`, `agent`, `system`, `visitor`), actor id and email, action, subject,
 `candidate_id` (whose data) and `occurred_at` (UTC). Rows written before 0019 have ids like `T261201-L000002A`.
 
-- Customers: account opened, profile, job preferences, CV upload or delete, match approved or declined, support
+- Customers: account opened, profile, job preferences, CV upload or delete, an application stopped, support
   message, session booked, application service settings, draft, mailbox, deletion request.
 - Team: every staff change (matches, applications, CVs, access, agent keys, messages, leads, deliverables, engine
   switches, deletions) and CV downloads.

@@ -288,8 +288,14 @@ assert(sql.prepare("SELECT MIN(next_at) AS n FROM delegated_work WHERE state='ma
 sql.exec("DELETE FROM service_control WHERE key='integration:submission'");
 env.GRADHARBOUR_SUBMISSIONS_ENABLED='true';
 sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='matched'");
+// The engine sends its roles without the team's decision, so they get no row in the Apply queue: in Ready to decide a person would
+// approve the role and apply for the same job a second time.
+const engineRoles=(state)=>sql.prepare(`SELECT m.decision,EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id=m.id) AS queued,
+  EXISTS (SELECT 1 FROM applications a WHERE a.match_id=m.id) AS applied FROM matches m JOIN delegated_work w ON w.id=m.id WHERE w.state=?`).all(state).map(role=>({...role}));
+assert.deepEqual(engineRoles('matched'),[{decision:'pending',queued:0,applied:0}],'ready to send, nobody decided it');
 await tick();
 assert.equal(submitted,1);
+assert.deepEqual(engineRoles('submitted'),[{decision:'approved',queued:0,applied:1}],'sent all the same');
 let result=await jsonCall('/api/application-service');
 assert.equal(result.work.length,2);
 let successful=result.work.find(row=>row.state==='submitted');
@@ -423,6 +429,17 @@ vacancies.push({...job,requisition:'daily-cap',url:'https://jobs.example.com/cap
 await tick();
 const capped=(await jsonCall('/api/application-service')).work.find(row=>row.requisition==='daily-cap');
 assert.match(capped.reason,/Daily application limit/);
+// The team decides the roles: a role the team declined never tells the customer "you declined it", one they stopped does (QA 23 Dec 2026).
+const cappedRow=sql.prepare('SELECT state,reason,next_at FROM delegated_work WHERE id=?').get(capped.id);
+for (const [stoppedAt,reason] of [[null,'Our team did not choose this role.'],[new Date().toISOString(),'You stopped this application.']]) {
+  sql.prepare("UPDATE matches SET decision='declined',decided_at=?,withdrawn_at=? WHERE id=?").run(new Date().toISOString(),stoppedAt,capped.id);
+  sql.prepare("UPDATE delegated_work SET state='matched',next_at='2000-01-01' WHERE id=?").run(capped.id);
+  await tick();
+  const shown=(await jsonCall('/api/application-service')).work.find(row=>row.id===capped.id);
+  assert.deepEqual([shown.state,shown.reason],['skipped',reason]);
+}
+sql.prepare("UPDATE matches SET decision='pending',decided_at=NULL,withdrawn_at=NULL WHERE id=?").run(capped.id);
+sql.prepare('UPDATE delegated_work SET state=?,reason=?,next_at=? WHERE id=?').run(cappedRow.state,cappedRow.reason,cappedRow.next_at,capped.id);
 // The answer and the skipped vacancy are saved together or not at all (QA 23 Dec 2026, H14).
 sql.exec("CREATE TRIGGER qa_no_skip BEFORE UPDATE ON delegated_work WHEN NEW.reason LIKE 'You already applied%' BEGIN SELECT RAISE(ABORT, 'qa'); END");
 await jsonCall('/api/application-service/feedback/'+capped.id,{...post,data:{value:'already_applied'}},503);

@@ -240,11 +240,20 @@ globalThis.fetch = async (input, init) => {
 };
 Object.assign(env, { GRADHARBOUR_SERVICE_RUN_KEY: 'r'.repeat(40), GRADHARBOUR_GREENHOUSE_BOARDS: JSON.stringify([{ token: 'acme', employer: 'Acme', employerKey: 'acme' }]) });
 const tick = () => call('/api/background/application-service', { method: 'POST', headers: { authorization: 'Bearer ' + 'r'.repeat(40) } });
+// A job it found before it was switched off stays as it is: the engine adds no role to a customer's list, so the Apply queue misses none.
+sql.prepare(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at)
+  VALUES ('old-find', 'eva', 'acme:1', ?, 'matched', 'Found earlier.', 1, '2000-01-01')`).run(JSON.stringify({ employerKey: 'acme', requisition: '1', company: 'Acme',
+  role: 'Sales Development Representative', location: 'Dublin', country: 'IE', active: true, url: 'https://job-boards.greenhouse.io/acme/jobs/1', publicBoard: 'acme' }));
+const oldFind = () => sql.prepare("SELECT state FROM delegated_work WHERE id = 'old-find'").get().state;
+const roleCount = () => sql.prepare('SELECT COUNT(*) AS n FROM matches').get().n;
+const rolesBefore = roleCount();
 assert.equal((await tick()).discovery, 'retired');
 assert.equal(boardCalls.length, 0, 'no job board is read while the old engine is off');
+assert.deepEqual([oldFind(), roleCount()], ['matched', rolesBefore], 'and no role is added');
 env.GRADHARBOUR_OLD_ENGINE = 'on';
 await tick();
 assert.ok(boardCalls.length > 0, 'switched on, it reads the boards as before');
+assert.equal(oldFind(), 'skipped', 'and takes up the job it had found');
 globalThis.fetch = realFetch;
 
 console.log('Engine fixes check passed: form answers, ATS floor, daily cap, approved roles kept, cover letters, duplicates by employer and title, reply sorting, header log-in links, confirmed submits, old engine off.');

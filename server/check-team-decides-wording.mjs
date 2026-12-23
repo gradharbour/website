@@ -10,9 +10,9 @@ const read = (path) => readFile(new URL(path, root), 'utf8');
 
 const files = [];
 for (const name of await readdir(new URL('dist/', root))) if (name.endsWith('.html')) files.push('dist/' + name);
-files.push('dist/customer-home.js', 'dist/portal.js', 'dist/llms.txt',
+files.push('dist/customer-home.js', 'dist/portal.js', 'dist/application-service.js', 'dist/customer-services.js', 'dist/llms.txt',
   'server/service-access.mjs', 'server/customer-setup.mjs', 'server/customer-services.mjs', 'server/funnel-emails.mjs',
-  'apply-desk/weekly.py');
+  'server/candidates.mjs', 'server/application-service.mjs', 'server/application-jobs.mjs', 'apply-desk/weekly.py');
 
 const OLD = [
   /your OK/i,
@@ -40,6 +40,9 @@ const OLD = [
   /'Review ' \+/,
   /to review'/,
   /approved roles? ha/,
+  // Answers and reasons from the server (QA 23 Dec 2026): the customer stops an application, the team declines a role.
+  /You (declined|approved)/i,
+  /Approval can only be withdrawn/i,
 ];
 
 const hits = [];

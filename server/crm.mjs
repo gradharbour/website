@@ -48,9 +48,9 @@ const CRM_DEFAULTS = {
   // customer runs the cloud run may start each Irish day (0 stops them), and whether the owners get the daily digest and the
   // Monday report by email.
   spend: { whatsappAi: 100, cloudRuns: 50, digest: true },
-  // Reply templates for Gmail and WhatsApp (Operations > Settings). {first_name}, {name}, {email}, {booking_link},
-  // {fit_check_link}, {site} and the social pages ({linkedin}, {facebook}, {instagram}, {youtube}, {x}) are filled in
-  // when a teammate uses one.
+  // Reply templates for Gmail and WhatsApp (Operations > Settings). {first_name}, {name}, {email} (in an email only),
+  // {booking_link}, {fit_check_link}, {site} and the social pages ({linkedin}, {facebook}, {instagram}, {youtube}, {x}) are
+  // filled in when a teammate uses one.
   templates: { items: [
     { id: 'reply', name: 'Reply to a message', channel: 'email', subject: 'Your message to GradHarbour',
       body: 'Hi {first_name},\n\nThanks for getting in touch with GradHarbour.\n\n\n\nIf it helps to talk it through, you can book a short intro call here: {booking_link}\n\nBest wishes,\nGradHarbour' },
@@ -62,6 +62,9 @@ const CRM_DEFAULTS = {
       body: 'Hi {first_name}, this is GradHarbour. Thanks for getting in touch through our website. When suits you for a quick chat? You can also pick a call time here: {booking_link}' },
   ] },
 };
+// A WhatsApp template is filled for a chat, which is a name and a number. {email} left a gap in the message a teammate sends, so it is
+// refused when the template is saved, here and in the knowledge library (QA 23 Dec 2026, E12).
+const WHATSAPP_NO_EMAIL = 'A WhatsApp chat has no email address.';
 const CRM_SOCIAL_NAMES = { linkedin: 'LinkedIn', facebook: 'Facebook', instagram: 'Instagram', youtube: 'YouTube', x: 'X' };
 const CRM_SOCIAL_HOSTS = { linkedin: /(^|\.)linkedin\.com$/, facebook: /(^|\.)facebook\.com$/, instagram: /(^|\.)instagram\.com$/,
   youtube: /(^|\.)(youtube\.com|youtu\.be)$/, x: /(^|\.)(x\.com|twitter\.com)$/ };
@@ -187,8 +190,10 @@ function crmCleanSetting(key, value, team) {
       if (!['email', 'whatsapp'].includes(item.channel)) fail(422, 'Choose email or WhatsApp for each template.');
       const id = typeof item.id === 'string' && /^[a-z0-9-]{1,40}$/.test(item.id) && !seen.has(item.id) ? item.id : crypto.randomUUID();
       seen.add(id);
-      return { id, name: field(item.name, 'Template name', 60, true), channel: item.channel,
+      const clean = { id, name: field(item.name, 'Template name', 60, true), channel: item.channel,
         subject: item.channel === 'email' ? field(item.subject, 'Email subject', 150) : '', body: field(item.body, 'Template text', 2000, true) };
+      if (clean.channel === 'whatsapp' && clean.body.includes('{email}')) fail(422, WHATSAPP_NO_EMAIL + ' Take {email} out of "' + clean.name + '".');
+      return clean;
     });
     if (JSON.stringify(items).length > 19000) fail(422, 'The templates are too long all together. Shorten some of them.');
     return { items };

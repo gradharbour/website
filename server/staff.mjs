@@ -216,16 +216,18 @@ async function changeEnquiryState(request, db, user, id) {
   return json(saved);
 }
 
-const STAFF_CANDIDATE_QUERY = `SELECT c.id AS candidateId, c.email, p.name, p.location,
+// shownName: the name to show for the customer, also when only the team's set-up has it (CUSTOMER_NAME; a function here, because
+// customer-services.mjs comes later in the bundle). profile is what the customer saved themselves, or null.
+const staffCandidateQuery = () => `SELECT c.id AS candidateId, c.email, ${CUSTOMER_NAME} AS shownName, p.name, p.location,
   p.education_level AS educationLevel, p.target_roles AS targetRoles, p.skills,
   p.employment_preferences AS employmentPreferences, p.updated_at AS updatedAt,
   v.id AS cvId, v.filename AS cvFilename, v.bytes AS cvBytes, v.created_at AS cvCreatedAt
-  FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
+  FROM candidates c ${CUSTOMER_NAME_JOINS}
   LEFT JOIN candidate_cvs v ON v.candidate_id = c.id`;
 
-function staffCandidateRecord({ candidateId, email, cvId, cvFilename, cvBytes, cvCreatedAt, ...profile }) {
+function staffCandidateRecord({ candidateId, email, shownName, cvId, cvFilename, cvBytes, cvCreatedAt, ...profile }) {
   return {
-    id: candidateId, email, profile: profile.updatedAt ? profile : null,
+    id: candidateId, email, name: shownName, profile: profile.updatedAt ? profile : null,
     cv: cvId ? { id: cvId, filename: cvFilename, bytes: cvBytes, createdAt: cvCreatedAt } : null,
   };
 }
@@ -235,14 +237,14 @@ async function staffCandidates(db, query) {
   const offset = Number(query.get('offset') || 0);
   if (!Number.isSafeInteger(offset) || offset < 0) fail(422, 'Choose a valid candidate page.');
   const size = 50;
-  const rows = await all(stmt(db, `${STAFF_CANDIDATE_QUERY}
-    WHERE instr(lower(c.email), ?1) > 0 OR instr(lower(coalesce(p.name, '')), ?1) > 0
+  const rows = await all(stmt(db, `${staffCandidateQuery()}
+    WHERE instr(lower(c.email), ?1) > 0 OR instr(lower(coalesce(${CUSTOMER_NAME}, '')), ?1) > 0
     ORDER BY c.created_at DESC, c.id LIMIT ?2 OFFSET ?3`, keyword, size + 1, offset));
   return json({ candidates: rows.slice(0, size).map(staffCandidateRecord), nextOffset: rows.length > size ? offset + size : null });
 }
 
 async function staffCandidate(db, id) {
-  const candidate = await stmt(db, STAFF_CANDIDATE_QUERY + ' WHERE c.id = ?', id).first();
+  const candidate = await stmt(db, staffCandidateQuery() + ' WHERE c.id = ?', id).first();
   if (!candidate) fail(404, 'This candidate was not found.');
   const [preferences, service, draft] = await Promise.all([getSearchPreferences(db, id),
     stmt(db, 'SELECT mode, profile_json AS profile, updated_at AS updatedAt FROM application_permissions WHERE candidate_id = ?', id).first(),
@@ -257,8 +259,8 @@ async function staffCandidate(db, id) {
 
 // A role a team member adds by hand joins the Apply queue in the same batch, waiting for the decision, whether or not Apply Desk runs
 // for the customer: the queue is the only place a role can be decided, so without a row it could never be applied for (QA 23 Dec 2026).
-// The duplicate rule applies as for any arriving role: a duplicate is saved as closed with the reason, and the answer says so.
-// An agent's role gets its row from agentQueueRow (agents.mjs), with the run's reason and route.
+// The duplicate rule never closes it, because a person chose it: the note and the answer say what it looks like, and the team decides.
+// An agent's role gets its row from agentQueueRow (agents.mjs), with the run's reason and route; there a duplicate is closed.
 async function addMatch(request, db, user) {
   const data = await readJson(request);
   const candidateId = field(data.candidateId, 'Candidate', 200, true);
@@ -271,18 +273,15 @@ async function addMatch(request, db, user) {
   const id = crypto.randomUUID();
   const at = now();
   const duplicate = user.isAgent ? null : applydeskDuplicateIn(applydeskJobKeys({ company, role, url }), await applydeskJobsBefore(readTogether(db).list, candidateId, '', at));
-  const queue = { state: duplicate ? 'closed' : 'ready-to-decide', note: duplicate ? applydeskDuplicateNote(duplicate) : null };
+  const queue = { state: 'ready-to-decide', note: duplicate ? applydeskLooksDuplicate(duplicate) : null };
   const [inserted] = await batch(db, [
     stmt(db, `INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at)
       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
       WHERE NOT EXISTS (SELECT 1 FROM matches WHERE candidate_id = ?2 AND url = ?6)
       RETURNING id`, id, candidateId, company, role, location, url, notes, at),
     auditStaff(db, user, 'Match added', id, at, true),
-    ...(user.isAgent ? [] : [
-      stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at)
-        SELECT id, candidate_id, ?2, ?3, ?4, ?4 FROM matches WHERE id = ?1 ON CONFLICT(match_id) DO NOTHING`, id, queue.state, queue.note, at),
-      ...(duplicate ? [trackActivity(db, 'staff', user, 'Apply Desk dropped a role: duplicate', id, at, { candidateId, afterWrite: true })] : []),
-    ]),
+    ...(user.isAgent ? [] : [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at)
+      SELECT id, candidate_id, ?2, ?3, ?4, ?4 FROM matches WHERE id = ?1 ON CONFLICT(match_id) DO NOTHING`, id, queue.state, queue.note, at)]),
   ]);
   if (!inserted.results?.length) fail(409, 'This job advert is already on this candidate’s shortlist. Find the existing match below.');
   return json({ match: await getMatch(db, id), ...(user.isAgent ? {} : { queue }) }, 201);
@@ -325,8 +324,7 @@ async function recordApplication(request, db, user, link = null) {
         ${link ? 'AND ' + link.guard[0] : ''}
       ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, coverLetter, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
     auditStaff(db, user, 'Application recorded', id, timestamp, true),
-    ...(link ? link.after(timestamp, id) : [agentQueueFollows(db, matchId, 'applied', null, timestamp)]),
-    applydeskTaskDone(db, matchId, timestamp),
+    ...(link ? [...link.after(timestamp, id), applydeskTaskDone(db, matchId, timestamp)] : agentQueueFollows(db, matchId, 'applied', null, timestamp)),
   ]);
   if (inserted.results?.length) return json({ application: await getApplication(db, id) }, 201);
 

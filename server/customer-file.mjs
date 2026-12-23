@@ -214,15 +214,8 @@ async function staffCustomerFile(env, user, id) {
     activity: { total: Object.values(counts).reduce((sum, n) => sum + n, 0), byKind: counts, account: accountEvents?.n || 0 },
   };
 
-  // Who opened which customer's file is on record too, once an hour per teammate and customer.
-  try {
-    await run(stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, NULL WHERE NOT EXISTS (SELECT 1 FROM staff_activity WHERE candidate_id = ? AND actor_id = ? AND action = ? AND occurred_at > ?)`,
-      trackingId(at), user.isAgent ? 'agent' : 'staff', user.id, user.email, FILE_OPENED, id, at, id,
-      id, user.id, FILE_OPENED, new Date(Date.parse(at) - 3600000).toISOString()));
-  } catch (error) {
-    console.error('Activity log write failed:', error?.name || 'Error');
-  }
+  // Who opened which customer's file is on record too, once an hour per teammate and customer (trackLook, customer-view.mjs).
+  await trackLook(db, user, id, FILE_OPENED);
   return json({ file });
 }
 

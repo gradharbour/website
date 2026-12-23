@@ -145,13 +145,20 @@ async function serviceDraft(request,env,user) {
   if (request.method!=='PUT') fail(405,'Use PUT to save a draft.');
   if (await stmt(db,'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id=?',user.id).first()) fail(409,'This account has requested deletion.');
   const input=await readJson(request,30000);
+  const {one}=readTogether(db);
+  const [draft,permission]=await Promise.all(['onboarding_drafts','application_permissions'].map(table=>
+    one(`SELECT profile_json,updated_at FROM ${table} WHERE candidate_id=?`,user.id)));
+  const savedLinkedin=await linkedinInForm(db,user.id,input,draft,permission);
   const profile=serviceProfile(input,true);
   const at=now();
   const [,saved]=await batch(db,[ensureCandidate(db,user),
     stmt(db,"INSERT INTO onboarding_drafts VALUES (?,?,?,?) ON CONFLICT(candidate_id) DO UPDATE SET cv_id=excluded.cv_id,profile_json=excluded.profile_json,updated_at=excluded.updated_at WHERE onboarding_drafts.updated_at=? RETURNING updated_at",
-      user.id,cv?.id||'',JSON.stringify(profile),at,input.previous||'')]);
+      user.id,cv?.id||'',JSON.stringify(profile),at,input.previous||''),
+    // The link typed here is the customer's link everywhere, as when the team fills the form in (customer-setup.mjs; QA 23 Dec 2026, B13).
+    ...linkedinFromForm(db,user,user.id,'customer',profile,savedLinkedin,'onboarding_drafts',at)]);
   if (!saved.results.length) fail(409,'This draft changed in another tab. Reload and try again.');
-  return json({updatedAt:at});
+  // linkedin: the link the form has now. It is not the one sent when a newer one was saved while the form was open (linkedinInForm).
+  return json({updatedAt:at,linkedin:profile.linkedin});
 }
 
 async function serviceLinkedInCopy(env,user) {
@@ -208,6 +215,8 @@ async function serviceAccount(request, env, user) {
   // "Start again" turns it on. The first save turns it on.
   const details = data.mode === 'active' && !resume;
   if (details && ['paused', 'withdrawn'].includes(previous?.mode)) data.mode = previous.mode;
+  const savedLinkedin = details ? await linkedinInForm(db, user.id, data,
+    await stmt(db, 'SELECT profile_json FROM onboarding_drafts WHERE candidate_id = ?', user.id).first(), previous) : '';
   const profile = details ? serviceProfile(data) : JSON.parse(previous?.profile_json || '{}');
   const at = now();
   // The customer's email when the service goes on, is paused or is stopped (service-access.mjs). A first save while
@@ -234,12 +243,13 @@ async function serviceAccount(request, env, user) {
     stmt(db, `DELETE FROM service_mail WHERE id <> ? AND EXISTS (${untold} AND u.id = service_mail.id) AND ${saved('?')}`,
       modeNotice, user.id, at, user.id, at, data.mode)] : []),
     // The right-to-work answer given here shows in My services too (customer-services.mjs).
-    ...(details ? [profileToPermissionWrite(db, user.id, profile)].filter(Boolean) : []),
+    ...(details ? [profileToPermissionWrite(db, user.id, profile),
+      ...linkedinFromForm(db, user, user.id, 'customer', profile, savedLinkedin, 'application_permissions', at)].filter(Boolean) : []),
   ]);
   if (!_updated.results?.length) fail(409, 'Reload the page and try again.');
   if (!off) await accessSendNow(env, new URL(request.url).origin, modeNotice);
-  if (details || data.mode==='active') await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=? AND updated_at<=?',user.id,at));
-  return json({ mode: data.mode, revision: _updated.results[0].revision });
+  if (details) await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=? AND updated_at<=?',user.id,at)); // a resume sends no form, so the saved progress stays
+  return json({ mode: data.mode, revision: _updated.results[0].revision, ...(details ? { linkedin: profile.linkedin } : {}) });
 }
 
 function serviceReason(job, p) {

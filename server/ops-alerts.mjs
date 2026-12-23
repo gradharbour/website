@@ -118,10 +118,11 @@ async function opsProblems(env, at) {
     // Customer emails a sender refused (customer-links.mjs and the Apply Desk customer emails), by their activity rows.
     stmt(db, `SELECT COUNT(*) AS n FROM staff_activity WHERE actor_kind = 'system' AND occurred_at >= ?
       AND (action LIKE 'Email not sent:%' OR action = 'Apply Desk: customer email not sent')`, opsHoursAgo(at, 24)).first(),
+    // Customer emails that should have gone by now, by the sender's own rules (serviceMailDue): nothing goes to an account that is being
+    // deleted, except the team's answer to a message that person wrote.
     stmt(db, `SELECT COUNT(*) AS n, MIN(next_at) AS oldest FROM service_mail WHERE kind IN (${CUSTOMER_MAIL_KINDS}) AND sent_at IS NULL
       AND attempts < ${SERVICE_MAIL_TRIES} AND next_at <= ?1 AND (bridge_error IS NULL OR substr(bridge_error, 1, ${SERVICE_MAIL_ENDED.length}) <> ?2)
-      AND ${weeklyOnce('service_mail', '?3', '?4')}
-      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = service_mail.candidate_id)`,
+      AND ${weeklyOnce('service_mail', '?3', '?4')} AND ${serviceMailKept('service_mail')}`,
     opsHoursAgo(at, OPS_MAIL_WAIT_HOURS), SERVICE_MAIL_ENDED, opsHoursAgo(at, 6 * 24), at).first(),
     stmt(db, "SELECT value FROM crm_settings WHERE key = 'bridge'").first(),
     stmt(db, 'SELECT value FROM automation_state WHERE key = ?', AUTOMATION_WAITING).first(),

@@ -186,9 +186,14 @@ const matchWaitingSql = (m) => `${m}.decision = 'pending' AND ${m}.closed_at IS 
 
 // The customer's name: their profile, or the name in the application form or its draft, which is where the team's own
 // set-up keeps it until the customer confirms (QA 23 Dec 2026, B12). p, ap and d are the three tables of CUSTOMER_NAME_JOINS.
+// Every list and email that names a customer uses it. A query without the candidates table (c) says where the customer's id is:
+// customerNameJoins('m.candidate_id'). A name read this way is never written into the customer's own profile.
 const CUSTOMER_NAME = "COALESCE(NULLIF(p.name, ''), NULLIF(json_extract(ap.profile_json, '$.name'), ''), NULLIF(json_extract(d.profile_json, '$.name'), ''))";
-const CUSTOMER_NAME_JOINS = `LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
-    LEFT JOIN application_permissions ap ON ap.candidate_id = c.id LEFT JOIN onboarding_drafts d ON d.candidate_id = c.id`;
+const CUSTOMER_NAME_JOINS = customerNameJoins('c.id');
+function customerNameJoins(id) {
+  return `LEFT JOIN candidate_profiles p ON p.candidate_id = ${id}
+    LEFT JOIN application_permissions ap ON ap.candidate_id = ${id} LEFT JOIN onboarding_drafts d ON d.candidate_id = ${id}`;
+}
 
 // The day an application was sent, for "Applications sent" on Today, the weekly goal and the customer's own numbers: not the
 // day somebody typed it in (QA 23 Dec 2026, A7). Founder reporting counts "Applications recorded", by the day of the record.
@@ -508,20 +513,23 @@ async function founderOverview(db) {
   // Each window starts at Irish midnight, as the Operations date filters do (in Irish summer time, 23:00 UTC the day before).
   const sinceDay = (days) => new Date(day - days * 86400000).toISOString().slice(0, 10);
   const since = (days) => dublinToUtc(sinceDay(days), 0, 0).toISOString();
-  const weekEnd = new Date(day + 8 * 86400000).toISOString();
+  // The bookings card draws today and the six days after it: the list ends at Irish midnight after the last one (QA 23 Dec 2026, A13).
+  const weekEnd = since(-7);
   // "This week" is customerWeek, from Monday 00:00 Irish time, as the Customers tab counts it (founderProgress).
   const week = customerWeek(today);
-  const [applied, outcomes, replies, customers, leads, calls, pipeline, bookings, weekly] = await Promise.all([
-    stmt(db, `SELECT COUNT(CASE WHEN day >= ?1 THEN 1 END) AS today, COUNT(CASE WHEN day >= ?2 THEN 1 END) AS week, COUNT(CASE WHEN day >= ?3 THEN 1 END) AS month
-      FROM (SELECT ${SENT_DAY} AS day FROM applications a UNION ALL SELECT delivery_day FROM delegated_work WHERE state = 'emailed')`,
+  const [applied, outcomes, customers, leads, calls, pipeline, bookings, weekly] = await Promise.all([
+    // replies: of the applications sent in the last 30 days, the ones that got a reply, so the rate next to it never passes 100%. A
+    // reply that comes now to an older application is not in it (QA 23 Dec 2026). It is the customer's own rule (progressFirstReach):
+    // a message in the engine's mailbox or one that Apply Desk read or the team recorded, but never a receipt; an interview or an
+    // offer counts too; and one application counts once.
+    stmt(db, `SELECT COUNT(CASE WHEN day >= ?1 THEN 1 END) AS today, COUNT(CASE WHEN day >= ?2 THEN 1 END) AS week, COUNT(CASE WHEN day >= ?3 THEN 1 END) AS month,
+        COUNT(CASE WHEN day >= ?3 AND (outcome OR EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = application AND u.category <> 'received')
+          OR EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id = role AND e.category NOT IN ('receipt', 'review'))) THEN 1 END) AS replies
+      FROM (SELECT a.id AS application, a.match_id AS role, ${SENT_DAY} AS day, COALESCE(a.first_interview_at, a.first_offer_at) IS NOT NULL AS outcome FROM applications a
+        UNION ALL SELECT NULL, id, delivery_day, 0 FROM delegated_work WHERE state = 'emailed')`,
     today, week.startDay, sinceDay(29)).first(),
     stmt(db, `SELECT COUNT(*) AS total, SUM(CASE WHEN first_interview_at >= ?1 THEN 1 ELSE 0 END) AS interviews,
         SUM(CASE WHEN first_offer_at >= ?1 THEN 1 ELSE 0 END) AS offers FROM applications`, since(29)).first(),
-    // Applications with a reply, from the engine's own mail and from the replies Apply Desk read or the team recorded. The
-    // same rule as the customer's page (customerProgress): a receipt is not a reply, and one role counts once (QA 23 Dec 2026, A5).
-    stmt(db, `SELECT COUNT(*) AS total FROM (SELECT a.match_id AS id FROM application_updates u JOIN applications a ON a.id = u.application_id
-        WHERE u.category <> 'received' AND u.received_at >= ?1
-      UNION SELECT work_id FROM job_mail_events WHERE category NOT IN ('receipt', 'review') AND received_at >= ?1)`, since(29)).first(),
     stmt(db, 'SELECT COUNT(DISTINCT candidate_id) AS total FROM matches WHERE created_at >= ?', activeSince(today)).first(),
     // New leads leave out spam, as the leads board does (staffLeads in funnel.mjs).
     stmt(db, `SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.created_at >= ?
@@ -540,7 +548,7 @@ async function founderOverview(db) {
         WHERE c.starts_at >= ? AND c.starts_at < ? ORDER BY c.starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd)),
     stmt(db, "SELECT MAX(sent_at) AS lastSent, SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending FROM service_mail WHERE kind LIKE 'week%'").first(),
   ]);
-  const month = applied?.month || 0;
+  const [month, replies] = [applied?.month || 0, applied?.replies || 0];
   return json({
     today,
     weekStart: week.startDay,
@@ -549,8 +557,8 @@ async function founderOverview(db) {
       applicationsToday: applied?.today || 0,
       applicationsWeek: applied?.week || 0,
       applicationsMonth: month,
-      replies: replies?.total || 0,
-      replyRate: month ? Math.round(((replies?.total || 0) / month) * 100) : null,
+      replies,
+      replyRate: month ? Math.round((replies / month) * 100) : null,
       interviews: outcomes?.interviews || 0,
       offers: outcomes?.offers || 0,
       newLeads: leads?.total || 0,

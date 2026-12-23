@@ -308,7 +308,7 @@ async function agentSyncPastApplication(db, agent, person, record, urlKey, cache
   const applied = (await all(stmt(db, 'SELECT a.id, m.url FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?',
     person.candidateId))).find((row) => agentUrlKey(row.url) === urlKey);
   if (applied) {
-    await run(agentQueueFollows(db, matchId, 'applied', null, now()));
+    await batch(db, agentQueueFollows(db, matchId, 'applied', null, now()));
     return { state: 'duplicate', id: applied.id };
   }
   const submittedOn = agentPastDate(record.submittedOn, 'submittedOn');
@@ -353,16 +353,18 @@ async function agentSyncPastApplication(db, agent, person, record, urlKey, cache
       first_offer_at = CASE WHEN ?1 = 'offer' THEN ?2 END WHERE id = ?3 AND status = 'submitted' AND ?1 <> 'submitted'`, status, statusAt, id),
   ]);
   if (!inserted.results?.length) fail(409, 'This application could not be imported. Check the job and its CV, then send it again.');
-  return { state: 'created', id, writes: [agentQueueFollows(db, matchId, 'applied', null, at)] };
+  return { state: 'created', id, writes: agentQueueFollows(db, matchId, 'applied', null, at) };
 }
 
 // An application or a close sent over the agent link moves the job's Apply Desk queue row too (audit 17 Dec 2026), so
 // the queue, the customer card and the customer file agree. A row already Applied, Reply or Closed stays as it is, and a
-// job with an application is never closed here.
+// job with an application is never closed here. Two statements for one batch: a role that leaves Needs a person here also
+// finishes the task that asked for help (QA 23 Dec 2026: it stayed open on the Tasks board).
 function agentQueueFollows(db, matchId, state, note, at) {
-  return stmt(db, `UPDATE applydesk_queue SET state = ?1, note = COALESCE(?2, note), taken_by = NULL, taken_at = NULL, state_at = ?3, updated_at = ?3
+  return [stmt(db, `UPDATE applydesk_queue SET state = ?1, note = COALESCE(?2, note), taken_by = NULL, taken_at = NULL, state_at = ?3, updated_at = ?3
     WHERE match_id = ?4 AND state NOT IN ('applied', 'reply', 'closed')
-      AND (?1 = 'applied') = EXISTS (SELECT 1 FROM applications WHERE match_id = ?4)`, state, note, at, matchId);
+      AND (?1 = 'applied') = EXISTS (SELECT 1 FROM applications WHERE match_id = ?4)`, state, note, at, matchId),
+  applydeskTaskDone(db, matchId, at)];
 }
 
 // The person applied on their own (appliedBy: 'customer'), outside GradHarbour (QA G14, the Accenture case): the record says
@@ -378,7 +380,7 @@ async function agentSyncSelfApplication(db, agent, person, record, urlKey, cache
   const applied = (await all(stmt(db, 'SELECT a.id, m.url FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?',
     person.candidateId))).find((row) => agentUrlKey(row.url) === urlKey);
   if (applied) {
-    await run(agentQueueFollows(db, matchId, 'applied', null, now()));
+    await batch(db, agentQueueFollows(db, matchId, 'applied', null, now()));
     return { state: 'duplicate', id: applied.id };
   }
   const submittedOn = agentPastDate(record.submittedOn, 'submittedOn');
@@ -411,7 +413,7 @@ async function agentSyncSelfApplication(db, agent, person, record, urlKey, cache
     auditStaff(db, agent, 'Application recorded: the customer applied on their own (sent ' + submittedOn + ')', id, at, true),
   ]);
   if (!inserted.results?.length) fail(409, 'This application could not be recorded. Check the job, then send it again.');
-  return { state: 'created', id, writes: [agentQueueFollows(db, matchId, 'applied', 'Applied by the customer on their own.', at)] };
+  return { state: 'created', id, writes: agentQueueFollows(db, matchId, 'applied', 'Applied by the customer on their own.', at) };
 }
 
 async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
@@ -426,7 +428,7 @@ async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
     person.candidateId))).find((row) => agentUrlKey(row.url) === urlKey);
   if (applied) {
     // A row the older code left in Ready to apply is put right when the application is sent again.
-    return { state: 'duplicate', id: applied.id, writes: [agentQueueFollows(db, matchId, 'applied', null, now())] };
+    return { state: 'duplicate', id: applied.id, writes: agentQueueFollows(db, matchId, 'applied', null, now()) };
   }
   const sha256 = typeof record.cvSha256 === 'string' ? record.cvSha256.toLowerCase() : '';
   if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the SHA-256 of the CV used for this application as cvSha256.');
@@ -442,8 +444,8 @@ async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
   if (match.decision !== 'approved') fail(409, "The team has not approved this job and CV yet. If the person applied on their own, send the application with appliedBy: 'customer'.");
   const saved = await recordApplication(agentInternal({ matchId: match.id, cvVersionId: version.id, submittedOn: record.submittedOn,
     evidenceUrl: record.evidenceUrl, notes: record.notes, followUpOn: record.followUpOn, coverLetter: record.coverLetter }), db, agent);
-  const { application } = await saved.json();
-  return { state: 'created', id: application.id, writes: [agentQueueFollows(db, match.id, 'applied', null, now())] };
+  const { application } = await saved.json(); // recordApplication moved the queue row and finished its task
+  return { state: 'created', id: application.id };
 }
 
 // A job that closed before anyone applied. The person then sees it as closed, and nobody can approve, tailor or
@@ -457,7 +459,7 @@ async function agentSyncClose(db, agent, person, record, urlKey, cache) {
     stmt(db, `UPDATE matches SET closed_at = ?1, closed_reason = ?2 WHERE id = ?3 AND closed_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?3) RETURNING id`, at, reason || null, matchId),
     auditStaff(db, agent, 'Job closed', matchId, at, true),
-    agentQueueFollows(db, matchId, 'closed', reason || 'Job closed', at),
+    ...agentQueueFollows(db, matchId, 'closed', reason || 'Job closed', at),
   ]);
   if (closed.results?.length) return { state: 'updated', id: matchId };
   if ((await stmt(db, 'SELECT closed_at AS closedAt FROM matches WHERE id = ?', matchId).first())?.closedAt) return { state: 'duplicate', id: matchId };

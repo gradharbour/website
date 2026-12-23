@@ -47,7 +47,7 @@ async function supportReceipt(env, { from, name = '', proven, candidateId = null
           AND (support_message_id IS NOT NULL OR enquiry_id IS NOT NULL)) AS mine,
         (SELECT COUNT(*) FROM inbound_mail WHERE status = 'accepted' AND received_at >= ?2
           AND (support_message_id IS NOT NULL OR enquiry_id IS NOT NULL)) AS total,
-        (SELECT name FROM candidate_profiles WHERE candidate_id = ?3) AS profileName`, from.slice(0, 254), dayStart, candidateId).first();
+        (SELECT ${CUSTOMER_NAME} FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE c.id = ?3) AS customerName`, from.slice(0, 254), dayStart, candidateId).first();
     // The mail being answered is already counted: a second mail today from the same address gets no second receipt.
     if ((counts?.mine ?? 0) > 1 || (counts?.total ?? 0) > SUPPORT_RECEIPTS_PER_DAY) return 'capped';
     const ref = threadId || enquiryId;
@@ -58,7 +58,7 @@ async function supportReceipt(env, { from, name = '', proven, candidateId = null
       return job ? 'bridge' : 'no-sender';
     }
     try {
-      await serviceMailSend(env, { idempotencyKey: 'support-receipt-' + ref, to: from, subject: SUPPORT_RECEIPT_SUBJECT, body: supportReceiptCopy(counts?.profileName || name) });
+      await serviceMailSend(env, { idempotencyKey: 'support-receipt-' + ref, to: from, subject: SUPPORT_RECEIPT_SUBJECT, body: supportReceiptCopy(counts?.customerName || name) });
     } catch (error) {
       const reason = String(error?.code || error?.name || 'Error').slice(0, 60);
       console.error('Support mail receipt not sent:', reason);
@@ -154,9 +154,9 @@ async function supportDraftsTick(env, at = now(), { limit = 1, meter = { used: 0
   if (!await supportAiOn(db)) return { made: 0, asked: 0 };
   const dayStart = at.slice(0, 10) + 'T00:00:00.000Z';
   const rows = await all(stmt(db, `SELECT i.id, i.from_address AS email, i.subject, i.body, i.candidate_id AS candidateId,
-      COALESCE(p.name, e.customer_name) AS name,
+      COALESCE(${CUSTOMER_NAME}, e.customer_name) AS name,
       (SELECT COUNT(*) FROM automation_state a WHERE a.key LIKE 'support-ai:%' AND a.updated_at >= ?2) AS today
-    FROM inbound_mail i LEFT JOIN candidate_profiles p ON p.candidate_id = i.candidate_id
+    FROM inbound_mail i ${customerNameJoins('i.candidate_id')}
       LEFT JOIN public_enquiries e ON e.id = i.enquiry_id LEFT JOIN support_messages s ON s.id = i.support_message_id
     WHERE i.status = 'accepted' AND i.received_at >= ?1 AND i.body IS NOT NULL
       AND ((i.support_message_id IS NOT NULL AND s.id IS NOT NULL AND s.reply IS NULL) OR (i.enquiry_id IS NOT NULL AND e.id IS NOT NULL AND e.spam_status <> 'spam' AND e.workflow_status = 'new'))

@@ -36,6 +36,10 @@ const MAIL_DRAFT_LABELS = { 'application-sent': 'Application sent', 'employer-up
 const MAIL_FUNNEL_FIT = ['fit-nurture-2-week', 'fit-nurture-3-timeline', 'fit-nurture-4-last'];
 const MAIL_FUNNEL_CALL = ['post-call-1-recap', 'post-call-2-questions', 'post-call-3-close'];
 const MAIL_OFFICIAL_INFO = 'https://www.irishimmigration.ie/';
+const mailFirstTip = (blocker) => 'fit-nurture-1-' + blocker.replace(/_/g, '-');
+// An email that names Ireland or an Irish office is not for a person who answered "I live outside Ireland" (FUNNEL_OUTSIDE, funnel.mjs).
+// Read from the template's own words, so an email that is reworded later follows the rule too (QA 23 Dec 2026, I10).
+const mailNamesIreland = (template) => /\b(Ireland|Irish)\b/.test(FUNNEL_EMAILS.find((item) => item.id === template).bodyText);
 
 // Contacts marks the person of an address Do not contact, on the record itself or on the one it was merged into.
 const mailNoContact = (email) => `EXISTS (SELECT 1 FROM crm_people q LEFT JOIN crm_people k ON k.id = q.merged_into
@@ -110,10 +114,10 @@ async function mailCustomerDrafts(env, at, limit) {
   const db = env.DB;
   const origin = automationOrigin(env);
   const since = mailHoursAgo(at, MAIL_DRAFT_DAYS * 24);
-  const person = `JOIN candidates c ON c.id = %s LEFT JOIN candidate_profiles p ON p.candidate_id = c.id`;
+  const person = `JOIN candidates c ON c.id = %s ${CUSTOMER_NAME_JOINS}`;
   const live = `AND NOT EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id)`;
   const queries = [];
-  for (const row of await all(stmt(db, `SELECT a.id, c.id AS candidate_id, c.email, p.name, m.company, m.role FROM applications a
+  for (const row of await all(stmt(db, `SELECT a.id, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name, m.company, m.role FROM applications a
       JOIN matches m ON m.id = a.match_id ${person.replace('%s', 'm.candidate_id')}
     WHERE a.created_at >= ? AND a.status <> 'withdrawn' ${live} AND NOT ${mailSelfApplied('a.match_id')}
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'app-sent:' || a.id)
@@ -124,7 +128,7 @@ async function mailCustomerDrafts(env, at, limit) {
         + 'Many employers take a few weeks to answer. We will tell you when ' + row.company + ' replies, and you can follow the role in your dashboard: '
         + origin + '/dashboard' + customerSignOff() }));
   }
-  for (const row of await all(stmt(db, `SELECT u.id, u.category, c.id AS candidate_id, c.email, p.name, m.company, m.role FROM application_updates u
+  for (const row of await all(stmt(db, `SELECT u.id, u.category, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name, m.company, m.role FROM application_updates u
       JOIN applications a ON a.id = u.application_id JOIN matches m ON m.id = a.match_id ${person.replace('%s', 'u.candidate_id')}
     WHERE u.created_at >= ? AND u.category IN ('interview', 'offer', 'rejection', 'assessment') ${live}
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'update:' || u.id) ORDER BY u.created_at LIMIT ?`, since, limit))) {
@@ -135,7 +139,7 @@ async function mailCustomerDrafts(env, at, limit) {
         + '\n\nView your dashboard: ' + origin + '/dashboard' + customerSignOff() }));
   }
   const today = todayInDublin();
-  for (const row of await all(stmt(db, `SELECT x.id, x.service, x.expires_on, c.id AS candidate_id, c.email, p.name FROM customer_services x
+  for (const row of await all(stmt(db, `SELECT x.id, x.service, x.expires_on, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name FROM customer_services x
       ${person.replace('%s', 'x.candidate_id')}
     WHERE x.removed_at IS NULL AND x.expires_on > ? AND x.expires_on <= ? ${live}
       AND NOT EXISTS (SELECT 1 FROM customer_services o WHERE o.candidate_id = x.candidate_id AND o.service = x.service AND o.removed_at IS NULL AND o.expires_on > x.expires_on)
@@ -183,15 +187,18 @@ async function mailFunnelDrafts(env, at, limit) {
   const fitWindow = (hours) => [mailHoursAgo(at, hours + MAIL_DRAFT_DAYS * 24), mailHoursAgo(at, hours)];
   for (const template of ['fit-nurture-1', ...MAIL_FUNNEL_FIT]) {
     const hours = template === 'fit-nurture-1' ? 24 : FUNNEL_EMAILS.find((item) => item.id === template).delayHours;
+    // The blockers for which this tip names Ireland: not for people who live outside it.
+    const irish = [...FUNNEL_BLOCKERS.keys()].filter((blocker) => mailNamesIreland(template === 'fit-nurture-1' ? mailFirstTip(blocker) : template));
     for (const row of await all(stmt(db, `SELECT l.id AS lead_id, l.name, l.email, l.blocker FROM funnel_leads l
       WHERE l.source = 'fit-check' AND l.marketing_opt_in = 1 AND l.status IN ('new', 'contacted') AND l.country = 'IE'
         AND l.created_at >= ? AND l.created_at <= ? AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || l.id)
+        AND (l.visa_type <> ? OR l.blocker NOT IN (SELECT value FROM json_each(?)))
         AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam') AND NOT ${mailNoContact('l.email')}
         AND NOT EXISTS (SELECT 1 FROM funnel_leads o WHERE lower(o.email) = lower(l.email) AND o.id <> l.id AND o.source = 'fit-check'
           AND o.marketing_opt_in = 1 AND o.status IN ('new', 'contacted') AND (o.created_at < l.created_at OR (o.created_at = l.created_at AND o.id < l.id)))
       ORDER BY l.created_at LIMIT ?`,
-    ...fitWindow(hours), template + ':', limit))) {
-      await add(template === 'fit-nurture-1' ? 'fit-nurture-1-' + row.blocker.replace(/_/g, '-') : template, template + ':' + row.lead_id, row);
+    ...fitWindow(hours), template + ':', FUNNEL_OUTSIDE, JSON.stringify(irish), limit))) {
+      await add(template === 'fit-nurture-1' ? mailFirstTip(row.blocker) : template, template + ':' + row.lead_id, row);
     }
   }
   // After an intro call that took place, while the person is not yet a customer.
@@ -200,8 +207,8 @@ async function mailFunnelDrafts(env, at, limit) {
     for (const row of await all(stmt(db, `SELECT c.id, c.lead_id, c.name, c.email, l.recommended_service FROM intro_calls c JOIN funnel_leads l ON l.id = c.lead_id
       WHERE c.status = 'done' AND c.kind = 'intro' AND l.marketing_opt_in = 1 AND l.status <> 'converted' AND l.country = 'IE'
         AND c.starts_at >= ? AND c.starts_at <= ? AND NOT EXISTS (SELECT 1 FROM candidates x WHERE lower(x.email) = lower(c.email)) AND NOT ${mailNoContact('c.email')}
-        AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || c.id) ORDER BY c.starts_at LIMIT ?`,
-    ...fitWindow(hours), template + ':', limit))) {
+        AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || c.id) AND (l.visa_type <> ? OR ? = 0) ORDER BY c.starts_at LIMIT ?`,
+    ...fitWindow(hours), template + ':', FUNNEL_OUTSIDE, Number(mailNamesIreland(template)), limit))) {
       await add(template, template + ':' + row.id, row, { serviceName: FUNNEL_SERVICES.get(row.recommended_service) || 'Application Support' });
     }
   }

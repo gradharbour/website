@@ -148,7 +148,7 @@ assert.deepEqual(card('fit-check'), { type: 'fit-check', title: 'Fit check', fie
   ['Biggest blocker', 'I apply and hear nothing back'], ['Suggested service', services[fitResult.recommendedService]],
   ['Marketing emails', 'Yes'], ['Campaign', 'linkedin / social / spring']] });
 assert.deepEqual(card('cv-check'), { type: 'cv-check', title: 'CV check', list: cvLead.fixes, fields: [
-  ['CV score', '64 of 100'], ['Name', cvLead.name], ['Email', cvLead.email], ['Country', 'Ireland'], ['Marketing emails', 'No']] });
+  ['CV score', '64 of 100'], ['Name', cvLead.name], ['Email', cvLead.email], ['Marketing emails', 'No']] }, 'nobody is asked for a country');
 assert.deepEqual(card('intro-call'), { type: 'intro-call', title: 'Intro call', fields: [
   ['When', callLabel(intro.startsAt)], ['Length', '30 minutes'], ['Status', 'Booked'], ['Name', fit.name], ['Email', fit.email],
   ['Fit check', 'Score ' + fitResult.score + ' of 100 · Data Analyst'], ['Note', intro.note]] });
@@ -173,6 +173,21 @@ assert.deepEqual(leads.find((item) => item.source === 'cv-check').fixes, cvLead.
 assert(leads.every((item) => !('message' in item)));
 const fitLead = leads.find((item) => item.source === 'fit-check');
 assert.deepEqual([fitLead.phone, fitLead.permissionEnd, fitLead.graduationDate, fitLead.utmCampaign, fitLead.marketingOptIn], [fit.phone, fit.permissionEnd, fit.graduationDate, 'spring', 1]);
+
+// A person who answered "I live outside Ireland" is not shown as living in Ireland, on the message and in the export; the CV check has no
+// country, because nobody is asked (QA 23 Dec 2026, I10).
+{
+  const abroad = { ...fit, name: 'Ana Abroad', email: 'ana.abroad@example.com', visaType: 'I live outside Ireland', permissionEnd: '' };
+  await call('/api/fit-check', { method: 'POST', data: abroad }, 201);
+  const { enquiries } = await call('/api/staff/contact?status=all', { headers: owner });
+  const shown = Object.fromEntries(enquiries.map(({ details }) => Object.fromEntries(details.fields)).filter((fields) => fields.Score).map((fields) => [fields.Name, fields.Country]));
+  assert.deepEqual(shown, { [fit.name]: 'Ireland', 'Ana Abroad': 'Outside Ireland' });
+  const { sheets } = await call('/api/staff/crm/export', { headers: owner });
+  const labels = (name) => sheets.find((sheet) => sheet.name === name).columns.map((column) => column.label);
+  const fitRows = sheets.find((sheet) => sheet.name === 'Fit checks').rows;
+  assert.deepEqual(Object.fromEntries(fitRows.map((row) => [row[labels('Fit checks').indexOf('Name')], row[labels('Fit checks').indexOf('Country')]])), shown);
+  assert.equal(labels('CV checks').includes('Country'), false);
+}
 
 const { bookings } = await call('/api/staff/overview', { headers: owner });
 const introBooking = bookings.find((item) => item.kind === 'intro');

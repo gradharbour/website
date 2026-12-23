@@ -120,10 +120,11 @@ Notes on the diagram:
 | `scripts/` | `run-checks.sh` (runs the same checks as CI) and two small queue tests. `_live-test.mjs` is a live-site test helper. |
 | `.github/` | `workflows/checks.yml` (CI), `CODEOWNERS` (both founders), `dependabot.yml`. |
 | `operations/` | Pilot-era files: `ireland-pilot.gs`, `ireland-pilot-cloudflare.gs`, `pilot-scheduler.mjs`, `pilot-schema.sql`, `cloudflare-test-wrapper.mjs`, `cloudflare-static/`. Legacy pilot tooling; its production relevance is unclear. |
-| `tools/` | `make-public-assets.py`. |
 | Root files | `AGENTS.md`, `CLAUDE.md` (one line: `@AGENTS.md`), `README.md`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `ROADMAP.md`, `QA_TEST_PLAN.md`, `wrangler.jsonc`, `.nvmrc` (Node 24). `.dev.vars` is local and git-ignored. |
 
 Note: older notes mention `server/index.mjs`. It does not exist. The entry point is `server/worker.mjs`.
+
+Note: the public pictures in `dist/` are finished files. No script makes them: `tools/make-public-assets.py` was removed on 23 December 2026, because it still drew the old teal logo, the old dashboard and a share image that said "You approve every application". A new logo replaces `logo.png`, `logo-76.png`, `favicon.svg`, `favicon-32.png`, `favicon-192.png`, `favicon-512.png`, `apple-touch-icon.png` and `og-image.png` together (`server/check-public-look.mjs` looks at their colour). The words on `og-image.png` are part of the picture, so read it again whenever the wording of the site changes.
 
 ### 3.1 `server/` by area
 
