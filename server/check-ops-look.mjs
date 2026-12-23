@@ -177,6 +177,32 @@ try {
       await staff.close();
       views++;
     }
+    // Settings on a phone and on a wide window, each row open once: a reply template with a long name stays in its card and its fields stand
+    // apart, a support day has its two times beside it, and the names of the sheets fit their list (QA 23 Dec 2026). Sizes only, so once.
+    if (theme === 'light') for (const width of [390, 1280]) {
+      const staff = await open('owner', '/staff#settings', { theme, width }, `Boolean(document.querySelector('#setting-support') && document.querySelector('#setting-export'))`);
+      const fits = await staff.run(`(() => {
+        const bad = [], box = (node) => node.getBoundingClientRect(), only = (id) => { for (const row of document.querySelectorAll('.set-list details.set-row')) row.open = row.id === id; };
+        only('setting-templates');
+        const card = document.querySelector('.crm-template'), name = card.querySelector('input');
+        card.open = true; name.value = 'Donaudampfschifffahrtselektrizitaetenhauptbetriebswerkbaute'; name.dispatchEvent(new Event('input'));
+        for (const node of card.querySelectorAll('*')) if (box(node).width && box(node).right > box(card).right) bad.push('template: ' + node.tagName + ' stands ' + Math.round(box(node).right - box(card).right) + 'px outside its card');
+        const parts = [...card.children].filter((node) => box(node).height).map(box);
+        for (let i = 1; i < parts.length; i++) if (parts[i].top - parts[i - 1].bottom < 8) bad.push('template: field ' + i + ' sticks to the one above it');
+        only('setting-support');
+        for (const day of document.querySelectorAll('.set-day')) { const middles = [...day.children].map((node) => (box(node).top + box(node).bottom) / 2); if (Math.max(...middles) - Math.min(...middles) > 3) bad.push('support: ' + day.textContent.trim() + ' takes two lines'); }
+        only('setting-export');
+        const pick = document.getElementById('export-sheet'), style = getComputedStyle(pick), pen = document.createElement('canvas').getContext('2d');
+        pen.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+        const room = pick.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 16; // 16: the arrow
+        for (const one of pick.options) if (pen.measureText(one.text).width > room) bad.push('export: "' + one.text + '" is cut off');
+        if (document.documentElement.scrollWidth > innerWidth) bad.push('the page scrolls sideways');
+        return { days: document.querySelectorAll('.set-day').length, bad };
+      })()`);
+      assert.deepEqual(fits, { days: 7, bad: [] }, `Settings at ${width}px`);
+      await staff.close();
+      views++;
+    }
   }
   socket.close();
   console.log(`ops look: one segmented control, stat tiles on one line, empty chart message; ${views} views in Chrome`);

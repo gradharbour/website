@@ -50,7 +50,7 @@ body.staff-page .set-row > summary:focus-visible { outline: 2px solid var(--focu
 body.staff-page .customer-content .set-row > summary > h3 { flex: 0 0 220px; margin: 0; font-size: 15px; }
 body.staff-page .set-row > summary > h2 { flex: none; margin: 0; }
 body.staff-page .set-row > summary > .crm-summary { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; color: var(--muted); font-size: 14px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
-body.staff-page .set-row[open] > summary > .crm-summary { overflow: visible; white-space: normal; }
+body.staff-page .set-row[open] > summary > .crm-summary { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
 body.staff-page .set-row > summary > .set-edited:not([hidden]) { order: 1; flex: none; }
 body.staff-page .set-row > summary::after { content: ""; order: 2; flex: none; width: 7px; height: 7px; margin-inline: 4px; border: solid var(--muted); border-width: 0 1.6px 1.6px 0; transform: translateY(-2px) rotate(45deg); transition: transform .18s ease; }
 body.staff-page .set-row[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
@@ -62,9 +62,15 @@ body.staff-page .portal-panel > .set-row > .set-body { padding-bottom: 8px; }
 body.staff-page .set-body > p:first-child { margin-top: 0; color: var(--muted); font-size: 14px; }
 body.staff-page .set-body > p + .portal-list { margin-top: 10px; }
 body.staff-page .set-body label > .crm-meta { font-weight: 400; } /* a hint is not as heavy as the label it stands in */
-/* Reply templates: a long name wraps in its own line. It made the whole form wider than a phone. */
+/* What a press answers comes into view with some air under it. */
+body.staff-page :is(.portal-feedback, .kb-history) { scroll-margin-block-end: 16px; }
+/* Reply templates: a long name wraps in its own line. It made the whole form wider than a phone. An open one is no grid: that column was as
+   wide as the name, and its gap did not reach the fields. */
 body.staff-page .crm-template-list { grid-template-columns: minmax(0, 1fr); }
 body.staff-page .crm-template > summary { overflow-wrap: anywhere; }
+body.staff-page .crm-template[open] { display: block; }
+body.staff-page .crm-template[open] > :not(summary) { margin-top: 12px; }
+@media (max-width: 720px) { body.staff-page .crm-toolbar > label:has(> #export-sheet) { grid-column: 1 / -1; } } /* "Service deliverables" was cut off */
 /* Support hours: a day and its two times on one line, also on a phone. */
 body.staff-page .set-day { display: grid; grid-template-columns: 76px minmax(0, 132px) auto minmax(0, 132px); justify-content: start; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
 body.staff-page .set-day > .crm-check { color: var(--ink); font-size: 15px; }
@@ -147,6 +153,7 @@ body.staff-page .wf-node.wf-extra[data-tone="off"] { opacity: .75; }
 body.staff-page .wf-arrow.is-extra path { fill: var(--d-accent); }
 body.staff-page .wf-now-flag text { font: 650 12px/1 var(--font); letter-spacing: 0; }
 body.staff-page .wf-note .wf-tool { margin-inline-start: 6px; }
+body.staff-page .wf-note:focus-visible { outline-offset: -3px; } /* inside: the map cuts off what stands over its edge */
 body.staff-page .wf-journey-detail { margin-bottom: 0; }
 body.staff-page .wf-journey-held { margin: 10px 0 0; font-size: 14.5px; }
 body.staff-page .wf-check input { flex: none; min-width: 16px; }
@@ -213,6 +220,7 @@ body.staff-page .aq-role { display: flex; flex-wrap: wrap; align-items: end; ali
 body.staff-page :is(.aq-blocked, .aq-note) { font-size: 14px; }
 body.staff-page .aq-blocked { font-weight: 600; }
 body.staff-page .aq-note { color: var(--muted); }
+body.staff-page .aq-list-wrap > .aq-list ~ .cd-ws-sub { margin-top: 10px; }
 body.staff-page .aq-name { font-weight: 650; text-align: start; text-decoration: none; }
 body.staff-page .aq-dash { color: var(--g-accent-text); font-size: 13.5px; font-weight: 600; text-decoration: none; }
 body.staff-page :is(.aq-name, .aq-dash):hover { text-decoration: underline; }
