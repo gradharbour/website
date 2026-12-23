@@ -138,6 +138,8 @@ body.customer-page .d-sheet { background: var(--g-card, var(--gh-paper)) !import
 body.customer-page .d-sheet :is(form, table), body.staff-page .portal-panel table { background: none; }
 body.customer-page :is(.c-top, .s-side, .c-rail) { border-color: var(--gh-line); }
 body.customer-page :is(.s-side, .c-rail) { background: var(--gh-paper); }
+/* The numbers in the menu are white on the blue of a filled button. In dark they were dark on a bright blue, 4.3 to 1 (QA 23 Dec 2026). */
+body.staff-page .s-count { background: var(--g-accent); color: var(--g-on-accent); }
 body.customer-page :is(.c-rail, .s-tabs, .c-tabs) a:is(.is-active, [aria-current]) {
   background-color: color-mix(in srgb, var(--gh-action) 12%, var(--gh-paper));
   color: var(--gh-link);
@@ -245,6 +247,9 @@ body.staff-page .crm-inline > label { display: grid; gap: 6px; font-weight: 650;
 body.staff-page :is(#service-operations-issues, #service-integration-controls, #funnel-calls) > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 body.staff-page :is(#service-operations-issues, #service-integration-controls, #service-capabilities, #service-interviews, #funnel-calls, #funnel-followups) > li { font-size: 14.5px; }
 body.staff-page :is(#service-operations-issues, #service-integration-controls) > li > span:first-child { flex: 1 1 280px; min-width: 0; }
+@media (min-width: 700px) { body.staff-page #funnel-calls > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; } }
+/* A wide screen puts two panels beside each other. The leads board takes the whole width, so the channels stand beside the calls above it. */
+body.staff-page #growth.is-active { grid-auto-flow: row dense; }
 /* What a panel answers has the same blue everywhere, also when it stands straight under the title of the panel. */
 body.staff-page .portal-panel > .portal-feedback:not([data-error]) { color: var(--blue-dark); }
 /* What cannot be undone is red. The look of all buttons (glass.css) had painted these blue as well (QA 23 Dec 2026). */
@@ -259,10 +264,16 @@ body.staff-page .s-access-form > label { flex: 0 1 auto; }
 body.staff-page .s-access-form > label:first-child { flex: 1 1 300px; }
 body.staff-page .s-agent-key input { min-height: 40px; padding: 0 12px; }
 body.staff-page #staff-activity { max-height: none; margin-top: 8px; overflow: visible; border-block: 0; }
+body.staff-page .s-log p > span { white-space: nowrap; }
 body.staff-page #more-activity { justify-self: start; }
 body.staff-page .portal-panel > .s-fold > summary { font-size: 14.5px; }
 body.staff-page .portal-panel > .s-fold > p { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
-@media (max-width: 699px) { body.staff-page .s-agent-key input { min-height: 44px; } }
+@media (max-width: 699px) {
+  body.staff-page .s-agent-key input { min-height: 44px; }
+  body.staff-page .s-access-form > label { flex-basis: 100%; }
+  body.staff-page .s-activity-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  body.staff-page .s-activity-form > label:first-child { grid-column: 1 / -1; }
+}
 @media (min-width: 700px) {
   body.staff-page .s-member { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
   body.staff-page .portal-list > .s-member > * { grid-column: 1; margin-block: 0; }
@@ -271,6 +282,7 @@ body.staff-page .portal-panel > .s-fold > p { margin: 0 0 6px; color: var(--mute
 
 /* Workflow (staff-workflow.js, staff-canvas.js; the map's other styles are in staff-crm.css). The stage has the shape of the map, so there is
    no empty band above and below it, and the texts are as large as a card allows (QA 23 Dec 2026). */
+body.staff-page #workflow.is-active { grid-template-columns: minmax(0, 1fr); } /* in half a screen the words on the map were 7 px high */
 body.staff-page .wf-stage { height: auto; min-height: 440px; max-height: 620px; aspect-ratio: 2.05; }
 body.staff-page .wf-canvas.is-full { background: var(--g-card); }
 body.staff-page .wf-canvas.is-full .wf-stage { max-height: none; aspect-ratio: auto; }

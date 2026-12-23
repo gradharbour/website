@@ -312,7 +312,7 @@ async function loadAudit(append = false) {
     const about = event.candidateEmail || subject;
     const line = node('p');
     const who = [ACTIVITY_KIND[event.kind] || event.kind, event.details?.role ? ROLE_LABEL[event.details.role] || event.details.role : ''];
-    line.append(node('code', event.trackingId), ' · ' + [...who, event.actorEmail, activityTime.format(new Date(event.occurredAt))].filter(Boolean).join(' · '));
+    line.append(node('code', event.trackingId), ' · ' + [...who, event.actorEmail].filter(Boolean).join(' · ') + ' · ', node('span', activityTime.format(new Date(event.occurredAt))));
     row.append(node('h3', event.action + (about && about !== event.actorEmail ? ' · ' + about : '')), line);
     return row;
   });
