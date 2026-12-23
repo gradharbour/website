@@ -23,10 +23,19 @@ const STATUS_TEXT={done:'Done',missing:'Missing','out-of-date':'Out of date'};
 // The LinkedIn link this form showed last. Every save sends it along (linkedinWas), so the server can tell a link the customer
 // changed here from a newer one saved elsewhere while the form was open (customer-setup.mjs).
 let shownLinkedin='';
-function syncLinkedin(saved,fill) {
+let savedLinkedin=''; // the link in the saved form at the last load
+function syncLinkedin(saved,answers,fill) {
   const box=form.elements.linkedin;
-  if (!fill && saved && box.value===shownLinkedin) box.value=saved.linkedin||''; // nobody touched the box: it follows the saved link
-  if (fill || box.value===saved?.linkedin) shownLinkedin=box.value;
+  const link=saved?.linkedin||'';
+  if (fill) shownLinkedin=link||answers?.linkedin||''; // not the box itself: it may hold a link that was typed and never saved
+  else if (link!==savedLinkedin && saved && box.value===shownLinkedin) box.value=shownLinkedin=link; // changed elsewhere and not touched here: it follows
+  savedLinkedin=link;
+}
+// The LinkedIn card on this page shows the link too (customer-linkedin.js): it loads again when a save changed it.
+function linkedinSaved(link) {
+  const changed=link!==shownLinkedin;
+  shownLinkedin=link;
+  if (changed) document.dispatchEvent(new CustomEvent('gh:changed'));
 }
 
 function addLanguage(language='',level='B2') {
@@ -56,10 +65,14 @@ function syncVisaExpiry() {
 form.elements.visaType.addEventListener('change',syncVisaExpiry);
 byId('application-language-add').addEventListener('click',()=>addLanguage());
 
+let filled=false;
 async function loadService(fill = false) {
+  const draftBefore=draftAt;
   const [overview,mail,draftResponse,checklist] = await Promise.all([api('/api/application-service'),api('/api/application-service/mailbox'),api('/api/application-service/draft'),
-    fill ? api('/api/me/details-checklist').catch(()=>null) : null]);
-  draftAt=draftResponse.draft?.updatedAt||'';
+    fill || !filled ? api('/api/me/details-checklist').catch(()=>null) : null]);
+  // The first load that works fills the form. After one that failed, "Save progress" saved an empty form over the saved one (QA 23 Dec 2026).
+  if (!filled) fill=filled=true;
+  if (draftAt===draftBefore) draftAt=draftResponse.draft?.updatedAt||''; // else a save ended in the meantime and has the newer date
   byId('application-draft-discard').hidden=!draftAt;
   mailboxState.textContent=mail.mailbox?.connected ? 'Connected: '+mail.mailbox.address : mail.available ? 'No mailbox connected. Documents can be prepared while email submission waits.' : 'Google mailbox connectivity is waiting for setup.';
   byId('application-mailbox-connect').hidden=!mail.available || Boolean(mail.mailbox?.connected);
@@ -76,7 +89,7 @@ async function loadService(fill = false) {
     const value=checklist.answers[key];
     if (value!=null && value!=='' && form.elements[key] && !form.elements[key].value) form.elements[key].value=value;
   }
-  syncLinkedin(saved,fill);
+  syncLinkedin(saved,checklist?.answers,fill);
   if (fill) { languageRows.replaceChildren(); for (const entry of saved?.languages||checklist?.answers?.languages||[]) addLanguage(entry.language,entry.level); syncVisaExpiry(); }
   showNextAction(overview,mail);
   if (draftResponse.draft && fill) tell(feedback,'Saved draft restored. Confirm it when you are ready.');
@@ -265,7 +278,7 @@ byId('application-draft-save').addEventListener('click',async event=>{
     const data=Object.fromEntries(new FormData(form));
     const {updatedAt}=await api('/api/application-service/draft',{method:'PUT',data:{...data,linkedinWas:shownLinkedin,languages:readLanguages(),previous:draftAt,availabilityReplies:form.elements.availabilityReplies.checked}});
     draftAt=updatedAt;
-    shownLinkedin=data.linkedin;
+    linkedinSaved(data.linkedin);
     byId('application-draft-discard').hidden=false;
     tell(feedback,'Progress saved. Your application permission has not changed.');
   } catch(error) {tell(feedback,error.message,true);} finally {button.disabled=false;}
@@ -295,7 +308,7 @@ form.addEventListener('submit', event => {
     await api('/api/application-service',{method:'PUT',data:{...data,linkedinWas:shownLinkedin,languages:readLanguages(),revision,cvId:cv?.id,mode:'active',
       consent:'gradharbour-delegated-v1',confirmed:form.elements.confirmed.checked,
       tailor:form.elements.tailor.checked,apply:form.elements.apply.checked,availabilityReplies:form.elements.availabilityReplies.checked}});
-    shownLinkedin=data.linkedin;
+    linkedinSaved(data.linkedin);
     form.elements.confirmed.checked = form.elements.tailor.checked = form.elements.apply.checked = false;
     await Promise.all([loadService(),loadChecklist()]);
     tell(feedback,'Your confirmed profile and permission have been saved. Follow the next step shown above.');

@@ -6,6 +6,7 @@ const form = byId('linkedin-form');
 const state = byId('linkedin-state');
 const feedback = byId('linkedin-feedback');
 const servicesLine = byId('services-linkedin');
+let shown = ''; // the link this card was filled with
 
 function profileLink(url, text) {
   const link = node('a', text, 'd-link');
@@ -17,7 +18,7 @@ function profileLink(url, text) {
 
 function show(linkedin) {
   if (!form) return;
-  form.elements.url.value = linkedin.url || '';
+  form.elements.url.value = shown = linkedin.url || '';
   const who = linkedin.by === 'team' ? 'Added by the GradHarbour team' : linkedin.updatedAt ? 'Saved' : 'From your application form';
   if (linkedin.url) {
     state.replaceChildren(profileLink(linkedin.url, linkedin.url.replace(/^https:\/\/www\./, '')),
@@ -43,6 +44,7 @@ form?.addEventListener('submit', async (event) => {
   try {
     const { linkedin } = await api('/api/linkedin', { method: 'PUT', data: { url: form.elements.url.value.trim() } });
     show(linkedin);
+    document.dispatchEvent(new CustomEvent('gh:changed')); // the application form shows the link too
     tell(feedback, linkedin.url ? 'LinkedIn link saved. The team can see it now.' : 'LinkedIn link removed.');
   } catch (error) {
     tell(feedback, error.message, true);
@@ -51,3 +53,5 @@ form?.addEventListener('submit', async (event) => {
 });
 
 load();
+// The application form saves the link too (application-service.js; QA 23 Dec 2026). A link that is being typed here stays.
+document.addEventListener('gh:changed', () => { if (form?.elements.url.value === shown) load(); });

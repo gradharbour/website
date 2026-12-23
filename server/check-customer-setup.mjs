@@ -392,15 +392,91 @@ assert.equal(take().length, 0);
   assert.equal(page.match(/linkedinWas:shownLinkedin/g)?.length, 2, 'Save progress and Confirm both send it');
   const sync = page.match(/^let shownLinkedin[\s\S]*?^function syncLinkedin[\s\S]*?^}$/m)?.[0];
   assert(sync, 'syncLinkedin in dist/application-service.js');
-  const box = { value: one };
-  const ui = runInNewContext(sync + '\n;({ syncLinkedin, shown: () => shownLinkedin })', { form: { elements: { linkedin: box } } });
-  ui.syncLinkedin({ linkedin: one }, true);
+  const opened = (value) => {
+    const box = { value };
+    return { box, ...runInNewContext(sync + '\n;({ syncLinkedin, shown: () => shownLinkedin, saved: (link) => { shownLinkedin = link; } })', { form: { elements: { linkedin: box } } }) };
+  };
+  const ui = opened(one);
+  ui.syncLinkedin({ linkedin: one }, null, true);
   assert.equal(ui.shown(), one);
-  ui.syncLinkedin({ linkedin: two }, false);
-  assert.deepEqual([box.value, ui.shown()], [two, two], 'an untouched box shows the newer link');
-  box.value = three;
-  ui.syncLinkedin({ linkedin: four }, false);
-  assert.deepEqual([box.value, ui.shown()], [three, two], 'what the customer typed stays, and the page still knows what it showed before');
+  ui.syncLinkedin({ linkedin: two }, null, false);
+  assert.deepEqual([ui.box.value, ui.shown()], [two, two], 'an untouched box shows the newer link');
+  ui.box.value = three;
+  ui.syncLinkedin({ linkedin: four }, null, false);
+  assert.deepEqual([ui.box.value, ui.shown()], [three, two], 'what the customer typed stays, and the page still knows what it showed before');
+  // QA 23 Dec 2026: a link typed while the page loads, or put back by the browser after "back", is not a link the form was filled with:
+  // the first save dropped it without a word.
+  const typed = opened(one);
+  typed.syncLinkedin(undefined, null, true);
+  assert.deepEqual([typed.box.value, typed.shown()], [one, ''], 'a link that was never saved is one the customer changed');
+  // An older form without a link shows the one of the LinkedIn card: a refresh does not empty the box.
+  const older = opened(two);
+  older.syncLinkedin({ linkedin: '' }, { linkedin: two }, true);
+  older.syncLinkedin({ linkedin: '' }, null, false);
+  assert.deepEqual([older.box.value, older.shown()], [two, two]);
+  // An answer that was asked for before the save does not put the old link back.
+  const late = opened(one);
+  late.syncLinkedin({ linkedin: one }, null, true);
+  late.box.value = two;
+  late.saved(two);
+  late.syncLinkedin({ linkedin: one }, null, false);
+  assert.deepEqual([late.box.value, late.shown()], [two, two]);
+  late.syncLinkedin({ linkedin: two }, null, false);
+  assert.deepEqual([late.box.value, late.shown()], [two, two]);
+
+  // A first load that failed left the form empty, and the next one took only the date of the saved progress: "Save progress" then saved
+  // the empty form over it (QA 23 Dec 2026). The first load that works fills the form, a later one does not touch it. An answer that
+  // was asked for before a save does not bring the older date back either, or the next save is refused.
+  const load = page.match(/^let filled[\s\S]*?^async function loadService[\s\S]*?^}$/m)?.[0];
+  assert(load, 'loadService in dist/application-service.js');
+  const part = () => new Proxy({ children: [] }, { get: (kept, name) => kept[name] ?? (() => part()), set: (kept, name, value) => { kept[name] = value; return true; } });
+  const elements = { name: { value: '' }, linkedin: { value: '' }, availabilityReplies: {} };
+  let down = true;
+  const saved = { updatedAt: '2026-12-23T10:00:00.000Z', profile: { name: 'Lena Test', linkedin: two } };
+  const screen = { form: { elements }, settings: ['name', 'linkedin'], draftAt: '', savedFacts: '', byId: part, mailboxState: part(), languageRows: part(), node: part, addLink() {}, own: String, tell() {},
+    addLanguage() {}, syncVisaExpiry() {}, showNextAction() {}, showModeButtons() {}, syncLinkedin() {}, feedback: null, api: async (path) => {
+      if (down) throw new Error('The service is temporarily unavailable.');
+      return path.endsWith('/draft') ? { draft: saved } : path.endsWith('checklist') ? { answers: {} } : path.endsWith('/mailbox') ? { mailbox: null } : { permission: null, cv: null, work: [] };
+    } };
+  const { loadService } = runInNewContext(load + '\n;({ loadService })', screen);
+  await assert.rejects(loadService(true));
+  assert.deepEqual([elements.name.value, screen.draftAt], ['', '']);
+  down = false;
+  await loadService(false);
+  assert.deepEqual([elements.name.value, screen.draftAt], ['Lena Test', saved.updatedAt], 'the form is filled once the site answers');
+  elements.name.value = 'Lena Typed';
+  await loadService(false);
+  assert.equal(elements.name.value, 'Lena Typed', 'a later load leaves the form alone');
+  const asked = loadService(false);
+  screen.draftAt = '2026-12-23T10:05:00.000Z'; // a save that ended in the meantime
+  await asked;
+  assert.equal(screen.draftAt, '2026-12-23T10:05:00.000Z');
+
+  // The LinkedIn card on the same page shows a link the form saved, and the form one the card saved. A link being typed stays.
+  const cardJs = (await readFile(new URL('../dist/customer-linkedin.js', import.meta.url), 'utf8')).replace(/^import .*$/m, '');
+  const cardBox = { value: '' };
+  const heard = {};
+  let told = 0;
+  let submit;
+  let answer = { url: one, updatedAt: at, by: 'you' };
+  const cardForm = { elements: { url: cardBox }, addEventListener: (_, run) => { submit = run; }, querySelector: () => ({}) };
+  const line = () => ({ replaceChildren() {}, append() {} });
+  runInNewContext(cardJs, { byId: (id) => (id === 'linkedin-form' ? cardForm : line()), node: line, tell() {}, CustomEvent: class {}, api: async (_, options) => ({ linkedin: options ? { ...answer, url: options.data.url } : answer }),
+    document: { addEventListener: (name, run) => { heard[name] = run; }, dispatchEvent() { told += 1; } } });
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+  await settled();
+  assert.equal(cardBox.value, one);
+  answer = { ...answer, url: two };
+  heard['gh:changed']?.();
+  await settled();
+  assert.equal(cardBox.value, two, 'the card shows the link the form saved');
+  cardBox.value = three;
+  heard['gh:changed']?.();
+  await settled();
+  assert.equal(cardBox.value, three, 'a link being typed in the card stays');
+  await submit({ preventDefault() {} });
+  assert.equal(told, 1, 'the card tells the form about the link it saved');
+  assert.equal(page.match(/linkedinSaved\(data\.linkedin\)/g)?.length, 2, 'Save progress and Confirm both tell the card');
 }
 
 console.log('Customer set-up checks passed.');
