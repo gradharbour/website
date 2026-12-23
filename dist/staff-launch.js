@@ -33,7 +33,7 @@ function paintLaunch(data) {
         paintLaunch(await api('/api/staff/launch', { method: 'PUT', data: { id: item.id, done: box.checked } }));
         // The ticked line moved to the other list: the keyboard goes on at the next one, or at the row itself.
         (launch.body.querySelector('fieldset input') || launch.row.querySelector('summary')).focus();
-      } catch (error) { box.checked = !box.checked; box.disabled = false; say(feedback, error.message, true); }
+      } catch (error) { box.checked = !box.checked; box.disabled = false; say(feedback, error.message, true); refocus(box, feedback, true); }
     });
     return el('label', { class: 'crm-check' }, box, el('span', { text: item.label + (item.done ? ' (' + item.doneBy + ', ' + dateLabel(item.doneAt) + ')' : '') }));
   };
@@ -56,8 +56,13 @@ async function loadLaunch(again = false) {
     say(feedback, 'Checked again just now.');
     refocus(launch.body.querySelector('.portal-actions button'), feedback, false);
   } catch (error) {
+    const feedback = launch.body.querySelector('.portal-feedback');
     if (button) button.disabled = false;
-    if (launch.body.querySelector('.portal-feedback')) return say(launch.body.querySelector('.portal-feedback'), error.message, true);
+    if (feedback) {
+      say(feedback, error.message, true);
+      if (button) refocus(button, feedback, true);
+      return;
+    }
     launch.line.textContent = 'Not loaded.';
     launch.body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message }),
       el('div', { class: 'portal-actions' }, el('button', { type: 'button', class: 'button secondary', text: 'Try again', onclick: () => loadLaunch() })));
@@ -78,6 +83,20 @@ function paintCompany({ company: saved, version }) {
   const feedback = status();
   const save = el('button', { type: 'submit', class: 'button primary', text: 'Save company details' });
   const form = el('form', { class: 'portal-form' }, el('div', { class: 'fields-2' }, FIELDS.map(([key, label]) => el('label', {}, label, inputs[key]))), save, feedback);
+  // Someone else saved since these details were read. Reload shows their version, and the message keeps what was typed, to copy from.
+  const clash = (text) => {
+    say(feedback, text, true);
+    feedback.append(' ', el('button', { type: 'button', class: 'button secondary', text: 'Reload', onclick: async (event) => {
+      event.currentTarget.disabled = true;
+      const typed = FIELDS.map(([key]) => inputs[key].value.trim()).filter(Boolean).join(', ');
+      try {
+        paintCompany(await api('/api/staff/company'));
+        const news = company.body.querySelector('[role="status"]');
+        say(news, 'This is the version saved now.' + (typed ? ' You had typed: ' + typed : ''));
+        news.focus();
+      } catch (error) { clash(error.message); refocus(save, feedback, true); }
+    } }));
+  };
   form.addEventListener('input', () => unsaved(true));
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
@@ -90,7 +109,7 @@ function paintCompany({ company: saved, version }) {
       refocus(company.body.querySelector('button[type="submit"]'), news, false);
       loadLaunch();
     } catch (error) {
-      say(feedback, error.message, true);
+      if (error.status === 409) clash(error.message); else say(feedback, error.message, true);
       save.disabled = false;
       refocus(save, feedback, true);
     }
@@ -101,6 +120,8 @@ function paintCompany({ company: saved, version }) {
 async function loadCompany() {
   try { paintCompany(await api('/api/staff/company')); }
   catch (error) {
+    const read = company.body.querySelector('form [role="status"]');
+    if (read) return say(read, error.message, true);
     company.line.textContent = 'Not loaded.';
     company.body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message }),
       el('div', { class: 'portal-actions' }, el('button', { type: 'button', class: 'button secondary', text: 'Try again', onclick: loadCompany })));
@@ -110,6 +131,9 @@ async function loadCompany() {
 whenStaffReady((session) => {
   if (!session.can.has('settings') || !launch.row || !company.row) return;
   whenViewOpens(launch.row, () => { loadLaunch(); loadCompany(); });
-  // Refresh settings also checks the launch list again. The company form may hold typing, so it stays as it is.
-  byId('refresh-settings')?.addEventListener('click', () => loadLaunch());
+  // Refresh settings also reads these two again. A company form with typing in it stays as it is.
+  byId('refresh-settings')?.addEventListener('click', () => {
+    loadLaunch();
+    if (company.row.querySelector('.set-edited').hidden) loadCompany();
+  });
 });

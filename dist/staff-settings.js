@@ -96,7 +96,7 @@ function offerReload(feedback, text, reload) {
   say(feedback, text, true);
   const button = el('button', { type: 'button', class: 'button secondary', text: 'Reload', onclick: async () => {
     button.disabled = true;
-    try { await reload(); } catch (error) { offerReload(feedback, error.message, reload); }
+    try { await reload(); } catch (error) { offerReload(feedback, error.message, reload); refocus(button, feedback, true); }
   } });
   feedback.append(' ', button);
 }
@@ -175,8 +175,10 @@ function paintBridge() {
 function alertsSummary(value) {
   if (!value.enabled) return 'Off. Nobody gets an email when a form comes in.';
   const forms = s.data.forms.filter(([key]) => value.forms?.[key] !== false).map(([, label]) => label);
+  // Somebody who left the team gets no alert any more (crmAlertRecipients in server/crm.mjs), so the line does not name them.
+  const people = value.recipients.filter((email) => s.data.team.some((person) => person.email === email));
   const which = forms.length === s.data.forms.length ? 'every form' : forms.length ? joined(forms) : 'no forms';
-  return 'On for ' + which + '. Alerts go to ' + (value.recipients.length ? joined(value.recipients) : 'the owners') + ', up to ' + value.dailyCap
+  return 'On for ' + which + '. Alerts go to ' + (people.length ? joined(people) : 'the owners') + ', up to ' + value.dailyCap
     + ' a day' + (value.suspect ? ', including possible spam.' : '. Possible spam is left out.');
 }
 function alertsPanel() {
@@ -248,6 +250,7 @@ function bookingPanel() {
       blocked = blocked.filter((item) => item !== day);
       paintBlocked();
       edited(form);
+      blockDay.focus();
     } }))) : [el('li', { class: 'crm-none', text: 'No blocked dates.' })]));
   paintBlocked();
   const blockDay = el('input', { type: 'date', min: dublinDay(), max: '2100-12-31' });
@@ -361,9 +364,13 @@ function templatesPanel() {
       items = items.filter((other) => other !== item);
       paint();
       edited(form);
+      add.focus();
     } });
-    return el('details', { class: 's-fold crm-template', open }, el('summary', {}, title),
+    const fold = el('details', { class: 's-fold crm-template', open }, el('summary', {}, title),
       el('div', { class: 'fields-2' }, field('Name', name), field('Sent by', channel)), subjectField, field('Text', body), remove);
+    // An empty name or text stops the save. In a closed template the browser cannot point at it, and the button seemed dead (QA 23 Dec 2026).
+    for (const control of [name, body]) control.addEventListener('invalid', () => { fold.open = true; });
+    return fold;
   };
   const paint = (openLast = false) => {
     list.replaceChildren(...(items.length ? items.map((item, index) => editor(item, openLast && index === items.length - 1))
@@ -464,6 +471,7 @@ function switchesPanel() {
     if (!saved) input.checked = !input.checked;
     line.textContent = switchesSummary();
     input.disabled = false;
+    refocus(input, feedback, !saved);
   });
   wire(assign, 'tasks', (on) => ({ assignMail: on }));
   wire(sheet, 'sheet', (on) => ({ enabled: on }));
@@ -520,7 +528,7 @@ function deskFailed(message) {
   const feedback = status();
   const again = el('button', { type: 'button', class: 'button secondary', text: 'Try again', onclick: async () => {
     again.disabled = true;
-    try { await reloadDesk(feedback); } catch (error) { again.disabled = false; say(feedback, error.message, true); }
+    try { await reloadDesk(feedback); } catch (error) { again.disabled = false; say(feedback, error.message, true); refocus(again, feedback, true); }
   } });
   say(feedback, message, true);
   return panel('applydesk', 'Apply Desk', 'Who looks after the Apply Desk queue, and how much one cloud run does at once.', 'Not loaded.',
@@ -570,6 +578,7 @@ function exportPanel() {
   const excel = el('button', { type: 'button', class: 'button primary', text: 'Download Excel file' });
   const csv = el('button', { type: 'button', class: 'button secondary', text: 'Download CSV' });
   const busy = (on) => { excel.disabled = csv.disabled = on; };
+  const ready = (button) => { busy(false); refocus(button, feedback, feedback.hasAttribute('data-error')); };
   // One sheet per request, in parts, joined here: the whole export in one answer was too much work for the server at once
   // (QA 23 Dec 2026, H11). The dates and the spam choice are read once, so every part answers the same question, and the log
   // number the first answer gives keeps it one line in the activity log.
@@ -608,7 +617,7 @@ function exportPanel() {
     } catch (error) {
       say(feedback, error.message, true);
     } finally {
-      busy(false);
+      ready(excel);
     }
   });
   csv.addEventListener('click', async () => {
@@ -622,7 +631,7 @@ function exportPanel() {
     } catch (error) {
       say(feedback, error.message, true);
     } finally {
-      busy(false);
+      ready(csv);
     }
   });
   return panel('export', 'Export data', 'A sheet for each form, and for tasks, applications, service deliverables, people, companies and deals, with dates in Irish time. Google Sheets opens the file too (File, Import, Upload). Every export is in the activity log.',

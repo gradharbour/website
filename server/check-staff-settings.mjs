@@ -7,7 +7,8 @@ import { pathToFileURL } from 'node:url';
 import worker from '../dist/server/index.js';
 
 // Operations > Settings as an owner uses it: the real dist/staff-settings.js on a small stand-in for the page, with its
-// requests answered by the real Worker on a local database (QA 23 Dec 2026: G2, H11, the Apply Desk and old CV files panels).
+// requests answered by the real Worker on a local database (QA 23 Dec 2026: G2, H11, the Apply Desk and old CV files panels), and after
+// it dist/staff-launch.js, the two rows above the settings.
 // No browser and no network: layout is not proved here. check-crm.mjs runs this file at its end, so CI runs it too.
 
 // ---------- The Worker and its database ----------
@@ -77,13 +78,20 @@ class HTMLElement extends EventTarget {
   set value(text) { this.typed = String(text); }
   get checked() { return Boolean(this.ticked); }
   set checked(on) { this.ticked = on; }
+  fits(simple) {
+    assert.doesNotMatch(simple, /[>+~:]/, 'this stand-in knows only simple selectors, one inside the other');
+    const [, tag, rest] = /^([a-z0-9]*)(.*)$/.exec(simple);
+    return (!tag || tag === this.tag) && [...rest.matchAll(/([.#])([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([, mark, name, attr, value]) =>
+      mark === '.' ? this.className.split(/\s+/).includes(name) : mark === '#' ? this.getAttribute('id') === name
+        : value === undefined ? this.hasAttribute(attr) : this.getAttribute(attr) === value);
+  }
   matches(selector) {
     return selector.split(',').some((one) => {
-      assert.doesNotMatch(one.trim(), /[\s>+~:]/, 'this stand-in knows only simple selectors');
-      const [, tag, rest] = /^([a-z0-9]*)(.*)$/.exec(one.trim());
-      return (!tag || tag === this.tag) && [...rest.matchAll(/([.#])([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([, mark, name, attr, value]) =>
-        mark === '.' ? this.className.split(/\s+/).includes(name) : mark === '#' ? this.getAttribute('id') === name
-          : value === undefined ? this.hasAttribute(attr) : this.getAttribute(attr) === value);
+      const parts = one.trim().split(/\s+/);
+      if (!this.fits(parts.pop())) return false;
+      let around = this.parent;
+      for (const part of parts.reverse()) { while (around && !around.fits(part)) around = around.parent; if (!around) return false; around = around.parent; }
+      return true;
     });
   }
   querySelectorAll(selector) { return this.children.flatMap((kid) => kid instanceof HTMLElement ? [...(kid.matches(selector) ? [kid] : []), ...kid.querySelectorAll(selector)] : []); }
@@ -125,7 +133,7 @@ globalThis.fetch = async (path, options) => {
 };
 const folder = await mkdtemp(join(tmpdir(), 'gh-settings-'));
 try {
-  const names = ['portal-shared.js', 'staff-crm-kit.js', 'staff-export.js', 'staff-settings.js'];
+  const names = ['portal-shared.js', 'staff-crm-kit.js', 'staff-export.js', 'staff-settings.js', 'staff-launch.js'];
   for (const name of names) {
     let code = await readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
     code = code.replace(/from '\/([a-z-]+)\.js'/g, "from './$1.mjs'");
@@ -265,16 +273,44 @@ try {
   await other('/api/staff/crm/settings', { key: 'tasks', value: { assignMail: true } });
   const flip = () => section('switches').querySelector('input');
   flip().checked = false;
+  document.activeElement = page;
   flip().dispatchEvent(new Event('change'));
   await until(() => /^Someone/.test(feedback(section('switches')).textContent), 'the switch is refused');
   assert.equal(flip().checked, true);
+  assert.equal(document.activeElement, feedback(section('switches')), 'the message has the keyboard (QA 23 Dec 2026)');
   assert.doesNotMatch(feedback(section('switches')).textContent, /typed/);
   button(section('switches'), 'Reload').click();
   await until(() => !button(section('switches'), 'Reload'), 'the switches reload');
   flip().checked = false;
+  document.activeElement = page;
   flip().dispatchEvent(new Event('change'));
   await until(() => /^Saved/.test(feedback(section('switches')).textContent), 'the switch saves');
+  assert.equal(document.activeElement, flip(), 'a saved switch has the keyboard again');
   assert.deepEqual(stored('tasks'), { assignMail: false });
+
+  // An empty text in a closed template stops the save, and a browser can only point at it when the template opens. Removing a template
+  // leaves the keyboard at the button that adds one, and opening a blocked date again leaves it at the date (QA 23 Dec 2026).
+  const folded = section('templates').querySelector('.crm-template');
+  folded.open = false;
+  folded.querySelector('textarea').dispatchEvent(new Event('invalid'));
+  assert.equal(folded.open, true);
+  button(folded, 'Remove this template').click();
+  assert.equal(document.activeElement, button(section('templates'), 'Add a template'));
+  const blockDay = labelled(section('booking'), 'Date to block', 'input');
+  blockDay.value = '2100-06-01';
+  button(section('booking'), 'Block this date').click();
+  document.activeElement = page;
+  button(section('booking'), '×').click();
+  assert.equal(document.activeElement, blockDay);
+
+  // Who gets the alerts: somebody who left the team is not named, because the server sends them none.
+  const access = (enabled) => other('/api/staff/access', { email: 'left@example.com', role: 'bookings', enabled });
+  await access(true);
+  await other('/api/staff/crm/settings', { key: 'alerts', value: { ...stored('alerts') || {}, enabled: true, recipients: ['left@example.com'], suspect: false, dailyCap: 10, forms: {} } });
+  await access(false);
+  refresh.click();
+  await until(() => /up to 10 a day/.test(section('alerts')?.querySelector('.crm-summary').textContent || ''), 'the alerts are read again');
+  assert.match(section('alerts').querySelector('.crm-summary').textContent, /Alerts go to the owners, up to 10 a day/);
 
   // G3: the note says what an owner must still change by hand.
   assert.match(section('support').textContent, /The website pages and customer emails still have their own text for the reply time\. Change them too if you change this\./);
@@ -361,7 +397,81 @@ try {
   assert.deepEqual([...new Set(sent.map((item) => new URLSearchParams(item.path.split('?')[1]).get('sheet')))], ['People']);
   assert.equal(String(downloads[1].data).trim().split('\r\n').length, 1101);
   assert.equal(exports().length, 2);
+  // Both buttons are off while a file is made. After it the keyboard is at the button that was pressed, or at what went wrong.
+  const csv = button(section('export'), 'Download CSV');
+  const makeCsv = async (wait) => { document.activeElement = page; csv.click(); await until(() => wait.test(feedback(section('export')).textContent), 'the CSV: ' + wait); };
+  await makeCsv(/^Downloaded/);
+  assert.equal(document.activeElement, csv);
+  refuse = sent.find((item) => item.path.includes('sheet=People')).path;
+  await makeCsv(/^Not available now\.$/);
+  assert.equal(document.activeElement, feedback(section('export')));
+  refuse = null;
+
+  // ---------- The launch checklist and the company details ----------
+  const launchRow = make('details', { id: 'launch-checklist' }, view);
+  make('span', { id: 'launch-summary' }, make('summary', {}, launchRow));
+  const launchBody = make('div', { id: 'launch-body' }, launchRow);
+  const companyRow = make('details', { id: 'company-details' }, view);
+  make('span', { class: 'set-edited', hidden: '' }, companyRow);
+  make('span', { id: 'company-summary' }, companyRow);
+  const companyBody = make('div', { id: 'company-body' }, companyRow);
+  await load('staff-launch.mjs');
+  const news = (within) => within.querySelector('[role="status"]');
+  const legalName = () => companyBody.querySelector('form input');
+  await until(() => legalName() && launchBody.querySelector('fieldset input'), 'both rows are read');
+  // Another owner saves the company details while this one types: their version is one press away, and what was typed stays readable.
+  const saveTheirs = async (name) => {
+    const { company, version } = await (await ask('/api/staff/company')).json();
+    await pause();
+    await other('/api/staff/company', { ...company, legalName: name, version });
+  };
+  const saveCompany = async (wait) => {
+    document.activeElement = page;
+    companyBody.querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => wait.test(news(companyBody).textContent), 'the company details: ' + wait);
+  };
+  legalName().value = 'Mine Limited';
+  companyBody.querySelector('form').dispatchEvent(new Event('input'));
+  await saveTheirs('Theirs Limited');
+  await saveCompany(/^Someone else changed the company details\. Reload to see them\. Reload$/);
+  assert.deepEqual([document.activeElement === news(companyBody), legalName().value], [true, 'Mine Limited']);
+  refuse = '/api/staff/company';
+  button(companyBody, 'Reload').click();
+  await until(() => /^Not available now\. Reload$/.test(news(companyBody).textContent), 'the reload fails');
+  assert.equal(legalName().value, 'Mine Limited', 'a reload that fails takes nothing away');
+  refuse = null;
+  button(companyBody, 'Reload').click();
+  await until(() => legalName().value === 'Theirs Limited', 'their version');
+  assert.equal(news(companyBody).textContent, 'This is the version saved now. You had typed: Mine Limited');
+  assert.equal(document.activeElement, news(companyBody));
+  legalName().value = 'Mine Limited';
+  await pause();
+  await saveCompany(/^Saved\./);
+  // Refresh settings reads them again as well, but not over typing.
+  await saveTheirs('Theirs Again Limited');
+  refresh.click();
+  await until(() => legalName().value === 'Theirs Again Limited', 'Refresh settings');
+  legalName().value = 'Typed';
+  companyBody.querySelector('form').dispatchEvent(new Event('input'));
+  sent.length = 0;
+  refresh.click();
+  await until(() => sent.some((item) => item.path === '/api/staff/launch'), 'the checklist is read again');
+  assert(!sent.some((item) => item.path === '/api/staff/company'));
+  assert.equal(legalName().value, 'Typed');
+  // A tick that fails goes back, and the message has the keyboard. So does "Check again".
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const box = launchBody.querySelector('fieldset input');
+  refuse = '/api/staff/launch';
+  box.checked = true;
+  document.activeElement = page;
+  box.dispatchEvent(new Event('change'));
+  await until(() => /^Not available now\.$/.test(news(launchBody).textContent), 'the tick is refused');
+  assert.deepEqual([box.checked, document.activeElement === news(launchBody)], [false, true]);
+  document.activeElement = page;
+  button(launchBody, 'Check again').click();
+  await until(() => document.activeElement === news(launchBody), 'Check again says what went wrong');
+  refuse = null;
 } finally {
   await rm(folder, { recursive: true, force: true });
 }
-console.log('Passed the Settings screen: a save from an old copy keeps what was typed and offers Reload, Apply Desk, old CV files and exports in parts.');
+console.log('Passed the Settings screen: a save from an old copy keeps what was typed and offers Reload, Apply Desk, old CV files and exports in parts, the company details of two owners, and the keyboard after each press.');
