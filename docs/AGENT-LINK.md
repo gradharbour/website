@@ -22,9 +22,9 @@ GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone i
    `gclid`, `msclkid`, `mc_cid`, `mc_eid`, `_hsenc`, `_hsmi`), host case and `www.`, parameter order, trailing slash and
    plain `#anchors` ignored. Parameters that can carry a job id (`gh_jid`, `id`, `jobId`, `ref`, ...) are kept. A job
    the application engine is already handling for that person is refused.
-6. **The exact CV the person approved.** Each tailored CV is stored with the SHA-256 of its file, its ATS Hound
-   score and, when sent, the ATS report (the breakdown and the missing keywords). A new CV sends the job back to the
-   person for approval. An application must send the SHA-256 of the CV it
+6. **The exact CV our team approved.** Each tailored CV is stored with the SHA-256 of its file, its ATS Hound
+   score and, when sent, the ATS report (the breakdown and the missing keywords). A new CV sends the job back to
+   our team for approval. An application must send the SHA-256 of the CV it
    used, and it must equal the approved version's hash.
 7. **Consent.** New work (`find`, `tailor`, `apply`, deliverables) needs the person's application service on
    (`active`). Outcomes (`track`: statuses, employer emails and closed jobs) may still be synced while it is paused. Nothing is accepted
