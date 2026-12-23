@@ -1,7 +1,7 @@
 import { api, byId } from '/portal-shared.js';
 import { chip, el, templates, when, whenStaffReady } from '/staff-crm-kit.js';
 import { messageRow } from '/staff-crm.js';
-import { supportRow } from '/staff.js';
+import { supportRow } from '/staff-support.js';
 import { whatsappConversation } from '/staff-whatsapp.js';
 
 const root = byId('unified-inbox');

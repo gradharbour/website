@@ -1,0 +1,190 @@
+// Operations > Messages > Support (staffSupport and replySupport in server/staff.mjs): messages customers wrote in their dashboard or
+// by email to support@. The ones that wait for an answer stand first, the longest wait on top; answered ones are folded under them.
+// An answer always goes to the customer's dashboard and one email goes too (supportReplySend, server/support-drafts.mjs), so the form
+// says beforehand what Send does and afterwards what happened. "All in one" (staff-inbox.js) shows the same rows.
+import { api, button, byId, refocus } from '/portal-shared.js';
+import { chip, el, openCustomer, say, waitingChip, when, whenStaffReady } from '/staff-crm-kit.js';
+import { customerNames, dashboardLink, longText } from '/staff-desk.js';
+
+const inbox = {
+  list: byId('staff-support'), done: byId('staff-support-done'), folded: byId('support-done'), more: byId('more-support'),
+  refresh: byId('refresh-support'), feedback: byId('inbox-feedback'), rows: new Map(), next: null, loading: false,
+};
+
+// One page of messages, with the names of the customers where they are known.
+export async function supportMessages(query = '') {
+  const [page, names] = await Promise.all([api('/api/staff/support' + query), customerNames()]);
+  return { ...page, messages: page.messages.map((message) => ({ ...message, name: message.name || names.get(message.candidateId) || '' })) };
+}
+
+// What came with an email and is not kept here (the owner's mailbox has the whole email).
+function missing({ byEmail, cut, attachments }) {
+  if (!byEmail || (!cut && !attachments)) return '';
+  const files = attachments ? attachments + (attachments === 1 ? ' file' : ' files') : '';
+  if (cut) return 'Shortened here' + (files ? ', ' + files : '') + '. The full email is in the owner’s mailbox.';
+  return files + ' came with it. ' + (attachments === 1 ? 'It is' : 'They are') + ' in the owner’s mailbox.';
+}
+
+let made = 0;
+export function supportRow(message) {
+  const path = '/api/staff/support/' + encodeURIComponent(message.id);
+  const id = 'support-reply-' + ++made;
+  const row = el('li', { class: 'crm-support' });
+  const chips = el('div', { class: 'crm-chips' });
+  const answer = el('div', { class: 'crm-answer' });
+  const sent = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
+
+  // ---------- The reply form: closed until Reply is pressed ----------
+  const box = el('textarea', { name: 'reply', rows: '4', maxlength: '2000', required: true });
+  const problem = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
+  const send = el('button', { type: 'submit', class: 'button primary', text: 'Send reply' });
+  const suggest = message.suggestedReply ? button('Use suggested reply', () => {
+    if (box.value.trim() && box.value !== message.suggestedReply && !window.confirm('Replace what you typed with the suggested reply?')) return;
+    box.value = message.suggestedReply;
+    box.focus();
+  }) : null;
+  const form = el('form', { class: 'portal-form crm-reply', id, hidden: true }, el('label', {}, 'Your reply', box), problem,
+    el('p', { class: 'crm-meta', text: message.byEmail ? 'Goes in full by email to the address they wrote from, and shows in their dashboard.'
+      : 'Shows in their dashboard. They also get a short email that there is an answer.' }),
+    el('div', { class: 'portal-actions' }, send, suggest));
+  const reply = button('Reply', () => open(form.hidden));
+  reply.setAttribute('aria-controls', id);
+  function open(on) {
+    form.hidden = !on;
+    reply.setAttribute('aria-expanded', String(on));
+    (on ? box : reply).focus();
+  }
+  // Closing keeps what was typed: Reply shows it again.
+  form.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); open(false); } });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (send.disabled) return;
+    send.disabled = true;
+    form.setAttribute('aria-busy', 'true');
+    say(problem, '');
+    say(sent, '');
+    let refused = false;
+    try {
+      const result = await api(path, { method: 'PATCH', data: { reply: box.value } });
+      Object.assign(message, { reply: result.message.reply, repliedAt: result.message.repliedAt });
+      box.value = '';
+      suggest?.remove();
+      paint();
+      say(sent, result.emailNote);
+      settle(message, row);
+      document.dispatchEvent(new CustomEvent('gh:inbox-changed', { detail: 'support' }));
+    } catch (error) {
+      // Nothing was saved: the text stays in the box, with the reason under it.
+      refused = true;
+      say(problem, error.message, true);
+    } finally {
+      send.disabled = false;
+      form.removeAttribute('aria-busy');
+      if (refused) refocus(send, problem, true); else open(false);
+    }
+  });
+
+  // ---------- The answer, and the ones before it ----------
+  function paint() {
+    chips.replaceChildren(...[message.byEmail ? chip('By email') : null, message.reply ? chip('Answered', 'good') : waitingChip(message.createdAt),
+      !message.reply && message.reviewKind === 'Complaint or billing decision' ? chip('Complaint or billing', 'warn') : null].filter(Boolean));
+    reply.textContent = message.reply ? 'Reply again' : 'Reply';
+    reply.setAttribute('aria-expanded', String(!form.hidden));
+    answer.replaceChildren(...(message.reply ? [el('p', { class: 'crm-meta', text: 'Answered ' + when(message.repliedAt) }), longText(message.reply), history(path)] : []));
+  }
+  const gone = missing(message);
+  row.append(
+    el('div', { class: 'crm-msg-head' }, el('h3', {}, el('button', { type: 'button', class: 'crm-who', text: message.name || message.email,
+      'aria-label': 'Open customer ' + (message.name || message.email), onclick: () => openCustomer({ id: message.candidateId, email: message.email, tab: 'emails' }) })), chips),
+    el('p', { class: 'crm-meta', text: [when(message.createdAt), message.name ? message.email : ''].filter(Boolean).join(' · ') }),
+    longText(message.message), ...(gone ? [el('p', { class: 'crm-meta', text: gone })] : []), answer,
+    el('div', { class: 'portal-actions' }, reply, dashboardLink(message.candidateId, 'support')), form, sent);
+  paint();
+  return row;
+}
+
+// Every answer to one message, newest first, loaded when it is opened.
+function history(path) {
+  const list = el('ul', { class: 'portal-list' });
+  const status = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
+  const earlier = button('Load older replies', () => load(true));
+  const box = el('details', { class: 's-fold' }, el('summary', { text: 'All replies' }), list, earlier, status);
+  earlier.hidden = true;
+  let next = null;
+  let ticket = 0;
+  async function load(append = false) {
+    const mine = ++ticket;
+    earlier.disabled = true;
+    say(status, '');
+    try {
+      const result = await api(path + (append ? '?before=' + encodeURIComponent(next) : ''));
+      if (mine !== ticket) return;
+      const items = result.replies.map((entry) => el('li', {}, longText(entry.reply),
+        el('p', { class: 'crm-meta', text: [entry.actorEmail, when(entry.createdAt)].filter(Boolean).join(' · ') })));
+      if (append) list.append(...items); else list.replaceChildren(...items);
+      next = result.next;
+      earlier.hidden = !next;
+    } catch (error) {
+      if (mine === ticket) say(status, error.message, true);
+    } finally { if (mine === ticket) earlier.disabled = false; }
+  }
+  box.addEventListener('toggle', () => { if (box.open) load(); });
+  return box;
+}
+
+// ---------- The list ----------
+// The same message can be on screen twice (here and in "All in one"): an answer sent in one place shows in the other. The row where it
+// was sent stays as it is, with the note about the email; it moves to the answered ones at the next load.
+function settle(message, sender) {
+  const known = inbox.rows.get(message.id);
+  if (!known || known.row === sender) return;
+  inbox.rows.set(message.id, { message, row: supportRow(message) });
+  paintInbox();
+}
+
+function paintInbox() {
+  const all = [...inbox.rows.values()];
+  const waiting = all.filter(({ message }) => !message.reply).sort((a, b) => a.message.createdAt.localeCompare(b.message.createdAt));
+  const done = all.filter(({ message }) => message.reply).sort((a, b) => b.message.createdAt.localeCompare(a.message.createdAt));
+  inbox.list.replaceChildren(...(waiting.length ? waiting.map(({ row }) => row)
+    : [el('li', { class: 'empty', text: all.length ? 'Every message has an answer.' : 'No support messages yet.' })]));
+  inbox.done.replaceChildren(...done.map(({ row }) => row));
+  inbox.folded.hidden = !done.length;
+  const count = inbox.folded.querySelector('.crm-col-count');
+  if (count) count.textContent = String(done.length);
+}
+
+async function loadInbox(append = false) {
+  if (inbox.loading || (append && !inbox.next)) return;
+  inbox.loading = true;
+  inbox.more.disabled = inbox.refresh.disabled = true;
+  inbox.list.setAttribute('aria-busy', 'true');
+  say(inbox.feedback, '');
+  try {
+    const { messages, next } = await supportMessages(append ? '?' + new URLSearchParams(inbox.next) : '');
+    // A row whose message did not change stays, with a reply that is being typed in it.
+    const before = inbox.rows;
+    const same = ({ message }, now) => message.repliedAt === now.repliedAt && message.reply === now.reply && message.name === now.name;
+    inbox.rows = new Map([...(append ? before : []), ...messages.map((message) => {
+      const known = before.get(message.id);
+      return [message.id, known && same(known, message) ? known : { message, row: supportRow(message) }];
+    })]);
+    inbox.next = next;
+    inbox.more.hidden = !next;
+    paintInbox();
+    if (append) say(inbox.feedback, messages.length ? messages.length + ' older messages loaded.' : 'No older messages.');
+  } catch (error) {
+    say(inbox.feedback, error.message, true);
+  } finally {
+    inbox.loading = false;
+    inbox.more.disabled = inbox.refresh.disabled = false;
+    inbox.list.removeAttribute('aria-busy');
+  }
+}
+
+whenStaffReady((session) => {
+  if (!session.can.has('ops')) return;
+  inbox.more.addEventListener('click', () => loadInbox(true));
+  inbox.refresh.addEventListener('click', () => loadInbox());
+  loadInbox();
+});

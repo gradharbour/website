@@ -5,6 +5,7 @@ import '/staff-views.js';
 import '/staff-agents.js';
 import '/staff-apply-queue.js';
 import '/staff-crm.js';
+import '/staff-support.js';
 import '/staff-contacts.js';
 import '/staff-tasks.js';
 import '/staff-settings.js';
@@ -334,116 +335,6 @@ activitySearch.addEventListener('submit', (event) => {
 // Picking whose activity to see shows it at once, as the filters on the other tabs do.
 activitySearch.elements.kind.addEventListener('change', () => refreshAudit());
 
-const inboxFeedback = byId('inbox-feedback');
-const moreSupport = byId('more-support');
-const refreshSupport = byId('refresh-support');
-let inboxCursor;
-let inboxLoading = false;
-
-export function supportRow(message) {
-  const row = node('li');
-  row.append(node('h3', message.email), node('p', dateLabel(message.createdAt)), node('p', message.message));
-  const latestReply = node('p');
-  const renderLatest = (reply, repliedAt) => {
-    latestReply.textContent = reply ? 'Latest reply · ' + dateLabel(repliedAt) + ': ' + reply : 'Awaiting a reply.';
-  };
-  renderLatest(message.reply, message.repliedAt);
-  const form = node('form', null, 'portal-form');
-  const reply = field('reply', 'Reply visible to candidate', 'textarea', '', 2000);
-  reply.querySelector('textarea').required = true;
-  const save = node('button', 'Save reply', 'button primary');
-  save.type = 'submit';
-  const feedback = inlineFeedback();
-  if(message.suggestedReply) {
-    const draft=button('Use suggested reply',()=>{
-      const input=reply.querySelector('textarea');
-      input.value=message.suggestedReply;
-      input.focus();
-    });
-    form.append(node('p',message.reviewKind),draft);
-  }
-  form.append(reply, save, feedback);
-
-  const history = node('details');
-  const replies = node('ul', null, 'portal-list');
-  const earlier = button('Load older replies');
-  const historyFeedback = inlineFeedback();
-  earlier.hidden = true;
-  history.append(node('summary', 'Reply history'), replies, earlier, historyFeedback);
-  const path = '/api/staff/support/' + encodeURIComponent(message.id);
-  let replyCursor;
-  let latestReplyRequest = 0;
-  async function loadReplies(append = false) {
-    if (append && !replyCursor) return;
-    const ticket = ++latestReplyRequest;
-    const query = append ? '?before=' + encodeURIComponent(replyCursor) : '';
-    earlier.disabled = true;
-    historyFeedback.hidden = true;
-    try {
-      const result = await api(path + query);
-      if (ticket !== latestReplyRequest) return;
-      const items = result.replies.map((entry) => {
-        const item = node('li');
-        const attribution = [entry.actorEmail, dateLabel(entry.createdAt)].filter(Boolean).join(' · ');
-        item.append(node('p', entry.reply), node('p', attribution));
-        return item;
-      });
-      if (append) replies.append(...items);
-      else showList(replies, items, 'No replies yet.');
-      replyCursor = result.next;
-      earlier.hidden = !replyCursor;
-      if (append) tell(historyFeedback, items.length ? items.length + ' older replies loaded.' : 'No older replies.');
-    } catch (error) {
-      if (ticket === latestReplyRequest) tell(historyFeedback, error.message, true);
-    } finally { if (ticket === latestReplyRequest) earlier.disabled = false; }
-  }
-  history.addEventListener('toggle', () => { if (history.open) loadReplies(); });
-  earlier.addEventListener('click', () => loadReplies(true));
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    run(form, feedback, async () => {
-      const result = await api(path, { method: 'PATCH', data: Object.fromEntries(new FormData(form)) });
-      form.reset();
-      renderLatest(result.message.reply, result.message.repliedAt);
-      tell(feedback, 'Reply saved to the candidate portal.');
-      document.dispatchEvent(new CustomEvent('gh:inbox-changed', { detail: 'support' }));
-      if (history.open) await loadReplies();
-      await refreshAudit();
-    });
-  });
-  row.append(latestReply, form, history);
-  return row;
-}
-
-async function loadInbox(append = false) {
-  if (inboxLoading || (append && !inboxCursor)) return;
-  const query = append ? '?' + new URLSearchParams(inboxCursor) : '';
-  const list = byId('staff-support');
-  inboxLoading = true;
-  moreSupport.disabled = refreshSupport.disabled = true;
-  inboxFeedback.hidden = true;
-  list.setAttribute('aria-busy', 'true');
-  try {
-    const { messages, next } = await api('/api/staff/support' + query);
-    const rows = messages.map(supportRow);
-    if (append) {
-      list.append(...rows);
-      tell(inboxFeedback, rows.length ? rows.length + ' older messages loaded.' : 'No older messages.');
-    } else showList(list, rows, 'No support messages yet.');
-    inboxCursor = next;
-    moreSupport.hidden = !next;
-  } catch (error) {
-    tell(inboxFeedback, error.message, true);
-  } finally {
-    list.removeAttribute('aria-busy');
-    inboxLoading = false;
-    moreSupport.disabled = refreshSupport.disabled = false;
-  }
-}
-
-moreSupport.addEventListener('click', () => loadInbox(true));
-refreshSupport.addEventListener('click', () => loadInbox());
-
 candidateSelect.addEventListener('change', () => {
   candidateFeedback.hidden = recordFeedback.hidden = byId('match-save').hidden = true;
   matchForm.reset();
@@ -551,7 +442,6 @@ async function init() {
   if (can.has('team')) renderStaffAccess().catch((error) => tell(accessFeedback, error.message, true));
   if (can.has('audit')) refreshAudit();
   if (!can.has('ops')) return;
-  loadInbox();
   await loadCandidates();
 }
 

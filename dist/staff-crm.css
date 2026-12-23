@@ -69,6 +69,29 @@ body.staff-page .crm-msg-body[hidden], body.staff-page .crm-msg-preview[hidden] 
 body.staff-page .crm-msg.is-new { box-shadow: inset 3px 0 var(--action); padding-left: 12px; }
 @media (prefers-reduced-motion: reduce) { body.staff-page .crm-msg-toggle::before { transition: none; } }
 
+/* ---------- Support rows (staff-support.js) and long texts (staff-desk.js) ---------- */
+/* The person's name is the button that opens their customer window. */
+body.staff-page .crm-who {
+  min-height: 24px; padding: 0; border: 0; background: none; color: var(--g-accent-text); font: inherit; font-weight: 650;
+  text-align: start; overflow-wrap: anywhere; cursor: pointer;
+}
+body.staff-page .crm-who:hover { text-decoration: underline; text-underline-offset: 2px; }
+body.staff-page .crm-who:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+/* A heading in a panel stands apart from what is above it (staff-premium.css); the name at the top of a row does not. */
+body.staff-page .portal-list > .crm-support > .crm-msg-head > h3 { flex: 1 1 140px; margin: 0; font-size: 15px; }
+body.staff-page p.crm-text { margin: 2px 0 4px; color: var(--ink); font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }
+body.staff-page p.crm-text.is-short { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+body.staff-page .crm-text-box { margin: 0 0 4px; }
+body.staff-page .crm-text-box > .crm-link { font-size: 13px; }
+/* What the team answered stands in a quiet box under the message. */
+body.staff-page .crm-answer:not(:empty) { margin: 6px 0; padding: 6px 12px 4px; border-radius: 10px; background: var(--g-card-2); }
+body.staff-page .crm-answer .s-fold > summary { min-height: 32px; font-size: 13px; }
+body.staff-page .crm-support .portal-actions { margin-top: 6px; }
+body.staff-page .crm-reply { display: grid; gap: 6px; margin-top: 10px; }
+body.staff-page .crm-reply[hidden] { display: none; }
+body.staff-page .crm-reply > label { display: grid; gap: 4px; margin: 0; }
+body.staff-page .crm-done { margin-top: 6px; }
+
 /* ---------- Boards: leads by stage, tasks by status ---------- */
 body.staff-page .crm-board {
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(196px, 1fr); gap: 10px; margin: 4px 0 8px;
@@ -196,6 +219,9 @@ body.staff-page #utm-link { flex: 1 1 260px; font: 13px/1.4 ui-monospace, SFMono
   body.staff-page .customer-content .portal-panel:has(> h2 + p + .button) > h2 + p + .button { grid-row: 1; align-self: center; }
   body.staff-page .crm-board { grid-auto-columns: minmax(78%, 1fr); }
   body.staff-page .crm-msg-head { align-items: start; }
+  /* Names, small links and folds are 44 px high to the finger; a name takes that room from the space around it. */
+  body.staff-page :is(.crm-who, .crm-link), body.staff-page :is(.portal-panel, .crm-answer) .s-fold > summary { min-height: 44px; }
+  body.staff-page .crm-who { margin-block: -8px; }
   /* The task list: each row becomes a small card (title on top, then labelled facts two to a row) instead of a
      six-column table squeezed into a phone. The column headings stay for screen readers only. */
   body.staff-page #task-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

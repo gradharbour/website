@@ -273,11 +273,12 @@
 </section>
 <section class="portal-panel" id="mail-drafts" data-need="ops" hidden aria-label="Emails to approve"></section>
 <section class="portal-panel" id="inbox" data-need="ops" hidden>
-  <h2>Support inbox</h2><p>Replies appear in the candidate’s GradHarbour account.</p>
-  <button class="button secondary" id="refresh-support" type="button">Refresh inbox</button>
+  <h2>Support</h2><p>Customers wrote these in their dashboard or by email to support@gradharbour.com.</p>
+  <button class="button secondary" id="refresh-support" type="button">Refresh</button>
+  <p id="inbox-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="staff-support" class="portal-list" data-compact="6" data-compact-pager="more-support"></ul>
+  <details class="s-fold crm-done" id="support-done" hidden><summary>Answered <span class="crm-col-count"></span></summary><ul id="staff-support-done" class="portal-list" data-compact="6"></ul></details>
   <button class="button secondary" id="more-support" type="button" hidden>Load older support messages</button>
-  <p id="inbox-feedback" class="portal-feedback" role="status" hidden></p>
 </section>
 </div>
 <div class="s-view" id="tasks" data-need="tasks" hidden>
