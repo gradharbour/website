@@ -1144,37 +1144,6 @@ async function recFeedRoute(request, env, url) {
   return json({ importId, ...result });
 }
 
-// ---------- Export (one sheet each, added to the CRM workbook and the Google Sheet) ----------
-async function recExportSheets(db, { start = null, end = null } = {}) {
-  const range = [start, start, end, end];
-  const today = todayInDublin();
-  const [people, companies, deals] = await Promise.all([
-    all(stmt(db, `${REC_PEOPLE} SELECT ${REC_PERSON_FIELDS} FROM people x LEFT JOIN crm_companies c ON c.id = x.company_id
-      WHERE (?2 IS NULL OR x.created_at >= ?3) AND (?4 IS NULL OR x.created_at < ?5) ORDER BY x.created_at, x.id`, today, ...range)),
-    all(stmt(db, `SELECT ${REC_COMPANY_FIELDS} FROM crm_companies c WHERE c.merged_into IS NULL AND (? IS NULL OR c.created_at >= ?)
-      AND (? IS NULL OR c.created_at < ?) ORDER BY c.created_at, c.id`, ...range)),
-    all(stmt(db, `SELECT ${REC_DEAL_FIELDS} FROM crm_deals d LEFT JOIN crm_people p ON p.id = d.person_id LEFT JOIN crm_companies c ON c.id = d.company_id
-      WHERE (? IS NULL OR d.created_at >= ?) AND (? IS NULL OR d.created_at < ?) ORDER BY d.created_at, d.id`, ...range)),
-  ]);
-  const segments = { customers: 'Customers', past: 'Past customers', leads: 'Leads', prospects: 'Prospects', employers: 'Employers and partners', other: 'Other' };
-  return [
-    { name: 'People', columns: crmColumns([['Added', 'datetime'], ['Email'], ['First name'], ['Last name'], ['Segment'], ['Stage'], ['Type'],
-      ['Lead status'], ['Company'], ['Job title'], ['Phone'], ['City'], ['LinkedIn'], ['Owner'], ['Source'], ['Source details'], ['Marketing consent'],
-      ['Do not contact'], ['Email status'], ['Tags'], ['Last activity', 'datetime'], ['Reference']]),
-    rows: people.map(recPersonOut).map((row) => [row.createdAt, row.email, row.firstName, row.lastName, segments[row.segment], row.stageLabel, row.kind,
-      row.leadStatus.replace('_', ' '), row.companyName, row.jobTitle, row.phone, row.city, row.linkedinUrl, row.owner, row.source, row.sourceDetail,
-      row.consent.replace('_', ' '), row.dnc ? 'Yes' : 'No', row.emailStatus, row.tags.join(', '), row.lastActivityAt, row.id].map(crmCell)) },
-    { name: 'Companies', columns: crmColumns([['Added', 'datetime'], ['Name'], ['Domain'], ['Type'], ['Industry'], ['Size'], ['City'],
-      ['LinkedIn'], ['People', 'number'], ['Open deals', 'number'], ['Open value (EUR)', 'number'], ['Owner'], ['Source'], ['Reference']]),
-    rows: companies.map((row) => [row.createdAt, row.name, row.domain, row.kind, row.industry, row.size, row.city, row.linkedinUrl, row.people,
-      row.openDeals, row.openCents / 100, row.owner, row.source, row.id].map(crmCell)) },
-    { name: 'Deals', columns: crmColumns([['Opened', 'datetime'], ['Deal'], ['Stage'], ['Amount (EUR)', 'number'], ['Close date', 'date'],
-      ['Service'], ['Person'], ['Person email'], ['Company'], ['Owner'], ['Closed', 'datetime'], ['Lost reason'], ['Reference']]),
-    rows: deals.map((row) => [row.createdAt, row.name, row.stage, row.amountCents / 100, row.closeOn, SERVICE_ACCESS.get(row.service) || row.service,
-      row.personName, row.personEmail, row.companyName, row.owner, row.closedAt, row.lostReason, row.id].map(crmCell)) },
-  ];
-}
-
 // What the screens need once: the team for owners, services for deals, and whether the feed is connected.
 async function recMeta(env) {
   return json({ team: await crmTeam(env), services: serviceAccessList(), feed: recFeedOn(env),
