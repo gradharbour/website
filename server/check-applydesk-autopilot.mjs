@@ -2877,6 +2877,14 @@ delete env.GRADHARBOUR_RESEND_KEY;
     try { await t19.digest(env, new Date().toISOString()); } finally { delete env.GRADHARBOUR_RESEND_KEY; }
     assert.deepEqual([t19Resend.length, /Liveco/.test(t19Resend[0]?.text), /Stoppedco/.test(t19Resend[0]?.text)], [1, true, false], 'the hourly email leaves the stopped ones out');
     assert.equal(msg(await move(ids[1], 'closed', {}, admin, 409)), 'Take this role before moving it.', 'not by somebody who does not hold it');
+    // No step forward either, from a page that was open before: no task for the team, and no email to a customer about a role they stopped.
+    t19Resend.length = 0;
+    assert.equal(msg(await move(ids[1], 'needs-person', { reason: 'captcha' }, owner, 409)), 'The customer stopped this application.');
+    assert.equal(msg(await move(ids[2], 'waiting-customer', { askCustomer: true }, owner, 409)), 'The customer stopped this application.');
+    assert.equal(msg(await move(ids[5], 'waiting-customer', { askCustomer: true }, owner, 409)), 'The team declined this role.');
+    assert.equal(msg(await move(gone[0], 'needs-person', { reason: 'sign-in' }, owner, 409)), 'This job was closed.');
+    assert.deepEqual([[ids[1], ids[2], ids[5], gone[0]].map((id) => queueRow(id).state), t19Resend.length], [['ready-to-apply', 'needs-person', 'needs-person', 'waiting-customer'], 0]);
+    for (const id of [...ids, ...gone]) assert.equal(tasksOf(id).length, 0, 'still no task');
     for (const id of [ids[0], ids[2], ids[3]]) { heldBy(id, 'akshay@example.com'); await move(id, 'closed'); }
     for (const id of [ids[1], ids[4], ids[5], stopped('ready-to-decide', 1)]) await move(id, 'closed', {}, owner);
     for (const id of ids) assert.deepEqual([queueRow(id).state, matchRow(id).decision, matchRow(id).decided_at], ['closed', 'declined', at], 'closed, and the day it was stopped is kept');

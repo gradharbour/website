@@ -516,6 +516,9 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
     }
   }
   moveRefusal(row, to, user, Boolean(closedBlocked));
+  // No step forward for a role that is over, from a page that was open before it was stopped: it would make a task for the team, or
+  // email the customer about an application they stopped (QA 23 Dec 2026).
+  if (row.stopped && (to === 'needs-person' || to === 'waiting-customer')) await applydeskRequireJobOpen(db, matchId);
   // Applied needs proof from a person: a confirmation number, or the confirmation screen ticked (the mail tick then looks for the portal's email).
   const proof = to === 'applied' && !user.isAgent ? applydeskProofOf(extra) : null;
   const at = now();
