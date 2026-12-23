@@ -203,7 +203,13 @@ function ruleSheet(rule, fresh = {}) {
   const form = el('form', { class: 'portal-form wf-rule-form', novalidate: true, 'data-step': step }, fields);
   const buttons = [];
   if (!readOnly) buttons.push(el('button', { type: 'submit', class: 'button primary', text: rule ? 'Save changes' : 'Create automation' }));
-  if (rule) buttons.push(el('button', { type: 'button', class: 'button secondary', text: 'Run test', onclick: (e) => runTest(rule, e.currentTarget, feedback, runs) }));
+  // A test runs what is saved, so what was typed since is saved first (QA 23 Dec 2026: "Test OK" was said about the old words).
+  const typed = () => JSON.stringify(readForm(form, action));
+  const asSaved = typed();
+  if (rule) buttons.push(el('button', { type: 'button', class: 'button secondary', text: 'Run test', onclick: (e) => {
+    if (typed() !== asSaved) say(feedback, 'Save your changes first. A test runs what is saved.', true);
+    else runTest(rule, e.currentTarget, feedback, runs);
+  } }));
   if (rule && !readOnly) buttons.push(el('button', { type: 'button', class: 'button secondary wf-danger', text: 'Delete', onclick: (e) => remove(rule, e.currentTarget, feedback) }));
   form.append(el('div', { class: 'portal-actions' }, buttons), feedback);
   form.addEventListener('submit', async (submitEvent) => {
