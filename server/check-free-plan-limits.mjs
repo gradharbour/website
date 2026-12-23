@@ -89,7 +89,7 @@ const READS = ['/api/session', '/api/staff/overview', '/api/staff/progress', `/a
   '/api/staff/candidates/c0/connections', '/api/staff/candidates/c0/weekly', '/api/staff/matches?candidateId=c0', '/api/staff/applications?candidateId=c0', '/api/staff/service-access?view=all', '/api/staff/apply-queue',
   '/api/staff/apply-queue?state=ready-to-decide', '/api/staff/apply-queue/results', '/api/staff/applydesk/settings', '/api/staff/hiring-contacts', '/api/staff/crm/meta', '/api/staff/crm/people', '/api/staff/crm/companies',
   '/api/staff/crm/deals', '/api/staff/crm/lists', '/api/staff/crm/imports', '/api/staff/crm/settings', '/api/staff/crm/templates', `/api/staff/crm/channels?from=${from}&to=${today}`, '/api/staff/crm/person?email=customer0@example.net',
-  '/api/staff/crm/export?dataset=people', '/api/staff/contact', '/api/staff/support', '/api/staff/employer-inbox', '/api/staff/whatsapp', '/api/staff/mail-drafts', '/api/staff/tasks', `/api/staff/calendar?from=${today}&to=${to}`,
+  '/api/staff/crm/export', '/api/staff/crm/export?sheet=People', '/api/staff/contact', '/api/staff/support', '/api/staff/employer-inbox', '/api/staff/whatsapp', '/api/staff/mail-drafts', '/api/staff/tasks', `/api/staff/calendar?from=${today}&to=${to}`,
   '/api/staff/workflow', '/api/staff/workflow?customer=c0', '/api/staff/workflow/customers', '/api/staff/workflow/layout', '/api/staff/automations', '/api/staff/automation-keys', '/api/staff/knowledge', '/api/staff/knowledge/export',
   '/api/staff/access', '/api/staff/agents', '/api/staff/launch', '/api/staff/company'];
 const heavy = [];
