@@ -372,6 +372,12 @@ assert.equal(take().length, 0);
   // The same when the save completes the details, and from then on. The newer link comes from another tab of the customer here.
   take();
   await call('/api/cv', { method: 'POST', headers: { ...lena, 'X-Filename': 'Lena.pdf' }, body: tinyPdf, type: 'application/pdf' }, 201);
+  // When the link cannot be written, applications do not go on either: no email says so, and the progress is still there for the next try.
+  const progress = draftNow();
+  DB.batch = (queries) => { if (writesLink(queries)) throw new Error('Database is not available.'); return batch(queries); };
+  await save({ ...whole, linkedin: four, linkedinWas: one }, 503);
+  DB.batch = batch;
+  assert.deepEqual([mine(), draftNow(), (await link()).url, take()], [null, progress, one, []]);
   assert.equal((await save({ ...whole, linkedin: four, linkedinWas: one })).service.mode, 'active');
   assert.deepEqual([(await link()).url, mine().linkedin], [four, four]);
   assert.equal(draftNow(), null, 'the saved form takes the place of the progress');

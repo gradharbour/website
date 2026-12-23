@@ -103,6 +103,7 @@ await call('/api/staff/candidates/nobody/linkedin', { headers: owner }, 404);
 await call('/api/staff/candidates/alice/linkedin', { method: 'DELETE', headers: owner }, 405);
 // Somebody without an account gets an empty page, and a look at it opens no account.
 assert.deepEqual((await details(carol)).answers, {});
+assert.deepEqual((await call('/api/progress', { headers: carol })).applications, []);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'carol'").get().n, 0);
 await call('/api/me/details', {}, 401);
 // An empty link removes it, and the application-form link does not come back.

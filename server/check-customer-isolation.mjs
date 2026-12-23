@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
 
 // Akshay's QA, 10 Dec 2026 (section 4): two synthetic customers, Aoife and Brian. Each one's CV, support questions,
-// forms and export stay theirs; a replaced or deleted CV is gone from storage; Brian can neither read nor delete
+// forms, roles and export stay theirs; a replaced or deleted CV is gone from storage; Brian can neither read nor delete
 // Aoife's CV by its id. Also: database migrations only ever add (no DROP, no RENAME), and the journal lists every file.
 const migrations = new URL('../drizzle/', import.meta.url);
 const sqlFiles = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
@@ -129,5 +129,19 @@ const aoifeText = await (await request('/api/application-service/export', { head
 assert.match(aoifeText, /Aoife contact form message/, 'Aoife’s export includes her own contact form');
 assert.doesNotMatch(aoifeText, /brian/i, 'Aoife’s export holds nothing of Brian’s');
 
+// 6. A role belongs to its customer: Brian neither sees nor stops one of Aoife's that our team is preparing. She can stop it.
+{
+  const at = new Date().toISOString();
+  sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
+    VALUES ('iso-role', 'iso-aoife', 'Synthetic Bank', 'Analyst', 'Galway', 'https://jobs.example.com/iso', '', 'approved', ?, ?)`).run(at, at);
+  const roles = async (who) => (await call('/api/progress', { headers: who })).applications.map((item) => [item.id, item.stage]);
+  const stop = (who, status) => call('/api/me/applications/stop', { method: 'POST', headers: who, data: { matchId: 'iso-role' } }, status);
+  assert.deepEqual([await roles(aoife), await roles(brian)], [[['iso-role', 'approved']], []]);
+  await stop(brian, 404);
+  assert.deepEqual(await roles(aoife), [['iso-role', 'approved']], 'Brian’s stop did not touch Aoife’s role');
+  await stop(aoife);
+  assert.deepEqual(await roles(aoife), [['iso-role', 'declined']]);
+}
+
 console.log('Passed: migrations only add, CV upload/replace/delete per customer, no cross-customer CV read or delete, '
-  + 'details, support and export isolation.');
+  + 'details, support, export and role isolation.');

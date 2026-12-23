@@ -117,6 +117,7 @@ assert.deepEqual(teamById['m-applied'].atsMissing, ['Tableau']);
 assert.deepEqual(steps(byId['m-emailed']), ['shortlisted', 'submitted', 'reply']);
 assert.deepEqual(steps(teamById['m-emailed']), ['shortlisted', 'approved', 'submitted', 'reply']);
 assert.equal(teamById['m-emailed'].atsScore, 60);
+assert.doesNotMatch(JSON.stringify(byId), /ats[A-Z]|Tableau/, 'the score and the missing keywords stay with the team');
 assert.equal(teamById['m-pending'].stage, 'shortlisted');
 assert.deepEqual((await page(bob)).applications.map((item) => item.id), ['m-bob']);
 console.log('Passed progress timeline: shortlisted, approved, submitted, reply and interview stages, per-application keyword match, customer isolation.');
