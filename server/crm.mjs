@@ -67,11 +67,21 @@ const CRM_SOCIAL_HOSTS = { linkedin: /(^|\.)linkedin\.com$/, facebook: /(^|\.)fa
   youtube: /(^|\.)(youtube\.com|youtu\.be)$/, x: /(^|\.)(x\.com|twitter\.com)$/ };
 
 async function crmSetting(db, key) {
+  let value = null;
+  try {
+    value = (await stmt(db, 'SELECT value FROM crm_settings WHERE key = ?', key).first())?.value ?? null;
+  } catch (error) {
+    console.warn('CRM: settings not read', { key, error: error?.name || 'Error' });
+  }
+  return crmSettingOf(key, value);
+}
+
+// The saved text of a setting (null: never saved) over its defaults.
+function crmSettingOf(key, value) {
   const base = CRM_DEFAULTS[key] || {};
   let saved = {};
   try {
-    const row = await stmt(db, 'SELECT value FROM crm_settings WHERE key = ?', key).first();
-    saved = row ? JSON.parse(row.value) : {};
+    saved = value ? JSON.parse(value) : {};
   } catch (error) {
     console.warn('CRM: settings not read', { key, error: error?.name || 'Error' });
   }
@@ -191,7 +201,9 @@ async function crmSettingsView(env) {
   const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
   const [team, stored, jobs, problems] = await Promise.all([
     crmTeam(env),
-    all(stmt(db, "SELECT key, value, updated_by AS updatedBy, updated_at AS updatedAt FROM crm_settings WHERE key IN ('bridge', 'calendar_busy')")),
+    // Each value with its version, in one read, so a save can never carry a newer version than the value on the screen.
+    all(stmt(db, 'SELECT key, value, updated_at AS updatedAt FROM crm_settings WHERE key IN (SELECT value FROM json_each(?))',
+      JSON.stringify([...CRM_SETTING_KEYS, 'bridge', 'calendar_busy']))),
     stmt(db, `SELECT SUM(done_at IS NULL) AS waiting, SUM(done_at IS NOT NULL AND error IS NOT NULL AND done_at >= ?) AS failed,
       SUM(done_at IS NOT NULL AND error IS NULL AND done_at >= ?) AS done FROM crm_jobs`,
     new Date(Date.now() - 7 * 86400000).toISOString(), new Date(Date.now() - 7 * 86400000).toISOString()).first(),
@@ -200,10 +212,15 @@ async function crmSettingsView(env) {
       WHERE error IS NOT NULL AND created_at >= ? ORDER BY COALESCE(done_at, created_at) DESC, id LIMIT 8`, weekAgo)),
   ]);
   const settings = {};
-  for (const key of CRM_SETTING_KEYS) settings[key] = await crmSetting(db, key);
+  const versions = {};
+  const rowOf = (key) => stored.find((row) => row.key === key);
+  for (const key of CRM_SETTING_KEYS) {
+    settings[key] = crmSettingOf(key, rowOf(key)?.value);
+    versions[key] = rowOf(key)?.updatedAt || '';
+  }
   const read = (key) => {
     try {
-      return JSON.parse(stored.find((row) => row.key === key)?.value || 'null');
+      return JSON.parse(rowOf(key)?.value || 'null');
     } catch {
       return null;
     }
@@ -211,7 +228,7 @@ async function crmSettingsView(env) {
   const bridge = read('bridge');
   const busy = read('calendar_busy');
   return json({
-    settings, team, forms: [...CRM_FORMS], owners: ownerEmails(env), spendToday: await spendToday(env),
+    settings, versions, team, forms: [...CRM_FORMS], owners: ownerEmails(env), spendToday: await spendToday(env),
     bridge: { connected: crmBridgeOn(env), lastSeen: bridge?.lastSeen || null, quota: bridge?.quota ?? null, calendar: bridge?.calendar ?? null,
       busyUpdatedAt: busy?.updatedAt || null, busyCount: busy?.busy?.length || 0 },
     jobs: { waiting: jobs?.waiting || 0, failed: jobs?.failed || 0, done: jobs?.done || 0 },
@@ -235,14 +252,18 @@ async function crmSaveSettings(request, env, user) {
   const input = await readJson(request, 24576);
   if (!CRM_SETTING_KEYS.includes(input.key)) fail(422, 'Choose a listed setting.');
   const value = crmCleanSetting(input.key, input.value, input.key === 'alerts' ? await crmTeam(env) : []);
+  // The version the screen loaded, as companySave checks it: two owners saving at once must not undo each other (QA 23 Dec 2026, G2).
+  // Left out, the value is saved whatever is there.
+  if (input.version !== undefined && typeof input.version !== 'string') fail(422, 'Send the version you last saw.');
   const at = now();
-  await batch(env.DB, [
-    stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-    input.key, JSON.stringify(value), user.email, at),
-    auditStaff(env.DB, user, 'Changed CRM settings: ' + input.key, input.key, at),
+  const [saved] = await batch(env.DB, [
+    stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES (?1, ?2, ?3, ?4)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at
+      WHERE ?5 IS NULL OR crm_settings.updated_at = ?5 RETURNING key`, input.key, JSON.stringify(value), user.email, at, input.version ?? null),
+    auditStaff(env.DB, user, 'Changed CRM settings: ' + input.key, input.key, at, true),
   ]);
-  return json({ saved: true, key: input.key, value });
+  if (!saved.results?.length) fail(409, 'Someone else changed this setting. Reload it to see their version.');
+  return json({ saved: true, key: input.key, value, version: at });
 }
 
 // ---------- Dates (Irish time) ----------
@@ -821,10 +842,22 @@ async function crmBridgeClaim(env, data) {
   jobs.push(...await crmBridgeWeekly(env, lease, leaseUntil, at, Math.max(0, cap - mailed), site));
   const sheet = await crmSetting(db, 'sheet');
   // Open website messages from the last 14 days: the bridge looks for the team's replies to these people in Gmail.
-  const watch = await all(stmt(db, `SELECT reply_email AS email, MIN(created_at) AS since FROM public_enquiries
+  const open = await all(stmt(db, `SELECT reply_email AS email, MIN(created_at) AS since FROM public_enquiries
     WHERE workflow_status = 'new' AND spam_status <> 'spam' AND reply_email IS NOT NULL AND created_at >= ?
-    GROUP BY reply_email ORDER BY since DESC LIMIT 25`, new Date(Date.now() - 14 * 86400000).toISOString()));
-  return json({ lease, jobs, sheet: sheet.enabled === true, watch });
+    GROUP BY reply_email ORDER BY since DESC, reply_email LIMIT 500`, new Date(Date.now() - 14 * 86400000).toISOString()));
+  return json({ lease, jobs, sheet: sheet.enabled === true, watch: crmWatchList(open) });
+}
+
+// The script looks up at most 25 people, once every 15 minutes. The newest 15 are always on the list and the older ones take
+// turns in the other 10 places, a new group every 15 minutes, so the person who waited longest is not left out (QA 23 Dec 2026,
+// E9). Each round starts three groups later: a script that always comes 5 minutes late would otherwise skip the same group every time.
+function crmWatchList(open) {
+  const rest = open.slice(15);
+  if (rest.length <= 10) return open;
+  const groups = Math.ceil(rest.length / 10);
+  const turn = Math.floor(Date.now() / 900000);
+  const from = (turn + 3 * Math.floor(turn / groups)) % groups * 10;
+  return [...open.slice(0, 15), ...rest.slice(from, from + 10)];
 }
 
 async function crmBridgeDone(env, data) {
@@ -985,7 +1018,8 @@ async function crmRenderReceipt(env, job, site) {
 }
 
 async function crmRenderSupportAlert(env, job, site) {
-  const row = await stmt(env.DB, `SELECT s.id, s.message, s.created_at AS createdAt, s.reply, c.email FROM support_messages s
+  const row = await stmt(env.DB, `SELECT s.id, s.message, s.created_at AS createdAt, s.reply, c.email,
+    EXISTS (SELECT 1 FROM inbound_mail i WHERE i.candidate_id = s.candidate_id AND i.support_message_id = s.id) AS byEmail FROM support_messages s
     JOIN candidates c ON c.id = s.candidate_id WHERE s.id = ?`, job.refId).first();
   if (!row) return { skip: 'the message was removed' };
   if (row.reply) return { skip: 'already answered' };
@@ -994,9 +1028,9 @@ async function crmRenderSupportAlert(env, job, site) {
   const to = await crmAlertRecipients(env, alerts);
   if (!to.length) return { skip: 'no one to alert' };
   const refund = SUPPORT_REFUND_PATTERN.test(row.message);
-  const lines = ['A customer asked for help in their dashboard.', '', 'Received: ' + introCallLabel(row.createdAt), 'Customer: ' + row.email,
+  const lines = [row.byEmail ? 'A customer sent an email to support@.' : 'A customer asked for help in their dashboard.', '', 'Received: ' + introCallLabel(row.createdAt), 'Customer: ' + row.email,
     ...(refund ? ['Looks like: a refund request or billing complaint. A founder decides; do not promise an outcome in the first reply.'] : []),
-    '', 'Message:', row.message, '', 'Answer in Operations: ' + site.origin + '/staff#customers', 'Reference: ' + row.id, '',
+    '', 'Message:', row.message, '', 'Answer in Operations: ' + site.origin + '/staff#inbox', 'Reference: ' + row.id, '',
     'You get this email because new form alerts are on in Operations > Settings.'];
   const subject = (refund ? '[Refund] ' : '') + 'Customer help message: ' + row.email;
   return { payload: { to, replyTo: site.email, subject: subject.slice(0, 180), text: lines.join('\n') } };

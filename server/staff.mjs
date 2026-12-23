@@ -561,10 +561,16 @@ async function staffRoute(request, env, url, user) {
   if (enquiry && method === 'PATCH') return changeEnquiryState(request, DB, user, decodePath(enquiry[1]));
   if (enquiry && method === 'DELETE') {
     const id = decodePath(enquiry[1]);
+    // The message row holds the only button that cancels its call, so a call that is still to come is cancelled first
+    // (QA 23 Dec 2026). Otherwise the time stays taken and the guest is still expected.
+    const at = now();
+    const upcoming = `SELECT starts_at AS startsAt FROM intro_calls WHERE enquiry_id = ? AND status = 'booked' AND starts_at > ?`;
     await batch(DB, [
-      stmt(DB, 'DELETE FROM public_enquiries WHERE id = ?', id),
-      auditStaff(DB, user, 'Deleted website message', id, now(), true),
+      stmt(DB, `DELETE FROM public_enquiries WHERE id = ? AND NOT EXISTS (${upcoming})`, id, id, at),
+      auditStaff(DB, user, 'Deleted website message', id, at, true),
     ]);
+    const call = await stmt(DB, upcoming, id, at).first();
+    if (call) fail(409, 'Cancel the call first. This message has a call booked for ' + introCallLabel(call.startsAt) + '. Choose “Cancel call” under “More”, then delete the message.');
     return new Response(null, { status: 204 });
   }
   // Fit check leads: reached by the owner and admins (see staffNeed and the role check in worker.mjs).

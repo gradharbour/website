@@ -44,6 +44,9 @@ assert.match(whatsapp, /if \(button\.disabled\) return;\s+button\.disabled = tru
 // "Block this date": the second click of a double click does not show an error under the date just added.
 assert.match(settings, /if \(!day && Date\.now\(\) - addedAt < 2000\) return;/);
 
+// QA 23 Dec 2026, G3 and E11: changing the reply time in Settings changes neither the website pages nor the emails, and the note says both.
+assert.match(settings, /The website pages and customer emails still have their own text for the reply time\. Change them too if you change this\./);
+
 // H15: the bookings role never asks for /api/staff/progress, so its console shows no 403s.
 for (const [name, source] of [['staff-customers.js', customers], ['staff-services.js', services]]) {
   assert.doesNotMatch(source, /fetch\('\/api\/staff\/progress'/, `${name} does not probe the owners' progress route`);

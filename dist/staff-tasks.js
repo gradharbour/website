@@ -588,6 +588,8 @@ function projectSheet(project) {
         save.disabled = false;
         return say(feedback, 'Nothing to save.');
       }
+      // The version this sheet was opened with, so an old copy never replaces a newer one (QA 23 Dec 2026, G7).
+      if (project) data.updatedAt = project.updatedAt;
       try {
         await api(project ? '/api/staff/projects/' + encodeURIComponent(project.id) : '/api/staff/projects', { method: project ? 'PATCH' : 'POST', data });
         closeSheet();

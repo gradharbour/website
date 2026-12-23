@@ -117,6 +117,13 @@ company = await call('/api/staff/company', { method: 'PUT', headers: owner, data
 assert.deepEqual(company.company, details, 'saved trimmed');
 assert.ok(company.version);
 await call('/api/staff/company', { method: 'PUT', headers: owner, data: { ...details, version: 'old' } }, 409);
+// QA 23 Dec 2026 G9: a missing field is refused. It used to clear the detail. An empty text still clears one.
+for (const missing of Object.keys(details)) {
+  const { [missing]: _, ...rest } = details;
+  assert.match((await call('/api/staff/company', { method: 'PUT', headers: owner, data: { ...rest, version: company.version } }, 422)).error, /is missing\.$/);
+}
+await call('/api/staff/company', { method: 'PUT', headers: owner, data: {} }, 422);
+assert.deepEqual((await call('/api/staff/company', { headers: owner })).company, details, 'nothing was cleared');
 assert.deepEqual((await call('/api/site-info')).company, details);
 const audit = sql.prepare("SELECT action, actor_email FROM staff_activity WHERE action = 'Changed company details'").all();
 assert.equal(audit.length, 1);

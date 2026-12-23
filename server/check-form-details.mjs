@@ -230,6 +230,9 @@ const routine = await call('/api/support', { method: 'POST', headers: customer, 
 assert.equal(routine.answered, true);
 assert.equal(routine.toTeam, false);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM crm_jobs WHERE dedupe LIKE 'support-alert:%'").get().n, 2);
+// The plain question came as an email to support@ (support-inbox.mjs keeps the link to the message it became).
+sql.prepare(`INSERT INTO inbound_mail (id, from_address, candidate_id, support_message_id, received_at)
+  SELECT 'mail-1', 'niamh.customer@example.com', candidate_id, id, created_at FROM support_messages WHERE message = 'Can you look at my cover letter?'`).run();
 const helpClaim = await call('/api/bridge/claim', { method: 'POST', data: { quota: 100, calendar: false },
   headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_BRIDGE_KEY } });
 // The same claim also carries the welcome email queued when this customer opened the account (audit item 37) and the
@@ -240,7 +243,12 @@ assert.deepEqual(helpClaim.jobs.map((job) => job.subject).filter((subject) => !s
 const refundMail = helpClaim.jobs.find((job) => job.subject.startsWith('[Refund]'));
 assert.deepEqual(refundMail.to, ['owner@example.com']);
 assert(refundMail.text.includes('I had no interviews in my support period. Can I get my refund?'));
-assert(refundMail.text.includes('/staff#customers'));
+// QA 23 Dec 2026 E10, I8: the link opens the support inbox, where the reply box is, and the first line says how the question came.
+assert.match(refundMail.text, /^A customer asked for help in their dashboard\./);
+const mailedHelp = helpClaim.jobs.find((job) => job.subject.startsWith('Customer help message'));
+assert.match(mailedHelp.text, /^A customer sent an email to support@\./);
+for (const mail of [refundMail, mailedHelp]) assert.match(mail.text, /\/staff#inbox\n/);
+sql.prepare("DELETE FROM inbound_mail WHERE id = 'mail-1'").run(); // From here on it is a dashboard message again.
 delete env.GRADHARBOUR_BRIDGE_KEY;
 
 // QA 23 Dec 2026 (I9): the team's answer to a dashboard message sends one short notice with a link, never the answer itself.
