@@ -1,0 +1,202 @@
+// A real Chrome for a check, driven over the DevTools protocol (no npm packages). Each person gets a small web server in front of the Worker that puts
+// that person's log-in on every request, so a page behaves as it does live, with its style sheets and its security headers.
+//
+//   const browser = await openBrowser('customer dashboard', { worker, env, people: { ada: { 'oai-authenticated-user-id': 'ada', … } } });
+//   if (!browser) …                                   no Chrome on this computer. On GitHub that is an error: the check has to run somewhere
+//   const page = await browser.open('ada', '/dashboard', { width: 390, height: 844 });
+//   await page.click('.c-tabs a', 'Jobs');            as a person does it: the element is in sight, stands still and nothing covers it
+//   await page.until('document.title', 'a title');    waits until the expression is true, and returns its value
+//   page.problems                                     script errors, refused requests, whatever the console shows in red
+//   page.dialogs                                      questions of the browser itself ("beforeunload"), each answered with yes
+//   browser.answer('ada', 'GET /api/progress', 500, { error: 'Try again.' });   an answer in place of the Worker's; with no status, the Worker's again
+//   await browser.close();
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const PLACES = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
+const KEYS = { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+const PATIENCE = 10000; // a slow computer gets this long for each step
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const quote = (...values) => values.filter((value) => value !== undefined).map((value) => JSON.stringify(value)).join(', ');
+
+// In every page: sight(css, text) is the first element of that selector which a person can see, with that text in it when one is given.
+const SIGHT = `globalThis.sight = (css, text) => [...document.querySelectorAll(css)].find((node) => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden'
+  && (text === undefined || (node.innerText ?? node.textContent).includes(text))) ?? null;`;
+
+export async function openBrowser(check, { worker, env, people }) {
+  const program = PLACES.find((path) => path && existsSync(path));
+  if (!program) {
+    if (process.env.CI) throw new Error('No Chrome found for the ' + check + ' check: set CHROME_PATH.');
+    return null;
+  }
+
+  // ---------- The site, once for each person ----------
+  const given = new Map(); // answers in place of the Worker's
+  const servers = {};
+  let ip = 0;
+  for (const [who, identity] of Object.entries(people)) {
+    const server = createServer(async (request, response) => {
+      try {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const origin = 'http://127.0.0.1:' + server.address().port;
+        const instead = given.get(who + ' ' + request.method + ' ' + request.url.split('?')[0]);
+        const answer = instead ? Response.json(instead.data, { status: instead.status }) : await worker.fetch(new Request(origin + request.url, { method: request.method,
+          headers: { ...request.headers, ...identity, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) }, body: ['GET', 'HEAD'].includes(request.method) ? undefined : Buffer.concat(chunks) }), env);
+        response.writeHead(answer.status, Object.fromEntries(answer.headers));
+        response.end(Buffer.from(await answer.arrayBuffer()));
+      } catch (error) {
+        console.error(error);
+        if (!response.headersSent) response.writeHead(500);
+        response.end();
+      }
+    });
+    await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    servers[who] = server;
+  }
+  const base = (who) => 'http://127.0.0.1:' + servers[who].address().port;
+
+  // ---------- Chrome ----------
+  const folder = await mkdtemp(join(tmpdir(), 'gh-browser-'));
+  const chrome = spawn(program, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + folder, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars',
+    '--disable-extensions', '--disable-background-networking', ...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
+  let socket;
+  async function close() {
+    socket?.close();
+    const ended = new Promise((resolve) => { chrome.once('exit', resolve); });
+    if (chrome.exitCode === null && chrome.kill()) await Promise.race([ended, sleep(3000)]);
+    for (const server of Object.values(servers)) { server.close(); server.closeAllConnections(); }
+    await sleep(300); // Windows lets go of the files a moment later
+    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  }
+
+  try {
+    let address = null;
+    for (const end = Date.now() + 30000; !address && Date.now() < end; await sleep(100)) {
+      try { const [port, path] = (await readFile(join(folder, 'DevToolsActivePort'), 'utf8')).trim().split('\n'); address = 'ws://127.0.0.1:' + port + path; } catch { /* it is starting */ }
+    }
+    if (!address) throw new Error('Chrome did not start for the ' + check + ' check.');
+    socket = await new Promise((resolve, reject) => {
+      const link = new WebSocket(address);
+      link.addEventListener('open', () => resolve(link), { once: true });
+      link.addEventListener('error', () => reject(new Error('No connection to Chrome.')), { once: true });
+    });
+  } catch (error) { await close(); throw error; }
+  let count = 0;
+  const asked = new Map();
+  const listeners = new Map(); // by session: what a page tells us
+  socket.addEventListener('message', ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.id) { asked.get(message.id)?.(message); asked.delete(message.id); } else listeners.get(message.sessionId)?.(message.method, message.params);
+  });
+  const send = (method, params = {}, sessionId = undefined) => new Promise((resolve, reject) => {
+    const id = count += 1;
+    asked.set(id, (message) => (message.error ? reject(new Error(method + ': ' + message.error.message)) : resolve(message.result)));
+    socket.send(JSON.stringify({ id, method, params, sessionId }));
+  });
+
+  // ---------- One page ----------
+  async function open(who, path, { width = 1280, height = 900, theme = 'light' } = {}) {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    const ask = (method, params) => send(method, params, sessionId);
+    const problems = [];
+    const dialogs = [];
+    listeners.set(sessionId, (method, params) => {
+      if (method === 'Runtime.exceptionThrown') problems.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
+      if (method === 'Runtime.consoleAPICalled' && params.type === 'error') problems.push(params.args.map((arg) => arg.description || arg.value).join(' '));
+      if (method === 'Log.entryAdded' && params.entry.level === 'error') problems.push(params.entry.text + ' ' + (params.entry.url || '').replace(base(who), ''));
+      if (method === 'Page.javascriptDialogOpening') { dialogs.push(params.type); ask('Page.handleJavaScriptDialog', { accept: true }); } // "Leave this page?" and the like: yes
+    });
+    for (const domain of ['Page', 'Runtime', 'Log', 'DOM']) await ask(domain + '.enable');
+    await ask('Emulation.setFocusEmulationEnabled', { enabled: true }); // every open page counts as the one in front
+    await ask('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 });
+    await ask('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: theme }] });
+    await ask('Page.addScriptToEvaluateOnNewDocument', { source: SIGHT });
+
+    async function run(expression, options = { returnByValue: true }) {
+      const { result, exceptionDetails } = await ask('Runtime.evaluate', { expression, awaitPromise: true, userGesture: true, ...options });
+      if (exceptionDetails) throw new Error((exceptionDetails.exception?.description || exceptionDetails.text) + '\nin ' + expression.slice(0, 200));
+      return options.returnByValue ? result.value : result;
+    }
+    async function until(expression, label = expression) {
+      let last;
+      for (const end = Date.now() + PATIENCE; ; await sleep(30)) {
+        try { last = await run(expression); if (last) return last; } catch (error) { last = error.message; } // a page that is loading has nothing to ask yet
+        if (Date.now() > end) throw new Error(who + ': waited in vain for ' + label + ' (' + JSON.stringify(last) + '). The page says: ' + (await run('document.body.innerText').catch(() => '')).replace(/\s+/g, ' ').slice(0, 1200));
+      }
+    }
+    async function click(css, text) {
+      let before = '';
+      let spot;
+      for (const end = Date.now() + PATIENCE; ; await sleep(40)) {
+        spot = await run(`(() => {
+          const node = sight(${quote(css, text)});
+          if (!node) return { why: 'is not in sight' };
+          node.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+          const box = node.getClientRects()[0], x = box.left + box.width / 2, y = box.top + box.height / 2, top = document.elementFromPoint(x, y);
+          return node.matches(':disabled') ? { why: 'is switched off' } : node.contains(top) ? { x, y } : { why: 'is covered by ' + (top?.className || top?.tagName) };
+        })()`).catch((error) => ({ why: error.message }));
+        const now = spot.why ? '' : spot.x + ' ' + spot.y;
+        if (now && now === before) break; // twice at the same place: it does not move any more
+        before = now;
+        if (Date.now() > end) throw new Error(who + ': ' + css + (text ? ' "' + text + '"' : '') + ' ' + (spot.why || 'does not stand still'));
+      }
+      const at = { x: spot.x, y: spot.y, button: 'left', clickCount: 1 };
+      await ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot.x, y: spot.y });
+      await ask('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
+      await ask('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
+    }
+    async function press(key) {
+      const code = { key, code: key, windowsVirtualKeyCode: KEYS[key] };
+      await ask('Input.dispatchKeyEvent', { type: 'keyDown', ...code, ...(key === 'Enter' ? { text: '\r' } : {}) });
+      await ask('Input.dispatchKeyEvent', { type: 'keyUp', ...code });
+    }
+    const page = {
+      problems, dialogs, run, until, click, press,
+      sees: (css, text) => until(`Boolean(sight(${quote(css, text)}))`, css + (text === undefined ? '' : ' "' + text + '"')),
+      gone: (css, text) => until(`!sight(${quote(css, text)})`, css + (text === undefined ? '' : ' "' + text + '"') + ' to go'),
+      text: (css) => run(`(sight(${quote(css)})?.innerText ?? '').replace(/\\s+/g, ' ').trim()`),
+      // In place of what a box holds.
+      async type(css, value) {
+        await click(css);
+        await run('document.activeElement.select()');
+        if (value) await ask('Input.insertText', { text: value }); else await press('Backspace');
+      },
+      // A list or a date box.
+      pick: (css, value) => run(`(() => {
+        const field = sight(${quote(css)});
+        field.focus();
+        field.value = ${quote(value)};
+        if (field.value !== ${quote(value)}) throw new Error('no such choice: ' + ${quote(value)});
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`),
+      async upload(css, name, bytes) {
+        await writeFile(join(folder, name), bytes);
+        const { objectId } = await run(`document.querySelector(${quote(css)})`, {});
+        await ask('DOM.setFileInputFiles', { objectId, files: [join(folder, name)] });
+      },
+      async goto(next) {
+        await run('globalThis.old = true');
+        await ask('Page.navigate', { url: base(who) + next });
+        await until(`document.readyState === 'complete' && (!globalThis.old || location.href === ${quote(base(who) + next)})`, 'the page ' + next);
+      },
+      async reload() {
+        await run('globalThis.old = true');
+        await ask('Page.reload');
+        await until(`document.readyState === 'complete' && !globalThis.old`, 'the page again');
+      },
+      async close() { listeners.delete(sessionId); await send('Target.closeTarget', { targetId }); },
+    };
+    await page.goto(path);
+    return page;
+  }
+  const answer = (who, request, status, data = {}) => { if (status) given.set(who + ' ' + request, { status, data }); else given.delete(who + ' ' + request); };
+  return { open, answer, base, close };
+}

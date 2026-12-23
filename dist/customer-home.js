@@ -280,8 +280,10 @@ const dayText = (value) => new Date(value + 'T12:00:00Z').toLocaleDateString('en
 function servicesCard({ services, deliverables }) {
   const active = services.filter((item) => item.state === 'active');
   const past = services.filter((item) => item.state !== 'active');
+  const begun = deliverables.filter((item) => item.status !== 'not_started');
   const left = (item) => (item.daysLeft ? plural(item.daysLeft, 'day') + ' left' : 'Ends today');
-  byId('services-now').textContent = active.length === 1 ? active[0].label + ' · ' + left(active[0]).toLowerCase() : active.length ? active.length + ' active' : 'None active';
+  byId('services-now').textContent = active.length === 1 ? active[0].label + ' · ' + left(active[0]).toLowerCase() : active.length ? active.length + ' active'
+    : begun.length ? begun.map((item) => item.label + ' · ' + WORK[item.status][0].toLowerCase()).join(', ') : 'None active';
   const service = (item) => {
     const running = item.state === 'active';
     // The time left as a bar: the share of the days from the start to the end, today included.
@@ -297,7 +299,8 @@ function servicesCard({ services, deliverables }) {
     /^https:\/\//.test(item.fileUrl || '') ? el('a', { class: 'd-link', href: item.fileUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Open the file' }) : null);
   byId('services-body').replaceChildren(...[
     active.length ? el('ul', { class: 'cp-services' }, active.map(service))
-      : el('p', {}, 'You have no active services right now. ', el('a', { href: '/services', text: 'See our services' }), ' or ', el('a', { href: '/book-call', text: 'book a free call' }), '.'),
+      : begun.length ? null // "no active services" would be odd beside work that we do or did
+        : el('p', {}, 'You have no active services right now. ', el('a', { href: '/services', text: 'See our services' }), ' or ', el('a', { href: '/book-call', text: 'book a free call' }), '.'),
     deliverables.length ? [el('h3', { class: 'cp-sub', text: 'Work on your documents' }), el('ul', { class: 'cp-services' }, deliverables.map(work))] : null,
     past.length ? el('details', { class: 'c-howto' }, el('summary', { text: 'Past services (' + past.length + ')' }), el('ul', { class: 'cp-services' }, past.map(service))) : null,
   ].flat().filter(Boolean));
