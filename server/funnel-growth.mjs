@@ -36,7 +36,7 @@ async function saveCvCheckLead(request, env) {
   const email = cleanEmail(field(data.email, 'Email address', 254, true));
   if (!email) fail(422, 'Enter a valid email address.');
   const country = field(data.country || 'IE', 'Country', 2, true);
-  if (!FUNNEL_COUNTRIES.has(country)) fail(422, 'Choose Ireland.');
+  if (!FUNNEL_COUNTRIES.has(country)) fail(422, 'Reload the page and try again.');
   if (data.consent !== true) fail(422, 'Tick the box so we can email your results.');
   const cvScore = data.score;
   if (!Number.isSafeInteger(cvScore) || cvScore < 0 || cvScore > 100) fail(422, 'Check your CV first.');
@@ -54,8 +54,9 @@ async function saveCvCheckLead(request, env) {
   const screen = await crmScreen(env, { data, email, name });
   await limitPublicForm(request, env.DB, env.GRADHARBOUR_CONTACT_KEY, 'cv-check');
   const at = now();
+  // No country: the form does not ask for one, and the column holds IE for everybody (QA 23 Dec 2026, I10).
   const summary = ['CV check results requested (CV structure score ' + cvScore + ' of 100)', 'Name: ' + name,
-    'Country: ' + FUNNEL_COUNTRIES.get(country), 'Please email the score and this fix list:', ...fixes.map((fix) => '- ' + fix)].join('\n');
+    'Please email the score and this fix list:', ...fixes.map((fix) => '- ' + fix)].join('\n');
   const writes = [
     stmt(env.DB, `INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name, spam_status, spam_reasons, source, source_detail)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, enquiryId, email, summary, at, name, screen.spamStatus, screen.spamReasons, screen.source, screen.sourceDetail),

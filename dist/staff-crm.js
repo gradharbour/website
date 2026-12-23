@@ -394,10 +394,14 @@ const overdue = (day) => Boolean(day) && day < dublinDay();
 const callAhead = (lead) => Boolean(lead.callAt) && Date.parse(lead.callAt) > Date.now();
 const hasNextStep = (lead) => Boolean(lead.nextTask) || callAhead(lead);
 
+// Where the person lives. The column can only hold IE or UK: someone who answered "I live outside Ireland" (funnel.mjs) has IE too, and
+// a CV check never asks, so nothing is shown for it (QA 23 Dec 2026, I10).
 function leadFacts(lead) {
+  const country = lead.source === 'cv-check' ? '' : lead.visaType === 'I live outside Ireland' ? 'Outside Ireland'
+    : { IE: 'Ireland', UK: 'United Kingdom' }[lead.country] || lead.country;
   const facts = [
     ['Email', lead.email], ['Phone', lead.phone], ['Stage', LEAD_STAGE[lead.status] || lead.status],
-    ['Country', lead.country === 'IE' ? 'Ireland' : lead.country === 'UK' ? 'United Kingdom' : lead.country], ['Permission (self-declared)', lead.visaType],
+    ['Country', country], ['Permission (self-declared)', lead.visaType],
     ['Permission ends', dateLabel(lead.permissionEnd)], ['Graduation', dateLabel(lead.graduationDate)], ['Target role', lead.targetRole],
     ['Biggest blocker', LEAD_BLOCKERS[lead.blocker]], ['Suggested service', LEAD_SERVICES[lead.recommendedService]],
     ['Intro call', lead.callAt ? when(lead.callAt) + ' Irish time' : ''],

@@ -532,6 +532,23 @@ await section('C12: a no-show is no longer a follow-up after a later call took p
   lead('session@example.com', 'converted', iso(-20 * 86400000));
   assert.equal(await shown('session@example.com'), true, 'a customer who missed a 1-on-1 session stays a follow-up');
 });
+await section('I10: nobody is shown as living in Ireland who was not asked, or who said they live elsewhere.', async () => {
+  // The CV check does not ask for a country: the column holds IE because it cannot be empty.
+  await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, name: 'No Country', email: 'no.country@example.com' } }, 201);
+  const { message } = sql.prepare("SELECT message FROM public_enquiries WHERE reply_email = 'no.country@example.com'").get();
+  assert.match(message, /^CV check results requested/);
+  assert.doesNotMatch(message, /^Country/m);
+  assert.doesNotMatch(JSON.stringify(await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, country: 'FR' } }, 422)), /Ireland/);
+  // The facts of a lead on the Leads board, from the page's own function (browser code, so its helpers are stood in for here).
+  const crmPage = (await page('staff-crm.js')).replaceAll('\r\n', '\n');
+  const start = crmPage.indexOf('function leadFacts(lead)');
+  const leadFacts = new Function('LEAD_STAGE', 'LEAD_BLOCKERS', 'LEAD_SERVICES', 'dateLabel', 'when', 'dayLabel',
+    crmPage.slice(start, crmPage.indexOf('\n}\n', start) + 2) + '; return leadFacts;')({}, {}, {}, String, String, String);
+  const country = (lead) => Object.fromEntries(leadFacts({ source: 'fit-check', country: 'IE', ...lead })).Country;
+  assert.equal(country({ visaType: 'Stamp 1G' }), 'Ireland');
+  assert.equal(country({ visaType: 'I live outside Ireland' }), 'Outside Ireland');
+  assert.equal(country({ source: 'cv-check', visaType: '' }), undefined);
+});
 assert.deepEqual(failed, [], failed.length + ' sections failed');
 
 // Page fade: every page turns it on inline in <head>. Chrome decides on the fade as soon as it reaches <body>, usually
