@@ -4,16 +4,16 @@
 // says beforehand what Send does and afterwards what happened. "All in one" (staff-inbox.js) shows the same rows.
 import { api, button, byId, refocus } from '/portal-shared.js';
 import { chip, el, openCustomer, say, waitingChip, when, whenStaffReady } from '/staff-crm-kit.js';
-import { customerNames, dashboardLink, longText } from '/staff-desk.js';
+import { customerNames, dashboardLink, isOld, longText, onTabOpen, shared } from '/staff-desk.js';
 
 const inbox = {
   list: byId('staff-support'), done: byId('staff-support-done'), folded: byId('support-done'), more: byId('more-support'),
-  refresh: byId('refresh-support'), feedback: byId('inbox-feedback'), rows: new Map(), next: null, loading: false,
+  refresh: byId('refresh-support'), feedback: byId('inbox-feedback'), rows: new Map(), next: null, loading: false, askedAt: 0,
 };
 
-// One page of messages, with the names of the customers where they are known.
-export async function supportMessages(query = '') {
-  const [page, names] = await Promise.all([api('/api/staff/support' + query), customerNames()]);
+// One page of messages, with the names of the customers where they are known. This list and "All in one" share one answer (shared).
+export async function supportMessages(query = '', { fresh = false } = {}) {
+  const [page, names] = await Promise.all([shared('/api/staff/support' + query, { fresh }), customerNames()]);
   return { ...page, messages: page.messages.map((message) => ({ ...message, name: message.name || names.get(message.candidateId) || '' })) };
 }
 
@@ -154,14 +154,15 @@ function paintInbox() {
   if (count) count.textContent = String(done.length);
 }
 
-async function loadInbox(append = false) {
+async function loadInbox({ append = false, fresh = true } = {}) {
   if (inbox.loading || (append && !inbox.next)) return;
   inbox.loading = true;
+  if (!append) inbox.askedAt = Date.now();
   inbox.more.disabled = inbox.refresh.disabled = true;
   inbox.list.setAttribute('aria-busy', 'true');
   say(inbox.feedback, '');
   try {
-    const { messages, next } = await supportMessages(append ? '?' + new URLSearchParams(inbox.next) : '');
+    const { messages, next } = await supportMessages(append ? '?' + new URLSearchParams(inbox.next) : '', { fresh });
     // A row whose message did not change stays, with a reply that is being typed in it.
     const before = inbox.rows;
     const same = ({ message }, now) => message.repliedAt === now.repliedAt && message.reply === now.reply && message.name === now.name;
@@ -174,6 +175,7 @@ async function loadInbox(append = false) {
     paintInbox();
     if (append) say(inbox.feedback, messages.length ? messages.length + ' older messages loaded.' : 'No older messages.');
   } catch (error) {
+    if (!append) inbox.askedAt = 0;
     say(inbox.feedback, error.message, true);
   } finally {
     inbox.loading = false;
@@ -184,7 +186,7 @@ async function loadInbox(append = false) {
 
 whenStaffReady((session) => {
   if (!session.can.has('ops')) return;
-  inbox.more.addEventListener('click', () => loadInbox(true));
+  inbox.more.addEventListener('click', () => loadInbox({ append: true }));
   inbox.refresh.addEventListener('click', () => loadInbox());
-  loadInbox();
+  onTabOpen(inbox.list, () => { if (isOld(inbox.askedAt)) loadInbox({ fresh: false }); });
 });

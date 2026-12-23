@@ -5,6 +5,7 @@
 import { api, byId, link, button, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet } from '/dash-detail.js';
 import { el, chip, say, when, dayLabel, whenStaffReady, templates, gmailCompose, linkedinSearch, copy, draggable, dropTarget } from '/staff-crm-kit.js';
+import { isOld, onTabOpen } from '/staff-desk.js';
 
 const SEGMENTS = [['', 'Everyone'], ['customers', 'Customers'], ['past', 'Past customers'], ['leads', 'Leads'], ['prospects', 'Prospects'],
   ['employers', 'Employers and partners'], ['other', 'Other']];
@@ -47,14 +48,17 @@ function labelled(text, control, { wide = false, hint = '' } = {}) {
 }
 
 let me = null;
+// The team and the paid services, for the choices in filters and forms: asked once, when Contacts is first used.
 let meta = null;
+let metaAsked = null;
+const loadMeta = () => metaAsked ||= api('/api/staff/crm/meta').then((answer) => { meta = answer; }, (error) => { metaAsked = null; fail(error); });
 const root = byId('contacts-root');
 const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
 const body = el('div', { class: 'ct-body' });
 const state = {
   object: 'people',
   filter: { segment: '', q: '', owner: '', stage: '', source: '', tag: '', sort: 'recent', review: false, dnc: false },
-  page: 0, people: [], chosen: new Set(), lists: [], list: '', company: { kind: '', q: '', page: 0, ticket: 0 },
+  page: 0, people: [], chosen: new Set(), lists: [], list: '', askedAt: 0, company: { kind: '', q: '', page: 0, ticket: 0 },
 };
 
 function fail(error, where = feedback) {
@@ -229,8 +233,9 @@ async function loadPeople(more = false) {
   const query = new URLSearchParams({ page: String(state.page) });
   for (const [key, value] of Object.entries(state.filter)) if (value) query.set(key, value === true ? '1' : value);
   moreButton.disabled = true;
+  if (!more) state.askedAt = Date.now();
   try {
-    const data = await api('/api/staff/crm/people?' + query);
+    const [data] = await Promise.all([api('/api/staff/crm/people?' + query), loadMeta()]);
     state.people = more ? [...state.people, ...data.people] : data.people;
     paintFilters(data);
     const total = state.filter.segment ? data.counts[state.filter.segment] : data.counts.all;
@@ -239,6 +244,7 @@ async function loadPeople(more = false) {
     moreButton.hidden = !data.more;
     paintRows();
   } catch (error) {
+    if (!more) state.askedAt = 0;
     fail(error);
   } finally {
     moreButton.disabled = false;
@@ -429,7 +435,7 @@ async function openPerson(id, message = '') {
   const content = el('div', { class: 'crm-person ct-sheet' }, el('p', { class: 'crm-meta', text: 'Loading…' }));
   openSheet({ kicker: 'Person', title: 'Loading…', body: content, closed: () => { if (state.object === 'people') loadPeople(); } });
   try {
-    const [data, kit] = await Promise.all([api('/api/staff/crm/people/' + encodeURIComponent(id)), templates().catch(() => null)]);
+    const [data, kit] = await Promise.all([api('/api/staff/crm/people/' + encodeURIComponent(id)), templates().catch(() => null), loadMeta()]);
     if (!content.isConnected) return;
     const { person } = data;
     const refresh = (text) => openPerson(person.id, text);
@@ -546,6 +552,7 @@ function erasePanel(person) {
 }
 
 async function personForm(opener) {
+  await loadMeta();
   const f = {
     email: el('input', { type: 'email', maxlength: '254', required: true, autocomplete: 'off' }),
     firstName: el('input', { type: 'text', maxlength: '80', autocomplete: 'off' }),
@@ -653,7 +660,8 @@ const companyData = (f) => ({ name: f.name.value, website: f.website.value, doma
 const companyGrid = (f) => [labelled('Name', f.name, { wide: true }), labelled('Website', f.website), labelled('LinkedIn page', f.linkedinUrl),
   labelled('Type', f.kind), labelled('Industry', f.industry), labelled('Size', f.size), labelled('City', f.city), labelled('Owner', f.owner)];
 
-function companyForm() {
+async function companyForm() {
+  await loadMeta();
   const f = companyFields();
   const note = sheetNote();
   const content = el('form', { class: 'ct-grid', onsubmit: async (event) => {
@@ -755,7 +763,7 @@ function showDeals() {
 }
 
 async function dealFields(deal = {}) {
-  const company = await companyField(deal.companyName || '');
+  const [company] = await Promise.all([companyField(deal.companyName || ''), loadMeta()]);
   return {
     name: el('input', { type: 'text', maxlength: '160', required: true, value: deal.name || '' }),
     stage: el('select', {}, options(DEAL_STAGES, deal.stage || 'new')),
@@ -1038,11 +1046,10 @@ function showImports() {
 }
 
 // ---------- Start ----------
-whenStaffReady(async (session) => {
+whenStaffReady((session) => {
   if (!root || !session.can.has('ops')) return;
   me = session;
   frame();
-  try { meta = await api('/api/staff/crm/meta'); } catch (error) { fail(error); }
   // Open Contacts on a person from elsewhere: gh:open-contact with an email.
   document.addEventListener('gh:open-contact', async (event) => {
     try {
@@ -1051,12 +1058,12 @@ whenStaffReady(async (session) => {
       else say(feedback, event.detail?.email + ' is not in Contacts.', true);
     } catch (error) { fail(error); }
   });
-  let started = false;
-  const start = () => {
-    if (started || !root.closest('.s-view')?.classList.contains('is-active')) return;
-    started = true;
+  // Opened again after a minute, the list reads what came in meanwhile, unless someone is in the middle of it: people chosen for a
+  // change, or more of the list shown.
+  let shown = false;
+  onTabOpen(root, () => {
+    if (shown && (state.object !== 'people' || state.chosen.size || state.page || !isOld(state.askedAt))) return;
+    shown = true;
     show();
-  };
-  new MutationObserver(start).observe(root.closest('.s-view'), { attributes: true, attributeFilter: ['class'] });
-  start();
+  });
 });

@@ -195,5 +195,106 @@ await section('The name opens the customer window on their emails; the dashboard
   assert.equal(less.link('Dashboard', less.document.getElementById('messages')), null);
 });
 
+// ---------- What is asked from the server, and when (QA 23 Dec 2026) ----------
+const DESK = ['staff-crm.js', 'staff-support.js', 'staff-inbox.js', 'staff-mail-drafts.js', 'staff-whatsapp.js', 'staff-contacts.js', 'staff-tasks.js', 'staff-hiring-contacts.js'];
+const VIEWS = ['contacts', 'hiring-contacts', 'messages', 'tasks', 'whatsapp', 'growth'];
+// Every desk tab as the page has it, signed in as this teammate, with none of them open. staff.js shows what the role may use and then
+// says that the page is ready.
+// page.refuse: an address that answers "busy" as long as it is set.
+const deskPage = async (session = OWNER, remembered = {}) => {
+  const busy = () => new Response(JSON.stringify({ error: 'The server is busy. Try again.' }), { status: 503, headers: { 'content-type': 'application/json' } });
+  const page = await openPage({ views: { today: 'cc-today' }, html: VIEWS, modules: DESK, session,
+    fetch: (path, init) => (page.refuse && path.startsWith(page.refuse) ? busy() : site(path, init)) });
+  for (const [key, value] of Object.entries(remembered)) localStorage.setItem(key, JSON.stringify(value));
+  for (const element of page.document.querySelectorAll('[data-need]')) element.hidden = !session.can.includes(element.dataset.need);
+  page.opened = [];
+  window.addEventListener('gh:open-customer', (event) => page.opened.push(event.detail));
+  page.go = (hash) => { location.hash = hash; window.dispatchEvent(new Event('hashchange')); };
+  page.start();
+  page.document.dispatchEvent(new Event('gh:staff-ready'));
+  await page.settle();
+  // Which addresses were asked since the last call, without their questions.
+  page.asked = () => page.requests.splice(0).map((line) => line.replace(/^GET /, '').split('?')[0]).sort();
+  return page;
+};
+const BADGES = ['/api/staff/contact', '/api/staff/tasks'];
+
+await section('At the start only the two menu numbers are read; a tab asks when it is opened, each address once.', async () => {
+  const page = await deskPage();
+  page.show('today');
+  await page.settle();
+  assert.deepEqual(page.asked(), BADGES, 'the start');
+  const opens = async (view, wanted) => {
+    page.show(view);
+    await page.settle();
+    await page.settle();
+    assert.deepEqual(page.asked(), wanted, view);
+  };
+  await opens('messages', ['/api/staff/candidates', '/api/staff/crm/templates', '/api/staff/employer-inbox', '/api/staff/mail-drafts', '/api/staff/support', '/api/staff/whatsapp']);
+  await opens('whatsapp', []); // "All in one" read the chats a moment ago
+  await opens('growth', ['/api/staff/crm/channels', '/api/staff/leads']);
+  await opens('contacts', ['/api/staff/crm/lists', '/api/staff/crm/meta', '/api/staff/crm/people']);
+  await opens('hiring-contacts', ['/api/staff/hiring-contacts']);
+  await opens('tasks', []);
+  await opens('messages', []);
+});
+
+await section('A tab opened again after a minute reads its lists again.', async () => {
+  const page = await deskPage();
+  page.show('messages');
+  await page.settle();
+  page.show('tasks');
+  await page.settle();
+  page.asked();
+  const clock = Date.now;
+  Date.now = () => clock() + 90_000;
+  try {
+    page.show('messages');
+    await page.settle();
+    await page.settle();
+    const asked = page.asked();
+    for (const path of ['/api/staff/contact', '/api/staff/support', '/api/staff/mail-drafts', '/api/staff/whatsapp']) assert.equal(asked.filter((item) => item === path).length, 1, path);
+    page.show('tasks');
+    await page.settle();
+    assert.deepEqual(page.asked(), ['/api/staff/tasks']);
+  } finally { Date.now = clock; }
+});
+
+await section('A list that did not load is asked again when its tab is opened again.', async () => {
+  const page = await deskPage();
+  page.refuse = '/api/staff/support';
+  page.show('messages');
+  await page.settle();
+  await page.until(() => /server is busy/.test(page.document.getElementById('inbox-feedback').textContent), 'the reason');
+  page.refuse = '';
+  page.show('today');
+  await page.settle();
+  page.asked();
+  page.show('messages');
+  await page.until(() => page.document.querySelectorAll('#staff-support li').length, 'the support messages');
+  assert.ok(page.asked().includes('/api/staff/support'));
+  assert.equal(page.document.getElementById('inbox-feedback').hidden, true, 'the old reason is gone');
+});
+
+await section('The calendar asks for bookings when Tasks is opened, not at the start.', async () => {
+  const page = await deskPage(OWNER, { 'gh-crm-tasks': { view: 'calendar' } });
+  page.show('today');
+  await page.settle();
+  assert.deepEqual(page.asked(), BADGES);
+  page.show('tasks');
+  await page.settle();
+  assert.deepEqual(page.asked(), ['/api/staff/calendar']);
+  assert.ok(page.button('Previous', page.document.getElementById('task-calendar')));
+});
+
+await section('A bookings teammate asks only for what the role may see.', async () => {
+  const page = await deskPage({ role: 'bookings', email: 'desk@example.com', can: ['bookings', 'tasks'] });
+  assert.deepEqual(page.asked(), BADGES);
+  page.show('messages');
+  await page.settle();
+  await page.settle();
+  assert.deepEqual(page.asked(), ['/api/staff/crm/templates', '/api/staff/whatsapp']);
+});
+
 assert.deepEqual(failed, [], failed.length + ' sections failed');
-console.log('desk screens: support answers say what Send does and what happened, a refused reply keeps its text');
+console.log('desk screens: support answers say what Send does and what happened, a refused reply keeps its text, a tab asks when it is opened');

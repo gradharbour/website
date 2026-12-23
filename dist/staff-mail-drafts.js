@@ -5,6 +5,7 @@
 // no contact, says why it cannot be sent (draft.blocked) and offers only Discard.
 import { api, byId } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
+import { isOld, onTabOpen } from '/staff-desk.js';
 
 const root = byId('mail-drafts');
 
@@ -57,7 +58,9 @@ function start(session) {
   const supportAiRow = el('p', { hidden: !session.can.has('settings') }, el('label', {}, supportAi, ' Make AI draft answers to support@ mail'));
   const aiNote = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
   const refresh = el('button', { type: 'button', class: 'button secondary', text: 'Refresh' });
+  let askedAt = 0;
   const reload = async () => {
+    askedAt = Date.now();
     try {
       const data = await api('/api/staff/mail-drafts');
       funnel.checked = data.funnel;
@@ -71,6 +74,7 @@ function start(session) {
         el('span', { text: ' · ' + (draft.state === 'sent' ? 'Sent ' + when(draft.sentAt) : 'Discarded ' + when(draft.decidedAt)) + ' · ' + draft.toEmail + (draft.decidedBy ? ' · ' + draft.decidedBy : '') })))
         : [el('li', { class: 'empty', text: 'Nothing decided yet.' })]));
     } catch (error) {
+      askedAt = 0;
       say(feedback, error.message, true);
     }
   };
@@ -97,7 +101,7 @@ function start(session) {
     el('p', { text: 'New emails to customers wait here. Read each one, correct it if needed, then send or discard it. Nothing is sent without a team member.' }),
     el('div', { class: 'button-row' }, refresh), funnelRow, supportAiRow, aiNote, sender, feedback, list,
     el('details', {}, el('summary', { text: 'Recently sent or discarded' }), recent));
-  reload();
+  onTabOpen(root, () => { if (isOld(askedAt)) reload(); });
 }
 
 whenStaffReady(start);

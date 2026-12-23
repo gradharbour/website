@@ -1,21 +1,23 @@
 import { api, byId } from '/portal-shared.js';
 import { chip, el, templates, when, whenStaffReady } from '/staff-crm-kit.js';
 import { messageRow } from '/staff-crm.js';
-import { supportRow } from '/staff-support.js';
-import { whatsappConversation } from '/staff-whatsapp.js';
+import { isOld, onTabOpen, shared } from '/staff-desk.js';
+import { supportMessages, supportRow } from '/staff-support.js';
+import { whatsappChats, whatsappConversation } from '/staff-whatsapp.js';
 
 const root = byId('unified-inbox');
+// ask: one page of a channel, through the answer the channel's own list uses, so opening Messages reads each channel once.
 const channels = {
-  website: { label: 'Website & email', path: '/api/staff/contact', items: 'enquiries', need: 'bookings',
+  website: { label: 'Website & email', ask: (query, fresh) => shared('/api/staff/contact?' + query, { fresh }), items: 'enquiries', need: 'bookings',
     params: { status: 'all', form: 'all', spam: 'hide' }, source: '#enquiries',
     describe: (row) => ({ title: row.name || row.email || 'Website visitor', subject: row.details?.title || 'Website message',
       preview: row.details?.text || row.message || row.email, waiting: row.status === 'new', at: row.createdAt }) },
-  support: { label: 'Customer support', path: '/api/staff/support', items: 'messages', need: 'ops', source: '#inbox',
-    describe: (row) => ({ title: row.email, subject: row.byEmail ? 'Customer email' : 'Customer portal', preview: row.message, waiting: !row.reply, at: row.createdAt }) },
-  whatsapp: { label: 'WhatsApp', path: '/api/staff/whatsapp', items: 'chats', need: 'bookings', source: '#whatsapp',
+  support: { label: 'Customer support', ask: (query, fresh) => supportMessages(query && '?' + query, { fresh }), items: 'messages', need: 'ops', source: '#inbox',
+    describe: (row) => ({ title: row.name || row.email, subject: row.byEmail ? 'Customer email' : 'Customer portal', preview: row.message, waiting: !row.reply, at: row.createdAt }) },
+  whatsapp: { label: 'WhatsApp', ask: (query, fresh) => whatsappChats(fresh), items: 'chats', need: 'bookings', source: '#whatsapp',
     describe: (row) => ({ title: row.display, subject: row.assignedTo ? 'Assigned to ' + row.assignedTo : row.phone,
       preview: row.lastBody, waiting: row.needsReply, at: row.updatedAt }) },
-  employer: { label: 'Employer updates', path: '/api/staff/employer-inbox', items: 'updates', need: 'ops', source: '#pipeline',
+  employer: { label: 'Employer updates', ask: (query, fresh) => shared('/api/staff/employer-inbox' + (query && '?' + query), { fresh }), items: 'updates', need: 'ops', source: '#pipeline',
     describe: (row) => ({ title: row.company, subject: row.subject || row.category.replaceAll('-', ' '),
       preview: [row.customer, row.role].filter(Boolean).join(' · '), waiting: false, at: row.createdAt }) },
 };
@@ -27,7 +29,7 @@ function start(session) {
     .map(([key, channel]) => [key, { ...channel, rows: new Map(), data: null, next: null, ticket: 0, pending: false, error: false }]));
   let selection = null;
   let opening = 0;
-  let started = false;
+  let askedAt = 0;
   const list = el('ul', { class: 'portal-list wa-chats' });
   const conversation = el('section', { class: 'harbour-inbox-thread', 'aria-label': 'Selected conversation' });
   const directory = el('div', { class: 'harbour-inbox-list' });
@@ -38,7 +40,7 @@ function start(session) {
   const waiting = el('input', { type: 'checkbox' });
   const counts = el('p', { class: 'crm-counts', role: 'status' });
   const refresh = el('button', { type: 'button', class: 'button secondary', text: 'Refresh inbox', onclick: () => loadVisible() });
-  const more = el('button', { type: 'button', class: 'button secondary', text: 'Load older conversations', onclick: () => loadVisible(true) });
+  const more = el('button', { type: 'button', class: 'button secondary', text: 'Load older conversations', onclick: () => loadVisible({ append: true }) });
   const controls = el('div', { class: 'crm-toolbar harbour-inbox-tools' },
     el('label', {}, 'Channel', scope), el('label', { class: 'crm-grow' }, 'Search loaded conversations', search),
     el('label', { class: 'd-check' }, waiting, 'Needs a reply'), refresh);
@@ -81,16 +83,15 @@ function start(session) {
     more.disabled = refresh.disabled = pending;
   }
 
-  async function loadChannel(key, append = false) {
+  async function loadChannel(key, { append = false, fresh = true } = {}) {
     const feed = feeds.get(key);
     if (!feed || (append && (!feed.next || feed.pending))) return;
     const ticket = ++feed.ticket;
     feed.pending = true;
     feed.error = false;
     paintList();
-    const query = new URLSearchParams({ ...feed.params, ...(append ? feed.next : null) });
     try {
-      const data = await api(feed.path + (query.size ? '?' + query : ''));
+      const data = await feed.ask(String(new URLSearchParams({ ...feed.params, ...(append ? feed.next : null) })), fresh);
       if (ticket !== feed.ticket) return;
       if (!append) feed.rows.clear();
       for (const row of data[feed.items]) feed.rows.set(row.id, row);
@@ -100,6 +101,7 @@ function start(session) {
     } catch {
       if (ticket === feed.ticket) {
         feed.error = true;
+        askedAt = 0;
         if (!append) {
           feed.rows.clear();
           feed.next = null;
@@ -111,8 +113,8 @@ function start(session) {
     }
   }
 
-  function loadVisible(append = false) {
-    return Promise.all(displayed().map(([key]) => loadChannel(key, append)));
+  function loadVisible(how) {
+    return Promise.all(displayed().map(([key]) => loadChannel(key, how)));
   }
 
   function closeConversation(restore = true) {
@@ -147,7 +149,7 @@ function start(session) {
       } else if (channel === 'support') {
         body.replaceChildren(el('ul', { class: 'portal-list' }, supportRow(row)));
       } else if (channel === 'whatsapp') {
-        const thread = await api(feed.path + '/chats/' + encodeURIComponent(row.id));
+        const thread = await api('/api/staff/whatsapp/chats/' + encodeURIComponent(row.id));
         if (ticket !== opening) return;
         title.remove();
         whatsappConversation(body, row.id, thread, feed.data, async () => {
@@ -168,7 +170,7 @@ function start(session) {
   }
 
   document.addEventListener('gh:inbox-changed', ({ detail }) => {
-    if (!started || !feeds.has(detail)) return;
+    if (!askedAt || !feeds.has(detail)) return;
     if (detail === 'whatsapp' && selection?.channel === 'whatsapp') return; // the active composer refreshes its own thread
     const previous = selection;
     loadChannel(detail).then(() => {
@@ -177,15 +179,12 @@ function start(session) {
       if (fresh) openConversation(detail, fresh);
     });
   });
-  const view = root.closest('.s-view');
-  const activate = () => {
-    if (started || !view.classList.contains('is-active')) return;
-    started = true;
-    loadVisible();
-  };
-  new MutationObserver(activate).observe(view, { attributes: true, attributeFilter: ['class'] });
   closeConversation(false);
-  activate();
+  onTabOpen(root, () => {
+    if (!isOld(askedAt)) return;
+    askedAt = Date.now();
+    for (const key of feeds.keys()) loadChannel(key, { fresh: false });
+  });
 }
 
 whenStaffReady(start);

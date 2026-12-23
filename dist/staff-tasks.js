@@ -7,6 +7,7 @@
 import { api, button, byId, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, openPerson, draggable, dropTarget } from '/staff-crm-kit.js';
+import { isOld, onScreen, onTabOpen } from '/staff-desk.js';
 
 const STATUS = [['todo', 'To do'], ['doing', 'In progress'], ['waiting', 'Waiting'], ['done', 'Done']];
 const STATUS_LABEL = Object.fromEntries(STATUS);
@@ -23,7 +24,7 @@ const tasks = {
   addProject: byId('new-project'), filters: byId('task-filters'), who: byId('task-who'), due: byId('task-due'), project: byId('task-project'),
   dueCustom: byId('task-due-custom'), dueFrom: byId('task-due-from'), dueTo: byId('task-due-to'),
   search: byId('task-search'), views: byId('task-views'), tab: document.querySelector('#staff-tabs a[href="#tasks"]'),
-  data: null, view: 'board', ticket: 0, started: false, me: null,
+  data: null, view: 'board', ticket: 0, started: false, me: null, askedAt: 0, drawn: false,
 };
 
 // created: the confirmation for a new task, so Messages and the leads board can show it when the task was made there.
@@ -77,6 +78,7 @@ async function loadTasks() {
   if (t.project.value) query.set('project', t.project.value);
   const search = t.search.value.trim();
   if (search) query.set('q', search);
+  t.askedAt = Date.now();
   t.refresh.disabled = true;
   t.board.setAttribute('aria-busy', 'true');
   try {
@@ -100,6 +102,7 @@ async function loadTasks() {
     if (ticket !== t.ticket) return null;
     // As in Messages: nothing from the earlier filters stays on screen under filters that did not load.
     t.failed = true;
+    t.askedAt = 0;
     t.data = null;
     t.counts.textContent = '';
     t.board.replaceChildren();
@@ -152,6 +155,9 @@ function paint() {
     badge.textContent = data.counts.mine > 99 ? '99+' : String(data.counts.mine);
     t.tab.setAttribute('aria-label', data.counts.mine ? 'Tasks, ' + data.counts.mine + ' open for you' : 'Tasks');
   }
+  // The menu needs the number only. The board, or the calendar with its own question to the server, waits until the tab is open.
+  t.drawn = onScreen(t.board);
+  if (!t.drawn) return;
   showView();
   if (t.view === 'board') paintBoard(shown);
   else if (t.view === 'calendar') paintCalendar(shown);
@@ -642,6 +648,10 @@ function start() {
   t.add.addEventListener('click', () => newTaskSheet());
   t.addProject.addEventListener('click', () => { if (tasks.data) projectSheet(null); });
   loadTasks();
+  onTabOpen(t.board, () => {
+    if (t.data && !t.drawn) paint();
+    if (isOld(t.askedAt)) loadTasks();
+  });
 }
 
 const ready = () => Boolean(tasks.me?.can.has('tasks') && tasks.started);

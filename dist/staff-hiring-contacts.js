@@ -6,6 +6,7 @@
 // do-not-contact list for good, here and in the DSM Ops Console. The list loads when the tab opens, a draft when it is opened.
 import { api, byId } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
+import { isOld, onTabOpen } from '/staff-desk.js';
 
 const root = byId('hc-root');
 // What the team typed in a draft, by role and contact. The page draws every draft again after each button, so without this
@@ -121,6 +122,7 @@ function start(session) {
   const onlyWith = el('input', { type: 'checkbox', id: 'hc-only-with', checked: true });
   const refresh = el('button', { type: 'button', class: 'button secondary', text: 'Refresh' });
   let data = null;
+  let askedAt = 0;
   const draw = () => {
     if (!data) return;
     const roles = onlyWith.checked ? data.roles.filter((r) => r.contacts.length) : data.roles;
@@ -131,10 +133,12 @@ function start(session) {
       + c.doNotContact + ' on the do-not-contact list';
   };
   async function reload() {
+    askedAt = Date.now();
     try {
       data = await api('/api/staff/hiring-contacts');
       draw();
     } catch (error) {
+      askedAt = 0;
       say(feedback, error.message, true);
     }
   }
@@ -144,16 +148,8 @@ function start(session) {
     el('p', { text: 'HR, talent and hiring-manager contacts for each role we have sent, team only. Every email here is a draft: nothing is sent '
       + 'from this page. Edit it, send it yourself from your GradHarbour address, then mark it sent. One message per contact per role.' }),
     el('div', { class: 'button-row' }, refresh), el('p', {}, el('label', {}, onlyWith, ' Only roles with contacts')), totals, feedback, list);
-  // The first load waits for the tab, like Contacts (staff-contacts.js): most console visits never open it.
-  const view = root.closest('.s-view');
-  let started = false;
-  const open = () => {
-    if (started || !view?.classList.contains('is-active')) return;
-    started = true;
-    reload();
-  };
-  new MutationObserver(open).observe(view, { attributes: true, attributeFilter: ['class'] });
-  open();
+  // The list waits for the tab: most console visits never open it.
+  onTabOpen(root, () => { if (isOld(askedAt)) reload(); });
 }
 
 whenStaffReady(start);

@@ -7,9 +7,10 @@
 import { api, button, byId, link, dateLabel } from '/portal-shared.js';
 import { openSheet, closeSheet, bindTips, clickable } from '/dash-detail.js';
 import {
-  whenStaffReady, el, chip, say, answerList, when, dayLabel, dublinDay, waitingChip, dateFilter, templates, fill, realName,
+  whenStaffReady, whenViewOpens, el, chip, say, answerList, when, dayLabel, dublinDay, waitingChip, dateFilter, templates, fill, realName,
   gmailCompose, gmailThread, whatsappText, linkedinSearch, copy, openPerson, newTask, draggable, dropTarget,
 } from '/staff-crm-kit.js';
+import { isOld, onScreen, onTabOpen, shared } from '/staff-desk.js';
 import { showViewFor } from '/staff-views.js';
 
 const plural = (count, word) => count.toLocaleString('en-IE') + ' ' + word + (count === 1 ? '' : 's');
@@ -29,7 +30,7 @@ const messages = {
   list: byId('staff-enquiries'), more: byId('more-enquiries'), feedback: byId('enquiry-feedback'), counts: byId('enquiry-counts'),
   refresh: byId('refresh-enquiries'), filters: byId('enquiry-filters'), status: byId('enquiry-status'), form: byId('enquiry-form'),
   spam: byId('enquiry-spam'), search: byId('enquiry-search'), tab: document.querySelector('#staff-tabs a[href="#messages"]'),
-  cursor: null, loading: false, busy: false, ticket: 0, dates: null, kit: null, open: new Set(),
+  cursor: null, loading: false, busy: false, ticket: 0, askedAt: 0, dates: null, kit: null, open: new Set(),
 };
 
 // The Messages tab shows how many website messages are still new (spam left out).
@@ -163,7 +164,7 @@ export function messageRow(entry, { expanded = false, kit = messages.kit } = {})
     // A cancelled call can move its lead back to Contacted (crmLeadAfterCancel), so the leads board loads again too.
     const cancel = async () => {
       await api('/api/staff/intro-calls/' + encodeURIComponent(entry.callId), { method: 'PATCH', data: { status: 'cancelled' } });
-      if (leads.dates) loadLeads();
+      leadsChanged();
     };
     rare.push(messageAction(actions, 'Cancel call', cancel,
       emailed ? { question: 'Cancel this call? The guest gets an email with a link to book again.', done: 'Call cancelled. The guest will get an email.' }
@@ -194,7 +195,8 @@ function previewOf(details) {
     .map(([name, value]) => name + ': ' + value).join(' · ');
 }
 
-async function loadMessages(append = false) {
+// fresh: ask again even when an answer from the last minute is there (Refresh, a filter, a change just made).
+async function loadMessages({ append = false, fresh = true } = {}) {
   const m = messages;
   if (append && (!m.cursor || m.loading)) return false;
   const ticket = ++m.ticket;
@@ -203,11 +205,12 @@ async function loadMessages(append = false) {
   if (search) query.set('q', search);
   if (append) for (const [key, value] of Object.entries(m.cursor)) query.set(key, value);
   m.loading = true;
+  if (!append) m.askedAt = Date.now();
   m.list.setAttribute('aria-busy', 'true');
   m.more.disabled = m.refresh.disabled = true;
   say(m.feedback, '');
   try {
-    const [result, kit] = await Promise.all([api('/api/staff/contact?' + query), templates().catch(() => null)]);
+    const [result, kit] = await Promise.all([shared('/api/staff/contact?' + query, { fresh }), templates().catch(() => null)]);
     if (ticket !== m.ticket) return false;
     m.kit = kit;
     showWaiting(result.waiting);
@@ -225,6 +228,7 @@ async function loadMessages(append = false) {
   } catch (error) {
     if (ticket !== m.ticket) return false;
     if (!append) {
+      m.askedAt = 0;
       m.list.replaceChildren();
       m.cursor = null;
       m.more.hidden = true;
@@ -254,8 +258,11 @@ function startMessages() {
   m.search.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => loadMessages(), 350); });
   m.filters.addEventListener('submit', (event) => { event.preventDefault(); clearTimeout(typing); loadMessages(); });
   m.refresh.addEventListener('click', () => loadMessages());
-  m.more.addEventListener('click', () => loadMessages(true));
-  loadMessages();
+  m.more.addEventListener('click', () => loadMessages({ append: true }));
+  // The number in the menu is there from the start. The list itself, and the reply templates its buttons need, wait until the tab is
+  // opened: both ask for the same page of messages, so opening the tab in the first minute asks nothing twice.
+  shared('/api/staff/contact?status=all&form=all&spam=hide').then(({ waiting }) => showWaiting(waiting), () => {});
+  onTabOpen(m.list, () => { if (isOld(m.askedAt)) loadMessages({ fresh: false }); });
 }
 
 // Shows one person's messages: used from the person sheet.
@@ -387,8 +394,10 @@ const LEAD_BLOCKERS = { no_replies: 'No replies', sponsorship: 'Sponsorship', re
 const LEAD_SERVICES = { cv: 'CV Rewrite', linkedin: 'LinkedIn Profile Optimisation', 'career-launch-package': 'Career Launch Package', 'application-support': 'Application Support' };
 const leads = {
   board: byId('lead-board'), more: byId('more-leads'), feedback: byId('lead-feedback'), refresh: byId('refresh-leads'), summary: byId('lead-summary'),
-  rows: [], offset: null, ticket: 0, dates: null,
+  rows: [], offset: null, ticket: 0, askedAt: 0, dates: null,
 };
+// Something changed that the board shows. It loads again now when it is on screen, or else when Growth is opened next.
+const leadsChanged = () => { if (leads.dates && onScreen(leads.board)) loadLeads(); else leads.askedAt = 0; };
 const overdue = (day) => Boolean(day) && day < dublinDay();
 // A booked call that has not started yet is a next step too. Once its time has passed, staff record how it went.
 const callAhead = (lead) => Boolean(lead.callAt) && Date.parse(lead.callAt) > Date.now();
@@ -485,6 +494,7 @@ async function loadLeads(append = false) {
   if (append && leads.offset == null) return;
   const ticket = ++leads.ticket;
   const query = leads.dates.query(new URLSearchParams({ offset: String(append ? leads.offset : 0) }));
+  if (!append) leads.askedAt = Date.now();
   leads.more.disabled = leads.refresh.disabled = true;
   leads.board.setAttribute('aria-busy', 'true');
   try {
@@ -503,6 +513,7 @@ async function loadLeads(append = false) {
     // Nothing from the earlier dates stays on screen under dates that did not load.
     if (!append) {
       leads.failed = true;
+      leads.askedAt = 0;
       leads.rows = [];
       leads.offset = null;
       leads.more.hidden = true;
@@ -524,24 +535,25 @@ function startLeads() {
   leads.refresh.addEventListener('click', () => { say(leads.feedback, ''); loadLeads(); });
   leads.more.addEventListener('click', () => loadLeads(true));
   // A new task for a lead's email shows as its next step.
-  document.addEventListener('gh:task-saved', () => loadLeads());
+  document.addEventListener('gh:task-saved', leadsChanged);
   // A task made from Messages or the leads board is confirmed there, where the person is working (the Tasks tab
   // shows its own copy). Without this the only confirmation sat on the hidden Tasks tab.
   document.addEventListener('gh:task-saved', (event) => {
     const created = event.detail?.created;
     if (!created) return;
     for (const feedback of [messages.feedback, leads.feedback]) {
-      if (feedback.closest('.s-view')?.classList.contains('is-active')) say(feedback, created);
+      if (onScreen(feedback)) say(feedback, created);
     }
   });
-  loadLeads();
+  onTabOpen(leads.board, () => { if (isOld(leads.askedAt)) loadLeads(); });
 }
 
 // ---------- Growth: where leads come from, and tracked links ----------
-const channels = { rows: byId('channel-rows'), feedback: byId('channel-feedback'), refresh: byId('refresh-channels'), dates: null, ticket: 0 };
+const channels = { rows: byId('channel-rows'), feedback: byId('channel-feedback'), refresh: byId('refresh-channels'), dates: null, ticket: 0, askedAt: 0 };
 
 async function loadChannels() {
   const ticket = ++channels.ticket;
+  channels.askedAt = Date.now();
   channels.refresh.disabled = true;
   try {
     const result = await api('/api/staff/crm/channels?' + channels.dates.query());
@@ -555,6 +567,7 @@ async function loadChannels() {
     say(channels.feedback, '');
   } catch (error) {
     if (ticket !== channels.ticket) return;
+    channels.askedAt = 0;
     channels.rows.replaceChildren();
     say(channels.feedback, error.message, true);
   } finally {
@@ -585,13 +598,13 @@ function startLinkBuilder() {
     output.value = site + form.elements.page.value + '?' + params;
   };
   // The company's own pages (Settings > Social pages), to open and post the link there.
-  templates().then((kit) => {
+  whenViewOpens(form, () => templates().then((kit) => {
     site = kit.links.site || site;
     build();
     const saved = PAGES.filter(([key]) => kit.links[key]).map(([key, label]) => link(label, kit.links[key], { external: true, buttonStyle: 'secondary' })).filter(Boolean);
     pages.replaceChildren(...(saved.length ? [el('span', { class: 'crm-meta', text: 'Our pages:' }), ...saved] : []));
     pages.hidden = !saved.length;
-  }).catch(() => {});
+  }).catch(() => {}));
   form.addEventListener('input', () => { say(feedback, ''); build(); });
   form.addEventListener('change', build);
   form.addEventListener('submit', async (event) => {
@@ -606,7 +619,7 @@ function startChannels() {
   channels.dates = dateFilter('channels', '30d', () => loadChannels());
   byId('channel-dates').replaceWith(channels.dates.element);
   channels.refresh.addEventListener('click', () => loadChannels());
-  loadChannels();
+  onTabOpen(channels.rows, () => { if (isOld(channels.askedAt)) loadChannels(); });
   startLinkBuilder();
 }
 

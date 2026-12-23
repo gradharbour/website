@@ -8,22 +8,28 @@
 // Built with DOM calls only (no HTML strings), so message text always shows as text. The server checks every request.
 import { api, byId, refocus } from '/portal-shared.js';
 import { whenStaffReady, el, chip, fill, say, when } from '/staff-crm-kit.js';
+import { isOld, onTabOpen, shared } from '/staff-desk.js';
 
 const STATES = { waiting: ['Needs a person', 'bad'], human: ['With the team', 'warn'], bot: ['Assistant', 'good'], closed: ['Closed', 'muted'] };
 const SENT = { 'not-sent': ['Not sent', 'warn'], failed: ['Failed', 'bad'], sent: ['Sent', 'muted'], delivered: ['Delivered', 'muted'], read: ['Read', 'good'], received: null };
-const wa = { data: null, filter: 'open', loadedAt: 0, open: null, request: 0 };
+const wa = { data: null, filter: 'open', askedAt: 0, open: null, request: 0 };
 
 const stateChip = (state) => chip(...(STATES[state] || [state, 'muted']));
 const who = (author) => author === 'customer' ? 'Customer' : author === 'bot' ? 'Assistant' : author === 'system' ? 'Automatic' : author;
 
-async function load() {
+// The chats are read again after half a minute: people wait for an answer there.
+const CHATS_SECONDS = 30;
+export const whatsappChats = (fresh = false) => shared('/api/staff/whatsapp', { fresh, seconds: CHATS_SECONDS });
+
+async function load({ fresh = true } = {}) {
   const feedback = byId('wa-feedback');
+  wa.askedAt = Date.now();
   try {
-    wa.data = await api('/api/staff/whatsapp');
-    wa.loadedAt = Date.now();
+    wa.data = await whatsappChats(fresh);
     say(feedback, '');
     paint();
   } catch (error) {
+    wa.askedAt = 0;
     say(feedback, error.message, true);
   }
 }
@@ -231,8 +237,7 @@ function paintReplies() {
 
 whenStaffReady((session) => {
   if (!session.can.has('bookings')) return;
-  const view = byId('whatsapp');
-  byId('wa-refresh').addEventListener('click', load);
+  byId('wa-refresh').addEventListener('click', () => load());
   byId('wa-search').addEventListener('input', () => { if (wa.data) paintInbox(); });
   byId('wa-filter').addEventListener('click', (event) => {
     const button = event.target.closest('button[data-filter]');
@@ -241,9 +246,5 @@ whenStaffReady((session) => {
     paintInbox();
   });
   byId('wa-settings-form').addEventListener('submit', saveSettings);
-  load();
-  // Opening the tab again refreshes the inbox when it is more than 30 seconds old.
-  new MutationObserver(() => {
-    if (view.classList.contains('is-active') && Date.now() - wa.loadedAt > 30000) load();
-  }).observe(view, { attributes: true, attributeFilter: ['class'] });
+  onTabOpen(byId('wa-inbox'), () => { if (isOld(wa.askedAt, CHATS_SECONDS)) load({ fresh: false }); });
 });

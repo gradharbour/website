@@ -1,10 +1,43 @@
-// Shared pieces of the desk screens of Operations: Messages (staff-crm.js, staff-support.js, staff-inbox.js, staff-mail-drafts.js),
-// Contacts, Tasks, WhatsApp and Hiring contacts. The way from a person to their customer window and dashboard, and long texts that
-// open on request.
+// Shared pieces of the desk screens of Operations: Messages (staff-inbox.js, staff-crm.js, staff-support.js, staff-mail-drafts.js),
+// Contacts, Tasks, WhatsApp and Hiring contacts. When a list asks the server, the way from a person to their customer window and
+// dashboard, and what keeps a screen short: long texts, long lists and the filters on a phone open on request.
+import { api } from '/portal-shared.js';
 import { customerDashboard, el, firstLoad, whenStaffReady } from '/staff-crm-kit.js';
 
 let session = null;
 whenStaffReady((staff) => { session = staff; });
+
+// ---------- When a list asks the server ----------
+// Two lists can show the same messages ("All in one" and the list of one channel). An answer younger than a minute serves both; fresh
+// asks again, for Refresh and after a change. Every caller gets its own copy.
+const answers = new Map();
+export function shared(path, { fresh = false, seconds = 60 } = {}) {
+  const known = answers.get(path);
+  if (fresh || !known || Date.now() - known.at > seconds * 1000) {
+    const entry = { at: Date.now(), answer: api(path) };
+    answers.set(path, entry);
+    entry.answer.catch(() => { if (answers.get(path) === entry) answers.delete(path); });
+  }
+  return answers.get(path).answer.then((answer) => structuredClone(answer));
+}
+
+// Runs each time the tab that holds this element is opened. A tab nobody opens costs nothing.
+export const onScreen = (element) => Boolean(element?.closest('.s-view')?.classList.contains('is-active'));
+export function onTabOpen(element, run) {
+  const view = element?.closest('.s-view');
+  if (!view) return;
+  let open = false;
+  const look = () => {
+    const now = onScreen(view);
+    if (now && !open) run();
+    open = now;
+  };
+  new MutationObserver(look).observe(view, { attributes: true, attributeFilter: ['class'] });
+  look();
+}
+// Asked more than a minute (or the seconds given) ago: a list that is opened again reads what came in meanwhile, without pressing
+// Refresh. A list notes when it asks (askedAt) and sets that back to 0 when it did not load, so opening the tab tries again.
+export const isOld = (askedAt, seconds = 60) => Date.now() - (askedAt || 0) > seconds * 1000;
 
 // ---------- Customers ----------
 // Names by account id. The support list names an email address only (staffSupport in server/staff.mjs), so the names come from the list
@@ -12,7 +45,7 @@ whenStaffReady((staff) => { session = staff; });
 let names = null;
 export function customerNames() {
   names ||= firstLoad('/api/staff/candidates?q=&offset=0')
-    .then(({ candidates }) => new Map(candidates.map(({ id, profile }) => [id, profile?.name || ''])))
+    .then(({ candidates }) => new Map(candidates.map(({ id, name, profile }) => [id, name || profile?.name || ''])))
     .catch(() => { names = null; return new Map(); });
   return names;
 }
