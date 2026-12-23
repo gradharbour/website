@@ -449,7 +449,7 @@ function nextCard({ pending, profile, cv, progress, now, known }) {
         el('span', { class: 'c-next-text' }, el('strong', { text: title }), el('span', { text })),
         el('span', { class: 'c-next-go', 'aria-hidden': 'true', text: '›' })))))
       : el('div', { class: 'c-next-clear' }, el('strong', { text: 'All caught up' }), el('span', { text: 'New roles our team finds show up here first.' })),
-    el('p', { class: 'c-next-foot' }, el('a', { class: 'd-link', href: own('/api/report/weekly'), target: '_blank', rel: 'noopener', text: 'This week’s summary ↗' })));
+    el('p', { class: 'c-next-foot' }, el('a', { class: 'd-link', href: '#reports', text: 'Your weekly and monthly reports' })));
 }
 
 // Updates since your last visit, in a sheet. "Mark as seen" resets the count on this device.

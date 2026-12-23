@@ -42,10 +42,10 @@ assert.match(html['fit-check.html'], /href="https:\/\/www\.irishimmigration\.ie\
 const customerScripts = scripts.filter((name) => !/^(staff|application-operations|dash-|workspace-|compact|server)/.test(name));
 for (const name of pages.filter((page) => page !== 'staff.html')) assert.doesNotMatch(visible(html[name]), /Apply Desk/, name);
 for (const name of customerScripts) assert.ok(!shown(js[name]).some((text) => /Apply Desk/.test(text)), name);
-const emailCode = await Promise.all(['customer-links', 'job-updates', 'service-access', 'customer-setup', 'customer-mail', 'funnel-emails']
+const emailCode = await Promise.all(['customer-links', 'job-updates', 'customer-reports', 'service-access', 'customer-setup', 'customer-mail', 'funnel-emails']
   .map(async (name) => [name, await read('server/' + name + '.mjs')]));
 const autopilot = await read('server/applydesk-autopilot.mjs');
-for (const subject of ['Application Support has started for you', 'Application Support is paused for you', 'Reconnect your job email', 'Your GradHarbour week']) {
+for (const subject of ['Application Support has started for you', 'Application Support is paused for you', 'Reconnect your job email']) {
   assert.ok(autopilot.includes(subject), subject);
 }
 assert.doesNotMatch(autopilot, /Log-in code needed for your/, 'no email asks a customer for a log-in code');
@@ -82,13 +82,13 @@ for (const [name, code] of emailCode) assert.doesNotMatch(code, /GradHarbour app
 // 29. No "private GradHarbour pilot" in what a person reads when their account cannot get in.
 for (const name of ['server/account-auth.mjs', 'server/account-email.mjs']) assert.doesNotMatch(await read(name), /private GradHarbour pilot/, name);
 
-// 30. No notes to the team in page source; one sign-off and reply promise; the weekly summary in Irish dates.
+// 30. No notes to the team in page source; one sign-off and reply promise; the reports in Irish dates.
 for (const [name, text] of [...Object.entries(html), ...Object.entries(js)]) assert.doesNotMatch(text, /TODO\(Akshay\)/, name);
 const links = await read('server/customer-links.mjs');
 assert.match(links, /function customerSignOff\(\) \{\n\s+return '\\n\\nIf you have a question, reply to this email\. We reply ' \+ CRM_DEFAULTS\.support\.replyTime \+ '\.\\n\\nThanks,\\nThe GradHarbour team';/);
-const services = await read('server/customer-services.mjs');
-assert.doesNotMatch(services, /\(UTC\)<\/p>/);
-assert.match(services, /accessDayWords\(summary\.weekStart\)/);
+const reports = await read('server/customer-reports.mjs');
+assert.doesNotMatch(reports, /\(UTC\)<\/p>/);
+assert.match(reports, /function reportRange\(first, last, year = true\) \{\r?\n  const \[from, to\] = \[first, last\]\.map\(\(day\) => accessDayWords\(day\)/);
 
 // QA 17 Dec 2026, staff console. (a) No word "null" on a button row: DOM append() prints a null child as "null" ("Pause Apply Desk
 // null", "Download null Take"), so an optional part is appended only when it exists, and a missing CV file name has a fallback.

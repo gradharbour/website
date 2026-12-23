@@ -23,7 +23,8 @@ const AGENT_KEY_WARN_DAYS = 14;
 const AGENT_KEY_SINCE = '2026-12-17T00:00:00.000Z';
 const OPS_JOBS = {
   backup: ['Daily backup', 30], retention: ['Retention clean-up', 30], 'deletion-reminders': ['Deletion reminders', 30],
-  cleanup: ['Website records clean-up', 30], 'service-emails': ['Service emails', 30], weekly: ['Weekly updates', 8 * 24 + 6],
+  cleanup: ['Website records clean-up', 30], 'service-emails': ['Service emails', 30], weekly: ['Weekly reports', 8 * 24 + 6],
+  monthly: ['Monthly reports', 32 * 24],
   'founder-digest': ['Founder digest', 30],
 };
 // Records that are not scheduled jobs of their own: the 5-minute tick (recorded only when it fails) and its steps that failed.
@@ -133,6 +134,8 @@ async function opsProblems(env, at) {
     if (row.status === 'failed') {
       let reason = '';
       try { reason = JSON.parse(row.detail).error || ''; } catch { reason = ''; }
+      // Reports are made for some customers at a time (REPORT_RUN): a run with more to do is carried on by the next hourly run.
+      if (/NotFinished$/.test(reason) && row.startedAt >= opsHoursAgo(at, 2)) continue;
       add('job:' + row.job, 'red', label + ' failed', 'Last run ' + row.startedAt + (reason ? ' (' + reason + ')' : '') + '. Workers Logs have the details.');
     }
     if (row.startedAt < opsHoursAgo(at, lateHours)) add('late:' + row.job, 'amber', label + ' has not run since ' + day(row.startedAt), 'Check the cron triggers in Cloudflare.');
@@ -300,12 +303,14 @@ async function opsHourly(env, scheduledTime) {
     await opsJob(env, 'deletion-reminders', () => deletionReminders(env, at));
     await opsJob(env, 'backup', () => backupRun(env, at));
   }
-  // A Monday weekly run that could not queue every customer, failed or never ran is carried on here each hour until it is done
-  // (QA 17 Dec 2026, H10; customer-links.mjs).
+  // A Monday weekly run that could not make every report, failed or never ran is carried on here each hour until it is done
+  // (QA 17 Dec 2026, H10; customer-links.mjs). The monthly reports are made here on the 1st (customer-reports.mjs), never in the same
+  // hour as the weekly ones: both read every customer.
   try {
     if (await customerWeeklyDue(env, at)) await opsJob(env, 'weekly', () => customerScheduled(env, { send: 0 }), { detail: false, label: 'Weekly run' });
+    else if (await customerMonthlyDue(env, at)) await opsJob(env, 'monthly', () => customerMonthlyRun(env), { label: 'Monthly report run' });
   } catch (error) {
-    console.error('Weekly run check failed:', JSON.stringify({ error: String(error?.name || 'Error').slice(0, 60) }));
+    console.error('Report run check failed:', JSON.stringify({ error: String(error?.name || 'Error').slice(0, 60) }));
   }
   try {
     await opsSelfCheck(env, at);

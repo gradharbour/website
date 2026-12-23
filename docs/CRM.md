@@ -12,7 +12,7 @@ The menu on the left opens with names or folds to icons; the choice is kept on e
 | --- | --- | --- | --- | --- |
 | Today | Numbers for the day, today's actions, who is behind, recent activity and bookings | Yes | Yes | No |
 | Pipeline | Applications across customers, with the CV each one used and its score | Yes | Yes | No |
-| Customers | Customer progress with LinkedIn links, service access (owners give and remove paid services), the customer panel (jobs, CVs and scores, employer emails, weekly update) and candidate records | Yes | Yes | No |
+| Customers | Customer progress with LinkedIn links, service access (owners give and remove paid services), the customer’s window (jobs, CVs and scores, employer emails, weekly and monthly reports) | Yes | Yes | No |
 | Contacts | Everyone GradHarbour knows in segments, companies, deals, imports and the scraper feed | Yes | Yes | No |
 | Messages | Every website form, the person sheet, reply templates; the support inbox for owners and admins | Yes | Yes | Yes |
 | Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
@@ -138,7 +138,7 @@ From step 7, website forms stop adding rows to the older `booking_mail` queue. L
 What the bridge does on each run:
 
 - Claims up to 6 emails and 4 calendar jobs. Each job has a 10-minute lease, and an email is sent at most once even if a run is cut short. A job that fails 5 times stops, and Settings counts it under failed this week.
-- Sends booking emails, form alerts and task emails from the company Gmail with the label `gh-automated`, then customers' weekly updates and service emails when no other sender is set up ("Customers: LinkedIn, employer emails and the weekly update" below), within the same 6 emails a run. While customer emails wait, up to 2 of the 6 places are kept for them, so team email never holds them back (QA 17 Dec 2026). A booking email waits up to 15 minutes for its calendar event, so it can carry the Meet link.
+- Sends booking emails, form alerts and task emails from the company Gmail with the label `gh-automated`, then customers' weekly and monthly reports and service emails when no other sender is set up ("Customers: weekly and monthly reports" below), within the same 6 emails a run. While customer emails wait, up to 2 of the 6 places are kept for them, so team email never holds them back (QA 17 Dec 2026). A booking email waits up to 15 minutes for its calendar event, so it can carry the Meet link.
 - Every 15 minutes, sends the company calendar's busy times for the next 60 days. Booking hides those times when "Hide times when the company calendar is busy" is on.
 - Every 15 minutes (from script version 2), looks in Sent mail for the team's replies to people with open website messages from the last 14 days, and marks those messages Replied. Its own automatic emails never count. One look covers 25 people: the 15 with the newest messages every time, and 10 of the others in turn, so with many open messages an older one can take a few looks.
 - Once an hour, updates the Google Sheet when it is on, and clears old entries from Script properties.
@@ -164,25 +164,40 @@ A score is one of two kinds, and each label says which: **ATS** is ATS Hound's s
 
 Open a customer (Customers, or a name in Pipeline) and each job has a folded **CV, score and fit** list: the CV (download link), technical skills, abilities and other keywords found, the job title and degree checks, the CV audit, pages, phrases to rewrite, the missing keywords, Apply Desk's fit and flags, the cover letter, the evidence link, when and why the job closed, and the job advert. Deliverables show the score before and after, with a folded score by part. Customers see the score with its label and the missing keywords, never the fit, the breakdown, the cover-letter flag or why a job closed. Migration `0023_apply_desk_detail` adds these columns and the `agent_records_extra` ledger; docs/AGENT-LINK.md has the agent side.
 
-## Customers: LinkedIn, employer emails and the weekly update
+## Customers: LinkedIn and employer emails
 
 The Customers table has one row per customer: the name (it opens the customer panel), LinkedIn (Open profile, with Add link or Edit in the row), the application service (On, Paused or Withdrawn), this week (jobs applied against their weekly goal, and jobs waiting for their review), all time (applied, interviews and offers), the average CV score of each kind, the last update, and what needs doing with their permission.
 
-The customer panel adds three things:
+The customer panel adds two things:
 
 - **LinkedIn.** The saved profile link and who added it: the customer, the team, Apply Desk (with the LinkedIn deliverable) or the application form. Owners and admins add or change it; an empty link removes it. Only `linkedin.com/in/<name>` links are kept, cleaned to `https://www.linkedin.com/in/<name>`. Customers see and change the same link in Profile and see it in My services.
 - **Employer emails** under each job: the kind (application received, assessment, interview invitation, offer, not progressing, update), the sender, the subject and the date, and whether Apply Desk read it in their job-search mailbox or the team added it. "Add an employer email" records one by hand. Only owners delete one, with Undo for a few seconds. The customer sees the newest under the job in Applications and every one in its history. A change of stage is still a status.
-- **Weekly update email.** Who sends it, the last five weeks (sent, waiting, or why it has not gone out), "Send this week's update now" (once a day, only while their application service is on) and a preview of this week's summary.
 
-Every Monday at 08:00 UTC (`triggers` in `wrangler.jsonc`) the website queues one weekly update for each customer whose application service is on, and sends it. It lists the week's applications with each CV's ATS score, the employer emails of the week, interviews and the average scores, and replies go to the public address. The sender is the first one set up of:
+## Customers: weekly and monthly reports
+
+Every weekly and every monthly report we make for a customer is in their dashboard at once (the Reports tab) and is emailed to them too (Deepak, 23 Dec 2026). `server/customer-reports.mjs` is the one place for who gets a report, what it says, the list, the page and "send now", so the email, the list, the page and the numbers on the dashboard are counted by one rule.
+
+| | Weekly | Monthly |
+| --- | --- | --- |
+| About | The week that just ended, Monday to Sunday, Irish time | The month that just ended |
+| Made | Monday at 08:00 UTC (`customerScheduled`); the hourly run carries on until everybody has one | From 09:00 UTC on the 1st, by the hourly run (`customerMonthlyDue`); a day that was missed is made up for until the 14th |
+| Page | `/api/report/weekly?week=<any day in it>` | `/api/report/monthly?month=YYYY-MM`, also week by week |
+
+- **Who gets one.** Everybody whose Application Support is on, also when nothing was sent. A paused customer, or one with no service on record, gets one when something was sent in that week or month. Nobody gets one after they stopped the service, after their paid service ended, once they asked for their account to be deleted, or about a time before they joined.
+- **What it says.** Applications sent, employer replies, interviews and offers (a month next to the month before), each application, each answer from an employer, what we finished, and what happens next. An automatic "we received your application" is not a reply; a refusal is one. An email lists up to 50 applications and says how many more the dashboard has.
+- **The Reports tab.** This week and this month so far, then every report, newest first. The numbers in the list are the ones that were sent. The page counts again, so an application somebody wrote down late is in it. A logged-out customer who opens a link from the email goes to the log-in and then to the tab.
+- **In Operations.** The customer's window, Emails & reports: the same list, with why an email has not gone out, and "Email the weekly report now" and "Email the monthly report now". A month's report goes once; a weekly report that went in the last 6 days is not sent again. A customer who gets none has the reason there instead of a button.
+- **One run makes 20 reports** (`REPORT_RUN`), because the Free plan gives a run 10 ms of processor time. The next hourly run makes the next 20. A run that has more to do ends with `WeeklyNotFinished` or `MonthlyNotFinished`, which is no fault and opens no alert.
+
+Replies go to the public address. The sender is the first one set up of:
 
 1. the application-service gateway (`docs/APPLICATION-SERVICE.md`);
 2. Cloudflare Email Sending: a `send_email` binding named `MAIL` in `wrangler.jsonc` and the plain setting `GRADHARBOUR_MAIL_FROM` (an address on an onboarded domain, such as updates@gradharbour.com). On the Workers Free plan Cloudflare sends only to verified addresses in the account, so customers need the Workers Paid plan;
 3. the company Gmail through the bridge, free, from gradharbour@gmail.com. The bridge picks updates up on its next run, after the team's own emails, and never sends one twice.
 
-With no sender, updates wait in the queue for up to 8 days and go out once one is added. A failed send is tried again, five tries in all, and the panel shows why it has not gone out. An email that can no longer go is closed, not left queued (QA 17 Dec 2026): a welcome or set-up reminder after 2 days, any other customer email (weekly update, service email) after 8 days, and a set-up reminder once the customer has a CV. The 5-minute tick marks each one "Not sent" with its reason, shown in the customer's file under Emails, logs it ("Email closed unsent"), and gives the first owner one task, "Customer emails were not sent in time", while late ones appear. A service email is not kept longer than 8 days: by then the dashboard has shown the change for a week, and a late "your service ended" email confuses more than it helps.
+With no sender, reports wait in the queue for up to 8 days and go out once one is added. A failed send is tried again, five tries in all, and the customer's window shows why it has not gone out. An email that can no longer go is closed, not left queued (QA 17 Dec 2026): a welcome or set-up reminder after 2 days, any other customer email (report, service email) after 8 days, and a set-up reminder once the customer has a CV. The 5-minute tick marks each one "Not sent" with its reason, shown in the customer's file under Emails, logs it ("Email closed unsent"), and gives the first owner one task, "Customer emails were not sent in time", while late ones appear. A service email is not kept longer than 8 days: by then the dashboard has shown the change for a week, and a late "your service ended" email confuses more than it helps.
 
-Migration `0024_customer_links_updates` adds `candidate_links`, `application_updates` and the bridge's columns on `service_mail`. Code: `server/customer-links.mjs`, with screens in `dist/staff-services.js`, `dist/staff-command.js` and `dist/customer-linkedin.js`. `node server/check-customer-tracking.mjs` tests the links, employer emails, the weekly email with each sender and the Monday run; docs/AGENT-LINK.md has the agent side.
+Migration `0024_customer_links_updates` adds `candidate_links`, `application_updates` and the bridge's columns on `service_mail`. Code: `server/customer-links.mjs`, with screens in `dist/staff-services.js`, `dist/staff-command.js` and `dist/customer-linkedin.js`. `node server/check-customer-tracking.mjs` tests the links, employer emails, the weekly email with each sender and the Monday run, and `node server/check-customer-reports.mjs` everything about the reports; docs/AGENT-LINK.md has the agent side.
 
 ## Customers: paid services
 

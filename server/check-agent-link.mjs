@@ -787,12 +787,12 @@ console.log('Passed past applications: on or before the join day, checked dates 
   const weeklyProbe = new URL('../dist/server/_weekly-probe.mjs', import.meta.url);
   const { writeFile: writeProbe, unlink: dropProbe } = await import('node:fs/promises');
   await writeProbe(weeklyProbe, (await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8')).replace('export default createWorker(',
-    "export const __probe = { snapshot: weeklySnapshot };\nexport default createWorker("));
+    "export const __probe = { report: (db, id, day) => customerReport(gatherReads(db), id, 'weekly', customerWeek(day)) };\nexport default createWorker("));
   const { __probe: weekly } = await import(weeklyProbe.href);
   await dropProbe(weeklyProbe);
-  const snap = await weekly.snapshot(DB, 'erin', null, dublinDay(0));
-  assert.equal(snap.roles.filter((item) => item.byYou).length >= 1, true, 'the weekly roles mark the one the person sent');
-  assert.equal(snap.roles.every((item) => item.byYou === true || item.byYou === undefined), true);
+  const weeklyRoles = (await Promise.all([dublinDay(0), dublinDay(-7)].map((day) => weekly.report(DB, 'erin', day)))).flatMap((report) => report.roles);
+  assert.equal(weeklyRoles.filter((item) => item.byYou).length >= 1, true, 'the weekly roles mark the one the person sent');
+  assert.equal(weeklyRoles.every((item) => item.byYou === true || item.byYou === undefined), true);
   sql.prepare("DELETE FROM applydesk_queue WHERE candidate_id = 'erin'").run(); // the queue checks below start from an empty queue
 }
 console.log('Passed applied by the customer (QA G14): no approval or CV needed, checked date and CV, marked, queue row Applied, duplicates, declined and closed refused, shown to the person and the team.');

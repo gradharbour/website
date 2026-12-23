@@ -117,7 +117,16 @@ const dublinDate = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin',
 
 const dublinOffset = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', timeZoneName: 'shortOffset' });
 
+// Kept once worked out: a report run asks for the same few days for every customer, and the answer for a day never changes.
+const dublinMidnights = new Map();
 function dublinMidnight(day) {
+  if (!dublinMidnights.has(day)) {
+    if (dublinMidnights.size >= 200) dublinMidnights.clear();
+    dublinMidnights.set(day, dublinMidnightOf(day));
+  }
+  return dublinMidnights.get(day);
+}
+function dublinMidnightOf(day) {
   const instant = new Date(day + 'T00:00:00.000Z');
   const gmt = dublinOffset.formatToParts(instant).find(({ type }) => type === 'timeZoneName').value;
   if (gmt === 'GMT') return instant.toISOString();
@@ -127,9 +136,16 @@ function dublinMidnight(day) {
   return new Date(instant.valueOf() - offsetMs).toISOString();
 }
 
+// The Irish day only changes on a whole UTC hour, so each hour is worked out once: a report run asks for the day of thousands of dates.
+const dublinDays = new Map();
 function todayInDublin(ms = Date.now()) {
-  const parts = Object.fromEntries(dublinDate.formatToParts(new Date(ms)).map(({ type, value }) => [type, value]));
-  return parts.year + '-' + parts.month + '-' + parts.day;
+  const hour = Math.floor(ms / 3600000);
+  if (!dublinDays.has(hour)) {
+    if (dublinDays.size >= 2000) dublinDays.clear();
+    const parts = Object.fromEntries(dublinDate.formatToParts(new Date(ms)).map(({ type, value }) => [type, value]));
+    dublinDays.set(hour, parts.year + '-' + parts.month + '-' + parts.day);
+  }
+  return dublinDays.get(hour);
 }
 
 function calendarDate(value, label) {

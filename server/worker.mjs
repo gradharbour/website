@@ -17,6 +17,8 @@ async function candidateRoute(request, env, url, user) {
   if (pathname === '/api/application-service' || pathname.startsWith('/api/application-service/')) return servicePrivateRoute(request, env, url, user);
   const serviceResponse = await customerServicesRoute(request, env, url, user);
   if (serviceResponse) return serviceResponse;
+  const reportsResponse = await customerReportsRoute(request, env, url, user);
+  if (reportsResponse) return reportsResponse;
   const linksResponse = await customerLinksRoute(request, env, url, user);
   if (linksResponse) return linksResponse;
   const accessResponse = await customerAccessRoute(request, env, url, user);
@@ -120,7 +122,11 @@ async function api(request, env, url) {
     const role = await operationsRole(env, user);
     return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email) } });
   }
-  if (!user) fail(401, 'Log in to continue.');
+  if (!user) {
+    const place = mailLinkPlace(request, pathname);
+    if (place) return privateRedirect('/dashboard' + place);
+    fail(401, 'Log in to continue.');
+  }
 
   if (pathname.startsWith('/api/staff/')) {
     // The role is read on every request; each route needs one permission from roleCan (see staff.mjs).
@@ -145,6 +151,14 @@ async function api(request, env, url) {
   const response = await candidateRoute(request, env, url, user);
   await trackRequest(env, 'customer', user, request, pathname, response, user.id);
   return response;
+}
+
+// Our emails link straight to a report, a CV and an application's papers. A browser that opens one while logged out goes to the log-in,
+// and then to the part of the dashboard that has it. A script still gets 401.
+const MAIL_LINKS = [[/^\/api\/report\//, '#reports'], [/^\/api\/cv\//, '#cv'], [/^\/api\/application-service\/[^/]+\/[^/]+$/, '#applications']];
+function mailLinkPlace(request, pathname) {
+  if (request.method !== 'GET' || !/\btext\/html\b/.test(request.headers.get('Accept') || '')) return null;
+  return MAIL_LINKS.find(([path]) => path.test(pathname))?.[1] || null;
 }
 
 function privateRedirect(location) {

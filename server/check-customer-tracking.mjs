@@ -194,48 +194,49 @@ assert.deepEqual(sql.prepare("SELECT action, actor_email AS actor FROM staff_act
   ['Employer update recorded: application received by owner@example.com', 'Employer update recorded: interview invitation by mate@example.com', 'Employer update deleted by owner@example.com']);
 console.log('Passed employer updates: team adds (owner and admins), checked kind, date and lengths, the person\'s tracker, history and progress, the team panel, owner-only delete and the log.');
 
-// ---------- 3. Weekly update email ----------
+// ---------- 3. Weekly report email ----------
+// The reports themselves (who gets one, what they say, the list, the page): check-customer-reports.mjs. Here: how a weekly one is sent.
 const sent = [];
 const failFor = new Set();
 const MAIL = { async send(message) { if (failFor.has(message.to)) throw Object.assign(new Error('rejected'), { code: 'E_DELIVERY_FAILED' }); sent.push(message); return { messageId: 'm-' + sent.length }; } };
 const mailEnv = { ...env, MAIL, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example' };
-// No sender: the update is queued, and Operations says so.
+const weeklyOf = (answer) => answer.reports.filter((item) => item.kind === 'weekly').map(({ state, note }) => [state, note]);
+const reportsOf = (id, useEnv) => call('/api/staff/candidates/' + id + '/reports', { headers: owner }, 200, useEnv);
+// No sender: the report is queued, and Operations says so.
 const queued = await call('/api/staff/candidates/alice/weekly-email', { method: 'POST', headers: owner, data: {} });
-assert.deepEqual([queued.state, queued.ready, queued.recent.length, queued.recent[0].sentAt], ['queued', false, 1, null]);
+assert.deepEqual([queued.state, queued.mail.ready, weeklyOf(queued)], ['queued', false, [['waiting', undefined]]]);
 const key = 'weekly-alice-' + today + '-team';
 const snapshot = JSON.parse(sql.prepare('SELECT payload_json AS p FROM service_mail WHERE id = ?').get(key).p);
-assert.deepEqual(snapshot.roles, [{ company: 'Synthetic Bank', role: 'Data Analyst', status: 'submitted', ats: 87 }]);
+assert.deepEqual(snapshot.roles, [{ company: 'Synthetic Bank', role: 'Data Analyst', status: 'reply', ats: 87 }]);
 assert.deepEqual(snapshot.replies.map((item) => item.category), ['interview invitation']);
-assert.equal(snapshot.summary.atsAverage, 87);
 // A sender with only one of its two settings is not a sender.
-assert.equal((await call('/api/staff/candidates/alice/weekly-email', { headers: owner }, 200, { ...env, MAIL })).ready, false);
-assert.equal((await call('/api/staff/candidates/alice/weekly-email', { headers: owner }, 200, { ...env, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example' })).ready, false);
-// With the sender: the same day's update goes out once, from GradHarbour, with replies to the public address.
+for (const half of [{ MAIL }, { GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example' }]) assert.deepEqual((await reportsOf('alice', { ...env, ...half })).mail, { ready: false, sender: null });
+// With the sender: the same day's report goes out once, from GradHarbour, with replies to the public address.
 const out = await call('/api/staff/candidates/alice/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv);
-assert.deepEqual([out.state, out.ready, sent.length], ['sent', true, 1]);
+assert.deepEqual([out.state, out.mail.ready, weeklyOf(out), sent.length], ['sent', true, [['emailed', undefined]], 1]);
 assert.deepEqual({ to: sent[0].to, from: sent[0].from, subject: sent[0].subject, replyTo: sent[0].replyTo },
-  { to: 'alice@example.com', from: { email: 'updates@gradharbour.example', name: 'GradHarbour' }, subject: 'Your GradHarbour weekly update', replyTo: 'gradharbour@example.com' });
-assert.match(sent[0].text, /Data Analyst at Synthetic Bank · submitted · CV keyword match 87 out of 100/);
+  { to: 'alice@example.com', from: { email: 'updates@gradharbour.example', name: 'GradHarbour' }, subject: 'Your GradHarbour weekly report', replyTo: 'gradharbour@example.com' });
+assert.match(sent[0].text, /Data Analyst at Synthetic Bank · employer replied · CV keyword match 87 out of 100/);
 assert.match(sent[0].text, /Data Analyst at Synthetic Bank · interview invitation/);
-assert.match(sent[0].text, /Average keyword match: 87 out of 100/);
 assert.doesNotMatch(sent[0].text, /ATS score/);
 assert.match(sent[0].text, /Thanks,\nThe GradHarbour team$/);
 assert.doesNotMatch(sent[0].text, /<b>|guarantee|automated/i);
 assert.equal((await call('/api/staff/candidates/alice/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'already-sent');
 assert.equal(sent.length, 1);
-assert(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Weekly update queued' AND candidate_id = 'alice'").get().n >= 2);
-// A refused message is counted and tried again; the service off means no weekly update at all.
+assert(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Weekly report queued' AND candidate_id = 'alice'").get().n >= 2);
+// A refused message is counted and tried again; the service off means no weekly report at all.
 failFor.add('bob@example.com');
 const refused = await call('/api/staff/candidates/bob/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv);
 assert.equal(refused.state, 'failed');
+assert.match(weeklyOf(refused)[0].join(': '), /^waiting: Tried 1 time/, 'the team sees that it did not go yet');
 assert.equal(sql.prepare("SELECT attempts FROM service_mail WHERE id = ?").get('weekly-bob-' + today + '-team').attempts, 1);
 failFor.clear();
 assert.equal((await call('/api/staff/candidates/bob/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'sent');
-assert.match((await call('/api/staff/candidates/dan/weekly-email', { method: 'POST', headers: owner, data: {} }, 409, mailEnv)).error, /not on/);
+assert.match((await call('/api/staff/candidates/dan/weekly-email', { method: 'POST', headers: owner, data: {} }, 409, mailEnv)).error, /is paused and nothing was sent this week/);
 await call('/api/staff/candidates/alice/weekly-email', { method: 'POST', headers: bookings, data: {} }, 403, mailEnv);
 await call('/api/staff/candidates/nobody/weekly-email', { method: 'POST', headers: owner, data: {} }, 404, mailEnv);
 await call('/api/staff/candidates/alice/weekly-email', { method: 'PUT', headers: owner, data: {} }, 405, mailEnv);
-// Audit 17 Dec 2026: one weekly update a week. A customer got three in 15 hours: a Monday update that waited, a team
+// Audit 17 Dec 2026: one weekly report a week. A customer got three in 15 hours: a Monday update that waited, a team
 // "send now" from the next day, and another "send now". Now a "send now" within 6 days of the last one sent is
 // refused as already sent, and when two wait for one customer only the newest goes; the older one is left.
 const daysAgo = (n) => new Date(Date.now() - n * 86400000);
@@ -252,7 +253,7 @@ for (const [n, id] of [[4, 'weekly-dan-' + daysAgo(4).toISOString().slice(0, 10)
   await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, mailEnv, { waitUntil: (promise) => waits.push(promise) });
   await Promise.all(waits);
 }
-assert.deepEqual(sent.slice(sentBefore).filter((m) => m.to === 'dan@example.com' && m.subject === 'Your GradHarbour weekly update').map((m) => /Confirmed applications: (\d+)/.exec(m.text)?.[1]), ['3'], 'only the newest waiting update is sent');
+assert.deepEqual(sent.slice(sentBefore).filter((m) => m.to === 'dan@example.com' && m.subject === 'Your GradHarbour weekly report').map((m) => /Applications sent: (\d+)/.exec(m.text)?.[1]), ['3'], 'only the newest waiting report is sent');
 // Every counted application is listed, not the first 8 (the email said 10 confirmed and listed 8).
 await call('/api/account', { method: 'POST', headers: person('finn') });
 permit('finn', 'active', {});
@@ -264,9 +265,10 @@ for (let i = 0; i < 11; i++) {
 }
 assert.equal((await call('/api/staff/candidates/finn/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'sent');
 const finnMail = sent.filter((m) => m.to === 'finn@example.com').at(-1);
-assert.match(finnMail.text, /Confirmed applications: 11\./);
+assert.match(finnMail.text, /\nApplications sent: 11\n/);
 for (let i = 0; i < 11; i++) assert.match(finnMail.text, new RegExp('Role ' + i + ' at Co ' + i + ' '), 'role ' + i + ' is listed');
-sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'finn'").run(); // out of the Monday run below
+// Out of the Monday run below: stopped, as a paused customer still gets a report for a week with applications in it.
+sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'finn'").run();
 // QA 23 Dec 2026 (E5): the 30-day lines follow the same rule as the week's lines. Hugo's three roles are not in the Apply queue; one has
 // an interview the team set by hand (no employer email), one was applied for 40 days ago and has a reply this week.
 await call('/api/account', { method: 'POST', headers: person('hugo') });
@@ -282,10 +284,10 @@ for (const [n, days, status] of [[0, 0, 'submitted'], [1, 10, 'interview'], [2, 
 insert("INSERT INTO application_updates (id, application_id, candidate_id, category, sender, subject, received_at, source, added_by, created_at) VALUES ('u-hugo', 'a-hugo-2', 'hugo', 'rejection', '', '', ?, 'team', 'owner@example.com', ?)", at, at);
 assert.equal((await call('/api/staff/candidates/hugo/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'sent');
 const hugoMail = sent.filter((m) => m.to === 'hugo@example.com').at(-1).text;
-assert.match(hugoMail, /Roles applied this week: 1\n/);
-assert.match(hugoMail, /Interviews this week: 1\n/);
-assert.match(hugoMail, /Replies in the last 30 days: 1 of 2 roles \(50%\)\nInterviews in the last 30 days: 1 of 2 roles \(50%\)/);
-// QA 23 Dec 2026 (B14): no weekly update once the paid service that covers applying has ended. The last paid week is still reported,
+assert.match(hugoMail, /\nApplications sent: 1\nEmployer replies: 2\nInterviews: 1\n/);
+assert.match(hugoMail, /Of the 2 roles applied for in the 30 days to \d+ \w+, 1 has a reply so far \(50%\) and 1 an interview \(50%\)\./);
+assert.match(hugoMail, /\nAnswers from employers:\n(?:- .*\n)*- Analyst at Firm 2 · unsuccessful\n/, 'an answer this week to an application of 40 days ago');
+// QA 23 Dec 2026 (B14): no weekly report once the paid service that covers applying has ended. The last paid week is still reported,
 // and a customer with no service on record is not one whose service ended (everyone above).
 const service = (id, name, expires, removed = null) => insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at, removed_at, removed_by)
   VALUES (?, ?, ?, '2026-01-01', ?, 'owner@example.com', ?, 'owner@example.com', ?, ?, ?)`, 'svc-' + id + '-' + name + '-' + expires, id, name, expires, at, at, removed, removed && 'owner@example.com');
@@ -299,8 +301,8 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE candidate
 sql.prepare("UPDATE customer_services SET expires_on = ? WHERE id = ?").run(today, 'svc-hugo-application-support-' + endedBefore);
 assert.equal((await call('/api/staff/candidates/hugo/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'sent');
 sql.prepare("DELETE FROM service_mail WHERE candidate_id = 'hugo'").run();
-sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'hugo'").run(); // back for one Monday below
-// Audit 17 Dec 2026: two sends at the same moment (two presses of "Send weekly update now" and the 5-minute tick) send one
+sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'hugo'").run(); // back for one Monday below
+// Audit 17 Dec 2026: two sends at the same moment (two presses of "send now" and the 5-minute tick) send one
 // email. Each email is claimed before it is sent; only the claim's winner sends it.
 await call('/api/account', { method: 'POST', headers: person('gail') });
 permit('gail', 'active', {});
@@ -315,14 +317,14 @@ const slowEnv = { ...mailEnv, MAIL: { async send(message) { await new Promise((r
   ]);
   await Promise.all(waits);
 }
-assert.equal(slowSent.filter((m) => m.to === 'gail@example.com' && m.subject === 'Your GradHarbour weekly update').length, 1, 'one weekly email for two presses and a tick at once');
+assert.equal(slowSent.filter((m) => m.to === 'gail@example.com' && m.subject === 'Your GradHarbour weekly report').length, 1, 'one weekly email for two presses and a tick at once');
 assert.ok(sql.prepare("SELECT sent_at FROM service_mail WHERE id = ?").get('weekly-gail-' + today + '-team').sent_at, 'and it is marked sent');
-sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'gail'").run(); // out of the Monday run below
+sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'gail'").run(); // out of the Monday run below
 sql.prepare("DELETE FROM service_mail WHERE candidate_id = 'dan' AND kind = 'weekly'").run();
 console.log('Passed weekly email: queued without a sender, both sender settings needed, sent once a day from GradHarbour with scores and employer updates, failures retried, service off refused, roles.');
 
 // ---------- 3b. Weekly email through the company Gmail bridge ----------
-// With no Cloudflare sender but the Operations bridge on, the update is handed to the company Gmail, which sends it on
+// With no Cloudflare sender but the Operations bridge on, the report is handed to the company Gmail, which sends it on
 // its next run; the row is marked sent only when the bridge reports back.
 const bridgeEnv = { ...env, GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40) };
 const bridge = (path, data, status = 200) => call('/api/bridge/' + path, { method: 'POST', data, headers: { Authorization: 'Bearer ' + 'k'.repeat(40) } }, status, bridgeEnv);
@@ -330,26 +332,25 @@ const erin = person('erin');
 await call('/api/account', { method: 'POST', headers: erin });
 permit('erin', 'active', {});
 const erinKey = 'weekly-erin-' + today + '-team';
-assert.deepEqual([(await call('/api/staff/candidates/erin/weekly-email', { headers: owner }, 200, bridgeEnv)).sender, (await call('/api/staff/candidates/erin/weekly-email', { headers: owner }, 200, mailEnv)).sender],
-  ['gmail', 'cloudflare']);
+assert.deepEqual([(await reportsOf('erin', bridgeEnv)).mail.sender, (await reportsOf('erin', mailEnv)).mail.sender], ['gmail', 'cloudflare']);
 const handed = await call('/api/staff/candidates/erin/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, bridgeEnv);
-assert.deepEqual([handed.state, handed.ready, handed.sender, handed.recent[0].id, handed.recent[0].sentAt, handed.recent[0].gmailError], ['handed', true, 'gmail', erinKey, null, null]);
+assert.deepEqual([handed.state, handed.mail, weeklyOf(handed)], ['handed', { ready: true, sender: 'gmail' }, [['waiting', undefined]]]);
+assert.equal(sql.prepare('SELECT sent_at FROM service_mail WHERE id = ?').get(erinKey).sent_at, null);
 assert.equal((await call('/api/staff/candidates/erin/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, bridgeEnv)).state, 'handed');
-// Without the bridge key the bridge gets nothing; with it, the update comes after the team's emails, written from the saved week.
+// Without the bridge key the bridge gets nothing; with it, the report comes after the team's emails, written from the saved week.
 await call('/api/bridge/claim', { method: 'POST', data: {}, headers: { Authorization: 'Bearer ' + 'k'.repeat(40) } }, 404);
 let claim = await bridge('claim', { quota: 50 });
 let job = claim.jobs.find((item) => item.topic === 'weekly-update');
 assert.match(job.id, /^w-[0-9a-f]{32}$/);
 const firstId = job.id;
-assert.deepEqual({ kind: job.kind, to: job.to, subject: job.subject, replyTo: job.replyTo }, { kind: 'mail', to: ['erin@example.com'], subject: 'Your GradHarbour weekly update', replyTo: 'gradharbour@example.com' });
+assert.deepEqual({ kind: job.kind, to: job.to, subject: job.subject, replyTo: job.replyTo }, { kind: 'mail', to: ['erin@example.com'], subject: 'Your GradHarbour weekly report', replyTo: 'gradharbour@example.com' });
 assert.match(job.text, /\n\nThanks,\nThe GradHarbour team$/);
 // Leased for 10 minutes: a second claim does not get it.
 assert.equal((await bridge('claim', { quota: 50 })).jobs.filter((item) => item.topic === 'weekly-update').length, 0);
 // A failed send is kept with its reason and tried again later under the same job id; a low Gmail quota holds it.
 assert.deepEqual(await bridge('done', { id: job.id, lease: claim.lease, ok: false, error: 'Service invoked too many times' }), { saved: true, retry: true });
 await bridge('done', { id: job.id, lease: claim.lease, ok: true }, 409);
-const waiting = await call('/api/staff/candidates/erin/weekly-email', { headers: owner }, 200, bridgeEnv);
-assert.deepEqual([waiting.recent[0].sentAt, waiting.recent[0].attempts, waiting.recent[0].gmailError], [null, 1, 'Service invoked too many times']);
+assert.deepEqual(weeklyOf(await reportsOf('erin', bridgeEnv)), [['waiting', 'Tried 1 time: Service invoked too many times']]);
 sql.prepare('UPDATE service_mail SET next_at = ? WHERE id = ?').run(new Date(Date.now() - 1000).toISOString(), erinKey);
 assert.equal((await bridge('claim', { quota: 5 })).jobs.length, 0);
 claim = await bridge('claim', { quota: 50 });
@@ -360,9 +361,8 @@ await bridge('done', { id: job.id, lease: claim.lease, ok: true }, 409);
 await bridge('done', { id: 'w-' + '0'.repeat(32), lease: claim.lease, ok: true }, 409);
 const erinSent = sql.prepare('SELECT sent_at FROM service_mail WHERE id = ?').get(erinKey).sent_at;
 assert.ok(erinSent);
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Weekly update sent' AND candidate_id = 'erin'").get().n, 1);
-const after = await call('/api/staff/candidates/erin/weekly-email', { headers: owner }, 200, bridgeEnv);
-assert.deepEqual([after.recent[0].sentAt, after.recent[0].attempts, after.recent[0].gmailError], [erinSent, 2, null]);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Weekly report sent' AND candidate_id = 'erin'").get().n, 1);
+assert.deepEqual((await reportsOf('erin', bridgeEnv)).reports.map(({ state, at, note }) => [state, at, note]), [['emailed', erinSent, undefined]]);
 assert.equal((await call('/api/staff/candidates/erin/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, bridgeEnv)).state, 'already-sent');
 assert.equal((await bridge('claim', { quota: 50 })).jobs.length, 0);
 // A Cloudflare sender, when set, goes first: nothing more is handed to the bridge.
@@ -370,11 +370,13 @@ sql.prepare("DELETE FROM service_mail WHERE id = ?").run(erinKey);
 sent.length = 0;
 assert.equal((await call('/api/staff/candidates/erin/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, { ...mailEnv, GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40) })).state, 'sent');
 assert.deepEqual(sent.map((message) => message.to), ['erin@example.com']);
-sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'erin'").run();
+sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'erin'").run();
 console.log('Passed weekly email through the company Gmail bridge: leased after the team\'s emails, written from the saved week, one job id across tries, held on a low quota, errors shown, marked sent with the log, and Cloudflare first when set.');
 
 // ---------- 4. The Monday run (cron) ----------
-// On a Monday the run queues one update per active customer and sends it; a second run sends nothing more.
+// On a Monday the run makes one report per customer whose service is on and sends it; a second run sends nothing more.
+// That Monday is a fixed day, and somebody who joined after the week it reports gets no report for it: everyone here joined in November.
+sql.exec("UPDATE candidates SET created_at = '2026-11-01T00:00:00.000Z'");
 const RealDate = Date;
 const monday = RealDate.parse('2026-12-14T08:00:00Z');
 const waits = [];
@@ -418,18 +420,19 @@ try {
   const runsBefore = weeklyRuns().length;
   await worker.scheduled({ cron: '0 8 * * *', scheduledTime: monday }, env, ctx);
   await Promise.all(waits.splice(0));
-  assert.ok(queuedMany() > 0 && queuedMany() < many.length, 'one run takes a part');
+  assert.equal(queuedMany(), 20, 'one run takes a part');
   assert.deepEqual(weeklyRuns().slice(runsBefore), ['failed'], 'a part is recorded as not done');
   const hourly = async (ms) => {
     await worker.scheduled({ cron: '15 * * * *', scheduledTime: ms }, env, ctx);
     await Promise.all(waits.splice(0));
   };
-  await hourly(monday + 75 * 60000);
-  assert.equal(queuedMany(), many.length, 'every customer gets the update');
-  assert.deepEqual(weeklyRuns().slice(runsBefore), ['failed', 'ok'], 'and the run is recorded as done');
-  await hourly(monday + 135 * 60000);
-  assert.deepEqual(weeklyRuns().slice(runsBefore), ['failed', 'ok'], 'nothing more to do');
-  sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id LIKE 'zz-many-%'").run();
+  const parts = ['failed', 'failed', 'failed', 'failed', 'failed', 'ok'];
+  for (let hour = 1; hour < parts.length; hour += 1) await hourly(monday + (15 + hour * 60) * 60000);
+  assert.equal(queuedMany(), many.length, 'every customer gets the report');
+  assert.deepEqual(weeklyRuns().slice(runsBefore), parts, 'and the run is recorded as done');
+  await hourly(monday + 435 * 60000);
+  assert.deepEqual(weeklyRuns().slice(runsBefore), parts, 'nothing more to do');
+  sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id LIKE 'zz-many-%'").run();
   // QA 23 Dec 2026 (B14): the week reported on 14 December is 7 to 13 December. A service that ended on the 6th gets no update, one
   // that ended on the 7th does.
   sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'hugo'").run();

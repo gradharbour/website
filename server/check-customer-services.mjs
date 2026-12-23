@@ -213,45 +213,36 @@ assert.equal((await call('/api/staff/candidates/alice/progress', { headers: owne
 await call('/api/staff/candidates/alice/progress', { headers: bookingStaff }, 403);
 console.log('Passed founder progress: owner only, weekly goal, waiting reviews, permission dates, follow-ups and open deliverables.');
 
-// 7. Weekly summary page and the gated email copy.
+// 7. The weekly report page, and a weekly email that an older release had queued. Both reports in full: check-customer-reports.mjs.
+const reportWords = async (path, headers) => (await (await request(path, { headers })).text()).replace(/<head>[\s\S]*?<\/head>/, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 const page = await request('/api/report/weekly', { headers: alice });
 assert.equal(page.status, 200);
 assert.equal(page.headers.get('Cache-Control'), 'private, no-store');
 const html = await page.text();
-assert.match(html, /Applications submitted<\/th><td>2</);
-assert.match(html, /Interviews<\/th><td>1</);
-assert.match(html, /Average requirements found<\/th><td>70%</);
-assert.match(html, /Average keyword match<\/th><td>84 out of 100</);
+const shown = await reportWords('/api/report/weekly', alice);
+assert.match(shown, /Applications sent 2 /);
+assert.match(shown, /Interviews 1 /);
+assert.match(shown, /Average requirements found 70%/);
+assert.match(shown, /Average keyword match 84 out of 100/);
 // Customers never see "ATS score" (audit item 67).
 assert.doesNotMatch(html, /ATS score/);
 assert.doesNotMatch(html, /Average CV score/);
-assert.match(await (await request('/api/staff/candidates/bob/weekly', { headers: owner })).text(), /Average CV score<\/th><td>No new tailored CVs</);
-assert.match(html, /Our team is checking 1 new job for you/);
-assert.match(html, /We are working on your CV Rewrite/);
-assert.match(html, /Your next session is/);
+assert.doesNotMatch(await reportWords('/api/staff/candidates/bob/weekly', owner), /Average|null/, 'no average without a tailored CV');
+assert.match(shown, /Our team is checking 1 new job for you/);
+assert.match(shown, /We are working on your CV Rewrite/);
+assert.match(shown, /Your next session is/);
 assert.doesNotMatch(html, /<script>/);
 assert.doesNotMatch(html, /guarantee|automated|bot\b/i);
 assert.equal((await request('/api/report/weekly')).status, 401);
 assert.equal((await request('/api/staff/candidates/alice/weekly', { headers: bookingStaff })).status, 403);
-assert.match(await (await request('/api/staff/candidates/alice/weekly', { headers: owner })).text(), /Applications submitted<\/th><td>2</);
+assert.match(await reportWords('/api/staff/candidates/alice/weekly', owner), /Applications sent 2 /);
 const updates = runInNewContext(await readFile(new URL('./job-updates.mjs', import.meta.url), 'utf8') + '\n;({ jobMailCopy });', {});
-const plain = { kind: 'weekly', payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [] }) };
-const [, without] = updates.jobMailCopy(plain, origin);
-assert.doesNotMatch(without, /keyword match|requirements found/i);
-const enriched = { ...plain, payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [], summary: { interviews: 1, atsAverage: 70, nextSteps: ['Our team is checking 1 new job for you.'] } }) };
-const [, withSummary] = updates.jobMailCopy(enriched, origin);
-assert.match(withSummary, /Interviews this week: 1\. Average requirements found: 70%\./);
-// Summaries with one average per kind.
-const summaryCopy = (summary) => updates.jobMailCopy({ ...plain, payload_json: JSON.stringify({ total: 1, emailTotal: 0, roles: [], replies: [],
-  summary: { interviews: 0, nextSteps: [], ...summary } }) }, origin)[1];
-assert.match(summaryCopy({ atsAverage: 84, matchAverage: 70 }), /Interviews this week: 0\. Average keyword match: 84 out of 100\. Average requirements found: 70%\./);
-assert.match(summaryCopy({ atsAverage: 84, matchAverage: null }), /Interviews this week: 0\. Average keyword match: 84 out of 100\.\n/);
-assert.match(summaryCopy({ atsAverage: null, matchAverage: 70 }), /Interviews this week: 0\. Average requirements found: 70%\.\n/);
-assert.match(summaryCopy({ atsAverage: null, matchAverage: null }), /Interviews this week: 0\. No new tailored CVs\.\n/);
-assert.match(withSummary, /- Our team is checking 1 new job/);
-const jobs = await readFile(new URL('./application-jobs.mjs', import.meta.url), 'utf8');
-assert.match(jobs, /jobScheduleCustomerUpdates\(db,pilot\?\.candidate,env\.GRADHARBOUR_WEEKLY_SUMMARY_ENABLED==='true'\)/);
-console.log('Passed weekly summary: counts, keyword average, interviews, next steps, escaping, sign-in, owner view and the email addition gated off by default.');
+const older = (data = {}) => updates.jobMailCopy({ kind: 'weekly', payload_json: JSON.stringify({ total: 1, emailTotal: 1, roles: [], replies: [], ...data }) }, origin)[1];
+assert.match(older(), /\nApplications sent: 2\n/);
+assert.match(older(), /\n1 of these applications went by email and waits for the employer to confirm it\.\n/);
+assert.match(older({ summary: { interviews: 1, atsAverage: 70, nextSteps: ['Our team is checking 1 new job for you.'] } }), /\nApplications sent: 2\nInterviews: 1\n[\s\S]*\nWhat happens next:\n- Our team is checking 1 new job for you\.\n/);
+assert.doesNotMatch(older(), /undefined|null|NaN/);
+console.log('Passed the weekly report page: counts, averages, interviews, next steps, escaping, sign-in, owner view, and an email queued by an older release.');
 
 // 8. A long list keeps every application (QA 23 Dec 2026, A-extra, B3, I3). Carol has an interview from two months ago, 130
 // newer roles without an application and three applications from today. The page, the week's numbers and the weekly page
@@ -277,7 +268,7 @@ for (let index = 0; index < 130; index++) role('m-c-wait-' + String(index).padSt
   assert.equal(applications.length, 134, 'every role of this customer');
   assert.equal(applications[0].id, 'm-c-wait-129', 'newest first, as before');
   assert.equal(applications.at(-1).id, 'm-c-old');
-  assert.match(await (await request('/api/report/weekly', { headers: carol })).text(), /Applications submitted<\/th><td>3</);
+  assert.match(await reportWords('/api/report/weekly', carol), /Applications sent 3 /);
   assert.equal((await call('/api/staff/candidates/carol/progress', { headers: owner })).applications.length, 134);
 }
 
@@ -293,7 +284,7 @@ for (let index = 0; index < 130; index++) role('m-c-wait-' + String(index).padSt
   assert.deepEqual(await seen('c-1'), ['offer', 'shortlisted,approved,submitted,offer', 'submitted,offer']);
   setStatus('c-1', 'submitted', at);
   assert.deepEqual(await seen('c-1'), ['submitted', 'shortlisted,approved,submitted', 'submitted'], 'a wrong offer, put back');
-  assert.match(await (await request('/api/report/weekly', { headers: carol })).text(), /Offers<\/th><td>0</);
+  assert.match(await reportWords('/api/report/weekly', carol), /Offers 0 /);
   setStatus('c-2', 'interview', at);
   setStatus('c-2', 'rejected', at);
   assert.deepEqual(await seen('c-2'), ['rejected', 'shortlisted,approved,submitted,interview,rejected', 'submitted,interview,rejected'], 'a real refusal keeps the interview');

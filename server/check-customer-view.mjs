@@ -109,7 +109,7 @@ const view = (id, path) => '/api/staff/candidates/' + encodeURIComponent(id) + '
 
 // Every address the customer's dashboard reads. The list is made from the page's own scripts below, so a new one cannot be forgotten.
 const reads = (tag) => ['profile', 'cv', 'cv/' + tag + '-cv', 'cv/' + tag + '-v1', 'cv-versions', 'matches', 'applications', 'applications?limit=5', 'applications/' + tag + '-a1/history',
-  'overview', 'progress', 'services', 'linkedin', 'report/weekly', 'search-preferences', 'sessions', 'sessions/slots', 'support', 'support/' + tag + '-s1/replies',
+  'overview', 'progress', 'services', 'linkedin', 'me/reports', 'report/weekly', 'report/monthly', 'search-preferences', 'sessions', 'sessions/slots', 'support', 'support/' + tag + '-s1/replies',
   'application-service', 'application-service/draft', 'application-service/mailbox', 'application-service/linkedin-copy', 'application-service/' + tag + '-a1/cover',
   'application-service/' + tag + '-a1/interview-prep', 'me/details-checklist', 'me/job-accounts'];
 // Everything stored, table by table, except the activity log (checked on its own).
@@ -147,7 +147,10 @@ for (const [id, tag, cookie] of [[alice, 'Alice', cookies.alice], [bob, 'Bob', c
     for (const header of ['content-type', 'content-disposition']) assert.equal(seen.headers.get(header), own.headers.get(header), path + ' ' + header);
     assert.match(seen.headers.get('cache-control') || '', /no-store/, path + ' is never stored by a browser');
     const [mine, theirs] = [await bodyOf(own), await bodyOf(seen)];
-    assert.equal(theirs, mine, 'the team sees exactly what the customer sees at ' + path);
+    // Only the way back differs: "All reports" on a report page leads to the look at this customer's dashboard.
+    const back = path.startsWith('report/') ? 'href="/dashboard?customer=' + encodeURIComponent(id) + '#reports"' : null;
+    if (back) assert.ok(theirs.includes(back), path + ' leads back to this customer');
+    assert.equal(back ? theirs.replace(back, 'href="/dashboard#reports"') : theirs, mine, 'the team sees exactly what the customer sees at ' + path);
     for (const secret of [tag === 'Alice' ? 'Bob' : 'Alice', 'team-private@example.com', 'PRIVATE TEAM NOTE', 'SEALED-TOKEN']) {
       assert.ok(!theirs.includes(secret), path + ' must not hold ' + secret);
     }

@@ -405,7 +405,7 @@ async function serviceTick(request,env,url) {
       try { await jobReadReplies(env,pilot?.candidate); if(!pilot) await pilotAvailabilityReplies(env); } catch { outcomes='retry'; }
     } else outcomes='paused';
     if (switches.notifications && (jobGatewayReady(env) || pilot?.companyMail)) {
-      await jobScheduleCustomerUpdates(db,pilot?.candidate,env.GRADHARBOUR_WEEKLY_SUMMARY_ENABLED==='true');
+      await jobScheduleCustomerUpdates(db,pilot?.candidate);
       if(!pilot) await serviceDeliver(env,url.origin);
     }
     const discoveryResult=fresh?.partial?'partial':discovery;

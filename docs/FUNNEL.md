@@ -57,11 +57,7 @@ Redeploy `docs/booking-mail.gs` in the company mailbox's Apps Script project so 
 | 1-on-1 sessions | `/api/sessions` on the intro-call slot engine (`intro_calls.kind='session'`) | `check-customer-services.mjs` |
 | Progress | `/api/progress` (timeline per job, up to 500 roles, the ones with an application first) and `/api/staff/progress` (who is behind, today's actions; up to 200 accounts, paying and waiting customers first, and `totalAccounts`) | `check-customer-services.mjs`, `check-command-centre.mjs` |
 | Today | `/api/staff/overview` (totals, up to 200 applications with due follow-ups, interviews and offers kept, and `pipelineTotal`); `?customer=<id>` gives one customer's applications, up to 500 | `check-command-centre.mjs` |
-| Weekly summary | `/api/report/weekly` and `/api/staff/candidates/:id/weekly` | `check-customer-services.mjs` |
-
-### Weekly summary email (off by default)
-
-The existing Monday weekly update is unchanged unless `GRADHARBOUR_WEEKLY_SUMMARY_ENABLED` is set to `true` in the Worker settings. When it is on, the queued `service_mail` row also carries the summary, and the email adds interviews, the keyword-match average, next steps and a link to the full summary.
+| Weekly and monthly reports | `/api/me/reports`, `/api/report/weekly`, `/api/report/monthly`, and the same under `/api/staff/candidates/:id/` (`docs/CRM.md`, "Customers: weekly and monthly reports") | `check-customer-reports.mjs` |
 
 ## Founder views
 

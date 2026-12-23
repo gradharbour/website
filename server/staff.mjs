@@ -534,6 +534,8 @@ async function staffRoute(request, env, url, user) {
   if (funnelResponse) return funnelResponse;
   const servicesResponse = await staffServicesRoute(request, env, url, user);
   if (servicesResponse) return servicesResponse;
+  const reportsResponse = await staffReportsRoute(request, env, url, user);
+  if (reportsResponse) return reportsResponse;
   const linksResponse = await staffLinksRoute(request, env, url, user);
   if (linksResponse) return linksResponse;
   const accessResponse = await staffAccessRoute(request, env, url, user);

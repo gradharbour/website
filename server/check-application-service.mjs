@@ -468,9 +468,9 @@ globalThis.Date=class extends RealDate {
 };
 try { await tick(); await tick(); }
 finally { globalThis.Date=RealDate; }
-const weekly=[...mail.values()].filter(entry=>entry.subject==='Your GradHarbour weekly update');
+const weekly=[...mail.values()].filter(entry=>entry.subject==='Your GradHarbour weekly report');
 assert.equal(weekly.length,1);
-assert.match(weekly[0].body,/Confirmed applications: 4/);
+assert.match(weekly[0].body,/\nApplications sent: 4\n/);
 assert.match(weekly[0].body,/Agent Analyst at Agent Employer · submitted/);
 // The activity log has one system row per engine submission, emailed application, employer update and sent email.
 const systemRows=sql.prepare("SELECT action,candidate_id AS candidateId,tracking_id AS trackingId FROM staff_activity WHERE actor_kind='system' ORDER BY id").all();
@@ -479,7 +479,7 @@ assert.equal(systemCount('Application submitted by the engine'),sql.prepare("SEL
 assert.ok(systemCount('Application submitted by the engine')>0);
 assert.equal(systemCount('Application emailed to the employer'),sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE kind='sent-email' AND candidate_id='candidate'").get().n);
 assert.ok(systemRows.some(row=>row.action.startsWith('Employer update: ') && row.candidateId==='candidate'));
-assert.equal(systemCount('Weekly update sent'),1);
+assert.equal(systemCount('Weekly report sent'),1);
 assert.equal(systemCount('Email sent: welcome'),1);
 assert.ok(systemRows.every(row=>/^T\d{6}-[0-9A-HJKMNP-TV-Z]{8}$/.test(row.trackingId)));
 await jsonCall('/api/staff/application-service/integrations',{...post,headers:owner,data:{integration:'submission',enabled:true}});

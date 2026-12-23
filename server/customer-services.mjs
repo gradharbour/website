@@ -159,15 +159,15 @@ function profileToPermissionWrite(db, candidateId, profile) {
   candidateId, type, end);
 }
 
-// One week for the customer's weekly numbers: the report page, the weekly email (and its summary) and the dashboard's
-// Week view all use it (QA, 17 Dec 2026: they counted over different windows). Monday 00:00 to the next Monday 00:00,
+// One week for the customer's weekly numbers: the report, its email and the dashboard's Week view all use it (QA, 17 Dec
+// 2026: they counted over different windows). Monday 00:00 to the next Monday 00:00,
 // Irish time. day: any date (YYYY-MM-DD) in the week.
 function customerWeek(day) {
   const startDay = accessAddDays(day, -((new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7));
   const endDay = accessAddDays(startDay, 7);
   return { startDay, endDay, start: dublinMidnight(startDay), end: dublinMidnight(endDay) };
 }
-// The week a weekly email reports: on a Monday the week that just ended, on any other day this week so far.
+// The week a weekly report is about: on a Monday the week that just ended, on any other day this week so far.
 function customerReportWeek(today = todayInDublin()) {
   return customerWeek(new Date(today + 'T00:00:00Z').getUTCDay() === 1 ? accessAddDays(today, -7) : today);
 }
@@ -179,15 +179,6 @@ function progressFirstReach(item, stage) {
   const dates = item.timeline.filter((step) => PROGRESS_REACH.indexOf(step.stage) >= index && step.date).map((step) => Date.parse(step.date)).filter(Number.isFinite);
   return dates.length ? Math.min(...dates) : null;
 }
-// Applications sent, employer replies, interviews and offers in one week: one count per application, on the day it first
-// reached that step. The same numbers as the dashboard's Week view, the report page and the weekly email.
-async function customerWeekCounts(db, candidateId, week) {
-  const rows = await customerProgress(db, candidateId);
-  const [from, to] = [Date.parse(week.start), Date.parse(week.end)];
-  const count = (stage) => rows.filter((row) => { const at = progressFirstReach(row, stage); return at !== null && at >= from && at < to; }).length;
-  return { submitted: count('submitted'), replies: count('reply'), interviews: count('interview'), offers: count('offer') };
-}
-
 // A role still waiting for the team's decision (m: matches). One the Apply queue closed is not waiting for anybody, such as
 // a duplicate it dropped: no screen offers a decision for it (QA 23 Dec 2026, F3).
 const matchWaitingSql = (m) => `${m}.decision = 'pending' AND ${m}.closed_at IS NULL
@@ -211,8 +202,15 @@ const PROGRESS_ORDER = ['shortlisted', 'approved', 'declined', 'closed', 'submit
 // Every number on the customer's page, week and weekly email is counted from these rows, so roles with an application come
 // before the rest: past the limit only the oldest roles nobody applied to are left out (QA 23 Dec 2026: the newest 100
 // roles were read, and an older interview went missing after a few weeks).
+// moved: { startDay, endDay, start, end } reads only the roles where something happened in that time, each with its whole timeline: what a
+// weekly or monthly report counts (customer-reports.mjs), however many roles the customer has.
 const PROGRESS_LIMIT = 500;
-async function customerProgress(db, candidateId, { staff = false } = {}) {
+const PROGRESS_MOVED = `AND (m.created_at >= ?2 AND m.created_at < ?3 OR ${SENT_DAY} >= ?4 AND ${SENT_DAY} < ?5 OR d.delivery_day >= ?4 AND d.delivery_day < ?5
+      OR a.updated_at >= ?2 AND a.updated_at < ?3 OR a.first_interview_at >= ?2 AND a.first_interview_at < ?3 OR a.first_offer_at >= ?2 AND a.first_offer_at < ?3
+      OR EXISTS (SELECT 1 FROM application_status_events x WHERE x.application_id = a.id AND x.occurred_at >= ?2 AND x.occurred_at < ?3)
+      OR EXISTS (SELECT 1 FROM application_updates x WHERE x.application_id = a.id AND x.received_at >= ?2 AND x.received_at < ?3)
+      OR EXISTS (SELECT 1 FROM job_mail_events x WHERE x.work_id = d.id AND x.received_at >= ?2 AND x.received_at < ?3))`;
+async function customerProgress(db, candidateId, { staff = false, moved = null } = {}) {
   const rows = await all(stmt(db, `SELECT m.id, m.company, m.role, m.location, m.created_at AS shortlistedAt, m.decision, m.decided_at AS decidedAt,
       m.closed_at AS closedAt, m.closed_reason AS closedReason, m.withdrawn_at AS withdrawnAt, m.fit_json AS fit, m.url,
       a.id AS applicationId, a.status, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn, a.updated_at AS updatedAt,
@@ -224,7 +222,8 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
     FROM matches m LEFT JOIN applications a ON a.match_id = m.id
     LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id
     LEFT JOIN application_cv_versions v ON v.id = COALESCE(a.cv_version_id, m.review_cv_id, d.cv_id)
-    WHERE m.candidate_id = ? ORDER BY (a.id IS NULL AND COALESCE(d.state, '') <> 'emailed'), m.created_at DESC, m.id LIMIT ${PROGRESS_LIMIT}`, candidateId));
+    WHERE m.candidate_id = ?1 ${moved ? PROGRESS_MOVED : ''} ORDER BY (a.id IS NULL AND COALESCE(d.state, '') <> 'emailed'), m.created_at DESC, m.id LIMIT ${moved ? 2 * PROGRESS_LIMIT : PROGRESS_LIMIT}`,
+  candidateId, ...(moved ? [moved.start, moved.end, moved.startDay, moved.endDay] : [])));
   // Shown newest first, whether or not an application was made.
   const before = (a, b) => (a < b ? -1 : Number(a > b));
   rows.sort((a, b) => before(b.shortlistedAt, a.shortlistedAt) || before(a.id, b.id));
@@ -260,6 +259,8 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
       atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], timeline };
     // appliedBy: 'customer' only when the person applied on their own and Apply Desk recorded it (QA G14).
     if (row.appliedBy === 'customer') item.appliedBy = 'customer';
+    // Sent as an email, and the employer has not confirmed it yet.
+    if (!row.applicationId && row.workState === 'emailed') item.unconfirmed = true;
     // The customer stopped this role: the stage stays 'declined', and the pages say who stopped it.
     if (row.withdrawnAt) item.stoppedByCustomer = true;
     if (!staff) return item;
@@ -356,55 +357,6 @@ async function bookSession(request, env, user) {
     throw error;
   }
   return json({ booked: true, id: callId, startsAt, durationMin: config.minutes, ...promise }, 201);
-}
-
-// Weekly summary for one week (customerWeek: Monday 00:00 to Monday 00:00, Irish time), this week unless a week is given.
-// Sent, replies, interviews and offers come from customerWeekCounts, the dashboard's own rule, so the report page, the
-// weekly email and the dashboard's Week view show the same numbers (QA, 17 Dec 2026). The page shows Monday to Sunday.
-async function weeklySummary(db, candidateId, today = todayInDublin(), week = customerWeek(today)) {
-  const { start, end } = week;
-  const [counts, ats, pending, permission, deliverables, sessions, reached] = await Promise.all([
-    stmt(db, `SELECT
-        (SELECT COUNT(*) FROM matches WHERE candidate_id = ?1 AND created_at >= ?2 AND created_at < ?3) AS shortlisted,
-        (SELECT COUNT(*) FROM matches WHERE candidate_id = ?1 AND decision = 'approved' AND decided_at >= ?2 AND decided_at < ?3) AS approved`,
-    candidateId, start, end).first(),
-    // One average per kind of CV score: Apply Desk's ATS Hound score (out of 100) and the engine's requirements found (%).
-    stmt(db, `SELECT ROUND(AVG(CASE WHEN kind = 'ats-hound' THEN score END)) AS atsAvg, ROUND(AVG(CASE WHEN kind = 'requirements' THEN score END)) AS matchAvg
-      FROM (SELECT v.ats_score AS score, ${cvAtsKind('v')} AS kind FROM application_cv_versions v
-        WHERE v.candidate_id = ? AND v.created_at >= ? AND v.created_at < ? AND v.ats_score IS NOT NULL)`, candidateId, start, end).first(),
-    stmt(db, `SELECT COUNT(*) AS total FROM matches m WHERE m.candidate_id = ? AND ${matchWaitingSql('m')}`, candidateId).first(),
-    customerPermission(db, candidateId),
-    listDeliverables(db, candidateId),
-    customerSessions(db, candidateId),
-    customerWeekCounts(db, candidateId, week),
-  ]);
-  const nextSteps = [];
-  if (pending.total) nextSteps.push('Our team is checking ' + pending.total + ' new job' + (pending.total === 1 ? '' : 's') + ' for you.');
-  for (const item of deliverables.filter((entry) => entry.status === 'in_progress')) nextSteps.push('We are working on your ' + item.label + '.');
-  const upcoming = sessions.find((item) => item.status === 'booked' && item.startsAt > now());
-  if (upcoming) nextSteps.push('Your next session is ' + introCallLabel(upcoming.startsAt) + '.');
-  else nextSteps.push('Book a 1-on-1 session from your dashboard if you would like to talk it through.');
-  if (permission.daysLeft !== null && permission.daysLeft >= 0 && permission.daysLeft <= 90) {
-    nextSteps.push('You told us your permission ends in ' + permission.daysLeft + ' days. Check your own position with the official source.');
-  }
-  return { weekStart: week.startDay, weekEnd: week.endDay, ...counts, ...reached, atsAverage: ats?.atsAvg ?? null, matchAverage: ats?.matchAvg ?? null, nextSteps };
-}
-
-function weeklyReportPage(summary, name) {
-  const escape = (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const rows = [['Jobs shortlisted', summary.shortlisted], ['Jobs our team chose', summary.approved], ['Applications submitted', summary.submitted],
-    ['Employer replies', summary.replies], ['Interviews', summary.interviews], ['Offers', summary.offers]];
-  if (summary.atsAverage !== null) rows.push(['Average keyword match', summary.atsAverage + ' out of 100']);
-  if (summary.matchAverage !== null) rows.push(['Average requirements found', summary.matchAverage + '%']);
-  if (summary.atsAverage === null && summary.matchAverage === null) rows.push(['Average CV score', 'No new tailored CVs']);
-  return new Response(`<!doctype html><html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_FADE}
-<meta name="robots" content="noindex"><title>Weekly summary | GradHarbour</title><script src="/theme.js"></script><link rel="stylesheet" href="/hirebridge.css"></head>
-<body><main class="section shell"><h1>Your weekly summary</h1><p>${escape(name)} · ${escape(accessDayWords(summary.weekStart))} to ${escape(accessDayWords(accessAddDays(summary.weekEnd, -1)))}</p>
-<table><tbody>${rows.map(([label, value]) => `<tr><th scope="row">${escape(label)}</th><td>${escape(value)}</td></tr>`).join('')}</tbody></table>
-<h2>Next steps</h2><ul>${summary.nextSteps.map((step) => `<li>${escape(step)}</li>`).join('')}</ul>
-<p>The keyword match counts how many of the job advert's keywords each tailored CV uses, out of 100. Requirements found is the share of the employer's listed requirements that appear in the tailored CV. Both are a guide, not a prediction. Employers' own systems do not score CVs this way, and employers make every hiring decision.</p>
-<p><a href="/dashboard">Back to my dashboard</a></p></main></body></html>`,
-  { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
 }
 
 // Founder view across customers: who is behind and what needs doing today.
@@ -594,15 +546,6 @@ async function founderOverview(db) {
   });
 }
 
-// ?week=YYYY-MM-DD on the report page: the week holding that date (the weekly email links to the week it reports).
-function reportWeekParam(url) {
-  const day = url.searchParams.get('week');
-  if (!day) return customerWeek(todayInDublin());
-  const date = new Date(day + 'T00:00:00Z');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day) fail(422, 'Choose a valid week.');
-  return customerWeek(day);
-}
-
 async function customerServicesRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
@@ -611,10 +554,6 @@ async function customerServicesRoute(request, env, url, user) {
   if (pathname === '/api/sessions/slots' && method === 'GET') return introCallSlots(request, env);
   if (pathname === '/api/sessions' && method === 'GET') return json({ sessions: await customerSessions(env.DB, user.id) });
   if (pathname === '/api/sessions' && method === 'POST') return bookSession(request, env, user);
-  if (pathname === '/api/report/weekly' && method === 'GET') {
-    const profile = await getProfile(env.DB, user.id);
-    return weeklyReportPage(await weeklySummary(env.DB, user.id, todayInDublin(), reportWeekParam(url)), profile?.name || user.email);
-  }
   return null;
 }
 
@@ -626,16 +565,11 @@ async function staffServicesRoute(request, env, url, user) {
     const customer = url.searchParams.get('customer');
     return customer ? founderCustomerPipeline(env.DB, customer) : founderOverview(env.DB);
   }
-  const match = pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/(progress|deliverables|weekly)$/);
+  const match = pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/(progress|deliverables)$/);
   if (!match) return null;
   const id = decodePath(match[1]);
   if (!await candidateExists(env.DB, id)) fail(404, 'This customer was not found.');
   if (match[2] === 'progress' && method === 'GET') return json(await progressFor(env.DB, id, { staff: true }));
   if (match[2] === 'deliverables' && method === 'PUT') return saveDeliverable(request, env.DB, user, id);
-  if (match[2] === 'weekly' && method === 'GET') {
-    const profile = await getProfile(env.DB, id);
-    const account = await stmt(env.DB, 'SELECT email FROM candidates WHERE id = ?', id).first();
-    return weeklyReportPage(await weeklySummary(env.DB, id, todayInDublin(), reportWeekParam(url)), profile?.name || account.email);
-  }
   return null;
 }

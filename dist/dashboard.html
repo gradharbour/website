@@ -27,6 +27,7 @@
   <script type="module" src="/application-service.js"></script>
   <script type="module" src="/customer-cv-keywords.js"></script>
 <script type="module" src="/customer-services.js"></script>
+<script type="module" src="/customer-reports.js"></script>
 <script type="module" src="/customer-linkedin.js"></script>
 <script type="module" src="/customer-home.js"></script>
 <script type="module" src="/dash-premium.js"></script>
@@ -44,6 +45,7 @@
     <a href="#applications">Applications</a>
     <a href="#matches">Shortlist</a>
     <a href="#cv">CVs</a>
+    <a href="#reports">Reports</a>
     <a href="#profile">Profile</a>
     <a href="#services">Services</a>
     <a href="#support">Support</a>
@@ -103,6 +105,7 @@
         <a href="#applications" aria-label="Applications" data-tip="Applications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg></a>
         <a href="#matches" aria-label="Job shortlist" data-tip="Job shortlist"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-4-5 4z"/></svg></a>
         <a href="#cv" aria-label="My CVs" data-tip="My CVs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg></a>
+        <a href="#reports" aria-label="Reports" data-tip="Reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg></a>
         <a href="#profile" aria-label="Profile" data-tip="Profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></a>
         <a href="#services" aria-label="My services" data-tip="My services"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></a>
         <a href="#support" aria-label="Support" data-tip="Support"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></a>
@@ -205,6 +208,16 @@
         <section class="portal-panel" aria-labelledby="versions-title">
           <h2 id="versions-title">Tailored CVs</h2>
           <ul id="cv-versions" class="portal-list c-cv-list" data-compact="5"></ul>
+        </section>
+      </section>
+      <section id="reports" data-view hidden aria-labelledby="reports-title">
+        <h2 class="c-title" id="reports-title" tabindex="-1">Reports</h2>
+        <p class="customer-intro">While we apply for you, you get a report every Monday and at the start of each month. We email it to you, and it stays here.</p>
+        <p class="portal-feedback" id="reports-feedback" role="status" hidden></p>
+        <div class="vs-now-row" id="reports-now"><span class="d-skel is-block"></span><span class="d-skel is-block"></span></div>
+        <section class="portal-panel" aria-labelledby="reports-list-title">
+          <div class="vs-head"><h2 id="reports-list-title">Your reports</h2><div class="c-range" id="reports-filter" role="group" aria-label="Show" hidden></div></div>
+          <ul class="vs-reports" id="reports-list" data-compact="8"></ul>
         </section>
       </section>
       <section id="profile" data-view hidden aria-labelledby="profile-title">

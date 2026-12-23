@@ -152,7 +152,7 @@ await tick(); // the first tick only starts each event's cursor
 sql.exec("DELETE FROM automation_state WHERE key = 'applydesk_mail_at'");
 await tick();
 assert.ok(state('applydesk_mail_at'), 'the job-email step has room with every automation on');
-const NAMES = ['mail', 'purge', 'watchdog', 'mailboxes', 'needs', 'weekly', 'cloud', 'customer-mail', 'pause', 'drafts', 'support'];
+const NAMES = ['mail', 'purge', 'watchdog', 'mailboxes', 'needs', 'cloud', 'customer-mail', 'pause', 'drafts', 'support'];
 const waiting = () => JSON.parse(state('tick_waiting'));
 assert.ok(!('mail' in waiting()));
 // Every step waiting at once still fits the 400 characters that table takes.
@@ -180,7 +180,7 @@ sql.exec("UPDATE automation_rules SET enabled = 0");
 await tick();
 assert.ok(!('mail' in waiting()), 'the step ran');
 assert.ok(!(await alerts()).includes(STARVED), 'closed once the step ran');
-// ---------- The scheduled runs: 03:15, the Monday weekly update and 07:00 (QA 23 Dec 2026, A1, H1, H2, H12) ----------
+// ---------- The scheduled runs: 03:15, the weekly and monthly reports and 07:00 (QA 23 Dec 2026, A1, H1, H2, H12) ----------
 // Every run is one request to the database limit, with its emails on top. A run keeps to RUN_BUDGET, so it has room for a busier day.
 const RUN_BUDGET = 45;
 const QUIET_BACKUP = 35;
@@ -308,44 +308,53 @@ assert.ok(BACKUPS.objects.has('files/cv/c56/two.pdf'), 'the files are copied eve
 sql.exec('DROP TABLE qa_big');
 sql.exec("DELETE FROM service_deletion_requests");
 
-// The Monday run (2027-03-01) reads every customer's week together. It sends a few emails itself; the 5-minute job sends the rest.
-const queued = (monday) => count("SELECT COUNT(*) AS n FROM service_mail WHERE kind = 'weekly' AND id LIKE '%-' || ?", monday);
+// The Monday run (2027-03-01) reads the weeks of 20 customers together and sends a few emails itself. The hourly run makes the next 20
+// reports until every customer has theirs, and the 5-minute job sends the rest.
+const RUN = 20;
+const queued = (kind, day) => count("SELECT COUNT(*) AS n FROM service_mail WHERE kind = ? AND id LIKE '%-' || ?", kind, day);
 const wentOut = () => count("SELECT COUNT(*) AS n FROM service_mail WHERE kind = 'weekly' AND sent_at IS NOT NULL");
+const runsOf = (job, since) => sql.prepare('SELECT status FROM ops_runs WHERE job = ? AND started_at >= ? ORDER BY started_at, rowid').all(job, since).map((row) => row.status);
 sql.exec("UPDATE customer_services SET expires_on = '2027-12-31'");
 sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");
 const active = count("SELECT COUNT(*) AS n FROM application_permissions WHERE mode = 'active'");
+assert.equal(active, CUSTOMERS - 1);
 const monday = await runs('0 8 * * *', '2027-03-01T08:00:00Z');
 inBudget('The Monday 08:00 run', monday);
-assert.equal(lastRun('weekly')?.status, 'ok', monday.errors.join(' | '));
-assert.deepEqual([queued('2027-03-01'), active], [CUSTOMERS - 1, CUSTOMERS - 1], 'every active customer has an update');
+assert.deepEqual([lastRun('weekly').status, JSON.parse(lastRun('weekly').detail).error, queued('weekly', '2027-03-01')], ['failed', 'WeeklyNotFinished', RUN], monday.errors.join(' | '));
 assert.ok(wentOut() > 0 && wentOut() === monday.mails);
-inBudget('The 08:15 run after it', await runs('15 * * * *', '2027-03-01T08:15:00Z'));
-assert.equal(count("SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'weekly' AND started_at >= '2027-03-01'"), 1, 'nothing to carry on');
+inBudget('The 08:15 run that carries on with the weekly reports', await runs('15 * * * *', '2027-03-01T08:15:00Z'));
+assert.equal(openAlert('job:weekly'), undefined, 'a run that carries on is no fault');
+await runs('15 * * * *', '2027-03-01T09:15:00Z');
+assert.deepEqual([runsOf('weekly', '2027-03-01'), queued('weekly', '2027-03-01')], [['failed', 'failed', 'ok'], active], 'every active customer has a report');
 const before = wentOut();
-inBudget('A 5-minute run with weekly updates waiting', await runs('*/5 * * * *', '2027-03-01T08:20:00Z'), CALLS_ALLOWED);
+inBudget('A 5-minute run with weekly reports waiting', await runs('*/5 * * * *', '2027-03-01T09:20:00Z'), CALLS_ALLOWED);
 assert.ok(wentOut() > before, 'the 5-minute job goes on sending');
+// This Monday is the 1st as well: the monthly reports begin once every weekly one is made, and go on in the same way.
+assert.equal(queued('monthly', '2027-02'), 0);
+for (const hour of [10, 11, 12]) inBudget('The ' + hour + ':15 run with monthly reports', await runs('15 * * * *', '2027-03-01T' + hour + ':15:00Z'));
+assert.deepEqual([runsOf('monthly', '2027-03-01'), queued('monthly', '2027-02')], [['failed', 'failed', 'ok'], active]);
+await runs('15 * * * *', '2027-03-01T13:15:00Z');
+assert.deepEqual([runsOf('weekly', '2027-03-01').length, runsOf('monthly', '2027-03-01').length], [3, 3], 'nothing to carry on');
 
-// More customers than one run takes: the hourly run finishes the day, and a Monday run that never happened is picked up by it.
+// Twice as many customers: a run costs the same number of calls, and the day is finished an hour at a time.
 sql.exec('BEGIN');
 for (let n = 0; n < CUSTOMERS; n++) {
   put('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)', 'd' + n, `second${n}@example.net`, old);
   put("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, ?, '{}', ?)", 'd' + n, 'cv-d' + n, old);
 }
 sql.exec('COMMIT');
-const part = await runs('0 8 * * *', '2027-03-08T08:00:00Z');
-inBudget('A Monday run with 119 customers', part);
-assert.deepEqual([lastRun('weekly').status, queued('2027-03-08')], ['failed', 60]);
-const rest = await runs('15 * * * *', '2027-03-08T08:15:00Z');
-inBudget('The hourly run that finishes it', rest);
-assert.deepEqual([lastRun('weekly').status, queued('2027-03-08')], ['ok', CUSTOMERS * 2 - 1], rest.errors.join(' | '));
-const missed = await runs('15 * * * *', '2027-03-15T08:15:00Z');
-inBudget('The hourly run after a Monday run that never ran', missed);
-assert.equal(queued('2027-03-15'), 60);
+inBudget('A Monday run with 119 customers', await runs('0 8 * * *', '2027-03-08T08:00:00Z'));
+assert.equal(queued('weekly', '2027-03-08'), RUN);
+for (const hour of ['08', '09', '10', '11', '12']) await runs('15 * * * *', '2027-03-08T' + hour + ':15:00Z');
+assert.deepEqual([runsOf('weekly', '2027-03-08'), queued('weekly', '2027-03-08')], [['failed', 'failed', 'failed', 'failed', 'failed', 'ok'], CUSTOMERS * 2 - 1]);
+// A Monday run that never happened is picked up by the hourly one.
+inBudget('The hourly run after a Monday run that never ran', await runs('15 * * * *', '2027-03-15T08:15:00Z'));
+assert.equal(queued('weekly', '2027-03-15'), RUN);
 await runs('15 * * * *', '2027-03-22T07:15:00Z');
-assert.equal(queued('2027-03-22'), 0, 'not before 08:00 UTC');
-// In summer the Irish Monday starts at 23:00 UTC on Sunday: nobody gets a weekly update at midnight.
+assert.equal(queued('weekly', '2027-03-22'), 0, 'not before 08:00 UTC');
+// In summer the Irish Monday starts at 23:00 UTC on Sunday: nobody gets a weekly report at midnight.
 await runs('15 * * * *', '2027-06-06T23:15:00Z');
-assert.equal(queued('2027-06-07'), 0, 'not on Sunday night');
+assert.equal(queued('weekly', '2027-06-07'), 0, 'not on Sunday night');
 
 // 07:00: many service emails due at once. The run sends some, the 5-minute job the rest; a refusing sender costs no more.
 sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");

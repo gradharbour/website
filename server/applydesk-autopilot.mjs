@@ -1406,14 +1406,13 @@ async function applydeskCodeView(env, user, matchId) {
   return json(found);
 }
 
-// ---------- Health, digests and honest numbers (hardening G5, G7, G10, G11, G20) ----------
+// ---------- Health and the team's digest (hardening G5, G7, G10, G20) ----------
 // All of it rides on the 5-minute automations tick (automations.mjs) and keeps its state in automation_state:
 //   watchdog       no cloud run summary for 6 hours while a customer is running: one owner task, one open at a time.
 //   mailbox health a disconnected job mailbox (an auth error on read marks it): the control shows "Reconnect job email", the customer
 //                  gets an email at most every 24 hours (applydesk-mbox:<customer>), the owner one task for each disconnect.
 //   needs digest   one team email an hour listing the new Needs a person items (the per-item staff tasks stay, without their own email);
 //                  a code item says "Live: open it now", because a code runs out in minutes.
-//   weekly digest  Monday from 09:00 Dublin time, once a week (applydesk-weekly:<customer>): roles applied, replies, interviews, with counts.
 //   Stopped role   the customer stops a role that is not applied yet (POST /api/me/applydesk/stop).
 const APPLYDESK_WATCH_HOURS = 6;
 const APPLYDESK_WATCH_TITLE = 'Apply Desk cloud run has stopped';
@@ -1500,70 +1499,6 @@ async function applydeskNeedsDigest(env, at = now()) {
   await batch(db, ['applydesk-digest-at', 'applydesk-digest-seen'].map((key) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, key, key === 'applydesk-digest-at' ? at : last, at)));
   return rows.length;
-}
-
-// ---- The customer's weekly email (Monday from 09:00 Dublin, once a week) ----
-const applydeskClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', weekday: 'short', hour: '2-digit', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit' });
-function applydeskDublinNow(at) {
-  const parts = Object.fromEntries(applydeskClock.formatToParts(new Date(at)).map(({ type, value }) => [type, value]));
-  return { weekday: parts.weekday, hour: Number(parts.hour), date: parts.year + '-' + parts.month + '-' + parts.day };
-}
-const applydeskPercent = (part, whole) => (whole ? ' (' + Math.round(100 * part / whole) + '%)' : '');
-
-async function applydeskWeeklyFigures(db, candidateId, at) {
-  const [week, month] = [applydeskHoursAgo(at, 7 * 24), applydeskHoursAgo(at, 30 * 24)];
-  const roles = `FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id WHERE m.candidate_id = ?1`;
-  const reply = (category, since) => `EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id AND ${category} AND u.received_at > ${since} AND u.received_at <= ?2)`;
-  const [rates, recent] = await Promise.all([
-    stmt(db, `SELECT COUNT(*) AS applied30, COALESCE(SUM(a.created_at > ?4), 0) AS applied7, COALESCE(SUM(${reply("u.category <> 'received'", '?3')}), 0) AS replies30,
-      COALESCE(SUM(${reply("u.category = 'interview'", '?3')}), 0) AS interviews30 ${roles} AND a.created_at > ?3 AND a.created_at <= ?2`, candidateId, at, month, week).first(),
-    stmt(db, `SELECT COALESCE(SUM(${reply("u.category <> 'received'", '?3')}), 0) AS replies7, COALESCE(SUM(${reply("u.category = 'interview'", '?3')}), 0) AS interviews7 ${roles}`, candidateId, at, week).first(),
-  ]);
-  return { ...rates, ...recent };
-}
-
-async function applydeskWeeklyDigests(env, at = now(), { limit = 2 } = {}) {
-  const clock = applydeskDublinNow(at);
-  if (clock.weekday !== 'Mon' || clock.hour < 9) return 0;
-  const db = env.DB;
-  const rows = await all(stmt(db, `SELECT a.candidate_id AS candidateId, c.email, COALESCE(NULLIF(p.name, ''), '') AS name FROM applydesk_autopilot a JOIN candidates c ON c.id = a.candidate_id
-    LEFT JOIN candidate_profiles p ON p.candidate_id = a.candidate_id LEFT JOIN automation_state s ON s.key = 'applydesk-weekly:' || a.candidate_id
-    WHERE a.running = 1 AND (s.value IS NULL OR s.value <> ?1) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = a.candidate_id)
-      -- One Monday email: a customer whose application service is on gets these counts in the weekly update (weeklySnapshot).
-      AND NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = a.candidate_id AND ap.mode = 'active')
-    ORDER BY a.candidate_id LIMIT ?2`, clock.date, limit));
-  let sent = 0;
-  // After APPLYDESK_TRIES failed sends the week is closed for that customer, and the owner gets the task the other customer
-  // emails use (serviceMailProblem; QA 17 Dec 2026, H13), so a lost weekly email is never only a log line.
-  const giveUp = async (row, reason) => {
-    await applydeskStampState(db, 'applydesk-weekly:' + row.candidateId, clock.date, at);
-    await serviceMailProblem(env, SERVICE_MAIL_FAILING, 'The Apply Desk weekly email to a customer (customer ID ' + row.candidateId + ') for ' + clock.date
-      + ' was not sent after ' + APPLYDESK_TRIES + ' tries and will not be tried again this week. The last answer was: ' + reason
-      + '. Check the sender (Operations > Settings) and Operations > Today > Alerts, then close this task.');
-  };
-  for (const row of rows) {
-    try {
-      const f = await applydeskWeeklyFigures(db, row.candidateId, at);
-      const text = `Hello${row.name ? ' ' + row.name.split(/\s+/)[0] : ''},\n\nHere is your Application Support week.\n\n`
-        + `Roles applied this week: ${f.applied7}\nReplies this week: ${f.replies7}\nInterviews this week: ${f.interviews7}\n\n`
-        + `Replies (last 30 days): ${f.replies30} of ${f.applied30} roles${applydeskPercent(f.replies30, f.applied30)}\n`
-        + `Interviews (last 30 days): ${f.interviews30} of ${f.applied30} roles${applydeskPercent(f.interviews30, f.applied30)}\n\n`
-        + 'These are real counts of roles we applied for. A reply is any message from the employer after the automatic receipt. '
-        + 'Many employers take weeks to answer, so the numbers can change.\n\n'
-        + 'See your roles in your dashboard: ' + automationOrigin(env) + '/dashboard\nYou can stop any role that has not been applied for yet there.' + customerSignOff();
-      if (!await applydeskCustomerMail(env, 'applydesk-weekly:' + row.candidateId + ':' + clock.date, row.email, 'Your GradHarbour week', text)) {
-        if (await applydeskTried(db, 'applydesk-weekly-try:' + row.candidateId + ':' + clock.date, at)) await giveUp(row, 'the sender refused it');
-        continue;
-      }
-      await applydeskStampState(db, 'applydesk-weekly:' + row.candidateId, clock.date, at);
-      sent += 1;
-    } catch (error) { console.error('Apply Desk weekly email failed:', error?.name || 'Error');
-      if (await applydeskTried(db, 'applydesk-weekly-try:' + row.candidateId + ':' + clock.date, at).catch(() => false)) {
-        await giveUp(row, String(error?.name || 'Error').slice(0, 60)).catch(() => {});
-      }
-    }
-  }
-  return sent;
 }
 
 // ---- "Stop this application" on a role in the queue: the customer stops it before it is applied ----

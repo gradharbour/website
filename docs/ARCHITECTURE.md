@@ -291,10 +291,10 @@ The full list is `staffNeed` in `server/staff.mjs`. `server/check-staff-roles.mj
 
 | Cron (UTC) | Runs |
 | --- | --- |
-| `0 8 * * *` | `publicCleanup` (old website records, see DATA-MODEL). On Mondays also the weekly customer updates (`customerScheduled`). |
+| `0 8 * * *` | `publicCleanup` (old website records, see DATA-MODEL). On Mondays also the weekly customer reports (`customerScheduled`). |
 | `0 7 * * *` | `accessScheduled`: service-access emails |
-| `*/5 * * * *` | `automationTick`: the automation rules queue. It also drives Apply Desk reminders, the mail tick, vault purge and reseal, the watchdog, mailbox health, the needs-a-person digest, the weekly customer digest and the cloud session sweep. |
-| `15 * * * *` | `opsHourly` (`server/ops-alerts.mjs`): the self-check that emails the owners about open alerts. At 03:15 UTC it first runs the daily backup, the retention limits and the deletion reminders. |
+| `*/5 * * * *` | `automationTick`: the automation rules queue. It also drives Apply Desk reminders, the mail tick, vault purge and reseal, the watchdog, mailbox health, the needs-a-person digest and the cloud session sweep. |
+| `15 * * * *` | `opsHourly` (`server/ops-alerts.mjs`): the self-check that emails the owners about open alerts. At 03:15 UTC it first runs the daily backup, the retention limits and the deletion reminders. It carries on a Monday run that has more reports to make, and from 09:00 UTC on the 1st it makes the monthly reports (`customerMonthlyDue`). |
 
 The scheduled handlers also depend on the Apps Script bridge for outgoing company mail (section 9).
 
@@ -379,7 +379,7 @@ Public details and data handling:
 
 Pilot and older engine switches (all default off; production relevance unclear, see `docs/APPLICATION-SERVICE.md`):
 
-`GRADHARBOUR_MODE` (`pilot`), `GRADHARBOUR_CONTROLLED_PILOT`, `GRADHARBOUR_PILOT_EMAILS`, `GRADHARBOUR_PILOT_COMPANY_MAIL`, `GRADHARBOUR_PILOT_DELIVERY_ENABLED`, `GRADHARBOUR_AVAILABILITY_REPLIES_ENABLED`, `GRADHARBOUR_WEEKLY_SUMMARY_ENABLED`, `GRADHARBOUR_EARLY_ACCESS`, `GRADHARBOUR_INTERVIEW_RECIPIENTS`, `GRADHARBOUR_BOOKING_RECIPIENTS`.
+`GRADHARBOUR_MODE` (`pilot`), `GRADHARBOUR_CONTROLLED_PILOT`, `GRADHARBOUR_PILOT_EMAILS`, `GRADHARBOUR_PILOT_COMPANY_MAIL`, `GRADHARBOUR_PILOT_DELIVERY_ENABLED`, `GRADHARBOUR_AVAILABILITY_REPLIES_ENABLED`, `GRADHARBOUR_EARLY_ACCESS`, `GRADHARBOUR_INTERVIEW_RECIPIENTS`, `GRADHARBOUR_BOOKING_RECIPIENTS`.
 
 Set outside the Worker:
 

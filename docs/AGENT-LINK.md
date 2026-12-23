@@ -201,7 +201,7 @@ date), `actor_kind` (`customer`, `staff`, `agent`, `system`, `visitor`), actor i
 - Website: messages, bookings, fit checks, CV check requests, intro calls, early access sign-ups (no form content).
 - System (the platform's own jobs): `system:engine` logs applications the engine submits, emails it sends to an
   employer, employer updates it reads and provider withdrawals; `system:mail` logs each email sent to a customer
-  (welcome, application emails, digests, the weekly update).
+  (welcome, application emails, digests, the weekly and monthly reports).
 - Sign-ins and sign-outs: with Google sign-in when they happen; with the hosting platform's sign-in the first visit in
   12 hours counts as the sign-in. Staff rows show the role.
 
@@ -214,8 +214,8 @@ Search it in **Operations > Team > Activity log** by tracking ID, email, action 
    `SELECT lower(email), COUNT(*) FROM candidates GROUP BY 1 HAVING COUNT(*) > 1;`
    For each pair, keep the id that has the data, move rows from the other id, then delete it.
 2. Apply migrations 0017, 0018 and 0019 to D1, then deploy the worker.
-3. Weekly updates need the scheduler running and the mail sender configured; `GRADHARBOUR_WEEKLY_SUMMARY_ENABLED=true`
-   adds the average ATS score and the average CV keyword match (one per kind of score), interviews and next steps.
+3. Weekly and monthly reports need the scheduler running and the mail sender configured (`docs/CRM.md`). The average
+   ATS score and the average CV keyword match (one per kind of score) are on the report page.
 4. Migration 0022 adds the ATS breakdown, fit, closed jobs, cover-letter flag and deliverable scores. Export the
    database, apply 0021 and 0022, then deploy the worker. A worker without 0022 refuses `close` and `deliverable`
    records (`422`; send them again with the same keys after the deploy) and ignores `fit`, `coverLetter` and

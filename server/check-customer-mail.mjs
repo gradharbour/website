@@ -128,7 +128,7 @@ assert.equal(activity('Email not sent: welcome'), caraFails + 1, 'a bridge refus
 delete env.GRADHARBOUR_BRIDGE_KEY;
 refuse.clear();
 
-// ---------- 4. One Monday email (item 25): the weekly update carries the Apply Desk counts ----------
+// ---------- 4. One Monday email (item 25): a row an older release queued, with the Apply Desk counts of the last 30 days ----------
 const bundle = new URL('../dist/server/index.js', import.meta.url);
 const probe = new URL('../dist/server/_customer-mail-probe.mjs', import.meta.url);
 await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
@@ -137,10 +137,9 @@ const { __probe: internals } = await import(probe.href);
 await unlink(probe);
 const weekly = internals.jobMailCopy({ kind: 'weekly', name: 'Aoife Byrne', payload_json: JSON.stringify({ total: 2, emailTotal: 0, roles: [], replies: [],
   applydesk: { applied7: 3, replies7: 1, interviews7: 1, applied30: 8, replies30: 3, interviews30: 1 } }) }, origin);
-assert.equal(weekly[0], 'Your GradHarbour weekly update');
-assert.match(weekly[1], /^Hi Aoife,\n\nHere is your week with GradHarbour\./);
-assert.match(weekly[1], /Roles applied this week: 3\nReplies this week: 1\nInterviews this week: 1/);
-assert.match(weekly[1], /Replies in the last 30 days: 3 of 8 roles \(38%\)/);
+assert.equal(weekly[0], 'Your GradHarbour weekly report');
+assert.match(weekly[1], /^Hi Aoife,\n\nHere is your weekly report\.\n\nApplications sent: 2\n/);
+assert.match(weekly[1], /Of the 8 roles applied for in the last 30 days, 3 have a reply so far \(38%\) and 1 an interview \(13%\)\./);
 assert.doesNotMatch(weekly[1], /Apply Desk/);
 
 // ---------- 5. Drafts: made on the tick, never sent until a team member presses Send (items 32-35) ----------

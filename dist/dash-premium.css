@@ -337,12 +337,6 @@ body.customer-page .c-tabs.has-ink > a { position: relative; z-index: 1; }
 .customer-page .c-tile .d-actions .button.primary { min-height: 40px; padding-inline: 16px; border-radius: 999px; font-size: 14px; }
 .customer-page .c-svc-more { margin: 14px 0 0; font-size: 14px; }
 
-/* Weekly report: glass number tiles */
-.customer-page .c-report dl { gap: 10px; }
-.customer-page .c-report dl div { display: flex; flex-direction: column-reverse; gap: 2px; padding: 14px 14px 12px; border: 1px solid var(--p-glass-edge, var(--d-line)); border-radius: 16px; background: linear-gradient(180deg, var(--p-glass-top, var(--d-bg)), var(--p-glass-bottom, var(--d-bg))); box-shadow: var(--p-glass-hl, none); }
-.customer-page .c-report dd { font: 700 1.7rem/1 var(--font); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
-.customer-page .c-report dt { font-size: 12.5px; }
-.customer-page .c-report dl div:nth-child(3) dd { color: var(--d-good, var(--ink)); }
 .customer-page .c-contact .button { border-radius: 999px; }
 
 @media (max-width: 600px) {

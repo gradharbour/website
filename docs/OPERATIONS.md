@@ -29,7 +29,7 @@ Use an approved AI environment for any customer data. Never paste CVs into unapp
 3. Add a shortlist entry with the original advert and a short explanation of fit. Draft a CV for the role using only verified claims. Show the candidate the material before anything is sent.
 4. Apply within the customer’s saved details. Our team decides on every role and every CV; the customer approves neither. Recheck that the service is on and the vacancy is open before each submission. Ask the customer only for a missing detail or a personal declaration, never for a log-in code.
 5. Record a submission only with confirmation from the candidate or permitted source. Log interviews and outcomes separately. Never count drafts or approved roles as submissions.
-6. Use the portal’s weekly report and the customer’s email preferences. Keep the job-search mailbox connection separate from account sign-in.
+6. Customers get a weekly and a monthly report by email, and find all of them in the Reports tab of their dashboard. For the emails about single applications, use the customer’s email preferences. Keep the job-search mailbox connection separate from account sign-in.
 7. Draft LinkedIn and Indeed profile text for the customer to review and apply themselves unless the platform provides a suitable authorised integration.
 
 ## Workflow tab
@@ -155,7 +155,7 @@ Open a customer file and go to **Connections**. Add or update a site's login (th
 - A cloud session that pauses or is ready to submit also sends the holder (else the owner) an email and the owner a WhatsApp message. They name the reason, never a code or a password.
 - Ask the customer sends one email to the customer's sign-in address and puts a notice in their dashboard messages. It never asks for a log-in code or an approval, on any channel.
 - The 5-minute check sends the reminders in the table above, once per time in the state. A reminder that fails is tried three times, then one owner task "Apply Desk reminders failing". Three failed runs in a row for a customer, or no run summary for 6 hours while customers are running, make an owner task. A disconnected job mailbox is reported to the customer.
-- Each customer gets one weekly email on Monday. With Application Support on, it is the weekly update: the 08:00 UTC run queues up to 60 customers, the hourly run queues the rest, and the 5-minute job sends four at a time. A customer whose Application Support ended before the reported week gets none. A running customer whose application service is off gets the Apply Desk email instead, from 09:00 Dublin time.
+- Each customer gets one weekly email on Monday and one monthly email on the 1st, whether Apply Desk or a person sent the applications. The 08:00 UTC run on Monday makes the first 20 weekly reports, the hourly run makes the rest and the monthly ones, 20 a run, and the 5-minute job sends four at a time. `docs/CRM.md` ("Customers: weekly and monthly reports") says who gets one. Apply Desk has no weekly email of its own any more.
 
 ### Cloud run
 
@@ -193,7 +193,7 @@ No binding or secret is needed to receive mail.
 
 **Every hour (self-check).** The self-check looks for problems and keeps them as alerts in `ops_alerts`:
 
-- a daily job that failed or did not run (backup, retention, deletion reminders, website records clean-up, service emails, weekly updates, founder digest), or has never run once it was due (amber, from the first self-check plus the job's own late limit); every scheduled run is recorded in `ops_runs` (the 5-minute automations tick only when it fails; 3 failures in 24 hours make an alert);
+- a daily job that failed or did not run (backup, retention, deletion reminders, website records clean-up, service emails, weekly and monthly reports, founder digest), or has never run once it was due (amber, from the first self-check plus the job's own late limit); every scheduled run is recorded in `ops_runs` (the 5-minute automations tick only when it fails; 3 failures in 24 hours make an alert);
 - the 5-minute job (QA 17 Dec 2026): each finished tick stamps `automation_state` `tick_done`, and with no stamp for 30 minutes a red alert opens ("has not finished since", or "has never finished"). Each step of the tick keeps its own errors so the others still run; the steps that failed are recorded as one `ops_runs` row (`automation-steps`, step names only, shown as "Steps of the 5-minute job"), and a step that failed 3 times in 24 hours makes an amber alert naming it;
 - customer emails: any a sender refused in 24 hours (the activity log's "Email not sent" rows, Apply Desk's too), and any due over 6 hours ago and still not sent;
 - the company Gmail bridge, when it is on: no claim for an hour, or a script older than `docs/crm-bridge.gs` (its `VERSION`);
@@ -221,7 +221,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
    - Without the binding the run is recorded as skipped and the owners get a red alert.
    - A file that cannot be copied is tried again the next day; the others are still copied, and the run is recorded as failed. A database export that fails does not stop the file copies.
 
-**Database calls.** Cloudflare's Free plan gives each scheduled run 50 database calls (one `batch()` counts as one). `server/check-free-plan-limits.mjs` keeps the 03:15 run, the Monday weekly update, the 07:00 service emails and an agent sync at 45 or fewer with 60 customers. The backup reads up to 10,000 rows per call and may use 24 calls. A database that needs more ends the export with `BackupTooLarge` in the "Daily backup failed" alert: raise `BACKUP_CALLS` (`server/backup.mjs`) after moving to the paid plan, or shorten a retention period.
+**Database calls.** Cloudflare's Free plan gives each scheduled run 50 database calls (one `batch()` counts as one). `server/check-free-plan-limits.mjs` keeps the 03:15 run, the Monday weekly reports, the monthly reports, the 07:00 service emails and an agent sync at 45 or fewer with 60 customers. The backup reads up to 10,000 rows per call and may use 24 calls. A database that needs more ends the export with `BackupTooLarge` in the "Daily backup failed" alert: raise `BACKUP_CALLS` (`server/backup.mjs`) after moving to the paid plan, or shorten a retention period.
 
 **Retention limits.** The privacy notice periods stay where they were: website messages 90 days and mail to support@ from people who are not customers 90 days (`public.mjs`, `facts.mjs`), fit checks and call bookings 12 months (`public.mjs`), job-site logins 30 days after the service ends (`applydesk-vault.mjs`). The periods below are cautious ones; the privacy notice states them too (`server/check-public-legal.mjs` compares the pages with `RETENTION`):
 

@@ -144,7 +144,7 @@ async function staffDeleteUpdate(db, user, id) {
   return new Response(null, { status: 204 });
 }
 
-// ---------- Customer email: the weekly update, service emails, welcome and reconnect ----------
+// ---------- Customer email: the weekly and monthly report, service emails, welcome and reconnect ----------
 // Who sends customer email: the application gateway, Cloudflare Email Sending (the MAIL binding with
 // GRADHARBOUR_MAIL_FROM), Resend (GRADHARBOUR_RESEND_KEY, as for log-in codes), or else the company Gmail through the
 // Operations bridge (docs/CRM.md). Null when none is set up.
@@ -182,13 +182,13 @@ function serviceMailReady(env) {
 function customerSignOff() {
   return '\n\nIf you have a question, reply to this email. We reply ' + CRM_DEFAULTS.support.replyTime + '.\n\nThanks,\nThe GradHarbour team';
 }
-// The customer emails this sender handles: the weekly update, the service emails (service-access.mjs), the team's
-// account set-up email (customer-setup.mjs), the welcome, the set-up reminder and the job mailbox reconnect email.
-const CUSTOMER_MAIL_KINDS = "'weekly', 'access', 'service-mode', 'account-setup', 'welcome', 'onboarding', 'reconnect'";
+// The customer emails this sender handles: the weekly and monthly report (customer-reports.mjs), the service emails (service-access.mjs), the
+// team's account set-up email (customer-setup.mjs), the welcome, the set-up reminder and the job mailbox reconnect email.
+const CUSTOMER_MAIL_KINDS = "'weekly', 'monthly', 'access', 'service-mode', 'account-setup', 'welcome', 'onboarding', 'reconnect'";
 // A welcome and a set-up reminder are sent within 2 days of being queued, or not at all: a late welcome is no welcome. A set-up
 // reminder also goes only while the person still has no CV, checked when it is sent, not only when it was queued.
 const WELCOME_MAIL_DAYS = 2;
-// Every other customer email goes within 8 days or not at all: a late weekly update is a stale week, and a service email
+// Every other customer email goes within 8 days or not at all: a late weekly report is a stale week, and a service email
 // (kind 'access') older than that only repeats what the dashboard has shown for a week.
 const SERVICE_MAIL_DAYS = 8;
 // QA 17 Dec 2026 (G10): an email past its window, or a set-up reminder no longer needed, ends as "Not sent" with this
@@ -245,14 +245,14 @@ async function serviceMailProblem(env, title, notes) {
   catch (error) { console.error('Mail problem task not made:', error?.name || 'Error'); }
 }
 
-// One weekly update a week (audit 17 Dec 2026): a weekly update waits while a newer one for the same customer waits too
+// One weekly report a week (audit 17 Dec 2026): a weekly report waits while a newer one for the same customer waits too
 // (keys sort by day, and a team "send now" after that day's run), and is not sent within 6 days of the last one sent.
 // alias: the service_mail row being sent; gap and at: SQL for the time 6 days ago and now.
 const weeklyOnce = (alias, gap, at) => `(${alias}.kind <> 'weekly' OR NOT EXISTS (SELECT 1 FROM service_mail w WHERE w.candidate_id = ${alias}.candidate_id
   AND w.kind = 'weekly' AND w.id <> ${alias}.id AND ((w.sent_at IS NULL AND w.id > ${alias}.id) OR (w.sent_at > ${gap} AND w.sent_at <= ${at}))))`;
 const weeklyGap = () => new Date(Date.now() - 6 * 86400000).toISOString();
 
-// The customer emails waiting to go: from the last 8 days (older ones are left: a stale week is no update), a welcome or
+// The customer emails waiting to go: from the last 8 days (older ones are left: a stale week is no news), a welcome or
 // set-up reminder only from the last 2 (a reminder only while there is still no CV), never to an account being deleted. maxAttempts: the tries this sender may use.
 function serviceMailDue(db, onlyId, maxAttempts, limit) {
   const at = now();
@@ -323,9 +323,9 @@ async function deliverWeekly(env, origin, onlyId = null, { limit = 50 } = {}) {
   return { sent, failed, ready: true, sender };
 }
 
-// The company Gmail bridge (docs/CRM.md) sends weekly updates when no other sender is set up. Each claim leases a few due
-// updates for 10 minutes, after the team's own emails and within Gmail's daily limit, and writes each email from its
-// saved week. The job id stays the same across tries, so the bridge never sends one twice.
+// The company Gmail bridge (docs/CRM.md) sends customer emails when no other sender is set up. Each claim leases a few due
+// emails for 10 minutes, after the team's own emails and within Gmail's daily limit, and writes each email from what was
+// saved with it. The job id stays the same across tries, so the bridge never sends one twice.
 // With Resend as the sender, the bridge takes only the emails Resend refused 3 times, for their last 2 tries.
 async function crmBridgeWeekly(env, lease, leaseUntil, at, limit, site) {
   const mode = serviceMailBridge(env);
@@ -350,7 +350,7 @@ async function crmBridgeWeekly(env, lease, leaseUntil, at, limit, site) {
   });
 }
 
-// The bridge's report on one weekly update: sent (marked and logged), or an error (tried again later, five tries in all).
+// The bridge's answer about one customer email: sent (marked and logged), or an error (tried again later, five tries in all).
 async function crmWeeklyDone(env, job, lease, data, at) {
   const db = env.DB;
   if (data.ok === true) {
@@ -369,44 +369,6 @@ async function crmWeeklyDone(env, job, lease, data, at) {
   await run(systemActivity(db, ACTIVITY_MAILER, 'Email not sent: ' + String(row.kind).replace(/-/g, ' '), row.id, row.candidate_id, at,
     { reason: 'gmail bridge', attempt: row.attempts, sender: 'gmail' }));
   return json({ saved: true, retry: row.attempts < 5 });
-}
-
-// Operations: the last weekly updates for one person, who sends them, and whether email can go out. gmailError is the
-// last error the company Gmail bridge reported for an update it has not sent yet.
-async function weeklyMailState(env, candidateId) {
-  const rows = await all(stmt(env.DB, `SELECT id, next_at AS queuedAt, sent_at AS sentAt, attempts,
-      CASE WHEN sent_at IS NULL THEN bridge_error END AS gmailError
-    FROM service_mail WHERE candidate_id = ? AND kind = 'weekly' ORDER BY next_at DESC LIMIT 5`, candidateId));
-  return { ready: serviceMailReady(env), sender: serviceMailSender(env), recent: rows };
-}
-
-// "Send weekly update now": this week so far, for one person, queued under its own key (one per day) and sent at once
-// when a sender is set up. Needs the person's application service on and not ended before the week, as the Monday run does.
-async function staffSendWeekly(env, user, candidateId, origin) {
-  const db = env.DB;
-  const service = await stmt(db, `SELECT p.mode, ${weeklyServed('p.candidate_id', '?')} AS served FROM application_permissions p WHERE p.candidate_id = ?`,
-    customerReportWeek(todayInDublin()).startDay, candidateId).first();
-  if (service?.mode !== 'active') fail(409, 'This customer’s Application Support is not on, so they get no weekly update.');
-  const today = todayInDublin();
-  if (!service.served) fail(409, 'This customer’s paid service has ended.');
-  const key = 'weekly-' + candidateId + '-' + today + '-team';
-  const at = now();
-  // One a week: a weekly update sent in the last 6 days answers this click (audit 17 Dec 2026).
-  const recent = await stmt(db, `SELECT sent_at AS sentAt FROM service_mail WHERE candidate_id = ? AND kind = 'weekly' AND sent_at > ? AND sent_at <= ?
-    ORDER BY sent_at DESC LIMIT 1`, candidateId, weeklyGap(), at).first();
-  if (recent) return json({ state: 'already-sent', sentAt: recent.sentAt, ...await weeklyMailState(env, candidateId) });
-  const snapshot = await weeklySnapshot(gatherReads(db), candidateId, new Date(Date.parse(today + 'T00:00:00Z') - 7 * 86400000).toISOString(), today, true);
-  await batch(db, [
-    stmt(db, `INSERT INTO service_mail(id, candidate_id, kind, next_at, payload_json) VALUES (?, ?, 'weekly', ?, ?)
-      ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, next_at = excluded.next_at, attempts = 0, bridge_error = NULL WHERE service_mail.sent_at IS NULL`,
-    key, candidateId, at, JSON.stringify(snapshot)),
-    trackActivity(db, 'staff', user, 'Weekly update queued', key, at, { candidateId }),
-  ]);
-  const sentBefore = await stmt(db, 'SELECT sent_at AS sentAt FROM service_mail WHERE id = ?', key).first();
-  if (sentBefore?.sentAt) return json({ state: 'already-sent', sentAt: sentBefore.sentAt, ...await weeklyMailState(env, candidateId) });
-  const result = await deliverWeekly(env, origin, key);
-  const state = !result.ready ? 'queued' : result.sent ? 'sent' : result.handed ? 'handed' : 'failed';
-  return json({ state, ...await weeklyMailState(env, candidateId) });
 }
 
 // Closes the customer emails that can no longer go (QA 17 Dec 2026, G10): past their window (a welcome or set-up reminder
@@ -458,17 +420,17 @@ async function customerMailTick(env, at = now(), { limit = 4 } = {}) {
   return deliverWeekly(env, automationOrigin(env), null, { limit });
 }
 
-// Monday 08:00 UTC (wrangler.jsonc triggers): queue each active customer's weekly update and send the first few. A run that
-// could not queue every customer (QA 17 Dec 2026, H10: one run takes JOB_WEEKLY_RUN) throws, so opsJob records the weekly run
+// Monday 08:00 UTC (wrangler.jsonc triggers): make every customer's weekly report and send the first few. A run that
+// could not make them all (QA 17 Dec 2026, H10: one run takes REPORT_RUN) throws, so opsJob records the weekly run
 // as failed; the hourly ops run then carries on (customerWeeklyDue) and records it as done once every customer has one.
 // What is queued and not sent here goes on the 5-minute tick. The hourly run passes send: 0, as it has its own work to do in the
 // same 50 database calls (QA 23 Dec 2026, H2).
 async function customerScheduled(env, { send = MAIL_MONDAY } = {}) {
   const origin = String(env.GRADHARBOUR_ACCOUNT_ORIGIN || 'https://gradharbour.com').replace(/\/$/, '');
-  const queued = await jobScheduleCustomerUpdates(env.DB, null, true);
+  const queued = await jobScheduleCustomerUpdates(env.DB);
   const result = send ? await deliverWeekly(env, origin, null, { limit: send }) : null;
-  console.log('Weekly updates:', JSON.stringify({ ...result, queued: queued?.queued ?? 0, more: Boolean(queued?.more) }));
-  if (queued?.more) throw Object.assign(new Error('Weekly updates not all queued'), { name: 'WeeklyNotFinished' });
+  console.log('Weekly reports:', JSON.stringify({ ...result, queued: queued?.queued ?? 0, more: Boolean(queued?.more) }));
+  if (queued?.more) throw Object.assign(new Error('Weekly reports not all made'), { name: 'WeeklyNotFinished' });
 }
 
 // The hourly ops run (opsHourly) runs customerScheduled again on a Monday whose weekly run is not finished: the last 'weekly'
@@ -501,18 +463,13 @@ async function staffLinksRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
   if (pathname.startsWith('/api/staff/mail-drafts')) return mailDraftsRoute(request, env, url, user);
-  const person = pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/(linkedin|weekly-email)$/);
+  const person = pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/linkedin$/);
   if (person) {
     const id = decodePath(person[1]);
     if (!await candidateExists(env.DB, id)) fail(404, 'This customer was not found.');
-    if (person[2] === 'linkedin') {
-      if (method === 'GET') return json({ linkedin: await linkedinFor(env.DB, id) });
-      if (method === 'PUT') return json({ linkedin: await saveLinkedin(env.DB, user, id, (await readJson(request, 2048)).url, user.email) });
-      fail(405, 'Use GET or PUT for the LinkedIn link.');
-    }
-    if (method === 'GET') return json(await weeklyMailState(env, id));
-    if (method === 'POST') return staffSendWeekly(env, user, id, url.origin);
-    fail(405, 'Use GET or POST for the weekly update.');
+    if (method === 'GET') return json({ linkedin: await linkedinFor(env.DB, id) });
+    if (method === 'PUT') return json({ linkedin: await saveLinkedin(env.DB, user, id, (await readJson(request, 2048)).url, user.email) });
+    fail(405, 'Use GET or PUT for the LinkedIn link.');
   }
   const updates = pathname.match(/^\/api\/staff\/applications\/([^/]+)\/updates$/);
   if (updates && method === 'POST') return staffAddUpdate(request, env.DB, user, decodePath(updates[1]));

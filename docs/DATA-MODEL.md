@@ -144,7 +144,7 @@ These are the tables of the original application service (`application-service.m
 | Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
 | --- | --- | --- | --- | --- | --- | --- |
 | `delegated_work` | One unit of engine work per vacancy: states `matched`, `checking`, `submitted`, `skipped`, `action`, `declined`, `emailed` | `id`, `candidate_id`, `vacancy_key`, `vacancy_json`, `state`, `reason`, `cv_id`, `confirmation`, `action_url` | `application-jobs`, `job-messages`, `job-updates` | `agents`, `application-*`, `customer-services`, `job-*`, `pilot-*` | Yes | Account deletion (refused while a row is `checking` or the run lease is held) |
-| `service_mail` | Queue of customer emails (weekly update, welcome, service emails, pilot notices) | `id`, `candidate_id`, `kind`, `work_id`, `next_at`, `sent_at`, `payload_json` | `application-jobs`, `application-service`, `customer-links`, `customer-setup`, `job-mailbox`, `job-messages`, `job-updates`, `pilot-notices`, `service-access` | `application-*`, `applydesk-autopilot`, `customer-*`, `job-updates`, `pilot-*` | Yes | Account deletion |
+| `service_mail` | Queue of customer emails (weekly and monthly reports, welcome, service emails, pilot notices). A sent report stays: it is the customer's Reports tab | `id`, `candidate_id`, `kind`, `work_id`, `next_at`, `sent_at`, `payload_json` | `application-jobs`, `application-service`, `customer-links`, `customer-setup`, `job-mailbox`, `job-messages`, `job-updates`, `pilot-notices`, `service-access` | `application-*`, `applydesk-autopilot`, `customer-*`, `job-updates`, `pilot-*` | Yes | Account deletion |
 | `service_control` | Engine switches and run state | `key`, `value` | `application-jobs`, `job-updates`, `pilot-notices` | `application-*`, `automations`, `job-updates`, `pilot-*`, `workflow` | No | Keys seen: `lease`, `last_run`, `previous_run`, `integration:<name>`, `pilot:source-incident` |
 | `service_deletion_requests` | Customer asked for deletion | `candidate_id`, `requested_at` | `application-admin` | many (blocks work for that customer) | Yes | Removed in the deletion |
 | `service_file_deletions` | R2 files waiting to be deleted after an account deletion | `file_id`, `requested_at` | `application-admin` | `application-admin` | Low | Row removed after the file is. An owner retries with `retryFiles`. |
@@ -238,7 +238,7 @@ Apply Desk (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
 | `applydesk-mail:<candidateId>` | Mail tick state for the customer's mailbox | Yes |
 | `applydesk-mail-cursor:<candidateId>` | Mail tick cursor | Yes |
 | `applydesk-mbox:<candidateId>`, `applydesk-mbox-try:<candidateId>:<...>`, `applydesk-mbox-task:<candidateId>:<...>` | Mailbox health markers | Yes |
-| `applydesk-weekly:<candidateId>`, `applydesk-weekly-try:<candidateId>:<...>` | Weekly customer digest sent and retry markers | Yes |
+| `applydesk-weekly:<candidateId>`, `applydesk-weekly-try:<candidateId>:<...>` | Markers of the Apply Desk weekly email, which was removed on 23 Dec 2026. Nothing writes them any more | Yes |
 | `applydesk-seen:<hash>` | A mail message already handled (hash of candidate and message id) | No (hash only) |
 | `applydesk-reply:<applicationId>` | A reply task already created | No (application id) |
 | `applydesk-follow:<applicationId>` | The 7-day follow-up task already created | No (application id) |

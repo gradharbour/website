@@ -1653,11 +1653,11 @@ for (const [index, url] of ['https://www.linkedin.com/jobs/view/77', 'https://ie
 // ---------- Task 19: watchdog, mailbox health, digests and honest numbers ----------
 const probe19 = new URL('../dist/server/_task19-probe.mjs', import.meta.url);
 await writeFile(probe19, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
-  "const __fn = (name) => ({ applydeskWatchdog: typeof applydeskWatchdog === 'function' ? applydeskWatchdog : null, applydeskMailboxHealth: typeof applydeskMailboxHealth === 'function' ? applydeskMailboxHealth : null, applydeskNeedsDigest: typeof applydeskNeedsDigest === 'function' ? applydeskNeedsDigest : null, applydeskWeeklyDigests: typeof applydeskWeeklyDigests === 'function' ? applydeskWeeklyDigests : null, applydeskReminders, automationTick }[name]);\n"
-  + "export const __probe = { watchdog: __fn('applydeskWatchdog'), health: __fn('applydeskMailboxHealth'), digest: __fn('applydeskNeedsDigest'), weekly: __fn('applydeskWeeklyDigests'), reminders: __fn('applydeskReminders'), tick: __fn('automationTick') };\nexport default createWorker("));
+  "const __fn = (name) => ({ applydeskWatchdog: typeof applydeskWatchdog === 'function' ? applydeskWatchdog : null, applydeskMailboxHealth: typeof applydeskMailboxHealth === 'function' ? applydeskMailboxHealth : null, applydeskNeedsDigest: typeof applydeskNeedsDigest === 'function' ? applydeskNeedsDigest : null, applydeskReminders, automationTick }[name]);\n"
+  + "export const __probe = { watchdog: __fn('applydeskWatchdog'), health: __fn('applydeskMailboxHealth'), digest: __fn('applydeskNeedsDigest'), reminders: __fn('applydeskReminders'), tick: __fn('automationTick') };\nexport default createWorker("));
 const { __probe: t19 } = await import(probe19.href);
 await unlink(probe19);
-for (const name of ['watchdog', 'health', 'digest', 'weekly']) assert.equal(typeof t19[name], 'function', 'Task 19 ' + name + ' exists');
+for (const name of ['watchdog', 'health', 'digest']) assert.equal(typeof t19[name], 'function', 'Task 19 ' + name + ' exists');
 
 const t19Resend = [];
 let t19TokenFail = false;
@@ -1825,64 +1825,9 @@ await call('/api/support', { method: 'POST', headers: dgPerson, data: { message:
 await call('/api/support', { method: 'POST', headers: dgPerson, data: { message: 'Can you send my CV again? Thanks' } }, 201);
 assert.equal(supportCount(), before19 + 2, 'ordinary messages are saved');
 
-// Customer weekly digest: Monday 09:00 Dublin, once a week.
-const monday = (hhmm, day = '2026-12-14') => day + 'T' + hhmm + ':00.000Z'; // December: Dublin is UTC
-customer('c-wk19');
-sql.prepare("INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at) VALUES ('c-wk19', 'Wren Weekly', 'Dublin', '', '', '', '', ?)").run(at);
-await put('/api/staff/candidates/c-wk19/autopilot', { action: 'start', version: 0 });
-customer('c-wkoff');
-const t19Applied = (days, kinds = []) => {
-  const { applicationId } = appliedRole('c-wk19', { company: 'W' + (++appSeq), host: 'w' + appSeq + '.example' });
-  const created = new Date(Date.parse(monday('09:00')) - days * 86400000).toISOString();
-  sql.prepare('UPDATE applications SET created_at = ?, updated_at = ? WHERE id = ?').run(created, created, applicationId);
-  kinds.forEach((kind, index) => sql.prepare("INSERT INTO application_updates (id, application_id, candidate_id, source, category, sender, subject, received_at, record_key, added_by, created_at) VALUES (?, ?, 'c-wk19', 'email', ?, NULL, NULL, ?, NULL, 'applydesk', ?)")
-    .run('wku-' + applicationId + index, applicationId, kind, new Date(Date.parse(created) + 3600000).toISOString(), created));
-  return applicationId;
-};
-sql.exec("UPDATE applications SET created_at = '2020-01-01T00:00:00.000Z' WHERE match_id IN (SELECT match_id FROM applydesk_queue WHERE candidate_id = 'c-wk19')");
-t19Applied(1); t19Applied(2, ['received']); t19Applied(3, ['interview']); // this week: 3 applied, 1 interview
-t19Applied(12, ['rejection']); t19Applied(20); t19Applied(25); t19Applied(27); t19Applied(28, ['info']); // earlier this month: 5 more
-// One Monday email (audit item 25): while the application service is on, these counts go in the weekly update
-// (weeklySnapshot) and this digest sends nothing. The rest of this block covers a running customer whose service is off.
-mails.length = 0;
-await t19.weekly(env, monday('09:05'), { limit: 50 });
-assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 0, 'merged into the weekly update');
-sql.exec("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'c-wk19'");
-await t19.weekly(env, monday('08:59'), { limit: 50 });
-assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 0, 'not before 09:00');
-await t19.weekly(env, '2026-12-15T09:30:00.000Z', { limit: 50 });
-assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 0, 'only on Mondays');
-await t19.weekly(env, monday('09:05'), { limit: 50 });
-const weekly = mails.filter((letter) => letter.to === 'c-wk19@example.com');
-assert.equal(weekly.length, 1, 'one weekly email');
-assert.equal(weekly[0].subject, 'Your GradHarbour week');
-assert.match(weekly[0].text, /Roles applied this week: 3/);
-assert.match(weekly[0].text, /Replies this week: 1/);
-assert.match(weekly[0].text, /Interviews this week: 1/);
-assert.match(weekly[0].text, /Replies \(last 30 days\): 3 of 8 roles/);
-assert.match(weekly[0].text, /Interviews \(last 30 days\): 1 of 8 roles/);
-assert.equal(mails.filter((letter) => letter.to === 'c-wkoff@example.com').length, 0, 'a customer who is not running gets none');
-await t19.weekly(env, monday('09:40'), { limit: 50 });
-assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 1, 'once a week');
-await t19.weekly(env, monday('10:00', '2026-12-21'), { limit: 50 });
-assert.equal(mails.filter((letter) => letter.to === 'c-wk19@example.com').length, 2, 'and again the next Monday');
-
-// One customer whose weekly mail keeps failing must not block the next customer (limit 1 per tick).
-customer('c-wk19x'); customer('c-wk19y');
-await put('/api/staff/candidates/c-wk19x/autopilot', { action: 'start', version: 0 });
-await put('/api/staff/candidates/c-wk19y/autopilot', { action: 'start', version: 0 });
-sql.exec("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id IN ('c-wk19x', 'c-wk19y')");
-mails.length = 0;
-mailFailTo = 'c-wk19x@example.com';
-for (let i = 0; i < 30; i += 1) await t19.weekly(env, monday('11:' + String(10 + i), '2026-12-28'), { limit: 1 });
-mailFailTo = null;
-assert.equal(mails.filter((letter) => letter.to === 'c-wk19y@example.com').length, 1, 'a failing first customer does not block the next weekly email');
-assert.equal(mails.filter((letter) => letter.to === 'c-wk19x@example.com').length, 0);
-// QA 17 Dec 2026 (H13): a weekly email given up after its tries opens the owner task the other customer emails use.
-const failingTasks = sql.prepare("SELECT notes FROM staff_tasks WHERE title = 'Customer emails are failing'").all();
-assert.equal(failingTasks.length, 1, 'one task for the owner');
-assert.match(failingTasks[0].notes, /Apply Desk weekly email/);
-assert.match(failingTasks[0].notes, /c-wk19x/);
+// One Monday email: Apply Desk used to send a customer whose service is paused a second one, "Your GradHarbour week". The weekly report
+// goes to them too now (check-customer-reports.mjs), so no part of Apply Desk writes a weekly email.
+assert.doesNotMatch(await readFile(new URL('./applydesk-autopilot.mjs', import.meta.url), 'utf8'), /Your GradHarbour week|applydeskWeekly/);
 
 // Started / paused notices when Apply Desk is switched on or off.
 customer('c-sw19');

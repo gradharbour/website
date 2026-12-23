@@ -227,6 +227,8 @@ const reportMonday = addDays(reportDay, -((new Date(reportDay + 'T00:00:00Z').ge
 const T = reportMonday + 'T12:00:00.000Z';
 const later = (minutes) => new Date(Date.parse(T) + minutes * 60000).toISOString();
 const k = customer('c-week');
+// On a Monday the report is about last week, and somebody who joined after it gets none.
+sql.prepare('UPDATE candidates SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 30 * 86400000).toISOString(), k);
 await save(k);
 const match = (id) => sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
   VALUES (?, ?, 'Synthetic Co', ?, 'Dublin', 'https://example.com/job', '', 'approved', ?, ?)`).run(id, k, 'Role ' + id, T, T);
@@ -262,32 +264,29 @@ const reportStart = Date.parse(new Date(Date.parse(reportMonday + 'T00:00:00Z'))
 const dashboardCount = (stage, from, to) => mine.applications.filter((item) => { const when = firstReach(item, stage); return when !== null && when >= from && when < to; }).length;
 assert.equal(mine.applications.find((item) => item.id === 'wk-1').timeline.filter((step) => step.stage === 'reply').length, 0, '"Application received" is not a reply');
 
-// The weekly email (Operations' "Send weekly update now", the same code as the Monday run) and the report page.
+// The weekly email (Operations' "send now", the same code as the Monday run) and the report page.
 await call('/api/staff/candidates/' + k + '/weekly-email', { method: 'POST', headers: owner });
 const snapshot = JSON.parse(sql.prepare("SELECT payload_json FROM service_mail WHERE candidate_id = ? AND kind = 'weekly'").get(k).payload_json);
 assert.equal(snapshot.week.start, reportMonday);
 assert.equal(snapshot.week.end, addDays(reportMonday, 7));
 assert.deepEqual(snapshot.counts, { submitted: 3, replies: 2, interviews: 0, offers: 0 });
-assert.equal(snapshot.summary.weekStart, reportMonday);
-assert.deepEqual([snapshot.summary.submitted, snapshot.summary.replies], [3, 2]);
-assert.equal(snapshot.total + snapshot.emailTotal, snapshot.counts.submitted);
+assert.deepEqual([snapshot.roles.length, snapshot.unconfirmed], [3, 0], 'every counted application is in the list, the one by email too; its employer answered, so it waits for nothing');
 // The dashboard counts the same applications in that week (Dublin midnight to Dublin midnight).
 const weekFrom = Date.parse(mine.week.start) - (reportMonday === thisMonday ? 0 : 7 * 86400000);
 assert.ok(Math.abs(weekFrom - reportStart) <= 2 * 3600000, 'the report week starts on the same Monday');
 for (const [stage, key] of [['submitted', 'submitted'], ['reply', 'replies'], ['interview', 'interviews'], ['offer', 'offers']]) {
   assert.equal(dashboardCount(stage, weekFrom, weekFrom + 7 * 86400000 + 3600000), snapshot.counts[key], key + ': dashboard and email agree');
 }
-const page = await (await request('/api/report/weekly?week=' + reportMonday, { headers: person(k) })).text();
-assert.match(page, /Applications submitted<\/th><td>3</);
-assert.match(page, /Employer replies<\/th><td>2</);
+const reportWords = async (path, headers) => (await (await request(path, { headers })).text()).replace(/<head>[\s\S]*?<\/head>/, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+assert.match(await reportWords('/api/report/weekly?week=' + reportMonday, person(k)), /Applications sent 3 .*Employer replies 2 /);
 assert.equal((await request('/api/report/weekly?week=2026-02-30', { headers: person(k) })).status, 422);
 assert.equal((await request('/api/report/weekly?week=soon', { headers: person(k) })).status, 422);
-assert.match(await (await request('/api/staff/candidates/' + k + '/weekly?week=' + reportMonday, { headers: owner })).text(), /Employer replies<\/th><td>2</);
+assert.match(await reportWords('/api/staff/candidates/' + k + '/weekly?week=' + reportMonday, owner), /Employer replies 2 /);
 // The email says the reply count and links to the same week's report.
 const [, email] = updates.jobMailCopy({ kind: 'weekly', payload_json: JSON.stringify(snapshot) }, origin);
-assert.match(email, /Employer replies this week: 2\./);
+assert.match(email, /\nEmployer replies: 2\n/);
 assert.ok(email.includes(origin + '/api/report/weekly?week=' + reportMonday));
-assert.match(email, /View your dashboard: https:\/\/gradharbour\.example\/dashboard#overview/);
+assert.ok(email.includes('All your reports: https://gradharbour.example/dashboard#reports'));
 console.log('Passed one week and one reply rule: the dashboard, the report page and the weekly email count the same applications and replies.');
 
 // ---------- 10. What the pages say (QA 23 Dec 2026) ----------

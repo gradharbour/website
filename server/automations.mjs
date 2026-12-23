@@ -277,7 +277,7 @@ const AUTOMATION_RUN_CALLS = 4;
 // never read once three automations were on, and nobody was told).
 const AUTOMATION_WAITING = 'tick_waiting';
 const AUTOMATION_STEPS = { mail: 'Job emails and follow-ups', purge: 'Portal password clean-up', watchdog: 'Apply Desk watchdog', mailboxes: 'Job mailbox check',
-  needs: 'Needs a person digest', weekly: 'Weekly Apply Desk digests', cloud: 'Cloud session clean-up', 'customer-mail': 'Customer emails', pause: 'Apply Desk pause emails',
+  needs: 'Needs a person digest', cloud: 'Cloud session clean-up', 'customer-mail': 'Customer emails', pause: 'Apply Desk pause emails',
   drafts: 'Email drafts', support: 'Support AI drafts' };
 
 // Wraps env.DB for one tick so every D1 call (a batch counts once) adds to meter.used; fetches are added by the runner.
@@ -681,8 +681,7 @@ async function automationTick(env) {
   }
   // Apply Desk health and digests, from the calls left (each step is one query when it has nothing to do).
   for (const [name, label, work] of [['watchdog', 'watchdog', () => applydeskWatchdog(meter.env, at)], ['mailboxes', 'mailbox health', () => applydeskMailboxHealth(meter.env, at, { limit: 1 })],
-    ['needs', 'needs digest', () => applydeskNeedsDigest(meter.env, at)], ['weekly', 'weekly digest', () => applydeskWeeklyDigests(meter.env, at, { limit: 1 })],
-    ['cloud', 'cloud sessions', () => applydeskCloudSweep(meter.env, at, { limit: 2 })]]) {
+    ['needs', 'needs digest', () => applydeskNeedsDigest(meter.env, at)], ['cloud', 'cloud sessions', () => applydeskCloudSweep(meter.env, at, { limit: 2 })]]) {
     await step(name, mailCap - meter.used >= 3, 'Apply Desk ' + label, work);
   }
   await automationRunDue(meter.env, at, meter);

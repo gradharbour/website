@@ -42,7 +42,7 @@ The local checks (`server/check-*.mjs`) run the built Worker with an in-memory d
 |---|---|---|
 | Owner, admin and booking staff see and change only what they may | `check-staff-roles.mjs`, `check-crm.mjs`, `check-funnel.mjs` and `check-command-centre.mjs`. | A real Google sign-in for each role. |
 | Removing a teammate's access | `check-staff-roles.mjs` and `check-crm.mjs`: no staff pages or data after removal. | The removed person's real session. |
-| Alerts and weekly reports arrive once | `check-crm.mjs`, `check-customer-tracking.mjs` (the Monday run twice) and `check-application-service.mjs`. | The no-resend guard in `docs/crm-bridge.gs`, which runs only in Google. |
+| Alerts, weekly and monthly reports arrive once | `check-crm.mjs`, `check-customer-tracking.mjs` (the Monday run twice), `check-customer-reports.mjs` and `check-application-service.mjs`. | The no-resend guard in `docs/crm-bridge.gs`, which runs only in Google. |
 | Failed sends are visible | `check-customer-tracking.mjs`: the failed state and the Gmail error show to staff. `check-crm.mjs`: the error is stored. | The failed-jobs count in Settings. Failures of the booking-mail script. |
 | The company Gmail trigger uses the right account | The repository has no Gmail webhook and no "connection ID". Gmail work runs as Apps Script timers, every 5 minutes, in the gradharbour@gmail.com account (`docs/crm-bridge.gs`, `docs/booking-mail.gs`). | Akshay: which tool sent the webhook events with the other connection ID? It is outside this repository. |
 

@@ -65,7 +65,7 @@ function systemActivity(db, actor, action, subjectId, candidateId, at, details =
   return trackActivity(db, 'system', actor, action, subjectId, at, { candidateId, details, afterWrite: true });
 }
 function mailActivity(db, row, at) {
-  const label = { weekly: 'Weekly update sent', access: 'Service email sent', 'service-mode': 'Application service email sent', 'account-setup': 'Account set-up email sent' }[row.kind];
+  const label = { weekly: 'Weekly report sent', monthly: 'Monthly report sent', access: 'Service email sent', 'service-mode': 'Application service email sent', 'account-setup': 'Account set-up email sent' }[row.kind];
   return systemActivity(db, ACTIVITY_MAILER, label || 'Email sent: ' + String(row.kind).replace(/-/g, ' '),
     row.id, row.candidate_id, at);
 }

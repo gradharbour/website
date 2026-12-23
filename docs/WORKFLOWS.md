@@ -4,7 +4,7 @@ Step-by-step flows with the route and code names, so a new contributor can find 
 
 Every step comes from the code or an existing doc. Where the code does not settle a point, the text says "unclear". Status tags: "live" means on `main` (commit `add5ba4`); "branch" means only on `apply-desk-autopilot-design`, not released. `GRADHARBOUR_SUBMISSIONS_ENABLED` is `false`: no software submits a real application to an employer.
 
-Contents: (a) enquiry to call, (b) sign-up to checklist, (c) job search to weekly digest, (d) autopilot, (e) cloud apply, (f) export and deletion, (g) staff access.
+Contents: (a) enquiry to call, (b) sign-up to checklist, (c) job search to weekly and monthly reports, (d) autopilot, (e) cloud apply, (f) export and deletion, (g) staff access.
 
 ## (a) Enquiry or fit check, booking, call
 
@@ -73,7 +73,7 @@ Steps:
 6. Eligibility. Before any staff action in the Apply queue the server runs `applydeskEligible` (Task 17, live). It blocks the action, with an exact text, when: Apply Desk is paused for the customer, the service has ended, Application Support is not turned on yet, the customer's applications are paused, Application Support is stopped for the customer, the right-to-work date (`profile_json.visaExpiry`) is past, or the customer asked for deletion. Agents and the system are not gated by this function.
 7. Details checklist (branch, Task 16): `GET /api/me/details-checklist` lists six groups of what Apply Desk needs from the customer (contact, right to work, job wanted, background, links, extras), each item `done`, `missing` or `out-of-date`. The customer ticks items they own (`POST /api/me/details-checklist/tick`, for example "Indeed account on the job email"). Staff read the same list (`GET /api/staff/candidates/:id/details-checklist`), tick team-side items (for example "Job email added to LinkedIn" after a test) and ask the customer for open items with one email and one notice, at most once a day (`POST .../ask`). Ticks are `automation_state` rows, audited.
 
-## (c) Job search to weekly digest
+## (c) Job search to weekly and monthly reports
 
 Actors: Apply Desk agents (`apply-desk/`), the Worker, the customer, the team. Server: `agents.mjs`, `candidates.mjs`, `applydesk-autopilot.mjs`, `staff.mjs`, `tracking.mjs`, `job-updates.mjs`, `customer-links.mjs`. Docs: `docs/AGENT-LINK.md`.
 
@@ -90,7 +90,7 @@ flowchart TD
   Q2 --> A["Apply: by hand (this workflow) or cloud (workflow e)"]
   A --> P["Move to applied with proof: confirmation number or screen seen"]
   P --> TR["Track replies: mail tick, application_updates, status events"]
-  TR --> W["Follow-up task at 7 days, weekly digest"]
+  TR --> W["Follow-up task at 7 days, weekly and monthly reports"]
 ```
 
 Steps and code:
@@ -119,7 +119,7 @@ Steps and code:
 10. Needs a person. A role that needs a CAPTCHA, a sign-in, a new account, a one-time code or has an unreadable page moves to `needs-person` with a reason (`captcha`, `sign-in`, `account`, `code`, `unreadable`). One staff task goes to the owner (the emails are one digest an hour); it is marked done when the role leaves `needs-person`, and coming back makes a new one. Reminders: 4 hours to the assignee, 24 hours to the owner. `askCustomer` (only to `waiting-customer`) emails the customer and adds a dashboard notice; after 72 hours the role returns to the team. A customer is never asked for a log-in code (Deepak, 23 Dec 2026): a role with reason `code` cannot move to `waiting-customer` (409). The team member who holds the role reads the code with "Get log-in code" on the row (`POST /api/staff/apply-queue/:matchId/code`): it comes from the customer's connected job mailbox (mail of the last 30 minutes from the portal or a known application system), is shown once on screen and is stored nowhere. Without a connected job mailbox, or when the code went to the customer's phone, close the role. Software never types a password or code and never solves a CAPTCHA.
 11. Proof. Moving to `applied` needs proof: a confirmation number (`{confirmation}`) or `{screenSeen:true}` (the mail tick then looks for the portal's email). The `applications` row and `application_status_events` are written. Staff can also record an application directly with `POST /api/staff/applications` and update it with `PATCH /api/staff/applications/:id`; the queue row follows: `applied` with the application, `reply` with an interview, an offer or a rejection, and back to `applied` when such a status is corrected to submitted and no employer reply was recorded.
 12. Tracking replies. A mail tick every 60 minutes per connected mailbox (up to 25 mailboxes per tick, within the subrequest budget; `applydesk-autopilot.mjs`) reads the customer's job mailbox (`job_mailboxes`, Google OAuth, token sealed with `GRADHARBOUR_JOB_MAILBOX_KEY`), classifies mail, writes `application_updates` and moves the role to `reply`. A reply makes a staff task ("Reply needed", key `applydesk-reply:<applicationId>`). An `applied` role whose application is still `submitted`, with no update after 7 days, gets a follow-up task (`applydesk-follow:<applicationId>`). Agents can also post `status` and `email` records through `/api/agent/sync`. The customer's timeline reads `tracking.mjs`.
-13. Weekly digest. Every Monday the 08:00 UTC cron queues the weekly customer update (`customerScheduled`, `service_mail`; the richer summary needs `GRADHARBOUR_WEEKLY_SUMMARY_ENABLED`). The Apply Desk weekly customer digest (marker `applydesk-weekly:<candidateId>`) uses real database counts. An hourly digest of roles that need a person goes to the owner. A watchdog flags a customer whose agent runs keep failing (marker `applydesk-run-fail:<candidateId>`; the HANDOFF describes it as a 6-hour check).
+13. Reports. Every Monday the 08:00 UTC cron makes the weekly reports (`customerScheduled`), and from 09:00 UTC on the 1st the hourly cron makes the monthly ones (`customerMonthlyRun`): rows in `service_mail`, 20 customers a run, the rest an hour later (`customer-reports.mjs`). Each one is in the customer's dashboard at once and is emailed. They count database records, so an application that Apply Desk sent is in them like any other. An hourly digest of roles that need a person goes to the owner. A watchdog flags a customer whose agent runs keep failing (marker `applydesk-run-fail:<candidateId>`; the HANDOFF describes it as a 6-hour check).
 14. Customer stop. The customer can stop one role (`POST /api/me/applydesk/stop`) while it is still stoppable. It does the same as step 7: the match gets `decision` `declined` and `withdrawn_at`, the queue row closes with the note "The customer stopped this application", and an open needs-a-person task is done.
 
 Status: steps 1 to 6 and the queue API (Tasks 1 to 6, 13, 17) are live. Mailbox codes, the details checklist, the apply pack and proof details, and the health digests (Tasks 14, 16, 18, 19) are on the branch. Real employer submission stays off.

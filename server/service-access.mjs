@@ -105,8 +105,10 @@ function accessTaken(label, live) {
 // shares one row id, so it is told once. The team note is never in an email.
 const ACCESS_EXPIRY_DAYS = 2;
 
+// "23 December 2026". Plain text work: a new date formatter for every line of a report cost more time than the rest of the report.
+const ACCESS_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 function accessDayWords(day) {
-  return new Intl.DateTimeFormat('en-IE', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(day + 'T00:00:00Z'));
+  return Number(day.slice(8, 10)) + ' ' + ACCESS_MONTHS[Number(day.slice(5, 7)) - 1] + ' ' + day.slice(0, 4);
 }
 
 function accessEndedId(grantId, expiresOn) {

@@ -6,13 +6,14 @@
 // customer: no change of a setting, no upload, no support message. The data export stays closed too. A look is never
 // recorded as something the customer did; who looked goes on the customer's timeline, once an hour per teammate.
 const VIEW_OPENED = 'Customer dashboard viewed';
+const customerLook = (id) => '/dashboard?customer=' + encodeURIComponent(id);
 const VIEW_READS = [
-  /^(?:profile|cv|cv-versions|matches|applications|overview|progress|services|linkedin|report\/weekly|search-preferences|sessions|sessions\/slots|support)$/,
+  /^(?:profile|cv|cv-versions|matches|applications|overview|progress|services|linkedin|report\/(?:weekly|monthly)|search-preferences|sessions|sessions\/slots|support)$/,
   /^cv\/[^/]+$/,
   /^applications\/[^/]+\/history$/,
   /^support\/[^/]+\/replies$/,
   /^application-service(?:\/(?:draft|mailbox|linkedin-copy|[^/]+\/(?:cover|interview-prep|interview\.ics)))?$/,
-  /^me\/(?:details-checklist|job-accounts)$/,
+  /^me\/(?:details-checklist|job-accounts|reports)$/,
 ];
 
 // One activity row when a teammate opens something about a customer, at most once an hour for the same teammate,
@@ -46,5 +47,6 @@ async function customerViewRoute(request, env, url, user) {
   if (!VIEW_READS.some((path) => path.test(match[2]))) fail(404, 'This page was not found.');
   const address = new URL(url);
   address.pathname = '/api/' + match[2];
-  return candidateRoute(new Request(address, { headers: request.headers }), env, address, customer);
+  // look: a page with a link back to the dashboard leads back to this look at it, not to the teammate's own.
+  return candidateRoute(new Request(address, { headers: request.headers }), env, address, { ...customer, look: customerLook(person.id) });
 }
