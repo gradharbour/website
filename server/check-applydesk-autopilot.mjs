@@ -2223,6 +2223,10 @@ delete env.GRADHARBOUR_RESEND_KEY;
   for (const state of ['ready-to-apply', 'needs-person']) assert.equal(rules.recordsBlocked({ state, blocked: 'Service paused' }, true), true, state);
   assert.deepEqual([rules.recordsBlocked({ state: 'needs-person', blocked: 'Service paused' }, false), rules.recordsBlocked({ state: 'ready-to-decide', blocked: 'Service paused' }, true),
     rules.recordsBlocked({ state: 'needs-person', blocked: null }, true)], [false, false, false]);
+  // A role that is over takes no application any more: the server refuses it (recordApplication), so the page offers Close alone.
+  const over = [...(await readFile(new URL('./applydesk-autopilot.mjs', import.meta.url), 'utf8')).match(/^const APPLYDESK_STOPPED = \{(.*)\};$/m)[1].matchAll(/: '([^']+)'/g)].map(([, text]) => text);
+  assert.ok(over.length >= 2, over.join(' | '));
+  for (const blocked of over) assert.deepEqual([rules.recordsBlocked({ state: 'needs-person', blocked }, true), rules.canCloseBlocked({ state: 'needs-person', blocked }, true)], [false, true], blocked);
   // What the team reads after adding a role by hand (Customers): where it waits, and what the queue already knows about it.
   assert.equal(rules.addedText({ state: 'ready-to-decide', note: null }), 'Job match added. It waits in the Apply queue, under Ready to decide.');
   assert.equal(rules.addedText({ state: 'ready-to-decide', note: 'Looks like a duplicate: the same role at Openco is already in the queue.' }),

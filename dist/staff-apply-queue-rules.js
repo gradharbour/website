@@ -4,8 +4,10 @@
 // A role the team may not work on now (its customer is blocked, or the role was stopped) can still be closed by the person who holds it
 // or an owner, so it does not stay in the queue for ever. Mirrors mayClearBlocked in server/applydesk-autopilot.mjs.
 export const canCloseBlocked = (item, canAct) => Boolean(canAct && item.blocked && item.state !== 'closed');
-// The person who holds it may also write down an application that was sent just before the block. Mirrors applydeskMove.
-export const recordsBlocked = (item, holder) => Boolean(holder && item.blocked && ['ready-to-apply', 'needs-person'].includes(item.state));
+// The person who holds it may also write down an application that was sent just before the block (mirrors applydeskMove), except on a role
+// that is over: nothing can be recorded for it any more. The server says so in these words (APPLYDESK_STOPPED).
+const OVER = ['The customer stopped this application.', 'The team declined this role.', 'This job was closed.'];
+export const recordsBlocked = (item, holder) => Boolean(holder && item.blocked && !OVER.includes(item.blocked) && ['ready-to-apply', 'needs-person'].includes(item.state));
 
 // Work that is waiting for a person and nobody holds yet.
 export const needsHands = (item) => !item.blocked && !item.takenBy

@@ -303,9 +303,11 @@ await qa('the note on a role is on its row, and a closed role says why it is clo
 // Saying no harms nobody (mayClearBlocked on the server), and an application that was sent just before the block is still written down.
 await qa('a role the team may not work on: the person who holds it can record what was sent, or close it', async () => {
   const blocked = 'The customer paused their applications.';
-  everything.push(make('off-mine', 'needs-person', { reason: 'account', takenBy: ME, blocked }), make('off-free', 'needs-person', { blocked }), make('off-new', 'ready-to-decide', { takenBy: ME, blocked, cvId: 'cv-3' }));
+  everything.push(make('off-mine', 'needs-person', { reason: 'account', takenBy: ME, blocked }), make('off-free', 'needs-person', { blocked }), make('off-new', 'ready-to-decide', { takenBy: ME, blocked, cvId: 'cv-3' }),
+    make('off-over', 'needs-person', { reason: 'account', takenBy: ME, blocked: 'The customer stopped this application.' }));
   await refresh();
   await showState('needs-person');
+  assert.deepEqual(names('off-over'), ['Close'], 'a role that is over takes no application any more');
   assert.match(row('off-mine').textContent, /paused their applications/);
   assert.deepEqual(names('off-mine'), ['Mark applied', 'Close']);
   assert.deepEqual(names('off-free'), [], 'somebody who does not hold it reads why and gets no button');
@@ -320,7 +322,7 @@ await qa('a role the team may not work on: the person who holds it can record wh
   sentToServer = [];
   await press('off-new', 'Close');
   assert.ok(sentToServer.includes('POST /api/staff/apply-queue/off-new/move {"to":"closed"}'), sentToServer.join(' | '));
-  everything.splice(-3);
+  everything.splice(-4);
   await showState('needs-person');
   await refresh();
 });
