@@ -130,12 +130,18 @@ async function serviceDraft(request,env,user) {
   if (request.method!=='PUT') fail(405,'Use PUT to save a draft.');
   if (await stmt(db,'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id=?',user.id).first()) fail(409,'This account has requested deletion.');
   const input=await readJson(request,30000);
+  const {one}=readTogether(db);
+  const [draft,permission]=await Promise.all(['onboarding_drafts','application_permissions'].map(table=>
+    one(`SELECT profile_json,updated_at FROM ${table} WHERE candidate_id=?`,user.id)));
+  const savedLinkedin=await linkedinInForm(db,user.id,input,draft,permission);
   const profile=serviceProfile(input,true);
   const at=now();
   const [,saved]=await batch(db,[ensureCandidate(db,user),
     stmt(db,"INSERT INTO onboarding_drafts VALUES (?,?,?,?) ON CONFLICT(candidate_id) DO UPDATE SET cv_id=excluded.cv_id,profile_json=excluded.profile_json,updated_at=excluded.updated_at WHERE onboarding_drafts.updated_at=? RETURNING updated_at",
       user.id,cv?.id||'',JSON.stringify(profile),at,input.previous||'')]);
   if (!saved.results.length) fail(409,'This draft changed in another tab. Reload and try again.');
+  // The link typed here is the customer's link everywhere, as when the team fills the form in (customer-setup.mjs; QA 23 Dec 2026, B13).
+  await linkedinFromForm(db,user,user.id,'customer',profile,savedLinkedin);
   return json({updatedAt:at});
 }
 
@@ -190,7 +196,11 @@ async function serviceAccount(request, env, user) {
     try { serviceProfile(JSON.parse(previous.profile_json || '{}')); } catch { fail(409, 'Some details are missing. Confirm your profile and permission below to turn applications back on.'); }
   } else if (data.mode === 'active' && (!cv || data.cvId !== cv.id || data.consent !== SERVICE_CONSENT ||
     data.confirmed !== true || data.apply !== true || data.tailor !== true)) fail(422, 'Upload your CV, confirm your facts and grant both permissions.');
-  const profile = data.mode === 'active' && !resume ? serviceProfile(data) : JSON.parse(previous?.profile_json || '{}');
+  // The customer confirms the form itself. A pause, a withdrawal and a resume send no form.
+  const confirming = data.mode === 'active' && !resume;
+  const savedLinkedin = confirming ? await linkedinInForm(db, user.id, data, previous,
+    await stmt(db, 'SELECT profile_json, updated_at FROM onboarding_drafts WHERE candidate_id = ?', user.id).first()) : '';
+  const profile = confirming ? serviceProfile(data) : JSON.parse(previous?.profile_json || '{}');
   const at = now();
   // The customer's email when the service goes on, is paused or is withdrawn (service-access.mjs). A first save while
   // paused, or a save that keeps the mode, is not a change.
@@ -216,11 +226,12 @@ async function serviceAccount(request, env, user) {
     stmt(db, `DELETE FROM service_mail WHERE id <> ? AND EXISTS (${untold} AND u.id = service_mail.id) AND ${saved('?')}`,
       modeNotice, user.id, at, user.id, at, data.mode)] : []),
     // The permission answer given here shows in My services too (customer-services.mjs).
-    ...(data.mode === 'active' && !resume ? [profileToPermissionWrite(db, user.id, profile)].filter(Boolean) : []),
+    ...(confirming ? [profileToPermissionWrite(db, user.id, profile)].filter(Boolean) : []),
   ]);
   if (!_updated.results?.length) fail(409, 'Reload the page and try again.');
   if (!off) await accessSendNow(env, new URL(request.url).origin, modeNotice);
   if (data.mode==='active') await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=? AND updated_at<=?',user.id,at));
+  if (confirming) await linkedinFromForm(db, user, user.id, 'customer', profile, savedLinkedin);
   return json({ mode: data.mode, revision: _updated.results[0].revision });
 }
 

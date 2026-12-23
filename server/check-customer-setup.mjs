@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { runInNewContext } from 'node:vm';
 import worker from '../dist/server/index.js';
 
 // Customer set-up by the team (Deepak, 10 Dec 2026): a lead becomes a customer on a WhatsApp call and asks the team to
@@ -304,6 +305,66 @@ assert.equal(take().length, 0);
   const own = (await get('candidates/' + id)).candidate;
   assert.deepEqual([own.name, own.profile.name, own.profile.location], ['Mia Own', 'Mia Own', 'Cork']);
   assert.deepEqual((await get('candidates?q=mia%20own')).candidates.map((row) => row.id), [id]);
+}
+
+// ---------- 7. The customer's own form keeps the LinkedIn link in step, as the team's form does ----------
+// QA 23 Dec 2026 (B13): the link typed into the customer's own application form stayed in the form, so the LinkedIn card and the
+// team's record kept the old one, and a form left open put an old link back into the CV contact line.
+{
+  const lena = person('lena');
+  await call('/api/account', { method: 'POST', headers: lena });
+  const link = async () => (await call('/api/linkedin', { headers: lena })).linkedin;
+  const card = (url) => call('/api/linkedin', { method: 'PUT', headers: lena, data: { url } });
+  const draftNow = async () => (await call('/api/application-service/draft', { headers: lena })).draft;
+  const save = async (data) => call('/api/application-service/draft', { method: 'PUT', headers: lena, data: { ...form, name: 'Lena Test', ...data, previous: (await draftNow())?.updatedAt || '' } });
+  const [one, two, three, four, five] = ['one', 'two', 'three', 'four', 'five'].map((name) => 'https://www.linkedin.com/in/lena-' + name);
+  await save({ linkedin: one, linkedinWas: '' });
+  assert.deepEqual([(await link()).url, (await link()).by], [one, 'you'], 'a link typed into the form is the customer\'s link');
+  assert.equal((await call(`/api/staff/candidates/lena/linkedin`, { headers: owner })).linkedin.url, one, 'the team sees it too');
+  // The LinkedIn card saved a newer link while the form was open: the form was filled with the old one and did not change it.
+  await card(two);
+  await save({ linkedin: one, linkedinWas: one, skills: 'SQL, Power BI' });
+  assert.deepEqual([(await link()).url, (await draftNow()).profile.linkedin, (await draftNow()).profile.skills], [two, two, 'SQL, Power BI']);
+  await save({ linkedin: three, linkedinWas: one });
+  assert.deepEqual([(await link()).url, (await draftNow()).profile.linkedin], [three, three], 'a link changed in the form wins');
+  // The same when the customer confirms the form.
+  take();
+  const { cv: lenaCv } = await call('/api/cv', { method: 'POST', headers: { ...lena, 'X-Filename': 'Lena.pdf' }, body: tinyPdf, type: 'application/pdf' }, 201);
+  const mine = async () => (await call('/api/application-service', { headers: lena })).permission;
+  const confirm = async (data) => call('/api/application-service', { method: 'PUT', headers: lena, data: { mode: 'active', revision: (await mine())?.revision || 0, cvId: lenaCv.id, ...form, name: 'Lena Test', ...agreed, ...data } });
+  await confirm({ linkedin: four, linkedinWas: three });
+  assert.deepEqual([(await link()).url, (await mine()).profile.linkedin], [four, four]);
+  await card(five);
+  await confirm({ linkedin: four, linkedinWas: four });
+  assert.deepEqual([(await link()).url, (await mine()).profile.linkedin], [five, five], 'an open form does not put the old link back');
+  // Pause and resume send no form, so they never touch the link.
+  const saves = () => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE candidate_id = 'lena' AND action LIKE 'LinkedIn link%'").get().n;
+  const before = saves();
+  await call('/api/application-service', { method: 'PUT', headers: lena, data: { mode: 'paused', revision: (await mine()).revision } });
+  await call('/api/application-service', { method: 'PUT', headers: lena, data: { mode: 'active', resume: true, revision: (await mine()).revision } });
+  await confirm({ linkedin: five, linkedinWas: five });
+  assert.deepEqual([(await link()).url, saves()], [five, before], 'nothing changed, so nothing is written');
+  // A page from before this change does not say which link it showed. An empty box there is no wish to remove the link.
+  await confirm({ linkedin: '' });
+  assert.equal((await link()).url, five);
+  await confirm({ linkedin: '', linkedinWas: five });
+  assert.deepEqual([(await link()).url, (await mine()).profile.linkedin], [null, ''], 'a link removed in the form is removed');
+  take();
+
+  // The page says which link its form showed, and an untouched box follows a link saved elsewhere.
+  const page = (await readFile(new URL('../dist/application-service.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  assert.equal(page.match(/linkedinWas:shownLinkedin/g)?.length, 2, 'Save progress and Confirm both send it');
+  const sync = page.match(/^let shownLinkedin[\s\S]*?^function syncLinkedin[\s\S]*?^}$/m)?.[0];
+  assert(sync, 'syncLinkedin in dist/application-service.js');
+  const box = { value: one };
+  const ui = runInNewContext(sync + '\n;({ syncLinkedin, shown: () => shownLinkedin })', { form: { elements: { linkedin: box } } });
+  ui.syncLinkedin({ linkedin: one }, true);
+  assert.equal(ui.shown(), one);
+  ui.syncLinkedin({ linkedin: two }, false);
+  assert.deepEqual([box.value, ui.shown()], [two, two], 'an untouched box shows the newer link');
+  box.value = three;
+  ui.syncLinkedin({ linkedin: four }, false);
+  assert.deepEqual([box.value, ui.shown()], [three, two], 'what the customer typed stays, and the page still knows what it showed before');
 }
 
 console.log('Customer set-up checks passed.');
