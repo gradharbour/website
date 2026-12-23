@@ -293,6 +293,22 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   employer('u-2', 'late-typed', 'info'); employer('u-3', 'late-typed', 'rejection'); employer('u-4', 'sent-today', 'assessment');
   assert.equal(await replies(), before + 2, 'two roles with a reply');
 
+  // The reply rate is about the applications sent in the last 30 days: how many of them got a reply. Replies that come now to older
+  // applications were divided by the new ones, so the rate could pass 100% (QA 23 Dec 2026).
+  const rate = async () => { const { totals } = await get('/api/staff/overview'); return [totals.replies, totals.applicationsMonth, totals.replyRate]; };
+  assert.deepEqual(await rate(), [3, 4, 75]);
+  account('nora', ago(90));
+  for (const id of ['nora-old-1', 'nora-old-2']) {
+    application(id, 'nora', { created: ago(45), submittedOn: day(45) });
+    employer('u-' + id, id, 'info');
+  }
+  assert.deepEqual(await rate(), [3, 4, 75], 'a reply to an application sent 45 days ago is not a reply to a new one');
+  // An interview the team saved without the employer's message is a reply too, as on the customer's page (progressFirstReach).
+  application('nora-interview', 'nora', { submittedOn: day(2), status: 'interview' });
+  sql.prepare("UPDATE applications SET first_interview_at = ? WHERE id = 'nora-interview'").run(at);
+  application('nora-quiet', 'nora', { submittedOn: day(2) });
+  assert.deepEqual(await rate(), [4, 6, 67]);
+
   // Over 200 applications: work that is due, interviews and offers stay on the page, and the page can say how many there are (A3, B7, H7).
   account('cian', ago(80), 'Cian Synthetic');
   application('cian-due', 'cian', { created: ago(60), submittedOn: day(60), followUpOn: day(1) });
@@ -317,6 +333,9 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   const plan = (statement) => sql.prepare('EXPLAIN QUERY PLAN ' + statement.query).all(...statement.args).map((step) => step.detail);
   const phones = asked.find((statement) => /l\.phone/.test(statement.query) && /FROM applications|JOIN applications/.test(statement.query));
   assert.ok(plan(phones).some((step) => /SEARCH l USING INDEX funnel_leads_email/.test(step)), plan(phones).join('\n'));
+  // The replies of an application too: its own rows only, so the count does not read every employer message again for each one.
+  const answers = plan(asked.find((statement) => /AS replies/.test(statement.query))).filter((step) => /^(SCAN|SEARCH) [ue] /.test(step));
+  assert.deepEqual(answers.map((step) => step.split(' USING ')[0]), ['SEARCH u', 'SEARCH e'], answers.join('\n'));
 
   // One customer's applications, whatever their age: the console asks for them when it filters by customer (H7).
   const cian = await get('/api/staff/overview?customer=cian');
