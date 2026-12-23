@@ -140,7 +140,7 @@ for (const service of ['cv', 'linkedin', 'cover-letter', 'interview']) {
 assert.equal(step(await steps(), 'paid-services').waiting, 0);
 sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m1', 'c1', 'Acme', 'Analyst', 'Dublin', 'https://jobs.example/1', '', ?)").run(ago(72));
 const review = step(await steps(), 'matches');
-assert.equal(review.waiting, 1, 'a pending match waits for the customer');
+assert.equal(review.waiting, 1, 'a pending match waits for the team');
 assert.equal(review.light, 'amber');
 const tailor = step(await steps(), 'cv-tailoring');
 assert.equal(tailor.waiting, 1, 'a pending match with no tailored CV waits for the resume creator');
@@ -212,6 +212,90 @@ sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c4', 'new@e
 assert.deepEqual((await call('/api/staff/workflow?customer=c4', owner)).body.stage, { now: 'sign-ups', next: 'cv-uploads', waiting: true, heldUp: [] }, 'a new account is at sign-ups');
 await call('/api/staff/workflow?customer=nope', owner, 404);
 await call('/api/staff/workflow?customer=c1', bookingStaff, 403);
+
+// 9. QA 23 Dec 2026. Each step opens the screen that holds its waiting items (F5): the id is a section or a tab of the staff page.
+const staffPage = await readFile(new URL('../dist/staff.html', import.meta.url), 'utf8');
+const opens = Object.fromEntries(empty.steps.map((item) => [item.id, item.opens]));
+assert.deepEqual(['fit-checks', 'intro-calls', 'cv-tailoring', 'matches', 'applications'].map((id) => opens[id]),
+  ['#leads', '#funnel', '#apply-queue', '#apply-queue', '#apply-queue']);
+for (const [id, hash] of Object.entries(opens)) assert(staffPage.includes('id="' + hash.slice(1) + '"'), id + ' opens ' + hash + ', which is on the staff page');
+// The Open button in the step sheet names a screen that has no tab of its own (staff-canvas.js screenName).
+const tabs = new Set([...staffPage.matchAll(/<a href="(#[a-z-]+)"[^>]*>(?:(?!<\/a>).)*s-tab-name/gs)].map((found) => found[1]));
+assert(tabs.has('#messages'), 'the tabs are read');
+const canvasSource = await readFile(new URL('../dist/staff-canvas.js', import.meta.url), 'utf8');
+const named = canvasSource.slice(canvasSource.indexOf('const SCREENS = {'), canvasSource.indexOf('};', canvasSource.indexOf('const SCREENS = {')));
+for (const hash of new Set(Object.values(opens))) assert(tabs.has(hash) || named.includes("'" + hash + "'"), hash + ' has a name for the Open button');
+
+// A role the team closed in the Apply queue, or a duplicate Apply Desk dropped, waits for nobody (F2, F3): not "approved, not
+// applied", not a match to review, not a CV to tailor. The whole team and the customer's own view agree.
+const view = async (customer) => (await call('/api/staff/workflow' + (customer ? '?customer=' + customer : ''), owner)).body;
+const waitingAt = async (customer) => {
+  const data = await view(customer);
+  return ['cv-tailoring', 'matches', 'applications'].map((id) => step(data, id).waiting);
+};
+sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c5', 'queue@example.com', ?)").run(ago(200));
+const role = sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, decided_at, created_at) VALUES (?, 'c5', 'Acme', 'Analyst', 'Cork', ?, '', ?, ?, ?)");
+const queued = sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?, 'c5', ?, ?, ?, ?)");
+role.run('q-open', 'https://jobs.example/q-open', 'approved', ago(2), ago(3));
+queued.run('q-open', 'ready-to-apply', null, ago(2), ago(2));
+role.run('q-pending', 'https://jobs.example/q-pending', 'pending', null, ago(2));
+queued.run('q-pending', 'ready-to-decide', null, ago(2), ago(2));
+role.run('q-applied', 'https://jobs.example/q-applied', 'approved', ago(3), ago(4));
+sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('a-applied', 'q-applied', 'submitted', '', '', ?, ?)").run(ago(2), ago(2));
+const teamBefore = await waitingAt();
+assert.deepEqual(await waitingAt('c5'), [1, 1, 1]);
+role.run('q-closed', 'https://jobs.example/q-closed', 'approved', ago(96), ago(120));
+queued.run('q-closed', 'closed', 'Job expired', ago(1), ago(1));
+role.run('q-dropped', 'https://jobs.example/q-dropped', 'pending', null, ago(130));
+queued.run('q-dropped', 'closed', 'Dropped: duplicate.', ago(1), ago(1));
+assert.deepEqual(await waitingAt('c5'), [1, 1, 1], 'closed queue rows are not waiting in the customer view');
+assert.deepEqual(await waitingAt(), teamBefore, 'nor for the whole team');
+for (const data of [await view(), await view('c5')]) {
+  for (const id of ['cv-tailoring', 'matches', 'applications']) assert.equal(step(data, id).light, 'green', id + ': the oldest wait leaves closed rows out');
+}
+// A role with no queue row (Apply Desk not running) still waits.
+role.run('q-none', 'https://jobs.example/q-none', 'approved', ago(1), ago(1));
+assert.equal((await waitingAt('c5'))[2], 2);
+
+// The search settings may come from the customer's application profile, which is what the job search reads (F6).
+grant.run('g5', 'application-support', today, ago(400), ago(400));
+sql.prepare("UPDATE customer_services SET candidate_id = 'c5' WHERE id = 'g5'").run();
+assert.equal(step(await view('c5'), 'job-search').waiting, 1, 'no settings at all: held up');
+const permission = sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES ('c5', 'active', 1, '', ?, ?)");
+permission.run('{}', ago(300));
+assert.equal(step(await view('c5'), 'job-search').waiting, 1, 'an empty profile is no settings');
+sql.prepare("UPDATE application_permissions SET profile_json = ? WHERE candidate_id = 'c5'").run(JSON.stringify({ roles: 'Analyst', locations: 'Cork' }));
+const searching = await view('c5');
+assert.equal(step(searching, 'job-search').waiting, 0, 'a filled profile is enough to search');
+assert(!searching.stage.heldUp.includes('job-search'));
+
+// Outgoing mail also counts customer service emails that failed for good in the last day (F4). A refused email leaves no
+// bridge error, a bridge failure does; one the site closed itself ("Not sent: ") is no failure, in either view.
+const mailOf = async (customer) => { const item = step(await view(customer), 'mail'); return [item.light, item.waiting, item.errors]; };
+assert.deepEqual(await mailOf(), ['green', 0, 0]);
+const service = sql.prepare("INSERT INTO service_mail (id, candidate_id, kind, next_at, attempts, bridge_error) VALUES (?, 'c5', 'access', ?, ?, ?)");
+service.run('sm-refused', ago(1), 5, null);
+assert.deepEqual(await mailOf(), ['red', 0, 1], 'refused five times: red for the team');
+assert.deepEqual(await mailOf('c5'), ['red', 1, 1]);
+service.run('sm-bridge', ago(2), 2, 'Gmail said no');
+assert.deepEqual(await mailOf(), ['red', 0, 2]);
+sql.prepare("UPDATE service_mail SET next_at = ?").run(ago(30));
+assert.deepEqual(await mailOf(), ['green', 0, 0], 'the team light counts the last day only');
+sql.prepare("DELETE FROM service_mail").run();
+service.run('sm-late', ago(1), 0, 'Not sent: too late. A welcome or set-up reminder goes within 2 days or not at all.');
+service.run('sm-refused-late', ago(1), 5, 'Not sent: too late. This email goes within 8 days or not at all.');
+assert.deepEqual(await mailOf(), ['green', 0, 0], 'an email the site closed is not failed mail');
+assert.deepEqual(await mailOf('c5'), ['green', 0, 0], 'nor in the customer view, where it used to stay red for ever');
+sql.prepare("DELETE FROM service_mail").run();
+service.run('sm-due', ago(0.2), 0, null);
+assert.deepEqual(await mailOf('c5'), ['green', 1, 0], 'one due and unsent still waits');
+sql.prepare("DELETE FROM service_mail").run();
+
+// Only the steps that read the queue go grey when its table is missing.
+sql.exec('ALTER TABLE applydesk_queue RENAME TO applydesk_queue_away');
+const noQueue = await view();
+assert.deepEqual(['cv-tailoring', 'matches', 'applications', 'sign-ups'].map((id) => step(noQueue, id).light === 'grey'), [true, true, true, false]);
+sql.exec('ALTER TABLE applydesk_queue_away RENAME TO applydesk_queue');
 
 sql.exec('DROP TABLE kb_versions');
 sql.exec('DROP TABLE kb_entries');
