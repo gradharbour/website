@@ -90,6 +90,21 @@ await refused({ ...taskRule, name: '' }, /Name: 1 to 80 characters/);
 await refused({ ...taskRule, event: 'nope' }, /Choose an event\./);
 await refused({ ...taskRule, step: 'support' }, /This event belongs to Website enquiries\./);
 await refused({ ...taskRule, filterField: 'message', filterValue: 'x' }, /Filter: choose a field this event has\./);
+// A filter on a field with a fixed list takes only a value that can occur, and the answer names them (QA 23 Dec 2026, F8).
+const filtered = (step, event, filterField, filterValue) => ({ ...taskRule, step, event, filterField, filterValue });
+await refused(filtered('paid-services', 'service.granted', 'service', 'LinkedIn Profile'), /Filter: service must be one of .*\blinkedin\b/);
+await refused(filtered('job-search', 'scrape.finished', 'result', 'broken'), /Filter: result must be one of ok, failed\./);
+await refused(filtered('applications', 'applydesk.needs_person', 'reason', 'Captcha'), /Filter: reason must be one of captcha, sign-in, account, code, unreadable\./);
+assert.deepEqual(Object.keys(seen.filterValues).sort(), ['applydesk.needs_person', 'scrape.finished', 'service.granted']);
+assert(seen.filterValues['service.granted'].service.some((item) => item.value === 'linkedin' && item.label), 'the page gets the values to offer');
+const openFilter = (await create(filtered('enquiries', 'enquiry.created', 'source', 'any words'))).rule;
+await call('/api/staff/automations/' + openFilter.id, { method: 'DELETE' });
+// Employer replies and Interviews and offers never turn red, so step.stuck is refused there (F7).
+for (const step of ['replies', 'interviews']) await refused({ ...taskRule, step, event: 'step.stuck' }, /never turns Stuck/);
+assert.deepEqual(seen.neverRed, ['replies', 'interviews']);
+const rulePage = await readFile(new URL('../dist/staff-automations.js', import.meta.url), 'utf8');
+for (const words of ['data.neverRed', 'data.filterValues', 'No events at this step yet.']) assert(rulePage.includes(words), 'the page uses ' + words);
+await refused({ ...taskRule, name: 'a\u0007b' }, /Name: 1 to 80 characters/);
 await refused({ ...taskRule, action: 'sms' }, /Choose an action: task, email, webhook or customer email draft\./);
 await refused({ ...taskRule, config: { title: 'Hi {name}', assignee: 'owner@example.com' } }, /Task: a title of 1 to 160 characters; only \{event\}, \{step\} and \{id\} may be filled in\./);
 await refused({ ...taskRule, config: { title: 'Hi', assignee: 'stranger@example.com' } }, /Task: assign it to a team member\./);
@@ -114,6 +129,19 @@ const stale = await request('/api/staff/automations/' + first.id, { method: 'PUT
 assert.equal(stale.status, 409);
 assert.match(await stale.text(), /Someone else changed this automation\. Reload to see it\./);
 await change('rmissing00000000000000', { ...taskRule, version: 1 }, owner, 404);
+
+// A rule saved before those two checks can still be turned off, but not left on with a filter that never matches.
+const oldId = 'r' + '1'.repeat(20);
+sql.prepare(`INSERT INTO automation_rules (id, name, step, event, filter_field, filter_value, action, config, enabled, test, version, created_by, created_at, updated_by, updated_at)
+  VALUES (?, 'Old', 'paid-services', 'service.granted', 'service', 'LinkedIn Profile', 'task', ?, 1, 1, 1, 'owner@example.com', '2026-12-01T08:00:00.000Z', 'owner@example.com', '2026-12-01T08:00:00.000Z')`)
+  .run(oldId, JSON.stringify(taskRule.config));
+const oldRule = filtered('paid-services', 'service.granted', 'service', 'LinkedIn Profile');
+assert.match(JSON.stringify(await change(oldId, { ...oldRule, version: 1, enabled: true }, owner, 422)), /Filter: service must be one of/);
+assert.equal((await change(oldId, { ...oldRule, version: 1, enabled: false })).rule.enabled, false);
+sql.prepare("UPDATE automation_rules SET step = 'interviews', event = 'step.stuck', filter_field = NULL, filter_value = NULL, enabled = 1 WHERE id = ?").run(oldId);
+assert.equal((await change(oldId, { ...taskRule, step: 'interviews', event: 'step.stuck', version: 2, enabled: false })).rule.enabled, false);
+assert.match(JSON.stringify(await change(oldId, { ...taskRule, step: 'replies', event: 'step.stuck', version: 3 }, owner, 422)), /never turns Stuck/);
+await call('/api/staff/automations/' + oldId, { method: 'DELETE' });
 
 // 5. Turning a rule on starts its event cursor now: nothing older is replayed.
 const cursor = state('cursor:enquiry.created');
@@ -264,6 +292,25 @@ assert.equal(sent(hookUrl2).length - burstSent, 60, 'each event delivered once')
 assert.equal(sql.prepare("SELECT COUNT(DISTINCT event_id) AS n FROM automation_runs WHERE event_id LIKE 'enquiry.created:b%'").get().n, 60);
 hookR = await edit(hookR, { enabled: false });
 
+// QA 23 Dec 2026 (F10): 150 enquiries with exactly the same time (only a bulk write makes that) never block the ones after them. The
+// first 100 run, the rest of that one moment is left out and written to the log.
+const sameR = (await create({ name: 'Same time', step: 'enquiries', event: 'enquiry.created', action: 'task', config: { title: 'Same {id}', assignee: 'owner@example.com' }, enabled: true })).rule;
+await later();
+const sameAt = new Date().toISOString();
+for (let i = 0; i < 150; i += 1) enquiry.run('same' + String(i).padStart(3, '0'), sameAt);
+const realError = console.error;
+const logged = [];
+console.error = (...words) => logged.push(words.join(' '));
+await tick();
+await later();
+enquiry.run('after-same', new Date().toISOString());
+for (let i = 0; i < 20; i += 1) await tick();
+console.error = realError;
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_runs WHERE rule_id = ? AND event_id = 'enquiry.created:after-same'").get(sameR.id).n, 1, 'the later enquiry still runs');
+assert(logged.some((line) => /enquiry\.created/.test(line)), 'the log names the event');
+await edit(sameR, { enabled: false });
+sql.exec("DELETE FROM public_enquiries WHERE id LIKE 'same%'");
+
 // F2. Every event type with a rule at once: the scan also stays within the limit, and every type is read within a few ticks.
 const everyType = [];
 for (const [event, spec] of Object.entries((await list()).events)) {
@@ -362,7 +409,12 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_runs WHERE id = '
 const appR = (await create({ name: 'Sent', step: 'applications', event: 'application.sent', action: 'task', config: { title: 'Sent {id}', assignee: 'owner@example.com' }, enabled: true })).rule;
 sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c-a', 'customer.a@example.com', ?)").run(minutesAgo(600));
 const match = sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?, 'c-a', 'Co', 'Role', 'Dublin', 'https://jobs.example.org/1', '', 'approved', ?, ?)");
-const application = sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES (?, ?, 'submitted', '', '', ?, ?)");
+const applicationRow = sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES (?, ?, 'submitted', '', '', ?, ?)");
+// Every way of recording an application writes the row and its activity in one batch (staff.mjs, application-jobs.mjs).
+const recorded = sql.prepare("INSERT INTO staff_activity (actor_id, actor_email, action, subject_id, candidate_id, occurred_at) VALUES ('s', 'owner@example.com', 'Application recorded', ?, 'c-a', ?)");
+const application = { run(id, matchId, sentAt, recordedAt) { applicationRow.run(id, matchId, sentAt, recordedAt); recorded.run(id, recordedAt); } };
+match.run('m-old', minutesAgo(500), minutesAgo(500));
+application.run('a-old', 'm-old', minutesAgo(400), minutesAgo(400));
 await tick();
 await later();
 match.run('m-new', minutesAgo(30), minutesAgo(30));
@@ -373,6 +425,23 @@ match.run('m-late', minutesAgo(300), minutesAgo(300));
 application.run('a-late', 'm-late', minutesAgo(180), new Date().toISOString());
 await tick();
 assert.deepEqual(runsOf(appR.id).map((run) => run.event_id).sort(), ['application.sent:a-late', 'application.sent:a-new'], 'the late-recorded application fires');
+// A later change of an application is not a new application: not of one recorded before the rule, nor of one that already ran (F1).
+await later();
+sql.prepare("UPDATE applications SET status = 'rejected', updated_at = ? WHERE id IN ('a-old', 'a-new')").run(new Date().toISOString());
+await tick();
+assert.deepEqual(runsOf(appR.id).map((run) => run.event_id).sort(), ['application.sent:a-late', 'application.sent:a-new'],
+  'an old application edited after the rule was turned on makes no run');
+// The read runs every five minutes: it goes through the activity since the cursor's day, never through every application or a customer's
+// whole activity log (D1 Free allows 5 million rows a day for the whole site).
+const asked = [];
+const prepare = DB.prepare;
+DB.prepare = (query) => { asked.push(query); return prepare(query); };
+await tick();
+DB.prepare = prepare;
+const sentQuery = asked.find((query) => query.includes('Application submitted by the engine'));
+const sentPlan = sql.prepare('EXPLAIN QUERY PLAN ' + sentQuery.replaceAll('?1', "'2026-12-23T08:00:00.000Z'")).all().map((row) => row.detail).join('; ');
+assert.match(sentPlan, /SEARCH s USING INDEX staff_activity_tracking \(tracking_id>\?\)/, sentPlan);
+assert.doesNotMatch(sentPlan, /SCAN/, sentPlan);
 await edit(appR, { enabled: false });
 
 // N. A task rule whose assignee has left the team fails and makes no task.
@@ -489,6 +558,7 @@ await makeKey({ name: 'Zapier', permissions: ['steps:read'] }, admin, 403);
 await call('/api/staff/automation-keys', { headers: admin }, 403);
 await makeKey({ name: 'Zapier', permissions: ['delete:all'] }, owner, 422);
 await makeKey({ name: '', permissions: ['steps:read'] }, owner, 422);
+for (const name of ['\u0000a', 'a\u0007b']) await makeKey({ name, permissions: ['steps:read'] }, owner, 422); // not a 503 (QA 23 Dec 2026, G8)
 const full = await makeKey({ name: 'Zapier', permissions: ['steps:read', 'tasks:write'] });
 assert.match(full.key, /^gau_[A-Za-z0-9_-]{43}$/);
 assert.deepEqual([full.name, full.permissions], ['Zapier', ['steps:read', 'tasks:write']]);
@@ -518,6 +588,8 @@ assert.match(JSON.stringify(await outsideCall('/api/automation/tasks', readOnly.
 await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { assignee: 'stranger@example.com' }) }, 422);
 await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { recordKey: 'short' }) }, 422);
 await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { title: '' }) }, 422);
+await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { title: '\u0000a' }) }, 422);
+await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { notes: 'a\u0000' }) }, 422);
 await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { dueOn: '2026-13-40' }) }, 422);
 await outsideCall('/api/automation/tasks', full.key, { method: 'POST', data: task(1, { dueOn: '2026-02-30' }) }, 422);
 await outsideCall('/api/automation/steps', full.key, { method: 'POST', data: {} }, 405);

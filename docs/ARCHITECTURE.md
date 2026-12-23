@@ -6,6 +6,8 @@ Every statement here comes from the code or from the existing docs in this repos
 
 State on the day this was written: 15 December 2026, branch `apply-desk-autopilot-design`. The live site runs `main` at commit `add5ba4` (PR 46). Some things described here exist only on the branch. They are marked "on the branch, not live".
 
+Update of 23 December 2026: that branch was merged into `main` after this was written, so "on the branch, not live" is history here. Sections 1, 2, 6, 7 and 8 now give today's facts for the crons, the bindings, the submissions switch, backups and the public wording rule. Section 10 is kept as the record of 15 December.
+
 Related documents:
 
 | Topic | Document |
@@ -22,7 +24,7 @@ Related documents:
 
 ## 1. What GradHarbour is
 
-GradHarbour is a done-for-you job application service for graduates and international students in Ireland. One Cloudflare Worker serves the public website (fit check, CV checker, call booking, pricing pages), the customer dashboard (`/dashboard`) and the team's Operations screens (`/staff`). The team does the work for each customer: it finds roles, tailors the CV, applies, tracks replies and reports weekly. The Worker keeps everything in one D1 database and one R2 bucket. A toolkit of Python scripts and Claude Code agents (`apply-desk/`) runs on a team computer or in a cloud routine and talks to the Worker over a key-protected "agent link".
+GradHarbour is a done-for-you job application service for job seekers in every country. One Cloudflare Worker serves the public website (fit check, CV checker, call booking, pricing pages), the customer dashboard (`/dashboard`) and the team's Operations screens (`/staff`). The team does the work for each customer: it finds roles, tailors the CV, applies, tracks replies and reports weekly. The Worker keeps everything in one D1 database and one R2 bucket. A toolkit of Python scripts and Claude Code agents (`apply-desk/`) runs on a team computer or in a cloud routine and talks to the Worker over a key-protected "agent link".
 
 Who uses it:
 
@@ -39,7 +41,7 @@ Who uses it:
 
 Hard rules that shape the design (from `AGENTS.md`, `docs/RELEASE.md`, `docs/SECURITY.md`):
 
-- Real submissions to employers are off: `GRADHARBOUR_SUBMISSIONS_ENABLED=false`.
+- Real submissions to employers are on since a founder's written OK of 15 December 2026: `GRADHARBOUR_SUBMISSIONS_ENABLED` is `true` in `wrangler.jsonc`. Each send still needs its own gate: the owner's cloud applying switch and, for a cloud session, a named person's **Approve and submit**.
 - Software never solves a CAPTCHA, never types a one-time code, never creates an account and never presses a final Submit unaided. A person does those steps. Passwords: the agents never type one. The cloud apply session on a LinkedIn or Indeed role pauses for sign-in and a person signs in inside the live view (see WORKFLOWS (e)).
 - Public wording never says applications are automated, and prices stay off the site.
 
@@ -54,7 +56,8 @@ flowchart LR
     Worker["dist/server/index.js, built from server/*.mjs"]
     D1[("D1 DB gradharbour")]
     R2[("R2 BUCKET gradharbour-uploads")]
-    KV[("KV APPLYDESK_CODES, optional, not yet created")]
+    R2B[("R2 BACKUPS gradharbour-backups")]
+    KV[("KV APPLYDESK_CODES, one-time portal codes")]
     ASSETS["ASSETS binding, big files"]
     RL["Rate limit bindings"]
     CRON["Cron triggers"]
@@ -73,11 +76,12 @@ flowchart LR
   subgraph Team["Team computer or Claude Code cloud routine"]
     AD["apply-desk/ Python toolkit and agents"]
   end
-  BROWSERPROV["Cloud browser provider, APPLYDESK_BROWSER, no adapter ships"]
+  BROWSERPROV["Cloudflare Browser Run, binding BROWSER"]
 
   Pages -->|"fetch /api/*"| Worker
   Worker --> D1
   Worker --> R2
+  Worker -->|"daily backup"| R2B
   Worker --> KV
   Worker --> ASSETS
   Worker --> RL
@@ -100,9 +104,9 @@ flowchart LR
 Notes on the diagram:
 
 - The Worker is the only server. There is no separate backend, queue or container.
-- `KV` is optional. Without it, one-time portal codes use the Cache API (10-minute life). The binding is commented out in `wrangler.jsonc` and the HANDOFF lists "create KV `APPLYDESK_CODES`" as an open step for the founder.
+- `KV` holds one-time portal codes for 10 minutes. The namespace was created on 15 December 2026 and is bound in `wrangler.jsonc`. Without the binding the code falls back to the Cache API.
 - `MAIL` (Cloudflare `send_email`) is an optional binding. Outbound mail normally goes through Resend or the Gmail Apps Scripts.
-- `APPLYDESK_BROWSER` is the cloud browser provider object for cloud apply (`server/applydesk-cloud.mjs`, on the branch). No adapter ships in the repository, so the start route answers 503. Which provider will be used (Cloudflare Browser Rendering or Browserbase), its cost and live-view support are unclear (see `docs/APPLYDESK-CLOUD.md`).
+- Cloud apply (`server/applydesk-cloud.mjs`) opens its browser through the `BROWSER` binding, Cloudflare Browser Run (`server/applydesk-browser.mjs`, `docs/APPLYDESK-CLOUD.md`): 10 browser minutes a day on the Free plan. `APPLYDESK_BROWSER` replaces it with another provider object; the checks use that.
 - The older hosted pilot setup (`operations/`, the `GRADHARBOUR_MODE=pilot` switches and the old ChatGPT Sites host `hirebridge-ireland.akshaykumardbs1.chatgpt.site`, which the Worker redirects with 301 or 410) is legacy. Whether the pilot host is still reachable is unclear.
 
 ## 3. Repository layout
@@ -285,13 +289,14 @@ The full list is `staffNeed` in `server/staff.mjs`. `server/check-staff-roles.mj
 
 ## 6. Background work (cron and email)
 
-`wrangler.jsonc` sets three crons and the Worker `scheduled` handler runs them. The Worker `email` handler is `supportInbound` (mail to `support@gradharbour.com` through Cloudflare Email Routing; on the branch, not live).
+`wrangler.jsonc` sets four crons and the Worker `scheduled` handler runs them (the Free plan allows 5 for the account). The Worker `email` handler is `supportInbound` (mail to `support@gradharbour.com` through Cloudflare Email Routing).
 
 | Cron (UTC) | Runs |
 | --- | --- |
 | `0 8 * * *` | `publicCleanup` (old website records, see DATA-MODEL). On Mondays also the weekly customer updates (`customerScheduled`). |
 | `0 7 * * *` | `accessScheduled`: service-access emails |
-| `*/5 * * * *` | `automationTick`: the automation rules queue. It also drives Apply Desk reminders, the mail tick, vault purge and reseal, the watchdog, mailbox health, the needs-a-person digest, the weekly customer digest and the cloud session sweep (the last items on the branch where noted in WORKFLOWS). |
+| `*/5 * * * *` | `automationTick`: the automation rules queue. It also drives Apply Desk reminders, the mail tick, vault purge and reseal, the watchdog, mailbox health, the needs-a-person digest, the weekly customer digest and the cloud session sweep. |
+| `15 * * * *` | `opsHourly` (`server/ops-alerts.mjs`): the self-check that emails the owners about open alerts. At 03:15 UTC it first runs the daily backup, the retention limits and the deletion reminders. |
 
 The scheduled handlers also depend on the Apps Script bridge for outgoing company mail (section 9).
 
@@ -305,7 +310,7 @@ Names only. Never put a value in the repository or in chat. Secrets are set with
 | --- | --- |
 | `GRADHARBOUR_ACCOUNT_SIGN_IN` | `google` in production. `headers` is test mode only. |
 | `GRADHARBOUR_ACCOUNT_ORIGIN` | The site's public address; sign-in redirects and cookies are built from it |
-| `GRADHARBOUR_SUBMISSIONS_ENABLED` | `false`. The real-submission switch. Keep it `false` (AGENTS.md). |
+| `GRADHARBOUR_SUBMISSIONS_ENABLED` | `true` since a founder's written OK of 15 December 2026. The real-submission switch. Changing it needs a founder's written OK (AGENTS.md). |
 | `GRADHARBOUR_EMAIL_DNS_CHECK` | `on`: check the domain of a submitted email address |
 | `GRADHARBOUR_WHATSAPP_NUMBER` | Fallback company WhatsApp number when none is saved in settings |
 
@@ -315,10 +320,12 @@ Names only. Never put a value in the repository or in chat. Secrets are set with
 | --- | --- | --- |
 | `DB` | D1 `gradharbour` (migrations in `drizzle/`) | All data |
 | `BUCKET` | R2 `gradharbour-uploads` | CV PDFs, proof screenshots |
+| `BACKUPS` | R2 `gradharbour-backups` | The daily backup of the database and the uploads, kept 30 days (`server/backup.mjs`) |
 | `ASSETS` | Static assets | Large files in the split build |
-| `APPLYDESK_CODES` | KV, optional, commented out | One-time portal codes; Cache API fallback |
+| `APPLYDESK_CODES` | KV | One-time portal codes, 10 minutes; Cache API fallback |
 | `MAIL` | `send_email`, optional | Cloudflare outbound mail |
-| `APPLYDESK_BROWSER` | Provider object, optional | Cloud apply browser; no adapter ships |
+| `BROWSER` | Browser Run | Cloud apply browser |
+| `APPLYDESK_BROWSER` | Provider object, optional | Another cloud apply browser in place of `BROWSER` |
 | `RATE_LIMIT_SIGN_IN`, `RATE_LIMIT_FORMS`, `RATE_LIMIT_API` | Rate limit | See 5.4 |
 
 ### 7.3 Secrets and other settings
@@ -390,7 +397,7 @@ Set outside the Worker:
 
 | Switch | Where it lives | Default | Effect |
 | --- | --- | --- | --- |
-| `GRADHARBOUR_SUBMISSIONS_ENABLED` | Worker variable | `false` | Real submissions to employers. Cloud apply "Approve and submit" also needs it (409 otherwise). |
+| `GRADHARBOUR_SUBMISSIONS_ENABLED` | Worker variable | Off when not set; `true` in `wrangler.jsonc` | Real submissions to employers. Cloud apply "Approve and submit" also needs it (409 otherwise). |
 | `accountAccessLive` | same row | `false` | Shows the job-board items on the details checklist. Since 15 Dec 2026 it no longer gates takes, Applied, cloud start or the vault reveal (founder decision: no consent record) |
 | `cloudLive` | same row | `false` | Cloud apply sessions |
 | `parallel` | same row | 4 (range 1 to 8) | Workers at once in the routine |
@@ -411,12 +418,12 @@ Rules (full text in `AGENTS.md`, `docs/RELEASE.md`):
 | Never push to `main` | All changes go by pull request. |
 | Founder approval | The founder who asked for a change approves it; the other founder's approval is not needed. Changes to access, owners, deleting, engine switches or real submissions need a founder's written OK in the PR. |
 | Migrations | Add-only. Never edit an applied migration. Never run SQL on the live database without a written OK. |
-| Submissions | Keep `GRADHARBOUR_SUBMISSIONS_ENABLED=false`. |
-| Public wording | Never says applications are automated. No made-up reviews. Ireland only. Prices stay off the site. |
+| Submissions | `GRADHARBOUR_SUBMISSIONS_ENABLED` changes only with a founder's written OK. |
+| Public wording | Never says applications are automated. No made-up reviews. For job seekers in every country, not only in Ireland. The team decides the roles; the customer can stop an application. Prices stay off the site. |
 | Secrets | Never in the repository, a chat or an issue. |
 | Tests | Fictional customers, local D1, mocked providers. |
 
-Release steps (`docs/RELEASE.md`): pull request against `main`, checks pass, the founder approves, squash-merge. If there is a migration, export D1 first (`npx wrangler d1 export gradharbour --remote --output=...`) and then run `npx wrangler d1 migrations apply gradharbour --remote`. Deploy with `npx wrangler deploy` from a clean worktree of `origin/main`. Check `/api/version` shows the new commit. Roll back with `wrangler rollback`. Database backup is D1 Time Travel (7 days on the Free plan). R2 CVs are not backed up.
+Release steps (`docs/RELEASE.md`): pull request against `main`, checks pass, the founder approves, squash-merge. If there is a migration, export D1 first (`npx wrangler d1 export gradharbour --remote --output=...`) and then run `npx wrangler d1 migrations apply gradharbour --remote`. Deploy with `npx wrangler deploy` from a clean worktree of `origin/main`. Check `/api/version` shows the new commit. Roll back with `wrangler rollback`. Backups: D1 Time Travel (7 days on the Free plan) and the daily backup of the database and the uploaded files to `BACKUPS`, kept 30 days (`docs/OPERATIONS.md`).
 
 ## 9. Outside the Worker
 
@@ -430,11 +437,11 @@ Release steps (`docs/RELEASE.md`): pull request against `main`, checks pass, the
 | Customer job mailbox | Customer's Gmail through Google OAuth | `job-mailbox.mjs` stores a sealed refresh token; the mail tick reads replies and codes |
 | Meta WhatsApp Cloud API | Outside | Signed webhook `/api/whatsapp/webhook`; Worker sends replies |
 | Apply Desk toolkit and agents | Team computer, or a Claude Code cloud routine every 2 hours (`apply-desk/AUTOPILOT.md`) | `/api/agent/*` with a `gha_` key |
-| Cloud browser provider | Outside; not chosen | Through `APPLYDESK_BROWSER` (on the branch) |
+| Cloudflare Browser Run | Outside | Through the `BROWSER` binding |
 
 ## 10. What is live and what is only on the branch
 
-From `docs/superpowers/HANDOFF-apply-desk-autopilot.md` (13 December), plus what the branch shows today:
+The record of 15 December 2026, from `docs/superpowers/HANDOFF-apply-desk-autopilot.md` (13 December) and the branch of that day. The branch has since been merged into `main`:
 
 | Task | Content | Status |
 | --- | --- | --- |

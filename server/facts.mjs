@@ -5,7 +5,8 @@
 
 // How long website messages stay. The cleanup jobs use it, and the privacy pages state it.
 const RETENTION_DAYS = 90;
-const AREA = 'Ireland';
+// Where our customers look for work. The site is for job seekers everywhere (it said Ireland until 23 Dec 2026).
+const AREA = 'Any country';
 // Shown when GRADHARBOUR_PUBLIC_EMAIL is not set.
 const COMPANY_EMAIL_DEFAULT = 'gradharbour@gmail.com';
 

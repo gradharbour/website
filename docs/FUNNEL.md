@@ -6,7 +6,7 @@ This adds to the existing site and engine. Nothing here sends employer applicati
 
 | Piece | Files | Data | Check |
 | --- | --- | --- | --- |
-| Fit check (6 questions, result from the person's own dates) | `dist/fit-check.*`, `server/funnel.mjs` | `funnel_leads`, plus a `public_enquiries` row for Website messages | `check-funnel.mjs` |
+| Fit check (5 questions, result from the person's own dates; 4 for EU, EEA, Swiss, UK and Irish citizens and for people who live outside Ireland, who are asked no dates). Someone outside Ireland is saved with country `IE`, because the column holds only `IE` or `UK`: `funnelCountryName` reads the country with the visa answer | `dist/fit-check.*`, `server/funnel.mjs` | `funnel_leads`, plus a `public_enquiries` row for Website messages | `check-funnel.mjs` |
 | Resume a part-finished fit check | `dist/fit-check.js` (answers in `localStorage` on the device only, cleared on completion) | none on the server | `check-funnel-growth.mjs` |
 | Intro-call booking. By default Mon to Fri 10:00 to 18:00 Europe/Dublin, next 14 weekdays, 2 hours notice, 24 a day; the owner changes the hours in Operations > Settings (`docs/CRM.md`) | `dist/book-call.*`, `server/funnel.mjs`, `server/crm-booking.mjs` | `intro_calls` (unique index stops double booking) | `check-funnel.mjs`, `check-crm.mjs` |
 | Next three free times, WhatsApp button, next steps after booking | `dist/book-call.*` (the number comes from `/api/site-info`) | none | `check-funnel-growth.mjs` |

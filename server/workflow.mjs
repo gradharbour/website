@@ -16,7 +16,7 @@ const WORKFLOW_AGES = {
   'paid-services': { amber: 72, red: 168 }, // a paid service not delivered after three days
   'job-search': { amber: 168, red: 336 },   // the job search runs weekly; two missed weeks is red
   'cv-tailoring': { amber: 24, red: 48 },   // the resume creator tailors a CV for each new match within a day
-  matches: { amber: 48, red: 120 },         // a role waiting for the customer's decision
+  matches: { amber: 48, red: 120 },         // a role waiting for the team's decision
   applications: { amber: 24, red: 72 },     // an approved role not yet applied to
   replies: { amber: 24, red: 48 },
   interviews: { amber: 24, red: 48 },
@@ -25,17 +25,18 @@ const WORKFLOW_AGES = {
   knowledge: { amber: 168, red: 720 },      // a library draft waiting for an owner to publish
 };
 
+// Each step's name and the screen that holds its waiting items: a tab, or a section inside one (staff-views.js opens the tab).
 const WORKFLOW_STEPS = [
   ['enquiries', 'Website enquiries', '#messages'],
-  ['fit-checks', 'Fit checks', '#pipeline'],
-  ['intro-calls', 'Intro calls', '#pipeline'],
+  ['fit-checks', 'Fit checks', '#leads'],
+  ['intro-calls', 'Intro calls', '#funnel'],
   ['sign-ups', 'Sign-ups', '#customers'],
   ['cv-uploads', 'CV uploads', '#customers'],
   ['paid-services', 'Paid services', '#customers'],
   ['job-search', 'Job scraper', '#engine'],
-  ['cv-tailoring', 'Resume creator', '#today'],
-  ['matches', 'Matches to review', '#today'],
-  ['applications', 'Applications sent', '#engine'],
+  ['cv-tailoring', 'Resume creator', '#apply-queue'],
+  ['matches', 'Matches to review', '#apply-queue'],
+  ['applications', 'Applications sent', '#apply-queue'],
   ['replies', 'Employer replies', '#customers'],
   ['interviews', 'Interviews and offers', '#customers'],
   ['support', 'Support questions', '#messages'],
@@ -61,9 +62,9 @@ function workflowLight({ rows, waiting, oldestAt, errors }, ages, at) {
 const WORKFLOW_TABLES = {
   enquiries: ['public_enquiries'], 'fit-checks': ['funnel_leads'], 'intro-calls': ['intro_calls'],
   'sign-ups': ['candidates', 'candidate_cvs'], 'cv-uploads': ['candidate_cvs', 'cv_cleanup'],
-  'paid-services': ['customer_services', 'service_deliverables'], 'job-search': ['service_control'], 'cv-tailoring': ['matches', 'application_cv_versions'], matches: ['matches'],
-  applications: ['applications', 'matches'], replies: ['application_updates', 'job_mail_events'],
-  interviews: ['application_status_events'], support: ['support_messages'], mail: ['crm_jobs', 'booking_mail'],
+  'paid-services': ['customer_services', 'service_deliverables'], 'job-search': ['service_control'], 'cv-tailoring': ['matches', 'application_cv_versions', 'applydesk_queue'],
+  matches: ['matches', 'applydesk_queue'], applications: ['applications', 'matches', 'applydesk_queue'], replies: ['application_updates', 'job_mail_events'],
+  interviews: ['application_status_events'], support: ['support_messages'], mail: ['crm_jobs', 'booking_mail', 'service_mail'],
   knowledge: ['kb_entries'],
 };
 
@@ -72,6 +73,14 @@ const WORKFLOW_TABLES = {
 // is not counted as waiting (QA 17 Dec 2026, H4).
 // (Written out here, not BOOKING_MAIL_DAYS, because check-workflow.mjs loads this file on its own.)
 const WORKFLOW_BOOKING_MAIL_LIVE = "created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', ?1, '-2 days')";
+// A role whose Apply queue row is closed waits for nobody (QA 23 Dec 2026, F2 and F3): the team closed it, or Apply Desk dropped it as
+// a duplicate. Its match keeps its decision, so the three steps below leave it out here. m is the match.
+const WORKFLOW_ROLE_OPEN = `m.withdrawn_at IS NULL AND m.closed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id AND q.state = 'closed')`;
+// A customer service email that failed: refused 5 times (SERVICE_MAIL_TRIES, customer-links.mjs), which leaves no bridge error, or
+// refused by the Gmail bridge. One the site closed itself says "Not sent: " and is no failure (QA 23 Dec 2026, F4).
+const WORKFLOW_SERVICE_MAIL_FAILED = `sent_at IS NULL AND COALESCE(bridge_error, '') NOT LIKE 'Not sent: %'
+      AND (attempts >= 5 OR bridge_error IS NOT NULL)`;
 const WORKFLOW_SQL = {
   enquiries: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week,
     SUM(workflow_status = 'new' AND spam_status <> 'spam') AS waiting,
@@ -107,19 +116,19 @@ const WORKFLOW_SQL = {
   // Resume creator: one tailored CV per match. Waiting: an open match still pending with no tailored CV yet.
   'cv-tailoring': `SELECT (SELECT COUNT(*) FROM application_cv_versions) + (SELECT COUNT(*) FROM matches) AS rows,
     (SELECT COUNT(*) FROM application_cv_versions WHERE created_at >= ?2) AS week,
-    (SELECT COUNT(*) FROM matches m WHERE m.decision = 'pending' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+    (SELECT COUNT(*) FROM matches m WHERE m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}
       AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id)) AS waiting,
-    (SELECT MIN(m.created_at) FROM matches m WHERE m.decision = 'pending' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+    (SELECT MIN(m.created_at) FROM matches m WHERE m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}
       AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id)) AS oldestAt,
     (SELECT MAX(created_at) FROM application_cv_versions) AS lastAt, 0 AS errors`,
-  matches: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week,
-    SUM(decision = 'pending' AND withdrawn_at IS NULL AND closed_at IS NULL) AS waiting,
-    MIN(CASE WHEN decision = 'pending' AND withdrawn_at IS NULL AND closed_at IS NULL THEN created_at END) AS oldestAt,
-    MAX(created_at) AS lastAt, 0 AS errors FROM matches`,
+  matches: `SELECT COUNT(*) AS rows, SUM(m.created_at >= ?2) AS week,
+    SUM(m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}) AS waiting,
+    MIN(CASE WHEN m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN} THEN m.created_at END) AS oldestAt,
+    MAX(m.created_at) AS lastAt, 0 AS errors FROM matches m`,
   applications: `SELECT (SELECT COUNT(*) FROM applications) AS rows, (SELECT COUNT(*) FROM applications WHERE created_at >= ?2) AS week,
-    (SELECT COUNT(*) FROM matches m WHERE m.decision = 'approved' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+    (SELECT COUNT(*) FROM matches m WHERE m.decision = 'approved' AND ${WORKFLOW_ROLE_OPEN}
       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)) AS waiting,
-    (SELECT MIN(m.decided_at) FROM matches m WHERE m.decision = 'approved' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+    (SELECT MIN(m.decided_at) FROM matches m WHERE m.decision = 'approved' AND ${WORKFLOW_ROLE_OPEN}
       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)) AS oldestAt,
     (SELECT MAX(created_at) FROM applications) AS lastAt, 0 AS errors`,
   replies: `SELECT (SELECT COUNT(*) FROM application_updates) + (SELECT COUNT(*) FROM job_mail_events) AS rows,
@@ -132,14 +141,18 @@ const WORKFLOW_SQL = {
   support: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(reply IS NULL) AS waiting,
     MIN(CASE WHEN reply IS NULL THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
     FROM support_messages`,
-  mail: `SELECT (SELECT COUNT(*) FROM crm_jobs WHERE kind = 'mail') + (SELECT COUNT(*) FROM booking_mail) AS rows,
+  // Customer service emails count only as errors here: an unsent one may wait on purpose (one weekly email a week, a deleted account).
+  // Each failed try moves next_at on, so next_at tells which ones failed in the last day. A crm job is an error while it is retried
+  // and for a day after it gave up.
+  mail: `SELECT (SELECT COUNT(*) FROM crm_jobs WHERE kind = 'mail') + (SELECT COUNT(*) FROM booking_mail) + (SELECT COUNT(*) FROM service_mail) AS rows,
     (SELECT COUNT(*) FROM crm_jobs WHERE kind = 'mail' AND created_at >= ?2) + (SELECT COUNT(*) FROM booking_mail WHERE created_at >= ?2) AS week,
     (SELECT COUNT(*) FROM crm_jobs WHERE kind = 'mail' AND done_at IS NULL) + (SELECT COUNT(*) FROM booking_mail WHERE sent_at IS NULL AND ${WORKFLOW_BOOKING_MAIL_LIVE}) AS waiting,
     MIN(COALESCE((SELECT MIN(created_at) FROM crm_jobs WHERE kind = 'mail' AND done_at IS NULL), ?1),
       COALESCE((SELECT MIN(created_at) FROM booking_mail WHERE sent_at IS NULL AND ${WORKFLOW_BOOKING_MAIL_LIVE}), ?1)) AS oldestAt,
     MAX(COALESCE((SELECT MAX(done_at) FROM crm_jobs WHERE kind = 'mail'), ''), COALESCE((SELECT MAX(sent_at) FROM booking_mail), '')) AS lastAt,
     (SELECT COUNT(*) FROM crm_jobs WHERE kind = 'mail' AND error IS NOT NULL AND ((done_at IS NULL
-      AND COALESCE(lease_until, not_before, created_at) >= ?3) OR done_at >= ?3)) AS errors`, // retrying, or gave up in the last day
+      AND COALESCE(lease_until, not_before, created_at) >= ?3) OR done_at >= ?3))
+      + (SELECT COUNT(*) FROM service_mail WHERE ${WORKFLOW_SERVICE_MAIL_FAILED} AND next_at >= ?3) AS errors`,
   knowledge: `SELECT COUNT(*) AS rows, SUM(updated_at >= ?2) AS week, SUM(state = 'draft' OR has_changes = 1) AS waiting,
     MIN(CASE WHEN state = 'draft' OR has_changes = 1 THEN updated_at END) AS oldestAt, MAX(published_at) AS lastAt, 0 AS errors
     FROM kb_entries`,
@@ -166,17 +179,20 @@ function workflowJobSearch(rows, week, day, at) {
 
 // One customer's workflow (the switcher above the canvas). Leads and the library are team-wide, so they have no
 // customer query. Each query has ?4 = the customer's id; the job scraper step counts the jobs found for them and waits
-// when an ongoing search (application-support or job-search) has no search settings, because it cannot start without them.
+// when an ongoing search (application-support or job-search) has no search settings, because it cannot start without them. The
+// settings are the customer's application profile, which both job searches read, or the older search preferences (QA 23 Dec 2026, F6).
 const WORKFLOW_CUSTOMER_TABLES = {
   'sign-ups': ['candidates', 'candidate_cvs'], 'cv-uploads': ['candidate_cvs', 'cv_cleanup'],
   'paid-services': ['customer_services', 'service_deliverables'],
-  'job-search': ['matches', 'customer_services', 'candidate_search_preferences'], 'cv-tailoring': ['matches', 'application_cv_versions'],
-  matches: ['matches'], applications: ['applications', 'matches'], replies: ['application_updates'],
+  'job-search': ['matches', 'customer_services', 'candidate_search_preferences', 'application_permissions'],
+  'cv-tailoring': ['matches', 'application_cv_versions', 'applydesk_queue'],
+  matches: ['matches', 'applydesk_queue'], applications: ['applications', 'matches', 'applydesk_queue'], replies: ['application_updates'],
   interviews: ['application_status_events', 'applications', 'matches'], support: ['support_messages'], mail: ['service_mail'],
 };
 const WORKFLOW_SEARCH_OPEN = `SELECT granted_at FROM customer_services WHERE candidate_id = ?4 AND removed_at IS NULL
   AND expires_on >= substr(?1, 1, 10) AND service IN ('application-support', 'job-search')
-  AND NOT EXISTS (SELECT 1 FROM candidate_search_preferences WHERE candidate_id = ?4)`;
+  AND NOT EXISTS (SELECT 1 FROM candidate_search_preferences WHERE candidate_id = ?4)
+  AND NOT EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id = ?4 AND profile_json NOT IN ('', '{}'))`;
 const WORKFLOW_CUSTOMER_SQL = {
   'sign-ups': `SELECT 1 AS rows, c.created_at >= ?2 AS week, NOT EXISTS (SELECT 1 FROM candidate_cvs v WHERE v.candidate_id = c.id) AS waiting,
     c.created_at AS oldestAt, c.created_at AS lastAt, 0 AS errors FROM candidates c WHERE c.id = ?4`,
@@ -201,20 +217,20 @@ const WORKFLOW_CUSTOMER_SQL = {
     (SELECT MAX(created_at) FROM matches WHERE candidate_id = ?4) AS lastAt, 0 AS errors`,
   'cv-tailoring': `SELECT (SELECT COUNT(*) FROM application_cv_versions WHERE candidate_id = ?4) + (SELECT COUNT(*) FROM matches WHERE candidate_id = ?4) AS rows,
     (SELECT COUNT(*) FROM application_cv_versions WHERE candidate_id = ?4 AND created_at >= ?2) AS week,
-    (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'pending' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+    (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}
       AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id)) AS waiting,
-    (SELECT MIN(m.created_at) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'pending' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+    (SELECT MIN(m.created_at) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}
       AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id)) AS oldestAt,
     (SELECT MAX(created_at) FROM application_cv_versions WHERE candidate_id = ?4) AS lastAt, 0 AS errors`,
-  matches: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week,
-    SUM(decision = 'pending' AND withdrawn_at IS NULL AND closed_at IS NULL) AS waiting,
-    MIN(CASE WHEN decision = 'pending' AND withdrawn_at IS NULL AND closed_at IS NULL THEN created_at END) AS oldestAt,
-    MAX(created_at) AS lastAt, 0 AS errors FROM matches WHERE candidate_id = ?4`,
+  matches: `SELECT COUNT(*) AS rows, SUM(m.created_at >= ?2) AS week,
+    SUM(m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}) AS waiting,
+    MIN(CASE WHEN m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN} THEN m.created_at END) AS oldestAt,
+    MAX(m.created_at) AS lastAt, 0 AS errors FROM matches m WHERE m.candidate_id = ?4`,
   applications: `SELECT (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4) AS rows,
     (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4 AND a.created_at >= ?2) AS week,
-    (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'approved' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+    (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'approved' AND ${WORKFLOW_ROLE_OPEN}
       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)) AS waiting,
-    (SELECT MIN(m.decided_at) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'approved' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL
+    (SELECT MIN(m.decided_at) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'approved' AND ${WORKFLOW_ROLE_OPEN}
       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)) AS oldestAt,
     (SELECT MAX(a.created_at) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4) AS lastAt, 0 AS errors`,
   replies: `SELECT COUNT(*) AS rows, SUM(received_at >= ?2) AS week, NULL AS waiting, NULL AS oldestAt, MAX(received_at) AS lastAt,
@@ -225,10 +241,11 @@ const WORKFLOW_CUSTOMER_SQL = {
   support: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(reply IS NULL) AS waiting,
     MIN(CASE WHEN reply IS NULL THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
     FROM support_messages WHERE candidate_id = ?4`,
-  // A customer's service emails: waiting once due and unsent; a bridge error on an unsent one is an error.
-  mail: `SELECT COUNT(*) AS rows, SUM(sent_at >= ?2) AS week, SUM(sent_at IS NULL AND next_at <= ?1) AS waiting,
-    MIN(CASE WHEN sent_at IS NULL AND next_at <= ?1 THEN next_at END) AS oldestAt, MAX(sent_at) AS lastAt,
-    SUM(sent_at IS NULL AND bridge_error IS NOT NULL) AS errors FROM service_mail WHERE candidate_id = ?4`,
+  // A customer's service emails: waiting once due and unsent. One the site closed itself ("Not sent: ") waits for nothing.
+  mail: `SELECT COUNT(*) AS rows, SUM(sent_at >= ?2) AS week,
+    SUM(sent_at IS NULL AND next_at <= ?1 AND COALESCE(bridge_error, '') NOT LIKE 'Not sent: %') AS waiting,
+    MIN(CASE WHEN sent_at IS NULL AND next_at <= ?1 AND COALESCE(bridge_error, '') NOT LIKE 'Not sent: %' THEN next_at END) AS oldestAt,
+    MAX(sent_at) AS lastAt, SUM(${WORKFLOW_SERVICE_MAIL_FAILED}) AS errors FROM service_mail WHERE candidate_id = ?4`,
 };
 
 // A customer's journey, in order. Their stage now is the furthest journey step they reached (sign-ups for a new

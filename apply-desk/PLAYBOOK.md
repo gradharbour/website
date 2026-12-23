@@ -21,8 +21,8 @@ applying, and the "never do" list in `apply-desk/README.md` wins over both.
    and their own CV. Never invent a fact.
 2. Confirm from `profile.md`:
    - target roles (job titles and close variants),
-   - locations they accept (city, county, remote in Ireland, hybrid),
-   - their permission to work in Ireland (type and end date) and whether they will need sponsorship,
+   - locations they accept (country, city or county, remote, hybrid),
+   - their permission to work in each of those countries (type and end date) and whether they will need sponsorship,
    - salary expectation and current pay, notice period, earliest start date,
    - daily target (how many applications), and any companies they do not want.
 3. Read `status.csv`. Every job there is already handled: never apply twice to the same job, even when it is
@@ -42,7 +42,7 @@ checked, and how many new jobs it gave, in the run report. "Searched LinkedIn on
 Status: **Tested** = used in a real run and the notes are true. **To test** = not yet used; note what happens.
 
 ### B1. Job boards
-| Source | Search link (Ireland) | Notes | Status |
+| Source | Search link (examples for Ireland; use the customer's places) | Notes | Status |
 |---|---|---|---|
 | LinkedIn, Easy Apply | `https://www.linkedin.com/jobs/search-results/?keywords=<words>&geoId=104738515&f_AL=true` | Fastest. Applies with the CV saved on the customer's LinkedIn. Many forms add screening questions and a cover letter. | Tested |
 | LinkedIn, all jobs (last 14 days) | same link without `f_AL=true`, plus `&f_TPR=r1209600` | "Apply on company website" jobs. Open each one and see which site it goes to (step D). | Tested |
@@ -92,13 +92,13 @@ Open the apply page and note the system (shown in the address bar or page footer
 
 ### B5. Fast check of many company boards at once
 Most tech employers publish their job list openly. In the browser, open the board's own API address once, then run a
-script on that page that reads many companies and keeps only matching titles in Ireland:
+script on that page that reads many companies and keeps only matching titles in the customer's places:
 - Greenhouse: `https://boards-api.greenhouse.io/v1/boards/<company>/jobs`
 - Lever: `https://api.lever.co/v0/postings/<company>?mode=json`
 - Ashby: `https://api.ashbyhq.com/posting-api/job-board/<company>`
 - SmartRecruiters: `https://api.smartrecruiters.com/v1/companies/<company>/postings`
-Filter titles with words such as qa, quality assurance, test, tester, testing, sdet, and locations with Ireland,
-Dublin, Cork, Galway, Limerick, EMEA. A wrong company name just returns nothing. Record in the run report which
+Filter titles with words such as qa, quality assurance, test, tester, testing, sdet, and locations with the customer's places
+(for Ireland: Ireland, Dublin, Cork, Galway, Limerick, EMEA). A wrong company name just returns nothing. Record in the run report which
 companies were checked and how many jobs each had.
 
 Checked on 22 Dec 2026, no QA/test job in Ireland at the time: Greenhouse (Intercom, Stripe, Kaseya, Tines, Flipdish,
@@ -112,7 +112,7 @@ sign in to apply.
 ## C. Which jobs to apply for
 
 Apply when **all** of these are true:
-1. The job is in Ireland (on-site, hybrid, or remote from Ireland). Ireland only.
+1. The job is in a place the customer accepts (on-site, hybrid, or remote from there), in any country.
 2. The title or the day-to-day work matches a target role in `profile.md`.
 3. The customer has most of the must-have skills **in `record.md`**. Missing one or two "nice to have" skills is fine.
    Asking for 1–2 more years than the customer has is fine; apply and answer the years question truthfully.
@@ -208,3 +208,4 @@ Then tell the person who asked, in plain words: how many sent, how many waiting 
   directly; sync before self-applied for LinkedIn applications; hand-back list for sign-ins, CAPTCHAs and personal
   questions.
 - 2026-12-22: Added B5 (fast board check) and Cpl form steps; marked Morgan McKinley as hard to filter.
+- 2026-12-23: Jobs in any country, not only in Ireland: the customer's own places decide (A2, B1, B5, C1).

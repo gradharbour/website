@@ -44,4 +44,4 @@ other's approval. Changes made by either of them, or by an AI working for either
 ## Before a pull request
 
 1. Run `node server/build.mjs` and every `server/check-*.mjs`. All must pass.
-2. Public copy never says applications are automated. No made-up reviews, numbers, logos or ratings. No personal visa advice. Ireland only. Prices stay off the site.
+2. Public copy never says applications are automated. No made-up reviews, numbers, logos or ratings. No personal visa advice. GradHarbour is for job seekers in every country, not only in Ireland. Our team decides which roles to apply for and the customer can stop an application: never write that customers approve or choose each role. Prices stay off the site.
