@@ -284,3 +284,77 @@ body.gh-public.gh-v3 :is(.button, button, a, summary):focus-visible { outline: 2
 @media (prefers-reduced-transparency: reduce) {
   body.gh-public.gh-v3 .topbar { background: var(--a-card) !important; backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
+
+/* ===== Apple pass (23 Dec 2026, Akshay's UI review) ===== */
+
+/* Footer: about half the height. Small grey type, tight rows and Explore in two columns, like the apple.com footer. */
+body.gh-public.gh-v3 .v3-foot { gap: 4px 40px; padding-block: 20px 8px; }
+body.gh-public.gh-v3 .v3-foot-brand { gap: 0; }
+body.gh-public.gh-v3 .v3-foot-brand .wordmark { min-height: 28px; font-size: 14px; }
+body.gh-public.gh-v3 .v3-foot-brand .wordmark img { width: 22px; height: 22px; }
+body.gh-public.gh-v3 .v3-foot-brand p { font-size: 12px; color: var(--a-muted); }
+body.gh-public.gh-v3 .v3-foot-links { gap: 0 40px; }
+body.gh-public.gh-v3 .v3-foot-links h2 { margin: 0 0 2px; font-size: 12px; font-weight: 600; line-height: 20px; letter-spacing: 0; }
+body.gh-public.gh-v3 .v3-foot a:not(.button):not(.wordmark) { min-height: 24px; margin: 0; font-size: 12px; font-weight: 400; line-height: 16px; color: var(--a-muted); }
+body.gh-public.gh-v3 .v3-foot a:not(.button):not(.wordmark):hover { color: var(--a-ink); }
+body.gh-public.gh-v3 .v3-foot-base { margin-top: 8px; padding-top: 8px; min-height: 0; font-size: 12px; color: var(--a-muted); }
+@media (min-width: 768px) {
+  body.gh-public.gh-v3 .v3-foot-links > div:first-child { grid-template-columns: auto auto; column-gap: 28px; }
+  body.gh-public.gh-v3 .v3-foot-links > div:first-child h2 { grid-column: 1 / -1; }
+}
+/* Phones: the same two columns with 36 px touch rows; the email shares a row, so Contact is two rows, not three. */
+@media (max-width: 767px) {
+  body.gh-public.gh-v3 .v3-foot { gap: 0; padding-block: 14px 6px; }
+  body.gh-public.gh-v3 .v3-foot-links { gap: 0; margin-top: 8px; }
+  body.gh-public.gh-v3 .v3-foot-links > div { padding-block: 8px 4px; }
+  body.gh-public.gh-v3 .v3-foot-links h2 { margin: 0; }
+  body.gh-public.gh-v3 .v3-foot a:not(.button):not(.wordmark) { min-height: 36px; font-size: 13px; }
+  body.gh-public.gh-v3 .v3-foot-links a[href^="mailto:"] { grid-column: auto; }
+  body.gh-public.gh-v3 .v3-foot-base { margin-top: 0; padding-block: 8px; }
+}
+@media (max-width: 350px) {
+  body.gh-public.gh-v3 .v3-foot-links a[href^="mailto:"] { grid-column: 1 / -1; }
+}
+/* Pulling past the end of the page shows the footer grey (it was white in light mode, left over from the white footer). */
+:root:not([data-theme="dark"]):has(> body.gh-public.gh-v3) { background: #f2f2f7; }
+:root[data-theme="dark"]:has(> body.gh-public.gh-v3) { background: #000; }
+
+/* Type: Apple's semibold headings; stand-alone text links in medium weight, underlined on hover and focus only (links
+   inside sentences keep their underline). */
+body.gh-public.gh-v3 :is(h1, h2, h3, h4, .v3-doc h1, .v3-doc h2) { font-weight: 600; }
+body.gh-public.gh-v3 .gh-text-link:is(a, button) { font-weight: 500; text-decoration: none; }
+body.gh-public.gh-v3 .gh-text-link:is(a, button):is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+/* Links that start a row line up with the text above them. */
+body.gh-public.gh-v3 :is(.v3-get-copy, .contact-email-panel) .actions .gh-text-link { padding-inline: 0; }
+body.gh-public.gh-v3 :is(.v3-get-copy, .contact-email-panel) .actions { column-gap: 24px; }
+/* On phones a long link wraps like text, with its arrow after the last word instead of alone at the edge. */
+@media (max-width: 767px) {
+  body.gh-public.gh-v3 .gh-book-copy > .gh-text-link { display: inline-block; padding-block: 10px; text-wrap: balance; }
+}
+
+/* Photo heroes: a wider light area behind the words, so they do not run over people or paper; no smoky halo below. */
+body.gh-public.gh-v3 .v6-stage, body.gh-public.gh-v3 .gh-motion-card { box-shadow: none; }
+@media (min-width: 768px) {
+  :root:not([data-theme="dark"]) body.gh-public.gh-v3 .gh-photo-hero::after { background: linear-gradient(90deg, rgb(248 250 249 / .96) 0%, rgb(248 250 249 / .92) 46%, rgb(248 250 249 / .2) 68%, transparent 100%); }
+  body.gh-public.gh-v3 .gh-photo-hero .v3-lead { max-width: 44ch; }
+  body.gh-public.gh-v3 .contact-intro h1 { max-width: 11ch; }
+}
+
+/* The Example tag no longer covers the dashboard's own buttons. */
+body.gh-public.gh-v3 :is(.v3-shot, .v3-tour-frame) .v3-tag-example { inset: auto auto 12px 12px; }
+
+/* Fit check: the line under each answer is readable (it was 11.7 px). Booking days: a thin scrollbar. */
+body.gh-public.gh-v3 .gh-quiz-options small { font-size: 13px; line-height: 1.35; }
+body.gh-public.gh-v3 .gh-slot-days { scrollbar-width: thin; scrollbar-color: var(--a-control-line) transparent; }
+
+/* Motion: the home headline is readable from the first frame and settles in under half a second (it took 1.3 s). */
+@media (prefers-reduced-motion: no-preference) {
+  body.gh-public.gh-v3.gh-home .v6-copy { animation: gh-settle .45s cubic-bezier(.2, .7, .2, 1) backwards; }
+  body.gh-public.gh-v3.gh-home .v6-copy > * { animation: none; }
+  body.gh-public.gh-v3 .gh-login-glass { animation-duration: .35s; }
+  body.gh-public.gh-v3 .gh-reveal.gh-revealed { animation-duration: .45s; }
+}
+@keyframes gh-settle {
+  from { translate: 0 12px; }
+  to { translate: 0 0; }
+}
