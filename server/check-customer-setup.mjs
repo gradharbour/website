@@ -331,8 +331,9 @@ assert.equal(take().length, 0);
   take();
   const { cv: lenaCv } = await call('/api/cv', { method: 'POST', headers: { ...lena, 'X-Filename': 'Lena.pdf' }, body: tinyPdf, type: 'application/pdf' }, 201);
   const mine = async () => (await call('/api/application-service', { headers: lena })).permission;
-  const confirm = async (data) => call('/api/application-service', { method: 'PUT', headers: lena, data: { mode: 'active', revision: (await mine())?.revision || 0, cvId: lenaCv.id,
-    consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true, ...form, name: 'Lena Test', ...data } });
+  const confirmed = (revision, data) => ({ mode: 'active', revision, cvId: lenaCv.id, consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true,
+    ...form, name: 'Lena Test', ...data });
+  const confirm = async (data) => call('/api/application-service', { method: 'PUT', headers: lena, data: confirmed((await mine())?.revision || 0, data) });
   await confirm({ linkedin: four, linkedinWas: three });
   assert.deepEqual([(await link()).url, (await mine()).profile.linkedin], [four, four]);
   await card(five);
@@ -378,10 +379,13 @@ assert.equal(take().length, 0);
   assert.deepEqual([await draftNow(), (await link()).url], [held, five], 'a save that was refused changed nothing');
   await call('/api/application-service/draft', { method: 'PUT', headers: lena, data: { ...failed, previous: held.updatedAt } });
   assert.deepEqual([(await draftNow()).profile.linkedin, (await link()).url], [one, one], 'the same save again works');
-  // Two tabs confirm at the same moment: one is refused, and the link is the one of the form that was saved.
+  // Two tabs confirm in the same millisecond: one is refused, and the link is the one of the form that was saved.
   const revision = (await mine()).revision;
+  const [Clock, stopped] = [Date, Date.now()];
+  globalThis.Date = class extends Clock { constructor(...args) { super(...(args.length ? args : [stopped])); } static now() { return stopped; } };
   const both = await Promise.all([two, three].map((linkedin) => worker.fetch(new Request(origin + '/api/application-service', { method: 'PUT',
-    headers: { origin, ...lena, 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'active', revision, cvId: lenaCv.id, ...agreed, ...form, name: 'Lena Test', linkedin, linkedinWas: one }) }), env)));
+    headers: { origin, ...lena, 'content-type': 'application/json' }, body: JSON.stringify(confirmed(revision, { linkedin, linkedinWas: one })) }), env)));
+  globalThis.Date = Clock;
   assert.deepEqual(both.map(({ status }) => status).sort(), [200, 409]);
   const kept = both[0].status === 200 ? two : three;
   assert.deepEqual([(await mine()).profile.linkedin, (await link()).url], [kept, kept]);

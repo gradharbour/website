@@ -114,9 +114,9 @@ async function linkedinInForm(db, id, data, draft, permission) {
 // 2026, B13). Only when it differs from the link before the save (linkedinBefore): a form saved again is not a change. Returns the
 // writes for the batch that saves the form in this table at this moment: a link that failed on its own was lost, because the form had it
 // already. by: who saved it, as saveLinkedin keeps it (a staff email, or 'customer').
-function linkedinFromForm(db, user, id, by, profile, before, form, at) {
+function linkedinFromForm(db, user, id, by, profile, before, table, at) {
   if (profile.linkedin === before || (profile.linkedin && !linkedinOrNull(profile.linkedin))) return [];
-  return linkedinWrites(db, user, id, linkedinOrNull(profile.linkedin), by, at, form);
+  return linkedinWrites(db, user, id, linkedinOrNull(profile.linkedin), by, at, { table, link: profile.linkedin });
 }
 
 async function setupSave(request, env, user, id) {
