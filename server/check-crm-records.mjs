@@ -373,3 +373,370 @@ assert.ok(sheet.rows.some((cells) => cells[1] === 'alice@example.com' && cells[4
 assert.ok(exported.sheets.find((item) => item.name === 'Deals').rows.some((cells) => cells[3] === 149.5));
 await call('/api/staff/crm/export', { headers: admin }, 403);
 console.log('Passed exports of people, companies and deals.');
+
+// ---------- QA 23 Dec 2026 (findings C2 to C14, E13): each section runs even when an earlier one fails ----------
+const failed = [];
+async function section(name, run) {
+  try { await run(); console.log('Passed ' + name); } catch (error) { failed.push(name); console.error('FAILED ' + name + '\n  ' + (error?.stack || error).split('\n').slice(0, 14).join('\n  ')); }
+}
+const patch = async (id, data, status = 200) => call('/api/staff/crm/people/' + id, { method: 'PATCH', headers: admin,
+  data: { updatedAt: (await record(id)).person.updatedAt, ...data } }, status);
+const person = async (email) => (await people('q=' + encodeURIComponent(email))).people.find((item) => item.email === email || item.mergedEmails?.includes(email));
+const sync = async () => { resync(); await people(); };
+const spamButton = (id, spam, status = 200) => call('/api/staff/contact/' + id + '/spam', { method: 'PATCH', headers: admin, data: { spam } }, status);
+const optIns = (email) => sql.prepare('SELECT marketing_opt_in AS n FROM funnel_leads WHERE email = ? ORDER BY created_at').all(email).map((item) => item.n);
+const importRowsOf = (rows, extra = {}, status = 200) => call('/api/staff/crm/imports', { method: 'POST', headers: admin, data: { kind: 'graduate', stage: 'prospect', rows, ...extra } }, status);
+
+await section('C2: a stage or consent set by staff stays until the person sends a new form.', async () => {
+  fitCheck('keep.staff@example.ie', 'Keep Staff', { optIn: 1, status: 'call_booked' });
+  await sync();
+  const before = await person('keep.staff@example.ie');
+  assert.deepEqual([before.consent, before.stage], ['opt_in', 'qualified']);
+  await patch(before.id, { consent: 'none', stage: 'subscriber' });
+  assert.deepEqual(optIns('keep.staff@example.ie'), [0], 'a withdrawn consent also stops the marketing drafts of the fit check (C1)');
+  for (let i = 0; i < 2; i++) {
+    await sync();
+    const after = await person('keep.staff@example.ie');
+    assert.deepEqual([after.consent, after.consentNote, after.stage], ['none', '', 'subscriber'], 'the same form read again changes nothing');
+  }
+  // A new message a moment later: the stage of that message only, and never the old tick (even when the old row still carries it).
+  sql.prepare("UPDATE funnel_leads SET marketing_opt_in = 1 WHERE email = 'keep.staff@example.ie'").run();
+  enquiry('keep.staff@example.ie', 'Keep Staff', { at: iso(2) });
+  await sync();
+  let after = await person('keep.staff@example.ie');
+  assert.deepEqual([after.consent, after.stage], ['none', 'lead'], 'only the new form counts');
+  // Ticking again on a new fit check is a new consent.
+  const again = iso(3);
+  fitCheck('keep.staff@example.ie', 'Keep Staff', { optIn: 1, at: again });
+  await sync();
+  after = await person('keep.staff@example.ie');
+  assert.deepEqual([after.consent, after.consentAt, after.consentNote], ['opt_in', again, 'Ticked marketing emails on the fit check']);
+});
+
+await section('C2: a form that arrived before an import still counts, and a merge does not bring old forms back.', async () => {
+  await importRowsOf([{ email: 'import.first@example.ie', name: 'Import First' }]);
+  await sync();
+  fitCheck('import.first@example.ie', 'Import First', { optIn: 1, at: iso(4) });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  sql.prepare("UPDATE crm_people SET latest_source = 'import', latest_source_at = ? WHERE email = 'import.first@example.ie'").run(iso(60));
+  await sync();
+  assert.deepEqual([(await person('import.first@example.ie')).consent, (await person('import.first@example.ie')).stage], ['opt_in', 'lead'],
+    'an import between the form and the sync does not hide the form');
+  fitCheck('merge.lose@example.ie', 'Merge Lose', { optIn: 1, at: iso(5) });
+  await sync();
+  const { id: keep } = await call('/api/staff/crm/people', { method: 'POST', headers: admin, data: { email: 'merge.keep@example.ie' } }, 201);
+  await call('/api/staff/crm/people/' + keep + '/merge', { method: 'POST', headers: admin, data: { otherId: (await person('merge.lose@example.ie')).id } });
+  assert.equal((await record(keep)).person.consent, 'opt_in');
+  await patch(keep, { consent: 'none', stage: 'other' });
+  assert.deepEqual(optIns('merge.lose@example.ie'), [0], 'the merged email counts too');
+  sql.prepare("UPDATE funnel_leads SET marketing_opt_in = 1 WHERE email = 'merge.lose@example.ie'").run();
+  await sync();
+  assert.deepEqual([(await record(keep)).person.consent, (await record(keep)).person.stage], ['none', 'other']);
+});
+
+await section('C3: the duplicate check reads everyone a fixed number of times, and an import stops at 5,000 rows.', async () => {
+  // Every statement of one part, with its plan: no scan of people or companies for each new row.
+  const real = DB.batch;
+  const seen = [];
+  DB.batch = (queries) => { seen.push(...queries); return real.call(DB, queries); };
+  try {
+    await importRowsOf([{ email: 'plan.one@example.ie', name: 'Plan One', phone: '086 444 1111', company: 'Plan Works', domain: 'planworks.ie' },
+      { email: 'plan.two@example.ie', name: 'Plan Two', phone: '+353 86 444 1111', company: 'plan works', domain: 'www.planworks.ie' },
+      { email: 'plan.three@example.ie', name: 'Same Person' }, { email: 'plan.four@example.ie', name: 'SAME person' },
+      { email: 'niamh.lead@example.ie', company: 'PLAN WORKS', domain: 'planworks.ie' }]);
+  } finally { DB.batch = real; }
+  const plans = seen.filter((query) => /crm_people|crm_companies/.test(query.query)).map((query) => sql.prepare('EXPLAIN QUERY PLAN ' + query.query).all(...query.args)
+    .map((line) => line.detail));
+  assert(plans.length >= 4);
+  for (const plan of plans) {
+    const inside = plan.findIndex((line) => line.startsWith('CORRELATED'));
+    // What runs once per row may look one row up, never read through all people, companies or accounts.
+    for (const line of inside < 0 ? [] : plan.slice(inside)) assert.doesNotMatch(line, /^SCAN (o|c|p|crm_people|crm_companies)\b|SEARCH (o|c) .*\(merged_into=\?\)/, plan.join(' | '));
+  }
+  const reasons = async (email) => (await person(email)).reviewReason;
+  assert.equal(await reasons('plan.one@example.ie'), 'Same phone number as another person');
+  assert.equal(await reasons('plan.two@example.ie'), 'Same phone number as another person');
+  assert.equal(await reasons('plan.three@example.ie'), 'Same name and company as another person');
+  assert.equal(await reasons('plan.four@example.ie'), 'Same name and company as another person');
+  assert.equal((await person('plan.two@example.ie')).companyName, 'Plan Works');
+  // A later part that writes only the name, in other letters, finds the same company.
+  await importRowsOf([{ email: 'plan.five@example.ie', company: 'PLAN works' }]);
+  assert.equal((await person('plan.five@example.ie')).companyName, 'Plan Works');
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM crm_companies WHERE lower(name) = 'plan works'").get().n, 1);
+  // The limit holds on the server too, over all the parts of one file.
+  const open = await importRowsOf([{ email: 'limit@example.ie' }]);
+  sql.prepare('UPDATE crm_imports SET rows_total = 4999 WHERE id = ?').run(open.importId);
+  assert.match((await importRowsOf([{ email: 'limit.a@example.ie' }, { email: 'limit.b@example.ie' }], { importId: open.importId }, 422)).error, /5,000/);
+  await importRowsOf([{ email: 'limit.a@example.ie' }], { importId: open.importId });
+});
+
+await section('C4: erasing a person removes their email drafts, queued jobs and support mail.', async () => {
+  fitCheck('erase.me@example.ie', 'Erase Me');
+  const message = enquiry('erase.me@example.ie', 'Erase Me');
+  sql.prepare("INSERT INTO intro_calls (id, name, email, starts_at, created_at, status) VALUES ('call-erase', 'Erase Me', 'erase.me@example.ie', ?, ?, 'no_show')").run(iso(-90000), iso(-100000));
+  enquiry('stay.here@example.ie', 'Stay Here');
+  await sync();
+  const { id: other } = await call('/api/staff/crm/people', { method: 'POST', headers: admin, data: { email: 'erase.old@example.ie' } }, 201);
+  const target = (await person('erase.me@example.ie')).id;
+  await call('/api/staff/crm/people/' + target + '/merge', { method: 'POST', headers: admin, data: { otherId: other } });
+  const draft = sql.prepare("INSERT INTO mail_drafts (id, source_key, kind, to_email, subject, body, state, created_at) VALUES (?, ?, 'intro-call-no-show', ?, 'We missed you today', 'Hi', ?, ?)");
+  draft.run('d-1', 'k-1', 'Erase.Me@example.ie', 'draft', iso());
+  draft.run('d-2', 'k-2', 'erase.old@example.ie', 'sent', iso());
+  draft.run('d-3', 'k-3', 'stay.here@example.ie', 'draft', iso());
+  const job = sql.prepare("INSERT INTO crm_jobs (id, kind, topic, ref_id, recipient, dedupe, not_before, created_at) VALUES (?, 'mail', ?, ?, ?, ?, ?, ?)");
+  job.run('j-1', 'form-alert', message, 'erase.me@example.ie', 'form-receipt:' + message, iso(), iso());
+  job.run('j-2', 'form-alert', message, null, 'form-alert:' + message, iso(), iso());
+  job.run('j-3', 'booking-confirmation', 'call-erase', null, 'booking-confirmation:call-erase', iso(), iso());
+  job.run('j-4', 'form-alert', 'enq-elsewhere', 'stay.here@example.ie', 'form-receipt:elsewhere', iso(), iso());
+  const mail = sql.prepare("INSERT INTO inbound_mail (id, from_address, subject, body, enquiry_id, received_at) VALUES (?, ?, 'Hello', 'Text', ?, ?)");
+  mail.run('m-1', 'Erase.Old@example.ie', null, iso());
+  mail.run('m-2', 'alias@example.ie', message, iso());
+  mail.run('m-3', 'stay.here@example.ie', null, iso());
+  await call('/api/staff/crm/people/' + target, { method: 'DELETE', headers: owner }, 204);
+  const ids = (table) => sql.prepare(`SELECT id FROM ${table} WHERE id LIKE '_-_' ORDER BY id`).all().map((item) => item.id);
+  assert.deepEqual([ids('mail_drafts'), ids('crm_jobs'), ids('inbound_mail')], [['d-3'], ['j-4'], ['m-3']]);
+});
+
+await section('C6: the person sheet data says Do not contact, for a merged email too.', async () => {
+  const sheet = (email, headers = owner) => call('/api/staff/crm/person?email=' + encodeURIComponent(email), { headers });
+  enquiry('dnc.person@example.ie', 'Dnc Person');
+  await sync();
+  const plain = await sheet('dnc.person@example.ie');
+  assert.deepEqual([plain.dnc, plain.dncReason], [false, '']);
+  const { id: old } = await call('/api/staff/crm/people', { method: 'POST', headers: admin, data: { email: 'dnc.old@example.ie' } }, 201);
+  const { id } = await person('dnc.person@example.ie');
+  await call('/api/staff/crm/people/' + id + '/merge', { method: 'POST', headers: admin, data: { otherId: old } });
+  await patch(id, { dnc: true, dncReason: 'Asked us by phone to stop' });
+  for (const email of ['dnc.person@example.ie', 'dnc.old@example.ie']) {
+    const { dnc, dncReason } = await sheet(email, bookingStaff);
+    assert.deepEqual([dnc, dncReason], [true, 'Asked us by phone to stop'], email);
+  }
+  assert.equal((await sheet('nobody.known@example.ie')).dnc, false);
+});
+
+await section('C8: a deal amount with a decimal comma is refused, thousands commas are fine.', async () => {
+  const deal = (amount, status) => call('/api/staff/crm/deals', { method: 'POST', headers: admin, data: { name: 'Amount ' + amount, companyId: globex, amount } }, status);
+  for (const amount of ['349,50', '349,5', '0,99', '12,34,56', '1,2345', ',500', '12,5x', '1.234,50', '12345678', '12,345,678', '1,,000']) {
+    assert.match((await deal(amount, 422)).error, /for example 349 or 349\.50/, amount);
+  }
+  // Above what the database holds: a clear answer, not "temporarily unavailable".
+  assert.match((await deal('1,234,567', 422)).error, /at most 1,000,000 euro/);
+  for (const [amount, cents] of [['349.50', 34950], ['€ 1,234.50', 123450], ['1,000,000', 100000000], ['1 234', 123400], ['0.99', 99], [250, 25000], ['', 0]]) {
+    const { id } = await deal(amount, 201);
+    assert.equal(sql.prepare('SELECT amount_cents AS n FROM crm_deals WHERE id = ?').get(id).n, cents, String(amount));
+  }
+});
+
+await section('C9: companies come 50 at a time.', async () => {
+  const insert = sql.prepare("INSERT INTO crm_companies (id, name, source, created_by, created_at, updated_by, updated_at) VALUES (?, ?, 'manual', 'x', ?, 'x', ?)");
+  for (let i = 0; i < 60; i++) insert.run('bulk-' + i, 'Bulk Co ' + String(i).padStart(2, '0'), iso(), iso());
+  const first = await call('/api/staff/crm/companies?q=bulk%20co', { headers: admin });
+  const second = await call('/api/staff/crm/companies?q=bulk%20co&page=1', { headers: admin });
+  assert.deepEqual([first.companies.length, first.more, second.companies.length, second.more], [50, true, 10, false]);
+});
+
+await section('C10: a merged email finds the person it was merged into.', async () => {
+  const { id: keep } = await call('/api/staff/crm/people', { method: 'POST', headers: admin, data: { email: 'win@example.ie', firstName: 'Win' } }, 201);
+  const { id: lose } = await call('/api/staff/crm/people', { method: 'POST', headers: admin, data: { email: 'lose.search@example.ie' } }, 201);
+  await call('/api/staff/crm/people/' + keep + '/merge', { method: 'POST', headers: admin, data: { otherId: lose } });
+  const found = (await people('q=LOSE.search')).people;
+  assert.deepEqual(found.map((item) => [item.id, item.email, item.mergedEmails]), [[keep, 'win@example.ie', ['lose.search@example.ie']]]);
+  assert.deepEqual((await people('q=win%40example.ie')).people[0].mergedEmails, ['lose.search@example.ie']);
+  assert.deepEqual((await people('q=niamh.lead')).people[0].mergedEmails, []);
+  await call('/api/staff/crm/people', { method: 'POST', headers: admin, data: { email: 'lose.search@example.ie' } }, 409);
+});
+
+await section('C11: spam stays out of Contacts, and "Not spam" brings the person in.', async () => {
+  fitCheck('spam.check@example.ie', 'Spam Check', { phone: '087 000 1234', optIn: 1, at: iso(-3 * 86400000) });
+  const held = sql.prepare("SELECT id FROM public_enquiries WHERE reply_email = 'spam.check@example.ie'").get().id;
+  sql.prepare("UPDATE public_enquiries SET spam_status = 'spam', spam_reasons = 'spam words' WHERE id = ?").run(held);
+  const old = enquiry('spam.message@example.ie', 'Spam Message', { spam: 'spam', at: iso(-3 * 86400000) });
+  fitCheck('spam.now@example.ie', 'Spam Now', { optIn: 1, at: iso(6) });
+  sql.prepare("UPDATE public_enquiries SET spam_status = 'spam' WHERE reply_email = 'spam.now@example.ie'").run();
+  await sync();
+  for (const email of ['spam.check@example.ie', 'spam.message@example.ie', 'spam.now@example.ie']) assert.equal(await person(email), undefined, email);
+  await spamButton(held, false);
+  await spamButton(old, false);
+  const mark = () => JSON.parse(sql.prepare("SELECT value FROM crm_settings WHERE key = 'records_sync'").get().value).since;
+  const since = mark();
+  await sync();
+  const check = await person('spam.check@example.ie');
+  assert.deepEqual([check?.name, check?.phone, check?.consent, check?.stage, check?.source], ['Spam Check', '087 000 1234', 'opt_in', 'lead', 'website']);
+  assert.equal((await person('spam.message@example.ie'))?.name, 'Spam Message');
+  assert.equal(mark(), since, 'the sync mark never moves back');
+  // Read once: what staff change afterwards stays.
+  await patch(check.id, { consent: 'none', stage: 'other' });
+  sql.prepare("UPDATE funnel_leads SET marketing_opt_in = 1 WHERE email = 'spam.check@example.ie'").run();
+  await sync();
+  assert.deepEqual([(await person('spam.check@example.ie')).consent, (await person('spam.check@example.ie')).stage], ['none', 'other']);
+  // Marking a known person's message as spam does not remove the person.
+  await spamButton(old, true);
+  await sync();
+  assert.ok(await person('spam.message@example.ie'));
+});
+
+await section('E13: a message the filter held gets its receipt after "Not spam", once and only when it is still fresh.', async () => {
+  env.GRADHARBOUR_BRIDGE_KEY = 'k'.repeat(40);
+  try {
+    const jobs = (id) => sql.prepare('SELECT recipient, dedupe FROM crm_jobs WHERE ref_id = ?').all(id).map((item) => ({ ...item }));
+    const held = (email, { reasons = 'sent within 4 seconds; 3 links', at = iso(-3600), status = 'new', source = 'google' } = {}) => {
+      const id = enquiry(email, 'Held Person', { spam: 'spam', at });
+      sql.prepare('UPDATE public_enquiries SET spam_reasons = ?, workflow_status = ?, source = ? WHERE id = ?').run(reasons, status, source, id);
+      return id;
+    };
+    const real = held('held.real@example.ie');
+    assert.deepEqual(await spamButton(real, false), { id: real, spamStatus: 'clean', spamReasons: 'Marked not spam by mate@example.com' });
+    assert.deepEqual(jobs(real), [{ recipient: 'held.real@example.ie', dedupe: 'form-receipt:' + real }], 'the receipt, no team alert');
+    await spamButton(real, false);
+    await spamButton(real, true);
+    await spamButton(real, false);
+    assert.equal(jobs(real).length, 1);
+    const none = {
+      'marked by hand: it had its receipt when it came': held('held.hand@example.ie', { reasons: 'Marked spam by mate@example.com' }),
+      'older than two days': held('held.late@example.ie', { at: iso(-50 * 3600) }),
+      'already answered': held('held.done@example.ie', { status: 'replied' }),
+      'an email to support@ has its own receipt': held('held.mail@example.ie', { source: 'email' }),
+    };
+    for (const [why, id] of Object.entries(none)) {
+      await spamButton(id, false);
+      assert.equal(jobs(id).length, 0, why);
+    }
+    assert.equal((await spamButton('missing', false, 404)).error, 'This website message was removed.');
+  } finally { delete env.GRADHARBOUR_BRIDGE_KEY; }
+});
+
+await section('C14: a phone from our own export is kept, a dropped phone is reported, and "(0)" is left out of WhatsApp links.', async () => {
+  const result = await importRowsOf([{ email: 'phone.export@example.ie', phone: "'+353 87 555 9999" }, { email: 'phone.plain@example.ie', phone: '+353 87 555 8888' },
+    { email: 'phone.two@example.ie', phone: '087 123 4567 / 01 234 5678' }, { email: 'phone.zero@example.ie', phone: '+353 (0)87 123 4567' },
+    { email: 'phone.none@example.ie' }, { email: 'phone.word@example.ie', phone: 'n/a' }]);
+  assert.deepEqual([result.added, result.skipped, result.problems], [6, 0, []], 'nobody is left out because of a phone');
+  assert.equal(result.phonesDropped, 2);
+  assert.deepEqual(result.phoneProblems.map((item) => item.row), [3, 6]);
+  for (const item of result.phoneProblems) assert.match(item.reason, /^Phone not saved/);
+  const phone = async (email) => (await record((await person(email)).id)).person;
+  assert.equal((await phone('phone.export@example.ie')).phone, '+353 87 555 9999');
+  assert.equal((await phone('phone.two@example.ie')).phone, null);
+  assert.equal((await phone('phone.zero@example.ie')).whatsapp, 'https://wa.me/353871234567');
+  // A local number in brackets keeps its digits.
+  sql.prepare("UPDATE crm_people SET phone = '(087) 123 4567' WHERE email = 'phone.zero@example.ie'").run();
+  assert.equal((await phone('phone.zero@example.ie')).whatsapp, 'https://wa.me/353871234567');
+});
+
+// ---------- The screens, run with no browser (scripts/page-probe.mjs): real modules, real requests to this worker ----------
+const { openPage } = await import('../scripts/page-probe.mjs');
+const site = (path, init) => worker.fetch(new Request(origin + path, { method: init.method, body: init.body, headers: { origin, ...owner, ...init.headers,
+  'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) } }), env);
+const contactsPage = () => openPage({ views: { contacts: 'contacts-root' }, modules: ['staff-contacts.js'], fetch: site });
+const names = (page) => page.document.querySelectorAll('button.ct-open').map((item) => item.textContent);
+
+await section('C9 on screen: "Show more" adds the next companies and a new search starts again.', async () => {
+  const page = await contactsPage();
+  page.start();
+  page.show('contacts');
+  (await page.until(() => page.button('Companies'))).click();
+  await page.until(() => names(page).includes('Bulk Co 00'), 'the companies');
+  assert.equal(names(page).length, 50);
+  const total = Number(page.document.querySelector('.ct-company-view .ct-seg-count').textContent);
+  const more = page.button('Show more');
+  assert.equal(more.hidden, false);
+  more.click();
+  await page.until(() => names(page).length > 50, 'more companies');
+  assert.equal(names(page).length, total);
+  assert.equal(new Set(names(page)).size, total, 'no company twice');
+  assert.equal(page.button('Show more').hidden, true);
+  page.field('Search').write('Bulk Co 5');
+  await page.until(() => names(page).length === 10, 'the search');
+  assert.ok(page.requests.at(-1).includes('page=0'));
+});
+
+await section('C10 on screen: the deal form and "Open in Contacts" accept a merged email.', async () => {
+  const page = await contactsPage();
+  page.start();
+  page.show('contacts');
+  (await page.until(() => page.button('Deals'))).click();
+  (await page.until(() => page.button('New deal'))).click();
+  (await page.until(() => page.field('Deal'))).value = 'Merged deal';
+  page.field('Person (email)').value = 'lose.search@example.ie';
+  page.button('Open deal').closest('form').submit();
+  await page.until(() => sql.prepare("SELECT 1 FROM crm_deals WHERE name = 'Merged deal'").get(), 'the deal');
+  assert.equal(sql.prepare("SELECT p.email FROM crm_deals d JOIN crm_people p ON p.id = d.person_id WHERE d.name = 'Merged deal'").get().email, 'win@example.ie');
+  // Another part of an address is not enough: 'search@example.ie' must not link 'lose.search@example.ie'.
+  (await page.until(() => page.button('New deal'))).click();
+  (await page.until(() => page.field('Deal') && page.field('Deal').value === '' && page.field('Deal'))).value = 'Wrong person';
+  page.field('Person (email)').value = 'search@example.ie';
+  page.button('Open deal').closest('form').submit();
+  await page.until(() => page.document.body.textContent.includes('Add search@example.ie to Contacts first'), 'the refusal');
+  page.document.dispatchEvent(new CustomEvent('gh:open-contact', { detail: { email: 'lose.search@example.ie' } }));
+  await page.until(() => page.document.getElementById('d-sheet-title')?.textContent === 'Win', 'the person sheet');
+  page.document.dispatchEvent(new CustomEvent('gh:open-contact', { detail: { email: 'not.there@example.ie' } }));
+  await page.until(() => page.document.getElementById('contacts-root').textContent.includes('not.there@example.ie is not in Contacts'), 'the message');
+});
+
+await section('C3 and C14 on screen: the import box says the limit, reads an Excel CSV with accents, and lists dropped phones.', async () => {
+  const page = await contactsPage();
+  page.start();
+  page.show('contacts');
+  (await page.until(() => page.button('Imports'))).click();
+  const box = await page.until(() => page.document.querySelector('.ct-imports'));
+  assert.match(box.textContent, /at most 5,000 people/i);
+  const file = page.field('CSV file');
+  const give = (bytes) => { file.files = [new File([bytes], 'list.csv')]; file.dispatchEvent(new Event('change')); };
+  give(['Email\n', ...Array.from({ length: 5001 }, (_, i) => `row${i}@example.ie\n`)].join(''));
+  await page.until(() => /at most 5,000/.test(box.querySelector('.portal-feedback').textContent), 'the limit message');
+  // "Seán" as Excel's plain CSV saves it (Windows-1252), then as UTF-8 with a byte-order mark.
+  give(Uint8Array.from('Email,Name,Phone\nexcel.sean@example.ie,Se\u00e1n \u00d3 Br\u00f3in,087 123 4567 / 01 234 5678\n', (letter) => letter.charCodeAt(0)));
+  await page.until(() => box.textContent.includes('Se\u00e1n \u00d3 Br\u00f3in'), 'the accents');
+  page.field('Where the list came from').value = 'Excel';
+  page.button('Import').closest('form').submit();
+  await page.until(() => box.textContent.includes('Done.'), 'the import');
+  assert.match(box.textContent, /1 phone number was not saved/);
+  assert.match(box.textContent, /Row 2: Phone not saved/);
+  assert.equal((await person('excel.sean@example.ie')).name, 'Se\u00e1n \u00d3 Br\u00f3in');
+  give('\ufeffEmail,Name\nutf.sean@example.ie,Se\u00e1n Utf\n');
+  await page.until(() => box.textContent.includes('Se\u00e1n Utf'), 'the UTF-8 file');
+});
+
+const crmPage = (session) => openPage({ modules: ['staff-crm.js'], fetch: site, session, views: { contacts: 'contacts-root', messages: [['staff-enquiries', 'ul'], ['more-enquiries', 'button'],
+  'enquiry-feedback', 'enquiry-counts', ['refresh-enquiries', 'button'], ['enquiry-filters', 'form'], ['enquiry-status', 'select'], ['enquiry-form', 'select'], ['enquiry-spam', 'select'],
+  ['enquiry-search', 'input'], 'enquiry-dates', 'enquiries'] } });
+await section('C6 on screen: the person sheet warns and offers no email, WhatsApp or template for a do-not-contact person.', async () => {
+  const sheet = async (email, can = []) => {
+    const page = await crmPage({ role: 'owner', email: 'owner@example.com', can });
+    const opened = [];
+    page.document.addEventListener('gh:open-contact', (event) => opened.push([event.detail.email, page.document.getElementById('contacts').classList.contains('is-active')]));
+    page.start();
+    // The sheet itself needs only 'ops' for its Contacts button; the boards of the other tabs stay out of this page.
+    page.kit.openPerson(email);
+    await page.until(() => page.button('Copy email'), 'the person sheet');
+    return { page, opened, text: page.document.querySelector('.d-sheet-body').textContent, body: page.document.querySelector('.d-sheet-body') };
+  };
+  fitCheck('sheet.ok@example.ie', 'Sheet Ok', { phone: '087 222 3333', at: iso(7) });
+  fitCheck('sheet.stop@example.ie', 'Sheet Stop', { phone: '087 222 4444', at: iso(7) });
+  await sync();
+  await patch((await person('sheet.stop@example.ie')).id, { dnc: true, dncReason: 'Asked us by phone to stop' });
+  const fine = await sheet('sheet.ok@example.ie');
+  assert.ok(fine.page.link('Email in Gmail') && fine.page.link('WhatsApp') && fine.text.includes('Write from a template'));
+  assert.equal(fine.page.button('Open in Contacts'), null, 'booking staff cannot open Contacts');
+  assert.ok(!fine.text.includes('Do not contact'));
+  const stop = await sheet('sheet.stop@example.ie');
+  assert.ok(stop.text.startsWith('Do not contact Asked us by phone to stop'), stop.text.slice(0, 80));
+  assert.equal(stop.page.link('Email in Gmail'), null);
+  assert.equal(stop.page.link('WhatsApp'), null);
+  assert.ok(!stop.text.includes('Write from a template'));
+  assert.ok(stop.page.button('Copy email') && stop.page.button('Show their messages'));
+});
+await section('C6 on screen: "Open in Contacts" shows the tab and opens the record.', async () => {
+  const page = await openPage({ modules: ['staff-contacts.js', 'staff-crm.js'], fetch: site, session: { role: 'admin', email: 'mate@example.com', can: ['ops'] },
+    views: { contacts: 'contacts-root', growth: ['lead-board', ['more-leads', 'button'], 'lead-feedback', ['refresh-leads', 'button'], 'lead-summary', 'lead-dates', 'channel-dates',
+      'channel-feedback', ['channel-rows', 'tbody'], ['refresh-channels', 'button'], ['utm-form', 'form'], 'utm-feedback', ['utm-link', 'input'], 'utm-pages'] } });
+  page.document.getElementById('utm-form').elements = { channel: { value: 'linkedin' }, campaign: { value: '' }, page: { value: '/' } };
+  page.start();
+  page.show('growth');
+  await page.settle();
+  page.kit.openPerson('sheet.stop@example.ie');
+  (await page.until(() => page.button('Open in Contacts'), 'the button')).click();
+  assert.ok(page.document.getElementById('contacts').classList.contains('is-active'), 'the Contacts tab');
+  await page.until(() => page.document.querySelector('.d-sheet-body')?.textContent.includes('Duplicates and merging'), 'the record in Contacts');
+  assert.equal(page.document.getElementById('d-sheet-title').textContent, 'Sheet Stop');
+});
+assert.deepEqual(failed, [], failed.length + ' sections failed');

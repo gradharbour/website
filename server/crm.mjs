@@ -603,20 +603,33 @@ async function crmMarkSpam(request, env, user, id) {
   if (typeof spam !== 'boolean') fail(422, 'Choose spam or not spam.');
   const db = env.DB;
   const status = spam ? 'spam' : 'clean';
+  const at = now();
+  const before = await stmt(db, `SELECT spam_status AS spamStatus, spam_reasons AS reasons, workflow_status AS workflow, source, reply_email AS email,
+    created_at AS createdAt FROM public_enquiries WHERE id = ?`, id).first();
+  // The filter held this message back, so the person never got the "we have your message" email. They get it now, unless
+  // someone answered already, staff had marked it by hand (its receipt went out when it came), it is over two days old, or it
+  // came as an email to support (support-drafts.mjs answers those). One per message: the queue is keyed on its id.
+  const held = !spam && before?.spamStatus === 'spam' && before.workflow === 'new' && before.source !== 'email'
+    && !String(before.reasons || '').startsWith('Marked spam by') && Date.parse(at) - Date.parse(before.createdAt) < 2 * 86400000;
+  const receipt = held ? await formReceipt(env, id, before.email, at, 'clean') : null;
   const [, , current] = await batch(db, [
     stmt(db, 'UPDATE public_enquiries SET spam_status = ?, spam_reasons = ? WHERE id = ? AND spam_status <> ?',
       status, (spam ? 'Marked spam by ' : 'Marked not spam by ') + user.email, id, status),
-    auditStaff(db, user, spam ? 'Marked website message as spam' : 'Marked website message as not spam', id, now(), true),
+    auditStaff(db, user, spam ? 'Marked website message as spam' : 'Marked website message as not spam', id, at, true),
     stmt(db, 'SELECT spam_status AS spamStatus, spam_reasons AS spamReasons FROM public_enquiries WHERE id = ?', id),
+    ...(receipt ? [receipt] : []),
   ]);
   const saved = current.results?.[0];
   if (!saved) fail(404, 'This website message was removed.');
   return json({ id, ...saved });
 }
 
-// A phone number as a WhatsApp chat link. Irish numbers may be written 08x xxx xxxx; others need their country code.
+// A phone number as a WhatsApp chat link. Irish numbers may be written 08x xxx xxxx; others need their country code. The
+// "(0)" in +353 (0)87 is only for calls inside the country, so it goes when the country code is there.
 function crmWhatsApp(phone) {
-  let number = String(phone || '').replace(/[\s().-]/g, '');
+  let number = String(phone || '').trim();
+  if (/^(\+|00)/.test(number)) number = number.replace(/\(\s*0\s*\)/, '');
+  number = number.replace(/[\s().-]/g, '');
   if (number.startsWith('00')) number = '+' + number.slice(2);
   if (/^0\d{8,9}$/.test(number)) number = '+353' + number.slice(1);
   return /^\+[1-9]\d{7,14}$/.test(number) ? 'https://wa.me/' + number.slice(1) : null;
@@ -638,21 +651,26 @@ async function crmPerson(env, user, query) {
   return json(await crmPersonData(env, user, email));
 }
 
-// The same for the Contacts timeline (crm-records.mjs), which merges it with notes, deals and paid services.
+// The same for the Contacts timeline (crm-records.mjs), which merges it with notes, deals and paid services. dnc says staff
+// marked this person "Do not contact" in Contacts (a merged email reads the person it was merged into): the sheet then offers
+// no email, WhatsApp or template (QA 23 Dec 2026).
 async function crmPersonData(env, user, email) {
   const db = env.DB;
   const can = roleCan(await operationsRole(env, user));
-  const [messages, calls, leads, tasks] = await Promise.all([
-    all(stmt(db, `SELECT e.id, e.created_at AS at, e.workflow_status AS status, e.spam_status AS spamStatus, e.customer_name AS name,
+  const { one, list } = readTogether(db);
+  const [messages, calls, leads, tasks, contact] = await Promise.all([
+    list(`SELECT e.id, e.created_at AS at, e.workflow_status AS status, e.spam_status AS spamStatus, e.customer_name AS name,
       e.source, e.replied_by AS repliedBy, e.gmail_thread AS gmailThread, ${CRM_FORM_KIND} AS form
-      FROM public_enquiries e WHERE e.reply_email = ? ORDER BY e.created_at DESC LIMIT 100`, email)),
-    all(stmt(db, `SELECT id, kind, name, starts_at AS startsAt, duration_min AS minutes, status, phone, meet_url AS meetUrl, created_at AS at,
-      enquiry_id AS enquiryId FROM intro_calls WHERE email = ? ORDER BY starts_at DESC LIMIT 50`, email)),
-    can.includes('ops') ? all(stmt(db, `SELECT id, source, name, score, cv_score AS cvScore, status, target_role AS targetRole, phone, created_at AS at,
-      enquiry_id AS enquiryId FROM funnel_leads WHERE email = ? ORDER BY created_at DESC LIMIT 50`, email)) : [],
-    can.includes('tasks') ? all(stmt(db, `SELECT id, title, status, priority, due_on AS dueOn, assignee_email AS assignee, created_at AS at
+      FROM public_enquiries e WHERE e.reply_email = ? ORDER BY e.created_at DESC LIMIT 100`, email),
+    list(`SELECT id, kind, name, starts_at AS startsAt, duration_min AS minutes, status, phone, meet_url AS meetUrl, created_at AS at,
+      enquiry_id AS enquiryId FROM intro_calls WHERE email = ? ORDER BY starts_at DESC LIMIT 50`, email),
+    can.includes('ops') ? list(`SELECT id, source, name, score, cv_score AS cvScore, status, target_role AS targetRole, phone, created_at AS at,
+      enquiry_id AS enquiryId FROM funnel_leads WHERE email = ? ORDER BY created_at DESC LIMIT 50`, email) : [],
+    can.includes('tasks') ? list(`SELECT id, title, status, priority, due_on AS dueOn, assignee_email AS assignee, created_at AS at
       FROM staff_tasks WHERE contact_email = ? AND (? = 1 OR assignee_email = ?) ORDER BY created_at DESC LIMIT 50`,
-    email, can.includes('tasks-all') ? 1 : 0, user.email)) : [],
+    email, can.includes('tasks-all') ? 1 : 0, user.email) : [],
+    one(`SELECT t.do_not_contact AS dnc, t.dnc_reason AS reason FROM crm_people p JOIN crm_people t ON t.id = COALESCE(p.merged_into, p.id)
+      WHERE p.email = ?`, email),
   ]);
   // Where a form came from and who replied ("Direct or unknown" says nothing, so it is left out).
   const formDetail = (row) => [row.source && row.source !== 'direct' && 'From ' + crmChannelLabel(row.source), row.repliedBy && 'Replied by ' + row.repliedBy];
@@ -681,7 +699,8 @@ async function crmPersonData(env, user, email) {
       detail: [row.assignee && 'For ' + row.assignee, row.dueOn && 'due ' + formDate(row.dueOn)].filter(Boolean).join(', ') })),
   ].sort((a, b) => String(b.at).localeCompare(String(a.at)));
   const phone = [...calls, ...leads].find((row) => row.phone)?.phone || null;
-  return { email, name: [...messages, ...calls, ...leads].find((row) => row.name)?.name || null, phone, whatsapp: crmWhatsApp(phone), items };
+  return { email, name: [...messages, ...calls, ...leads].find((row) => row.name)?.name || null, phone, whatsapp: crmWhatsApp(phone),
+    dnc: contact?.dnc === 1, dncReason: contact?.dnc === 1 ? contact.reason : '', items };
 }
 
 // Leads by channel for Growth: website forms (not spam) in the chosen dates.
