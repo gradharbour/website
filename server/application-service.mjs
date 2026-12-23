@@ -142,7 +142,8 @@ async function serviceDraft(request,env,user) {
     // The link typed here is the customer's link everywhere, as when the team fills the form in (customer-setup.mjs; QA 23 Dec 2026, B13).
     ...linkedinFromForm(db,user,user.id,'customer',profile,savedLinkedin,'onboarding_drafts',at)]);
   if (!saved.results.length) fail(409,'This draft changed in another tab. Reload and try again.');
-  return json({updatedAt:at});
+  // linkedin: the link the form has now. It is not the one sent when a newer one was saved while the form was open (linkedinInForm).
+  return json({updatedAt:at,linkedin:profile.linkedin});
 }
 
 async function serviceLinkedInCopy(env,user) {
@@ -232,7 +233,7 @@ async function serviceAccount(request, env, user) {
   if (!_updated.results?.length) fail(409, 'Reload the page and try again.');
   if (!off) await accessSendNow(env, new URL(request.url).origin, modeNotice);
   if (confirming) await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=? AND updated_at<=?',user.id,at)); // a resume sends no form, so the saved progress stays
-  return json({ mode: data.mode, revision: _updated.results[0].revision });
+  return json({ mode: data.mode, revision: _updated.results[0].revision, ...(confirming ? { linkedin: profile.linkedin } : {}) });
 }
 
 function serviceReason(job, p) {

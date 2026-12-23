@@ -31,8 +31,17 @@ function syncLinkedin(saved,answers,fill) {
   else if (link!==savedLinkedin && saved && box.value===shownLinkedin) box.value=shownLinkedin=link; // changed elsewhere and not touched here: it follows
   savedLinkedin=link;
 }
-// The LinkedIn card on this page shows the link too (customer-linkedin.js): it loads again when a save changed it.
-function linkedinSaved(link) {
+// The LinkedIn card on this page shows the link too (customer-linkedin.js). A link saved there comes with its event: a customer without a
+// saved form has it nowhere else, and the empty form went on asking for it (QA 23 Dec 2026). A link that is being typed here stays.
+function linkedinFromCard(link) {
+  const box=form.elements.linkedin;
+  if (link!=null && box.value===shownLinkedin) box.value=shownLinkedin=link;
+}
+// The form was saved. link: the one the site has now, a newer one when somebody saved it elsewhere while this form was open. The card
+// loads again when it changed.
+function linkedinSaved(sent,link=sent) {
+  const box=form.elements.linkedin;
+  if (box.value===sent) box.value=link;
   const changed=link!==shownLinkedin;
   shownLinkedin=link;
   if (changed) document.dispatchEvent(new CustomEvent('gh:changed'));
@@ -276,9 +285,9 @@ byId('application-draft-save').addEventListener('click',async event=>{
   button.disabled=true;
   try {
     const data=Object.fromEntries(new FormData(form));
-    const {updatedAt}=await api('/api/application-service/draft',{method:'PUT',data:{...data,linkedinWas:shownLinkedin,languages:readLanguages(),previous:draftAt,availabilityReplies:form.elements.availabilityReplies.checked}});
+    const {updatedAt,linkedin}=await api('/api/application-service/draft',{method:'PUT',data:{...data,linkedinWas:shownLinkedin,languages:readLanguages(),previous:draftAt,availabilityReplies:form.elements.availabilityReplies.checked}});
     draftAt=updatedAt;
-    linkedinSaved(data.linkedin);
+    linkedinSaved(data.linkedin,linkedin);
     byId('application-draft-discard').hidden=false;
     tell(feedback,'Progress saved. Your application permission has not changed.');
   } catch(error) {tell(feedback,error.message,true);} finally {button.disabled=false;}
@@ -305,10 +314,10 @@ form.addEventListener('submit', event => {
   run(form,feedback,async () => {
     const { cv } = await api('/api/cv');
     const data = Object.fromEntries(new FormData(form));
-    await api('/api/application-service',{method:'PUT',data:{...data,linkedinWas:shownLinkedin,languages:readLanguages(),revision,cvId:cv?.id,mode:'active',
+    const {linkedin}=await api('/api/application-service',{method:'PUT',data:{...data,linkedinWas:shownLinkedin,languages:readLanguages(),revision,cvId:cv?.id,mode:'active',
       consent:'gradharbour-delegated-v1',confirmed:form.elements.confirmed.checked,
       tailor:form.elements.tailor.checked,apply:form.elements.apply.checked,availabilityReplies:form.elements.availabilityReplies.checked}});
-    linkedinSaved(data.linkedin);
+    linkedinSaved(data.linkedin,linkedin);
     form.elements.confirmed.checked = form.elements.tailor.checked = form.elements.apply.checked = false;
     await Promise.all([loadService(),loadChecklist()]);
     tell(feedback,'Your confirmed profile and permission have been saved. Follow the next step shown above.');
@@ -425,6 +434,7 @@ if (mailboxResult) tell(feedback,mailboxResult==='connected'?'Your dedicated Gma
 window.addEventListener('hashchange',()=>{ if (['#profile','#applications','#overview'].includes(location.hash)) refresh(false); });
 // A CV upload, a profile save or permission dates saved elsewhere change the next step and the checklist: reload them (QA, 17 Dec 2026).
 document.addEventListener('gh:changed',()=>refresh(false));
+document.addEventListener('gh:changed',event=>linkedinFromCard(event.detail?.linkedin));
 // The latest permission end date the server accepts (5 years from today), as the date box's limit.
 api('/api/progress').then(({permission})=>{ if (permission?.max) form.elements.visaExpiry.max=permission.max; }).catch(()=>{});
 

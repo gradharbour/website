@@ -44,7 +44,7 @@ form?.addEventListener('submit', async (event) => {
   try {
     const { linkedin } = await api('/api/linkedin', { method: 'PUT', data: { url: form.elements.url.value.trim() } });
     show(linkedin);
-    document.dispatchEvent(new CustomEvent('gh:changed')); // the application form shows the link too
+    document.dispatchEvent(new CustomEvent('gh:changed', { detail: { linkedin: linkedin.url || '' } })); // the application form shows the link too
     tell(feedback, linkedin.url ? 'LinkedIn link saved. The team can see it now.' : 'LinkedIn link removed.');
   } catch (error) {
     tell(feedback, error.message, true);

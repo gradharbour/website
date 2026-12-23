@@ -323,7 +323,7 @@ assert.equal(take().length, 0);
   assert.equal((await call(`/api/staff/candidates/lena/linkedin`, { headers: owner })).linkedin.url, one, 'the team sees it too');
   // The LinkedIn card saved a newer link while the form was open: the form was filled with the old one and did not change it.
   await card(two);
-  await save({ linkedin: one, linkedinWas: one, skills: 'SQL, Power BI' });
+  assert.equal((await save({ linkedin: one, linkedinWas: one, skills: 'SQL, Power BI' })).linkedin, two, 'the answer says which link the site has now, so the open page can show it');
   assert.deepEqual([(await link()).url, (await draftNow()).profile.linkedin, (await draftNow()).profile.skills], [two, two, 'SQL, Power BI']);
   await save({ linkedin: three, linkedinWas: one });
   assert.deepEqual([(await link()).url, (await draftNow()).profile.linkedin], [three, three], 'a link changed in the form wins');
@@ -337,7 +337,7 @@ assert.equal(take().length, 0);
   await confirm({ linkedin: four, linkedinWas: three });
   assert.deepEqual([(await link()).url, (await mine()).profile.linkedin], [four, four]);
   await card(five);
-  await confirm({ linkedin: four, linkedinWas: four });
+  assert.equal((await confirm({ linkedin: four, linkedinWas: four })).linkedin, five);
   assert.deepEqual([(await link()).url, (await mine()).profile.linkedin], [five, five], 'an open form does not put the old link back');
   // Pause and resume send no form, so they never touch the link.
   const saves = () => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE candidate_id = 'lena' AND action LIKE 'LinkedIn link%'").get().n;
@@ -394,11 +394,13 @@ assert.equal(take().length, 0);
   // The page says which link its form showed, and an untouched box follows a link saved elsewhere.
   const page = (await readFile(new URL('../dist/application-service.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
   assert.equal(page.match(/linkedinWas:shownLinkedin/g)?.length, 2, 'Save progress and Confirm both send it');
-  const sync = page.match(/^let shownLinkedin[\s\S]*?^function syncLinkedin[\s\S]*?^}$/m)?.[0];
-  assert(sync, 'syncLinkedin in dist/application-service.js');
+  const sync = page.match(/^let shownLinkedin[\s\S]*?^function linkedinSaved[\s\S]*?^}$/m)?.[0];
+  assert(sync, 'syncLinkedin and linkedinSaved in dist/application-service.js');
   const opened = (value) => {
     const box = { value };
-    return { box, ...runInNewContext(sync + '\n;({ syncLinkedin, shown: () => shownLinkedin, saved: (link) => { shownLinkedin = link; } })', { form: { elements: { linkedin: box } } }) };
+    const told = [];
+    return { box, told, ...runInNewContext(sync + '\n;({ syncLinkedin, linkedinSaved, linkedinFromCard, shown: () => shownLinkedin })',
+      { form: { elements: { linkedin: box } }, CustomEvent: class { constructor(name) { told.push(name); } }, document: { dispatchEvent() {} } }) };
   };
   const ui = opened(one);
   ui.syncLinkedin({ linkedin: one }, null, true);
@@ -422,11 +424,38 @@ assert.equal(take().length, 0);
   const late = opened(one);
   late.syncLinkedin({ linkedin: one }, null, true);
   late.box.value = two;
-  late.saved(two);
+  late.linkedinSaved(two, two);
   late.syncLinkedin({ linkedin: one }, null, false);
   assert.deepEqual([late.box.value, late.shown()], [two, two]);
   late.syncLinkedin({ linkedin: two }, null, false);
   assert.deepEqual([late.box.value, late.shown()], [two, two]);
+
+  // Somebody saved a newer link while this form was open, and the save here kept it. The page said "Progress saved" and went on showing the
+  // old link in the form and in the card (QA 23 Dec 2026). It shows the one the site has now, and the card is told.
+  const open = opened('');
+  open.syncLinkedin({ linkedin: one }, null, true);
+  open.box.value = one;
+  open.linkedinSaved(one, two);
+  assert.deepEqual([open.box.value, open.shown(), open.told], [two, two, ['gh:changed']]);
+  open.linkedinSaved(two, two);
+  assert.deepEqual([open.box.value, open.told.length], [two, 1], 'nothing changed, so nobody is told');
+  open.box.value = three; // typed while the save was on its way
+  open.linkedinSaved(two, four);
+  assert.deepEqual([open.box.value, open.shown()], [three, four], 'what the customer types stays');
+  // A customer with no saved form has the link in the card only: a link saved there did not reach the empty form until the next visit.
+  const blank = opened('');
+  blank.syncLinkedin(undefined, { linkedin: '' }, true);
+  blank.linkedinFromCard(one);
+  blank.syncLinkedin(undefined, null, false);
+  assert.deepEqual([blank.box.value, blank.shown()], [one, one]);
+  blank.linkedinFromCard(undefined); // some other part of the page changed something
+  assert.deepEqual([blank.box.value, blank.shown()], [one, one]);
+  blank.box.value = three;
+  blank.linkedinFromCard(two);
+  assert.deepEqual([blank.box.value, blank.shown()], [three, one], 'a link that is being typed stays');
+  blank.box.value = one;
+  blank.linkedinFromCard('');
+  assert.deepEqual([blank.box.value, blank.shown()], ['', ''], 'a link removed in the card is gone here too');
 
   // A first load that failed left the form empty, and the next one took only the date of the saved progress: "Save progress" then saved
   // the empty form over it (QA 23 Dec 2026). The first load that works fills the form, a later one does not touch it. An answer that
@@ -460,13 +489,13 @@ assert.equal(take().length, 0);
   const cardJs = (await readFile(new URL('../dist/customer-linkedin.js', import.meta.url), 'utf8')).replace(/^import .*$/m, '');
   const cardBox = { value: '' };
   const heard = {};
-  let told = 0;
+  const told = [];
   let submit;
   let answer = { url: one, updatedAt: at, by: 'you' };
   const cardForm = { elements: { url: cardBox }, addEventListener: (_, run) => { submit = run; }, querySelector: () => ({}) };
   const line = () => ({ replaceChildren() {}, append() {} });
-  runInNewContext(cardJs, { byId: (id) => (id === 'linkedin-form' ? cardForm : line()), node: line, tell() {}, CustomEvent: class {}, api: async (_, options) => ({ linkedin: options ? { ...answer, url: options.data.url } : answer }),
-    document: { addEventListener: (name, run) => { heard[name] = run; }, dispatchEvent() { told += 1; } } });
+  runInNewContext(cardJs, { byId: (id) => (id === 'linkedin-form' ? cardForm : line()), node: line, tell() {}, CustomEvent: class { constructor(name, { detail }) { told.push([name, detail.linkedin]); } }, api: async (_, options) => ({ linkedin: options ? { ...answer, url: options.data.url } : answer }),
+    document: { addEventListener: (name, run) => { heard[name] = run; }, dispatchEvent() {} } });
   const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
   await settled();
   assert.equal(cardBox.value, one);
@@ -479,8 +508,9 @@ assert.equal(take().length, 0);
   await settled();
   assert.equal(cardBox.value, three, 'a link being typed in the card stays');
   await submit({ preventDefault() {} });
-  assert.equal(told, 1, 'the card tells the form about the link it saved');
-  assert.equal(page.match(/linkedinSaved\(data\.linkedin\)/g)?.length, 2, 'Save progress and Confirm both tell the card');
+  assert.deepEqual(told, [['gh:changed', three]], 'the card tells the form about the link it saved');
+  assert.match(page, /^document\.addEventListener\('gh:changed',event=>linkedinFromCard\(event\.detail\?\.linkedin\)\);$/m);
+  assert.equal(page.match(/linkedinSaved\(data\.linkedin,linkedin\)/g)?.length, 2, 'Save progress and Confirm both tell the card');
 }
 
 console.log('Customer set-up checks passed.');
