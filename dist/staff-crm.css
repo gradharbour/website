@@ -6,6 +6,13 @@
 /* Lists and boards take the whole row of their view. Settings panels sit in the view's own grid. */
 body.staff-page :is(#enquiries, #leads, #task-work, #projects) { grid-column: 1 / -1; }
 body.staff-page #settings-root { display: contents; }
+/* Small print and quiet buttons are made for a white card. On the grey page, a blue row or a green field the grey of the words is a step darker.
+   On a grey field a quiet button is white, as the cards there are; in dark it is as dark as the card around the field. The words were under
+   4.5 to 1 (QA 23 Dec 2026). */
+body.staff-page :is(.crm-switch, .crm-chats .wa-chat[aria-current="true"], .wa-msg[data-dir="out"], .ct-result, .crm-cal-entry:is([data-kind="booking"], [data-kind="interview"])) { --d-ink-2: color-mix(in srgb, var(--ink) 20%, var(--muted)); }
+body.staff-page :is(.hc-people .portal-actions, .ct-table tbody tr:hover .ct-undo),
+:root:not([data-theme="dark"]) body.staff-page :is(.crm-cards > .crm-all, .harbour-inbox-thread),
+:root[data-theme="dark"] body.staff-page .ct-bulk .portal-actions { --g-fill: var(--g-card); --g-accent-tint: color-mix(in srgb, var(--g-accent) 14%, var(--g-card)); }
 
 /* ---------- Messages: a switch above four lists, one on screen (staff-inbox.js) ---------- */
 body.staff-page #messages.is-active { grid-template-columns: minmax(0, 1fr); }
@@ -14,7 +21,7 @@ body.staff-page .crm-switch { justify-self: start; max-width: 100%; }
 body.staff-page .crm-switch button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
 body.staff-page .crm-switch .crm-short { display: none; }
 /* How many wait there: the blue of the numbers in the menu. */
-body.staff-page .crm-switch .crm-col-count { min-width: 20px; margin: 0; padding: 0 6px; background: var(--action); color: var(--action-ink); font-weight: 600; }
+body.staff-page .crm-switch .crm-col-count { min-width: 20px; margin: 0; padding: 0 6px; background: var(--g-accent); color: var(--g-on-accent); font-weight: 600; }
 body.staff-page .crm-switch .crm-col-count[hidden] { display: none; }
 
 /* ---------- Filters ---------- */
@@ -39,7 +46,7 @@ body.staff-page .crm-toolbar > .crm-filters { display: none; }
 body.staff-page .crm-toolbar.is-always > .crm-filters { display: inline-flex; align-items: center; gap: 6px; }
 /* .crm-stay stays in sight on every screen, .crm-wide where there is room for it. */
 body.staff-page .crm-toolbar.is-always.is-folded > :not(.crm-grow, .crm-filters, .crm-stay, .crm-wide) { display: none; }
-body.staff-page .crm-filters .crm-col-count { margin: 0; background: var(--action); color: var(--action-ink); }
+body.staff-page .crm-filters .crm-col-count { margin: 0; background: var(--g-accent); color: var(--g-on-accent); }
 body.staff-page .crm-filters .crm-col-count[hidden] { display: none; }
 body.staff-page .crm-dates { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: end; gap: 4px 0; }
 body.staff-page .crm-dates > :is(label, select) { grid-column: 1; }
@@ -51,7 +58,7 @@ body.staff-page .crm-custom > label { display: grid; gap: 4px; }
 body.staff-page .crm-counts { margin: 0 0 8px; color: var(--d-ink-2); font-size: 14px; }
 body.staff-page .crm-counts:empty { display: none; }
 body.staff-page .crm-link {
-  min-height: 24px; padding: 0; border: 0; background: none; color: var(--action); font: inherit;
+  min-height: 24px; padding: 0; border: 0; background: none; color: var(--g-accent-text); font: inherit;
   text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
 }
 body.staff-page :is(.crm-link, .crm-x, .crm-seg button, .crm-card, .crm-project):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -245,6 +252,9 @@ body.staff-page .crm-timeline > .crm-all::before { display: none; }
 
 /* ---------- The person sheet ---------- */
 body.staff-page .crm-person { display: grid; gap: 10px; }
+/* One long word in a name made the sheet wider than it is, and every box below it was cut off (QA 23 Dec 2026). */
+body.staff-page :is(.d-sheet-body, .crm-person) { grid-template-columns: minmax(0, 1fr); }
+body.staff-page .ct-sheet .button { max-width: 100%; overflow-wrap: anywhere; }
 body.staff-page .crm-person > h3 { margin: 6px 0 0; }
 body.staff-page .crm-quick { flex-wrap: wrap; }
 body.staff-page .crm-templates .portal-form { display: grid; gap: 8px; }
@@ -315,7 +325,7 @@ body.staff-page :is(.crm-cal-day.is-empty, .crm-cal-blank) { display: none; }
 body.staff-page .customer-content .crm-cal-day > h3 { margin: 0; font-size: 13px; text-align: center; }
 body.staff-page .crm-cal-weekday { display: block; color: var(--d-ink-2); font-size: 12px; font-weight: 600; }
 body.staff-page .crm-cal-number { display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 4px; border-radius: 999px; color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
-body.staff-page .crm-cal-day.is-today .crm-cal-number { background: var(--action); color: var(--action-ink); }
+body.staff-page .crm-cal-day.is-today .crm-cal-number { background: var(--g-accent); color: var(--g-on-accent); }
 body.staff-page .crm-cal[data-span="day"] > .crm-cal-day { grid-template-columns: minmax(0, 1fr); padding: 0; border: 0; }
 body.staff-page .customer-content .crm-cal[data-span="day"] > .crm-cal-day > h3 { display: none; }
 body.staff-page .crm-cal-entries { display: grid; align-content: start; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
@@ -362,7 +372,7 @@ body.staff-page .crm-fieldset.crm-inline > legend { float: left; width: 100%; }
 body.staff-page .crm-check { display: flex; align-items: center; gap: 10px; min-height: 36px; margin: 0; font-weight: 500; }
 body.staff-page .crm-check input[type="checkbox"] { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--action); }
 body.staff-page .crm-checklist { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-body.staff-page .crm-checklist > li { display: flex; align-items: center; gap: 4px; }
+body.staff-page .crm-checklist > li { display: flex; align-items: center; gap: 4px; overflow-wrap: anywhere; }
 body.staff-page .crm-checklist > li.is-done .crm-check span { color: var(--d-ink-2); text-decoration: line-through; }
 body.staff-page .crm-inline { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 body.staff-page .crm-inline > :is(input, label):first-child { flex: 1 1 200px; }
@@ -380,7 +390,7 @@ body.staff-page :is(.crm-setting, .crm-task-form) .fields-2 { align-items: start
 body.staff-page .crm-blocked > li { gap: 4px; padding-right: 4px; }
 body.staff-page .crm-blocked > li.crm-none { padding: 4px 0; background: none; }
 body.staff-page .crm-x {
-  display: inline-grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
+  display: inline-grid; flex: none; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
   background: none; color: inherit; font: inherit; font-size: 16px; line-height: 1; cursor: pointer;
 }
 body.staff-page .crm-x:hover { background: var(--d-neutral-soft); }
