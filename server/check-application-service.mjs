@@ -288,8 +288,14 @@ assert(sql.prepare("SELECT MIN(next_at) AS n FROM delegated_work WHERE state='ma
 sql.exec("DELETE FROM service_control WHERE key='integration:submission'");
 env.GRADHARBOUR_SUBMISSIONS_ENABLED='true';
 sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='matched'");
+// The engine sends its roles without the team's decision, so they get no row in the Apply queue: in Ready to decide a person would
+// approve the role and apply for the same job a second time.
+const engineRoles=(state)=>sql.prepare(`SELECT m.decision,EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id=m.id) AS queued,
+  EXISTS (SELECT 1 FROM applications a WHERE a.match_id=m.id) AS applied FROM matches m JOIN delegated_work w ON w.id=m.id WHERE w.state=?`).all(state).map(role=>({...role}));
+assert.deepEqual(engineRoles('matched'),[{decision:'pending',queued:0,applied:0}],'ready to send, nobody decided it');
 await tick();
 assert.equal(submitted,1);
+assert.deepEqual(engineRoles('submitted'),[{decision:'approved',queued:0,applied:1}],'sent all the same');
 let result=await jsonCall('/api/application-service');
 assert.equal(result.work.length,2);
 let successful=result.work.find(row=>row.state==='submitted');

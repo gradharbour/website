@@ -105,6 +105,8 @@ async function serviceSaveDocument(env, row, job, profile) {
   const coverHash=cover ? await serviceHex(new TextEncoder().encode(cover)) : null;
   const cvId = 'auto-' + row.id + '-' + row.permission_revision + '-' + hash.slice(0,16);
   const date = now();
+  // No Apply queue row for this role, unlike one a team member adds (addMatch): this engine sends the role itself, or asks the customer to,
+  // without waiting for the team's decision. In Ready to decide a person would approve it and apply for the same job a second time.
   await batch(db, [
     stmt(db, 'INSERT OR IGNORE INTO matches(id,candidate_id,company,role,location,url,notes,created_at) VALUES (?,?,?,?,?,?,?,?)',
       row.id,row.candidate_id,job.company,job.role,job.location,job.url,'GradHarbour verified the match against your onboarding preferences.',date),
