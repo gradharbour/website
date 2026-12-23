@@ -341,10 +341,14 @@ assert.equal(take().length, 0);
   // Pause and resume send no form, so they never touch the link.
   const saves = () => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE candidate_id = 'lena' AND action LIKE 'LinkedIn link%'").get().n;
   const before = saves();
+  await save({ linkedin: five, linkedinWas: five, skills: 'Tableau' });
   await call('/api/application-service', { method: 'PUT', headers: lena, data: { mode: 'paused', revision: (await mine()).revision } });
   await call('/api/application-service', { method: 'PUT', headers: lena, data: { mode: 'active', resume: true, revision: (await mine()).revision } });
+  // "Resume applications" deleted the saved progress, answers the customer had typed and not confirmed yet (QA 23 Dec 2026).
+  assert.deepEqual([(await draftNow())?.profile.skills, (await mine()).profile.skills], ['Tableau', form.skills], 'the saved progress is still there');
   await confirm({ linkedin: five, linkedinWas: five });
   assert.deepEqual([(await link()).url, saves()], [five, before], 'nothing changed, so nothing is written');
+  assert.equal(await draftNow(), null, 'the confirmed form takes the place of the saved progress');
   // A page from before this change does not say which link it showed. An empty box there is no wish to remove the link.
   await confirm({ linkedin: '' });
   assert.equal((await link()).url, five);

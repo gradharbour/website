@@ -231,7 +231,7 @@ async function serviceAccount(request, env, user) {
   ]);
   if (!_updated.results?.length) fail(409, 'Reload the page and try again.');
   if (!off) await accessSendNow(env, new URL(request.url).origin, modeNotice);
-  if (data.mode==='active') await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=? AND updated_at<=?',user.id,at));
+  if (confirming) await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=? AND updated_at<=?',user.id,at)); // a resume sends no form, so the saved progress stays
   return json({ mode: data.mode, revision: _updated.results[0].revision });
 }
 
