@@ -98,6 +98,8 @@ function seed(id, tag) {
     VALUES (?, ?, 'application-support', '2026-12-01', '2027-03-01', 'PRIVATE TEAM NOTE', 'team-private@example.com', ?, 'team-private@example.com', ?)`, tag + '-svc', id, at(-32), at(-32));
   put(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, cv_id, cover_text)
     VALUES (?, ?, ?, ?, 'submitted', '', 1, ?, ?, ?)`, tag + '-a1', id, tag + '-key', JSON.stringify({ company: tag + ' Bank', role: 'Data Analyst', url: 'https://jobs.example/' + tag + '/1' }), at(-31), tag + '-v1', 'Dear ' + tag + ' Bank');
+  put("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES (?, ?, 'interview', ?, 'Your interview', ?)", tag + '-a1', tag + '-e1', at(-30),
+    JSON.stringify({ start: at(3000), end: at(3060), timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: 'https://meet.example/' + tag, deadline: null }));
   put("INSERT INTO job_mailboxes (candidate_id, address, encrypted_token, connected_at) VALUES (?, ?, 'SEALED-TOKEN', ?)", id, tag.toLowerCase() + '.jobs@mail.example', at(-30));
 }
 seed(alice, 'Alice');
@@ -108,10 +110,8 @@ const cookies = { owner: sessionFor('google-owner', 'owner@example.com'), admin:
 const view = (id, path) => '/api/staff/candidates/' + encodeURIComponent(id) + '/view/' + path;
 
 // Every address the customer's dashboard reads. The list is made from the page's own scripts below, so a new one cannot be forgotten.
-const reads = (tag) => ['profile', 'cv', 'cv/' + tag + '-cv', 'cv/' + tag + '-v1', 'cv-versions', 'matches', 'applications', 'applications?limit=5', 'applications/' + tag + '-a1/history',
-  'overview', 'progress', 'services', 'linkedin', 'me/reports', 'report/weekly', 'report/monthly', 'search-preferences', 'sessions', 'sessions/slots', 'support', 'support/' + tag + '-s1/replies',
-  'application-service', 'application-service/draft', 'application-service/mailbox', 'application-service/linkedin-copy', 'application-service/' + tag + '-a1/cover',
-  'application-service/' + tag + '-a1/interview-prep', 'me/details-checklist', 'me/job-accounts'];
+const reads = (tag) => ['progress', 'me/details', 'cv/' + tag + '-cv', 'cv/' + tag + '-v1', 'me/reports', 'report/weekly', 'report/weekly?week=' + at(-10080).slice(0, 10), 'report/monthly',
+  'sessions/slots', 'support', 'support/' + tag + '-s1/replies', ...['cover', 'interview-prep', 'interview.ics'].map((paper) => 'application-service/' + tag + '-a1/' + paper)];
 // Everything stored, table by table, except the activity log (checked on its own).
 const tables = rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'staff_activity'").map((row) => row.name);
 const stored = () => Object.fromEntries(tables.map((name) => [name, rows('SELECT * FROM "' + name + '"')]));
@@ -120,14 +120,14 @@ const OPENED = 'Customer dashboard viewed';
 
 // 1. Who may look: owners and admins. A Bookings teammate, another customer and a signed-out visitor may not.
 for (const [who, status] of [['owner', 200], ['admin', 200], ['bookings', 403], ['bob', 403], [null, 401]]) {
-  for (const path of ['session', 'profile', 'cv/Alice-cv']) {
+  for (const path of ['session', 'progress', 'me/details', 'cv/Alice-cv']) {
     const response = await call(view(alice, path), { cookie: who && cookies[who] });
     assert.equal(response.status, status, who + ' ' + path);
     if (status !== 200) assert.ok(!(await bodyOf(response)).includes('Alice'), 'a refused view says nothing about the customer');
   }
 }
 assert.equal((await call(view(idOf('nobody@example.com'), 'session'), { cookie: cookies.owner })).status, 404);
-assert.equal((await call(view(idOf('nobody@example.com'), 'profile'), { cookie: cookies.owner })).status, 404);
+assert.equal((await call(view(idOf('nobody@example.com'), 'progress'), { cookie: cookies.owner })).status, 404);
 console.log('Passed who may look: owner and admin yes; Bookings, another customer and a signed-out visitor no; an unknown customer is not found.');
 
 // 2. The session answer names the customer and gives the page no team rights and no right to change anything.
@@ -159,21 +159,26 @@ for (const [id, tag, cookie] of [[alice, 'Alice', cookies.alice], [bob, 'Bob', c
 assert.deepEqual(stored(), before, 'looking changes nothing that is stored');
 assert.deepEqual(customerRows(), customerBefore, 'looking never counts as something the customer did');
 // One customer's file number under another customer's view opens nothing.
-for (const path of ['cv/Bob-cv', 'cv/Bob-v1', 'applications/Bob-a1/history', 'support/Bob-s1/replies', 'application-service/Bob-a1/cover']) {
+for (const path of reads('Bob').filter((path) => path.includes('Bob'))) {
   assert.equal((await call(view(alice, path), { cookie: cookies.owner })).status, 404, path);
 }
 console.log('Passed the same view: ' + reads('Alice').length + ' addresses give the team exactly what each customer gets, with nothing stored and nothing mixed up.');
 
 // 4. Nothing can be changed, and nothing outside the list can be read: no code box, no data export, no staff or agent route.
 for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-  for (const path of ['profile', 'cv', 'cv/Alice-cv', 'support', 'account', 'me/applydesk/code', 'me/applications/stop', 'matches/Alice-m1/decision', 'application-service', 'application-service/mailbox/connect',
-    'application-service/deletion', 'me/details-checklist/tick', 'search-preferences', 'sessions', 'linkedin']) {
-    const response = await call(view(alice, path), { method, cookie: cookies.owner, data: method === 'DELETE' ? undefined : { decision: 'declined', confirm: true, code: '123456', matchId: 'Alice-m2', url: '' } });
+  for (const path of ['me/details', 'me/details/tick', 'cv', 'cv/Alice-cv', 'support', 'account', 'me/applydesk/code', 'me/applications/stop', 'me/applydesk/stop', 'matches/Alice-m2/decision',
+    'application-service', 'application-service/mailbox/connect', 'application-service/deletion', 'sessions', 'progress']) {
+    // Values that the customer's own addresses take, so a change that got through would also show in what is stored.
+    const response = await call(view(alice, path), { method, cookie: cookies.owner, data: method === 'DELETE' ? undefined : { values: { city: 'Cork' }, item: 'linkedin-forwarded', done: true,
+      decision: 'withdraw', matchId: 'Alice-m2', mode: 'paused', revision: 1, confirm: true, code: '123456', message: 'Hello' } });
     assert.equal(response.status, 405, method + ' ' + path);
   }
 }
-for (const path of ['application-service/export', 'application-service/deletion', 'application-service/mailbox/connect', 'application-service/feedback/Alice-a1', 'me/applydesk/code', 'account', 'staff/overview',
-  'staff/candidates', 'agent/desk', 'version', '', 'session/', 'profile/', 'cv/', 'cv/a/b', '%2e%2e/staff/overview', 'cv/%2e%2e%2fstaff', 'report', 'unknown']) {
+for (const path of ['application-service/export', 'application-service/deletion', 'application-service/mailbox', 'application-service/mailbox/connect', 'application-service/feedback/Alice-a1', 'me/applydesk/code',
+  'me/details/tick', 'account', 'staff/overview', 'staff/candidates', 'agent/desk', 'version', '', 'session/', 'progress/', 'cv/', 'cv/a/b', '%2e%2e/staff/overview', 'cv/%2e%2e%2fstaff', 'report', 'unknown',
+  // What the dashboard read before 23 Dec 2026.
+  'profile', 'cv', 'cv-versions', 'matches', 'applications', 'applications/Alice-a1/history', 'overview', 'services', 'deliverables', 'linkedin', 'search-preferences', 'sessions', 'application-service',
+  'application-service/draft', 'application-service/linkedin-copy', 'me/details-checklist', 'me/job-accounts']) {
   const response = await call(view(alice, path), { cookie: cookies.owner });
   // An address with a hidden slash is refused as a bad address (400, security.mjs) before it gets this far.
   assert.ok([400, 404].includes(response.status), 'not in the view: ' + path + ' ' + response.status);
