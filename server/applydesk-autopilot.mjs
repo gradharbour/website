@@ -1658,7 +1658,7 @@ const APPLYDESK_STOPPED_NOTE = 'The customer stopped this application'; // the q
 const APPLYDESK_STOPPABLE = ['ready-to-apply', 'needs-person', 'waiting-customer'];
 async function applydeskStoppable(db, candidateId) {
   return (await all(stmt(db, `SELECT match_id FROM applydesk_queue WHERE candidate_id = ? AND state IN ('ready-to-apply', 'needs-person', 'waiting-customer')
-    AND ${NOT_DELETING} ORDER BY state_at DESC LIMIT 200`, candidateId))).map((row) => row.match_id);
+    AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND m.decision = 'declined') AND ${NOT_DELETING} ORDER BY state_at DESC LIMIT 200`, candidateId))).map((row) => row.match_id);
 }
 
 async function applydeskCustomerStop(request, env, user, retired) {
