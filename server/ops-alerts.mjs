@@ -300,10 +300,10 @@ async function opsHourly(env, scheduledTime) {
     await opsJob(env, 'deletion-reminders', () => deletionReminders(env, at));
     await opsJob(env, 'backup', () => backupRun(env, at));
   }
-  // A Monday weekly run that could not queue every customer, or failed, is carried on here each hour until it is done
+  // A Monday weekly run that could not queue every customer, failed or never ran is carried on here each hour until it is done
   // (QA 17 Dec 2026, H10; customer-links.mjs).
   try {
-    if (await customerWeeklyDue(env, at)) await opsJob(env, 'weekly', () => customerScheduled(env), { detail: false, label: 'Weekly run' });
+    if (await customerWeeklyDue(env, at)) await opsJob(env, 'weekly', () => customerScheduled(env, { send: 0 }), { detail: false, label: 'Weekly run' });
   } catch (error) {
     console.error('Weekly run check failed:', JSON.stringify({ error: String(error?.name || 'Error').slice(0, 60) }));
   }

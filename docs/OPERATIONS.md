@@ -155,7 +155,7 @@ Open a customer file and go to **Connections**. Add or update a site's login (th
 - A cloud session that pauses or is ready to submit also sends the holder (else the owner) an email and the owner a WhatsApp message. They name the reason, never a code or a password.
 - Ask the customer sends one email to the customer's sign-in address and puts a notice in their dashboard messages. It never asks for a code by email, WhatsApp or chat.
 - The 5-minute check sends the reminders in the table above, once per time in the state. A reminder that fails is tried three times, then one owner task "Apply Desk reminders failing". Three failed runs in a row for a customer, or no run summary for 6 hours while customers are running, make an owner task. A disconnected job mailbox is reported to the customer.
-- Each customer gets a weekly Apply Desk email on Monday from 09:00 Dublin time.
+- Each customer gets one weekly email on Monday. With Application Support on, it is the weekly update: the 08:00 UTC run queues up to 60 customers, the hourly run queues the rest, and the 5-minute job sends four at a time. A customer whose Application Support ended before the reported week gets none. A running customer whose application service is off gets the Apply Desk email instead, from 09:00 Dublin time.
 
 ### Cloud run
 

@@ -253,8 +253,11 @@ function serviceMailDue(db, onlyId, maxAttempts, limit) {
 }
 
 // Sends queued customer emails. One row at a time; a failure tries again on the next run (every 5 minutes, on the
-// automations tick), up to five times. Each email sent or refused is logged (the reason, never the address). With no
+// automations tick), up to five times. An email costs two database calls and the send, so a run that has other work passes a
+// lower limit (the 5-minute tick 4, the 07:00 run MAIL_RUN, the Monday run MAIL_MONDAY). Each email sent or refused is logged (the reason, never the address). With no
 // sender, or when an email has used all its tries, the owner gets one task. Team members get no welcome email.
+const MAIL_RUN = 12;
+const MAIL_MONDAY = 8;
 async function deliverWeekly(env, origin, onlyId = null, { limit = 50 } = {}) {
   const db = env.DB;
   const sender = serviceMailSender(env);
@@ -272,6 +275,7 @@ async function deliverWeekly(env, origin, onlyId = null, { limit = 50 } = {}) {
   const team = rows.some((row) => row.kind === 'welcome') ? new Set((await crmTeam(env)).map((person) => person.email)) : new Set();
   let sent = 0;
   let failed = 0;
+  let givenUp = null;
   for (const row of rows) {
     if (row.kind === 'welcome' && team.has(row.email)) {
       await run(stmt(db, 'DELETE FROM service_mail WHERE id = ? AND sent_at IS NULL', row.id));
@@ -295,11 +299,13 @@ async function deliverWeekly(env, origin, onlyId = null, { limit = 50 } = {}) {
       const at = now();
       await batch(db, [stmt(db, 'UPDATE service_mail SET attempts = attempts + 1, next_at = ?, bridge_until = NULL WHERE id = ?', serviceFuture(5 * (row.attempts + 1)), row.id),
         systemActivity(db, ACTIVITY_MAILER, 'Email not sent: ' + String(row.kind).replace(/-/g, ' '), row.id, row.candidate_id, at, { reason, attempt: row.attempts + 1, sender })]);
-      if (row.attempts + 1 >= SERVICE_MAIL_TRIES) await serviceMailProblem(env, SERVICE_MAIL_FAILING, 'A customer email (' + row.kind + ', customer ID ' + row.candidate_id
-        + ') was refused ' + SERVICE_MAIL_TRIES + ' times and will not be tried again. The last answer was: ' + reason + '. Check the sender, then close this task.');
+      if (row.attempts + 1 >= SERVICE_MAIL_TRIES) givenUp ||= { row, reason };
       failed += 1;
     }
   }
+  // Once a run, however many emails were given up: the owner has one open task about it at a time anyway.
+  if (givenUp) await serviceMailProblem(env, SERVICE_MAIL_FAILING, 'A customer email (' + givenUp.row.kind + ', customer ID ' + givenUp.row.candidate_id
+    + ') was refused ' + SERVICE_MAIL_TRIES + ' times and will not be tried again. The last answer was: ' + givenUp.reason + '. Check the sender, then close this task.');
   return { sent, failed, ready: true, sender };
 }
 
@@ -361,19 +367,21 @@ async function weeklyMailState(env, candidateId) {
 }
 
 // "Send weekly update now": this week so far, for one person, queued under its own key (one per day) and sent at once
-// when a sender is set up. Needs the person's application service on, as the Monday run does.
+// when a sender is set up. Needs the person's application service on and not ended before the week, as the Monday run does.
 async function staffSendWeekly(env, user, candidateId, origin) {
   const db = env.DB;
-  const service = await stmt(db, 'SELECT mode FROM application_permissions WHERE candidate_id = ?', candidateId).first();
+  const service = await stmt(db, `SELECT p.mode, ${weeklyServed('p.candidate_id', '?')} AS served FROM application_permissions p WHERE p.candidate_id = ?`,
+    customerReportWeek(todayInDublin()).startDay, candidateId).first();
   if (service?.mode !== 'active') fail(409, 'This customer’s Application Support is not on, so they get no weekly update.');
   const today = todayInDublin();
+  if (!service.served) fail(409, 'This customer’s paid service has ended.');
   const key = 'weekly-' + candidateId + '-' + today + '-team';
   const at = now();
   // One a week: a weekly update sent in the last 6 days answers this click (audit 17 Dec 2026).
   const recent = await stmt(db, `SELECT sent_at AS sentAt FROM service_mail WHERE candidate_id = ? AND kind = 'weekly' AND sent_at > ? AND sent_at <= ?
     ORDER BY sent_at DESC LIMIT 1`, candidateId, weeklyGap(), at).first();
   if (recent) return json({ state: 'already-sent', sentAt: recent.sentAt, ...await weeklyMailState(env, candidateId) });
-  const snapshot = await weeklySnapshot(db, candidateId, new Date(Date.parse(today + 'T00:00:00Z') - 7 * 86400000).toISOString(), today, true);
+  const snapshot = await weeklySnapshot(gatherReads(db), candidateId, new Date(Date.parse(today + 'T00:00:00Z') - 7 * 86400000).toISOString(), today, true);
   await batch(db, [
     stmt(db, `INSERT INTO service_mail(id, candidate_id, kind, next_at, payload_json) VALUES (?, ?, 'weekly', ?, ?)
       ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, next_at = excluded.next_at, attempts = 0, bridge_error = NULL WHERE service_mail.sent_at IS NULL`,
@@ -436,26 +444,29 @@ async function customerMailTick(env, at = now(), { limit = 4 } = {}) {
   return deliverWeekly(env, automationOrigin(env), null, { limit });
 }
 
-// Monday 08:00 UTC (wrangler.jsonc triggers): queue each active customer's weekly update and send what is queued. A run that
+// Monday 08:00 UTC (wrangler.jsonc triggers): queue each active customer's weekly update and send the first few. A run that
 // could not queue every customer (QA 17 Dec 2026, H10: one run takes JOB_WEEKLY_RUN) throws, so opsJob records the weekly run
-// as failed; the hourly ops run then carries on (customerWeeklyContinue) and records it as done once every customer has one.
-// What is queued and not sent here goes on the 5-minute tick.
-async function customerScheduled(env) {
+// as failed; the hourly ops run then carries on (customerWeeklyDue) and records it as done once every customer has one.
+// What is queued and not sent here goes on the 5-minute tick. The hourly run passes send: 0, as it has its own work to do in the
+// same 50 database calls (QA 23 Dec 2026, H2).
+async function customerScheduled(env, { send = MAIL_MONDAY } = {}) {
   const origin = String(env.GRADHARBOUR_ACCOUNT_ORIGIN || 'https://gradharbour.com').replace(/\/$/, '');
   const queued = await jobScheduleCustomerUpdates(env.DB, null, true);
-  const result = await deliverWeekly(env, origin);
+  const result = send ? await deliverWeekly(env, origin, null, { limit: send }) : null;
   console.log('Weekly updates:', JSON.stringify({ ...result, queued: queued?.queued ?? 0, more: Boolean(queued?.more) }));
   if (queued?.more) throw Object.assign(new Error('Weekly updates not all queued'), { name: 'WeeklyNotFinished' });
 }
 
 // The hourly ops run (opsHourly) runs customerScheduled again on a Monday whose weekly run is not finished: the last 'weekly'
-// record of the day failed. Nothing is recorded when there is nothing to carry on.
+// record of the day failed, or there is none by 08:15 UTC (the run never started, or was stopped before it could be recorded;
+// QA 23 Dec 2026, H2). Nothing is recorded when there is nothing to carry on.
+const WEEKLY_HOUR = 8; // UTC, the Monday cron in wrangler.jsonc
 async function customerWeeklyDue(env, at) {
   const today = jobDay();
-  if (new Date(today + 'T12:00:00Z').getUTCDay() !== 1) return false;
+  if (new Date(today + 'T12:00:00Z').getUTCDay() !== 1 || new Date(at).getUTCHours() < WEEKLY_HOUR) return false;
   const last = await stmt(env.DB, "SELECT status FROM ops_runs WHERE job = 'weekly' AND started_at >= ? ORDER BY started_at DESC, rowid DESC LIMIT 1",
     new Date(Date.parse(at) - 20 * 3600000).toISOString()).first();
-  return last?.status === 'failed';
+  return last?.status !== 'ok';
 }
 
 // ---------- Routes ----------

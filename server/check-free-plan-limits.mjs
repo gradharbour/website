@@ -307,6 +307,62 @@ assert.match(openAlert('job:backup').detail, /BackupTooLarge/);
 assert.ok(BACKUPS.objects.has('files/cv/c56/two.pdf'), 'the files are copied even when the database export stops');
 sql.exec('DROP TABLE qa_big');
 sql.exec("DELETE FROM service_deletion_requests");
+
+// The Monday run (2027-03-01) reads every customer's week together. It sends a few emails itself; the 5-minute job sends the rest.
+const queued = (monday) => count("SELECT COUNT(*) AS n FROM service_mail WHERE kind = 'weekly' AND id LIKE '%-' || ?", monday);
+const wentOut = () => count("SELECT COUNT(*) AS n FROM service_mail WHERE kind = 'weekly' AND sent_at IS NOT NULL");
+sql.exec("UPDATE customer_services SET expires_on = '2027-12-31'");
+sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");
+const active = count("SELECT COUNT(*) AS n FROM application_permissions WHERE mode = 'active'");
+const monday = await runs('0 8 * * *', '2027-03-01T08:00:00Z');
+inBudget('The Monday 08:00 run', monday);
+assert.equal(lastRun('weekly')?.status, 'ok', monday.errors.join(' | '));
+assert.deepEqual([queued('2027-03-01'), active], [CUSTOMERS - 1, CUSTOMERS - 1], 'every active customer has an update');
+assert.ok(wentOut() > 0 && wentOut() === monday.mails);
+inBudget('The 08:15 run after it', await runs('15 * * * *', '2027-03-01T08:15:00Z'));
+assert.equal(count("SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'weekly' AND started_at >= '2027-03-01'"), 1, 'nothing to carry on');
+const before = wentOut();
+inBudget('A 5-minute run with weekly updates waiting', await runs('*/5 * * * *', '2027-03-01T08:20:00Z'), CALLS_ALLOWED);
+assert.ok(wentOut() > before, 'the 5-minute job goes on sending');
+
+// More customers than one run takes: the hourly run finishes the day, and a Monday run that never happened is picked up by it.
+sql.exec('BEGIN');
+for (let n = 0; n < CUSTOMERS; n++) {
+  put('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)', 'd' + n, `second${n}@example.net`, old);
+  put("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, ?, '{}', ?)", 'd' + n, 'cv-d' + n, old);
+}
+sql.exec('COMMIT');
+const part = await runs('0 8 * * *', '2027-03-08T08:00:00Z');
+inBudget('A Monday run with 119 customers', part);
+assert.deepEqual([lastRun('weekly').status, queued('2027-03-08')], ['failed', 60]);
+const rest = await runs('15 * * * *', '2027-03-08T08:15:00Z');
+inBudget('The hourly run that finishes it', rest);
+assert.deepEqual([lastRun('weekly').status, queued('2027-03-08')], ['ok', CUSTOMERS * 2 - 1], rest.errors.join(' | '));
+const missed = await runs('15 * * * *', '2027-03-15T08:15:00Z');
+inBudget('The hourly run after a Monday run that never ran', missed);
+assert.equal(queued('2027-03-15'), 60);
+await runs('15 * * * *', '2027-03-22T07:15:00Z');
+assert.equal(queued('2027-03-22'), 0, 'not before 08:00 UTC');
+
+// 07:00: many service emails due at once. The run sends some, the 5-minute job the rest; a refusing sender costs no more.
+sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");
+const dueEmails = (time, attempts = 0) => { for (let n = 0; n < 40; n++) put("INSERT INTO service_mail (id, candidate_id, kind, next_at, attempts, payload_json) VALUES (?, ?, 'access', ?, ?, ?)",
+  'access-' + time + n, 'd' + n, time, attempts, JSON.stringify({ event: 'given', service: 'application-support', purchasedOn: '2027-03-01', expiresOn: '2027-04-01' })); };
+dueEmails('2027-03-30T06:00:00.000Z');
+const seven = await runs('0 7 * * *', '2027-03-30T07:00:00Z');
+inBudget('The 07:00 run', seven);
+assert.equal(lastRun('service-emails').status, 'ok');
+assert.ok(seven.mails >= 10, 'it sent ' + seven.mails);
+sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");
+dueEmails('2027-03-31T06:00:00.000Z', 4);
+const answer = globalThis.fetch;
+globalThis.fetch = async () => { mails += 1; return new Response('{"message":"no"}', { status: 422 }); };
+const tasks = () => count("SELECT COUNT(*) AS n FROM staff_tasks WHERE title LIKE '%email%' AND status <> 'done'");
+const tasksBefore = tasks();
+const refused = await runs('0 7 * * *', '2027-03-31T07:00:00Z', { ...nightly, GRADHARBOUR_BRIDGE_KEY: undefined });
+inBudget('The 07:00 run with a sender that refuses', refused);
+assert.equal(tasks(), tasksBefore + 1, 'one task for the owner, not one for each email');
+globalThis.fetch = answer;
 globalThis.Date = RealDate;
 
 console.log('Database calls: ' + measured.join('; ') + '.');

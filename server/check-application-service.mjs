@@ -417,6 +417,11 @@ vacancies.push({...job,requisition:'daily-cap',url:'https://jobs.example.com/cap
 await tick();
 const capped=(await jsonCall('/api/application-service')).work.find(row=>row.requisition==='daily-cap');
 assert.match(capped.reason,/Daily application limit/);
+// The answer and the skipped vacancy are saved together or not at all (QA 23 Dec 2026, H14).
+sql.exec("CREATE TRIGGER qa_no_skip BEFORE UPDATE ON delegated_work WHEN NEW.reason LIKE 'You already applied%' BEGIN SELECT RAISE(ABORT, 'qa'); END");
+await jsonCall('/api/application-service/feedback/'+capped.id,{...post,data:{value:'already_applied'}},503);
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM job_feedback WHERE work_id=?').get(capped.id).n,0,'no answer without the skip');
+sql.exec('DROP TRIGGER qa_no_skip');
 await jsonCall('/api/application-service/feedback/'+capped.id,{...post,data:{value:'already_applied'}});
 assert.equal((await jsonCall('/api/application-service')).work.find(row=>row.id===capped.id).feedback,'already_applied');
 await jsonCall('/api/staff/application-service/integrations',{...post,headers:owner,data:{integration:'submission',enabled:false}});

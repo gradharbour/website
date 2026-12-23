@@ -180,7 +180,7 @@ async function accessScheduled(env) {
         AND o.removed_at IS NULL AND o.expires_on >= ?2)
     LIMIT 500`, now(), today, accessAddDays(today, -ACCESS_EXPIRY_DAYS)));
   const origin = String(env.GRADHARBOUR_ACCOUNT_ORIGIN || 'https://gradharbour.com').replace(/\/$/, '');
-  console.log('Service emails:', JSON.stringify(await deliverWeekly(env, origin)));
+  console.log('Service emails:', JSON.stringify(await deliverWeekly(env, origin, null, { limit: MAIL_RUN })));
 }
 
 // Give a service. One live purchase per service: two at once would show the customer two end dates. The check is in the

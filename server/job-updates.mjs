@@ -27,9 +27,10 @@ async function jobFeedback(request,env,url,user) {
   const row=await stmt(env.DB,'SELECT state FROM delegated_work WHERE id=? AND candidate_id=?',id,user.id).first();
   if (!row) fail(404,'Vacancy not found.');
   if (['already_applied','irrelevant'].includes(value) && ['checking','submitted','emailed'].includes(row.state)) fail(409,'This vacancy has an application in progress or already recorded.');
-  await run(stmt(env.DB,"INSERT INTO job_feedback VALUES (?,?,?,?) ON CONFLICT(work_id) DO UPDATE SET value=excluded.value,at=excluded.at",id,user.id,value,now()));
-  if (value !== 'useful') await run(stmt(env.DB,"UPDATE delegated_work SET state='skipped',reason=? WHERE id=? AND candidate_id=? AND state NOT IN ('checking','submitted','emailed')",
-    value==='already_applied'?'You already applied for this vacancy.':'You marked this vacancy as irrelevant.',id,user.id));
+  // One batch: the answer is never saved without the vacancy being skipped.
+  await batch(env.DB,[stmt(env.DB,"INSERT INTO job_feedback VALUES (?,?,?,?) ON CONFLICT(work_id) DO UPDATE SET value=excluded.value,at=excluded.at",id,user.id,value,now()),
+    ...(value==='useful'?[]:[stmt(env.DB,"UPDATE delegated_work SET state='skipped',reason=? WHERE id=? AND candidate_id=? AND state NOT IN ('checking','submitted','emailed')",
+      value==='already_applied'?'You already applied for this vacancy.':'You marked this vacancy as irrelevant.',id,user.id)])]);
   return json({saved:true});
 }
 
@@ -62,10 +63,17 @@ function gatherReads(db) {
   return { prepare: (sql) => wrap(db.prepare(sql)) };
 }
 
-// QA 17 Dec 2026 (H10): one run queues the weekly update of at most JOB_WEEKLY_RUN customers who do not have this Monday's yet
-// (each one takes about ten queries, and a run has a query budget). It returns { queued, more }: more is true while some
-// active customers still wait, and the Monday run is then recorded as not finished and carried on by the hourly ops run
-// (customerWeeklyDue, customer-links.mjs) until every customer has their update.
+// Who gets a weekly update (QA 23 Dec 2026, B14): not a customer whose paid service that covers applying had ended before the week it
+// reports on, so the last paid week is still reported. A customer with no service on record is not one whose service ended.
+// candidate and from: SQL for the customer's id and the first day of that week.
+const weeklyServed=(candidate,from)=>`(NOT EXISTS (SELECT 1 FROM customer_services x WHERE x.candidate_id=${candidate})
+  OR EXISTS (SELECT 1 FROM customer_services x WHERE x.candidate_id=${candidate} AND x.service IN ('${AGENT_STAGE_SERVICES.apply.join("','")}') AND x.removed_at IS NULL AND x.expires_on>=${from}))`;
+
+// QA 17 Dec 2026 (H10): one run queues the weekly update of at most JOB_WEEKLY_RUN customers who do not have this Monday's yet.
+// Their weeks are read together (gatherReads) and queued in one batch, so a run needs about ten database calls however many
+// customers it takes; one call per read stopped the Monday run after two customers (QA 23 Dec 2026, H2). It returns { queued, more }:
+// more is true while some active customers still wait, and the Monday run is then recorded as not finished and carried on by the
+// hourly ops run (customerWeeklyDue, customer-links.mjs) until every customer has their update.
 const JOB_WEEKLY_RUN=60;
 async function jobScheduleCustomerUpdates(db,candidateEmail=null,withSummary=false,{limit=JOB_WEEKLY_RUN}={}) {
   const at=now();
@@ -75,13 +83,20 @@ async function jobScheduleCustomerUpdates(db,candidateEmail=null,withSummary=fal
   const today=jobDay();
   if (new Date(today+'T12:00:00Z').getUTCDay()!==1) return {queued:0,more:false};
   const cutoff=new Date(Date.parse(today+'T00:00:00Z')-7*86400000).toISOString();
-  const accounts=await all(stmt(db,"SELECT p.candidate_id FROM application_permissions p JOIN candidates c ON p.candidate_id=c.id WHERE p.mode='active' AND (? IS NULL OR c.email=?) AND NOT EXISTS (SELECT 1 FROM service_mail s WHERE s.id='weekly-'||p.candidate_id||'-'||?) ORDER BY p.candidate_id LIMIT ?",candidateEmail,candidateEmail,today,limit+1));
-  for (const {candidate_id:id} of accounts.slice(0,limit)) {
-    const key='weekly-'+id+'-'+today;
-    const snapshot=await weeklySnapshot(db,id,cutoff,today,withSummary);
-    await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at,payload_json) VALUES (?,?,'weekly',?,?)",key,id,at,JSON.stringify(snapshot)));
-  }
-  return {queued:Math.min(limit,accounts.length),more:accounts.length>limit};
+  const accounts=await all(stmt(db,"SELECT p.candidate_id FROM application_permissions p JOIN candidates c ON p.candidate_id=c.id WHERE p.mode='active' AND (? IS NULL OR c.email=?) AND NOT EXISTS (SELECT 1 FROM service_mail s WHERE s.id='weekly-'||p.candidate_id||'-'||?) AND "+weeklyServed('p.candidate_id','?')+" ORDER BY p.candidate_id LIMIT ?",
+    candidateEmail,candidateEmail,today,customerReportWeek(today).startDay,limit+1));
+  const reads=gatherReads(db);
+  let failed=null;
+  const rows=await Promise.all(accounts.slice(0,limit).map(async ({candidate_id:id})=>{
+    // One customer's records that can not be read never hold back the others; the run then ends as failed and is tried again.
+    try { return [id,JSON.stringify(await weeklySnapshot(reads,id,cutoff,today,withSummary))]; }
+    catch (error) { failed||=error; return null; }
+  }));
+  const queued=rows.filter(Boolean);
+  if (queued.length) await batch(db,queued.map(([id,snapshot])=>
+    stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at,payload_json) VALUES (?,?,'weekly',?,?)",'weekly-'+id+'-'+today,id,at,snapshot)));
+  if (failed) throw failed;
+  return {queued:queued.length,more:accounts.length>limit};
 }
 
 
@@ -94,25 +109,38 @@ async function jobScheduleCustomerUpdates(db,candidateEmail=null,withSummary=fal
 async function weeklySnapshot(db,id,cutoff,today,withSummary=false) {
   const week=customerReportWeek(today);
   const day=`COALESCE(a.submitted_on,substr(a.created_at,1,10))`;
+  const [records,emails,replies,updates,skip,counts,summary,desk]=await Promise.all([
   // Each role with the ATS Hound score of the CV used (the engine's keyword match is a percentage and is left out here).
-  const records=await all(stmt(db,`SELECT m.company,m.role,a.status,CASE WHEN ${cvAtsKind('v')}='ats-hound' THEN v.ats_score END AS ats,EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key='applydesk-self-applied:'||a.match_id) AS byYou FROM applications a JOIN matches m ON m.id=a.match_id LEFT JOIN application_cv_versions v ON v.id=a.cv_version_id WHERE m.candidate_id=? AND ${day}>=? AND ${day}<? ORDER BY a.created_at DESC`,id,week.startDay,week.endDay));
-  const emails=await all(stmt(db,"SELECT vacancy_json FROM delegated_work WHERE candidate_id=? AND state='emailed' AND delivery_day>=? AND delivery_day<? ORDER BY delivery_day DESC",id,week.startDay,week.endDay));
-  const replies=await all(stmt(db,"SELECT d.vacancy_json,e.category,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? AND e.received_at>=? AND e.received_at<? AND category NOT IN ('receipt','review') ORDER BY e.received_at DESC LIMIT 10",id,week.start,week.end));
-  const updates=await all(stmt(db,"SELECT m.company,m.role,u.category FROM application_updates u JOIN applications a ON a.id=u.application_id JOIN matches m ON m.id=a.match_id WHERE u.candidate_id=? AND u.received_at>=? AND u.received_at<? AND u.category<>'received' ORDER BY u.received_at DESC LIMIT 10",id,week.start,week.end));
-  const skip=await stmt(db,"SELECT reason,COUNT(*) AS total FROM delegated_work WHERE candidate_id=? AND state='skipped' AND next_at>=? AND next_at<? GROUP BY reason ORDER BY total DESC LIMIT 1",id,week.start,week.end).first();
-  const counts=await customerWeekCounts(db,id,week);
+  all(stmt(db,`SELECT m.company,m.role,a.status,CASE WHEN ${cvAtsKind('v')}='ats-hound' THEN v.ats_score END AS ats,EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key='applydesk-self-applied:'||a.match_id) AS byYou FROM applications a JOIN matches m ON m.id=a.match_id LEFT JOIN application_cv_versions v ON v.id=a.cv_version_id WHERE m.candidate_id=? AND ${day}>=? AND ${day}<? ORDER BY a.created_at DESC`,id,week.startDay,week.endDay)),
+  all(stmt(db,"SELECT vacancy_json FROM delegated_work WHERE candidate_id=? AND state='emailed' AND delivery_day>=? AND delivery_day<? ORDER BY delivery_day DESC",id,week.startDay,week.endDay)),
+  all(stmt(db,"SELECT d.vacancy_json,e.category,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? AND e.received_at>=? AND e.received_at<? AND category NOT IN ('receipt','review') ORDER BY e.received_at DESC LIMIT 10",id,week.start,week.end)),
+  all(stmt(db,"SELECT m.company,m.role,u.category FROM application_updates u JOIN applications a ON a.id=u.application_id JOIN matches m ON m.id=a.match_id WHERE u.candidate_id=? AND u.received_at>=? AND u.received_at<? AND u.category<>'received' ORDER BY u.received_at DESC LIMIT 10",id,week.start,week.end)),
+  stmt(db,"SELECT reason,COUNT(*) AS total FROM delegated_work WHERE candidate_id=? AND state='skipped' AND next_at>=? AND next_at<? GROUP BY reason ORDER BY total DESC LIMIT 1",id,week.start,week.end).first(),
+  customerWeekCounts(db,id,week),
+  // The summary adds interviews, the average CV scores and next steps. The background worker's Monday run adds it only
+  // when GRADHARBOUR_WEEKLY_SUMMARY_ENABLED is 'true'; the site's own Monday run and Operations always add it.
+  withSummary?weeklySummary(db,id,today,week):null,
+  stmt(db,'SELECT running FROM applydesk_autopilot WHERE candidate_id=?',id).first(),
+  ]);
   const snapshot={total:records.length,emailTotal:emails.length,roles:records.slice(0,50).map(({byYou,...item})=>byYou?{...item,byYou:true}:item),week:{start:week.startDay,end:week.endDay},counts,
     replies:[...replies.map(row=>({ ...JSON.parse(row.vacancy_json),category:row.category })),
       ...updates.map(row=>({ company:row.company,role:row.role,category:(UPDATE_CATEGORIES.get(row.category)||'employer update').toLowerCase() }))],reason:skip?.reason || ''};
-  // The summary adds interviews, the average CV scores and next steps. The background worker's Monday run adds it only
-  // when GRADHARBOUR_WEEKLY_SUMMARY_ENABLED is 'true'; the site's own Monday run and Operations always add it.
-  if (withSummary) snapshot.summary=await weeklySummary(db,id,today,week);
+  if (summary) snapshot.summary=summary;
   // One Monday email (audit item 25): a customer whose Application Support runs on Apply Desk gets its counts here too,
   // and no separate Apply Desk email (applydeskWeeklyDigests skips customers whose application service is on).
-  const desk=await stmt(db,'SELECT running FROM applydesk_autopilot WHERE candidate_id=?',id).first();
-  // Apply Desk's 30-day rates stay; its "this week" lines are the same week's counts as the rest of the email.
-  if (desk?.running===1) snapshot.applydesk={...await applydeskWeeklyFigures(db,id,now()),applied7:counts.submitted,replies7:counts.replies,interviews7:counts.interviews};
+  // Its "this week" lines are the same week's counts as the rest of the email, and its 30-day lines follow the same rule.
+  if (desk?.running===1) snapshot.applydesk={applied7:counts.submitted,replies7:counts.replies,interviews7:counts.interviews,...await weeklyMonth(db,id,today)};
   return snapshot;
+}
+
+// Of the roles applied for in the last 30 days, how many have a reply and how many an interview, by the dashboard's own rule
+// (progressFirstReach), so every role counts whether or not it came through the Apply queue, and a stage the team set counts like an
+// employer's email (QA 23 Dec 2026, E5: the email said 3 roles this week and 0 of 2 in 30 days).
+async function weeklyMonth(db,id,today) {
+  const from=Date.parse(accessAddDays(today,-30)+'T00:00:00Z');
+  const roles=(await customerProgress(db,id)).filter(item=>progressFirstReach(item,'submitted')>=from);
+  const reached=stage=>roles.filter(item=>progressFirstReach(item,stage)!==null).length;
+  return {applied30:roles.length,replies30:reached('reply'),interviews30:reached('interview')};
 }
 
 // "Hi Aoife," from the name on the profile, or "Hi," when there is none.
@@ -157,7 +185,7 @@ function jobMailCopy(row,origin) {
     const deskLines=desk ? ['Roles applied this week: '+desk.applied7+'\nReplies this week: '+desk.replies7+'\nInterviews this week: '+desk.interviews7
       +'\nReplies in the last 30 days: '+desk.replies30+' of '+desk.applied30+' roles'+percent(desk.replies30,desk.applied30)
       +'\nInterviews in the last 30 days: '+desk.interviews30+' of '+desk.applied30+' roles'+percent(desk.interviews30,desk.applied30),
-      'These are real counts of the roles we applied for. Many employers take weeks to answer, so the numbers can change. You can stop any role we have not applied for yet with "Not for me" in your dashboard.'] : [];
+      'These are real counts. The 30-day lines cover the roles we applied for in the last 30 days, so a reply to an older role is not in them. Many employers take weeks to answer, so the numbers can change. You can stop any role we have not applied for yet with "Not for me" in your dashboard.'] : [];
     // A role the person applied to on their own (QA G14) says so, so it is not read as the team's work.
     const roles=(data.roles || []).map(item=>item.role+' at '+item.company+(item.byYou?' · applied by you':'')+' · '+item.status+(Number.isInteger(item.ats)?' · CV keyword match '+item.ats+' out of 100':''));
     const replies=(data.replies || []).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
