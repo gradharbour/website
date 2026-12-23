@@ -74,10 +74,17 @@ const SCHEMA = 'gradharbour.applydesk.push.v2';
 const A = { candidateId: 'alice', email: 'alice@example.com' };
 const B = { candidateId: 'bob', email: 'bob@example.com' };
 
+// What a customer types in the form of their dashboard, as far as these checks need it.
+const saveDetails = (headers, values) => call('/api/me/details', { method: 'PUT', headers,
+  data: { values: { locations: 'Dublin', educationLevel: 'master', roles: 'Analyst', skills: 'SQL', ...values } } });
+// The roles on a customer's own dashboard, and one of them by the id of its match.
+const rolesOf = async (headers) => (await call('/api/progress', { headers })).applications;
+const progressOf = (list, id) => list.find((item) => item.id === id);
+
 // People: Alice and Bob have the application service on, Carol paused it, Dave asked for deletion.
 for (const [headers, name] of [[alice, 'Alice'], [bob, 'Bob'], [carol, 'Carol'], [dave, 'Dave']]) {
   await call('/api/account', { method: 'POST', headers });
-  await call('/api/profile', { method: 'PUT', headers, data: { name, location: 'Dublin', educationLevel: 'MSc', targetRoles: 'Analyst', skills: 'SQL', employmentPreferences: '' } });
+  await saveDetails(headers, { name });
 }
 const permit = sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, ?, 1, 'cv', '{}', ?)");
 for (const [id, mode] of [['alice', 'active'], ['bob', 'active'], ['carol', 'paused'], ['dave', 'active']]) permit.run(id, mode, new Date().toISOString());
@@ -353,14 +360,19 @@ assert.match((await sync([email(hex(47))]))[0].error, /Application Support is st
 sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'alice'").run();
 const mailRow = sql.prepare('SELECT source, category, sender, record_key AS recordKey, added_by AS addedBy, application_id AS applicationId FROM application_updates WHERE id = ?').get(mailed.id);
 assert.deepEqual({ ...mailRow }, { source: 'email', category: 'interview', sender: 'careers@example.com', recordKey: hex(45), addedBy: 'agent:desk-1', applicationId: applied.id });
-const aliceTracker = (await call('/api/applications', { headers: alice })).applications.find((row) => row.id === applied.id);
-assert.deepEqual([aliceTracker.latestUpdate.category, aliceTracker.latestUpdate.label], ['interview', 'Interview invitation']);
-assert((await call(`/api/applications/${applied.id}/history`, { headers: alice })).history.some((item) => item.update?.category === 'received'));
-await call(`/api/applications/${applied.id}/history`, { headers: bob }, 404);
+// The person's own page: the newest email of the role, and every email as a step with its date. Bob's page has nothing of it.
+const aliceRole = progressOf(await rolesOf(alice), made.id);
+assert.deepEqual(aliceRole.update, { label: 'Interview invitation', category: 'interview', sender: 'careers@example.com', subject: 'Interview: Data Analyst',
+  receivedAt: today + 'T12:00:00.000Z' });
+for (const [label, sent] of [['Application received', twoDaysAgo], ['Interview invitation', today]]) {
+  assert(aliceRole.timeline.some((step) => step.note === label && step.date.slice(0, 10) === sent), label);
+}
+const bobEarly = JSON.stringify(await call('/api/progress', { headers: bob }));
+for (const secret of [made.id, applied.id, cv.id, 'careers@example.com', 'Interview']) assert(!bobEarly.includes(secret), secret);
 const mailContext = await agent('/api/agent/people/alice', { headers: { 'x-candidate-email': 'alice@example.com' } });
 assert.deepEqual(mailContext.applications.find((row) => row.id === applied.id).updates.map((row) => row.category).sort(), ['interview', 'received']);
 assert.equal(mailContext.person.linkedin, null);
-console.log('Passed employer emails from Apply Desk: track lease, checked kind and date, own applications only, one key across ledgers, while paused, not after withdrawal, tracker, history and agent context.');
+console.log('Passed employer emails from Apply Desk: track lease, checked kind and date, own applications only, one key across ledgers, while paused, not after withdrawal, the customer page and agent context.');
 
 // Each person's context holds only their own data.
 const bobContext = await agent('/api/agent/people/bob', { headers: { 'x-candidate-email': 'bob@example.com' } });
@@ -487,18 +499,22 @@ const [delivered] = await sync([linkedinRecord(hex(74))]);
 assert.deepEqual([delivered.state, delivered.id], ['updated', 'bob:linkedin']);
 assert.equal((await sync([linkedinRecord(hex(74), { score: 10 })]))[0].state, 'duplicate');
 assert.equal((await sync([{ key: hex(75), kind: 'deliverable', ...B, service: 'linkedin', status: 'delivered', score: 90 }]))[0].state, 'updated');
-const linkedinSaved = (await call('/api/deliverables', { headers: bob })).deliverables.find((item) => item.service === 'linkedin');
-assert.deepEqual([linkedinSaved.score, linkedinSaved.scoreBefore, linkedinSaved.note, linkedinSaved.fileUrl],
-  [90, 52, 'Headline and About rewritten.', 'https://drive.example.com/linkedin-bob']);
-assert.deepEqual(linkedinSaved.detail.parts, [{ id: 'headline', label: 'Headline', max: 12, before: 4, after: 11 },
+const linkedinOf = async (path, headers) => (await call(path, { headers })).deliverables.find((item) => item.service === 'linkedin');
+const linkedinSaved = await linkedinOf('/api/progress', bob);
+const linkedinTeam = await linkedinOf('/api/staff/candidates/bob/progress', mate);
+for (const saved of [linkedinSaved, linkedinTeam]) assert.deepEqual([saved.status, saved.score, saved.scoreBefore, saved.note, saved.fileUrl],
+  ['delivered', 90, 52, 'Headline and About rewritten.', 'https://drive.example.com/linkedin-bob']);
+// The points of each part are for the team.
+assert.deepEqual(linkedinTeam.detail.parts, [{ id: 'headline', label: 'Headline', max: 12, before: 4, after: 11 },
   { id: 'about_open', label: 'about_open', max: 10, before: 3, after: 9 }]);
+assert(!('detail' in linkedinSaved));
 // The LinkedIn deliverable may carry the profile link the agent worked on: it becomes the person's saved link.
 assert.equal((await sync([{ key: hex(76), kind: 'deliverable', ...B, service: 'linkedin', status: 'delivered', profileUrl: 'https://example.com/in/bob' }]))[0].status, 422);
 assert.equal((await sync([{ key: hex(77), kind: 'deliverable', ...B, service: 'cv', status: 'delivered', profileUrl: 'https://www.linkedin.com/in/bob' }]))[0].status, 422);
 assert.equal((await sync([{ key: hex(78), kind: 'deliverable', ...B, service: 'linkedin', status: 'delivered', profileUrl: 'ie.linkedin.com/in/bob-example/' }]))[0].state, 'updated');
 assert.deepEqual({ ...sql.prepare("SELECT linkedin_url AS url, updated_by AS by FROM candidate_links WHERE candidate_id = 'bob'").get() },
   { url: 'https://www.linkedin.com/in/bob-example', by: 'agent:desk-1' });
-assert.deepEqual([(await call('/api/linkedin', { headers: bob })).linkedin.url, (await call('/api/linkedin', { headers: bob })).linkedin.by], ['https://www.linkedin.com/in/bob-example', 'team']);
+assert.equal((await call('/api/me/details', { headers: bob })).answers.linkedin, 'https://www.linkedin.com/in/bob-example');
 assert.equal((await agent('/api/agent/people/bob', { headers: { 'x-candidate-email': 'bob@example.com' } })).person.linkedin, 'https://www.linkedin.com/in/bob-example');
 console.log('Passed LinkedIn link from the LinkedIn deliverable: checked, linkedin service only, saved as the person\'s link by the agent.');
 
@@ -508,22 +524,20 @@ assert.match((await sync([closeJob(hex(60))]))[0].error, /already used/);
 assert.match((await sync([linkedinRecord(hex(64))]))[0].error, /already used/);
 assert.match((await sync([{ key: hex(74), kind: 'deliverable', ...A, service: 'linkedin', status: 'delivered' }]))[0].error, /already used/);
 
-// The person sees closed jobs as closed and the CV's score with its kind, never the fit, the cover-letter flag or why
-// a job closed.
-const bobMatches = (await call('/api/matches', { headers: bob })).matches;
-assert.equal(bobMatches.find((match) => match.id === bobThird.id).closedAt, bobThirdRow.closedAt);
+// The person sees the role we applied for, with the CV that was sent and the proof, and the closed role that was ready to send as closed. A
+// role that closed before it had a CV stays with the team, and so do the fit, the score, the missing keywords, the file name, whether a cover
+// letter went and why a job closed.
 const bobProgress = await call('/api/progress', { headers: bob });
-const bobApplications = (await call('/api/applications', { headers: bob })).applications;
-for (const shown of [JSON.stringify(bobMatches), JSON.stringify(bobProgress), JSON.stringify(bobApplications)]) {
-  for (const secret of ['Good fit', 'Needs 2 years', 'Advert taken down', '"fit"', 'fit_json', 'closedReason', 'atsDetail', 'coverLetter']) assert(!shown.includes(secret), secret);
-}
-assert.deepEqual(['cvFilename', 'atsScore', 'atsKind', 'evidenceUrl'].map((name) => bobApplications.find((row) => row.id === bobApplied.id)[name]),
-  ['bob-cv.pdf', 86, 'ats-hound', 'https://drive.example.com/proof-1']);
-assert(bobProgress.applications.every((item) => Object.keys(item).sort().join() === 'atsKind,atsMissing,atsScore,company,id,location,role,stage,timeline'));
-const progressOf = (list, id) => list.find((item) => item.id === id);
-assert.deepEqual([bobThird.id, bobFourth.id].map((id) => progressOf(bobProgress.applications, id).stage), ['closed', 'closed']);
-assert.deepEqual(progressOf(bobProgress.applications, bobThird.id).timeline.map((item) => item.stage), ['shortlisted', 'closed']);
-assert.deepEqual(['atsScore', 'atsKind', 'atsMissing'].map((name) => progressOf(bobProgress.applications, bobFit.id)[name]), [86, 'ats-hound', ['Tableau', 'dbt']]);
+const bobShown = JSON.stringify(bobProgress);
+for (const secret of ['Good fit', 'Needs 2 years', 'Advert taken down', '"fit"', 'fit_json', 'closedReason', 'atsDetail', 'coverLetter', '"cover"', 'atsScore', 'ats-hound',
+  'Tableau', 'bob-cv.pdf', 'Strong SQL match', bobThird.id]) assert(!bobShown.includes(secret), secret);
+assert.deepEqual(Object.fromEntries(bobProgress.applications.map((item) => [item.id, Object.keys(item).sort().join()])),
+  { [bobFit.id]: 'company,cvId,id,location,proofUrl,role,stage,timeline,url', [bobFourth.id]: 'company,id,location,role,stage,timeline,url' });
+const [bobSent, bobGone] = [bobFit.id, bobFourth.id].map((id) => progressOf(bobProgress.applications, id));
+assert.deepEqual([bobSent.stage, bobSent.cvId, bobSent.proofUrl, bobSent.url], ['submitted', bobCv.id, 'https://drive.example.com/proof-1', bobJob]);
+assert.equal(bobGone.stage, 'closed');
+assert.deepEqual(bobGone.timeline.map((item) => item.stage), ['shortlisted', 'closed']);
+assert.equal(bobGone.timeline[1].date, sql.prepare('SELECT closed_at AS at FROM matches WHERE id = ?').get(bobFourth.id).at);
 assert.deepEqual(['score', 'scoreBefore'].map((name) => bobProgress.deliverables.find((item) => item.service === 'linkedin')[name]), [90, 52]);
 
 // The team sees all of it: progress per job, the pipeline, pending reviews without closed jobs, and the agent's context.
@@ -534,8 +548,10 @@ assert.deepEqual({ fit: staffFit.fit, cv: staffFit.cvFilename, cvId: staffFit.cv
   evidence: staffFit.evidenceUrl, technical: staffFit.atsDetail.technical, url: staffFit.url, closed: staffFit.closedAt },
   { fit: { score: 72, verdict: 'Good fit', flags: ['Needs 2 years of SQL', 'Hybrid, 3 days in Dublin'] }, cv: 'bob-cv.pdf', cvId: bobCv.id,
     application: bobApplied.id, cover: 1, evidence: 'https://drive.example.com/proof-1', technical: { pct: 80, got: 8, total: 10 }, url: bobJob, closed: null });
+assert.deepEqual(['atsScore', 'atsKind', 'atsMissing'].map((name) => staffFit[name]), [86, 'ats-hound', ['Tableau', 'dbt']]);
 const staffThird = progressOf(staffProgress.applications, bobThird.id);
 assert.deepEqual([staffThird.stage, staffThird.closedAt, staffThird.closedReason, staffThird.fit], ['closed', bobThirdRow.closedAt, 'Advert taken down before we applied', null]);
+assert.deepEqual(staffThird.timeline.map((item) => item.stage), ['shortlisted', 'closed']);
 assert.equal((await call('/api/staff/applications?candidateId=bob', { headers: mate })).applications.find((row) => row.id === bobApplied.id).coverLetter, 1);
 const bobPipeline = (await call('/api/staff/overview', { headers: owner })).pipeline.find((row) => row.id === bobApplied.id);
 assert.deepEqual(['cvFilename', 'atsScore', 'atsKind', 'atsMissing', 'coverLetter', 'evidenceUrl', 'url'].map((name) => bobPipeline[name]),
@@ -583,7 +599,7 @@ console.log('Passed migration 0022: team-only fit, the checked ATS report, cover
 const erin = as('erin', 'erin@example.com');
 const E = { candidateId: 'erin', email: 'erin@example.com' };
 await call('/api/account', { method: 'POST', headers: erin });
-await call('/api/profile', { method: 'PUT', headers: erin, data: { name: 'Erin', location: 'Cork', educationLevel: 'BA', targetRoles: 'Marketing', skills: 'SEO', employmentPreferences: '' } });
+await saveDetails(erin, { name: 'Erin', locations: 'Cork', educationLevel: 'bachelor', roles: 'Marketing', skills: 'SEO' });
 permit.run('erin', 'active', new Date().toISOString());
 const dublinDay = (offset = 0) => {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', year: 'numeric', month: '2-digit', day: '2-digit' })
@@ -613,7 +629,7 @@ await call(`/api/staff/candidates/erin/services/${erinGrant.id}`, { method: 'DEL
 assert.match((await sync([erinMatch(hex(206), 6)]))[0].error, /no live paid service/);
 assert.match((await lease({ ...E, stage: 'find' }, key1, 409)).error, /no live paid service/);
 assert(!(await agent('/api/agent/roster')).people.some((person) => person.candidateId === 'erin'));
-assert.equal((await call('/api/services', { headers: erin })).services[0].state, 'removed');
+assert.equal((await call('/api/progress', { headers: erin })).services[0].state, 'removed');
 // Expired: a purchase that ended yesterday covers nothing; moving its expiry date forward renews it.
 erinGrant = (await erinServices({ service: 'application-support', purchasedOn: dublinDay(-40), expiresOn: dublinDay(-1) })).services
   .find((item) => item.service === 'application-support');
@@ -682,17 +698,19 @@ decideRole(erinMade[2].id, 'declined');
 assert.match((await sync([past(hex(214), 3)]))[0].error, /declined this job/);
 assert.equal((await sync([{ key: hex(215), kind: 'close', ...E, url: erinJob(4), reason: 'Advert expired' }]))[0].state, 'updated');
 assert.match((await sync([past(hex(216), 4)]))[0].error, /was closed/);
-// The person sees each past application with its dates, the CV that was sent and its score; the team sees it too.
-const erinApplications = (await call('/api/applications', { headers: erin })).applications;
-const shownPast = erinApplications.find((row) => row.id === erinPast.id);
-assert.deepEqual(['status', 'submittedOn', 'cvFilename', 'atsScore', 'atsKind', 'evidenceUrl'].map((name) => shownPast[name]),
-  ['interview', dublinDay(-20), 'erin-cv-example-media.pdf', 77, 'ats-hound', 'https://drive.example.com/erin-proof-1']);
-assert.equal(erinApplications.find((row) => row.id === erinNoCv.id).status, 'rejected');
-const erinProgress = await call('/api/progress', { headers: erin });
-assert.deepEqual(progressOf(erinProgress.applications, erinMade[0].id).timeline.map((item) => [item.stage, String(item.date).slice(0, 10)]),
-  [['shortlisted', dublinDay(-20)], ['approved', dublinDay(-20)], ['submitted', dublinDay(-20)], ['interview', dublinDay(-12)]]);
-assert.equal(progressOf(erinProgress.applications, erinMade[0].id).stage, 'interview');
-assert.equal(progressOf(erinProgress.applications, erinMade[1].id).stage, 'rejected');
+// The person sees each past application with its dates and the CV that was sent. The team sees its score and the day it was approved too.
+const erinRoles = await rolesOf(erin);
+const erinTeam = (await call('/api/staff/candidates/erin/progress', { headers: mate })).applications;
+const stepsOf = (item) => item.timeline.map((step) => [step.stage, String(step.date).slice(0, 10)]);
+const shownPast = progressOf(erinRoles, erinMade[0].id);
+assert.deepEqual(['stage', 'cvId', 'proofUrl'].map((name) => shownPast[name]), ['interview', erinCv.id, 'https://drive.example.com/erin-proof-1']);
+assert.deepEqual(stepsOf(shownPast), [['shortlisted', dublinDay(-20)], ['submitted', dublinDay(-20)], ['interview', dublinDay(-12)]]);
+assert.equal(progressOf(erinRoles, erinMade[1].id).stage, 'rejected');
+const teamPast = progressOf(erinTeam, erinMade[0].id);
+assert.deepEqual(['stage', 'status', 'submittedOn', 'cvFilename', 'atsScore', 'atsKind', 'evidenceUrl'].map((name) => teamPast[name]),
+  ['interview', 'interview', dublinDay(-20), 'erin-cv-example-media.pdf', 77, 'ats-hound', 'https://drive.example.com/erin-proof-1']);
+assert.deepEqual(stepsOf(teamPast), [['shortlisted', dublinDay(-20)], ['approved', dublinDay(-20)], ['submitted', dublinDay(-20)], ['interview', dublinDay(-12)]]);
+assert.deepEqual(['stage', 'status'].map((name) => progressOf(erinTeam, erinMade[1].id)[name]), ['rejected', 'rejected']);
 assert.equal((await call('/api/staff/applications?candidateId=erin', { headers: mate })).applications.length, 2);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Past application imported (sent %)' AND actor_email = 'agent:desk-1' AND candidate_id = 'erin'").get().n, 2);
 // Outcomes and employer emails still go in after the service ends; new past applications do not.
@@ -705,15 +723,15 @@ await erinServices({ service: 'application-support', purchasedOn: dublinDay(), e
 assert.match((await sync([past(hex(217), 5)]))[0].error, /not on/);
 sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'erin'").run();
 assert.equal((await sync([past(hex(217), 5)]))[0].state, 'created');
-// Each customer is kept apart: nobody else sees Erin's applications, history, services or agent context; the bookings
+// Each customer is kept apart: nobody else sees Erin's applications, the CV sent with one, services or agent context; the bookings
 // role sees no paid services; an admin sees them but only an owner changes them; another person's id never pairs
 // with her email.
-const aliceOwn = JSON.stringify([await call('/api/applications', { headers: alice }), await call('/api/progress', { headers: alice }),
-  await call('/api/services', { headers: alice }), await call('/api/matches', { headers: alice })]);
-for (const secret of [erinPast.id, erinNoCv.id, erinMade[0].id, 'erin', 'Example Media', erinGrant.id]) assert(!aliceOwn.includes(secret), secret);
-await call(`/api/applications/${erinPast.id}/history`, { headers: alice }, 404);
-await call(`/api/applications/${erinPast.id}/history`, { headers: erin });
-const erinOwn = JSON.stringify([await call('/api/applications', { headers: erin }), await call('/api/services', { headers: erin }),
+const aliceOwn = JSON.stringify(await call('/api/progress', { headers: alice }));
+for (const secret of [erinPast.id, erinNoCv.id, erinMade[0].id, erinCv.id, 'erin', 'Example Media', erinGrant.id]) assert(!aliceOwn.includes(secret), secret);
+await call('/api/cv/' + erinCv.id, { headers: alice }, 404);
+const erinFile = await worker.fetch(new Request(origin + '/api/cv/' + erinCv.id, { headers: { origin, ...erin } }), env);
+assert.deepEqual([erinFile.status, Buffer.from(await erinFile.arrayBuffer())], [200, erinPdf]);
+const erinOwn = JSON.stringify([await call('/api/progress', { headers: erin }),
   await agent('/api/agent/people/erin', { headers: { 'x-candidate-email': 'erin@example.com' } })]);
 for (const secret of ['alice', 'bob@example.com', applied.id, made.id]) assert(!erinOwn.includes(secret), secret);
 await agent('/api/agent/people/erin', { headers: { 'x-candidate-email': 'alice@example.com' } }, 404);
@@ -773,13 +791,11 @@ console.log('Passed past applications: on or before the join day, checked dates 
   sql.prepare("UPDATE matches SET decision = 'pending' WHERE id = ?").run(selfMade[2].id);
   assert.equal((await sync([{ key: hex(247), kind: 'close', ...E, url: erinJob(8), reason: 'Advert expired' }]))[0].state, 'updated');
   assert.match((await sync([self(hex(248), 8)]))[0].error, /was closed/);
-  // The person, the team and the queue see who sent it; applications the team sent say 'team'.
-  const erinList = (await call('/api/applications', { headers: erin })).applications;
-  assert.equal(erinList.find((row) => row.id === mine.id).appliedBy, 'customer');
-  assert.equal(erinList.find((row) => row.id === erinPast.id).appliedBy, 'team');
-  assert.equal(progressOf((await call('/api/progress', { headers: erin })).applications, selfMade[0].id).appliedBy, 'customer');
-  assert.equal(progressOf((await call('/api/progress', { headers: erin })).applications, erinMade[0].id).appliedBy, undefined);
-  assert.equal((await call('/api/staff/applications?candidateId=erin', { headers: mate })).applications.find((row) => row.id === mine.id).appliedBy, 'customer');
+  // The person, the team and the queue see who sent it. An application the team sent says 'team' on the team's list and nothing on the person's page.
+  const own = await rolesOf(erin);
+  assert.deepEqual([selfMade[0].id, erinMade[0].id].map((id) => progressOf(own, id).appliedBy), ['customer', undefined]);
+  const teamList = (await call('/api/staff/applications?candidateId=erin', { headers: mate })).applications;
+  assert.deepEqual([mine.id, erinPast.id].map((id) => teamList.find((row) => row.id === id).appliedBy), ['customer', 'team']);
   const { file } = await call('/api/staff/candidates/erin/file', { headers: owner });
   assert.equal(JSON.stringify(file).split('"appliedBy":"customer"').length - 1, 2, 'the customer file shows the two applications the customer sent');
   assert.equal((await call('/api/staff/apply-queue?state=applied', { headers: owner })).items.find((item) => item.matchId === selfMade[0].id).appliedBy, 'customer');
@@ -838,7 +854,7 @@ console.log('Passed applied by the customer (QA G14): no approval or CV needed, 
 const aliceGoogle = as('google:' + 'a'.repeat(64), 'Alice@Example.com');
 await call('/api/account', { method: 'POST', headers: aliceGoogle });
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE email = 'alice@example.com' COLLATE NOCASE").get().n, 1);
-assert((await call('/api/matches', { headers: aliceGoogle })).matches.some((match) => match.id === made.id));
+assert(progressOf(await rolesOf(aliceGoogle), made.id));
 assert.throws(() => sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('copy', 'BOB@example.com', 'now')").run(), /UNIQUE/);
 
 // Activity log: sign-ins (platform: once per 12 hours), customer, staff, agent and visitor changes, each with a tracking id.
@@ -864,7 +880,8 @@ for (const action of ['Match added', 'Tailored CV added', 'Application recorded'
 has((row) => row.action === 'Agent key created' && row.actor_email === 'owner@example.com' && row.subject_id === 'desk-1', 'key created');
 has((row) => row.action === 'Agent key revoked' && row.subject_id === 'desk-2', 'key revoked');
 has((row) => row.action === 'Granted admin access' && row.subject_id === 'mate@example.com', 'access');
-has((row) => row.actor_kind === 'customer' && row.action === 'Profile updated' && row.candidate_id === 'alice', 'profile');
+has((row) => row.actor_kind === 'customer' && row.action === 'Details saved' && row.candidate_id === 'alice'
+  && JSON.parse(row.details).answers.join() === 'name,roles,locations,skills,educationLevel', 'details');
 assert.equal(rows.filter((row) => row.action === 'Account opened' && row.candidate_id === 'alice').length, 1);
 assert.equal(rows.filter((row) => row.actor_kind === 'customer' && row.action.startsWith('PUT ')).length, 0);
 
@@ -903,7 +920,7 @@ const G = { candidateId: 'gina', email: 'gina@example.com' };
 const H = { candidateId: 'hank', email: 'hank@example.com' };
 for (const [headers, name] of [[gina, 'Gina'], [hank, 'Hank']]) {
   await call('/api/account', { method: 'POST', headers });
-  await call('/api/profile', { method: 'PUT', headers, data: { name, location: 'Dublin', educationLevel: 'MSc', targetRoles: 'Analyst', skills: 'SQL', employmentPreferences: '' } });
+  await saveDetails(headers, { name });
 }
 for (const id of ['gina', 'hank']) {
   permit.run(id, 'active', new Date().toISOString());
