@@ -44,11 +44,12 @@ export class Element extends EventTarget {
   setAttribute(name, value) {
     this.attributes.set(name, String(value));
     if (name === 'value') this.own = String(value);
-    for (const watch of observers) if (watch.target === this && (!watch.options.attributeFilter || watch.options.attributeFilter.includes(name))) queueMicrotask(watch.run);
+    this.changed(name);
   }
+  changed(name) { for (const watch of observers) if (watch.target === this && (!watch.options.attributeFilter || watch.options.attributeFilter.includes(name))) queueMicrotask(watch.run); }
   getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
   hasAttribute(name) { return this.attributes.has(name); }
-  removeAttribute(name) { this.attributes.delete(name); }
+  removeAttribute(name) { if (this.attributes.delete(name)) this.changed(name); }
   toggleAttribute(name, on = !this.hasAttribute(name)) { on ? this.setAttribute(name, '') : this.removeAttribute(name); return on; }
   get className() { return this.getAttribute('class') || ''; }
   set className(value) { this.setAttribute('class', value); }
@@ -113,6 +114,12 @@ export class Element extends EventTarget {
   }
   set value(value) { this.own = String(value ?? ''); }
   focus() { if (this.isConnected) this.page.activeElement = this; }
+  // As in a browser: a control that is switched off loses the keyboard focus to the page.
+  get disabled() { return this.hasAttribute('disabled'); }
+  set disabled(on) {
+    this.toggleAttribute('disabled', Boolean(on));
+    if (on && this.page.activeElement === this) this.page.activeElement = this.page.body;
+  }
   select() {}
   scrollIntoView() {}
   getBoundingClientRect() { return { top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0 }; }
@@ -125,12 +132,8 @@ export class Element extends EventTarget {
 for (const name of ['id', 'type', 'href', 'target', 'rel', 'name']) {
   Object.defineProperty(Element.prototype, name, { get() { return this.getAttribute(name) || ''; }, set(value) { this.setAttribute(name, value); } });
 }
-for (const name of ['hidden', 'disabled', 'open', 'required']) {
-  Object.defineProperty(Element.prototype, name, { get() { return this.hasAttribute(name); }, set(on) {
-    this.toggleAttribute(name, Boolean(on));
-    // As in a browser: a control that is switched off loses the keyboard focus to the page.
-    if (name === 'disabled' && on && this.page.activeElement === this) this.page.activeElement = this.page.body;
-  } });
+for (const name of ['hidden', 'open', 'required']) {
+  Object.defineProperty(Element.prototype, name, { get() { return this.hasAttribute(name); }, set(on) { this.toggleAttribute(name, Boolean(on)); } });
 }
 
 // The first element of this markup as elements, attributes and text (a view of dist/staff.html: plain, well-formed, no scripts).
@@ -155,7 +158,8 @@ function markup(html, page) {
 }
 
 // views: { 'view id': 'the id of the element the module draws in' } (or several ids, or [id, tag] pairs). Nothing is on screen until show(view).
-export async function openPage({ views = {}, html = [], modules, fetch, session = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks'] } }) {
+// extra: more of the browser for a module that needs it, such as a window that carries events ({ window, history, matchMedia }).
+export async function openPage({ views = {}, html = [], modules, fetch, extra = {}, session = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks'] } }) {
   observers = [];
   const page = new EventTarget();
   page.createElement = (tag) => new Element(tag, page);
@@ -191,6 +195,7 @@ export async function openPage({ views = {}, html = [], modules, fetch, session 
       disconnect() { observers = observers.filter((watch) => watch.run !== this.run); } },
     fetch: (path, init = {}) => { requests.push((init.method || 'GET') + ' ' + path); return fetch(path, init); } };
   globals.window = Object.assign(new EventTarget(), { scrollTo() {}, confirm: () => true });
+  Object.assign(globals, extra);
   for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   // The page's modules import each other by site address ("/staff-crm-kit.js"): copy them to one folder, by file name.
   const folder = await mkdtemp(join(tmpdir(), 'gh-page-'));
@@ -204,7 +209,7 @@ export async function openPage({ views = {}, html = [], modules, fetch, session 
   }
   const load = (name) => import(pathToFileURL(join(folder, name.replace(/\.js$/, '.mjs'))).href);
   const loaded = Object.fromEntries(await Promise.all(modules.map(async (name) => [camel(name.replace(/\.js$/, '')), await load(name)])));
-  const kit = await load('staff-crm-kit.js');
+  const kit = wanted.includes('staff-crm-kit.js') ? await load('staff-crm-kit.js') : null; // null: a page of the customer
   await rm(folder, { recursive: true, force: true });
   return {
     document: page, requests, modules: loaded, kit,
