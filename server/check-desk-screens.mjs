@@ -372,7 +372,7 @@ await section('An action in "All in one" says there what it did; the number in t
   assert.equal(one("SELECT workflow_status AS state FROM public_enquiries WHERE message LIKE 'Can I book%'").state, 'replied');
   await page.until(() => page.choices().includes('Website 1'), 'the number on the switch');
   assert.ok(page.button('Mark closed', pane), 'the message stays open, with what can be done next');
-  assert.ok(page.button('Delete', pane).classList.contains('ct-danger'), 'what cannot be brought back is red, as in Contacts and Tasks');
+  assert.ok(page.button('Delete', pane).classList.contains('ct-danger'), 'Delete is red, like Remove and Erase in Contacts and Delete in Tasks');
   assert.equal(page.button('Mark spam', pane).classList.contains('ct-danger'), false);
   run("UPDATE public_enquiries SET workflow_status = 'new', replied_by = NULL, replied_at = NULL WHERE message LIKE 'Can I book%'");
 });
