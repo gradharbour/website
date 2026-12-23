@@ -1272,13 +1272,21 @@ assert.equal((await decide(soRole, 'approve')).match.decision, 'approved');
 // ---------- Task 14: log-in codes for the team member, read from the job mailbox only ----------
 // Deepak, 23 Dec 2026: "dont keep this login code". A customer is never asked for a code: no box, no route, no email. The code
 // comes from the customer's connected job mailbox, or the role is closed.
+// Random ids and times in milliseconds have six digits in a row too, and now and then the very six of a code below. They are taken out before
+// looking, so a row that only holds one of those is not read as a kept code.
+const RANDOM_IDS = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|\bT\d{6}-[0-9A-Z]{8}\b|\b[0-9a-f]{32}\b|\b1\d{12}\b/g;
+const holds = (value, needle) => JSON.stringify(value, (key, item) => (typeof item === 'bigint' ? String(item) : item))
+  .replace(RANDOM_IDS, ' ').includes(needle);
 // The first table (if any) in the whole database whose rows contain the text.
 function inDatabase(needle) {
   for (const { name } of sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()) {
-    for (const row of sql.prepare('SELECT * FROM "' + name + '"').all()) if (JSON.stringify(row, (key, value) => (typeof value === 'bigint' ? String(value) : value)).includes(needle)) return name;
+    if (sql.prepare('SELECT * FROM "' + name + '"').all().some((row) => holds(row, needle))) return name;
   }
   return null;
 }
+sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('kept-code', 'Your code is 739415.', ?)").run(at);
+assert.equal(inDatabase('739415'), 'automation_state', 'a code that is kept is found');
+sql.prepare("DELETE FROM automation_state WHERE key = 'kept-code'").run();
 globalThis.fetch = gmailFetch;
 const codeRoute = (matchId) => QUEUE + '/' + matchId + '/code';
 const seeCode = (matchId, headers = admin, status = 200) => call(codeRoute(matchId), { method: 'POST', headers, data: {} }, status);
@@ -1435,7 +1443,7 @@ assert.equal((await seeCode(codeRole('c-gm', { host: 'careers.acme.example' })))
 // No code, ever, in any row, email or outgoing call after all of this.
 for (const secret of ['482913', 'K7M2Q9X4', '246810', '135790', '606060', '313131', '424242', '646464', '757575', '112358']) {
   assert.equal(inDatabase(secret), null, 'D1 never holds ' + secret);
-  assert.ok(!JSON.stringify(mails).includes(secret) && !JSON.stringify(fetched).includes(secret), 'no email or call carries ' + secret);
+  assert.ok(!holds(mails, secret) && !holds(fetched, secret), 'no email or call carries ' + secret);
 }
 
 // ---------- Task 18: apply pack, proof and no duplicates ----------
