@@ -366,7 +366,7 @@ async function applydeskTaker(db, staffEmail, candidateId) {
 const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(${CUSTOMER_NAME}, c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
     m.review_cv_id AS cvId, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
     CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || q.match_id) THEN 'customer' END AS appliedBy,
-    CASE WHEN m.withdrawn_at IS NOT NULL THEN 'customer' WHEN m.decision = 'declined' THEN 'team' END AS stoppedBy
+    CASE WHEN m.withdrawn_at IS NOT NULL THEN 'customer' WHEN m.decision = 'declined' THEN 'team' WHEN m.closed_at IS NOT NULL THEN 'employer' END AS stoppedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
   LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
   WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`;
@@ -415,9 +415,9 @@ const exempt = (user) => Boolean(user.isOwner || user.isAgent);
 
 // A queue row for a customer who is not being deleted (the list hides those too); null otherwise, so take, release and move answer 404.
 // The row's route is job-board when the role's own link is on LinkedIn or Indeed, whatever an older row or a client stored (applydeskIsBoard).
-// stopped: 1 when the customer stopped the role or the team declined it, whatever state its row is still in.
+// stopped: 1 when the customer stopped the role, the team declined it or its job closed, whatever state its row is still in.
 async function queueRowLive(db, matchId) {
-  const row = await stmt(db, `SELECT q.*, m.url AS job_url, m.decision = 'declined' AS stopped FROM applydesk_queue q LEFT JOIN matches m ON m.id = q.match_id WHERE q.match_id = ? AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`, matchId).first();
+  const row = await stmt(db, `SELECT q.*, m.url AS job_url, (m.decision = 'declined' OR m.closed_at IS NOT NULL) AS stopped FROM applydesk_queue q LEFT JOIN matches m ON m.id = q.match_id WHERE q.match_id = ? AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`, matchId).first();
   if (!row) return null;
   const { job_url: jobUrl, ...rest } = row;
   return applydeskIsBoard(rest.route, jobUrl) ? { ...rest, route: 'job-board' } : rest;
@@ -425,14 +425,14 @@ async function queueRowLive(db, matchId) {
 // A role is worked on (taken, started in the cloud) only while its job is open, nobody stopped it and it has no application,
 // whatever its queue row says (audit 17 Dec 2026: rows left on Ready to apply after an application could be applied to a second
 // time; QA 23 Dec 2026: so could a role the customer had stopped). A role still waiting for the decision may be taken.
-const APPLYDESK_STOPPED = { customer: 'The customer stopped this application.', team: 'The team declined this role.' };
+const APPLYDESK_STOPPED = { customer: 'The customer stopped this application.', team: 'The team declined this role.', employer: 'This job was closed.' };
 const APPLYDESK_JOB_OPEN = `EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND m.closed_at IS NULL AND m.decision <> 'declined')
   AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = applydesk_queue.match_id)`;
 async function applydeskRequireJobOpen(db, matchId) {
   const job = await stmt(db, `SELECT m.closed_at AS closedAt, m.decision, m.withdrawn_at AS withdrawnAt, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AS applied
     FROM matches m WHERE m.id = ?`, matchId).first();
   if (job?.applied) fail(409, 'This role already has an application recorded.');
-  if (job?.closedAt) fail(409, 'This job was closed.');
+  if (job?.closedAt) fail(409, APPLYDESK_STOPPED.employer);
   if (job?.withdrawnAt) fail(409, APPLYDESK_STOPPED.customer);
   if (job?.decision === 'declined') fail(409, APPLYDESK_STOPPED.team);
 }

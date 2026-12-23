@@ -2856,14 +2856,14 @@ delete env.GRADHARBOUR_RESEND_KEY;
     const stopped = (state, ageHours, by = 'customer') => { const id = waiting(state, ageHours);
       sql.prepare("UPDATE matches SET decision = 'declined', decided_at = ?1, withdrawn_at = CASE WHEN ?2 = 'customer' THEN ?1 END WHERE id = ?3").run(at, by, id); return id; };
     const ids = [stopped('ready-to-decide', 30), stopped('ready-to-apply', 30), stopped('needs-person', 30), stopped('waiting-customer', 30), stopped('waiting-customer', 80), stopped('needs-person', 30, 'team')];
-    const gone = waiting('waiting-customer', 80); // the employer closed this job
-    sql.prepare('UPDATE matches SET closed_at = ? WHERE id = ?').run(at, gone);
+    const gone = [waiting('waiting-customer', 80), waiting('ready-to-decide', 30)]; // the employer closed these two jobs
+    for (const id of gone) sql.prepare('UPDATE matches SET closed_at = ? WHERE id = ?').run(at, id);
     const live = [waiting('ready-to-decide', 30), waiting('waiting-customer', 80)];
-    const rows = () => [...ids, gone].map((id) => ({ ...queueRow(id) }));
+    const rows = () => [...ids, ...gone].map((id) => ({ ...queueRow(id) }));
     const before = rows();
     await internals.reminders(env, new Date().toISOString(), { limit: 200 });
     assert.deepEqual(rows(), before, 'nothing is stamped, moved or given a task');
-    for (const id of [...ids, gone]) assert.equal(tasksOf(id).length, 0, 'no task');
+    for (const id of [...ids, ...gone]) assert.equal(tasksOf(id).length, 0, 'no task');
     assert.ok(queueRow(live[0]).reminded_at, 'a role that is still alive is reminded about');
     assert.equal(queueRow(live[1]).state, 'needs-person', 'and still comes back to the team');
     // The hourly email about roles that need a person names only the one that is still alive.
@@ -2881,6 +2881,14 @@ delete env.GRADHARBOUR_RESEND_KEY;
     for (const id of [ids[1], ids[4], ids[5], stopped('ready-to-decide', 1)]) await move(id, 'closed', {}, owner);
     for (const id of ids) assert.deepEqual([queueRow(id).state, matchRow(id).decision, matchRow(id).decided_at], ['closed', 'declined', at], 'closed, and the day it was stopped is kept');
     assert.ok(matchRow(ids[0]).withdrawn_at && !matchRow(ids[5]).withdrawn_at, 'who stopped it is kept too');
+    // Nobody can approve or decline a role whose job closed, so it is cleared the same way and the list says why.
+    const why = (id) => call(QUEUE, { headers: owner }).then(({ items }) => items.find((item) => item.matchId === id).blocked);
+    for (const id of gone) {
+      assert.equal(await why(id), 'This job was closed.');
+      const { decision } = matchRow(id);
+      await move(id, 'closed', {}, owner);
+      assert.deepEqual([queueRow(id).state, matchRow(id).decision, matchRow(id).closed_at], ['closed', decision, at], 'the job stays closed by the employer, not declined by us');
+    }
   });
   assert.deepEqual(failed, [], failed.join('\n'));
 }
