@@ -1,10 +1,10 @@
 // Operations > Apply queue: every role the Apply Desk hands to the team, by state. The page only presents and sends the
-// person's choice; the server (server/applydesk-autopilot.mjs) checks the role, the take, the customer's permission and every move.
+// person's choice; the server (server/applydesk-autopilot.mjs) checks the role, the take, whether the customer's applications are on, and every move.
 // It shows the customer note field only for "Ask the customer" and never shows the internal note.
 import { api, dateLabel } from './portal-shared.js';
 import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerDashboard, el, chip, say, copy, answerList } from '/staff-crm-kit.js';
 import { cvView } from '/staff-cv-view.js';
-import { canCloseBlocked, needsHands, asksPosting, readsCode, wantsPack, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
+import { canCloseBlocked, needsHands, asksPosting, readsCode, asksCustomer, wantsPack, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
 const STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
@@ -26,7 +26,7 @@ let filter = 'needs-person';
 let focus = null;
 const packs = new Map(); // matchId -> apply pack of a role this person holds
 const openPacks = new Set(); // the packs left unfolded, so a repaint does not fold them
-const codes = new Map(); // matchId -> a log-in code this person asked for: in memory only, and gone after CODE_MINUTES (the server keeps it no longer)
+const codes = new Map(); // matchId -> a log-in code this person asked for: in memory only, and gone after CODE_MINUTES (the server keeps none)
 const CODE_MINUTES = 10;
 const left = new Map(); // matchId -> what this person left open on the role: its forms with the words typed in them, its "More"
 const cvs = new Map(); // cvId -> its viewer, so an open preview stays open
@@ -73,15 +73,13 @@ const rowOf = (id) => parts && [...parts.list.querySelectorAll('.aq-row')].find(
 function codeLine(item) {
   const found = codes.get(item.matchId);
   if (!found) return null;
-  return el('p', { class: 'aq-code', role: 'status' }, 'Log-in code: ', el('strong', { text: found.code }),
-    found.from === 'customer dashboard' ? ' (from the customer\'s dashboard)' : ' (from an email sent by ' + found.from + ')');
+  return el('p', { class: 'aq-code', role: 'status' }, 'Log-in code: ', el('strong', { text: found.code }), ' (from an email sent by ' + found.from + ')');
 }
 function dropCode(id) {
   codes.delete(id);
   rowOf(id)?.querySelector('.aq-code')?.remove();
 }
 async function readCode(item) {
-  // A code the customer sent can be read once, so a double click must not lose it: act() sends one request at a time.
   const found = await act(item, 'code', {}, 'The code is on the role below. It is hidden again in ' + CODE_MINUTES + ' minutes.');
   if (!found?.code) return;
   codes.set(item.matchId, found);
@@ -229,12 +227,10 @@ function choicesFor(item) {
       return reason ? move('needs-person', { reason }, 'Marked as needing a person.') : 'Say why a person is needed.';
     }), { main: mine && item.state === 'waiting-customer' }));
   }
-  if (item.state === 'needs-person') {
+  if (asksCustomer(item)) {
     all.push(choice('Ask the customer', () => openForm(item, 'Ask the customer', () => [labelled('Message for the customer (never type a password or a code)',
       el('textarea', { name: 'customerNote', rows: '3', maxlength: '500' }))], 'Send to the customer', (form) =>
-      // The customer can send a code only while somebody holds the role, so the person who asked must keep it.
-      move('waiting-customer', { askCustomer: true, customerNote: form.querySelector('textarea').value.trim() || undefined }, ['code', 'account'].includes(item.reason)
-        ? 'The customer has been asked. Keep this role: Get log-in code shows their code once they send it.' : 'The customer has been asked.')), next));
+      move('waiting-customer', { askCustomer: true, customerNote: form.querySelector('textarea').value.trim() || undefined }, 'The customer has been asked.')), next));
   }
   if (item.state === 'ready-to-apply' || item.state === 'needs-person') {
     all.push(choice('Mark applied', () => openForm(item, 'Mark applied', () => [labelled('Confirmation number', el('input', { type: 'text', name: 'confirmation', maxlength: '80', autocomplete: 'off' })),

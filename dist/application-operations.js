@@ -98,7 +98,7 @@ function figures(model) {
     ['Customers',model.customers], ['Unfinished onboarding',model.unfinished], ['Connected job-search mailboxes',model.connectedMailboxes], ['Vacancies evaluated',model.work.reduce((total,work)=>total+work.total,0)],
     ...model.work.map(work=>[capital(work.state),work.total]),
     ['Email accepted by provider',model.email.accepted], ['Email queued',model.email.pending],
-    ['Average time from consent to first application',model.applicationTiming.sampleSize ? model.applicationTiming.hours.toFixed(1)+' hours · '+count(model.applicationTiming.sampleSize,'account') : 'No submissions recorded'],
+    ['Average time from set-up to first application',model.applicationTiming.sampleSize ? model.applicationTiming.hours.toFixed(1)+' hours · '+count(model.applicationTiming.sampleSize,'account') : 'No submissions recorded'],
     ['Email retrying',model.email.retrying || 0], ['Last run',last],
     ...model.sources.map(source=>[source.name,source.found+' matches evaluated · '+source.applications+' applications recorded · '+source.interviews+' interviews']),
   ].map(([label,value])=>{ const item=node('li'); item.append(node('span',label),node('b',String(value))); return item; });

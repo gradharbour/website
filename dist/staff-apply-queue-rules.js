@@ -12,9 +12,12 @@ export const needsHands = (item) => !item.blocked && !item.takenBy
 // A posting is checked before anything is sent; once applied it is often gone, so nobody is asked. Mirrors applydeskTake.
 export const asksPosting = (item) => !item.postingOpen && !['applied', 'reply', 'closed'].includes(item.state);
 
-// The log-in code can be read while the role needs a code or a new account, also while we wait for the customer to send it.
+// The log-in code can be read from the customer's job mailbox while the role needs a code or a new account.
 // The server checks again who is asking. Mirrors applydeskWantsCode.
 export const readsCode = (item, canAct) => Boolean(canAct && !item.blocked && ['needs-person', 'waiting-customer'].includes(item.state) && ['code', 'account'].includes(item.reason));
+
+// A question for the customer: never a log-in code (Deepak, 23 Dec 2026). Mirrors applydeskMove.
+export const asksCustomer = (item) => item.state === 'needs-person' && item.reason !== 'code';
 
 // The apply pack is kept only for a role this person holds and can apply to now.
 export const wantsPack = (item, email) => item.takenBy === email && !item.blocked && ['ready-to-apply', 'needs-person'].includes(item.state);
