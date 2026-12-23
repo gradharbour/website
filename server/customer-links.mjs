@@ -212,8 +212,10 @@ function serviceMailReplyTo(env) {
 
 // headers: extra email headers (List-Unsubscribe on marketing drafts, customer-mail.mjs). Only Resend is given them; with the
 // other senders the email goes without, and its body still has the unsubscribe link.
-async function serviceMailSend(env, { idempotencyKey, to, subject, body, headers = null }) {
+async function serviceMailSend(env, { idempotencyKey, to, subject: title, body: text, headers = null }) {
   const sender = serviceMailSender(env);
+  const subject = outsideWords(title);
+  const body = outsideWords(text);
   if (sender === 'gateway') {
     const receipt = await serviceGateway(env, 'email', { idempotencyKey, to, subject, body });
     if (receipt.state !== 'accepted') throw new Error('Mail not accepted');

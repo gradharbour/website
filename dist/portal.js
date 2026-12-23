@@ -166,7 +166,7 @@ function shortlistCount(count) {
   }
 }
 // The same rule as the button on each shortlist row: "Stop this application" on a role our team chose and has not applied
-// for yet, and on any other role in the Apply Desk queue that can still be stopped.
+// for yet, and on any other role we are working on that can still be stopped.
 function shortlistActionable(match, stoppableIds) {
   if (match.applicationRecorded || match.closedAt) return false;
   return (match.decision === 'approved' && !match.withdrawnAt) || (stoppableIds.has(match.id) && user.canManageAccount !== false);
@@ -230,12 +230,12 @@ async function refreshMatches() {
     if (!match.reviewCvId && match.decision === 'pending') item.append(node('p', 'No tailored CV attached yet.', 'va-meta'));
     const feedback = byId('match-feedback');
     // Our team decides on every role; the one thing the person can do is stop a role we have not applied for yet. A role our
-    // team chose closes with its queue row (decideMatch); any other role in the queue closes through Apply Desk's own route.
+    // team chose is withdrawn; any other role we are working on is stopped.
     async function stop() {
       for (const control of actions.querySelectorAll('button')) control.disabled = true;
       try {
         if (match.decision === 'approved') await api('/api/matches/' + encodeURIComponent(match.id) + '/decision', { method: 'POST', data: { decision: 'withdraw' } });
-        else await api('/api/me/applydesk/stop', { method: 'POST', data: { matchId: match.id } });
+        else await api('/api/me/applications/stop', { method: 'POST', data: { matchId: match.id } });
         const sync = await Promise.allSettled([refreshMatches(), refreshOverview()]);
         changed();
         tell(feedback, sync.some(({ status }) => status === 'rejected') ?

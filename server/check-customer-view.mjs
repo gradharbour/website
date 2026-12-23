@@ -166,7 +166,7 @@ console.log('Passed the same view: ' + reads('Alice').length + ' addresses give 
 
 // 4. Nothing can be changed, and nothing outside the list can be read: no code box, no data export, no staff or agent route.
 for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-  for (const path of ['profile', 'cv', 'cv/Alice-cv', 'support', 'account', 'me/applydesk/code', 'me/applydesk/stop', 'matches/Alice-m1/decision', 'application-service', 'application-service/mailbox/connect',
+  for (const path of ['profile', 'cv', 'cv/Alice-cv', 'support', 'account', 'me/applydesk/code', 'me/applications/stop', 'matches/Alice-m1/decision', 'application-service', 'application-service/mailbox/connect',
     'application-service/deletion', 'me/details-checklist/tick', 'search-preferences', 'sessions', 'linkedin']) {
     const response = await call(view(alice, path), { method, cookie: cookies.owner, data: method === 'DELETE' ? undefined : { decision: 'declined', confirm: true, code: '123456', matchId: 'Alice-m2', url: '' } });
     assert.equal(response.status, 405, method + ' ' + path);

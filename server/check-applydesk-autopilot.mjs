@@ -1863,7 +1863,7 @@ assert.equal(swMails()[2].subject, 'Application Support has started for you');
 // A customer can stop a role before it is applied: "Stop this application" closes it.
 customer('c-nf19');
 customer('c-nf19b');
-const stopPath = '/api/me/applydesk/stop';
+const stopPath = '/api/me/applications/stop';
 const stop = (headers, matchId, status = 200) => call(stopPath, { method: 'POST', headers, data: { matchId } }, status);
 const nfReady = inState('ready-to-apply', { candidateId: 'c-nf19' });
 sql.prepare("UPDATE applydesk_queue SET taken_by = 'akshay@example.com', taken_at = ? WHERE match_id = ?").run(new Date().toISOString(), nfReady);

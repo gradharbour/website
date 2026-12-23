@@ -341,8 +341,9 @@ async function waSetState(db, chat, changes) {
 // ---------- Sending ----------
 
 // Saves the message, then sends it through the Cloud API when WhatsApp is connected. Returns the saved row.
-async function waSend(env, chat, body, author, { kbEntry = null, allowOptedOut = false } = {}) {
+async function waSend(env, chat, text, author, { kbEntry = null, allowOptedOut = false } = {}) {
   const id = crypto.randomUUID();
+  const body = outsideWords(text);
   const at = now();
   const fresh = await waChatRow(env.DB, chat.id);
   let status = 'not-sent';

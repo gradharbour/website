@@ -185,7 +185,7 @@ async function detailsAsk(env, user, candidateId) {
   }
   const id = crypto.randomUUID();
   await batch(db, [
-    stmt(db, 'INSERT INTO support_messages (id, candidate_id, message, created_at, reply, replied_at) VALUES (?, ?, ?, ?, ?, ?)', id, candidateId, 'Please update your details for Apply Desk', at, body, at),
+    stmt(db, 'INSERT INTO support_messages (id, candidate_id, message, created_at, reply, replied_at) VALUES (?, ?, ?, ?, ?, ?)', id, candidateId, 'Please update your details', at, body, at),
     stmt(db, 'INSERT INTO support_replies (message_id, reply, created_at, actor_email) VALUES (?, ?, ?, ?)', id, body, at, user.email),
     auditStaff(db, user, 'Asked the customer to update their details (' + open.length + ' items)', candidateId, at),
   ]);

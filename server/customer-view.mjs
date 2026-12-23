@@ -48,5 +48,5 @@ async function customerViewRoute(request, env, url, user) {
   const address = new URL(url);
   address.pathname = '/api/' + match[2];
   // look: a page with a link back to the dashboard leads back to this look at it, not to the teammate's own.
-  return candidateRoute(new Request(address, { headers: request.headers }), env, address, { ...customer, look: customerLook(person.id) });
+  return outsideAnswer(await candidateRoute(new Request(address, { headers: request.headers }), env, address, { ...customer, look: customerLook(person.id) }));
 }

@@ -12,8 +12,32 @@ function fail(status, message) {
   throw new ApiError(status, message);
 }
 
+// The text of an answer made here, kept with it, so the last gate (outsideAnswer) reads it without taking the answer apart.
+const ANSWER_TEXT = new WeakMap();
 function json(body, status = 200) {
-  return Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+  const text = JSON.stringify(body);
+  const response = new Response(text, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+  ANSWER_TEXT.set(response, text);
+  return response;
+}
+
+// How we find jobs and apply is ours alone (Deepak, 23 Dec 2026: "its our secret automation"). A teammate's note, a reply or an
+// old message can name one of our tools. This is the last gate before it leaves: what a customer reads or gets by email or
+// WhatsApp says "our team" instead. It works on plain text and on JSON (where a new line is the two characters \n).
+const TOOL_NAMES = /(^|\\[nrt]|[^A-Za-z0-9])apply(?:\\n|[\s_-])?(?:desk|jet)(?![A-Za-z0-9])/gi;
+function outsideWords(text) {
+  return String(text ?? '').replace(TOOL_NAMES, (all, before, offset, whole) => {
+    const inside = /^[ \t(,;-]$/.test(before) && !(offset && '.!?:'.includes(whole[offset - 1]));
+    return before + (inside ? 'our team' : 'Our team');
+  });
+}
+// The same for a whole answer of the server. Files (a CV, a picture) go out as they are.
+async function outsideAnswer(response) {
+  if (!response.body || !/^(?:application\/json|text\/)/i.test(response.headers.get('Content-Type') || '')) return response;
+  const kept = ANSWER_TEXT.get(response);
+  const text = kept ?? await response.text();
+  const words = outsideWords(text);
+  return kept === words ? response : new Response(words, response);
 }
 
 // Smooth fade between pages. It must sit inline in each page's <head>: Chrome decides on the fade as soon as it reaches

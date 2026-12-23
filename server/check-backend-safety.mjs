@@ -123,12 +123,12 @@ for (const person of Object.values(people)) {
 // The export: everything held about the person, without secrets (vault password, link tokens) or staff-only notes.
 const exported = await call('/api/application-service/export', { headers: who(people.gone) });
 const text = JSON.stringify(exported);
-for (const key of ['jobAccounts', 'collectLinks', 'applyQueue', 'autopilot', 'cloudSessions', 'runs', 'setups', 'whatsapp', 'inboundMail', 'contactRecord',
+for (const key of ['jobAccounts', 'collectLinks', 'roleSteps', 'workSettings', 'applicationSessions', 'workRuns', 'setups', 'whatsapp', 'inboundMail', 'contactRecord',
   'activity', 'checklist', 'cvs', 'statusEvents', 'emails']) assert(key in exported, 'export has ' + key);
 assert.equal(exported.jobAccounts.length, 1);
 assert.equal(exported.jobAccounts[0].host, 'www.linkedin.com');
-assert.equal(exported.applyQueue[0].state, 'needs-person');
-assert.equal(exported.cloudSessions[0].proofScreenshot, true);
+assert.equal(exported.roleSteps[0].state, 'needs-person');
+assert.equal(exported.applicationSessions[0].proofScreenshot, true);
 assert.equal(exported.whatsapp.length, 1, 'their WhatsApp chat, matched on the phone number they gave');
 assert.equal(exported.whatsapp[0].messages.length, 1);
 assert.equal(exported.inboundMail.length, 1);

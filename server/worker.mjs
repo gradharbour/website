@@ -48,7 +48,8 @@ async function candidateRoute(request, env, url, user) {
     if (method !== 'GET') fail(405, 'Use GET to read your job accounts.');
     return connectionsMine(DB, user.id);
   }
-  if (pathname === '/api/me/applydesk/stop') {
+  // The second address is the one before 23 Dec 2026: a dashboard that was open during the release still calls it.
+  if (pathname === '/api/me/applications/stop' || pathname === '/api/me/applydesk/stop') {
     if (method !== 'POST') fail(405, 'Use POST to stop a role.');
     return applydeskCustomerStop(request, env, user, isRetiredOperator(env, user.email));
   }
@@ -150,7 +151,7 @@ async function api(request, env, url) {
   }
   const response = await candidateRoute(request, env, url, user);
   await trackRequest(env, 'customer', user, request, pathname, response, user.id);
-  return response;
+  return outsideAnswer(response);
 }
 
 // Our emails link straight to a report, a CV and an application's papers. A browser that opens one while logged out goes to the log-in,
@@ -178,9 +179,18 @@ function noAccessPage() {
 // A year for an address that names the file's hash (or a vendored file with its version in the name), a day for pictures
 // and video, and revalidate-every-time for the rest, so a release shows at once.
 function assetCacheControl(path, entry, version) {
+  if (entry.team) return version === entry.hash ? 'private, max-age=31536000, immutable' : 'private, no-cache';
   if (version === entry.hash || /-\d+\.\d+\.\d+\.m?js$/.test(path)) return 'public, max-age=31536000, immutable';
   if (entry.type.startsWith('image/') || entry.type === 'video/mp4') return 'public, max-age=86400';
   return 'no-cache';
+}
+
+// The scripts and styles of the team's page show how we work (Deepak, 23 Dec 2026: "its our secret automation"). The build marks
+// them (build.mjs, teamFiles). For a visitor or a customer they do not exist: the same answer as for a file that is not there.
+async function teamFile(request, env, url, entry) {
+  if (!entry?.team) return true;
+  const user = await accountUser(request, env, url);
+  return Boolean(user && await operationsRole(env, user));
 }
 
 function etagMatches(request, etag) {
@@ -315,7 +325,7 @@ export function createWorker(assets) {
         ...(env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? {'X-Robots-Tag':'noindex, nofollow'} : {}),
         // nosniff, the referrer policy and the other security headers are added to every answer by securityHeaders.
       };
-      let found = assets.has(path) && path !== '/404.html';
+      let found = assets.has(path) && path !== '/404.html' && await teamFile(request, env, url, assets.get(path));
       // Browser caching (server/build.mjs names files /file?v=<hash>): a hashed address is kept a year, other files are
       // revalidated (stylesheets, scripts) or kept a day (pictures, video); the hash is the ETag, so revalidating is a 304.
       const entry = found ? assets.get(path) : null;

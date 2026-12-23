@@ -79,6 +79,7 @@ jobs:
           node server/check-applydesk-queue-page.mjs
           node server/check-application-answers.mjs
           node server/check-no-customer-approval.mjs
+          node server/check-team-only.mjs
           node server/check-applydesk-vault.mjs
           node server/check-applydesk-connections.mjs
           node server/check-applydesk-cloud.mjs

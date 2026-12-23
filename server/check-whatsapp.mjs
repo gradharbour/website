@@ -261,11 +261,12 @@ const seen = async () => { const all = await call('/api/staff/whatsapp', { heade
 let now6 = await seen();
 assert.equal(now6.chat.needsReply, true, 'taken but not answered');
 assert.deepEqual([now6.counts.waiting, now6.counts.human, now6.counts.needsReply], [5, 1, 6]);
-// Reply: sent through the Cloud API under the teammate's name in the log; the assistant stays quiet afterwards.
-const reply = await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: admin, data: { action: 'reply', text: 'Hi Lee, Akshay here. How can I help?', version: chat.version } });
+// Reply: sent through the Cloud API under the teammate's name in the log; the assistant stays quiet afterwards. A reply that names
+// one of our tools goes out as "our team" (Deepak, 23 Dec 2026: how we work is ours alone).
+const reply = await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: admin, data: { action: 'reply', text: 'Hi Lee, Akshay here. Apply Desk needs your phone number.', version: chat.version } });
 assert.equal(reply.sent.status, 'sent');
 assert.equal(reply.sent.author, 'akshay@example.com');
-assert.equal(graph.at(-1).body.text.body, 'Hi Lee, Akshay here. How can I help?');
+assert.equal(graph.at(-1).body.text.body, 'Hi Lee, Akshay here. Our team needs your phone number.');
 await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: admin, data: { action: 'reply', text: '', version: reply.chat.version } }, 422);
 now6 = await seen();
 assert.deepEqual([now6.chat.needsReply, now6.counts.needsReply], [false, 5], 'answered');

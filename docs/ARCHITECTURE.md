@@ -103,6 +103,7 @@ Notes on the diagram:
 
 - The Worker is the only server. There is no separate backend, queue or container.
 - No KV namespace is bound. Portal log-in codes are read from the customer's connected job mailbox when a team member asks for one, and are stored nowhere (23 December 2026). The namespace `APPLYDESK_CODES` still exists in Cloudflare, empty and unused.
+- The files that only `/staff` loads are served to the team only (`teamFile` in `server/worker.mjs`; the build marks them). Everybody else gets the "page not found" answer (`docs/SECURITY.md`).
 - `MAIL` (Cloudflare `send_email`) is an optional binding. Outbound mail normally goes through Resend or the Gmail Apps Scripts.
 - Cloud apply (`server/applydesk-cloud.mjs`) opens its browser through the `BROWSER` binding, Cloudflare Browser Run (`server/applydesk-browser.mjs`, `docs/APPLYDESK-CLOUD.md`): 10 browser minutes a day on the Free plan. `APPLYDESK_BROWSER` replaces it with another provider object; the checks use that.
 - The older hosted pilot setup (`operations/`, the `GRADHARBOUR_MODE=pilot` switches and the old ChatGPT Sites host `hirebridge-ireland.akshaykumardbs1.chatgpt.site`, which the Worker redirects with 301 or 410) is legacy. Whether the pilot host is still reachable is unclear.
@@ -416,6 +417,7 @@ Rules (full text in `AGENTS.md`, `docs/RELEASE.md`):
 | Founder approval | The founder who asked for a change approves it; the other founder's approval is not needed. Changes to access, owners, deleting, engine switches or real submissions need a founder's written OK in the PR. |
 | Migrations | Add-only. Never edit an applied migration. Never run SQL on the live database without a written OK. |
 | Submissions | `GRADHARBOUR_SUBMISSIONS_ENABLED` changes only with a founder's written OK. |
+| Our tools | Their names and how they work stay in the team: no public page, customer screen, email or answer of the server names them or says that AI applies (`server/check-team-only.mjs`). |
 | Public wording | Never says applications are automated. No made-up reviews. For job seekers in every country, not only in Ireland. The team decides the roles; the customer can stop an application. Prices stay off the site. |
 | Secrets | Never in the repository, a chat or an issue. |
 | Tests | Fictional customers, local D1, mocked providers. |

@@ -1413,7 +1413,7 @@ async function applydeskCodeView(env, user, matchId) {
 //                  gets an email at most every 24 hours (applydesk-mbox:<customer>), the owner one task for each disconnect.
 //   needs digest   one team email an hour listing the new Needs a person items (the per-item staff tasks stay, without their own email);
 //                  a code item says "Live: open it now", because a code runs out in minutes.
-//   Stopped role   the customer stops a role that is not applied yet (POST /api/me/applydesk/stop).
+//   Stopped role   the customer stops a role that is not applied yet (POST /api/me/applications/stop).
 const APPLYDESK_WATCH_HOURS = 6;
 const APPLYDESK_WATCH_TITLE = 'Apply Desk cloud run has stopped';
 const APPLYDESK_MBOX_HOURS = 24;

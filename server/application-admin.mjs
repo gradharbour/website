@@ -1,3 +1,6 @@
+// The activity log is written for the team and names its tools; how we work is ours, so the customer's copy says it without them.
+const ourTools = (text) => String(text ?? '').replace(/\b(?:Apply ?Desk|ApplyJet)\b(?: autopilot)?/gi, 'Job applications').replace(/\bautopilot\b/gi, 'job applications');
+
 async function servicePrivateRoute(request, env, url, user) {
   const db = env.DB;
   const path = url.pathname;
@@ -19,7 +22,7 @@ async function servicePrivateRoute(request, env, url, user) {
     const waIds = await serviceWhatsAppIds(db, user.id, email);
     const [profile, cv, cvs, work, permission, permissionEvents, applications, support, supportReplies, searchPreferences, matches,
       decisionEvents, applicationUpdates, jobMail, feedback, availabilityReplies, mailbox, draft, deliverables, sessions, links, services,
-      enquiries, leads, introCalls, jobAccounts, collectLinks, applyQueue, autopilot, cloudSessions, runs, setups, waChats, waMessages, inboundMail,
+      enquiries, leads, introCalls, jobAccounts, collectLinks, roleSteps, workSettings, applicationSessions, workRuns, setups, waChats, waMessages, inboundMail,
       contactRecord, activity, checklist, statusEvents, emails, formEntries] = await Promise.all([
       getProfile(reads,user.id),getCv(reads,user.id),listTailoredCvs(reads,user.id),
       all(stmt(reads,'SELECT * FROM delegated_work WHERE candidate_id=?',user.id)),
@@ -45,8 +48,8 @@ async function servicePrivateRoute(request, env, url, user) {
       byEmail(`SELECT id,name,email,phone,country,visa_type,permission_end,graduation_date,target_role,blocker,recommended_service,score,
         marketing_opt_in,status,created_at FROM funnel_leads WHERE lower(email)=? ORDER BY created_at`),
       byEmail("SELECT id,name,email,phone,starts_at,duration_min,status,created_at FROM intro_calls WHERE lower(email)=? AND kind<>'session' ORDER BY starts_at"),
-      // Apply Desk (audit item 83): job-site logins without the sealed password, collect links without their token, the apply
-      // queue without the team's notes, cloud sessions (whether a confirmation screenshot is kept), runs and setups.
+      // Our work for them (audit item 83): job-site logins without the sealed password, collect links without their token, the step of
+      // each role without the team's notes, application sessions (whether a confirmation screenshot is kept), work runs and setups.
       mine(`SELECT site,host,login_email AS loginEmail,status,attention_reason AS attentionReason,created_at AS createdAt,updated_at AS updatedAt,
         received_at AS receivedAt,last_revealed_at AS lastViewedByTeam FROM applydesk_portal_accounts WHERE candidate_id=? ORDER BY created_at`),
       mine('SELECT site,host,created_at AS createdAt,expires_at AS expiresAt,used_at AS usedAt,revoked_at AS revokedAt FROM applydesk_collect_links WHERE candidate_id=? ORDER BY created_at'),
@@ -77,9 +80,9 @@ async function servicePrivateRoute(request, env, url, user) {
     const whatsapp=waChats.map(chat=>({...chat,messages:waMessages.filter(message=>message.chatId===chat.id).map(({chatId,...message})=>message)}));
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},profile,searchPreferences,links,permission,
       permissionEvents,draft,cv,cvs,matches,decisionEvents,work,applications,statusEvents,applicationUpdates,jobMail,feedback,availabilityReplies,mailbox,
-      services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,applyQueue,autopilot,
-      cloudSessions:cloudSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,runs,setups,checklist,whatsapp,inboundMail,
-      contactRecord,activity},null,2),{headers:{
+      services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,workSettings,
+      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,workRuns,setups,checklist,whatsapp,inboundMail,
+      contactRecord,activity:activity.map(row=>({...row,action:ourTools(row.action),by:row.by==='agent'?'system':row.by}))},null,2),{headers:{
       'content-type':'application/json','content-disposition':'attachment; filename="GradHarbour-account.json"','cache-control':'private, no-store',
     }});
   }
