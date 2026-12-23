@@ -1144,3 +1144,32 @@ console.log('Passed autopilot agent link: roster fields and parallel, base CV re
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'gina'").get().n, 0);
   console.log('Passed autopilot data deleted with the customer.');
 }
+
+// QA 23 Dec 2026 (E3): a role the customer applied to alone (appliedBy: 'customer') is not the team's work, so an automation that
+// drafts an email after "Application sent" or "Match approved" says nothing about it. The role the team approved and sent has both.
+{
+  const answer = 'Hi {first_name},\n\nOur team approved a role for you.\n\nThe GradHarbour team';
+  sql.prepare(`INSERT INTO kb_entries (id, kind, topic, channel, subject, surfaces, title, answer, published, state, updated_by, updated_at)
+    VALUES ('tpl-news', 'template', 'greeting', 'email', 'News about your roles', '["templates"]', 'News', ?1, ?2, 'published', 'owner@example.com', ?3)`)
+    .run(answer, JSON.stringify({ kind: 'template', topic: 'greeting', channel: 'email', subject: 'News about your roles', surfaces: ['templates'], title: 'News', answer }), new Date().toISOString());
+  for (const [step, event] of [['applications', 'application.sent'], ['matches', 'match.approved']]) {
+    const data = { name: event, step, event, action: 'customer-email', config: { template: 'tpl-news' } };
+    const { rule } = await call('/api/staff/automations', { method: 'POST', headers: owner, data }, 201);
+    await call('/api/staff/automations/' + rule.id, { method: 'PUT', headers: owner, data: { ...data, version: rule.version, enabled: true, test: false } });
+    // The rule reads from three days ago, so it meets every role Erin applied to alone above (each one sent yesterday).
+    sql.prepare(`INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+      .run('cursor:' + event, dublinDay(-3) + 'T00:00:00.000Z');
+  }
+  const waiting = () => sql.prepare("SELECT COUNT(*) AS n FROM automation_runs WHERE status = 'queued'").get().n;
+  for (let turn = 0; turn < 20 && (turn === 0 || waiting()); turn += 1) {
+    const jobs = [];
+    await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => jobs.push(promise) });
+    await Promise.all(jobs);
+  }
+  assert.equal(waiting(), 0);
+  const role = (n) => sql.prepare("SELECT m.id, a.id AS application FROM matches m JOIN applications a ON a.match_id = m.id WHERE m.candidate_id = 'erin' AND m.url = ?").get(erinJob(n));
+  assert.deepEqual([6, 7, 20].map((n) => sql.prepare('SELECT value FROM automation_state WHERE key = ?').get('applydesk-self-applied:' + role(n).id)?.value), ['customer', 'customer', 'customer']);
+  const drafted = sql.prepare("SELECT source_key AS source FROM mail_drafts WHERE kind = 'automation' AND candidate_id = 'erin'").all().map((row) => row.source.split(':').slice(2).join(':')).sort();
+  assert.deepEqual(drafted, ['application.sent:' + role(23).application, 'match.approved:' + role(23).id]);
+  console.log('Passed automations and a role the customer applied to alone: no draft says we approved it or sent it.');
+}

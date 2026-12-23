@@ -326,8 +326,10 @@ const AUTOMATION_SOURCES = {
     WHERE granted_at >= ?1 AND removed_at IS NULL ORDER BY granted_at, id LIMIT 100`],
   'resume.created': [['application_cv_versions'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM application_cv_versions
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
+  // A role the customer applied to alone is kept as approved, so nobody is asked to decide it (agents.mjs), but the team approved nothing:
+  // a draft would tell the customer about their own application as our work (QA 23 Dec 2026, E3).
   'match.approved': [['matches'], `SELECT id, decided_at AS ts, candidate_id AS candidate FROM matches
-    WHERE decision = 'approved' AND decided_at >= ?1 ORDER BY decided_at, id LIMIT 100`],
+    WHERE decision = 'approved' AND decided_at >= ?1 AND NOT ${mailSelfApplied('matches.id')} ORDER BY decided_at, id LIMIT 100`],
   // The time is that of the activity written in one batch with a new application: the engine dates the application itself by when it
   // was sent, often hours earlier, and updated_at also moves on every later change, so an old application marked rejected used to
   // tell the customer "we applied for you" (QA 23 Dec 2026, F1). Imported past applications and ones a customer recorded have
