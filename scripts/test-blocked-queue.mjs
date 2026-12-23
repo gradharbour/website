@@ -17,7 +17,7 @@ try {
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin !== 'https://queue.invalid') return route.abort();
-      if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="aq-root"></div>' });
+      if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<div class="s-view is-active"><div id="aq-root"></div></div>' });
       if (/^\/[a-z0-9-]+\.js$/.test(url.pathname)) {
         return route.fulfill({ contentType: 'text/javascript', body: await readFile('dist' + url.pathname) });
       }
@@ -39,17 +39,17 @@ try {
     for (const [i, state] of states.entries()) {
       await page.locator('.aq-chips button[aria-pressed]').nth(i).click();
       assert.equal(await page.locator('.aq-row').getAttribute('data-match'), 'demo-' + i);
-      assert.equal(await page.locator('.aq-blocked').innerText(), 'Service paused');
-      const allowed = role === 'owner' && !['ready-to-decide', 'closed'].includes(state);
-      assert.deepEqual(await page.locator('.aq-row button').allTextContents(), allowed ? ['Close'] : [], role + ' ' + state);
+      // Nobody works on a closed role, so what stops the team is not on it. An owner closes every other one, also a role nobody can approve.
+      assert.deepEqual(await page.locator('.aq-blocked').allInnerTexts(), state === 'closed' ? [] : ['Service paused'], state);
+      assert.deepEqual(await page.locator('.aq-actions button').allTextContents(), role === 'owner' && state !== 'closed' ? ['Close'] : [], role + ' ' + state);
     }
     if (role === 'owner') {
       await page.locator('.aq-chips button[aria-pressed]').nth(2).click();
       page.once('dialog', dialog => dialog.dismiss());
-      await page.locator('.aq-row button').click();
+      await page.locator('.aq-actions button').click();
       assert.deepEqual(moves, []);
       page.once('dialog', dialog => dialog.accept());
-      await page.locator('.aq-row button').click();
+      await page.locator('.aq-actions button').click();
       await page.getByText('Role closed.', { exact: true }).waitFor();
       assert.deepEqual(moves, [['/api/staff/apply-queue/demo-2/move', { to: 'closed' }]]);
     } else assert.deepEqual(moves, []);

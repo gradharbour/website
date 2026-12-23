@@ -17,7 +17,7 @@ try {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== 'https://queue.invalid') return route.abort();
-    if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="aq-root"></div>' });
+    if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<div class="s-view is-active"><div id="aq-root"></div></div>' });
     if (/^\/[a-z0-9-]+\.js$/.test(url.pathname)) return route.fulfill({ contentType: 'text/javascript', body: await readFile('dist' + url.pathname) });
     if (url.pathname === '/api/staff/apply-queue' && request.method() === 'GET') {
       gets += 1;
@@ -37,7 +37,7 @@ try {
   await page.getByRole('button', { name: 'Take', exact: true }).click();
   await page.locator('.aq-status[data-error]').waitFor();
   assert.equal(await page.locator('.aq-status').innerText(), 'other@example.invalid is working on this role.', 'the message stays');
-  await page.getByText('other@example.invalid is working on this role.').nth(1).waitFor();
+  await page.locator('.aq-row').getByText('Taken by other@example.invalid', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Take', exact: true }).count(), 0, 'no Take after a lost race');
   assert.equal(gets, 2, 'the queue was reloaded once after the failed take');
   console.log('PASS take conflict reloads the row');
