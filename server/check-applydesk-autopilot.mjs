@@ -2224,9 +2224,10 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.equal(rules.needsHands({ ...waiting, takenBy: 'a@example.com' }), false, 'a held role does not count');
   assert.equal(rules.needsHands({ state: 'ready-to-decide' }), true, 'a role waiting for a decision counts');
   assert.equal(rules.needsHands({ state: 'applied' }), false, 'applied does not count');
+  // Continue only on paused (QA 23 Dec 2026, D9): the server refuses it for a by-hand session, so 'manual' offers Close alone.
   // Cloud controls (#63): which buttons a row offers per session state and identity. The server rechecks every call.
   const act = (state, who, extra = {}) => rules.cloudControls({ item: { state: 'needs-person', ...extra.item }, session: state ? { state, ...extra.session } : null, holder: who === 'holder', owner: who === 'owner' });
-  const expected = { none: ['start'], opening: ['close'], running: ['close'], paused: ['continue', 'close'], manual: ['continue', 'close'], review: ['approve', 'close'], submitting: [], closed: ['start'], done: ['start'], failed: ['start'] };
+  const expected = { none: ['start'], opening: ['close'], running: ['close'], paused: ['continue', 'close'], manual: ['close'], review: ['approve', 'close'], submitting: [], closed: ['start'], done: ['start'], failed: ['start'] };
   for (const who of ['holder', 'owner']) for (const [state, buttons] of Object.entries(expected)) {
     const ready = { item: { state: 'ready-to-apply' }, session: state === 'none' ? null : { state } };
     const got = rules.cloudControls({ item: ready.item, session: ready.session, holder: who === 'holder', owner: who === 'owner' });

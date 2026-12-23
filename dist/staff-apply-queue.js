@@ -2,9 +2,9 @@
 // person's choice; the server (server/applydesk-autopilot.mjs) checks the role, the take, the customer's permission and every move.
 // It shows the customer note field only for "Ask the customer" and never shows the internal note.
 import { api } from './portal-shared.js';
-import { whenStaffReady, el, chip, say } from '/staff-crm-kit.js';
+import { whenStaffReady, el, chip, say, answerList } from '/staff-crm-kit.js';
 import { cvView } from '/staff-cv-view.js';
-import { canCloseBlocked, needsHands, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
+import { canCloseBlocked, needsHands, asksPosting, readsCode, wantsPack, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
 const STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
@@ -24,6 +24,10 @@ let counts = {};
 let filter = 'needs-person';
 let focus = null;
 const packs = new Map(); // matchId -> apply pack of a role this person holds
+const openPacks = new Set(); // the packs left unfolded, so a repaint does not fold them
+const codes = new Map(); // matchId -> a log-in code this person asked for: in memory only, and gone after CODE_MINUTES (the server keeps it no longer)
+const CODE_MINUTES = 10;
+let whole = new Set(); // states read on their own since the last full read
 const clouds = new Map(); // matchId -> { session, liveUrl } read from the server on each load; held in memory only, never written anywhere
 let host = null;
 let status = null;
@@ -35,7 +39,7 @@ const path = (item, verb) => BASE + '/' + encodeURIComponent(item.matchId) + '/'
 const waited = (hours) => (hours < 1 ? 'under an hour' : hours < 48 ? Math.round(hours) + ' h' : Math.round(hours / 24) + ' days');
 function showCount() {
   if (!tab) return;
-  // Counts only the items loaded here: the server caps the list at 500, so past that the red count is a floor.
+  // Counts only the items loaded here: the server lists open work first and stops at 500, so past that the red count is a floor.
   const total = items.filter(needsHands).length;
   let badge = tab.querySelector('.s-count');
   if (!badge) tab.append(badge = el('span', { class: 's-count is-red' }));
@@ -43,6 +47,47 @@ function showCount() {
   badge.hidden = !total;
   badge.textContent = total > 99 ? '99+' : String(total);
   tab.setAttribute('aria-label', total ? 'Apply queue, ' + total + ' waiting for a person' : 'Apply queue');
+}
+
+const rowOf = (id) => list && [...list.querySelectorAll('.aq-row')].find((row) => row.getAttribute('data-match') === id);
+
+// The code this person read, on its row only. It is never put in the status line, which stays on screen.
+function codeLine(item) {
+  const found = codes.get(item.matchId);
+  if (!found) return null;
+  return el('p', { class: 'aq-code', role: 'status' }, 'Log-in code: ', el('strong', { text: found.code }),
+    found.from === 'customer dashboard' ? ' (from the customer\'s dashboard)' : ' (from an email sent by ' + found.from + ')');
+}
+function dropCode(id) {
+  codes.delete(id);
+  rowOf(id)?.querySelector('.aq-code')?.remove();
+}
+async function readCode(item, button) {
+  button.disabled = true; // a code the customer sent can be read once, so a double click must not lose it
+  const found = await act(item, 'code', {}, 'The code is on the role below. It is hidden again in ' + CODE_MINUTES + ' minutes.');
+  button.disabled = false;
+  if (!found?.code) return;
+  dropCode(item.matchId);
+  codes.set(item.matchId, found);
+  rowOf(item.matchId)?.append(codeLine(item));
+  setTimeout(() => { if (codes.get(item.matchId) === found) dropCode(item.matchId); }, CODE_MINUTES * 60000);
+}
+
+// Everything needed to fill in the form, folded under the row the person holds. Read-only; the passwords stay in the customer file.
+function packPanel(item) {
+  const pack = packs.get(item.matchId);
+  if (!pack || !wantsPack(item, me.email)) return null;
+  const answers = pack.answers || [];
+  const missing = pack.answersMissing || [];
+  const claims = pack.claims || [];
+  const line = (title, text) => el('p', { class: 'cd-ws-sub' }, el('strong', { text: title + ': ' }), text);
+  const panel = el('details', { class: 'aq-pack', open: openPacks.has(item.matchId) }, el('summary', { text: 'Apply pack' }),
+    answers.length ? answerList(answers.map((answer) => [answer.label, answer.value])) : line('Answers', 'none saved yet.'),
+    missing.length ? line('Missing answers', missing.join(', ')) : null,
+    claims.length ? line('Never claim these, the customer did not confirm them', claims.join(', ')) : null,
+    pack.coverLetter ? labelled('Cover letter', el('textarea', { rows: '10', readonly: true, value: pack.coverLetter })) : line('Cover letter', 'none for this CV.'));
+  panel.addEventListener('toggle', () => { if (panel.open) openPacks.add(item.matchId); else openPacks.delete(item.matchId); });
+  return panel;
 }
 
 async function act(item, verb, data, done) {
@@ -106,11 +151,12 @@ function rowActions(item, row) {
   }
   if (item.state === 'closed') return null;
   if (!item.takenBy) {
-    const seen = el('input', { type: 'checkbox', name: 'open', checked: item.postingOpen });
+    const seen = el('input', { type: 'checkbox', name: 'open' });
+    const ask = asksPosting(item);
     // Only an unchecked posting gets the tick box: DOM append() would print a null as the word "null" (QA: "Download null Take").
-    if (!item.postingOpen) bar.append(el('label', { class: 'aq-check' }, seen, 'I saw the posting is still open'));
+    if (ask) bar.append(el('label', { class: 'aq-check' }, seen, 'I saw the posting is still open'));
     bar.append(el('button', { type: 'button', class: 'button primary compact', text: 'Take', onclick: async () => {
-      if (!item.postingOpen) {
+      if (ask) {
         if (!seen.checked) { say(status, 'Check the posting is still open first.', true); return; }
         if (!await act(item, 'open', {}, 'Posting recorded as open.')) return;
       }
@@ -131,6 +177,9 @@ function rowActions(item, row) {
   if (pack?.jobUrl && /^https:\/\//.test(pack.jobUrl) && ['ready-to-apply', 'needs-person'].includes(item.state)) {
     bar.append(el('a', { class: 'button secondary compact', href: pack.jobUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Open portal' }));
   }
+  if (readsCode(item, can)) {
+    bar.append(el('button', { type: 'button', class: 'button secondary compact', text: 'Get log-in code', onclick: (event) => readCode(item, event.currentTarget) }));
+  }
   const reasonSelect = () => el('select', { name: 'reason' }, el('option', { value: '', text: 'Choose a reason' }), Object.entries(REASONS).map(([id, text]) => el('option', { value: id, text })));
   if (item.state === 'ready-to-apply' || item.state === 'waiting-customer') {
     bar.append(el('button', { type: 'button', class: 'button secondary compact', text: 'Mark needs a person', onclick: () => {
@@ -143,7 +192,9 @@ function rowActions(item, row) {
     bar.append(el('button', { type: 'button', class: 'button secondary compact', text: 'Ask the customer', onclick: () => {
       const text = el('textarea', { name: 'customerNote', rows: '3', maxlength: '500' });
       openForm(row, 'ask', 'Ask the customer', [labelled('Message for the customer (never type a password or a code)', text)], 'Send to the customer',
-        () => move('waiting-customer', { askCustomer: true, customerNote: text.value.trim() || undefined }, 'The customer has been asked.'));
+        // The customer can send a code only while somebody holds the role, so the person who asked must keep it.
+        () => move('waiting-customer', { askCustomer: true, customerNote: text.value.trim() || undefined }, ['code', 'account'].includes(item.reason)
+          ? 'The customer has been asked. Keep this role: Get log-in code shows their code once they send it.' : 'The customer has been asked.'));
     } }));
   }
   if (item.state === 'ready-to-apply' || item.state === 'needs-person') {
@@ -155,6 +206,9 @@ function rowActions(item, row) {
           ? move('applied', number.value.trim() ? { confirmation: number.value.trim() } : { screenSeen: true }, 'Application recorded.')
           : 'Add the confirmation number or tick that you saw the confirmation screen.'));
     } }));
+  }
+  if (item.state === 'applied') {
+    bar.append(el('button', { type: 'button', class: 'button secondary compact', text: 'Mark reply', onclick: move('reply', {}, 'Moved to Reply.') }));
   }
   bar.append(closeButton());
   return bar;
@@ -201,9 +255,7 @@ function rowFor(item) {
     el('p', { class: 'aq-role', text: item.role + ' at ' + item.company }), el('p', { class: 'cd-ws-sub', text: facts }));
   if (item.cvId) row.append(cvView('/api/staff/candidates/' + encodeURIComponent(item.candidateId) + '/cv/' + encodeURIComponent(item.cvId), 'Tailored CV.pdf'));
   const actions = rowActions(item, row);
-  if (actions) row.append(actions);
-  const cloud = cloudPanel(item);
-  if (cloud) row.append(cloud);
+  for (const part of [actions, codeLine(item), packPanel(item), cloudPanel(item)]) if (part) row.append(part);
   return row;
 }
 
@@ -235,7 +287,16 @@ function resultsPanel() {
 }
 
 async function holdPacks() {
-  await Promise.all(items.filter((item) => item.takenBy === me.email && !item.blocked && !packs.has(item.matchId) && ['ready-to-apply', 'needs-person'].includes(item.state))
+  // A pack goes with the role, and is read again when the CV it belongs to was replaced.
+  for (const [id, pack] of packs) {
+    const item = items.find((entry) => entry.matchId === id);
+    if (!item || !wantsPack(item, me.email) || (pack.cv?.id ?? null) !== (item.cvId ?? null)) packs.delete(id);
+  }
+  for (const id of [...codes.keys()]) {
+    const item = items.find((entry) => entry.matchId === id);
+    if (!item || !readsCode(item, item.takenBy === me.email || me.owner)) codes.delete(id);
+  }
+  await Promise.all(items.filter((item) => wantsPack(item, me.email) && !packs.has(item.matchId))
     .map(async (item) => { try { packs.set(item.matchId, (await api(path(item, 'pack'))).pack); } catch { /* the row just has no portal link */ } }));
 }
 
@@ -245,6 +306,36 @@ async function holdClouds() {
   const open = ['ready-to-apply', 'needs-person'];
   await Promise.all(items.filter((item) => !item.blocked && open.includes(item.state) && (item.takenBy === me.email || (me.owner && item.matchId === focus)))
     .map(async (item) => { try { clouds.set(item.matchId, await api(path(item, 'cloud'))); } catch { /* no session shown; Start still reports why it cannot run */ } }));
+}
+
+// The full list stops at 500 roles. A state that counts more than it lists is read on its own, once after each full read.
+// Returns true when the roles changed.
+async function readState(state) {
+  if (whole.has(state) || (counts[state] ?? 0) <= items.filter((item) => item.state === state).length) return false;
+  const reading = whole;
+  reading.add(state);
+  let data;
+  try { data = await api(BASE + '?state=' + encodeURIComponent(state)); } catch (error) { reading.delete(state); throw error; }
+  if (reading !== whole) return false; // the queue was read again meanwhile
+  const found = new Set(data.items.map((item) => item.matchId));
+  items = [...items.filter((item) => item.state !== state && !found.has(item.matchId)), ...data.items];
+  if (data.items.some((item) => item.takenBy === me.email)) await Promise.all([holdPacks(), holdClouds()]);
+  return true;
+}
+async function readShown() {
+  try { return (await Promise.all((boardMode ? STATES : [filter]).map(readState))).includes(true); }
+  catch (error) { say(status, error.message, true); return false; }
+}
+const paintShown = () => { paintRows(); readShown().then((changed) => { if (changed) { paintRows(); showCount(); } }); };
+
+// One role by its id, also when it is past the 500 listed: the states with more roles are read until it is found.
+async function findRole(id) {
+  const here = () => items.find((item) => item.matchId === id);
+  for (const state of STATES) {
+    if (here()) break;
+    await readState(state).catch(() => false);
+  }
+  return here() || null;
 }
 
 function paintRows() {
@@ -273,7 +364,7 @@ function paint() {
     el('button', { type: 'button', 'aria-pressed': String(filter === state), onclick: () => {
       filter = state;
       for (const button of chips.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.getAttribute('data-state') === state));
-      paintRows();
+      paintShown();
     }, 'data-state': state, text: LABELS[state] + ' ' + (counts[state] ?? 0) })));
   chips.hidden = boardMode;
   list = el('div', { class: boardMode ? 'harbour-board aq-board' : 'aq-list-wrap',
@@ -287,7 +378,7 @@ function paint() {
         list.className = boardMode ? 'harbour-board aq-board' : 'aq-list-wrap';
         if (boardMode) list.tabIndex = 0;
         else list.removeAttribute('tabindex');
-        paintRows();
+        paintShown();
       } })));
   status = el('p', { class: 'portal-feedback aq-status', role: 'status', 'aria-live': 'polite', hidden: true });
   toolbar.append(toggle, el('label', {}, 'Search the apply queue', input));
@@ -301,19 +392,40 @@ async function reload() {
   const data = await api(BASE);
   items = data.items;
   counts = data.counts;
+  whole = new Set();
   await holdPacks();
   await holdClouds();
+  const changed = readShown();
   paint();
   if (keep) say(status, keep[0], keep[1]);
   host.querySelector('.is-focus')?.scrollIntoView({ block: 'center' });
+  if (await changed) { paintRows(); showCount(); }
 }
 
-// The owner's email links to /staff#apply-queue?match=<id>: open that role's state and mark the role.
-function fromLink() {
-  focus = new URLSearchParams(location.hash.split('?')[1] || '').get('match');
-  const item = items.find((entry) => entry.matchId === focus);
-  if (item) { filter = item.state; search = ''; }
+// Shows one state or one role: the owner's email link (/staff#apply-queue?match=<id>) and the gh:apply-queue event. A role is shown in the
+// state it is in now, marked. narrow: also search for its company, so it is not lost in a long list.
+async function show({ state, match, narrow = false }) {
+  let gone = false;
+  if (match) {
+    const item = await findRole(match);
+    if (item) {
+      focus = item.matchId;
+      filter = item.state;
+      search = narrow ? item.company : '';
+    } else gone = true;
+  } else focus = null;
+  if (!match || gone) {
+    if (STATES.includes(state)) filter = state;
+    search = '';
+  }
+  return gone;
 }
+function paintLinked(gone) {
+  paint();
+  if (gone) say(status, 'This role is no longer in the Apply queue.', true);
+  host.querySelector('.is-focus')?.scrollIntoView({ block: 'center' });
+}
+const linkedRole = () => new URLSearchParams(location.hash.split('?')[1] || '').get('match');
 
 whenStaffReady((session) => {
   if (!root || !session.can.has('ops')) return;
@@ -321,7 +433,36 @@ whenStaffReady((session) => {
   host = el('div', { class: 'aq-host' });
   root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles the Apply Desk hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
     el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: () => reload().catch((error) => say(status, error.message, true)) }), host, resultsPanel());
-  api(BASE).then((data) => { items = data.items; counts = data.counts; fromLink(); return Promise.all([holdPacks(), holdClouds()]); }).then(() => { paint(); host.querySelector('.is-focus')?.scrollIntoView({ block: 'center' }); })
-    .catch((error) => { host.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message })); });
-  window.addEventListener('hashchange', () => { if (location.hash.startsWith('#apply-queue')) { fromLink(); paint(); holdClouds().then(paint).catch(() => {}); } });
+  const started = api(BASE).then(async (data) => {
+    items = data.items;
+    counts = data.counts;
+    const gone = linkedRole() ? await show({ match: linkedRole() }) : false;
+    await Promise.all([holdPacks(), holdClouds()]);
+    paintLinked(gone);
+    paintShown();
+  }).catch((error) => { host.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': '', text: error.message })); });
+  window.addEventListener('hashchange', () => {
+    // The plain tab address changes nothing here: another part of the page may just have asked for a state or a role.
+    if (!location.hash.startsWith('#apply-queue') || !linkedRole()) return;
+    const match = linkedRole();
+    started.then(async () => {
+      if (!list) return;
+      paintLinked(await show({ match }));
+      await holdClouds();
+      paintRows();
+    }).catch(() => {});
+  });
+  // Another part of Operations opens the queue at a state, or at one role: detail { state, match }, match is the role's id.
+  window.addEventListener('gh:apply-queue', (event) => {
+    const { state, match } = event.detail || {};
+    if (!match && !STATES.includes(state)) return;
+    started.then(async () => {
+      if (!list) return;
+      const gone = await show({ state, match: match ? String(match) : null, narrow: true });
+      root.scrollIntoView({ block: 'start' });
+      paintLinked(gone);
+      paintShown();
+      if (match) { await holdClouds(); paintRows(); }
+    }).catch(() => {});
+  });
 });
