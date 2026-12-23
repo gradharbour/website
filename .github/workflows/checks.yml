@@ -63,6 +63,7 @@ jobs:
           node server/check-customer-isolation.mjs
           node server/check-customer-file.mjs
           node server/check-customer-view.mjs
+          node server/check-customer-window.mjs
           node server/check-workflow.mjs
           node server/check-facts.mjs
           node server/check-knowledge.mjs
