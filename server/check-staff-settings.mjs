@@ -69,6 +69,7 @@ class HTMLElement extends EventTarget {
   set textContent(text) { this.replaceChildren(...(text ? [text] : [])); }
   get isConnected() { return this === page || Boolean(this.parent?.isConnected); }
   get className() { return this.getAttribute('class') || ''; }
+  get classList() { return { contains: (name) => this.className.split(/\s+/).includes(name) }; }
   set className(value) { this.attrs.set('class', value); }
   get lastElementChild() { return this.children.at(-1) || null; }
   get options() { return this.children; }
@@ -96,11 +97,16 @@ for (const name of ['hidden', 'disabled', 'open', 'readOnly']) {
 }
 Object.defineProperty(HTMLElement.prototype, 'tabIndex', { set(value) { this.attrs.set('tabindex', String(value)); } });
 const page = new HTMLElement('body');
-const make = (tag, attrs = {}) => { const element = new HTMLElement(tag); for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, value); page.append(element); return element; };
-const root = make('div', { id: 'settings-root' });
-const refresh = make('button', { id: 'refresh-settings' });
-make('div', { id: 'bridge-status' });
-make('p', { id: 'settings-feedback' });
+const make = (tag, attrs = {}, within = page) => { const element = new HTMLElement(tag); for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, value); within.append(element); return element; };
+const view = make('div', { id: 'settings', class: 's-view' }); // the Settings tab, closed at first
+const root = make('div', { id: 'settings-root' }, view);
+const refresh = make('button', { id: 'refresh-settings' }, view);
+make('span', { id: 'bridge-summary' }, view);
+make('div', { id: 'bridge-status' }, view);
+make('p', { id: 'settings-feedback' }, view);
+const watchers = [];
+globalThis.MutationObserver = class { constructor(run) { this.run = run; } observe() { watchers.push(this); } disconnect() { watchers.splice(watchers.indexOf(this), 1); } };
+const openTab = () => { view.className = 's-view is-active'; for (const watcher of [...watchers]) watcher.run(); };
 const downloads = [];
 const questions = [];
 let sayYes = true;
@@ -153,13 +159,54 @@ try {
   // The Apply Desk settings failing to load leaves every other panel working.
   refuse = '/api/staff/applydesk/settings';
   kit.staffReady({ role: 'owner', email: 'owner@example.com', can: ['settings', 'export', 'service-control'] });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(sent.map((item) => item.path), [], 'nothing is read before somebody opens Settings');
+  openTab();
   await until(() => section('switches'), 'the screen opens');
   assert.deepEqual(root.children.map((item) => item.getAttribute('id').replace('setting-', '')),
     ['export', 'alerts', 'spend', 'booking', 'support', 'templates', 'pages', 'switches', 'applydesk', 'cv-files']);
+  // One row per setting: its title and what is set now. The rows are closed and share a name, so a browser keeps one open at a time.
+  for (const row of root.children) {
+    const id = row.getAttribute('id');
+    assert.deepEqual([row.tag, row.open, row.getAttribute('name')], ['details', false, 'settings'], id);
+    const summary = row.children[0];
+    assert.equal(summary.tag, 'summary', id);
+    assert.ok(summary.querySelector('h3').textContent && summary.querySelector('.crm-summary').textContent, id + ' says what is set');
+    assert.equal(row.querySelectorAll('.set-edited').filter((mark) => !mark.hidden).length, 0, id);
+  }
+  assert.match(page.querySelector('#bridge-summary').textContent, /^Not set up/);
+  assert.match(section('switches').querySelector('.crm-summary').textContent, /^Task emails on, Google Sheet (on|off)\.$/);
   assert.match(section('applydesk').textContent, /Not available now\./);
   refuse = null;
   button(section('applydesk'), 'Try again').click();
   await until(() => section('applydesk').querySelector('form'), 'the Apply Desk panel comes back');
+
+  // Typed and not saved: the row says so, a refresh asks first, and the open row stays open.
+  const mark = (id) => section(id).querySelector('.set-edited');
+  const hours = section('support').querySelector('form');
+  labelled(section('support'), 'We reply', 'input').value = 'within 2 hours';
+  hours.dispatchEvent(new Event('input'));
+  assert.equal(mark('support').hidden, false);
+  section('support').open = true;
+  sent.length = 0;
+  sayYes = false;
+  refresh.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(questions.at(-1), /^Refresh drops what you typed and did not save/);
+  assert.deepEqual(sent, [], 'No reads nothing');
+  assert.equal(labelled(section('support'), 'We reply', 'input').value, 'within 2 hours');
+  sayYes = true;
+  refresh.click();
+  await until(() => section('support') && section('support').querySelector('form') !== hours, 'the refresh');
+  assert.deepEqual(root.children.filter((row) => row.open).map((row) => row.getAttribute('id')), ['setting-support']);
+  assert.equal(mark('support').hidden, true);
+  section('support').open = false;
+  // A save clears the mark, and the row shows the new value.
+  labelled(section('support'), 'We reply', 'input').value = 'within a day';
+  section('support').querySelector('form').dispatchEvent(new Event('input'));
+  await submit('support', /^(Saved|Someone)/);
+  assert.equal(mark('support').hidden, true);
+  assert.match(section('support').querySelector('.crm-summary').textContent, /Replies within a day\.$/);
 
   // G2. Two owners have the reply templates open. The other one saves first.
   const template = (id, name, body) => ({ id, name, channel: 'email', subject: 'Hello', body });
@@ -179,11 +226,13 @@ try {
   assert.equal(document.activeElement, feedback(section('templates')), 'the message takes the focus');
   button(feedback(section('templates')), 'Reload').click();
   await until(() => section('templates').querySelector('.crm-typed'), 'the reload');
+  assert.equal(section('templates').open, true, 'the row is open after the reload');
   const [fresh, kept] = section('templates').querySelectorAll('form');
   assert.deepEqual(fresh.querySelectorAll('textarea').map((box) => box.value), ['Written by the other owner.'], 'their version is in the form');
   assert.equal(kept.querySelector('textarea').value, 'A long answer I typed for ten minutes.', 'what was typed is under it');
   assert.equal(kept.querySelector('textarea').readOnly, true, 'and can still be selected and copied');
   assert(kept.querySelectorAll('button, select').every((item) => item.disabled), 'but not saved');
+  assert(kept.querySelectorAll('button').every((item) => item.hidden), 'and no button of the copy is offered (QA 23 Dec 2026)');
   assert.match(section('templates').querySelector('.crm-summary').textContent, /Theirs/);
   assert.match(feedback(fresh).textContent, /What you typed is under it/);
   // Reloading one setting takes only that one: the other form still carries its old version, so it is refused as well.

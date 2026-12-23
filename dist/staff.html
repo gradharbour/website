@@ -502,32 +502,47 @@
 </section>
 </div>
 <div class="s-view" id="settings" data-need="settings" hidden>
-<section class="portal-panel" id="launch-checklist" data-need="settings" hidden aria-labelledby="launch-title"></section>
-<section class="portal-panel" id="company-details" data-need="settings" hidden></section>
-<section class="portal-panel" id="bridge">
-  <h2>Company Gmail bridge</h2><p>Sends alerts and call emails from the company Gmail, adds Google Meet links, reads busy times and fills the Google Sheet. Set it up once with docs/CRM.md.</p>
+<section class="portal-panel set-panel" aria-labelledby="settings-title">
+  <h2 id="settings-title">Settings</h2><p>Each row says what is set now. Open a row to change it.</p>
   <button class="button secondary" id="refresh-settings" type="button">Refresh settings</button>
   <p id="settings-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div id="bridge-status"></div>
-</section>
-<div id="settings-root"></div>
-<section class="portal-panel" id="automation-keys" data-need="automations" hidden aria-labelledby="automation-keys-title">
-  <h2 id="automation-keys-title">Automation keys</h2>
-  <p>Keys for outside tools such as Zapier or Make. A key may read the workflow step counts, add staff tasks, or both. It cannot delete anything, look up contacts or send mail. A key is shown once.</p>
-  <form class="portal-form s-agent-form" id="automation-key-form">
-    <label>Key name<input name="name" autocomplete="off" maxlength="60" required></label>
-    <fieldset class="crm-fieldset wf-perms"><legend>It may</legend>
-      <label class="wf-check"><input type="checkbox" name="perm" value="steps:read" checked>Read the step counts</label>
-      <label class="wf-check"><input type="checkbox" name="perm" value="tasks:write">Add staff tasks</label>
-    </fieldset>
-    <button class="button primary" type="submit">Create key</button>
-  </form>
-  <div class="s-agent-key" id="automation-key" hidden>
-    <p>Key for <b id="automation-key-name"></b>. Copy it now. It is not shown again.</p>
-    <div class="portal-actions"><input id="automation-key-value" readonly aria-label="New automation key"><button class="button primary" id="automation-key-copy" type="button">Copy</button><button class="button secondary" id="automation-key-done" type="button">Done</button></div>
+  <div class="set-list">
+  <details class="set-row" name="settings" id="launch-checklist" data-need="settings" hidden>
+    <summary><h3>Launch checklist</h3><span class="crm-summary" id="launch-summary">Opening…</span></summary>
+    <div class="set-body" id="launch-body"></div>
+  </details>
+  <details class="set-row" name="settings" id="company-details" data-need="settings" hidden>
+    <summary><h3>Company details</h3><span class="d-chip set-edited" data-tone="warn" hidden>Not saved</span><span class="crm-summary" id="company-summary">Opening…</span></summary>
+    <div class="set-body" id="company-body"></div>
+  </details>
+  <details class="set-row" name="settings" id="bridge">
+    <summary><h3>Company Gmail bridge</h3><span class="crm-summary" id="bridge-summary">Opening…</span></summary>
+    <div class="set-body"><p>Sends alerts and call emails from the company Gmail, adds Google Meet links, reads busy times and fills the Google Sheet. Set it up once with docs/CRM.md.</p><div id="bridge-status"></div></div>
+  </details>
+  <details class="set-row" name="settings" id="automation-keys" data-need="automations" hidden>
+    <summary><h3>Automation keys</h3><span class="crm-summary" id="automation-key-summary">Opening…</span></summary>
+    <div class="set-body">
+      <p>Keys for outside tools such as Zapier or Make. A key may read the workflow step counts, add staff tasks, or both. It cannot delete anything, look up contacts or send mail.</p>
+      <ul id="automation-key-list" class="portal-list" data-compact="5"></ul>
+      <details class="s-fold"><summary>Make a new key</summary>
+        <form class="portal-form s-agent-form" id="automation-key-form">
+          <label>Key name<input name="name" autocomplete="off" maxlength="60" required></label>
+          <fieldset class="crm-fieldset wf-perms"><legend>It may</legend>
+            <label class="wf-check"><input type="checkbox" name="perm" value="steps:read" checked>Read the step counts</label>
+            <label class="wf-check"><input type="checkbox" name="perm" value="tasks:write">Add staff tasks</label>
+          </fieldset>
+          <button class="button primary" type="submit">Create key</button>
+        </form>
+      </details>
+      <div class="s-agent-key" id="automation-key" hidden>
+        <p>Key for <b id="automation-key-name"></b>. Copy it now. It is not shown again.</p>
+        <div class="portal-actions"><input id="automation-key-value" readonly aria-label="New automation key"><button class="button primary" id="automation-key-copy" type="button">Copy</button><button class="button secondary" id="automation-key-done" type="button">Done</button></div>
+      </div>
+      <p class="portal-feedback" id="automation-key-feedback" role="status" tabindex="-1" hidden></p>
+    </div>
+  </details>
+  <div id="settings-root"></div>
   </div>
-  <p class="portal-feedback" id="automation-key-feedback" role="status" tabindex="-1" hidden></p>
-  <ul id="automation-key-list" class="portal-list" data-compact="5"></ul>
 </section>
 </div>
 <div class="s-view" id="engine">

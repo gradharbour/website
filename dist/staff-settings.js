@@ -1,13 +1,15 @@
-// Operations > Settings (owners only, docs/CRM.md): the company Gmail bridge's health, then one panel per setting:
+// Operations > Settings (owners only, docs/CRM.md): the company Gmail bridge's health, then one row per setting:
 // new-form alerts, AI spend caps and the founder digest, call booking hours, support hours, reply templates, the company's social
 // pages, task emails and the Google Sheet, the Apply Desk queue (its own route), old CV files,
-// and the data export (one Excel workbook, or one sheet as CSV). Each panel shows the setting in one line and folds its
-// form away, so the page stays short. Each form saves one setting with PUT /api/staff/crm/settings, and the server
+// and the data export (one Excel workbook, or one sheet as CSV). Each row says in one line what is set now and folds its
+// form away; one row is open at a time, so the page stays short (QA 23 Dec 2026). The launch checklist, the company details
+// (staff-launch.js) and the automation keys (staff-automations.js) are rows of the same list.
+// Nothing is read before Settings is opened. Each form saves one setting with PUT /api/staff/crm/settings, and the server
 // checks every value again. A save carries the version this page read: when someone else saved first the server refuses it,
 // the form keeps what was typed and offers Reload. Built with DOM calls only (no HTML strings), like the other Operations
 // screens. check-staff-settings.mjs runs this file against the real server.
 import { api, byId, refocus } from '/portal-shared.js';
-import { whenStaffReady, el, chip, say, answerList, when, dayLabel, dublinDay, dateFilter, templates } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, el, chip, say, answerList, when, dayLabel, dublinDay, dateFilter, templates } from '/staff-crm-kit.js';
 import { buildXlsx, buildCsv, download, XLSX_TYPE } from '/staff-export.js';
 
 const ROLE = { owner: 'Owner', admin: 'Admin', bookings: 'Bookings' };
@@ -18,7 +20,7 @@ const SHEETS = ['Contact messages', 'Session requests', 'Fit checks', 'CV checks
   'Service deliverables', 'People', 'Companies', 'Deals'];
 const FILL_INS = ['first_name', 'name', 'email', 'booking_link', 'fit_check_link', 'site', ...PAGES.map(([key]) => key)].map((key) => '{' + key + '}');
 
-const s = { root: byId('settings-root'), bridge: byId('bridge-status'), feedback: byId('settings-feedback'), refresh: byId('refresh-settings'),
+const s = { root: byId('settings-root'), bridge: byId('bridge-status'), bridgeLine: byId('bridge-summary'), feedback: byId('settings-feedback'), refresh: byId('refresh-settings'),
   data: null, desk: null, me: null, loading: false };
 
 // ---------- Small builders ----------
@@ -38,13 +40,20 @@ function picker(values, value, text) {
 const field = (text, control, hint = '') => el('label', {}, text, control, hint ? el('small', { class: 'crm-meta', text: hint }) : null);
 const whole = (input) => Number(input.value);
 
-// One setting: a title, the setting in words, and its form folded away under "Change".
-function panel(id, title, intro, summary, fold, form) {
-  const line = el('p', { class: 'crm-summary', text: summary });
-  const section = el('section', { class: 'portal-panel crm-setting', id: 'setting-' + id, 'aria-labelledby': 'setting-' + id + '-title' },
-    el('h2', { id: 'setting-' + id + '-title', text: title }), el('p', { text: intro }), line,
-    fold ? el('details', { class: 's-fold' }, el('summary', { text: fold }), form) : form);
+// One setting is one row: its title and, in words, what is set now. Opened, it shows the form. The rows share a name, so the
+// browser closes the open one when another is opened. A form that was typed in and not saved marks its row, also when it is closed.
+function panel(id, title, intro, summary, ...content) {
+  const line = el('span', { class: 'crm-summary', text: summary });
+  const section = el('details', { class: 'crm-setting set-row', id: 'setting-' + id, name: 'settings' },
+    el('summary', {}, el('h3', { text: title }), el('span', { class: 'd-chip set-edited', 'data-tone': 'warn', hidden: true, text: 'Not saved' }), line),
+    el('div', { class: 'set-body' }, el('p', { text: intro }), ...content));
+  const form = section.querySelector('form');
+  form?.addEventListener('input', () => edited(form));
   return { section, line };
+}
+function edited(form, on = true) {
+  const mark = form?.closest('.crm-setting')?.querySelector('.set-edited');
+  if (mark) mark.hidden = !on;
 }
 
 // Sends one save and says how it went. Null when it failed. reload brings in the other person's version after a clash.
@@ -56,6 +65,7 @@ async function saving(form, feedback, send, reload) {
   let failed = false;
   try {
     const result = await send();
+    edited(form, false);
     say(feedback, 'Saved at ' + new Date().toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' }) + '.');
     return result;
   } catch (error) {
@@ -101,28 +111,29 @@ async function reloadSetting(key, feedback) {
   swap(feedback, PANELS[key]());
 }
 
-// Puts a rebuilt panel in place of the one this message is in. The form that was refused moves under it, to read and copy from:
+// Puts a rebuilt row in place of the one this message is in, open. The form that was refused moves under it, to read and copy from:
 // nothing typed is lost, not even after a second clash.
 function swap(feedback, section) {
   const old = feedback.closest('.crm-setting');
   const typed = old.querySelector('form');
   const kept = old.querySelectorAll('.crm-typed');
   const news = section.querySelector('.portal-feedback');
-  const fold = section.querySelector('details');
-  if (fold) fold.open = true;
+  const body = section.querySelector('.set-body');
   if (typed) {
     // Read-only text can still be selected and copied; a disabled submit button also stops Enter from saving.
     for (const control of typed.querySelectorAll('input, select, textarea, button')) {
       if (control.matches('select, button, input[type="checkbox"]')) control.disabled = true;
       else control.readOnly = true;
+      if (control.matches('button')) control.hidden = true;
     }
     say(feedback, '');
     typed.setAttribute('aria-label', 'What you typed before the reload');
-    section.append(el('details', { class: 's-fold crm-typed' }, el('summary', { text: 'What you typed before the reload' }), typed));
+    body.append(el('details', { class: 's-fold crm-typed' }, el('summary', { text: 'What you typed before the reload' }), typed));
   }
-  section.append(...kept);
+  body.append(...kept);
   say(news, 'This is the version saved now.' + (typed ? ' What you typed is under it, to copy from.' : ''));
   old.replaceWith(section);
+  section.open = true;
   news.tabIndex = -1;
   news.focus();
 }
@@ -137,12 +148,14 @@ function ago(ms) {
 function paintBridge() {
   const { bridge, jobs } = s.data;
   const age = bridge.lastSeen ? Date.now() - Date.parse(bridge.lastSeen) : null;
-  const state = !bridge.connected ? chip('Not set up', 'muted', 'Add the GRADHARBOUR_BRIDGE_KEY secret, then the script in docs/crm-bridge.gs (docs/CRM.md).')
-    : age === null ? chip('Waiting for its first check-in', 'warn', 'Run the script once in Apps Script and turn on its 5-minute trigger.')
-      : age < 20 * 60000 ? chip('Working', 'good', 'Checked in ' + ago(age) + ' ago.')
-        : chip('Not seen for ' + ago(age), 'bad', 'Open the Apps Script project and check its trigger and its log.');
-  const failed = jobs.failed ? chip(plural(jobs.failed, 'job') + ' failed this week', 'warn', 'Each email or event is tried up to 5 times. The Apps Script log says why.') : null;
-  s.bridge.replaceChildren(el('div', { class: 'crm-chips' }, state, failed), answerList([
+  const [state, tone, help] = !bridge.connected ? ['Not set up', 'muted', 'Add the GRADHARBOUR_BRIDGE_KEY secret, then the script in docs/crm-bridge.gs (docs/CRM.md).']
+    : age === null ? ['Waiting for its first check-in', 'warn', 'Run the script once in Apps Script and turn on its 5-minute trigger.']
+      : age < 20 * 60000 ? ['Working', 'good', '']
+        : ['Not seen for ' + ago(age), 'bad', 'Open the Apps Script project and check its trigger and its log.'];
+  const failed = jobs.failed ? plural(jobs.failed, 'job') + ' failed this week' : '';
+  // The row says whether it works; what to do about it stands inside.
+  s.bridgeLine?.replaceChildren(chip(state, tone), failed ? ' ' + failed : '');
+  s.bridge.replaceChildren(help ? el('p', { text: help }) : '', failed ? el('p', { text: failed + '. Each email or event is tried up to 5 times. The Apps Script log says why.' }) : '', answerList([
     ['Last check-in', bridge.lastSeen ? when(bridge.lastSeen) : 'Never'],
     ['Gmail sends left today', bridge.quota == null ? 'Not known yet' : String(bridge.quota)],
     ['Google Calendar and Meet', bridge.calendar == null ? 'Not known yet' : bridge.calendar ? 'On' : 'Off'],
@@ -181,7 +194,7 @@ function alertsPanel() {
     suspect.label, field('Most alerts in one day', cap, 'Stops a flood of emails if a bot finds the forms.'),
     el('button', { class: 'button primary', type: 'submit', text: 'Save alerts' }), feedback);
   const { section, line } = panel('alerts', 'New form alerts', 'An email from the company Gmail as soon as someone sends a website form, with their answers and a link to Operations.',
-    alertsSummary(value), 'Change alerts', form);
+    alertsSummary(value), form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const recipients = people.filter((item) => item.input.checked).map((item) => item.email);
@@ -234,6 +247,7 @@ function bookingPanel() {
     el('button', { type: 'button', class: 'crm-x', 'aria-label': 'Open ' + dayLabel(day) + ' again', text: '×', onclick: () => {
       blocked = blocked.filter((item) => item !== day);
       paintBlocked();
+      edited(form);
     } }))) : [el('li', { class: 'crm-none', text: 'No blocked dates.' })]));
   paintBlocked();
   const blockDay = el('input', { type: 'date', min: dublinDay(), max: '2100-12-31' });
@@ -259,12 +273,12 @@ function bookingPanel() {
     el('div', { class: 'fields-2' }, field('Shortest notice, in hours', notice), field('Days offered to book', ahead, 'Open days only. Blocked dates are skipped.')),
     // The server counts bookings made in the last 24 hours (funnel.mjs), a guard against floods, not calls held on one day.
     field('Most new bookings in 24 hours', cap, 'After this many, the booking page asks people to email instead.'),
-    el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Blocked dates (days off; Irish public holidays are always closed)' }), blockedList,
+    el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Blocked dates' }), el('p', { class: 'crm-meta', text: 'Days off. Irish public holidays are always closed.' }), blockedList,
       el('div', { class: 'crm-inline' }, field('Date to block', blockDay), blockButton)),
     calendar.label, reminders.label, busy.label,
     el('button', { class: 'button primary', type: 'submit', text: 'Save booking hours' }), feedback);
   const { section, line } = panel('booking', 'Call booking hours', 'When people can book a free Google Meet call on /book-call. Guests see the times in their own time zone. Calls already booked stay as they are.',
-    bookingSummary(value), 'Change booking hours', form);
+    bookingSummary(value), form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const chosen = days.filter((item) => item.input.checked).map((item) => item.day);
@@ -297,7 +311,7 @@ function supportPanel() {
     const sync = () => { start.disabled = end.disabled = !on.input.checked; };
     on.input.addEventListener('change', sync);
     sync();
-    return { day, on, start, end, line: el('div', { class: 'crm-inline' }, on.label, start, end) };
+    return { day, on, start, end, line: el('div', { class: 'set-day' }, on.label, start, el('span', { 'aria-hidden': 'true', text: 'to' }), end) };
   });
   const reply = el('input', { maxlength: '60', required: true, value: value.replyTime, autocomplete: 'off' });
   const feedback = status();
@@ -307,7 +321,7 @@ function supportPanel() {
     el('p', { class: 'crm-meta', text: 'The website pages and customer emails still have their own text for the reply time. Change them too if you change this.' }),
     el('button', { class: 'button primary', type: 'submit', text: 'Save support hours' }), feedback);
   const { section, line } = panel('support', 'Support hours', 'When a person answers messages, and how fast. Knowledge library entries use them as {support_hours} and {reply_time}. Irish public holidays are closed.',
-    supportSummary(value), 'Change support hours', form);
+    supportSummary(value), form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const hours = rows.filter((row) => row.on.input.checked).map((row) => ({ day: row.day, start: row.start.value, end: row.end.value }));
@@ -346,6 +360,7 @@ function templatesPanel() {
       if (!window.confirm('Remove "' + (name.value.trim() || 'New template') + '"? It goes once you save the templates.')) return;
       items = items.filter((other) => other !== item);
       paint();
+      edited(form);
     } });
     return el('details', { class: 's-fold crm-template', open }, el('summary', {}, title),
       el('div', { class: 'fields-2' }, field('Name', name), field('Sent by', channel)), subjectField, field('Text', body), remove);
@@ -362,7 +377,7 @@ function templatesPanel() {
   });
   paint();
   const { section, line } = panel('templates', 'Reply templates', 'Ready-made replies for Gmail and WhatsApp. Everyone with Messages can use them from a message or a person. A template published in the knowledge library (Workflow) replaces the one here with the same id.',
-    templatesSummary(items), 'Edit templates', form);
+    templatesSummary(items), form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const saved = await save('templates', { items: items.map((item) => ({ id: item.id, name: item.name.trim(), channel: item.channel,
@@ -389,7 +404,7 @@ function pagesPanel() {
     el('div', { class: 'fields-2' }, inputs.map((item) => field(item.label + ' page', item.input))),
     el('button', { class: 'button primary', type: 'submit', text: 'Save pages' }), feedback);
   const { section, line } = panel('pages', 'Social pages', 'Your company pages. Growth links to them next to the tracked links, and replies can include them with fill-ins like {linkedin}.',
-    pagesSummary(value), 'Change pages', form);
+    pagesSummary(value), form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const saved = await save('channels', Object.fromEntries(inputs.map((item) => [item.key, item.input.value.trim()])), form, feedback);
@@ -425,9 +440,7 @@ function spendPanel() {
       field('Cloud runs a day', runs, 'Customer runs the Apply Desk cloud run may start. 0 stops new runs.')),
     digest.label, el('button', { class: 'button primary', type: 'submit', text: 'Save limits' }), feedback);
   const { section, line } = panel('spend', 'AI spend caps', 'Daily limits on the AI and cloud work that costs money, counted per Irish day. When a limit is reached the work stops for the day with a clear reason, and the owners get an alert.',
-    spendSummary(value), 'Change limits', form);
-  const use = el('p', { class: 'crm-meta', text: spendUse() });
-  line.after(use);
+    spendSummary(value), el('p', { class: 'crm-meta', text: spendUse() }), form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const saved = await save('spend', { whatsappAi: whole(ai), cloudRuns: whole(runs), digest: digest.input.checked }, form, feedback);
@@ -437,6 +450,10 @@ function spendPanel() {
 }
 
 // ---------- Task emails and the Google Sheet (switches save at once) ----------
+function switchesSummary() {
+  const { tasks, sheet } = s.data.settings;
+  return 'Task emails ' + (tasks.assignMail ? 'on' : 'off') + ', Google Sheet ' + (sheet.enabled ? 'on' : 'off') + '.';
+}
 function switchesPanel() {
   const feedback = status();
   const assign = toggle('Email a teammate when someone gives them a task', s.data.settings.tasks.assignMail);
@@ -445,15 +462,15 @@ function switchesPanel() {
     input.disabled = true;
     const saved = await save(key, value(input.checked), null, feedback);
     if (!saved) input.checked = !input.checked;
+    line.textContent = switchesSummary();
     input.disabled = false;
   });
   wire(assign, 'tasks', (on) => ({ assignMail: on }));
   wire(sheet, 'sheet', (on) => ({ enabled: on }));
-  return el('section', { class: 'portal-panel crm-setting', id: 'setting-switches', 'aria-labelledby': 'setting-switches-title' },
-    el('h2', { id: 'setting-switches-title', text: 'Task emails and Google Sheet' }),
-    el('p', { text: 'Each switch saves as soon as you change it.' }), assign.label,
+  const { section, line } = panel('switches', 'Task emails and Google Sheet', 'Each switch saves as soon as you change it.', switchesSummary(), assign.label,
     sheet.label, el('p', { class: 'crm-meta', text: 'The company Gmail bridge copies each form into a Google Sheet in the company Drive, one tab per form, every few minutes.' }),
     feedback);
+  return section;
 }
 
 // ---------- The Apply Desk queue (applydesk-autopilot.mjs) ----------
@@ -475,15 +492,15 @@ function deskPanel() {
     el('div', { class: 'fields-2' }, field('Owner of the queue', owner, 'Gets a task when a role in the queue needs a person.'),
       field('Customers one cloud run works on at a time', parallel)),
     el('button', { class: 'button primary', type: 'submit', text: 'Save Apply Desk settings' }), feedback);
-  const { section, line } = panel('applydesk', 'Apply Desk', 'Who looks after the Apply Desk queue, and how much one cloud run does at once.', deskSummary(s.desk), 'Change Apply Desk settings', form);
   const switches = el('div');
+  const { section, line } = panel('applydesk', 'Apply Desk', 'Who looks after the Apply Desk queue, and how much one cloud run does at once.', deskSummary(s.desk), form,
+    switches, el('p', { class: 'crm-meta', text: 'These two switches are shown here only. Nothing on this page changes them.' }));
   const paint = () => {
     line.textContent = deskSummary(s.desk);
     switches.replaceChildren(answerList([['Cloud applying', s.desk.settings.cloudLive ? 'On' : 'Off'],
       ['Account access wording', s.desk.settings.accountAccessLive ? 'On' : 'Off']]));
   };
   paint();
-  line.after(switches, el('p', { class: 'crm-meta', text: 'These two switches are shown here only. Nothing on this page changes them.' }));
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const saved = await saving(form, feedback, () => api('/api/staff/applydesk/settings',
@@ -498,7 +515,7 @@ async function reloadDesk(feedback) {
   s.desk = await api('/api/staff/applydesk/settings');
   swap(feedback, deskPanel());
 }
-// The queue's settings come from their own route. When it does not answer, only this panel says so.
+// The queue's settings come from their own route. When it does not answer, only this row says so.
 function deskFailed(message) {
   const feedback = status();
   const again = el('button', { type: 'button', class: 'button secondary', text: 'Try again', onclick: async () => {
@@ -506,8 +523,8 @@ function deskFailed(message) {
     try { await reloadDesk(feedback); } catch (error) { again.disabled = false; say(feedback, error.message, true); }
   } });
   say(feedback, message, true);
-  return panel('applydesk', 'Apply Desk', 'Who looks after the Apply Desk queue, and how much one cloud run does at once.', 'Not loaded.', '',
-    el('div', {}, el('div', { class: 'portal-actions' }, again), feedback)).section;
+  return panel('applydesk', 'Apply Desk', 'Who looks after the Apply Desk queue, and how much one cloud run does at once.', 'Not loaded.',
+    el('div', { class: 'portal-actions' }, again), feedback).section;
 }
 
 // ---------- Old CV files (cvs.mjs, flushCvCleanup) ----------
@@ -535,10 +552,8 @@ function cvFilesPanel() {
       refocus(button, feedback, failed);
     }
   } });
-  return el('section', { class: 'portal-panel crm-setting', id: 'setting-cv-files', 'aria-labelledby': 'setting-cv-files-title' },
-    el('h2', { id: 'setting-cv-files-title', text: 'Old CV files' }),
-    el('p', { text: 'When a CV is replaced or removed, the site deletes the old file. A file is left over when that did not work or an upload did not finish. This deletes those files. CVs that a customer or an application still uses stay.' }),
-    el('div', { class: 'portal-actions' }, button), feedback);
+  return panel('cv-files', 'Old CV files', 'When a CV is replaced or removed, the site deletes the old file. A file is left over when that did not work or an upload did not finish. This deletes those files. CVs that a customer or an application still uses stay.',
+    'Delete files that no record uses.', el('div', { class: 'portal-actions' }, button), feedback).section;
 }
 
 // ---------- Export ----------
@@ -610,21 +625,23 @@ function exportPanel() {
       busy(false);
     }
   });
-  return el('section', { class: 'portal-panel crm-setting crm-export', id: 'setting-export', 'aria-labelledby': 'setting-export-title' },
-    el('h2', { id: 'setting-export-title', text: 'Export data' }),
-    el('p', { text: 'One Excel file with a sheet for each form, and for tasks, applications, service deliverables, people, companies and deals: fixed columns, dates in Irish time and a filter on every column. Google Sheets opens it too (File, Import, Upload). Every export is in the activity log.' }),
-    el('div', { class: 'crm-toolbar' }, dates.element), spam.label,
+  return panel('export', 'Export data', 'A sheet for each form, and for tasks, applications, service deliverables, people, companies and deals, with dates in Irish time. Google Sheets opens the file too (File, Import, Upload). Every export is in the activity log.',
+    'One Excel file, or one sheet as CSV.', el('div', { class: 'crm-toolbar' }, dates.element), spam.label,
     el('div', { class: 'portal-actions' }, excel),
-    el('div', { class: 'crm-toolbar' }, el('label', {}, 'Or one sheet as CSV', sheetPick), csv), feedback);
+    el('div', { class: 'crm-toolbar' }, el('label', {}, 'Or one sheet as CSV', sheetPick), csv), feedback).section;
 }
 
 // ---------- Start ----------
-// The panel each saved setting is shown in, to build it again after a clash.
+// The row each saved setting is shown in, to build it again after a clash.
 const PANELS = { alerts: alertsPanel, spend: spendPanel, booking: bookingPanel, support: supportPanel, templates: templatesPanel, channels: pagesPanel,
   tasks: switchesPanel, sheet: switchesPanel };
 
+// Reads the settings and builds the rows again. The open row stays open. False when nothing was read: the person kept their typing.
 async function load() {
-  if (s.loading) return;
+  if (s.loading) return false;
+  const typed = [...s.root.querySelectorAll('.set-edited')].some((mark) => !mark.hidden);
+  if (typed && !window.confirm('Refresh drops what you typed and did not save. Refresh anyway?')) return false;
+  const open = [...s.root.querySelectorAll('.crm-setting')].find((row) => row.open)?.getAttribute('id');
   s.loading = true;
   s.refresh.disabled = true;
   s.root.setAttribute('aria-busy', 'true');
@@ -638,6 +655,8 @@ async function load() {
     if (s.me.can.has('service-control')) panels.push(cvFilesPanel());
     if (s.me.can.has('export')) panels.splice(0, 0, exportPanel());
     s.root.replaceChildren(...panels);
+    const again = open && byId(open);
+    if (again) again.open = true;
     say(s.feedback, '');
   } catch (error) {
     say(s.feedback, error.message, true);
@@ -646,11 +665,17 @@ async function load() {
     s.refresh.disabled = false;
     s.root.removeAttribute('aria-busy');
   }
+  return true;
 }
 
 whenStaffReady((session) => {
   if (!session.can.has('settings') || !s.root) return;
   s.me = session;
-  s.refresh.addEventListener('click', () => load().then(() => { if (!s.feedback.hasAttribute('data-error')) say(s.feedback, 'Settings refreshed.'); }));
-  load();
+  s.refresh.addEventListener('click', () => load().then((read) => {
+    if (!read) return;
+    const failed = s.feedback.hasAttribute('data-error');
+    if (!failed) say(s.feedback, 'Settings refreshed.');
+    refocus(s.refresh, s.feedback, failed);
+  }));
+  whenViewOpens(s.root, load);
 });

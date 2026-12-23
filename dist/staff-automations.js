@@ -7,7 +7,7 @@
 // Presentation only: the server checks every permission (server/automations.mjs, server/automation-api.mjs).
 import { api, byId } from '/portal-shared.js';
 import { openSheet, closeSheet } from '/dash-detail.js';
-import { whenStaffReady, el, chip, say, when } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, el, chip, say, when } from '/staff-crm-kit.js';
 import { canvasSetExtras, canvasPorts, canvasOnSheet } from '/staff-canvas.js';
 
 const ACTIONS = { task: ['Task', 'Create task'], email: ['Email team', 'Email the team'], webhook: ['Webhook', 'Call a webhook'],
@@ -298,14 +298,17 @@ function startersSheet() {
 }
 
 // ---------- Settings > Automation keys (owners) ----------
+// A row of the Settings list (staff.html): how many keys work, the keys, and under "Make a new key" the form.
 const keys = { list: byId('automation-key-list'), form: byId('automation-key-form'), feedback: byId('automation-key-feedback'),
-  reveal: byId('automation-key'), value: byId('automation-key-value') };
+  reveal: byId('automation-key'), value: byId('automation-key-value'), line: byId('automation-key-summary') };
 const PERMISSION_WORDS = { 'steps:read': 'reads step counts', 'tasks:write': 'adds staff tasks' };
 
 async function loadKeys() {
   try {
     const data = await api('/api/staff/automation-keys');
-    keys.list.replaceChildren(...(data.keys.length ? data.keys.map((key) => {
+    const working = data.keys.filter((key) => !key.revokedAt);
+    keys.line.textContent = working.length ? (working.length === 1 ? '1 key works: ' : working.length + ' keys work: ') + working.map((key) => key.name).join(', ') + '.' : 'No key works now.';
+    keys.list.replaceChildren(...(data.keys.length ? [...working, ...data.keys.filter((key) => key.revokedAt)].map((key) => {
       const row = el('li', { class: 's-member' }, el('h3', { text: key.name + (key.revokedAt ? ' · revoked' : '') }),
         el('p', { text: key.permissions.map((permission) => PERMISSION_WORDS[permission] || permission).join(' and ') + ' · '
           + (key.revokedAt ? 'revoked ' + when(key.revokedAt) : 'last used ' + (key.lastSeenAt ? when(key.lastSeenAt) : 'never')) }));
@@ -318,12 +321,14 @@ async function loadKeys() {
             await api('/api/staff/automation-keys/' + encodeURIComponent(key.id), { method: 'DELETE' });
             say(keys.feedback, 'Key revoked: ' + key.name + '.');
             await loadKeys();
+            keys.feedback.focus();
           } catch (error) { control.disabled = false; say(keys.feedback, error.message, true); }
         } })));
       }
       return row;
     }) : [el('li', { class: 'crm-meta', text: 'No keys yet.' })]));
   } catch (error) {
+    keys.line.textContent = 'Not loaded.';
     say(keys.feedback, error.message, true);
   }
 }
@@ -360,8 +365,13 @@ function startKeys() {
       say(keys.feedback, 'Select the key and copy it.', true);
     }
   });
-  byId('automation-key-done').addEventListener('click', () => { keys.value.value = ''; keys.reveal.hidden = true; });
-  loadKeys();
+  byId('automation-key-done').addEventListener('click', () => {
+    keys.value.value = '';
+    keys.reveal.hidden = true;
+    keys.form.closest('details').querySelector('summary').focus();
+  });
+  whenViewOpens(byId('automation-keys'), loadKeys);
+  byId('refresh-settings')?.addEventListener('click', loadKeys);
 }
 
 // ---------- Start ----------
