@@ -8,7 +8,7 @@
 import { api, button, byId, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, shiftDay, openCustomer, openPerson, draggable, dropTarget } from '/staff-crm-kit.js';
-import { cardOf, customerLine, foldFilters, forget, isOld, oneLine, onScreen, onTabOpen, pause, redraw, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
+import { cardOf, customerLine, foldFilters, forget, inSight, isOld, oneLine, onScreen, onTabOpen, pause, redraw, sayWhy, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
 
 const STATUS = [['todo', 'To do'], ['doing', 'In progress'], ['waiting', 'Waiting'], ['done', 'Done']];
 const STATUS_LABEL = Object.fromEntries(STATUS);
@@ -407,8 +407,8 @@ function taskForm(data, task, comments, prefill = {}) {
   const items = el('ul', { class: 'crm-checklist' });
   const progress = el('p', { class: 'crm-meta' });
   const newItem = el('input', { type: 'text', maxlength: '200', 'aria-label': 'New checklist item' });
-  // Saves run one after another, each with the task's latest "updated" time, so quick ticks never clash.
-  let saving = Promise.resolve();
+  // Saves run one after another, each with the task's latest "updated" time, so quick ticks never clash. False when the last one did not work.
+  let saving = Promise.resolve(true);
   const saveChecklist = () => {
     if (!task) return saving;
     saving = saving.then(async () => {
@@ -419,13 +419,18 @@ function taskForm(data, task, comments, prefill = {}) {
         say(feedback, 'Checklist saved.');
         notify();
         loadTasks();
+        return true;
       } catch (error) {
-        say(feedback, error.message, true);
+        sayWhy(feedback, tasks.feedback, error);
+        return false;
       }
     });
     return saving;
   };
   const drawChecklist = () => {
+    // Drawn again after each tick: the keyboard stays at the same place in the list (QA 23 Dec 2026).
+    const held = items.contains(document.activeElement) ? document.activeElement : null;
+    const place = held && [...items.children].indexOf(held.closest('li'));
     items.replaceChildren(...checklist.map((item, index) => {
       const box = el('input', { type: 'checkbox', checked: item.done });
       box.addEventListener('change', () => { item.done = box.checked; drawChecklist(); saveChecklist(); });
@@ -436,17 +441,19 @@ function taskForm(data, task, comments, prefill = {}) {
     }));
     const ticked = checklist.filter((item) => item.done).length;
     progress.textContent = checklist.length ? ticked + ' of ' + checklist.length + ' done' : 'No checklist items yet.';
+    if (held) (items.children[Math.min(place, checklist.length - 1)]?.querySelector(held.tagName) || newItem).focus({ preventScroll: true });
   };
-  const addItem = button('Add item', () => {
+  // Adds the step that is typed. Not a promise when there is none.
+  const addTyped = () => {
     const text = newItem.value.trim();
-    if (!text) return newItem.focus();
-    if (checklist.length >= 30) return say(feedback, 'A checklist can have up to 30 items.', true);
+    if (!text) return null;
+    if (checklist.length >= 30) { say(feedback, 'A checklist can have up to 30 items.', true); return null; }
     checklist.push({ text, done: false });
     newItem.value = '';
     drawChecklist();
-    saveChecklist();
-    newItem.focus();
-  });
+    return saveChecklist();
+  };
+  const addItem = button('Add item', () => { addTyped(); newItem.focus(); });
   newItem.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
     event.preventDefault();
@@ -458,12 +465,15 @@ function taskForm(data, task, comments, prefill = {}) {
   const actions = el('div', { class: 'portal-actions' }, save);
   // The change that is made most, in one press and with whatever else was changed here. On a phone a card cannot be dragged.
   const quick = task ? button('Mark done', async () => {
+    // This closes the sheet, so a comment that is typed and not added yet goes first.
+    if (task.status !== 'done' && !await talk.send(quick)) return;
     status.value = task.status === 'done' ? 'todo' : 'done';
     if (!await store()) { status.value = task.status; return; }
     if (task.status !== 'done') return;
-    closeSheet();
+    close();
     say(tasks.feedback, 'Done: ' + task.title + '.');
   }) : null;
+  const close = () => { if (inSight(form)) closeSheet(); };
   // Who the task is about and where its notes point, above everything that can be changed.
   const about = el('div', { class: 'crm-about' });
   const drawAbout = () => {
@@ -478,12 +488,12 @@ function taskForm(data, task, comments, prefill = {}) {
       if (!window.confirm('Delete this task and its comments? This cannot be undone.')) return;
       try {
         await api('/api/staff/tasks/' + encodeURIComponent(task.id), { method: 'DELETE' });
-        closeSheet();
+        close();
         say(tasks.feedback, 'Task deleted.');
         notify();
         loadTasks();
       } catch (error) {
-        say(feedback, error.message, true);
+        sayWhy(feedback, tasks.feedback, error);
         refocus(remove, feedback, true);
       }
     });
@@ -509,25 +519,30 @@ function taskForm(data, task, comments, prefill = {}) {
     const fields = { title: title.value.trim(), notes: notes.value.trim(), status: status.value, priority: priority.value, dueOn: due.value || null,
       projectId: project.value || null, contactEmail: contact.value.trim() || null };
     if (manage) fields.assignee = assignee.value || null;
+    const step = addTyped(); // typed, and "Add item" not pressed yet
     const resume = pause(...[save, quick].filter(Boolean));
     let created = '';
     let refused = false;
     try {
-      await saving;
+      const stepped = await saving;
+      if (step && !stepped) { refused = true; return false; }
       if (task) {
         const before = { title: task.title, notes: task.notes || '', status: task.status, priority: task.priority, dueOn: task.dueOn || null,
           projectId: task.projectId || null, contactEmail: task.contactEmail || null, assignee: task.assignee || null };
         const changes = Object.fromEntries(Object.entries(fields).filter(([key, next]) => (next ?? null) !== (before[key] ?? null)));
-        if (!Object.keys(changes).length) { say(feedback, 'Nothing to save.'); return true; }
+        if (!Object.keys(changes).length) {
+          if (!step) say(feedback, 'Nothing to save.');
+          return true;
+        }
         const saved = await api('/api/staff/tasks/' + encodeURIComponent(task.id), { method: 'PATCH', data: { ...changes, updatedAt: task.updatedAt } });
         Object.assign(task, saved);
-        document.getElementById('d-sheet-title').textContent = saved.title;
+        if (inSight(form)) document.getElementById('d-sheet-title').textContent = saved.title;
         showQuick();
         if ('contactEmail' in changes || 'notes' in changes) drawAbout();
         say(feedback, 'Task saved.');
       } else {
         const made = await api('/api/staff/tasks', { method: 'POST', data: { ...fields, checklist, enquiryId: value.enquiryId || null } });
-        closeSheet();
+        close();
         created = 'Task created: ' + made.title + (made.assignee && made.assignee !== data.me ? '. ' + made.assignee + ' gets an email if task emails are on.' : '.');
         say(tasks.feedback, created);
       }
@@ -536,14 +551,15 @@ function taskForm(data, task, comments, prefill = {}) {
       return true;
     } catch (error) {
       refused = true;
-      say(feedback, error.message, true);
+      sayWhy(feedback, tasks.feedback, error);
       return false;
     } finally {
       resume(refused ? feedback : null);
     }
   }
   form.addEventListener('submit', (event) => { event.preventDefault(); store(); });
-  return task ? [about, form, commentsBox(task, comments)] : [form];
+  const talk = task ? commentsBox(task, comments) : null;
+  return task ? [about, form, talk.box] : [form];
 }
 
 function commentsBox(task, comments) {
@@ -553,11 +569,13 @@ function commentsBox(task, comments) {
   const post = el('button', { type: 'submit', class: 'button secondary', text: 'Add comment' });
   const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
   const form = el('form', { class: 'portal-form' }, el('label', {}, 'New comment', text), post, feedback);
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
+  form.addEventListener('submit', (event) => { event.preventDefault(); if (text.value.trim()) send(post); else text.focus(); });
+  // Adds the comment that is typed. True when none is left, so the sheet can close. pressed: the button that asked for it.
+  async function send(pressed) {
+    if (post.disabled) return false;
     const body = text.value.trim();
-    if (!body) return text.focus();
-    const resume = pause(post);
+    if (!body) return true;
+    const resume = pause(...new Set([post, pressed]));
     let refused = false;
     try {
       await api('/api/staff/tasks/' + encodeURIComponent(task.id) + '/comments', { method: 'POST', data: { body } });
@@ -570,12 +588,13 @@ function commentsBox(task, comments) {
       loadTasks();
     } catch (error) {
       refused = true;
-      say(feedback, error.message, true);
+      sayWhy(feedback, tasks.feedback, error);
     } finally {
       resume(refused ? feedback : null);
     }
-  });
-  return el('section', { class: 'crm-comments-box' }, el('h3', { text: 'Comments' }), list, form);
+    return !refused;
+  }
+  return { box: el('section', { class: 'crm-comments-box' }, el('h3', { text: 'Comments' }), list, form), send };
 }
 
 async function openTask(id) {
@@ -638,11 +657,11 @@ function projectSheet(project) {
         try {
           await api('/api/staff/projects/' + encodeURIComponent(project.id), { method: 'DELETE' });
           if (tasks.project.value === project.id) tasks.project.value = '';
-          closeSheet();
+          close();
           say(tasks.projectFeedback, 'Project deleted. Its tasks are kept.');
           loadTasks();
         } catch (error) {
-          say(feedback, error.message, true);
+          sayWhy(feedback, tasks.projectFeedback, error);
           refocus(remove, feedback, true);
         }
       });
@@ -651,6 +670,7 @@ function projectSheet(project) {
     }
     const form = el('form', { class: 'portal-form crm-task-form', novalidate: true }, el('label', {}, 'Name', name), el('label', {}, 'Description', description),
       el('div', { class: 'fields-2' }, el('label', {}, 'Lead', owner), el('label', {}, 'Status', status)), el('label', {}, 'Due date', due), actions, feedback);
+    const close = () => { if (inSight(form)) closeSheet(); };
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (!name.value.trim()) {
@@ -667,12 +687,12 @@ function projectSheet(project) {
       let refused = false;
       try {
         await api(project ? '/api/staff/projects/' + encodeURIComponent(project.id) : '/api/staff/projects', { method: project ? 'PATCH' : 'POST', data });
-        closeSheet();
+        close();
         say(tasks.projectFeedback, project ? 'Project saved.' : 'Project created: ' + fields.name + '.');
         loadTasks();
       } catch (error) {
         refused = true;
-        say(feedback, error.message, true);
+        sayWhy(feedback, tasks.projectFeedback, error);
       } finally {
         resume(refused ? feedback : null);
       }
@@ -719,7 +739,14 @@ function start() {
   }
   t.refresh.addEventListener('click', () => { say(t.feedback, ''); forget('/api/staff/calendar'); loadTasks(); });
   t.add.addEventListener('click', () => newTaskSheet());
-  t.addProject.addEventListener('click', () => { if (tasks.data) projectSheet(null); });
+  // The choices in the form come with the tasks. When those did not load, they are asked for once more.
+  t.addProject.addEventListener('click', async () => {
+    const resume = pause(t.addProject);
+    await ensureData();
+    resume();
+    say(t.projectFeedback, t.data ? '' : 'The projects did not load. Try again in a moment.', true);
+    if (t.data) projectSheet(null);
+  });
   loadTasks();
   onTabOpen(t.board, () => {
     if (t.data && !t.drawn) paint();

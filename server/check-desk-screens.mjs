@@ -1311,6 +1311,162 @@ await section('When the sheet of a task closes, the focus is on its card, also w
   assert.ok(page.document.activeElement === page.card('Later one'), 'the focus is on the new card');
 });
 
+await section('What did not work after its sheet was closed is said above the list: a change is never gone without a word.', async () => {
+  // Contacts: a change, and somebody who was not added. The sheet that was opened meanwhile stays.
+  const contacts = await openContacts();
+  const line = contacts.box.querySelector('.portal-feedback');
+  const refused = async (words, path, submit) => {
+    const answer = hold(contacts, words);
+    submit();
+    contacts.close();
+    await contacts.open('Person 09');
+    contacts.refuse = path;
+    answer();
+    await contacts.until(() => /That did not work\. The server is busy/.test(line.textContent), words);
+    contacts.refuse = '';
+    await contacts.settle();
+    assert.equal(contacts.document.getElementById('d-sheet-title').textContent, 'Person 09');
+    contacts.close();
+  };
+  await contacts.open('Person 10');
+  contacts.field('City', contacts.sheet()).value = 'Sligo';
+  await refused('PATCH /api/staff/crm/people/person-10', '/api/staff/crm/people/person-10', () => contacts.button('Save changes', contacts.sheet()).closest('form').submit());
+  contacts.button('Add person', contacts.box).click();
+  await contacts.until(() => contacts.field('Email', contacts.sheet()), 'the form');
+  contacts.field('Email', contacts.sheet()).value = 'never@example.com';
+  await refused('POST /api/staff/crm/people', '/api/staff/crm/people', () => contacts.sheet().querySelector('form').submit());
+  assert.deepEqual([one("SELECT city FROM crm_people WHERE id = 'person-10'").city || '', one("SELECT COUNT(*) AS n FROM crm_people WHERE email = 'never@example.com'").n], ['', 0]);
+  // Tasks: a changed title, and a comment.
+  task('Closed early', { due: inDublin(6) });
+  const page = await openTasks();
+  const above = page.document.getElementById('task-feedback');
+  for (const [words, fill, press] of [['PATCH /api/staff/tasks/', (sheet) => { page.field('Title', sheet).value = 'Another title'; }, 'Save changes'],
+    ['POST /api/staff/tasks/', (sheet) => { page.field('New comment', sheet).value = 'Called.'; }, 'Add comment']]) {
+    const sheet = await page.openTask('Closed early');
+    fill(sheet);
+    const answer = hold(page, words);
+    page.button(press, sheet).closest('form').submit();
+    page.button('Close').click();
+    page.refuse = '/api/staff/tasks/Closed%20early';
+    answer();
+    await page.until(() => /That did not work\. The server is busy/.test(above.textContent), words);
+    page.refuse = '';
+    page.document.getElementById('refresh-tasks').click();
+    await page.until(() => above.hidden, 'the line to go');
+  }
+  run("DELETE FROM staff_tasks WHERE id = 'Closed early'");
+});
+
+await section('Ticking or removing a step of a checklist leaves the keyboard at the same place in it.', async () => {
+  task('Steps', { due: inDublin(8), checklist: JSON.stringify(['One', 'Two', 'Three'].map((text) => ({ text, done: false }))) });
+  const page = await openTasks();
+  const sheet = await page.openTask('Steps');
+  const rows = () => sheet.querySelectorAll('.crm-checklist li');
+  const box = rows()[1].querySelector('input');
+  box.focus();
+  box.checked = true;
+  box.dispatchEvent(new Event('change'));
+  assert.equal(rows()[1].className, 'is-done');
+  assert.ok(page.document.activeElement === rows()[1].querySelector('input'), 'on the same box');
+  const remove = (index) => { const cross = rows()[index].querySelector('button'); cross.focus(); cross.click(); };
+  remove(0);
+  assert.ok(page.document.activeElement === rows()[0].querySelector('button') && /Two/.test(rows()[0].textContent), 'on the step that moved up');
+  remove(1);
+  assert.ok(page.document.activeElement === rows()[0].querySelector('button'), 'the last one is gone: on the one before it');
+  remove(0);
+  assert.equal(page.document.activeElement.getAttribute('aria-label'), 'New checklist item', 'none left: where a new one is written');
+  await page.until(() => one("SELECT checklist FROM staff_tasks WHERE id = 'Steps'").checklist === '[]', 'the saves');
+  run("DELETE FROM staff_tasks WHERE id = 'Steps'");
+});
+
+await section('A comment or a step that was typed and not added yet is not lost: Mark done, Save changes and Create task take it along.', async () => {
+  task('Typed', { due: inDublin(8) });
+  const page = await openTasks();
+  let sheet = await page.openTask('Typed');
+  const step = () => sheet.querySelectorAll('input').find((item) => item.getAttribute('aria-label') === 'New checklist item');
+  const steps = (title) => JSON.parse(one('SELECT checklist FROM staff_tasks WHERE title = ?', title).checklist).map((item) => item.text);
+  step().value = 'Ask for the CV';
+  page.button('Save changes', sheet).closest('form').submit();
+  await page.until(() => steps('Typed').length, 'the step');
+  await page.settle();
+  assert.deepEqual([steps('Typed'), step().value], [['Ask for the CV'], '']);
+  assert.doesNotMatch(sheet.textContent, /Nothing to save/);
+  // A comment that is refused keeps the sheet open, with the text and the reason, and the task is not done yet.
+  page.field('New comment', sheet).value = 'Called, no answer.';
+  page.refuse = '/api/staff/tasks/Typed/comments';
+  page.button('Mark done', sheet).click();
+  await page.until(() => /The server is busy/.test(sheet.querySelector('.crm-comments-box').textContent), 'the reason');
+  await page.settle();
+  assert.equal(page.field('New comment', sheet).value, 'Called, no answer.');
+  assert.equal(page.document.querySelector('.d-sheet').hidden, false);
+  assert.equal(one("SELECT status FROM staff_tasks WHERE id = 'Typed'").status, 'todo');
+  assert.equal(page.field('Status', sheet).value, 'todo');
+  page.refuse = '';
+  page.button('Mark done', sheet).click();
+  page.button('Mark done', sheet).click();
+  await page.until(() => page.document.querySelector('.d-sheet').hidden, 'the sheet to close');
+  assert.equal(one("SELECT status FROM staff_tasks WHERE id = 'Typed'").status, 'done');
+  assert.deepEqual(sql.prepare("SELECT body FROM staff_task_comments WHERE task_id = 'Typed'").all().map((row) => row.body), ['Called, no answer.'], 'once');
+  // A new task.
+  page.document.getElementById('new-task').click();
+  await page.until(() => page.button('Create task'), 'the form');
+  sheet = page.document.querySelector('.d-sheet-body');
+  page.field('Title', sheet).value = 'With a step';
+  step().value = 'First step';
+  page.button('Create task', sheet).closest('form').submit();
+  await page.until(() => one("SELECT 1 FROM staff_tasks WHERE title = 'With a step'"), 'the new task');
+  assert.deepEqual(steps('With a step'), ['First step']);
+  run("DELETE FROM staff_task_comments");
+  run("DELETE FROM staff_tasks WHERE title IN ('Typed', 'With a step')");
+});
+
+await section('A task that is saved late leaves the task that was opened meanwhile alone.', async () => {
+  for (const id of ['Slow one', 'Next one']) task(id, { due: inDublin(7) });
+  const page = await openTasks();
+  const title = () => page.document.getElementById('d-sheet-title').textContent;
+  const late = async (method, press) => {
+    const sheet = await page.openTask('Slow one');
+    const answer = hold(page, method + ' /api/staff/tasks/');
+    press(sheet);
+    page.button('Close').click();
+    await page.openTask('Next one');
+    answer();
+  };
+  await late('PATCH', (sheet) => { page.field('Title', sheet).value = 'Slow one, renamed'; page.button('Save changes', sheet).closest('form').submit(); });
+  await page.until(() => one("SELECT title FROM staff_tasks WHERE id = 'Slow one'").title === 'Slow one, renamed', 'the save');
+  await page.settle();
+  assert.equal(title(), 'Next one');
+  run("UPDATE staff_tasks SET title = 'Slow one' WHERE id = 'Slow one'");
+  page.button('Close').click();
+  page.document.getElementById('refresh-tasks').click();
+  await page.until(() => page.card('Slow one'), 'the old title');
+  await late('PATCH', (sheet) => page.button('Mark done', sheet).click());
+  await page.until(() => /Done: Slow one\./.test(page.document.getElementById('task-feedback').textContent), 'the words');
+  assert.equal(page.document.querySelector('.d-sheet').hidden, false, 'the other task stays open');
+  assert.equal(title(), 'Next one');
+  page.button('Close').click();
+  await late('DELETE', (sheet) => page.button('Delete task', sheet).click());
+  await page.until(() => /Task deleted\./.test(page.document.getElementById('task-feedback').textContent), 'the words');
+  assert.equal(page.document.querySelector('.d-sheet').hidden, false);
+  assert.equal(title(), 'Next one');
+  run("DELETE FROM staff_tasks WHERE id IN ('Slow one', 'Next one')");
+});
+
+await section('"New project" works also when the tasks did not load at first, and says so when they still do not.', async () => {
+  const page = await deskPage();
+  page.refuse = '/api/staff/tasks';
+  page.document.getElementById('refresh-tasks').click();
+  await page.until(() => /The server is busy/.test(page.document.getElementById('task-feedback').textContent), 'the reason');
+  page.show('tasks');
+  await page.settle();
+  page.document.getElementById('new-project').click();
+  await page.until(() => /did not load/.test(page.document.getElementById('project-feedback').textContent), 'the reason beside the button');
+  page.refuse = '';
+  page.document.getElementById('new-project').click();
+  await page.until(() => page.button('Create project'), 'the form');
+  assert.equal(page.document.getElementById('project-feedback').hidden, true);
+});
+
 // ---------- A double click ----------
 // Goes through the page first, like every click, with the element that stands under the pointer by then. True when it reaches that element.
 const reaches = (page, element, detail, type = 'click') => {
