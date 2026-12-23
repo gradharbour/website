@@ -226,6 +226,7 @@ body.staff-page .s-pipeline .d-bulk :is(.button, .d-linkish) { min-height: 36px;
    over an open sheet. */
 @media (max-width: 520px) { body.staff-page .d-toasts { bottom: max(12px, env(safe-area-inset-bottom)); } }
 body.staff-page .d-toasts:has(.is-error) { z-index: 72; }
+body.staff-page .d-toast > span { min-width: 0; overflow-wrap: anywhere; } /* a long address wraps: it pushed Undo off a phone */
 body.staff-page .d-toast-undo { margin-left: auto; }
 body.staff-page:has(.d-bulk:not([hidden])) .d-toasts { bottom: 84px; }
 /* A change that was not saved has a red edge, in dark too. The line under a message is the one blue and runs as long as Undo works. */
@@ -236,6 +237,7 @@ body.staff-page .d-toast:has(.d-toast-undo)::after { background: var(--action); 
    menu) each application is a short card instead, so the width of the list decides, not the width of the window. */
 body.staff-page .s-list { display: flex; flex-direction: column; align-items: stretch; container: s-list / inline-size; }
 body.staff-page .s-list > .d-fold-more { align-self: start; }
+body.staff-page .s-list > .d-sub { margin: 10px 0 0; }
 body.staff-page .s-pipeline .d-table-wrap { max-height: max(360px, calc(100dvh - 268px)); overflow: auto; }
 body.staff-page .s-apps { min-width: 0; table-layout: fixed; background: none; }
 body.staff-page .s-apps th { z-index: 1; background: var(--g-solid); }

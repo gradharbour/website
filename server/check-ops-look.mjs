@@ -208,8 +208,19 @@ try {
     await today.close();
     views++;
   }
+  // 5. A message that names somebody by a long address keeps its Undo on a phone.
+  const address = 'siobhan.ni-dhomhnaill.marketing2026@student.universityofgalway.ie';
+  sql.prepare(`INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES ('e-5', ?, 'Booked', ?)`).run(address, old);
+  sql.prepare(`INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, status, created_at, kind)
+    VALUES ('c-5', 'e-5', ?, ?, ?, 30, 'booked', ?, 'intro')`).run(address, address, new Date(Date.now() - 86400000).toISOString(), old);
+  const showedUp = `[...document.querySelectorAll('#cc-actions button')].find((node) => node.textContent === 'Showed up')`;
+  const phone = await open('owner', '/staff', { theme: 'light', width: 390 }, `Boolean(${showedUp})`);
+  const [undo, message] = await phone.run(`(() => { ${showedUp}.click(); return ['.d-toast-undo', '.d-toast'].map((name) => Math.round(document.querySelector(name).getBoundingClientRect().right)); })()`);
+  assert.ok(undo < message && message <= 390, `390px: the Undo of a message about a long address is off the screen: it ends at ${undo}, the message at ${message}`);
+  await phone.close();
+  views++;
   socket.close();
-  console.log(`ops look: one segmented control, stat tiles on one line, empty chart message, a line that opens wherever it is pressed; ${views} views in Chrome`);
+  console.log(`ops look: one segmented control, stat tiles on one line, empty chart message, a line that opens wherever it is pressed, Undo in view; ${views} views in Chrome`);
 } finally {
   chrome.kill();
   for (const server of Object.values(servers)) server.close();
