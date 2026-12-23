@@ -1,0 +1,27 @@
+/* Operations > Jobs found: jobs, hiring contacts and requests as compact rows (staff-jobs-found.js). Colours come from glass.css. */
+body.staff-page .jf-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 12px; }
+body.staff-page .jf-part[hidden] { display: none; }
+body.staff-page .jf-list { margin: 0; }
+body.staff-page .jf-list > li:not(.empty) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 12px; padding: 10px 14px; }
+body.staff-page .jf-list[aria-busy="true"] { opacity: .6; }
+body.staff-page .jf-main { min-width: 0; }
+body.staff-page .jf-main p { margin: 0; }
+body.staff-page .jf-main .crm-meta { display: block; margin: 2px 0 0; overflow-wrap: anywhere; }
+body.staff-page .jf-main strong { overflow-wrap: anywhere; }
+body.staff-page .jf-job > .jf-main > details > summary { display: block; min-height: 44px; cursor: pointer; list-style: none; }
+body.staff-page .jf-job > .jf-main > details > summary::-webkit-details-marker { display: none; }
+body.staff-page .jf-job > .jf-main > details > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; border-radius: 8px; }
+body.staff-page .jf-job h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+body.staff-page .jf-more { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px 0 4px; }
+body.staff-page .jf-more .portal-actions { margin: 0; }
+body.staff-page .jf-more .portal-actions select { max-width: 220px; min-height: 44px; }
+body.staff-page .jf-contacts:empty { display: none; }
+body.staff-page .jf-found { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--d-ink-2); font-size: 14px; }
+body.staff-page .jf-found p { margin: 0; }
+body.staff-page .jf-found .portal-actions { margin: 0; }
+body.staff-page .jf-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--g-accent-tint, var(--d-neutral-soft)); color: var(--g-accent-text, var(--ink)); font-size: 11.5px; }
+body.staff-page .jf-count[hidden] { display: none; }
+@media (max-width: 640px) {
+  body.staff-page .jf-list > li:not(.empty) { grid-template-columns: minmax(0, 1fr); }
+  body.staff-page .jf-list > li > .button { width: 100%; }
+}

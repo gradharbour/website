@@ -105,6 +105,7 @@ export class Element extends EventTarget {
     return this.ownElements || Object.assign(fields, Object.fromEntries(fields.filter((item) => item.name).map((item) => [item.name, item])));
   }
   set elements(fields) { this.ownElements = fields; }
+  reset() { for (const field of this.querySelectorAll('input,select,textarea')) field.own = undefined; }
   get value() {
     if (this.tagName === 'SELECT') {
       const chosen = this.options.find((option) => option.value === this.own) || this.options.find((option) => option.hasAttribute('selected')) || this.options[0];

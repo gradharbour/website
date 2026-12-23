@@ -284,6 +284,16 @@ assert.deepEqual((await call('/api/staff/jobs-found?place=cork')).jobs.map((j) =
 assert.deepEqual((await call('/api/staff/jobs-found?status=dropped')).jobs.map((j) => j.company), ['Initech']);
 await call('/api/staff/jobs-found?status=odd', {}, 422);
 await call('/api/staff/jobs-found?offset=-1', {}, 422);
+// The customers to choose from: only those we may find new roles for today (service on and paid, not leaving).
+assert.deepEqual(list.customers, []);
+const serve = (id, service, ends) => sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+  VALUES (?, ?, ?, '2026-12-01', ?, 'owner@example.com', ?, 'owner@example.com', ?)`).run('s-' + id + service, id, service, ends, today, today);
+for (const id of ['eva', 'liam']) sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, 'cv', '{}', ?)").run(id, today);
+serve('eva', 'application-support', '2199-01-01');
+serve('liam', 'interview-prep', '2199-01-01');
+serve('liam', 'job-search', '2026-12-02');
+assert.deepEqual((await call('/api/staff/jobs-found')).customers, [{ id: 'eva', name: 'Eva Example' }], 'not one whose service that finds jobs has ended');
+assert.equal((await call('/api/staff/jobs-found?offset=50')).customers, undefined, 'only with the first page');
 // For one customer: roles that fit what they look for, without the ones already on their list.
 const forEva = await call('/api/staff/jobs-found?customer=eva');
 assert.deepEqual(forEva.jobs.map((j) => j.title), ['Account Executive, SMB', 'Sales Development Representative']);
@@ -341,5 +351,102 @@ assert.equal(cleaned.detail.jobsFound, 2);
 assert.equal(cleaned.detail.scrapeRequests, 1);
 assert.deepEqual(stored("studio_id IN ('bulk:1','bulk:2','bulk:3','bulk:4')").map((r) => r.studio_id), ['bulk:2', 'bulk:4']);
 assert.equal(outside, 0, 'the worker never calls anybody for this');
+
+// ---------- Part 3: the page (Operations > Jobs found), with clicks ----------
+const { openPage } = await import('../scripts/page-probe.mjs');
+const site = (path, init = {}) => worker.fetch(new Request(origin + path, { ...init, headers: { origin, ...as('admin'), 'CF-Connecting-IP': '192.0.2.9', ...init.headers } }), env);
+let broken = false;
+const page = await openPage({ html: ['jobs-found'], modules: ['staff-jobs-found.js'], session: { role: 'admin', email: 'admin@example.com', can: ['ops'] },
+  fetch: (path, init) => (broken ? Promise.resolve(new Response('{"error":"Try again later."}', { status: 503, headers: { 'content-type': 'application/json' } })) : site(path, init)) });
+const at$ = (id) => page.document.getElementById(id);
+page.start();
+await page.settle();
+assert.deepEqual(page.requests, [], 'nothing is asked for before the tab opens');
+page.show('jobs-found');
+const root = at$('jf-root');
+const rows = () => root.querySelectorAll('.jf-job');
+await page.until(() => rows().length, 'the first jobs');
+assert.deepEqual(page.requests, ['GET /api/staff/jobs-found']);
+assert.equal(rows().length, 50);
+assert.match(at$('jf-status').textContent, /Scrape Studio was here .*1\d\d open/);
+assert.match(at$('jf-status').textContent, /No key/, 'without a key it says that nothing can come');
+assert.match(rows()[0].textContent, /Account Executive, SMB.*Globex Teoranta.*Cork/s);
+// More, and a search.
+page.button('Show 50 more', root).click();
+await page.until(() => rows().length === 100, 'the next page');
+page.field('Search', root).write('acme');
+at$('jf-search').submit();
+await page.until(() => rows().length === 2, 'the search');
+assert.match(at$('jf-found').textContent, /^2 jobs/);
+// Opened: the facts, the advert, and the employer's contacts, asked for once and only now.
+const nurse = rows().find((item) => item.textContent.includes('Nurse'));
+assert.ok(!page.requests.some((line) => line.includes('/contacts')));
+const more = nurse.querySelector('details');
+more.open = true; more.dispatchEvent(new Event('toggle'));
+await page.until(() => nurse.textContent.includes('jobs@acme.ie'), 'the contacts');
+assert.equal(page.link('Open advert', nurse).href, 'https://careers.acme.ie/jobs/nurse');
+assert.equal(page.requests.filter((line) => line.includes('/contacts')).length, 1);
+// For one customer: their roles, their town as a filter, and one press puts a job on their list.
+page.field('Search', root).write('');
+page.field('For', root).choose('eva');
+await page.until(() => page.requests.at(-1).includes('customer=eva') && rows().length === 1 && rows()[0].textContent.includes('Account Executive'), 'the jobs for one customer');
+assert.match(at$('jf-found').textContent, /Sales Development Representative \(SDR\), Account Executive/);
+page.button('Add to Eva\u2019s list', rows()[0]).click();
+await page.until(() => /On Eva\u2019s list/.test(rows()[0].textContent), 'the added job');
+const made = sql.prepare("SELECT company, role, location, notes FROM matches WHERE candidate_id = 'eva' AND url = 'https://jobs.lever.co/globex/7'").get();
+assert.deepEqual({ ...made }, { company: 'Globex Teoranta', role: 'Account Executive, SMB', location: 'Cork', notes: '' }, 'nothing in the notes: the customer can read them');
+assert.equal(sql.prepare("SELECT q.state FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE m.url = 'https://jobs.lever.co/globex/7'").get().state, 'ready-to-decide');
+// All hiring contacts.
+at$('jf-tab-people').click();
+await page.until(() => root.querySelectorAll('.jf-person').length === 2, 'the contacts tab');
+page.field('Search', at$('jf-people')).write('sile');
+at$('jf-people-search').submit();
+await page.until(() => root.querySelectorAll('.jf-person').length === 1, 'one contact');
+assert.match(root.querySelectorAll('.jf-person')[0].textContent, /S\u00edle Ryan.*HR Manager.*Globex.*sile@globex\.ie/s);
+// Requests: ask, see it wait, cancel it. A mistake is said at the form and nothing is lost.
+at$('jf-tab-requests').click();
+const form = at$('jf-ask');
+page.field('What', form).choose('search');
+page.field('Job title', form).write('jobs for eva@example.com');
+form.submit();
+await page.until(() => /Never a customer/.test(at$('jf-ask-feedback').textContent), 'the refusal');
+assert.equal(page.field('Job title', form).value, 'jobs for eva@example.com');
+page.field('Job title', form).write('Data Analyst');
+page.field('Place', form).write('Galway');
+form.submit();
+await page.until(() => root.querySelectorAll('.jf-request').some((item) => /Data Analyst.*Galway.*Waiting/s.test(item.textContent)), 'the request');
+page.button('Cancel', root.querySelectorAll('.jf-request')[0]).click();
+await page.until(() => /Cancelled/.test(root.querySelectorAll('.jf-request')[0].textContent), 'the cancelled request');
+assert.ok(!page.button('Cancel', root.querySelectorAll('.jf-request')[0]));
+// When the server does not answer, the page says so, keeps what it shows and can be tried again.
+at$('jf-tab-jobs').click();
+broken = true;
+page.button('Refresh', root).click();
+await page.until(() => /Try again later/.test(at$('jf-feedback').textContent), 'the error');
+broken = false;
+page.button('Refresh', root).click();
+await page.until(() => at$('jf-feedback').hidden, 'the error is gone');
+
+// ---------- Part 4: making its key (Team > agents), with clicks ----------
+const team = await openPage({ html: ['team'], modules: ['staff-agents.js'], session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'team', 'audit'] },
+  fetch: (path, init) => site(path, { ...init, headers: { ...init?.headers, ...as('owner') } }) });
+const team$ = (id) => team.document.getElementById(id);
+for (const id of ['agents', 'agent-form']) team$(id).hidden = false; // staff.js opens them for an owner
+team.document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: 'owner' } }));
+team.show('team');
+await team.until(() => /desk-agent/.test(team$('agent-list').textContent), 'the list of keys');
+const keyRow = (name) => team$('agent-list').children.find((item) => item.textContent.includes(name));
+assert.match(keyRow('scrape-studio').textContent, /Scrape Studio only · revoked/, 'the list says what a key opens');
+assert.doesNotMatch(keyRow('desk-agent').textContent, /Scrape Studio only/);
+const keyForm = team$('agent-form');
+team.field('Agent name', keyForm).write('jobs-computer');
+team.field('What it opens', keyForm).choose('scraper');
+keyForm.submit();
+await team.until(() => !team$('agent-key').hidden, 'the new key');
+assert.match(team$('agent-key-value').value, /^gha_/);
+assert.equal(sql.prepare("SELECT scope FROM agent_keys WHERE name = 'jobs-computer'").get().scope, 'scraper');
+assert.match(team$('agent-key-where').textContent, /Scrape Studio.*Connections/s, 'it says where this key goes');
+await team.until(() => keyRow('jobs-computer'), 'the new key in the list');
+assert.doesNotMatch(keyRow('jobs-computer').textContent, /people in progress/, 'it never works for a person');
 
 console.log('Scrape Studio: keys, jobs, requests, the staff list, hiring contacts, alert and clean-up are right.');

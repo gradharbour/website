@@ -12,7 +12,7 @@
 //   GET  /api/agent/scrapes        -> { asks } the requests nobody has taken yet
 //   POST /api/agent/scrapes/:id    { state: 'taken' | 'done' | 'failed', message?, found? } -> { ask }
 // Routes, team ('ops'):
-//   GET    /api/staff/jobs-found             ?q= &place= &status= &customer= &offset= -> { jobs, total, counts, studio, asks, customer? }
+//   GET    /api/staff/jobs-found             ?q= &place= &status= &customer= &offset= -> { jobs, total, counts, studio, asks, customers?, customer? }
 //   GET    /api/staff/jobs-found/contacts    ?q= &site= &offset= -> { contacts, total }
 //   POST   /api/staff/scrapes                { kind, value?, place? } -> { ask }
 //   DELETE /api/staff/scrapes/:id            -> { ask } cancelled
@@ -310,7 +310,7 @@ async function jfStaffList(env, url) {
   const { one, list } = readTogether(db);
   const filter = where.join(' AND ');
   const at = now();
-  const [jobs, total, counts, state, key, asks] = await Promise.all([
+  const [jobs, total, counts, state, key, asks, customers] = await Promise.all([
     list(`SELECT ${JF_SELECT}, j.closed_at AS closedAt, j.received_at AS receivedAt,
         (SELECT COUNT(*) FROM hiring_contacts h WHERE h.company_domain = j.company_site) AS contacts,
         (SELECT COUNT(*) FROM matches m WHERE m.url = j.url) AS onLists
@@ -321,10 +321,15 @@ async function jfStaffList(env, url) {
     one('SELECT value FROM automation_state WHERE key = ?', JF_STATE),
     one("SELECT COUNT(*) AS n FROM agent_keys WHERE scope = 'scraper' AND revoked_at IS NULL"),
     list(`SELECT ${JF_ASK_SELECT}, asked_by AS askedBy FROM scrape_requests ORDER BY id DESC LIMIT ${JF_ASKS_SHOWN}`),
+    // Whom new roles may be found for today: the service is on, a paid one covers finding jobs, and they are not leaving.
+    offset ? null : list(`SELECT c.id, COALESCE(NULLIF(trim(p.name), ''), c.email) AS name FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
+      LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE s.mode = 'active' AND EXISTS (SELECT 1 FROM customer_services x WHERE x.candidate_id = c.id
+        AND x.removed_at IS NULL AND x.expires_on >= ? AND x.service IN ('${AGENT_KIND_SERVICES.match.join("', '")}'))
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) ORDER BY name COLLATE NOCASE LIMIT 500`, todayInDublin()),
   ]);
   const studio = jfState(state?.value);
   return json({ jobs: jobs.map(jfView), total: total.n, counts, studio: { at: studio.at || null, readSince: studio.readSince || null, open: studio.open ?? null, key: key.n > 0 }, asks,
-    ...(customer ? { customer } : {}) });
+    ...(customers ? { customers } : {}), ...(customer ? { customer } : {}) });
 }
 
 function jfState(value) {
