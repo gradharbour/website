@@ -84,7 +84,7 @@ body.staff-page .set-day > .crm-check { color: var(--ink); font-size: 15px; }
   body.staff-page .set-day > input { padding-inline: 8px; }
 }
 /* Growth: two lists or tables beside each other where there is room; the five lead stages fit in one view and say "Show all" in the column. */
-.growth-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; gap: 8px 28px; }
+.growth-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: 8px 28px; } /* 420: a call has two buttons beside its words */
 .growth-pair h3 { margin-top: 4px; }
 body.staff-page #lead-summary { margin: 0 0 9px; }
 /* The names of the columns and of the leads do not take the space a panel gives its headings. */
@@ -99,8 +99,11 @@ body.staff-page :is(#service-operations-issues, #service-integration-controls, #
 body.staff-page :is(#service-operations-issues, #service-integration-controls, #service-capabilities, #service-interviews, #funnel-calls, #funnel-followups) > li { font-size: 14.5px; }
 body.staff-page :is(#service-operations-issues, #service-integration-controls) > li > span:first-child { flex: 1 1 280px; min-width: 0; }
 @media (min-width: 700px) { body.staff-page #funnel-calls > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; } }
-/* A row that opens something is round while the pointer is on it. At rest its line is straight: the round corners bent it at both ends. */
-body.staff-page :is(.d-health, .d-rows) > .d-hit:not(:hover, :focus-visible) { border-radius: 0; }
+/* A row that opens something is round and wider than its words while the pointer or the keyboard is on it. At rest its line is straight and
+   as long as the other lines: the round corners bent it, and it stood 8 px out at both ends. */
+body.staff-page :is(.d-health, .d-rows) > .d-hit:not(:hover, :focus-within) { border-radius: 0; clip-path: inset(0 8px); }
+/* Two panels beside each other are narrow: what a row says takes a second line there, it is not cut off. */
+body.staff-page :is(#growth, #engine) .set-row > summary > .crm-summary { overflow: visible; white-space: normal; }
 /* A wide screen puts two panels beside each other. The leads board takes the whole width, so the channels stand beside the calls above it. */
 body.staff-page #growth.is-active { grid-auto-flow: row dense; }
 body.staff-page .portal-panel table { background: none; } /* no box of its own: the panel is the box */
@@ -141,7 +144,7 @@ body.staff-page .portal-panel > .s-fold > p { margin: 0 0 6px; color: var(--mute
 /* Workflow (staff-workflow.js, staff-canvas.js; the map's other styles are in staff-crm.css). The stage has the shape of the map, so there is
    no empty band above and below it, and the texts are as large as a card allows (QA 23 Dec 2026). */
 body.staff-page #workflow.is-active { grid-template-columns: minmax(0, 1fr); } /* in half a screen the words on the map were 7 px high */
-body.staff-page .wf-stage { height: auto; min-height: 440px; max-height: 620px; aspect-ratio: 2.05; }
+body.staff-page .wf-stage { width: 100%; height: auto; min-height: 440px; max-height: 620px; aspect-ratio: 2.05; } /* 100%: the ratio kept a wide map at 1271 px */
 body.staff-page .wf-canvas.is-full { background: var(--g-card); }
 body.staff-page .wf-canvas.is-full .wf-stage { max-height: none; aspect-ratio: auto; }
 body.staff-page .wf-tools:has(#wf-save-layout:not([hidden])) #wf-starters { display: none; }

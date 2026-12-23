@@ -203,6 +203,29 @@ try {
       await staff.close();
       views++;
     }
+    // On a wide window two panels stand beside each other: no row in them is cut off, a call keeps room for its words beside its two buttons,
+    // lines are as long as the words over them, and the map is as wide as its frame (QA 23 Dec 2026).
+    if (theme === 'light') for (const width of [1440, 1920]) {
+      const staff = await open('owner', '/staff#growth', { theme, width }, `Boolean(document.querySelector('#growth.is-active #funnel .growth-pair')?.getClientRects().length)`);
+      const bad = await staff.run(`(async () => {
+        const bad = [], wide = (selector) => document.querySelector(selector).getBoundingClientRect().width;
+        for (const tab of ['growth', 'engine', 'workflow']) {
+          location.hash = tab;
+          for (let i = 0; i < 40 && !(document.querySelector('#' + tab + '.is-active') && (tab !== 'engine' || document.querySelector('#engine .d-hit') && document.getElementById('service-sources-summary').textContent)); i++) await new Promise((done) => setTimeout(done, 100));
+          for (const line of document.querySelectorAll('#' + tab + ' .set-row > summary > .crm-summary')) if (line.scrollWidth > line.clientWidth + 1 && getComputedStyle(line).overflowX !== 'visible') bad.push(tab + ': "' + line.textContent + '" is cut off');
+        }
+        if (wide('#wf-stage') < document.getElementById('workflow-canvas').clientWidth - 1) bad.push('the map is ' + Math.round(wide('#wf-stage')) + 'px wide in a frame of ' + document.getElementById('workflow-canvas').clientWidth);
+        location.hash = 'engine'; await new Promise((done) => setTimeout(done, 300));
+        for (const row of document.querySelectorAll('#engine .d-hit')) if (parseFloat(getComputedStyle(row).marginLeft) < 0 && getComputedStyle(row).clipPath === 'none') bad.push('engine: the line of "' + row.textContent.trim().slice(0, 30) + '" is longer than the others');
+        location.hash = 'growth'; await new Promise((done) => setTimeout(done, 300));
+        if (wide('#funnel .growth-pair > div') < 420) bad.push('growth: the calls have ' + Math.round(wide('#funnel .growth-pair > div')) + 'px');
+        if (document.documentElement.scrollWidth > innerWidth) bad.push('the page scrolls sideways');
+        return bad;
+      })()`);
+      assert.deepEqual(bad, [], `Growth, Engine and Workflow at ${width}px`);
+      await staff.close();
+      views++;
+    }
   }
   socket.close();
   console.log(`ops look: one segmented control, stat tiles on one line, empty chart message; ${views} views in Chrome`);
