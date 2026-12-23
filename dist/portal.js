@@ -1,6 +1,13 @@
 import { api, node, button, addLink, byId, tell, run, showList, dateLabel, own, viewing } from './portal-shared.js';
 import { badge, monogram, cvScore, refreshOverview, refreshApplications } from './customer-tracker.js';
 import { bindSearchPreferences } from './customer-preferences.js';
+// A link such as /dashboard#services keeps its place through the log-in, which itself opens Profile: login.js keeps it in this
+// browser tab, and it is put back before anything here reads the address (QA 23 Dec 2026, I7).
+try {
+  const place = sessionStorage.getItem('gh-place');
+  sessionStorage.removeItem('gh-place');
+  if (place && ['', '#profile'].includes(location.hash)) history.replaceState(null, '', location.pathname + location.search + place);
+} catch { /* this browser keeps nothing: Profile opens */ }
 // Tell the overview that something it counts has changed (a decision, a CV, the profile), so it reloads quietly.
 const changed = () => document.dispatchEvent(new CustomEvent('gh:changed'));
 

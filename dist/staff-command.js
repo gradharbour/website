@@ -1,7 +1,7 @@
 // Operations command centre (owner and admins): Today (what to do first, the numbers, who is behind, the next calls), the
 // Pipeline (applications across customers) and the engine cards. Each tab asks only for what it shows, when it is opened.
 // A customer's name opens the customer window over whatever tab is open (openCustomer in staff-crm-kit.js).
-// Convenience layer: command palette (Ctrl/Cmd+K), keyboard shortcuts with a "?" sheet, saved views, inline edits, bulk
+// Convenience layer: command palette (Ctrl/Cmd+K), keyboard shortcuts with a "?" window, saved views, inline edits, bulk
 // changes, an undo toast for every change, filters kept in the address, a refresh every minute and a CSV export.
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel } from '/portal-shared.js';
@@ -60,6 +60,7 @@ const shortDay = (day) => dateLabel(day).replace(' ' + dublinDay().slice(0, 4), 
 const ago = (value) => {
   const minutes = Math.round((Date.now() - Date.parse(value)) / 60000);
   if (!Number.isFinite(minutes)) return '';
+  if (minutes < 1) return 'just now';
   if (minutes < 60) return minutes + ' min ago';
   if (minutes < 1440) return Math.round(minutes / 60) + ' h ago';
   return dateLabel(value);
@@ -67,6 +68,8 @@ const ago = (value) => {
 const plural = (count, one, more = one + 's') => count.toLocaleString('en-IE') + ' ' + (count === 1 ? one : more);
 const typing = (target) => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName));
 const nameOf = (person) => person.name || person.email || '';
+// For searching: small letters without accents, so "siobhan" finds Siobhán.
+const plain = (text) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clock = (value) => new Date(value).toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
 // "Today 15:00", "Tomorrow 10:30", "Mon 28 Dec 11:00".
@@ -429,7 +432,7 @@ function drawEngine() {
 // The tab from top to bottom: what to do first, the numbers, who is behind and the next calls, and the activity log, folded.
 function todayParts() {
   const more = el('button', { class: 'button secondary compact s-caret', id: 'cc-today-more', type: 'button', 'aria-expanded': 'false', text: 'More', onclick: () => openMenu(more, 'More for Today',
-    menuItem(paused ? 'Resume auto-refresh' : 'Pause auto-refresh', togglePause), menuItem('Founder report', () => goTo('operations-reporting')), menuItem('Keyboard shortcuts', openHelp)) });
+    menuItem(paused ? 'Resume auto-refresh' : 'Pause auto-refresh', togglePause), menuItem('Founder report', () => goTo('operations-reporting')), menuItem('Keyboard shortcuts', openHelp, { class: 's-menu-item s-keys-only' })) });
   const log = el('div');
   const feed = el('details', { class: 'd-card s-fold', id: 'cc-feed' }, el('summary', {}, el('h2', { text: 'Recent activity' })), log);
   feed.addEventListener('toggle', () => {
@@ -771,7 +774,7 @@ function pipelineCard() {
     return { rows: (latest?.rows || []).filter((row) => row.candidateId === filters.customer), total: null, error: own?.error };
   }
   const shown = () => list().rows.filter((row) => (!filters.status || row.status === filters.status) && (!filters.due || isDue(row))
-    && (!filters.q || [row.company, row.role, row.email, row.name, row.notes, row.cvFilename].join(' ').toLowerCase().includes(filters.q.toLowerCase())));
+    && (!filters.q || plain([row.company, row.role, row.email, row.name, row.notes, row.cvFilename].join(' ')).includes(plain(filters.q))));
   const chosen = () => shown().filter((row) => selected.has(row.id));
   const current = () => (layout === 'table' && cursor ? shown().find((row) => row.id === cursor) : null) || null;
 
@@ -1300,6 +1303,9 @@ async function goTo(key) {
   const target = byId(id);
   if (!target) return;
   const view = showViewFor(target);
+  // A part that is folded opens when somebody asks for it.
+  const fold = target.children[0]?.tagName === 'DETAILS' ? target.children[0] : null;
+  if (fold) fold.open = true;
   if (view === target) window.scrollTo({ top: 0 });
   else target.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' });
   if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
@@ -1309,80 +1315,129 @@ async function goTo(key) {
 }
 
 // ---------- Command palette ----------
-const palette = el('dialog', { class: 'd-dialog d-palette', 'aria-label': 'Command palette' });
-const paletteInput = el('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'cc-palette-list', 'aria-autocomplete': 'list', 'aria-label': 'Search customers, leads, pages and actions', autocomplete: 'off' });
+// Ctrl K: find a person or a page, or run an action. With nothing typed it lists a few customers, the ones who are behind
+// first, then the pages, views and actions. With a name typed each customer also has the places people go to most: their
+// jobs applied for, their services and their own dashboard (QA 23 Dec 2026).
+const PALETTE_ROWS = 40;
+const PALETTE_FIRST = 5; // customers listed before anything is typed
+const paletteInput = el('input', { id: 'cc-palette-input', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'cc-palette-list', 'aria-autocomplete': 'list', autocomplete: 'off', spellcheck: 'false' });
 const paletteList = el('ul', { id: 'cc-palette-list', role: 'listbox', 'aria-label': 'Results' });
-palette.append(paletteInput, paletteList, el('p', { class: 'd-sub d-palette-hint', text: '↑ ↓ to move · Enter to run · Esc to close' }));
+const paletteSays = el('p', { class: 'd-sub d-palette-hint', role: 'status', hidden: true });
+const palette = el('dialog', { class: 'd-dialog d-palette', 'aria-labelledby': 'cc-palette-label' },
+  el('div', { class: 'd-palette-head' }, el('label', { id: 'cc-palette-label', for: 'cc-palette-input', text: 'Search customers, leads and pages' }),
+    el('button', { class: 'button secondary compact', type: 'button', text: 'Close', onclick: () => palette.close() })),
+  paletteInput, paletteList, paletteSays, el('p', { class: 'd-sub d-palette-hint s-keys-only', text: '↑ ↓ to move · Enter to open · Esc to close' }));
 let paletteItems = [];
 let paletteIndex = 0;
-function commands() {
-  const items = [];
+// Everything the palette can open or run, each with the words it is found by. Before anything is typed: the short list.
+function commands(typed) {
+  const [customers, rest] = [[], []];
+  const add = (items, group, label, hint, run, words = hint) => items.push({ group, label, hint, run, find: plain(group + ' ' + label + ' ' + words) });
+
   const people = new Map();
-  for (const row of data.progress?.customers || []) people.set(row.id, { name: row.name || row.email, email: row.email });
-  for (const row of data.overview?.pipeline || []) if (!people.has(row.candidateId)) people.set(row.candidateId, { name: row.name || row.email, email: row.email });
-  for (const [id, person] of people) {
-    items.push({ group: 'Customer', label: person.name, hint: person.email, run: () => openCustomer({ id, email: person.email }) });
-    items.push({ group: 'Customer', label: person.name + ': show applications', hint: person.email, run: () => setFilters({ customer: id }, true) });
+  for (const person of [...(data.progress?.customers || []), ...(answers.get(OVERVIEW)?.rows || []).map(customerOf)]) if (!people.has(person.id)) people.set(person.id, person);
+  const waits = (person) => (!typed && person.behind?.length ? 0 : 1);
+  const sorted = [...people.values()].sort((a, b) => waits(a) - waits(b) || nameOf(a).localeCompare(nameOf(b)));
+  // One over the limit shows too: "the other 1 customer" saves nothing.
+  const left = typed || sorted.length <= PALETTE_FIRST + 1 ? 0 : sorted.length - PALETTE_FIRST;
+  for (const { id, name, email } of left ? sorted.slice(0, PALETTE_FIRST) : sorted) {
+    const [label, hint] = name ? [name, email] : [email, ''];
+    add(customers, 'Customer', label, hint, () => openCustomer({ id, email }));
+    if (!typed) continue;
+    add(customers, 'Customer', 'Jobs applied: ' + label, hint, () => openCustomer({ id, email, tab: 'jobs' }));
+    add(customers, 'Customer', 'Services: ' + label, hint, () => openCustomer({ id, email, tab: 'services' }));
+    if (canAudit) add(customers, 'Customer', 'Dashboard: ' + label, 'New tab', () => window.open(customerDashboard(id), '_blank', 'noopener'), email);
+    add(customers, 'Customer', 'Pipeline: ' + label, hint, () => setFilters({ customer: id }, true));
   }
-  for (const lead of data.leads || []) {
-    items.push({ group: 'Lead', label: lead.name || lead.email, hint: lead.email + ' · ' + lead.status.replace('_', ' '), run: () => leadsFrom('all') });
-    if (lead.status === 'new') items.push({ group: 'Lead', label: 'Mark ' + (lead.name || lead.email) + ' contacted', hint: 'with undo', run: () => {
-      withUndo((lead.name || lead.email) + ' marked contacted', {
-        apply: () => { lead.status = 'contacted'; }, revert: () => { lead.status = 'new'; },
-        save: () => api('/api/staff/leads/' + encodeURIComponent(lead.id), { method: 'PATCH', data: { status: 'contacted', previousStatus: 'new' } }),
-      });
-    } });
+
+  for (const link of document.querySelectorAll('#staff-tabs a:not([hidden])')) add(rest, 'Page', (link.querySelector('.s-tab-name') || link).textContent.trim(), '', () => link.click());
+  if (typed) {
+    for (const [label, key] of [['What to do first', 'actions'], ['Behind on their plan', 'behind'], ['Calls, next 7 days', 'bookings']]) add(rest, 'Page', label, 'Today', () => goTo(key));
+    add(rest, 'Page', 'Leads board', '', () => leadsFrom('all'));
   }
-  for (const link of document.querySelectorAll('#staff-tabs a:not([hidden])')) {
-    items.push({ group: 'Page', label: (link.querySelector('.s-tab-name') || link).textContent.trim(), hint: 'Tab', run: () => link.click() });
+  for (const view of [...PRESET_VIEWS, ...savedViews()]) add(rest, 'View', view.name, 'Pipeline', () => setFilters(view.filters, true));
+  add(rest, 'Action', 'Roles the team has to decide', 'a', openQueue);
+  if (openView()) add(rest, 'Action', 'Refresh this page', 'r', refresh);
+  add(rest, 'Action', paused ? 'Resume auto-refresh' : 'Pause auto-refresh', 'p', togglePause);
+  add(rest, 'Action', 'Export the Pipeline as CSV', '', async () => { goTo('pipeline'); await show('pipeline'); pipeline?.exportCsv(); });
+  add(rest, 'Action', 'Switch light or dark theme', '', () => document.querySelector('[data-theme-toggle]')?.click());
+  add(rest, 'Action', 'Keyboard shortcuts', '?', openHelp);
+  if (!typed) return { items: [...customers, ...rest], left };
+
+  for (const lead of data.leads) {
+    const label = nameOf(lead);
+    add(customers, 'Lead', label, lead.status.replace('_', ' '), () => openPerson(lead.email), lead.email + ' ' + lead.status);
+    if (lead.status === 'new') add(customers, 'Lead', 'Mark ' + label + ' contacted', 'With undo', () => withUndo(label + ' marked contacted', {
+      apply: () => { lead.status = 'contacted'; }, revert: () => { lead.status = 'new'; },
+      save: async () => {
+        await api('/api/staff/leads/' + encodeURIComponent(lead.id), { method: 'PATCH', keepalive: true, data: { status: 'contacted', previousStatus: 'new' } });
+        if (openView() === 'today') show('today', { again: true });
+      },
+    }), lead.email);
   }
-  for (const [key, label] of [['behind', 'Customers behind'], ['actions', 'What to do first'], ['bookings', 'Calls, next 7 days']]) items.push({ group: 'Page', label, hint: 'Today', run: () => goTo(key) });
-  for (const view of [...PRESET_VIEWS, ...savedViews()]) items.push({ group: 'View', label: view.name, hint: 'Filter the pipeline', run: () => setFilters(view.filters, true) });
-  items.push({ group: 'Action', label: 'Refresh now', hint: 'r', run: refresh });
-  items.push({ group: 'Action', label: paused ? 'Resume auto-refresh' : 'Pause auto-refresh', hint: 'p', run: togglePause });
-  items.push({ group: 'Action', label: 'Export current view as CSV', hint: 'CSV', run: () => pipeline?.exportCsv() });
-  items.push({ group: 'Action', label: 'Switch light or dark theme', hint: 'Theme', run: () => document.querySelector('[data-theme-toggle]')?.click() });
-  items.push({ group: 'Action', label: 'Show keyboard shortcuts', hint: '?', run: openHelp });
-  return items;
+  return { items: [...rest, ...customers], left };
 }
-function paintPalette() {
-  const words = paletteInput.value.toLowerCase().split(/\s+/).filter(Boolean);
-  paletteItems = commands().filter((item) => words.every((word) => (item.group + ' ' + item.label + ' ' + item.hint).toLowerCase().includes(word))).slice(0, 40);
-  paletteIndex = Math.min(paletteIndex, Math.max(0, paletteItems.length - 1));
-  paletteList.replaceChildren(...(paletteItems.length ? paletteItems.map((item, index) => {
-    const option = el('li', { role: 'option', id: 'cc-option-' + index, 'aria-selected': String(index === paletteIndex) },
-      el('span', { class: 'd-palette-group', text: item.group }), el('span', { class: 'd-palette-label', text: item.label }), el('span', { class: 'd-sub', text: item.hint }));
-    option.addEventListener('click', () => runItem(index));
-    option.addEventListener('mousemove', () => { if (paletteIndex !== index) { paletteIndex = index; paintPalette(); } });
-    return option;
-  }) : [el('li', { class: 'd-empty', text: 'No match. Try a name, an email or a page.' })]));
-  paletteInput.setAttribute('aria-activedescendant', paletteItems.length ? 'cc-option-' + paletteIndex : '');
-  paletteList.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+// The marked row is the one that Enter opens.
+function markRow(index, { scroll = false } = {}) {
+  const rows = paletteList.querySelectorAll('[role="option"]');
+  rows[paletteIndex]?.setAttribute('aria-selected', 'false');
+  paletteIndex = Math.max(0, Math.min(rows.length - 1, index));
+  rows[paletteIndex]?.setAttribute('aria-selected', 'true');
+  if (scroll) rows[paletteIndex]?.scrollIntoView({ block: 'nearest' });
+  paletteInput.setAttribute('aria-activedescendant', rows[paletteIndex]?.id || '');
+}
+function paintPalette({ stay = false } = {}) {
+  const marked = stay && paletteIndex ? paletteItems[paletteIndex]?.label : null;
+  const query = plain(paletteInput.value).trim();
+  const words = query.split(/\s+/).filter(Boolean);
+  // What starts with the typed words comes first, then what has them at the start of a word.
+  const rank = ({ label }) => { const name = plain(label); return name.startsWith(query) ? 0 : words.every((word) => (' ' + name).includes(' ' + word)) ? 1 : 2; };
+  const { items, left } = commands(words.length > 0);
+  const found = items.filter((item) => words.every((word) => item.find.includes(word)));
+  if (words.length) found.sort((a, b) => rank(a) - rank(b));
+  paletteItems = found.slice(0, PALETTE_ROWS);
+  paletteList.replaceChildren(...paletteItems.map((item, index) => el('li', { role: 'option', id: 'cc-option-' + index, 'aria-selected': 'false', onclick: () => runItem(index), onmousemove: () => { if (paletteIndex !== index) markRow(index); } },
+    // What kind of thing it is, said once for the rows that follow each other.
+    el('span', { class: 'd-palette-group', text: paletteItems[index - 1]?.group === item.group ? '' : item.group }), el('span', { class: 'd-palette-label', text: item.label }), item.hint ? el('span', { class: 'd-sub', text: item.hint }) : null)));
+  const lists = [PROGRESS, LEADS].map((path) => ({ waits: asking.has(path) && !known(path), failed: Boolean(answers.get(path)?.error) && !known(path) }));
+  const says = lists.some((item) => item.waits) ? 'Loading customers and leads…' : lists.some((item) => item.failed) ? 'Customers or leads did not load. Close this and open it again.'
+    : !found.length ? 'No match. Try a name, an email or a page.' : found.length > PALETTE_ROWS ? (found.length - PALETTE_ROWS) + ' more. Type more of the name.'
+      : left ? 'Type a name to find the other ' + left + ' customers.' : '';
+  if (paletteSays.textContent !== says) paletteSays.textContent = says;
+  paletteSays.hidden = !says;
+  markRow(marked ? paletteItems.findIndex((item) => item.label === marked) : 0, { scroll: true });
 }
 function runItem(index) { const item = paletteItems[index]; if (!item) return; palette.close(); item.run(); }
 function openPalette() {
   if (help.open) help.close();
-  paletteInput.value = ''; paletteIndex = 0; paintPalette();
+  paletteInput.value = '';
+  // Customers and leads are asked for here, so it works on every tab, and a tab that shows neither never waits for them.
+  const asks = [[PROGRESS, 5], [LEADS, 5]].filter(isOld).map(([path]) => ask(path));
+  paintPalette();
   if (!palette.open) palette.showModal();
   paletteInput.focus();
+  if (asks.length) Promise.all(asks).then(() => { if (palette.open) paintPalette({ stay: true }); });
 }
-paletteInput.addEventListener('input', () => { paletteIndex = 0; paintPalette(); });
+paletteInput.addEventListener('input', () => paintPalette());
 paletteInput.addEventListener('keydown', (event) => {
-  if (event.key === 'ArrowDown') { event.preventDefault(); paletteIndex = Math.min(paletteItems.length - 1, paletteIndex + 1); paintPalette(); }
-  if (event.key === 'ArrowUp') { event.preventDefault(); paletteIndex = Math.max(0, paletteIndex - 1); paintPalette(); }
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (step) { event.preventDefault(); markRow(paletteIndex + step, { scroll: true }); }
   if (event.key === 'Enter') { event.preventDefault(); runItem(paletteIndex); }
 });
 palette.addEventListener('click', (event) => { if (event.target === palette) palette.close(); });
 
 // ---------- Shortcut help ----------
-const SHORTCUTS = [['Ctrl K or ⌘ K', 'Command palette: customers, leads, pages, views and actions'], ['?', 'This sheet'], ['/', 'Search the pipeline'],
-  ['j / k', 'Next or previous application (Pipeline tab; the row keys below work there)'], ['x', 'Select or clear the current row'], ['s', 'Change the status of the current row'], ['n', 'Edit the note of the current row'],
-  ['f', 'Mark followed up (next check in 7 days)'], ['z', 'Snooze the follow-up to tomorrow'], ['e', 'Email the customer'], ['o or Enter', 'Open the customer'],
-  ['a', 'Approvals waiting (the team decides the roles)'], ['g then c', 'Go to customers behind'], ['g then l', 'Go to leads'], ['g then a', 'Go to applications'], ['g then b', 'Go to bookings'],
-  ['r', 'Refresh now'], ['p', 'Pause or resume auto-refresh'], ['Esc', 'Close a panel or dialog']];
+const SHORTCUTS = [
+  ['On every tab', [['Ctrl K or ⌘ K', 'Search customers, leads and pages, or run an action'], ['/', 'Search the Pipeline'], ['a', 'Roles the team has to decide, in the Apply queue'], ['g then c', 'Who is behind on their plan'],
+    ['g then b', 'Calls, next 7 days'], ['g then l', 'Leads board'], ['g then a', 'Pipeline'], ['r', 'Refresh Today, Pipeline or Engine'], ['p', 'Pause or resume auto-refresh'], ['?', 'This list'], ['Esc', 'Close what is open']]],
+  ['In the Pipeline', [['j / k', 'Next or previous application'], ['x', 'Select it, or clear it'], ['s', 'Change its status'], ['n', 'Write the note to the customer'], ['f', 'Mark followed up: next check in 7 days'],
+    ['z', 'Snooze the follow-up to tomorrow'], ['e', 'Email the customer about it'], ['o or Enter', 'Open the customer at this job']]],
+];
+// "g then c" is two keys with a word between them; "/" alone is a key.
+const keysOf = (keys) => keys.split(' ').map((part, index, all) => (all.length > 1 && /^(or|then|\/)$/.test(part) ? ' ' + part + ' ' : el('kbd', { text: part })));
 const help = el('dialog', { class: 'd-dialog d-help', 'aria-labelledby': 'cc-help-title' },
   el('div', { class: 'd-card-head' }, el('h2', { id: 'cc-help-title', text: 'Keyboard shortcuts' }), el('button', { class: 'button secondary compact', type: 'button', text: 'Close', onclick: () => help.close() })),
-  el('dl', { class: 'd-keys' }, SHORTCUTS.map(([keys, text]) => [el('dt', {}, ...keys.split(' ').map((part) => /^(or|then|\/)$/.test(part) ? ' ' + part + ' ' : el('kbd', { text: part }))), el('dd', { text })])),
+  el('div', { class: 's-keys' }, SHORTCUTS.map(([where, list]) => el('section', {}, el('h3', { text: where }), el('dl', { class: 'd-keys' }, list.flatMap(([keys, text]) => [el('dt', {}, ...keysOf(keys)), el('dd', { text })]))))),
   el('p', { class: 'd-sub', text: 'Every change shows an Undo button for a few seconds before it is saved.' }));
 function openHelp() { if (palette.open) palette.close(); if (!help.open) help.showModal(); }
 help.addEventListener('click', (event) => { if (event.target === help) help.close(); });

@@ -92,6 +92,12 @@ body.staff-page .s-frame:has(.s-tabs[hidden]) > .s-side { display: none; }
   }
 }
 
+/* On a phone the top bar keeps the search: it finds a customer, their jobs and their dashboard from any tab. */
+@media (max-width: 600px) {
+  html body.customer-page.dash.staff-page.c-in .s-top .c-icons { display: flex; margin-left: auto; padding: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  body.staff-page .s-top .c-icons > :not(#s-search) { display: none; }
+}
+
 /* ---------- Today ---------- */
 body.staff-page .f-cc { gap: 12px; margin: 0; }
 body.staff-page .d-card { padding: 16px 18px; }

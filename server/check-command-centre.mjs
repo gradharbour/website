@@ -379,18 +379,20 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
 {
   const { openPage, Element } = await import('../scripts/page-probe.mjs');
   Object.defineProperty(Element.prototype, 'style', { configurable: true, get: () => ({ setProperty() {} }), set() {} });
+  Object.assign(Element.prototype, { showModal() { this.open = true; }, close() { this.open = false; } });
   const [startTimer, inDays] = [globalThis.setInterval, (days) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date(Date.now() + days * 86400000))];
   globalThis.setInterval = (...args) => startTimer(...args).unref(); // the page looks at the clock; this check must still end
   const site = (path, init) => worker.fetch(new Request(origin + path, { method: init.method, body: init.body, headers: { origin, ...owner, ...init.headers,
     'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) } }), env);
-  // Opens the command centre at one tab. sent: the events it gives to the other screens.
-  const command = async (view, { fetch = site } = {}) => {
-    const [sent, win] = [[], Object.assign(new EventTarget(), { scrollTo() {} })];
+  // Opens the command centre at one tab. sent: the events it gives to the other screens, and the pages it opens.
+  const command = async (view, { fetch = site, can = ['ops', 'delete', 'audit'] } = {}) => {
+    const sent = [];
+    const win = Object.assign(new EventTarget(), { scrollTo() {}, open: (url) => { sent.push(['new tab', url]); } });
     for (const name of ['gh:open-customer', 'gh:apply-queue']) win.addEventListener(name, (event) => sent.push([name, event.detail]));
     const address = { pathname: '/staff', search: '', hash: '#' + view };
     const go = (state, title, url) => { const { pathname, search, hash } = new URL(url, origin); Object.assign(address, { pathname, search, hash }); };
     const page = await openPage({ views: { today: 'command-centre', pipeline: 'pipeline-root', engine: 'engine-root' }, modules: ['staff-command.js'], fetch,
-      session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'audit'] },
+      session: { role: 'owner', email: 'owner@example.com', can },
       extra: { window: win, innerHeight: 900, addEventListener: win.addEventListener.bind(win), matchMedia: () => ({ matches: true, addEventListener() {} }), location: address, history: { replaceState: go, pushState: go }, CSS: { escape: (text) => text } } });
     page.start();
     page.show(view);
@@ -565,5 +567,62 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   tiles.all('.s-band .d-kpi').find((item) => item.querySelector('dt').textContent === 'Interviews').click();
   await tiles.settle();
   assert.deepEqual([openTab(tiles), tiles.address.search, tiles.address.hash, tiles.document.getElementById('cc-status').value], ['pipeline', '?status=interview', '#pipeline', 'interview']);
+
+  // Ctrl K, on a tab that loaded none of this: each customer with their jobs applied for, their services and their own dashboard.
+  const search = async (options) => {
+    const page = await command('customers', options);
+    await page.settle();
+    page.asked();
+    const found = () => page.all('#cc-palette-list [role="option"]').map((item) => item.querySelector('.d-palette-label').textContent);
+    const box = () => page.document.activeElement;
+    const look = async (text) => {
+      page.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'k', ctrlKey: true }));
+      await page.settle();
+      if (text) box().write(text);
+      return found();
+    };
+    const run = async (text, label) => {
+      page.sent.length = 0;
+      const at = (await look(text)).indexOf(label);
+      for (let step = 0; step < at; step++) press(box(), 'ArrowDown');
+      press(box(), 'Enter');
+      return page.sent;
+    };
+    return { ...page, look, run };
+  };
+  const ctrlK = await search();
+  const first = await ctrlK.look();
+  assert.deepEqual(ctrlK.asked(), ['GET leads', 'GET progress']);
+  assert.deepEqual([first.slice(0, 5).every((label) => /Synthetic|@example\.com$/.test(label)), first[5]], [true, 'All applications'], 'nothing typed: a few customers, then pages, views and actions');
+  assert.match(ctrlK.document.querySelector('.d-palette').textContent, /Type a name to find the other \d+ customers\./);
+  const nuala = { id: 'nuala', email: 'nuala@example.com' };
+  assert.deepEqual(await ctrlK.look('nuala'), ['Nuala Synthetic', 'Jobs applied: Nuala Synthetic', 'Services: Nuala Synthetic', 'Dashboard: Nuala Synthetic', 'Pipeline: Nuala Synthetic']);
+  assert.deepEqual(await ctrlK.run('nuala', 'Nuala Synthetic'), [['gh:open-customer', nuala]]);
+  assert.deepEqual(await ctrlK.run('nuala', 'Jobs applied: Nuala Synthetic'), [['gh:open-customer', { ...nuala, tab: 'jobs' }]]);
+  assert.deepEqual(await ctrlK.run('nuala', 'Services: Nuala Synthetic'), [['gh:open-customer', { ...nuala, tab: 'services' }]]);
+  assert.deepEqual(await ctrlK.run('nuala', 'Dashboard: Nuala Synthetic'), [['new tab', '/dashboard?customer=nuala']]);
+  assert.equal((await ctrlK.look('jobs nuala'))[0], 'Jobs applied: Nuala Synthetic');
+  assert.deepEqual((await ctrlK.look('núala')).slice(0, 1), ['Nuala Synthetic'], 'an accent does not hide a name');
+  const crowd = await ctrlK.look('jobs applied free-');
+  assert.equal(crowd.length, 40);
+  assert.match(ctrlK.document.querySelector('.d-palette').textContent, /\d+ more\. Type more of the name\./, 'a cut list says so');
+  const noAudit = await search({ can: ['ops'] });
+  assert.deepEqual(await noAudit.look('nuala'), ['Nuala Synthetic', 'Jobs applied: Nuala Synthetic', 'Services: Nuala Synthetic', 'Pipeline: Nuala Synthetic'], 'only people who may look at a dashboard are offered it');
+
+  const keyHelp = noAudit.document.querySelector('.d-help').textContent;
+  assert.ok(/Search the Pipeline/.test(keyHelp) && /Roles the team has to decide/.test(keyHelp) && !/\[object/.test(keyHelp), keyHelp);
+
+  // The tabs: a broken address opens the first tab (A10), and a link keeps its place through the log-in (I7).
+  const tabs = async (hash, kept) => {
+    const tab = new Map(kept ? [['gh-place-staff', kept]] : []);
+    const address = { pathname: '/staff', search: '', hash };
+    const page = await openPage({ views: { today: 'command-centre', tasks: 'crm-tasks' }, modules: ['staff-views.js', 'staff-crm-kit.js'], fetch: site, extra: { window: Object.assign(new EventTarget(), { scrollTo() {} }), location: address,
+      history: { replaceState: (state, title, url) => { address.hash = new URL(url, origin).hash; } }, sessionStorage: { getItem: (key) => tab.get(key) ?? null, removeItem: (key) => tab.delete(key) } } });
+    page.document.dispatchEvent(new Event('gh:staff-ready'));
+    return [page.document.querySelector('.is-active')?.id, address.hash, tab.size];
+  };
+  assert.deepEqual(await tabs('#%'), ['today', '#%', 0]);
+  assert.deepEqual(await tabs('', '#crm-tasks?task=1'), ['tasks', '#crm-tasks?task=1', 0]);
+  assert.deepEqual(await tabs('#today', '#tasks'), ['today', '#today', 0], 'an address with its own place wins');
 }
 console.log('Passed Today and the Pipeline on screen: every line and tile opens the right place, the outcome of a call, honest counts, one customer\'s full list, a note that says who reads it, and nothing lost when the page closes.');
