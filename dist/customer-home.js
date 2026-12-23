@@ -103,6 +103,7 @@ function nextSteps() {
   }
   const booked = sessions.filter((item) => item.status === 'booked' && Date.parse(item.startsAt) > now).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0];
   if (booked) add('1-on-1 with our team', moment(booked.startsAt) + ', ' + zone(), '#book');
+  if (details?.deletion) return steps; // they asked us to delete the account: nothing to prepare, to book or to renew
   // An application reached the interview step in the last three weeks: a 1-on-1 helps to prepare for it.
   const interviews = applications.filter((item) => item.stage === 'interview' && firstReach(item, 'interview') > now - 21 * DAY);
   if (!booked && interviews.length) add(interviews.length === 1 ? 'Prepare for ' + interviews[0].company : 'Prepare for ' + plural(interviews.length, 'interview'), 'Book a 1-on-1 with our team.', '#book');
@@ -323,6 +324,7 @@ function paint(progress) {
 use('progress', paint, (error) => {
   root.classList.remove('is-loading');
   root.classList.add('has-failed');
+  byId('home-sub').textContent = '';
   byId('home-problem').replaceChildren(problem('progress', error));
 });
 use('details', paintWords);

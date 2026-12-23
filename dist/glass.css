@@ -250,6 +250,8 @@ html body.customer-page.dash :is(.c-menu, dialog, [role="dialog"], [role="menu"]
 html body.customer-page.dash :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { border: 1px solid var(--control-line); border-radius: 10px; }
 html body.customer-page.dash :is(input, select, textarea):focus-visible { border-color: var(--focus); outline: 3px solid color-mix(in srgb, var(--focus) 35%, transparent); outline-offset: 0; }
 html body.customer-page.dash .c-top .c-menu { --glass-bg: var(--g-solid); }
+/* A side sheet carries text to read: a thick material, so what is behind it does not show between the lines. */
+html body.customer-page.dash .d-sheet { --glass-bg: color-mix(in srgb, var(--g-card) 95%, transparent); }
 
 /* ---------- Motion: in-place page change ---------- */
 @keyframes g-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }

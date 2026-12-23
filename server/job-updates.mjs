@@ -108,7 +108,7 @@ function reportMailCopy(kind,data,hi,origin) {
   const numbers=[['submitted','Applications sent'],['replies','Employer replies'],['interviews','Interviews'],['offers','Offers']].filter(([key])=>Number.isInteger(counts[key]));
   const list=(title,rows,more=0,what='')=>rows.length?[title+':\n'+[...rows,...(more?['and '+more+' more in your '+what]:[])].map(line=>'- '+line).join('\n')]:[];
   const status={emailed:'sent by email',reply:'employer replied',rejected:'unsuccessful'};
-  const roles=(data.roles||[]).map(item=>item.role+' at '+item.company+(item.byYou?' · applied by you':'')+' · '+(status[item.status]||item.status)+(Number.isInteger(item.ats)?' · CV keyword match '+item.ats+' out of 100':''));
+  const roles=(data.roles||[]).map(item=>item.role+' at '+item.company+(item.byYou?' · applied by you':'')+' · '+(status[item.status]||item.status));
   const answers=(data.replies||[]).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
   const quiet=!counts.submitted;
   const report=origin+'/api/report/'+kind+(monthly?'?month='+data.month.start.slice(0,7):data.week?'?week='+data.week.start:'');

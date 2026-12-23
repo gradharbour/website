@@ -122,6 +122,7 @@ const removeCv = byId('cv-remove');
 const removeSure = sure(removeCv, { question: 'Remove your CV?', text: 'We cannot apply without one.', yes: 'Yes, remove', no: 'Keep it', run: async () => {
   try {
     await api(cvPath(have('details').cv.id), { method: 'DELETE' });
+    cvSaid.hidden = true; // "CV uploaded." is not true any more
     toast('Your CV is removed.');
     await read('details', { fresh: true });
     cvInput.focus();
@@ -232,10 +233,11 @@ function showMode({ service, deletion, cv }) {
   const { mode } = service;
   const [label, tone, text] = deletion ? ['Stopped', 'muted', 'You asked us to delete your account data, so we stopped applying.']
     : !running ? ['Not running', 'muted', ended ? 'Your Application Support ended on ' + dateLabel(ended.endedOn) + '.' : 'You have no active Application Support.']
-      : mode === 'active' ? ['On', 'good', 'Our team finds roles, prepares your documents and sends your applications.']
-        : mode === 'paused' ? ['Paused', 'warn', 'Nothing is sent until you start again.']
-          : mode === 'withdrawn' ? ['Stopped', 'muted', 'Nothing more is sent. You can start again at any time.']
-            : ['Not on yet', 'warn', 'They start by themselves when your CV and details are complete.'];
+      : mode === 'active' && !cv ? ['Waiting', 'warn', 'We go on as soon as your CV is here.']
+        : mode === 'active' ? ['On', 'good', 'Our team finds roles, prepares your documents and sends your applications.']
+          : mode === 'paused' ? ['Paused', 'warn', 'Nothing is sent until you start again.']
+            : mode === 'withdrawn' ? ['Stopped', 'muted', 'Nothing more is sent. You can start again at any time.']
+              : ['Not on yet', 'warn', 'They start by themselves when your CV and details are complete.'];
   byId('mode-now').replaceChildren(chip(label, tone));
   const words = byId('mode-words');
   words.textContent = text + (service.setBy && !deletion && running ? ' Set by our team on ' + dateLabel(service.setBy.at) + '.' : '');
@@ -335,7 +337,9 @@ function showState() {
   if (!details) return;
   const open = !details.deletion && weApply() ? details.open : 0;
   byId('details-state').textContent = details.deletion ? 'You asked us to delete your account data.'
-    : open ? plural(open, 'thing') + ' still needed before we can apply.' : 'We have what we need. Update anything that changes.';
+    : !open ? 'We have what we need. Update anything that changes.'
+      : details.service.mode === 'active' && details.cv ? plural(open, 'answer') + ' to add or update. Employers ask for them.'
+        : plural(open, 'thing') + ' still needed before we can apply.';
   for (const count of document.querySelectorAll('[data-details-count]')) {
     count.hidden = !open;
     count.textContent = String(open);

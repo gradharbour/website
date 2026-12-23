@@ -17,10 +17,14 @@ const CUSTOMER_ROLE_DAYS = 14;
 // The roles a customer sees: every one we applied for, the ones the team is preparing (chosen, or with a tailored CV ready), and for a while
 // the ones that closed or were stopped. A pending role whose Apply queue row is closed was dropped, such as a duplicate.
 // m: matches, a: applications, d: delegated_work. ?2: the moment CUSTOMER_ROLE_DAYS ago.
-const CUSTOMER_ROLES = `AND (a.id IS NOT NULL OR d.state = 'emailed' OR m.withdrawn_at >= ?2
-      OR (m.closed_at IS NULL AND m.withdrawn_at IS NULL AND (m.decision = 'approved' OR (m.decision = 'pending' AND m.review_cv_id IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id AND q.state = 'closed'))))
+const CUSTOMER_PREPARING = `(m.closed_at IS NULL AND m.withdrawn_at IS NULL AND (m.decision = 'approved' OR (m.decision = 'pending' AND m.review_cv_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id AND q.state = 'closed'))))`;
+const CUSTOMER_ROLES = `AND (a.id IS NOT NULL OR d.state = 'emailed' OR m.withdrawn_at >= ?2 OR ${CUSTOMER_PREPARING}
       OR (m.closed_at >= ?2 AND (m.decision = 'approved' OR (m.decision = 'pending' AND m.review_cv_id IS NOT NULL))))`;
+// How many roles are under "In preparation" and not stopped or closed, for the report's next steps.
+const customerPreparing = (db, candidateId) => stmt(db, `SELECT COUNT(*) AS total FROM matches m LEFT JOIN applications a ON a.match_id = m.id
+  LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id
+  WHERE m.candidate_id = ? AND a.id IS NULL AND COALESCE(d.state, '') <> 'emailed' AND ${CUSTOMER_PREPARING}`, candidateId).first();
 
 // The work of the team on a customer's CV, LinkedIn profile, letter and interview, and the services that include it. The customer sees what is
 // begun and what one of their services includes. The letters of Application Support go out with each role, so they are no work of their own.

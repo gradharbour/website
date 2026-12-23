@@ -231,9 +231,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
       timeline.push({ stage: row.status, date: row.status === 'interview' ? row.interviewAt || row.updatedAt : row.status === 'offer' ? row.offerAt || row.updatedAt : row.updatedAt });
     }
     const stage = timeline.reduce((best, item) => PROGRESS_ORDER.indexOf(item.stage) > PROGRESS_ORDER.indexOf(best) ? item.stage : best, 'shortlisted');
-    const missing = jsonOr(row.atsMissing, []);
-    const item = { id: row.id, company: row.company, role: row.role, location: row.location, stage, atsScore: row.atsScore,
-      atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], timeline };
+    const item = { id: row.id, company: row.company, role: row.role, location: row.location, stage, timeline };
     // appliedBy: 'customer' only when the person applied on their own and Apply Desk recorded it (QA G14).
     if (row.appliedBy === 'customer') item.appliedBy = 'customer';
     // Sent as an email, and the employer has not confirmed it yet.
@@ -242,7 +240,8 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     if (row.withdrawnAt) item.stoppedByCustomer = true;
     if (mine) return customerRole(item, row, updates, repliesOf.get(row.id) || []);
     if (!staff) return item;
-    return { ...item, url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
+    const missing = jsonOr(row.atsMissing, []);
+    return { ...item, atsScore: row.atsScore, atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
       closedAt: row.closedAt, closedReason: row.closedReason, status: row.status || null, submittedOn: row.applicationId ? row.submittedOn : null,
       notes: row.notes || '', followUpOn: row.followUpOn || null, updatedAt: row.updatedAt || null,
