@@ -40,7 +40,7 @@ function paint() {
 
 function nothing(kind, filtered) {
   const [title, text] = filtered ? ['No role fits', 'Try another word or step.']
-    : kind === 'applied' ? ['No applications yet', 'Each one appears here as soon as we apply for you.']
+    : kind === 'applied' ? ['No applications yet', 'Each one appears here as soon as it is sent.']
       : ['Nothing in preparation right now', 'New roles appear here while we prepare them.'];
   return el('li', { class: 'empty' }, el('strong', { text: title }), ' ', el('span', { text }));
 }

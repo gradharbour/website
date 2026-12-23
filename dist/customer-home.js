@@ -231,7 +231,7 @@ function paintNumbers(how) {
     const start = shown[stage] ?? (how === 'first' ? 0 : count);
     shown[stage] = count;
     const sub = stage === 'submitted'
-      ? range === 'all' ? (sent.length ? 'since ' + shortDay(first) : 'none yet') : (count > before ? 'up from ' : count < before ? 'down from ' : 'same as ') + before + (range === 'week' ? ' last week' : ' the 30 days before')
+      ? range === 'all' ? (sent.length ? 'since ' + shortDay(first) : 'none yet') : !count && !before ? words : (count > before ? 'up from ' : count < before ? 'down from ' : 'same as ') + before + (range === 'week' ? ' last week' : ' the 30 days before')
       : range === 'all' && sentCount && count ? Math.round((count / sentCount) * 100) + '% of applications sent' : words;
     const tile = el('div', { class: 'c-stat' + (stage === 'submitted' ? ' is-lead' : ''), 'data-stage': stage },
       el('div', { class: 'c-stat-top' }, el('span', { class: 'c-stat-label', text: title }), el('span', { class: 'c-stat-go', 'aria-hidden': 'true' }, arrowIcon())),

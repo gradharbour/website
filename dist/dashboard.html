@@ -139,7 +139,7 @@
         <h2 class="c-title" id="reports-title" tabindex="-1">Reports</h2>
         <div class="c-range" id="reports-filter" role="group" aria-label="Show" hidden></div>
       </header>
-      <p class="cp-intro">While we apply for you, you get a report every Monday and at the start of each month. We email it to you, and it stays here.</p>
+      <p class="cp-intro">While your applications are running, you get a report every Monday and at the start of each month. We email it to you, and it stays here.</p>
       <p class="portal-feedback" id="reports-feedback" role="status" hidden></p>
       <div class="cp-now" id="reports-now"><span class="d-skel is-block"></span><span class="d-skel is-block"></span></div>
       <div class="d-card cp-list"><ul class="cp-rows" id="reports-list" data-compact="8"><li><span class="d-skel is-row"></span></li></ul></div>
@@ -201,8 +201,8 @@
                 <label>Notice period<select name="noticePeriod" required><option value="">Choose one</option><option value="immediate">Immediate</option><option value="1-week">1 week</option><option value="2-weeks">2 weeks</option><option value="1-month">1 month</option><option value="2-months">2 months</option><option value="3-months">3 months</option></select></label>
                 <label>Minimum salary (EUR per year) <small>optional</small><input name="minimumPay" type="number" min="1" max="10000000" step="1" inputmode="numeric"></label>
                 <label>Earliest start date <small>optional</small><input name="startDate" type="date"></label>
-                <label>Work arrangements <small>optional</small><select name="workModes"><option value="">Choose one</option><option value="Any">Any</option><option value="Remote">Remote</option><option value="Remote or hybrid">Remote or hybrid</option><option value="Hybrid">Hybrid</option><option value="Hybrid or on-site">Hybrid or on-site</option><option value="On-site">On-site</option></select></label>
-                <label>Experience level <small>optional</small><select name="seniority"><option value="">Choose one</option><option value="Entry or graduate">Entry or graduate</option><option value="Mid-level">Mid-level</option><option value="Senior">Senior</option><option value="Lead or manager">Lead or manager</option></select></label>
+                <label>Work arrangements <small>optional</small><select name="workModes"><option value="">Any</option><option value="Remote">Remote</option><option value="Remote, Hybrid">Remote or hybrid</option><option value="Hybrid">Hybrid</option><option value="Hybrid, On-site">Hybrid or on-site</option><option value="On-site">On-site</option></select></label>
+                <label>Experience level <small>optional</small><select name="seniority"><option value="">Choose one</option><option value="entry">Entry or graduate</option><option value="mid">Mid-level</option><option value="senior">Senior</option><option value="lead">Lead or manager</option></select></label>
                 <label>Willing to relocate <small>optional</small><select name="relocate"><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
                 <label class="is-wide">Employers to leave out <small>optional</small><input name="exclusions" maxlength="1500"></label>
               </div>
@@ -273,7 +273,7 @@
       </div>
     </section>
     <section id="support" data-view hidden aria-labelledby="support-title">
-      <h2 class="c-title" id="support-title" tabindex="-1">Support</h2>
+      <header class="cp-head"><h2 class="c-title" id="support-title" tabindex="-1">Support</h2></header>
       <div class="cp-grid is-support">
         <section class="d-card cp-talk" aria-labelledby="talk-title">
           <h2 id="talk-title">Ask our team</h2>

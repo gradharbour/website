@@ -223,7 +223,7 @@ const FORM = ['name', 'phone', 'city', 'linkedin', 'portfolio', 'visaType', 'vis
   'educationSubject', 'educationSchool', 'educationYear', 'languages', 'drivingLicence', 'diversity', 'mail'];
 const contact = { name: 'Riya Test', phone: '+353 85 000 0000', city: 'Dublin', linkedin: '', portfolio: '' };
 const rights = { visaType: 'stamp-1g', visaExpiry: day(200), authorised: 'yes', sponsorship: 'no', workRight: '' };
-const job = { roles: 'Data Analyst, BI Analyst', locations: 'Dublin, Cork', workModes: 'Hybrid', seniority: 'Entry or graduate', expectedPay: 42000, minimumPay: 38000, noticePeriod: '2-weeks',
+const job = { roles: 'Data Analyst, BI Analyst', locations: 'Dublin, Cork', workModes: 'Remote, Hybrid', seniority: 'entry', expectedPay: 42000, minimumPay: 38000, noticePeriod: '2-weeks',
   startDate: '', relocate: 'yes', exclusions: '' };
 const background = { experience: 'Two years of analytics work.', facts: 'Analyst at Example Ltd, 2024 to 2026', skills: 'SQL, Python', currentTitle: 'Analyst', currentEmployer: 'Example Ltd',
   educationLevel: 'master', educationSubject: 'Data Analytics', educationSchool: 'University College Dublin', educationYear: 2026, languages: [{ language: 'Hindi', level: 'native' }] };

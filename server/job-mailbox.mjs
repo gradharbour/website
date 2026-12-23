@@ -161,6 +161,7 @@ async function jobMailboxRoute(request,env,url,user) {
     if (!claimed.results.length) return jobMailboxReturn(url.origin,'expired');
     let grant;
     try {
+      const pilot = controlledPilot(env);
       grant = await jobOAuthToken(env,{grant_type:'authorization_code',code,code_verifier:claimed.results[0].verifier,redirect_uri:jobMailboxCallback(url.origin)});
       const scopes = String(grant.scope || '').split(' ');
       if (!grant.refresh_token || !grant.access_token || ![JOB_GMAIL_READ,JOB_GMAIL_SEND].every(scope=>scopes.includes(scope))) throw new Error('Insufficient grant');

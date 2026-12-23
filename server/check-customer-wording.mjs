@@ -56,7 +56,7 @@ for (const [name, text] of Object.entries(html)) {
   const words = visible(text).replace(/Sign in with Google/g, '');
   assert.doesNotMatch(words, /\bsign(ed)? (in|out)\b|\bsign-in\b/i, name);
 }
-for (const name of ['portal-shared.js', 'site-v3.js', 'staff-file.js', 'staff-customers.js', 'staff-apply-queue.js', 'portal.js', 'login.js']) {
+for (const name of ['portal-shared.js', 'site-v3.js', 'staff-file.js', 'staff-customers.js', 'staff-apply-queue.js', 'portal.js', 'login.js', ...scripts.filter((file) => file.startsWith('customer-'))]) {
   // Activity names from the server ('Sign-in paused after wrong passwords') are matched as data, not shown as labels.
   const labels = shown(js[name]).filter((text) => !ACTIVITY_NAMES.has(text));
   assert.ok(!labels.some((text) => /\bsign(ed)? (in|out)\b|\bsign-in\b/i.test(text)), name + ': ' + labels.filter((text) => /\bsign(ed)? (in|out)\b|\bsign-in\b/i.test(text)).join(' | '));
@@ -117,7 +117,7 @@ const teamFiles = [...Object.entries(html).filter(([name]) => /^(staff|dashboard
 for (const name of (await readdir(new URL('server/', root))).filter((file) => file.endsWith('.mjs') && !file.startsWith('check-'))) teamFiles.push(['server/' + name, await read('server/' + name)]);
 for (const [name, text] of teamFiles) assert.doesNotMatch(text, OLD_APPROVAL, name);
 // (c) An application the customer sent on their own says who sent it (QA G14): "Applied by you" to them, "by the customer" to the team.
-assert.match(js['customer-tracker.js'], /appliedBy === 'customer' \? 'Applied by you'/);
+assert.match(js['customer-job.js'], /appliedBy === 'customer' \? 'Applied by you'/);
 for (const name of ['staff-file.js', 'staff-apply-queue.js']) assert.match(js[name], /appliedBy === 'customer' \? [^\n]*'(?: )?Applied by the customer'/, name);
 
 console.log('Passed customer wording checks: terms, guarantee links, fit check dates, names, Log in, labels only, sign-off, no null on staff buttons, the team decides, applied by you.');

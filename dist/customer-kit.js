@@ -66,9 +66,11 @@ export function el(tag, attrs = {}, ...kids) {
 
 export const plural = (count, word, many = word + 's') => count + ' ' + (count === 1 ? word : many);
 export const chip = (label, tone = 'muted') => el('span', { class: 'd-chip', 'data-tone': tone, text: label });
-export const time = (value) => el('time', { datetime: value, text: dateLabel(value) });
+// "23 Dec", with the year only when it is another one.
+const thisYear = dateLabel(new Date().toISOString()).slice(-5);
+export const time = (value) => el('time', { datetime: value, text: dateLabel(value).replace(thisYear, '') });
 export const go = () => el('span', { class: 'cp-go', 'aria-hidden': 'true', text: '›' });
-// "Fri 9 Jan, 10:00", in Irish time unless the moment has its own time zone.
+// "Fri 9 Jan, 14:30", in Irish time unless the moment has its own time zone.
 export const moment = (value, timeZone = 'Europe/Dublin') => new Intl.DateTimeFormat('en-IE',
   { timeZone, weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value));
 

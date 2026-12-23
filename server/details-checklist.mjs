@@ -70,7 +70,9 @@ const detailsDaysSince = (iso) => Math.floor((Date.now() - Date.parse(iso)) / 86
 // Values come back in the form's own shape (profile_json keys).
 const KNOWN_VISA_FROM_PERMISSION = { 'Stamp 1G': 'stamp-1g', 'Stamp 2': 'stamp-2', 'Stamp 4': 'stamp-4' };
 const KNOWN_EDUCATION_FROM_PROFILE = { "Master's": 'master', "Bachelor's": 'bachelor', Doctorate: 'phd', Diploma: 'certificate', Other: 'other' };
-const KNOWN_SENIORITY_FROM_PREFERENCES = { entry: 'Entry or graduate', mid: 'Mid-level', senior: 'Senior', lead: 'Lead or manager' };
+// The level in the one word that the job search reads. Until 23 Dec 2026 the form took free text ("Entry", "Mid-level").
+const DETAILS_LEVELS = [['entry', /entry|graduate|junior|intern|trainee/i], ['lead', /lead|manager|director|head|principal/i], ['senior', /senior/i], ['mid', /mid/i]];
+const detailsLevel = (text) => DETAILS_LEVELS.find(([, words]) => words.test(text))?.[0] ?? text;
 async function customerKnownAnswers(db, candidateId, confirmed = undefined) {
   const [permission, draft, other] = await Promise.all([
     confirmed === undefined ? stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first() : { profile_json: confirmed },
@@ -94,7 +96,8 @@ async function customerKnownAnswers(db, candidateId, confirmed = undefined) {
   fill('locations', o.location);
   fill('skills', o.skills);
   fill('linkedin', o.linkedin);
-  fill('seniority', KNOWN_SENIORITY_FROM_PREFERENCES[o.seniority]);
+  fill('seniority', o.seniority);
+  if (!blank(known.seniority)) known.seniority = detailsLevel(known.seniority);
   if (o.currency === 'EUR') fill('minimumPay', o.minimumAnnualPay);
   fill('visaType', KNOWN_VISA_FROM_PERMISSION[o.permissionType]);
   if (!SERVICE_VISA_NO_EXPIRY.includes(known.visaType)) fill('visaExpiry', o.permissionEnd);

@@ -41,6 +41,7 @@ function fill(group) {
     // A saved answer that is not in the list any more stays an answer.
     if (field.tagName === 'SELECT' && value && ![...field.options].some((option) => option.value === value)) field.append(el('option', { value, text: value }));
     field.value = value;
+    if (field.tagName === 'SELECT' && field.selectedIndex < 0) field.selectedIndex = 0; // a list without an empty line starts with its first one
   }
   if (group.form.contains(languageRows)) {
     languageRows.replaceChildren();
@@ -70,11 +71,13 @@ const inWords = (field) => {
   if (field.tagName === 'SELECT') return field.selectedOptions[0]?.textContent;
   return field.type === 'date' ? dateLabel(value) : /Pay$/.test(field.name) ? '€' + Number(value).toLocaleString('en-IE') : String(value);
 };
-// What a closed group shows: how much is missing, or its first answers.
+// What a closed group shows: how much is missing, or its main answers.
+const MAIN = { Contact: ['name', 'phone', 'city'], 'Right to work': ['visaType', 'visaExpiry'], 'Job wanted': ['roles', 'locations', 'expectedPay'],
+  'Experience and education': ['educationLevel', 'educationSubject', 'educationSchool'], 'More answers': [] };
 function showGroup(group) {
   const open = openItems(group);
-  const words = fieldsOf(group).filter((field) => field.type !== 'textarea' && filled[field.name]).map(inWords);
-  group.box.querySelector('.cp-fold-now').replaceChildren(open.length ? chip(plural(open.length, 'answer') + ' needed', 'warn') : words.slice(0, 3).join(' · '));
+  const words = MAIN[group.name].filter((name) => filled[name]).map((name) => inWords(group.form.elements[name]));
+  group.box.querySelector('.cp-fold-now').replaceChildren(open.length ? chip(open.length + ' needed', 'warn') : words.join(' · '));
   // Under a field: why it is out of date.
   for (const note of group.form.querySelectorAll('.cp-why')) note.remove();
   for (const item of have('details').items) if (item.group === group.name && item.status === 'out-of-date') {
@@ -116,7 +119,7 @@ const cvSaid = byId('cv-said');
 const cvInput = byId('cv-upload');
 const cvPath = (id) => '/api/cv/' + encodeURIComponent(id);
 const removeCv = byId('cv-remove');
-const removeSure = sure(removeCv, { question: 'Remove your CV?', text: 'We need a CV to apply for you.', yes: 'Yes, remove', no: 'Keep it', run: async () => {
+const removeSure = sure(removeCv, { question: 'Remove your CV?', text: 'We cannot apply without one.', yes: 'Yes, remove', no: 'Keep it', run: async () => {
   try {
     await api(cvPath(have('details').cv.id), { method: 'DELETE' });
     toast('Your CV is removed.');
@@ -229,9 +232,9 @@ function showMode({ service, deletion, cv }) {
   const { mode } = service;
   const [label, tone, text] = deletion ? ['Stopped', 'muted', 'You asked us to delete your account data, so we stopped applying.']
     : !running ? ['Not running', 'muted', ended ? 'Your Application Support ended on ' + dateLabel(ended.endedOn) + '.' : 'You have no active Application Support.']
-      : mode === 'active' ? ['On', 'good', 'Our team finds roles, prepares your documents and applies for you.']
+      : mode === 'active' ? ['On', 'good', 'Our team finds roles, prepares your documents and sends your applications.']
         : mode === 'paused' ? ['Paused', 'warn', 'Nothing is sent until you start again.']
-          : mode === 'withdrawn' ? ['Stopped', 'muted', 'We do not apply for you until you start again.']
+          : mode === 'withdrawn' ? ['Stopped', 'muted', 'Nothing more is sent. You can start again at any time.']
             : ['Not on yet', 'warn', 'They start by themselves when your CV and details are complete.'];
   byId('mode-now').replaceChildren(chip(label, tone));
   const words = byId('mode-words');
@@ -298,7 +301,8 @@ disconnect.addEventListener('click', async () => {
   try {
     const { providerRevoked } = await api('/api/application-service/mailbox/disconnect', { method: 'POST' });
     await read('details', { fresh: true });
-    tell(boxSaid, providerRevoked ? 'Disconnected. Our access is removed at Google too.' : 'Disconnected. You can also remove our access in your Google account.');
+    boxSaid.hidden = true;
+    toast(providerRevoked ? 'Disconnected. Our access is removed at Google too.' : 'Disconnected. You can also remove our access in your Google account.');
   } catch (error) { tell(boxSaid, error.message, true); }
   disconnect.disabled = false;
 });
@@ -331,7 +335,7 @@ function showState() {
   if (!details) return;
   const open = !details.deletion && weApply() ? details.open : 0;
   byId('details-state').textContent = details.deletion ? 'You asked us to delete your account data.'
-    : open ? plural(open, 'thing') + ' still needed before we can apply for you.' : 'We have what we need. Update anything that changes.';
+    : open ? plural(open, 'thing') + ' still needed before we can apply.' : 'We have what we need. Update anything that changes.';
   for (const count of document.querySelectorAll('[data-details-count]')) {
     count.hidden = !open;
     count.textContent = String(open);

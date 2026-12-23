@@ -249,11 +249,11 @@ async function detailsStart(env, user, origin) {
 // are, also empty; of the others only the ones that have a value, so nothing older is lost. saved: SQL that is true when the form was
 // written in this same batch, and its values.
 const DETAILS_EDUCATION_COPY = { bachelor: "Bachelor's", master: "Master's", phd: 'Doctorate', certificate: 'Diploma', secondary: 'Other', other: 'Other' };
-const DETAILS_SENIORITY_COPY = { '': '', 'Entry or graduate': 'entry', 'Mid-level': 'mid', Senior: 'senior', 'Lead or manager': 'lead' };
 function detailsCopies(db, candidateId, profile, sent, at, saved = ['1']) {
   const [guard, ...proof] = saved;
   const copy = (key, value = String(profile[key] ?? '')) => (sent.includes(key) || value ? value : null);
-  const seniority = DETAILS_SENIORITY_COPY[profile.seniority || ''] ?? null;
+  const level = detailsLevel(profile.seniority || '');
+  const seniority = !level || DETAILS_LEVELS.some(([word]) => word === level) ? level : null;
   const pay = Number.isSafeInteger(profile.minimumPay) ? profile.minimumPay : null;
   const payKept = sent.includes('minimumPay') || pay !== null ? 0 : 1;
   const visa = profile.visaType ? { type: VISA_TO_PERMISSION[profile.visaType] ?? null, end: SERVICE_VISA_NO_EXPIRY.includes(profile.visaType) ? null : profile.visaExpiry || null } : null;
