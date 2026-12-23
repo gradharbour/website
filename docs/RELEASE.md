@@ -17,6 +17,8 @@ https://gradharbour.com runs the Cloudflare worker `www` (`docs/HOSTING.md`). On
    npx wrangler deploy --message "main $(git rev-parse --short HEAD)"
    ```
 
+   First compare the live settings with the file: a deploy writes every value under `vars` in `wrangler.jsonc` over a change that was made in the Cloudflare dashboard. `npx wrangler deployments status` names the live version and `npx wrangler versions view <version-id>` lists its variables. If one differs, find out who changed it and why, and correct the file in a pull request first. On 22 December 2026 real submissions had been switched off in the dashboard only, and a plain deploy would have switched them on again.
+
    `wrangler deploy` runs the build itself (`build.command` in `wrangler.jsonc`), so the worker is built from exactly that folder. Never deploy from a folder with changes that are not committed.
 6. **Check.** `npx wrangler deployments status` shows the version that is now live and its message. https://gradharbour.com/api/version must show the `main` commit from step 3 and `"dirty": false`. Then open the pages the change touched.
 7. **Record.** Write the commit and the site version in the pull request.

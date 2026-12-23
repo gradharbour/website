@@ -264,9 +264,9 @@ assert.equal((await request(callback)).status,303);
 assert.match((await request(callback)).headers.get('location'),/mailbox=expired/);
 assert.equal((await jsonCall('/api/application-service/mailbox')).mailbox.address,'jobsearch@example.com');
 assert(!sql.prepare("SELECT encrypted_token FROM job_mailboxes").get().encrypted_token.includes('refresh-token'));
-// Real employer submissions stay off unless GRADHARBOUR_SUBMISSIONS_ENABLED is exactly 'true'. The live setting in
-// wrangler.jsonc is 'true' since Deepak's written OK in chat on 15 Dec 2026 (cloud applying with Approve and submit);
-// it must stay one of the two exact words. This check sets each value itself to test the sending path with a mock provider.
+// Real employer submissions stay off unless GRADHARBOUR_SUBMISSIONS_ENABLED is exactly 'true'. The live setting is 'false' since
+// 22 Dec 2026 (changed in the Cloudflare dashboard, then in wrangler.jsonc). It must stay one of the two exact words. This check
+// sets each value itself to test the sending path with a mock provider.
 assert.match(await readFile(new URL('../wrangler.jsonc',import.meta.url),'utf8'),/"GRADHARBOUR_SUBMISSIONS_ENABLED": "(?:true|false)"/);
 for (const value of ['false','','TRUE',undefined]) {
   env.GRADHARBOUR_SUBMISSIONS_ENABLED=value;
