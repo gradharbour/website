@@ -4,8 +4,9 @@ import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
 
 // Apply Desk Connections (spec 2026-12-15-apply-desk-connections-design.md): the Connections panel on the customer file, the one-time
-// collect-login link, the customer's read-only "Your job accounts" list, Glassdoor as a by-hand job board, the removed account-access
-// consent gate and the agents' per-customer lookup. Synthetic people only; the vault key is generated here.
+// collect-login link, what the customer reads of it (nothing on the dashboard, no password in the copy of their data), Glassdoor as a
+// by-hand job board, the removed account-access consent gate and the agents' per-customer lookup. Synthetic people only; the vault key
+// is generated here.
 const sql = new DatabaseSync(':memory:');
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
@@ -338,16 +339,22 @@ await links('c-a', { site: 'linkedin' }, admin, 503);
 assert.equal((await connections('c-a')).vaultReady, false, 'the panel still lists rows (no secrets) without the key');
 env.GRADHARBOUR_PORTAL_VAULT_KEY = KEY;
 
-// ---------- 5. Customer dashboard: sites and Connected / Not set up only ----------
-const mine = await call('/api/me/job-accounts', { headers: person('c-a') });
-assert.deepEqual(mine.accounts.map((row) => [row.site, row.status]), [['job-email', 'connected'], ['linkedin', 'connected'], ['indeed', 'connected'],
-  ['glassdoor', 'connected'], ['irishjobs', 'connected'], ['jobs-ie', 'not-set-up'], ['other', 'connected']]);
-for (const row of mine.accounts) assert.deepEqual(Object.keys(row).sort(), ['label', 'site', 'status']);
-assert.ok(!/@|Sup3r|password/i.test(JSON.stringify(mine)), 'no emails and no passwords on the dashboard');
+// ---------- 5. Customer: no login on the dashboard, and the copy of their own data names the sites without a password ----------
+assert.deepEqual((await connections('c-a')).connections.map((row) => [row.site, row.status]), [['job-email', 'connected'], ['linkedin', 'connected'],
+  ['indeed', 'connected'], ['glassdoor', 'connected'], ['irishjobs', 'connected'], ['jobs-ie', 'not-set-up'], ['other', 'connected']]);
 await attention('c-a', glassId, { needsAttention: true, reason: 'Account locked' });
-assert.equal((await call('/api/me/job-accounts', { headers: person('c-a') })).accounts.find((row) => row.site === 'glassdoor').status, 'connected', 'only two words for the customer');
-const fresh = await call('/api/me/job-accounts', { headers: person('c-fresh') });
-assert.ok(fresh.accounts.every((row) => row.status === 'not-set-up'));
+for (const path of ['/api/progress', '/api/me/details']) {
+  const text = JSON.stringify(await call(path, { headers: person('c-a') }));
+  assert.doesNotMatch(text, /riya\.own|Sup3r|password|jobAccounts|not-set-up/i, path + ' has no login');
+  assert.doesNotMatch(text, /needs-attention|Account locked/i, path + ' does not say what the team has to repair');
+}
+const { mailbox } = await call('/api/me/details', { headers: person('c-a') });
+assert.deepEqual([mailbox.address, mailbox.connected], ['c-a.jobs@mail.example', true], 'the job email is the one connection the customer reads');
+const copy = await call('/api/application-service/export', { headers: person('c-a') });
+assert.deepEqual(copy.jobAccounts.map((row) => row.site).sort(), ['glassdoor', 'indeed', 'irishjobs', 'linkedin', 'other']);
+assert.doesNotMatch(JSON.stringify(copy.jobAccounts), /Sup3r|password|secret/i, 'no password in the copy, not even the sealed one');
+await call('/api/account', { method: 'POST', headers: person('c-fresh') });
+assert.ok((await connections('c-fresh')).connections.every((row) => row.status === 'not-set-up'), 'a new customer has none');
 
 // ---------- 6. Agents read one customer's connections, by that customer's id and email only ----------
 const { key } = await call('/api/staff/agents', { method: 'POST', headers: owner, data: { name: 'apply-bot' } }, 201);

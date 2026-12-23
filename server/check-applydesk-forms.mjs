@@ -150,7 +150,8 @@ const FORM = { phone: '+353 85 000 0001', city: 'Dublin', visaType: 'stamp-1g', 
 for (const id of ['owner', 'desk']) await call('/api/account', { method: 'POST', headers: as(id) });
 await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'desk@example.com', role: 'bookings', enabled: true } });
 await call('/api/account', { method: 'POST', headers: as('eva') });
-await call('/api/profile', { method: 'PUT', headers: as('eva'), data: { name: 'Eva Example', location: 'Dublin', educationLevel: 'MSc', targetRoles: 'SDR', skills: 'Sales', employmentPreferences: '' } });
+await call('/api/me/details', { method: 'PUT', headers: as('eva'),
+  data: { values: { name: 'Eva Example', locations: 'Dublin', educationLevel: 'master', roles: 'SDR', skills: 'Sales' } } });
 sql.prepare("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('eva', 'cv-eva', 'cv.pdf', 10, ?)").run(at);
 sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES ('eva', 'active', 1, 'cv-eva', ?, ?)").run(JSON.stringify(FORM), at);
 sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
@@ -203,9 +204,12 @@ await decide(k, { decision: 'decline', reason: 'employer' });
 const context = await agent('/api/agent/people/eva', { headers: { 'x-candidate-email': 'eva@example.com' } });
 const byId = Object.fromEntries(context.matches.map((m) => [m.id, m]));
 assert.deepEqual([byId[w].declineReason, byId[k].declineReason, 'declineReason' in byId[o], 'declineReason' in byId[n]], ['pay', 'employer', false, false]);
-// The customer's own pages never show the reason.
-assert.ok(!JSON.stringify(await call('/api/matches', { headers: as('eva') })).includes('declineReason'), 'no reason on the customer\'s matches');
-assert.ok(!JSON.stringify(await call('/api/matches', { headers: as('eva') })).match(/"pay"|decline_reason/), 'no reason column either');
+// The customer never reads the reason: a declined role is not on their page, and the copy of their data has the role without the reason.
+const theirPage = await call('/api/progress', { headers: as('eva') });
+const theirCopy = await call('/api/application-service/export', { headers: as('eva') });
+assert.ok(!theirPage.applications.some((item) => item.id === w || item.id === k), 'a declined role is not on the customer\'s page');
+assert.deepEqual([w, k].map((id) => theirCopy.matches.find((item) => item.id === id).decision), ['declined', 'declined']);
+for (const answer of [theirPage, theirCopy]) assert.doesNotMatch(JSON.stringify(answer), /declineReason|decline_reason|"pay"/, 'no reason for the customer');
 
 // 56: results by source and by job-site system, for staff with operations access only.
 await call('/api/staff/apply-queue/results', { headers: as('desk') }, 403);
