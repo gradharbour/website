@@ -145,6 +145,13 @@ try {
     if (document.documentElement.scrollWidth > innerWidth) bad.push('page scrolls sideways');
     return { tiles: document.querySelectorAll('.s-band .d-kpi').length, bad };
   })()`;
+  // The row of numbers moves sideways, so it cuts off what stands out of it: the ring of the keyboard has to fit inside.
+  const ring = `(() => {
+    const row = document.querySelector('.s-band'), tile = row.querySelector('.d-kpi');
+    tile.focus();
+    const [box, edge, look] = [tile.getBoundingClientRect(), row.getBoundingClientRect(), getComputedStyle(tile)];
+    return { ring: look.outlineStyle, reach: parseFloat(look.outlineWidth) + parseFloat(look.outlineOffset), room: Math.min(box.top - edge.top, edge.bottom - box.bottom, box.left - edge.left) };
+  })()`;
   let views = 0;
   for (const theme of ['light', 'dark']) {
     // 1. The dashboard's range control is the model.
@@ -176,6 +183,8 @@ try {
       const staff = await open('owner', '/staff', { theme, width }, `document.querySelectorAll('.s-band .d-kpi').length > 5`);
       const result = await staff.run(oneLine);
       assert.deepEqual(result.bad, [], `${theme} ${width}px: a stat tile breaks onto two lines`);
+      const seen = await staff.run(ring);
+      assert.ok(seen.ring === 'solid' && seen.room >= seen.reach, `${theme} ${width}px: the ring of the keyboard around a stat tile is cut off: ${JSON.stringify(seen)}`);
       await staff.close();
       views++;
     }

@@ -112,11 +112,12 @@ body.staff-page .f-cc-head .d-actions { flex: none; flex-wrap: nowrap; }
 body.staff-page .f-cc-head #cc-stamp { font-size: 13px; }
 
 /* The numbers: one row at every width. Where six do not fit, it moves sideways and runs to the edge of the screen, over the
-   space beside the page (.shell.portal-main): --s-right, and on a phone, where no menu stands on the left, --s-left. */
+   space beside the page (.shell.portal-main): --s-right, and on a phone, where no menu stands on the left, --s-left.
+   What moves sideways cuts off what stands out of it: 5px for the ring of the keyboard, 12px under it for the shadow. */
 html body.customer-page.dash.staff-page .f-cc .s-band {
-  --s-right: 24px; --s-left: 4px;
-  display: grid; grid-template-columns: repeat(6, minmax(150px, 1fr)); gap: 12px; margin: -4px calc(-1 * var(--s-right)) -4px calc(-1 * var(--s-left)); padding: 4px var(--s-right) 4px var(--s-left);
-  overflow-x: auto; overscroll-behavior-x: contain; scroll-padding: 4px var(--s-right) 4px var(--s-left); scroll-snap-type: x proximity; scrollbar-width: none;
+  --s-right: 24px; --s-left: 5px;
+  display: grid; grid-template-columns: repeat(6, minmax(150px, 1fr)); gap: 12px; margin: -5px calc(-1 * var(--s-right)) -12px calc(-1 * var(--s-left)); padding: 5px var(--s-right) 12px var(--s-left);
+  overflow-x: auto; overscroll-behavior-x: contain; scroll-padding: 5px var(--s-right) 12px var(--s-left); scroll-snap-type: x proximity; scrollbar-width: none;
 }
 @media (max-width: 720px) { html body.customer-page.dash.staff-page .f-cc .s-band { --s-left: 24px; } }
 @media (max-width: 600px) { html body.customer-page.dash.staff-page .f-cc .s-band { --s-right: 12px; --s-left: 12px; } }
