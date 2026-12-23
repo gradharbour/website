@@ -5,7 +5,8 @@
   const config = window.GH_FUNNEL || { services: [] };
   const visas = {
     IE: [['Stamp 2', 'I am studying in Ireland'], ['Stamp 1G', 'I have graduated and can work'], ['Stamp 1', 'I hold an employment permit'],
-      ['Stamp 4', 'I can work without a permit'], ['EU/Irish/UK citizen', 'EU, EEA, Swiss, UK or Irish citizen'], ['Not sure', 'I am not sure']],
+      ['Stamp 4', 'I can work without a permit'], ['EU/Irish/UK citizen', 'EU, EEA, Swiss, UK or Irish citizen'],
+      ['I live outside Ireland', 'I live in another country'], ['Not sure', 'I am not sure']],
   };
   const steps = [...form.querySelectorAll('.gh-quiz-step')];
   const error = document.getElementById('fit-error');
@@ -15,10 +16,13 @@
   const progressLabel = document.getElementById('fit-progress-label');
   const value = (name) => form.elements.namedItem(name)?.value?.trim() ?? '';
   const checked = (name) => form.querySelector('input[name="' + name + '"]:checked')?.value ?? '';
-  // EU, EEA, Swiss, UK and Irish citizens have no permission dates, so they skip the dates question.
+  // EU, EEA, Swiss, UK and Irish citizens have no permission dates, and people outside Ireland have no Irish permission, so both skip
+  // the dates question.
   const citizen = () => checked('visaType') === 'EU/Irish/UK citizen';
-  const skipped = (index) => index === 1 && citizen();
-  const total = () => steps.length - (citizen() ? 1 : 0);
+  const outside = () => checked('visaType') === 'I live outside Ireland';
+  const noDates = () => citizen() || outside();
+  const skipped = (index) => index === 1 && noDates();
+  const total = () => steps.length - (noDates() ? 1 : 0);
   let step = 0;
   // One reference per submission, kept until the answers are saved, so a retry after a lost response does not make a
   // second lead (the server returns the saved result).
@@ -103,7 +107,7 @@
 
   function problem(index) {
     if (index === 0 && !checked('visaType')) return 'Choose the option closest to yours. "I am not sure" is fine.';
-    if (index === 1 && !citizen() && !value('permissionEnd') && !value('graduationDate') && !form.elements.datesUnknown.checked) {
+    if (index === 1 && !noDates() && !value('permissionEnd') && !value('graduationDate') && !form.elements.datesUnknown.checked) {
       return 'Give at least one date, or tick the box if you do not know them yet.';
     }
     if (index === 2 && value('targetRole').length < 2) return 'Type the job title you want most. One is enough.';
@@ -127,7 +131,7 @@
   }
 
   function mark() {
-    const position = step + 1 - (citizen() && step > 1 ? 1 : 0);
+    const position = step + 1 - (noDates() && step > 1 ? 1 : 0);
     progress.max = total();
     progress.value = position;
     progressLabel.textContent = 'Question ' + position + ' of ' + total();
@@ -142,6 +146,7 @@
   // their permission: the result panel links to the official immigration service for that.
   function timeline() {
     if (citizen()) return 'You told us you are an EU, EEA, Swiss, UK or Irish citizen.';
+    if (outside()) return 'We did not ask you for dates, because you live outside Ireland.';
     const end = value('permissionEnd');
     const left = months(end);
     const grad = months(value('graduationDate'));
@@ -157,8 +162,11 @@
   function showResult(result) {
     const service = config.services.find((item) => item.key === result.recommendedService) || config.services[2] || { name: 'Career Launch Package', summary: '' };
     document.getElementById('fit-result-timeline').textContent = timeline();
-    document.getElementById('fit-result-permission').textContent = checked('visaType') + ' in Ireland'
-      + '. We have recorded this as you told it to us. We do not check it or advise on it.';
+    document.getElementById('fit-result-permission').textContent = (outside() ? 'You live outside Ireland' : checked('visaType') + ' in Ireland')
+      + '. We have recorded this as you told it to us. We do not check it or advise on it.'
+      + (outside() ? ' On the intro call, tell us which countries you want to work in: our team searches there.' : '');
+    // The Irish immigration service is the wrong place to look for someone who lives elsewhere.
+    if (outside()) document.getElementById('fit-result-note').textContent = 'General information, not immigration advice. Check your own permission with the official immigration service of the country you want to work in.';
     document.getElementById('fit-result-service').textContent = service.name + '. ' + service.summary;
     // Hand the details to the booking page in this tab only, never in the address bar.
     try { sessionStorage.setItem('gh-fit-lead', JSON.stringify({ name: value('name'), email: value('email'), leadId: result.leadId || '', targetRole: value('targetRole') })); } catch {}
@@ -183,7 +191,7 @@
     try {
       const response = await fetch('/api/fit-check', { signal: AbortSignal.timeout(30000), method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
         requestId, name: value('name'), email: value('email'), phone: value('phone'), country: 'IE', visaType: checked('visaType'),
-        permissionEnd: citizen() ? '' : value('permissionEnd'), graduationDate: citizen() ? '' : value('graduationDate'),
+        permissionEnd: noDates() ? '' : value('permissionEnd'), graduationDate: noDates() ? '' : value('graduationDate'),
         targetRole: value('targetRole'), blocker: checked('blocker'),
         consent: form.elements.consent.checked, marketingOptIn: form.elements.marketingOptIn.checked, website: value('website'),
         // Where the visit came from and how long the form took (site-v3.js).

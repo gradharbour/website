@@ -30,7 +30,7 @@ const HELD_UP = {
   'paid-services': (n) => n === 1 ? 'A paid service is not delivered yet' : n + ' paid services are not delivered yet',
   'job-search': () => 'No job search settings yet, so the job scraper cannot start',
   'cv-tailoring': (n) => n === 1 ? '1 match needs a tailored CV' : n + ' matches need a tailored CV',
-  matches: (n) => n === 1 ? '1 match is waiting for approval' : n + ' matches are waiting for approval',
+  matches: (n) => n === 1 ? '1 match is waiting for our team to decide' : n + ' matches are waiting for our team to decide',
   applications: (n) => n === 1 ? '1 approved match is not applied for yet' : n + ' approved matches are not applied for yet',
 };
 const PROGRESS = { now: ['Now here', 'info'], waiting: ['Waiting', 'warn'], done: ['Done', 'good'], 'not-yet': ['Not yet', 'muted'] };

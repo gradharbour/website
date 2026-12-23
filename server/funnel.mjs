@@ -4,9 +4,13 @@
 
 const FUNNEL_CONSENT_VERSION = 'fit-check-v1';
 const FUNNEL_COUNTRIES = new Map([['IE', 'Ireland']]);
+// The fit check is for people in every country. funnel_leads.country can hold only IE or UK, so a person outside Ireland is saved with IE
+// and this visa answer: read the country with funnelCountryName, never from the column alone (QA 23 Dec 2026, I10).
+const FUNNEL_OUTSIDE = 'I live outside Ireland';
 const FUNNEL_VISAS = new Map([
-  ['IE', ['Stamp 2', 'Stamp 1G', 'Stamp 1', 'Stamp 4', 'EU/Irish/UK citizen', 'Not sure']],
+  ['IE', ['Stamp 2', 'Stamp 1G', 'Stamp 1', 'Stamp 4', 'EU/Irish/UK citizen', FUNNEL_OUTSIDE, 'Not sure']],
 ]);
+const funnelCountryName = (country, visaType) => (visaType === FUNNEL_OUTSIDE ? 'Outside Ireland' : FUNNEL_COUNTRIES.get(country) || country);
 const FUNNEL_BLOCKERS = new Map([
   ['no_replies', 'I apply and hear nothing back'],
   ['sponsorship', 'I am not sure which employers can sponsor'],
@@ -253,10 +257,11 @@ async function saveFunnelLead(request, env) {
   const phone = field(data.phone, 'Phone number', 30);
   if (phone && !/^\+?[0-9 ()-]{7,30}$/.test(phone)) fail(422, 'Enter a valid phone number or leave it blank.');
   const country = field(data.country || 'IE', 'Country', 2, true);
-  if (!FUNNEL_COUNTRIES.has(country)) fail(422, 'Choose Ireland.');
+  if (!FUNNEL_COUNTRIES.has(country)) fail(422, 'Reload the page and try again.');
   const visaType = field(data.visaType, 'Visa or permission', 40, true);
   if (!FUNNEL_VISAS.get(country).includes(visaType)) fail(422, 'Choose a listed visa or permission option.');
-  const permissionEnd = funnelDate(data.permissionEnd, 'Permission end date');
+  // Someone outside Ireland has no Irish permission: a date typed before they changed their answer is not kept.
+  const permissionEnd = visaType === FUNNEL_OUTSIDE ? null : funnelDate(data.permissionEnd, 'Permission end date');
   const graduationDate = funnelDate(data.graduationDate, 'Graduation date');
   const targetRole = field(data.targetRole, 'Target role', 120, true);
   if (targetRole.length < 2) fail(422, 'Enter the job title you want most.');
@@ -288,9 +293,9 @@ async function saveFunnelLead(request, env) {
   const summary = [
     'Fit check lead (score ' + score + ')',
     'Name: ' + name,
-    'Country: ' + FUNNEL_COUNTRIES.get(country),
+    'Country: ' + funnelCountryName(country, visaType),
     'Permission (self-declared): ' + visaType,
-    'Permission ends: ' + (permissionEnd || 'not given'),
+    visaType === FUNNEL_OUTSIDE ? '' : 'Permission ends: ' + (permissionEnd || 'not given'),
     'Graduation: ' + (graduationDate || 'not given'),
     'Target role: ' + targetRole,
     'Biggest blocker: ' + FUNNEL_BLOCKERS.get(blocker),

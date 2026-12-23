@@ -225,6 +225,8 @@ assert(tabs.has('#messages'), 'the tabs are read');
 const canvasSource = await readFile(new URL('../dist/staff-canvas.js', import.meta.url), 'utf8');
 const named = canvasSource.slice(canvasSource.indexOf('const SCREENS = {'), canvasSource.indexOf('};', canvasSource.indexOf('const SCREENS = {')));
 for (const hash of new Set(Object.values(opens))) assert(tabs.has(hash) || named.includes("'" + hash + "'"), hash + ' has a name for the Open button');
+// The team decides on a match, never the customer: the page says who a match waits for.
+assert.doesNotMatch(await readFile(new URL('../dist/staff-workflow.js', import.meta.url), 'utf8'), /waiting for approval/);
 
 // A role the team closed in the Apply queue, or a duplicate Apply Desk dropped, waits for nobody (F2, F3): not "approved, not
 // applied", not a match to review, not a CV to tailor. The whole team and the customer's own view agree.

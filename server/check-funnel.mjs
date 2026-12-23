@@ -50,7 +50,7 @@ async function call(path, { method = 'GET', data, headers = visitor, secret } = 
 
 // Pure helpers, loaded from the Worker source without the rest of the app.
 const source = await readFile(new URL('./funnel.mjs', import.meta.url), 'utf8');
-const funnel = runInNewContext(source + '\n;({ scoreFunnelLead, recommendFunnelService, introCallSlotsForDay, introCallDays, introCallOpenSlots, isBookableIntroCall });', {});
+const funnel = runInNewContext(source + '\n;({ scoreFunnelLead, recommendFunnelService, introCallSlotsForDay, introCallDays, introCallOpenSlots, isBookableIntroCall, funnelCountryName, FUNNEL_VISAS });', {});
 const at = new Date('2026-12-07T09:00:00Z');
 assert.equal(funnel.scoreFunnelLead({ visaType: 'Stamp 1G', permissionEnd: '2027-08-01', graduationDate: '2026-10-01', targetRole: 'Data Analyst', phone: '+353 87 123 4567' }, at), 96);
 assert.equal(funnel.scoreFunnelLead({ visaType: 'Not sure', targetRole: 'any' }, at), 13);
@@ -112,6 +112,33 @@ assert.equal(stored.utm_source, 'linkedin');
 assert.equal(stored.landing_page, '/fit-check?utm_source=linkedin');
 assert.equal(stored.score, lead.score);
 assert.equal(sql.prepare("SELECT enquiry_kind AS kind FROM booking_mail WHERE enquiry_id = ?").get(stored.enquiry_id).kind, 'contact');
+// People who live outside Ireland have an answer of their own (QA 23 Dec 2026): no Irish permission date is kept for them, the country
+// column can still only hold IE, and nothing the team reads calls that Ireland.
+const abroad = { ...answers, email: 'abroad@example.com', visaType: 'I live outside Ireland' };
+const outside = await call('/api/fit-check', { method: 'POST', data: abroad }, 201);
+const kept = sql.prepare('SELECT * FROM funnel_leads WHERE id = ?').get(outside.leadId);
+assert.deepEqual([kept.country, kept.visa_type, kept.permission_end, kept.graduation_date], ['IE', 'I live outside Ireland', null, '2026-11-01']);
+const outsideText = sql.prepare('SELECT message FROM public_enquiries WHERE id = ?').get(kept.enquiry_id).message;
+assert.match(outsideText, /^Country: Outside Ireland$/m);
+assert.doesNotMatch(outsideText, /Country: Ireland|Permission ends/);
+assert.match(sql.prepare('SELECT message FROM public_enquiries WHERE id = ?').get(stored.enquiry_id).message, /^Country: Ireland$/m);
+assert.deepEqual([funnel.funnelCountryName('IE', 'I live outside Ireland'), funnel.funnelCountryName('IE', 'Stamp 1G'), funnel.funnelCountryName('UK', null)],
+  ['Outside Ireland', 'Ireland', 'UK']);
+assert.equal(funnel.scoreFunnelLead({ visaType: 'I live outside Ireland', targetRole: 'any' }, at), 13);
+const otherCountry = await worker.fetch(new Request(origin + '/api/fit-check', { method: 'POST', headers: { origin, 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.250' },
+  body: JSON.stringify({ ...answers, country: 'FR' }) }), env);
+assert.equal(otherCountry.status, 422);
+assert.doesNotMatch(await otherCountry.text(), /Choose Ireland/);
+sql.prepare('DELETE FROM booking_mail WHERE enquiry_id = ?').run(kept.enquiry_id);
+sql.prepare('DELETE FROM funnel_leads WHERE id = ?').run(kept.id);
+sql.prepare('DELETE FROM public_enquiries WHERE id = ?').run(kept.enquiry_id);
+// The page: the same words as the server, no dates question, and a result without "in Ireland" or the Irish immigration link.
+const quizPage = await readFile(new URL('../dist/fit-check.js', import.meta.url), 'utf8');
+assert.match(quizPage, /\['I live outside Ireland', '[^']+'\]/);
+assert.match(quizPage, /const noDates = \(\) => citizen\(\) \|\| outside\(\);/);
+assert.match(quizPage, /permissionEnd: noDates\(\) \? '' :/);
+const offered = /IE: (\[\[[\s\S]*?\]\]),/.exec(quizPage)[1];
+assert.deepEqual([...offered.matchAll(/\['([^']+)', '/g)].map((row) => row[1]), [...funnel.FUNNEL_VISAS.get('IE')], 'the page and the server offer the same answers');
 console.log('Passed fit check honeypot, validation, UTM capture and the existing contact acknowledgement queue.');
 
 // Intro-call booking: open slots, double-booking refusal and the existing booking mail queue.
