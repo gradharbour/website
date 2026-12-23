@@ -255,7 +255,7 @@ async function staffCandidate(db, id) {
 
 // A role a team member adds by hand joins the Apply queue in the same batch, waiting for the decision, whether or not Apply Desk runs
 // for the customer: the queue is the only place a role can be decided, so without a row it could never be applied for (QA 23 Dec 2026).
-// The 90-day duplicate rule applies as for any arriving role: a duplicate is saved as closed with the reason, and the answer says so.
+// The duplicate rule applies as for any arriving role: a duplicate is saved as closed with the reason, and the answer says so.
 // An agent's role gets its row from agentQueueRow (agents.mjs), with the run's reason and route.
 async function addMatch(request, db, user) {
   const data = await readJson(request);
