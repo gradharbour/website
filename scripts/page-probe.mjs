@@ -79,8 +79,10 @@ export class Element extends EventTarget {
     return selector.split(',').some((part) => {
       const steps = part.trim().split(/\s+/);
       const fits = (element, step) => {
-        const [, tag, rest] = step.match(/^([a-z0-9]*)(.*)$/i);
+        const [, tag, words] = step.match(/^([a-z0-9]*)(.*)$/i);
         if (tag && element.tagName !== tag.toUpperCase()) return false;
+        if ([...words.matchAll(/:not\(([^)]+)\)/g)].some(([, other]) => fits(element, other))) return false;
+        const rest = words.replace(/:not\([^)]+\)/g, '');
         return [...rest.matchAll(/#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="?([^"\]]*)"?)?\]/g)].every(([, id, name, attribute, value]) => (id ? element.id === id
           : name ? element.classList.contains(name) : value === undefined ? element.hasAttribute(attribute) : element.getAttribute(attribute) === value));
       };

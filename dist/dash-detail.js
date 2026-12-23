@@ -137,10 +137,11 @@ scrim.addEventListener('click', closeSheet);
 sheet.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSheet(); return; }
   if (event.key !== 'Tab') return;
-  const items = [...sheet.querySelectorAll('a[href],button:not([disabled]),input,select,textarea,summary,[tabindex="0"]')].filter((item) => item.offsetParent !== null);
+  // What lies in a closed fold has an offsetParent and cannot be reached, so Tab after the last fold left the sheet (QA 23 Dec 2026).
+  const items = [...sheet.querySelectorAll('a[href],button:not([disabled]),input,select,textarea,summary,[tabindex="0"]')].filter((item) => item.checkVisibility?.() ?? item.offsetParent !== null);
   if (!items.length) return;
   const first = items[0], last = items.at(-1);
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  if (event.shiftKey && [first, sheet].includes(document.activeElement)) { event.preventDefault(); last.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 });
 

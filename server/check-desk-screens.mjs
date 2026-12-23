@@ -1137,6 +1137,29 @@ await section('An answer that comes late leaves a sheet that was opened meanwhil
   run("DELETE FROM crm_deals WHERE name = 'Late deal'");
 });
 
+await section('Tab goes round in a sheet that ends with a closed fold, and does not leave it.', async () => {
+  const page = await openContacts();
+  await page.open(page.names()[0]);
+  const sheet = page.document.querySelector('.d-sheet');
+  const close = page.button('Close', sheet);
+  const end = page.sheet().querySelectorAll('summary').at(-1);
+  const inside = page.sheet().querySelectorAll('button').at(-1);
+  assert.ok(end.parentNode.contains(inside) && !end.parentNode.open, 'the last button lies in a closed fold');
+  const tab = (shiftKey) => sheet.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Tab', shiftKey }));
+  end.focus();
+  tab(false);
+  assert.ok(page.document.activeElement === close, 'after the last fold comes the first button again');
+  tab(true);
+  assert.ok(page.document.activeElement === end, 'and back');
+  sheet.focus();
+  tab(true);
+  assert.ok(page.document.activeElement === end, 'also straight after it opened, when the sheet itself has the focus');
+  end.parentNode.open = true;
+  end.focus();
+  tab(false);
+  assert.ok(page.document.activeElement === end, 'an open fold: the browser goes on to what is in it');
+});
+
 await section('Whoever goes on with something else while Contacts works keeps the keyboard there.', async () => {
   const page = await openContacts();
   const search = page.field('Search', page.box);
