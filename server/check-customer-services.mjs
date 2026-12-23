@@ -314,4 +314,15 @@ for (let index = 0; index < 130; index++) role('m-c-wait-' + String(index).padSt
     assert.deepEqual(pick(list, 'm-c-passed'), ['declined', undefined]);
   }
 }
+// 11. A role the Apply queue closed is not waiting for anybody (QA 23 Dec 2026, F3): the weekly page and the team's customer
+// file count the same roles as the queue.
+{
+  const waiting = async () => [(await (await request('/api/report/weekly', { headers: carol })).text()).match(/checking (\d+) new jobs/)[1],
+    (await call('/api/staff/candidates/carol/file', { headers: owner })).file.work.matches.pending];
+  assert.deepEqual(await waiting(), ['130', 130]);
+  for (const [id, state, note] of [['m-c-wait-001', 'closed', 'Dropped: duplicate.'], ['m-c-wait-002', 'closed', 'Job expired'], ['m-c-wait-003', 'ready-to-decide', null]]) {
+    insert("INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?, 'carol', ?, ?, ?, ?)", id, state, note, at, at);
+  }
+  assert.deepEqual(await waiting(), ['128', 128]);
+}
 console.log('Passed long lists, corrected statuses and roles the customer stopped: page, week, weekly page and status history agree.');

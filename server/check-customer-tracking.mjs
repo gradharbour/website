@@ -102,6 +102,24 @@ const linkLog = sql.prepare("SELECT action, actor_email AS actor FROM staff_acti
 assert.deepEqual(linkLog, [...Array(3).fill('LinkedIn link saved by alice@example.com'), 'LinkedIn link saved by mate@example.com', 'LinkedIn link removed by owner@example.com', 'LinkedIn link saved by owner@example.com']);
 console.log('Passed LinkedIn links: application-form fallback, profile links only, customer and team saves, who saved it, roles, removal and the log.');
 
+// "New roles found" counts the roles its own list shows (QA 23 Dec 2026, F-extra): not a role without a prepared CV, and not
+// one the Apply queue dropped as a duplicate.
+{
+  const found = async () => [(await call('/api/overview', { headers: bob })).readyToReview,
+    (await call('/api/matches', { headers: bob })).matches.filter((match) => match.decision === 'pending').length];
+  const waiting = (id, prepared, note = null) => {
+    insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at)
+      VALUES (?, 'bob', 'Synthetic Media', 'Waiting Role', 'Dublin', 'https://jobs.example.com/w', '', 'pending', ?)`, id, at);
+    if (!prepared) return;
+    insert("INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at) VALUES (?, 'bob', ?, 'w.pdf', 10, ?)", 'cv-' + id, id, at);
+    insert('UPDATE matches SET review_cv_id = ? WHERE id = ?', 'cv-' + id, id);
+    if (note) insert("INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?, 'bob', 'closed', ?, ?, ?)", id, note, at, at);
+  };
+  waiting('w-no-cv', false); waiting('w-ready', true); waiting('w-dropped', true, 'Dropped: duplicate. Already applied.');
+  assert.deepEqual(await found(), [1, 1]);
+  sql.exec("DELETE FROM applydesk_queue; UPDATE matches SET review_cv_id = NULL WHERE id LIKE 'w-%'; DELETE FROM application_cv_versions WHERE id LIKE 'cv-w-%'; DELETE FROM matches WHERE id LIKE 'w-%'");
+}
+
 // ---------- 2. Employer updates ----------
 insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
   VALUES ('m-a', 'alice', 'Synthetic Bank', 'Data Analyst', 'Dublin', 'https://jobs.example.com/a', '', 'approved', ?, ?),

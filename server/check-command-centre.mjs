@@ -206,6 +206,22 @@ assert.equal(report.snapshot.supportWaiting, 1);
 const emptyReport = await call('/api/staff/reporting?from=2026-05-01&to=2026-05-02', { headers: owner });
 assert.deepEqual(emptyReport.daily.map((day) => [day.day, day.applications]), [['2026-05-01',0],['2026-05-02',0]]);
 assert.deepEqual(emptyReport.cohort, { applications: 0, interviews: 0 });
+// Around the clock change of 25 October 2026 every hour belongs to its Irish day, and no table is read again for each day (H8).
+{
+  const sentAt = (id, created) => { match('m-dst-' + id, 'bob', 'Clock role'); insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at)
+    VALUES (?, ?, 'submitted', '', '', ?, ?)`, 'dst-' + id, 'm-dst-' + id, created, created); };
+  for (const [index, created] of ['2026-10-23T22:59:59.999Z', '2026-10-23T23:00:00.000Z', '2026-10-24T22:59:59.999Z', '2026-10-24T23:00:00.000Z', '2026-10-25T00:30:00.000Z',
+    '2026-10-25T23:59:59.999Z', '2026-10-26T00:00:00.000Z', '2026-10-26T23:59:59.999Z', '2026-10-27T00:00:00.000Z'].entries()) sentAt(index, created);
+  asked.length = 0;
+  const clock = await call('/api/staff/reporting?from=2026-10-24&to=2026-10-26', { headers: owner });
+  assert.deepEqual(clock.daily.map((item) => [item.day, item.applications]), [['2026-10-24', 2], ['2026-10-25', 3], ['2026-10-26', 2]]);
+  assert.deepEqual(clock.cohort, { applications: 7, interviews: 0 });
+  for (const statement of asked) {
+    const steps = sql.prepare('EXPLAIN QUERY PLAN ' + statement.query).all(...statement.args).map((step) => step.detail);
+    assert.ok(!steps.some((step, index) => /CORRELATED/.test(steps[index - 1] || '') && /^SCAN (applications|candidates|support_messages|application_updates)/.test(step)), steps.join('\n'));
+  }
+  sql.exec("DELETE FROM applications WHERE id LIKE 'dst-%'; DELETE FROM matches WHERE id LIKE 'm-dst-%'");
+}
 const update = (index) => insert(`INSERT INTO application_updates (id,application_id,candidate_id,source,category,subject,received_at,added_by,created_at)
   VALUES (?,'a-active-slot','alice','team','info','Fixture update',?,'owner@example.com',?)`, 'page-' + index, fixtureTime, fixtureTime);
 for (let index = 0; index < 30; index++) update(index);

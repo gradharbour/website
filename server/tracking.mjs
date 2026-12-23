@@ -106,7 +106,9 @@ async function candidateOverview(db, candidateId) {
     stmt(db, 'SELECT m.company, count(*) AS total' + candidateApplications + 'GROUP BY m.company ORDER BY m.company', candidateId),
     stmt(db, 'SELECT a.id, m.role, m.company, a.follow_up_on AS followUpOn, count(*) OVER () AS total' +
       candidateApplications + 'AND ' + ACTIVE_FOLLOW_UP + ' ORDER BY a.follow_up_on, a.created_at DESC, a.id LIMIT 8', candidateId),
-    stmt(db, "SELECT count(*) AS total FROM matches WHERE candidate_id = ?1 AND decision = 'pending' AND closed_at IS NULL", candidateId),
+    // "New roles found": the waiting roles the customer's own list shows, by the same rule (listMatches in candidates.mjs).
+    stmt(db, `SELECT count(*) AS total FROM matches WHERE candidate_id = ?1 AND decision = 'pending' AND closed_at IS NULL AND review_cv_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = matches.id AND q.state = 'closed' AND q.note LIKE 'Dropped:%')`, candidateId),
   ]);
   const dailyTotals = new Map(activity.results.map((entry) => [entry.day, entry.total]));
   const days = Array.from({ length: 14 }, (_, index) => {

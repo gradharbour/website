@@ -43,28 +43,35 @@ async function opsAppointments(db, range, pilot, includeFollowUps = false) {
   return { bookings, interviews, followUps };
 }
 
+// Counts per Irish day. rows: { hour, total } with hour as 2026-06-19T23 (UTC), oldest first. Irish time differs from UTC by
+// whole hours, so each hour belongs to one Irish day. days: { day, start, end }, oldest first.
+function opsHoursToDays(rows, days) {
+  const totals = new Map();
+  let index = 0;
+  for (const row of rows) {
+    const start = row.hour + ':00:00.000Z';
+    while (index < days.length && days[index].end <= start) index++;
+    if (index < days.length) totals.set(days[index].day, (totals.get(days[index].day) || 0) + row.total);
+  }
+  return totals;
+}
+
 async function opsReport(db, range, pilot) {
   const days = [];
   for (let day = range.from; day <= range.to; day = crmNextDay(day)) {
     days.push({ day, start: dublinToUtc(day, 0, 0).toISOString(), end: dublinToUtc(crmNextDay(day), 0, 0).toISOString() });
   }
-  const [daily, cohort, snapshot, appointments] = await Promise.all([
-    // One counted subquery per kind, not UNION ALL: Cloudflare D1 allows at most 5 terms in a compound SELECT.
-    all(stmt(db, `WITH days AS (
-      SELECT json_extract(value,'$.day') AS day, json_extract(value,'$.start') AS start,
-        json_extract(value,'$.end') AS end FROM json_each(?1)
-    )
-    SELECT days.day,
-      (SELECT COUNT(*) FROM applications WHERE created_at>=days.start AND created_at<days.end) AS applications,
-      (SELECT COUNT(*) FROM applications WHERE first_interview_at>=days.start AND first_interview_at<days.end) AS interviews,
-      (SELECT COUNT(*) FROM applications WHERE first_offer_at>=days.start AND first_offer_at<days.end) AS offers,
-      (SELECT COUNT(*) FROM candidates WHERE created_at>=days.start AND created_at<days.end) AS accounts,
-      (SELECT COUNT(*) FROM funnel_leads l WHERE l.created_at>=days.start AND l.created_at<days.end AND NOT EXISTS (
-        SELECT 1 FROM public_enquiries e WHERE e.id=l.enquiry_id AND e.spam_status='spam')) AS leads,
-      (SELECT COUNT(*) FROM support_messages WHERE created_at>=days.start AND created_at<days.end) AS support,
-      (SELECT COUNT(*) FROM application_updates WHERE received_at>=days.start AND received_at<days.end) AS employerUpdates
-    FROM days ORDER BY days.day`,
-    JSON.stringify(days))),
+  // One pass over each table for the whole range, by hour; one query per day read every application again for each day
+  // (QA 23 Dec 2026, H8). Leads have an index on the date, so they stay a count per day.
+  const { list } = readTogether(db);
+  const perHour = (table, column) => list(`SELECT substr(${column}, 1, 13) AS hour, COUNT(*) AS total FROM ${table}
+    WHERE ${column} >= ? AND ${column} < ? GROUP BY hour ORDER BY hour`, range.start, range.end);
+  const [applications, interviews, offers, accounts, support, employerUpdates, leads, cohort, snapshot, appointments] = await Promise.all([
+    perHour('applications', 'created_at'), perHour('applications', 'first_interview_at'), perHour('applications', 'first_offer_at'),
+    perHour('candidates', 'created_at'), perHour('support_messages', 'created_at'), perHour('application_updates', 'received_at'),
+    list(`SELECT json_extract(value,'$.day') AS day, (SELECT COUNT(*) FROM funnel_leads l WHERE l.created_at>=json_extract(value,'$.start')
+        AND l.created_at<json_extract(value,'$.end') AND NOT EXISTS (
+        SELECT 1 FROM public_enquiries e WHERE e.id=l.enquiry_id AND e.spam_status='spam')) AS total FROM json_each(?)`, JSON.stringify(days)),
     stmt(db, `SELECT COUNT(*) AS applications,
       COUNT(CASE WHEN first_interview_at IS NOT NULL OR first_offer_at IS NOT NULL THEN 1 END) AS interviews
       FROM applications WHERE created_at>=?1 AND created_at<?2`, range.start, range.end).first(),
@@ -79,6 +86,9 @@ async function opsReport(db, range, pilot) {
     todayInDublin(), dublinToUtc(crmNextDay(todayInDublin(), -29), 0, 0).toISOString()).first(),
     opsAppointments(db, range, pilot),
   ]);
+  const counts = Object.entries({ applications, interviews, offers, accounts, support, employerUpdates }).map(([kind, rows]) => [kind, opsHoursToDays(rows, days)]);
+  counts.push(['leads', new Map(leads.map((row) => [row.day, row.total]))]);
+  const daily = days.map(({ day }) => ({ day, ...Object.fromEntries(counts.map(([kind, totals]) => [kind, totals.get(day) || 0])) }));
   return json({ from: range.from, to: range.to, daily, cohort, snapshot,
     bookingCount: appointments.bookings.length, scheduledInterviews: appointments.interviews.length });
 }
