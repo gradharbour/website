@@ -2,6 +2,7 @@
 // selectors) and the page's own api() calls sent to the worker under test. It shows what a click does (which requests go
 // out, what the screen then holds), not how anything looks. No packages, like the rest of the checks.
 //   const page = await openPage({ views: { contacts: 'contacts-root' }, modules: ['staff-contacts.js'], fetch: (path, init) => Response });
+//   const page = await openPage({ html: ['messages'], modules: ['staff-support.js'], fetch });   the view as dist/staff.html has it
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -43,11 +44,12 @@ export class Element extends EventTarget {
   setAttribute(name, value) {
     this.attributes.set(name, String(value));
     if (name === 'value') this.own = String(value);
-    for (const watch of observers) if (watch.target === this && (!watch.options.attributeFilter || watch.options.attributeFilter.includes(name))) queueMicrotask(watch.run);
+    this.changed(name);
   }
+  changed(name) { for (const watch of observers) if (watch.target === this && (!watch.options.attributeFilter || watch.options.attributeFilter.includes(name))) queueMicrotask(watch.run); }
   getAttribute(name) { return this.attributes.has(name) ? this.attributes.get(name) : null; }
   hasAttribute(name) { return this.attributes.has(name); }
-  removeAttribute(name) { this.attributes.delete(name); }
+  removeAttribute(name) { if (this.attributes.delete(name)) this.changed(name); }
   toggleAttribute(name, on = !this.hasAttribute(name)) { on ? this.setAttribute(name, '') : this.removeAttribute(name); return on; }
   get className() { return this.getAttribute('class') || ''; }
   set className(value) { this.setAttribute('class', value); }
@@ -97,6 +99,12 @@ export class Element extends EventTarget {
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   closest(selector) { for (let node = this; node; node = node.parentNode) if (node.matches(selector)) return node; return null; }
   get options() { return this.querySelectorAll('option'); }
+  // A form's fields, by place and by name. A check may put its own in their place.
+  get elements() {
+    const fields = this.querySelectorAll('input,select,textarea,button');
+    return this.ownElements || Object.assign(fields, Object.fromEntries(fields.filter((item) => item.name).map((item) => [item.name, item])));
+  }
+  set elements(fields) { this.ownElements = fields; }
   get value() {
     if (this.tagName === 'SELECT') {
       const chosen = this.options.find((option) => option.value === this.own) || this.options.find((option) => option.hasAttribute('selected')) || this.options[0];
@@ -122,9 +130,30 @@ for (const name of ['hidden', 'disabled', 'open', 'required']) {
   Object.defineProperty(Element.prototype, name, { get() { return this.hasAttribute(name); }, set(on) { this.toggleAttribute(name, Boolean(on)); } });
 }
 
+// The first element of this markup as elements, attributes and text (a view of dist/staff.html: plain, well-formed, no scripts).
+const VOID = new Set(['input', 'br', 'img', 'hr']);
+const plain = (text) => text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+function markup(html, page) {
+  const open = [];
+  for (const [, close, tag, attributes, text] of html.matchAll(/<(\/?)([a-z][a-z0-9]*)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*(?:\/?)>|([^<]+)/gi)) {
+    if (text !== undefined) { if (text.trim()) open.at(-1).append(plain(text)); continue; }
+    if (close) {
+      const done = open.pop();
+      if (done.tagName !== tag.toUpperCase()) throw new Error('The markup closes ' + tag + ' inside ' + done.tagName.toLowerCase());
+      if (!open.length) return done;
+      continue;
+    }
+    const element = page.createElement(tag);
+    for (const [, name, value] of attributes.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) element.setAttribute(name, plain(value ?? ''));
+    open.at(-1)?.append(element);
+    if (!VOID.has(tag.toLowerCase())) open.push(element);
+  }
+  throw new Error('The markup does not close');
+}
+
 // views: { 'view id': 'the id of the element the module draws in' } (or several ids, or [id, tag] pairs). Nothing is on screen until show(view).
 // extra: more of the browser for a module that needs it, such as a window that carries events ({ window, history, matchMedia }).
-export async function openPage({ views = {}, modules, fetch, extra = {}, session = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks'] } }) {
+export async function openPage({ views = {}, html = [], modules, fetch, extra = {}, session = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks'] } }) {
   observers = [];
   const page = new EventTarget();
   page.createElement = (tag) => new Element(tag, page);
@@ -147,13 +176,19 @@ export async function openPage({ views = {}, modules, fetch, extra = {}, session
     }
     page.body.append(box);
   }
+  if (html.length) {
+    const source = await readFile(new URL('staff.html', dist), 'utf8');
+    for (const id of html) page.body.append(markup(source.slice(source.indexOf('<div class="s-view" id="' + id + '"')), page));
+  }
   const requests = [];
   const store = new Map();
-  const globals = { document: page, Element, HTMLElement: Element, location: { hash: '' }, scrollTo() {}, addEventListener() {}, innerWidth: 1200,
+  const globals = { document: page, Element, HTMLElement: Element, location: { hash: '', origin: 'https://gradharbour.example' }, scrollTo() {},
+    history: { replaceState(state, title, address) { if (address.startsWith('#')) location.hash = address; } }, addEventListener() {}, innerWidth: 1200,
     localStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)) },
-    MutationObserver: class { constructor(run) { this.run = run; } observe(target, options) { observers.push({ target, options, run: this.run }); } },
+    MutationObserver: class { constructor(run) { this.run = run; } observe(target, options) { observers.push({ target, options, run: this.run }); }
+      disconnect() { observers = observers.filter((watch) => watch.run !== this.run); } },
     fetch: (path, init = {}) => { requests.push((init.method || 'GET') + ' ' + path); return fetch(path, init); } };
-  globals.window = { addEventListener() {}, scrollTo() {}, confirm: () => true };
+  globals.window = Object.assign(new EventTarget(), { scrollTo() {}, confirm: () => true });
   Object.assign(globals, extra);
   for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   // The page's modules import each other by site address ("/staff-crm-kit.js"): copy them to one folder, by file name.
@@ -168,7 +203,7 @@ export async function openPage({ views = {}, modules, fetch, extra = {}, session
   }
   const load = (name) => import(pathToFileURL(join(folder, name.replace(/\.js$/, '.mjs'))).href);
   const loaded = Object.fromEntries(await Promise.all(modules.map(async (name) => [camel(name.replace(/\.js$/, '')), await load(name)])));
-  const kit = await load('staff-crm-kit.js');
+  const kit = wanted.includes('staff-crm-kit.js') ? await load('staff-crm-kit.js') : null; // null: a page of the customer
   await rm(folder, { recursive: true, force: true });
   return {
     document: page, requests, modules: loaded, kit,
