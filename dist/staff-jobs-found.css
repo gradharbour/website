@@ -28,5 +28,6 @@ body.staff-page .jf-count[hidden] { display: none; }
   body.staff-page .jf-list > .jf-job { grid-template-columns: minmax(0, 1fr); }
   body.staff-page .jf-job > .button { width: 100%; }
   body.staff-page #jf-ask > :is(label:first-child, .button) { grid-column: 1 / -1; }
+  body.staff-page .jf-part .crm-toolbar input { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { body.staff-page .jf-job summary::after { transition: none; } }
