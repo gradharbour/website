@@ -84,7 +84,8 @@ const customerId = sql.prepare('SELECT id FROM candidates WHERE email = ?').get(
 const older = { employmentPreferences: 'Hybrid, full time', roleFamily: 'Data and analytics', keywords: 'SQL' };
 sql.prepare(`INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at)
   VALUES (?, '', '', '', '', '', ?, '2026-09-01T09:00:00.000Z')`).run(customerId, older.employmentPreferences);
-sql.prepare('INSERT INTO candidate_search_preferences (candidate_id, role_family, keywords) VALUES (?, ?, ?)').run(customerId, older.roleFamily, older.keywords);
+sql.prepare('INSERT INTO candidate_search_preferences (candidate_id, role_family, keywords) VALUES (?, ?, ?)')
+  .run(customerId, older.roleFamily, older.keywords);
 const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 >>\nstartxref\n29\n%%EOF\n');
 const { cv } = await call('/api/cv', { method: 'POST', body: pdf, type: 'application/pdf', headers: customer }, 201);
 // The customer's whole form, in two parts: the team's form has the first part too, and leaves the second one as the customer saved it.

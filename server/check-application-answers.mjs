@@ -74,7 +74,8 @@ const answers = { phone: '+353 85 000 0000', city: 'Dublin', visaType: 'stamp-1g
 const revision = (id) => sql.prepare('SELECT revision FROM application_permissions WHERE candidate_id = ?').get(id)?.revision ?? 0;
 const stored = (id) => JSON.parse(sql.prepare('SELECT profile_json FROM application_permissions WHERE candidate_id = ?').get(id).profile_json);
 // The customer saves the whole form, with these answers changed. mine: the answers and the checklist the customer sees.
-const save = (id, extra = {}, status = 200) => call(DETAILS, { method: 'PUT', headers: person(id), data: { values: { ...base, ...answers, ...extra } } }, status);
+const save = (id, extra = {}, status = 200) => call(DETAILS, { method: 'PUT', headers: person(id),
+  data: { values: { ...base, ...answers, ...extra } } }, status);
 const mine = (id) => call(DETAILS, { headers: person(id) });
 const item = (list, key) => list.items.find((entry) => entry.key === key);
 
@@ -117,7 +118,8 @@ for (const key of FIELDS) assert.deepEqual(draft[key], profile[key], key + ' is 
 
 // ---------- 3. The details checklist ----------
 let list = await mine('c-riya');
-assert.deepEqual([...new Set(list.items.map((entry) => entry.group))], ['Contact', 'Right to work', 'Job wanted', 'Experience and education', 'More answers', 'CV', 'Job email']);
+assert.deepEqual([...new Set(list.items.map((entry) => entry.group))],
+  ['Contact', 'Right to work', 'Job wanted', 'Experience and education', 'More answers', 'CV', 'Job email']);
 for (const entry of list.items) assert.deepEqual(Object.keys(entry).filter((k) => ['key', 'label', 'group', 'status', 'why'].includes(k)).sort(), ['group', 'key', 'label', 'status', 'why']);
 assert.equal(item(list, 'phone').status, 'done');
 assert.equal(item(list, 'visa-type').status, 'done');
