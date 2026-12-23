@@ -41,6 +41,7 @@ body.staff-page .customer-content .harbour-lane > h3 { display: flex; justify-co
    Growth, Engine and Today fold what is rarely read into the same rows. */
 body.staff-page .set-list { margin-top: 6px; border-top: 1px solid var(--line); }
 body.staff-page .set-list > #settings-root { display: block; }
+body.staff-page .gh-table-scroll + .set-list { margin-top: 0; border-top: 0; } /* the last line of the table is its first line */
 body.staff-page .set-row { border-bottom: 1px solid var(--line); }
 body.staff-page .set-row > summary { display: flex; align-items: center; gap: 4px 16px; min-height: 52px; padding: 8px 6px; border-radius: 10px; cursor: pointer; list-style: none; }
 body.staff-page .set-row > summary::-webkit-details-marker { display: none; }
@@ -85,6 +86,8 @@ body.staff-page :is(#service-operations-issues, #service-integration-controls, #
 body.staff-page :is(#service-operations-issues, #service-integration-controls, #service-capabilities, #service-interviews, #funnel-calls, #funnel-followups) > li { font-size: 14.5px; }
 body.staff-page :is(#service-operations-issues, #service-integration-controls) > li > span:first-child { flex: 1 1 280px; min-width: 0; }
 @media (min-width: 700px) { body.staff-page #funnel-calls > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; } }
+/* A row that opens something is round while the pointer is on it. At rest its line is straight: the round corners bent it at both ends. */
+body.staff-page :is(.d-health, .d-rows) > .d-hit:not(:hover, :focus-visible) { border-radius: 0; }
 /* A wide screen puts two panels beside each other. The leads board takes the whole width, so the channels stand beside the calls above it. */
 body.staff-page #growth.is-active { grid-auto-flow: row dense; }
 body.staff-page .portal-panel table { background: none; } /* no box of its own: the panel is the box */
@@ -101,6 +104,9 @@ body.staff-page .s-access-form { display: flex; flex-wrap: wrap; align-items: en
 body.staff-page .s-access-form > label { flex: 0 1 auto; }
 body.staff-page .s-access-form > label:first-child { flex: 1 1 300px; }
 body.staff-page .s-agent-key input { min-height: 40px; padding: 0 12px; }
+/* Search and Who above the log look like the filters of every other list. */
+body.staff-page .s-activity-form > label { gap: 4px; color: var(--d-ink-2); font-size: 13px; }
+body.staff-page .s-activity-form :is(input, select) { color: var(--ink); font-size: 14px; font-weight: 500; }
 body.staff-page #staff-activity { max-height: none; margin-top: 8px; overflow: visible; border-block: 0; }
 body.staff-page .s-log p > span { white-space: nowrap; }
 body.staff-page #more-activity { justify-self: start; }
@@ -181,8 +187,8 @@ body.staff-page .portal-panel > .gh-more { justify-self: start; }
 /* Search and conversation tools keep their layout when content or filters change. */
 .aq-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-block: 12px; }
 .aq-toolbar .harbour-board-toggle { margin: 0; }
-.aq-toolbar > label { display: flex; flex: 1 1 230px; flex-wrap: wrap; align-items: center; gap: 8px; }
-.aq-toolbar input { flex: 1 1 230px; min-width: 0; min-height: 38px; padding: 6px 12px; }
+.aq-toolbar > label { display: flex; flex: 1 1 230px; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
+.aq-toolbar input { flex: 1 1 230px; min-width: 0; min-height: 38px; padding: 6px 12px; color: var(--ink); font-size: 14px; font-weight: 500; }
 /* Apply queue (QA 23 Dec 2026): the states stand in one sideways row; the message line stays in sight while the list scrolls. */
 body.staff-page .aq-chips { position: relative; flex-wrap: nowrap; width: max-content; max-width: 100%; margin: 0 0 12px; overflow-x: auto; scrollbar-width: none; }
 body.staff-page .aq-chips button { flex: none; padding-inline: 13px; font-size: 14px; white-space: nowrap; }
