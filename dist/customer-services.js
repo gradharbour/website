@@ -177,7 +177,10 @@ function renderSlots() {
 }
 
 async function loadSlots() {
-  days = (await api('/api/sessions/slots')).days;
+  const offer = await api('/api/sessions/slots');
+  days = offer.days;
+  // The length and the hours come from the owner's booking settings, as on the Book a call page (QA 23 Dec 2026, G5).
+  if (offer.durationMin && offer.hours) byId('session-facts').textContent = offer.durationMin + ' min · ' + offer.hours;
   const first = days.find((day) => day.slots.length);
   if (first && !days.some((day) => day.date === chosenDay && day.slots.length)) chosenDay = first.date;
   renderSlots();
@@ -248,3 +251,5 @@ byId('session-form')?.addEventListener('submit', async (event) => {
 function check() { if (section && !section.hidden && !loaded) load(); }
 window.addEventListener('hashchange', () => setTimeout(check));
 setTimeout(check, 500);
+// "Refresh dashboard" (the top bar's refresh buttons click it too) loads this view again, now or when it opens next.
+byId('refresh-dashboard')?.addEventListener('click', () => { loaded = false; check(); });

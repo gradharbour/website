@@ -317,6 +317,17 @@ async function refreshMatches() {
   if (document.activeElement?.id === 'matches-title') focusShortlistRole();
 }
 
+// Applications use the roles in the confirmed form "Applications on your behalf", not the ones in About you. When the two
+// differ, the page says so after a save (QA 23 Dec 2026, I12). Without an answer the save message stays as it is.
+async function confirmedRolesNote(targetRoles) {
+  const { permission } = await api('/api/application-service').catch(() => ({}));
+  if (!permission || permission.mode === 'withdrawn') return '';
+  const plain = (roles) => (roles || '').toLowerCase().split(',').map((role) => role.trim()).filter(Boolean).join();
+  const confirmed = plain(permission.profile?.roles);
+  return confirmed && confirmed !== plain(targetRoles)
+    ? ' Applications still use the roles you confirmed in Applications on your behalf. Update them there too.' : '';
+}
+
 profileForm.addEventListener('input', () => { profileEdits += 1; });
 profileForm.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -327,8 +338,11 @@ profileForm.addEventListener('submit', (event) => {
     profileRequest++;
     savedProfileEdits = edit;
     displayProfile(result.profile, { loadFields: profileEdits === edit });
-    tell(byId('profile-feedback'), profileEdits === edit ? 'Profile saved.' : 'Profile saved. Your latest changes are still unsaved.');
+    const savedText = profileEdits === edit ? 'Profile saved.' : 'Profile saved. Your latest changes are still unsaved.';
+    tell(byId('profile-feedback'), savedText);
     changed();
+    const note = await confirmedRolesNote(data.targetRoles);
+    if (note) tell(byId('profile-feedback'), savedText + note);
   });
 });
 
