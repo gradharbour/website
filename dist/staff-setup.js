@@ -16,6 +16,7 @@ const fold = byId('setup-service');
 const form = byId('setup-form');
 const feedback = byId('setup-feedback');
 let current = null; // { id, view }
+let shownLinkedin = ''; // the LinkedIn link the form was filled with
 
 function path(suffix = '/application-service') {
   return '/api/staff/candidates/' + encodeURIComponent(current.id) + suffix;
@@ -29,6 +30,8 @@ function values() {
   const data = {};
   for (const name of FIELDS) data[name] = form.elements[name].value.trim();
   data.availabilityReplies = form.elements.availabilityReplies.checked;
+  // A link saved elsewhere while this form is open is newer than the one shown here: the server keeps it unless this one was changed.
+  data.linkedinWas = shownLinkedin;
   if (data.dailyLimit !== '') data.dailyLimit = Number(data.dailyLimit);
   return data;
 }
@@ -39,6 +42,7 @@ function fill(profile = {}) {
     const value = profile[name];
     element.value = value == null ? (name === 'dailyLimit' ? '5' : name === 'mail' ? 'each' : '') : String(value);
   }
+  shownLinkedin = form.elements.linkedin.value.trim();
   form.elements.availabilityReplies.checked = profile.availabilityReplies === true;
   for (const name of ['confirmed', 'tailor', 'apply']) form.elements[name].checked = false;
 }

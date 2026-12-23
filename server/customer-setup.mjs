@@ -92,12 +92,17 @@ async function setupView(env, id) {
   });
 }
 
-// The LinkedIn link typed into the form is the customer's link as well (customer-links.mjs), the last change wins (QA 23 Dec
-// 2026, B13). Only when it differs from the form's saved value: a form saved again must not put back an older link.
-// by: who saved it, as saveLinkedin keeps it (a staff email, or 'customer'). stored: the form's rows before this save.
-async function linkedinFromForm(db, user, id, by, data, profile, ...stored) {
+// The customer's LinkedIn link before a save of the form: the newest form row's or, when the form has none, the link saved on
+// its own (customer-links.mjs). stored: the form's rows before the save.
+async function linkedinBefore(db, id, ...stored) {
   const row = stored.filter(Boolean).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0];
-  const before = jsonOr(row?.profile_json, {})?.linkedin || '';
+  return jsonOr(row?.profile_json, {})?.linkedin || (await linkedinFor(db, id)).url || '';
+}
+
+// The LinkedIn link typed into the form is the customer's link as well (customer-links.mjs), the last change wins (QA 23 Dec
+// 2026, B13). Only when it differs from the link before the save (linkedinBefore): a form saved again is not a change.
+// by: who saved it, as saveLinkedin keeps it (a staff email, or 'customer').
+async function linkedinFromForm(db, user, id, by, data, profile, before) {
   if (data.linkedin === undefined || profile.linkedin === before) return;
   if (!profile.linkedin || linkedinOrNull(profile.linkedin)) await saveLinkedin(db, user, id, profile.linkedin, by);
 }
@@ -118,6 +123,10 @@ async function setupSave(request, env, user, id) {
 
   const savedDraft = await stmt(db, 'SELECT profile_json, updated_at FROM onboarding_drafts WHERE candidate_id = ?', id).first();
   const savedPermission = await stmt(db, 'SELECT profile_json, updated_at FROM application_permissions WHERE candidate_id = ?', id).first();
+  // linkedinWas: the link the form was filled with. The same link sent back was not changed by the person, so the link saved
+  // now stays: somebody may have saved a newer one while the form was open, and that does not change the form's date.
+  const savedLinkedin = data.linkedin === undefined ? '' : await linkedinBefore(db, id, savedDraft, savedPermission);
+  if (data.linkedin !== undefined && data.linkedin === data.linkedinWas) data.linkedin = savedLinkedin;
   if (data.mode === 'draft') {
     const profile = serviceProfile(serviceKeepAnswers(data, savedDraft, savedPermission), true);
     const [saved] = await batch(db, [
@@ -128,7 +137,7 @@ async function setupSave(request, env, user, id) {
       setupActivity(db, user, 'form saved', id, at),
     ]);
     if (!saved.results.length) fail(409, 'The customer or a teammate changed this form. Reload it and try again.');
-    await linkedinFromForm(db, user, id, user.email, data, profile, savedDraft, savedPermission);
+    await linkedinFromForm(db, user, id, user.email, data, profile, savedLinkedin);
     return json({ updatedAt: at });
   }
 
@@ -165,7 +174,7 @@ async function setupSave(request, env, user, id) {
     // The permission answer given here shows in My services and on the customer's card too, as when the customer confirms
     // the form (application-service.mjs; QA 23 Dec 2026, B9).
     await batch(db, [stmt(db, 'DELETE FROM onboarding_drafts WHERE candidate_id = ? AND updated_at <= ?', id, at), profileToPermissionWrite(db, id, profile)].filter(Boolean));
-    await linkedinFromForm(db, user, id, user.email, data, profile, savedDraft, savedPermission);
+    await linkedinFromForm(db, user, id, user.email, data, profile, savedLinkedin);
   }
   await accessSendNow(env, new URL(request.url).origin, notice);
   return json({ mode: data.mode, revision: updated.results[0].revision });

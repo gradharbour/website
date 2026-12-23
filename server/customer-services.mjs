@@ -199,7 +199,8 @@ const CUSTOMER_NAME = "COALESCE(NULLIF(p.name, ''), NULLIF(json_extract(ap.profi
 const CUSTOMER_NAME_JOINS = `LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
     LEFT JOIN application_permissions ap ON ap.candidate_id = c.id LEFT JOIN onboarding_drafts d ON d.candidate_id = c.id`;
 
-// The day an application was sent, in every count of applications: not the day somebody typed it in (QA 23 Dec 2026, A7).
+// The day an application was sent, for "Applications sent" on Today, the weekly goal and the customer's own numbers: not the
+// day somebody typed it in (QA 23 Dec 2026, A7). Founder reporting counts "Applications recorded", by the day of the record.
 const SENT_DAY = 'COALESCE(a.submitted_on, substr(a.created_at, 1, 10))';
 
 // Progress timeline per shortlisted job, using the existing matches, decisions, delegated work, status events and tracked replies.
@@ -440,7 +441,7 @@ async function founderProgress(db, team = new Set()) {
     // Due today or overdue, oldest first: the same rule as the "due" filter on Today.
     list(`SELECT c.email, m.role, m.company FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
       WHERE a.follow_up_on <= ? AND a.status IN ('submitted', 'interview') ORDER BY a.follow_up_on, a.id LIMIT 50`, today),
-    list("SELECT c.email, x.service FROM service_deliverables x JOIN candidates c ON c.id = x.candidate_id WHERE x.status = 'in_progress' LIMIT 50"),
+    list("SELECT c.email, x.service FROM service_deliverables x JOIN candidates c ON c.id = x.candidate_id WHERE x.status = 'in_progress' ORDER BY x.updated_at, c.email, x.service LIMIT 50"),
     // Without spam, as the leads board and the New leads tile count them.
     one(`SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.status = 'new'
       AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')`),
@@ -482,7 +483,8 @@ async function founderProgress(db, team = new Set()) {
     const behind = [];
     if (row.weeklyGoal && row.appliedThisWeek < row.weeklyGoal) behind.push('Below weekly goal (' + row.appliedThisWeek + ' of ' + row.weeklyGoal + ')');
     if (row.pendingReview) behind.push(row.pendingReview + ' job' + (row.pendingReview === 1 ? '' : 's') + ' waiting for our team to decide');
-    if (daysLeft !== null && daysLeft <= 60) behind.push('Permission ends in ' + daysLeft + ' days (self-declared)');
+    if (daysLeft !== null && daysLeft <= 60) behind.push((daysLeft < 0 ? 'Permission end date has passed' : daysLeft === 0 ? 'Permission ends today'
+      : 'Permission ends in ' + daysLeft + ' day' + (daysLeft === 1 ? '' : 's')) + ' (self-declared)');
     const isTeam = team.has(row.email);
     return { ...row, daysLeft, behind, team: isTeam, onPlan: !isTeam && row.services.length > 0, autopilotState: autopilot.get(row.id) };
   });
