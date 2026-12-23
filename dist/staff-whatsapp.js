@@ -6,15 +6,17 @@
 //    entries of the knowledge library and are edited in Workflow > Knowledge library, so one change updates every place.
 // Built with DOM calls only (no HTML strings), so message text always shows as text. The server checks every request.
 import { api, byId, refocus } from '/portal-shared.js';
-import { whenStaffReady, el, chip, fill, say, when } from '/staff-crm-kit.js';
-import { chatRow, customerLine, forget, isOld, longText, onScreen, onTabOpen, shared } from '/staff-desk.js';
+import { whenStaffReady, el, chip, dublinDay, fill, say, when } from '/staff-crm-kit.js';
+import { chatRow, customerLine, dayAndTime, forget, isOld, longText, onScreen, onTabOpen, shared, timeOf } from '/staff-desk.js';
 
 const STATES = { waiting: ['Needs a person', 'warn'], human: ['With the team', 'info'], bot: ['Assistant', 'good'], closed: ['Closed', 'muted'] };
 const SENT = { 'not-sent': ['Not sent', 'warn'], failed: ['Failed', 'bad'], sent: ['Sent', 'muted'], delivered: ['Delivered', 'muted'], read: ['Read', 'good'], received: null };
 const wa = { data: null, filter: 'open', askedAt: 0, open: null, request: 0 };
 
 const stateChip = (state) => chip(...(STATES[state] || [state, 'muted']));
-const who = (author) => author === 'customer' ? 'Customer' : author === 'bot' ? 'Assistant' : author === 'system' ? 'Automatic' : author;
+const who = (author, me) => ({ customer: 'Customer', bot: 'Assistant', system: 'Automatic', [me]: 'You' })[author] || author;
+// When a message was written: the time is enough for today. The whole date is its title.
+const written = (value) => el('time', { datetime: value, title: when(value), text: dublinDay(new Date(value)) === dublinDay() ? timeOf(value) : dayAndTime(value) });
 // Who has the chat, or why it waits, or else its number: one short text for a row in a list.
 export const aboutChat = (chat, me) => (chat.assignedTo ? 'With ' + (chat.assignedTo === me ? 'you' : chat.assignedTo)
   : (chat.state === 'waiting' && chat.handoffReason) || (chat.phone === chat.display ? '' : chat.phone));
@@ -142,7 +144,7 @@ export function whatsappConversation(pane, id, conversation, settings, reload) {
   const thread = el('ol', { class: 'wa-thread', 'aria-label': 'Messages' }, ...messages.map((message) => {
     const status = SENT[message.status];
     return el('li', { class: 'wa-msg', 'data-dir': message.direction },
-      el('span', { class: 'wa-msg-who', text: who(message.author) + ' · ' + when(message.at) }),
+      el('span', { class: 'wa-msg-who' }, who(message.author, settings.me) + ' · ', written(message.at)),
       el('span', { class: 'wa-msg-text', text: message.body }),
       status ? el('span', { class: 'wa-msg-status' }, chip(status[0], status[1], message.error || ''), message.error ? el('span', { text: ' ' + message.error }) : null) : null);
   }));

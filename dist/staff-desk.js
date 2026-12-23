@@ -44,6 +44,23 @@ export function onTabOpen(element, run) {
 // Refresh. A list notes when it asks (askedAt) and sets that back to 0 when it did not load, so opening the tab tries again.
 export const isOld = (askedAt, seconds = 60) => Date.now() - (askedAt || 0) > seconds * 1000;
 
+// ---------- A double click ----------
+// Many people double-click everything. The second click belongs to what was pressed first, not to what stands under the pointer by then:
+// the row that moved up when the first one was sent, the button that took its place, or the window that just opened over it. Before this,
+// a double click on a card opened its sheet and shut it again (QA 23 Dec 2026). Only for clicks that start in a desk tab or in a sheet.
+const CONTROLS = 'a, button, summary, label, li, tr';
+const DESK = '#messages, #contacts, #hiring-contacts, #tasks, #whatsapp, #leads, .d-sheet';
+let pressed = { control: null, desk: false };
+const controlOf = (event) => event.target.closest?.(CONTROLS) || null;
+const astray = (event) => event.detail > 1 && pressed.desk && controlOf(event) !== pressed.control;
+document.addEventListener('click', (event) => {
+  if (astray(event)) { event.preventDefault(); event.stopPropagation(); return; }
+  const control = controlOf(event);
+  pressed = { control, desk: Boolean(control?.closest(DESK)) };
+}, true);
+// Pressing the mouse button moves the focus: it stays where the first click put it, so Escape closes the sheet.
+document.addEventListener('mousedown', (event) => { if (astray(event)) event.preventDefault(); }, true);
+
 // ---------- Customers ----------
 // The 50 newest accounts, which the Customers tab reads at the start as well.
 let newest = null;

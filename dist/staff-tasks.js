@@ -578,8 +578,13 @@ function projectSheet(project) {
   const data = tasks.data;
   const manage = data?.canManage;
   const feedback = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
+  // All of them: the other filters go, and so does the calendar, which has no place for a task without a date.
   const show = button('Show its tasks', () => {
-    tasks.project.value = project.id;
+    const t = tasks;
+    t.project.value = project.id;
+    t.search.value = t.due.value = t.who.value = '';
+    t.dueCustom.hidden = true;
+    if (t.view === 'calendar') t.view = 'board';
     saveFilters();
     closeSheet();
     loadTasks();

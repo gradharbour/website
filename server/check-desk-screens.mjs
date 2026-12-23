@@ -429,6 +429,7 @@ const chatOf = (id, number, name, state, owner, body, version = 1) => {
 };
 chatOf('wa-33333333-3333-4333-8333-333333333333', '353863333333', 'Grace Test', 'waiting', null, 'Do you help with CVs?');
 chatOf('wa-44444444-4444-4444-8444-444444444444', '353861111111', 'Riya Test', 'human', 'owner@example.com', 'Is Saturday possible?');
+run("UPDATE wa_messages SET created_at = ? WHERE body = 'Do you help with CVs?'", new Date().getFullYear() + '-12-08T10:00:00.000Z');
 // Contacts knows Grace's number, written another way, next to the account of a customer.
 run(`INSERT INTO crm_people (id, email, first_name, phone, candidate_id, source, created_by, updated_by, created_at, updated_at)
   VALUES ('p-mei', 'mei@example.com', 'Mei', '086 333 3333', 'mei', 'account', 'owner@example.com', 'owner@example.com', ?1, ?1)
@@ -463,6 +464,10 @@ await section('A reply that is being typed on WhatsApp stays when the chat is ta
   page.pane.querySelector('form').submit();
   await page.until(() => /The reply is kept here but was not sent\. WhatsApp is not connected yet\./.test(page.pane.textContent), 'what happened to the reply');
   assert.equal(one("SELECT COUNT(*) AS n FROM wa_messages WHERE direction = 'out'").n, 1);
+  // Who wrote it and when: a message of today needs the time only, an older one its day too.
+  const lines = page.pane.querySelectorAll('.wa-msg-who').map((item) => item.textContent);
+  assert.match(lines[0], /^Customer · 8 Dec, \d\d:\d\d$/);
+  assert.match(lines.at(-1), /^You · \d\d:\d\d$/);
   assert.equal(page.pane.querySelector('textarea').value, '');
   run("UPDATE wa_chats SET state = 'waiting', assigned_to = NULL WHERE name = 'Grace Test'");
 });
@@ -681,9 +686,11 @@ await section('A company is added once per press, and is removed only after a se
   await page.until(() => page.document.getElementById('d-sheet-title').textContent === 'Once Limited', 'the company');
   await page.settle();
   assert.equal(one("SELECT COUNT(*) AS total FROM crm_companies WHERE name = 'Once Limited'").total, 1);
-  page.button('Remove company', page.sheet()).click();
+  const remove = page.button('Remove company', page.sheet());
+  remove.click();
+  remove.dispatchEvent(Object.assign(new Event('click', { cancelable: true }), { detail: 2 }));
   await page.settle();
-  assert.equal(one("SELECT COUNT(*) AS total FROM crm_companies WHERE name = 'Once Limited'").total, 1, 'the first press asks');
+  assert.equal(one("SELECT COUNT(*) AS total FROM crm_companies WHERE name = 'Once Limited'").total, 1, 'the first press asks, and the second half of a double click is no answer');
   page.button('Remove Once Limited for good?', page.sheet()).click();
   await page.until(() => !one("SELECT 1 FROM crm_companies WHERE name = 'Once Limited'"), 'the company to go');
   await page.until(() => /Once Limited was removed\./.test(page.box.textContent), 'the message');
@@ -834,6 +841,21 @@ await section('The filters of Tasks fold behind one button that counts them.', a
   assert.equal(toggle.getAttribute('aria-expanded'), 'true');
 });
 
+await section('"Show its tasks" shows all tasks of the project, whatever the filters and the view were.', async () => {
+  run("INSERT INTO staff_projects (id, name, status, created_by, created_at, updated_at) VALUES ('intake', 'January intake', 'active', 'owner@example.com', ?1, ?1)", ago(9));
+  task('Without a date');
+  run("UPDATE staff_tasks SET project_id = 'intake', assignee_email = 'mate@example.com' WHERE id = 'Without a date'");
+  const page = await deskPage(OWNER, { 'gh-crm-tasks': { view: 'calendar', who: 'me', due: 'custom', from: inDublin(-30), to: inDublin(-20) } });
+  page.show('tasks');
+  (await page.until(() => page.document.querySelector('#task-projects .crm-project'), 'the project')).click();
+  page.button('Show its tasks').click();
+  await page.until(() => page.document.querySelectorAll('#task-board .crm-card').length, 'the board');
+  assert.deepEqual(page.document.querySelectorAll('#task-board h4').map((item) => item.textContent), ['Without a date']);
+  assert.equal(page.document.getElementById('task-board').hidden, false, 'a task without a date is in no calendar');
+  assert.equal(page.document.getElementById('task-filters').querySelector('.crm-filters').textContent, 'Filters1');
+  assert.equal(page.document.querySelector('.d-sheet').hidden, true);
+});
+
 await section('When the sheet of a task closes, the focus is on its card, also when the board was drawn again meanwhile.', async () => {
   const page = await openTasks();
   const before = page.card('Later one');
@@ -844,6 +866,40 @@ await section('When the sheet of a task closes, the focus is on its card, also w
   await page.until(() => page.card('Later one') !== before, 'the new board');
   page.button('Close').click();
   assert.ok(page.document.activeElement === page.card('Later one'), 'the focus is on the new card');
+});
+
+// ---------- A double click ----------
+// Goes through the page first, like every click, with the element that stands under the pointer by then. True when it reaches that element.
+const reaches = (page, element, detail, type = 'click') => {
+  const event = Object.assign(new Event(type, { cancelable: true }), { detail });
+  Object.defineProperty(event, 'target', { value: element });
+  page.document.dispatchEvent(event);
+  return !event.defaultPrevented;
+};
+await section('The second half of a double click stays with what was pressed, and does not reach what took its place.', async () => {
+  const page = await openTasks();
+  const [first, next] = page.document.querySelectorAll('#task-board .crm-card');
+  assert.equal(reaches(page, first, 1), true);
+  assert.equal(reaches(page, next, 2), false, 'another card that moved under the pointer');
+  assert.equal(reaches(page, first, 2), true, 'the same card');
+  assert.equal(reaches(page, next, 1), true, 'a new click');
+  // The shade behind the sheet that the first click opened: the sheet stays.
+  first.click();
+  const shade = page.document.querySelector('.d-sheet-scrim');
+  assert.equal(reaches(page, first, 1), true);
+  assert.equal(reaches(page, shade, 2, 'mousedown'), false, 'the focus stays in the sheet, so Escape closes it');
+  assert.equal(reaches(page, shade, 2), false);
+  assert.equal(reaches(page, shade, 1), true, 'one click beside the sheet closes it');
+  // A window that a button of these tabs opens can cover it, whatever that window is made of.
+  const cover = page.kit.el('div', {});
+  page.document.body.append(cover);
+  assert.equal(reaches(page, first, 1), true);
+  assert.equal(reaches(page, cover, 2), false);
+  // Other tabs have buttons that are made again while someone presses them quickly, such as Next: those are left alone.
+  const [one, again] = ['Next', 'Next'].map((text) => page.kit.el('button', { type: 'button', text }));
+  page.document.body.append(one, again);
+  assert.equal(reaches(page, one, 1), true);
+  assert.equal(reaches(page, again, 2), true);
 });
 
 // ---------- The calendar of Tasks ----------

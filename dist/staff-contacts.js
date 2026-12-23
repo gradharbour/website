@@ -84,7 +84,8 @@ async function once(control, note, work) {
 // Something that cannot be taken back: the first press asks, the second does it. warn: more to know before the second.
 function sureButton(text, question, note, work, { danger = false, warn = '' } = {}) {
   const calm = () => { control.dataset.sure = ''; control.textContent = text; };
-  const control = button(text, async () => {
+  const control = button(text, async (event) => {
+    if (event.detail > 1) return; // the second half of a double click is no answer to the question
     if (control.dataset.sure) { await once(control, note, work); return calm(); }
     control.dataset.sure = '1';
     control.textContent = question;

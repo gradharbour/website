@@ -725,8 +725,9 @@ body.staff-page .ct-fold > summary > h3 { margin-right: auto; color: var(--ink);
 body.staff-page .ct-fold > summary > .gh-small { color: var(--d-ink-2); font-weight: 500; }
 body.staff-page .ct-fold > .crm-meta { margin-top: 0; }
 body.staff-page .ct-fold > .ct-mini { margin-bottom: 10px; }
-body.staff-page .button.ct-danger { border-color: var(--d-bad); color: var(--d-bad); }
-body.staff-page .button.ct-danger:hover { background: var(--d-bad-soft); }
+/* As specific as the button colours of glass.css: before, a button that erases was as blue as the others (QA 23 Dec 2026). */
+html body.staff-page.dash .button.secondary.ct-danger { color: var(--d-bad); }
+html body.staff-page.dash .button.secondary.ct-danger:hover { background: var(--d-bad-soft); }
 body.staff-page .ct-review { padding: 10px 12px; border-radius: 12px; background: var(--d-warn-soft); }
 body.staff-page .ct-review > p { margin: 0 0 8px; }
 body.staff-page .ct-mini { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
