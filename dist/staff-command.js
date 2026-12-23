@@ -392,6 +392,11 @@ function kpi(label, value, base, cls = '', opts = {}) {
   return tile;
 }
 
+// The sheets of Today: a list of people, a booking. What one of them holds, while it is the sheet on screen.
+let ownSheet = null;
+const showSheet = (options) => { ownSheet = openSheet(options); };
+const closeOwnSheet = () => { if (ownSheet?.isConnected) closeSheet(); };
+
 // ---------- Lists of lines ----------
 // One line: a chip or a time, what it is, what can be done at once, and links. Pressing the line opens the place where the
 // work is done. links: [text, what it runs or its address, how many] about one thing (about); a narrow list has them in a
@@ -524,10 +529,11 @@ const tiles = (t) => [
 // The customers behind the number on the tile: those with a new role in the last 30 days (QA 23 Dec 2026, A14).
 async function customersSheet(opener) {
   if (!data.progress) await ask(PROGRESS);
+  if (openView() !== 'today') return; // somebody went on to another tab before the answer was here
   const rows = (data.progress?.customers || []).filter((row) => row.active).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   const all = data.overview.totals.activeCustomers;
   // With over 200 accounts the server leaves some out: then the list says how many of them it holds.
-  openSheet({ opener, kicker: (rows.length < all ? rows.length + ' of ' : '') + plural(all, 'customer') + ' with a new role in the last 30 days', title: 'Active customers', body: rows.length ? lines(rows.map((row) => line({
+  showSheet({ opener, kicker: (rows.length < all ? rows.length + ' of ' : '') + plural(all, 'customer') + ' with a new role in the last 30 days', title: 'Active customers', body: rows.length ? lines(rows.map((row) => line({
     text: nameOf(row), about: nameOf(row), sub: (row.weeklyGoal ? row.appliedThisWeek + ' of ' + row.weeklyGoal : row.appliedThisWeek) + ' sent this week',
     run: () => { closeSheet(); openCustomer({ id: row.id, email: row.email }); }, links: customerLinks(row, closeSheet),
     actions: !row.onPlan ? null : row.behind.length ? chip('behind', { behind: ['Behind', 'warn'] }) : chip('fine', { fine: ['On plan', 'good'] }) })))
@@ -644,7 +650,7 @@ function toDo() {
   return items;
 }
 function peopleSheet(title, people, sub, opener) {
-  openSheet({ opener, kicker: plural(people.length, 'person', 'people'), title, body: lines(people.map((person) => line({ text: nameOf(person), sub: sub + ' ' + shortDay(person.since), run: () => { closeSheet(); openPerson(person.email); } }))) });
+  showSheet({ opener, kicker: plural(people.length, 'person', 'people'), title, body: lines(people.map((person) => line({ text: nameOf(person), sub: sub + ' ' + shortDay(person.since), run: () => { closeSheet(); openPerson(person.email); } }))) });
 }
 function firstCard() {
   const items = toDo();
@@ -682,7 +688,7 @@ function bookingSheet(item) {
     item.kind === 'session' ? null : ['Fit check', item.leadScore == null ? 'None on file' : 'Score ' + item.leadScore + ' of 100' + (item.leadRole ? ' · ' + item.leadRole : '')],
     ['Note', item.note], ['Booked', item.createdAt ? dayAndTime(item.createdAt) : '']].filter((fact) => fact && fact[1]);
   const go = (text, run) => el('button', { class: 'button secondary compact', type: 'button', text, onclick: () => { closeSheet(); run(); } });
-  openSheet({ kicker: callName(item), title: nameOf(item) || 'Booking', body: [
+  showSheet({ kicker: callName(item), title: nameOf(item) || 'Booking', body: [
     el('ul', { class: 'd-health s-booking' }, facts.map(([label, value]) => el('li', {}, el('span', { text: label }), el('b', { text: value })))),
     item.email ? el('div', { class: 'd-actions' }, el('a', { class: 'button secondary compact', href: 'mailto:' + item.email, text: 'Email' }), go('Person and history', () => openPerson(item.email)),
       customer ? go('Open the customer', () => openCustomer({ id: customer.id, email: customer.email })) : null) : null,
@@ -715,8 +721,12 @@ function setFilters(next, go = false) {
   pipeline?.fresh();
   if (openView() === 'pipeline') show('pipeline');
 }
-// Back and Forward: the filters are the ones in the address.
+// Back and Forward: the filters are the ones in the address, and what is open over the page goes with the tab it was opened
+// on. A booking stayed on the screen, over another tab (QA 23 Dec 2026).
 addEventListener('popstate', () => {
+  closeMenu(false);
+  closeOwnSheet();
+  for (const box of [palette, help]) if (box.open) box.close();
   Object.assign(filters, readFilters());
   if (openView() === 'pipeline') show('pipeline');
 });
@@ -1482,7 +1492,7 @@ function paintPalette({ stay = false } = {}) {
   paletteSays.hidden = !says;
   markRow(marked ? paletteItems.findIndex((item) => item.label === marked) : 0, { scroll: true });
 }
-function runItem(index) { const item = paletteItems[index]; if (!item) return; palette.close(); item.run(); }
+function runItem(index) { const item = paletteItems[index]; if (!item) return; palette.close(); closeOwnSheet(); item.run(); }
 function openPalette() {
   if (help.open) help.close();
   paletteInput.value = '';
@@ -1520,9 +1530,11 @@ help.addEventListener('click', (event) => { if (event.target === help) help.clos
 let goPending = 0;
 document.addEventListener('keydown', (event) => {
   if (!started) return;
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); palette.open ? palette.close() : openPalette(); return; }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); if (!event.repeat) palette.open ? palette.close() : openPalette(); return; }
   if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || document.querySelector('dialog[open]') || sheetIsOpen() || menuIsOpen()) return;
   const key = event.key;
+  // A key that is held down repeats. That goes on up or down the list, but never changes one application after another.
+  if (event.repeat && !'jk'.includes(key)) return;
   if (Date.now() - goPending < 1500) {
     goPending = 0;
     const where = { c: 'behind', l: 'leads', a: 'pipeline', b: 'bookings' }[key];

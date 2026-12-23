@@ -916,6 +916,38 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     await page.until(() => page.document.getElementById('cc-behind'), 'today');
   });
 
+  await part('Back takes away what is open over the page', async () => {
+    const page = await command('today');
+    await page.until(() => /Orla/.test(text(page, 'cc-bookings')), 'the calls');
+    const back = () => page.win.dispatchEvent(new Event('popstate'));
+    const sheet = () => !page.document.querySelector('.d-sheet').hidden;
+    const booking = () => page.button('Orla Synthetic', page.document.getElementById('cc-bookings')).click();
+    booking();
+    back();
+    assert.ok(!sheet(), 'a booking stays on the screen over another tab');
+    booking();
+    press(page.document, '?');
+    assert.ok(sheet() && !page.document.querySelector('.d-help').open, 'the keys wait while a sheet is open');
+    page.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'k', ctrlKey: true }));
+    page.all('#cc-palette-list li').find((item) => /What to do first|Pipeline/.test(item.textContent)).click();
+    assert.ok(!sheet(), 'the search goes on to another place, under the sheet');
+    page.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'k', ctrlKey: true }));
+    back();
+    assert.ok(!page.document.querySelector('.d-palette').open, 'the search stays open');
+  });
+
+  await part('a key that is held down', async () => {
+    const page = await command('pipeline', { search: '?due=1' });
+    await page.until(() => page.rows().length > 1, 'the follow-ups that are due');
+    const said = page.said();
+    const hold = (key) => { press(page.document, key); for (let time = 0; time < 3; time++) page.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key, repeat: true })); };
+    hold('j');
+    assert.equal(page.all('tr.is-cursor')[0].dataset.id, page.rows().at(Math.min(3, page.rows().length - 1)).dataset.id, 'j goes on down the list');
+    hold('f');
+    assert.equal(Number(said.match(/\d+/)[0]) - Number(page.said().match(/\d+/)[0]), 1, 'one press marked ' + said + ', then ' + page.said());
+    page.document.querySelector('.d-toast-undo').click();
+  });
+
   await part('the refresh every minute', async () => {
     const page = await command('pipeline');
     await page.until(() => page.rows().length, 'the applications');
