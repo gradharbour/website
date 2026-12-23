@@ -102,6 +102,23 @@ const linkLog = sql.prepare("SELECT action, actor_email AS actor FROM staff_acti
 assert.deepEqual(linkLog, [...Array(3).fill('LinkedIn link saved by alice@example.com'), 'LinkedIn link saved by mate@example.com', 'LinkedIn link removed by owner@example.com', 'LinkedIn link saved by owner@example.com']);
 console.log('Passed LinkedIn links: application-form fallback, profile links only, customer and team saves, who saved it, roles, removal and the log.');
 
+// One link everywhere (QA 23 Dec 2026, B13): the application form, its draft and so the contact line of a tailored CV follow
+// a link saved by the team or the person. The form's revision and date stay, so a form open in another tab still saves.
+{
+  const forms = () => ['application_permissions', 'onboarding_drafts'].map((table) => { const row = sql.prepare(`SELECT profile_json, updated_at FROM ${table} WHERE candidate_id = 'bob'`).get();
+    return [JSON.parse(row.profile_json), row.updated_at]; });
+  sql.prepare("UPDATE application_permissions SET profile_json = ? WHERE candidate_id = 'bob'").run(JSON.stringify({ name: 'Bob', linkedin: 'https://www.linkedin.com/in/old-one', roles: 'Sales' }));
+  insert("INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES ('bob', '', ?, ?)", JSON.stringify({ name: 'Bob' }), at);
+  await call('/api/staff/candidates/bob/linkedin', { method: 'PUT', headers: owner, data: { url: 'linkedin.com/in/new-one' } });
+  const link = 'https://www.linkedin.com/in/new-one';
+  assert.deepEqual(forms(), [[{ name: 'Bob', linkedin: link, roles: 'Sales' }, at], [{ name: 'Bob', linkedin: link }, at]]);
+  assert.equal(sql.prepare("SELECT revision FROM application_permissions WHERE candidate_id = 'bob'").get().revision, 1);
+  await call('/api/linkedin', { method: 'PUT', headers: bob, data: { url: '' } });
+  assert.deepEqual(forms().map(([profile]) => profile.linkedin), ['', ''], 'a removed link is removed there too');
+  assert.equal(JSON.parse(sql.prepare("SELECT profile_json FROM application_permissions WHERE candidate_id = 'alice'").get().profile_json).linkedin, 'https://www.linkedin.com/in/alice-final');
+  sql.exec("DELETE FROM onboarding_drafts WHERE candidate_id = 'bob'; UPDATE application_permissions SET profile_json = '{}' WHERE candidate_id = 'bob'; DELETE FROM candidate_links WHERE candidate_id = 'bob'");
+}
+
 // "New roles found" counts the roles its own list shows (QA 23 Dec 2026, F-extra): not a role without a prepared CV, and not
 // one the Apply queue dropped as a duplicate.
 {

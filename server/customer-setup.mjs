@@ -92,6 +92,16 @@ async function setupView(env, id) {
   });
 }
 
+// The LinkedIn link typed into the form is the customer's link as well (customer-links.mjs), the last change wins (QA 23 Dec
+// 2026, B13). Only when it differs from the form's saved value: a form saved again must not put back an older link.
+// by: who saved it, as saveLinkedin keeps it (a staff email, or 'customer'). stored: the form's rows before this save.
+async function linkedinFromForm(db, user, id, by, data, profile, ...stored) {
+  const row = stored.filter(Boolean).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0];
+  const before = jsonOr(row?.profile_json, {})?.linkedin || '';
+  if (data.linkedin === undefined || profile.linkedin === before) return;
+  if (!profile.linkedin || linkedinOrNull(profile.linkedin)) await saveLinkedin(db, user, id, profile.linkedin, by);
+}
+
 async function setupSave(request, env, user, id) {
   const db = env.DB;
   await setupCandidate(db, id);
@@ -118,6 +128,7 @@ async function setupSave(request, env, user, id) {
       setupActivity(db, user, 'form saved', id, at),
     ]);
     if (!saved.results.length) fail(409, 'The customer or a teammate changed this form. Reload it and try again.');
+    await linkedinFromForm(db, user, id, user.email, data, profile, savedDraft, savedPermission);
     return json({ updatedAt: at });
   }
 
@@ -150,8 +161,13 @@ async function setupSave(request, env, user, id) {
         AND EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id = ? AND updated_at = ? AND mode = ?)`, id, notice, id, at, data.mode)] : []),
   ]);
   if (!updated.results?.length) fail(409, 'The customer or a teammate changed this setting. Reload it and try again.');
+  if (data.mode === 'active') {
+    // The permission answer given here shows in My services and on the customer's card too, as when the customer confirms
+    // the form (application-service.mjs; QA 23 Dec 2026, B9).
+    await batch(db, [stmt(db, 'DELETE FROM onboarding_drafts WHERE candidate_id = ? AND updated_at <= ?', id, at), profileToPermissionWrite(db, id, profile)].filter(Boolean));
+    await linkedinFromForm(db, user, id, user.email, data, profile, savedDraft, savedPermission);
+  }
   await accessSendNow(env, new URL(request.url).origin, notice);
-  if (data.mode === 'active') await run(stmt(db, 'DELETE FROM onboarding_drafts WHERE candidate_id = ? AND updated_at <= ?', id, at));
   return json({ mode: data.mode, revision: updated.results[0].revision });
 }
 
