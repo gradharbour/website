@@ -98,6 +98,20 @@ const own = { phone: '+353 86 123 4567', city: 'Galway', visaType: 'stamp-1g', v
   educationSchool: 'University of Galway', educationYear: 2026, languages: [{ language: 'Irish', level: 'B2' }, { language: 'English', level: 'native' }],
   relocate: 'no', drivingLicence: 'yes', portfolio: 'https://niamh.example.com/work', diversity: 'answer-own' };
 await call('/api/me/details', { method: 'PUT', headers: customer, data: { values: { ...shared, ...own } } });
+// The lists, the emails and the agents read copies of the details, and the LinkedIn link has a record of its own. Looked at twice: the
+// customer's save writes them by itself, and the team's save below writes them again, which would hide that the first one did not.
+const copiesAreRight = (goal) => {
+  const savedProfile = sql.prepare('SELECT * FROM candidate_profiles WHERE candidate_id = ?').get(customerId);
+  assert.deepEqual([savedProfile.name, savedProfile.location, savedProfile.education_level, savedProfile.target_roles, savedProfile.skills,
+    savedProfile.employment_preferences], [shared.name, shared.locations, "Master's", shared.roles, shared.skills, older.employmentPreferences]);
+  const savedSearch = sql.prepare('SELECT * FROM candidate_search_preferences WHERE candidate_id = ?').get(customerId);
+  assert.deepEqual([savedSearch.role_family, savedSearch.seniority, savedSearch.minimum_annual_pay, savedSearch.currency, savedSearch.keywords,
+    savedSearch.weekly_goal, savedSearch.permission_type, savedSearch.permission_end],
+    [older.roleFamily, 'entry', shared.minimumPay, 'EUR', older.keywords, goal, 'Stamp 1G', own.visaExpiry]);
+  assert.deepEqual({ ...sql.prepare('SELECT linkedin_url AS url, updated_by AS by FROM candidate_links WHERE candidate_id = ?').get(customerId) },
+    { url: shared.linkedin, by: 'customer' });
+};
+copiesAreRight(null);
 // Only the team's form has these answers. It opens with what the customer saved and sends that back with them. The team sets the weekly goal.
 const team = { industries: 'Finance', commute: '45 minutes', employmentTypes: 'Full time', programmeTypes: 'Graduate programme',
   availability: 'Tuesday afternoons', availabilityReplies: true, dailyLimit: 4, answers: 'Notice period: none.' };
@@ -133,13 +147,7 @@ assert(message(introRow.enquiry_id).endsWith('\nNote: ' + intro.note));
 const contactRow = sql.prepare('SELECT * FROM public_enquiries WHERE reply_email = ?').get(contact.email);
 assert.equal(contactRow.message, 'Pricing and quotes\n\nName: Aoife Byrne\n\n' + contact.message);
 assert.equal(contactRow.customer_name, contact.name);
-const savedProfile = sql.prepare('SELECT * FROM candidate_profiles WHERE candidate_id = ?').get(customerId);
-assert.deepEqual([savedProfile.name, savedProfile.location, savedProfile.education_level, savedProfile.target_roles, savedProfile.skills,
-  savedProfile.employment_preferences], [answers.name, answers.locations, "Master's", answers.roles, answers.skills, older.employmentPreferences]);
-const savedSearch = sql.prepare('SELECT * FROM candidate_search_preferences WHERE candidate_id = ?').get(customerId);
-assert.deepEqual([savedSearch.role_family, savedSearch.seniority, savedSearch.minimum_annual_pay, savedSearch.currency, savedSearch.keywords,
-  savedSearch.weekly_goal, savedSearch.permission_type, savedSearch.permission_end],
-  [older.roleFamily, 'entry', answers.minimumPay, 'EUR', older.keywords, weeklyGoal, 'Stamp 1G', answers.visaExpiry]);
+copiesAreRight(weeklyGoal);
 const savedService = sql.prepare('SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?').get(customerId);
 assert.equal(savedService.mode, 'active');
 const savedAnswers = JSON.parse(savedService.profile_json);
