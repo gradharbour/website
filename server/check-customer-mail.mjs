@@ -211,6 +211,8 @@ assert.equal(sentDraft.label, 'Application sent');
   await outdated(sentKey, "INSERT INTO automation_state (key, value, updated_at) VALUES ('applydesk-self-applied:m-1', 'customer', '2026')", "DELETE FROM automation_state WHERE key = 'applydesk-self-applied:m-1'", 'applied by the customer');
   await outdated(find('update:u-1'), "UPDATE application_updates SET id = 'u-gone' WHERE id = 'u-1'", "UPDATE application_updates SET id = 'u-1' WHERE id = 'u-gone'", 'update removed');
   await outdated(endKey, "UPDATE customer_services SET expires_on = '" + day(95) + "' WHERE id = 'svc-1'", "UPDATE customer_services SET expires_on = '" + day(5) + "' WHERE id = 'svc-1'", 'end date moved');
+  const endsOn = (date) => `UPDATE customer_services SET expires_on = '${date}' WHERE id = 'svc-1'; UPDATE mail_drafts SET source_key = 'ending:svc-1:${date}' WHERE id = '${endKey.id}'`;
+  await outdated(endKey, endsOn(day(-2)), endsOn(day(5)), 'end date passed');
   await outdated(endKey, "UPDATE customer_services SET removed_at = '" + iso(0) + "', removed_by = 'x' WHERE id = 'svc-1'", "UPDATE customer_services SET removed_at = NULL, removed_by = NULL WHERE id = 'svc-1'", 'service removed');
   await outdated(endKey, `INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
     VALUES ('svc-2', 'aoife', 'application-support', '${day(0)}', '${day(60)}', 'o', '${iso(0)}', 'o', '${iso(0)}')`, "DELETE FROM customer_services WHERE id = 'svc-2'", 'bought again');
@@ -335,14 +337,21 @@ contact.run('p-late', 'lead-late-dnc@example.com', 'none', null, 1, iso(1), null
 const missed = sql.prepare(`INSERT INTO intro_calls (id, lead_id, name, email, starts_at, duration_min, status, kind, created_at) VALUES (?, ?, 'Niamh Lead', ?, ?, 30, 'no_show', 'intro', ?)`);
 missed.run('call-late', 'lead-late', 'lead-late@example.com', iso(3), iso(48));
 missed.run('call-dnc', 'lead-late-dnc', 'lead-late-dnc@example.com', iso(4), iso(48));
+// After a call that took place, a person marked Do not contact gets no recap either.
+lead('lead-done'); lead('lead-done-dnc');
+contact.run('p-done', 'lead-done-dnc@example.com', 'opt_in', iso(1), 1, iso(1), null);
+missed.run('call-done', 'lead-done', 'lead-done@example.com', iso(5), iso(48));
+missed.run('call-done-dnc', 'lead-done-dnc', 'lead-done-dnc@example.com', iso(6), iso(48));
+sql.exec("UPDATE intro_calls SET status = 'done' WHERE id IN ('call-done', 'call-done-dnc')");
 await tick();
+assert.deepEqual(drafts().filter((row) => row.kind.startsWith('post-call-')).map((row) => row.to_email), ['lead-done@example.com']);
 const noShow = drafts().filter((row) => row.kind === 'intro-call-no-show');
 assert.deepEqual(noShow.map((row) => [row.to_email, row.lead_id, row.marketing]), [['lead-late@example.com', 'lead-late', 0]]);
 assert.equal(noShow[0].subject, 'We missed you at your intro call');
 assert.match(noShow[0].body, /for your intro call on [A-Z]/);
 await call('/api/staff/mail-drafts/' + noShow[0].id, { method: 'POST', headers: owner, data: { action: 'send' } });
 assert.equal(take()[0].headers, undefined);
-sql.exec("UPDATE mail_drafts SET state = 'draft' WHERE kind = 'intro-call-no-show'; DELETE FROM intro_calls WHERE id IN ('call-late', 'call-dnc'); DELETE FROM funnel_leads WHERE id IN ('lead-late', 'lead-late-dnc')");
+sql.exec("UPDATE mail_drafts SET state = 'draft' WHERE kind = 'intro-call-no-show'; DELETE FROM intro_calls WHERE id LIKE 'call-%'; DELETE FROM funnel_leads WHERE id IN ('lead-late', 'lead-late-dnc', 'lead-done', 'lead-done-dnc')");
 assert.equal(drafts().filter((row) => row.kind === 'intro-call-no-show').length, 0, 'gone with the lead');
 
 // QA 17 Dec 2026 (H2): a second fit check from the same address does not start a second tip series.
