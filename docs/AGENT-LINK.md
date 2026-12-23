@@ -93,8 +93,8 @@ access gate (they check their own key).
 `rejected` (with `status` and `error`; nothing was written). A rejected record can be sent again with the same key
 after the cause is fixed.
 
-One call may ask the database 50 questions (the Cloudflare Free plan), and a new role needs about nine. So six records
-always fit, and ApplyDesk sends six at a time. In a longer call the first records are saved and each one there was no
+One call may ask the database 50 questions (the Cloudflare Free plan), and one record can need up to nine. ApplyDesk sends
+six at a time, which normally fit. In a longer call the first records are saved and each one there was no
 room for comes back as `rejected` with `status` 503 and "This call is full. Send this record again with the same key."
 Nothing is wrong with that record: send it again at once. A 503 is the only `rejected` answer that needs no fix.
 

@@ -21,8 +21,8 @@ from . import core
 
 SCHEMA = "gradharbour.applydesk.push.v2"
 # Records per sync call. The platform accepts 1 to 50, but it may make only 50 database calls per request and a record can need
-# up to 9, so it answers 503 for the records it has no room for (server/agents.mjs, AGENT_SYNC_CALLS). 6 always fit
-# (server/check-free-plan-limits.mjs reads this number and measures a full call).
+# up to 9, so it answers 503 for the records it has no room for (server/agents.mjs, AGENT_SYNC_CALLS). 6 normally fit
+# (server/check-free-plan-limits.mjs reads this number and measures a full call); sync() sends a 503 again.
 SYNC_LIMIT = 6
 MAX_CV_BYTES = 5 * 1024 * 1024   # the platform's CV size limit
 MAX_DOCX_BYTES = 2 * 1024 * 1024  # the platform's limit for the Word copy of a CV
