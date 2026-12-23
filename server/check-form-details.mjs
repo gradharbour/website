@@ -248,7 +248,9 @@ delete env.GRADHARBOUR_BRIDGE_KEY;
   const notices = [];
   env.MAIL = { async send(message) { notices.push(message); return { messageId: 'n' + notices.length }; } };
   env.GRADHARBOUR_MAIL_FROM = 'updates@gradharbour.example';
-  const asked = (await call('/api/staff/support', { headers: owner })).messages.find((message) => message.message === 'Can you look at my cover letter?');
+  // Its own message, sent here from the dashboard: the ones above are used for other cases.
+  await call('/api/support', { method: 'POST', headers: customer, data: { message: 'Can you read my second cover letter?' } }, 201);
+  const asked = (await call('/api/staff/support', { headers: owner })).messages.find((message) => message.message === 'Can you read my second cover letter?');
   assert.deepEqual([asked.byEmail, asked.cut, asked.attachments], [false, false, 0]);
   const path = '/api/staff/support/' + asked.id;
   // Dashboard text may hold what an email may not, because it is not emailed.
