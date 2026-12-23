@@ -6,7 +6,7 @@
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
-import { customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whenStaffReady } from '/staff-crm-kit.js';
+import { customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
 import { showViewFor } from '/staff-views.js';
 
 const root = byId('command-centre');
@@ -52,7 +52,6 @@ const coverText = (value) => value === 1 ? 'Sent' : value === 0 ? 'Not sent' : '
 const head = (id, title, extra) => el('div', { class: 'd-card-head' }, el('h2', { id, text: title }), extra || null);
 const card = (id, title, extra, ...body) => el('section', { class: 'd-card', id: 'cc-' + id.replace('-title', ''), 'aria-labelledby': id, tabindex: '-1' }, head(id, title, extra), ...body);
 const quiet = (text) => el('p', { class: 'd-sub s-quiet', text });
-const empty = (strong, text) => el('div', { class: 'd-empty' }, el('strong', { text: strong }), text ? el('span', { text }) : null);
 const fmtTime = (value) => new Date(value).toLocaleString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
 const isoDay = (offset = 0) => shiftDay(dublinDay(), offset);
 // "12 Dec", and the year only when it is another one.
@@ -72,6 +71,10 @@ const nameOf = (person) => person.name || person.email || '';
 const plain = (text) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const onTouch = () => matchMedia('(hover: none)').matches; // a phone: no keys to press, so none are named
+const withKey = (tip, key) => (onTouch() ? tip : tip + ' (' + key + ')');
+// When a press takes its line or row away, the next one moves up under the pointer. The second click of a double click
+// would answer for that person, so it is left out (QA 23 Dec 2026).
+const once = (run) => (event) => { if (!(event.detail > 1)) run(event); };
 const clock = (value) => new Date(value).toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
 // "Today 15:00", "Tomorrow 10:30", "Mon 28 Dec 11:00".
 function dayAndTime(value) {
@@ -90,7 +93,9 @@ const dashboardLink = (person, attrs = {}) => canAudit ? el('a', { class: 'd-lin
 // ---------- URL state ----------
 function readFilters() {
   const params = new URLSearchParams(location.search);
-  return { status: params.get('status') || '', customer: params.get('customer') || '', q: params.get('q') || '', due: params.get('due') || '' };
+  const status = params.get('status') || '';
+  // A status nobody knows, from an address somebody typed, is no filter: the drop-down could not show it.
+  return { status: Object.hasOwn(STATUS, status) ? status : '', customer: params.get('customer') || '', q: params.get('q') || '', due: params.get('due') === '1' ? '1' : '' };
 }
 function writeFilters() {
   const params = new URLSearchParams(location.search);
@@ -150,9 +155,10 @@ function withUndo(message, { apply, revert, save }) {
   waiting.add(entry);
   return entry;
 }
-function announce(text) {
+function announce(text, failed = false) {
   const note = showToast(el('span', { text }));
-  setTimeout(() => note.remove(), 2500);
+  note.classList.toggle('is-error', failed);
+  setTimeout(() => note.remove(), failed ? 10000 : 2500);
 }
 // Closing the page, or leaving it on a phone, saves at once what still waits for its undo, and the browser finishes those
 // requests (QA 23 Dec 2026, B10). Closing also asks first, while anything waits, is being saved or is being typed.
@@ -222,7 +228,12 @@ function changeRows(rows, values, message) {
   const failed = [];
   let [left, done] = [new Set(), null]; // on their way to the server
   const change = { values, due: false,
-    settle(row, error) { left.delete(row); if (error) failed.push(error); if (!left.size) done(); },
+    settle(row, error) {
+      left.delete(row);
+      if (error) failed.push(error);
+      if ('notes' in values) row.unsaved = error ? values.notes : null; // the note box offers it again
+      if (!left.size) done();
+    },
     without(row) {
       if (changed.length === 1) return entry.drop();
       changed.splice(changed.indexOf(row), 1);
@@ -243,7 +254,7 @@ function changeRows(rows, values, message) {
       // Show what changed meanwhile, say a teammate's edit. That is the refresh the server's sentence asks for.
       setTimeout(() => show(openView(), { again: true }), 0);
       const why = failed[0].message.replace('Refresh and try again.', 'The list shows what it is now.');
-      throw new Error(changed.length === 1 ? why : failed.length + ' of ' + changed.length + ' applications. ' + why);
+      throw new Error((changed.length === 1 ? why : failed.length + ' of ' + changed.length + ' applications. ' + why) + ('notes' in values ? ' Open the note to find your text.' : ''));
     },
   });
 }
@@ -286,10 +297,11 @@ const openView = () => Object.keys(VIEWS).find((name) => viewOf(name)?.classList
 // Draws a tab from what is known, asks for what is missing or old, and draws it again. again: ask now, whatever the age (Refresh).
 async function show(name = openView(), { again = false } = {}) {
   if (!name) return;
-  const wanted = NEEDS[name]().filter((need) => (again && need[1]) || isOld(need));
+  // The questions go out first, so what is drawn can say that they are on their way.
+  const asks = NEEDS[name]().filter((need) => (again && need[1]) || isOld(need)).map(([path]) => ask(path));
   DRAW[name]();
-  if (!wanted.length) return;
-  await Promise.all(wanted.map(([path]) => ask(path)));
+  if (!asks.length) return;
+  await Promise.all(asks);
   DRAW[name]();
 }
 // A refresh waits while a change is being made or saved, or something is open over the page.
@@ -301,10 +313,14 @@ function lookAtTheClock() {
   if (!paused && !busy() && NEEDS[name]().some(isOld)) show(name);
 }
 // Draws a part of the page again without losing the place in it: the keyboard stays on the control it was on. A part that
-// would read the same is left alone.
+// reads the same, from the same answers, is left alone. The answers count too: the note of a call, a name behind "+2" and a
+// tip can change while the words on the page stay.
+const drawnFrom = new WeakMap();
 function redraw(box, ...content) {
   const fresh = el('div', {}, ...content);
-  if (box.childElementCount && box.textContent === fresh.textContent) return;
+  const from = JSON.stringify([...answers].map(([path, answer]) => [path, answer.version]));
+  if (box.childElementCount && box.textContent === fresh.textContent && drawnFrom.get(box) === from) return;
+  drawnFrom.set(box, from);
   const label = (node) => node.getAttribute('aria-label') || node.textContent;
   const active = box.contains(document.activeElement) && document.activeElement !== box ? document.activeElement : null;
   const [tag, name] = active ? [active.tagName, label(active)] : [];
@@ -378,16 +394,21 @@ function kpi(label, value, base, cls = '', opts = {}) {
 
 // ---------- Lists of lines ----------
 // One line: a chip or a time, what it is, what can be done at once, and links. Pressing the line opens the place where the
-// work is done. links: [text, what it runs or its address] pairs about one thing (about); a narrow list has them in a menu.
+// work is done. links: [text, what it runs or its address, how many] about one thing (about); a narrow list has them in a
+// menu, and so do the ones after the third. A long name ends in dots: the words of the line keep their room.
 function line({ lead, text, sub, tip, run, actions, about, links = [] }) {
+  const full = ([name, , many]) => name + (many ? ' (' + many + ')' : '');
   const open = (event) => openMenu(event.currentTarget, 'More: ' + about, el('p', { class: 's-menu-head', text: about }),
-    links.map(([name, go]) => (typeof go === 'string' ? menuLink(name, go, inNewTab) : menuItem(name, go))));
+    links.map((link) => (typeof link[1] === 'string' ? menuLink(full(link), link[1], inNewTab) : menuItem(full(link), link[1]))));
   return el('li', {}, lead || null,
-    el('div', { class: 's-line' }, el('button', { class: 'd-action-link', type: 'button', text, 'data-tip': tip, onclick: run }), sub ? el('span', { class: 'd-sub', text: sub }) : null),
+    el('div', { class: 's-line' }, el('button', { class: 'd-action-link', type: 'button', text, 'data-tip': tip, onclick: once(run) }), sub ? el('span', { class: 'd-sub', text: sub }) : null),
     actions || links.length ? el('div', { class: 's-line-side' }, actions || null,
-      links.slice(0, 3).map(([name, go]) => (typeof go === 'string' ? el('a', { class: 'd-link', href: go, ...inNewTab, 'aria-label': name + ', ' + about + ' (opens in a new tab)', text: name })
-        : el('button', { class: 'd-linkish', type: 'button', 'aria-label': name + ', ' + about, text: name, onclick: go }))),
-      links.length > 3 ? el('span', { class: 'd-sub', text: '+' + (links.length - 3) }) : null,
+      links.slice(0, 3).map((link) => {
+        const [name, go, many] = link;
+        return typeof go === 'string' ? el('a', { class: 'd-link', href: go, ...inNewTab, 'aria-label': name + ', ' + about + ' (opens in a new tab)', text: name })
+          : el('button', { class: 'd-linkish', type: 'button', 'aria-label': full(link) + ', ' + about, 'data-tip': name.length > 18 ? name : null, onclick: go }, el('span', { class: 's-name', text: name }), many ? ' (' + many + ')' : null);
+      }),
+      links.length > 3 ? el('button', { class: 'd-linkish', type: 'button', 'aria-expanded': 'false', 'aria-label': links.length - 3 + ' more: ' + about, text: '+' + (links.length - 3), onclick: open }) : null,
       links.length ? el('button', { class: 's-dots', type: 'button', 'aria-expanded': 'false', 'aria-label': 'More: ' + about, onclick: open }, el('span', { 'aria-hidden': 'true', text: '•••' })) : null) : null);
 }
 // The two places people look for next to a customer's name.
@@ -423,7 +444,8 @@ function setStamp() {
   const answer = answers.get(OVERVIEW);
   if (!today || !answer?.value) return;
   const minutes = Math.floor((Date.now() - answer.at) / MINUTE);
-  const text = answer.error ? 'Not refreshed. Trying again in a minute' : (paused ? 'Paused · ' : '') + (minutes < 1 ? 'Updated just now' : 'Updated ' + minutes + ' min ago');
+  const text = asking.has(OVERVIEW) ? 'Refreshing…' : answer.error?.status === 401 ? 'Not refreshed. Reload the page to log in again'
+    : (paused ? 'Paused · ' : '') + (answer.error ? 'Not refreshed' + (paused ? '' : '. Trying again in a minute') : minutes < 1 ? 'Updated just now' : 'Updated ' + minutes + ' min ago');
   if (today.stamp.textContent !== text) today.stamp.textContent = text;
 }
 function togglePause() {
@@ -444,6 +466,8 @@ function drawWithout(box, path) {
   box.removeAttribute('aria-busy');
   box.replaceChildren(el('div', { class: 'd-error', role: 'alert' }, el('span', { text: error.message }), el('button', { class: 'button secondary', type: 'button', text: 'Try again', onclick: () => { box.replaceChildren(); refresh(); } })));
 }
+// A part that did not load, with a button to ask again. The button says so while that is being done.
+const failure = (text, path) => el('div', { class: 'd-error' }, el('span', { text }), el('button', { class: 'button secondary compact', type: 'button', text: asking.has(path) ? 'Trying…' : 'Try again', onclick: refresh }));
 const DRAW = { today: drawToday, pipeline: drawPipeline, engine: drawEngine };
 function drawEngine() {
   if (!engineRoot) return;
@@ -466,7 +490,7 @@ function todayParts() {
   const parts = { day: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub', id: 'cc-stamp' }), first: el('div'),
     tiles: el('dl', { class: 's-band', 'aria-label': 'The numbers' }), cards: el('div', { class: 'f-row' }), log };
   root.replaceChildren(el('div', { class: 'd-card-head f-cc-head' }, el('h2', { id: 'cc-title', class: 'f-tools-title' }, 'Today ', parts.day),
-    el('div', { class: 'd-actions' }, parts.stamp, el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': 'Refresh (r)', onclick: refresh }), more)),
+    el('div', { class: 'd-actions' }, parts.stamp, el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': onTouch() ? null : 'Refresh (r)', onclick: refresh }), more)),
   parts.first, parts.tiles, parts.cards, ...(canAudit ? [feed] : []));
   return parts;
 }
@@ -557,7 +581,7 @@ function toDo() {
   const waits = (progress?.customers || []).filter((row) => row.pendingReview).sort((a, b) => b.pendingReview - a.pendingReview);
   const roles = waits.reduce((sum, row) => sum + row.pendingReview, 0);
   if (roles) add('Approval', 'warn', plural(roles, 'role') + (roles === 1 ? ' waits' : ' wait') + ' for the team to decide', openQueue, { tip: 'Opens the Apply queue at Ready to decide. The team decides, and a named person checks each application',
-    about: 'Jobs applied', links: waits.map((row) => [nameOf(row) + ' (' + row.pendingReview + ')', customerLinks(row)[0][1]]) });
+    about: 'Jobs applied', links: waits.map((row) => [nameOf(row), customerLinks(row)[0][1], row.pendingReview]) });
 
   // Follow-ups that are due, by customer. The list on this page holds the latest applications; the server also names the
   // ones on older applications, which show when the customer is chosen.
@@ -572,7 +596,7 @@ function toDo() {
     const first = due.map((row) => row.followUpOn).sort()[0];
     add('Follow-up', 'warn', plural(due.length + older.length, 'follow-up') + (due.length + older.length === 1 ? ' is' : ' are') + ' due', due.length ? () => setFilters({ due: '1' }, true) : dueOf(older[0]), {
       sub: [first < isoDay() ? 'The oldest was due ' + shortDay(first) : '', older.length ? older.length + ' on older applications: choose the customer' : ''].filter(Boolean).join('. '),
-      tip: 'Opens the Pipeline at the follow-ups that are due', about: 'Follow-ups due', links: [...byCustomer].map(([email, count]) => [nameOf(personOf(email)) + ' (' + count + ')', dueOf(email)]) });
+      tip: 'Opens the Pipeline at the follow-ups that are due', about: 'Follow-ups due', links: [...byCustomer].sort((a, b) => b[1] - a[1]).map(([email, count]) => [nameOf(personOf(email)), dueOf(email), count]) });
   }
 
   const leads = Number((progress?.actions || []).map((text) => text.match(/^Contact (\d+) new lead/)?.[1]).find(Boolean) || 0);
@@ -585,7 +609,7 @@ function toDo() {
   for (const call of funnel?.callsAwaitingOutcome || []) {
     // A call that is still going on has no outcome yet.
     if (answered.has(call.id) || !isOver({ ...call, ...overview.bookings.find((item) => item.id === call.id) })) continue;
-    const answer = (status, text) => el('button', { class: 'button secondary compact', type: 'button', text, 'aria-label': text + ', ' + nameOf(call), onclick: () => setOutcome(call, status, text.toLowerCase()) });
+    const answer = (status, text) => el('button', { class: 'button secondary compact', type: 'button', text, 'aria-label': text + ', ' + nameOf(call), onclick: once(() => setOutcome(call, status, text.toLowerCase())) });
     add('Outcome', 'info', 'How did the ' + (call.kind === 'session' ? 'session' : 'call') + ' with ' + nameOf(call) + ' go?', () => openPerson(call.email), { sub: dayAndTime(call.startsAt), tip: 'Opens this person and their history',
       actions: [answer('done', 'Showed up'), answer('no_show', 'No-show')] });
   }
@@ -624,10 +648,13 @@ function peopleSheet(title, people, sub, opener) {
 }
 function firstCard() {
   const items = toDo();
-  const missing = NEEDS.today().map(([path]) => answers.get(path)).filter((answer) => answer?.error && !answer.value).length;
-  return card('actions-title', 'What to do first', items.length ? el('span', { class: 'd-sub', text: items.length + ' open' }) : null,
-    items.length ? lines(items, { name: 'first', limit: 6, lead: 'chip' }) : missing ? null : quiet('Nothing is waiting.'),
-    missing ? el('div', { class: 'd-error' }, el('span', { text: 'Part of this list did not load.' }), el('button', { class: 'button secondary compact', type: 'button', text: 'Try again', onclick: refresh })) : null);
+  // The list is made from these too. It is whole when all are here: before that it says that it is loading, or what is missing.
+  const rest = [PROGRESS, FUNNEL, ENGINE].filter((path) => !known(path));
+  const missing = rest.filter((path) => answers.get(path)?.error);
+  const loading = rest.length > missing.length;
+  return card('actions-title', 'What to do first', items.length ? el('span', { class: 'd-sub', text: loading ? 'Loading…' : items.length + ' open' }) : null,
+    items.length ? lines(items, { name: 'first', limit: 6, lead: 'chip' }) : loading ? quiet('Loading…') : missing.length ? null : quiet('Nothing is waiting.'),
+    missing.length ? failure('Part of this list did not load.', missing[0]) : null);
 }
 
 // ----- Who is behind, and the next calls -----
@@ -676,7 +703,7 @@ function recentActivity() {
 }
 
 // ---------- Filters and saved views ----------
-const savedViews = () => { try { return JSON.parse(localStorage.getItem('gh-cc-views') || '[]'); } catch { return []; } };
+const savedViews = () => { try { return JSON.parse(localStorage.getItem('gh-cc-views')) || []; } catch { return []; } };
 const saveViews = (views) => localStorage.setItem('gh-cc-views', JSON.stringify(views));
 const filtered = () => Object.values(filters).some(Boolean);
 // go: also open the Pipeline. That comes first, so the address of the tab that is left stays as it was.
@@ -757,7 +784,7 @@ function pipelineCard() {
   function fillCustomers() {
     const people = new Map((data.progress?.customers || []).filter((row) => row.appliedTotal).map((row) => [row.id, nameOf(row)]));
     for (const row of [...(answers.get(OVERVIEW)?.rows || []), ...list().rows]) if (!people.has(row.candidateId)) people.set(row.candidateId, nameOf(row));
-    if (filters.customer && !people.has(filters.customer)) people.set(filters.customer, 'This customer');
+    if (filters.customer && !people.has(filters.customer)) people.set(filters.customer, nameOf(data.progress?.customers.find((row) => row.id === filters.customer) || {}) || 'This customer');
     const sorted = [...people].sort((a, b) => a[1].localeCompare(b[1]));
     if (names === JSON.stringify(sorted)) return;
     names = JSON.stringify(sorted);
@@ -784,7 +811,8 @@ function pipelineCard() {
       saved.map((view) => el('div', { class: 's-menu-row' }, menuItem(view.name, () => setFilters(view.filters)),
         el('button', { class: 'd-linkish', type: 'button', text: 'Delete', 'aria-label': 'Delete the view “' + view.name + '”', onclick: () => {
           closeMenu();
-          withUndo('Deleted view “' + view.name + '”', { apply: () => saveViews(savedViews().filter((item) => item.name !== view.name)), revert: () => saveViews(saved), save: async () => {} });
+          const others = () => savedViews().filter((item) => item.name !== view.name);
+          withUndo('Deleted view “' + view.name + '”', { apply: () => saveViews(others()), revert: () => saveViews(others().toSpliced(saved.indexOf(view), 0, view)), save: async () => {} });
         } }))),
       filtered() ? keep : el('p', { class: 's-menu-note', text: 'Choose a filter first to save it as a view.' }));
   }
@@ -812,7 +840,7 @@ function pipelineCard() {
     tbody));
   const board = el('div', { class: 'harbour-board s-board', role: 'region', 'aria-label': 'Applications by status', tabindex: '0' });
   const notice = el('div', { class: 's-notice', hidden: true });
-  const showAll = el('button', { class: 'button secondary compact d-fold-more', type: 'button', hidden: true, onclick: () => { limit = limit === Infinity ? 0 : Infinity; paint(); } });
+  const showAll = el('button', { class: 'button secondary compact d-fold-more', type: 'button', hidden: true, onclick: () => { limit = showAll.getAttribute('aria-expanded') === 'true' ? 0 : Infinity; paint(); } });
   const older = el('p', { class: 'd-sub', hidden: true, text: 'Older applications are not in this list. Choose a customer to see all of theirs.' });
 
   // ----- Selected applications -----
@@ -842,7 +870,7 @@ function pipelineCard() {
   // ----- One application -----
   // Everything about one application that is not needed at a glance.
   function openRowMenu(owner, row) {
-    const digits = (row.phone || '').replace(/[^\d]/g, '');
+    const chat = whatsappLink(row.phone);
     openMenu(owner, row.role + ' at ' + row.company,
       el('p', { class: 's-menu-head', text: row.role + ' · ' + nameOf(row) }),
       menuItem('Jobs applied', () => openRow(row)),
@@ -852,7 +880,7 @@ function pipelineCard() {
       layout === 'table' ? menuItem(row.notes ? 'Edit the note to the customer' : 'Add a note to the customer', () => editNote(row)) : null,
       layout === 'board' ? Object.entries(STATUS).filter(([key]) => key !== row.status).map(([key, [label]]) => menuItem('Set to ' + label, () => setStatus([row], key))) : null,
       menuLink('Email', mailTo(row)),
-      digits ? menuLink('WhatsApp', 'https://wa.me/' + digits + '?text=' + encodeURIComponent(hello(row)), inNewTab) : null,
+      chat ? menuLink('WhatsApp', whatsappText(chat, hello(row)), inNewTab) : null,
       row.cvVersionId ? menuLink('Open the CV' + (Number.isFinite(row.atsScore) ? ' · ' + scoreText(row.atsScore, row.atsKind) : ''), cvPath(row), inNewTab) : null,
       row.url ? menuLink('Job advert', row.url, inNewTab) : null);
   }
@@ -894,12 +922,12 @@ function pipelineCard() {
       follow.classList.toggle('is-empty', !row.followUpOn);
       follow.classList.toggle('is-due', due);
       if (due) follow.append(el('span', { class: 's-twin' },
-        el('button', { class: 'd-linkish', type: 'button', 'data-part': 'followed', text: 'Followed up', 'data-tip': 'Next check in 7 days (f)', onclick: () => followedUp([row]) }),
-        el('button', { class: 'd-linkish', type: 'button', 'data-part': 'snooze', text: 'Snooze', 'data-tip': 'Ask again tomorrow (z)', onclick: () => snooze([row]) })));
+        el('button', { class: 'd-linkish', type: 'button', 'data-part': 'followed', text: 'Followed up', 'data-tip': withKey('Next check in 7 days', 'f'), onclick: once(() => followedUp([row])) }),
+        el('button', { class: 'd-linkish', type: 'button', 'data-part': 'snooze', text: 'Snooze', 'data-tip': withKey('Ask again tomorrow', 'z'), onclick: once(() => snooze([row])) })));
       noteCell.classList.toggle('is-empty', !row.notes && note?.id !== row.id);
       if (note?.id === row.id) {
-        if (!noteCell.contains(note.input)) noteCell.replaceChildren(note.input, el('span', { class: 'd-sub', id: 'cc-note-hint', text: 'The customer sees this. Enter saves, Esc cancels.' }));
-      } else noteCell.replaceChildren(el('button', { class: 'd-inline' + (row.notes ? '' : ' is-empty'), type: 'button', 'data-notes': row.id, 'data-part': 'note', 'data-tip': 'Note to the customer: they see it under this job (n)', text: row.notes || 'Add note', onclick: () => editNote(row) }));
+        if (!noteCell.contains(note.input)) noteCell.replaceChildren(note.input, el('span', { class: 'd-sub', id: 'cc-note-hint', text: (note.unsaved ? 'This was not saved. ' : '') + 'The customer sees this. Enter saves' + (onTouch() ? '.' : ', Esc cancels.') }));
+      } else noteCell.replaceChildren(el('button', { class: 'd-inline' + (row.notes ? '' : ' is-empty'), type: 'button', 'data-notes': row.id, 'data-part': 'note', 'data-tip': withKey('Note to the customer: they see it under this job', 'n'), text: row.notes || 'Add note', onclick: () => editNote(row) }));
     });
     refreshers.get(row.id)();
     return tr;
@@ -910,10 +938,11 @@ function pipelineCard() {
   function editNote(row) {
     note?.close(true);
     const input = el('textarea', { rows: '2', maxlength: '1000', 'data-part': 'note', 'aria-label': 'Note to the customer for ' + row.role + ' at ' + row.company, 'aria-describedby': 'cc-note-hint' });
-    input.value = row.notes || '';
+    input.value = row.unsaved ?? (row.notes || ''); // unsaved: what somebody typed here and the server did not take
     const close = (save) => {
       if (note?.input !== input) return;
       note = null;
+      row.unsaved = null;
       const value = input.value.replace(/\s+/g, ' ').trim();
       if (save && value !== row.notes) changeRows([row], { notes: value }, 'Note on ' + row.role);
       else repaint([row]);
@@ -926,7 +955,7 @@ function pipelineCard() {
       focusOn(row.id, 'note');
     });
     input.addEventListener('blur', () => { if (!painting && document.activeElement !== input) close(true); });
-    note = { id: row.id, input, was: row.notes || '', close };
+    note = { id: row.id, input, was: row.notes || '', unsaved: row.unsaved != null, close };
     refreshers.get(row.id)?.();
     input.focus();
     input.select();
@@ -984,7 +1013,11 @@ function pipelineCard() {
     for (const button of layouts.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.layout === layout));
     notice.hidden = !error;
     if (error) notice.replaceChildren(el('div', { class: 'd-error', role: 'alert' }, el('span', { text: total === null ? error.message : 'This list could not be refreshed. It may be out of date.' }),
-      el('button', { class: 'button secondary compact', type: 'button', text: 'Try again', onclick: () => show('pipeline', { again: true }) }),
+      el('button', { class: 'button secondary compact', type: 'button', text: 'Try again', onclick: async ({ currentTarget: button }) => {
+        button.textContent = 'Trying…';
+        await show('pipeline', { again: true });
+        button.textContent = 'Try again';
+      } }),
       filters.customer && total === null ? el('button', { class: 'button secondary compact', type: 'button', text: 'Show all customers', onclick: () => setFilters({}) }) : null));
     const most = limit || firstRows();
     const visible = onBoard || rows.length <= most + 1 ? rows : rows.slice(0, most);
@@ -1038,6 +1071,7 @@ function pipelineCard() {
     // Leading =, +, - or @ are prefixed so spreadsheet apps never run a cell as a formula.
     const cell = (value) => { let text = String(value ?? ''); if (/^[=+\-@\t\r]/.test(text)) text = "'" + text; return '"' + text.replace(/"/g, '""') + '"'; };
     const [rows, { rows: listed, total }] = [shown(), list()];
+    if (total === null) return announce('Not exported: the whole list did not load', true); // what is on screen is only a part of it
     const lines = [['Customer', 'Email', 'Company', 'Role', 'Status', 'Submitted', 'Follow-up', 'Note to the customer', 'CV used', 'CV score', 'Score type', 'Missing keywords',
       'Cover letter', 'Evidence link', 'Job link'].map(cell).join(',')]
       .concat(rows.map((row) => [row.name, row.email, row.company, row.role, STATUS[row.status]?.[0] || row.status, row.submittedOn, row.followUpOn, row.notes,
@@ -1045,7 +1079,7 @@ function pipelineCard() {
     const link = el('a', { href: URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' })), download: 'gradharbour-applications-' + dublinDay() + '.csv' });
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    const text = countText(rows.length, listed.length, total ?? listed.length);
+    const text = countText(rows.length, listed.length, total);
     announce('Exported ' + text[0].toLowerCase() + text.slice(1));
   }
 
@@ -1058,6 +1092,12 @@ function pipelineCard() {
     paint();
   }
   const withRow = (run) => () => { const row = current(); if (row) run(row); };
+  // A drop-down that is open would close under somebody's hand. One that only has the keyboard, after a choice, may be drawn again.
+  function listIsOpen() {
+    const active = document.activeElement;
+    if (active?.tagName !== 'SELECT' || !pipelineRoot.contains(active)) return false;
+    try { return active.matches(':open'); } catch { return true; } // a browser that cannot tell
+  }
   return {
     element: el('section', { class: 'd-card', id: 'cc-pipeline', 'aria-labelledby': 'pipeline-title', tabindex: '-1' },
       el('div', { class: 'd-card-head' }, el('div', { class: 's-title' }, el('h2', { id: 'pipeline-title', text: 'Applications' }), count), layouts),
@@ -1067,7 +1107,7 @@ function pipelineCard() {
     // Other filters: a new list, from the top, with nothing selected.
     fresh() { selected.clear(); lanesOpen.clear(); cursor = ''; limit = 0; },
     typing: () => Boolean(note) && note.input.value.trim() !== note.was,
-    busy: () => Boolean(note) || (area.contains(document.activeElement) && document.activeElement.tagName === 'SELECT'),
+    busy: () => Boolean(note) || listIsOpen() || Boolean(board.querySelector('.is-dragging')),
     focusSearch: () => { search.focus(); search.select(); },
     toggle: withRow((row) => { selected.has(row.id) ? selected.delete(row.id) : selected.add(row.id); paintSelection(); }),
     status: withRow((row) => { focusOn(row.id, 'status'); try { document.activeElement.showPicker(); statusByKey = row.id; } catch { /* the list opens with a click */ } }),
@@ -1092,7 +1132,7 @@ function drawPipeline() {
 }
 
 function engineCard(engine) {
-  if (!engine) return card('engine-title', 'Engine health', null, empty('Engine status did not load'));
+  if (!engine) return card('engine-title', 'Engine health', null, answers.get(ENGINE)?.error ? failure('The engine status did not load.', ENGINE) : quiet('Loading…'));
   const h = engine.health;
   const integrations = Object.entries(engine.integrations || {});
   return card('engine-title', 'Engine health', el('span', { class: 'd-pill', 'data-state': h.issues.length ? 'warn' : null, text: h.issues.length ? 'Needs attention' : 'Healthy' }),
@@ -1325,9 +1365,15 @@ function leadsFrom(choice) {
 
 async function goTo(key) {
   const id = TARGETS[key] || key;
-  // Today draws its cards when it is opened.
-  if (id.startsWith('cc-') && !byId(id)) { showViewFor(root); await show('today'); }
-  const target = byId(id);
+  // Today draws its cards when it is opened: its tab first, and on to the card when it is here, if the tab is still open.
+  if (id.startsWith('cc-') && !byId(id)) {
+    jump(viewOf('today'));
+    await show('today');
+    if (openView() !== 'today') return;
+  }
+  jump(byId(id));
+}
+function jump(target) {
   if (!target) return;
   const view = showViewFor(target);
   // A part that is folded opens when somebody asks for it.

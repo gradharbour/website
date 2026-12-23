@@ -385,11 +385,11 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   const site = (path, init) => worker.fetch(new Request(origin + path, { method: init.method, body: init.body, headers: { origin, ...owner, ...init.headers,
     'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) } }), env);
   // Opens the command centre at one tab. sent: the events it gives to the other screens, and the pages it opens.
-  const command = async (view, { fetch = site, can = ['ops', 'delete', 'audit'] } = {}) => {
+  const command = async (view, { fetch = site, can = ['ops', 'delete', 'audit'], search = '' } = {}) => {
     const sent = [];
     const win = Object.assign(new EventTarget(), { scrollTo() {}, open: (url) => { sent.push(['new tab', url]); } });
     for (const name of ['gh:open-customer', 'gh:apply-queue']) win.addEventListener(name, (event) => sent.push([name, event.detail]));
-    const address = { pathname: '/staff', search: '', hash: '#' + view };
+    const address = { pathname: '/staff', search, hash: '#' + view };
     const go = (state, title, url) => { const { pathname, search, hash } = new URL(url, origin); Object.assign(address, { pathname, search, hash }); };
     const page = await openPage({ views: { today: 'command-centre', pipeline: 'pipeline-root', engine: 'engine-root' }, modules: ['staff-command.js'], fetch,
       session: { role: 'owner', email: 'owner@example.com', can },
@@ -673,5 +673,262 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   assert.deepEqual(await tabs('#%'), ['today', '#%', 0]);
   assert.deepEqual(await tabs('', '#crm-tasks?task=1'), ['tasks', '#crm-tasks?task=1', 0]);
   assert.deepEqual(await tabs('#today', '#tasks'), ['today', '#today', 0], 'an address with its own place wins');
+  // The review of the second round (QA 23 Dec 2026): two clicks at once, slow and failed answers, long names, wrong addresses.
+  // Every part is tried, so one run names all that is wrong.
+  const wrong = [];
+  const part = async (what, run) => { try { await run(); } catch (error) { wrong.push(what + ': ' + error.message); } };
+  // The same site with some answers changed: { 'overview': (ask) => a Response }. ask gives the site's own answer.
+  const instead = (change) => (path, init) => { const name = path.replace('/api/staff/', ''); return Object.hasOwn(change, name) ? change[name](() => site(path, init)) : site(path, init); };
+  const edit = (how) => async (ask) => Response.json(how(await (await ask()).json()));
+  const broken = (status = 500) => Response.json({ error: 'A synthetic fault.' }, { status });
+  // An answer that comes when it is let through: go() lets one through, and good says whether it is the real one.
+  const slow = (real = (ask) => ask()) => {
+    const held = [];
+    return { good: false, answer(ask) { return new Promise((resolve) => { held.push(resolve); }).then(() => (this.good ? real(ask) : broken())); }, go() { for (const pass of held.splice(0)) pass(); } };
+  };
+  const click = (button, detail = 1) => button.dispatchEvent(Object.assign(new Event('click', { cancelable: true }), { detail })); // detail 2: the second click of a double click
+  const text = (page, id) => page.document.getElementById(id)?.textContent || '';
+  const waiting = (page, pattern) => page.all('#cc-actions li').filter((item) => pattern.test(item.textContent));
+  const messages = (page) => page.all('.d-toast').map((item) => item.textContent).join(' | ');
+
+  await part('a double click answers for one person only', async () => {
+    for (const name of ['aine', 'brid']) {
+      insert("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES (?, ?, 'Booked', ?)", 'enquiry-' + name, name + '@example.com', at);
+      insert(`INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind) VALUES (?, ?, ?, ?, ?, 30, ?, 'intro')`,
+        'call-' + name, 'enquiry-' + name, name + ' Synthetic', name + '@example.com', ago(name === 'aine' ? 1 : 2), ago(3));
+    }
+    const page = await command('today');
+    const calls = () => waiting(page, /How did the call with/);
+    await page.until(() => calls().length === 2, 'the two calls');
+    click(page.button('Showed up', calls()[0]));
+    click(page.button('Showed up', calls()[0]), 2);
+    assert.equal(calls().length, 1, 'the second click answered for the next person');
+    page.document.querySelector('.d-toast-undo').click();
+    const due = await command('pipeline', { search: '?due=1' });
+    await due.until(() => due.said() === '3 follow-ups due', 'the follow-ups that are due');
+    click(due.button('Followed up', due.rows()[0]));
+    click(due.button('Followed up', due.rows()[0]), 2);
+    click(due.button('Snooze', due.rows()[0]), 2);
+    assert.equal(due.said(), '2 follow-ups due', 'the second click changed the next application');
+    due.document.querySelector('.d-toast-undo').click();
+  });
+
+  await part('names beside a line', async () => {
+    const page = await command('today', { fetch: instead({ overview: edit((answer) => ({ ...answer, pipeline: answer.pipeline.toReversed() })),
+      progress: edit((answer) => ({ ...answer, customers: answer.customers.map((row, index) => ({ ...row, name: row.name || 'Person ' + index + ' Synthetic', pendingReview: Math.max(0, 5 - index) })) })) }) });
+    await page.until(() => waiting(page, /for the team to decide/).length, 'the roles to decide');
+    const more = page.button('+2', waiting(page, /for the team to decide/)[0]);
+    assert.ok(more, '"+2" beside three names cannot be pressed');
+    more.click();
+    const listed = page.document.getElementById('cc-menu').querySelectorAll('button').map((item) => item.textContent);
+    assert.deepEqual(listed.map((name) => name.match(/\((\d)\)$/)?.[1]), ['5', '4', '3', '2', '1'], listed.join());
+    const numbers = waiting(page, /follow-ups are due/)[0].querySelectorAll('.d-linkish').map((item) => Number(item.textContent.match(/\((\d+)\)$/)[1]));
+    assert.deepEqual(numbers, [2, 1], 'the customer with the most follow-ups stands first');
+  });
+
+  await part('a line opens what is known now', async () => {
+    const when = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10) + 'T10:00:00.000Z';
+    insert("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES ('enquiry-orla', 'orla@example.com', 'Booked', ?)", at);
+    insert(`INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind) VALUES ('call-orla', 'enquiry-orla', 'Orla Synthetic', 'orla@example.com', ?, 30, ?, 'intro')`, when, at);
+    const page = await command('today');
+    await page.until(() => /Orla/.test(text(page, 'cc-bookings')), 'the call');
+    sql.prepare("UPDATE intro_calls SET duration_min = 45 WHERE id = 'call-orla'").run();
+    press(page.document, 'r');
+    await page.settle();
+    page.button('Orla Synthetic', page.document.getElementById('cc-bookings')).click();
+    assert.match(page.document.querySelector('.d-sheet').textContent, /45 minutes/, 'the same words on the line, another length behind it');
+  });
+
+  await part('loading is not a fault, and nothing is no answer', async () => {
+    const engine = slow();
+    const page = await command('pipeline', { fetch: instead({ 'application-service': (ask) => engine.answer(ask) }) });
+    await page.until(() => page.rows().length, 'the applications');
+    page.show('engine');
+    await page.settle();
+    assert.match(text(page, 'cc-engine'), /Loading/);
+    engine.go();
+    await page.until(() => /did not load/.test(text(page, 'cc-engine')), 'the fault of the engine');
+    engine.good = true;
+    page.button('Try again', page.document.getElementById('cc-engine')).click();
+    assert.ok(page.button('Trying…', page.document.getElementById('cc-engine')), 'the button says that it is trying');
+    engine.go();
+    await page.until(() => /Last run/.test(text(page, 'cc-engine')), 'the engine');
+
+    const calls = slow(edit((answer) => ({ ...answer, followUps: [], callsAwaitingOutcome: [] })));
+    const calm = await command('pipeline', { fetch: instead({ overview: edit((answer) => ({ ...answer, pipeline: [], bookings: [] })), progress: edit((answer) => ({ ...answer, customers: [], actions: [] })),
+      'application-service': edit((answer) => ({ ...answer, health: { ...answer.health, issues: [] } })), funnel: (ask) => calls.answer(ask) }) });
+    await calm.until(() => /applications/.test(calm.said()), 'the pipeline');
+    calm.show('today');
+    await calm.settle();
+    assert.ok(/Loading/.test(text(calm, 'cc-actions')) && !/Nothing is waiting/.test(text(calm, 'cc-actions')), text(calm, 'cc-actions'));
+    calls.go();
+    await calm.until(() => /Part of this list did not load/.test(text(calm, 'cc-actions')), 'the fault');
+    calls.good = true;
+    calm.button('Try again', calm.document.getElementById('cc-actions')).click();
+    assert.ok(calm.button('Trying…', calm.document.getElementById('cc-actions')));
+    calls.go();
+    await calm.until(() => /Nothing is waiting/.test(text(calm, 'cc-actions')), 'an empty list');
+  });
+
+  await part('one customer\'s list that does not load', async () => {
+    const own = slow();
+    const page = await command('pipeline', { fetch: instead({ 'overview?customer=cian': (ask) => own.answer(ask) }) });
+    await page.until(() => page.rows().length, 'the applications');
+    page.document.getElementById('cc-customer').choose('cian');
+    own.go();
+    const notice = page.document.querySelector('.s-notice');
+    await page.until(() => /A synthetic fault/.test(notice.textContent), 'the fault');
+    page.document.getElementById('cc-more').click();
+    page.button('Export this list as CSV', page.document.getElementById('cc-menu')).click();
+    await page.settle();
+    assert.match(messages(page), /Not exported/, 'a part of the list went out as if it were all: ' + messages(page));
+    page.button('Try again', notice).click();
+    assert.ok(page.button('Trying…', notice), 'nothing shows that it asks again');
+    own.go();
+    await page.until(() => page.button('Try again', notice), 'the button after a second fault');
+    own.good = true;
+    page.button('Try again', notice).click();
+    own.go();
+    await page.until(() => page.said() === '4 applications' && notice.hidden, 'the whole list');
+  });
+
+  await part('"Show fewer" after going down with j', async () => {
+    const page = await command('pipeline', { fetch: instead({ overview: edit((answer) => ({ ...answer, pipeline: answer.pipeline.slice(0, 15) })) }) });
+    await page.until(() => page.rows().length === 10, 'the first applications');
+    for (let step = 0; step < 11; step++) press(page.document, 'j');
+    assert.equal(page.rows().length, 15);
+    page.button('Show fewer').click();
+    assert.equal(page.rows().length, 10, 'the first press did nothing');
+  });
+
+  await part('saved views', async () => {
+    const page = await command('pipeline');
+    await page.until(() => page.rows().length, 'the applications');
+    const names = () => JSON.parse(localStorage.getItem('gh-cc-views')).map((view) => view.name).join();
+    const more = () => { page.document.getElementById('cc-more').click(); return page.document.getElementById('cc-menu'); };
+    localStorage.setItem('gh-cc-views', 'null');
+    assert.ok(page.button('Export this list as CSV', more()), 'the menu does not open');
+    page.document.getElementById('cc-more').click();
+    localStorage.setItem('gh-cc-views', JSON.stringify(['One', 'Two', 'Three'].map((name) => ({ name, filters: { status: 'offer' } }))));
+    const remove = (name) => more().querySelectorAll('button').find((item) => item.getAttribute('aria-label') === 'Delete the view “' + name + '”').click();
+    remove('One');
+    remove('Two');
+    page.document.querySelector('.d-toast-undo').click();
+    assert.equal(names(), 'One,Three', 'Undo brings back the one view, not the other');
+  });
+
+  await part('WhatsApp numbers', async () => {
+    const typed = ['087 123 4567', '+353 (0)87 123 4567', '00353 87 123 4567', '555 12', ''];
+    const page = await command('pipeline', { fetch: instead({ overview: edit((answer) => ({ ...answer, pipeline: answer.pipeline.map((row, index) => ({ ...row, phone: typed[index] ?? null })) })) }) });
+    await page.until(() => page.rows().length, 'the applications');
+    const links = typed.map((_, index) => {
+      page.rows()[index].querySelector('[data-part="more"]').click();
+      const menu = page.document.getElementById('cc-menu');
+      const link = page.link('WhatsApp', menu)?.getAttribute('href').split('?')[0] || null;
+      press(menu, 'Escape');
+      return link;
+    });
+    assert.deepEqual(links, [...Array(3).fill('https://wa.me/353871234567'), null, null], 'a number as the server reads it, and no link for one that leads nowhere');
+  });
+
+  await part('the filters in the address', async () => {
+    const page = await command('pipeline', { search: '?status=synthetic&due=0' });
+    await page.until(() => page.rows().length, 'the applications');
+    assert.match(page.said(), /^The latest 200 of/, 'a status nobody knows is no filter');
+    const nobody = await command('pipeline', { search: '?customer=nuala' });
+    await nobody.until(() => nobody.said() === '0 applications', 'a customer with nothing');
+    const box = nobody.document.getElementById('cc-customer');
+    assert.equal(box.options.find((item) => item.value === box.value).textContent, 'Nuala Synthetic');
+  });
+
+  await part('a phone has no keys', async () => {
+    const [page, due] = [await command('today'), await command('pipeline', { search: '?due=1' })];
+    await page.until(() => page.document.getElementById('cc-refresh'), 'today');
+    await due.until(() => due.rows().length, 'the follow-ups that are due');
+    const tips = [page, due].flatMap((item) => item.all('[data-tip]').map((node) => node.getAttribute('data-tip'))).filter((tip) => /\(\w\)$/.test(tip));
+    assert.deepEqual([...new Set(tips)], []);
+    due.document.querySelector('[data-part="note"]').click();
+    assert.ok(!/Esc/.test(text(due, 'cc-note-hint')), text(due, 'cc-note-hint'));
+    press(due.document.activeElement, 'Escape');
+  });
+
+  await part('a note that was not saved is not lost', async () => {
+    const page = await cians({ fetch: (path, init) => (init.method === 'PATCH' ? broken() : site(path, init)) });
+    const saved = page.document.querySelector('[data-notes="cian-due"]').textContent;
+    press(page.note('cian-due', 'A long note somebody typed'), 'Enter');
+    page.leave();
+    await page.until(() => page.document.querySelector('.d-toast.is-error'), 'the message about the failed save');
+    const cell = () => page.document.querySelector('[data-notes="cian-due"]');
+    assert.equal(cell().textContent, saved);
+    cell().click();
+    assert.equal(page.document.activeElement.value, 'A long note somebody typed');
+    press(page.document.activeElement, 'Escape');
+    cell().click();
+    assert.equal(page.document.activeElement.value, saved, 'Escape forgets it');
+    press(page.document.activeElement, 'Escape');
+  });
+
+  await part('how old the numbers are', async () => {
+    let status = 0;
+    const page = await command('today', { fetch: instead({ overview: (ask) => (status ? broken(status) : ask()) }) });
+    await page.until(() => text(page, 'cc-stamp') === 'Updated just now', 'the numbers');
+    press(page.document, 'r');
+    assert.equal(text(page, 'cc-stamp'), 'Refreshing…', 'Refresh shows that it does something');
+    await page.settle();
+    status = 500;
+    press(page.document, 'r');
+    await page.settle();
+    assert.equal(text(page, 'cc-stamp'), 'Not refreshed. Trying again in a minute');
+    press(page.document, 'p');
+    assert.equal(text(page, 'cc-stamp'), 'Paused · Not refreshed', 'paused: it does not try again by itself');
+    status = 401;
+    press(page.document, 'r');
+    await page.settle();
+    assert.match(text(page, 'cc-stamp'), /Reload the page to log in/);
+  });
+
+  await part('going to a card of Today that does not load', async () => {
+    const overview = slow();
+    const page = await command('pipeline', { search: '?customer=cian', fetch: instead({ overview: (ask) => overview.answer(ask) }) });
+    await page.until(() => page.said() === '4 applications', "one customer's applications");
+    const toBehind = () => { press(page.document, 'g'); press(page.document, 'c'); };
+    toBehind();
+    assert.deepEqual([openTab(page), page.address.hash], ['today', '#today'], 'the address names the open tab, also while it loads');
+    page.show('pipeline'); // somebody goes on to another tab before the answer is here
+    page.address.hash = '#pipeline';
+    overview.go();
+    await page.settle();
+    assert.deepEqual([openTab(page), page.address.hash], ['pipeline', '#pipeline'], 'nobody is pulled back');
+    toBehind();
+    overview.go();
+    await page.until(() => /A synthetic fault/.test(page.document.getElementById('command-centre').textContent), 'the fault');
+    assert.equal(page.address.hash, '#today');
+    page.button('Try again').click();
+    assert.ok(!/A synthetic fault/.test(page.document.getElementById('command-centre').textContent), 'the old fault stays while it asks again');
+    overview.good = true;
+    overview.go();
+    await page.until(() => page.document.getElementById('cc-behind'), 'today');
+  });
+
+  await part('the refresh every minute', async () => {
+    const page = await command('pipeline');
+    await page.until(() => page.rows().length, 'the applications');
+    const minute = () => { const now = Date.now; Date.now = () => now() + 61000; page.document.dispatchEvent(new Event('visibilitychange')); Date.now = now; const asked = page.asked(); return asked.length; };
+    page.asked();
+    const stage = page.document.querySelector('.s-status');
+    stage.focus();
+    assert.equal(minute(), 0, 'it waits while the drop-down is open');
+    stage.matches = (selector) => (selector === ':open' ? false : Element.prototype.matches.call(stage, selector));
+    assert.equal(minute(), 1, 'a closed drop-down that still has the keyboard stops it for good');
+    await page.settle();
+    page.button('Board').click();
+    const job = page.document.querySelector('.s-job');
+    job.classList.add('is-dragging');
+    assert.equal(minute(), 0, 'it would take the card out of the hand');
+    job.classList.remove('is-dragging');
+    assert.equal(minute(), 1);
+    await page.settle();
+  });
+  assert.deepEqual(wrong, []);
 }
 console.log('Passed Today and the Pipeline on screen: every line and tile opens the right place, the outcome of a call, honest counts, one customer\'s full list, a note that says who reads it, and nothing lost when the page closes.');
