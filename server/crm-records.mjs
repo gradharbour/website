@@ -54,10 +54,6 @@ function recPick(value, allowed, label) {
   return value;
 }
 
-function recLike(text) {
-  return text ? '%' + text.toLowerCase().replace(/[!%_]/g, (character) => '!' + character) + '%' : null;
-}
-
 function recTags(row) {
   try {
     const tags = JSON.parse(row.tags || '[]');
@@ -281,13 +277,13 @@ async function recPeople(env, query) {
   const [rows, counts, tags] = await Promise.all([
     all(stmt(db, `${REC_PEOPLE} SELECT ${REC_PERSON_FIELDS} FROM people x LEFT JOIN crm_companies c ON c.id = x.company_id
       WHERE (?2 = '' OR x.segment = ?2)
-        AND (?3 IS NULL OR lower(x.email || ' ' || x.first_name || ' ' || x.last_name || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(x.job_title, '')
-          || ' ' || COALESCE(x.phone, '')) LIKE ?3 ESCAPE '!')
+        AND (?3 IS NULL OR instr(${searchSql(`x.email || ' ' || x.first_name || ' ' || x.last_name || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(x.job_title, '')
+          || ' ' || COALESCE(x.phone, '')`)}, ?3) > 0)
         AND (?4 = '' OR x.owner_email = ?4 OR (?4 = '-' AND x.owner_email IS NULL))
         AND (?5 = 0 OR x.needs_review = 1) AND (?6 = 0 OR x.do_not_contact = 1) AND (?7 = '' OR x.lifecycle = ?7)
         AND (?8 = '' OR EXISTS (SELECT 1 FROM json_each(x.tags) t WHERE t.value = ?8)) AND (?9 = '' OR x.source = ?9)
         AND (?10 = '' OR x.company_id = ?10)
-      ORDER BY ${REC_SORTS[filter.sort]} LIMIT ?11 OFFSET ?12`, today, filter.segment, recLike(filter.q), filter.owner, filter.review, filter.dnc,
+      ORDER BY ${REC_SORTS[filter.sort]} LIMIT ?11 OFFSET ?12`, today, filter.segment, searchText(filter.q), filter.owner, filter.review, filter.dnc,
     filter.stage, filter.tag, filter.source, filter.company, REC_PAGE + 1, page * REC_PAGE)),
     all(stmt(db, `${REC_PEOPLE} SELECT segment, COUNT(*) AS total, SUM(needs_review) AS review, SUM(do_not_contact) AS dnc FROM people GROUP BY segment`, today)),
     all(stmt(db, `SELECT t.value AS tag, COUNT(*) AS total FROM crm_people p, json_each(p.tags) t WHERE p.merged_into IS NULL
@@ -666,8 +662,8 @@ async function recCompanies(env, query) {
   const db = env.DB;
   const [rows, counts] = await Promise.all([
     all(stmt(db, `SELECT ${REC_COMPANY_FIELDS} FROM crm_companies c WHERE c.merged_into IS NULL AND (?1 = '' OR c.kind = ?1)
-      AND (?2 IS NULL OR lower(c.name || ' ' || COALESCE(c.domain, '') || ' ' || COALESCE(c.city, '') || ' ' || COALESCE(c.industry, '')) LIKE ?2 ESCAPE '!')
-      ORDER BY lower(c.name), c.id LIMIT ?3 OFFSET ?4`, kind, recLike(q), REC_PAGE + 1, page * REC_PAGE)),
+      AND (?2 IS NULL OR instr(${searchSql("c.name || ' ' || COALESCE(c.domain, '') || ' ' || COALESCE(c.city, '') || ' ' || COALESCE(c.industry, '')")}, ?2) > 0)
+      ORDER BY lower(c.name), c.id LIMIT ?3 OFFSET ?4`, kind, searchText(q), REC_PAGE + 1, page * REC_PAGE)),
     all(stmt(db, 'SELECT kind, COUNT(*) AS total FROM crm_companies WHERE merged_into IS NULL GROUP BY kind')),
   ]);
   const count = { all: 0, ...Object.fromEntries(REC_COMPANY_KINDS.map((key) => [key, 0])) };
@@ -776,8 +772,8 @@ async function recDeals(env, query) {
   const rows = await all(stmt(env.DB, `SELECT ${REC_DEAL_FIELDS} FROM crm_deals d LEFT JOIN crm_people p ON p.id = d.person_id
     LEFT JOIN crm_companies c ON c.id = d.company_id
     WHERE (d.stage NOT IN ('won', 'lost') OR d.closed_at >= ?1)
-      AND (?2 IS NULL OR lower(d.name || ' ' || COALESCE(p.email, '') || ' ' || COALESCE(c.name, '')) LIKE ?2 ESCAPE '!')
-    ORDER BY COALESCE(d.close_on, '9999'), d.updated_at DESC LIMIT 400`, new Date(Date.now() - 180 * 86400000).toISOString(), recLike(q)));
+      AND (?2 IS NULL OR instr(${searchSql("d.name || ' ' || COALESCE(p.email, '') || ' ' || COALESCE(c.name, '')")}, ?2) > 0)
+    ORDER BY COALESCE(d.close_on, '9999'), d.updated_at DESC LIMIT 400`, new Date(Date.now() - 180 * 86400000).toISOString(), searchText(q)));
   return json({ deals: rows });
 }
 

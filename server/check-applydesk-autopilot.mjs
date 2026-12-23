@@ -268,7 +268,9 @@ await decide(pausedRole, 'decline');
 await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, parallel: 4 } });
 
 // Fix round 1: one batch (decision + audit + queue), queue state guard.
-const audits = (subject, like) => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE subject_id = ? AND action LIKE ?").get(subject, like).n;
+// text: the whole action, or its start when it ends with % (not LIKE: D1 refuses a pattern over 50 bytes).
+const audits = (subject, text) => sql.prepare('SELECT action FROM staff_activity WHERE subject_id = ?').all(subject)
+  .filter(({ action }) => (text.endsWith('%') ? action.startsWith(text.slice(0, -1)) : action === text)).length;
 const fx = customer('c-fix');
 // The queue update only moves a row still waiting for the decision.
 const applied = role('c-solo');

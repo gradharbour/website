@@ -32,6 +32,7 @@ const opsLabel = (job) => OPS_JOBS[job]?.[0] || OPS_LABELS[job] || job;
 // the company Gmail bridge, when it is on, must have asked for work within this many hours.
 const OPS_HEARTBEAT_MINUTES = 30;
 const OPS_STEP_FAILS = 3;
+const OPS_STEP_WAIT_HOURS = 3; // a step of the 5-minute job with no room to run for this long (AUTOMATION_STEPS, automations.mjs)
 const OPS_MAIL_WAIT_HOURS = 6;
 const OPS_BRIDGE_LATE_HOURS = 1;
 // The newest docs/crm-bridge.gs (its VERSION): an older copy in the Apps Script project is an alert, so an owner pastes it.
@@ -98,7 +99,7 @@ async function opsProblems(env, at) {
   const problems = [];
   const add = (key, level, title, detail = '') => problems.push({ key, level, title: title.slice(0, 200), detail: detail.slice(0, 1000) });
   const day = (iso) => String(iso).slice(0, 10);
-  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge] = await Promise.all([
+  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge, stepWaits] = await Promise.all([
     all(stmt(db, `SELECT r.job, r.status, r.started_at AS startedAt, r.detail FROM ops_runs r
       WHERE r.job NOT IN ('self-check', 'automations', 'automation-steps') AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job)`)),
     stmt(db, "SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'automations' AND status = 'failed' AND started_at >= ?", opsHoursAgo(at, 24)).first(),
@@ -119,6 +120,7 @@ async function opsProblems(env, at) {
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = service_mail.candidate_id)`,
     opsHoursAgo(at, OPS_MAIL_WAIT_HOURS), SERVICE_MAIL_ENDED, opsHoursAgo(at, 6 * 24), at).first(),
     stmt(db, "SELECT value FROM crm_settings WHERE key = 'bridge'").first(),
+    stmt(db, 'SELECT value FROM automation_state WHERE key = ?', AUTOMATION_WAITING).first(),
   ]);
   const ran = new Set(latest.map((row) => row.job));
   for (const row of latest) {
@@ -143,6 +145,14 @@ async function opsProblems(env, at) {
   if (heartbeat?.at ? heartbeat.at < heartbeatLate : Boolean(firstCheck?.at && firstCheck.at < heartbeatLate)) {
     add('heartbeat:automations', 'red', 'The 5-minute job has ' + (heartbeat?.at ? 'not finished since ' + heartbeat.at.slice(0, 16).replace('T', ' ') + ' UTC' : 'never finished'),
       'Customer emails, Apply Desk reminders and automations wait until it runs again. Check the */5 cron trigger in Cloudflare and Workers Logs.');
+  }
+  let waitingSince = {};
+  try { waitingSince = JSON.parse(stepWaits?.value || '{}'); } catch { waitingSince = {}; }
+  const starved = Object.keys(AUTOMATION_STEPS).filter((name) => waitingSince[name] && waitingSince[name] < opsHoursAgo(at, OPS_STEP_WAIT_HOURS));
+  if (starved.length && heartbeat?.at >= heartbeatLate) {
+    add('starved:automation-steps', 'amber', 'Part of the 5-minute job has had no room to run for ' + OPS_STEP_WAIT_HOURS + ' hours',
+      starved.map((name) => AUTOMATION_STEPS[name] + ' (waiting since ' + waitingSince[name].replace('T', ' ') + ' UTC)').join(', ')
+      + '. The job is too busy: turn off automations you do not need (Operations > Workflow), or ask for the job to be split.');
   }
   const steps = new Map();
   for (const row of stepRuns) {

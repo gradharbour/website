@@ -32,7 +32,10 @@ jobs:
           for script in $(grep -lE '^(import|export) ' dist/*.js); do
             node --input-type=module --check < "$script"
           done
+      # NODE_OPTIONS gives every check's in-memory database Cloudflare D1's own limits, so a query D1 would refuse fails here.
       - name: Build and verify the Worker
+        env:
+          NODE_OPTIONS: --import ./scripts/d1-limits.mjs
         run: |
           node server/build.mjs
           node --check dist/server/index.js
@@ -97,6 +100,7 @@ jobs:
           node server/check-cv-checker.mjs
           node server/check-cv-builder.mjs
           node server/check-engine-fixes.mjs
+          node server/check-free-plan-limits.mjs
 
   apply-desk:
     runs-on: ubuntu-latest

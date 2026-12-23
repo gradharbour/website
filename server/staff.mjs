@@ -429,14 +429,13 @@ async function staffActivity(db, query) {
   const q = field(query.get('q'), 'Search', 120);
   const before = query.get('before') ? Number(query.get('before')) : null;
   if (before !== null && !Number.isSafeInteger(before)) fail(422, 'Choose a valid page.');
-  const like = q ? '%' + q.toLowerCase().replace(/[!%_]/g, (character) => '!' + character) + '%' : null;
   const rows = await all(stmt(db, `SELECT s.id, s.tracking_id AS trackingId, s.actor_kind AS kind, s.actor_id AS actorId, s.actor_email AS actorEmail, s.action,
       s.subject_id AS subjectId, s.candidate_id AS candidateId, c.email AS candidateEmail, s.details, s.occurred_at AS occurredAt
     FROM staff_activity s LEFT JOIN candidates c ON c.id = s.candidate_id
     WHERE (?1 = '' OR s.actor_kind = ?1) AND (?2 IS NULL OR s.id < ?2)
-      AND (?3 IS NULL OR upper(s.tracking_id) = upper(?4) OR lower(s.actor_email) LIKE ?3 ESCAPE '!' OR lower(c.email) LIKE ?3 ESCAPE '!'
-        OR lower(s.action) LIKE ?3 ESCAPE '!' OR s.subject_id = ?4 OR s.candidate_id = ?4)
-    ORDER BY s.id DESC LIMIT 51`, kind, before, like, q));
+      AND (?3 IS NULL OR upper(s.tracking_id) = upper(?4) OR instr(lower(s.actor_email), ?3) > 0 OR instr(lower(c.email), ?3) > 0
+        OR instr(${searchSql('s.action')}, ?3) > 0 OR s.subject_id = ?4 OR s.candidate_id = ?4)
+    ORDER BY s.id DESC LIMIT 51`, kind, before, searchText(q), q));
   const page = rows.slice(0, 50).map(({ details, ...row }) => {
     let parsed = null;
     try { parsed = details ? JSON.parse(details) : null; } catch { parsed = null; }

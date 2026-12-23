@@ -28,6 +28,9 @@ const AUTOPILOT_STALE = 'Someone else changed Apply Desk for this customer. Relo
 const AUTOPILOT_DEFAULT_CAP = 12; // 10 to 15 a day is the target (master prompt, Phase 0). The column default in live migration 0032 stays 8, so inserts always pass this value.
 const SETTINGS_STALE = 'Someone else changed the Apply Desk settings. Reload to see them.';
 
+// Rows of the customers asked about, whose ids are bound as one JSON list (D1 allows 100 bound values in a query).
+const CUSTOMERS_ASKED = 'candidate_id IN (SELECT value FROM json_each(?))';
+
 // ---------- Eligibility gate (hardening G1, G13, G18) ----------
 const BLOCK_PAUSED = 'Apply Desk is paused for this customer.';
 const BLOCK_ENDED = 'This customer\'s service has ended.';
@@ -48,20 +51,38 @@ function applydeskVisaExpired(profileJson) {
 // deletion, permission, service, right to work, paused.
 // A job-board role (LinkedIn, Indeed, Glassdoor) needs no extra consent: the founder removed the account-access gate on 15 Dec 2026
 // (spec 2026-12-15-apply-desk-connections-design.md); the team runs the customer's job accounts. Software still never applies there.
-async function applydeskEligible(db, candidateId) {
-  const [row, permission, services, deletion] = await Promise.all([
-    stmt(db, 'SELECT running, started_at FROM applydesk_autopilot WHERE candidate_id = ?', candidateId).first(),
-    stmt(db, 'SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
-    agentLiveServices(db, candidateId),
-    stmt(db, 'SELECT 1 AS yes FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first(),
+const applydeskEligible = async (db, candidateId) => (await applydeskEligibleFor(db, [candidateId])).get(candidateId);
+
+// The same answer for many customers (the Apply queue) in one database call, however many there are: a Map of customer id to { ok, reason }.
+async function applydeskEligibleFor(db, candidateIds) {
+  const ids = [...new Set(candidateIds)];
+  if (!ids.length) return new Map();
+  const asked = JSON.stringify(ids);
+  const { list } = readTogether(db);
+  const [autos, permissions, services, deletions] = await Promise.all([
+    list(`SELECT candidate_id AS id, running, started_at FROM applydesk_autopilot WHERE ${CUSTOMERS_ASKED}`, asked),
+    list(`SELECT candidate_id AS id, mode, profile_json FROM application_permissions WHERE ${CUSTOMERS_ASKED}`, asked),
+    list(`SELECT candidate_id AS id, service FROM customer_services WHERE ${CUSTOMERS_ASKED} AND removed_at IS NULL AND expires_on >= ?`, asked, todayInDublin()),
+    list(`SELECT candidate_id AS id FROM service_deletion_requests WHERE ${CUSTOMERS_ASKED}`, asked),
   ]);
-  const no = (reason) => ({ ok: false, reason });
-  if (deletion) return no(BLOCK_DELETING);
-  if (!permission || permission.mode !== 'active') return no(BLOCK_WITHDREW);
-  if (!services.some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service))) return no(BLOCK_ENDED);
-  if (applydeskVisaExpired(permission.profile_json)) return no(BLOCK_EXPIRED);
-  if (row && row.running !== 1 && row.started_at) return no(BLOCK_PAUSED);
-  return { ok: true, reason: null };
+  const by = (rows) => new Map(rows.map((row) => [row.id, row]));
+  const [autoBy, permissionBy] = [by(autos), by(permissions)];
+  const deleting = new Set(deletions.map((row) => row.id));
+  const covered = new Set(services.filter((live) => AGENT_STAGE_SERVICES.apply.includes(live.service)).map((live) => live.id));
+  const reasonFor = (id) => {
+    const permission = permissionBy.get(id);
+    const row = autoBy.get(id);
+    if (deleting.has(id)) return BLOCK_DELETING;
+    if (!permission || permission.mode !== 'active') return BLOCK_WITHDREW;
+    if (!covered.has(id)) return BLOCK_ENDED;
+    if (applydeskVisaExpired(permission.profile_json)) return BLOCK_EXPIRED;
+    if (row && row.running !== 1 && row.started_at) return BLOCK_PAUSED;
+    return null;
+  };
+  return new Map(ids.map((id) => {
+    const reason = reasonFor(id);
+    return [id, { ok: !reason, reason }];
+  }));
 }
 
 // Staff actions stop here with a 409 and the reason; the system and agents are not gated (the mail tick records replies on a paused customer).
@@ -99,20 +120,16 @@ function autopilotAssess({ row, cv, permission, deletion, liveApply }) {
   return { state, missing };
 }
 
-// The Customers list: the same state for many customers with five queries in all (not seven per customer). rows need id and services.
+// The Customers list: the same state for many customers in one database call. rows need id and services.
 async function autopilotStatesFor(db, rows) {
-  const ids = rows.map((row) => row.id);
-  if (!ids.length) return new Map();
-  // D1 allows 100 bound parameters per query, so ask for at most 90 customers at a time.
-  const chunks = [];
-  for (let at = 0; at < ids.length; at += 90) chunks.push(ids.slice(at, at + 90));
-  const fetchAll = async (select) => (await Promise.all(chunks.map((part) =>
-    all(stmt(db, `${select} WHERE candidate_id IN (${part.map(() => '?').join(',')})`, ...part))))).flat();
+  if (!rows.length) return new Map();
+  const ids = JSON.stringify(rows.map((row) => row.id));
+  const { list } = readTogether(db);
   const [autos, cvs, permissions, deletions] = await Promise.all([
-    fetchAll('SELECT candidate_id, running, started_at, version, daily_cap FROM applydesk_autopilot'),
-    fetchAll('SELECT candidate_id FROM candidate_cvs'),
-    fetchAll('SELECT candidate_id, mode, profile_json FROM application_permissions'),
-    fetchAll('SELECT candidate_id FROM service_deletion_requests'),
+    list(`SELECT candidate_id, running, started_at, version, daily_cap FROM applydesk_autopilot WHERE ${CUSTOMERS_ASKED}`, ids),
+    list(`SELECT DISTINCT candidate_id FROM candidate_cvs WHERE ${CUSTOMERS_ASKED}`, ids),
+    list(`SELECT candidate_id, mode, profile_json FROM application_permissions WHERE ${CUSTOMERS_ASKED}`, ids),
+    list(`SELECT candidate_id FROM service_deletion_requests WHERE ${CUSTOMERS_ASKED}`, ids),
   ]);
   const by = (list) => new Map(list.map((item) => [item.candidate_id, item]));
   const [autoBy, cvBy, permissionBy, deletionBy] = [by(autos), by(cvs), by(permissions), by(deletions)];
@@ -321,9 +338,8 @@ function queueItem(row) {
 
 // blocked: why the team cannot act on the item now (the same text a 409 would carry), or null; the page hides the buttons.
 async function queueBlocked(db, items) {
-  const reasons = new Map(await Promise.all([...new Set(items.map((item) => item.candidateId))].map(async (id) => [id, (await applydeskEligible(db, id)).reason])));
-  return items.map((item) => ({ ...item,
-    blocked: reasons.get(item.candidateId) ?? null }));
+  const eligible = await applydeskEligibleFor(db, items.map((item) => item.candidateId));
+  return items.map((item) => ({ ...item, blocked: eligible.get(item.candidateId)?.reason ?? null }));
 }
 
 async function applydeskQueueList(db, state) {

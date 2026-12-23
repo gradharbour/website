@@ -750,7 +750,7 @@ console.log('Passed past applications: on or before the join day, checked dates 
   assert.equal(sql.prepare('SELECT value FROM automation_state WHERE key = ?').get('applydesk-self-applied:' + selfMade[0].id).value, 'customer');
   assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(selfMade[0].id).decision, 'approved', 'nobody is asked to decide it again');
   assert.deepEqual({ ...sql.prepare('SELECT state, note FROM applydesk_queue WHERE match_id = ?').get(selfMade[0].id) }, { state: 'applied', note: 'Applied by the customer on their own.' });
-  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Application recorded: the customer applied on their own (sent %)' AND candidate_id = 'erin'").get().n, 1);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE instr(action, 'Application recorded: the customer applied on their own (sent ') = 1 AND candidate_id = 'erin'").get().n, 1);
   // Sent again (same key or a new one): the same application, nothing new.
   assert.deepEqual((await sync([self(hex(242), 6)])).map((r) => [r.state, r.id]), [['duplicate', mine.id]]);
   assert.deepEqual((await sync([self(hex(243), 6)])).map((r) => [r.state, r.id]), [['duplicate', mine.id]]);

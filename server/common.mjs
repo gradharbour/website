@@ -170,6 +170,35 @@ async function batch(db, queries) {
   return results;
 }
 
+// Reads asked for at the same time go to D1 as one batch: a batch counts as one query against the Free plan's 50 per request, and is
+// one trip to the database. list gives every row, one the first row or null. Used like the plain helpers, inside one Promise.all:
+//   const { one, list } = readTogether(db);  const [person, jobs] = await Promise.all([one('SELECT ...', id), list('SELECT ...', id)]);
+function readTogether(db) {
+  let waiting = [];
+  const send = async () => {
+    const reads = waiting;
+    waiting = [];
+    try {
+      const results = await batch(db, reads.map((read) => read.query));
+      reads.forEach((read, index) => read.resolve(read.pick(results[index].results || [])));
+    } catch (error) {
+      reads.forEach((read) => read.reject(error));
+    }
+  };
+  const reader = (pick) => (sql, ...params) => new Promise((resolve, reject) => {
+    const query = stmt(db, sql, ...params);
+    if (!waiting.length) queueMicrotask(send);
+    waiting.push({ query, pick, resolve, reject });
+  });
+  return { one: reader((rows) => rows[0] || null), list: reader((rows) => rows) };
+}
+
+// Text search. D1 refuses a LIKE pattern over 50 bytes, so a search looks for the text with instr(searchSql(column), searchText(typed)).
+// SQLite's lower() knows only A to Z, so the vowels with a fada are folded on both sides: "orla" and "\u00d3rla" find the same person.
+const SEARCH_FOLDS = [['\u00e1', 'a'], ['\u00e9', 'e'], ['\u00ed', 'i'], ['\u00f3', 'o'], ['\u00fa', 'u']];
+const searchText = (typed) => (typed ? SEARCH_FOLDS.reduce((text, [from, to]) => text.replaceAll(from, to), typed.toLowerCase()) : null);
+const searchSql = (column) => SEARCH_FOLDS.reduce((sql, [from, to]) => `replace(replace(${sql}, '${from}', '${to}'), '${from.toUpperCase()}', '${to}')`, `lower(${column})`);
+
 const now = () => new Date().toISOString();
 
 // Activity log (table staff_activity): one row per major change or sign-in, with a tracking id (T<yymmdd>-<8 characters>),

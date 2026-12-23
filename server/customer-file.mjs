@@ -80,8 +80,7 @@ async function staffCustomerFile(env, user, id) {
   const email = person.email;
   const at = now();
   const monthAgo = new Date(Date.parse(at) - 30 * 86400000).toISOString();
-  const list = (sql, ...args) => all(stmt(db, sql, ...args));
-  const one = (sql, ...args) => stmt(db, sql, ...args).first();
+  const { one, list } = readTogether(db);
   const [password, failures, sessions, codes, methods, lastSignIn, lastSeen, signIns, service, permissionEvents, draft, deletion,
     mailbox, paid, deliverables, matches, applications, cvs, cvVersions, mail, updates, support, calls, leads, enquiries,
     signup, tasks, agentRecords, leases, kinds, accountEvents, preferences, linkedin, jobs, resumes, answers] = await Promise.all([
