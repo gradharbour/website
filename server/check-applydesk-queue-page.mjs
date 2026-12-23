@@ -69,14 +69,18 @@ const pack = { jobUrl: 'https://jobs.example.invalid/1', cv: { id: 'cv-1' }, cov
 let codeAnswer = { code: '447755', from: 'no-reply@workday.example.invalid', receivedAt: '2026-12-23T10:00:00.000Z' };
 let sentToServer = [];
 let listed = (item) => !item.matchId.startsWith('old-') || item.matchId === 'old-1'; // the full list leaves two closed roles out
+let listWaits = null; // a promise: the list is on its way until it resolves
+let listFails = false;
 globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
   const url = new URL(path, 'https://queue.invalid');
   sentToServer.push(method + ' ' + url.pathname + url.search + (body && body !== '{}' ? ' ' + body : ''));
   const answer = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
   if (url.pathname === '/api/staff/apply-queue') {
+    if (listFails) throw new TypeError('Failed to fetch');
+    await listWaits;
     const state = url.searchParams.get('state');
     const counts = {}; for (const item of everything) counts[item.state] = (counts[item.state] || 0) + 1;
-    return answer({ items: everything.filter((item) => (state ? item.state === state : listed(item))), counts });
+    return answer({ items: everything.filter((item) => (state ? item.state === state : listed(item))).slice(0, 500), counts }); // 500 at most, as the server
   }
   const [, id, verb] = /^\/api\/staff\/apply-queue\/([^/]+)\/([a-z]+)/.exec(url.pathname) || [];
   if (verb === 'pack') return id === 'code' || id === 'hand' ? answer({ pack: { ...pack, cv: { id: everything.find((item) => item.matchId === id).cvId } } }) : answer({ error: 'No pack.' }, 409);
@@ -237,6 +241,31 @@ await qa('a message that is being typed survives a refresh, and a double click s
   form('login').fire('submit'); form('login').fire('submit'); await settle();
   assert.equal(sentToServer.filter((one) => one.startsWith('POST')).length, 1, sentToServer.join(' | '));
 });
+// Seen in the browser with a list that takes a second to load (QA 23 Dec 2026): the second press was sent as well, and "This role cannot move
+// from Applied to Applied." stood where "Application recorded." had been.
+await qa('a role stays busy until the queue is read again, so a second press sends nothing', async () => {
+  await showState('ready-to-apply');
+  let come;
+  listWaits = new Promise((done) => { come = done; });
+  sentToServer = [];
+  button(row('hand'), 'Release').fire('click'); await settle();
+  assert.equal(row('hand').getAttribute('aria-busy'), 'true', 'the choice is saved and the list is on its way');
+  button(row('hand'), 'Release').fire('click'); await settle();
+  assert.equal(sentToServer.filter((one) => one.startsWith('POST')).length, 1, sentToServer.join(' | '));
+  come(); listWaits = null; await settle();
+  assert.ok(!row('hand').hasAttribute('aria-busy'));
+  assert.equal(status(), 'Released.');
+});
+await qa('a choice that was saved is said, also when the queue can not be read again', async () => {
+  listFails = true;
+  await press('hand', 'Release'); // an error nobody catches makes this line fail
+  assert.match(status(), /^Released\. .*Refresh queue/);
+  await refresh();
+  assert.match(status(), /couldn.t load/, 'pressed again without a connection');
+  listFails = false;
+  await refresh();
+  assert.equal(status(), '', 'an old error does not stay beside a fresh list');
+});
 await qa('the search looks in every state and says where the roles are', async () => {
   const box = root.querySelector('input[type=search]');
   const type = async (value) => { box.value = value; await box.fire('input'); await settle(); };
@@ -271,6 +300,24 @@ await qa('D5 a link to a role outside the list opens it', async () => {
   assert.ok(row('old-3').classList.contains('is-focus'));
   place.hash = '#apply-queue?match=gone'; await page.fire('hashchange'); await settle();
   assert.equal(status(), 'This role is no longer in the Apply queue.');
+});
+// With 604 roles in one state the button said "Show all 500", a search counted 3 of a customer's 4 roles, and a link to one of the 104 others
+// said that it was no longer in the queue (seen with 150 customers, QA 23 Dec 2026).
+await qa('a state with more roles than the server lists says so, and a link past them claims nothing false', async () => {
+  everything.push(...Array.from({ length: 503 }, (_, i) => make('many-' + i, 'waiting-customer')));
+  await refresh(); await showState('waiting-customer');
+  assert.equal(chipFor('waiting-customer').textContent, 'Waiting on customer 504');
+  assert.match(root.textContent, /Only the first 500 of the 504 roles in Waiting on customer are listed here\./);
+  place.hash = '#apply-queue?match=many-502'; await page.fire('hashchange'); await settle();
+  assert.match(status(), /^This role is not in the list\. It left the queue, or it stands behind the first 500/);
+  const box = root.querySelector('input[type=search]');
+  box.value = 'x'; await box.fire('input'); await settle();
+  assert.equal(status(), '', 'the message goes with the next step');
+  box.value = ''; await box.fire('input'); await settle();
+  everything.splice(-503);
+  await refresh();
+  assert.doesNotMatch(root.textContent, /are listed here/);
+  place.hash = ''; await showState('needs-person');
 });
 await qa('a role that came in after the queue was read is found', async () => {
   // Added by hand in Customers and opened from the link there: the page said it was no longer in the queue (seen in the browser, QA 23 Dec 2026).

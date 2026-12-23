@@ -36,6 +36,7 @@ let whole = new Set(); // states read on their own since the last full read
 const clouds = new Map(); // matchId -> { session, liveUrl } read from the server on each load; held in memory only, never written anywhere
 const SHOWN = 10; // rows of a state before "Show all"
 const SHOWN_IN_LANE = 4; // and of a lane on the board
+const LISTED = 500; // the most roles of one state the server lists (applydeskQueueList)
 const unfolded = new Set(); // the states that show every role
 const STALE = 2 * 60000; // opened again after this long, the queue is read again
 let readAt = 0;
@@ -82,7 +83,7 @@ function dropCode(id) {
   rowOf(id)?.querySelector('.aq-code')?.remove();
 }
 async function readCode(item) {
-  const found = await act(item, 'code', {}, 'The code is on the role below. It is hidden again in ' + CODE_MINUTES + ' minutes.');
+  const found = await act(item, 'code', {}, 'The code is on the role below. It is hidden again in ' + CODE_MINUTES + ' minutes.', 'never');
   if (!found?.code) return;
   codes.set(item.matchId, found);
   paintRows();
@@ -110,22 +111,34 @@ function packPanel(item) {
   return panel;
 }
 
-// Sends one choice. Returns the server's answer, null when it refused, undefined when an earlier choice is still being saved.
-async function act(item, verb, data, done) {
+// Sends one choice, then reads the queue again. The role stays busy until its new row is drawn: a second press while the list was still on
+// its way sent the choice once more, and the refusal it got took the place of the good message (QA 23 Dec 2026).
+// again: 'saved', 'always' (also after a refusal) or 'never' (the caller goes on).
+// Returns the server's answer, null when it refused, undefined when an earlier choice is still being saved.
+async function act(item, verb, data, done, again = 'saved') {
   if (busy.has(item.matchId)) return undefined;
   busy.add(item.matchId);
   rowOf(item.matchId)?.setAttribute('aria-busy', 'true');
+  let saved = null;
+  let fresh = false;
   try {
-    const saved = await api(path(item, verb), { method: 'POST', data: data ?? {} });
+    saved = await api(path(item, verb), { method: 'POST', data: data ?? {} });
     tell(done);
-    return saved;
   } catch (error) {
     tell(error.message, true);
-    return null;
-  } finally {
-    busy.delete(item.matchId);
-    rowOf(item.matchId)?.removeAttribute('aria-busy');
   }
+  try {
+    if (again === 'always' || (saved && again === 'saved')) fresh = await readQueue();
+  } catch {
+    if (saved) tell(done + ' The list could not be read again. Press Refresh queue.', true);
+  }
+  busy.delete(item.matchId);
+  rowOf(item.matchId)?.removeAttribute('aria-busy');
+  if (fresh) {
+    paint();
+    await readDetails();
+  }
+  return saved;
 }
 
 // ---------- Forms on a row ----------
@@ -171,21 +184,19 @@ const choice = (text, run, { main = false, primary = false } = {}) =>
 const outside = (text, href, primary = false) =>
   el('a', { class: 'button ' + (primary ? 'primary' : 'secondary') + ' compact', href, target: '_blank', rel: 'noopener noreferrer', text });
 
-async function take(item) {
-  // A failed take usually means another person got there first: reload so the row stops offering Take (reload keeps the message).
-  if (await act(item, 'take', {}, 'You took this role for 2 hours.') !== undefined) await reload().catch(() => {});
-}
+// A refused take usually means another person got there first: the queue is read again then too, so the row stops offering Take.
+const take = (item) => act(item, 'take', {}, 'You took this role for 2 hours.', 'always');
 // Nothing is sent to an employer for a job that is gone, so a role nobody checked in the last 24 hours asks this first.
 const takeForm = (item) => openForm(item, 'Take', () => [el('p', { text: 'Look at the posting first. Is it still open?' }),
   isLink(item.jobUrl) ? outside('Open the posting', item.jobUrl)
     : el('button', { type: 'button', class: 'button secondary compact', text: 'Show the job', onclick: () => showJob(item) })], 'Yes, it is open. Take the role', () => async () => {
-  if (await act(item, 'open', {}, 'Posting recorded as open.')) await take(item);
+  if (await act(item, 'open', {}, 'Posting recorded as open.', 'never')) await take(item);
 });
 
 // In the order of the work. main: the next steps of the person who holds the role; the rest waits under "More" (see actionParts).
 function choicesFor(item) {
   const mine = item.takenBy === me.email;
-  const move = (to, extra, done) => async () => { if (await act(item, 'move', { to, ...extra }, done)) await reload(); };
+  const move = (to, extra, done) => () => act(item, 'move', { to, ...extra }, done);
   const close = () => choice('Close', async () => {
     if (window.confirm('Close this role? It leaves the queue.')) await move('closed', {}, 'Role closed.')();
   });
@@ -203,22 +214,18 @@ function choicesFor(item) {
   if (item.state === 'closed') return [];
   if (item.state === 'ready-to-decide') {
     // Nothing is approved before its tailored CV is there (the server refuses it), so then the next step is the CV itself.
-    return [item.cvId ? choice('Approve', async () => {
-      if (await act(item, 'decide', { decision: 'approve' }, 'Role approved.')) await reload();
-    }, { main: true, primary: true }) : choice('Add the CV', () => showJob(item), { main: true, primary: true }), choice('Decline', () => openForm(item, 'Decline', () => [labelled('Why decline this role',
+    return [item.cvId ? choice('Approve', () => act(item, 'decide', { decision: 'approve' }, 'Role approved.'), { main: true, primary: true })
+      : choice('Add the CV', () => showJob(item), { main: true, primary: true }), choice('Decline', () => openForm(item, 'Decline', () => [labelled('Why decline this role',
       el('select', { name: 'declineReason' }, el('option', { value: '', text: 'Choose a reason' }), Object.entries(DECLINE_REASONS).map(([id, text]) => el('option', { value: id, text }))))], 'Decline role', (form) => {
       const reason = form.querySelector('select');
-      return reason.value ? async () => { if (await act(item, 'decide', { decision: 'decline', reason: reason.value }, 'Role declined.')) await reload(); }
-        : 'Say why you decline this role.';
+      return reason.value ? () => act(item, 'decide', { decision: 'decline', reason: reason.value }, 'Role declined.') : 'Say why you decline this role.';
     }), { main: true })];
   }
   const all = [];
   if (!item.takenBy) {
     all.push(choice('Take', () => (asksPosting(item) ? takeForm(item) : take(item)), { main: true, primary: true }));
   } else if (mine) {
-    all.push(choice('Release', async () => {
-      if (await act(item, 'release', {}, 'Released.')) { packs.delete(item.matchId); await reload(); }
-    }));
+    all.push(choice('Release', () => act(item, 'release', {}, 'Released.')));
   }
   if (!mine && !me.owner) return all;
   const found = clouds.get(item.matchId);
@@ -268,7 +275,7 @@ function actionParts(item) {
 
 // Cloud apply: the live session for a role this person may act on. The server gates every call (and answers 409/503 when cloud applying
 // is off or no browser is connected); that message shows in the status line. The live-view link goes only into the link's href.
-const cloudRun = (item, verb, done) => async () => { if (await act(item, 'cloud/' + verb, {}, done)) await reload().catch((error) => tell(error.message, true)); };
+const cloudRun = (item, verb, done) => () => act(item, 'cloud/' + verb, {}, done);
 function cloudPanel(item) {
   const found = clouds.get(item.matchId);
   const session = found?.session;
@@ -415,10 +422,15 @@ async function findRole(id) {
 }
 
 // ---------- The list ----------
+// Whether a state holds more roles than the server lists. The page says so: a search and a link see only the listed ones.
+const isCut = (state) => (counts[state] ?? 0) > LISTED && items.filter((item) => item.state === state).length >= LISTED;
 function matching() {
   const query = search.trim().toLowerCase();
   return query ? items.filter((item) => [item.customer, item.role, item.company, item.takenBy].some((value) => String(value || '').toLowerCase().includes(query))) : items;
 }
+
+// The number beside a state: what the search found in it, else all of it.
+const countOf = (state, found) => (found ? found.filter((item) => item.state === state).length : counts[state] ?? 0);
 
 // One state: its first rows and "Show all". When a search finds nothing here, it says where the roles are.
 function roleList(state, shown, limit) {
@@ -437,7 +449,7 @@ function roleList(state, shown, limit) {
     paintRows();
     // The keyboard goes on at the first row that was hidden.
     rowOf(rows[all ? 0 : limit].matchId)?.querySelector('.aq-name')?.focus();
-  } }) : null];
+  } }) : null, isCut(state) ? el('p', { class: 'cd-ws-sub', text: 'Only the first ' + LISTED + ' of the ' + counts[state] + ' roles in ' + LABELS[state] + ' are listed here.' }) : null];
 }
 function drawRows() {
   const shown = matching();
@@ -445,7 +457,7 @@ function drawRows() {
     parts.list.replaceChildren(...STATES.map((state) => {
       const id = 'aq-lane-' + state;
       return el('section', { class: 'harbour-lane', 'aria-labelledby': id },
-        el('h3', { id }, LABELS[state], el('span', { class: 'crm-col-count', text: String(shown.filter((item) => item.state === state).length) })), roleList(state, shown, SHOWN_IN_LANE));
+        el('h3', { id }, LABELS[state], el('span', { class: 'crm-col-count', text: String(countOf(state, search.trim() ? shown : null)) })), roleList(state, shown, SHOWN_IN_LANE));
     }));
   } else parts.list.replaceChildren(...roleList(filter, shown, SHOWN).filter(Boolean));
 }
@@ -472,7 +484,7 @@ function paint() {
   chips.hidden = boardMode;
   for (const button of chips.querySelectorAll('button')) {
     const state = button.getAttribute('data-state');
-    button.textContent = LABELS[state] + ' ' + (found ? found.filter((item) => item.state === state).length : counts[state] ?? 0);
+    button.textContent = LABELS[state] + ' ' + countOf(state, found);
     button.setAttribute('aria-pressed', String(filter === state));
     // On a phone the states are one sideways row: the chosen one is moved to its middle.
     if (filter === state) chips.scrollLeft = button.offsetLeft - (chips.clientWidth - button.offsetWidth) / 2;
@@ -492,11 +504,11 @@ function showState(state) {
 
 // The parts that stay: only their contents change, so a search being typed and the message line survive a refresh.
 function frame() {
-  const box = el('input', { type: 'search', maxlength: 120, value: search, oninput: () => { search = box.value; paintShown(); } });
+  const box = el('input', { type: 'search', maxlength: 120, value: search, oninput: () => { search = box.value; tell(''); paintShown(); } });
   const chips = el('div', { class: 'crm-seg aq-chips', role: 'group', 'aria-label': 'Show roles in state' }, STATES.map((state) =>
     el('button', { type: 'button', 'aria-pressed': 'false', 'data-state': state, text: LABELS[state], onclick: () => showState(state) })));
   const toggle = el('div', { class: 'crm-seg harbour-board-toggle', role: 'group', 'aria-label': 'Apply queue layout' },
-    ['List', 'Board'].map((label) => el('button', { type: 'button', text: label, 'aria-pressed': 'false', onclick: () => { boardMode = label === 'Board'; paintShown(); } })));
+    ['List', 'Board'].map((label) => el('button', { type: 'button', text: label, 'aria-pressed': 'false', onclick: () => { boardMode = label === 'Board'; tell(''); paintShown(); } })));
   parts = { box, chips, toggle, status: el('p', { class: 'portal-feedback aq-status', role: 'status', 'aria-live': 'polite', hidden: true }),
     list: el('div', { class: 'aq-list-wrap', role: 'region', 'aria-label': 'Apply queue roles' }, el('p', { class: 'cd-ws-sub', text: 'Loading the queue…' })) };
   return el('div', { class: 'aq-host' }, el('div', { class: 'aq-toolbar' }, toggle, el('label', {}, 'Search the apply queue', box)), chips, parts.status, parts.list);
@@ -547,7 +559,8 @@ async function show({ state, match, narrow = false }) {
 }
 function paintLinked(gone) {
   paint();
-  tell(gone ? 'This role is no longer in the Apply queue.' : '', gone);
+  tell(!gone ? '' : STATES.some(isCut) ? 'This role is not in the list. It left the queue, or it stands behind the first ' + LISTED + ' roles of its state.'
+    : 'This role is no longer in the Apply queue.', gone);
   parts.list.querySelector('.is-focus')?.scrollIntoView({ block: 'center' });
 }
 const linkedRole = () => new URLSearchParams(location.hash.split('?')[1] || '').get('match');
@@ -559,7 +572,7 @@ whenStaffReady((session) => {
   const started = readQueue(true);
   started.catch(() => {});
   const opened = new Promise((resolve) => whenViewOpens(root, resolve)).then(async () => {
-    const refresh = () => reload().catch((error) => tell(error.message, true));
+    const refresh = () => { tell(''); return reload().catch((error) => tell(error.message, true)); };
     root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles the Apply Desk hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
       el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: refresh }), frame(), resultsPanel());
     try {
@@ -583,7 +596,7 @@ whenStaffReady((session) => {
       paintLinked(await show({ match }));
       await holdClouds();
       paintRows();
-    }).catch(() => {});
+    }).catch((error) => tell(error.message + ' Press Refresh queue.', true)); // the roles on screen are old, so that is said
   });
   // Another part of Operations opens the queue at a state, or at one role: detail { state, match }, match is the role's id.
   window.addEventListener('gh:apply-queue', (event) => {
