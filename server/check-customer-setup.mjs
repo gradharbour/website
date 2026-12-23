@@ -331,7 +331,8 @@ assert.equal(take().length, 0);
   take();
   const { cv: lenaCv } = await call('/api/cv', { method: 'POST', headers: { ...lena, 'X-Filename': 'Lena.pdf' }, body: tinyPdf, type: 'application/pdf' }, 201);
   const mine = async () => (await call('/api/application-service', { headers: lena })).permission;
-  const confirm = async (data) => call('/api/application-service', { method: 'PUT', headers: lena, data: { mode: 'active', revision: (await mine())?.revision || 0, cvId: lenaCv.id, ...form, name: 'Lena Test', ...agreed, ...data } });
+  const confirm = async (data) => call('/api/application-service', { method: 'PUT', headers: lena, data: { mode: 'active', revision: (await mine())?.revision || 0, cvId: lenaCv.id,
+    consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true, ...form, name: 'Lena Test', ...data } });
   await confirm({ linkedin: four, linkedinWas: three });
   assert.deepEqual([(await link()).url, (await mine()).profile.linkedin], [four, four]);
   await card(five);

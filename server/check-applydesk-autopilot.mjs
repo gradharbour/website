@@ -2802,17 +2802,17 @@ delete env.GRADHARBOUR_RESEND_KEY;
   const kept = (id) => [queueRow(id).state, matchRow(id).decision, matchRow(id).withdrawn_at, matchRow(id).closed_at];
   const blocks = { ...blockers, never: (id) => sql.prepare('DELETE FROM application_permissions WHERE candidate_id = ?').run(id),
     'service-paused': (id) => sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = ?").run(id) };
-  const whys = { ...REASON, never: 'The customer has not given permission to apply yet.', 'service-paused': 'The customer\'s applications are paused.' };
   for (const [name, block] of Object.entries(blocks)) {
     await qa('a blocked customer (' + name + '): no may still be said', async () => {
       const id = 'c-no-' + name;
-      const why = whys[name];
       customer(id); running(id);
       const [declineHeld, declineOwner, closeHeld, closeOwner, late, free] = Array.from({ length: 6 }, () => inState('ready-to-decide', { candidateId: id }));
       const work = inState('ready-to-apply', { candidateId: id });
       for (const one of [declineHeld, closeHeld, work]) heldBy(one, 'akshay@example.com');
       heldBy(late, 'akshay@example.com', 3);
       block(id);
+      const why = (await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === free).blocked;
+      assert.ok(why && why === (REASON[name] || why), 'the queue says why'); // the words of the other two are checked in I5
       for (const who of [admin, owner]) assert.equal(msg(await decide(declineHeld, 'approve', who, 409)), why, 'approve stays refused');
       assert.equal(msg(await decide(declineHeld, 'decline', ben, 409)), why, 'not by somebody who does not hold it');
       assert.equal(msg(await decide(free, 'decline', admin, 409)), why, 'nor a role nobody holds');
