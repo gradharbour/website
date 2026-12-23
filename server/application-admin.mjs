@@ -218,6 +218,45 @@ async function serviceWhatsAppIds(db,id,email) {
   return [...ids].slice(0,20);
 }
 
+// What the team wrote stays when a customer is deleted (it is the team's work), without the person: table, column, most letters it takes.
+const TEAM_TEXTS = [['staff_tasks','title',160],['staff_tasks','notes',4000],['staff_tasks','checklist',8000],['staff_task_comments','body',2000],
+  ['staff_projects','name',80],['staff_projects','description',2000],['crm_deals','name',160],['crm_deals','lost_reason',200],
+  ['crm_activities','subject',200],['crm_activities','body',4000]];
+
+// The updates that take a customer's email and names out of those texts. Read first and changed here, because SQL also replaces inside other
+// words: with a customer called Ana, "Analyst" became "a deleted customerlyst" in every task. The new words are longer than a short name, so
+// a text is cut at the limit of its column: one full title stopped the whole deletion (QA 23 Dec 2026).
+async function serviceForgetInTexts(db,id,email) {
+  // Every name they are known by, the longest first, so no part of a name is left behind: the one in their profile, in the application form
+  // or in its draft (CUSTOMER_NAME), and the one in Contacts or on a website form, which "Follow up with", "Reply to" and "Next step with"
+  // write into a task. Anybody can type any word as a name on a website form, so there only a first and a last name count.
+  const names = (await all(stmt(db,`SELECT DISTINCT trim(name) AS name FROM (SELECT name FROM candidate_profiles WHERE candidate_id=?1
+    UNION ALL SELECT json_extract(profile_json,'$.name') FROM application_permissions WHERE candidate_id=?1
+    UNION ALL SELECT json_extract(profile_json,'$.name') FROM onboarding_drafts WHERE candidate_id=?1
+    UNION ALL SELECT name FROM (SELECT first_name||' '||last_name AS name FROM crm_people WHERE candidate_id=?1 OR email=?2
+      UNION ALL SELECT customer_name FROM public_enquiries WHERE lower(reply_email)=?2 UNION ALL SELECT name FROM funnel_leads WHERE lower(email)=?2
+      UNION ALL SELECT name FROM intro_calls WHERE candidate_id=?1 OR lower(email)=?2) WHERE instr(trim(name),' ')>0)
+    WHERE length(trim(name))>=3 ORDER BY length(trim(name)) DESC LIMIT 20`,id,email))).map(row=>row.name);
+  const literal = text => text.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&');
+  const whole = (list,flags) => list.length ? [new RegExp('(?<!\\p{Script=Latin})(?:'+list.map(literal).join('|')+')(?!\\p{Script=Latin})',flags)] : [];
+  // Their email and a full name in any case; one word only as it is written ("Mark", not "mark"). joana@example.com is not ana@example.com.
+  const theirs = [new RegExp('(?<!\\w[.%+-]?)'+literal(email)+'(?!\\w)','gi'),
+    ...whole(names.filter(name=>name.includes(' ')),'giu'),...whole(names.filter(name=>!name.includes(' ')),'gu')];
+  const without = text => theirs.reduce((left,known)=>left.replace(known,'a deleted customer'),text);
+  const steps = text => [200,100].map(most=>JSON.stringify(JSON.parse(text).map(step=>({...step,text:without(String(step.text)).slice(0,most)})))).find(list=>list.length<=8000);
+  const written = JSON.stringify([...new Set([email,...names].flatMap(text=>[text,JSON.stringify(text).slice(1,-1)]))]); // a checklist is JSON: Pat \"Paddy\" Byrne
+  const found = await batch(db,TEAM_TEXTS.map(([table,column])=>stmt(db,`SELECT id,${column} AS text FROM ${table}
+    WHERE EXISTS (SELECT 1 FROM json_each(?) WHERE instr(lower(${column}),lower(value))>0)`,written)));
+  return TEAM_TEXTS.map(([table,column,most],index)=>{
+    const changed = found[index].results.flatMap(({id,text})=>{
+      const left = column==='checklist' ? steps(text) : without(text);
+      return left===text ? [] : [{id,text:left.slice(0,most)}];
+    });
+    return stmt(db,`UPDATE ${table} SET ${column}=(SELECT json_extract(value,'$.text') FROM json_each(?1) WHERE json_extract(value,'$.id')=${table}.id)
+      WHERE ${table}.id IN (SELECT json_extract(value,'$.id') FROM json_each(?1))`,JSON.stringify(changed));
+  });
+}
+
 async function serviceApproveDeletion(request,env,user) {
   if (!user.isOwner) fail(403,'Primary owner access is required.');
   if (request.method !== 'POST') fail(405,'Use POST to complete deletion.');
@@ -244,12 +283,6 @@ async function serviceApproveDeletion(request,env,user) {
   // WhatsApp chats) goes too, matched on the account email (any case) and the phone numbers they gave. Read before anything is removed.
   const lowerEmail = contactEmail || '';
   const waIds = await serviceWhatsAppIds(db,id,lowerEmail);
-  // Every name they are known by: a task keeps the name it was written with, and before they saved a profile that was the one
-  // in the application form or its draft (CUSTOMER_NAME). The longest first, so no part of a name is left behind.
-  const names = (await all(stmt(db,`SELECT DISTINCT trim(name) AS name FROM (SELECT name FROM candidate_profiles WHERE candidate_id=?1
-    UNION ALL SELECT json_extract(profile_json,'$.name') FROM application_permissions WHERE candidate_id=?1
-    UNION ALL SELECT json_extract(profile_json,'$.name') FROM onboarding_drafts WHERE candidate_id=?1)
-    WHERE length(trim(name))>=3 ORDER BY length(trim(name)) DESC`,id))).map(row=>row.name);
   const forms = `SELECT id FROM public_enquiries WHERE lower(reply_email)=?2 UNION SELECT id FROM intro_calls WHERE candidate_id=?1 OR lower(email)=?2
     UNION SELECT id FROM funnel_leads WHERE lower(email)=?2`;
   const queries = [
@@ -267,15 +300,8 @@ async function serviceApproveDeletion(request,env,user) {
       stmt(db,'DELETE FROM intro_calls WHERE candidate_id=?1 OR lower(email)=?2',id,lowerEmail),
       stmt(db,'DELETE FROM funnel_leads WHERE lower(email)=?',lowerEmail),
       stmt(db,'DELETE FROM public_enquiries WHERE lower(reply_email)=?',lowerEmail),
-      // Team tasks stay (they are the team's work), without the person: no contact email, their name and email taken out.
       stmt(db,'UPDATE staff_tasks SET contact_email=NULL WHERE lower(contact_email)=?',lowerEmail),
-      ...(names.length?names:['']).flatMap(person=>[
-        stmt(db,`UPDATE staff_tasks SET title=replace(replace(title,?1,'a deleted customer'),?2,'a deleted customer'),
-          notes=replace(replace(notes,?1,'a deleted customer'),?2,'a deleted customer') WHERE instr(lower(title),?1)>0 OR instr(lower(COALESCE(notes,'')),?1)>0
-          OR (?2<>'' AND (instr(title,?2)>0 OR instr(COALESCE(notes,''),?2)>0))`,lowerEmail,person),
-        stmt(db,`UPDATE staff_task_comments SET body=replace(replace(body,?1,'a deleted customer'),?2,'a deleted customer') WHERE instr(lower(body),?1)>0
-          OR (?2<>'' AND instr(body,?2)>0)`,lowerEmail,person),
-      ]),
+      ...await serviceForgetInTexts(db,id,lowerEmail),
     ] : []),
     stmt(db,'DELETE FROM crm_activities WHERE person_id IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2 OR merged_into IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2))',id,contactEmail||''),
     stmt(db,'DELETE FROM crm_people WHERE merged_into IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2)',id,contactEmail||''),

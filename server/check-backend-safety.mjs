@@ -79,7 +79,7 @@ const stamp = new Date().toISOString();
 const ins = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`)
   .run(...Object.values(row));
 const people = {
-  gone: { id: 'safety-gone', email: 'niamh.gone@example.com', name: 'Niamh Gone', typed: 'Niamh Typed', phone: '+353 87 555 0101', wa: '353875550101' },
+  gone: { id: 'safety-gone', email: 'niamh.gone@example.com', name: 'Niamh Gone', typed: 'Niamh "Nia" Typed', phone: '+353 87 555 0101', wa: '353875550101' },
   kept: { id: 'safety-kept', email: 'cian.kept@example.com', name: 'Cian Kept', typed: 'Cian Typed', phone: '087 555 0202', wa: '353875550202' },
 };
 const who = (person) => ({ 'oai-authenticated-user-id': person.id, 'oai-authenticated-user-email': person.email });
@@ -121,6 +121,16 @@ for (const person of Object.values(people)) {
   ins('onboarding_drafts', { candidate_id: p, cv_id: '', profile_json: JSON.stringify({ name: person.typed }), updated_at: stamp });
   ins('staff_tasks', { id: p + '-t2', title: 'Apply Desk run failing for ' + person.typed, notes: person.typed + ' needs a person for the Analyst role', created_by: 'applydesk', created_at: stamp, updated_at: stamp });
   ins('staff_task_comments', { id: p + '-tc', task_id: p + '-t2', author_email: 'owner@example.com', body: 'Called ' + person.typed, created_at: stamp });
+  // The team names them in more places (QA 23 Dec 2026): a checklist, a project, a deal and a note on it, an email typed in capitals, and
+  // the name from Contacts or a website form, which "Follow up with" and "Next step with" write into a new task.
+  const first = person.name.split(' ')[0];
+  sql.prepare("UPDATE crm_people SET last_name = 'Contact' WHERE id = ?").run(p + '-crm');
+  sql.prepare('UPDATE funnel_leads SET name = ? WHERE id = ?').run(first + ' Formname', p + '-f');
+  ins('staff_tasks', { id: p + '-t3', title: 'Follow up with ' + first + ' Contact', notes: 'Next step with ' + first + ' Formname. ' + person.email.toUpperCase() + ' wrote.',
+    checklist: JSON.stringify([{ text: 'Ring ' + person.typed + ' today', done: true }, { text: 'Send the "Analyst" list', done: false }]), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
+  ins('staff_projects', { id: p + '-pr', name: 'Plan for ' + person.typed, description: 'Start with ' + person.name, created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
+  ins('crm_deals', { id: p + '-d', name: person.name + ', Application Support', person_id: p + '-crm', created_by: 'owner@example.com', created_at: stamp, updated_by: 'owner@example.com', updated_at: stamp });
+  ins('crm_activities', { id: p + '-da', kind: 'note', body: person.name + ' wants to start in January', deal_id: p + '-d', occurred_at: stamp, created_by: 'owner@example.com', created_at: stamp });
   ins('automation_state', { key: 'details-tick:' + p + ':linkedin', value: '1', updated_at: stamp });
 }
 
@@ -172,6 +182,39 @@ const leftFor = (person) => {
 for (const [what, n] of Object.entries(leftFor(people.gone))) assert.equal(n, 0, 'deleted customer: no ' + what + ' left');
 for (const [what, n] of Object.entries(leftFor(people.kept))) assert(n > 0, 'other customer keeps their ' + what);
 assert.equal(count('SELECT COUNT(*) AS n FROM staff_tasks WHERE id = ?', people.gone.id + '-t'), 1, 'the team task stays, without the person in it');
+// Every column of every table, so a new place that names people is found here too.
+const named = (text) => rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").flatMap(({ name: table }) => rows(`PRAGMA table_info("${table}")`)
+  .filter(({ name: column }) => count(`SELECT COUNT(*) AS n FROM "${table}" WHERE instr(lower("${column}"), lower(?)) > 0`, text)).map(({ name: column }) => table + '.' + column));
+for (const text of ['Niamh', people.gone.email, people.gone.phone, people.gone.wa]) assert.deepEqual(named(text), [], 'nothing holds ' + text);
+assert(named('Cian').length > 10 && named(people.kept.email).length > 5, 'the other customer is still there');
+const task = rows('SELECT title, notes, checklist FROM staff_tasks WHERE id = ?', people.gone.id + '-t3')[0];
+assert.deepEqual([task.title, task.notes, JSON.parse(task.checklist)], ['Follow up with a deleted customer', 'Next step with a deleted customer. a deleted customer wrote.',
+  [{ text: 'Ring a deleted customer today', done: true }, { text: 'Send the "Analyst" list', done: false }]]);
+assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-d')[0].name, 'a deleted customer, Application Support');
+
+// A customer with a short name (QA 23 Dec 2026). "Ana" is in "Analyst", and ana@example.com in joana@example.com: only the person goes out
+// of a text. "a deleted customer" is longer than "Ana", so a text at the limit of its column is cut: one full title stopped the deletion.
+{
+  const ana = { id: 'safety-ana', email: 'ana@example.com' };
+  await call('/api/account', { method: 'POST', headers: who(ana) });
+  ins('candidate_profiles', { candidate_id: ana.id, name: 'Ana', location: '', education_level: '', target_roles: '', skills: '', employment_preferences: '', updated_at: stamp });
+  const full = (most) => 'Ana, the Analyst. '.repeat(most).slice(0, most);
+  const list = Array.from({ length: 24 }, (_, index) => ({ text: 'Ana ' + '"'.repeat(150), done: index % 2 === 0 }));
+  ins('staff_tasks', { id: 'ana-1', title: 'Send the Analyst list to Ana.', notes: 'Not joana@example.com, but ana@example.com.', created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
+  ins('staff_tasks', { id: 'ana-2', title: full(160), notes: full(4000), checklist: JSON.stringify(list), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
+  ins('staff_task_comments', { id: 'ana-3', task_id: 'ana-2', author_email: 'owner@example.com', body: full(2000), created_at: stamp });
+  ins('staff_projects', { id: 'ana-4', name: full(80), description: full(2000), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
+  await call('/api/application-service/deletion', { method: 'POST', headers: who(ana), data: { confirm: true } }, 202);
+  await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: ana.id } });
+  assert.deepEqual({ ...rows("SELECT title, notes FROM staff_tasks WHERE id = 'ana-1'")[0] },
+    { title: 'Send the Analyst list to a deleted customer.', notes: 'Not joana@example.com, but a deleted customer.' });
+  const long = rows("SELECT title, notes, checklist FROM staff_tasks WHERE id = 'ana-2'")[0];
+  for (const [text, most] of [[long.title, 160], [long.notes, 4000], [rows("SELECT body FROM staff_task_comments WHERE id = 'ana-3'")[0].body, 2000]]) {
+    assert(text.startsWith('a deleted customer, the Analyst. a deleted customer, the Analyst. ') && text.length === most && !/Ana\b/.test(text), text.slice(0, 80));
+  }
+  const items = JSON.parse(long.checklist);
+  assert.deepEqual([items.length, items.every((item, index) => /^a deleted customer "{50,}$/.test(item.text) && item.done === (index % 2 === 0))], [24, true], 'no step of the checklist is lost');
+}
 console.log('PASS 83: deletion removes everything held; the export includes it');
 
 // ---------- Item 84: retention limits run in the daily job (03:15 UTC on the hourly ops cron) ----------
