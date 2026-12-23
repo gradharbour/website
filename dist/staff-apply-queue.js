@@ -1,10 +1,11 @@
 // Operations > Apply queue: every role the Apply Desk hands to the team, by state. The page only presents and sends the
 // person's choice; the server (server/applydesk-autopilot.mjs) checks the role, the take, whether the customer's applications are on, and every move.
-// It shows the customer note field only for "Ask the customer" and never shows the internal note.
+// The note on a role is for the team: it stands on the row and never reaches the customer. The message for the customer has its own box,
+// under "Ask the customer".
 import { api, dateLabel } from './portal-shared.js';
 import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerDashboard, el, chip, say, copy, answerList } from '/staff-crm-kit.js';
 import { cvView } from '/staff-cv-view.js';
-import { canCloseBlocked, needsHands, asksPosting, readsCode, asksCustomer, wantsPack, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
+import { canCloseBlocked, recordsBlocked, needsHands, asksPosting, readsCode, asksCustomer, wantsPack, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
 const STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
@@ -187,8 +188,17 @@ function choicesFor(item) {
   const close = () => choice('Close', async () => {
     if (window.confirm('Close this role? It leaves the queue.')) await move('closed', {}, 'Role closed.')();
   });
-  // Owner cleanup (rules module mirrors QUEUE_MOVES). The server rechecks the move and audits the block.
-  if (item.blocked) return canCloseBlocked(item, me.owner) ? [close()] : [];
+  // A confirmation number or the confirmation screen: the server records no application without a proof.
+  const markApplied = (extra) => choice('Mark applied', () => openForm(item, 'Mark applied', () => [item.blocked ? el('p', { text: 'Only for an application that was already sent.' }) : null,
+    labelled('Confirmation number', el('input', { type: 'text', name: 'confirmation', maxlength: '80', autocomplete: 'off' })),
+    el('label', { class: 'aq-check' }, el('input', { type: 'checkbox', name: 'screenSeen' }), 'I saw the confirmation screen')], 'Record application', (form) => {
+    const [number, screen] = form.querySelectorAll('input');
+    return number.value.trim() || screen.checked
+      ? move('applied', number.value.trim() ? { confirmation: number.value.trim() } : { screenSeen: true }, 'Application recorded.')
+      : 'Add the confirmation number or tick that you saw the confirmation screen.';
+  }), extra);
+  // What is left on a role the team may not work on now (see the rules). The server checks it again and keeps the reason in the log.
+  if (item.blocked) return [recordsBlocked(item, mine) ? markApplied({ main: true }) : null, canCloseBlocked(item, mine || me.owner) ? close() : null].filter(Boolean);
   if (item.state === 'closed') return [];
   if (item.state === 'ready-to-decide') {
     // Nothing is approved before its tailored CV is there (the server refuses it), so then the next step is the CV itself.
@@ -232,26 +242,18 @@ function choicesFor(item) {
       el('textarea', { name: 'customerNote', rows: '3', maxlength: '500' }))], 'Send to the customer', (form) =>
       move('waiting-customer', { askCustomer: true, customerNote: form.querySelector('textarea').value.trim() || undefined }, 'The customer has been asked.')), next));
   }
-  if (item.state === 'ready-to-apply' || item.state === 'needs-person') {
-    all.push(choice('Mark applied', () => openForm(item, 'Mark applied', () => [labelled('Confirmation number', el('input', { type: 'text', name: 'confirmation', maxlength: '80', autocomplete: 'off' })),
-      el('label', { class: 'aq-check' }, el('input', { type: 'checkbox', name: 'screenSeen' }), 'I saw the confirmation screen')], 'Record application', (form) => {
-      const [number, screen] = form.querySelectorAll('input');
-      return number.value.trim() || screen.checked
-        ? move('applied', number.value.trim() ? { confirmation: number.value.trim() } : { screenSeen: true }, 'Application recorded.')
-        : 'Add the confirmation number or tick that you saw the confirmation screen.';
-    }), next));
-  }
+  if (item.state === 'ready-to-apply' || item.state === 'needs-person') all.push(markApplied(next));
   if (item.state === 'applied') all.push(choice('Mark reply', move('reply', {}, 'Moved to Reply.'), next));
   all.push(close());
   return all;
 }
 
-// Up to three choices stand side by side. With more, the next steps stay and the rest folds under "More".
+// Up to three choices stand side by side. With more, the next steps stay and the rest folds under "More". A single choice is never folded.
 function actionParts(item) {
   const all = choicesFor(item);
   if (!all.length) return [];
   const main = all.filter((one) => one.main);
-  const fold = main.length < all.length && (all.length > 3 || !main.length);
+  const fold = all.length > 1 && main.length < all.length && (all.length > 3 || !main.length);
   const bar = el('div', { class: 'portal-actions aq-actions' }, (fold ? main : all).map((one) => one.node));
   if (!fold) return [bar];
   const kept = leftOn(item);
@@ -310,7 +312,8 @@ function rowFor(item) {
       me.dashboards ? el('a', { class: 'aq-dash', href: customerDashboard(item.candidateId, 'applications'), target: '_blank', rel: 'noopener',
         'aria-label': 'Dashboard of ' + item.customer + ', opens in a new tab', text: 'Dashboard' }) : null),
     el('p', { class: 'aq-role' }, el('span', { text: item.role + ' at ' + item.company }), facts.map((fact) => el('span', { class: 'aq-fact', text: fact }))),
-    item.blocked ? el('p', { class: 'aq-blocked', text: item.blocked }) : null));
+    item.blocked && item.state !== 'closed' ? el('p', { class: 'aq-blocked', text: item.blocked }) : null,
+    item.note ? el('p', { class: 'aq-note', text: 'Note: ' + item.note }) : null));
   const kept = leftOn(item);
   const [bar, more] = actionParts(item);
   const cv = cvOf(item);

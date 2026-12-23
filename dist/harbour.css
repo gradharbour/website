@@ -356,6 +356,10 @@ body.staff-page .aq-status:not([hidden]) { position: sticky; top: calc(var(--s-t
 body.staff-page .aq-role { display: flex; flex-wrap: wrap; column-gap: 16px; overflow: hidden; }
 .aq-fact { position: relative; align-self: end; color: var(--muted); font-size: 14px; white-space: nowrap; }
 .aq-fact::before { content: "·" / ""; position: absolute; left: -10px; }
+/* Under the role: why the team may not work on it now, and the note the team or an agent left on it. */
+body.staff-page :is(.aq-blocked, .aq-note) { font-size: 14px; }
+body.staff-page .aq-blocked { font-weight: 600; }
+body.staff-page .aq-note { color: var(--muted); }
 body.staff-page .aq-name { font-weight: 650; text-align: start; text-decoration: none; }
 body.staff-page .aq-dash { color: var(--g-accent-text); font-size: 13.5px; font-weight: 600; text-decoration: none; }
 body.staff-page :is(.aq-name, .aq-dash):hover { text-decoration: underline; }

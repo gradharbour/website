@@ -13,6 +13,7 @@ import '/staff-workflow.js';
 import '/staff-automations.js';
 import { api, node, button, addLink, byId, tell, run, showList, dateLabel, applicationLabels } from './portal-shared.js';
 import { answerList, staffReady, whenViewOpens } from '/staff-crm-kit.js';
+import { addedText } from '/staff-apply-queue-rules.js';
 
 const candidateSelect = byId('candidate-select');
 const matchForm = byId('match-form');
@@ -463,8 +464,7 @@ matchForm.addEventListener('submit', (event) => {
     const { match, queue } = await api('/api/staff/matches', { method: 'POST', data });
     if (candidateSelect.value !== data.candidateId) return;
     matchForm.reset();
-    // The queue answers with a note when it knows something about the role, such as one applied for before (QA 23 Dec 2026).
-    await showCandidateChange(data.candidateId, 'Job match added. ' + (queue?.note || 'It waits in the Apply queue, under Ready to decide.'));
+    await showCandidateChange(data.candidateId, addedText(queue));
     recordFeedback.append(' ');
     addLink(recordFeedback, 'Open it in the Apply queue', '#apply-queue?match=' + encodeURIComponent(match.id));
   });

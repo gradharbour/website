@@ -58,7 +58,7 @@ const ME = 'holder@example.invalid';
 const make = (matchId, state, extra = {}) => ({ matchId, candidateId: 'c-1', customer: 'Fictional Tester', role: 'Designer', company: 'Company ' + matchId, state, reason: null, takenBy: null, postingOpen: false, waitedHours: 2, blocked: null, cvId: null, ...extra });
 const everything = [
   make('code', 'needs-person', { reason: 'code', takenBy: ME, cvId: 'cv-1' }), make('wait', 'waiting-customer', { reason: 'account', takenBy: ME }),
-  make('captcha', 'needs-person', { reason: 'captcha', takenBy: ME }), make('free', 'needs-person', { reason: 'code' }), make('mate', 'needs-person', { reason: 'code', takenBy: 'mate@example.invalid' }),
+  make('login', 'needs-person', { reason: 'sign-in', takenBy: ME }), make('free', 'needs-person', { reason: 'code' }), make('mate', 'needs-person', { reason: 'code', takenBy: 'mate@example.invalid' }),
   make('ready', 'ready-to-apply'), make('sent', 'applied'), make('sent-mine', 'applied', { takenBy: ME }), make('answer', 'reply'),
   make('hand', 'ready-to-apply', { takenBy: ME }),
   ...['old-1', 'old-2', 'old-3'].map((id) => make(id, 'closed')),
@@ -92,6 +92,7 @@ const chipFor = (state) => root.querySelector('button[data-state="' + state + '"
 const status = () => root.querySelector('.aq-status').textContent;
 const form = (id) => row(id).querySelector('form');
 const showState = async (state) => { await chipFor(state).fire('click'); await settle(); };
+const refresh = async () => { await button(root, 'Refresh queue').fire('click'); await settle(); };
 
 const failed = [];
 const qa = async (name, test) => { try { await test(); } catch (error) { failed.push(name + ': ' + String(error.message || error).split('\n').slice(0, 7).join(' ')); } };
@@ -113,20 +114,20 @@ await qa('a state asked for while the tab was closed is the one it opens on', as
   assert.ok(sentToServer.includes('GET /api/staff/apply-queue/code/pack'), 'now the packs of the roles this person holds are read');
 });
 openTab(); await page.fire('gh:apply-queue', { detail: { state: 'needs-person' } }); await settle();
-assert.deepEqual(rows(), ['code', 'captcha', 'free', 'mate'], 'Needs a person');
+assert.deepEqual(rows(), ['code', 'login', 'free', 'mate'], 'Needs a person');
 
 await qa('the name opens the customer on this job; no dashboard link without the right to it', async () => {
   const opened = []; page.addEventListener('gh:open-customer', (event) => opened.push(event.detail));
-  const name = row('captcha').querySelector('.aq-name');
+  const name = row('login').querySelector('.aq-name');
   assert.equal(name?.textContent, 'Fictional Tester');
   await name.fire('click');
-  assert.deepEqual(opened, [{ id: 'c-1', tab: 'jobs', job: 'captcha' }]);
+  assert.deepEqual(opened, [{ id: 'c-1', tab: 'jobs', job: 'login' }]);
   assert.ok(!root.querySelector('.aq-dash'));
 });
 
 await qa('D3 the code button is there for the person holding the role', async () => {
   assert.ok(names('code').includes('Get log-in code'));
-  for (const id of ['captcha', 'free', 'mate']) assert.ok(!names(id).includes('Get log-in code'), id);
+  for (const id of ['login', 'free', 'mate']) assert.ok(!names(id).includes('Get log-in code'), id);
   await press('code', 'Get log-in code');
   assert.ok(sentToServer.includes('POST /api/staff/apply-queue/code/code'), 'asked with POST');
   assert.match(row('code').textContent, /Log-in code: 447755/);
@@ -153,12 +154,17 @@ await qa('D3 no code yet', async () => {
   await press('wait', 'Get log-in code');
   assert.match(row('wait').textContent, /Log-in code: AB12/, 'also while the role waits on the customer');
 });
-// Deepak, 23 Dec 2026: a customer is never asked for a log-in code, so a role that waits for one has no such button.
-await qa('D4 a code is never asked from the customer', async () => {
+// Deepak, 23 Dec 2026: a customer is never asked for a log-in code, so a role that waits for one has no such button. Nor can a customer
+// solve a CAPTCHA for us.
+await qa('D4 a code or a CAPTCHA is never asked from the customer', async () => {
   await showState('needs-person');
   assert.ok(!names('code').includes('Ask the customer'), names('code').join(', '));
-  await press('captcha', 'Ask the customer');
-  await row('captcha').querySelector('form').fire('submit'); await settle();
+  const role = everything.find((item) => item.matchId === 'login');
+  role.reason = 'captcha'; await refresh();
+  assert.ok(!names('login').includes('Ask the customer'), names('login').join(', '));
+  role.reason = 'sign-in'; await refresh();
+  await press('login', 'Ask the customer');
+  await row('login').querySelector('form').fire('submit'); await settle();
   assert.match(status(), /The customer has been asked/);
 });
 
@@ -172,7 +178,7 @@ await qa('the apply pack is a folded panel on a taken row', async () => {
   const letter = panel.querySelector('textarea');
   assert.equal(letter.value, pack.coverLetter);
   assert.ok(letter.hasAttribute('readonly'));
-  for (const id of ['captcha', 'free', 'mate']) assert.ok(!row(id).querySelector('.aq-pack'), id);
+  for (const id of ['login', 'free', 'mate']) assert.ok(!row(id).querySelector('.aq-pack'), id);
   // Left open, it stays open when the list is drawn again.
   panel.open = true; await panel.fire('toggle');
   await showState('ready-to-apply'); await showState('needs-person');
@@ -180,7 +186,6 @@ await qa('the apply pack is a folded panel on a taken row', async () => {
 });
 await qa('the pack is read again for a new CV and dropped with the role', async () => {
   const reads = () => sentToServer.filter((one) => one === 'GET /api/staff/apply-queue/code/pack').length;
-  const refresh = async () => { await button(root, 'Refresh queue').fire('click'); await settle(); };
   const before = reads();
   await refresh(); assert.equal(reads(), before, 'the same CV: not read again');
   const role = everything.find((item) => item.matchId === 'code');
@@ -220,12 +225,12 @@ await qa('Take asks whether the posting is open, but not once it was applied to'
 
 await qa('a message that is being typed survives a refresh, and a double click sends once', async () => {
   await showState('needs-person');
-  if (!form('captcha')) await press('captcha', 'Ask the customer'); // this test server moves no role, so the form of D4 can still be open
-  form('captcha').querySelector('textarea').value = 'Which phone number may we use?';
+  if (!form('login')) await press('login', 'Ask the customer'); // this test server moves no role, so the form of D4 can still be open
+  form('login').querySelector('textarea').value = 'Which phone number may we use?';
   await button(root, 'Refresh queue').fire('click'); await settle();
-  assert.equal(form('captcha')?.querySelector('textarea').value, 'Which phone number may we use?');
+  assert.equal(form('login')?.querySelector('textarea').value, 'Which phone number may we use?');
   sentToServer = [];
-  form('captcha').fire('submit'); form('captcha').fire('submit'); await settle();
+  form('login').fire('submit'); form('login').fire('submit'); await settle();
   assert.equal(sentToServer.filter((one) => one.startsWith('POST')).length, 1, sentToServer.join(' | '));
 });
 await qa('the search looks in every state and says where the roles are', async () => {
@@ -274,6 +279,48 @@ await qa('a role that came in after the queue was read is found', async () => {
   await button(root, 'Refresh queue').fire('click'); await settle();
 });
 
+await qa('the note on a role is on its row, and a closed role says why it is closed', async () => {
+  // "Looks like a duplicate" is written for the person who decides (applydeskLooksDuplicate on the server), and nobody saw it here.
+  const looks = 'Looks like a duplicate: the same role at Openco is already in the queue.';
+  everything.push(make('twin', 'ready-to-decide', { note: looks }));
+  const old = everything.find((item) => item.matchId === 'old-1');
+  Object.assign(old, { note: 'The customer stopped this application', blocked: 'Applications are paused.' });
+  await refresh();
+  await showState('ready-to-decide');
+  assert.equal(row('twin').querySelector('.aq-note')?.textContent, 'Note: ' + looks);
+  await showState('closed');
+  assert.equal(row('old-1').querySelector('.aq-note')?.textContent, 'Note: The customer stopped this application');
+  assert.doesNotMatch(row('old-1').textContent, /paused/, 'nobody works on a closed role, so what stops the team is not on it');
+  assert.ok(!row('old-2').querySelector('.aq-note'), 'no note, no line');
+  Object.assign(old, { note: null, blocked: null });
+  everything.pop();
+  await refresh();
+});
+// Saying no harms nobody (mayClearBlocked on the server), and an application that was sent just before the block is still written down.
+await qa('a role the team may not work on: the person who holds it can record what was sent, or close it', async () => {
+  const blocked = 'The customer paused their applications.';
+  everything.push(make('off-mine', 'needs-person', { reason: 'account', takenBy: ME, blocked }), make('off-free', 'needs-person', { blocked }), make('off-new', 'ready-to-decide', { takenBy: ME, blocked, cvId: 'cv-3' }));
+  await refresh();
+  await showState('needs-person');
+  assert.match(row('off-mine').textContent, /paused their applications/);
+  assert.deepEqual(names('off-mine'), ['Mark applied', 'Close']);
+  assert.deepEqual(names('off-free'), [], 'somebody who does not hold it reads why and gets no button');
+  await press('off-mine', 'Mark applied');
+  assert.match(form('off-mine').textContent, /already sent/);
+  form('off-mine').querySelector('input').value = 'REF-1';
+  sentToServer = [];
+  await form('off-mine').fire('submit'); await settle();
+  assert.ok(sentToServer.includes('POST /api/staff/apply-queue/off-mine/move {"to":"applied","confirmation":"REF-1"}'), sentToServer.join(' | '));
+  await showState('ready-to-decide');
+  assert.deepEqual(names('off-new'), ['Close'], 'nobody can approve it, so it is cleared away');
+  sentToServer = [];
+  await press('off-new', 'Close');
+  assert.ok(sentToServer.includes('POST /api/staff/apply-queue/off-new/move {"to":"closed"}'), sentToServer.join(' | '));
+  everything.splice(-3);
+  await showState('needs-person');
+  await refresh();
+});
+
 const ask = async (detail) => { await page.fire('gh:apply-queue', { detail }); await settle(); };
 await qa('gh:apply-queue opens a state or a role', async () => {
   scrolledTo = [];
@@ -288,7 +335,7 @@ await qa('gh:apply-queue opens a state or a role', async () => {
   assert.ok(row('mate').classList.contains('is-focus'));
   assert.deepEqual(scrolledTo, ['div', 'mate'], 'and then the role');
   await ask({ state: 'needs-person' });
-  assert.deepEqual(rows(), ['code', 'captcha', 'free', 'mate'], 'a state alone shows all of it');
+  assert.deepEqual(rows(), ['code', 'login', 'free', 'mate'], 'a state alone shows all of it');
   await ask({ state: 'needs-person', match: 'answer' });
   assert.deepEqual(rows(), ['answer'], 'a role that moved on is shown in the state it is in now');
   await ask({ state: 'needs-person', match: 'nobody' });
@@ -326,6 +373,16 @@ await qa('what an owner may do beside Take waits under More', async () => {
   await rest.fire('keydown', { key: 'Escape' });
   assert.equal(rest.hidden, true, 'Escape folds it');
   assert.equal(document.activeElement, more, 'and the keyboard is back on More');
+});
+await qa('an owner may close a role the team may not work on, also in Ready to decide', async () => {
+  everything.push(make('off-owner', 'ready-to-decide', { blocked: 'This job was closed.' }));
+  await refresh();
+  await showState('ready-to-decide');
+  await button(root, 'Show all 15').fire('click'); await settle();
+  assert.deepEqual(names('off-owner'), ['Close']);
+  await button(root, 'Show fewer').fire('click'); await settle();
+  everything.pop();
+  await refresh();
 });
 await qa('a role without a tailored CV cannot be approved, so the page does not offer it', async () => {
   // The server answers 409 "This role has no tailored CV to review yet." (applydeskTeamDecide). Seen in the browser, QA 23 Dec 2026.
