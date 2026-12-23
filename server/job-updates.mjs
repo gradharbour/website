@@ -33,6 +33,35 @@ async function jobFeedback(request,env,url,user) {
   return json({saved:true});
 }
 
+// A stand-in for env.DB that sends the reads asked for at the same time as one batch, which counts as one call against the Free plan's
+// 50 per run. readTogether (common.mjs) does that for reads written side by side; this one also works for functions that read one
+// thing after another and take a plain db: run them together with Promise.all, for many customers at once, and their first reads go as
+// one batch, their second reads as the next, and so on. It waits for a timer, not a microtask, so slower readers catch up first.
+// Reads only: a write belongs in a batch() of its own.
+function gatherReads(db) {
+  let waiting = [];
+  const send = async () => {
+    const reads = waiting;
+    waiting = [];
+    try {
+      const results = await batch(db, reads.map((read) => read.query));
+      reads.forEach((read, index) => read.resolve(read.pick(results[index])));
+    } catch (error) {
+      reads.forEach((read) => read.reject(error));
+    }
+  };
+  const ask = (query, pick) => new Promise((resolve, reject) => {
+    if (!waiting.length) setTimeout(send, 0);
+    waiting.push({ query, pick, resolve, reject });
+  });
+  const wrap = (query) => ({
+    bind: (...values) => wrap(query.bind(...values)),
+    all: () => ask(query, (result) => result),
+    first: () => ask(query, (result) => result.results?.[0] || null),
+  });
+  return { prepare: (sql) => wrap(db.prepare(sql)) };
+}
+
 // QA 17 Dec 2026 (H10): one run queues the weekly update of at most JOB_WEEKLY_RUN customers who do not have this Monday's yet
 // (each one takes about ten queries, and a run has a query budget). It returns { queued, more }: more is true while some
 // active customers still wait, and the Monday run is then recorded as not finished and carried on by the hourly ops run

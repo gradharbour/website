@@ -265,13 +265,20 @@ assert.equal(reminders.length, 1, 'one task, however often the job runs');
 assert.equal(reminders[0].assignee_email, 'owner@example.com');
 assert(!reminders[0].notes.includes('del.21@example.com'), 'the task names no customer');
 assert.equal(reminders[0].due_on, daysAgo(22 - 28).slice(0, 10), 'due at day 28');
+// The task and both alerts name the place as the menu does, with its link (QA 23 Dec 2026, I14 and G4).
+const PLACE = /Operations > Engine > Application service > Needs attention \(https:\/\/[^ ]+\/staff#service-operations\)/;
+assert.match(reminders[0].notes, PLACE);
 assert.equal(count("SELECT COUNT(*) AS n FROM ops_alerts WHERE key = 'deletion-overdue' AND resolved_at IS NULL"), 0, 'no alert before day 28');
 sql.prepare("UPDATE service_deletion_requests SET requested_at = ? WHERE candidate_id = 'del-21'").run(daysAgo(29));
+ins('service_file_deletions', { file_id: 'stuck-1', requested_at: daysAgo(2) });
 await opsCron();
-const overdue = rows("SELECT level, title FROM ops_alerts WHERE key = 'deletion-overdue' AND resolved_at IS NULL");
+assert.match(rows("SELECT detail FROM ops_alerts WHERE key = 'files:pending' AND resolved_at IS NULL")[0].detail, PLACE);
+assert.match(rows("SELECT detail FROM ops_alerts WHERE key = 'files:pending' AND resolved_at IS NULL")[0].detail, /"Retry file removal"/);
+const overdue = rows("SELECT level, title, detail FROM ops_alerts WHERE key = 'deletion-overdue' AND resolved_at IS NULL");
 assert.equal(overdue.length, 1);
 assert.equal(overdue[0].level, 'red');
 assert.match(overdue[0].title, /deletion request/i);
+assert.match(overdue[0].detail, PLACE);
 console.log('PASS 85: deletion reminders');
 
 // ---------- Item 88: error logs with a request id and route, no personal data; agent keys expire ----------

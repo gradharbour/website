@@ -42,7 +42,8 @@ const DB = { prepare: (query) => new Statement(query), async batch(queries) {
 const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example',
   GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com',
   GRADHARBOUR_RESEND_KEY: 're_test_' + 'x'.repeat(24), AUTOMATION_SIGNING_SECRET: 'a'.repeat(40), GRADHARBOUR_PORTAL_VAULT_KEY: 'v'.repeat(40) };
-globalThis.fetch = async () => new Response('{"id":"mail-1"}', { status: 200, headers: { 'content-type': 'application/json' } });
+let mails = 0;
+globalThis.fetch = async () => { mails += 1; return new Response('{"id":"mail-1"}', { status: 200, headers: { 'content-type': 'application/json' } }); };
 const origin = 'https://gradharbour.example';
 const owner = { 'oai-authenticated-user-id': 'owner', 'oai-authenticated-user-email': 'owner@example.com' };
 let ip = 1;
@@ -179,4 +180,134 @@ sql.exec("UPDATE automation_rules SET enabled = 0");
 await tick();
 assert.ok(!('mail' in waiting()), 'the step ran');
 assert.ok(!(await alerts()).includes(STARVED), 'closed once the step ran');
+// ---------- The scheduled runs: 03:15, the Monday weekly update and 07:00 (QA 23 Dec 2026, A1, H1, H2, H12) ----------
+// Every run is one request to the database limit, with its emails on top. A run keeps to RUN_BUDGET, so it has room for a busier day.
+const RUN_BUDGET = 45;
+const QUIET_BACKUP = 35;
+const RealDate = Date;
+const at = (time) => {
+  const fixed = RealDate.parse(time);
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [fixed])); }
+    static now() { return fixed; }
+  };
+  return fixed;
+};
+function store() {
+  const objects = new Map();
+  let version = 0;
+  const bucket = { objects, failPut: false, failGet: null,
+    async put(key, value, options = {}) {
+      if (bucket.failPut) throw new Error('R2 put failed');
+      objects.set(key, { bytes: new Uint8Array(value), etag: 'e' + (++version), httpMetadata: options.httpMetadata || {} });
+    },
+    async get(key) {
+      if (bucket.failGet === key) throw new Error('R2 get failed');
+      const object = objects.get(key);
+      return object ? { httpMetadata: object.httpMetadata, arrayBuffer: async () => object.bytes.slice().buffer } : null;
+    },
+    async delete(key) { objects.delete(key); },
+    async list({ prefix = '' } = {}) {
+      const keys = [...objects.keys()].filter((key) => key.startsWith(prefix)).sort();
+      return { objects: keys.map((key) => ({ key, etag: objects.get(key).etag, size: objects.get(key).bytes.length })), truncated: false };
+    } };
+  return bucket;
+}
+const BUCKET = store();
+const BACKUPS = store();
+for (let n = 0; n < 60; n++) await BUCKET.put('cv/c' + n + '/one.pdf', new Uint8Array([1, 2, n]));
+const nightly = { ...env, BUCKET, BACKUPS, GRADHARBOUR_SERVICE_RUN_KEY: 'r'.repeat(40), GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40) };
+async function runs(cron, time, useEnv = nightly) {
+  calls = 0;
+  mails = 0;
+  const waits = [];
+  const errors = [];
+  const [log, error] = [console.log, console.error];
+  console.log = () => {};
+  console.error = (...line) => errors.push(line.join(' '));
+  try {
+    await worker.scheduled({ cron, scheduledTime: at(time) }, useEnv, { waitUntil: (promise) => waits.push(promise) });
+    await Promise.all(waits);
+  } finally { [console.log, console.error] = [log, error]; }
+  return { calls, mails, errors };
+}
+const measured = [];
+const inBudget = (label, run, budget = RUN_BUDGET) => { measured.push(label + ': ' + run.calls + (run.mails ? ' and ' + run.mails + ' emails' : '')); assert.ok(run.calls + run.mails <= budget,
+  label + ' used ' + run.calls + ' database calls and sent ' + run.mails + ' emails; the budget is ' + budget + '. ' + run.errors.join(' | ')); };
+const lastRun = (job) => sql.prepare('SELECT status, detail FROM ops_runs WHERE job = ? ORDER BY started_at DESC, rowid DESC LIMIT 1').get(job);
+const openAlert = (key) => sql.prepare('SELECT title, detail FROM ops_alerts WHERE key = ? AND resolved_at IS NULL').get(key);
+const count = (query, ...args) => sql.prepare(query).get(...args).n;
+
+// 2027-01-05 is a Tuesday. The first night copies every file; there are also old screenshots, unused job-site logins and deletion
+// requests to work through, and one table over a page long.
+const old = '2025-06-01T00:00:00.000Z';
+sql.exec('BEGIN');
+for (let n = 0; n < 1300; n++) put("INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, candidate_id, occurred_at) VALUES (?, 'staff', 'owner', 'owner@example.com', 'Note', 'c0', 'c0', '2026-12-30T00:00:00.000Z')", 'T-page-' + n);
+for (let n = 0; n < 30; n++) {
+  put("INSERT INTO applydesk_cloud_sessions (id, match_id, candidate_id, context_id, state, started_by, proof_key, created_at, updated_at, last_activity_at, closed_at) VALUES (?, ?, ?, ?, 'done', 'owner@example.com', ?, ?, ?, ?, ?)", 'cs' + n, `c${n}-m2`, 'c' + n, 'ctx' + n, 'proof/' + n, old, old, old, old);
+  await BUCKET.put('proof/' + n, new Uint8Array([9]));
+}
+for (let n = 40; n < 55; n++) {
+  put('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)', 'free' + n, `free${n}@example.net`, old);
+  put("INSERT INTO applydesk_portal_accounts (id, candidate_id, host, login_email, secret_enc, created_by, created_at, updated_by, updated_at) VALUES (?, ?, 'jobs.example.com', 'x@example.net', 'enc', 'owner@example.com', ?, 'owner@example.com', ?)", 'pa' + n, 'free' + n, old, old);
+}
+for (let n = 30; n < 45; n++) put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, '2026-12-13T00:00:00.000Z')", 'c' + n);
+sql.exec('COMMIT');
+const first = await runs('15 * * * *', '2027-01-05T03:15:00Z');
+inBudget('The first 03:15 run', first);
+for (const job of ['backup', 'retention', 'deletion-reminders', 'self-check']) assert.equal(lastRun(job)?.status, 'ok', job + ' on the first night: ' + first.errors.join(' | '));
+const backed = JSON.parse(lastRun('backup').detail);
+assert.equal(backed.files.copied, 60, 'every file copied, after the clean-up removed the old screenshots');
+assert.equal(count('SELECT COUNT(*) AS n FROM ops_backup_files WHERE gone_at IS NULL'), 60);
+assert.ok(backed.database.rows > 1300, 'a table over a page long is read to its end');
+assert.deepEqual([JSON.parse(lastRun('retention').detail).proofs, JSON.parse(lastRun('retention').detail).logins, JSON.parse(lastRun('deletion-reminders').detail).tasks], [30, 15, 15]);
+assert.equal(count("SELECT COUNT(*) AS n FROM applydesk_cloud_sessions WHERE proof_key IS NOT NULL"), 0);
+assert.equal(count("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Portal password deleted (no paid service)'"), 15);
+assert.equal(count("SELECT COUNT(*) AS n FROM staff_tasks WHERE title LIKE 'Deletion request waiting%'"), 15);
+// A quiet night: nothing new to copy.
+const quiet = await runs('15 * * * *', '2027-01-06T03:15:00Z');
+inBudget('A quiet 03:15 run', quiet, QUIET_BACKUP);
+assert.equal(lastRun('backup').status, 'ok');
+// Files that changed, went and came back are all written down in the same few calls.
+for (let n = 0; n < 40; n++) BUCKET.objects.delete('cv/c' + n + '/one.pdf');
+for (let n = 40; n < 50; n++) await BUCKET.put('cv/c' + n + '/one.pdf', new Uint8Array([7, n]));
+inBudget('A 03:15 run after many files changed', await runs('15 * * * *', '2027-01-07T03:15:00Z'), QUIET_BACKUP);
+assert.deepEqual((({ copied, gone }) => ({ copied, gone }))(JSON.parse(lastRun('backup').detail).files), { copied: 10, gone: 40 });
+for (let n = 0; n < 10; n++) await BUCKET.put('cv/c' + n + '/one.pdf', new Uint8Array([8, n]));
+await runs('15 * * * *', '2027-01-08T03:15:00Z');
+assert.equal(count('SELECT COUNT(*) AS n FROM ops_backup_files WHERE gone_at IS NOT NULL'), 30);
+inBudget('A 03:15 run that removes old copies', await runs('15 * * * *', '2027-02-10T03:15:00Z'), QUIET_BACKUP);
+assert.equal(count('SELECT COUNT(*) AS n FROM ops_backup_files WHERE gone_at IS NOT NULL'), 0, 'the 30-day copies are removed');
+assert.equal([...BACKUPS.objects.keys()].filter((key) => key.startsWith('files/')).length, 30);
+
+// A backup that fails never stops the other jobs, and its own failure is written down and alerted in the same hour.
+BACKUPS.failPut = true;
+await BUCKET.put('cv/c55/two.pdf', new Uint8Array([5]));
+put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c46', '2027-01-15T00:00:00.000Z')");
+const failing = await runs('15 * * * *', '2027-02-11T03:15:00Z');
+inBudget('A 03:15 run with a failing backup', failing);
+assert.deepEqual(['backup', 'retention', 'deletion-reminders', 'self-check'].map((job) => lastRun(job).status), ['failed', 'ok', 'ok', 'ok']);
+assert.equal(openAlert('job:backup')?.title, 'Daily backup failed');
+assert.equal(count("SELECT COUNT(*) AS n FROM automation_state WHERE key = 'deletion-task:c46'"), 1);
+BACKUPS.failPut = false;
+// One file that cannot be read does not lose the note of the files that were copied, nor stop the ones after it.
+BUCKET.failGet = 'cv/c56/two.pdf';
+for (const n of [56, 57]) await BUCKET.put(`cv/c${n}/two.pdf`, new Uint8Array([n]));
+await runs('15 * * * *', '2027-02-12T03:15:00Z');
+assert.equal(lastRun('backup').status, 'failed');
+assert.deepEqual(sql.prepare("SELECT key FROM ops_backup_files WHERE key LIKE '%two.pdf' ORDER BY key").all().map((row) => row.key), ['cv/c55/two.pdf', 'cv/c57/two.pdf']);
+BUCKET.failGet = null;
+// A database that would need more calls than the run has: the backup stops with a name that says so, and the other jobs still run.
+sql.exec('CREATE TABLE qa_big (n INTEGER)');
+sql.exec('WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM t WHERE n < 260000) INSERT INTO qa_big SELECT n FROM t');
+const big = await runs('15 * * * *', '2027-02-13T03:15:00Z');
+inBudget('A 03:15 run with too much to back up', big);
+assert.deepEqual([lastRun('backup').status, JSON.parse(lastRun('backup').detail).error, lastRun('self-check').status], ['failed', 'BackupTooLarge', 'ok']);
+assert.match(openAlert('job:backup').detail, /BackupTooLarge/);
+assert.ok(BACKUPS.objects.has('files/cv/c56/two.pdf'), 'the files are copied even when the database export stops');
+sql.exec('DROP TABLE qa_big');
+sql.exec("DELETE FROM service_deletion_requests");
+globalThis.Date = RealDate;
+
+console.log('Database calls: ' + measured.join('; ') + '.');
 console.log('Free plan check passed: every staff read within ' + ROUTE_BUDGET + ' database calls for ' + CUSTOMERS + ' customers, long searches answered, and the 5-minute job had room for its steps.');

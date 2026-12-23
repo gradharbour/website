@@ -206,15 +206,18 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 
 **Error logs.** A server error is logged in Workers Logs as `GradHarbour request failed:` with the request id (Cloudflare's `cf-ray`), method, route with ids replaced by `:id`, error name and code location. The error message and request data are never logged, as they can hold personal details. The answer carries the same id in `X-Request-Id`, so a customer or teammate can quote it.
 
-**Daily at 03:15 UTC (before the self-check).**
+**Daily at 03:15 UTC (before the self-check).** The clean-up and the reminders run first, so a backup that fails never stops them; the self-check of the same hour records and alerts the failure.
 
-1. Backup (`server/backup.mjs`) into the private bucket `gradharbour-backups` (binding `BACKUPS`):
+1. Retention limits (`server/retention.mjs`, all periods in the `RETENTION` object there).
+2. Deletion reminders: a deletion request 21 days old gets one task for the first owner, due at day 28, naming no customer. From day 28 the red alert above.
+3. Backup (`server/backup.mjs`) into the private bucket `gradharbour-backups` (binding `BACKUPS`):
    - `d1/<date>.ndjson.gz`: every database table as gzipped NDJSON. Line 1 describes the file; each further line is `{"t": table, "r": row}`. Sign-in sessions, sign-in attempts and codes, mailbox sign-in states and rate-limit rows are left out.
    - `files/<key>`: a copy of every object in `gradharbour-uploads` (CVs, Word copies, confirmation screenshots), copied again when it changes, at most 300 per day (the rest the next day).
    - Database exports are kept 30 days. A file deleted from the uploads bucket (a CV replaced, a customer deleted) has its copy deleted 30 days later, so a backup never keeps erased data longer than 30 days.
    - Without the binding the run is recorded as skipped and the owners get a red alert.
-2. Retention limits (`server/retention.mjs`, all periods in the `RETENTION` object there).
-3. Deletion reminders: a deletion request 21 days old gets one task for the first owner, due at day 28, naming no customer. From day 28 the red alert above.
+   - A file that cannot be copied is tried again the next day; the others are still copied, and the run is recorded as failed. A database export that fails does not stop the file copies.
+
+**Database calls.** Cloudflare's Free plan gives each scheduled run 50 database calls (one `batch()` counts as one). `server/check-free-plan-limits.mjs` keeps the 03:15 run, the Monday weekly update, the 07:00 service emails and an agent sync at 45 or fewer with 60 customers. The backup reads up to 10,000 rows per call and may use 24 calls. A database that needs more ends the export with `BackupTooLarge` in the "Daily backup failed" alert: raise `BACKUP_CALLS` (`server/backup.mjs`) after moving to the paid plan, or shorten a retention period.
 
 **Retention limits.** The privacy notice periods stay where they were: website messages 90 days and mail to support@ from people who are not customers 90 days (`public.mjs`, `facts.mjs`), fit checks and call bookings 12 months (`public.mjs`), job-site logins 30 days after the service ends (`applydesk-vault.mjs`). The periods below are cautious ones; the privacy notice states them too (`server/check-public-legal.mjs` compares the pages with `RETENTION`):
 
@@ -229,7 +232,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - Job runs, error counts and resolved alerts: 90 days.
 - Backups: 30 days (above).
 
-**Deleting a customer** (Operations > Application service > Deletion requests, owners) removes their account data, CV files, screenshots, job-site logins, collect links, the apply queue and cloud sessions, and also what they sent before they were a customer: website messages, fit checks, call bookings, mail to support@, queued emails, their Contacts record and their WhatsApp chat (matched on the phone numbers they gave). Team tasks stay without their name or email; the activity log stays without their identity. "Export account records" in their dashboard includes all of this, without passwords, tokens or the team's notes.
+**Deleting a customer** (Operations > Engine > Application service > Needs attention, `/staff#service-operations`, owners) removes their account data, CV files, screenshots, job-site logins, collect links, the apply queue and cloud sessions, and also what they sent before they were a customer: website messages, fit checks, call bookings, mail to support@, queued emails, their Contacts record and their WhatsApp chat (matched on the phone numbers they gave). Team tasks stay without their name or email; the activity log stays without their identity. "Export account records" in their dashboard includes all of this, without passwords, tokens or the team's notes.
 
 **Restore (manual, a founder with the Cloudflare login).**
 
