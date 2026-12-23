@@ -7,7 +7,7 @@
 // Presentation only: the server checks every permission (server/automations.mjs, server/automation-api.mjs).
 import { api, byId, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet } from '/dash-detail.js';
-import { whenStaffReady, whenViewOpens, el, chip, say, when } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, el, chip, say, showAnswer, when } from '/staff-crm-kit.js';
 import { canvasSetExtras, canvasPorts, canvasOnSheet } from '/staff-canvas.js';
 
 // What an automation does: in one or two words, in full, and its icon on the map.
@@ -221,8 +221,9 @@ function ruleSheet(rule, fresh = {}) {
   const typed = () => JSON.stringify(readForm(form, action));
   const asSaved = typed();
   if (rule) buttons.push(el('button', { type: 'button', class: 'button secondary', text: 'Run test', onclick: (e) => {
-    if (typed() !== asSaved) say(feedback, 'Save your changes first. A test runs what is saved.', true);
-    else runTest(rule, e.currentTarget, feedback, runs);
+    if (typed() === asSaved) return runTest(rule, e.currentTarget, feedback, runs);
+    say(feedback, 'Save your changes first. A test runs what is saved.', true);
+    showAnswer(e.currentTarget, feedback, true);
   } }));
   if (rule && !readOnly) buttons.push(el('button', { type: 'button', class: 'button secondary wf-danger', text: 'Delete', onclick: (e) => remove(rule, e.currentTarget, feedback) }));
   form.append(el('div', { class: 'portal-actions' }, buttons), feedback);
@@ -239,7 +240,10 @@ function ruleSheet(rule, fresh = {}) {
         : await api('/api/staff/automations', { method: 'POST', data });
       await load();
       ruleSheet(ruleById(saved.id) || saved);
-      say(document.querySelector('.wf-rule-form .portal-feedback'), rule ? 'Saved.' : 'Automation created in test mode. Run a test to see what it does.');
+      // The sheet is a new one and the pressed button is gone: the message has the keyboard, which also brings it into view.
+      const news = document.querySelector('.wf-rule-form .portal-feedback');
+      say(news, rule ? 'Saved.' : 'Automation created in test mode. Run a test to see what it does.');
+      news.focus();
     } catch (error) {
       save.disabled = false;
       say(feedback, error.message, true);
@@ -283,7 +287,7 @@ async function runTest(rule, button, feedback, runs) {
     say(feedback, error.message, true);
   } finally {
     button.disabled = false;
-    refocus(button, feedback, failed);
+    showAnswer(button, feedback, failed);
   }
 }
 
@@ -400,6 +404,7 @@ function startKeys() {
       keys.value.select();
       say(keys.feedback, 'Select the key and copy it.', true);
     }
+    keys.feedback.scrollIntoView({ block: 'nearest' });
   });
   byId('automation-key-done').addEventListener('click', () => {
     keys.value.value = '';

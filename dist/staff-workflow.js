@@ -388,6 +388,7 @@ function editor(start) {
       busy(false);
       const sheet = form.closest('.d-sheet');
       if (sheet && !sheet.contains(document.activeElement)) (from?.isConnected && sheet.contains(from) && from.offsetParent !== null ? from : feedback.hidden ? save : feedback).focus();
+      feedback.scrollIntoView({ block: 'nearest' }); // it stands under the buttons, below the edge of the sheet (QA 23 Dec 2026)
     }
   };
 
@@ -466,7 +467,7 @@ function editor(start) {
       : [el('li', { class: 'empty', text: 'Not published yet.' })]));
     history.hidden = false;
   };
-  historyButton.addEventListener('click', () => act(showHistory));
+  historyButton.addEventListener('click', () => act(showHistory).then(() => history.scrollIntoView({ block: 'nearest' })));
 
   // After a roll back the form shows the restored text.
   const sheetValues = (item) => {

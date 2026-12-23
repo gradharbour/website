@@ -9,7 +9,7 @@
 // the form keeps what was typed and offers Reload. Built with DOM calls only (no HTML strings), like the other Operations
 // screens. check-staff-settings.mjs runs this file against the real server.
 import { api, byId, refocus } from '/portal-shared.js';
-import { whenStaffReady, whenViewOpens, el, chip, say, answerList, when, dayLabel, dublinDay, dateFilter, templates } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, el, chip, say, showAnswer, answerList, when, dayLabel, dublinDay, dateFilter, templates } from '/staff-crm-kit.js';
 import { buildXlsx, buildCsv, download, XLSX_TYPE } from '/staff-export.js';
 
 const ROLE = { owner: 'Owner', admin: 'Admin', bookings: 'Bookings' };
@@ -77,8 +77,14 @@ async function saving(form, feedback, send, reload) {
   } finally {
     if (submit) submit.disabled = false;
     form?.removeAttribute('aria-busy');
-    if (submit) refocus(submit, feedback, failed);
+    if (submit) showAnswer(submit, feedback, failed);
   }
+}
+
+// What a form does not send, and why: said and brought into view as the server's answers are (QA 23 Dec 2026).
+function refuse(feedback, text) {
+  say(feedback, text, true);
+  showAnswer(feedback.closest('form').querySelector('button[type="submit"]'), feedback, true);
 }
 
 // Saves one setting with the version this page read. The page keeps the value the server returns, which is the cleaned one it stored.
@@ -200,7 +206,7 @@ function alertsPanel() {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const recipients = people.filter((item) => item.input.checked).map((item) => item.email);
-    if (recipients.length > 10) return say(feedback, 'Choose up to 10 people.', true);
+    if (recipients.length > 10) return refuse(feedback, 'Choose up to 10 people.');
     const saved = await save('alerts', { enabled: enabled.input.checked, recipients, suspect: suspect.input.checked, dailyCap: whole(cap),
       forms: Object.fromEntries(forms.map((item) => [item.key, item.input.checked])) }, form, feedback);
     if (saved) line.textContent = alertsSummary(saved);
@@ -261,13 +267,14 @@ function bookingPanel() {
   const blockButton = el('button', { type: 'button', class: 'button secondary', text: 'Block this date', onclick: () => {
     const day = blockDay.value;
     if (!day && Date.now() - addedAt < 2000) return;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < dublinDay()) return say(feedback, 'Choose today or a later date to block.', true);
-    if (blocked.length >= 120) return say(feedback, 'List up to 120 blocked dates.', true);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < dublinDay()) return refuse(feedback, 'Choose today or a later date to block.');
+    if (blocked.length >= 120) return refuse(feedback, 'List up to 120 blocked dates.');
     if (!blocked.includes(day)) blocked = [...blocked, day].sort();
     blockDay.value = '';
     addedAt = Date.now();
-    say(feedback, dayLabel(day) + ' ' + day.slice(0, 4) + ' added. Save booking hours to keep it.');
     paintBlocked();
+    say(feedback, dayLabel(day) + ' ' + day.slice(0, 4) + ' added. Save booking hours to keep it.');
+    showAnswer(blockButton, feedback); // it stood below the edge, and the date looks saved without it (QA 23 Dec 2026)
   } });
   const form = el('form', { class: 'portal-form', 'aria-label': 'Call booking hours' },
     el('fieldset', { class: 'crm-fieldset crm-inline' }, el('legend', { text: 'Days people can book' }), days.map((item) => item.label)),
@@ -285,7 +292,7 @@ function bookingPanel() {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const chosen = days.filter((item) => item.input.checked).map((item) => item.day);
-    if (!chosen.length) return say(feedback, 'Choose at least one day people can book.', true);
+    if (!chosen.length) return refuse(feedback, 'Choose at least one day people can book.');
     const saved = await save('booking', { days: chosen, start: start.value, end: end.value, minutes: whole(minutes), buffer: whole(buffer),
       noticeHours: whole(notice), bookableDays: whole(ahead), dailyCap: whole(cap), blocked, calendar: calendar.input.checked,
       reminders: reminders.input.checked, busy: busy.input.checked }, form, feedback);
@@ -328,7 +335,7 @@ function supportPanel() {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const hours = rows.filter((row) => row.on.input.checked).map((row) => ({ day: row.day, start: row.start.value, end: row.end.value }));
-    if (!hours.length) return say(feedback, 'Choose at least one day.', true);
+    if (!hours.length) return refuse(feedback, 'Choose at least one day.');
     const saved = await save('support', { hours, replyTime: reply.value.trim() }, form, feedback);
     if (saved) line.textContent = supportSummary(saved);
   });
@@ -471,7 +478,7 @@ function switchesPanel() {
     if (!saved) input.checked = !input.checked;
     line.textContent = switchesSummary();
     input.disabled = false;
-    refocus(input, feedback, !saved);
+    showAnswer(input, feedback, !saved);
   });
   wire(assign, 'tasks', (on) => ({ assignMail: on }));
   wire(sheet, 'sheet', (on) => ({ enabled: on }));
@@ -557,7 +564,7 @@ function cvFilesPanel() {
       say(feedback, error.message, true);
     } finally {
       button.disabled = false;
-      refocus(button, feedback, failed);
+      showAnswer(button, feedback, failed);
     }
   } });
   return panel('cv-files', 'Old CV files', 'When a CV is replaced or removed, the site deletes the old file. A file is left over when that did not work or an upload did not finish. This deletes those files. CVs that a customer or an application still uses stay.',
@@ -578,7 +585,7 @@ function exportPanel() {
   const excel = el('button', { type: 'button', class: 'button primary', text: 'Download Excel file' });
   const csv = el('button', { type: 'button', class: 'button secondary', text: 'Download CSV' });
   const busy = (on) => { excel.disabled = csv.disabled = on; };
-  const ready = (button) => { busy(false); refocus(button, feedback, feedback.hasAttribute('data-error')); };
+  const ready = (button) => { busy(false); showAnswer(button, feedback, feedback.hasAttribute('data-error')); };
   // One sheet per request, in parts, joined here: the whole export in one answer was too much work for the server at once
   // (QA 23 Dec 2026, H11). The dates and the spam choice are read once, so every part answers the same question, and the log
   // number the first answer gives keeps it one line in the activity log.
@@ -669,6 +676,7 @@ async function load() {
     say(s.feedback, '');
   } catch (error) {
     say(s.feedback, error.message, true);
+    if (!s.data) s.bridgeLine.textContent = 'Not loaded.'; // it said "Opening…" for ever (QA 23 Dec 2026)
   } finally {
     s.loading = false;
     s.refresh.disabled = false;

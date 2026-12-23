@@ -77,6 +77,18 @@ assert.deepEqual(asked, ['/api/staff/activity?q=omar&kind=customer', '/api/staff
   answers[3].reject(new Error('No answer.')); await failed;
   assert.deepEqual([message.hidden, earlier.hidden, log.rows.length], [false, true, 0]);
 }
+// QA 23 Dec 2026: the reason stands under the list. A press that fails brings it into view, a reading nobody asked for moves nothing.
+{
+  const line = { hidden: true, shown: 0, scrollIntoView() { this.shown += 1; } };
+  let fails = false;
+  const read = runInNewContext(/\nasync function readAudit\([\s\S]*?\n\}/.exec(staff)[0] + '\nreadAudit', { byId: () => line, refreshAudit: async () => { line.hidden = !fails; } });
+  await read();
+  assert.equal(line.shown, 0);
+  fails = true;
+  await read(true);
+  assert.equal(line.shown, 1);
+  assert.equal(staff.match(/\breadAudit\((true)?\)/g).length, 4, 'Refresh, Show earlier, Search and Who ask with it');
+}
 // QA 23 Dec 2026: Team access has no Refresh, so a first read that fails offers Try again, and the keyboard goes on in the list.
 {
   const source = /\nasync function openStaffAccess\([\s\S]*?\n\}/.exec(staff)[0];

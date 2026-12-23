@@ -341,14 +341,20 @@ function refreshAudit(append = false) {
   });
 }
 
-byId('refresh-staff-activity').addEventListener('click', () => refreshAudit());
-moreActivity.addEventListener('click', () => refreshAudit(true));
+// A press here that fails: the reason stands under the list and comes into view (QA 23 Dec 2026).
+async function readAudit(append = false) {
+  await refreshAudit(append);
+  const feedback = byId('activity-feedback');
+  if (!feedback.hidden) feedback.scrollIntoView({ block: 'nearest' });
+}
+byId('refresh-staff-activity').addEventListener('click', () => readAudit());
+moreActivity.addEventListener('click', () => readAudit(true));
 activitySearch.addEventListener('submit', (event) => {
   event.preventDefault();
-  refreshAudit();
+  readAudit();
 });
 // Picking whose activity to see shows it at once, as the filters on the other tabs do.
-activitySearch.elements.kind.addEventListener('change', () => refreshAudit());
+activitySearch.elements.kind.addEventListener('change', () => readAudit());
 
 const inboxFeedback = byId('inbox-feedback');
 const moreSupport = byId('more-support');

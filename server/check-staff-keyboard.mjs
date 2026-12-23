@@ -6,12 +6,14 @@ import { registerHooks } from 'node:module';
 // the real scripts of Workflow, Growth, Team and Alerts, run on a small stand-in for the browser and the server. The stand-in does what
 // browsers do: a button that is switched off, hidden or taken away loses the keyboard to the page, and the page itself hears no Escape
 // for a sheet. Fictional people only. check-staff-console-polish.mjs runs this file at its end, so CI runs it too.
-const stubs = { '/staff-canvas.js': 'export const canvasSetExtras = (nodes) => globalThis.drawCards(nodes); export const canvasPorts = () => {}; export const canvasOnSheet = () => {};' };
+const stubs = { '/staff-canvas.js': 'export const canvasSetExtras = (nodes) => globalThis.drawCards(nodes); export const canvasPorts = () => {}; export const canvasOnSheet = () => {};',
+  '/pdf-reader-6.5.438.mjs': 'const page = { getViewport: () => ({ width: 1, height: 1 }), render: () => ({}) }; export const GlobalWorkerOptions = {}; export const getDocument = () => ({ promise: Promise.resolve({ numPages: 1, getPage: async () => page }) });' };
 registerHooks({ resolve: (name, context, next) => (stubs[name] ? { url: 'data:text/javascript,' + encodeURIComponent(stubs[name]), shortCircuit: true }
   : /^\/[a-z0-9-]+\.js(\?\w+)?$/.test(name) ? { url: new URL('../dist' + name, import.meta.url).href, shortCircuit: true } : next(name, context)) });
 
 // ---------- The stand-in browser ----------
 let focused = null;
+let shown = []; // what was brought into view, by its words
 const lose = (gone) => { if (focused && (gone === focused || gone.contains(focused))) focused = null; };
 class Node {
   constructor(tag) { Object.assign(this, { tag, attrs: new Map(), kids: [], parent: null, on: new Map(), typed: null, checked: false }); }
@@ -37,6 +39,8 @@ class Node {
   get all() { return this.kids.flatMap((kid) => (kid instanceof Node ? [kid, ...kid.all] : [])); }
   contains(node) { for (let one = node; one; one = one.parent) if (one === this) return true; return false; }
   get isConnected() { return document.body.contains(this); }
+  get parentElement() { return this.parent; }
+  get childElementCount() { return this.kids.filter((kid) => kid instanceof Node).length; }
   get options() { return this.kids.filter((kid) => kid.tag === 'option'); }
   get elements() { return new Proxy({}, { get: (_, name) => this.all.find((one) => one.getAttribute('name') === name) }); }
   // A choice that is not in the list shows as nothing, as in a browser.
@@ -61,7 +65,9 @@ class Node {
   closest(selector) { for (let node = this; node; node = node.parent) if (node.matches(selector)) return node; return null; }
   addEventListener(name, run) { this.on.set(name, [...(this.on.get(name) || []), run]); }
   dispatchEvent(event) { for (const run of this.on.get(event.type) || []) run(event); }
-  scrollIntoView() {}
+  scrollIntoView() { if (!this.hidden) shown.push(this.textContent); }
+  select() {}
+  getContext() { return {}; }
   focus() {
     let shut = false;
     for (let node = this; node; node = node.parent) if (node.hidden) shut = true;
@@ -124,7 +130,7 @@ let failing = null; // requests that do not get through: a pattern on "METHOD pa
 let hold = null; // a promise: answers wait for it
 const rule = (id, more = {}) => ({ id, name: 'Rule ' + id, step: 'enquiries', event: 'enquiry.created', filterField: null, filterValue: null, action: 'task', config: { title: 'Call back', assignee: 'owner@example.invalid', dueDays: 1 }, enabled: true, test: true, version: 1, lastRun: null, ...more });
 const db = { rules: [rule('1'), rule('2')], starters: [{ key: 'quick', name: 'Quick reply', added: false }], run: { status: 'ok', note: 'Task made.' }, customers: [{ id: 'c1', label: 'Aoife Test' }, { id: 'c2', label: 'Mei Test' }],
-  agents: [{ name: 'dub-pc', revokedAt: null, expired: false, lastSeenAt: null, recordsThisWeek: 0, activeLeases: 0, expiresAt: '2027-03-01T00:00:00.000Z' }], calls: [{ id: 'k1', kind: 'call', name: 'Guest One', email: 'guest@example.invalid', startsAt: '2026-12-22T10:00:00.000Z' }] };
+  library: [], agents: [{ name: 'dub-pc', revokedAt: null, expired: false, lastSeenAt: null, recordsThisWeek: 0, activeLeases: 0, expiresAt: '2027-03-01T00:00:00.000Z' }], calls: [{ id: 'k1', kind: 'call', name: 'Guest One', email: 'guest@example.invalid', startsAt: '2026-12-22T10:00:00.000Z' }] };
 globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
   const url = new URL(path, 'https://console.invalid');
   const data = body ? JSON.parse(body) : null;
@@ -135,12 +141,17 @@ globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
   if (url.pathname === '/api/staff/automations' && method === 'GET') return answer({ rules: db.rules, events: { 'enquiry.created': { step: 'enquiries', label: 'New enquiry', fields: [] } }, team: ['owner@example.invalid'], templates: [], customerEvents: [], starters: db.starters, filterValues: {}, neverRed: [] });
   if (url.pathname.endsWith('/runs')) return answer({ runs: [] });
   if (url.pathname.endsWith('/test')) return answer({ run: db.run });
+  if (url.pathname === '/api/staff/automations') { db.rules.push(rule('new', { name: data.name, step: data.step })); return answer({ rule: db.rules.at(-1) }); }
+  if (url.pathname.startsWith('/api/staff/automations/') && method === 'PUT') { const saved = db.rules.find((one) => one.id === url.pathname.split('/').at(-1)); saved.name = data.name; return answer({ rule: saved }); }
   if (url.pathname === '/api/staff/automations/starters') { db.starters = db.starters.map((one) => ({ ...one, added: one.added || one.key === data.key })); return answer({}); }
   if (url.pathname.startsWith('/api/staff/automations/') && method === 'DELETE') { db.rules = db.rules.filter((one) => one.id !== url.pathname.split('/').at(-1)); return new Response(null, { status: 204 }); }
   if (url.pathname === '/api/staff/automation-keys') return answer({ keys: [] });
   if (url.pathname === '/api/staff/workflow/customers') return answer({ customers: db.customers });
   if (url.pathname === '/api/staff/workflow') return answer({ at: '2026-12-23T10:00:00.000Z', customer: url.searchParams.get('customer') || undefined, steps: [{ id: 'enquiries', name: 'Enquiries', light: 'green', week: 1, waiting: 0, opens: '#messages' }] });
-  if (url.pathname === '/api/staff/knowledge') return answer({ entries: [], library: 1, facts: null, services: null });
+  if (url.pathname === '/api/staff/knowledge') return answer({ entries: db.library, library: 1, facts: null, services: null });
+  if (url.pathname.startsWith('/api/staff/knowledge/')) return answer(url.pathname.endsWith('/history') ? { versions: [] }
+    : { entry: { ...data, id: url.pathname.split('/').at(-1), version: 1, state: 'draft', updated_at: '2026-12-23T10:00:00.000Z', problems: [] } });
+  if (url.pathname.includes('/cv/')) return new Response('%PDF');
   if (url.pathname === '/api/staff/agents' && method === 'GET') return answer({ agents: db.agents });
   if (url.pathname === '/api/staff/agents') return data.name === 'dub-pc' ? answer({ error: 'That name is taken.' }, 409) : answer({ key: 'made-up-key' });
   if (url.pathname.startsWith('/api/staff/agents/')) { db.agents = db.agents.map((one) => ({ ...one, revokedAt: '2026-12-23T10:00:00.000Z' })); return answer({}); }
@@ -151,7 +162,7 @@ globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
 };
 
 const failed = [];
-const qa = async (name, test) => { try { await test(); } catch (error) { failed.push(name + ': ' + String(error.message || error).split('\n').slice(0, 7).join(' ')); } failing = hold = null; yes = true; asked = []; sent = []; db.run = { status: 'ok', note: 'Task made.' }; };
+const qa = async (name, test) => { try { await test(); } catch (error) { failed.push(name + ': ' + String(error.message || error).split('\n').slice(0, 7).join(' ')); } failing = hold = null; yes = true; asked = []; sent = []; shown = []; db.run = { status: 'ok', note: 'Task made.' }; };
 
 const { openSheet, closeSheet, sheetIsOpen } = await import('/dash-detail.js');
 await qa('Escape closes a sheet also when the keyboard stands on the page, and nothing under it', async () => {
@@ -244,11 +255,25 @@ await qa('an automation with typing in it asks before it closes', async () => {
 await qa('a test gives the keyboard back, a failed one to its message', async () => {
   onCard('rule:1', 'gh:canvas-open', { id: 'rule:1' }); await settle();
   press(named('Run test')); await settle();
-  assert.deepEqual([line().textContent, at()], ['Test OK: Task made.', 'Run test']);
+  assert.deepEqual([line().textContent, at(), shown.at(-1)], ['Test OK: Task made.', 'Run test', 'Test OK: Task made.'], 'and its answer is brought into view');
   db.run = { status: 'failed', note: 'No answer.' };
   press(named('Run test')); await settle();
   assert.equal(at(), 'Test failed: No answer.');
   key('Escape'); assert.equal(at(), 'rule:1');
+});
+await qa('what saving an automation answers has the keyboard, so it is in view on a phone too', async () => {
+  onCard('enquiries', 'gh:canvas-port', { step: 'enquiries' });
+  press(named('Create task'));
+  sheet().querySelector('form').elements.name.value = 'New rule';
+  submit(sheet().querySelector('form')); await settle();
+  assert.match(at(), /^Automation created in test mode/);
+  sheet().querySelector('form').elements.name.value = 'A better name';
+  press(named('Run test')); await settle();
+  assert.match(at(), /^Save your changes first/);
+  submit(sheet().querySelector('form')); await settle();
+  assert.equal(at(), 'Saved.');
+  key('Escape'); assert.equal(at(), 'rule:new');
+  db.rules = db.rules.filter((one) => one.id !== 'new');
 });
 await qa('deleting an automation leaves the keyboard on its step, a failed one on the message', async () => {
   onCard('rule:2', 'gh:canvas-open', { id: 'rule:2' }); await settle();
@@ -299,6 +324,21 @@ await qa('a knowledge entry with typing in it asks before it closes', async () =
   assert.equal(sheetIsOpen(), false);
 });
 
+await qa('a knowledge entry: what a button answers is brought into view, also the versions', async () => {
+  press(byId('kb-new'));
+  const form = sheet().querySelector('form');
+  form.elements.id.value = 'made-up'; form.elements.title.value = 'Made up';
+  submit(form); await settle();
+  assert.deepEqual([line().textContent, shown.at(-1)], ['Draft saved.', 'Draft saved.']);
+  failing = /^PUT/; shown = [];
+  submit(form); await settle();
+  assert.deepEqual([shown.length, shown[0]], [1, line().textContent]);
+  failing = null;
+  press(named('History')); await settle();
+  assert.deepEqual([shown.at(-1), at()], ['Not published yet.', 'History']);
+  key('Escape');
+});
+
 // ---------- Team: agents ----------
 await qa('agents: a refused name, the end of a key and a revoked one each leave the keyboard somewhere', async () => {
   await openTab('team');
@@ -309,6 +349,8 @@ await qa('agents: a refused name, the end of a key and a revoked one each leave 
   form.elements.name.value = 'new-pc'; form.reset = () => {};
   submit(form); await settle();
   assert.equal(at(), 'agent-key-value');
+  press(byId('agent-key-copy')); await settle();
+  assert.deepEqual(shown.at(-1), byId('agent-feedback').textContent, 'what Copy answers is in view');
   press(byId('agent-key-done'));
   assert.equal(at(), 'Make a key for a new agent');
   failing = /^DELETE/;
@@ -332,6 +374,24 @@ await qa('a call gets one answer, also when both buttons are pressed', async () 
   assert.deepEqual([at(), byId('funnel-feedback').textContent], ['funnel-feedback', 'Showed up recorded for Guest One.']);
 });
 
+// ---------- Apply queue: the CV on a row ----------
+await qa('a CV that could not be shown is tried again at the next View, one that was shown is not', async () => {
+  const { cvView } = await import('/staff-cv-view.js');
+  const line = cvView('/api/staff/candidates/c1/cv/v1', 'Test.pdf');
+  document.body.append(line);
+  const pages = line.querySelector('.cv-view-pages'), view = line.querySelector('.cv-view-btn');
+  failing = /cv/;
+  press(view); await settle();
+  assert.match(pages.textContent, /could not be shown here/);
+  failing = null;
+  press(view); press(view); await settle();
+  assert.equal(pages.querySelectorAll('canvas').length, 1);
+  sent = [];
+  press(view); press(view); await settle();
+  assert.deepEqual([sent, pages.hidden, pages.querySelectorAll('canvas').length], [[], false, 1]);
+  line.remove();
+});
+
 // ---------- Today: alerts ----------
 await qa('alerts that cannot be read can be tried again', async () => {
   failing = /alerts$/;
@@ -348,4 +408,4 @@ await qa('alerts that cannot be read can be tried again', async () => {
 });
 
 assert.deepEqual(failed, []);
-console.log('Passed Operations by keyboard: sheets close with Escape and ask before typing is lost, the keyboard is never lost after a press, a failed list says so and can be tried again.');
+console.log('Passed Operations by keyboard: sheets close with Escape and ask before typing is lost, the keyboard is never lost after a press, its answer comes into view, a failed list says so and can be tried again.');

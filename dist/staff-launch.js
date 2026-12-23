@@ -1,7 +1,7 @@
 // Operations > Settings: the launch checklist and the company details (server/launch.mjs). Owners only. Each is a row of the
 // Settings list: its title and what is true now, and under it the rest. Both are read when Settings is opened (QA 23 Dec 2026).
 import { api, byId, dateLabel, refocus } from '/portal-shared.js';
-import { chip, el, say, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
+import { chip, el, say, showAnswer, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 
 const launch = { row: byId('launch-checklist'), line: byId('launch-summary'), body: byId('launch-body') };
 const company = { row: byId('company-details'), line: byId('company-summary'), body: byId('company-body') };
@@ -54,7 +54,7 @@ async function loadLaunch(again = false) {
     if (!again) return;
     const feedback = launch.body.querySelector('.portal-feedback');
     say(feedback, 'Checked again just now.');
-    refocus(launch.body.querySelector('.portal-actions button'), feedback, false);
+    showAnswer(launch.body.querySelector('.portal-actions button'), feedback);
   } catch (error) {
     const feedback = launch.body.querySelector('.portal-feedback');
     if (button) button.disabled = false;
@@ -106,7 +106,7 @@ function paintCompany({ company: saved, version }) {
       paintCompany(await api('/api/staff/company', { method: 'PUT', data: { ...data, version } }));
       const news = company.body.querySelector('[role="status"]');
       say(news, 'Saved. The footer and the Terms and Privacy pages show them now.');
-      refocus(company.body.querySelector('button[type="submit"]'), news, false);
+      showAnswer(company.body.querySelector('button[type="submit"]'), news);
       loadLaunch();
     } catch (error) {
       if (error.status === 409) clash(error.message); else say(feedback, error.message, true);

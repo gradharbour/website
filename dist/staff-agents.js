@@ -80,6 +80,7 @@ byId('agent-key-copy').addEventListener('click', async () => {
     keyField.select();
     tell(feedback, 'Select the key and copy it.', true);
   }
+  feedback.scrollIntoView({ block: 'nearest' }); // it stands under the button (QA 23 Dec 2026)
 });
 byId('agent-key-done').addEventListener('click', () => {
   keyField.value = '';

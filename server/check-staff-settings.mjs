@@ -98,6 +98,9 @@ class HTMLElement extends EventTarget {
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   closest(selector) { return this.matches(selector) ? this : this.parent?.closest(selector) || null; }
   focus() { document.activeElement = this; }
+  get parentElement() { return this.parent; }
+  contains(node) { for (let one = node; one; one = one.parent) if (one === this) return true; return false; }
+  scrollIntoView() { shown.push(this.textContent); }
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
 }
 for (const name of ['hidden', 'disabled', 'open', 'readOnly']) {
@@ -113,6 +116,7 @@ make('span', { id: 'bridge-summary' }, view);
 make('div', { id: 'bridge-status' }, view);
 make('p', { id: 'settings-feedback' }, view);
 const watchers = [];
+const shown = []; // what was brought into view, by its words
 globalThis.MutationObserver = class { constructor(run) { this.run = run; } observe() { watchers.push(this); } disconnect() { watchers.splice(watchers.indexOf(this), 1); } };
 const openTab = () => { view.className = 's-view is-active'; for (const watcher of [...watchers]) watcher.run(); };
 const downloads = [];
@@ -164,12 +168,17 @@ try {
   const stored = (key) => JSON.parse(sql.prepare('SELECT value FROM crm_settings WHERE key = ?').get(key)?.value || 'null');
   const lastPut = () => sent.filter((item) => item.method === 'PUT').at(-1).data;
 
-  // The Apply Desk settings failing to load leaves every other panel working.
-  refuse = '/api/staff/applydesk/settings';
+  // Settings that cannot be read: the row of the bridge says so, it does not stay at "Opening…" (QA 23 Dec 2026).
+  refuse = '/api/staff/crm/settings';
   kit.staffReady({ role: 'owner', email: 'owner@example.com', can: ['settings', 'export', 'service-control'] });
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(sent.map((item) => item.path), [], 'nothing is read before somebody opens Settings');
   openTab();
+  await until(() => /^Not available now\./.test(page.querySelector('#settings-feedback').textContent), 'the first read fails');
+  assert.equal(page.querySelector('#bridge-summary').textContent, 'Not loaded.');
+  // The Apply Desk settings failing to load leaves every other panel working.
+  refuse = '/api/staff/applydesk/settings';
+  refresh.click();
   await until(() => section('switches'), 'the screen opens');
   assert.deepEqual(root.children.map((item) => item.getAttribute('id').replace('setting-', '')),
     ['export', 'alerts', 'spend', 'booking', 'support', 'templates', 'pages', 'switches', 'applydesk', 'cv-files']);
@@ -214,6 +223,15 @@ try {
   section('support').querySelector('form').dispatchEvent(new Event('input'));
   await submit('support', /^(Saved|Someone)/);
   assert.equal(mark('support').hidden, true);
+  assert.match(shown.at(-1), /^Saved at/, 'the answer under the button is brought into view (QA 23 Dec 2026)');
+  // What a form does not send says why, in view as well.
+  const ticks = section('support').querySelectorAll('input').filter((input) => input.getAttribute('type') === 'checkbox');
+  const before = ticks.map((input) => input.checked);
+  for (const input of ticks) input.checked = false;
+  document.activeElement = page;
+  section('support').querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
+  assert.deepEqual([shown.at(-1), document.activeElement], ['Choose at least one day.', feedback(section('support'))]);
+  ticks.forEach((input, index) => { input.checked = before[index]; });
   assert.match(section('support').querySelector('.crm-summary').textContent, /Replies within a day\.$/);
 
   // G2. Two owners have the reply templates open. The other one saves first.
@@ -298,7 +316,9 @@ try {
   assert.equal(document.activeElement, button(section('templates'), 'Add a template'));
   const blockDay = labelled(section('booking'), 'Date to block', 'input');
   blockDay.value = '2100-06-01';
+  button(section('booking'), 'Block this date').focus(); // a press in a browser
   button(section('booking'), 'Block this date').click();
+  assert.match(shown.at(-1), /added\. Save booking hours to keep it\.$/, 'what is still to do comes into view');
   document.activeElement = page;
   button(section('booking'), '×').click();
   assert.equal(document.activeElement, blockDay);
@@ -447,6 +467,7 @@ try {
   legalName().value = 'Mine Limited';
   await pause();
   await saveCompany(/^Saved\./);
+  assert.match(shown.at(-1), /^Saved\. The footer/, 'in view');
   // Refresh settings reads them again as well, but not over typing.
   await saveTheirs('Theirs Again Limited');
   refresh.click();
@@ -471,6 +492,9 @@ try {
   button(launchBody, 'Check again').click();
   await until(() => document.activeElement === news(launchBody), 'Check again says what went wrong');
   refuse = null;
+  document.activeElement = page;
+  button(launchBody, 'Check again').click();
+  await until(() => shown.at(-1) === 'Checked again just now.', 'the answer of Check again is in view');
 } finally {
   await rm(folder, { recursive: true, force: true });
 }
