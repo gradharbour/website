@@ -204,10 +204,13 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   ins('staff_tasks', { id: 'ana-2', title: full(160), notes: full(4000), checklist: JSON.stringify(list), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
   ins('staff_task_comments', { id: 'ana-3', task_id: 'ana-2', author_email: 'owner@example.com', body: full(2000), created_at: stamp });
   ins('staff_projects', { id: 'ana-4', name: full(80), description: full(2000), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
+  // The activity log keeps its words as well: for a customer called Mat, "Match added" became "a deleted customerch added".
+  ins('staff_activity', { actor_id: 'owner', actor_email: 'owner@example.com', action: 'Analyst role added for Ana', subject_id: 'ana-5', occurred_at: stamp, candidate_id: ana.id });
   await call('/api/application-service/deletion', { method: 'POST', headers: who(ana), data: { confirm: true } }, 202);
   await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: ana.id } });
   assert.deepEqual({ ...rows("SELECT title, notes FROM staff_tasks WHERE id = 'ana-1'")[0] },
     { title: 'Send the Analyst list to a deleted customer.', notes: 'Not joana@example.com, but a deleted customer.' });
+  assert.equal(rows("SELECT action FROM staff_activity WHERE subject_id = 'ana-5'")[0].action, 'Analyst role added for a deleted customer');
   const long = rows("SELECT title, notes, checklist FROM staff_tasks WHERE id = 'ana-2'")[0];
   for (const [text, most] of [[long.title, 160], [long.notes, 4000], [rows("SELECT body FROM staff_task_comments WHERE id = 'ana-3'")[0].body, 2000]]) {
     assert(text.startsWith('a deleted customer, the Analyst. a deleted customer, the Analyst. ') && text.length === most && !/Ana\b/.test(text), text.slice(0, 80));

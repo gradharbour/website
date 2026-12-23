@@ -313,9 +313,10 @@ async function serviceApproveDeletion(request,env,user) {
     stmt(db,'DELETE FROM account_passwords WHERE email=(SELECT lower(email) FROM candidates WHERE id=?)',id),
     stmt(db,'DELETE FROM account_password_failures WHERE email=(SELECT lower(email) FROM candidates WHERE id=?)',id),
     stmt(db,'DELETE FROM account_email_codes WHERE email=(SELECT lower(email) FROM candidates WHERE id=?)',id),
-    // Older rows may carry the customer's name or email in the action text ("Signed in to LinkedIn for <name>"): take it out first.
-    stmt(db,`UPDATE staff_activity SET action=replace(replace(CASE WHEN action LIKE 'Signed in to % for %' THEN substr(action,1,instr(action,' for ')-1) ELSE action END,
-      COALESCE((SELECT email FROM candidates WHERE id=?1),''),'a deleted customer'),COALESCE((SELECT name FROM candidate_profiles WHERE candidate_id=?1),''),'a deleted customer')
+    // Older rows may carry the customer's name or email in the action text ("Signed in to LinkedIn for <name>"): take it out first. The name
+    // only as a word of its own: for a customer called Mat, "Match added" became "a deleted customerch added" (QA 23 Dec 2026).
+    stmt(db,`UPDATE staff_activity SET action=trim(replace(replace(' '||CASE WHEN action LIKE 'Signed in to % for %' THEN substr(action,1,instr(action,' for ')-1) ELSE action END||' ',
+      COALESCE((SELECT email FROM candidates WHERE id=?1),''),'a deleted customer'),COALESCE(' '||(SELECT NULLIF(trim(name),'') FROM candidate_profiles WHERE candidate_id=?1)||' ',''),' a deleted customer '))
       WHERE candidate_id=?1 OR subject_id=?1`,id),
     // The activity log keeps what happened and who on the team did it, without this person's identity.
     stmt(db,`UPDATE staff_activity SET actor_id=CASE WHEN actor_id=?1 THEN 'deleted-account' ELSE actor_id END,
