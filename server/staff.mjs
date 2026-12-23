@@ -253,6 +253,10 @@ async function staffCandidate(db, id) {
   } : null } });
 }
 
+// A role a team member adds by hand joins the Apply queue in the same batch, waiting for the decision, whether or not Apply Desk runs
+// for the customer: the queue is the only place a role can be decided, so without a row it could never be applied for (QA 23 Dec 2026).
+// The 90-day duplicate rule applies as for any arriving role: a duplicate is saved as closed with the reason, and the answer says so.
+// An agent's role gets its row from agentQueueRow (agents.mjs), with the run's reason and route.
 async function addMatch(request, db, user) {
   const data = await readJson(request);
   const candidateId = field(data.candidateId, 'Candidate', 200, true);
@@ -264,18 +268,33 @@ async function addMatch(request, db, user) {
   if (!await candidateExists(db, candidateId)) fail(404, 'This candidate was not found.');
   const id = crypto.randomUUID();
   const at = now();
+  const duplicate = user.isAgent ? null : applydeskDuplicateIn({ company, role, url }, await applydeskJobsBefore(readTogether(db).list, candidateId, '', at));
+  const queue = { state: duplicate ? 'closed' : 'ready-to-decide', note: duplicate ? applydeskDuplicateNote(duplicate) : null };
   const [inserted] = await batch(db, [
     stmt(db, `INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at)
       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
       WHERE NOT EXISTS (SELECT 1 FROM matches WHERE candidate_id = ?2 AND url = ?6)
       RETURNING id`, id, candidateId, company, role, location, url, notes, at),
     auditStaff(db, user, 'Match added', id, at, true),
+    ...(user.isAgent ? [] : [
+      stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at)
+        SELECT id, candidate_id, ?2, ?3, ?4, ?4 FROM matches WHERE id = ?1 ON CONFLICT(match_id) DO NOTHING`, id, queue.state, queue.note, at),
+      ...(duplicate ? [trackActivity(db, 'staff', user, 'Apply Desk dropped a role: duplicate', id, at, { candidateId, afterWrite: true })] : []),
+    ]),
   ]);
   if (!inserted.results?.length) fail(409, 'This job advert is already on this candidate’s shortlist. Find the existing match below.');
-  return json({ match: await getMatch(db, id) }, 201);
+  return json({ match: await getMatch(db, id), ...(user.isAgent ? {} : { queue }) }, 201);
+}
+
+// A follow-up date a person could mean: a real day from 2020 to 2100, as everywhere else in the CRM (crmDay). A slip like 1900 or 9999
+// was saved before and the reminder never came at the right time (QA 23 Dec 2026).
+function followUpDay(value) {
+  calendarDate(value, 'Choose a valid follow-up date.');
+  if (value < '2020-01-01' || value > '2100-12-31') fail(422, 'Choose a follow-up date from 2020 to 2100.');
 }
 
 // link (Apply Desk, applydeskMove): { guard: [sql, ...params] only inserts while the queue row is still as expected, after(timestamp) -> statements run in the same batch }.
+// Without link (the customer record, the agent link) the queue row follows the application here, so the two never disagree.
 async function recordApplication(request, db, user, link = null) {
   const data = await readJson(request);
   const matchId = field(data.matchId, 'Match', 200, true);
@@ -287,7 +306,7 @@ async function recordApplication(request, db, user, link = null) {
   calendarDate(submittedOn, 'Choose a valid submission date.');
   if (submittedOn > today) fail(422, 'Choose a submission date up to today.');
   const followUpOn = field(data.followUpOn, 'Follow-up date', 10);
-  if (followUpOn) calendarDate(followUpOn, 'Choose a valid follow-up date.');
+  if (followUpOn) followUpDay(followUpOn);
   // Whether a cover letter went with the application: true, false, or left out when not known.
   if (data.coverLetter !== undefined && data.coverLetter !== null && typeof data.coverLetter !== 'boolean') fail(422, 'Send coverLetter as true or false.');
   const coverLetter = typeof data.coverLetter === 'boolean' ? Number(data.coverLetter) : null;
@@ -304,7 +323,8 @@ async function recordApplication(request, db, user, link = null) {
         ${link ? 'AND ' + link.guard[0] : ''}
       ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, coverLetter, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
     auditStaff(db, user, 'Application recorded', id, timestamp, true),
-    ...(link ? link.after(timestamp, id) : []),
+    ...(link ? link.after(timestamp, id) : [agentQueueFollows(db, matchId, 'applied', null, timestamp)]),
+    applydeskTaskDone(db, matchId, timestamp),
   ]);
   if (inserted.results?.length) return json({ application: await getApplication(db, id) }, 201);
 
@@ -332,7 +352,7 @@ async function updateApplication(request, db, user, id) {
   const notes = 'notes' in data ? field(data.notes, 'Notes', 1000) : null;
   const evidenceUrl = 'evidenceUrl' in data ? httpsUrl(data.evidenceUrl, 'Evidence URL') : null;
   const followUpOn = data.followUpOn === undefined ? null : field(data.followUpOn, 'Follow-up date', 10);
-  if (followUpOn) calendarDate(followUpOn, 'Choose a valid follow-up date.');
+  if (followUpOn) followUpDay(followUpOn);
   const previous = field(data.previousUpdatedAt, 'Previous update', 24, true);
   const previousTime = Date.parse(previous);
   if (!Number.isFinite(previousTime) || new Date(previousTime).toISOString() !== previous) {
@@ -340,15 +360,26 @@ async function updateApplication(request, db, user, id) {
   }
   // Each save advances the comparison token, including writes in the same millisecond.
   const at = new Date(Math.max(Date.now(), previousTime + 1)).toISOString();
-  const [updated, , current] = await batch(db, [
+  // The dates go with the status: put back to Submitted there was no interview and no offer, put back to Interview there was no offer
+  // yet (a wrong pick that was corrected). Rejected and withdrawn keep them: those can follow an interview or an offer.
+  const [, updated, , current] = await batch(db, [
+    // The queue goes back from Reply to Applied when an outcome is corrected to Submitted, unless the employer really wrote (a recorded
+    // update, or the reply task of the mail tick). It runs first, while the application still has the status being corrected.
+    stmt(db, `UPDATE applydesk_queue SET state = 'applied', state_at = ?1, updated_at = ?1 WHERE ?2 = 'submitted' AND state = 'reply'
+      AND match_id = (SELECT match_id FROM applications WHERE id = ?3 AND updated_at = ?4 AND status IN ('interview', 'offer', 'rejected'))
+      AND NOT EXISTS (SELECT 1 FROM application_updates WHERE application_id = ?3)
+      AND NOT EXISTS (SELECT 1 FROM automation_state WHERE key = 'applydesk-reply:' || ?3)`, at, data.status, id, previous),
     stmt(db, `UPDATE applications SET status = ?1, notes = coalesce(?2, notes),
       evidence_url = coalesce(?3, evidence_url), updated_at = ?4,
       follow_up_on = CASE WHEN ?6 IS NULL THEN follow_up_on ELSE nullif(?6, '') END,
-      first_interview_at = CASE WHEN ?1 = 'interview' THEN coalesce(first_interview_at, ?4) ELSE first_interview_at END,
-      first_offer_at = CASE WHEN ?1 = 'offer' THEN coalesce(first_offer_at, ?4) ELSE first_offer_at END
+      first_interview_at = CASE ?1 WHEN 'interview' THEN coalesce(first_interview_at, ?4) WHEN 'submitted' THEN NULL ELSE first_interview_at END,
+      first_offer_at = CASE WHEN ?1 = 'offer' THEN coalesce(first_offer_at, ?4) WHEN ?1 IN ('submitted', 'interview') THEN NULL ELSE first_offer_at END
       WHERE id = ?5 AND updated_at = ?7 RETURNING id`, data.status, notes, evidenceUrl, at, id, followUpOn, previous),
     auditStaff(db, user, 'Application updated', id, at, true),
     stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE a.id = ?`, id),
+    // An answer from the employer saved here moves the queue to Reply with it (audited above as the application's update).
+    stmt(db, `UPDATE applydesk_queue SET state = 'reply', state_at = ?1, updated_at = ?1 WHERE state = 'applied'
+      AND match_id = (SELECT match_id FROM applications WHERE id = ?2 AND updated_at = ?1 AND status IN ('interview', 'offer', 'rejected'))`, at, id),
   ]);
   const application = current.results?.[0];
   if (!application) fail(404, 'This application was not found.');

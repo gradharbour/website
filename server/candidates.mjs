@@ -57,25 +57,35 @@ async function decideMatch(request, db, user, matchId, retired) {
   if (retired && decision !== 'withdraw') fail(403, 'Contact GradHarbour for help with this account.');
   if (decision === 'withdraw') {
     const at = now();
-    const match = await stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?, withdrawn_at = ?
-      WHERE id = ? AND candidate_id = ? AND decision = 'approved'
-      AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?)
-      RETURNING ${MATCH_COLUMNS}`, at, at, matchId, user.id, matchId).first();
+    // The Apply queue row closes in the same batch (QA 23 Dec 2026: it stayed on Ready to apply and the team could still apply).
+    // It asks only that the role is stopped, so pressing Stop again also closes a row that was left open before this.
+    const [stopped] = await batch(db, [
+      stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?, withdrawn_at = ?
+        WHERE id = ? AND candidate_id = ? AND decision = 'approved'
+        AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?)
+        RETURNING ${MATCH_COLUMNS}`, at, at, matchId, user.id, matchId),
+      trackActivity(db, 'customer', user, 'Customer stopped an application', matchId, at, { candidateId: user.id, afterWrite: true }),
+      stmt(db, `UPDATE applydesk_queue SET state = 'closed', taken_by = NULL, taken_at = NULL, note = ?1, state_at = ?2, updated_at = ?2
+        WHERE match_id = ?3 AND state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer')
+          AND EXISTS (SELECT 1 FROM matches WHERE id = ?3 AND candidate_id = ?4 AND withdrawn_at IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?3)`, APPLYDESK_STOPPED_NOTE, at, matchId, user.id),
+      stmt(db, `UPDATE staff_tasks SET status = 'done', done_at = ?1, updated_at = ?1 WHERE status <> 'done'
+        AND id = (SELECT task_id FROM applydesk_queue WHERE match_id = ?2 AND candidate_id = ?3 AND state = 'closed')`, at, matchId, user.id),
+    ]);
+    const match = stopped.results?.[0];
     if (match) return json({ match });
     const saved = await stmt(db, `SELECT ${MATCH_COLUMNS} FROM matches WHERE id = ? AND candidate_id = ?`, matchId, user.id).first();
     if (!saved) fail(404, 'This match was not found.');
     if (saved.withdrawnAt) return json({ match: saved });
     fail(409, 'Approval can only be withdrawn before an application has been recorded.');
   }
-  if (decision !== 'approved' && decision !== 'declined') fail(422, 'Choose approve or decline.');
-  const versionId = field(data.cvVersionId, 'CV version', 36);
-  // The team decides every role (Apply Desk > Ready to decide); the customer's own approve or decline is refused. Withdrawing an approval stays.
+  if (decision !== 'approved' && decision !== 'declined') fail(422, 'Our team decides on roles for you. You can only stop an application.');
+  // The team decides every role (Apply Desk > Ready to decide); the customer's own approve or decline is refused. Stopping an application stays.
   fail(409, 'Our team decides on roles for you.');
-  return json({ match: (await applyMatchDecision(db, user.id, matchId, decision, versionId, 'customer')).match });
 }
 
-// The one rule for approving or declining a role, shared by the customer and the Apply Desk team: the CV version must be the
-// one under review, the job must still be open, and only the first decision counts. won is false when the same decision
+// The one rule for approving or declining a role (the Apply Desk team, applydeskTeamDecide): the CV version must be the one
+// under review, the job must still be open, and only the first decision counts. won is false when the same decision
 // was already recorded (nothing changed); a different earlier decision, a stale CV or a closed job fail.
 async function applyMatchDecision(db, candidateId, matchId, decision, versionId, decidedBy, audit = null) {
   const at = now();
