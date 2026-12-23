@@ -49,7 +49,7 @@ function mail({ from = 'customer@example.com', to = SUPPORT, subject = 'Help ple
   let reads = 0;
   const message = { from, to, rawSize: rawSize ?? bytes.length, headers: new Headers({ subject, from: 'Someone <' + from + '>', ...(id ? { 'message-id': id } : {}) }), forwards: [],
     get raw() { reads++; return new Blob([bytes]).stream(); }, get reads() { return reads; },
-    async forward(address) { message.forwards.push(address); if (forward) throw forward; }, setReject() { message.rejected = true; } };
+    async forward(address) { message.forwards.push(address); if (forward) throw forward; }, setReject(reason) { message.rejected = true; message.reason = reason; } };
   return message;
 }
 const waits = [];
@@ -134,6 +134,30 @@ assert.equal(m.reads, 0, 'an oversized message is not read');
 row = inbound("message_id = '<huge@example.com>'")[0];
 assert.equal(row.status, 'rejected');
 assert.equal(row.body, null);
+// QA 23 Dec 2026 (E1): the sender of a mail we do not keep is told, by a refusal their mail server passes on. Before, it vanished.
+assert.equal(m.reason, 'Your email is over 1 MB. Please send it without the file, or upload your CV in your dashboard.');
+assert.ok(m.forwards.length === 0 && !row.support_message_id && !row.enquiry_id);
+const refusals = () => rows("SELECT title, notes FROM staff_tasks WHERE title LIKE 'Mail to support@ was refused%'");
+assert.equal(refusals().length, 1, 'the owner gets one task');
+assert.ok(!JSON.stringify(refusals()).includes('customer@example.com'), 'without the address');
+// Bulk or automatic mail over 1 MB, and an oversized mail to another address, are dropped without an answer (no mail loops).
+for (const [name, extra] of [['hugebulk', { headers: { Precedence: 'bulk' } }], ['hugeauto', { headers: { 'Auto-Submitted': 'auto-replied' } }], ['hugeto', { to: 'billing@gradharbour.com' }]]) {
+  m = mail({ id: '<' + name + '@example.com>', rawSize: 2 * 1024 * 1024, ...extra });
+  for (const [key, value] of Object.entries(extra.headers || {})) m.headers.set(key, value);
+  await send(m);
+  assert.equal(inbound("message_id = '<" + name + "@example.com>'")[0].status, 'rejected', name);
+  assert.ok(!m.rejected, name + ' gets no refusal');
+}
+// Ordinary forwarding breaks SPF but not DMARC: that mail is kept (DKIM fail and DMARC fail stay refused).
+m = await send(mail({ id: '<forwarded@example.com>', auth: 'mx.cloudflare.net; spf=fail smtp.mailfrom=customer@example.com; dkim=pass; dmarc=pass header.from=example.com' }));
+row = inbound("message_id = '<forwarded@example.com>'")[0];
+assert.equal(row.status, 'accepted', 'an SPF fail with a DMARC pass is kept');
+assert.equal(row.candidate_id, 'c1');
+await send(mail({ id: '<dmarcfail@example.com>', auth: 'mx.cloudflare.net; spf=fail; dmarc=fail header.from=example.com' }));
+assert.equal(inbound("message_id = '<dmarcfail@example.com>'")[0].status, 'rejected');
+// Only our own receiver's result is read, so a dmarc=pass written by the sender does not save a failing mail.
+await send(mail({ id: '<fakepass@example.com>', raw: 'From: customer@example.com\r\nMessage-ID: <fakepass@example.com>\r\nAuthentication-Results: mx.cloudflare.net; spf=fail\r\nAuthentication-Results: mx.cloudflare.net; dmarc=pass header.from=example.com\r\n\r\nhi' }));
+assert.equal(inbound("message_id = '<fakepass@example.com>'")[0].status, 'rejected');
 
 // forged From without DMARC pass -> enquiry, never the customer's thread
 const threads = count('support_messages');
@@ -241,6 +265,9 @@ assert.equal(inbound("message_id LIKE '<dbdown%'").length, 0);
   assert.ok(!row.support_message_id && !row.enquiry_id && row.body === null, 'code mail keeps no body');
   assert.equal(count('support_messages'), threadsBefore, 'code mail is not saved as a support message');
   assert.equal(m.forwards.length, 0, 'code mail is not forwarded');
+  assert.equal(m.reason, 'Your email looks like it holds a log-in code, so we did not keep it. Please send it again without the code or number.', 'the sender is told');
+  assert.equal(refusals().length, 2, 'one owner task for each kind of refusal');
+  assert.ok(!JSON.stringify(refusals()).match(/482913|customer@example\.com/), 'the task holds neither the code nor the address');
   // a code in the subject alone is not stored either
   m = await send(mail({ id: '<codesubj@example.com>', subject: 'Code 482913', body: 'Here you go' }));
   row = inbound("message_id = '<codesubj@example.com>'")[0];
@@ -257,7 +284,9 @@ assert.equal(inbound("message_id LIKE '<dbdown%'").length, 0);
     assert.equal(row.status, 'rejected', id);
     assert.ok(row.body === null && row.subject === null && !row.support_message_id && !row.enquiry_id, id + ': no body kept');
     assert.equal(m.forwards.length, 0, id + ': not forwarded');
+    assert.equal(Boolean(m.rejected), id !== 'loop', id + ': only a person is told');
   }
+  assert.equal(refusals().length, 2, 'the tasks are not repeated while they are open');
   assert.equal(count('public_enquiries'), enquiriesBefore, 'no enquiry is made from a code mail');
   assert.ok(!JSON.stringify(rows('SELECT * FROM inbound_mail')).includes('482913') && !JSON.stringify(rows('SELECT * FROM public_enquiries')).includes('482913'), 'the code is nowhere in D1');
 }
