@@ -1,22 +1,19 @@
 // Operations command centre (owner and admins): the Today view (KPIs, today's actions, who is behind, recent
-// activity, bookings), the Pipeline view (applications across customers) and engine health in the Engine view,
-// plus a per-customer drill-down.
+// activity, bookings), the Pipeline view (applications across customers) and engine health in the Engine view.
+// A customer's name opens the customer window over whatever tab is open (openCustomer in staff-crm-kit.js).
 // Convenience layer: command palette (Ctrl/Cmd+K), keyboard shortcuts with a "?" sheet, saved views,
 // inline edits, bulk changes, per-row quick actions, an undo toast for every change, filters kept in the URL,
 // auto-refresh every 60 s with a pause toggle, and CSV export of the current view.
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
-import { draggable, dropTarget } from '/staff-crm-kit.js';
+import { draggable, dropTarget, openCustomer } from '/staff-crm-kit.js';
 import { showViewFor } from '/staff-views.js';
-import { accessSection, accessReady } from '/staff-access.js';
 
 const root = byId('command-centre');
 const pipelineRoot = byId('pipeline-root');
 const engineRoot = byId('engine-root');
 const STATUS = { submitted: ['Submitted', 'info'], interview: ['Interview', 'warn'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'] };
-const SERVICE = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
-const STAGE = { shortlisted: 'Shortlisted', approved: 'Approved', declined: 'Declined', closed: 'Job closed', submitted: 'Submitted', reply: 'Employer replied', interview: 'Interview', offer: 'Offer', rejected: 'Unsuccessful', withdrawn: 'Withdrawn' };
 const DAY = 86400000;
 const REFRESH_MS = 60000;
 const UNDO_MS = 6000;
@@ -205,7 +202,7 @@ setInterval(() => {
   if (!loadedAt || !stampNode) return;
   const seconds = Math.round((Date.now() - loadedAt) / 1000);
   if (!stampNode.textContent.startsWith('Refresh failed') || seconds > 5) setStamp((paused ? 'Paused · ' : '') + 'Updated ' + (seconds < 60 ? seconds + ' s' : Math.round(seconds / 60) + ' min') + ' ago');
-  const busy = pending.size || typing(document.activeElement) || !panel.hidden || sheetIsOpen() || document.querySelector('dialog[open]') || document.hidden;
+  const busy = pending.size || typing(document.activeElement) || sheetIsOpen() || document.querySelector('dialog[open]') || document.hidden;
   if (!paused && !busy && Date.now() - loadedAt >= REFRESH_MS) load({ quiet: true });
 }, 1000);
 
@@ -223,7 +220,7 @@ function customersSheet(progress) {
   openSheet({ kicker: rows.length + ' customer' + (rows.length === 1 ? '' : 's'), title: 'Active customers', body: rows.length ? el('ul', { class: 'd-rows' }, rows.map((row) => clickable(el('li', {},
     el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: row.name || row.email }), el('p', { text: (row.weeklyGoal ? row.appliedThisWeek + ' of ' + row.weeklyGoal + ' this week' : row.appliedThisWeek + ' this week') + (row.pendingReview ? ' · ' + row.pendingReview + ' to approve' : '') })),
       row.behind.length ? chip('Behind', { Behind: ['Behind', 'warn'] }) : chip('On plan', { 'On plan': ['On plan', 'good'] }))),
-  () => { closeSheet(); drill(row.id, row.email); }, 'Open ' + (row.name || row.email)))) : empty('No customers yet') });
+  () => { closeSheet(); openCustomer({ id: row.id, email: row.email }); }, 'Open ' + (row.name || row.email)))) : empty('No customers yet') });
 }
 
 function render() {
@@ -282,11 +279,11 @@ function behindCard(progress) {
         el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: row.name || row.email }), el('p', { text: row.behind.join(' · ') })),
           el('div', { class: 'd-actions' },
             el('button', { class: 'button secondary compact', type: 'button', text: 'Applications', onclick: () => setFilters({ customer: row.id }, true) }),
-            el('button', { class: 'button secondary compact', type: 'button', text: 'Open', onclick: () => drill(row.id, row.email) }))),
+            el('button', { class: 'button secondary compact', type: 'button', text: 'Open', onclick: () => openCustomer({ id: row.id, email: row.email }) }))),
         row.weeklyGoal ? el('div', { class: 'f-gap' },
           el('div', { class: 'd-track', role: 'img', 'aria-label': row.appliedThisWeek + ' of ' + row.weeklyGoal + ' applications this week' }, el('span', { style: { width: share + '%' } })),
           el('span', { class: 'd-sub', text: row.appliedThisWeek + ' of ' + row.weeklyGoal }), el('b', { text: row.gap ? '−' + row.gap : '0' })) : null),
-      () => drill(row.id, row.email), 'Open ' + (row.name || row.email) + ': ' + row.behind.join(', '));
+      () => openCustomer({ id: row.id, email: row.email }), 'Open ' + (row.name || row.email) + ': ' + row.behind.join(', '));
     })) : empty('Everyone is on plan'));
 }
 
@@ -294,7 +291,7 @@ const ACTION_TIP = { Approval: 'Opens the customer. The team decides the roles t
 function actionsCard(progress, funnel) {
   const items = [];
   const approvals = progress ? progress.customers.filter((row) => row.pendingReview) : [];
-  for (const row of approvals) items.push(['Approval', 'warn', row.pendingReview + ' role' + (row.pendingReview === 1 ? '' : 's') + ' waiting for ' + (row.name || row.email) + ' to approve', () => drill(row.id, row.email)]);
+  for (const row of approvals) items.push(['Approval', 'warn', row.pendingReview + ' role' + (row.pendingReview === 1 ? '' : 's') + ' waiting for ' + (row.name || row.email) + ' to approve', () => openCustomer({ id: row.id, email: row.email, tab: 'jobs' })]);
   const due = (data.overview?.pipeline || []).filter((row) => row.followUpOn && row.followUpOn <= data.overview.today && ['submitted', 'interview'].includes(row.status));
   if (due.length) items.push(['Follow-up', 'info', due.length + ' application follow-up' + (due.length === 1 ? '' : 's') + ' due', () => setFilters({ due: '1' }, true)]);
   for (const text of progress?.actions || []) if (!/^Follow up/.test(text)) {
@@ -364,6 +361,8 @@ function pipelineCard(overview) {
     el('button', { class: 'button secondary compact', type: 'button', text: 'Clear selection', onclick: () => { selected.clear(); paint(); } }));
   const all = el('input', { type: 'checkbox', 'aria-label': 'Select all shown applications' });
 
+  // The customer window, on the jobs applied for, at this application.
+  const openRow = (row) => openCustomer({ id: row.candidateId, email: row.email, tab: 'jobs', job: row.id });
   const shown = () => overview.pipeline.filter((row) => (!filters.status || row.status === filters.status) && (!filters.customer || row.candidateId === filters.customer)
     && (!filters.due || (row.followUpOn && row.followUpOn <= overview.today && ['submitted', 'interview'].includes(row.status)))
     && (!filters.q || [row.company, row.role, row.email, row.name, row.notes, row.cvFilename].join(' ').toLowerCase().includes(filters.q.toLowerCase())));
@@ -497,7 +496,7 @@ function pipelineCard(overview) {
       const overdue = row.followUpOn && row.followUpOn <= overview.today && ['submitted', 'interview'].includes(row.status);
       const tr = el('tr', { class: [selected.has(row.id) ? 'is-selected' : '', index === cursor ? 'is-cursor' : ''].join(' ').trim() || null, tabindex: '-1', 'data-id': row.id },
         el('td', {}, box),
-        el('td', { class: 'd-who' }, el('button', { class: 'd-linkish', type: 'button', text: row.name || row.email, onclick: () => drill(row.candidateId, row.email) }), row.name ? el('span', { class: 'd-sub', text: row.email }) : null),
+        el('td', { class: 'd-who' }, el('button', { class: 'd-linkish', type: 'button', text: row.name || row.email, onclick: () => openRow(row) }), row.name ? el('span', { class: 'd-sub', text: row.email }) : null),
         el('td', {}, el('strong', { text: row.role }), el('span', { class: 'd-sub', text: row.company })),
         el('td', {}, el('span', { class: 'd-status-cell' }, chip(row.status), statusSelect)),
         cvCell(row),
@@ -547,7 +546,7 @@ function pipelineCard(overview) {
     followed: () => { const row = current(); if (row) changeRows([row], { followUpOn: isoDay(7) }, 'Followed up: ' + row.role); },
     snooze: () => { const row = current(); if (row) changeRows([row], { followUpOn: isoDay(1) }, 'Snoozed to tomorrow: ' + row.role); },
     email: () => { if (current()) tbody.querySelector('tr.is-cursor [data-mail]')?.click(); },
-    open: () => { const row = current(); if (row) drill(row.candidateId, row.email); } };
+    open: () => { const row = current(); if (row) openRow(row); } };
   fillViews();
   sync();
   table.append(el('table', { class: 'd-table' },
@@ -642,14 +641,12 @@ function bookingSheet(item, kind) {
   ] });
 }
 
-// ---------- Drill-down panel with inline deliverable status ----------
-const panel = el('aside', { class: 'f-drill dash', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'drill-title', tabindex: '-1' });
-const scrim = el('div', { class: 'f-scrim', hidden: true });
-let returnFocus = null;
-function closeDrill() { if (panel.hidden) return; panel.hidden = true; scrim.hidden = true; returnFocus?.focus(); }
-scrim.addEventListener('click', closeDrill);
-panel.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); closeDrill(); } });
+// ---------- One customer: deliverables, application facts, LinkedIn, employer emails and the weekly email ----------
+// moves to staff-customer-window.js: everything from here to "Navigation". Nothing in this file uses these parts any more.
+const SERVICE = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
+const STAGE = { shortlisted: 'Shortlisted', approved: 'Approved', declined: 'Declined', closed: 'Job closed', submitted: 'Submitted', reply: 'Employer replied', interview: 'Interview', offer: 'Offer', rejected: 'Unsuccessful', withdrawn: 'Withdrawn' };
 
+// moves to staff-customer-window.js
 function deliverableRow(id, item) {
   const select = el('select', { class: 'd-inline-select is-visible', 'aria-label': 'Status of ' + item.label }, Object.entries(SERVICE).map(([key, [label]]) => el('option', { value: key, text: label })));
   select.value = item.status;
@@ -671,8 +668,9 @@ function deliverableRow(id, item) {
     el('div', { class: 'd-actions' }, badge, select)), parts);
 }
 
-// One job in the drill-down, folded: the CV used and its score by part, the keywords it misses, Apply Desk's fit, the
-// cover letter, the evidence, and when and why the job closed. Only the team's view of progress has these fields.
+// moves to staff-customer-window.js
+// One job, folded: the CV used and its score by part, the keywords it misses, Apply Desk's fit, the cover letter, the
+// evidence, and when and why the job closed. Only the team's view of progress has these fields.
 function applicationFacts(id, item) {
   const ats = item.atsDetail || {};
   const part = (name, label) => Number.isFinite(ats[name]?.pct) ? [label, ats[name].pct + '% · ' + ats[name].got + ' of ' + ats[name].total] : null;
@@ -699,7 +697,7 @@ function applicationFacts(id, item) {
     el('ul', { class: 'd-health' }, facts.map(([label, value]) => el('li', {}, el('span', { text: label }), el('b', {}, value)))));
 }
 
-// ---------- LinkedIn, employer updates and the weekly email in the drill-down ----------
+// moves to staff-customer-window.js
 const UPDATE_KIND = { received: ['Application received', 'info'], assessment: ['Assessment', 'warn'], interview: ['Interview invitation', 'good'],
   offer: ['Offer', 'good'], rejection: ['Not progressing', 'bad'], info: ['Employer update', 'muted'] };
 const MODE = { active: ['Service on', 'good'], paused: ['Paused', 'warn'], withdrawn: ['Withdrawn', 'bad'] };
@@ -708,6 +706,7 @@ const personPath = (id, rest) => '/api/staff/candidates/' + encodeURIComponent(i
 const linkedinBy = (by) => by === 'customer' ? 'added by the customer' : by === 'application-service' ? 'from their application form'
   : String(by).startsWith('agent:') ? 'added by Apply Desk' : 'added by ' + by;
 
+// moves to staff-customer-window.js
 // The person's LinkedIn profile: open it, see who added it, add, change or remove it. The Customers table and the
 // customer's own Profile show the same link.
 function linkedinValue(id, link) {
@@ -740,6 +739,7 @@ function linkedinValue(id, link) {
   return value;
 }
 
+// moves to staff-customer-window.js
 // Emails from the employer about one application: read in the person's mailbox by Apply Desk, or added here.
 function updatesBlock(item) {
   const updates = item.updates || [];
@@ -784,12 +784,14 @@ function updatesBlock(item) {
     el('details', { class: 'd-more' }, el('summary', { text: 'Add an employer email' }), form));
 }
 
+// moves to staff-customer-window.js
 const WEEKLY_SAID = { sent: 'Weekly update sent.', queued: 'Weekly update queued: no email sender is set up yet.',
   handed: 'Weekly update queued for the company Gmail. It goes out on the bridge’s next run, within a few minutes.',
   failed: 'The email did not go out. It will be tried again on the next run.', 'already-sent': 'Today’s weekly update was already sent.' };
 const WEEKLY_FROM = { gateway: 'Weekly updates go out every Monday morning through the application service.',
   cloudflare: 'Weekly updates go out every Monday morning by Cloudflare Email Sending.',
   gmail: 'Weekly updates go out every Monday morning from the company Gmail, through the Operations bridge.' };
+// moves to staff-customer-window.js
 // One weekly update's state: sent, waiting for the company Gmail, or why it has not gone out.
 function weeklyState(mail, sender) {
   if (mail.sentAt) return 'Sent ' + dateLabel(mail.sentAt);
@@ -798,6 +800,7 @@ function weeklyState(mail, sender) {
   if (sender === 'gmail') return 'Waiting for the company Gmail' + tries;
   return mail.attempts ? 'Not sent yet' + tries : 'Waiting to send';
 }
+// moves to staff-customer-window.js
 // The weekly update email: whether email can go out, the last five updates and a button to send this week's now.
 function weeklySection(id, row, state) {
   const status = el('p', { class: 'd-sub' });
@@ -825,62 +828,6 @@ function weeklySection(id, row, state) {
   return el('section', {}, el('h3', { text: 'Weekly update email' }), status, list,
     active ? null : el('p', { class: 'd-sub', text: 'Their Application Support is not on, so they get no weekly update.' }),
     el('div', { class: 'd-actions' }, send, el('a', { class: 'd-link', href: personPath(id, 'weekly'), target: '_blank', rel: 'noopener', text: 'Preview this week’s summary' })));
-}
-
-async function drill(id, email) {
-  if (!panel.isConnected) document.body.append(scrim, panel, toastRegion);
-  returnFocus = document.activeElement;
-  const close = el('button', { class: 'button secondary compact', type: 'button', text: 'Close', onclick: closeDrill });
-  panel.replaceChildren(el('div', { class: 'f-drill-head' }, el('div', {}, el('p', { class: 'd-sub', text: 'Customer' }), el('h2', { id: 'drill-title', text: email })), close),
-    el('span', { class: 'd-skel is-block' }));
-  panel.hidden = false; scrim.hidden = false; panel.focus();
-  try {
-    const [detail, linkedin, weekly, access] = await Promise.all([api(personPath(id, 'progress')),
-      api(personPath(id, 'linkedin')).then((result) => result.linkedin).catch(() => ({ url: null, by: null })),
-      api(personPath(id, 'weekly-email')).catch(() => null), api(personPath(id, 'services')).catch(() => null), accessReady]);
-    const row = data.progress?.customers.find((item) => item.id === id);
-    const [mode, modeTone] = MODE[row?.serviceMode] || ['Service off', 'muted'];
-    const results = row ? [row.appliedTotal + ' applied', row.interviews ? row.interviews + ' interview' + (row.interviews === 1 ? '' : 's') : '',
-      row.offers ? row.offers + ' offer' + (row.offers === 1 ? '' : 's') : ''].filter(Boolean).join(' · ') : '—';
-    const tools = el('button', { class: 'button primary compact', type: 'button', text: 'Open full candidate tools' });
-    tools.addEventListener('click', () => {
-      closeDrill();
-      const select = byId('candidate-select');
-      if (select && [...select.options].some((option) => option.value === id)) { select.value = id; select.dispatchEvent(new Event('change', { bubbles: true })); }
-      goTo('candidates');
-    });
-    const p = detail.permission;
-    // DOM replaceChildren() prints a null as the word "null": a missing part (no access section) is left out.
-    panel.replaceChildren(...[panel.firstChild,
-      el('section', {}, el('h3', { text: 'Profile' }), el('ul', { class: 'd-health' },
-        el('li', {}, el('span', { text: 'Name' }), el('b', { text: row?.name || '—' })),
-        el('li', {}, el('span', { text: 'LinkedIn' }), linkedinValue(id, linkedin)),
-        el('li', {}, el('span', { text: 'Application service' }), el('b', {}, el('span', { class: 'd-chip', 'data-tone': modeTone, text: mode }))),
-        el('li', {}, el('span', { text: 'This week' }), el('b', { text: row ? row.appliedThisWeek + ' of ' + (row.weeklyGoal || '—') : '—' })),
-        el('li', {}, el('span', { text: 'All time' }), el('b', { text: results })),
-        el('li', {}, el('span', { text: 'Last update' }), el('b', { text: row?.lastUpdate ? dateLabel(row.lastUpdate) : '—' })),
-        el('li', {}, el('span', { text: 'Waiting for the team to decide' }), el('b', { text: row?.pendingReview ?? '—' })),
-        el('li', {}, el('span', { text: 'Average CV score' }), el('b', { text: [row?.atsAverage != null ? scoreText(row.atsAverage, 'ats-hound') : '',
-          row?.matchAverage != null ? scoreText(row.matchAverage, 'requirements') : ''].filter(Boolean).join(' · ') || '—' })),
-        el('li', {}, el('span', { text: 'Permission (self-declared)' }), el('b', { text: p?.end ? (p.type || 'Permission') + ' · ' + p.daysLeft + ' days left' : 'Not given' })))),
-      el('section', {}, el('div', { class: 'd-actions' },
-        el('button', { class: 'button secondary compact', type: 'button', text: 'Show their applications', onclick: () => { closeDrill(); setFilters({ customer: id }, true); } }),
-        el('a', { class: 'button secondary compact', href: 'mailto:' + email, text: 'Email' }))),
-      // Paid services with the purchase and expiry dates; owners give, change and remove access here (staff-access.js).
-      access ? accessSection(id, access.services, access.catalogue) : null,
-      el('section', {}, el('h3', { text: 'Deliverables' }), el('ul', { class: 'd-rows' }, detail.deliverables.map((item) => deliverableRow(id, item)))),
-      el('section', {}, el('h3', { text: 'Applications and timeline' }), detail.applications.length ? el('ul', { class: 'd-rows' }, detail.applications.map((item) => el('li', {},
-        el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.role }), el('p', { class: 'd-company' }, el('span', { text: item.company }), scoreChip(item.atsScore, item.atsKind))),
-          el('span', { class: 'd-chip', 'data-tone': item.stage === 'closed' ? 'muted' : null, text: STAGE[item.stage] || item.stage })),
-        el('ol', { class: 'd-timeline' }, item.timeline.map((step) => el('li', {}, el('span', { text: (STAGE[step.stage] || step.stage) + (step.note ? ' · ' + step.note : '') }),
-          el('time', { datetime: step.date, text: dateLabel(step.date) })))),
-        applicationFacts(id, item), item.applicationId ? updatesBlock(item) : null))) : empty('No applications yet')),
-      weeklySection(id, row, weekly),
-      el('section', {}, el('h3', { text: 'Sessions' }), detail.sessions.length ? el('ul', { class: 'd-rows' }, detail.sessions.map((s) => el('li', { text: fmtTime(s.startsAt) + ' · ' + s.status }))) : el('p', { class: 'd-sub', text: 'No sessions booked' })),
-      el('section', {}, el('div', { class: 'd-actions' }, tools))].filter((kid) => kid != null));
-  } catch (error) {
-    panel.replaceChildren(panel.firstChild, el('div', { class: 'd-error', role: 'alert', text: error.message }));
-  }
 }
 
 // ---------- Navigation ----------
@@ -922,7 +869,7 @@ function commands() {
   for (const row of data.progress?.customers || []) people.set(row.id, { name: row.name || row.email, email: row.email });
   for (const row of data.overview?.pipeline || []) if (!people.has(row.candidateId)) people.set(row.candidateId, { name: row.name || row.email, email: row.email });
   for (const [id, person] of people) {
-    items.push({ group: 'Customer', label: person.name, hint: person.email, run: () => drill(id, person.email) });
+    items.push({ group: 'Customer', label: person.name, hint: person.email, run: () => openCustomer({ id, email: person.email }) });
     items.push({ group: 'Customer', label: person.name + ': show applications', hint: person.email, run: () => setFilters({ customer: id }, true) });
   }
   for (const lead of data.leads || []) {
@@ -991,11 +938,9 @@ help.addEventListener('click', (event) => { if (event.target === help) help.clos
 
 let goPending = 0;
 document.addEventListener('keydown', (event) => {
-  // Escape closes the customer panel even when focus left it (a button that was busy loses focus while disabled).
-  if (event.key === 'Escape' && !panel.hidden && !document.querySelector('dialog[open]')) { closeDrill(); return; }
   if (root.hidden || !data.overview) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); palette.open ? palette.close() : openPalette(); return; }
-  if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || document.querySelector('dialog[open]') || !panel.hidden || sheetIsOpen()) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || document.querySelector('dialog[open]') || sheetIsOpen()) return;
   const key = event.key;
   if (Date.now() - goPending < 1500) {
     goPending = 0;
@@ -1020,10 +965,10 @@ async function start() {
   try { user = (await api('/api/session')).user; } catch { return; }
   if (!user?.can?.includes('ops')) return;
   canDelete = user.can.includes('delete');
-  // A customer's name in the Customers table (staff-services.js) opens the same panel.
-  document.addEventListener('gh:open-customer', (event) => drill(event.detail.id, event.detail.email));
+  // Some screens still ask for a customer on the document (Customers, Contacts, Service access): the same window answers them.
+  document.addEventListener('gh:open-customer', (event) => openCustomer(event.detail));
   root.hidden = false;
-  document.body.append(scrim, panel, palette, help, toastRegion);
+  document.body.append(palette, help, toastRegion);
   byId('s-search')?.addEventListener('click', openPalette);
   byId('s-help')?.addEventListener('click', openHelp);
   bindTips();
