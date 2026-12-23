@@ -30,6 +30,12 @@ const options = (map, chosen = '', first = null) => [
   ...Object.entries(map).map(([value, text]) => el('option', { value, text, selected: value === chosen || null })),
 ];
 const nameOf = (person) => person.name || person.email;
+// The person with exactly this email, also when it is the old email of a merged record.
+async function personByEmail(typed) {
+  const email = String(typed || '').trim().toLowerCase();
+  const { people } = await api('/api/staff/crm/people?q=' + encodeURIComponent(email));
+  return people.find((person) => person.email === email) || people.find((person) => person.mergedEmails.includes(email));
+}
 // The open sheet's heading is made by dash-detail.js, so it is looked up when needed.
 const sheetTitle = (text) => { const heading = document.getElementById('d-sheet-title'); if (heading) heading.textContent = text; };
 let fieldCount = 0;
@@ -48,7 +54,7 @@ const body = el('div', { class: 'ct-body' });
 const state = {
   object: 'people',
   filter: { segment: '', q: '', owner: '', stage: '', source: '', tag: '', sort: 'recent', review: false, dnc: false },
-  page: 0, people: [], chosen: new Set(), lists: [], list: '', company: { kind: '', q: '' },
+  page: 0, people: [], chosen: new Set(), lists: [], list: '', company: { kind: '', q: '', page: 0, ticket: 0 },
 };
 
 function fail(error, where = feedback) {
@@ -501,7 +507,7 @@ function mergePanel(person, refresh) {
     el('form', { class: 'ct-grid', onsubmit: async (event) => {
       event.preventDefault();
       try {
-        const found = (await api('/api/staff/crm/people?q=' + encodeURIComponent(email.value.trim()))).people.find((row) => row.email === email.value.trim().toLowerCase());
+        const found = await personByEmail(email.value);
         if (!found || found.id === person.id) { say(note, 'Nobody else in Contacts has that email.', true); return; }
         results.replaceChildren(offer(found));
         say(note, '');
@@ -526,7 +532,7 @@ function erasePanel(person) {
     if (go.dataset.sure !== '1') {
       go.dataset.sure = '1';
       go.textContent = 'Erase ' + person.email + ' for good?';
-      say(note, 'This removes their record, timeline and website forms, and keeps their email out of imports and the scraper feed. It cannot be undone.');
+      say(note, 'This removes their record, timeline, website forms, the email drafts to them and the emails they sent to support, and keeps their email out of imports and the scraper feed. It cannot be undone.');
       return;
     }
     try {
@@ -579,26 +585,39 @@ async function personForm(opener) {
 const companyRows = el('tbody');
 const companyKinds = el('div', { class: 'ct-segments', role: 'group', 'aria-label': 'Company types' });
 const companySearch = el('input', { type: 'search', maxlength: '120', autocomplete: 'off' });
+const moreCompanies = button('Show more', () => loadCompanies(true));
 let companyView = null;
 
-async function loadCompanies() {
+async function loadCompanies(more = false) {
+  // An answer that comes after a newer search or type was chosen is dropped.
+  const ticket = ++state.company.ticket;
+  const page = more ? state.company.page + 1 : 0;
+  moreCompanies.disabled = true;
   try {
-    const query = new URLSearchParams();
+    const query = new URLSearchParams({ page: String(page) });
     if (state.company.kind) query.set('kind', state.company.kind);
     if (state.company.q) query.set('q', state.company.q);
     const data = await api('/api/staff/crm/companies?' + query);
+    if (ticket !== state.company.ticket) return;
+    state.company.page = page;
+    moreCompanies.hidden = !data.more;
     companyKinds.replaceChildren(...[['', 'All'], ...Object.entries(COMPANY_KINDS)].map(([key, label]) => el('button', { type: 'button', class: 'ct-seg',
       'aria-pressed': String(state.company.kind === key), onclick: () => { state.company.kind = key; loadCompanies(); } },
     el('span', { class: 'ct-seg-name', text: label }), el('span', { class: 'ct-seg-count', text: String(data.counts[key || 'all'] ?? 0) }))));
-    companyRows.replaceChildren(...(data.companies.length ? data.companies.map((company) => el('tr', {},
+    if (!more) companyRows.replaceChildren();
+    companyRows.append(...(data.companies.length ? data.companies.map((company) => el('tr', {},
       el('td', { class: 'ct-name' }, el('button', { type: 'button', class: 'crm-link ct-open', text: company.name, onclick: () => openCompany(company.id) }),
         company.domain ? el('span', { class: 'gh-small ct-email', text: company.domain }) : null),
       el('td', { 'data-label': 'Type', text: COMPANY_KINDS[company.kind] }), el('td', { 'data-label': 'People', text: String(company.people) }),
       el('td', { 'data-label': 'Open deals', text: company.openDeals ? company.openDeals + ' · ' + money(company.openCents) : '—' }),
       el('td', { 'data-label': 'Industry and city', text: [company.industry, company.city].filter(Boolean).join(' · ') || '—' }),
       el('td', { 'data-label': 'Owner', text: company.owner || '—' })))
-      : [el('tr', {}, el('td', { colspan: '6', class: 'crm-none', text: 'No companies match.' }))]));
-  } catch (error) { fail(error); }
+      : more ? [] : [el('tr', {}, el('td', { colspan: '6', class: 'crm-none', text: 'No companies match.' }))]));
+  } catch (error) {
+    if (ticket === state.company.ticket) fail(error);
+  } finally {
+    if (ticket === state.company.ticket) moreCompanies.disabled = false;
+  }
 }
 
 function showCompanies() {
@@ -609,7 +628,8 @@ function showCompanies() {
       el('form', { class: 'crm-toolbar', role: 'search', 'aria-label': 'Filter companies', onsubmit: (event) => event.preventDefault() },
         el('label', { class: 'crm-grow' }, 'Search', companySearch)),
       el('div', { class: 'gh-table-scroll ct-scroll' }, el('table', { class: 'gh-founder-table ct-table ct-companies' },
-        el('thead', {}, el('tr', {}, ...['Company', 'Type', 'People', 'Open deals', 'Industry and city', 'Owner'].map((text) => el('th', { scope: 'col', text })))), companyRows)));
+        el('thead', {}, el('tr', {}, ...['Company', 'Type', 'People', 'Open deals', 'Industry and city', 'Owner'].map((text) => el('th', { scope: 'col', text })))), companyRows)),
+      el('div', { class: 'portal-actions' }, moreCompanies));
   }
   body.replaceChildren(companyView);
   loadCompanies();
@@ -754,7 +774,7 @@ async function dealData(f) {
   let personId = '';
   const email = f.person.value.trim().toLowerCase();
   if (email) {
-    const found = (await api('/api/staff/crm/people?q=' + encodeURIComponent(email))).people.find((person) => person.email === email);
+    const found = await personByEmail(email);
     if (!found) throw new Error('Add ' + email + ' to Contacts first, or leave the person empty.');
     personId = found.id;
   }
@@ -846,6 +866,13 @@ export function parseCsv(text) {
   return rows.map((cells) => cells.map((value) => value.trim())).filter((cells) => cells.some(Boolean));
 }
 
+// The text of a CSV file. Excel's plain "CSV" is Windows-1252, not UTF-8: read as UTF-8, "Seán" lost its fada (QA 23 Dec 2026).
+export function csvText(bytes) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
+}
+
+// The server holds the same limit (REC_IMPORT_MAX in crm-records.mjs).
+const IMPORT_MAX = 5000;
 const FIELDS = { '': 'Leave out', email: 'Email', firstName: 'First name', lastName: 'Last name', name: 'Full name', phone: 'Phone', jobTitle: 'Job title',
   company: 'Company', domain: 'Company domain', website: 'Company website', linkedinUrl: 'LinkedIn', city: 'City', tags: 'Tags', emailStatus: 'Email status' };
 const GUESSES = [[/e-?mail.*(status|valid|verif)|verification/i, 'emailStatus'], [/linked\s*in/i, 'linkedinUrl'], [/e-?mail/i, 'email'],
@@ -871,9 +898,9 @@ function importer(onDone) {
     if (!chosen) return;
     if (chosen.size > 5 * 1024 * 1024) { say(note, 'Choose a CSV of 5 MB or less, or split it into parts.', true); return; }
     let rows;
-    try { rows = parseCsv(await chosen.text()); } catch { say(note, 'This file could not be read as a CSV.', true); return; }
+    try { rows = parseCsv(csvText(await chosen.arrayBuffer())); } catch { say(note, 'This file could not be read as a CSV.', true); return; }
     if (rows.length < 2) { say(note, 'The file needs a header row and at least one person.', true); return; }
-    if (rows.length > 20001) { say(note, 'Import at most 20,000 people at a time.', true); return; }
+    if (rows.length > IMPORT_MAX + 1) { say(note, 'Import at most 5,000 people at a time. Split this file into parts.', true); return; }
     mapping(chosen.name, rows[0], rows.slice(1));
   });
   function mapping(fileName, headers, rows) {
@@ -929,7 +956,7 @@ function importer(onDone) {
       event.preventDefault();
       go.disabled = true;
       const people = mapped();
-      const totals = { added: 0, updated: 0, skipped: 0, problems: [] };
+      const totals = { added: 0, updated: 0, skipped: 0, problems: [], phones: 0, phoneProblems: [] };
       let importId = '';
       try {
         for (let start = 0; start < people.length; start += 500) {
@@ -938,11 +965,18 @@ function importer(onDone) {
             consent: consent.value, consentNote: consentNote.value, rows: people.slice(start, start + 500) } });
           importId = part.importId;
           totals.added += part.added; totals.updated += part.updated; totals.skipped += part.skipped;
-          totals.problems.push(...part.problems.map((problem) => ({ ...problem, row: problem.row + start + 1 })));
+          const inFile = (problem) => ({ ...problem, row: problem.row + start + 1 });
+          totals.problems.push(...part.problems.map(inFile));
+          totals.phones += part.phonesDropped;
+          totals.phoneProblems.push(...part.phoneProblems.map(inFile));
         }
         say(note, '');
+        const reasons = (problems) => (problems.length ? el('ul', { class: 'ct-problems' }, problems.slice(0, 25).map((problem) => el('li', { text: 'Row ' + problem.row + ': ' + problem.reason }))) : null);
         result.replaceChildren(...[el('p', {}, el('strong', { text: 'Done. ' }), `${totals.added} added, ${totals.updated} already in Contacts (only their blank fields were filled), ${totals.skipped} left out.`),
-          totals.problems.length ? el('ul', { class: 'ct-problems' }, totals.problems.slice(0, 25).map((problem) => el('li', { text: 'Row ' + problem.row + ': ' + problem.reason }))) : null,
+          reasons(totals.problems),
+          totals.phones ? el('p', { text: (totals.phones === 1 ? '1 phone number was' : totals.phones + ' phone numbers were')
+            + ' not saved, because the cell does not hold one phone number. The people are in Contacts.' }) : null,
+          reasons(totals.phoneProblems),
           el('p', { class: 'crm-meta', text: 'Changed your mind? Undo it below: people the team has not touched yet are removed.' })].filter(Boolean));
         onDone();
       } catch (error) {
@@ -963,7 +997,7 @@ function importer(onDone) {
     area.replaceChildren(form);
   }
   return el('section', { class: 'ct-card' }, el('h3', { text: 'Import a CSV' }),
-    el('p', { class: 'crm-meta', text: 'A header row and one person per row, with an email. Known emails only get their blank fields filled; nothing anyone typed is overwritten. Erased people are left out.' }),
+    el('p', { class: 'crm-meta', text: 'A header row and one person per row, with an email. At most 5,000 people and 5 MB in one file. Known emails only get their blank fields filled; nothing anyone typed is overwritten. Erased people are left out.' }),
     labelled('CSV file', file), note, area);
 }
 
@@ -1012,9 +1046,9 @@ whenStaffReady(async (session) => {
   // Open Contacts on a person from elsewhere: gh:open-contact with an email.
   document.addEventListener('gh:open-contact', async (event) => {
     try {
-      const email = String(event.detail?.email || '').toLowerCase();
-      const found = (await api('/api/staff/crm/people?q=' + encodeURIComponent(email))).people.find((person) => person.email === email);
+      const found = await personByEmail(event.detail?.email);
       if (found) openPerson(found.id);
+      else say(feedback, event.detail?.email + ' is not in Contacts.', true);
     } catch (error) { fail(error); }
   });
   let started = false;

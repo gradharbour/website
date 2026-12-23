@@ -27,6 +27,9 @@ const REC_SORTS = { recent: 'COALESCE(x.last_activity_at, x.updated_at) DESC, x.
 const REC_PAGE = 50;
 const REC_IMPORT_ROWS = 500;
 const REC_FEED_ROWS = 200;
+// One import, all its parts together (staff-contacts.js refuses a longer file first). QA 23 Dec 2026: was 20,000, too much for the
+// database's free daily limits.
+const REC_IMPORT_MAX = 5000;
 const REC_MAX_TAGS = 10;
 
 // People with their segment. ?1 is today's Irish date: a service runs to the end of its expiry day.
@@ -79,7 +82,8 @@ function recLoose(value, max) {
 }
 
 function recPhone(value, strict = false) {
-  const text = recLoose(value, 40);
+  // Our own CSV export writes '+353... with an apostrophe in front, so a spreadsheet does not read it as a formula.
+  const text = recLoose(value, 40).replace(/^'(?=[+\d])/, '');
   if (!text) return null;
   if (/^[+0-9][0-9 ().-]{5,29}$/.test(text) && text.replace(/\D/g, '').length >= 6) return text;
   if (strict) fail(422, 'Enter a valid phone number.');
@@ -150,7 +154,9 @@ function recLog(db, { kind, subject = '', body = '', personId = null, companyId 
 // ---------- Website forms and customer accounts flow in ----------
 // Reads form and account rows since the last run (crm_settings 'records_sync'), at most every 20 seconds. New emails become
 // people; known people get blank fields filled, their stage moved forward (never back) and their latest source. Each run
-// reads the 5 minutes before the last row again, so a row saved a moment late is never missed: every step is safe to repeat.
+// reads the 5 minutes before the last row again, so a row saved a moment late is never missed. Each form moves the stage and
+// the consent once, when it is new for the person, so a stage or consent staff set by hand is not put back by an old form
+// (QA 23 Dec 2026). Spam stays out, fit checks and CV checks too; "Not spam" brings an older form in on the next run.
 async function recSync(env) {
   const db = env.DB;
   const mark = await stmt(db, "SELECT value FROM crm_settings WHERE key = 'records_sync'").first();
@@ -159,12 +165,16 @@ async function recSync(env) {
   try { ({ since = '', ranAt = '' } = JSON.parse(mark?.value || '{}')); } catch { since = ''; }
   const at = now();
   if (ranAt && Date.parse(at) - Date.parse(ranAt) < 20000) return;
+  // A form staff marked "Not spam" can be older than this window. It counts until its person has a source at least as new.
+  const released = `e.spam_status = 'clean' AND e.spam_reasons LIKE 'Marked not spam by%' AND NOT EXISTS (SELECT 1 FROM crm_people o
+    JOIN crm_people t ON t.id = COALESCE(o.merged_into, o.id) WHERE o.email = lower(e.reply_email) AND t.latest_source_at >= e.created_at)`;
   const rows = await all(stmt(db, `SELECT email, name, phone, source, detail, stage, optIn, candidateId, at FROM (
-      SELECT lower(email) AS email, name, phone, 'website' AS source, CASE WHEN source = 'cv-check' THEN 'CV check' ELSE 'Fit check' END AS detail,
-        CASE WHEN status IN ('call_booked', 'converted') THEN 'qualified' ELSE 'lead' END AS stage, marketing_opt_in AS optIn, NULL AS candidateId,
-        created_at AS at FROM funnel_leads WHERE created_at >= ?1
-      UNION ALL SELECT lower(reply_email), customer_name, NULL, 'website', 'Website message', 'lead', 0, NULL, created_at FROM public_enquiries
-        WHERE reply_email IS NOT NULL AND spam_status <> 'spam' AND created_at >= ?1
+      SELECT lower(l.email) AS email, l.name, l.phone, 'website' AS source, CASE WHEN l.source = 'cv-check' THEN 'CV check' ELSE 'Fit check' END AS detail,
+        CASE WHEN l.status IN ('call_booked', 'converted') THEN 'qualified' ELSE 'lead' END AS stage, l.marketing_opt_in AS optIn, NULL AS candidateId,
+        l.created_at AS at FROM funnel_leads l LEFT JOIN public_enquiries e ON e.id = l.enquiry_id
+        WHERE COALESCE(e.spam_status, '') <> 'spam' AND (l.created_at >= ?1 OR (${released}))
+      UNION ALL SELECT lower(e.reply_email), e.customer_name, NULL, 'website', 'Website message', 'lead', 0, NULL, e.created_at FROM public_enquiries e
+        WHERE e.reply_email IS NOT NULL AND e.spam_status <> 'spam' AND (e.created_at >= ?1 OR (${released}))
       UNION ALL SELECT lower(email), name, phone, 'website', CASE WHEN kind = 'session' THEN '1-on-1 session' ELSE 'Intro call' END, 'qualified', 0,
         candidate_id, created_at FROM intro_calls WHERE created_at >= ?1
       UNION ALL SELECT lower(c.email), p.name, NULL, 'account', 'Customer account', 'lead', 0, c.id, c.created_at FROM candidates c
@@ -179,9 +189,11 @@ async function recSync(env) {
     const seen = byEmail.get(email);
     if (!seen) {
       byEmail.set(email, { id: crypto.randomUUID(), email, first, last, phone: recPhone(row.phone), source: row.source, detail: row.detail,
-        stage: row.stage, optIn: row.optIn ? 1 : 0, candidateId: row.candidateId, firstAt: row.at, at: row.at });
+        stage: row.stage, optIn: row.optIn ? 1 : 0, candidateId: row.candidateId, firstAt: row.at, at: row.at,
+        forms: [{ at: row.at, rank: rank[row.stage], optIn: row.optIn ? 1 : 0 }] });
       continue;
     }
+    seen.forms.push({ at: row.at, rank: rank[row.stage], optIn: row.optIn ? 1 : 0 });
     if (first) Object.assign(seen, { first, last });
     seen.phone = recPhone(row.phone) || seen.phone;
     if (rank[row.stage] > rank[seen.stage]) seen.stage = row.stage;
@@ -191,10 +203,13 @@ async function recSync(env) {
     seen.latest = row.source;
   }
   const people = [...byEmail.values()].map((row) => ({ ...row, latest: row.latest || row.source }));
-  const last = rows.length ? rows.at(-1).at : since;
+  // Never back: the last row can be an old form that was marked "Not spam".
+  const last = rows.length && rows.at(-1).at > since ? rows.at(-1).at : since;
   const statements = [];
   if (people.length) {
     const list = JSON.stringify(people);
+    const newForm = `(json_extract(f.value, '$.at') > COALESCE(t.latest_source_at, '')
+      OR (t.latest_source IN ('import', 'scraper') AND json_extract(f.value, '$.at') > ?2))`;
     statements.push(
       stmt(db, `INSERT OR IGNORE INTO crm_people (id, email, first_name, last_name, phone, kind, lifecycle, source, source_detail, latest_source,
           latest_source_at, consent, consent_at, consent_note, candidate_id, created_by, created_at, updated_by, updated_at, last_activity_at)
@@ -204,28 +219,31 @@ async function recSync(env) {
           CASE WHEN json_extract(value, '$.optIn') = 1 THEN 'opt_in' ELSE 'none' END,
           CASE WHEN json_extract(value, '$.optIn') = 1 THEN json_extract(value, '$.at') END,
           CASE WHEN json_extract(value, '$.optIn') = 1 THEN 'Ticked marketing emails on the fit check' ELSE '' END,
-          (SELECT c.id FROM candidates c WHERE c.id = json_extract(value, '$.candidateId') OR lower(c.email) = json_extract(value, '$.email') LIMIT 1),
+          (SELECT c.id FROM candidates c WHERE c.id = json_extract(value, '$.candidateId') OR c.email = json_extract(value, '$.email') COLLATE NOCASE LIMIT 1),
           'website', json_extract(value, '$.firstAt'), 'website', ?2, json_extract(value, '$.at')
         FROM json_each(?1) WHERE NOT EXISTS (SELECT 1 FROM crm_people p WHERE p.email = json_extract(value, '$.email'))`, list, at),
-      // Known people (a merged email updates the person it was merged into).
+      // Known people (a merged email updates the person it was merged into). Only forms newer than the person's latest source
+      // count for the stage and the consent. An import or the feed also sets that source, so after one of those the last run
+      // (?2) decides which forms were counted.
       stmt(db, `UPDATE crm_people AS p SET
           first_name = CASE WHEN p.first_name = '' AND p.last_name = '' THEN r.first ELSE p.first_name END,
           last_name = CASE WHEN p.first_name = '' AND p.last_name = '' THEN r.last ELSE p.last_name END,
           phone = COALESCE(p.phone, r.phone),
           lifecycle = CASE WHEN p.lifecycle <> 'other' AND (CASE p.lifecycle WHEN 'prospect' THEN 0 WHEN 'subscriber' THEN 1 WHEN 'lead' THEN 2 ELSE 3 END)
-            < (CASE r.stage WHEN 'qualified' THEN 3 ELSE 2 END) THEN r.stage ELSE p.lifecycle END,
-          consent = CASE WHEN p.consent = 'none' AND r.optIn = 1 THEN 'opt_in' ELSE p.consent END,
-          consent_at = CASE WHEN p.consent = 'none' AND r.optIn = 1 THEN r.at ELSE p.consent_at END,
-          consent_note = CASE WHEN p.consent = 'none' AND r.optIn = 1 THEN 'Ticked marketing emails on the fit check' ELSE p.consent_note END,
-          candidate_id = COALESCE(p.candidate_id, (SELECT c.id FROM candidates c WHERE c.id = r.candidateId OR lower(c.email) = r.email LIMIT 1)),
+            < r.newRank THEN (CASE r.newRank WHEN 3 THEN 'qualified' ELSE 'lead' END) ELSE p.lifecycle END,
+          consent = CASE WHEN p.consent = 'none' AND r.optedAt IS NOT NULL THEN 'opt_in' ELSE p.consent END,
+          consent_at = CASE WHEN p.consent = 'none' AND r.optedAt IS NOT NULL THEN r.optedAt ELSE p.consent_at END,
+          consent_note = CASE WHEN p.consent = 'none' AND r.optedAt IS NOT NULL THEN 'Ticked marketing emails on the fit check' ELSE p.consent_note END,
+          candidate_id = COALESCE(p.candidate_id, (SELECT c.id FROM candidates c WHERE c.id = r.candidateId OR c.email = r.email COLLATE NOCASE LIMIT 1)),
           latest_source = CASE WHEN r.at >= COALESCE(p.latest_source_at, '') THEN r.latest ELSE p.latest_source END,
           latest_source_at = MAX(COALESCE(p.latest_source_at, ''), r.at), last_activity_at = MAX(COALESCE(p.last_activity_at, ''), r.at)
-        FROM (SELECT COALESCE(o.merged_into, o.id) AS target, json_extract(j.value, '$.email') AS email, json_extract(j.value, '$.first') AS first,
-            json_extract(j.value, '$.last') AS last, json_extract(j.value, '$.phone') AS phone, json_extract(j.value, '$.stage') AS stage,
-            json_extract(j.value, '$.optIn') AS optIn, json_extract(j.value, '$.candidateId') AS candidateId, json_extract(j.value, '$.at') AS at,
-            json_extract(j.value, '$.latest') AS latest
-          FROM json_each(?1) j JOIN crm_people o ON o.email = json_extract(j.value, '$.email')) AS r
-        WHERE p.id = r.target`, list),
+        FROM (SELECT t.id AS target, json_extract(j.value, '$.email') AS email, json_extract(j.value, '$.first') AS first,
+            json_extract(j.value, '$.last') AS last, json_extract(j.value, '$.phone') AS phone, json_extract(j.value, '$.candidateId') AS candidateId,
+            json_extract(j.value, '$.at') AS at, json_extract(j.value, '$.latest') AS latest,
+            (SELECT MAX(json_extract(f.value, '$.rank')) FROM json_each(j.value, '$.forms') f WHERE ${newForm}) AS newRank,
+            (SELECT MIN(json_extract(f.value, '$.at')) FROM json_each(j.value, '$.forms') f WHERE ${newForm} AND json_extract(f.value, '$.optIn') = 1) AS optedAt
+          FROM json_each(?1) j JOIN crm_people o ON o.email = json_extract(j.value, '$.email') JOIN crm_people t ON t.id = COALESCE(o.merged_into, o.id)) AS r
+        WHERE p.id = r.target`, list, since),
       recFlagDuplicates(db, "created_by = 'website' AND updated_at = ?1", at),
     );
   }
@@ -236,21 +254,16 @@ async function recSync(env) {
 }
 
 // New people who share a phone number, or a full name and company, with someone already in Contacts go to the review
-// queue. where picks the new rows (?1 is its one value).
+// queue. where picks the new rows (?1 is its one value). The shared phones and names are worked out once for everybody:
+// comparing each new row with every person made one import read millions of rows (QA 23 Dec 2026).
 function recFlagDuplicates(db, where, value) {
-  return stmt(db, `UPDATE crm_people SET needs_review = 1, review_reason = CASE
-      WHEN phone IS NOT NULL AND EXISTS (SELECT 1 FROM crm_people o WHERE o.id <> crm_people.id AND o.merged_into IS NULL AND o.phone IS NOT NULL
-        AND substr(replace(replace(replace(replace(replace(o.phone, ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''), -9)
-          = substr(replace(replace(replace(replace(replace(crm_people.phone, ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''), -9))
-        THEN 'Same phone number as another person'
-      ELSE 'Same name and company as another person' END
-    WHERE ${where} AND needs_review = 0 AND merged_into IS NULL AND (
-      (phone IS NOT NULL AND EXISTS (SELECT 1 FROM crm_people o WHERE o.id <> crm_people.id AND o.merged_into IS NULL AND o.phone IS NOT NULL
-        AND substr(replace(replace(replace(replace(replace(o.phone, ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''), -9)
-          = substr(replace(replace(replace(replace(replace(crm_people.phone, ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''), -9)))
-      OR (first_name <> '' AND last_name <> '' AND EXISTS (SELECT 1 FROM crm_people o WHERE o.id <> crm_people.id AND o.merged_into IS NULL
-        AND lower(o.first_name) = lower(crm_people.first_name) AND lower(o.last_name) = lower(crm_people.last_name)
-        AND COALESCE(o.company_id, '') = COALESCE(crm_people.company_id, ''))))`, value);
+  const phone = "substr(replace(replace(replace(replace(replace(phone, ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''), -9)";
+  const name = "lower(first_name) || char(9) || lower(last_name) || char(9) || COALESCE(company_id, '')";
+  const shared = (key, has) => `(${has} AND ${key} IN (SELECT ${key} FROM crm_people WHERE merged_into IS NULL AND ${has} GROUP BY 1 HAVING COUNT(*) > 1))`;
+  const samePhone = shared(phone, 'phone IS NOT NULL');
+  return stmt(db, `UPDATE crm_people SET needs_review = 1,
+      review_reason = CASE WHEN ${samePhone} THEN 'Same phone number as another person' ELSE 'Same name and company as another person' END
+    WHERE ${where} AND needs_review = 0 AND merged_into IS NULL AND (${samePhone} OR ${shared(name, "first_name <> '' AND last_name <> ''")})`, value);
 }
 
 // ---------- People ----------
@@ -278,7 +291,8 @@ async function recPeople(env, query) {
     all(stmt(db, `${REC_PEOPLE} SELECT ${REC_PERSON_FIELDS} FROM people x LEFT JOIN crm_companies c ON c.id = x.company_id
       WHERE (?2 = '' OR x.segment = ?2)
         AND (?3 IS NULL OR instr(${searchSql(`x.email || ' ' || x.first_name || ' ' || x.last_name || ' ' || COALESCE(c.name, '') || ' ' || COALESCE(x.job_title, '')
-          || ' ' || COALESCE(x.phone, '')`)}, ?3) > 0)
+          || ' ' || COALESCE(x.phone, '')`)}, ?3) > 0
+          OR x.id IN (SELECT m.merged_into FROM crm_people m WHERE m.merged_into IS NOT NULL AND instr(${searchSql('m.email')}, ?3) > 0))
         AND (?4 = '' OR x.owner_email = ?4 OR (?4 = '-' AND x.owner_email IS NULL))
         AND (?5 = 0 OR x.needs_review = 1) AND (?6 = 0 OR x.do_not_contact = 1) AND (?7 = '' OR x.lifecycle = ?7)
         AND (?8 = '' OR EXISTS (SELECT 1 FROM json_each(x.tags) t WHERE t.value = ?8)) AND (?9 = '' OR x.source = ?9)
@@ -296,7 +310,12 @@ async function recPeople(env, query) {
     count.review += row.review || 0;
     count.dnc += row.dnc || 0;
   }
-  return json({ people: rows.slice(0, REC_PAGE).map(recPersonOut), more: rows.length > REC_PAGE, page, counts: count, tags });
+  // The other addresses of each person (merged records), so a search for an old email shows why this person was found.
+  const shown = rows.slice(0, REC_PAGE);
+  const merged = shown.length ? await all(stmt(db, `SELECT merged_into AS id, email FROM crm_people
+    WHERE merged_into IN (SELECT value FROM json_each(?)) ORDER BY email`, JSON.stringify(shown.map((row) => row.id)))) : [];
+  return json({ people: shown.map((row) => ({ ...recPersonOut(row), mergedEmails: merged.filter((item) => item.id === row.id).map((item) => item.email) })),
+    more: rows.length > REC_PAGE, page, counts: count, tags });
 }
 
 // One record by id. A merged id opens the person it was merged into.
@@ -439,9 +458,14 @@ async function recUpdatePerson(request, env, user, id) {
   if (!changed.length) return json({ person: current });
   const at = now();
   const columns = Object.keys(input);
+  // Opt-in taken away: the ticks on their fit checks go too, because marketing drafts are written from those.
+  const withdrawn = current.consent === 'opt_in' && ['none', 'customer'].includes(input.consent);
   const result = await batch(db, [
     stmt(db, `UPDATE crm_people SET ${columns.map((key) => key + ' = ?').join(', ')}, updated_by = ?, updated_at = ? WHERE id = ? AND updated_at = ?`,
       ...columns.map((key) => input[key]), user.email, at, id, current.updatedAt),
+    ...(withdrawn ? [stmt(db, `UPDATE funnel_leads SET marketing_opt_in = 0, updated_at = ?2 WHERE marketing_opt_in = 1
+      AND lower(email) IN (SELECT email FROM crm_people WHERE id = ?1 OR merged_into = ?1)
+      AND EXISTS (SELECT 1 FROM crm_people WHERE id = ?1 AND updated_at = ?2 AND consent <> 'opt_in')`, id, at)] : []),
     recLog(db, { kind: changed.includes('lifecycle') ? 'stage' : 'edit', personId: id, user, at,
       subject: changed.includes('lifecycle') ? 'Stage: ' + REC_STAGE_LABELS[current.lifecycle] + ' to ' + REC_STAGE_LABELS[input.lifecycle] : 'Edited',
       body: 'Changed ' + changed.map((key) => REC_FIELD_NAMES[key]).join(', ') }),
@@ -544,6 +568,7 @@ async function recMerge(request, env, user, id) {
   if (keep.candidateId && other.candidateId && keep.candidateId !== other.candidateId) fail(409, 'Both are customer accounts, so they stay separate.');
   const rank = { prospect: 0, subscriber: 1, lead: 2, qualified: 3, other: -1 };
   const older = keep.createdAt <= other.createdAt ? keep : other;
+  const newer = (other.latestSourceAt || '') > (keep.latestSourceAt || '') ? other : keep;
   const at = now();
   const merged = {
     first_name: keep.firstName || keep.lastName ? keep.firstName : other.firstName,
@@ -559,6 +584,8 @@ async function recMerge(request, env, user, id) {
     dnc_at: keep.dnc ? keep.dncAt : other.dnc ? other.dncAt : null, candidate_id: keep.candidateId || other.candidateId,
     source: older.source, source_detail: older.sourceDetail, created_at: older.createdAt, needs_review: 0, review_reason: '',
     last_activity_at: [keep.lastActivityAt, other.lastActivityAt].filter(Boolean).sort().at(-1) || null,
+    // The newer source of the two: recSync uses it to know which of their forms were already counted.
+    latest_source: newer.latestSource, latest_source_at: newer.latestSourceAt,
   };
   const columns = Object.keys(merged);
   await batch(db, [
@@ -575,8 +602,9 @@ async function recMerge(request, env, user, id) {
   return json({ person: await recPersonRow(db, id) });
 }
 
-// Erases a person (owners only): their record, timeline, merged emails and website forms. A hash of each email stops
-// imports and the scraper feed adding them again. A customer account is deleted in Customers, which removes this too.
+// Erases a person (owners only): their record, timeline, merged emails and website forms, the email drafts and queued emails
+// to them, and the emails they sent to support. A hash of each email stops imports and the scraper feed adding them again.
+// A customer account is deleted in Customers, which removes this too.
 async function recErase(env, user, id) {
   const db = env.DB;
   const person = await recPersonRow(db, id);
@@ -590,7 +618,14 @@ async function recErase(env, user, id) {
   const list = JSON.stringify(emails);
   const hashes = JSON.stringify(await Promise.all(emails.map(recHash)));
   const at = now();
+  const theirs = '(SELECT value FROM json_each(?1))';
   await batch(db, [
+    // Found by address and by their forms, so these go before the forms do (booking_mail goes with its enquiry).
+    stmt(db, `DELETE FROM mail_drafts WHERE lower(to_email) IN ${theirs} OR lead_id IN (SELECT id FROM funnel_leads WHERE lower(email) IN ${theirs})`, list),
+    stmt(db, `DELETE FROM crm_jobs WHERE lower(recipient) IN ${theirs} OR ref_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${theirs}
+      UNION SELECT id FROM funnel_leads WHERE lower(email) IN ${theirs}
+      UNION SELECT id FROM intro_calls WHERE candidate_id IS NULL AND lower(email) IN ${theirs})`, list),
+    stmt(db, `DELETE FROM inbound_mail WHERE lower(from_address) IN ${theirs} OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${theirs})`, list),
     stmt(db, 'DELETE FROM crm_activities WHERE person_id IN (SELECT value FROM json_each(?))', ids),
     stmt(db, 'UPDATE crm_deals SET person_id = NULL WHERE person_id IN (SELECT value FROM json_each(?))', ids),
     stmt(db, 'DELETE FROM crm_people WHERE merged_into = ?', id),
@@ -777,11 +812,15 @@ async function recDeals(env, query) {
   return json({ deals: rows });
 }
 
+// A comma counts only as a thousands mark (1,234.50). "349,50" is refused: read without its comma it was a deal of 34,950 euro.
 function recCents(value) {
   if (value == null || value === '') return 0;
-  const text = String(value).replace(/[€,\s]/g, '');
+  const typed = String(value).replace(/[€\s]/g, '');
+  const text = /^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(typed) ? typed.replaceAll(',', '') : typed;
   if (!/^\d{1,7}(\.\d{1,2})?$/.test(text)) fail(422, 'Enter an amount in euro, for example 349 or 349.50.');
-  return Math.round(Number(text) * 100);
+  const cents = Math.round(Number(text) * 100);
+  if (cents > 100000000) fail(422, 'A deal can be at most 1,000,000 euro.');
+  return cents;
 }
 
 async function recDealInput(env, data, current = null) {
@@ -921,22 +960,28 @@ function recImportRow(raw) {
   const domain = recDomain(raw.domain) || recDomain(website) || null;
   const status = REC_EMAIL_STATUS.includes(raw.emailStatus) ? raw.emailStatus : 'unknown';
   const confidence = Number.isInteger(raw.confidence) && raw.confidence >= 0 && raw.confidence <= 100 ? raw.confidence : null;
-  return { email, first, last, phone: recPhone(raw.phone), jobTitle: recLoose(raw.jobTitle, 120) || null, company: recLoose(raw.company, 160) || null,
+  const phone = recPhone(raw.phone);
+  return { email, first, last, phone, phoneDropped: Boolean(!phone && recLoose(raw.phone, 40)), jobTitle: recLoose(raw.jobTitle, 120) || null, company: recLoose(raw.company, 160) || null,
     domain, linkedin: recLinkedIn(raw.linkedinUrl), city: recLoose(raw.city, 80) || null, tags: JSON.stringify(recTagList(raw.tags)), emailStatus: status, confidence };
 }
 
 // Adds people from an import or the feed. New emails become people in the chosen segment; known people only get blank
-// fields filled. Companies are matched by domain, then by name, and created when missing.
+// fields filled. Companies are matched by domain, then by name, and created when missing. A phone that cannot be used never
+// leaves the person out: phonesDropped counts them and phoneProblems says which rows.
 async function recUpsert(env, { rows, importId, source, sourceDetail, kind, stage, consent, consentNote, actor }) {
   const db = env.DB;
   const at = now();
   const problems = [];
+  const phoneProblems = [];
   const clean = new Map();
   rows.forEach((raw, index) => {
-    const row = recImportRow(raw);
+    const { phoneDropped, ...row } = recImportRow(raw);
     if (row.problem) problems.push({ row: index + 1, reason: row.problem });
     else if (clean.has(row.email)) problems.push({ row: index + 1, reason: 'Repeated email' });
-    else clean.set(row.email, { ...row, id: crypto.randomUUID(), hash: '' });
+    else {
+      clean.set(row.email, { ...row, id: crypto.randomUUID(), hash: '' });
+      if (phoneDropped) phoneProblems.push({ row: index + 1, reason: 'Phone not saved: ' + recLoose(raw.phone, 40) });
+    }
   });
   for (const row of clean.values()) row.hash = await recHash(row.email);
   const list = [...clean.values()];
@@ -961,16 +1006,16 @@ async function recUpsert(env, { rows, importId, source, sourceDetail, kind, stag
     const key = row.domain || row.company.toLowerCase();
     if (!companies.has(key)) companies.set(key, { id: crypto.randomUUID(), name: row.company || row.domain, domain: row.domain });
   }
-  const company = `(SELECT c.id FROM crm_companies c WHERE c.merged_into IS NULL AND ((json_extract(j.value, '$.domain') IS NOT NULL AND c.domain = json_extract(j.value, '$.domain'))
-    OR (json_extract(j.value, '$.company') IS NOT NULL AND lower(c.name) = lower(json_extract(j.value, '$.company'))))
-    ORDER BY c.domain IS json_extract(j.value, '$.domain') DESC LIMIT 1)`;
+  // Two lookups, not one with OR: each uses its own index, so a row never reads through every company.
+  const byDomain = `SELECT c.id FROM crm_companies c WHERE c.domain = json_extract(j.value, '$.domain') AND c.merged_into IS NULL`;
+  const byName = (key) => `SELECT c.id FROM crm_companies c WHERE c.merged_into IS NULL AND c.name = json_extract(j.value, '$.${key}') COLLATE NOCASE`;
+  const company = `COALESCE((${byDomain}), (${byName('company')} ORDER BY c.domain IS json_extract(j.value, '$.domain') DESC LIMIT 1))`;
   const statements = [];
   if (companies.size) {
     statements.push(stmt(db, `INSERT OR IGNORE INTO crm_companies (id, name, domain, website, kind, source, source_detail, import_id, created_by, created_at, updated_by, updated_at)
       SELECT json_extract(j.value, '$.id'), json_extract(j.value, '$.name'), json_extract(j.value, '$.domain'),
         CASE WHEN json_extract(j.value, '$.domain') IS NOT NULL THEN 'https://' || json_extract(j.value, '$.domain') || '/' END, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?7
-      FROM json_each(?1) j WHERE NOT EXISTS (SELECT 1 FROM crm_companies c WHERE c.merged_into IS NULL
-        AND ((json_extract(j.value, '$.domain') IS NOT NULL AND c.domain = json_extract(j.value, '$.domain')) OR lower(c.name) = lower(json_extract(j.value, '$.name'))))`,
+      FROM json_each(?1) j WHERE NOT EXISTS (${byDomain}) AND NOT EXISTS (${byName('name')})`,
     JSON.stringify([...companies.values()]), companyKind, source, sourceDetail, importId, actor, at));
   }
   let insertAt = -1;
@@ -981,7 +1026,7 @@ async function recUpsert(env, { rows, importId, source, sourceDetail, kind, stag
       SELECT json_extract(j.value, '$.id'), json_extract(j.value, '$.email'), json_extract(j.value, '$.first'), json_extract(j.value, '$.last'),
         json_extract(j.value, '$.phone'), json_extract(j.value, '$.jobTitle'), ${company}, json_extract(j.value, '$.linkedin'), json_extract(j.value, '$.city'),
         ?2, ?3, ?4, ?5, ?6, CASE WHEN ?6 = 'none' THEN NULL ELSE ?10 END, ?7, json_extract(j.value, '$.emailStatus'), json_extract(j.value, '$.confidence'),
-        json_extract(j.value, '$.tags'), (SELECT c.id FROM candidates c WHERE lower(c.email) = json_extract(j.value, '$.email') LIMIT 1), ?8, ?9, ?10, ?9, ?10
+        json_extract(j.value, '$.tags'), (SELECT c.id FROM candidates c WHERE c.email = json_extract(j.value, '$.email') COLLATE NOCASE LIMIT 1), ?8, ?9, ?10, ?9, ?10
       FROM json_each(?1) j`, JSON.stringify(fresh), kind, stage, source, sourceDetail, consent, consentNote, importId, actor, at));
   }
   if (update.length) {
@@ -1004,7 +1049,8 @@ async function recUpsert(env, { rows, importId, source, sourceDetail, kind, stag
     rows_added = (SELECT COUNT(*) FROM crm_people WHERE import_id = ?) WHERE id = ?`, rows.length, update.length, problems.length, importId, importId));
   const results = await batch(db, statements);
   const added = insertAt >= 0 ? results[insertAt]?.meta?.changes ?? 0 : 0;
-  return { added, updated: update.length, skipped: problems.length + (fresh.length - added), problems: problems.slice(0, 25) };
+  return { added, updated: update.length, skipped: problems.length + (fresh.length - added), problems: problems.slice(0, 25),
+    phonesDropped: phoneProblems.length, phoneProblems: phoneProblems.slice(0, 25) };
 }
 
 async function recImports(env) {
@@ -1016,7 +1062,7 @@ async function recImports(env) {
 }
 
 // POST /api/staff/crm/imports: a CSV the browser has read and mapped, in parts of at most 500 rows. The first part opens
-// the import; the next parts name its id.
+// the import; the next parts name its id. One import holds at most REC_IMPORT_MAX rows.
 async function recImport(request, env, user) {
   const db = env.DB;
   const data = await readJson(request, 1024 * 1024);
@@ -1031,8 +1077,9 @@ async function recImport(request, env, user) {
   let importId = field(data.importId, 'Import', 80);
   const at = now();
   if (importId) {
-    const open = await stmt(db, 'SELECT undone_at AS undoneAt FROM crm_imports WHERE id = ?', importId).first();
+    const open = await stmt(db, 'SELECT undone_at AS undoneAt, rows_total AS total FROM crm_imports WHERE id = ?', importId).first();
     if (!open || open.undoneAt) fail(409, 'This import was undone. Start it again.');
+    if (open.total + rows.length > REC_IMPORT_MAX) fail(422, 'Import at most 5,000 people at a time.');
   } else {
     importId = crypto.randomUUID();
     await batch(db, [
