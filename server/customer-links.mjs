@@ -256,8 +256,8 @@ const weeklyGap = () => new Date(Date.now() - 6 * 86400000).toISOString();
 // set-up reminder only from the last 2 (a reminder only while there is still no CV), never to an account being deleted. maxAttempts: the tries this sender may use.
 function serviceMailDue(db, onlyId, maxAttempts, limit) {
   const at = now();
-  return all(stmt(db, `SELECT m.*, c.email, p.name FROM service_mail m JOIN candidates c ON c.id = m.candidate_id
-    LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
+  return all(stmt(db, `SELECT m.*, c.email, ${CUSTOMER_NAME} AS name FROM service_mail m JOIN candidates c ON c.id = m.candidate_id
+    ${CUSTOMER_NAME_JOINS}
     WHERE m.kind IN (${CUSTOMER_MAIL_KINDS}) AND m.sent_at IS NULL AND m.attempts < ?5 AND m.next_at >= ?1 AND m.next_at <= ?2 AND (?3 IS NULL OR m.id = ?3)
       AND (m.kind NOT IN ('welcome', 'onboarding') OR m.next_at >= ?4) AND (m.bridge_until IS NULL OR m.bridge_until < ?2)
       AND (m.kind <> 'onboarding' OR NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = m.candidate_id AND ap.cv_id <> ''))
@@ -340,7 +340,7 @@ async function crmBridgeWeekly(env, lease, leaseUntil, at, limit, site) {
         AND (bridge_until IS NULL OR bridge_until < ?) AND ${weeklyOnce('service_mail', `'${weeklyGap()}'`, `'${at}'`)}
         AND ${serviceMailKept('service_mail')} ORDER BY next_at LIMIT ?)`,
     lease, leaseUntil, at, new Date(Date.now() - 8 * 86400000).toISOString(), at, limit),
-    stmt(db, `SELECT m.*, c.email, p.name FROM service_mail m JOIN candidates c ON c.id = m.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
+    stmt(db, `SELECT m.*, c.email, ${CUSTOMER_NAME} AS name FROM service_mail m JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS}
       WHERE m.bridge_lease = ? ORDER BY m.next_at`, lease),
   ]);
   return leased.results.map((row) => {

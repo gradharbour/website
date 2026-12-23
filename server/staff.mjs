@@ -216,16 +216,18 @@ async function changeEnquiryState(request, db, user, id) {
   return json(saved);
 }
 
-const STAFF_CANDIDATE_QUERY = `SELECT c.id AS candidateId, c.email, p.name, p.location,
+// shownName: the name to show for the customer, also when only the team's set-up has it (CUSTOMER_NAME; a function here, because
+// customer-services.mjs comes later in the bundle). profile is what the customer saved themselves, or null.
+const staffCandidateQuery = () => `SELECT c.id AS candidateId, c.email, ${CUSTOMER_NAME} AS shownName, p.name, p.location,
   p.education_level AS educationLevel, p.target_roles AS targetRoles, p.skills,
   p.employment_preferences AS employmentPreferences, p.updated_at AS updatedAt,
   v.id AS cvId, v.filename AS cvFilename, v.bytes AS cvBytes, v.created_at AS cvCreatedAt
-  FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
+  FROM candidates c ${CUSTOMER_NAME_JOINS}
   LEFT JOIN candidate_cvs v ON v.candidate_id = c.id`;
 
-function staffCandidateRecord({ candidateId, email, cvId, cvFilename, cvBytes, cvCreatedAt, ...profile }) {
+function staffCandidateRecord({ candidateId, email, shownName, cvId, cvFilename, cvBytes, cvCreatedAt, ...profile }) {
   return {
-    id: candidateId, email, profile: profile.updatedAt ? profile : null,
+    id: candidateId, email, name: shownName, profile: profile.updatedAt ? profile : null,
     cv: cvId ? { id: cvId, filename: cvFilename, bytes: cvBytes, createdAt: cvCreatedAt } : null,
   };
 }
@@ -235,14 +237,14 @@ async function staffCandidates(db, query) {
   const offset = Number(query.get('offset') || 0);
   if (!Number.isSafeInteger(offset) || offset < 0) fail(422, 'Choose a valid candidate page.');
   const size = 50;
-  const rows = await all(stmt(db, `${STAFF_CANDIDATE_QUERY}
-    WHERE instr(lower(c.email), ?1) > 0 OR instr(lower(coalesce(p.name, '')), ?1) > 0
+  const rows = await all(stmt(db, `${staffCandidateQuery()}
+    WHERE instr(lower(c.email), ?1) > 0 OR instr(lower(coalesce(${CUSTOMER_NAME}, '')), ?1) > 0
     ORDER BY c.created_at DESC, c.id LIMIT ?2 OFFSET ?3`, keyword, size + 1, offset));
   return json({ candidates: rows.slice(0, size).map(staffCandidateRecord), nextOffset: rows.length > size ? offset + size : null });
 }
 
 async function staffCandidate(db, id) {
-  const candidate = await stmt(db, STAFF_CANDIDATE_QUERY + ' WHERE c.id = ?', id).first();
+  const candidate = await stmt(db, staffCandidateQuery() + ' WHERE c.id = ?', id).first();
   if (!candidate) fail(404, 'This candidate was not found.');
   const [preferences, service, draft] = await Promise.all([getSearchPreferences(db, id),
     stmt(db, 'SELECT mode, profile_json AS profile, updated_at AS updatedAt FROM application_permissions WHERE candidate_id = ?', id).first(),

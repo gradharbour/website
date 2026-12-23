@@ -195,9 +195,14 @@ const matchWaitingSql = (m) => `${m}.decision = 'pending' AND ${m}.closed_at IS 
 
 // The customer's name: their profile, or the name in the application form or its draft, which is where the team's own
 // set-up keeps it until the customer confirms (QA 23 Dec 2026, B12). p, ap and d are the three tables of CUSTOMER_NAME_JOINS.
+// Every list and email that names a customer uses it. A query without the candidates table (c) says where the customer's id is:
+// customerNameJoins('m.candidate_id'). A name read this way is never written into the customer's own profile.
 const CUSTOMER_NAME = "COALESCE(NULLIF(p.name, ''), NULLIF(json_extract(ap.profile_json, '$.name'), ''), NULLIF(json_extract(d.profile_json, '$.name'), ''))";
-const CUSTOMER_NAME_JOINS = `LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
-    LEFT JOIN application_permissions ap ON ap.candidate_id = c.id LEFT JOIN onboarding_drafts d ON d.candidate_id = c.id`;
+const CUSTOMER_NAME_JOINS = customerNameJoins('c.id');
+function customerNameJoins(id) {
+  return `LEFT JOIN candidate_profiles p ON p.candidate_id = ${id}
+    LEFT JOIN application_permissions ap ON ap.candidate_id = ${id} LEFT JOIN onboarding_drafts d ON d.candidate_id = ${id}`;
+}
 
 // The day an application was sent, for "Applications sent" on Today, the weekly goal and the customer's own numbers: not the
 // day somebody typed it in (QA 23 Dec 2026, A7). Founder reporting counts "Applications recorded", by the day of the record.

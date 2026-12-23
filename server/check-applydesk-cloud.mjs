@@ -168,8 +168,9 @@ assert.equal(ops('submit').length, 0, 'no submit before approval');
 assert.equal(log.filter((entry) => entry.op === 'signIn').length, 0, 'software never signs in');
 assert.equal(emails.length >= 1 && whatsapps.length, 1);
 assert.equal(whatsapps[0].to, '353851234567', 'the owner\'s own number');
-// With no account-profile name the phone alert says "A customer" (it never reads the permission profile).
-assert.equal(whatsapps[0].text.body, 'Ready to submit: A customer – Acme');
+// The phone alert takes the same name as the form: the one in the application form when the account profile has none. It said
+// "A customer" before, while the form was sent under their name (QA 23 Dec 2026, B12).
+assert.equal(whatsapps[0].text.body, 'Ready to submit: Riya Test – Acme');
 sql.prepare("UPDATE candidate_profiles SET name = 'Riya Test' WHERE candidate_id = 'c-a'").run();
 assert.ok(emails.every((m) => !/\b\d{6,8}\b/.test(m.text)), 'no code in alerts');
 const dbSession = session('m1');
@@ -249,10 +250,15 @@ const cid = 'm' + (n - 1);
 reset(); pageFlags = ['code-field']; pageText = 'Enter the verification code'; atReview = false;
 assert.equal(msg(await proceed(cid, owner, 409)), 'The page still needs a person. Finish the step in the live view, then tap Done, continue.');
 pageFlags = []; pageText = 'Review your application'; atReview = true;
+// With no name on record at all the alert says "A customer".
+const named = (name) => { sql.prepare("UPDATE candidate_profiles SET name = ? WHERE candidate_id = 'c-a'").run(name);
+  sql.prepare("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.name', ?) WHERE candidate_id = 'c-a'").run(name); };
+named('');
 const again = await proceed(cid);
 assert.equal(again.session.state, 'review');
 assert.equal(ops('submit').length, 0);
-assert.equal(whatsapps.at(-1).text.body, `Ready to submit: Riya Test – Beta${cid}`);
+assert.equal(whatsapps.at(-1).text.body, `Ready to submit: A customer – Beta${cid}`);
+named('Riya Test');
 assert.equal((await approve(cid)).session.state, 'done');
 assert.equal(ops('submit').length, 1);
 

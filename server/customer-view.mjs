@@ -34,7 +34,7 @@ async function customerViewRoute(request, env, url, user) {
   if (!match) return null;
   if (request.method !== 'GET') fail(405, 'You are only looking at this customer’s dashboard. Nothing can be changed here.');
   const id = decodePath(match[1]);
-  const person = await stmt(env.DB, `SELECT c.id, c.email, p.name FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
+  const person = await stmt(env.DB, `SELECT c.id, c.email, ${CUSTOMER_NAME} AS name FROM candidates c ${CUSTOMER_NAME_JOINS}
     WHERE c.id = ?`, id).first();
   if (!person) fail(404, 'This customer was not found.');
   const customer = { id: person.id, email: person.email, name: person.name || person.email };

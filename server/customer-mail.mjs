@@ -110,10 +110,10 @@ async function mailCustomerDrafts(env, at, limit) {
   const db = env.DB;
   const origin = automationOrigin(env);
   const since = mailHoursAgo(at, MAIL_DRAFT_DAYS * 24);
-  const person = `JOIN candidates c ON c.id = %s LEFT JOIN candidate_profiles p ON p.candidate_id = c.id`;
+  const person = `JOIN candidates c ON c.id = %s ${CUSTOMER_NAME_JOINS}`;
   const live = `AND NOT EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id)`;
   const queries = [];
-  for (const row of await all(stmt(db, `SELECT a.id, c.id AS candidate_id, c.email, p.name, m.company, m.role FROM applications a
+  for (const row of await all(stmt(db, `SELECT a.id, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name, m.company, m.role FROM applications a
       JOIN matches m ON m.id = a.match_id ${person.replace('%s', 'm.candidate_id')}
     WHERE a.created_at >= ? AND a.status <> 'withdrawn' ${live} AND NOT ${mailSelfApplied('a.match_id')}
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'app-sent:' || a.id)
@@ -124,7 +124,7 @@ async function mailCustomerDrafts(env, at, limit) {
         + 'Many employers take a few weeks to answer. We will tell you when ' + row.company + ' replies, and you can follow the role in your dashboard: '
         + origin + '/dashboard' + customerSignOff() }));
   }
-  for (const row of await all(stmt(db, `SELECT u.id, u.category, c.id AS candidate_id, c.email, p.name, m.company, m.role FROM application_updates u
+  for (const row of await all(stmt(db, `SELECT u.id, u.category, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name, m.company, m.role FROM application_updates u
       JOIN applications a ON a.id = u.application_id JOIN matches m ON m.id = a.match_id ${person.replace('%s', 'u.candidate_id')}
     WHERE u.created_at >= ? AND u.category IN ('interview', 'offer', 'rejection', 'assessment') ${live}
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'update:' || u.id) ORDER BY u.created_at LIMIT ?`, since, limit))) {
@@ -135,7 +135,7 @@ async function mailCustomerDrafts(env, at, limit) {
         + '\n\nView your dashboard: ' + origin + '/dashboard' + customerSignOff() }));
   }
   const today = todayInDublin();
-  for (const row of await all(stmt(db, `SELECT x.id, x.service, x.expires_on, c.id AS candidate_id, c.email, p.name FROM customer_services x
+  for (const row of await all(stmt(db, `SELECT x.id, x.service, x.expires_on, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name FROM customer_services x
       ${person.replace('%s', 'x.candidate_id')}
     WHERE x.removed_at IS NULL AND x.expires_on > ? AND x.expires_on <= ? ${live}
       AND NOT EXISTS (SELECT 1 FROM customer_services o WHERE o.candidate_id = x.candidate_id AND o.service = x.service AND o.removed_at IS NULL AND o.expires_on > x.expires_on)

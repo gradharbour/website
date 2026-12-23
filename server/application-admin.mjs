@@ -244,7 +244,12 @@ async function serviceApproveDeletion(request,env,user) {
   // WhatsApp chats) goes too, matched on the account email (any case) and the phone numbers they gave. Read before anything is removed.
   const lowerEmail = contactEmail || '';
   const waIds = await serviceWhatsAppIds(db,id,lowerEmail);
-  const person = (await stmt(db,"SELECT name FROM candidate_profiles WHERE candidate_id=? AND length(trim(name))>=3",id).first())?.name?.trim() || '';
+  // Every name they are known by: a task keeps the name it was written with, and before they saved a profile that was the one
+  // in the application form or its draft (CUSTOMER_NAME). The longest first, so no part of a name is left behind.
+  const names = (await all(stmt(db,`SELECT DISTINCT trim(name) AS name FROM (SELECT name FROM candidate_profiles WHERE candidate_id=?1
+    UNION ALL SELECT json_extract(profile_json,'$.name') FROM application_permissions WHERE candidate_id=?1
+    UNION ALL SELECT json_extract(profile_json,'$.name') FROM onboarding_drafts WHERE candidate_id=?1)
+    WHERE length(trim(name))>=3 ORDER BY length(trim(name)) DESC`,id))).map(row=>row.name);
   const forms = `SELECT id FROM public_enquiries WHERE lower(reply_email)=?2 UNION SELECT id FROM intro_calls WHERE candidate_id=?1 OR lower(email)=?2
     UNION SELECT id FROM funnel_leads WHERE lower(email)=?2`;
   const queries = [
@@ -264,11 +269,13 @@ async function serviceApproveDeletion(request,env,user) {
       stmt(db,'DELETE FROM public_enquiries WHERE lower(reply_email)=?',lowerEmail),
       // Team tasks stay (they are the team's work), without the person: no contact email, their name and email taken out.
       stmt(db,'UPDATE staff_tasks SET contact_email=NULL WHERE lower(contact_email)=?',lowerEmail),
-      stmt(db,`UPDATE staff_tasks SET title=replace(replace(title,?1,'a deleted customer'),?2,'a deleted customer'),
-        notes=replace(replace(notes,?1,'a deleted customer'),?2,'a deleted customer') WHERE instr(lower(title),?1)>0 OR instr(lower(COALESCE(notes,'')),?1)>0
-        OR (?2<>'' AND (instr(title,?2)>0 OR instr(COALESCE(notes,''),?2)>0))`,lowerEmail,person),
-      stmt(db,`UPDATE staff_task_comments SET body=replace(replace(body,?1,'a deleted customer'),?2,'a deleted customer') WHERE instr(lower(body),?1)>0
-        OR (?2<>'' AND instr(body,?2)>0)`,lowerEmail,person),
+      ...(names.length?names:['']).flatMap(person=>[
+        stmt(db,`UPDATE staff_tasks SET title=replace(replace(title,?1,'a deleted customer'),?2,'a deleted customer'),
+          notes=replace(replace(notes,?1,'a deleted customer'),?2,'a deleted customer') WHERE instr(lower(title),?1)>0 OR instr(lower(COALESCE(notes,'')),?1)>0
+          OR (?2<>'' AND (instr(title,?2)>0 OR instr(COALESCE(notes,''),?2)>0))`,lowerEmail,person),
+        stmt(db,`UPDATE staff_task_comments SET body=replace(replace(body,?1,'a deleted customer'),?2,'a deleted customer') WHERE instr(lower(body),?1)>0
+          OR (?2<>'' AND instr(body,?2)>0)`,lowerEmail,person),
+      ]),
     ] : []),
     stmt(db,'DELETE FROM crm_activities WHERE person_id IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2 OR merged_into IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2))',id,contactEmail||''),
     stmt(db,'DELETE FROM crm_people WHERE merged_into IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2)',id,contactEmail||''),

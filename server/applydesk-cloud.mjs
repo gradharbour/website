@@ -72,7 +72,7 @@ async function cloudSet(db, id, from, to, at, extra = {}) {
 }
 
 async function cloudWho(db, matchId) {
-  return stmt(db, `SELECT COALESCE(NULLIF(p.name, ''), 'A customer') AS customer, m.company FROM matches m LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id WHERE m.id = ?`, matchId).first();
+  return stmt(db, `SELECT COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer, m.company FROM matches m ${customerNameJoins('m.candidate_id')} WHERE m.id = ?`, matchId).first();
 }
 
 // The phone alert: a staff email to the person who took the role (else the owner) and a WhatsApp message to the owner's own number.

@@ -460,9 +460,14 @@ sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) 
 const hidden = await call(QUEUE, { headers: admin });
 assert.equal(hidden.counts['needs-person'], 2);
 assert.ok(!hidden.items.some((i) => i.matchId === goneRole));
-// A customer with no profile name shows their email.
+// Without a profile the name is the one in the application form, where the team's own set-up keeps it (QA 23 Dec 2026, B12; it was
+// the email address before). With no name anywhere the queue shows the email.
 sql.prepare("DELETE FROM candidate_profiles WHERE candidate_id = 'c-queue'").run();
+assert.equal((await call(QUEUE, { headers: admin })).items[0].customer, 'Riya Test');
+const formName = (id, name) => sql.prepare("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.name', ?) WHERE candidate_id = ?").run(name, id);
+formName('c-queue', '');
 assert.equal((await call(QUEUE, { headers: admin })).items[0].customer, 'queue@example.com');
+formName('c-queue', 'Riya Test');
 
 
 // ---------- Task 5: notifications when a person is needed ----------

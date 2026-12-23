@@ -79,8 +79,8 @@ const stamp = new Date().toISOString();
 const ins = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`)
   .run(...Object.values(row));
 const people = {
-  gone: { id: 'safety-gone', email: 'niamh.gone@example.com', name: 'Niamh Gone', phone: '+353 87 555 0101', wa: '353875550101' },
-  kept: { id: 'safety-kept', email: 'cian.kept@example.com', name: 'Cian Kept', phone: '087 555 0202', wa: '353875550202' },
+  gone: { id: 'safety-gone', email: 'niamh.gone@example.com', name: 'Niamh Gone', typed: 'Niamh Typed', phone: '+353 87 555 0101', wa: '353875550101' },
+  kept: { id: 'safety-kept', email: 'cian.kept@example.com', name: 'Cian Kept', typed: 'Cian Typed', phone: '087 555 0202', wa: '353875550202' },
 };
 const who = (person) => ({ 'oai-authenticated-user-id': person.id, 'oai-authenticated-user-email': person.email });
 for (const person of Object.values(people)) {
@@ -117,6 +117,10 @@ for (const person of Object.values(people)) {
   ins('crm_jobs', { id: p + '-job', kind: 'mail', topic: 'booking-reminder', ref_id: p + '-call', recipient: person.email, dedupe: 'reminder:' + p, not_before: stamp, created_at: stamp });
   ins('staff_tasks', { id: p + '-t', title: 'Call ' + person.name, notes: person.name + ' asked about Example Ltd', contact_email: person.email, created_by: 'owner@example.com',
     created_at: stamp, updated_at: stamp });
+  // An Apply Desk task from before they saved a profile: it names them as the team's set-up did (QA 23 Dec 2026, B12).
+  ins('onboarding_drafts', { candidate_id: p, cv_id: '', profile_json: JSON.stringify({ name: person.typed }), updated_at: stamp });
+  ins('staff_tasks', { id: p + '-t2', title: 'Apply Desk run failing for ' + person.typed, notes: person.typed + ' needs a person for the Analyst role', created_by: 'applydesk', created_at: stamp, updated_at: stamp });
+  ins('staff_task_comments', { id: p + '-tc', task_id: p + '-t2', author_email: 'owner@example.com', body: 'Called ' + person.typed, created_at: stamp });
   ins('automation_state', { key: 'details-tick:' + p + ':linkedin', value: '1', updated_at: stamp });
 }
 
@@ -159,6 +163,8 @@ const leftFor = (person) => {
     contacts: count('SELECT COUNT(*) AS n FROM crm_people WHERE lower(email) = ?', email),
     mailJobs: count('SELECT COUNT(*) AS n FROM crm_jobs WHERE recipient = ?', email),
     taskMentions: count('SELECT COUNT(*) AS n FROM staff_tasks WHERE contact_email = ? OR instr(title, ?) > 0 OR instr(notes, ?) > 0', email, person.name, person.name),
+    typedMentions: count(`SELECT (SELECT COUNT(*) FROM staff_tasks WHERE instr(title, ?1) > 0 OR instr(notes, ?1) > 0) + (SELECT COUNT(*) FROM staff_task_comments
+      WHERE instr(body, ?1) > 0) AS n`.replace(/\?1/g, '?'), person.typed, person.typed, person.typed),
     markers: count("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE '%' || ? || '%'", p),
     proof: files.has('applydesk-proof/' + p + '.png') ? 1 : 0,
   };

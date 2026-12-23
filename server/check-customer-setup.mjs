@@ -265,4 +265,45 @@ assert.equal(take().length, 0);
   assert.deepEqual(await ending(61), []);
 }
 
+// ---------- 6. The name the team typed is the name everywhere ----------
+// QA 23 Dec 2026 (B12): the lists and emails below read the account profile only. It is empty until the customer saves it, so a
+// customer whose name the team had typed was an email address in every list, and their emails began "Hi,".
+{
+  const { id } = await call('/api/staff/customers', { method: 'POST', headers: admin, data: { email: 'mia@example.com', name: 'Mia Typed', channel: 'phone' } }, 201);
+  take();
+  const irishToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date());
+  const noon = irishToday + 'T12:00:00.000Z';
+  const put = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row));
+  // A role with an interview invitation and a follow-up date today, and a role that waits for the team's decision.
+  put('matches', { id: 'mia-sent', candidate_id: id, company: 'Acme', role: 'Analyst', location: 'Dublin', url: 'https://jobs.example.com/mia-1', notes: '', decision: 'approved', created_at: at, decided_at: at });
+  put('applications', { id: 'mia-app', match_id: 'mia-sent', status: 'interview', notes: '', evidence_url: '', created_at: at, updated_at: at, submitted_on: irishToday, follow_up_on: irishToday });
+  put('delegated_work', { id: 'mia-app', candidate_id: id, vacancy_key: 'mia-1', vacancy_json: '{}', state: 'submitted', reason: '', permission_revision: 1, next_at: at });
+  put('job_mail_events', { work_id: 'mia-app', provider_id: 'mia-mail', category: 'interview', received_at: at, subject: 'Invite', meeting_json: JSON.stringify({ start: noon, end: noon }) });
+  await call('/api/staff/matches', { method: 'POST', headers: admin, data: { candidateId: id, company: 'Globex', role: 'Analyst', location: 'Dublin', url: 'https://jobs.example.com/mia-2' } }, 201);
+  const ends = new Date(Date.parse(irishToday) + 30 * 86400000).toISOString().slice(0, 10);
+  await call(`/api/staff/candidates/${id}/services`, { method: 'POST', headers: owner, data: { service: 'cv-rewrite', purchasedOn: irishToday, expiresOn: ends } }, 201);
+  assert.match(take()[0].text, /^Hi Mia,\n\nThank you for choosing GradHarbour\./, 'the greeting of a service email');
+
+  const get = (path) => call('/api/staff/' + path, { headers: owner });
+  const mine = (rows) => rows.find((row) => [row.id, row.candidateId].includes(id) || ['mia-app', 'mia-sent'].includes(row.id) || row.applicationId === 'mia-app') || {};
+  const calendar = await get(`calendar?from=${irishToday}&to=${irishToday}`);
+  const sheet = async (name) => { const { columns, rows } = (await get('crm/export?sheet=' + encodeURIComponent(name))).sheets[0];
+    return rows.find((row) => row.includes('mia@example.com'))?.[columns.findIndex((column) => column.label === 'Customer')]; };
+  const shown = {
+    'account search': mine((await get('candidates?q=mia%20typed')).candidates).name, 'account list': mine((await get('candidates?q=')).candidates).name,
+    'customer record': (await get('candidates/' + id)).candidate.name, 'Apply queue': mine((await get('apply-queue')).items).customer,
+    'interview in the calendar': mine(calendar.interviews).customer, 'follow-up in the calendar': mine(calendar.followUps).customer,
+    'employer replies': mine((await get('employer-inbox')).updates).customer, 'list of services': mine((await get('service-access?view=active')).services).name,
+    'workflow switcher': mine((await get('workflow/customers')).customers).label, 'their dashboard, read only': (await get(`candidates/${id}/view/session`)).user.name,
+    'export of applications': await sheet('Applications'),
+  };
+  assert.deepEqual(shown, Object.fromEntries(Object.keys(shown).map((place) => [place, 'Mia Typed'])));
+  assert.equal((await get('candidates/' + id)).candidate.profile, null, 'the typed name is read, never copied into the customer\'s own profile');
+  // The name the customer saves in their profile is the one shown from then on, and their record still has the profile as before.
+  put('candidate_profiles', { candidate_id: id, name: 'Mia Own', location: 'Cork', education_level: '', target_roles: '', skills: '', employment_preferences: '', updated_at: at });
+  const own = (await get('candidates/' + id)).candidate;
+  assert.deepEqual([own.name, own.profile.name, own.profile.location], ['Mia Own', 'Mia Own', 'Cork']);
+  assert.deepEqual((await get('candidates?q=mia%20own')).candidates.map((row) => row.id), [id]);
+}
+
 console.log('Customer set-up checks passed.');

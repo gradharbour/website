@@ -177,8 +177,8 @@ async function recSync(env) {
         WHERE e.reply_email IS NOT NULL AND e.spam_status <> 'spam' AND (e.created_at >= ?1 OR (${released}))
       UNION ALL SELECT lower(email), name, phone, 'website', CASE WHEN kind = 'session' THEN '1-on-1 session' ELSE 'Intro call' END, 'qualified', 0,
         candidate_id, created_at FROM intro_calls WHERE created_at >= ?1
-      UNION ALL SELECT lower(c.email), p.name, NULL, 'account', 'Customer account', 'lead', 0, c.id, c.created_at FROM candidates c
-        LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.created_at >= ?1)
+      UNION ALL SELECT lower(c.email), ${CUSTOMER_NAME}, NULL, 'account', 'Customer account', 'lead', 0, c.id, c.created_at FROM candidates c
+        ${CUSTOMER_NAME_JOINS} WHERE c.created_at >= ?1)
     WHERE email LIKE '%_@_%._%' ORDER BY at LIMIT 1000`, since ? new Date(Date.parse(since) - 300000).toISOString() : ''));
   const byEmail = new Map();
   const rank = { prospect: 0, subscriber: 1, lead: 2, qualified: 3 };
