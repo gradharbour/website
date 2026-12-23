@@ -1,0 +1,345 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+
+// Scrape Studio and Operations (docs/SCRAPE-STUDIO.md). Part 1: the rules for one job. Part 2: the worker: what a Scrape Studio key
+// opens, jobs in, closed jobs, the list for agents, requests from the team, the staff list with its filters and hiring contacts,
+// the alert, the clean-up, and that nothing about a customer ever goes back. Fictional people and companies only.
+const bundle = new URL('../dist/server/index.js', import.meta.url);
+const probeFile = new URL('../dist/server/scrape-studio-probe.mjs', import.meta.url);
+await writeFile(probeFile, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
+  'export const __probe = { check: jfCheckJob, words: jfRoleWords, problems: opsProblems, retention: retentionRun };\nexport default createWorker('));
+const { __probe: P, default: worker } = await import(probeFile.href);
+await rm(probeFile);
+
+// ---------- Part 1: one job ----------
+const today = new Date().toISOString().slice(0, 10);
+const day = (back) => new Date(Date.now() - back * 86400000).toISOString().slice(0, 10);
+const job = (extra = {}) => ({ change: 'new', id: 'greenhouse:acme:101', title: 'Sales Development Representative', company: 'Acme', domain: 'www.acme.ie',
+  place: 'Dublin, Ireland', mode: 'hybrid', type: 'full-time', pay: '', department: 'Sales', url: 'https://boards.greenhouse.io/acme/jobs/101?gh_src=abc',
+  apply_url: 'https://boards.greenhouse.io/acme/jobs/101#app', posted: day(3), until: '', found_on: 'Careers page', system: 'greenhouse', job_id: '101',
+  agency: false, verdict: 'true', reason: 'Seen on the careers page and open.', checked_at: '2026-12-23T10:00:00+00:00', first_seen: day(2) + 'T10:00:00+00:00',
+  last_seen: '2026-12-23T10:00:00+00:00', ...extra });
+const good = P.check(job(), today);
+assert.equal(good.ok, true, JSON.stringify(good));
+assert.deepEqual(good.row, { link: 'https://boards.greenhouse.io/acme/jobs/101', id: 'greenhouse:acme:101', title: 'Sales Development Representative', company: 'Acme',
+  site: 'acme.ie', place: 'Dublin, Ireland', mode: 'hybrid', type: 'full-time', pay: null, department: 'Sales', url: 'https://boards.greenhouse.io/acme/jobs/101',
+  applyUrl: 'https://boards.greenhouse.io/acme/jobs/101', postedOn: day(3), validUntil: null, foundOn: 'Careers page', system: 'greenhouse', agency: 0,
+  freshOn: day(3), checkedAt: '2026-12-23T10:00:00.000Z' });
+const why = (extra) => P.check(job(extra), today).reason;
+assert.equal(why({ id: '' }), 'no-id');
+assert.equal(why({ title: '  ' }), 'no-title');
+assert.equal(why({ company: null }), 'no-company');
+for (const url of ['', 'http://acme.ie/jobs/1', 'javascript:alert(1)', 'nonsense', 42, 'https://acme.ie/' + 'x'.repeat(2000), 'https://user:pass@acme.ie/jobs/1']) {
+  assert.equal(why({ url }), 'no-link', String(url).slice(0, 40));
+}
+assert.equal(why({ verdict: 'false' }), 'not-checked', 'only a job that was proven true comes in');
+assert.equal(why({ verdict: 'again' }), 'not-checked');
+assert.equal(P.check(job({ verdict: undefined }), today).ok, true, 'a sender without a verdict is taken at its word');
+assert.equal(P.check(null, today).reason, 'no-id');
+assert.equal(P.check([], today).reason, 'no-id');
+const row = (extra) => P.check(job(extra), today).row;
+assert.equal(row({ title: 'Sales\u0000\n  Lead ' }).title, 'Sales Lead');
+assert.equal(row({ title: 'x'.repeat(400) }).title.length, 160, 'a long title is cut, not refused');
+assert.equal(row({ posted: '' }).freshOn, day(2), 'without a posting date: the day it was first seen');
+assert.equal(row({ posted: '', first_seen: '' }).freshOn, today);
+assert.equal(row({ posted: '2199-01-01' }).freshOn, today, 'a date in the future counts as today');
+assert.equal(row({ posted: '2026-13-45' }).postedOn, null);
+assert.equal(row({ domain: '', url: 'https://careers.acme.co.uk/jobs/7' }).site, 'acme.co.uk', 'the employer\'s own site tells the domain');
+assert.equal(row({ domain: '' }).site, null, 'a hiring system tells nothing about the employer');
+assert.equal(row({ domain: 'boards.greenhouse.io' }).site, null);
+assert.equal(row({ domain: 'gmail.com' }).site, null);
+assert.equal(row({ apply_url: 'http://acme.ie/x' }).applyUrl, null);
+assert.equal(row({ agency: true }).agency, 1);
+assert.equal(row({ url: 'https://Acme.ie/jobs/1/?utm_source=x&id=9#top', apply_url: '' }).link, 'https://acme.ie/jobs/1?id=9');
+// The words of a customer's target roles: each role on its own, short joining words left out.
+assert.deepEqual(P.words('Sales Development Representative (SDR), Account Executive; Head of Sales / BDR'),
+  [['sales', 'development', 'representative'], ['sdr'], ['account', 'executive'], ['head', 'sales'], ['bdr']]);
+assert.deepEqual(P.words(''), []);
+assert.deepEqual(P.words('R&D engineer, C++ developer, UX'), [['r&d', 'engineer'], ['c++', 'developer'], ['ux']]);
+assert.equal(P.words(Array.from({ length: 30 }, (_, i) => 'role' + i).join(', ')).length, 8, 'at most eight roles are compared');
+
+// ---------- Part 2: the worker ----------
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+const names = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
+for (const name of names) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+let calls = 0;
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  read() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  first() { calls++; return sql.prepare(this.query).get(...this.args) || null; }
+  all() { calls++; return this.read(); }
+  run() { calls++; return this.read(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  calls++;
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.read()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET: { put() {}, get() { return null; }, delete() {} }, BACKUPS: {}, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
+let outside = 0;
+globalThis.fetch = async () => { outside++; return new Response('{}', { status: 200 }); };
+const origin = 'https://gradharbour.example';
+const as = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });
+const owner = as('owner');
+let ip = 10;
+async function call(path, { method = 'GET', data, headers = owner } = {}, status = 200) {
+  const response = await worker.fetch(new Request(origin + path, { method, headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1),
+    ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), env);
+  const text = await response.text();
+  assert.equal(response.status, status, method + ' ' + path + ' ' + text.slice(0, 400));
+  return text ? JSON.parse(text) : {};
+}
+let studioKey;
+async function agent(path, { method = 'GET', data, raw, auth } = {}, status = 200) {
+  const body = raw ?? (data ? JSON.stringify(data) : undefined);
+  const response = await worker.fetch(new Request(origin + path, { method, headers: { authorization: 'Bearer ' + (auth ?? studioKey),
+    ...(body ? { 'content-type': 'application/json' } : {}) }, body }), env);
+  const text = await response.text();
+  assert.equal(response.status, status, method + ' ' + path + ' ' + text.slice(0, 400));
+  return text ? JSON.parse(text) : {};
+}
+for (const id of ['owner', 'desk', 'admin', 'eva', 'liam']) await call('/api/account', { method: 'POST', headers: as(id) });
+await call('/api/staff/access', { method: 'PUT', data: { email: 'desk@example.com', role: 'bookings', enabled: true } });
+await call('/api/staff/access', { method: 'PUT', data: { email: 'admin@example.com', role: 'admin', enabled: true } });
+await call('/api/profile', { method: 'PUT', headers: as('eva'), data: { name: 'Eva Example', location: 'Dublin, Ireland', educationLevel: 'MSc Marketing',
+  targetRoles: 'Sales Development Representative (SDR), Account Executive', skills: 'Sales, CRM', employmentPreferences: '' } });
+await call('/api/profile', { method: 'PUT', headers: as('liam'), data: { name: 'Liam Test', location: 'Cork', educationLevel: 'BSc', targetRoles: 'Nurse',
+  skills: 'Care', employmentPreferences: '' } });
+
+// 1. The key: an owner chooses what it opens. A Scrape Studio key sees no customer.
+studioKey = (await call('/api/staff/agents', { method: 'POST', data: { name: 'scrape-studio', scope: 'scraper' } }, 201)).key;
+const agentKey = (await call('/api/staff/agents', { method: 'POST', data: { name: 'desk-agent' } }, 201)).key;
+await call('/api/staff/agents', { method: 'POST', data: { name: 'odd', scope: 'everything' } }, 422);
+const listed = (await call('/api/staff/agents')).agents;
+assert.deepEqual(Object.fromEntries(listed.map((a) => [a.name, a.scope])), { 'desk-agent': 'all', 'scrape-studio': 'scraper' });
+for (const [path, method] of [['/api/agent/roster', 'GET'], ['/api/agent/knowledge', 'GET'], ['/api/agent/people/eva', 'GET'], ['/api/agent/people/eva/cv', 'GET'],
+  ['/api/agent/people/eva/connections', 'GET'], ['/api/agent/runs', 'POST'], ['/api/agent/leases', 'POST'], ['/api/agent/sync', 'POST'], ['/api/agent/cv', 'PUT'], ['/api/agent/nothing', 'GET']]) {
+  const refused = await agent(path, { method, ...(method === 'GET' ? {} : { data: { candidateId: 'eva', email: 'eva@example.com' } }) }, 403);
+  assert.match(refused.error, /Scrape Studio/, path);
+  assert.ok(!JSON.stringify(refused).includes('eva'), path);
+}
+await agent('/api/agent/roster', { auth: agentKey });
+await agent('/api/agent/contacts/optouts');
+// A revoked name can be made again with another scope.
+await call('/api/staff/agents', { method: 'POST', data: { name: 'spare', scope: 'scraper' } }, 201);
+await call('/api/staff/agents/spare', { method: 'DELETE' });
+const spare = (await call('/api/staff/agents', { method: 'POST', data: { name: 'spare' } }, 201)).key;
+await agent('/api/agent/roster', { auth: spare });
+
+// 2. Jobs in.
+const post = (body, status) => agent('/api/agent/jobs', { method: 'POST', data: { event: 'jobs', id: 'd1', sent_at: '2026-12-23T10:00:00Z', project: 'gradharbour', part: 1, parts: 1, ...body } }, status);
+await agent('/api/agent/jobs', { method: 'POST', data: { event: 'jobs', jobs: [] }, auth: 'gha_' + 'x'.repeat(43) }, 401);
+assert.deepEqual(await agent('/api/agent/jobs', { method: 'POST', data: { event: 'ping', id: 'p' } }), { ok: true, asks: [] }, 'the Test button');
+await agent('/api/agent/jobs', { method: 'PUT', data: {} }, 405);
+await post({ event: 'results', rows: [] }, 422);
+await post({ jobs: 'x' }, 422);
+await post({ gone: {} }, 422);
+await post({ jobs: Array.from({ length: 51 }, (_, i) => job({ id: 'j' + i })) }, 413);
+await post({ gone: Array.from({ length: 51 }, (_, i) => ({ id: 'j' + i })) }, 413);
+assert.match((await agent('/api/agent/jobs', { method: 'POST', raw: JSON.stringify({ event: 'jobs', jobs: [job({ text: 'x'.repeat(140000) })] }) }, 413)).error, /too large|text/i);
+calls = 0;
+const first = await post({ jobs: [
+  job(),
+  job({ id: 'lever:globex:7', title: 'Account Executive', company: 'Globex Teoranta', domain: 'globex.ie', url: 'https://jobs.lever.co/globex/7', apply_url: '', place: 'Cork', system: 'lever', posted: day(1) }),
+  job({ id: 'site:acme:nurse', title: 'Staff Nurse', url: 'https://careers.acme.ie/jobs/nurse', place: 'Remote, Ireland', mode: 'remote', department: 'Care' }),
+  job({ id: 'li:55', title: 'Senior Account Executive', company: 'Initech', domain: 'initech.com', url: 'https://www.linkedin.com/jobs/view/55?trk=x', system: 'linkedin', posted: day(0) }),
+  job({ id: 'again', url: 'https://boards.greenhouse.io/acme/jobs/101?utm_source=board' }),
+  job({ id: 'bad', url: 'http://acme.ie/1' }),
+  job({ id: 'open?', verdict: 'again', url: 'https://acme.ie/2' }),
+], text: 'ignored', read_since: '2026-12-23T09:30:00Z', open: 4 });
+assert.ok(calls <= 6, 'one post stays far below the database limit: ' + calls);
+assert.deepEqual(first, { ok: true, counts: { created: 4, updated: 0, unchanged: 0, closed: 0, dropped: 0, rejected: 3 },
+  rejected: [{ id: 'again', reason: 'duplicate' }, { id: 'bad', reason: 'no-link' }, { id: 'open?', reason: 'not-checked' }], asks: [] });
+const stored = (where = '1=1') => sql.prepare('SELECT * FROM job_finds WHERE ' + where + ' ORDER BY id').all();
+assert.equal(stored().length, 4);
+assert.equal(stored()[0].sent_by, 'scrape-studio');
+assert.ok(!Object.keys(stored()[0]).some((name) => /text|description/.test(name)), 'no advert text is kept');
+const second = await post({ jobs: [job({ checked_at: '2026-12-23T12:00:00Z' }), job({ id: 'lever:globex:7', title: 'Account Executive, SMB', company: 'Globex Teoranta', domain: 'globex.ie',
+  url: 'https://jobs.lever.co/globex/7', apply_url: '', place: 'Cork', system: 'lever', posted: day(1), change: 'changed' })] });
+assert.deepEqual(second.counts, { created: 0, updated: 1, unchanged: 1, closed: 0, dropped: 0, rejected: 0 }, 'a later look alone is no change');
+assert.equal(stored("studio_id = 'lever:globex:7'")[0].title, 'Account Executive, SMB');
+assert.equal(stored("studio_id = 'lever:globex:7'")[0].received_at <= stored("studio_id = 'lever:globex:7'")[0].updated_at, true);
+// Closed and dropped; an unknown one and one without a link change nothing; closed again changes nothing; open again opens it.
+const shut = await post({ gone: [{ id: 'lever:globex:7', how: 'closed', reason: 'The page says the job is closed.', title: 'x', company: 'Globex', url: 'https://jobs.lever.co/globex/7?utm_medium=a' },
+  { id: 'li:55', how: 'dropped', reason: 'It does not say where it is.', title: 'x', company: 'Initech', url: 'https://www.linkedin.com/jobs/view/55' },
+  { id: 'never', how: 'closed', reason: '', title: 'x', company: 'x', url: 'https://acme.ie/never' }, { id: 'nolink', how: 'closed' }] });
+assert.deepEqual(shut.counts, { created: 0, updated: 0, unchanged: 0, closed: 1, dropped: 1, rejected: 1 });
+assert.deepEqual(shut.rejected, [{ id: 'nolink', reason: 'no-link' }]);
+const closed = stored("studio_id = 'lever:globex:7'")[0];
+assert.equal(closed.status, 'closed');
+assert.equal(closed.closed_reason, 'The page says the job is closed.');
+assert.ok(closed.closed_at);
+assert.equal((await post({ gone: [{ id: 'lever:globex:7', how: 'closed', reason: 'again', url: 'https://jobs.lever.co/globex/7' }] })).counts.closed, 0);
+assert.equal(stored("studio_id = 'lever:globex:7'")[0].closed_reason, 'The page says the job is closed.');
+const back = await post({ jobs: [job({ id: 'lever:globex:7', title: 'Account Executive, SMB', company: 'Globex Teoranta', domain: 'globex.ie', url: 'https://jobs.lever.co/globex/7', apply_url: '', place: 'Cork', system: 'lever', posted: day(1) })] });
+assert.equal(back.counts.updated, 1, 'a job that is open again is a change');
+assert.deepEqual([stored("studio_id = 'lever:globex:7'")[0]].map((r) => [r.status, r.closed_at, r.closed_reason]), [['open', null, null]]);
+// The activity log: one entry for a post that changed something, with numbers only; none for a post without news.
+const logged = () => sql.prepare("SELECT actor_kind, actor_email, details FROM staff_activity WHERE action = 'Jobs received from Scrape Studio' ORDER BY occurred_at, rowid").all();
+const before = logged().length;
+assert.equal(before, 4);
+assert.equal(logged()[0].actor_email, 'agent:scrape-studio');
+assert.ok(!/acme|globex|http/i.test(logged()[0].details));
+await post({ jobs: [], gone: [], read_since: '2026-12-23T13:00:00Z', open: 3 });
+assert.equal(logged().length, before, 'a post that only says "I was here" is not logged');
+// Fifty full jobs fit in one post.
+calls = 0;
+const bulk = (from) => Array.from({ length: 50 }, (_, n) => n + from).map((i) => job({ id: 'bulk:' + i, title: 'Production Warehouse Operative ' + i, company: 'Bulk & Sons', domain: 'bulk.ie', url: 'https://bulk.ie/jobs/' + i, apply_url: '', department: 'Logistics', posted: day(20) }));
+assert.equal((await post({ jobs: bulk(0) })).counts.created, 50);
+assert.ok(calls <= 6);
+assert.equal((await post({ jobs: bulk(50) })).counts.created, 50);
+
+// 3. The list for the agents that prepare applications: pages, only what changed, open or everything.
+const page1 = await agent('/api/agent/jobs?limit=60', { auth: agentKey });
+assert.equal(page1.jobs.length, 60);
+const page2 = await agent(`/api/agent/jobs?limit=60&since=${encodeURIComponent(page1.next.since)}&after=${page1.next.after}`, { auth: agentKey });
+assert.equal(page2.jobs.length, 43);
+assert.equal(page2.next, null);
+assert.equal(new Set([...page1.jobs, ...page2.jobs].map((j) => j.id)).size, 103, 'every open job once');
+const acme = [...page1.jobs, ...page2.jobs].find((j) => j.company === 'Acme' && j.title.startsWith('Sales'));
+assert.deepEqual(Object.keys(acme).sort(), ['agency', 'applyUrl', 'byHand', 'checkedAt', 'closedReason', 'company', 'companySite', 'department', 'freshOn', 'id', 'mode', 'pay', 'place',
+  'postedOn', 'status', 'system', 'title', 'type', 'updatedAt', 'url', 'validUntil'].sort());
+const everything = await agent('/api/agent/jobs?status=all&limit=300', { auth: agentKey });
+const board = everything.jobs.find((j) => j.company === 'Initech');
+assert.equal(board.status, 'dropped');
+assert.equal(board.byHand, true, 'LinkedIn, Indeed and Glassdoor are for a person only');
+assert.equal(acme.byHand, false);
+await agent('/api/agent/jobs?since=yesterday', {}, 422);
+await agent('/api/agent/jobs?status=odd', {}, 422);
+assert.equal((await agent('/api/agent/jobs?limit=9999')).jobs.length, 103, 'the limit has a top');
+
+// 4. What the team asks for. Never with a customer's details in it.
+for (const headers of [as('eva'), as('desk')]) await call('/api/staff/scrapes', { method: 'POST', headers, data: { kind: 'project' } }, 403);
+const ask = (data, status = 201, headers = as('admin')) => call('/api/staff/scrapes', { method: 'POST', headers, data }, status);
+await ask({ kind: 'odd' }, 422);
+await ask({ kind: 'employer', value: 'not a site' }, 422);
+await ask({ kind: 'search', value: '' }, 422);
+await ask({ kind: 'search', value: 'jobs for eva@example.com' }, 422);
+await ask({ kind: 'contacts', value: 'gmail.com' }, 422);
+const all1 = (await ask({ kind: 'project' })).ask;
+assert.deepEqual([all1.kind, all1.value, all1.place, all1.state], ['project', '', '', 'waiting']);
+assert.equal((await ask({ kind: 'project' }, 200)).ask.id, all1.id, 'the same request is not made twice');
+const emp = (await ask({ kind: 'employer', value: 'https://www.Stripe.com/jobs?x=1' })).ask;
+assert.equal(emp.value, 'https://www.stripe.com/jobs?x=1');
+const search = (await ask({ kind: 'search', value: ' Data  Analyst ', place: 'Galway' })).ask;
+assert.deepEqual([search.value, search.place], ['Data Analyst', 'Galway']);
+const mail = (await ask({ kind: 'contacts', value: 'https://www.stripe.com/about' })).ask;
+assert.equal(mail.value, 'stripe.com');
+const waiting = await agent('/api/agent/scrapes');
+assert.deepEqual(waiting.asks.map((a) => [a.id, a.kind, a.value, a.place]), [[all1.id, 'project', '', ''], [emp.id, 'employer', emp.value, ''], [search.id, 'search', 'Data Analyst', 'Galway'], [mail.id, 'contacts', 'stripe.com', '']]);
+assert.deepEqual(Object.keys(waiting.asks[0]).sort(), ['askedAt', 'id', 'kind', 'place', 'value'], 'not who asked');
+assert.equal((await post({ jobs: [] })).asks.length, 4, 'every answer brings the waiting requests along');
+const tell = (id, data, status) => agent('/api/agent/scrapes/' + id, { method: 'POST', data }, status);
+assert.equal((await tell(all1.id, { state: 'taken' })).ask.state, 'taken');
+assert.equal((await tell(all1.id, { state: 'taken' })).ask.state, 'taken', 'said twice is fine');
+assert.deepEqual((await agent('/api/agent/scrapes')).asks.map((a) => a.id), [emp.id, search.id, mail.id], 'a request that was taken is not given out again');
+assert.deepEqual((({ state, message, found }) => ({ state, message, found }))((await tell(all1.id, { state: 'done', message: '60 employers read.', found: 1165 })).ask), { state: 'done', message: '60 employers read.', found: 1165 });
+await tell(all1.id, { state: 'taken' }, 409);
+await tell(emp.id, { state: 'failed', message: 'The site does not let robots in.' });
+await tell(999, { state: 'done' }, 404);
+await tell(search.id, { state: 'waiting' }, 422);
+await call('/api/staff/scrapes/' + search.id, { method: 'DELETE', headers: as('desk') }, 403);
+assert.equal((await call('/api/staff/scrapes/' + search.id, { method: 'DELETE', headers: as('admin') })).ask.state, 'cancelled');
+await call('/api/staff/scrapes/' + search.id, { method: 'DELETE' }, 409);
+assert.match((await tell(search.id, { state: 'done' }, 409)).error, /cancelled/);
+for (let i = 0; i < 19; i++) await ask({ kind: 'search', value: 'Role ' + i });
+assert.match((await ask({ kind: 'search', value: 'One too many' }, 409)).error, /20/);
+sql.exec("DELETE FROM scrape_requests WHERE value LIKE 'Role %'");
+
+// 5. The team's list.
+await call('/api/staff/jobs-found', { headers: {} }, 401);
+for (const headers of [as('eva'), as('desk')]) await call('/api/staff/jobs-found', { headers }, 403);
+calls = 0;
+const list = await call('/api/staff/jobs-found', { headers: as('admin') });
+assert.ok(calls <= 8, 'the page needs few database calls: ' + calls);
+assert.equal(list.total, 103);
+assert.equal(list.jobs.length, 50);
+assert.deepEqual(list.jobs.slice(0, 2).map((j) => j.company), ['Globex Teoranta', 'Acme'], 'the newest adverts first');
+assert.equal(list.counts.open, 103);
+assert.equal(list.counts.newToday, 103);
+assert.equal(list.counts.closedWeek, 0, 'dropped jobs were never real openings');
+assert.equal(list.studio.open, 3, 'what Scrape Studio says it has');
+assert.ok(list.studio.at);
+assert.equal(list.studio.readSince, '2026-12-23T13:00:00.000Z');
+assert.equal(list.studio.key, true);
+assert.deepEqual(list.asks.map((a) => [a.kind, a.state]), [['contacts', 'waiting'], ['search', 'cancelled'], ['employer', 'failed'], ['project', 'done']], 'the last requests, newest first');
+assert.equal((await call('/api/staff/jobs-found?offset=100')).jobs.length, 3);
+const search1 = await call('/api/staff/jobs-found?q=' + encodeURIComponent('acme sales'));
+assert.deepEqual(search1.jobs.map((j) => j.title), ['Sales Development Representative'], 'every word must be there, in any order');
+assert.equal((await call('/api/staff/jobs-found?q=' + encodeURIComponent('100% _x'))).total, 0, 'signs with a meaning in SQL are only text');
+assert.deepEqual((await call('/api/staff/jobs-found?place=cork')).jobs.map((j) => j.company), ['Globex Teoranta', 'Acme'], 'a place, and what can be done from anywhere');
+assert.deepEqual((await call('/api/staff/jobs-found?status=dropped')).jobs.map((j) => j.company), ['Initech']);
+await call('/api/staff/jobs-found?status=odd', {}, 422);
+await call('/api/staff/jobs-found?offset=-1', {}, 422);
+// For one customer: roles that fit what they look for, without the ones already on their list.
+const forEva = await call('/api/staff/jobs-found?customer=eva');
+assert.deepEqual(forEva.jobs.map((j) => j.title), ['Account Executive, SMB', 'Sales Development Representative']);
+assert.deepEqual(forEva.customer, { id: 'eva', name: 'Eva Example', roles: ['Sales Development Representative (SDR)', 'Account Executive'], place: 'Dublin' });
+await call('/api/staff/jobs-found?customer=nobody', {}, 404);
+const target = forEva.jobs[1];
+await call('/api/staff/matches', { method: 'POST', headers: as('admin'), data: { candidateId: 'eva', company: target.company, role: target.title, location: target.place, url: target.url, notes: '' } }, 201);
+const after = await call('/api/staff/jobs-found?customer=eva');
+assert.deepEqual(after.jobs.map((j) => j.title), ['Account Executive, SMB'], 'a job on their list is not offered again');
+assert.equal((await call('/api/staff/jobs-found?q=representative')).jobs[0].onLists, 1);
+assert.equal((await call('/api/staff/jobs-found?customer=liam')).jobs[0].title, 'Staff Nurse');
+sql.prepare("UPDATE candidate_profiles SET target_roles = 'PR, UX' WHERE candidate_id = 'liam'").run();
+assert.equal((await call('/api/staff/jobs-found?customer=liam')).total, 0, 'PR is not "Production": a short word must stand alone');
+sql.prepare("UPDATE candidate_profiles SET target_roles = 'operatives, warehouse operative' WHERE candidate_id = 'liam'").run();
+assert.equal((await call('/api/staff/jobs-found?customer=liam')).total, 100, 'a longer word may have an ending');
+sql.prepare("UPDATE candidate_profiles SET target_roles = '' WHERE candidate_id = 'liam'").run();
+const noRoles = await call('/api/staff/jobs-found?customer=liam');
+assert.equal(noRoles.total, 0);
+assert.deepEqual(noRoles.customer.roles, [], 'without a target role nothing can be compared: the page says so');
+// Nothing about a customer goes back to Scrape Studio, whatever happens here.
+const answer = JSON.stringify([await post({ jobs: [job({ title: 'Sales Development Representative II' })] }), await agent('/api/agent/jobs?status=all'), await agent('/api/agent/scrapes')]);
+assert.ok(!/eva|liam|example\.com|onLists|admin@/i.test(answer), 'no customer and no teammate in any answer');
+
+// 6. Hiring contacts of the employers: how many a job has, and a search over all of them.
+const person = (email, extra = {}) => ({ email, full_name: 'Nora Byrne', title: 'Talent Partner', company: 'Acme Ltd', company_domain: 'acme.ie', kind: 'talent', verification: 'printed', source: 'Site', do_not_contact: false, opted_out_at: null, ...extra });
+await agent('/api/agent/contacts', { method: 'POST', data: { contacts: [person('nora@acme.ie'), person('jobs@acme.ie', { full_name: null, title: null, kind: 'inbox' }),
+  person('sile@globex.ie', { full_name: 'S\u00edle Ryan', title: 'HR Manager', company: 'Globex', company_domain: 'globex.ie', kind: 'hr', verification: 'pattern' })] } });
+assert.equal((await call('/api/staff/jobs-found?q=nurse')).jobs[0].contacts, 2);
+for (const headers of [as('eva'), as('desk')]) await call('/api/staff/jobs-found/contacts', { headers }, 403);
+const people = await call('/api/staff/jobs-found/contacts');
+assert.equal(people.total, 3);
+assert.deepEqual((await call('/api/staff/jobs-found/contacts?q=sile')).contacts.map((c) => c.email), ['sile@globex.ie'], 'with or without the fada');
+assert.deepEqual((await call('/api/staff/jobs-found/contacts?site=acme.ie')).contacts.map((c) => c.email), ['nora@acme.ie', 'jobs@acme.ie'], 'people before inboxes');
+assert.deepEqual(Object.keys(people.contacts[0]).sort(), ['company', 'companyDomain', 'email', 'fullName', 'id', 'kind', 'kindLabel', 'source', 'title', 'updatedAt', 'verification', 'verificationLabel'].sort());
+await call('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', data: { email: 'nora@acme.ie' } });
+assert.deepEqual((await call('/api/staff/jobs-found/contacts?site=acme.ie')).contacts.map((c) => c.email), ['jobs@acme.ie'], 'somebody who does not want to be written to is gone');
+
+// 7. The owners hear when Scrape Studio stops coming; a clean-up keeps the list small.
+const keysOf = async () => (await P.problems(env, new Date().toISOString())).map((p) => p.key);
+assert.ok(!(await keysOf()).includes('scrape-studio:late'));
+const setSeen = (iso) => sql.prepare("UPDATE automation_state SET value = json_set(value, '$.at', ?), updated_at = ? WHERE key = 'scrape-studio'").run(iso, iso);
+setSeen(new Date(Date.now() - 4 * 86400000).toISOString());
+assert.ok((await keysOf()).includes('scrape-studio:late'));
+await call('/api/staff/agents/scrape-studio', { method: 'DELETE' });
+assert.ok(!(await keysOf()).includes('scrape-studio:late'), 'without a key it is switched off, not late');
+assert.equal((await call('/api/staff/jobs-found')).studio.key, false);
+const old = (back) => new Date(Date.now() - back * 86400000).toISOString();
+sql.prepare("UPDATE job_finds SET status = 'closed', closed_at = ?, updated_at = ? WHERE studio_id = 'bulk:1'").run(old(61), old(61));
+sql.prepare("UPDATE job_finds SET status = 'closed', closed_at = ?, updated_at = ? WHERE studio_id = 'bulk:2'").run(old(59), old(59));
+sql.prepare("UPDATE job_finds SET updated_at = ? WHERE studio_id = 'bulk:3'").run(old(181));
+sql.prepare("UPDATE job_finds SET updated_at = ? WHERE studio_id = 'bulk:4'").run(old(179));
+sql.prepare("UPDATE scrape_requests SET asked_at = ? WHERE state = 'failed'").run(old(91));
+const cleaned = await P.retention(env);
+assert.equal(cleaned.detail.jobsFound, 2);
+assert.equal(cleaned.detail.scrapeRequests, 1);
+assert.deepEqual(stored("studio_id IN ('bulk:1','bulk:2','bulk:3','bulk:4')").map((r) => r.studio_id), ['bulk:2', 'bulk:4']);
+assert.equal(outside, 0, 'the worker never calls anybody for this');
+
+console.log('Scrape Studio: keys, jobs, requests, the staff list, hiring contacts, alert and clean-up are right.');

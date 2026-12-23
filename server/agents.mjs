@@ -13,6 +13,9 @@
 const AGENT_KEY = /^gha_[A-Za-z0-9_-]{43}$/;
 const AGENT_NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const AGENT_RECORD_KEY = /^[0-9a-f]{32}$/;
+// What a key opens (migration 0047). 'all': an agent that works for customers. 'scraper': Scrape Studio, which brings jobs and hiring
+// contacts and never sees a customer (scrape-studio.mjs).
+const AGENT_SCOPES = ['all', 'scraper'];
 const AGENT_SHA256 = /^[0-9a-f]{64}$/;
 const AGENT_SCHEMA = 'gradharbour.applydesk.push.v2';
 const AGENT_STAGE_KIND = { find: 'match', tailor: 'cv', apply: 'application', track: 'status' };
@@ -56,7 +59,7 @@ async function agentFromRequest(request, env) {
   const header = request.headers.get('Authorization') || '';
   const key = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   if (!AGENT_KEY.test(key)) fail(401, 'Send a valid agent key.');
-  const agent = await stmt(env.DB, 'SELECT name, last_seen_at AS lastSeenAt, created_at AS createdAt FROM agent_keys WHERE key_hash = ? AND revoked_at IS NULL',
+  const agent = await stmt(env.DB, 'SELECT name, scope, last_seen_at AS lastSeenAt, created_at AS createdAt FROM agent_keys WHERE key_hash = ? AND revoked_at IS NULL',
     await serviceHex(jobEncoder.encode(key))).first();
   if (!agent) fail(401, 'Send a valid agent key.');
   // A key works for AGENT_KEY_DAYS (ops-alerts.mjs) from when it was made; the owners get an alert 14 days before it ends.
@@ -65,7 +68,7 @@ async function agentFromRequest(request, env) {
   if (!agent.lastSeenAt || Date.parse(at) - Date.parse(agent.lastSeenAt) > 60000) {
     await run(stmt(env.DB, 'UPDATE agent_keys SET last_seen_at = ? WHERE name = ?', at, agent.name));
   }
-  return { id: 'agent:' + agent.name, email: 'agent:' + agent.name, name: agent.name, isOwner: false, isAgent: true };
+  return { id: 'agent:' + agent.name, email: 'agent:' + agent.name, name: agent.name, scope: agent.scope, isOwner: false, isAgent: true };
 }
 
 // A job link without tracking parameters (stored and shown), and its comparison key, which also ignores case, www.,
@@ -890,11 +893,16 @@ async function agentRoute(request, env, url) {
   const agent = await agentFromRequest(request, env);
   const { pathname } = url;
   const method = request.method;
-  if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env);
-  if (pathname === '/api/agent/knowledge' && method === 'GET') return agentKnowledge(env);
-  // Hiring contacts from the DSM Ops Console, and the do-not-contact list back to it (applydesk-contacts.mjs).
+  // Jobs from Scrape Studio and the team's requests to it (scrape-studio.mjs).
+  const studioResponse = await scrapeStudioAgentRoute(request, env, url, agent);
+  if (studioResponse) return studioResponse;
+  // Hiring contacts, and the do-not-contact list back to their sender (applydesk-contacts.mjs).
   const contactsResponse = await hiringContactsAgentRoute(request, env, url, agent);
   if (contactsResponse) return contactsResponse;
+  // Everything below is about customers. A Scrape Studio key stops here, whatever it asks for.
+  if (agent.scope !== 'all') fail(403, 'This key is for Scrape Studio. It opens jobs, scrape requests and hiring contacts only.');
+  if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env);
+  if (pathname === '/api/agent/knowledge' && method === 'GET') return agentKnowledge(env);
   const person = pathname.match(/^\/api\/agent\/people\/([^/]+)$/);
   if (person && method === 'GET') return agentContext(request, env, decodePath(person[1]));
   const baseCv = pathname.match(/^\/api\/agent\/people\/([^/]+)\/cv$/);
@@ -920,7 +928,7 @@ async function staffAgentsRoute(request, env, url, user) {
   const method = request.method;
   if (url.pathname === '/api/staff/agents' && method === 'GET') {
     const at = now();
-    const agents = await all(stmt(db, `SELECT k.name, k.created_by AS createdBy, k.created_at AS createdAt, k.last_seen_at AS lastSeenAt,
+    const agents = await all(stmt(db, `SELECT k.name, k.scope, k.created_by AS createdBy, k.created_at AS createdAt, k.last_seen_at AS lastSeenAt,
         k.revoked_at AS revokedAt,
         (SELECT COUNT(*) FROM agent_records r WHERE r.agent = k.name AND r.created_at >= ?1)
           + (SELECT COUNT(*) FROM agent_records_extra r WHERE r.agent = k.name AND r.created_at >= ?1) AS recordsThisWeek,
@@ -932,17 +940,19 @@ async function staffAgentsRoute(request, env, url, user) {
     const data = await readJson(request, 1024);
     const name = typeof data.name === 'string' ? data.name.trim().toLowerCase() : '';
     if (!AGENT_NAME.test(name)) fail(422, 'Name the agent with 2 to 40 lowercase letters, digits or dashes, starting with a letter.');
+    const scope = data.scope ?? 'all';
+    if (!AGENT_SCOPES.includes(scope)) fail(422, 'Choose what this key opens.');
     const key = agentNewKey();
     const at = now();
     const [saved] = await batch(db, [
-      stmt(db, `INSERT INTO agent_keys (name, key_hash, created_by, created_at) VALUES (?, ?, ?, ?)
-        ON CONFLICT(name) DO UPDATE SET key_hash = excluded.key_hash, created_by = excluded.created_by, created_at = excluded.created_at,
+      stmt(db, `INSERT INTO agent_keys (name, key_hash, scope, created_by, created_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(name) DO UPDATE SET key_hash = excluded.key_hash, scope = excluded.scope, created_by = excluded.created_by, created_at = excluded.created_at,
           revoked_at = NULL, last_seen_at = NULL
-        WHERE agent_keys.revoked_at IS NOT NULL RETURNING name`, name, await serviceHex(jobEncoder.encode(key)), user.email, at),
+        WHERE agent_keys.revoked_at IS NOT NULL RETURNING name`, name, await serviceHex(jobEncoder.encode(key)), scope, user.email, at),
       auditStaff(db, user, 'Agent key created', name, at, true),
     ]);
     if (!saved.results?.length) fail(409, 'This agent already has an active key. Revoke it first.');
-    return json({ agent: { name, createdAt: at, expiresAt: agentKeyEnds(at) }, key }, 201);
+    return json({ agent: { name, scope, createdAt: at, expiresAt: agentKeyEnds(at) }, key }, 201);
   }
   const one = url.pathname.match(/^\/api\/staff\/agents\/([^/]+)$/);
   if (one && method === 'DELETE') {

@@ -103,13 +103,13 @@ async function opsProblems(env, at) {
   const add = (key, level, title, detail = '') => problems.push({ key, level, title: title.slice(0, 200), detail: detail.slice(0, 1000) });
   const day = (iso) => String(iso).slice(0, 10);
   const service = typeof env.GRADHARBOUR_SERVICE_RUN_KEY === 'string' && env.GRADHARBOUR_SERVICE_RUN_KEY;
-  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge, stepWaits, health, spend] = await Promise.all([
+  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge, stepWaits, studio, health, spend] = await Promise.all([
     all(stmt(db, `SELECT r.job, r.status, r.started_at AS startedAt, r.detail FROM ops_runs r
       WHERE r.job NOT IN ('self-check', 'automations', 'automation-steps') AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job)`)),
     stmt(db, "SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'automations' AND status = 'failed' AND started_at >= ?", opsHoursAgo(at, 24)).first(),
     all(stmt(db, 'SELECT route, SUM(total) AS n FROM ops_error_counts WHERE last_at >= ? GROUP BY route ORDER BY n DESC', opsHoursAgo(at, 24))),
     stmt(db, 'SELECT COUNT(*) AS n, MIN(requested_at) AS oldest FROM service_deletion_requests WHERE requested_at <= ?', opsHoursAgo(at, RETENTION.deletionAlertDays * 24)).first(),
-    all(stmt(db, 'SELECT name, created_at AS createdAt FROM agent_keys WHERE revoked_at IS NULL')),
+    all(stmt(db, 'SELECT name, scope, created_at AS createdAt FROM agent_keys WHERE revoked_at IS NULL')),
     stmt(db, 'SELECT COUNT(*) AS n FROM service_file_deletions WHERE requested_at < ?', opsHoursAgo(at, 24)).first(),
     stmt(db, 'SELECT COUNT(*) AS n FROM crm_jobs WHERE error IS NOT NULL AND done_at >= ?', opsHoursAgo(at, 24)).first(),
     stmt(db, 'SELECT updated_at AS at FROM automation_state WHERE key = ?', AUTOMATION_HEARTBEAT).first(),
@@ -125,6 +125,7 @@ async function opsProblems(env, at) {
     opsHoursAgo(at, OPS_MAIL_WAIT_HOURS), SERVICE_MAIL_ENDED, opsHoursAgo(at, 6 * 24), at).first(),
     stmt(db, "SELECT value FROM crm_settings WHERE key = 'bridge'").first(),
     stmt(db, 'SELECT value FROM automation_state WHERE key = ?', AUTOMATION_WAITING).first(),
+    stmt(db, 'SELECT value FROM automation_state WHERE key = ?', JF_STATE).first(),
     service ? pilotHealth({ DB: db }) : null,
     spendProblems({ DB: db }, at),
   ]);
@@ -188,6 +189,8 @@ async function opsProblems(env, at) {
         'Paste docs/crm-bridge.gs into the Apps Script project in the company Google account and save (docs/CRM.md, step 4). The new copy keeps each run short.');
     }
   }
+  const studioLate = jfProblem(studio?.value, keys, at);
+  if (studioLate) add(...studioLate);
   const errorTotal = errors.reduce((sum, row) => sum + row.n, 0);
   if (errorTotal >= OPS_ERROR_ALERT) {
     add('errors', 'amber', errorTotal + ' server errors in the last 24 hours',
