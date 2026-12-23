@@ -51,6 +51,11 @@ async function call(path, options = {}, status = 200) {
   return body;
 }
 
+// The day and the first moment of a day in Ireland, as the console counts them.
+const irishDay = (value) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date(value));
+const irishMidnight = (day) => [0, 1].map((hours) => Date.parse(day + 'T00:00:00Z') - hours * 3600000)
+  .find((time) => irishDay(time) === day && irishDay(time - 1) !== day);
+
 // Engine card: the mail queue counts are numbers even before any email is queued (SQL gives NULL for an empty SUM).
 assert.deepEqual((await call('/api/staff/application-service', { headers: owner })).email, { accepted: 0, pending: 0, retrying: 0 });
 await call('/api/account', { method: 'POST', headers: alice });
@@ -264,6 +269,19 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   application('sent-today', 'dan', { submittedOn: day(0) });
   assert.deepEqual(sent(await get('/api/staff/overview')), [counted[0] + 1, counted[1] + 1, counted[2] + 2]);
   assert.equal(await danWeek(), 1);
+
+  // "Bookings, next 7 days" is today and the six Irish days after it. A call on the eighth day was counted and never drawn (A13).
+  const irishDayAfter = (days) => new Date(Date.parse(irishDay(Date.now()) + 'T00:00:00Z') + days * dayMs).toISOString().slice(0, 10);
+  const booking = (id, time) => {
+    insert("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES (?, 'guest@example.com', 'Booked', ?)", 'enquiry-' + id, at);
+    insert("INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind) VALUES (?, ?, 'Fictional Guest', 'guest@example.com', ?, 30, ?, 'intro')",
+      id, 'enquiry-' + id, new Date(time).toISOString(), at);
+  };
+  booking('call-yesterday', irishMidnight(irishDayAfter(0)) - 60000);
+  booking('call-first', irishMidnight(irishDayAfter(0)));
+  booking('call-last', irishMidnight(irishDayAfter(7)) - 60000);
+  booking('call-eighth-day', irishMidnight(irishDayAfter(7)));
+  assert.deepEqual((await get('/api/staff/overview')).bookings.map((item) => item.id), ['call-first', 'call-last']);
 
   // A reply is a reply wherever it was recorded; one role counts once and a receipt is not a reply (A5).
   const replies = async () => (await get('/api/staff/overview')).totals.replies;

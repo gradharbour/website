@@ -165,7 +165,8 @@ async function serviceProcess(env, row, fresh) {
     return serviceSetState(db,row.id,'matched','Application permission is paused or needs reconfirmation.');
   }
   const match = await getMatch(db,row.id);
-  if (match?.decision === 'declined') return serviceSetState(db,row.id,'skipped','You declined or withdrew this vacancy.');
+  // The customer reads this reason: the team decides the roles, the customer can only stop an application.
+  if (match?.decision === 'declined') return serviceSetState(db,row.id,'skipped',match.withdrawnAt ? 'You stopped this application.' : 'Our team did not choose this role.');
   if (await getApplication(db,row.id)) return serviceSetState(db,row.id,'issue','A submission is already recorded. Check the existing application.');
   const p = JSON.parse(account.profile_json);
   const issue = serviceReason(job,p);

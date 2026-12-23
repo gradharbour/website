@@ -538,7 +538,8 @@ async function founderOverview(db) {
   // Each window starts at Irish midnight, as the Operations date filters do (in Irish summer time, 23:00 UTC the day before).
   const sinceDay = (days) => new Date(day - days * 86400000).toISOString().slice(0, 10);
   const since = (days) => dublinToUtc(sinceDay(days), 0, 0).toISOString();
-  const weekEnd = new Date(day + 8 * 86400000).toISOString();
+  // The bookings card draws today and the six days after it: the list ends at Irish midnight after the last one (QA 23 Dec 2026, A13).
+  const weekEnd = since(-7);
   // "This week" is customerWeek, from Monday 00:00 Irish time, as the Customers tab counts it (founderProgress).
   const week = customerWeek(today);
   const [applied, outcomes, replies, customers, leads, calls, pipeline, bookings, weekly] = await Promise.all([

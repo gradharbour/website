@@ -6,7 +6,7 @@
 //   - One agent per person per step at a time (agent_leases), so two agents never do the same work twice.
 //   - Every record carries a 32-hex key. A repeated key returns the first result and changes nothing.
 //   - Jobs are compared by canonical link within one person only, against their matches and the engine's work.
-//   - An application must name the SHA-256 of the exact CV the person approved for that job.
+//   - An application must name the SHA-256 of the exact CV the team approved for that job.
 //   - Each CV carries its ATS Hound score and, from migration 0022, the score's breakdown and missing keywords.
 //   - Apply Desk's fit for a match is kept for the team only. The person sees the match notes, never the fit.
 //   - Writes go through the staff functions, so the same checks apply and each one is in the activity log.

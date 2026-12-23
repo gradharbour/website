@@ -77,7 +77,7 @@ async function decideMatch(request, db, user, matchId, retired) {
     const saved = await stmt(db, `SELECT ${MATCH_COLUMNS} FROM matches WHERE id = ? AND candidate_id = ?`, matchId, user.id).first();
     if (!saved) fail(404, 'This match was not found.');
     if (saved.withdrawnAt) return json({ match: saved });
-    fail(409, 'Approval can only be withdrawn before an application has been recorded.');
+    fail(409, 'You can stop an application only while our team is preparing it.');
   }
   if (decision !== 'approved' && decision !== 'declined') fail(422, 'Our team decides on roles for you. You can only stop an application.');
   // The team decides every role (Apply Desk > Ready to decide); the customer's own approve or decline is refused. Stopping an application stays.
