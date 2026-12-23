@@ -1,13 +1,12 @@
-// Operations command centre (owner and admins): the Today view (KPIs, today's actions, who is behind, recent
-// activity, bookings), the Pipeline view (applications across customers) and engine health in the Engine view.
+// Operations command centre (owner and admins): Today (what to do first, the numbers, who is behind, the next calls), the
+// Pipeline (applications across customers) and the engine cards. Each tab asks only for what it shows, when it is opened.
 // A customer's name opens the customer window over whatever tab is open (openCustomer in staff-crm-kit.js).
-// Convenience layer: command palette (Ctrl/Cmd+K), keyboard shortcuts with a "?" sheet, saved views,
-// inline edits, bulk changes, per-row quick actions, an undo toast for every change, filters kept in the URL,
-// auto-refresh every 60 s with a pause toggle, and CSV export of the current view.
+// Convenience layer: command palette (Ctrl/Cmd+K), keyboard shortcuts with a "?" sheet, saved views, inline edits, bulk
+// changes, an undo toast for every change, filters kept in the address, a refresh every minute and a CSV export.
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel } from '/portal-shared.js';
-import { bindTips, clickable, openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
-import { draggable, dropTarget, openCustomer } from '/staff-crm-kit.js';
+import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
+import { customerDashboard, draggable, dropTarget, dublinDay, firstLoad, openCustomer, realName, shiftDay, whenStaffReady } from '/staff-crm-kit.js';
 import { showViewFor } from '/staff-views.js';
 
 const root = byId('command-centre');
@@ -15,7 +14,7 @@ const pipelineRoot = byId('pipeline-root');
 const engineRoot = byId('engine-root');
 const STATUS = { submitted: ['Submitted', 'info'], interview: ['Interview', 'warn'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'] };
 const DAY = 86400000;
-const REFRESH_MS = 60000;
+const MINUTE = 60000;
 const UNDO_MS = 6000;
 const PRESET_VIEWS = [
   { name: 'All applications', filters: {} },
@@ -24,14 +23,10 @@ const PRESET_VIEWS = [
   { name: 'Offers', filters: { status: 'offer' } },
   { name: 'Submitted, no reply yet', filters: { status: 'submitted' } },
 ];
-let data = {};
-let loadedAt = 0;
+let started = false;
 let paused = localStorage.getItem('gh-cc-paused') === '1';
-let cursor = -1;
-const selected = new Set();
+let seesDashboards = false; // may open a customer's own dashboard (the audit right)
 const filters = readFilters();
-let pipelineApi = null;
-let pipelineLayout = 'table';
 
 const el = (tag, attrs = {}, ...kids) => {
   const element = document.createElement(tag);
@@ -59,7 +54,9 @@ const head = (id, title, extra) => el('div', { class: 'd-card-head' }, el('h2', 
 const card = (id, title, extra, ...body) => el('section', { class: 'd-card', id: 'cc-' + id.replace('-title', ''), 'aria-labelledby': id, tabindex: '-1' }, head(id, title, extra), ...body);
 const empty = (strong, text) => el('div', { class: 'd-empty' }, el('strong', { text: strong }), text ? el('span', { text }) : null);
 const fmtTime = (value) => new Date(value).toLocaleString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
-const isoDay = (offset = 0) => new Date(Date.parse((data.overview?.today || new Date().toISOString().slice(0, 10)) + 'T12:00:00Z') + offset * DAY).toISOString().slice(0, 10);
+const isoDay = (offset = 0) => shiftDay(dublinDay(), offset);
+// "12 Dec", and the year only when it is another one.
+const shortDay = (day) => dateLabel(day).replace(' ' + dublinDay().slice(0, 4), '');
 const ago = (value) => {
   const minutes = Math.round((Date.now() - Date.parse(value)) / 60000);
   if (!Number.isFinite(minutes)) return '';
@@ -67,9 +64,13 @@ const ago = (value) => {
   if (minutes < 1440) return Math.round(minutes / 60) + ' h ago';
   return dateLabel(value);
 };
+const plural = (count, one, more = one + 's') => count.toLocaleString('en-IE') + ' ' + (count === 1 ? one : more);
 const typing = (target) => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName));
-const firstName = (row) => (row.name || '').split(' ')[0] || 'there';
+const nameOf = (person) => person.name || person.email || '';
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// A customer's own dashboard, as they see it, in a new tab. Only for people who may look at it.
+const dashboardLink = (person, attrs = {}) => seesDashboards ? el('a', { class: 'd-link', href: customerDashboard(person.id), target: '_blank', rel: 'noopener',
+  'aria-label': 'Dashboard of ' + nameOf(person) + ' (opens in a new tab)', text: 'Dashboard', ...attrs }) : null;
 
 // ---------- URL state ----------
 function readFilters() {
@@ -85,126 +86,250 @@ function writeFilters() {
 
 // ---------- Undo toast: every change waits a few seconds before it is saved ----------
 const toastRegion = el('div', { class: 'd-toasts', role: 'status', 'aria-live': 'polite' });
-const pending = new Set();
+const waiting = new Set(); // changes that can still be undone
+let saving = 0; // changes on their way to the server
+function showToast(...content) {
+  const toast = el('div', { class: 'd-toast' }, ...content);
+  toastRegion.append(toast);
+  // Room for four. A message about a failed save is never the one that goes.
+  while (toastRegion.children.length > 4) ([...toastRegion.children].find((item) => !item.classList.contains('is-error')) || toastRegion.children[0]).remove();
+  return toast;
+}
 function withUndo(message, { apply, revert, save }) {
   apply();
-  const entry = { done: false };
+  const said = el('span', { text: message });
   const undo = el('button', { type: 'button', class: 'd-toast-undo', text: 'Undo' });
-  const toast = el('div', { class: 'd-toast' }, el('span', { text: message }), undo);
-  const finish = async () => {
-    if (entry.done) return;
-    entry.done = true; pending.delete(entry); clearTimeout(entry.timer);
+  const toast = showToast(said, undo);
+  const entry = {};
+  entry.finish = async () => {
+    if (!waiting.delete(entry)) return;
+    clearTimeout(entry.timer);
     undo.remove();
-    try { await save(); toast.firstChild.textContent = message + ' · saved'; }
-    catch (error) { revert(error.rows); toast.classList.add('is-error'); toast.firstChild.textContent = 'Not saved: ' + error.message; }
-    setTimeout(() => toast.remove(), 3000);
+    saving += 1;
+    try {
+      await save();
+      said.textContent = message + ' · saved';
+      setTimeout(() => toast.remove(), 3000);
+    } catch (error) {
+      revert();
+      // A change that was not saved must be seen: the message stays longer, and comes back if newer ones pushed it out.
+      said.textContent = 'Not saved: ' + error.message;
+      toast.classList.add('is-error');
+      if (!toast.isConnected) toastRegion.append(toast);
+      setTimeout(() => toast.remove(), 10000);
+    }
+    saving -= 1;
   };
-  entry.flush = finish;
   undo.addEventListener('click', () => {
-    if (entry.done) return;
-    entry.done = true; pending.delete(entry); clearTimeout(entry.timer);
+    if (!waiting.delete(entry)) return;
+    clearTimeout(entry.timer);
     revert(); toast.remove(); announce('Undone: ' + message);
   });
-  entry.timer = setTimeout(finish, UNDO_MS);
-  pending.add(entry);
-  toastRegion.append(toast);
-  while (toastRegion.children.length > 4) toastRegion.firstChild.remove();
+  entry.timer = setTimeout(entry.finish, UNDO_MS);
+  waiting.add(entry);
 }
 function announce(text) {
-  const note = el('div', { class: 'd-toast' }, el('span', { text }));
-  toastRegion.append(note);
+  const note = showToast(el('span', { text }));
   setTimeout(() => note.remove(), 2500);
 }
-// Leaving the page saves anything still inside its undo window.
-addEventListener('pagehide', () => { for (const entry of [...pending]) entry.flush(); });
-
-// One PATCH at a time per application, so each save carries the latest updatedAt token.
-const queues = new Map();
-function patchApplication(row, changes) {
-  const run = async () => {
-    const result = await api('/api/staff/applications/' + encodeURIComponent(row.id), { method: 'PATCH', data: {
-      status: changes.status ?? row.savedStatus ?? row.status, ...('notes' in changes ? { notes: changes.notes } : {}),
-      ...('followUpOn' in changes ? { followUpOn: changes.followUpOn } : {}), previousUpdatedAt: row.updatedAt } });
-    const next = result.application || {};
-    row.updatedAt = next.updatedAt || row.updatedAt;
-    row.savedStatus = next.status || row.status;
-  };
-  const chain = (queues.get(row.id) || Promise.resolve()).then(run, run);
-  queues.set(row.id, chain.catch(() => {}));
-  return chain;
+// Closing the page, or leaving it on a phone, saves at once what still waits for its undo, and the browser finishes those
+// requests (QA 23 Dec 2026, B10). Closing also asks first, while anything waits, is being saved or is being typed.
+function saveAll() {
+  sendAtOnce = Infinity;
+  for (const entry of [...waiting]) entry.finish();
 }
+addEventListener('pagehide', saveAll);
+addEventListener('beforeunload', (event) => { if (waiting.size || saving || pipeline?.typing()) event.preventDefault(); });
 
-// Change one or more rows with an undo window. `changes` is { status?, notes?, followUpOn? }.
-function changeRows(rows, changes, message) {
-  if (!rows.length) return;
-  const before = rows.map((row) => ({ row, status: row.status, notes: row.notes, followUpOn: row.followUpOn }));
-  withUndo(message, {
-    apply: () => { for (const row of rows) Object.assign(row, changes); pipelineApi?.paint(); },
-    // only: the rows to put back (a save that failed for some rows); without it, every row (Undo).
-    revert: (only) => {
-      for (const item of before) if (!only || only.has(item.row)) Object.assign(item.row, { status: item.status, notes: item.notes, followUpOn: item.followUpOn });
-      pipelineApi?.paint();
-    },
+// ---------- Applications: one object each, one request at a time ----------
+// Every list holds the same object for an application, so a change shows in all of them. row.saved is what the server
+// has, row.changes what somebody changed since (it waits for its undo, or is on its way). The screen shows both together.
+const rowsById = new Map();
+const dueRows = new Set(); // rows with a change to send
+let sendAtOnce = 6;
+let sending = 0;
+const savedPart = ({ status, notes, followUpOn }) => ({ status, notes: notes || '', followUpOn: followUpOn || '' });
+const blend = (row) => Object.assign(row, row.saved, ...row.changes.map((change) => change.values));
+function adopt(fresh) {
+  const row = rowsById.get(fresh.id) || { changes: [] };
+  rowsById.set(fresh.id, row);
+  // An answer from before our own save, or while a change is on its way, must not put the old value back on screen.
+  if (row.changes.length || (row.updatedAt && fresh.updatedAt < row.updatedAt)) return row;
+  return blend(Object.assign(row, fresh, { saved: savedPart(fresh) }));
+}
+// The server refuses a save that does not know the one before it (previousUpdatedAt), so an application never has two
+// requests at once: all that is due for it goes in one.
+function sendDue() {
+  for (const row of [...dueRows]) {
+    if (sending >= sendAtOnce) return;
+    if (row.sending) continue;
+    dueRows.delete(row);
+    sendRow(row);
+  }
+}
+async function sendRow(row) {
+  const changes = row.changes.filter((change) => change.due);
+  if (!changes.length) return;
+  row.sending = true;
+  sending += 1;
+  let failure = null;
+  try {
+    const { application } = await api('/api/staff/applications/' + encodeURIComponent(row.id), { method: 'PATCH', keepalive: true,
+      data: { status: row.saved.status, ...Object.assign({}, ...changes.map((change) => change.values)), previousUpdatedAt: row.updatedAt } });
+    row.saved = savedPart(application);
+    row.updatedAt = application.updatedAt;
+  } catch (error) { failure = error; }
+  row.sending = false;
+  sending -= 1;
+  row.changes = row.changes.filter((change) => !changes.includes(change));
+  blend(row);
+  for (const change of changes) change.settle(row, failure);
+  if (row.changes.some((change) => change.due)) dueRows.add(row);
+  sendDue();
+}
+// Changes one or more applications: values is { status?, notes?, followUpOn? }. message: the toast's text, or a function of
+// how many change. Undo takes back this change only; another change of the same application stays.
+function changeRows(rows, values, message) {
+  const changed = rows.filter((row) => Object.entries(values).some(([key, value]) => row[key] !== value));
+  if (!changed.length) return announce('Nothing to change');
+  const [left, failed] = [new Set(changed), []];
+  let done;
+  const change = { values, due: false, settle(row, error) { left.delete(row); if (error) failed.push(error); if (!left.size) done(); } };
+  withUndo(typeof message === 'function' ? message(changed.length) : message, {
+    apply: () => { for (const row of changed) { row.changes.push(change); blend(row); } pipeline?.repaint(changed); },
+    revert: () => { for (const row of changed) { row.changes = row.changes.filter((item) => item !== change); blend(row); } pipeline?.repaint(changed); },
     save: async () => {
-      const failed = [];
-      for (const row of rows) { try { await patchApplication(row, changes); } catch (error) { failed.push([row, row.role + ': ' + error.message]); } }
-      if (failed.length) {
-        // The rows that saved keep the change; only the others go back.
-        const error = new Error(failed.map(([, text]) => text).join('; '));
-        error.rows = new Set(failed.map(([row]) => row));
-        // Show what changed meanwhile (say, a teammate's edit), unless another change still waits for its undo.
-        setTimeout(() => { if (!pending.size) load({ quiet: true }); }, 0);
-        throw error;
-      }
+      change.due = true;
+      for (const row of changed) dueRows.add(row);
+      queueMicrotask(sendDue); // after this turn, so changes that fall due together share one request
+      await new Promise((resolve) => { done = resolve; });
+      if (!failed.length) return;
+      // Show what changed meanwhile, say a teammate's edit.
+      setTimeout(() => show(openView(), { again: true }), 0);
+      throw changed.length === 1 ? failed[0] : new Error(failed.length + ' of ' + changed.length + ' applications. ' + failed[0].message);
     },
   });
 }
 
-// ---------- Loading ----------
-function skeleton() {
-  const tiles = (count, cls) => el('dl', { class: 'd-kpis ' + cls }, ...Array.from({ length: count }, () => el('div', { class: 'd-kpi' }, el('span', { class: 'd-skel' }), el('span', { class: 'd-skel is-big' }))));
-  const block = () => el('div', { class: 'd-card' }, el('span', { class: 'd-skel is-block' }));
-  root.setAttribute('aria-busy', 'true');
-  root.replaceChildren(el('div', { class: 's-band' }, tiles(4, 's-hero'), tiles(6, 's-ops')), el('div', { class: 'f-row is-3' }, block(), block(), block()));
-  pipelineRoot?.replaceChildren(block());
-  engineRoot?.replaceChildren(block());
-}
-
-async function load({ quiet = false } = {}) {
-  if (!quiet) skeleton();
-  const settled = await Promise.allSettled([api('/api/staff/overview'), api('/api/staff/progress'), api('/api/staff/funnel'),
-    api('/api/staff/application-service'), api('/api/staff/activity'), api('/api/staff/leads')]);
-  const [overview, progress, funnel, engine, activity, leads] = settled.map((result) => (result.status === 'fulfilled' ? result.value : null));
-  if (!overview) {
-    if (quiet) { loadedAt = Date.now(); setStamp('Refresh failed. Trying again in 60 s'); return; }
-    root.removeAttribute('aria-busy');
-    const failure = () => el('div', { class: 'd-error', role: 'alert' }, el('span', { text: settled[0].reason?.message || 'The command centre could not load.' }),
-      el('button', { class: 'button secondary', type: 'button', text: 'Try again', onclick: () => load() }));
-    root.replaceChildren(failure());
-    pipelineRoot?.replaceChildren(failure());
-    engineRoot?.replaceChildren(failure());
-    return;
+// ---------- Loading: each tab asks for what it shows ----------
+const [OVERVIEW, PROGRESS, FUNNEL, ENGINE, ACTIVITY, LEADS] = ['overview', 'progress', 'funnel', 'application-service', 'activity', 'leads'].map((name) => '/api/staff/' + name);
+// The latest applications, or every application of the customer in the filter.
+const listPath = () => OVERVIEW + (filters.customer ? '?customer=' + encodeURIComponent(filters.customer) : '');
+const answers = new Map(); // address: { value, rows, at, version, error }
+const asking = new Map();
+const known = (path) => answers.get(path)?.value || null;
+const data = {
+  get overview() { return known(OVERVIEW); }, get progress() { return known(PROGRESS); }, get funnel() { return known(FUNNEL); }, get engine() { return known(ENGINE); },
+  get activity() { return known(ACTIVITY)?.activity || []; }, get leads() { return known(LEADS)?.leads || []; },
+};
+// Asks one address. The first answer is shared with the other screens (firstLoad). When a refresh fails, the last answer stays.
+function ask(path) {
+  if (!asking.has(path)) {
+    const before = answers.get(path);
+    asking.set(path, (before ? api : firstLoad)(path).then((value) => {
+      const text = JSON.stringify(value);
+      answers.set(path, { value, text, rows: value.pipeline?.map(adopt), at: Date.now(), version: (before?.version || 0) + (text === before?.text ? 0 : 1) });
+    }, (error) => { answers.set(path, { version: 0, ...before, at: Date.now(), error }); }).finally(() => asking.delete(path)));
   }
-  for (const row of overview.pipeline) row.savedStatus = row.status;
-  data = { overview, progress, funnel, engine, activity: activity?.activity || [], leads: leads?.leads || [] };
-  loadedAt = Date.now();
-  const focusId = document.activeElement?.id;
-  const scroll = byId('cc-pipeline-scroll')?.scrollTop;
-  render();
-  if (scroll) byId('cc-pipeline-scroll').scrollTop = scroll;
-  if (focusId) byId(focusId)?.focus({ preventScroll: true });
+  return asking.get(path);
+}
+// What a tab shows, and after how many minutes it is asked again while the tab stays open (0: once is enough).
+const NEEDS = {
+  today: () => [[OVERVIEW, 1], [PROGRESS, 1], [FUNNEL, 5], [ENGINE, 5], [ACTIVITY, 1]],
+  pipeline: () => [[listPath(), 1], [PROGRESS, 0]],
+  engine: () => [[ENGINE, 1], [OVERVIEW, 5]],
+};
+const isOld = ([path, minutes]) => {
+  const answer = answers.get(path);
+  return !answer || (Date.now() - answer.at >= (answer.error ? 1 : minutes) * MINUTE && Boolean(minutes || answer.error));
+};
+const VIEWS = { today: root, pipeline: pipelineRoot, engine: engineRoot };
+const viewOf = (name) => VIEWS[name]?.closest('.s-view');
+const openView = () => Object.keys(VIEWS).find((name) => viewOf(name)?.classList.contains('is-active'));
+// Draws a tab from what is known, asks for what is missing or old, and draws it again. again: ask now, whatever the age (Refresh).
+async function show(name = openView(), { again = false } = {}) {
+  if (!name) return;
+  const wanted = NEEDS[name]().filter((need) => (again && need[1]) || isOld(need));
+  DRAW[name]();
+  if (!wanted.length) return;
+  await Promise.all(wanted.map(([path]) => ask(path)));
+  DRAW[name]();
+}
+// A refresh waits while a change is being made or saved, or something is open over the page.
+const busy = () => waiting.size || saving || pipeline?.busy() || menuIsOpen() || sheetIsOpen() || document.querySelector('dialog[open]');
+function lookAtTheClock() {
+  const name = document.hidden ? '' : openView();
+  if (!name) return;
+  setStamp();
+  if (!paused && !busy() && NEEDS[name]().some(isOld)) show(name);
+}
+// Draws a part of the page again without losing the place in it: the keyboard stays on the control it was on. A part that
+// would read the same is left alone.
+function redraw(box, ...content) {
+  const fresh = el('div', {}, ...content);
+  if (box.childElementCount && box.textContent === fresh.textContent) return;
+  const label = (node) => node.getAttribute('aria-label') || node.textContent;
+  const active = box.contains(document.activeElement) && document.activeElement !== box ? document.activeElement : null;
+  const [tag, name] = active ? [active.tagName, label(active)] : [];
+  const index = active ? [...box.querySelectorAll(tag)].indexOf(active) : -1;
+  hideTip();
+  box.replaceChildren(...fresh.children);
+  if (!active) return;
+  const same = [...box.querySelectorAll(tag)];
+  (same.find((node) => label(node) === name) || same[Math.min(index, same.length - 1)])?.focus({ preventScroll: true });
 }
 
-// Auto-refresh skips a cycle while something is being edited, a change waits for undo or a panel is open.
-let stampNode = null;
-function setStamp(text) { if (stampNode) stampNode.textContent = text; }
-setInterval(() => {
-  if (!loadedAt || !stampNode) return;
-  const seconds = Math.round((Date.now() - loadedAt) / 1000);
-  if (!stampNode.textContent.startsWith('Refresh failed') || seconds > 5) setStamp((paused ? 'Paused · ' : '') + 'Updated ' + (seconds < 60 ? seconds + ' s' : Math.round(seconds / 60) + ' min') + ' ago');
-  const busy = pending.size || typing(document.activeElement) || sheetIsOpen() || document.querySelector('dialog[open]') || document.hidden;
-  if (!paused && !busy && Date.now() - loadedAt >= REFRESH_MS) load({ quiet: true });
-}, 1000);
+// ---------- Small menus ----------
+// One floating box for every drop-down on these tabs. It belongs to the button that opened it: Escape, a press elsewhere or
+// the Tab key past its end closes it, and the keyboard goes back to that button.
+const menu = el('div', { class: 's-menu', id: 'cc-menu', role: 'group', tabindex: '-1', hidden: true });
+let menuOwner = null;
+const menuIsOpen = () => !menu.hidden;
+function placeMenu() {
+  if (menu.hidden || !menuOwner.isConnected) return;
+  const [box, gap, edge] = [menuOwner.getBoundingClientRect(), 6, 8];
+  const [above, below] = [box.top - gap - edge, innerHeight - box.bottom - gap - edge];
+  const up = menu.scrollHeight > below && above > below;
+  menu.style.setProperty('max-height', Math.max(120, up ? above : below) + 'px');
+  menu.style.setProperty('left', Math.max(edge, Math.min(box.right, innerWidth - edge) - menu.offsetWidth) + 'px');
+  menu.style.setProperty('top', (up ? Math.max(edge, box.top - gap - menu.offsetHeight) : box.bottom + gap) + 'px');
+}
+function openMenu(owner, label, ...content) {
+  if (menuOwner === owner) return closeMenu();
+  closeMenu(false);
+  hideTip();
+  menuOwner = owner;
+  menu.setAttribute('aria-label', label);
+  menu.replaceChildren(...content.flat().filter(Boolean));
+  menu.hidden = false;
+  owner.setAttribute('aria-expanded', 'true');
+  owner.setAttribute('aria-controls', menu.id);
+  placeMenu();
+  (menu.querySelector('button, a, input') || menu).focus({ preventScroll: true });
+}
+function closeMenu(back = true) {
+  if (menu.hidden) return;
+  const owner = menuOwner;
+  menuOwner = null;
+  menu.hidden = true;
+  owner.setAttribute('aria-expanded', 'false');
+  if (back && owner.isConnected) owner.focus({ preventScroll: true });
+}
+const menuItem = (text, run, attrs = {}) => el('button', { class: 's-menu-item', type: 'button', text, onclick: () => { closeMenu(); run(); }, ...attrs });
+const menuLink = (text, href, attrs = {}) => el('a', { class: 's-menu-item', href, text, onclick: () => closeMenu(), ...attrs });
+const inNewTab = { target: '_blank', rel: 'noopener noreferrer' };
+menu.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(); return; }
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  const items = [...menu.querySelectorAll('button, a, input')];
+  items[(items.indexOf(document.activeElement) + step + items.length) % items.length]?.focus();
+});
+menu.addEventListener('focusout', (event) => { if (event.relatedTarget && !menu.contains(event.relatedTarget)) closeMenu(false); });
+document.addEventListener('pointerdown', (event) => { if (menuOwner && !menu.contains(event.target) && !menuOwner.contains(event.target)) closeMenu(false); });
+addEventListener('resize', placeMenu);
+addEventListener('scroll', placeMenu, { passive: true, capture: true });
 
 // A KPI tile: hover or focus explains the number; a click or Enter jumps to the list behind it.
 function kpi(label, value, base, cls = '', opts = {}) {
@@ -223,17 +348,49 @@ function customersSheet(progress) {
   () => { closeSheet(); openCustomer({ id: row.id, email: row.email }); }, 'Open ' + (row.name || row.email)))) : empty('No customers yet') });
 }
 
-function render() {
+// ---------- Today ----------
+const refresh = () => show(openView(), { again: true });
+let stampNode = null;
+function setStamp() {
+  const answer = answers.get(OVERVIEW);
+  if (!stampNode || !answer?.value) return;
+  const minutes = Math.floor((Date.now() - answer.at) / MINUTE);
+  const text = answer.error ? 'Not refreshed. Trying again in a minute' : (paused ? 'Paused · ' : '') + (minutes < 1 ? 'Updated just now' : 'Updated ' + minutes + ' min ago');
+  if (stampNode.textContent !== text) stampNode.textContent = text;
+}
+function skeleton(box) {
+  if (box.childElementCount) return;
+  box.setAttribute('aria-busy', 'true');
+  box.replaceChildren(...[1, 2].map(() => el('div', { class: 'd-card' }, el('span', { class: 'd-skel is-block' }))));
+}
+// Nothing to show yet: a quiet placeholder while the first answer is on its way, or what went wrong and a way to try again.
+function drawWithout(box, path) {
+  const { error } = answers.get(path) || {};
+  if (!error || asking.has(path)) return skeleton(box);
+  box.removeAttribute('aria-busy');
+  box.replaceChildren(el('div', { class: 'd-error', role: 'alert' }, el('span', { text: error.message }), el('button', { class: 'button secondary', type: 'button', text: 'Try again', onclick: () => { box.replaceChildren(); refresh(); } })));
+}
+const DRAW = { today: drawToday, pipeline: drawPipeline, engine: drawEngine };
+function drawEngine() {
+  if (!engineRoot) return;
+  if (!data.engine && !data.overview) return drawWithout(engineRoot, ENGINE);
+  engineRoot.removeAttribute('aria-busy');
+  redraw(engineRoot, engineCard(data.engine), data.overview ? weeklyCard(data.overview) : null);
+}
+
+function drawToday() {
+  if (!root) return;
   const { overview, progress, funnel, engine, activity } = data;
+  if (!overview) return drawWithout(root, OVERVIEW);
   const t = overview.totals;
-  stampNode = el('span', { class: 'd-pill', text: 'Updated just now' });
+  const stamp = el('span', { class: 'd-pill', text: 'Updated just now' });
   const pause = el('button', { class: 'button secondary compact', id: 'cc-pause', type: 'button', 'aria-pressed': String(paused), 'aria-label': paused ? 'Resume auto-refresh' : 'Pause auto-refresh', 'data-tip': 'Auto-refresh every 60 s (p)', text: paused ? 'Resume' : 'Pause', onclick: () => togglePause() });
   const day = new Date(Date.parse(overview.today + 'T12:00:00Z')).toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
   const top = el('div', { class: 'd-card-head f-cc-head' },
     el('h2', { id: 'cc-title', class: 'f-tools-title' }, 'Today ', el('span', { class: 'd-sub', text: day })),
-    el('div', { class: 'd-actions' }, stampNode, pause,
+    el('div', { class: 'd-actions' }, stamp, pause,
       el('a', { class: 'button secondary compact', href: '#operations-reporting', text: 'Reports' }),
-      el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': 'Refresh (r)', onclick: () => load({ quiet: true }) })));
+      el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': 'Refresh (r)', onclick: refresh })));
 
   const issues = engine ? engine.health.issues.length : 0;
   const approvals = progress ? progress.customers.reduce((sum, row) => sum + (row.pendingReview || 0), 0) : null;
@@ -253,11 +410,11 @@ function render() {
     kpi('Engine', engine ? (issues ? issues + ' issue' + (issues === 1 ? '' : 's') : 'Healthy') : '—', null, issues ? 'is-warn' : '', engine ? { tip: (issues ? engine.health.issues.join(' · ') : 'No open issues.') + ' Last run ' + (engine.health.lastRun ? ago(engine.health.lastRun) : 'not recorded') + '. Click for the engine.', open: () => goTo('engine'), action: 'Go to the engine' } : {}));
 
   root.removeAttribute('aria-busy');
-  root.replaceChildren(top, el('div', { class: 's-band' }, hero, ops),
+  redraw(root, top, el('div', { class: 's-band' }, hero, ops),
     el('div', { class: 'f-row is-3' }, actionsCard(progress, funnel), behindCard(progress), activityCard(activity)),
     bookingsCard(overview));
-  pipelineRoot?.replaceChildren(pipelineCard(overview));
-  engineRoot?.replaceChildren(engineCard(engine), weeklyCard(overview));
+  stampNode = root.querySelector('.d-pill');
+  setStamp();
 }
 
 function togglePause() {
@@ -265,7 +422,7 @@ function togglePause() {
   localStorage.setItem('gh-cc-paused', paused ? '1' : '0');
   const control = byId('cc-pause');
   if (control) { control.setAttribute('aria-pressed', String(paused)); control.setAttribute('aria-label', paused ? 'Resume auto-refresh' : 'Pause auto-refresh'); control.textContent = paused ? 'Resume' : 'Pause'; }
-  announce(paused ? 'Auto-refresh paused' : 'Auto-refresh every 60 s');
+  announce(paused ? 'Auto-refresh paused' : 'Auto-refresh every minute');
 }
 
 function behindCard(progress) {
@@ -292,7 +449,7 @@ function actionsCard(progress, funnel) {
   const items = [];
   const approvals = progress ? progress.customers.filter((row) => row.pendingReview) : [];
   for (const row of approvals) items.push(['Approval', 'warn', row.pendingReview + ' role' + (row.pendingReview === 1 ? '' : 's') + ' waiting for ' + (row.name || row.email) + ' to approve', () => openCustomer({ id: row.id, email: row.email, tab: 'jobs' })]);
-  const due = (data.overview?.pipeline || []).filter((row) => row.followUpOn && row.followUpOn <= data.overview.today && ['submitted', 'interview'].includes(row.status));
+  const due = (answers.get(OVERVIEW)?.rows || []).filter(isDue);
   if (due.length) items.push(['Follow-up', 'info', due.length + ' application follow-up' + (due.length === 1 ? '' : 's') + ' due', () => setFilters({ due: '1' }, true)]);
   for (const text of progress?.actions || []) if (!/^Follow up/.test(text)) {
     const label = /^Finish/.test(text) ? 'Delivery' : /call|Session/i.test(text) ? 'Call' : 'Lead';
@@ -326,238 +483,409 @@ function foldList(list, limit) {
   return el('div', { class: 'd-fold-wrap' }, list, more);
 }
 
-// ---------- Saved views ----------
+// ---------- Filters and saved views ----------
 const savedViews = () => { try { return JSON.parse(localStorage.getItem('gh-cc-views') || '[]'); } catch { return []; } };
+const saveViews = (views) => localStorage.setItem('gh-cc-views', JSON.stringify(views));
+const filtered = () => Object.values(filters).some(Boolean);
 function setFilters(next, scroll = false) {
   Object.assign(filters, { status: '', customer: '', q: '', due: '' }, next);
-  selected.clear(); cursor = -1;
   writeFilters();
-  pipelineApi?.sync();
+  pipeline?.fresh();
   if (scroll) goTo('pipeline');
+  if (openView() === 'pipeline') show('pipeline');
 }
 
 // ---------- Pipeline ----------
-function pipelineCard(overview) {
-  const customers = [...new Map(overview.pipeline.map((row) => [row.candidateId, row.name || row.email])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  const status = el('select', { name: 'status', id: 'cc-status' }, el('option', { value: '', text: 'All statuses' }), Object.entries(STATUS).map(([key, [label]]) => el('option', { value: key, text: label })));
-  const customer = el('select', { name: 'customer', id: 'cc-customer' }, el('option', { value: '', text: 'All customers' }), customers.map(([id, label]) => el('option', { value: id, text: label })));
-  const search = el('input', { type: 'search', name: 'q', id: 'cc-search', maxlength: '120', 'aria-keyshortcuts': '/' });
-  const due = el('input', { type: 'checkbox', id: 'cc-due' });
-  const views = el('select', { id: 'cc-views', 'aria-label': 'Saved views' });
-  const tbody = el('tbody');
-  const board = el('div', { class: 'harbour-board', role: 'region', 'aria-label': 'Applications by status', tabindex: '0' });
-  const layouts = el('div', { class: 'crm-seg harbour-board-toggle', role: 'group', 'aria-label': 'Pipeline layout' },
-    ['table', 'board'].map((layout) => el('button', { type: 'button', text: layout === 'board' ? 'Board' : 'Table',
-      'data-layout': layout, onclick: () => { pipelineLayout = layout; paint(); } })));
-  const table = el('div', { class: 'd-table-wrap', id: 'cc-pipeline-scroll' });
-  const count = el('span', { class: 'd-sub', role: 'status' });
-  const bulkStatus = el('select', { 'aria-label': 'New status for selected applications' }, Object.entries(STATUS).map(([key, [label]]) => el('option', { value: key, text: label })));
-  const bulkInfo = el('strong');
-  const chosen = () => overview.pipeline.filter((row) => selected.has(row.id));
-  const bulk = el('div', { class: 'd-bulk', hidden: true }, bulkInfo, bulkStatus,
-    el('button', { class: 'button primary compact', type: 'button', text: 'Change status', onclick: () => changeRows(chosen(), { status: bulkStatus.value }, 'Status set to ' + STATUS[bulkStatus.value][0] + ' on ' + selected.size) }),
-    el('button', { class: 'button secondary compact', type: 'button', text: 'Mark followed up', onclick: () => changeRows(chosen(), { followUpOn: isoDay(7) }, 'Followed up on ' + selected.size + ', next check ' + dateLabel(isoDay(7))) }),
-    el('button', { class: 'button secondary compact', type: 'button', text: 'Snooze to tomorrow', onclick: () => changeRows(chosen(), { followUpOn: isoDay(1) }, 'Snoozed ' + selected.size + ' to tomorrow') }),
-    el('button', { class: 'button secondary compact', type: 'button', text: 'Clear selection', onclick: () => { selected.clear(); paint(); } }));
-  const all = el('input', { type: 'checkbox', 'aria-label': 'Select all shown applications' });
+let pipeline = null;
+const isDue = (row) => Boolean(row.followUpOn) && row.followUpOn <= dublinDay() && ['submitted', 'interview'].includes(row.status);
+const firstRows = () => (matchMedia('(max-width: 760px)').matches ? 10 : 50); // before "Show all"
+const cvPath = (row) => '/api/staff/candidates/' + encodeURIComponent(row.candidateId) + '/cv/' + encodeURIComponent(row.cvVersionId);
+const customerOf = (row) => ({ id: row.candidateId, name: row.name, email: row.email });
+const openRow = (row) => openCustomer({ id: row.candidateId, email: row.email, tab: 'jobs', job: row.id }); // their jobs applied for, at this one
 
-  // The customer window, on the jobs applied for, at this application.
-  const openRow = (row) => openCustomer({ id: row.candidateId, email: row.email, tab: 'jobs', job: row.id });
-  const shown = () => overview.pipeline.filter((row) => (!filters.status || row.status === filters.status) && (!filters.customer || row.candidateId === filters.customer)
-    && (!filters.due || (row.followUpOn && row.followUpOn <= overview.today && ['submitted', 'interview'].includes(row.status)))
-    && (!filters.q || [row.company, row.role, row.email, row.name, row.notes, row.cvFilename].join(' ').toLowerCase().includes(filters.q.toLowerCase())));
+// The email and WhatsApp text about one application, ready to edit. Without a saved name it greets nobody by their address.
+function hello(row) {
+  const first = realName(row.name).split(/\s+/)[0];
+  return 'Hi' + (first ? ' ' + first : '') + ', a quick update from the GradHarbour team about your ' + row.role + ' application at ' + row.company + '.';
+}
+const mailTo = (row) => 'mailto:' + row.email + '?subject=' + encodeURIComponent(row.role + ' at ' + row.company) + '&body=' + encodeURIComponent(hello(row));
 
-  function fillViews() {
-    const saved = savedViews();
-    views.replaceChildren(...[el('option', { value: '', text: 'Views…' }),
-      el('optgroup', { label: 'Built in' }, PRESET_VIEWS.map((view, index) => el('option', { value: 'p' + index, text: view.name }))),
-      saved.length ? el('optgroup', { label: 'Saved' }, saved.map((view, index) => el('option', { value: 's' + index, text: view.name }))) : null,
-      el('option', { value: 'save', text: 'Save current filters as a view…' }),
-      saved.length ? el('option', { value: 'delete', text: 'Delete a saved view…' }) : null].filter((kid) => kid != null));
-  }
-  views.addEventListener('change', () => {
-    const value = views.value; views.value = '';
-    // Built-in views are p0, p1…; saved ones s0, s1…. "save" also starts with an s, so only a letter and a number is a view.
-    const chosen = /^p\d+$/.test(value) ? PRESET_VIEWS[Number(value.slice(1))] : /^s\d+$/.test(value) ? savedViews()[Number(value.slice(1))] : null;
-    if (chosen) setFilters(chosen.filters);
-    else if (value === 'save') {
-      const name = prompt('Name this view')?.trim().slice(0, 40);
-      if (!name) return;
-      localStorage.setItem('gh-cc-views', JSON.stringify([...savedViews().filter((view) => view.name !== name), { name, filters: { ...filters } }]));
-      fillViews(); announce('Saved view “' + name + '”');
-    } else if (value === 'delete') {
-      const name = prompt('Type the name of the saved view to delete', savedViews()[0]?.name || '')?.trim();
-      if (!name) return;
-      if (!savedViews().some((view) => view.name === name)) return announce('No saved view is called “' + name + '”');
-      localStorage.setItem('gh-cc-views', JSON.stringify(savedViews().filter((view) => view.name !== name)));
-      fillViews(); announce('Deleted view “' + name + '”');
-    }
+// How many are listed, and out of how many: with many customers the list holds the latest ones, not all (QA 23 Dec 2026, A3).
+function countText(shown, listed, total) {
+  const number = (value) => value.toLocaleString('en-IE');
+  if (filters.due && !filters.status && !filters.q) return plural(shown, 'follow-up') + ' due';
+  if (listed >= total) return shown === listed ? plural(total, 'application') : number(shown) + ' of ' + plural(total, 'application');
+  return shown === listed ? 'The latest ' + number(listed) + ' of ' + plural(total, 'application')
+    : number(shown) + ' of the latest ' + number(listed) + ' applications (' + number(total) + ' in all)';
+}
+
+function pipelineCard() {
+  let layout = 'table';
+  let limit = 0; // rows on screen; 0 means the first ones only
+  let cursor = ''; // the application the keys work on
+  let cursorAt = 0;
+  let note = null; // the note being typed: { id, input }
+  let names = '';
+  let painting = false;
+  const selected = new Set();
+  const lanesOpen = new Set();
+  const refreshers = new Map(); // application id: puts its current values in its row
+  const option = (value, text) => el('option', { value, text });
+  const statusOptions = () => Object.entries(STATUS).map(([key, [label]]) => option(key, label));
+  const setStatus = (rows, key) => changeRows(rows, { status: key }, (count) => (rows.length === 1 ? rows[0].role + ' → ' + STATUS[key][0] : STATUS[key][0] + ' set on ' + plural(count, 'application')));
+  const followedUp = (rows) => changeRows(rows, { followUpOn: isoDay(7) }, (count) => 'Followed up: ' + (rows.length === 1 ? rows[0].role : plural(count, 'application')) + ', next check ' + shortDay(isoDay(7)));
+  const snooze = (rows) => changeRows(rows, { followUpOn: isoDay(1) }, (count) => 'Snoozed to tomorrow: ' + (rows.length === 1 ? rows[0].role : plural(count, 'application')));
+
+  // ----- The controls over the list -----
+  const count = el('p', { class: 'd-sub', id: 'cc-count', role: 'status' });
+  const layouts = el('div', { class: 'crm-seg', role: 'group', 'aria-label': 'Pipeline layout' }, ['table', 'board'].map((name) =>
+    el('button', { type: 'button', text: name === 'board' ? 'Board' : 'Table', 'data-layout': name, onclick: () => { layout = name; paint(); } })));
+  const search = el('input', { type: 'search', id: 'cc-search', maxlength: '120', autocomplete: 'off', 'aria-keyshortcuts': '/' });
+  const status = el('select', { id: 'cc-status' }, option('', 'All statuses'), statusOptions());
+  const customer = el('select', { id: 'cc-customer' });
+  const dueOnly = el('button', { class: 's-filter', type: 'button', hidden: true, 'aria-label': 'Follow-ups due: remove this filter', text: 'Follow-ups due', onclick: () => { setFilters({ ...filters, due: '' }); more.focus(); } });
+  const more = el('button', { class: 'button secondary compact s-caret', id: 'cc-more', type: 'button', 'aria-expanded': 'false', text: 'More', onclick: () => openMore() });
+  const onFilter = () => setFilters({ ...filters, status: status.value, customer: customer.value, q: search.value.trim() });
+  for (const control of [status, customer]) control.addEventListener('change', onFilter);
+  search.addEventListener('input', onFilter);
+  search.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' && event.key !== 'Enter') return;
+    event.preventDefault();
+    if (layout === 'board') return search.blur();
+    if (!current()) return move(0);
+    focusOn(cursor);
   });
-
-  function rowActions(row) {
-    const message = 'Hi ' + firstName(row) + ', a quick update from the GradHarbour team about your ' + row.role + ' application at ' + row.company + '.';
-    const digits = (row.phone || '').replace(/[^\d]/g, '');
-    return el('div', { class: 'd-rowacts' },
-      row.cvVersionId ? el('a', { class: 'd-iconbtn', href: '/api/staff/candidates/' + encodeURIComponent(row.candidateId) + '/cv/' + encodeURIComponent(row.cvVersionId), target: '_blank', rel: 'noopener', text: 'CV', 'data-tip': 'Open the tailored CV (the download is logged)' }) : null,
-      digits ? el('a', { class: 'd-iconbtn', href: 'https://wa.me/' + digits + '?text=' + encodeURIComponent(message), target: '_blank', rel: 'noopener', text: 'WhatsApp', 'data-tip': 'WhatsApp ' + (row.name || row.email) + ' with a prefilled message' }) : null,
-      el('a', { class: 'd-iconbtn', 'data-mail': '', href: 'mailto:' + row.email + '?subject=' + encodeURIComponent(row.role + ' at ' + row.company) + '&body=' + encodeURIComponent(message), text: 'Email', 'data-tip': 'Email ' + row.email + ' (e)' }),
-      el('button', { class: 'd-iconbtn', type: 'button', text: 'Followed up', 'data-tip': 'Mark followed up, next check in 7 days (f)', onclick: () => changeRows([row], { followUpOn: isoDay(7) }, 'Followed up: ' + row.role) }),
-      el('button', { class: 'd-iconbtn', type: 'button', text: 'Snooze', 'data-tip': 'Snooze the follow-up to tomorrow (z)', onclick: () => changeRows([row], { followUpOn: isoDay(1) }, 'Snoozed to tomorrow: ' + row.role) }));
+  function fillCustomers() {
+    const people = new Map((data.progress?.customers || []).filter((row) => row.appliedTotal).map((row) => [row.id, nameOf(row)]));
+    for (const row of [...(answers.get(OVERVIEW)?.rows || []), ...list().rows]) if (!people.has(row.candidateId)) people.set(row.candidateId, nameOf(row));
+    if (filters.customer && !people.has(filters.customer)) people.set(filters.customer, 'This customer');
+    const sorted = [...people].sort((a, b) => a[1].localeCompare(b[1]));
+    if (names === JSON.stringify(sorted)) return;
+    names = JSON.stringify(sorted);
+    customer.replaceChildren(option('', 'All customers'), ...sorted.map(([id, label]) => option(id, label)));
   }
-
-  // The CV sent with the application: its file name, its score and whether a cover letter went. The tip lists the
-  // keywords the CV is missing; the cell takes keyboard focus, so the tip also shows (and is read out) from the keyboard.
-  function cvCell(row) {
-    if (!row.cvVersionId) return el('td', { class: 'd-cv', 'data-tip': 'No tailored CV recorded for this application', text: '—' });
-    const tip = [ATS_KIND[row.atsKind]?.[1], row.atsMissing?.length ? 'Missing: ' + row.atsMissing.join(', ') : '', 'Cover letter: ' + coverText(row.coverLetter).toLowerCase()];
-    return el('td', { class: 'd-cv', tabindex: '0', 'data-tip': tip.filter(Boolean).join(' · ') }, el('span', { class: 'd-cv-name', text: row.cvFilename || 'Tailored CV' }),
-      el('span', { class: 'd-sub' }, scoreChip(row.atsScore, row.atsKind), row.coverLetter === 1 ? el('span', { text: '+ cover letter' }) : null));
-  }
-
-  function notesCell(row) {
-    const cell = el('td', { class: 'd-notes' });
-    const show = () => cell.replaceChildren(el('button', { class: 'd-inline' + (row.notes ? '' : ' is-empty'), type: 'button', 'data-tip': 'Edit note (n)', 'data-notes': row.id, text: row.notes || 'Add note' }));
-    show();
-    cell.addEventListener('click', (event) => { if (event.target.closest('[data-notes]')) editNotes(row, cell, show); });
-    return cell;
-  }
-  function editNotes(row, cell, show) {
-    const input = el('input', { type: 'text', maxlength: '1000', value: row.notes || '', 'aria-label': 'Note for ' + row.role + ' at ' + row.company, 'aria-describedby': 'cc-note-hint' });
-    cell.replaceChildren(input, el('span', { class: 'd-sub', id: 'cc-note-hint', text: 'Enter saves · Esc cancels' }));
-    input.focus(); input.select();
-    let closed = false;
-    const close = (save) => {
-      if (closed) return; closed = true;
-      const value = input.value.trim();
-      show();
-      if (save && value !== (row.notes || '')) changeRows([row], { notes: value }, 'Note saved: ' + row.role);
-      else cell.querySelector('button')?.focus();
-    };
-    input.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); close(true); } if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(false); } });
-    input.addEventListener('blur', () => close(true));
-  }
-
-  function boardJob(row) {
-    const stage = el('select', { 'aria-label': 'Status for ' + row.role + ' at ' + row.company },
-      Object.entries(STATUS).map(([key, [label]]) => el('option', { value: key, text: label })));
-    stage.value = row.status;
-    stage.addEventListener('change', () => {
-      const next = stage.value;
-      stage.value = row.status;
-      changeRows([row], { status: next }, row.role + ' → ' + STATUS[next][0]);
+  // What is needed now and then: the follow-ups due, saved views, and the list as a file.
+  function openMore() {
+    const saved = savedViews();
+    const name = el('input', { type: 'text', id: 'cc-view-name', maxlength: '40', required: true, autocomplete: 'off' });
+    const keep = el('form', { class: 's-menu-form' }, el('label', { for: 'cc-view-name', text: 'Save these filters as' }), name, el('button', { class: 'button secondary compact', type: 'submit', text: 'Save view' }));
+    keep.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const title = name.value.trim();
+      if (!title) return;
+      saveViews([...savedViews().filter((view) => view.name !== title), { name: title, filters: { ...filters } }]);
+      closeMenu();
+      announce('Saved view “' + title + '”');
     });
-    const details = el('details', {}, el('summary', { text: row.role }),
-      row.notes ? el('p', { text: row.notes }) : null,
-      el('label', {}, 'Update recorded status ', stage), rowActions(row));
-    const card = el('li', { class: 'harbour-job' }, details,
-      el('p', { text: row.company + ' · ' + (row.name || row.email) }),
-      row.followUpOn ? el('p', { text: 'Follow-up ' + dateLabel(row.followUpOn) }) : null,
-      scoreChip(row.atsScore, row.atsKind));
-    draggable(card, 'application:' + row.id);
-    return card;
+    openMenu(more, 'More filters and actions',
+      menuItem(filters.due ? 'Show all, not only follow-ups due' : 'Follow-ups due', () => setFilters({ ...filters, due: filters.due ? '' : '1' })),
+      filtered() ? menuItem('Clear every filter', () => setFilters({})) : null,
+      menuItem('Export this list as CSV', exportCsv),
+      saved.length ? el('p', { class: 's-menu-head', text: 'Saved views' }) : null,
+      saved.map((view) => el('div', { class: 's-menu-row' }, menuItem(view.name, () => setFilters(view.filters)),
+        el('button', { class: 'd-linkish', type: 'button', text: 'Delete', 'aria-label': 'Delete the view “' + view.name + '”', onclick: () => {
+          closeMenu();
+          withUndo('Deleted view “' + view.name + '”', { apply: () => saveViews(savedViews().filter((item) => item.name !== view.name)), revert: () => saveViews(saved), save: async () => {} });
+        } }))),
+      filtered() ? keep : el('p', { class: 's-menu-note', text: 'Choose a filter first to save it as a view.' }));
   }
 
+  // ----- The list -----
+  // One customer's full list takes a moment: until it is here, theirs from the latest ones (total: null).
+  function list() {
+    const [own, latest] = [answers.get(listPath()), answers.get(OVERVIEW)];
+    if (own?.value) return { rows: own.rows, total: own.value.pipelineTotal, error: own.error };
+    return { rows: (latest?.rows || []).filter((row) => row.candidateId === filters.customer), total: null, error: own?.error };
+  }
+  const shown = () => list().rows.filter((row) => (!filters.status || row.status === filters.status) && (!filters.due || isDue(row))
+    && (!filters.q || [row.company, row.role, row.email, row.name, row.notes, row.cvFilename].join(' ').toLowerCase().includes(filters.q.toLowerCase())));
+  const chosen = () => shown().filter((row) => selected.has(row.id));
+  const current = () => (layout === 'table' && cursor ? shown().find((row) => row.id === cursor) : null) || null;
+
+  const tbody = el('tbody');
+  const all = el('input', { type: 'checkbox', 'aria-label': 'Select all shown applications' });
+  all.addEventListener('change', () => { for (const id of refreshers.keys()) all.checked ? selected.add(id) : selected.delete(id); paintSelection(); });
+  const table = el('div', { class: 'd-table-wrap', id: 'cc-pipeline-scroll' }, el('table', { class: 'd-table s-apps' },
+    el('caption', { class: 'signup-trap', text: 'Applications, newest change first. Use j and k to move, x to select, s for the status, n for the note.' }),
+    el('thead', {}, el('tr', {}, el('th', { scope: 'col', class: 's-c-box' }, el('label', { class: 's-box' }, all)),
+      ...[['who', 'Customer'], ['role', 'Role'], ['status', 'Status'], ['cv', 'CV'], ['follow', 'Follow-up'], ['note', 'Note to the customer']].map(([key, text]) => el('th', { scope: 'col', class: 's-c-' + key, text })),
+      el('th', { scope: 'col', class: 's-c-more' }, el('span', { class: 'c-sr', text: 'More' })))),
+    tbody));
+  const board = el('div', { class: 'harbour-board s-board', role: 'region', 'aria-label': 'Applications by status', tabindex: '0' });
+  const notice = el('div', { class: 's-notice', hidden: true });
+  const showAll = el('button', { class: 'button secondary compact d-fold-more', type: 'button', hidden: true, onclick: () => { limit = limit === Infinity ? 0 : Infinity; paint(); } });
+  const older = el('p', { class: 'd-sub', hidden: true, text: 'Older applications are not in this list. Choose a customer to see all of theirs.' });
+
+  // ----- Selected applications -----
+  // One bar at the foot of the list, so the rows stay where they are when the first box is ticked. One menu says what can be
+  // done with them.
+  const bulkInfo = el('strong', { role: 'status' });
+  const bulkAll = el('button', { class: 'd-linkish', type: 'button', text: 'Select all', onclick: () => { for (const id of refreshers.keys()) selected.add(id); paintSelection(); } });
+  const bulk = el('div', { class: 'd-bulk', role: 'group', 'aria-label': 'Selected applications', hidden: true }, bulkInfo,
+    el('button', { class: 'button primary compact s-caret', type: 'button', 'aria-expanded': 'false', text: 'Change', onclick: (event) => openMenu(event.currentTarget, 'Change the selected applications',
+      Object.entries(STATUS).map(([key, [label]]) => menuItem('Set to ' + label, () => setStatus(chosen(), key))),
+      menuItem('Followed up, next check in 7 days', () => followedUp(chosen())), menuItem('Snooze to tomorrow', () => snooze(chosen()))) }),
+    bulkAll, el('button', { class: 'd-linkish', type: 'button', text: 'Clear', onclick: () => { selected.clear(); paintSelection(); (itemOf(cursor) || area.querySelector('[data-id]'))?.focus({ preventScroll: true }); } }));
+  function paintSelection() {
+    const ids = [...refreshers.keys()];
+    for (const tr of tbody.querySelectorAll('tr[data-id]')) {
+      const on = selected.has(tr.dataset.id);
+      tr.classList.toggle('is-selected', on);
+      tr.querySelector('[data-part="box"]').checked = on;
+    }
+    all.checked = ids.length > 0 && ids.every((id) => selected.has(id));
+    const number = chosen().length;
+    bulkInfo.textContent = number + ' selected';
+    bulkAll.hidden = all.checked;
+    bulk.hidden = layout === 'board' || !number;
+  }
+
+  // ----- One application -----
+  // Everything about one application that is not needed at a glance.
+  function openRowMenu(owner, row) {
+    const digits = (row.phone || '').replace(/[^\d]/g, '');
+    openMenu(owner, row.role + ' at ' + row.company,
+      el('p', { class: 's-menu-head', text: row.role + ' · ' + nameOf(row) }),
+      menuItem('Jobs applied', () => openRow(row)),
+      seesDashboards ? menuLink('Dashboard', customerDashboard(row.candidateId), inNewTab) : null,
+      menuItem('Followed up, next check in 7 days', () => followedUp([row])),
+      menuItem('Snooze to tomorrow', () => snooze([row])),
+      layout === 'table' ? menuItem(row.notes ? 'Edit the note to the customer' : 'Add a note to the customer', () => editNote(row)) : null,
+      layout === 'board' ? Object.entries(STATUS).filter(([key]) => key !== row.status).map(([key, [label]]) => menuItem('Set to ' + label, () => setStatus([row], key))) : null,
+      menuLink('Email', mailTo(row)),
+      digits ? menuLink('WhatsApp', 'https://wa.me/' + digits + '?text=' + encodeURIComponent(hello(row)), inNewTab) : null,
+      row.cvVersionId ? menuLink('Open the CV' + (Number.isFinite(row.atsScore) ? ' · ' + scoreText(row.atsScore, row.atsKind) : ''), cvPath(row), inNewTab) : null,
+      row.url ? menuLink('Job advert', row.url, inNewTab) : null);
+  }
+  const moreButton = (row) => el('button', { class: 's-dots', type: 'button', 'data-part': 'more', 'aria-expanded': 'false', 'aria-label': 'More for ' + row.role + ' at ' + row.company, onclick: (event) => openRowMenu(event.currentTarget, row) },
+    el('span', { 'aria-hidden': 'true', text: '•••' }));
+
+  // The CV sent with the application: its score opens the file. The tip has the file's name, what the score means, the
+  // keywords it misses and whether a cover letter went with it; it also shows on keyboard focus.
+  function cvLink(row) {
+    if (!row.cvVersionId) return el('span', { class: 'd-sub', tabindex: '0', 'data-tip': 'No tailored CV is recorded for this application', text: 'No CV' });
+    const scored = Number.isFinite(row.atsScore);
+    const text = scored ? scoreText(row.atsScore, row.atsKind) : 'CV';
+    const tip = [row.cvFilename, scored ? ATS_KIND[row.atsKind]?.[1] : '', row.atsMissing?.length ? 'Missing: ' + row.atsMissing.join(', ') : '', 'Cover letter: ' + coverText(row.coverLetter).toLowerCase(), 'Opening it is logged'];
+    return el('a', { class: 'd-chip', 'data-tone': scored ? atsTone(row.atsScore, row.atsKind) : 'muted', 'data-part': 'cv', href: cvPath(row), ...inNewTab, 'aria-label': text + ': open the CV', 'data-tip': tip.filter(Boolean).join(' · '), text });
+  }
+
+  function rowOf(row) {
+    const job = row.role + ' at ' + row.company;
+    const box = el('input', { type: 'checkbox', 'data-part': 'box', 'aria-label': 'Select ' + job, onchange: () => { box.checked ? selected.add(row.id) : selected.delete(row.id); paintSelection(); } });
+    const stage = el('select', { class: 's-status', 'data-status': row.id, 'data-part': 'status', 'aria-label': 'Status of ' + job }, statusOptions());
+    stage.addEventListener('change', () => setStatus([row], stage.value));
+    const [follow, noteCell] = [el('td', { class: 's-c-follow' }), el('td', { class: 's-c-note d-notes' })];
+    const tr = el('tr', { tabindex: '-1', 'data-id': row.id },
+      el('td', { class: 's-c-box' }, el('label', { class: 's-box' }, box)),
+      el('td', { class: 's-c-who' }, el('button', { class: 'd-linkish', type: 'button', 'data-part': 'who', 'data-tip': row.email, text: nameOf(row), onclick: () => openRow(row) }), dashboardLink(customerOf(row), { 'data-part': 'dashboard' })),
+      el('td', { class: 's-c-role' }, el('strong', { text: row.role }), el('span', { class: 'd-sub' }, row.company, row.submittedOn ? [' · ', el('span', { class: 's-nowrap', text: 'sent ' + shortDay(row.submittedOn) })] : null)),
+      el('td', { class: 's-c-status' }, stage),
+      el('td', { class: 's-c-cv' }, cvLink(row)),
+      follow, noteCell,
+      el('td', { class: 's-c-more' }, moreButton(row)));
+    tr.addEventListener('click', (event) => { if (!event.target.closest('button,a,input,select,label')) setCursor(row.id); });
+    refreshers.set(row.id, () => {
+      stage.value = row.status;
+      stage.dataset.tone = STATUS[row.status]?.[1] || 'muted';
+      const due = isDue(row);
+      follow.replaceChildren(el('span', { class: 'd-due' }, el('span', { class: 's-lbl', text: 'Follow-up ' }), row.followUpOn ? shortDay(row.followUpOn) : '–', due ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Due' }) : null));
+      follow.classList.toggle('is-empty', !row.followUpOn);
+      follow.classList.toggle('is-due', due);
+      if (due) follow.append(el('span', { class: 's-twin' },
+        el('button', { class: 'd-linkish', type: 'button', 'data-part': 'followed', text: 'Followed up', 'data-tip': 'Next check in 7 days (f)', onclick: () => followedUp([row]) }),
+        el('button', { class: 'd-linkish', type: 'button', 'data-part': 'snooze', text: 'Snooze', 'data-tip': 'Ask again tomorrow (z)', onclick: () => snooze([row]) })));
+      noteCell.classList.toggle('is-empty', !row.notes && note?.id !== row.id);
+      if (note?.id === row.id) {
+        if (!noteCell.contains(note.input)) noteCell.replaceChildren(note.input, el('span', { class: 'd-sub', id: 'cc-note-hint', text: 'The customer sees this. Enter saves, Esc cancels.' }));
+      } else noteCell.replaceChildren(el('button', { class: 'd-inline' + (row.notes ? '' : ' is-empty'), type: 'button', 'data-notes': row.id, 'data-part': 'note', 'data-tip': 'Note to the customer: they see it under this job (n)', text: row.notes || 'Add note', onclick: () => editNote(row) }));
+    });
+    refreshers.get(row.id)();
+    return tr;
+  }
+
+  // The customer reads this note under the job, so the box says so, and half a sentence is never saved because another
+  // window came to the front.
+  function editNote(row) {
+    note?.close(true);
+    const input = el('input', { type: 'text', maxlength: '1000', value: row.notes || '', 'data-part': 'note', 'aria-label': 'Note to the customer for ' + row.role + ' at ' + row.company, 'aria-describedby': 'cc-note-hint' });
+    const close = (save) => {
+      if (note?.input !== input) return;
+      note = null;
+      const value = input.value.trim();
+      if (save && value !== row.notes) changeRows([row], { notes: value }, 'Note on ' + row.role);
+      else repaint([row]);
+    };
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      close(event.key === 'Enter');
+      focusOn(row.id, 'note');
+    });
+    input.addEventListener('blur', () => { if (!painting && document.activeElement !== input) close(true); });
+    note = { id: row.id, input, was: row.notes || '', close };
+    refreshers.get(row.id)?.();
+    input.focus();
+    input.select();
+  }
+
+  // ----- Board -----
+  function boardJob(row) {
+    const item = el('li', { class: 'harbour-job s-job', tabindex: '-1', 'data-id': row.id },
+      el('button', { class: 'd-linkish', type: 'button', 'data-part': 'who', 'aria-label': row.role + ': open ' + nameOf(row), text: row.role, onclick: () => openRow(row) }), moreButton(row),
+      el('p', { text: row.company + ' · ' + nameOf(row) }),
+      row.followUpOn || Number.isFinite(row.atsScore) ? el('p', { class: 's-job-foot' }, isDue(row) ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Follow-up due' }) : row.followUpOn ? el('span', { text: 'Follow-up ' + shortDay(row.followUpOn) }) : null, scoreChip(row.atsScore, row.atsKind)) : null);
+    draggable(item, 'application:' + row.id);
+    return item;
+  }
   function paintBoard(rows) {
-    const lanes = Object.entries(STATUS).filter(([key]) => !filters.status || key === filters.status);
-    board.replaceChildren(...lanes.map(([key, [label, tone]]) => {
+    const few = matchMedia('(max-width: 760px)').matches ? 4 : 6;
+    board.replaceChildren(...Object.entries(STATUS).filter(([key]) => !filters.status || key === filters.status).map(([key, [label, tone]]) => {
       const jobs = rows.filter((row) => row.status === key);
+      const open = lanesOpen.has(key) || jobs.length <= few + 1;
       const lane = el('section', { class: 'harbour-lane', 'aria-labelledby': 'cc-lane-' + key },
         el('h3', { id: 'cc-lane-' + key }, label, el('span', { class: 'd-chip', 'data-tone': tone, text: String(jobs.length) })),
-        jobs.length ? el('ul', {}, jobs.map(boardJob)) : el('p', { class: 'd-sub', text: 'No applications' }));
-      // A drop only updates an existing application record. Recording a submission requires the explicit status control.
+        jobs.length ? el('ul', {}, (open ? jobs : jobs.slice(0, few)).map(boardJob)) : el('p', { class: 'd-sub', text: 'No applications' }),
+        jobs.length > few + 1 ? el('button', { class: 'button secondary compact d-fold-more', type: 'button', 'data-lane': key, text: open ? 'Show fewer' : 'Show all ' + jobs.length, onclick: () => {
+          open ? lanesOpen.delete(key) : lanesOpen.add(key);
+          paint();
+          board.querySelector('[data-lane="' + key + '"]')?.focus({ preventScroll: true });
+        } }) : null);
+      // A drop only updates an application that is already recorded as sent. Going back to Submitted needs the menu.
       if (key !== 'submitted') dropTarget(lane, 'application', (id) => {
-        const row = rows.find((item) => String(item.id) === id);
-        if (row && row.status !== key) changeRows([row], { status: key }, row.role + ' → ' + label);
+        const row = rows.find((item) => item.id === id);
+        if (row && row.status !== key) setStatus([row], key);
       });
       return lane;
     }));
   }
 
+  // ----- Drawing -----
+  const area = el('div', { class: 's-list' }, bulk, notice, table, board, showAll, older);
+  const itemOf = (id) => [...area.querySelectorAll('[data-id]')].find((item) => item.dataset.id === id);
+  function focusOn(id, part) {
+    const item = itemOf(id);
+    ((part && item?.querySelector('[data-part="' + part + '"]')) || item)?.focus({ preventScroll: true });
+  }
   function paint() {
+    const { rows: listed, total, error } = list();
     const rows = shown();
-    count.textContent = rows.length + ' of ' + overview.pipeline.length + ' applications' + (filters.due ? ' · follow-ups due' : '');
-    const showBoard = pipelineLayout === 'board';
-    for (const button of layouts.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.layout === pipelineLayout));
-    board.hidden = !showBoard;
-    table.hidden = showBoard;
-    bulk.hidden = showBoard || !selected.size;
-    if (showBoard) { paintBoard(rows); return; }
-    bulkInfo.textContent = selected.size + ' selected';
-    all.checked = rows.length > 0 && rows.every((row) => selected.has(row.id));
-    if (cursor >= rows.length) cursor = rows.length - 1;
-    const hadRowFocus = document.activeElement?.matches?.('tbody tr[data-id]') && tbody.contains(document.activeElement);
-    tbody.replaceChildren(...(rows.length ? rows.map((row, index) => {
-      const box = el('input', { type: 'checkbox', 'aria-label': 'Select ' + row.role + ' at ' + row.company });
-      box.checked = selected.has(row.id);
-      box.addEventListener('change', () => { box.checked ? selected.add(row.id) : selected.delete(row.id); paint(); });
-      const statusSelect = el('select', { class: 'd-inline-select', 'data-status': row.id, 'aria-label': 'Status for ' + row.role + ' at ' + row.company }, Object.entries(STATUS).map(([key, [label]]) => el('option', { value: key, text: label })));
-      statusSelect.value = row.status;
-      statusSelect.addEventListener('change', () => changeRows([row], { status: statusSelect.value }, row.role + ' → ' + STATUS[statusSelect.value][0]));
-      const overdue = row.followUpOn && row.followUpOn <= overview.today && ['submitted', 'interview'].includes(row.status);
-      const tr = el('tr', { class: [selected.has(row.id) ? 'is-selected' : '', index === cursor ? 'is-cursor' : ''].join(' ').trim() || null, tabindex: '-1', 'data-id': row.id },
-        el('td', {}, box),
-        el('td', { class: 'd-who' }, el('button', { class: 'd-linkish', type: 'button', text: row.name || row.email, onclick: () => openRow(row) }), row.name ? el('span', { class: 'd-sub', text: row.email }) : null),
-        el('td', {}, el('strong', { text: row.role }), el('span', { class: 'd-sub', text: row.company })),
-        el('td', {}, el('span', { class: 'd-status-cell' }, chip(row.status), statusSelect)),
-        cvCell(row),
-        el('td', { class: 'num', text: row.submittedOn ? dateLabel(row.submittedOn) : '—' }),
-        el('td', {}, row.followUpOn ? el('span', { class: 'd-due' }, dateLabel(row.followUpOn), overdue ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Due' }) : null) : '—'),
-        notesCell(row),
-        el('td', {}, rowActions(row)));
-      tr.addEventListener('click', (event) => { if (!event.target.closest('button,a,input,select')) { cursor = index; paint(); } });
-      return tr;
-    }) : [el('tr', {}, el('td', { colspan: '9' }, empty('No applications match these filters', 'Clear the filters or pick another view.')))]));
-    if (hadRowFocus) tbody.querySelector('tr.is-cursor')?.focus({ preventScroll: true });
+    const [onBoard, ids] = [layout === 'board', rows.map((row) => row.id)];
+    const active = area.contains(document.activeElement) ? document.activeElement : null;
+    const place = active?.closest('[data-id]') ? [active.closest('[data-id]').dataset.id, active.closest('[data-part]')?.dataset.part] : null;
+    if (cursor && !ids.includes(cursor)) cursor = ids[Math.min(cursorAt, ids.length - 1)] || '';
+    cursorAt = Math.max(0, ids.indexOf(cursor));
+    hideTip();
+    painting = true;
+    count.textContent = total === null ? (error ? '' : 'Loading…') : countText(rows.length, listed.length, total);
+    for (const button of layouts.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.layout === layout));
+    notice.hidden = !error;
+    if (error) notice.replaceChildren(el('div', { class: 'd-error', role: 'alert' }, el('span', { text: total === null ? error.message : 'This list could not be refreshed. It may be out of date.' }),
+      el('button', { class: 'button secondary compact', type: 'button', text: 'Try again', onclick: () => show('pipeline', { again: true }) }),
+      filters.customer && total === null ? el('button', { class: 'button secondary compact', type: 'button', text: 'Show all customers', onclick: () => setFilters({}) }) : null));
+    const most = limit || firstRows();
+    const visible = onBoard || rows.length <= most + 1 ? rows : rows.slice(0, most);
+    table.hidden = onBoard || (total === null && !rows.length);
+    board.hidden = !onBoard || (total === null && !rows.length);
+    refreshers.clear();
+    if (onBoard) paintBoard(rows);
+    else tbody.replaceChildren(...(visible.length ? visible.map(rowOf) : [el('tr', {}, el('td', { colspan: '8' }, empty(filtered() ? 'No applications match these filters' : 'No applications yet', filtered() ? 'Clear the filters or pick another view.' : '')))]));
+    showAll.hidden = onBoard || rows.length <= firstRows() + 1;
+    showAll.textContent = visible.length === rows.length ? 'Show fewer' : 'Show all ' + rows.length;
+    showAll.setAttribute('aria-expanded', String(visible.length === rows.length));
+    older.hidden = total === null || listed.length >= total;
+    paintSelection();
+    paintCursor();
+    painting = false;
+    if (!place) return;
+    if (ids.includes(place[0])) focusOn(...place);
+    else area.querySelectorAll('[data-id]')[cursorAt]?.focus({ preventScroll: true });
   }
-  function sync() {
-    status.value = filters.status; customer.value = filters.customer; search.value = filters.q; due.checked = !!filters.due;
-    paint();
+  // After a change of some applications: the same rows in the same order only get their new values, so nothing jumps and the
+  // keyboard stays where it is. A row that no longer fits the filter makes the list draw again.
+  function repaint(rows) {
+    const ids = shown().slice(0, refreshers.size).map((row) => row.id);
+    if (layout === 'board' || ids.join() !== [...refreshers.keys()].join()) return paint();
+    const at = area.contains(document.activeElement) ? document.activeElement.closest('[data-id]')?.dataset.id : null;
+    for (const row of rows) refreshers.get(row.id)?.();
+    if (at && !area.contains(document.activeElement)) focusOn(at); // the button that was pressed is gone: "Snooze" on a row that is no longer due
   }
-  const onFilter = () => { Object.assign(filters, { status: status.value, customer: customer.value, q: search.value.trim(), due: due.checked ? '1' : '' }); selected.clear(); cursor = -1; writeFilters(); paint(); };
-  for (const control of [status, customer, due]) control.addEventListener('change', onFilter);
-  search.addEventListener('input', onFilter);
-  search.addEventListener('keydown', (event) => { if (event.key === 'Escape' || event.key === 'Enter') { event.preventDefault(); search.blur(); if (cursor < 0) { cursor = 0; paint(); } tbody.querySelector('tr.is-cursor')?.focus(); } });
-  all.addEventListener('change', () => { for (const row of shown()) all.checked ? selected.add(row.id) : selected.delete(row.id); paint(); });
-
-  const current = () => pipelineLayout === 'table' ? shown()[cursor] || null : null;
+  function paintCursor() {
+    for (const tr of tbody.querySelectorAll('tr[data-id]')) tr.classList.toggle('is-cursor', tr.dataset.id === cursor);
+  }
+  function setCursor(id) {
+    cursor = id;
+    cursorAt = Math.max(0, shown().findIndex((row) => row.id === id));
+    paintCursor();
+  }
   function move(step) {
-    const rows = shown(); if (pipelineLayout === 'board' || !rows.length) return;
-    cursor = Math.max(0, Math.min(rows.length - 1, cursor < 0 ? 0 : cursor + step));
-    paint();
-    const tr = tbody.querySelector('tr.is-cursor'); tr?.focus({ preventScroll: true }); tr?.scrollIntoView({ block: 'nearest' });
+    const rows = shown();
+    if (layout === 'board' || !rows.length) return;
+    const at = rows.findIndex((row) => row.id === cursor);
+    const next = at < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, at + step));
+    setCursor(rows[next].id);
+    if (!itemOf(cursor)) { limit = next + firstRows(); paint(); }
+    focusOn(cursor);
+    itemOf(cursor)?.scrollIntoView({ block: 'nearest' });
   }
-  function exportCsv() {
+
+  async function exportCsv() {
+    await asking.get(listPath()); // one customer's full list may still be on its way
     // Leading =, +, - or @ are prefixed so spreadsheet apps never run a cell as a formula.
     const cell = (value) => { let text = String(value ?? ''); if (/^[=+\-@\t\r]/.test(text)) text = "'" + text; return '"' + text.replace(/"/g, '""') + '"'; };
-    const rows = shown();
-    const lines = [['Customer', 'Email', 'Company', 'Role', 'Status', 'Submitted', 'Follow-up', 'Note', 'CV used', 'CV score', 'Score type', 'Missing keywords',
+    const [rows, { rows: listed, total }] = [shown(), list()];
+    const lines = [['Customer', 'Email', 'Company', 'Role', 'Status', 'Submitted', 'Follow-up', 'Note to the customer', 'CV used', 'CV score', 'Score type', 'Missing keywords',
       'Cover letter', 'Evidence link', 'Job link'].map(cell).join(',')]
       .concat(rows.map((row) => [row.name, row.email, row.company, row.role, STATUS[row.status]?.[0] || row.status, row.submittedOn, row.followUpOn, row.notes,
         row.cvFilename, row.atsScore, ATS_KIND[row.atsKind]?.[2] || '', (row.atsMissing || []).join(', '), coverText(row.coverLetter), row.evidenceUrl, row.url].map(cell).join(',')));
-    const link = el('a', { href: URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' })), download: 'gradharbour-applications-' + overview.today + '.csv' });
+    const link = el('a', { href: URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' })), download: 'gradharbour-applications-' + dublinDay() + '.csv' });
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    announce('Exported ' + rows.length + ' applications');
+    const text = countText(rows.length, listed.length, total ?? listed.length);
+    announce('Exported ' + text[0].toLowerCase() + text.slice(1));
   }
-  pipelineApi = { paint, sync, move, exportCsv, shown, focusSearch: () => { search.focus(); search.select(); },
-    toggle: () => { const row = current(); if (row) { selected.has(row.id) ? selected.delete(row.id) : selected.add(row.id); paint(); } },
-    status: () => { const row = current(); if (row) tbody.querySelector('[data-status="' + CSS.escape(row.id) + '"]')?.focus(); },
-    notes: () => { const row = current(); if (row) tbody.querySelector('[data-notes="' + CSS.escape(row.id) + '"]')?.click(); },
-    followed: () => { const row = current(); if (row) changeRows([row], { followUpOn: isoDay(7) }, 'Followed up: ' + row.role); },
-    snooze: () => { const row = current(); if (row) changeRows([row], { followUpOn: isoDay(1) }, 'Snoozed to tomorrow: ' + row.role); },
-    email: () => { if (current()) tbody.querySelector('tr.is-cursor [data-mail]')?.click(); },
-    open: () => { const row = current(); if (row) openRow(row); } };
-  fillViews();
-  sync();
-  table.append(el('table', { class: 'd-table' },
-    el('caption', { class: 'signup-trap', text: 'Applications across all customers, newest change first. Use j and k to move, x to select, s for status, n for a note.' }),
-    el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, all), ...['Customer', 'Role', 'Status', 'CV used', 'Submitted', 'Follow-up', 'Note', 'Quick actions'].map((text) => el('th', { scope: 'col', text })))),
-    tbody));
-  return el('section', { class: 'd-card', id: 'cc-pipeline', 'aria-labelledby': 'pipeline-title', tabindex: '-1' }, head('pipeline-title', 'Application pipeline', count),
-    el('div', { class: 'd-toolbar' }, el('label', {}, 'Status', status), el('label', {}, 'Customer', customer), el('label', {}, 'Search', search),
-      el('label', { class: 'd-check' }, due, 'Follow-ups due'), el('span', { class: 'd-spacer' }), views,
-      el('button', { class: 'button secondary compact', type: 'button', text: 'Export CSV', onclick: exportCsv })),
-    layouts, bulk, table, board);
+
+  function sync() {
+    fillCustomers();
+    status.value = filters.status;
+    customer.value = filters.customer;
+    if (search.value.trim() !== filters.q) search.value = filters.q;
+    dueOnly.hidden = !filters.due;
+    paint();
+  }
+  const withRow = (run) => () => { const row = current(); if (row) run(row); };
+  return {
+    element: el('section', { class: 'd-card', id: 'cc-pipeline', 'aria-labelledby': 'pipeline-title', tabindex: '-1' },
+      el('div', { class: 'd-card-head' }, el('div', { class: 's-title' }, el('h2', { id: 'pipeline-title', text: 'Applications' }), count), layouts),
+      el('div', { class: 'd-toolbar' }, el('label', { class: 's-find' }, 'Search', search), el('label', {}, 'Status', status), el('label', {}, 'Customer', customer), more, dueOnly),
+      area),
+    sync, paint, repaint, move, exportCsv,
+    // Other filters: a new list, from the top, with nothing selected.
+    fresh() { selected.clear(); lanesOpen.clear(); cursor = ''; limit = 0; },
+    typing: () => Boolean(note) && note.input.value.trim() !== note.was,
+    busy: () => Boolean(note) || (area.contains(document.activeElement) && document.activeElement.tagName === 'SELECT'),
+    focusSearch: () => { search.focus(); search.select(); },
+    toggle: withRow((row) => { selected.has(row.id) ? selected.delete(row.id) : selected.add(row.id); paintSelection(); }),
+    status: withRow((row) => { focusOn(row.id, 'status'); try { document.activeElement.showPicker?.(); } catch { /* the list opens with a click */ } }),
+    notes: withRow(editNote),
+    followed: withRow((row) => followedUp([row])),
+    snooze: withRow((row) => snooze([row])),
+    email: withRow((row) => { const link = el('a', { href: mailTo(row), hidden: true }); document.body.append(link); link.click(); link.remove(); }),
+    open: withRow(openRow),
+  };
+}
+let pipelineAs = '';
+function drawPipeline() {
+  if (!pipelineRoot) return;
+  if (!pipeline) {
+    pipeline = pipelineCard();
+    pipelineRoot.replaceChildren(pipeline.element);
+  }
+  // An unchanged list is left alone, so a refresh never closes a drop-down or moves the page under somebody's hand.
+  const as = JSON.stringify([filters, [listPath(), OVERVIEW, PROGRESS].map((path) => [answers.get(path)?.version, Boolean(answers.get(path)?.error)])]);
+  if (as !== pipelineAs) pipeline.sync();
+  pipelineAs = as;
 }
 
 function engineCard(engine) {
@@ -886,9 +1214,9 @@ function commands() {
   }
   for (const [key, label] of [['customers', 'Customers behind'], ['actions', 'Today’s actions'], ['bookings', 'Bookings this week']]) items.push({ group: 'Page', label, hint: 'Today', run: () => goTo(key) });
   for (const view of [...PRESET_VIEWS, ...savedViews()]) items.push({ group: 'View', label: view.name, hint: 'Filter the pipeline', run: () => setFilters(view.filters, true) });
-  items.push({ group: 'Action', label: 'Refresh now', hint: 'r', run: () => load({ quiet: true }) });
+  items.push({ group: 'Action', label: 'Refresh now', hint: 'r', run: refresh });
   items.push({ group: 'Action', label: paused ? 'Resume auto-refresh' : 'Pause auto-refresh', hint: 'p', run: togglePause });
-  items.push({ group: 'Action', label: 'Export current view as CSV', hint: 'CSV', run: () => pipelineApi?.exportCsv() });
+  items.push({ group: 'Action', label: 'Export current view as CSV', hint: 'CSV', run: () => pipeline?.exportCsv() });
   items.push({ group: 'Action', label: 'Switch light or dark theme', hint: 'Theme', run: () => document.querySelector('[data-theme-toggle]')?.click() });
   items.push({ group: 'Action', label: 'Show keyboard shortcuts', hint: '?', run: openHelp });
   return items;
@@ -909,7 +1237,6 @@ function paintPalette() {
 }
 function runItem(index) { const item = paletteItems[index]; if (!item) return; palette.close(); item.run(); }
 function openPalette() {
-  if (!data.overview) return;
   if (help.open) help.close();
   paletteInput.value = ''; paletteIndex = 0; paintPalette();
   if (!palette.open) palette.showModal();
@@ -938,7 +1265,7 @@ help.addEventListener('click', (event) => { if (event.target === help) help.clos
 
 let goPending = 0;
 document.addEventListener('keydown', (event) => {
-  if (root.hidden || !data.overview) return;
+  if (!started) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); palette.open ? palette.close() : openPalette(); return; }
   if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || document.querySelector('dialog[open]') || sheetIsOpen()) return;
   const key = event.key;
@@ -948,30 +1275,38 @@ document.addEventListener('keydown', (event) => {
     if (where) { event.preventDefault(); goTo(where); }
     return;
   }
-  if (key === 'Enter' && event.target.closest?.('tr[data-id]')) { event.preventDefault(); pipelineApi?.open(); return; }
+  // On a row itself. Enter on a button or link inside it presses that button.
+  if (key === 'Enter' && event.target.matches?.('tr[data-id]')) { event.preventDefault(); pipeline?.open(); return; }
   // Row keys act on the pipeline only while the Pipeline tab is open.
   if ('jkxsnfzeo'.includes(key) && key.length === 1 && !pipelineRoot?.closest('.s-view')?.classList.contains('is-active')) return;
   const actions = {
-    '?': openHelp, '/': () => { showViewFor(pipelineRoot); pipelineApi?.focusSearch(); }, j: () => pipelineApi?.move(1), k: () => pipelineApi?.move(-1), x: () => pipelineApi?.toggle(),
-    s: () => pipelineApi?.status(), n: () => pipelineApi?.notes(), f: () => pipelineApi?.followed(), z: () => pipelineApi?.snooze(), e: () => pipelineApi?.email(),
-    o: () => pipelineApi?.open(), a: () => goTo('actions'), r: () => load({ quiet: true }), p: togglePause, g: () => { goPending = Date.now(); },
+    '?': openHelp, '/': () => { showViewFor(pipelineRoot); pipeline?.focusSearch(); }, j: () => pipeline?.move(1), k: () => pipeline?.move(-1), x: () => pipeline?.toggle(),
+    s: () => pipeline?.status(), n: () => pipeline?.notes(), f: () => pipeline?.followed(), z: () => pipeline?.snooze(), e: () => pipeline?.email(),
+    o: () => pipeline?.open(), a: () => goTo('actions'), r: refresh, p: togglePause, g: () => { goPending = Date.now(); },
   };
   if (actions[key]) { event.preventDefault(); actions[key](); }
 });
 
-async function start() {
-  if (!root) return;
-  let user;
-  try { user = (await api('/api/session')).user; } catch { return; }
-  if (!user?.can?.includes('ops')) return;
-  canDelete = user.can.includes('delete');
+whenStaffReady((session) => {
+  if (!root || !session.can.has('ops')) return;
+  started = true;
+  canDelete = session.can.has('delete');
+  seesDashboards = session.can.has('audit');
   // Some screens still ask for a customer on the document (Customers, Contacts, Service access): the same window answers them.
   document.addEventListener('gh:open-customer', (event) => openCustomer(event.detail));
   root.hidden = false;
-  document.body.append(palette, help, toastRegion);
+  document.body.append(palette, help, toastRegion, menu);
   byId('s-search')?.addEventListener('click', openPalette);
   byId('s-help')?.addEventListener('click', openHelp);
   bindTips();
-  load();
-}
-start();
+  // Each time one of the three tabs is opened it shows what is known and asks for what is missing or old.
+  const opened = new MutationObserver(() => show());
+  for (const name of Object.keys(VIEWS)) if (viewOf(name)) opened.observe(viewOf(name), { attributes: true, attributeFilter: ['class'] });
+  show();
+  setInterval(lookAtTheClock, 5000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return saveAll();
+    sendAtOnce = 6;
+    lookAtTheClock();
+  });
+});

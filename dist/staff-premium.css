@@ -138,12 +138,168 @@ body.staff-page .d-day { min-height: 76px; padding: 6px 8px; }
 
 /* ---------- Pipeline and Engine ---------- */
 body.staff-page :is(.s-pipeline, .s-engine) { margin: 0; }
-body.staff-page .s-pipeline .d-table-wrap { max-height: max(360px, calc(100dvh - 250px)); overflow: auto; }
+/* Title, count and layout on one line; the filters on the next; the rest is in "More". */
+body.staff-page .s-pipeline .d-card-head { flex-wrap: nowrap; align-items: center; margin-bottom: 8px; }
+body.staff-page .s-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; }
+body.staff-page .s-pipeline .crm-seg { flex: none; }
+body.staff-page .s-pipeline .crm-seg button { font-size: 14px; }
+body.staff-page .s-pipeline .d-toolbar { gap: 8px; margin-bottom: 12px; }
+body.staff-page .s-pipeline .d-toolbar label { flex: 0 1 180px; min-width: 0; }
+body.staff-page .s-pipeline .d-toolbar .s-find { flex: 1 1 220px; }
+body.staff-page .s-pipeline .d-toolbar :is(select, input) { width: 100%; min-width: 0; }
+body.staff-page :is(.s-pipeline, .f-cc-head) .button { min-height: 40px; }
+/* A button that opens a small menu */
+body.staff-page .s-caret::after {
+  content: ''; width: 6px; height: 6px; margin: -3px 0 0 8px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: rotate(45deg);
+}
+/* A filter that is on: press it to remove it */
+body.staff-page .s-filter {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border: 0; border-radius: 999px;
+  background: var(--g-accent-tint); color: var(--g-accent-text); font: 600 14px/1 var(--font); cursor: pointer;
+}
+body.staff-page .s-filter::after { content: '\00d7'; font-size: 17px; font-weight: 500; }
+body.staff-page .s-notice { margin-bottom: 10px; }
+/* The selected applications: a bar that floats at the foot of the window until the end of the list, with its messages over it. */
+body.staff-page .s-pipeline .d-bulk {
+  position: sticky; z-index: 2; bottom: 12px; order: 1; align-self: center; justify-content: center; gap: 6px 14px; max-width: 100%; margin-top: 10px; padding: 8px 16px 8px 18px;
+  border: 1px solid var(--g-edge); border-radius: 999px; background: var(--g-solid); box-shadow: 0 2px 6px rgb(0 0 0 / .08), 0 14px 34px -10px rgb(0 0 0 / .35);
+}
+body.staff-page .s-pipeline .d-bulk :is(.button, .d-linkish) { min-height: 36px; }
+body.staff-page:has(.d-bulk:not([hidden])) .d-toasts { bottom: 84px; }
 
-/* CV used: the file name on one line, then its score chip and the cover-letter mark. */
-body.staff-page .s-pipeline .d-cv { max-width: 220px; }
-body.staff-page .s-pipeline .d-cv-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body.staff-page .s-pipeline .d-cv .d-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; font-size: 13px; }
+/* Applications: seven columns that always fit. Where the list is narrow (phones, tablets, a small window beside the open
+   menu) each application is a short card instead, so the width of the list decides, not the width of the window. */
+body.staff-page .s-list { display: flex; flex-direction: column; align-items: stretch; container: s-list / inline-size; }
+body.staff-page .s-list > .d-fold-more { align-self: start; }
+body.staff-page .s-pipeline .d-table-wrap { max-height: max(360px, calc(100dvh - 268px)); overflow: auto; }
+body.staff-page .s-apps { min-width: 0; table-layout: fixed; background: none; }
+body.staff-page .s-apps th { z-index: 1; background: var(--g-solid); }
+body.staff-page .s-apps :is(th, td) { padding: 7px 8px; }
+body.staff-page .s-apps .s-c-box { width: 42px; padding: 0 0 0 4px; }
+body.staff-page .s-apps .s-c-who { width: 14%; }
+body.staff-page .s-apps .s-c-status { width: 132px; }
+body.staff-page .s-apps .s-c-cv { width: 104px; }
+body.staff-page .s-apps .s-c-follow { width: 150px; }
+body.staff-page .s-apps .s-c-note { width: 16%; min-width: 0; max-width: none; }
+body.staff-page .s-apps .s-c-more { width: 48px; padding-left: 0; }
+body.staff-page .s-apps td { overflow-wrap: anywhere; }
+body.staff-page .s-apps td strong { display: block; font-weight: 600; line-height: 1.3; }
+body.staff-page .s-apps .d-sub { font-size: 13px; }
+body.staff-page .s-nowrap { white-space: nowrap; }
+body.staff-page .s-apps .s-box { display: grid; place-items: center; width: 34px; height: 40px; cursor: pointer; }
+body.staff-page .s-apps .s-c-who > * { display: block; width: fit-content; max-width: 100%; }
+body.staff-page .s-apps .s-c-who .d-link { min-height: 0; font-size: 13px; font-weight: 500; }
+body.staff-page .s-apps .s-lbl { display: none; }
+body.staff-page .s-apps .s-twin { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 3px; font-size: 13px; }
+body.staff-page .s-apps .d-inline { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+body.staff-page .s-apps .d-notes .d-sub { margin-top: 3px; }
+/* The status, in its own colour, is the drop-down that changes it. */
+html body.customer-page.dash.staff-page .s-pipeline .s-status {
+  width: 100%; min-height: 32px; padding: 3px 6px 3px 10px; border-color: transparent; border-radius: 999px;
+  background-color: var(--d-neutral-soft); color: var(--ink); font: 600 13px/1.2 var(--font); cursor: pointer;
+}
+html body.customer-page.dash.staff-page .s-pipeline .s-status[data-tone="good"] { background-color: var(--d-good-soft); color: var(--d-good); }
+html body.customer-page.dash.staff-page .s-pipeline .s-status[data-tone="info"] { background-color: var(--d-info-soft); color: var(--d-info); }
+html body.customer-page.dash.staff-page .s-pipeline .s-status[data-tone="warn"] { background-color: var(--d-warn-soft); color: var(--d-warn); }
+html body.customer-page.dash.staff-page .s-pipeline .s-status[data-tone="bad"] { background-color: var(--d-bad-soft); color: var(--d-bad); }
+html body.customer-page.dash.staff-page .s-pipeline .s-status option { background-color: var(--g-solid); color: var(--ink); font-weight: 400; }
+/* Text buttons that open something: a customer, a note, the next step */
+body.staff-page :is(.f-cc, .s-menu) button.d-linkish {
+  padding: 0; border: 0; background: none; color: var(--g-accent-text); font: inherit; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) { body.staff-page :is(.f-cc, .s-menu) :is(button.d-linkish, a.d-link):hover { text-decoration: underline; } }
+body.staff-page .f-cc a.d-link { color: var(--g-accent-text); text-decoration: none; }
+body.staff-page .s-dots {
+  display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted);
+  font: 700 11px/1 var(--font); letter-spacing: 1px; cursor: pointer;
+}
+body.staff-page .s-dots:is(:hover, [aria-expanded="true"]) { background: var(--g-fill); color: var(--ink); }
+
+@container s-list (max-width: 859px) {
+  body.staff-page .s-pipeline .d-table-wrap { max-height: none; overflow: visible; border: 0; border-radius: 0; }
+  body.staff-page .s-apps { display: block; }
+  body.staff-page .s-apps thead { display: none; }
+  body.staff-page .s-apps tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px; }
+  body.staff-page .s-apps tr {
+    display: grid; grid-template-columns: 40px minmax(0, 1fr) auto 44px; align-content: start; align-items: center; column-gap: 8px; padding: 4px 6px 6px 0;
+    border: 1px solid var(--d-line); border-radius: 14px;
+  }
+  body.staff-page .s-apps td { width: auto; padding: 0; border: 0; }
+  body.staff-page .s-apps .s-c-box { grid-area: 1 / 1; width: auto; padding: 0; }
+  body.staff-page .s-apps .s-box { width: 44px; height: 44px; }
+  body.staff-page .s-apps .s-c-role { grid-area: 1 / 2 / 2 / 4; }
+  body.staff-page .s-apps .s-c-more { grid-area: 1 / 4; width: auto; }
+  body.staff-page .s-apps .s-c-who { grid-area: 2 / 2; width: auto; }
+  body.staff-page .s-apps .s-c-status { grid-area: 2 / 3 / 3 / 5; width: auto; }
+  body.staff-page .s-apps .s-c-follow { grid-area: 3 / 2 / 4 / 5; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; width: auto; font-size: 13px; color: var(--muted); }
+  body.staff-page .s-apps .s-c-note { grid-area: 4 / 2 / 5 / 5; width: auto; }
+  body.staff-page .s-apps td[colspan] { grid-column: 1 / -1; padding: 6px 0 0 8px; }
+  /* What a card leaves out is in its menu: the CV with its score, the customer's dashboard and an empty note. */
+  body.staff-page .s-apps :is(.s-c-cv, .s-c-who .d-link, .is-empty) { display: none; }
+  body.staff-page .s-apps td:not(.is-due) .s-lbl { display: inline; }
+  body.staff-page .s-apps .s-twin { gap: 0 14px; margin: 0; }
+  body.staff-page .s-apps .s-dots { width: 44px; height: 44px; }
+  body.staff-page .s-apps button.d-linkish { min-height: 44px; }
+  body.staff-page .s-apps .d-notes .d-inline { min-height: 44px; padding: 4px 0; border: 0; color: var(--muted); }
+  body.staff-page .s-apps .d-notes input { min-height: 44px; }
+}
+
+/* Board: five lanes side by side where they fit, otherwise one after the other, sideways. */
+body.staff-page .s-pipeline .s-board { grid-auto-columns: minmax(168px, 1fr); gap: 10px; padding: 0 0 6px; }
+@container s-list (max-width: 859px) { body.staff-page .s-pipeline .s-board { grid-auto-columns: min(82%, 280px); scroll-snap-type: x mandatory; } }
+body.staff-page .s-pipeline .harbour-lane { padding: 8px; border: 0; border-radius: 14px; background: var(--g-card-2); }
+body.staff-page .s-pipeline .harbour-lane > h3 { margin: 2px 4px 8px; font: 600 14px/1.3 var(--font); }
+body.staff-page .s-pipeline .harbour-lane > ul { gap: 6px; }
+body.staff-page .s-pipeline .harbour-lane > .d-sub { margin: 0 4px 4px; }
+body.staff-page .s-pipeline .harbour-lane > .d-fold-more { width: 100%; margin-top: 8px; }
+body.staff-page .s-pipeline .s-job {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: 4px; padding: 8px 4px 8px 10px; border-color: var(--g-edge); border-radius: 10px;
+  background: var(--g-solid); cursor: grab;
+}
+body.staff-page .s-pipeline .s-job .d-linkish { padding: 4px 0; font-size: 14px; line-height: 1.3; }
+body.staff-page .s-pipeline .s-job .s-dots { width: 30px; height: 30px; }
+body.staff-page .s-pipeline .s-job p { grid-column: 1 / -1; margin: 0; padding-right: 6px; color: var(--muted); font-size: 13px; }
+body.staff-page .s-pipeline .s-job .s-job-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
+body.staff-page .s-pipeline .s-job .d-chip { font-size: 12px; }
+@media (pointer: coarse), (max-width: 760px) {
+  body.staff-page .s-pipeline .s-job .s-dots { width: 44px; height: 44px; }
+  body.staff-page .s-pipeline .s-job .d-linkish { min-height: 44px; }
+}
+
+/* Small menus (openMenu in staff-command.js) */
+body.staff-page .s-menu {
+  position: fixed; z-index: 59; display: grid; gap: 1px; width: max-content; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--g-edge); border-radius: 14px; background: var(--g-solid); color: var(--ink); box-shadow: 0 2px 6px rgb(0 0 0 / .08), 0 18px 40px -12px rgb(0 0 0 / .3);
+}
+body.staff-page .s-menu:focus { outline: none; }
+body.staff-page .s-menu-item {
+  display: flex; align-items: center; width: 100%; min-height: 38px; padding: 6px 10px; border: 0; border-radius: 9px; background: none; color: var(--ink);
+  font: 500 14px/1.3 var(--font); text-align: left; text-decoration: none; cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) { body.staff-page .s-menu-item:hover { background: var(--hover-surface); } }
+body.staff-page .s-menu-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+body.staff-page .s-menu-head { margin: 6px 0 0; padding: 8px 10px 2px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 600; }
+body.staff-page .s-menu-head:first-child { margin: 0; padding-top: 4px; border: 0; }
+body.staff-page .s-menu-row { display: flex; align-items: center; gap: 6px; padding-right: 10px; }
+body.staff-page .s-menu-row .d-linkish { font-size: 13px; }
+body.staff-page .s-menu-form { display: grid; gap: 6px; margin: 6px 0 0; padding: 10px; border-top: 1px solid var(--line); background: none; }
+body.staff-page .s-menu-form label { color: var(--muted); font-size: 12px; font-weight: 600; }
+body.staff-page .s-menu-form input { min-height: 38px; padding: 6px 10px; font: 500 14px/1.2 var(--font); }
+body.staff-page .s-menu-note { margin: 6px 0 0; padding: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+@media (pointer: coarse), (max-width: 760px) {
+  body.staff-page .s-menu-item, body.staff-page .s-menu-row .d-linkish, body.staff-page .s-menu-form input { min-height: 44px; }
+}
+
+@media (max-width: 760px) {
+  body.staff-page .s-title { display: grid; }
+  body.staff-page .s-pipeline .d-toolbar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  body.staff-page .s-pipeline .d-toolbar label { grid-column: span 3; }
+  body.staff-page .s-pipeline .d-toolbar .s-find { grid-column: span 4; }
+  body.staff-page .s-pipeline .d-toolbar #cc-more { grid-area: 1 / 5 / 2 / 7; }
+  body.staff-page .s-pipeline .d-toolbar .s-filter { grid-column: 1 / -1; justify-self: start; min-height: 44px; }
+  body.staff-page .s-pipeline .d-bulk { gap: 0 12px; padding: 4px 12px; }
+  body.staff-page .s-pipeline .d-bulk :is(.button, .d-linkish) { min-height: 44px; }
+}
 
 /* Drill-down: each job's CV, score and fit stay folded until opened; the deliverable score by part too. */
 body.staff-page .f-drill .d-company { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
@@ -151,36 +307,6 @@ body.staff-page .f-drill details.d-more > summary { display: flex; align-items: 
 body.staff-page .f-drill details.d-more[open] > summary { margin-bottom: 4px; }
 body.staff-page .f-drill details.d-more .d-health b { min-width: 0; text-align: right; overflow-wrap: anywhere; }
 body.staff-page .f-drill details.d-more .d-health span { flex-shrink: 0; }
-
-/* Phone: each application is a card (customer and status, role, CV, dates, note, actions) instead of a 9-column table.
-   The sent and follow-up dates get a row each, so a long follow-up never widens the status column and squeezes the role. */
-@media (max-width: 600px) {
-  body.staff-page .s-pipeline .d-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  body.staff-page .s-pipeline .d-toolbar label:has(#cc-search) { grid-column: 1 / -1; }
-  body.staff-page .s-pipeline .d-toolbar .d-spacer { display: none; }
-  body.staff-page .s-pipeline .d-toolbar :is(select, input:not([type="checkbox"]), .button) { width: 100%; min-width: 0; }
-  body.staff-page .s-pipeline .d-table-wrap { max-height: none; overflow: visible; border: 0; border-radius: 0; }
-  body.staff-page .s-pipeline .d-table { display: block; min-width: 0; background: none; }
-  body.staff-page .s-pipeline .d-table thead { display: none; }
-  body.staff-page .s-pipeline .d-table tbody { display: grid; gap: 8px; }
-  body.staff-page .s-pipeline .d-table tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px 10px; padding: 12px; border: 1px solid var(--d-line); border-radius: 14px; }
-  body.staff-page .s-pipeline .d-table td { min-width: 0; max-width: none; padding: 0; border: 0; text-align: left; }
-  body.staff-page .s-pipeline .d-table td:nth-child(1) { grid-area: 1 / 1; }
-  body.staff-page .s-pipeline .d-table td:nth-child(2) { grid-area: 1 / 2 / 2 / 4; }
-  body.staff-page .s-pipeline .d-table td:nth-child(3) { grid-area: 2 / 2; overflow-wrap: anywhere; }
-  body.staff-page .s-pipeline .d-table td:nth-child(4) { grid-area: 2 / 3; }
-  body.staff-page .s-pipeline .d-table td:nth-child(5) { grid-area: 3 / 2 / 4 / 4; max-width: none; }
-  body.staff-page .s-pipeline .d-table td:nth-child(6) { grid-area: 4 / 2 / 5 / 4; }
-  body.staff-page .s-pipeline .d-table td:nth-child(7) { grid-area: 5 / 2 / 6 / 4; }
-  body.staff-page .s-pipeline .d-table td:nth-child(8) { grid-area: 6 / 2 / 7 / 4; }
-  body.staff-page .s-pipeline .d-table td:nth-child(9) { grid-area: 7 / 1 / 8 / 4; }
-  body.staff-page .s-pipeline .d-table td[colspan] { grid-column: 1 / -1; }
-  body.staff-page .s-pipeline .d-table td:nth-child(6)::before { content: 'Sent '; color: var(--d-ink-2); }
-  body.staff-page .s-pipeline .d-table td:nth-child(7)::before { content: 'Follow-up '; color: var(--d-ink-2); }
-  body.staff-page .s-pipeline .d-notes { min-width: 0; max-width: none; }
-  body.staff-page .s-pipeline .d-rowacts { min-width: 0; gap: 6px; }
-  body.staff-page .s-pipeline .d-iconbtn { min-height: 40px; padding: 4px 12px; font-size: 13px; }
-}
 
 /* ---------- Panels (Customers, Messages, Growth, Team, Engine) ---------- */
 body.staff-page .customer-content .portal-panel { margin: 0; padding: 16px 18px; }

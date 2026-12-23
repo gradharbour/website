@@ -145,7 +145,6 @@
 .d-toolbar { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); align-items: end; margin-bottom: var(--space-3, 12px); }
 .d-toolbar label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--d-ink-2); }
 .d-toolbar :is(select, input) { min-height: 40px; padding: 6px 10px; border: 1px solid var(--control-line); border-radius: 8px; background: var(--d-card); color: var(--ink); font: inherit; font-size: var(--text-sm, 14px); }
-.d-toolbar .d-spacer { flex: 1 1 auto; }
 .d-bulk { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); align-items: center; padding: 8px 12px; border-radius: 10px; background: var(--d-accent-soft); font-size: var(--text-sm, 14px); }
 
 /* Week calendar */
@@ -267,27 +266,19 @@
 .button kbd { margin-left: 6px; }
 .d-toolbar .d-check { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: var(--text-sm, 14px); color: var(--ink); }
 .d-toolbar .d-check input { width: 18px; height: 18px; min-height: 0; accent-color: var(--action); }
-.d-toolbar #cc-views { min-width: 150px; }
 .d-table tbody tr.is-cursor { box-shadow: inset 3px 0 0 var(--action); background: color-mix(in srgb, var(--action) 7%, transparent); }
 .d-table tbody tr:focus { outline: none; }
 .d-table tbody tr:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .d-table td .d-sub { display: block; }
-.d-table input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--action); }
-.d-status-cell { display: inline-grid; align-items: center; }
-.d-status-cell > * { grid-area: 1 / 1; }
 .d-inline-select { min-height: 32px; padding: 2px 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: transparent; font: inherit; font-size: 13px; cursor: pointer; }
 .d-inline-select option { color: var(--ink); background: var(--d-card); }
 .d-inline-select:is(:hover, :focus-visible), .d-inline-select.is-visible { color: var(--ink); background: var(--d-card); border-color: var(--control-line); }
-.d-status-cell:has(.d-inline-select:is(:hover, :focus-visible)) .d-chip { visibility: hidden; }
 .d-notes { min-width: 160px; max-width: 240px; }
 .d-inline { width: 100%; min-height: 32px; padding: 4px 6px; border: 1px dashed transparent; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: text; overflow-wrap: anywhere; }
 .d-inline.is-empty { color: var(--d-ink-2); }
 .d-inline:hover, .d-inline:focus-visible { border-color: var(--control-line); }
 .d-notes input { width: 100%; min-height: 34px; padding: 4px 8px; border: 1px solid var(--action); border-radius: 6px; background: var(--d-card); color: var(--ink); font: inherit; font-size: 13px; }
 .d-due { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
-.d-rowacts { display: flex; flex-wrap: wrap; gap: 4px; min-width: 210px; }
-.d-iconbtn { display: inline-flex; align-items: center; min-height: 30px; padding: 2px 9px; border: 1px solid var(--d-line); border-radius: 8px; background: var(--d-card); color: var(--ink); font: 600 12px/1.2 var(--font); text-decoration: none; cursor: pointer; white-space: nowrap; }
-@media (hover: hover) and (pointer: fine) { .d-iconbtn:hover { border-color: var(--action); background: var(--d-accent-soft); } }
 /* A long name with no spaces wraps inside the card instead of running out of it (QA 17 Dec H15). */
 button.d-action-link { min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--d-line); text-underline-offset: 3px; cursor: pointer; overflow-wrap: anywhere; }
 @media (hover: hover) and (pointer: fine) { button.d-action-link:hover { text-decoration-color: currentColor; } }

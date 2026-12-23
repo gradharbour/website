@@ -374,3 +374,126 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   assert.equal(crowded.onPlan, 1);
 }
 console.log('Passed Today and Customers with real amounts of data: sent dates, replies from both sources, the pipeline and account limits, one customer\'s applications, waiting roles, overdue follow-ups, leads without spam, names and grouped queries.');
+
+// QA 23 Dec 2026, second round: what Today and Pipeline do on screen (scripts/page-probe.mjs, no browser), on the same data.
+{
+  const { openPage, Element } = await import('../scripts/page-probe.mjs');
+  Object.defineProperty(Element.prototype, 'style', { configurable: true, get: () => ({ setProperty() {} }), set() {} });
+  const [startTimer, irishDay] = [globalThis.setInterval, (days) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date(Date.now() + days * 86400000))];
+  globalThis.setInterval = (...args) => startTimer(...args).unref(); // the page looks at the clock; this check must still end
+  const site = (path, init) => worker.fetch(new Request(origin + path, { method: init.method, body: init.body, headers: { origin, ...owner, ...init.headers,
+    'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) } }), env);
+  // Opens the command centre at one tab. sent: the events it gives to the other screens.
+  const command = async (view, { fetch = site } = {}) => {
+    const [sent, win] = [[], Object.assign(new EventTarget(), { scrollTo() {} })];
+    for (const name of ['gh:open-customer', 'gh:apply-queue']) win.addEventListener(name, (event) => sent.push([name, event.detail]));
+    const page = await openPage({ views: { today: 'command-centre', pipeline: 'pipeline-root', engine: 'engine-root' }, modules: ['staff-command.js'], fetch,
+      session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'audit'] },
+      extra: { window: win, innerHeight: 900, addEventListener: win.addEventListener.bind(win), matchMedia: () => ({ matches: true, addEventListener() {} }), history: { replaceState() {}, pushState() {} }, CSS: { escape: (text) => text } } });
+    page.start();
+    page.show(view);
+    const all = (selector) => page.document.querySelectorAll(selector);
+    return { ...page, win, sent, all, rows: () => all('#cc-pipeline tbody tr').filter((row) => row.dataset.id), said: () => page.document.getElementById('cc-count')?.textContent,
+      asked: () => page.requests.splice(0).map((line) => line.replace('/api/staff/', '')).sort() };
+  };
+  const press = (target, key) => target.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }));
+  insert(`INSERT INTO candidates (id, email, created_at) VALUES ('nuala', 'nuala@example.com', ?)`, at);
+  insert("INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES ('nuala', '', ?, ?)", JSON.stringify({ name: 'Nuala Synthetic' }), at);
+  insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+    VALUES ('svc-nuala', 'nuala', 'application-support', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)`, irishDay(-20), irishDay(6), at, at);
+  const total = sql.prepare('SELECT COUNT(*) AS n FROM applications').get().n;
+
+  // The list says when it holds only part of the applications (A3, B7, H7), and one customer's are all there, whatever their age.
+  const pipeline = await command('pipeline');
+  await pipeline.until(() => pipeline.rows().length, 'the applications');
+  assert.deepEqual(pipeline.asked(), ['GET overview', 'GET progress'], 'Pipeline asks for what it shows, and nothing else');
+  assert.equal(pipeline.said(), `The latest 200 of ${total} applications`);
+  pipeline.document.getElementById('cc-status').choose('offer');
+  assert.equal(pipeline.said(), `1 of the latest 200 applications (${total} in all)`);
+  pipeline.document.getElementById('cc-status').choose('');
+  assert.ok(!pipeline.rows().some((row) => row.dataset.id === 'cian-quiet'), 'an old application is not among the latest 200');
+  pipeline.document.getElementById('cc-customer').choose('cian');
+  await pipeline.until(() => pipeline.said() === '4 applications', "one customer's applications");
+  assert.deepEqual(pipeline.asked(), ['GET overview?customer=cian']);
+  assert.deepEqual(pipeline.rows().map((row) => row.dataset.id), ['cian-due', 'cian-interview', 'cian-offer', 'cian-quiet']);
+  press(pipeline.document, 'r');
+  await pipeline.settle();
+  assert.deepEqual(pipeline.asked(), ['GET overview?customer=cian'], 'a refresh asks for the list on screen');
+
+  // A customer's name opens their window at the jobs applied for, on the application that was clicked.
+  pipeline.button('Cian Synthetic', pipeline.rows()[1]).click();
+  assert.deepEqual(pipeline.sent, [['gh:open-customer', { id: 'cian', email: 'cian@example.com', tab: 'jobs', job: 'cian-interview' }]]);
+
+  // The customer reads the note, so every label says so (B1).
+  assert.ok(pipeline.all('#cc-pipeline thead th').some((cell) => cell.textContent === 'Note to the customer'));
+  pipeline.document.querySelector('[data-notes="cian-due"]').click();
+  assert.match(pipeline.document.activeElement.getAttribute('aria-label'), /^Note to the customer for /);
+  assert.match(pipeline.document.getElementById('cc-note-hint').textContent, /^The customer sees this\. Enter saves/);
+
+  // While another tab is open, none of this is asked.
+  const elsewhere = await command('customers');
+  await elsewhere.settle();
+  assert.deepEqual(elsewhere.asked(), []);
+
+  // Closing the page loses nothing (B10). Everything that waits for its undo goes out at once, one request per application with
+  // all that changed in it: a second request for the same application would wait for the first answer, which a closed page never gets.
+  const cians = async (options) => {
+    const page = await command('pipeline', options);
+    await page.until(() => page.rows().length, 'the applications');
+    page.document.getElementById('cc-customer').choose('cian');
+    await page.until(() => page.said() === '4 applications', "one customer's applications");
+    const leave = () => { const asks = !page.win.dispatchEvent(new Event('beforeunload', { cancelable: true })); page.win.dispatchEvent(new Event('pagehide')); return asks; };
+    return { ...page, leave, row: (id) => page.rows().find((row) => row.dataset.id === id), stage: (id) => page.document.querySelector('[data-status="' + id + '"]'),
+      note: (id, text) => { page.document.querySelector('[data-notes="' + id + '"]').click(); page.document.activeElement.value = text; return page.document.activeElement; } };
+  };
+  const held = [];
+  const hold = (path, init) => (init.method === 'PATCH' ? new Promise(() => { held.push([path.split('/').at(-1), JSON.parse(init.body), init.keepalive]); }) : site(path, init));
+  const closing = await cians({ fetch: hold });
+  assert.equal(closing.leave(), false, 'nothing changed: nothing to ask');
+  const tokens = Object.fromEntries(sql.prepare("SELECT a.id, a.updated_at AS at FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = 'cian'").all().map((row) => [row.id, row.at]));
+  closing.stage('cian-interview').choose('offer');
+  press(closing.note('cian-interview', 'Call on Monday'), 'Enter');
+  closing.stage('cian-quiet').choose('rejected');
+  assert.equal(closing.leave(), true, 'a change still waits: the browser asks first');
+  await closing.settle();
+  assert.deepEqual(held.splice(0).sort(), [
+    ['cian-interview', { status: 'offer', notes: 'Call on Monday', previousUpdatedAt: tokens['cian-interview'] }, true],
+    ['cian-quiet', { status: 'rejected', previousUpdatedAt: tokens['cian-quiet'] }, true]]);
+  const many = await cians({ fetch: hold });
+  const everyRow = many.document.querySelector('#cc-pipeline thead input');
+  everyRow.checked = true;
+  everyRow.dispatchEvent(new Event('change'));
+  many.button('Change', many.document.querySelector('.d-bulk')).click();
+  many.button('Followed up, next check in 7 days', many.document.getElementById('cc-menu')).click();
+  many.leave();
+  await many.settle();
+  assert.deepEqual(held.splice(0).map(([id]) => id).sort(), ['cian-due', 'cian-interview', 'cian-offer', 'cian-quiet'], 'a change of many applications too');
+
+  // Undo takes back one change, not the other one on the same application. A note still being typed also makes the browser ask.
+  const open = await cians();
+  open.stage('cian-due').choose('rejected');
+  press(open.note('cian-due', 'We sent a reminder'), 'Enter');
+  open.document.querySelector('.d-toast-undo').click();
+  assert.equal(open.stage('cian-due').value, 'submitted');
+  assert.equal(open.document.querySelector('[data-notes="cian-due"]').textContent, 'We sent a reminder');
+  assert.equal(open.leave(), true);
+  const inTable = (id) => ({ ...sql.prepare('SELECT status, notes FROM applications WHERE id = ?').get(id) });
+  await open.until(() => inTable('cian-due').notes === 'We sent a reminder', 'the note in the table');
+  assert.equal(inTable('cian-due').status, 'submitted');
+  const typed = open.note('cian-offer', 'Half a sent');
+  assert.equal(!open.win.dispatchEvent(new Event('beforeunload', { cancelable: true })), true);
+  press(typed, 'Escape');
+  await open.settle();
+  assert.equal(open.leave(), false);
+
+  // A save the server refuses says so, puts the old value back and shows what the server has now.
+  sql.prepare("UPDATE applications SET notes = 'From a teammate', updated_at = ? WHERE id = 'cian-offer'").run(new Date(Date.now() + 1000).toISOString());
+  open.asked();
+  open.stage('cian-offer').choose('withdrawn');
+  open.leave();
+  await open.until(() => open.document.querySelector('.d-toast.is-error'), 'the message about the refused save');
+  assert.match(open.document.querySelector('.d-toast.is-error').textContent, /^Not saved: Someone else changed this application/);
+  await open.until(() => open.document.querySelector('[data-notes="cian-offer"]').textContent === 'From a teammate', 'the current values');
+  assert.equal(open.stage('cian-offer').value, 'offer');
+}
+console.log('Passed the Pipeline on screen: honest counts, one customer\'s full list, the customer window at the right tab, a note that says who reads it, and nothing lost when the page closes.');

@@ -123,7 +123,8 @@ for (const name of ['hidden', 'disabled', 'open', 'required']) {
 }
 
 // views: { 'view id': 'the id of the element the module draws in' } (or several ids, or [id, tag] pairs). Nothing is on screen until show(view).
-export async function openPage({ views = {}, modules, fetch, session = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks'] } }) {
+// extra: more of the browser for a module that needs it, such as a window that carries events ({ window, history, matchMedia }).
+export async function openPage({ views = {}, modules, fetch, extra = {}, session = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks'] } }) {
   observers = [];
   const page = new EventTarget();
   page.createElement = (tag) => new Element(tag, page);
@@ -153,6 +154,7 @@ export async function openPage({ views = {}, modules, fetch, session = { role: '
     MutationObserver: class { constructor(run) { this.run = run; } observe(target, options) { observers.push({ target, options, run: this.run }); } },
     fetch: (path, init = {}) => { requests.push((init.method || 'GET') + ' ' + path); return fetch(path, init); } };
   globals.window = { addEventListener() {}, scrollTo() {}, confirm: () => true };
+  Object.assign(globals, extra);
   for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   // The page's modules import each other by site address ("/staff-crm-kit.js"): copy them to one folder, by file name.
   const folder = await mkdtemp(join(tmpdir(), 'gh-page-'));
