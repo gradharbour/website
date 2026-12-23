@@ -55,7 +55,8 @@ Redeploy `docs/booking-mail.gs` in the company mailbox's Apps Script project so 
 | CV and LinkedIn deliverables | `service_deliverables`; customers read `/api/deliverables`, founders write `PUT /api/staff/candidates/:id/deliverables` (audited) | `check-customer-services.mjs` |
 | Permission dates | `candidate_search_preferences.permission_type` and `permission_end`, self-declared; days left in both dashboards with official links. Matching already skips jobs without sponsorship for people who need it (`serviceReason`) | `check-customer-services.mjs` |
 | 1-on-1 sessions | `/api/sessions` on the intro-call slot engine (`intro_calls.kind='session'`) | `check-customer-services.mjs` |
-| Progress | `/api/progress` (timeline per job) and `/api/staff/progress` (who is behind, today's actions) | `check-customer-services.mjs` |
+| Progress | `/api/progress` (timeline per job, up to 500 roles, the ones with an application first) and `/api/staff/progress` (who is behind, today's actions; up to 200 accounts, paying and waiting customers first, and `totalAccounts`) | `check-customer-services.mjs`, `check-command-centre.mjs` |
+| Today | `/api/staff/overview` (totals, up to 200 applications with due follow-ups, interviews and offers kept, and `pipelineTotal`); `?customer=<id>` gives one customer's applications, up to 500 | `check-command-centre.mjs` |
 | Weekly summary | `/api/report/weekly` and `/api/staff/candidates/:id/weekly` | `check-customer-services.mjs` |
 
 ### Weekly summary email (off by default)
