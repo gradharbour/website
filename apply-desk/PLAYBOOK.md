@@ -136,6 +136,7 @@ Skip, and write the reason in the run report:
 4. Collect account / CAPTCHA / personal-question jobs for the customer (step U) with everything else ready.
 
 ## E. Tailor the CV (truthful only)
+Follow `CV-RULES.md` for every CV and cover letter; the steps below are the minimum. Who does each step is in `COMPANY.md`.
 1. Save the advert text to `jobs/<job_id>/jd.txt`, add the job to `status.csv`, run `tailor.py prep`.
 2. Write `resume.md` from `record.md` facts only: reorder and reword real experience to match the advert. Never add a
    tool, number, employer, title, date or degree that `record.md` does not have.
@@ -192,6 +193,7 @@ Give the customer one clear list, each item with the link and what to do:
 - **Decision needed:** e.g. "this employer cannot sponsor; still apply?"
 
 ## Z. Report at the end of every run
+After the run, the Quality department (`quality-auditor`) checks every department and adds its report.
 Write the run report (project doc or `clients/<client-id>/sync/` log) with:
 1. Applications sent (company, role, location, site, date, CV used).
 2. Every source checked (B1, B2, B3) and how many new jobs each gave, including sources that were blocked.
