@@ -192,10 +192,15 @@ async function supportDraftsTick(env, at = now(), { limit = 1, meter = { used: 0
 }
 
 // After a team member sent an AI answer to a customer's support@ mail, the answer also shows in that customer's support
-// thread on their dashboard and in Operations, as a reply sent by that team member.
+// thread on their dashboard and in Operations, as a reply sent by that team member. Anyone else's mail is a website message:
+// it is marked Replied, so nobody answers twice (QA 23 Dec 2026, E7).
 function supportAnswerThread(db, row, body, user, at) {
-  if (row.kind !== 'support-answer' || !row.candidate_id || !String(row.source_key || '').startsWith('support-answer:')) return [];
+  if (row.kind !== 'support-answer' || !String(row.source_key || '').startsWith('support-answer:')) return [];
   const inbound = String(row.source_key).slice('support-answer:'.length);
+  if (!row.candidate_id) {
+    return [stmt(db, `UPDATE public_enquiries SET workflow_status = 'replied', replied_by = ?, replied_at = ?
+      WHERE id = (SELECT enquiry_id FROM inbound_mail WHERE id = ?) AND workflow_status = 'new'`, user.email, at, inbound)];
+  }
   const reply = String(body).slice(0, 2000);
   const thread = `(SELECT support_message_id FROM inbound_mail WHERE id = ? AND candidate_id = ?)`;
   // The same three steps as a reply typed in Operations (replySupport, staff.mjs): an earlier reply is kept in the history first.

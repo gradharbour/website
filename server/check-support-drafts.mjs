@@ -288,6 +288,15 @@ const thread = one('SELECT reply, replied_at FROM support_messages WHERE id = ?'
 assert.match(thread.reply, /call booking page/, 'the answer shows in the customer\'s support thread');
 assert.equal(one('SELECT actor_email FROM support_replies WHERE message_id = ? ORDER BY id DESC LIMIT 1', threadId).actor_email, 'owner@example.com');
 assert.equal(one("SELECT state FROM mail_drafts WHERE id = ?", draft.id).state, 'sent');
+assert.equal(one("SELECT COUNT(*) AS n FROM service_mail WHERE substr(id, 1, 14) = 'support-reply-'").n, 0, 'the answer went as this email, so no second one is queued');
+
+// E7 (QA 23 Dec 2026): the answer to someone who is not a customer marks their website message as replied.
+const grace = one("SELECT d.id, i.enquiry_id AS enquiry FROM mail_drafts d JOIN inbound_mail i ON d.source_key = 'support-answer:' || i.id WHERE d.to_email = 'grace@example.org'");
+const state = () => ({ ...one('SELECT workflow_status AS status, replied_by AS by, replied_at IS NOT NULL AS dated FROM public_enquiries WHERE id = ?', grace.enquiry) });
+assert.deepEqual(state(), { status: 'new', by: null, dated: 0 });
+await call('/api/staff/mail-drafts/' + grace.id, { method: 'POST', data: { action: 'send' } }, 200, ai);
+assert.deepEqual(take().map((item) => item.to), [['grace@example.org']]);
+assert.deepEqual(state(), { status: 'replied', by: 'owner@example.com', dated: 1 });
 
 // A customer who asked for deletion gets no AI draft.
 sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('ciara', ?)").run(iso());
