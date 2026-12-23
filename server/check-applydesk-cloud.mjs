@@ -440,6 +440,16 @@ assert.equal((await approve('q23stop', undefined, 409)).error, 'The customer sto
 assert.equal(ops('submit').length, 0, 'nothing was submitted');
 assert.equal(session('q23stop').approved_by, null);
 await call('/api/staff/apply-queue/q23stop/cloud/close', { method: 'POST', headers: owner, data: {} });
+// The CV was replaced and approved again while the filled form waited: that form still holds the old CV, so it is never submitted.
+role('q23cv', 'c-d', 'Nux', 'https://jobs.nux.example/apply');
+reset(); await start('q23cv');
+assert.equal(session('q23cv').state, 'review');
+sql.prepare("INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at) VALUES ('v-q23cv-2', 'c-d', 'q23cv', 'second.pdf', 10, ?)").run(new Date(Date.now() + 1000).toISOString());
+sql.prepare("UPDATE matches SET review_cv_id = 'v-q23cv-2', decided_at = ? WHERE id = 'q23cv'").run(new Date(Date.now() + 2000).toISOString());
+assert.match((await approve('q23cv', undefined, 409)).error, /^The CV was replaced after this form was filled/);
+assert.equal(ops('submit').length, 0, 'the old CV is not sent');
+assert.equal(session('q23cv').approved_by, null);
+await call('/api/staff/apply-queue/q23cv/cloud/close', { method: 'POST', headers: owner, data: {} });
 role('m60', 'c-d', 'Nu', 'https://jobs.nu.example/apply');
 reset(); await start('m60'); await approve('m60');
 const proof60 = session('m60').proof_key;

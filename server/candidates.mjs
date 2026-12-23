@@ -64,7 +64,7 @@ async function decideMatch(request, db, user, matchId, retired) {
         WHERE id = ? AND candidate_id = ? AND decision = 'approved'
         AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?)
         RETURNING ${MATCH_COLUMNS}`, at, at, matchId, user.id, matchId),
-      trackActivity(db, 'customer', user, 'Customer stopped an application', matchId, at, { candidateId: user.id, afterWrite: true }),
+      trackActivity(db, 'customer', user, 'Customer stopped the application', matchId, at, { candidateId: user.id, afterWrite: true }),
       stmt(db, `UPDATE applydesk_queue SET state = 'closed', taken_by = NULL, taken_at = NULL, note = ?1, state_at = ?2, updated_at = ?2
         WHERE match_id = ?3 AND state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer')
           AND EXISTS (SELECT 1 FROM matches WHERE id = ?3 AND candidate_id = ?4 AND withdrawn_at IS NOT NULL)

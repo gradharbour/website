@@ -24,6 +24,7 @@ const CLOUD_LIVE_STATES = "('opening', 'running', 'paused', 'review', 'manual', 
 const CLOUD_NOT_LIVE = 'Cloud applying is not switched on.';
 const CLOUD_NO_BROWSER = 'The cloud browser is not connected yet.';
 const CLOUD_STILL = 'The page still needs a person. Finish the step in the live view, then tap Done, continue.';
+const CLOUD_OLD_CV = 'The CV was replaced after this form was filled. Nothing was sent. Close the session and start again.';
 const CLOUD_METHODS = ['open', 'look', 'fill', 'liveView', 'submit', 'close'];
 const CLOUD_MANUAL_TEXT = 'apply by hand in the live view';
 // Browser minutes per Dublin day (audit item 87). Cloudflare's Workers Free plan gives 10 browser minutes a day; a paid plan can set
@@ -292,6 +293,8 @@ async function applydeskCloudApprove(env, user, matchId) {
   if (session.route === 'job-board') fail(409, 'LinkedIn, Indeed and Glassdoor applications are sent by hand.');
   if (!['ready-to-apply', 'needs-person'].includes(queue.state)) fail(409, 'This role is no longer open to apply. Nothing was sent.');
   await applydeskRequireJobOpen(db, matchId);
+  // Approved again after the form was filled: the CV was replaced in between, and the form still holds the old one.
+  if (await stmt(db, 'SELECT 1 AS yes FROM matches WHERE id = ? AND decided_at > ?', matchId, session.updated_at).first()) fail(409, CLOUD_OLD_CV);
   // The person may have kept working in the live view since the alert: look again, and submit only a clean review page.
   let page;
   try { page = await browser.look(session.provider_session_id); } catch { page = null; }

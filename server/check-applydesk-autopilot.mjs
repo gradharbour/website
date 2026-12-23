@@ -2463,10 +2463,10 @@ delete env.GRADHARBOUR_RESEND_KEY;
       assert.equal(matchRow(id).decision, 'declined');
       assert.ok(matchRow(id).withdrawn_at);
       assert.equal(matchRow(id).closed_at, null, 'never the employer closed the job');
-      assert.equal(auditCount('Customer stopped an application', id), 1);
+      assert.equal(auditCount('Customer stopped the application', id), 1);
       assert.equal(auditCount('Match declined', id), 0, 'one line in the activity log, not two');
       await withdraw('c-stopapp', id);
-      assert.equal(auditCount('Customer stopped an application', id), 1, 'again changes nothing');
+      assert.equal(auditCount('Customer stopped the application', id), 1, 'again changes nothing');
     }
     const other = inState('ready-to-apply', { candidateId: 'c-stopapp' });
     await withdraw('c-hand', other, 404);
@@ -2638,7 +2638,20 @@ delete env.GRADHARBOUR_RESEND_KEY;
       assert.deepEqual([queueRow(id).state, queueRow(id).taken_by, queueRow(id).reason], ['ready-to-decide', null, reason], state);
       await decide(id, 'approve');
       assert.deepEqual([queueRow(id).state, matchRow(id).review_cv_id], [after, cvId]);
+      // Back in Needs a person: somebody is told again. The first task was finished when the role left that state.
+      if (after === 'needs-person') assert.equal(taskRow(queueRow(id).task_id)?.status, 'todo', 'a new task after ' + state);
     }
+    // The same through the page's own moves: the old task is done, the new one is open, and there is never more than one open.
+    const blocked = inState('ready-to-apply', { candidateId: 'c-newcv' });
+    await take(blocked);
+    await move(blocked, 'needs-person', { reason: 'captcha' });
+    const firstTask = queueRow(blocked).task_id;
+    await uploadCv(blocked, 'blocked');
+    assert.equal(taskRow(firstTask).status, 'done');
+    await decide(blocked, 'approve');
+    assert.equal(queueRow(blocked).state, 'needs-person');
+    assert.notEqual(queueRow(blocked).task_id, firstTask);
+    assert.equal(taskRow(queueRow(blocked).task_id).status, 'todo');
     const first = role('c-newcv', { cv: false });
     await uploadCv(first, 'first');
     assert.equal(queueRow(first).state, 'ready-to-decide');

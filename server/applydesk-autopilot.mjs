@@ -244,9 +244,10 @@ async function applydeskQueueWaiting(db, candidateId, at) {
   ]);
   if (!waiting.length) return;
   const rows = waiting.map((job) => {
-    const duplicate = applydeskDuplicateIn(job, before);
+    const own = applydeskJobKeys(job);
+    const duplicate = applydeskDuplicateIn(own, before);
     // A role queued here counts at once: a later twin in the same list is the duplicate.
-    if (!duplicate) before.open.push(applydeskJobKeys(job));
+    if (!duplicate) before.open.push(own);
     return { id: job.id, note: duplicate ? applydeskDuplicateNote(duplicate) : null };
   });
   const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at)
@@ -317,6 +318,13 @@ async function applydeskTeamDecide(request, env, user, matchId) {
     (at) => auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true));
   // The reason stays with the match for the team and the cloud run only; the customer's pages never show it.
   if (won && !approve) await run(stmt(db, "UPDATE matches SET decline_reason = ? WHERE id = ? AND decision = 'declined' AND decline_reason IS NULL", data.reason, matchId));
+  // A role that was blocked before its CV was replaced goes back to Needs a person: it needs a new task, the first one was finished.
+  if (won && approve) {
+    try {
+      const blocked = await stmt(db, "SELECT * FROM applydesk_queue WHERE match_id = ? AND state = 'needs-person'", matchId).first();
+      if (blocked) await applydeskNotifyNeedsPerson(db, env, blocked, true);
+    } catch (error) { console.error('Apply Desk notification failed:', error?.name || 'Error'); } // the decision is saved
+  }
   return won ? json({ match }) : json({ match, already: true });
 }
 
@@ -664,9 +672,13 @@ function applydeskRoleKey(role) {
   return [...new Set(words)].join(' ');
 }
 
-// What two jobs are compared by. company and appliedOn are kept for the note.
-const applydeskJobKeys = (job) => ({ company: job.company, appliedOn: job.appliedOn ?? null, name: applydeskCompanyKey(job.company),
-  domain: applydeskBaseDomain(applydeskHostOf(job.url)), title: applydeskRoleKey(job.role) });
+// What two jobs are compared by. company and appliedOn are kept for the note. The title key is the slow one, so it is worked out only
+// when it is asked for: most jobs already differ by the employer, and a start can compare hundreds of roles in one request.
+function applydeskJobKeys(job) {
+  let title;
+  return { company: job.company, appliedOn: job.appliedOn ?? null, name: applydeskCompanyKey(job.company),
+    domain: applydeskBaseDomain(applydeskHostOf(job.url)), get title() { return title ??= applydeskRoleKey(job.role); } };
+}
 
 // The customer's jobs a new role is compared with: { applied, open }. list: the reader of readTogether, so the reads share one
 // database call with the caller's own. skipId: the role itself when it is saved already, else ''.
@@ -685,9 +697,8 @@ async function applydeskJobsBefore(list, candidateId, skipId, at) {
 
 // The customer's application in the last 90 days to the same job: the same employer (the same name once suffixes like Ltd and Ireland
 // are ignored, or the same employer domain; job boards and application systems identify no employer) AND the same job title (audit
-// item 54: another job at that employer is not a duplicate). { company, on } or null.
-function applydeskDuplicateIn(job, { applied, open }) {
-  const own = applydeskJobKeys(job);
+// item 54: another job at that employer is not a duplicate). own: the new role's applydeskJobKeys. { company, on } or null.
+function applydeskDuplicateIn(own, { applied, open }) {
   const sameTitle = (other) => own.title && other.title === own.title;
   const sameName = (other) => own.name.length >= 3 && other.name === own.name;
   const found = applied.find((other) => (sameName(other) || (own.domain && other.domain === own.domain)) && sameTitle(other));
@@ -704,7 +715,7 @@ async function applydeskDuplicateOf(db, candidateId, matchId, at = now()) {
     one('SELECT company, role, url FROM matches WHERE id = ? AND candidate_id = ?', matchId, candidateId),
     applydeskJobsBefore(list, candidateId, matchId, at),
   ]);
-  return match ? applydeskDuplicateIn(match, before) : null;
+  return match ? applydeskDuplicateIn(applydeskJobKeys(match), before) : null;
 }
 // The queue note for a dropped duplicate: applied before (on a date) or the same role already in the queue (on null).
 const applydeskDuplicateNote = (duplicate) => (duplicate.on

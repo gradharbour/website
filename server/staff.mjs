@@ -268,7 +268,7 @@ async function addMatch(request, db, user) {
   if (!await candidateExists(db, candidateId)) fail(404, 'This candidate was not found.');
   const id = crypto.randomUUID();
   const at = now();
-  const duplicate = user.isAgent ? null : applydeskDuplicateIn({ company, role, url }, await applydeskJobsBefore(readTogether(db).list, candidateId, '', at));
+  const duplicate = user.isAgent ? null : applydeskDuplicateIn(applydeskJobKeys({ company, role, url }), await applydeskJobsBefore(readTogether(db).list, candidateId, '', at));
   const queue = { state: duplicate ? 'closed' : 'ready-to-decide', note: duplicate ? applydeskDuplicateNote(duplicate) : null };
   const [inserted] = await batch(db, [
     stmt(db, `INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at)
