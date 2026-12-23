@@ -10,6 +10,7 @@ import { bindTips, clickable, openSheet, closeSheet, sheetIsOpen } from '/dash-d
 import { draggable, dropTarget } from '/staff-crm-kit.js';
 import { showViewFor } from '/staff-views.js';
 import { accessSection, accessReady } from '/staff-access.js';
+import { reportsPart } from '/staff-customer-reports.js';
 
 const root = byId('command-centre');
 const pipelineRoot = byId('pipeline-root');
@@ -699,7 +700,7 @@ function applicationFacts(id, item) {
     el('ul', { class: 'd-health' }, facts.map(([label, value]) => el('li', {}, el('span', { text: label }), el('b', {}, value)))));
 }
 
-// ---------- LinkedIn, employer updates and the weekly email in the drill-down ----------
+// ---------- LinkedIn and employer updates in the drill-down ----------
 const UPDATE_KIND = { received: ['Application received', 'info'], assessment: ['Assessment', 'warn'], interview: ['Interview invitation', 'good'],
   offer: ['Offer', 'good'], rejection: ['Not progressing', 'bad'], info: ['Employer update', 'muted'] };
 const MODE = { active: ['Service on', 'good'], paused: ['Paused', 'warn'], withdrawn: ['Stopped', 'bad'] };
@@ -784,49 +785,6 @@ function updatesBlock(item) {
     el('details', { class: 'd-more' }, el('summary', { text: 'Add an employer email' }), form));
 }
 
-const WEEKLY_SAID = { sent: 'Weekly update sent.', queued: 'Weekly update queued: no email sender is set up yet.',
-  handed: 'Weekly update queued for the company Gmail. It goes out on the bridge’s next run, within a few minutes.',
-  failed: 'The email did not go out. It will be tried again on the next run.', 'already-sent': 'Today’s weekly update was already sent.' };
-const WEEKLY_FROM = { gateway: 'Weekly updates go out every Monday morning through the application service.',
-  cloudflare: 'Weekly updates go out every Monday morning by Cloudflare Email Sending.',
-  gmail: 'Weekly updates go out every Monday morning from the company Gmail, through the Operations bridge.' };
-// One weekly update's state: sent, waiting for the company Gmail, or why it has not gone out.
-function weeklyState(mail, sender) {
-  if (mail.sentAt) return 'Sent ' + dateLabel(mail.sentAt);
-  const tries = mail.attempts ? ' · ' + mail.attempts + (mail.attempts === 1 ? ' try' : ' tries') : '';
-  if (mail.gmailError) return 'Not sent yet' + tries + ' · ' + mail.gmailError;
-  if (sender === 'gmail') return 'Waiting for the company Gmail' + tries;
-  return mail.attempts ? 'Not sent yet' + tries : 'Waiting to send';
-}
-// The weekly update email: whether email can go out, the last five updates and a button to send this week's now.
-function weeklySection(id, row, state) {
-  const status = el('p', { class: 'd-sub' });
-  const list = el('ul', { class: 'd-health' });
-  const paint = (next) => {
-    status.textContent = next.ready ? WEEKLY_FROM[next.sender] || 'Email is set up. Weekly updates go out every Monday morning.'
-      : 'No email sender is set up yet, so weekly updates wait in the queue and go out once one is added.';
-    list.replaceChildren(...(next.recent.length ? next.recent.map((mail) => el('li', {}, el('span', { text: 'Week of ' + dateLabel(mail.queuedAt) }),
-      el('b', { text: weeklyState(mail, next.sender) })))
-      : [el('li', {}, el('span', { text: 'No weekly updates yet' }))]));
-  };
-  const active = row?.serviceMode === 'active';
-  const send = el('button', { class: 'button primary compact', type: 'button', text: 'Send this week’s update now', disabled: !active });
-  send.addEventListener('click', async () => {
-    send.disabled = true;
-    try {
-      const result = await api(personPath(id, 'weekly-email'), { method: 'POST', data: {} });
-      paint(result);
-      announce(WEEKLY_SAID[result.state] || 'Weekly update saved');
-    } catch (error) { announce('Not sent: ' + error.message); }
-    send.disabled = false;
-    send.focus();
-  });
-  paint(state || { ready: false, recent: [] });
-  return el('section', {}, el('h3', { text: 'Weekly update email' }), status, list,
-    active ? null : el('p', { class: 'd-sub', text: 'Their Application Support is not on, so they get no weekly update.' }),
-    el('div', { class: 'd-actions' }, send, el('a', { class: 'd-link', href: personPath(id, 'weekly'), target: '_blank', rel: 'noopener', text: 'Preview this week’s summary' })));
-}
-
 async function drill(id, email) {
   if (!panel.isConnected) document.body.append(scrim, panel, toastRegion);
   returnFocus = document.activeElement;
@@ -835,9 +793,9 @@ async function drill(id, email) {
     el('span', { class: 'd-skel is-block' }));
   panel.hidden = false; scrim.hidden = false; panel.focus();
   try {
-    const [detail, linkedin, weekly, access] = await Promise.all([api(personPath(id, 'progress')),
+    const [detail, linkedin, access] = await Promise.all([api(personPath(id, 'progress')),
       api(personPath(id, 'linkedin')).then((result) => result.linkedin).catch(() => ({ url: null, by: null })),
-      api(personPath(id, 'weekly-email')).catch(() => null), api(personPath(id, 'services')).catch(() => null), accessReady]);
+      api(personPath(id, 'services')).catch(() => null), accessReady]);
     const row = data.progress?.customers.find((item) => item.id === id);
     const [mode, modeTone] = MODE[row?.serviceMode] || ['Service off', 'muted'];
     const results = row ? [row.appliedTotal + ' applied', row.interviews ? row.interviews + ' interview' + (row.interviews === 1 ? '' : 's') : '',
@@ -875,7 +833,7 @@ async function drill(id, email) {
         el('ol', { class: 'd-timeline' }, item.timeline.map((step) => el('li', {}, el('span', { text: (STAGE[step.stage] || step.stage) + (step.note ? ' · ' + step.note : '') }),
           el('time', { datetime: step.date, text: dateLabel(step.date) })))),
         applicationFacts(id, item), item.applicationId ? updatesBlock(item) : null))) : empty('No applications yet')),
-      weeklySection(id, row, weekly),
+      reportsPart(id),
       el('section', {}, el('h3', { text: 'Sessions' }), detail.sessions.length ? el('ul', { class: 'd-rows' }, detail.sessions.map((s) => el('li', { text: fmtTime(s.startsAt) + ' · ' + s.status }))) : el('p', { class: 'd-sub', text: 'No sessions booked' })),
       el('section', {}, el('div', { class: 'd-actions' }, tools))].filter((kid) => kid != null));
   } catch (error) {

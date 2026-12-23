@@ -527,6 +527,13 @@ body.staff-page .cd-work li[data-on] .cd-dot { opacity: 1; }
 body.staff-page .cd-ws-access .s-paid { margin: 0; }
 body.staff-page .cd-delivs, body.staff-page .cd-cv-list, body.staff-page .cd-apps { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 body.staff-page .cd-deliv, body.staff-page .cd-cv-list > li, body.staff-page .cd-app { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 14px; padding: 12px 14px; border: 1px solid var(--d-line); border-radius: 12px; background: var(--d-card); min-width: 0; }
+body.staff-page .cd-cv-list > li[hidden] { display: none; }
+/* Lists that show their first rows, and the weekly and monthly reports (staff-customer-kit.js, staff-customer-reports.js). */
+body.staff-page .cd-folded, body.staff-page .cd-reports { display: grid; gap: 10px; min-width: 0; }
+body.staff-page .cd-more { justify-self: start; }
+body.staff-page .cd-said { margin: 0; color: var(--d-good); font-size: 13.5px; }
+body.staff-page .cd-said[data-error] { color: var(--d-bad); }
+body.staff-page .cd-said:focus { outline: none; }
 body.staff-page .cd-deliv-main, body.staff-page .cd-cv-main { display: grid; gap: 2px; flex: 1 1 240px; min-width: 0; }
 body.staff-page .cd-deliv-side, body.staff-page .cd-cv-side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 body.staff-page .cd-deliv-side select { min-height: 34px; }
