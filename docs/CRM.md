@@ -18,7 +18,7 @@ The menu on the left opens with names or folds to icons; the choice is kept on e
 | Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
 | Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No |
 | Team | Team access (owners only), Apply Desk agents, activity log | Yes | Yes | No |
-| Settings | Bridge status, alerts, AI spend caps, booking hours, templates, social pages, task emails, Google Sheet, export | Yes | No | No |
+| Settings | Bridge status, alerts, AI spend caps, booking hours, templates, social pages, task emails, Google Sheet, Apply Desk queue, old CV files, export | Yes | No | No |
 | Engine | Engine health (owners and admins) and the application service | Yes | Yes | Yes |
 
 Only an owner deletes tasks or projects, exports data or changes settings. Admins see every customer's profile, CVs and applications, so Operations asks before granting that role.
@@ -31,7 +31,8 @@ Messages lists every website form, newest first: contact messages, written sessi
 - Dates: Today, Last 7 days, Last 30 days, This month, All time or Custom dates. Days are Irish days (Europe/Dublin). Messages, the leads board, the channel report and the export use the same filter.
 - A message nobody has answered for 2 days shows "Waiting" with the number of days. It turns red at 7 days.
 - Open a message to see the person sheet: one timeline for that email address (forms with their status, calls, the lead stage for owners and admins, and tasks), the reply templates, and one-click Gmail, WhatsApp, LinkedIn search and New task.
-- Gmail opens a draft in the company mailbox. WhatsApp opens a chat with the template text when the person gave a phone number. Mark the message Replied after sending. With the bridge on, a reply sent from the company Gmail marks the message Replied by itself within about five minutes.
+- Gmail opens a draft in the company mailbox. WhatsApp opens a chat with the template text when the person gave a phone number. Mark the message Replied after sending. With the bridge on, a reply sent from the company Gmail marks the message Replied by itself, usually within 15 minutes.
+- A message whose call is still to come cannot be deleted, or the guest would keep a call that nobody could cancel. Choose "Cancel call" under More first, then delete the message.
 
 ## Spam, bot and fake-email checks
 
@@ -93,21 +94,27 @@ With the bridge on, each booking gets a Google Calendar event with a Meet link (
 
 Each panel shows the setting in one line and folds its form away. The server checks every value again.
 
+Two owners can have Settings open at once. Each save carries the version the page read (`versions` in `GET /api/staff/crm/settings`, `version` in the `PUT`). When someone else saved that setting first, the server answers 409 and changes nothing: the form keeps what was typed and offers Reload, which shows their version with the typed form folded under it. A script that sends no `version` saves without this check. Tasks → Projects works the same way (`updatedAt`).
+
 | Panel | What it sets |
 | --- | --- |
 | Company Gmail bridge | Last check-in, Gmail sends left today, Google Calendar and Meet, busy times, emails and events waiting, sent in the last 7 days |
 | New form alerts | On or off, which forms, who gets them (empty means the owners), also alert for possible spam, most alerts in one day (40 by default) |
 | AI spend caps | Most WhatsApp AI answers a day (100 by default) and most cloud runs a day (50 by default), each 0 to stop them, counted per Irish day; the daily founder digest and Monday report on or off (on by default). Shows today's use and the cloud browser minutes (`APPLYDESK_BROWSER_MINUTES`). `docs/OPERATIONS.md`, Founder digest, spend caps and refund checks |
 | Call booking hours | Days, first call starts, last call ends by, call length, break between calls, shortest notice in hours, days offered to book, most new bookings in 24 hours, blocked dates, calendar events with Meet, the 24-hour reminder, hide times when the company calendar is busy |
-| Support hours | The days and times the team answers messages, and the reply time customers read ("within two working days"). Library answers and templates use them as `{support_hours}` and `{reply_time}`. Website pages and emails still hold their own wording until stage 1b |
+| Support hours | The days and times the team answers messages, and the reply time customers read ("within two working days"). Library answers and templates use them as `{support_hours}` and `{reply_time}`. The website pages and customer emails still have their own text for the reply time: change them too |
 | Reply templates | Email and WhatsApp templates. A published library entry with the same id is used in its place, and an archived one removes the template (`docs/OPERATIONS.md`, Knowledge library). `{first_name}`, `{name}`, `{email}`, `{booking_link}`, `{fit_check_link}`, `{site}` and the social pages are filled in when a teammate uses one |
 | Company social pages | LinkedIn, Facebook, Instagram, YouTube and X addresses, used for tracked links and templates |
 | Task emails and Google Sheet | Email a teammate when someone gives them a task; keep a Google Sheet of every form up to date |
+| Apply Desk | The owner of the queue (gets a task when a role needs a person; with nobody chosen, the first site owner does) and how many customers one cloud run works on at a time (1 to 8). Shows whether Cloud applying and Account access wording are on, and cannot change them |
+| Old CV files | A button that deletes CV files no customer and no application uses: files left when a delete did not work or an upload did not finish. It asks first, takes up to 25 files a press, and is in the activity log as "CV cleanup run" |
 | Export data | One Excel workbook, or one sheet as CSV, for the chosen dates, with or without spam |
 
 ## Exports and the Google Sheet
 
-The export has one sheet per form type (contact messages, session requests, fit checks, CV checks, intro calls, 1-on-1 sessions), one for tasks, one for applications and one for service deliverables, with labelled columns and Irish dates. The Applications sheet has, for each application, the customer, company, role, status, the CV used, its score and score type (ATS Hound out of 100, or the share of the advert's requirements found), the missing keywords, whether a cover letter went with it, the evidence link, the follow-up date and the job link. The Service deliverables sheet has each service's status, the score before and after (such as the LinkedIn profile out of 100), the note, the file link and who updated it. The browser builds the Excel or CSV file; the server only sends the rows. Every export is recorded in the activity log with its row count and dates.
+The export has one sheet per form type (contact messages, session requests, fit checks, CV checks, intro calls, 1-on-1 sessions), and one each for tasks, applications, service deliverables, people, companies and deals, with labelled columns and Irish dates. The Applications sheet has, for each application, the customer, company, role, status, the CV used, its score and score type (ATS Hound out of 100, or the share of the advert's requirements found), the missing keywords, whether a cover letter went with it, the evidence link, the follow-up date and the job link. The Service deliverables sheet has each service's status, the score before and after (such as the LinkedIn profile out of 100), the note, the file link and who updated it. The browser builds the Excel or CSV file; the server only sends the rows.
+
+The browser asks for one sheet at a time, in parts of 500 rows (`GET /api/staff/crm/export?sheet=People`, then `&after=<next>&log=<log>` until `next` is null), because all sheets in one answer took more processing time than the Workers Free plan allows. A CSV loads only its own sheet. Every export is one line in the activity log with its row count, dates and sheets, however many parts it took. Without `sheet` the route still answers with everything at once.
 
 When the owner turns the Google Sheet on, the bridge writes the same sheets (applications and deliverables included), for the last 365 days and without spam, once an hour. It makes a spreadsheet called "GradHarbour CRM" in the company Google Drive. The synced tabs are rewritten each hour, so do not type in them; add your own tabs instead. To use an existing spreadsheet, put its ID in the Script property `SHEET_ID`.
 
@@ -133,7 +140,7 @@ What the bridge does on each run:
 - Claims up to 6 emails and 4 calendar jobs. Each job has a 10-minute lease, and an email is sent at most once even if a run is cut short. A job that fails 5 times stops, and Settings counts it under failed this week.
 - Sends booking emails, form alerts and task emails from the company Gmail with the label `gh-automated`, then customers' weekly updates and service emails when no other sender is set up ("Customers: LinkedIn, employer emails and the weekly update" below), within the same 6 emails a run. While customer emails wait, up to 2 of the 6 places are kept for them, so team email never holds them back (QA 17 Dec 2026). A booking email waits up to 15 minutes for its calendar event, so it can carry the Meet link.
 - Every 15 minutes, sends the company calendar's busy times for the next 60 days. Booking hides those times when "Hide times when the company calendar is busy" is on.
-- Every 15 minutes (from script version 2), looks in Sent mail for the team's replies to people with open website messages from the last 14 days, and marks those messages Replied. Its own automatic emails never count.
+- Every 15 minutes (from script version 2), looks in Sent mail for the team's replies to people with open website messages from the last 14 days, and marks those messages Replied. Its own automatic emails never count. One look covers 25 people: the 15 with the newest messages every time, and 10 of the others in turn, so with many open messages an older one can take a few looks.
 - Once an hour, updates the Google Sheet when it is on, and clears old entries from Script properties.
 
 To stop it, run `stopBridge`. The website keeps the jobs: emails wait up to 2 days, then count as failed in Settings. To run without the calendar, set the Script property `CALENDAR` to `off`. To change the key, set the new value in both places, then run `startBridge` again. Apps Script > Executions shows each run and any error; the key is never logged.
@@ -147,7 +154,7 @@ Gmail limits how many emails a free account sends a day. The bridge reports what
 - Migration `0022_operations_crm` adds `crm_settings`, `crm_daily_counts`, `crm_jobs`, `staff_projects`, `staff_tasks` and `staff_task_comments`; spam, source and Gmail thread columns on `public_enquiries`; and phone, Meet link, calendar event, cancel and move columns on `intro_calls`. It only adds tables, columns and indexes.
 - Secrets: `GRADHARBOUR_BRIDGE_KEY` (32 or more characters) turns the bridge on. `GRADHARBOUR_CONTACT_KEY` signs the private links and form times.
 - Code: `server/crm.mjs` (settings, checks, channels, alerts, the person sheet, bridge routes), `server/crm-booking.mjs` (hours, busy times, the private link), `server/crm-tasks.mjs`, `server/crm-export.mjs`; screens in `dist/staff-crm*.js`, `dist/staff-tasks.js`, `dist/staff-settings.js` and `dist/staff-export.js`.
-- `node server/check-crm.mjs` tests the checks, roles, settings, bridge routes, bookings, tasks and exports.
+- `node server/check-crm.mjs` tests the checks, roles, settings, bridge routes, bookings, tasks and exports, and ends with `server/check-staff-settings.mjs`, which uses the Settings screen itself (without a browser) against the real server.
 
 ## Applications: CV used and score
 

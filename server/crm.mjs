@@ -67,11 +67,21 @@ const CRM_SOCIAL_HOSTS = { linkedin: /(^|\.)linkedin\.com$/, facebook: /(^|\.)fa
   youtube: /(^|\.)(youtube\.com|youtu\.be)$/, x: /(^|\.)(x\.com|twitter\.com)$/ };
 
 async function crmSetting(db, key) {
+  let value = null;
+  try {
+    value = (await stmt(db, 'SELECT value FROM crm_settings WHERE key = ?', key).first())?.value ?? null;
+  } catch (error) {
+    console.warn('CRM: settings not read', { key, error: error?.name || 'Error' });
+  }
+  return crmSettingOf(key, value);
+}
+
+// The saved text of a setting (null: never saved) over its defaults.
+function crmSettingOf(key, value) {
   const base = CRM_DEFAULTS[key] || {};
   let saved = {};
   try {
-    const row = await stmt(db, 'SELECT value FROM crm_settings WHERE key = ?', key).first();
-    saved = row ? JSON.parse(row.value) : {};
+    saved = value ? JSON.parse(value) : {};
   } catch (error) {
     console.warn('CRM: settings not read', { key, error: error?.name || 'Error' });
   }
@@ -191,7 +201,9 @@ async function crmSettingsView(env) {
   const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
   const [team, stored, jobs, problems] = await Promise.all([
     crmTeam(env),
-    all(stmt(db, "SELECT key, value, updated_by AS updatedBy, updated_at AS updatedAt FROM crm_settings WHERE key IN ('bridge', 'calendar_busy')")),
+    // Each value with its version, in one read, so a save can never carry a newer version than the value on the screen.
+    all(stmt(db, 'SELECT key, value, updated_at AS updatedAt FROM crm_settings WHERE key IN (SELECT value FROM json_each(?))',
+      JSON.stringify([...CRM_SETTING_KEYS, 'bridge', 'calendar_busy']))),
     stmt(db, `SELECT SUM(done_at IS NULL) AS waiting, SUM(done_at IS NOT NULL AND error IS NOT NULL AND done_at >= ?) AS failed,
       SUM(done_at IS NOT NULL AND error IS NULL AND done_at >= ?) AS done FROM crm_jobs`,
     new Date(Date.now() - 7 * 86400000).toISOString(), new Date(Date.now() - 7 * 86400000).toISOString()).first(),
@@ -200,10 +212,15 @@ async function crmSettingsView(env) {
       WHERE error IS NOT NULL AND created_at >= ? ORDER BY COALESCE(done_at, created_at) DESC, id LIMIT 8`, weekAgo)),
   ]);
   const settings = {};
-  for (const key of CRM_SETTING_KEYS) settings[key] = await crmSetting(db, key);
+  const versions = {};
+  const rowOf = (key) => stored.find((row) => row.key === key);
+  for (const key of CRM_SETTING_KEYS) {
+    settings[key] = crmSettingOf(key, rowOf(key)?.value);
+    versions[key] = rowOf(key)?.updatedAt || '';
+  }
   const read = (key) => {
     try {
-      return JSON.parse(stored.find((row) => row.key === key)?.value || 'null');
+      return JSON.parse(rowOf(key)?.value || 'null');
     } catch {
       return null;
     }
@@ -211,7 +228,7 @@ async function crmSettingsView(env) {
   const bridge = read('bridge');
   const busy = read('calendar_busy');
   return json({
-    settings, team, forms: [...CRM_FORMS], owners: ownerEmails(env), spendToday: await spendToday(env),
+    settings, versions, team, forms: [...CRM_FORMS], owners: ownerEmails(env), spendToday: await spendToday(env),
     bridge: { connected: crmBridgeOn(env), lastSeen: bridge?.lastSeen || null, quota: bridge?.quota ?? null, calendar: bridge?.calendar ?? null,
       busyUpdatedAt: busy?.updatedAt || null, busyCount: busy?.busy?.length || 0 },
     jobs: { waiting: jobs?.waiting || 0, failed: jobs?.failed || 0, done: jobs?.done || 0 },
@@ -235,14 +252,18 @@ async function crmSaveSettings(request, env, user) {
   const input = await readJson(request, 24576);
   if (!CRM_SETTING_KEYS.includes(input.key)) fail(422, 'Choose a listed setting.');
   const value = crmCleanSetting(input.key, input.value, input.key === 'alerts' ? await crmTeam(env) : []);
+  // The version the screen loaded, as companySave checks it: two owners saving at once must not undo each other (QA 23 Dec 2026, G2).
+  // Left out, the value is saved whatever is there.
+  if (input.version !== undefined && typeof input.version !== 'string') fail(422, 'Send the version you last saw.');
   const at = now();
-  await batch(env.DB, [
-    stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
-    input.key, JSON.stringify(value), user.email, at),
-    auditStaff(env.DB, user, 'Changed CRM settings: ' + input.key, input.key, at),
+  const [saved] = await batch(env.DB, [
+    stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES (?1, ?2, ?3, ?4)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at
+      WHERE ?5 IS NULL OR crm_settings.updated_at = ?5 RETURNING key`, input.key, JSON.stringify(value), user.email, at, input.version ?? null),
+    auditStaff(env.DB, user, 'Changed CRM settings: ' + input.key, input.key, at, true),
   ]);
-  return json({ saved: true, key: input.key, value });
+  if (!saved.results?.length) fail(409, 'Someone else changed this setting. Reload it to see their version.');
+  return json({ saved: true, key: input.key, value, version: at });
 }
 
 // ---------- Dates (Irish time) ----------
