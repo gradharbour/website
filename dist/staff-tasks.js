@@ -4,16 +4,16 @@
 // priority, status, checklist and the person it is about, and holds the comments.
 // Owners and admins manage every task and project. Bookings teammates see and update their own tasks. Only an owner
 // deletes. The server checks all of this on every request.
-import { api, button, byId, refocus } from '/portal-shared.js';
+import { api, button, byId, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, openPerson, draggable, dropTarget } from '/staff-crm-kit.js';
-import { isOld, onScreen, onTabOpen } from '/staff-desk.js';
+import { customerLine, foldFilters, isOld, onScreen, onTabOpen, shortList } from '/staff-desk.js';
 
 const STATUS = [['todo', 'To do'], ['doing', 'In progress'], ['waiting', 'Waiting'], ['done', 'Done']];
 const STATUS_LABEL = Object.fromEntries(STATUS);
 const PRIORITY = [['low', 'Low'], ['normal', 'Normal'], ['high', 'High'], ['urgent', 'Urgent']];
 const PRIORITY_LABEL = Object.fromEntries(PRIORITY);
-const PRIORITY_TONE = { low: 'muted', normal: 'info', high: 'warn', urgent: 'bad' };
+const PRIORITY_TONE = { high: 'warn', urgent: 'bad' };
 const PROJECT_STATUS = [['active', 'Active'], ['paused', 'Paused'], ['done', 'Done']];
 const PROJECT_LABEL = Object.fromEntries(PROJECT_STATUS);
 const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
@@ -24,7 +24,7 @@ const tasks = {
   addProject: byId('new-project'), filters: byId('task-filters'), who: byId('task-who'), due: byId('task-due'), project: byId('task-project'),
   dueCustom: byId('task-due-custom'), dueFrom: byId('task-due-from'), dueTo: byId('task-due-to'),
   search: byId('task-search'), views: byId('task-views'), tab: document.querySelector('#staff-tabs a[href="#tasks"]'),
-  data: null, view: 'board', ticket: 0, started: false, me: null, askedAt: 0, drawn: false,
+  data: null, view: 'board', ticket: 0, started: false, me: null, askedAt: 0, drawn: false, countFilters: null,
 };
 
 // created: the confirmation for a new task, so Messages and the leads board can show it when the task was made there.
@@ -32,14 +32,10 @@ const notify = (created = '') => document.dispatchEvent(new CustomEvent('gh:task
 const nameOf = (email) => !email ? 'Not assigned' : email === tasks.data?.me ? 'You' : email.split('@')[0];
 const late = (task) => Boolean(task.dueOn) && task.status !== 'done' && task.dueOn < dublinDay();
 
-function dueChip(task) {
-  if (!task.dueOn) return null;
-  if (task.status === 'done') return chip('Due ' + dayLabel(task.dueOn), 'muted');
-  const today = dublinDay();
-  if (task.dueOn < today) return chip('Overdue, ' + dayLabel(task.dueOn), 'bad');
-  if (task.dueOn === today) return chip('Due today', 'warn');
-  return chip('Due ' + dayLabel(task.dueOn), 'muted');
-}
+// Colour is for what needs someone now: overdue, due today, high or urgent. The rest of a task is plain words.
+const dueChip = (task) => late(task) ? chip('Overdue, ' + dayLabel(task.dueOn), 'bad')
+  : task.dueOn && task.status !== 'done' && task.dueOn === dublinDay() ? chip('Due today', 'warn') : null;
+const priorityChip = (task) => ['high', 'urgent'].includes(task.priority) ? chip(PRIORITY_LABEL[task.priority], PRIORITY_TONE[task.priority]) : null;
 
 function select(name, choices, value) {
   const input = el('select', { name }, choices.map(([key, label]) => el('option', { value: key, text: label })));
@@ -128,6 +124,7 @@ function fillChoices(data) {
   };
   keep(t.project, [['', 'All projects'], ...data.projects.map((project) => [project.id, project.name])]);
   keep(t.who, [['', 'Everyone'], ['me', 'Me'], ...data.team.filter((person) => person.email !== data.me).map((person) => [person.email, person.email])]);
+  t.countFilters();
 }
 
 // Board or list: which one shows, and which button is pressed.
@@ -145,9 +142,9 @@ function paint() {
   const shown = data.tasks;
   const open = shown.filter((task) => task.status !== 'done');
   const range = dueWords();
-  t.counts.textContent = [plural(shown.length, 'task') + ' shown' + (range ? ', ' + range : ''), open.length + ' open',
+  t.counts.textContent = [plural(open.length, 'open task') + (range ? ' ' + range : ''), data.counts.mine + ' for you',
     // Managers' overdue count covers everyone's tasks (crmListTasks), whatever the filters show, so it says so.
-    data.counts.mine + ' open for you', data.counts.overdue ? data.counts.overdue + ' overdue' + (data.canManage ? ' across the team' : '') : 'nothing overdue'].join(' · ');
+    data.counts.overdue ? data.counts.overdue + ' overdue' + (data.canManage ? ' across the team' : '') : 'nothing overdue'].join(' · ');
   if (t.tab) {
     let badge = t.tab.querySelector('.s-count');
     if (!badge) t.tab.append(badge = el('span', { class: 's-count' }));
@@ -168,12 +165,13 @@ function paint() {
 function taskCard(task) {
   const total = task.checklist.length;
   const ticked = task.checklist.filter((item) => item.done).length;
+  const due = dueChip(task);
+  const priority = priorityChip(task);
   const card = el('li', { class: 'crm-card' + (late(task) ? ' is-late' : ''), 'data-id': task.id },
     el('h4', { text: task.title }),
-    el('p', { class: 'crm-meta', text: [nameOf(task.assignee), task.projectName].filter(Boolean).join(' · ') }),
-    el('div', { class: 'crm-chips' }, dueChip(task), task.priority !== 'normal' ? chip(PRIORITY_LABEL[task.priority], PRIORITY_TONE[task.priority]) : null,
-      total ? chip(ticked + ' of ' + total, ticked === total ? 'good' : 'muted') : null,
-      task.commentCount ? chip(plural(task.commentCount, 'comment'), 'muted') : null));
+    el('p', { class: 'crm-meta', text: [nameOf(task.assignee), task.projectName, !due && task.dueOn ? 'due ' + dayLabel(task.dueOn) : '', task.priority === 'low' ? 'low priority' : '',
+      total ? ticked + ' of ' + total + ' done' : '', task.commentCount ? plural(task.commentCount, 'comment') : ''].filter(Boolean).join(' · ') }),
+    due || priority ? el('div', { class: 'crm-chips' }, due, priority) : null);
   draggable(card, 'task:' + task.id);
   return clickable(card, () => openTask(task.id), 'Open task ' + task.title);
 }
@@ -183,7 +181,7 @@ function paintBoard(list) {
   t.board.replaceChildren(...STATUS.map(([status, label]) => {
     const rows = list.filter((task) => task.status === status);
     const column = el('ul', { class: 'crm-cards', 'aria-label': label },
-      rows.length ? rows.map(taskCard) : el('li', { class: 'crm-none', text: status === 'done' ? 'Nothing done in the last 30 days' : 'No tasks here' }));
+      rows.length ? shortList(rows.map(taskCard), 'tasks ' + status, 6) : el('li', { class: 'crm-none', text: status === 'done' ? 'Nothing done in the last 30 days' : 'No tasks here' }));
     dropTarget(column, 'task', (id) => {
       const task = t.data.tasks.find((row) => row.id === id);
       if (task && task.status !== status) moveTask(task, status);
@@ -197,8 +195,8 @@ function paintList(list) {
   t.rows.replaceChildren(...(list.length ? list.map((task) => clickable(el('tr', { class: late(task) ? 'is-late' : null },
     // data-label names each cell on a phone, where the rows stack as small cards (staff-crm.css).
     el('th', { scope: 'row', text: task.title }), el('td', { 'data-label': 'Project', text: task.projectName || '' }),
-    el('td', { 'data-label': 'Assigned to', text: nameOf(task.assignee) }), el('td', { 'data-label': 'Due' }, dueChip(task) || ''),
-    el('td', { 'data-label': 'Priority' }, chip(PRIORITY_LABEL[task.priority], PRIORITY_TONE[task.priority])),
+    el('td', { 'data-label': 'Assigned to', text: nameOf(task.assignee) }), el('td', { 'data-label': 'Due' }, dueChip(task) || dayLabel(task.dueOn)),
+    el('td', { 'data-label': 'Priority' }, priorityChip(task) || PRIORITY_LABEL[task.priority]),
     el('td', { 'data-label': 'Status', text: STATUS_LABEL[task.status] })), () => openTask(task.id), 'Open task ' + task.title))
     : [el('tr', {}, el('td', { colspan: '6', text: 'No tasks match these filters.' }))]));
 }
@@ -345,6 +343,20 @@ async function ensureData() {
   return tasks.data || { tasks: [], projects: [], team: [], me: tasks.me.email, canManage: false, canDelete: false };
 }
 
+// The links in a task's notes, as buttons: an Apply Desk task names the role that waits ("…/staff#apply-queue?match=…",
+// applydeskNeedsTask in server/applydesk-autopilot.mjs), and in a text box nobody can press it. A link to this console closes the sheet
+// and goes there; anything else opens in a new tab.
+function noteLinks(notes) {
+  const found = [...new Set((notes || '').match(/https?:\/\/[^\s<>"]+/g) || [])].slice(0, 4);
+  return found.map((text) => {
+    let url;
+    try { url = new URL(text.replace(/[.,;:)]+$/, '')); } catch { return null; }
+    if (url.pathname !== '/staff') return link(url.hostname, url.href, { external: true, buttonStyle: 'secondary' });
+    const tab = [...document.querySelectorAll('#staff-tabs a')].find((item) => !item.hidden && item.getAttribute('href') === url.hash.split('?')[0]);
+    return tab ? button('Open in ' + (tab.querySelector('.s-tab-name') || tab).textContent, () => { closeSheet(); location.hash = url.hash; }) : null;
+  }).filter(Boolean);
+}
+
 // The task sheet: a new task (prefill from a message, person or lead) or an existing one with its comments.
 function taskForm(data, task, comments, prefill = {}) {
   const manage = data.canManage;
@@ -425,7 +437,13 @@ function taskForm(data, task, comments, prefill = {}) {
 
   const save = el('button', { type: 'submit', class: 'button primary', text: task ? 'Save changes' : 'Create task' });
   const actions = el('div', { class: 'portal-actions' }, save);
-  if (task && task.contactEmail) actions.append(button('Person and history', () => openPerson(task.contactEmail)));
+  // Who the task is about and where its notes point, above everything that can be changed.
+  const about = el('div', { class: 'crm-about' });
+  const drawAbout = () => {
+    const links = [task.contactEmail ? button('Person and history', () => openPerson(task.contactEmail)) : null, ...noteLinks(task.notes)].filter(Boolean);
+    about.replaceChildren(...[links.length ? el('div', { class: 'portal-actions' }, links) : null, task.contactEmail ? customerLine({ email: task.contactEmail }) : null].filter(Boolean));
+  };
+  if (task) drawAbout();
   if (task && data.canDelete) {
     actions.append(button('Delete task', async () => {
       if (!window.confirm('Delete this task and its comments? This cannot be undone.')) return;
@@ -468,6 +486,7 @@ function taskForm(data, task, comments, prefill = {}) {
         const saved = await api('/api/staff/tasks/' + encodeURIComponent(task.id), { method: 'PATCH', data: { ...changes, updatedAt: task.updatedAt } });
         Object.assign(task, saved);
         document.getElementById('d-sheet-title').textContent = saved.title;
+        if ('contactEmail' in changes || 'notes' in changes) drawAbout();
         say(feedback, 'Task saved.');
       } else {
         const made = await api('/api/staff/tasks', { method: 'POST', data: { ...fields, checklist, enquiryId: value.enquiryId || null } });
@@ -485,9 +504,7 @@ function taskForm(data, task, comments, prefill = {}) {
       save.disabled = false;
     }
   });
-  const parts = [form];
-  if (task) parts.push(commentsBox(task, comments));
-  return parts;
+  return task ? [about, form, commentsBox(task, comments)] : [form];
 }
 
 function commentsBox(task, comments) {
@@ -626,6 +643,7 @@ function start() {
   t.who.value = saved.who || '';
   t.project.append(el('option', { value: saved.project || '', text: saved.project ? 'Saved project' : 'All projects' }));
   t.project.value = saved.project || '';
+  t.countFilters = foldFilters(t.filters, () => [t.who.value, t.due.value, t.project.value].filter(Boolean).length);
   t.started = true;
   for (const input of [t.who, t.due, t.project, t.dueFrom, t.dueTo]) {
     input.addEventListener('change', () => {

@@ -301,29 +301,26 @@
 </div>
 <div class="s-view" id="tasks" data-need="tasks" hidden>
 <section class="portal-panel" id="task-work">
-  <h2>Tasks</h2><p>Who is doing what, and by when. Drag a card to change its status, or open it for notes, a checklist and comments.</p>
+  <h2>Tasks</h2><p>Drag a task to another column, or open it to change it.</p>
   <button class="button primary" id="new-task" type="button">New task</button>
   <form class="crm-toolbar" id="task-filters" role="search" aria-label="Filter tasks">
+    <div class="crm-seg crm-stay" id="task-views" role="group" aria-label="Show tasks as"><button type="button" data-view="board" aria-pressed="true">Board</button><button type="button" data-view="list" aria-pressed="false">List</button><button type="button" data-view="calendar" aria-pressed="false">Calendar</button></div>
+    <label class="crm-grow">Search<input type="search" id="task-search" maxlength="100" autocomplete="off"></label>
     <label data-need="tasks-all" hidden>Assigned to<select id="task-who"></select></label>
     <div class="crm-dates"><label for="task-due">Due</label><select id="task-due"><option value="">Any time</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Due in the next 7 days</option><option value="month">Due this month</option><option value="none">No due date</option><option value="custom">Custom dates</option></select>
       <span class="crm-custom" id="task-due-custom" hidden><label>From<input type="date" id="task-due-from" min="2020-01-01" max="2100-12-31"></label><label>To<input type="date" id="task-due-to" min="2020-01-01" max="2100-12-31"></label></span></div>
     <label>Project<select id="task-project"></select></label>
-    <label class="crm-grow">Search<input type="search" id="task-search" maxlength="100" autocomplete="off"></label>
   </form>
-  <div class="crm-row">
-    <div class="crm-seg" id="task-views" role="group" aria-label="Show tasks as"><button type="button" data-view="board" aria-pressed="true">Board</button><button type="button" data-view="list" aria-pressed="false">List</button><button type="button" data-view="calendar" aria-pressed="false">Calendar</button></div>
-    <button class="button secondary" id="refresh-tasks" type="button">Refresh tasks</button>
-  </div>
-  <p id="task-counts" class="crm-counts"></p>
+  <div class="crm-row"><p id="task-counts" class="crm-counts"></p><button class="button secondary compact" id="refresh-tasks" type="button">Refresh</button></div>
   <p id="task-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="task-board" class="crm-board" aria-label="Tasks by status"></div>
-    <div id="task-calendar" class="harbour-calendar" aria-label="Task calendar" hidden></div>
-<div class="gh-table-scroll" id="task-table" hidden><table class="gh-founder-table">
+  <div id="task-calendar" class="harbour-calendar" aria-label="Task calendar" hidden></div>
+  <div class="gh-table-scroll" id="task-table" hidden><table class="gh-founder-table">
     <thead><tr><th scope="col">Task</th><th scope="col">Project</th><th scope="col">Assigned to</th><th scope="col">Due</th><th scope="col">Priority</th><th scope="col">Status</th></tr></thead>
     <tbody id="task-rows" data-compact="15"></tbody></table></div>
 </section>
 <section class="portal-panel" id="projects">
-  <h2>Projects</h2><p>Tasks grouped into projects, with how far each one has got.</p>
+  <h2>Projects</h2><p>Tasks that belong together.</p>
   <button class="button secondary" id="new-project" type="button" data-need="tasks-all" hidden>New project</button>
   <p id="project-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="task-projects" class="crm-projects"></ul>

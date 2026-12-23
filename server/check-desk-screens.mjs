@@ -213,11 +213,14 @@ const DESK = ['staff-crm.js', 'staff-support.js', 'staff-inbox.js', 'staff-mail-
 const VIEWS = ['contacts', 'hiring-contacts', 'messages', 'tasks', 'whatsapp', 'growth'];
 // Every desk tab as the page has it, signed in as this teammate, with none of them open. staff.js shows what the role may use and then
 // says that the page is ready.
-// page.refuse: an address that answers "busy" as long as it is set.
+// page.refuse: an address that answers "busy" as long as it is set. page.slow: [words of an address, a promise] holds its answer back.
 const deskPage = async (session = OWNER, remembered = {}) => {
   const busy = () => new Response(JSON.stringify({ error: 'The server is busy. Try again.' }), { status: 503, headers: { 'content-type': 'application/json' } });
   const page = await openPage({ views: { today: 'cc-today' }, html: VIEWS, modules: DESK, session,
-    fetch: (path, init) => (page.refuse && path.startsWith(page.refuse) ? busy() : site(path, init)) });
+    fetch: async (path, init) => {
+      if (page.slow && path.includes(page.slow[0])) await page.slow[1];
+      return page.refuse && path.startsWith(page.refuse) ? busy() : site(path, init);
+    } });
   for (const [key, value] of Object.entries(remembered)) localStorage.setItem(key, JSON.stringify(value));
   for (const element of page.document.querySelectorAll('[data-need]')) element.hidden = !session.can.includes(element.dataset.need);
   page.opened = [];
@@ -524,6 +527,338 @@ await section('Sending an email sends the text on screen once, and says to whom.
   assert.equal(outbox.length, before + 1);
   assert.match(outbox.at(-1).text, /We sent your application today\./);
   await page.until(() => page.document.getElementById('mail-drafts-list').textContent.includes('No emails are waiting.'), 'the empty list');
+});
+
+// ---------- Contacts ----------
+// 62 people, the latest first; one of them has an account, one asked for no contact.
+for (let i = 1; i <= 62; i++) {
+  const two = String(i).padStart(2, '0');
+  run(`INSERT INTO crm_people (id, email, first_name, last_name, phone, lifecycle, source, candidate_id, do_not_contact, dnc_reason, dnc_at, created_by, updated_by, created_at, updated_at, last_activity_at)
+    VALUES (?1, ?2, 'Person', ?3, ?4, ?5, 'manual', ?6, ?7, ?8, CASE WHEN ?7 = 1 THEN ?9 END, 'owner@example.com', 'owner@example.com', ?9, ?9, ?9)`, 'person-' + two, 'person' + two + '@example.com', two,
+  '087 555 00' + two, i % 2 ? 'lead' : 'prospect', i === 3 ? 'noname' : null, i === 4 ? 1 : 0, i === 4 ? 'Asked us by phone to stop' : '', ago(i));
+}
+const openContacts = async (session) => {
+  const page = await deskPage(session);
+  page.box = page.document.getElementById('contacts');
+  page.names = () => page.box.querySelectorAll('button.ct-open').map((item) => item.textContent);
+  page.line = () => page.box.querySelector('.ct-head').querySelector('.crm-counts').textContent;
+  page.sheet = () => page.document.querySelector('.d-sheet-body');
+  page.open = async (name) => {
+    page.button(name, page.box).focus();
+    page.button(name, page.box).click();
+    await page.until(() => page.document.getElementById('d-sheet-title')?.textContent === name && page.sheet().querySelector('.s-facts'), 'the sheet of ' + name);
+  };
+  page.close = () => page.button('Close').click();
+  page.show('contacts');
+  await page.until(() => page.names().length, 'the people');
+  page.asked();
+  return page;
+};
+const total = one('SELECT COUNT(*) AS total FROM crm_people WHERE merged_into IS NULL').total;
+
+await section('Contacts shows 15 people and 15 more with each press; the server is asked again when the first 50 are used up.', async () => {
+  const page = await openContacts();
+  assert.equal(page.names().length, 15);
+  assert.equal(page.line(), '15 of ' + total + ' people');
+  const more = page.button('Show more', page.box);
+  for (const shown of [30, 45]) {
+    more.click();
+    await page.settle();
+    assert.equal(page.names().length, shown);
+  }
+  assert.deepEqual(page.asked(), [], 'the answer held 50');
+  assert.equal(page.document.activeElement.textContent, page.names()[30], 'on to the first row that is new');
+  more.click();
+  await page.until(() => page.names().length === 60, 'the next page');
+  assert.deepEqual(page.asked(), ['/api/staff/crm/people']);
+  while (!more.hidden) { more.click(); await page.settle(); }
+  assert.equal(new Set(page.names()).size, total, 'everyone once');
+  assert.equal(page.line(), total + ' people');
+});
+
+await section('A late answer to an older search does not replace the newer one.', async () => {
+  const page = await openContacts();
+  let answer;
+  page.slow = ['q=Person+1', new Promise((done) => { answer = done; })];
+  page.field('Search', page.box).write('Person 1');
+  await page.until(() => page.requests.some((line) => line.includes('q=Person+1')), 'the first search');
+  page.field('Search', page.box).write('Person 27');
+  await page.until(() => page.names().join() === 'Person 27', 'the second search');
+  answer();
+  await page.settle();
+  assert.deepEqual(page.names(), ['Person 27']);
+  assert.equal(page.line(), '1 person found');
+});
+
+await section('A sheet that changed nothing leaves the list alone; after a change the list is read again where it was, with the same people chosen.', async () => {
+  const page = await openContacts();
+  page.button('Show more', page.box).click();
+  await page.settle();
+  const [first, second] = page.box.querySelectorAll('.ct-people tbody input');
+  for (const item of [first, second]) { item.checked = true; item.dispatchEvent(new Event('change')); }
+  const bar = page.box.querySelector('.ct-bulk');
+  assert.match(bar.textContent, /2 people chosen/);
+  const name = page.names()[20];
+  await page.open(name);
+  page.asked();
+  page.close();
+  await page.settle();
+  assert.deepEqual(page.asked(), [], 'nothing changed, nothing asked');
+  assert.equal(page.names().length, 30);
+  assert.equal(page.document.activeElement.textContent, name);
+  await page.open(name);
+  page.field('City', page.sheet()).value = 'Cork';
+  const form = page.button('Save changes', page.sheet()).closest('form');
+  form.submit();
+  form.submit();
+  await page.until(() => /Saved\./.test(page.sheet().textContent), 'the confirmation');
+  assert.equal(page.requests.filter((line) => line.startsWith('PATCH')).length, 1, 'one press, one request');
+  assert.match(page.sheet().querySelector('.s-facts').textContent, /Cork/);
+  assert.equal(page.document.activeElement.textContent, 'Saved.', 'the focus is on what happened');
+  page.asked();
+  page.close();
+  await page.until(() => page.requests.length, 'the list');
+  await page.settle();
+  assert.deepEqual(page.asked(), ['/api/staff/crm/people']);
+  assert.equal(page.names().length, 30, 'as many rows as before');
+  assert.match(bar.textContent, /2 people chosen/);
+  assert.equal(page.document.activeElement.textContent, name, 'back on the person');
+});
+
+await section('In Contacts a person with an account leads to their window, their jobs and their dashboard.', async () => {
+  const page = await openContacts();
+  await page.open('Person 03');
+  const line = page.sheet().querySelector('.crm-customer');
+  assert.equal(line.hidden, false);
+  assert.equal(line.querySelector('.d-chip'), null, 'they have not paid, so nobody calls them a customer here');
+  assert.equal(page.link('Dashboard', line).getAttribute('href'), '/dashboard?customer=noname');
+  page.button('Jobs applied', line).click();
+  assert.deepEqual(page.opened, [{ id: 'noname', email: 'person03@example.com', tab: 'jobs' }]);
+  assert.equal(page.document.querySelector('.d-sheet').hidden, true, 'the sheet makes room for the window');
+  await page.open('Person 05');
+  assert.equal(page.sheet().querySelector('.crm-customer'), null);
+});
+
+await section('Whoever asked for no contact: said in the list and first in the sheet, with the reason and without a way to write.', async () => {
+  const page = await openContacts();
+  const row = page.box.querySelectorAll('.ct-people tbody tr').find((item) => item.textContent.includes('Person 04'));
+  assert.ok(row.querySelectorAll('.d-chip').some((item) => item.textContent === 'Do not contact' && item.dataset.tip === 'Asked us by phone to stop'));
+  await page.open('Person 04');
+  assert.ok(page.sheet().textContent.startsWith('Do not contact. Asked us by phone to stop'));
+  assert.equal(page.link('Email in Gmail', page.sheet()), null);
+  assert.equal(page.link('WhatsApp', page.sheet()), null);
+  page.close();
+  await page.open('Person 05');
+  assert.ok(page.link('Email in Gmail', page.sheet()) && page.link('WhatsApp', page.sheet()));
+});
+
+await section('When someone else saved a person first, the sheet says so and shows the record as it is now.', async () => {
+  const page = await openContacts();
+  await page.open('Person 06');
+  run("UPDATE crm_people SET city = 'Galway', updated_at = ? WHERE id = 'person-06'", new Date().toISOString());
+  page.field('City', page.sheet()).value = 'Cork';
+  page.button('Save changes', page.sheet()).closest('form').submit();
+  await page.until(() => /Someone else changed this person/.test(page.sheet().textContent), 'the reason');
+  assert.match(page.sheet().querySelector('.s-facts').textContent, /Galway/);
+  assert.equal(page.field('City', page.sheet()).value, 'Galway');
+});
+
+await section('A company is added once per press, and is removed only after a second question.', async () => {
+  const page = await openContacts();
+  page.button('Companies', page.box).click();
+  await page.until(() => page.line() === '0 companies' || /compan/.test(page.line()), 'the companies');
+  page.button('Add company', page.box).click();
+  await page.until(() => page.document.getElementById('d-sheet-title')?.textContent === 'Add a company', 'the form');
+  page.field('Name', page.sheet()).value = 'Once Limited';
+  const form = page.button('Add company', page.sheet()).closest('form');
+  form.submit();
+  form.submit();
+  await page.until(() => page.document.getElementById('d-sheet-title').textContent === 'Once Limited', 'the company');
+  await page.settle();
+  assert.equal(one("SELECT COUNT(*) AS total FROM crm_companies WHERE name = 'Once Limited'").total, 1);
+  page.button('Remove company', page.sheet()).click();
+  await page.settle();
+  assert.equal(one("SELECT COUNT(*) AS total FROM crm_companies WHERE name = 'Once Limited'").total, 1, 'the first press asks');
+  page.button('Remove Once Limited for good?', page.sheet()).click();
+  await page.until(() => !one("SELECT 1 FROM crm_companies WHERE name = 'Once Limited'"), 'the company to go');
+  await page.until(() => /Once Limited was removed\./.test(page.box.textContent), 'the message');
+  assert.equal(page.document.querySelector('.d-sheet').hidden, true);
+  await page.until(() => !page.names().includes('Once Limited'), 'the list to follow');
+});
+
+await section('A change for several people is one request, says how many it changed, and keeps the list where it is.', async () => {
+  const page = await openContacts();
+  page.button('Show more', page.box).click();
+  await page.settle();
+  const boxes = page.box.querySelectorAll('.ct-people tbody input');
+  for (const item of boxes.slice(0, 3)) { item.checked = true; item.dispatchEvent(new Event('change')); }
+  const bar = page.box.querySelector('.ct-bulk');
+  page.field('Change', bar).choose('tag');
+  page.field('Tag', bar).value = 'january';
+  page.button('Apply', bar).closest('form').submit();
+  page.button('Apply', bar).closest('form').submit();
+  await page.until(() => /Changed 3 of 3 people\./.test(page.box.textContent), 'the message');
+  assert.equal(page.requests.filter((line) => line.startsWith('POST')).length, 1);
+  await page.settle();
+  assert.equal(bar.hidden, true);
+  assert.equal(page.names().length, 30);
+  // The new tag is a filter now, and the button says that one is on.
+  page.field('Tag', page.box).choose('january');
+  await page.until(() => page.names().length === 3, 'the people with that tag');
+  assert.equal(page.line(), '3 people found');
+  assert.equal(page.box.querySelector('.crm-filters').textContent, 'Filters1');
+});
+
+const inDays = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+await section('Paid services are one fold that says how many run; a day they were bought has no time, and a state starts with a capital.', async () => {
+  for (const [id, service, from, to] of [['s-run', 'application-support', -20, 40], ['s-end', 'cv-rewrite', -90, -5]]) {
+    run(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+      VALUES (?, 'noname', ?, ?, ?, 'owner@example.com', ?5, 'owner@example.com', ?5)`.replaceAll('?5', "'" + ago(1) + "'"), id, service, inDays(from), inDays(to));
+  }
+  const page = await openContacts();
+  await page.open('Person 03');
+  const fold = page.sheet().querySelectorAll('.ct-fold').find((item) => item.querySelector('h3').textContent === 'Paid services');
+  assert.ok(fold && !fold.open, 'folded');
+  assert.equal(fold.querySelector('summary').textContent, 'Paid services1 active');
+  assert.equal(fold.querySelectorAll('.ct-mini-row').length, 2);
+  const bought = page.sheet().querySelectorAll('.ct-timeline li').filter((item) => item.dataset.type === 'service');
+  assert.deepEqual(bought.map((item) => item.querySelector('.d-chip').textContent), ['Active', 'Expired']);
+  for (const item of bought) assert.match(item.querySelector('.crm-meta').textContent, /^Paid service · \d{1,2} \w+ \d{4}$/);
+});
+
+await section('On the deals board a day that has passed is a red chip; any other day is plain words.', async () => {
+  for (const [id, stage, day] of [['deal-late', 'qualified', -3], ['deal-soon', 'new', 12], ['deal-won', 'won', -9]]) {
+    run(`INSERT INTO crm_deals (id, name, stage, amount_cents, close_on, person_id, closed_at, created_by, created_at, updated_by, updated_at)
+      VALUES (?, ?, ?, 45000, ?, 'person-05', ?, 'owner@example.com', ?, 'owner@example.com', ?)`, id, id, stage, inDays(day), stage === 'won' ? ago(1) : null, ago(30), ago(1));
+  }
+  const page = await openContacts();
+  page.button('Deals', page.box).click();
+  await page.until(() => page.box.querySelectorAll('.crm-card').length === 3, 'the deals');
+  const card = (name) => page.box.querySelectorAll('.crm-card').find((item) => item.querySelector('h4').textContent === name);
+  assert.match(card('deal-late').querySelector('.d-chip').textContent, /^Overdue, \d{1,2} \w{3}/);
+  assert.equal(card('deal-late').querySelector('.d-chip').dataset.tone, 'bad');
+  assert.match(card('deal-soon').querySelector('.crm-meta').textContent, /^€450\.00 · Person 05 · closes \w+, \d/);
+  assert.match(card('deal-won').querySelector('.crm-meta').textContent, / · closed \w+, \d/);
+  assert.equal(card('deal-soon').querySelector('.d-chip') || card('deal-won').querySelector('.d-chip'), null);
+});
+
+// ---------- Tasks ----------
+const inDublin = (days) => new Date(Date.now() + days * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
+const task = (id, values = {}) => {
+  const row = { title: id, notes: null, status: 'todo', priority: 'normal', due: null, contact: null, checklist: '[]', ...values };
+  run(`INSERT INTO staff_tasks (id, title, notes, status, priority, assignee_email, due_on, contact_email, checklist, position, created_by, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 'owner@example.com', ?, ?, ?, 1, 'owner@example.com', ?, ?)`, id, row.title, row.notes, row.status, row.priority, row.due, row.contact, row.checklist, ago(5), ago(5));
+};
+const openTasks = async () => {
+  const page = await deskPage();
+  page.show('tasks');
+  await page.until(() => page.document.querySelectorAll('#task-board .crm-card').length, 'the board');
+  page.card = (title) => page.document.querySelectorAll('#task-board .crm-card').find((item) => item.querySelector('h4').textContent === title);
+  page.openTask = async (title) => {
+    page.card(title).click();
+    await page.until(() => page.document.getElementById('d-sheet-title')?.textContent === title && page.document.querySelector('.crm-task-form'), 'the task');
+    return page.document.querySelector('.d-sheet-body');
+  };
+  return page;
+};
+
+await section('On the task board colour is for what needs someone now; the rest of a task is one line of words.', async () => {
+  task('Late one', { due: inDublin(-2) });
+  task('Today one', { due: inDublin(0), priority: 'high' });
+  task('Later one', { due: inDublin(4), priority: 'low', checklist: JSON.stringify([{ text: 'a', done: true }, { text: 'b', done: false }]) });
+  const page = await openTasks();
+  const chips = (title) => page.card(title).querySelectorAll('.d-chip').map((item) => [item.textContent.replace(/, .*/, ''), item.dataset.tone]);
+  assert.deepEqual(chips('Late one'), [['Overdue', 'bad']]);
+  assert.deepEqual(chips('Today one'), [['Due today', 'warn'], ['High', 'warn']]);
+  assert.deepEqual(chips('Later one'), []);
+  assert.match(page.card('Later one').querySelector('.crm-meta').textContent, /^You · due \w+, \d{1,2} \w+ · low priority · 1 of 2 done$/);
+  assert.match(page.document.getElementById('task-counts').textContent, /^3 open tasks · 3 for you · 1 overdue across the team$/);
+});
+
+await section('A long task column shows six and the rest on request, also after a refresh.', async () => {
+  for (let i = 1; i <= 8; i++) task('Waiting ' + i, { status: 'waiting' });
+  const page = await openTasks();
+  const waiting = () => page.document.querySelectorAll('#task-board .crm-col').find((item) => item.dataset.stage === 'waiting');
+  const shown = () => waiting().querySelectorAll('.crm-card').filter((item) => !item.hidden).length;
+  assert.equal(shown(), 6);
+  assert.equal(waiting().querySelector('.crm-col-count').textContent, '8', 'the number is of all of them');
+  page.button('Show all 8', waiting()).click();
+  assert.equal(shown(), 8);
+  const before = waiting();
+  page.document.getElementById('refresh-tasks').click();
+  await page.until(() => waiting() !== before, 'the new board');
+  assert.equal(shown(), 8);
+});
+
+await section('A task leads to the person it is about, to their customer window, and to the place its notes name.', async () => {
+  task('Check the role', { contact: 'aoife@example.com', notes: 'Example Bank needs a person.\nhttps://ops.gradharbour.example/staff#apply-queue?match=m-1.\nAdvert: https://jobs.example.org/1' });
+  task('About nobody');
+  const page = await openTasks();
+  // The menu, with the number a tab can carry.
+  const tab = page.kit.el('a', { href: '#apply-queue' }, page.kit.el('span', { class: 's-tab-name', text: 'Apply queue' }), page.kit.el('span', { class: 's-count', text: '16' }));
+  page.document.body.append(page.kit.el('nav', { id: 'staff-tabs' }, tab));
+  const sheet = await page.openTask('Check the role');
+  await page.until(() => sheet.querySelector('.crm-customer') && !sheet.querySelector('.crm-customer').hidden, 'the customer line');
+  assert.ok(page.button('Person and history', sheet));
+  assert.equal(page.link('jobs.example.org', sheet).getAttribute('href'), 'https://jobs.example.org/1');
+  assert.equal(page.link('Dashboard', sheet).getAttribute('href'), '/dashboard?customer=aoife');
+  page.button('Open customer', sheet).click();
+  assert.deepEqual(page.opened, [{ id: 'aoife', email: 'aoife@example.com', tab: 'overview' }]);
+  await page.openTask('Check the role');
+  page.button('Open in Apply queue', page.document.querySelector('.d-sheet-body')).click();
+  assert.equal(location.hash, '#apply-queue?match=m-1');
+  assert.equal(page.document.querySelector('.d-sheet').hidden, true);
+  const other = await page.openTask('About nobody');
+  assert.equal(other.querySelector('.crm-about').childElementCount, 0);
+  // A person written in the task appears once it is saved.
+  page.field('Person’s email (optional)', other).value = 'mei@example.com';
+  page.button('Save changes', other).closest('form').submit();
+  await page.until(() => page.button('Person and history', other), 'the person');
+  await page.until(() => !other.querySelector('.crm-customer').hidden, 'the customer line');
+});
+
+await section('The filters of Tasks fold behind one button that counts them.', async () => {
+  const page = await deskPage(OWNER, { 'gh-crm-tasks': { due: 'overdue', view: 'board' } });
+  page.show('tasks');
+  await page.settle();
+  const toggle = page.document.getElementById('task-filters').querySelector('.crm-filters');
+  assert.equal(toggle.textContent, 'Filters1');
+  assert.equal(page.document.getElementById('task-filters').classList.contains('is-folded'), true);
+  toggle.click();
+  assert.equal(page.document.getElementById('task-filters').classList.contains('is-folded'), false);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+});
+
+// ---------- The person sheet and the leads board (staff-crm.js) ----------
+const openPersonSheet = async (email) => {
+  const page = await deskPage();
+  page.show('messages');
+  page.document.dispatchEvent(Object.assign(new Event('gh:open-person'), { detail: { email } }));
+  await page.until(() => page.document.querySelector('.d-sheet-body')?.querySelector('.s-facts'), 'the person');
+  page.sheet = page.document.querySelector('.d-sheet-body');
+  return page;
+};
+await section('The person sheet has the way to the customer, and says first when someone asked for no contact.', async () => {
+  const page = await openPersonSheet('aoife@example.com');
+  await page.until(() => !page.sheet.querySelector('.crm-customer').hidden, 'the customer line');
+  page.button('Jobs applied', page.sheet).click();
+  assert.deepEqual(page.opened, [{ id: 'aoife', email: 'aoife@example.com', tab: 'jobs' }]);
+  const stop = await openPersonSheet('stop@example.com');
+  assert.ok(stop.sheet.textContent.startsWith('Do not contact. Asked by phone'), stop.sheet.textContent.slice(0, 60));
+  assert.equal(stop.sheet.querySelector('.crm-why').classList.contains('is-stop'), true);
+  await stop.settle();
+  assert.equal(stop.sheet.querySelector('.crm-customer').hidden, true, 'no customer, no line');
+});
+
+await section('A lead says when its call is in as few words as it needs.', async () => {
+  run("INSERT INTO public_enquiries (id, customer_name, reply_email, message, created_at) VALUES ('33333333-3333-4333-8333-333333333333', 'Lena Test', 'lena@example.com', 'Intro call', ?)", ago(4));
+  run(`INSERT INTO funnel_leads (id, enquiry_id, name, email, country, visa_type, target_role, blocker, recommended_service, score, consent_version, created_at, updated_at)
+    VALUES ('lead-lena', '33333333-3333-4333-8333-333333333333', 'Lena Test', 'lena@example.com', 'IE', 'Stamp 1G', 'Analyst', 'other', 'cv', 50, 'v1', ?1, ?1)`, ago(4));
+  const page = await deskPage();
+  page.show('growth');
+  await page.until(() => page.document.querySelectorAll('#lead-board .crm-card').length, 'the board');
+  const card = page.document.querySelectorAll('#lead-board .crm-card').find((item) => item.textContent.includes('Lena Test'));
+  assert.match(card.querySelector('.crm-meta').textContent, /^Fit check, score 50 · (\d\d:\d\d|\d{1,2} \w+)$/);
 });
 
 assert.deepEqual(failed, [], failed.length + ' sections failed');

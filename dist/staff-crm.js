@@ -11,7 +11,7 @@ import {
   whenStaffReady, whenViewOpens, el, chip, say, answerList, when, dayLabel, dublinDay, waitingChip, dateFilter, templates, fill, realName,
   gmailCompose, gmailThread, whatsappText, linkedinSearch, copy, openPerson, newTask, draggable, dropTarget,
 } from '/staff-crm-kit.js';
-import { foldFilters, forget, isOld, onScreen, onTabOpen, panelCount, shared, time } from '/staff-desk.js';
+import { customerLine, dayAndTime, foldFilters, forget, isOld, noContact, onScreen, onTabOpen, panelCount, shared, shortList, time } from '/staff-desk.js';
 import { showViewFor } from '/staff-views.js';
 
 const plural = (count, word) => count.toLocaleString('en-IE') + ' ' + word + (count === 1 ? '' : 's');
@@ -312,7 +312,7 @@ const ITEM_STATUS = {
 
 function timeline(person, kit) {
   if (!person.items.length) return el('p', { class: 'crm-meta', text: 'Nothing on record for this address.' });
-  return el('ol', { class: 'crm-timeline' }, person.items.map((item) => {
+  return el('ol', { class: 'crm-timeline' }, shortList(person.items.map((item) => {
     const [label, tone] = item.type === 'call' && item.status === 'done' ? ['Showed up', 'good'] : ITEM_STATUS[item.status] || [item.status, 'muted'];
     const links = el('div', { class: 'portal-actions' });
     const put = (item) => { if (item) links.append(item); };
@@ -330,7 +330,7 @@ function timeline(person, kit) {
       el('div', { class: 'crm-msg-head' }, el('h4', { text: item.title }), chips),
       item.detail ? el('p', { text: item.detail }) : null,
       links.childElementCount ? links : null);
-  }));
+  }), 'history ' + person.email, 6));
 }
 
 let pickers = 0;
@@ -398,9 +398,8 @@ async function showPerson(email) {
     put(button('Show their messages', () => showMessagesFor(person.email)));
     if (me.can.has('tasks')) put(button('New task', () => { closeSheet(); newTask({ title: 'Follow up with ' + (person.name || person.email), contactEmail: person.email }); }));
     if (me.can.has('ops')) put(button('Open in Contacts', () => openInContacts(person.email)));
-    // The reason is plain text beside the chip: a chip never wraps, and a reason can be 200 letters.
-    body.replaceChildren(person.dnc ? el('p', {}, chip('Do not contact', 'bad'), person.dncReason ? el('span', { text: ' ' + person.dncReason }) : null) : '', answerList(facts), quick,
-      kit?.templates?.length && !person.dnc ? templatePicker(person, kit) : '', el('h3', { text: 'History' }), timeline(person, kit));
+    body.replaceChildren(...[person.dnc ? noContact(person.dncReason) : null, customerLine({ email: person.email }), answerList(facts), quick,
+      kit?.templates?.length && !person.dnc ? templatePicker(person, kit) : null, el('h3', { text: 'History' }), timeline(person, kit)].filter(Boolean));
   } catch (error) {
     if (body.isConnected) body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': true, text: error.message }));
   }
@@ -483,9 +482,9 @@ function leadCard(lead) {
   const next = lead.nextTask;
   const card = el('li', { class: 'crm-card', 'data-id': lead.id },
     el('h4', { text: lead.name }),
-    el('p', { class: 'crm-meta', text: (lead.source === 'cv-check' ? 'CV check ' + lead.cvScore + '/100' : 'Fit check, score ' + lead.score) + ' · ' + dateLabel(lead.createdAt) }),
+    el('p', { class: 'crm-meta' }, (lead.source === 'cv-check' ? 'CV check ' + lead.cvScore + '/100' : 'Fit check, score ' + lead.score) + ' · ', time(lead.createdAt)),
     el('div', { class: 'crm-chips' },
-      lead.callAt && live ? chip('Call ' + when(lead.callAt), callAhead(lead) ? 'info' : 'warn', callAhead(lead) ? '' : 'The call time has passed. Record how it went.') : null,
+      lead.callAt && live ? chip('Call ' + dayAndTime(lead.callAt), callAhead(lead) ? 'info' : 'warn', callAhead(lead) ? '' : 'The call time has passed. Record how it went.') : null,
       lead.status === 'new' ? waitingChip(lead.createdAt) : null,
       next && live ? chip('Next: ' + next.title + (next.dueOn ? ', ' + dayLabel(next.dueOn) : ''), overdue(next.dueOn) ? 'bad' : 'info') : null,
       live && !hasNextStep(lead) ? chip('No next step', 'warn') : null));

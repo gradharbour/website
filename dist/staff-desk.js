@@ -3,7 +3,7 @@
 // dashboard, and what keeps a screen short: long texts, long lists and the filters on a phone open on request.
 import { api, button } from '/portal-shared.js';
 import { closeSheet } from '/dash-detail.js';
-import { chip, customerDashboard, dublinDay, el, firstLoad, openCustomer, when, whenStaffReady } from '/staff-crm-kit.js';
+import { chip, customerDashboard, dayLabel, dublinDay, el, firstLoad, openCustomer, when, whenStaffReady } from '/staff-crm-kit.js';
 
 let session = null;
 whenStaffReady((staff) => { session = staff; });
@@ -61,7 +61,8 @@ export async function findCustomer({ email = '', phone = '' }) {
   const address = email.trim().toLowerCase();
   if (address) {
     const same = (list) => list.find((row) => row.email.toLowerCase() === address);
-    return same(await newestAccounts()) || same((await shared('/api/staff/candidates?q=' + encodeURIComponent(address) + '&offset=0')).candidates) || null;
+    const row = same(await newestAccounts()) || same((await shared('/api/staff/candidates?q=' + encodeURIComponent(address) + '&offset=0')).candidates);
+    return row ? { id: row.id, email: row.email } : null;
   }
   // A number is written in many ways ("086 333 3333", "+353 86 3333333"): search for its last four digits, then compare the last nine.
   const ending = (value) => String(value || '').replace(/\D/g, '').slice(-9);
@@ -78,22 +79,26 @@ export const dashboardLink = (id, part = '') => (id && session?.can.has('audit')
 // Opens the customer window (staff-customer-window.js). An open sheet closes first, so there is one thing to read and one way back.
 const customerButton = (text, customer, tab) => button(text, () => { closeSheet(); openCustomer({ ...customer, tab }); });
 // From a person to what they are to us as a customer: their window and their dashboard. An id or an email is enough for the window.
-// Empty for someone who is no customer.
-export const customerButtons = ({ id, email, tab = 'overview', part = '' }) => (id || email
-  ? [customerButton('Open customer', { id, email }, tab), dashboardLink(id, part)].filter(Boolean) : []);
+// job: the role to open there, on the tab "jobs". Empty for someone who is no customer.
+export const customerButtons = ({ id, email, tab = 'overview', part = '', job }) => (id || email
+  ? [customerButton('Open customer', { id, email, ...(job ? { job } : {}) }, tab), dashboardLink(id, part)].filter(Boolean) : []);
 
 // The same line wherever a person is shown who can be a customer (Contacts, the person sheet, a task, a WhatsApp chat): their window, the
 // jobs we applied for, their dashboard. It stays out of sight until the account is found, and for good when there is none.
-export function customerLine({ id = '', email = '', phone = '' }) {
+// named: false where the screen says already what they are to us (Contacts: a customer there has paid, a lead can have an account too).
+export function customerLine({ id = '', email = '', phone = '', named = true }) {
   const line = el('div', { class: 'crm-customer', hidden: true });
   const show = (customer) => {
     if (!customer) return;
-    line.append(...[chip('Customer', 'good'), customerButton('Open customer', customer, 'overview'), customerButton('Jobs applied', customer, 'jobs'), dashboardLink(customer.id)].filter(Boolean));
+    line.append(...[named ? chip('Customer', 'good') : null, customerButton('Open customer', customer, 'overview'), customerButton('Jobs applied', customer, 'jobs'), dashboardLink(customer.id)].filter(Boolean));
     line.hidden = false;
   };
   if (id) show({ id, email }); else if (email || phone) findCustomer({ email, phone }).then(show, () => {});
   return line;
 }
+
+// "Do not contact", with the reason, at the top of everything we know about a person.
+export const noContact = (reason) => el('p', { class: 'crm-why is-stop' }, el('strong', { text: 'Do not contact' + (reason ? '.' : '') }), reason ? ' ' + reason : '');
 
 // ---------- Messages: how many wait in each list ----------
 // The number on the switch (staff-inbox.js). more: the server has older ones that are not counted.
@@ -106,16 +111,24 @@ export function panelCount(panel, count, more = false) {
 
 // ---------- Short dates ----------
 // As few letters as a row in a list needs: the time today, else the day ("14:05", "8 Dec", "8 Dec 2025"). The whole date is its title.
+// A day without a time ("2026-12-08") stays that day, and is "today" today.
+const justDay = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value);
 const clock = new Intl.DateTimeFormat('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
 export function shortWhen(value) {
-  const date = new Date(value || '');
+  const date = new Date(justDay(value) ? value + 'T12:00:00Z' : value || '');
   if (Number.isNaN(date.valueOf())) return '';
   const day = dublinDay(date);
   const today = dublinDay();
-  if (day === today) return clock.format(date);
+  if (day === today) return justDay(value) ? 'today' : clock.format(date);
   return date.toLocaleDateString('en-IE', { day: 'numeric', month: 'short', ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }), timeZone: 'Europe/Dublin' });
 }
-export const time = (value) => (value ? el('time', { datetime: value, title: when(value), text: shortWhen(value) }) : null);
+export const time = (value) => (value ? el('time', { datetime: value, title: justDay(value) ? null : when(value), text: shortWhen(value) }) : null);
+// The day in words and the time, for a call: "today 14:00", "Tue, 8 Dec 14:00".
+export function dayAndTime(value) {
+  const date = new Date(value);
+  const day = dublinDay(date);
+  return (day === dublinDay() ? 'today' : dayLabel(day)) + ' ' + clock.format(date);
+}
 
 // ---------- One conversation in a list ----------
 // Two short lines, the same in "All in one" (staff-inbox.js) and in the WhatsApp tab (staff-whatsapp.js): who, what it is and when, then
@@ -146,6 +159,28 @@ export function foldFilters(toolbar, on, { always = false } = {}) {
   toolbar.addEventListener('change', update);
   update();
   return update;
+}
+
+// ---------- Long columns ----------
+// A column of cards, or a timeline, shows its first entries and the rest on request. One entry over the limit shows in full, because a
+// button would take the same room. key: what was opened stays open when the list is drawn again. wrap: the button as one more entry.
+const unfolded = new Set();
+export function shortList(items, key, limit = 5, wrap = (toggle) => el('li', { class: 'crm-all' }, toggle)) {
+  if (items.length <= limit + 1) return items;
+  const rest = items.slice(limit);
+  const toggle = el('button', { type: 'button', class: 'button secondary compact' });
+  const paint = () => {
+    const open = unfolded.has(key);
+    for (const item of rest) item.hidden = !open;
+    toggle.textContent = open ? 'Show fewer' : 'Show all ' + items.length;
+    toggle.setAttribute('aria-expanded', String(open));
+  };
+  toggle.addEventListener('click', () => {
+    if (!unfolded.delete(key)) unfolded.add(key);
+    paint();
+  });
+  paint();
+  return [...items, wrap(toggle)];
 }
 
 // ---------- Long texts ----------
