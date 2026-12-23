@@ -1,6 +1,7 @@
 // Operations > Team > Apply Desk agents. The owner creates one key per agent (shown once) and revokes keys; admins see
 // the list. Presentation only: the server checks the role on every request (server/agents.mjs).
 import { api, node, button, byId, tell, showList } from './portal-shared.js';
+import { whenViewOpens } from '/staff-crm-kit.js';
 
 const panel = byId('agents');
 const list = byId('agent-list');
@@ -84,7 +85,8 @@ byId('agent-key-done').addEventListener('click', () => {
 });
 byId('refresh-agents').addEventListener('click', refreshAgents);
 
+// The list is read when the Team tab is first opened.
 document.addEventListener('gh:staff-ready', (event) => {
   owner = event.detail?.role === 'owner';
-  if (!panel.hidden) refreshAgents();
+  if (!panel.hidden) whenViewOpens(panel, refreshAgents);
 });

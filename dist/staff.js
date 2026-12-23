@@ -12,7 +12,7 @@ import '/staff-canvas.js';
 import '/staff-workflow.js';
 import '/staff-automations.js';
 import { api, node, button, addLink, byId, tell, run, showList, dateLabel, applicationLabels } from './portal-shared.js';
-import { answerList, staffReady } from '/staff-crm-kit.js';
+import { answerList, staffReady, whenViewOpens } from '/staff-crm-kit.js';
 
 const candidateSelect = byId('candidate-select');
 const matchForm = byId('match-form');
@@ -295,9 +295,12 @@ const activitySearch = byId('activity-search');
 const moreActivity = byId('more-activity');
 let activityBefore = null;
 let activityTicket = 0;
+// The search whose rows are on screen. "Show earlier" goes on with it, not with words typed since (QA 23 Dec 2026, G10).
+let activityQuery = { q: '', kind: '' };
 async function loadAudit(append = false) {
   const ticket = ++activityTicket;
-  const query = new URLSearchParams({ q: activitySearch.elements.q.value.trim(), kind: activitySearch.elements.kind.value });
+  if (!append) activityQuery = { q: activitySearch.elements.q.value.trim(), kind: activitySearch.elements.kind.value };
+  const query = new URLSearchParams(activityQuery);
   if (append && activityBefore) query.set('before', activityBefore);
   const { activity, nextBefore } = await api('/api/staff/activity?' + query);
   // A newer search started while this one loaded (say, Who changed twice): only the newest one shows.
@@ -319,7 +322,10 @@ async function loadAudit(append = false) {
   moreActivity.hidden = !nextBefore;
 }
 
+// The log is read when the Team tab is first opened. A change made on another tab before that has nothing to refresh.
+let activityOpened = false;
 function refreshAudit(append = false) {
+  if (!activityOpened) return Promise.resolve();
   const feedback = byId('activity-feedback');
   feedback.hidden = true;
   return loadAudit(append === true).catch((error) => tell(feedback, error.message, true));
@@ -454,10 +460,13 @@ matchForm.addEventListener('submit', (event) => {
   event.preventDefault();
   run(matchForm, byId('match-save'), async () => {
     const data = { ...Object.fromEntries(new FormData(matchForm)), candidateId: candidateSelect.value };
-    await api('/api/staff/matches', { method: 'POST', data });
+    const { match, queue } = await api('/api/staff/matches', { method: 'POST', data });
     if (candidateSelect.value !== data.candidateId) return;
     matchForm.reset();
-    await showCandidateChange(data.candidateId, 'Job match added.');
+    // The queue answers with a note when it knows something about the role, such as one applied for before (QA 23 Dec 2026).
+    await showCandidateChange(data.candidateId, 'Job match added. ' + (queue?.note || 'It waits in the Apply queue, under Ready to decide.'));
+    recordFeedback.append(' ');
+    addLink(recordFeedback, 'Open it in the Apply queue', '#apply-queue?match=' + encodeURIComponent(match.id));
   });
 });
 
@@ -469,7 +478,8 @@ let accessUpdating = false;
 // Team access (owner only; the server checks it too). One row per teammate: role, change role, remove or give back.
 async function renderStaffAccess() {
   const { members } = await api('/api/staff/access');
-  showList(membersList, members.map(({ email, role, enabled, source }) => {
+  // People who left stand last.
+  showList(membersList, [...members].sort((a, b) => b.enabled - a.enabled).map(({ email, role, enabled, source }) => {
     const row = node('li', '', 's-member');
     const label = ROLE_LABEL[role] || role;
     row.append(node('h3', email), node('p', enabled ? label + (source === 'settings' ? ' · from site settings' : '') : 'No access · was ' + label));
@@ -548,8 +558,11 @@ async function init() {
   byId('staff-loading').hidden = true;
   staffReady({ role: user.role, email: user.email, can: user.can });
   document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: user.role } }));
-  if (can.has('team')) renderStaffAccess().catch((error) => tell(accessFeedback, error.message, true));
-  if (can.has('audit')) refreshAudit();
+  // Who has access and the activity log are only on the Team tab, so they are read when it opens.
+  whenViewOpens(byId('access'), () => {
+    if (can.has('team')) renderStaffAccess().catch((error) => tell(accessFeedback, error.message, true));
+    if (can.has('audit')) { activityOpened = true; refreshAudit(); }
+  });
   if (!can.has('ops')) return;
   loadInbox();
   await loadCandidates();

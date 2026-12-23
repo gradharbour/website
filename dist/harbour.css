@@ -194,6 +194,13 @@ body.customer-page :is(.c-stat, .s-hero .d-kpi) :is(dt, .d-base, .d-num, .c-stat
 
 
 
+/* Team access and keys: a person or a key on one line, the buttons at the end (QA 23 Dec 2026). */
+@media (min-width: 700px) {
+  body.staff-page .s-member { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
+  body.staff-page .portal-list > .s-member > * { grid-column: 1; margin-block: 0; }
+  body.staff-page .portal-list > .s-member > .portal-actions { grid-area: 1 / 2 / span 2; }
+}
+
 /* Search and conversation tools keep their layout when content or filters change. */
 .aq-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-block: 12px; }
 .aq-toolbar .harbour-board-toggle { margin: 0; }

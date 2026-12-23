@@ -6,9 +6,9 @@ import { runInNewContext } from 'node:vm';
 // plan) are proved in check-crm, check-application-service and check-command-centre; the click-through was done in a
 // local headless browser. This check keeps the page-side fixes from slipping back.
 const read = (name) => readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
-const [html, shared, settings, whatsapp, tasks, setup, contacts, detail, customers, services, dash, siteV3] = await Promise.all(
+const [html, shared, settings, whatsapp, tasks, setup, contacts, detail, customers, services, dash, siteV3, staff] = await Promise.all(
   ['staff.html', 'portal-shared.js', 'staff-settings.js', 'staff-whatsapp.js', 'staff-tasks.js', 'staff-setup.js', 'staff-contacts.js',
-    'dash-detail.js', 'staff-customers.js', 'staff-services.js', 'dash.css', 'site-v3.css'].map(read));
+    'dash-detail.js', 'staff-customers.js', 'staff-services.js', 'dash.css', 'site-v3.css', 'staff.js'].map(read));
 
 // H14: "Give access" starts on the least access, Bookings; Admin stays a choice that asks first.
 const role = /<select name="role">([\s\S]*?)<\/select>/.exec(html.slice(html.indexOf('id="booking-access-form"')))[1];
@@ -46,6 +46,18 @@ assert.match(settings, /if \(!day && Date\.now\(\) - addedAt < 2000\) return;/);
 
 // QA 23 Dec 2026, G3 and E11: changing the reply time in Settings changes neither the website pages nor the emails, and the note says both.
 assert.match(settings, /The website pages and customer emails still have their own text for the reply time\. Change them too if you change this\./);
+
+// QA 23 Dec 2026, G10: "Show earlier" in the activity log brings older rows of the search on screen, also when other words were typed since.
+const auditSource = /\nlet activityBefore = null;[\s\S]*?\nasync function loadAudit\([\s\S]*?\n\}/.exec(staff)[0];
+const asked = [];
+const activitySearch = { elements: { q: { value: ' omar ' }, kind: { value: 'customer' } } };
+const loadAudit = runInNewContext(auditSource + '\nloadAudit', { URLSearchParams, activitySearch, moreActivity: {}, showList() {}, byId: () => ({ append() {} }),
+  api: async (path) => { asked.push(path); return { activity: [], nextBefore: 40 }; } });
+await loadAudit();
+Object.assign(activitySearch.elements, { q: { value: 'typed, not searched' }, kind: { value: 'agent' } });
+await loadAudit(true);
+await loadAudit();
+assert.deepEqual(asked, ['/api/staff/activity?q=omar&kind=customer', '/api/staff/activity?q=omar&kind=customer&before=40', '/api/staff/activity?q=typed%2C+not+searched&kind=agent']);
 
 // H15: the bookings role never asks for /api/staff/progress, so its console shows no 403s.
 for (const [name, source] of [['staff-customers.js', customers], ['staff-services.js', services]]) {

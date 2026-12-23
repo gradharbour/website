@@ -456,29 +456,37 @@
 <div class="s-view" id="team" data-need="audit" hidden>
 <section class="portal-panel" id="access" data-need="team" hidden>
   <h2>Team access</h2>
-  <p>Only you can give or remove access. It applies on their next click. Admin: everything except team access, deleting, engine switches, CRM settings and exports. Bookings: website messages, their own tasks and the Engine status (view only).</p>
+  <p>Only you can give or remove access. It applies on their next click.</p>
+  <ul id="booking-members" class="portal-list" data-compact="6"></ul>
+  <p class="portal-feedback" id="access-feedback" role="status" tabindex="-1" hidden></p>
+  <details class="s-fold"><summary>Give someone access</summary>
   <form class="portal-form s-access-form" id="booking-access-form">
     <label>Teammate’s log-in email<input name="email" type="email" autocomplete="off" maxlength="254" required></label>
     <label>Role<select name="role"><option value="bookings" selected>Bookings (least access)</option><option value="admin">Admin (sees every customer’s CV)</option></select></label>
     <button class="button primary" type="submit">Give access</button>
   </form>
-  <p class="portal-feedback" id="access-feedback" role="status" tabindex="-1" hidden></p>
-  <ul id="booking-members" class="portal-list" data-compact="6"></ul>
+  </details>
+  <details class="s-fold"><summary>What each role can do</summary>
+    <p>Admin: everything except team access, deleting, engine switches, CRM settings and exports.</p>
+    <p>Bookings: website messages, their own tasks and the Engine status (view only).</p>
+  </details>
 </section>
 <section class="portal-panel" id="agents" data-need="audit" hidden>
   <h2>Apply Desk agents</h2>
   <p>Each agent has its own key and works for one named person at a time. A key is shown once.</p>
   <button class="button secondary" id="refresh-agents" type="button">Refresh agents</button>
-  <form class="portal-form s-agent-form" id="agent-form" data-need="team" hidden>
-    <label>Agent name<input name="name" autocomplete="off" maxlength="40" pattern="[a-z][a-z0-9\-]{1,39}" required></label>
-    <button class="button primary" type="submit">Create key</button>
-  </form>
   <div class="s-agent-key" id="agent-key" hidden>
     <p>Key for <b id="agent-key-name"></b>. Copy it now. It is not shown again.</p>
     <div class="portal-actions"><input id="agent-key-value" readonly aria-label="New agent key"><button class="button primary" id="agent-key-copy" type="button">Copy</button><button class="button secondary" id="agent-key-done" type="button">Done</button></div>
   </div>
   <p class="portal-feedback" id="agent-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="agent-list" class="portal-list" data-compact="5"></ul>
+  <details class="s-fold" data-need="team" hidden><summary>Make a key for a new agent</summary>
+  <form class="portal-form s-agent-form" id="agent-form">
+    <label>Agent name<input name="name" autocomplete="off" maxlength="40" pattern="[a-z][a-z0-9\-]{1,39}" required></label>
+    <button class="button primary" type="submit">Create key</button>
+  </form>
+  </details>
 </section>
 <section class="portal-panel" id="activity" data-need="audit" hidden>
   <h2>Activity log</h2><p>Every change and log-in by customers, the team, agents and the website, each with a tracking ID.</p>
