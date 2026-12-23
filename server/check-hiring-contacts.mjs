@@ -327,6 +327,7 @@ assert.equal(outside, 0, 'no email or other outside call');
 const page = await readFile(new URL('../dist/staff-hiring-contacts.js', import.meta.url), 'utf8');
 for (const words of ['Mark sent by hand', 'Do not contact', "chip('Draft'", 'nothing is sent', 'One message per contact per role']) assert.ok(page.includes(words), words);
 assert.ok(!/mail-drafts|\/send\b|resend|mailto:/i.test(page), 'the page has no send action');
+assert.equal(page.split('One message per contact per role').length, 2, 'said once: on a draft that is closed for that reason');
 // Files may be checked out with CRLF line ends (Windows); the check reads staff.html with LF.
 const html = (await readFile(new URL('../dist/staff.html', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 assert.match(html, /<a href="#hiring-contacts" data-need="ops" hidden>/);

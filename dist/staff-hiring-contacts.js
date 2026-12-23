@@ -180,8 +180,7 @@ function start(session) {
   onlyWith.addEventListener('change', paint);
   refresh.addEventListener('click', () => { say(feedback, ''); reload(); });
   root.replaceChildren(el('h2', { text: 'Hiring contacts' }),
-    el('p', { text: 'The people to write to about the roles we sent. Every email is a draft, nothing is sent from here: copy it, send it from your GradHarbour '
-      + 'address, then mark it sent. One message per contact per role.' }), refresh,
+    el('p', { text: 'Every email is a draft, nothing is sent from here: copy it, send it from your GradHarbour address, then mark it sent.' }), refresh,
     el('div', { class: 'crm-toolbar', role: 'search', 'aria-label': 'Find a role' }, el('label', { class: 'crm-grow' }, 'Search', search),
       el('label', { class: 'crm-check' }, onlyWith, 'Only roles with contacts')), totals, feedback, list);
   // The list waits for the tab: most console visits never open it.

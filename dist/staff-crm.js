@@ -184,7 +184,11 @@ export function messageRow(entry, { place = ownList, kit = messages.kit } = {}) 
       emailed ? { question: 'Cancel this call? The guest gets an email with a link to book again.', done: 'Call cancelled. The guest will get an email.' }
         : { question: 'Cancel this call? No email goes to the guest automatically, so tell them yourself.', done: 'Call cancelled. Email the guest to let them know.' }));
   }
-  if (me.can.has('delete')) rare.push(messageAction(actions, place, 'Delete', () => api(path, { method: 'DELETE' }), { question: 'Permanently delete this website message?', done: 'Message deleted.' }));
+  if (me.can.has('delete')) {
+    const remove = messageAction(actions, place, 'Delete', () => api(path, { method: 'DELETE' }), { question: 'Permanently delete this website message?', done: 'Message deleted.' });
+    remove.classList.add('ct-danger');
+    rare.push(remove);
+  }
   if (rare.length) {
     const more = button('More', () => {
       const open = more.getAttribute('aria-expanded') !== 'true';

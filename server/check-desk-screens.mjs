@@ -372,6 +372,8 @@ await section('An action in "All in one" says there what it did; the number in t
   assert.equal(one("SELECT workflow_status AS state FROM public_enquiries WHERE message LIKE 'Can I book%'").state, 'replied');
   await page.until(() => page.choices().includes('Website 1'), 'the number on the switch');
   assert.ok(page.button('Mark closed', pane), 'the message stays open, with what can be done next');
+  assert.ok(page.button('Delete', pane).classList.contains('ct-danger'), 'what cannot be brought back is red, as in Contacts and Tasks');
+  assert.equal(page.button('Mark spam', pane).classList.contains('ct-danger'), false);
   run("UPDATE public_enquiries SET workflow_status = 'new', replied_by = NULL, replied_at = NULL WHERE message LIKE 'Can I book%'");
 });
 
@@ -447,7 +449,7 @@ const openWhatsApp = async (words, session = OWNER) => {
 await section('A reply that is being typed on WhatsApp stays when the chat is taken, and when a colleague was faster.', async () => {
   const page = await openWhatsApp('Grace');
   assert.match(page.chat('Grace').textContent, /Asked for a person.*Do you help with CVs\?.*Needs a person/);
-  assert.match(page.document.getElementById('wa-counts').textContent, /^1 needs a person · 1 with the team/);
+  assert.equal(page.document.getElementById('wa-counts').textContent, '1 needs a person · 1 with the team (1 to answer)', 'what is zero is left out');
   page.pane.querySelector('textarea').write('Hi Grace, yes we do');
   page.button('Take this chat', page.pane).click();
   await page.until(() => /This chat is with you now\./.test(page.pane.textContent), 'the confirmation');
