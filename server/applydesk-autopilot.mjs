@@ -23,7 +23,8 @@
 // customer and puts a notice on their dashboard; applydeskReminders (run by the 5-minute automations tick) sends the time-limit reminders.
 // The team always decides roles (approve or decline) in Ready to decide; the customer never does, and no consent or setting is needed for that.
 // version is the row's version as last read (0 when the customer has no row yet); a stale version is refused.
-// Every staff action (take, move, decide, Start) first asks applydeskEligible; the system and agents are not gated.
+// Every staff action (take, move, decide, Start) first asks applydeskEligible; the system and agents are not gated. Decline and Close stay
+// open to the person who holds the role and to owners (mayClearBlocked).
 const AUTOPILOT_STALE = 'Someone else changed Apply Desk for this customer. Reload to see it.';
 const AUTOPILOT_DEFAULT_CAP = 12; // 10 to 15 a day is the target (master prompt, Phase 0). The column default in live migration 0032 stays 8, so inserts always pass this value.
 const SETTINGS_STALE = 'Someone else changed the Apply Desk settings. Reload to see them.';
@@ -301,21 +302,28 @@ async function applydeskSettingsSave(request, env, user) {
   return applydeskSettingsView(env);
 }
 
-// The team approves or declines a queued role for a customer who gave the standing OK. Same rule as the customer's own
-// decision (applyMatchDecision): the first decision wins, the second approver gets { already: true }.
+// Saying no harms nobody: a role of a customer the team may not act for now (paused, no permission, service ended) can still be
+// declined or closed by an owner or by the person who holds it, so it does not stay in the queue for ever. Anyone else gets the reason,
+// and nobody touches a customer who is being deleted.
+const mayClearBlocked = (user, row, reason) => reason !== BLOCK_DELETING && Boolean(user.isOwner || (row.taken_by === user.email && holds(row)));
+
+// The team approves or declines a role in Ready to decide. The first decision wins (applyMatchDecision); the second person gets
+// { already: true }. Approve needs a customer the team may act for now; for Decline see mayClearBlocked.
 async function applydeskTeamDecide(request, env, user, matchId) {
   const db = env.DB;
   const data = await readJson(request, 2000);
   if (data.decision !== 'approve' && data.decision !== 'decline') fail(422, 'Choose approve or decline.');
   if (data.decision === 'decline' && !Object.hasOwn(APPLYDESK_DECLINE_REASONS, data.reason)) fail(422, 'Say why: ' + Object.keys(APPLYDESK_DECLINE_REASONS).join(', ') + '.');
-  const row = await stmt(db, `SELECT m.candidate_id AS candidateId, m.review_cv_id AS reviewCvId, q.reason
+  const row = await stmt(db, `SELECT m.candidate_id AS candidateId, m.review_cv_id AS reviewCvId, q.reason, q.taken_by, q.taken_at
     FROM matches m JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?`, matchId).first();
   if (!row) fail(404, 'This role is not in the Apply queue.');
-  await applydeskRequireEligible(db, user, row.candidateId, {});
   const approve = data.decision === 'approve';
+  const gate = user.isAgent ? { ok: true } : await applydeskEligible(db, row.candidateId);
+  if (!gate.ok && (approve || !mayClearBlocked(user, row, gate.reason))) fail(409, gate.reason);
   if (approve && !row.reviewCvId) fail(409, 'This role has no tailored CV to review yet.');
   const { match, won } = await applyMatchDecision(db, row.candidateId, matchId, approve ? 'approved' : 'declined', approve ? row.reviewCvId : '', user.email,
-    (at) => auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true));
+    (at) => [auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true),
+      ...(gate.ok ? [] : [auditStaff(db, user, 'Apply Desk declined a role after the block: ' + gate.reason, row.candidateId, at, true)])]);
   // The reason stays with the match for the team and the cloud run only; the customer's pages never show it.
   if (won && !approve) await run(stmt(db, "UPDATE matches SET decline_reason = ? WHERE id = ? AND decision = 'declined' AND decline_reason IS NULL", data.reason, matchId));
   // A role that was blocked before its CV was replaced goes back to Needs a person: it needs a new task, the first one was finished.
@@ -331,7 +339,8 @@ async function applydeskTeamDecide(request, env, user, matchId) {
 // ---------- Apply queue: list, take / release, state moves (spec: "The process, step by step") ----------
 const QUEUE_STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const QUEUE_LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
-// Forward only, except Waiting on customer, which returns to Needs a person when the customer answers. Ready to decide is left only through the decide route.
+// Forward only, except Waiting on customer, which returns to Needs a person when the customer answers. Ready to decide is left through
+// the decide route; only a role nobody can approve any more is closed from there (moveRefusal).
 const QUEUE_MOVES = { 'ready-to-apply': ['needs-person', 'applied', 'closed'], 'needs-person': ['waiting-customer', 'applied', 'closed'],
   'waiting-customer': ['needs-person', 'closed'], applied: ['reply', 'closed'], reply: ['closed'], 'ready-to-decide': [], closed: [] };
 const QUEUE_OPEN = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer']; // still to do: nothing sent yet
@@ -370,7 +379,7 @@ function queueItem(row) {
 // blocked: why the team cannot act on the item now (the same text a 409 would carry), or null; the page hides the buttons.
 async function queueBlocked(db, items) {
   const eligible = await applydeskEligibleFor(db, items.map((item) => item.candidateId));
-  // A role still open in the queue although it was stopped (rows from before QA 23 Dec 2026) says so; an owner can close it.
+  // A role still open in the queue although it was stopped (rows from before QA 23 Dec 2026) says so; its holder or an owner can close it.
   return items.map(({ stoppedBy, ...item }) => ({ ...item, blocked: (QUEUE_OPEN.includes(item.state) && APPLYDESK_STOPPED[stoppedBy])
     || (eligible.get(item.candidateId)?.reason ?? null) }));
 }
@@ -402,8 +411,9 @@ const exempt = (user) => Boolean(user.isOwner || user.isAgent);
 
 // A queue row for a customer who is not being deleted (the list hides those too); null otherwise, so take, release and move answer 404.
 // The row's route is job-board when the role's own link is on LinkedIn or Indeed, whatever an older row or a client stored (applydeskIsBoard).
+// stopped: 1 when the customer stopped the role or the team declined it, whatever state its row is still in.
 async function queueRowLive(db, matchId) {
-  const row = await stmt(db, `SELECT q.*, m.url AS job_url FROM applydesk_queue q LEFT JOIN matches m ON m.id = q.match_id WHERE q.match_id = ? AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`, matchId).first();
+  const row = await stmt(db, `SELECT q.*, m.url AS job_url, m.decision = 'declined' AS stopped FROM applydesk_queue q LEFT JOIN matches m ON m.id = q.match_id WHERE q.match_id = ? AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`, matchId).first();
   if (!row) return null;
   const { job_url: jobUrl, ...rest } = row;
   return applydeskIsBoard(rest.route, jobUrl) ? { ...rest, route: 'job-board' } : rest;
@@ -463,10 +473,12 @@ async function applydeskRelease(db, user, matchId) {
   return applydeskQueueOne(db, matchId);
 }
 
-// Why a move cannot happen for the queue row as it is now: throws the plain 404 / 409.
-function moveRefusal(row, to, user) {
+// Why a move cannot happen for the queue row as it is now: throws the plain 404 / 409. blocked: its customer cannot be applied for now.
+function moveRefusal(row, to, user, blocked = false) {
   if (!row) fail(404, 'This role is not in the Apply queue.');
-  if (!QUEUE_MOVES[row.state].includes(to)) fail(409, 'This role cannot move from ' + QUEUE_LABELS[row.state] + ' to ' + QUEUE_LABELS[to] + '.');
+  // Nobody can approve this role any more (its customer is blocked, or it was stopped already), so it may be closed from Ready to decide.
+  const over = to === 'closed' && row.state === 'ready-to-decide' && (blocked || row.stopped);
+  if (!over && !QUEUE_MOVES[row.state].includes(to)) fail(409, 'This role cannot move from ' + QUEUE_LABELS[row.state] + ' to ' + QUEUE_LABELS[to] + '.');
   if (!exempt(user) && !(row.taken_by === user.email && holds(row))) {
     fail(409, holds(row) ? row.taken_by + ' is working on this role.' : 'Take this role before moving it.');
   }
@@ -487,18 +499,18 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
   const row = await queueRowLive(db, matchId);
   // The eligibility gate comes first so the person sees the real reason. One exception: whoever holds the live take may still record
   // Applied (the submission may already have happened), and that write is audited as recorded after the block.
-  // An owner may also close a blocked customer's role (clean-up); that is audited with the reason.
+  // The holder and an owner may also close a blocked customer's role (mayClearBlocked); that is audited with the reason.
   let afterBlock = null;
   let closedBlocked = null;
   if (row && !user.isAgent) {
     const gate = await applydeskEligible(db, row.candidate_id);
     if (!gate.ok) {
       if (to === 'applied' && row.taken_by === user.email && holds(row)) afterBlock = gate.reason;
-      else if (to === 'closed' && user.isOwner) closedBlocked = gate.reason;
+      else if (to === 'closed' && mayClearBlocked(user, row, gate.reason)) closedBlocked = gate.reason;
       else fail(409, gate.reason);
     }
   }
-  moveRefusal(row, to, user);
+  moveRefusal(row, to, user, Boolean(closedBlocked));
   // Applied needs proof from a person: a confirmation number, or the confirmation screen ticked (the mail tick then looks for the portal's email).
   const proof = to === 'applied' && !user.isAgent ? applydeskProofOf(extra) : null;
   const at = now();
@@ -536,7 +548,7 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
       applydeskTaskDone(db, matchId, at),
     ]);
     if (!moved.results?.length) {
-      moveRefusal(await queueRowLive(db, matchId), to, user);
+      moveRefusal(await queueRowLive(db, matchId), to, user, Boolean(closedBlocked));
       fail(409, 'This role changed while you were moving it. Reload and try again.');
     }
   }
@@ -834,7 +846,9 @@ async function applydeskTeamMail(env, to, subject, text, idempotencyKey) {
 //   Needs a person  4 h, not held -> reminder to the owner; 24 h -> the owner again (one email saying 24 h if the 4 h one was missed)
 //   Waiting on customer  24 h -> one reminder to the customer; 72 h -> back to Needs a person
 //   Ready to decide / Ready to apply  24 h -> one reminder to the owner
-// Then three failed runs in a row for a customer make one owner task. Customers being deleted get nothing.
+// Then three failed runs in a row for a customer make one owner task. Customers being deleted get nothing, and nor does a role that is
+// over (the customer stopped it, the team declined it or its job closed) but still open in the queue: rows from before the queue
+// followed those (QA 23 Dec 2026). They are left where they are, to be closed by hand.
 async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
   const db = env.DB;
   const [h4, h24, h72, held] = [applydeskHoursAgo(at, APPLYDESK_REMIND_HOURS), applydeskHoursAgo(at, APPLYDESK_ESCALATE_HOURS), applydeskHoursAgo(at, APPLYDESK_WAIT_BACK_HOURS), applydeskHoursAgo(at, 2)];
@@ -842,7 +856,7 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
       m.company, m.role, c.email AS customerEmail, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer,
       EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id) AS hasTask, tr.key AS tryKey
     FROM applydesk_queue q LEFT JOIN automation_state tr ON tr.key = 'applydesk-try:' || q.match_id || ':' || q.state_at JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
-    WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) AND (
+    WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) AND m.decision <> 'declined' AND m.closed_at IS NULL AND (
       (q.state = 'needs-person' AND (NOT EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id)
         OR (q.state_at <= ?1 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at) AND NOT (q.taken_by IS NOT NULL AND q.taken_at > ?4))
         OR (q.state_at <= ?2 AND (q.escalated_at IS NULL OR q.escalated_at < q.state_at))))
@@ -1575,7 +1589,8 @@ async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
 }
 
 // One email an hour to the owner listing the Needs a person items that arrived since the last one. The tasks are made as each item
-// arrives (applydeskNotifyNeedsPerson); this is the only team email for them. Returns the number of items listed.
+// arrives (applydeskNotifyNeedsPerson); this is the only team email for them. A role that was stopped needs nobody (applydeskReminders).
+// Returns the number of items listed.
 async function applydeskNeedsDigest(env, at = now()) {
   const db = env.DB;
   const sent = await stmt(db, "SELECT value FROM automation_state WHERE key = 'applydesk-digest-at'").first();
@@ -1584,6 +1599,7 @@ async function applydeskNeedsDigest(env, at = now()) {
   const rows = await all(stmt(db, `SELECT q.match_id, q.reason, q.needs_person_at AS arrived, m.company, m.role, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer
     FROM applydesk_queue q JOIN matches m ON m.id = q.match_id ${customerNameJoins('q.candidate_id')}
     WHERE q.state = 'needs-person' AND q.needs_person_at > ?1 AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)
+      AND m.decision <> 'declined' AND m.closed_at IS NULL
     ORDER BY q.needs_person_at, q.match_id LIMIT ?2`, seen?.value ?? applydeskHoursAgo(at, 24), APPLYDESK_DIGEST_ITEMS));
   if (!rows.length) return 0;
   const owner = await applydeskNotifyOwner(db, env);

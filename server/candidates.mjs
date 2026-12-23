@@ -87,15 +87,16 @@ async function decideMatch(request, db, user, matchId, retired) {
 // The one rule for approving or declining a role (the Apply Desk team, applydeskTeamDecide): the CV version must be the one
 // under review, the job must still be open, and only the first decision counts. won is false when the same decision
 // was already recorded (nothing changed); a different earlier decision, a stale CV or a closed job fail.
+// audit: (at) -> the audit statements, each written only when the one before it was.
 async function applyMatchDecision(db, candidateId, matchId, decision, versionId, decidedBy, audit = null) {
   const at = now();
-  // One batch: the decision, its audit row (only if the decision was won) and the queue row move together.
+  // One batch: the decision, its audit rows (only if the decision was won) and the queue row move together.
   const [updated] = await batch(db, [
     stmt(db, `UPDATE matches SET decision = ?, decided_at = ?
       WHERE id = ? AND candidate_id = ? AND decision = 'pending' AND closed_at IS NULL
         AND (? = 'declined' OR COALESCE(review_cv_id, '') = ?) RETURNING ${MATCH_COLUMNS}`,
       decision, at, matchId, candidateId, decision, versionId),
-    ...(audit ? [audit(at)] : []),
+    ...(audit ? audit(at) : []),
     stmt(db, `UPDATE applydesk_queue SET state = CASE WHEN ?1 = 'declined' THEN 'closed' WHEN reason IS NOT NULL THEN 'needs-person' ELSE 'ready-to-apply' END,
         decided_by = ?2, decided_at = ?3, state_at = ?3, updated_at = ?3
       WHERE match_id = ?4 AND state = 'ready-to-decide'
