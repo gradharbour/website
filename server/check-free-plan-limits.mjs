@@ -365,5 +365,50 @@ assert.equal(tasks(), tasksBefore + 1, 'one task for the owner, not one for each
 globalThis.fetch = answer;
 globalThis.Date = RealDate;
 
+// ---------- The agent link: one full batch of the Apply Desk client, and the 50 records an older copy of it sends (D2) ----------
+const SYNC_LIMIT = Number((await readFile(new URL('../apply-desk/applydesk/link.py', import.meta.url), 'utf8')).match(/^SYNC_LIMIT = (\d+)/m)[1]);
+const { key: agentKey } = await call('/api/staff/agents', { method: 'POST', data: { name: 'desk-limits' } }, 201);
+async function agent(path, data) {
+  calls = 0;
+  const response = await worker.fetch(new Request(origin + path, { method: 'POST', headers: { authorization: 'Bearer ' + agentKey, 'content-type': 'application/json' }, body: JSON.stringify(data) }), env);
+  const body = await response.json();
+  assert.equal(response.status, 200, path + ' after ' + calls + ' database calls: ' + JSON.stringify(body).slice(0, 300));
+  return body;
+}
+const sync = async (label, records) => {
+  const { results } = await agent('/api/agent/sync', { schema: 'gradharbour.applydesk.push.v2', records });
+  inBudget(label, { calls, mails: 0, errors: [] });
+  assert.deepEqual(results.map((row) => row.key), records.map((row) => row.key), 'one result for each record, in order');
+  return results;
+};
+const who = (n) => ({ candidateId: 'c' + n, email: `customer${n}@example.net` });
+for (const n of [0, 5, 6, 7, 8, 9, 10, 11]) for (const stage of ['find', 'apply', 'track']) await agent('/api/agent/leases', { ...who(n), stage });
+let keys = 0;
+const record = (n, kind, url, more = {}) => ({ key: (++keys).toString(16).padStart(32, '0'), kind, ...who(n), url, ...more });
+const newRole = (n, i) => record(n, 'match', `https://boards.example.com/${n}/${i}`, { company: 'Fresh ' + n + ' ' + i, role: 'Role ' + i, location: 'Dublin', source: 'Greenhouse', route: 'https://apply.example.com/' + i,
+  fit: { score: 80, verdict: 'Good fit', flags: ['SQL'] }, notes: 'Found today', matchId: 'c' + n + '-m0', cvId: 'cv-c' + n });
+const states = (results) => [...new Set(results.map((row) => row.state))];
+const fresh = Array.from({ length: SYNC_LIMIT }, (_, i) => newRole(0, i));
+assert.deepEqual(states(await sync('A full batch of new roles', fresh)), ['created']);
+assert.equal(count("SELECT COUNT(*) AS n FROM matches m JOIN applydesk_queue q ON q.match_id = m.id JOIN agent_records r ON r.result_id = m.id WHERE m.url LIKE 'https://boards.example.com/0/%' AND m.fit_json LIKE '%Good fit%' AND m.source = 'Greenhouse' AND q.state = 'ready-to-decide'"), SYNC_LIMIT);
+assert.deepEqual(states(await sync('The same batch sent again', fresh)), ['duplicate']);
+assert.deepEqual(states(await sync('A full batch for different customers', [5, 6, 7, 8, 9, 10, 11].slice(0, SYNC_LIMIT).map((n) => newRole(n, 1)))), ['created']);
+const lastWeek = day(-3);
+const applied = await sync('A full batch of applications', Array.from({ length: SYNC_LIMIT }, (_, i) => record(0, 'application', `https://boards.example.com/0/${i}`, { appliedBy: 'customer', submittedOn: lastWeek, matchId: 'c0-m0' })));
+assert.deepEqual(states(applied), ['created']);
+assert.equal(count("SELECT COUNT(*) AS n FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE m.url LIKE 'https://boards.example.com/0/%' AND q.state = 'applied'"), SYNC_LIMIT);
+assert.deepEqual(states(await sync('A full batch of outcomes', Array.from({ length: SYNC_LIMIT }, (_, i) => record(0, 'status', `https://boards.example.com/0/${i}`, { status: 'interview', notes: 'Called' })))), ['updated']);
+// 50 at once: what has no room is refused as "send it again", never lost and never an error for the whole call.
+let left = Array.from({ length: 50 }, (_, i) => newRole(5, 100 + i));
+let rounds = 0;
+while (left.length) {
+  rounds += 1;
+  assert.ok(rounds < 20, 'each call saves some records');
+  const results = await sync('50 records at once', left);
+  assert.ok(results.every((row) => row.state === 'created' || (row.state === 'rejected' && row.status === 503)), JSON.stringify(results.find((row) => row.state === 'rejected' && row.status !== 503)));
+  left = left.filter((_, i) => results[i].state !== 'created');
+}
+assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE url LIKE 'https://boards.example.com/5/1__'"), 50);
+
 console.log('Database calls: ' + measured.join('; ') + '.');
 console.log('Free plan check passed: every staff read within ' + ROUTE_BUDGET + ' database calls for ' + CUSTOMERS + ' customers, long searches answered, and the 5-minute job had room for its steps.');

@@ -197,6 +197,13 @@ assert.notEqual(again[2].id, again[3].id);
 assert.notEqual(again[4].id, made.id);
 assert.equal(again[5].status, 404);
 assert.match(again[6].error, /already used/);
+// The keys of a call are read together at its start, so a key used twice inside one call must still save one role only (QA 23 Dec 2026, D2).
+const twin = { key: hex(90), kind: 'match', ...A, ...job, url: 'https://jobs.example.com/twin' };
+const [firstTwin, secondTwin, otherTwin] = await sync([twin, twin, { ...twin, key: hex(91) }]);
+assert.deepEqual([firstTwin.state, secondTwin.state, otherTwin.state], ['created', 'duplicate', 'duplicate']);
+assert.deepEqual([secondTwin.id, otherTwin.id], [firstTwin.id, firstTwin.id]);
+assert.equal(sql.prepare("SELECT COUNT(*) AS total FROM matches WHERE url LIKE '%/twin'").get().total, 1);
+sql.prepare('DELETE FROM matches WHERE id = ?').run(firstTwin.id);
 sql.prepare(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at)
   VALUES ('engine-1', 'alice', 'v-engine-1', ?, 'matched', '', 1, ?)`).run(JSON.stringify({ url: 'https://jobs.example.com/engine-job?utm_medium=feed', company: 'E', role: 'R' }), new Date().toISOString());
 const [engine] = await sync([{ key: hex(8), kind: 'match', ...A, ...job, url: 'https://jobs.example.com/engine-job' }]);

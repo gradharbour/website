@@ -20,7 +20,10 @@ import urllib.request
 from . import core
 
 SCHEMA = "gradharbour.applydesk.push.v2"
-SYNC_LIMIT = 50                  # records per sync call (the platform takes 1 to 50)
+# Records per sync call. The platform accepts 1 to 50, but it may make only 50 database calls per request and a record can need
+# up to 9, so it answers 503 for the records it has no room for (server/agents.mjs, AGENT_SYNC_CALLS). 6 always fit
+# (server/check-free-plan-limits.mjs reads this number and measures a full call).
+SYNC_LIMIT = 6
 MAX_CV_BYTES = 5 * 1024 * 1024   # the platform's CV size limit
 MAX_DOCX_BYTES = 2 * 1024 * 1024  # the platform's limit for the Word copy of a CV
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -253,19 +256,29 @@ class Link:
         return self._call("POST", "/api/agent/leases/release", {"candidateId": candidate_id, "email": email, "stage": stage})
 
     def sync(self, records):
-        """Send match / application / status / close / deliverable records, at most 50 per call. One result per
-        record, in order. On a failed call the LinkError carries .partial: the results of the calls that went through."""
+        """Send match / application / status / close / deliverable records, at most SYNC_LIMIT per call. One result per
+        record, in order. A record the call had no room for (rejected with 503) is sent again at once, as long as each
+        call takes some. On a failed call the LinkError carries .partial: the results of the calls that went through."""
         results = []
         for i in range(0, len(records), SYNC_LIMIT):
             part = records[i:i + SYNC_LIMIT]
+            answers = []                                     # one per record of part, once the first call went through
+            left = list(range(len(part)))
             try:
-                got = self._call("POST", "/api/agent/sync", {"schema": SCHEMA, "records": part}).get("results") or []
-                if [r.get("key") for r in got] != [r["key"] for r in part]:
-                    raise LinkError("POST /api/agent/sync: the answer does not match the records sent")
+                while left:
+                    got = self._call("POST", "/api/agent/sync",
+                                     {"schema": SCHEMA, "records": [part[n] for n in left]}).get("results") or []
+                    if [r.get("key") for r in got] != [part[n]["key"] for n in left]:
+                        raise LinkError("POST /api/agent/sync: the answer does not match the records sent")
+                    answers = answers or [None] * len(part)
+                    for n, answer in zip(left, got):
+                        answers[n] = answer
+                    waiting = [n for n in left if answers[n].get("state") == "rejected" and answers[n].get("status") == 503]
+                    left = waiting if len(waiting) < len(left) else []
             except LinkError as e:
-                e.partial = results
+                e.partial = results + answers
                 raise
-            results += got
+            results += answers
         return results
 
     def put_cv(self, path, key, candidate_id, email, job_url, sha256, ats_score, report=None, past=False):

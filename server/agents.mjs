@@ -22,6 +22,10 @@ const AGENT_SYNC_KINDS = ['match', 'application', 'status', 'close', 'email', 'd
 // An employer email (kind email) is its own ledger: application_updates keeps its record key (migration 0024).
 const AGENT_EXTRA_KINDS = new Set(['close', 'deliverable']);
 const AGENT_SYNC_LIMIT = 50;
+// Database calls one sync request may use (the Free plan's limit is 50), and the most one record can need. A record the call has no
+// room left for is answered 'rejected' with 503 and is sent again (agentSync; QA 23 Dec 2026, D2).
+const AGENT_SYNC_CALLS = 45;
+const AGENT_RECORD_CALLS = 9;
 // The ATS Hound score a tailored CV needs (apply-desk core.ATS_FLOOR). Only a past application's CV, sent before the person
 // joined, may be lower: it is kept as it was sent and can never be used for a new application (audit 16 Dec 2026, item 47).
 // 60, not 85 (audit item 60): truthful tailored CVs score 60-93 on real jobs (median 78); 85 is the target the named
@@ -130,22 +134,28 @@ async function agentHoldsLease(db, agent, candidateId, stage) {
 // A record may carry the ids it is about (matchId, cvId, applicationId). They must all be this person's: an id of
 // another customer, or one that does not exist, is refused the same way (404) before anything is written.
 async function agentOwnsIds(db, person, ids) {
+  const { one } = readTogether(db);
   const checks = { matchId: 'SELECT 1 AS ok FROM matches WHERE id = ?1 AND candidate_id = ?2',
     cvId: `SELECT 1 AS ok FROM application_cv_versions WHERE id = ?1 AND candidate_id = ?2
       UNION ALL SELECT 1 FROM candidate_cvs WHERE id = ?1 AND candidate_id = ?2`,
     applicationId: 'SELECT 1 AS ok FROM applications a JOIN matches m ON m.id = a.match_id WHERE a.id = ?1 AND m.candidate_id = ?2' };
-  for (const [name, value] of Object.entries(ids)) {
-    if (value === undefined || value === null) continue;
-    if (typeof value !== 'string' || !value || value.length > 100) fail(422, 'Send ' + name + ' as text.');
-    if (!await stmt(db, checks[name], value, person.candidateId).first()) fail(404, 'This ' + name.replace(/Id$/, '') + ' is not this person\'s.');
-  }
+  const given = Object.entries(ids).filter(([, value]) => value !== undefined && value !== null);
+  for (const [name, value] of given) if (typeof value !== 'string' || !value || value.length > 100) fail(422, 'Send ' + name + ' as text.');
+  const owned = await Promise.all(given.map(([name, value]) => one(checks[name], value, person.candidateId)));
+  given.forEach(([name], index) => { if (!owned[index]) fail(404, 'This ' + name.replace(/Id$/, '') + ' is not this person\'s.'); });
 }
 
-// A key is used once across both ledgers.
-async function agentLedger(db, key, person, kind) {
-  const prior = await stmt(db, `SELECT candidate_id AS candidateId, kind, result_id AS resultId FROM agent_records WHERE key = ?1
-    UNION ALL SELECT candidate_id, kind, result_id FROM agent_records_extra WHERE key = ?1
-    UNION ALL SELECT candidate_id, 'email', id FROM application_updates WHERE record_key = ?1`, key).first();
+// A key is used once across both ledgers. agentUsedKeys: what each of these keys was used for, by key.
+async function agentUsedKeys(db, keys) {
+  const named = 'IN (SELECT value FROM json_each(?1))';
+  const rows = await all(stmt(db, `SELECT key, candidate_id AS candidateId, kind, result_id AS resultId FROM agent_records WHERE key ${named}
+    UNION ALL SELECT key, candidate_id, kind, result_id FROM agent_records_extra WHERE key ${named}
+    UNION ALL SELECT record_key, candidate_id, 'email', id FROM application_updates WHERE record_key ${named}`, JSON.stringify(keys)));
+  return new Map(rows.map((row) => [row.key, row]));
+}
+
+async function agentLedger(db, key, person, kind, used = null) {
+  const prior = (used || await agentUsedKeys(db, [key])).get(key);
   if (prior && (prior.candidateId !== person.candidateId || prior.kind !== kind)) fail(409, 'This record key was already used for another record.');
   return prior?.resultId || null;
 }
@@ -205,16 +215,28 @@ function agentAtsReport(header, score) {
   return { detail: JSON.stringify(detail), missing: missing && JSON.stringify(missing) };
 }
 
-// The person's matches by link key, loaded once per request.
-async function agentMatchId(db, candidateId, urlKey, cache) {
-  if (!cache.has(candidateId)) {
-    const rows = await all(stmt(db, 'SELECT id, url FROM matches WHERE candidate_id = ? ORDER BY created_at, id', candidateId));
-    const keys = new Map();
-    for (const row of rows) if (!keys.has(agentUrlKey(row.url))) keys.set(agentUrlKey(row.url), row.id);
-    cache.set(candidateId, keys);
-  }
-  return cache.get(candidateId).get(urlKey) || null;
+// What a sync request reads once for all its records (the person, their lease, the engine's jobs): kept in its cache as a promise.
+function agentOnce(cache, name, read) {
+  if (!cache.has(name)) cache.set(name, read());
+  return cache.get(name);
 }
+
+// The links of the jobs the application engine is working on for this person.
+const agentEngineUrls = (db, candidateId, cache) => agentOnce(cache, 'engine:' + candidateId, async () => new Set((await all(stmt(db,
+  `SELECT json_extract(vacancy_json, '$.url') AS url FROM delegated_work
+    WHERE candidate_id = ? AND state IN ('checking', 'matched', 'submitted', 'emailed', 'action')`, candidateId)))
+  .filter((row) => typeof row.url === 'string').map((row) => agentUrlKey(row.url))));
+
+// The person's matches by link key, loaded once per request.
+const agentMatchKeys = (db, candidateId, cache) => agentOnce(cache, 'matches:' + candidateId, async () => {
+  const keys = new Map();
+  for (const row of await all(stmt(db, 'SELECT id, url FROM matches WHERE candidate_id = ? ORDER BY created_at, id', candidateId))) {
+    const key = agentUrlKey(row.url);
+    if (!keys.has(key)) keys.set(key, row.id);
+  }
+  return keys;
+});
+const agentMatchId = async (db, candidateId, urlKey, cache) => (await agentMatchKeys(db, candidateId, cache)).get(urlKey) || null;
 
 const agentInternal = (data) => new Request('https://agent.internal/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
 
@@ -224,17 +246,18 @@ const AGENT_NEEDS_PERSON = ['captcha', 'sign-in', 'account', 'code', 'unreadable
 // Customers whose autopilot runs get a row in the Apply queue, waiting for the decision. An existing row is never changed.
 // pendingOnly: only for a job that is still undecided, open and without an application (a re-sent record).
 // A role at an employer the customer applied to in the last 90 days is dropped on arrival (closed, with the reason in its note) and the team sees why.
+// Returns the statements: agentSyncRecord writes them together with the record's key.
 async function agentQueueRow(db, agent, person, matchId, record, route, pendingOnly) {
   const at = now();
-  const duplicate = await applydeskDuplicateOf(db, person.candidateId, matchId, at);
+  const duplicate = await applydeskDuplicateOf(gatherReads(db), person.candidateId, matchId, at);
   const note = duplicate ? applydeskDuplicateNote(duplicate) : null;
-  const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, route, note, state_at, updated_at)
+  return [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, route, note, state_at, updated_at)
     SELECT ?1, ?2, ?7, ?3, ?4, ?8, ?5, ?5 WHERE EXISTS (SELECT 1 FROM applydesk_autopilot WHERE candidate_id = ?2 AND running = 1)
       AND (?6 = 0 OR EXISTS (SELECT 1 FROM matches m WHERE m.id = ?1 AND m.decision = 'pending' AND m.closed_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)))
     ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, matchId, person.candidateId, duplicate ? null : record.needsPerson ?? null, route || null, at, pendingOnly ? 1 : 0,
-  duplicate ? 'closed' : 'ready-to-decide', note)]);
-  if (duplicate && saved.results?.length) await run(trackActivity(db, 'agent', agent, 'Apply Desk dropped a role: duplicate', matchId, at, { candidateId: person.candidateId }));
+  duplicate ? 'closed' : 'ready-to-decide', note),
+  ...(duplicate ? [trackActivity(db, 'agent', agent, 'Apply Desk dropped a role: duplicate', matchId, at, { candidateId: person.candidateId, afterWrite: true })] : [])];
 }
 
 async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
@@ -248,22 +271,18 @@ async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   const existing = await agentMatchId(db, person.candidateId, urlKey, cache);
   if (existing) {
     // The queue row may be missing if an earlier try stopped after the match was saved: make it now, for a job still waiting.
-    await agentQueueRow(db, agent, person, existing, record, route, true);
-    return { state: 'duplicate', id: existing };
+    return { state: 'duplicate', id: existing, writes: await agentQueueRow(db, agent, person, existing, record, route, true) };
   }
-  const engine = await all(stmt(db, `SELECT json_extract(vacancy_json, '$.url') AS url FROM delegated_work
-    WHERE candidate_id = ? AND state IN ('checking', 'matched', 'submitted', 'emailed', 'action')`, person.candidateId));
-  if (engine.some((row) => typeof row.url === 'string' && agentUrlKey(row.url) === urlKey)) {
+  if ((await agentEngineUrls(db, person.candidateId, cache)).has(urlKey)) {
     fail(409, 'The application engine is already working on this job for this person.');
   }
   const saved = await addMatch(agentInternal({ candidateId: person.candidateId, company: record.company, role: record.role,
     location: record.location, url, notes: record.notes }), db, agent);
   const { match } = await saved.json();
-  if (fit) await run(stmt(db, 'UPDATE matches SET fit_json = ? WHERE id = ?', fit, match.id));
-  if (source) await run(stmt(db, 'UPDATE matches SET source = ? WHERE id = ?', source, match.id));
-  await agentQueueRow(db, agent, person, match.id, record, route, false);
-  cache.get(person.candidateId).set(urlKey, match.id);
-  return { state: 'created', id: match.id };
+  (await agentMatchKeys(db, person.candidateId, cache)).set(urlKey, match.id);
+  const queued = await agentQueueRow(db, agent, person, match.id, record, route, false);
+  return { state: 'created', id: match.id, writes: [
+    ...(fit || source ? [stmt(db, 'UPDATE matches SET fit_json = COALESCE(?1, fit_json), source = COALESCE(?2, source) WHERE id = ?3', fit, source || null, match.id)] : []), ...queued] };
 }
 
 // A calendar date for a past application, from 1 January 2020 to today (Irish date).
@@ -331,8 +350,7 @@ async function agentSyncPastApplication(db, agent, person, record, urlKey, cache
       first_offer_at = CASE WHEN ?1 = 'offer' THEN ?2 END WHERE id = ?3 AND status = 'submitted' AND ?1 <> 'submitted'`, status, statusAt, id),
   ]);
   if (!inserted.results?.length) fail(409, 'This application could not be imported. Check the job and its CV, then send it again.');
-  await run(agentQueueFollows(db, matchId, 'applied', null, at));
-  return { state: 'created', id };
+  return { state: 'created', id, writes: [agentQueueFollows(db, matchId, 'applied', null, at)] };
 }
 
 // An application or a close sent over the agent link moves the job's Apply Desk queue row too (audit 17 Dec 2026), so
@@ -390,8 +408,7 @@ async function agentSyncSelfApplication(db, agent, person, record, urlKey, cache
     auditStaff(db, agent, 'Application recorded: the customer applied on their own (sent ' + submittedOn + ')', id, at, true),
   ]);
   if (!inserted.results?.length) fail(409, 'This application could not be recorded. Check the job, then send it again.');
-  await run(agentQueueFollows(db, matchId, 'applied', 'Applied by the customer on their own.', at));
-  return { state: 'created', id };
+  return { state: 'created', id, writes: [agentQueueFollows(db, matchId, 'applied', 'Applied by the customer on their own.', at)] };
 }
 
 async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
@@ -406,8 +423,7 @@ async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
     person.candidateId))).find((row) => agentUrlKey(row.url) === urlKey);
   if (applied) {
     // A row the older code left in Ready to apply is put right when the application is sent again.
-    await run(agentQueueFollows(db, matchId, 'applied', null, now()));
-    return { state: 'duplicate', id: applied.id };
+    return { state: 'duplicate', id: applied.id, writes: [agentQueueFollows(db, matchId, 'applied', null, now())] };
   }
   const sha256 = typeof record.cvSha256 === 'string' ? record.cvSha256.toLowerCase() : '';
   if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the SHA-256 of the CV used for this application as cvSha256.');
@@ -424,8 +440,7 @@ async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
   const saved = await recordApplication(agentInternal({ matchId: match.id, cvVersionId: version.id, submittedOn: record.submittedOn,
     evidenceUrl: record.evidenceUrl, notes: record.notes, followUpOn: record.followUpOn, coverLetter: record.coverLetter }), db, agent);
   const { application } = await saved.json();
-  await run(agentQueueFollows(db, match.id, 'applied', null, now()));
-  return { state: 'created', id: application.id };
+  return { state: 'created', id: application.id, writes: [agentQueueFollows(db, match.id, 'applied', null, now())] };
 }
 
 // A job that closed before anyone applied. The person then sees it as closed, and nobody can approve, tailor or
@@ -486,17 +501,42 @@ async function agentSyncEmail(db, agent, person, record, urlKey) {
   return id ? { state: 'created', id } : { state: 'duplicate', id: application.id };
 }
 
-async function agentSyncRecord(db, agent, record, cache) {
+// Who a record is about, read once per request.
+const agentRecordPerson = (db, record, cache) => agentOnce(cache, 'person:' + JSON.stringify([record.candidateId, record.email]),
+  () => agentPerson(db, record.candidateId, record.email));
+const agentRecordLease = (db, agent, candidateId, stage, cache) => agentOnce(cache, 'lease:' + stage + ':' + candidateId, () => agentHoldsLease(db, agent, candidateId, stage));
+
+// Reads what the records of one sync request share before the first is handled: every person's reads go together (gatherReads), so
+// a request about many customers costs the same few calls as one about one. An error here is met again, and answered, by its record.
+async function agentSyncRead(db, agent, records, cache) {
+  const reads = gatherReads(db);
+  const valid = records.filter((record) => record && typeof record === 'object' && AGENT_SYNC_KINDS.includes(record.kind));
+  const [used] = await Promise.all([
+    agentUsedKeys(reads, valid.map((record) => record.key).filter((key) => typeof key === 'string' && AGENT_RECORD_KEY.test(key))),
+    ...valid.map(async (record) => {
+      try {
+        const { candidateId } = await agentRecordPerson(reads, record, cache);
+        await Promise.all([agentRecordLease(reads, agent, candidateId, AGENT_KIND_STAGE[record.kind], cache),
+          agentMatchKeys(reads, candidateId, cache), ...(record.kind === 'match' ? [agentEngineUrls(reads, candidateId, cache)] : [])]);
+      } catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+      }
+    }),
+  ]);
+  return used;
+}
+
+async function agentSyncRecord(db, agent, record, cache, used) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) fail(422, 'Each record must be an object.');
   if (typeof record.key !== 'string' || !AGENT_RECORD_KEY.test(record.key)) fail(422, 'Each record needs a 32-character lowercase hex key.');
   if (!AGENT_SYNC_KINDS.includes(record.kind)) fail(422, 'Record kind must be match, application, status, close, email or deliverable. Send CVs to /api/agent/cv.');
-  const person = await agentPerson(db, record.candidateId, record.email);
+  const person = await agentRecordPerson(db, record, cache);
   await agentOwnsIds(db, person, { matchId: record.matchId, cvId: record.cvId, applicationId: record.applicationId });
-  const previous = await agentLedger(db, record.key, person, record.kind);
+  const previous = await agentLedger(db, record.key, person, record.kind, used);
   if (previous) return { state: 'duplicate', id: previous };
   agentAllowed(person, record.kind, record.kind === 'deliverable'
     ? (Object.hasOwn(AGENT_DELIVERABLE_SERVICES, record.service) ? AGENT_DELIVERABLE_SERVICES[record.service] : null) : undefined, 403);
-  await agentHoldsLease(db, agent, person.candidateId, AGENT_KIND_STAGE[record.kind]);
+  await agentRecordLease(db, agent, person.candidateId, AGENT_KIND_STAGE[record.kind], cache);
   let result;
   if (record.kind === 'deliverable') result = await agentSyncDeliverable(db, agent, person, record);
   else {
@@ -509,8 +549,11 @@ async function agentSyncRecord(db, agent, record, cache) {
           : record.kind === 'email' ? await agentSyncEmail(db, agent, person, record, urlKey)
             : await agentSyncClose(db, agent, person, record, urlKey, cache);
   }
-  if (record.kind !== 'email') await run(agentRecord(db, record.key, person, record.kind, agent, result.id));
-  return result;
+  // The key is written in one batch with what follows from the record (writes), and noted for a second record with the same key.
+  const { writes = [], ...answer } = result;
+  if (record.kind !== 'email') await batch(db, [...writes, agentRecord(db, record.key, person, record.kind, agent, answer.id)]);
+  if (record.kind !== 'email' || answer.state === 'created') used.set(record.key, { candidateId: person.candidateId, kind: record.kind, resultId: answer.id });
+  return answer;
 }
 
 async function agentSync(request, env, agent) {
@@ -519,13 +562,21 @@ async function agentSync(request, env, agent) {
   if (!Array.isArray(data.records) || !data.records.length || data.records.length > AGENT_SYNC_LIMIT) {
     fail(422, `Send 1 to ${AGENT_SYNC_LIMIT} records.`);
   }
+  const meter = automationMeter(env);
+  meter.used = 2; // agentFromRequest: the key, and when it was last seen
+  const db = meter.env.DB;
   const cache = new Map();
+  const used = await agentSyncRead(db, agent, data.records, cache);
   const results = [];
   for (const record of data.records) {
     const key = typeof record?.key === 'string' ? record.key.slice(0, 64) : null;
     const kind = typeof record?.kind === 'string' ? record.kind.slice(0, 20) : null;
+    if (meter.used + AGENT_RECORD_CALLS > AGENT_SYNC_CALLS) {
+      results.push({ key, kind, state: 'rejected', status: 503, error: 'This call is full. Send this record again with the same key.' });
+      continue;
+    }
     try {
-      results.push({ key, kind, ...await agentSyncRecord(env.DB, agent, record, cache) });
+      results.push({ key, kind, ...await agentSyncRecord(db, agent, record, cache, used) });
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       results.push({ key, kind, state: 'rejected', status: error.status, error: error.message });
