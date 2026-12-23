@@ -7,6 +7,7 @@ import worker from '../dist/server/index.js';
 // Part 1: the layout model in dist/staff-canvas-model.js, which has no imports and no DOM so node can test it.
 const {
   CANVAS_NODE, CANVAS_LANES, CANVAS_MAIN_LANE, CANVAS_EDGES, canvasDefaults, canvasMerge, canvasDots, canvasPath, canvasFit, canvasClamp,
+  canvasExtraSpots, canvasExtraPath, canvasCut,
 } = await import(new URL('../dist/staff-canvas-model.js', import.meta.url));
 
 assert.deepEqual({ ...CANVAS_NODE }, { w: 190, h: 64 });
@@ -56,6 +57,65 @@ assert.equal(canvasClamp(0.01), 0.3);
 assert.equal(canvasClamp(NaN), 1);
 
 console.log('Passed: canvas model (lanes, 14 lines, defaults, bad saved layout, moving dots, line paths, fit and zoom limits).');
+
+// Automation cards (QA 23 Dec 2026). They stood under their step, over the next lane's name and the lines in the gap. A card nobody
+// placed by hand now stands on free ground: beside a short lane, then in rows under the last one. Never over a step, a lane's name
+// or another card, and the line to it runs in the gaps as well.
+const { w: cardW, h: cardH } = CANVAS_NODE;
+const boxOf = (at) => ({ x: at.x, y: at.y, w: cardW, h: cardH });
+const names = CANVAS_LANES.map(([, label], lane) => ({ x: 32, y: 60 + lane * 150 - 26, w: 8 * label.length, h: 16 }));
+const touch = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const cardsFor = (anchors) => anchors.map((anchor, index) => ({ id: 'rule:r' + index, anchor }));
+// The straight runs of a path, corner by corner, each as a thin box.
+const runs = (path) => {
+  const points = [...path.matchAll(/([MLQ]) ([-\d.]+) ([-\d.]+)(?: ([-\d.]+) ([-\d.]+))?/g)].flatMap(([, , x, y, x2, y2]) => [[+x, +y], ...(x2 ? [[+x2, +y2]] : [])]);
+  return points.slice(1).map(([x, y], index) => ({ x: Math.min(x, points[index][0]), y: Math.min(y, points[index][1]),
+    w: Math.abs(x - points[index][0]) || 0.01, h: Math.abs(y - points[index][1]) || 0.01 }));
+};
+function clear(steps, extras, spots) {
+  for (const { id, anchor } of extras) {
+    const others = [...Object.entries(steps), ...Object.entries(spots)].filter(([other]) => other !== id);
+    for (const [other, at] of others) assert(!touch(boxOf(spots[id]), boxOf(at)), `${id} (${anchor}) covers ${other}`);
+    for (const [lane, name] of names.entries()) assert(!touch(boxOf(spots[id]), name), `${id} (${anchor}) covers the name of lane ${lane}`);
+    if (!steps[anchor]) continue;
+    for (const run of runs(canvasExtraPath(steps[anchor], spots[id]))) {
+      for (const [other, at] of others) if (other !== anchor) assert(!touch(run, boxOf(at)), `the line to ${id} (${anchor}) crosses ${other}`);
+      for (const [lane, name] of names.entries()) assert(!touch(run, name), `the line to ${id} (${anchor}) crosses the name of lane ${lane}`);
+    }
+  }
+}
+// The three starter automations stand beside the lanes, so they do not make the map smaller.
+const starters = cardsFor(['all-steps', 'sign-ups', 'mail']);
+const starterSpots = canvasExtraSpots(d, starters);
+clear(d, starters, starterSpots);
+assert.deepEqual({ ...starterSpots['rule:r1'] }, { x: 790, y: 210 }, 'beside its own lane');
+assert.deepEqual({ ...starterSpots['rule:r2'] }, { x: 790, y: 510 });
+assert.equal(starterSpots['rule:r0'].y, 60, 'an automation for any step stands in the top row');
+assert.equal(canvasFit({ ...d, ...starterSpots }, 964, 412).scale, canvasFit(d, 964, 412).scale);
+// One for every step, and three more for one step: still nothing covered.
+const many = cardsFor([...Object.keys(d), 'job-search', 'job-search', 'enquiries', 'all-steps']);
+clear(d, many, canvasExtraSpots(d, many));
+// A step someone dragged onto the free ground is avoided too.
+const dragged = { ...d, 'intro-calls': { x: 800, y: 80 } };
+clear(dragged, starters, canvasExtraSpots(dragged, starters));
+// A card placed by hand stays there and the others go around it. The old place under the step was never chosen by hand, but Save layout
+// saved it with the rest: such a card moves to the free ground.
+const byHand = canvasExtraSpots(d, starters, { 'rule:r0': { x: 800, y: 200 }, 'rule:r1': { x: d['sign-ups'].x + 30, y: d['sign-ups'].y + 84 }, 'rule:r2': { x: 1, y: NaN } });
+assert.deepEqual({ ...byHand['rule:r0'] }, { x: 800, y: 200 });
+assert.deepEqual({ ...byHand['rule:r1'] }, { x: 1040, y: 210 }, 'moved from its old place, past the card placed by hand');
+assert.deepEqual({ ...byHand['rule:r2'] }, { x: 790, y: 510 }, 'a broken saved place is not used');
+assert.deepEqual({ ...canvasExtraSpots(d, starters, { 'rule:r2': { x: d.mail.x + 56, y: d.mail.y + 110 } })['rule:r2'] }, { x: 790, y: 510 }, 'the old place of a second card');
+// Dragged anywhere, the line still starts at the step and ends at the card.
+for (const at of [{ x: 40, y: 240 }, { x: -300, y: 60 }, { x: 45, y: -400 }, { x: 700, y: 900 }, { x: 40, y: 140 }]) {
+  const [first, last] = [runs(canvasExtraPath(d.enquiries, at))[0], runs(canvasExtraPath(d.enquiries, at)).at(-1)];
+  const near = (run, box) => touch(run, { x: box.x - 1, y: box.y - 1, w: cardW + 2, h: cardH + 2 });
+  assert(near(first, d.enquiries) && near(last, at), JSON.stringify(at));
+}
+// A name wider than its card is cut with a sign that it goes on.
+assert.equal(canvasCut('Any step turns red: email the owner', 260, 130), 'Any step turns r…');
+assert.equal(canvasCut('Fit checks', 60, 130), 'Fit checks');
+
+console.log('Passed: automation cards (free ground beside the lanes, lines in the gaps, places kept by hand, long names cut).');
 
 // Part 2: one shared team layout in crm_settings key workflow_canvas, versioned so a stale save is refused.
 const sql = new DatabaseSync(':memory:');

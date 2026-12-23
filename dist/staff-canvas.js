@@ -4,11 +4,13 @@
 // and one shared team layout (GET/PUT /api/staff/workflow/layout). The steps come from staff-workflow.js through the
 // gh:workflow-steps event, so the canvas and the table always show the same numbers. Built with DOM calls only.
 // Stage 2 (staff-automations.js) adds automation nodes through canvasSetExtras, canvasPorts and canvasOnSheet.
+// The layout is read when the Workflow tab opens, not before (QA 23 Dec 2026).
 import { api, byId } from '/portal-shared.js';
 import { openSheet, closeSheet } from '/dash-detail.js';
-import { whenStaffReady, el, chip, say, when } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, el, chip, say, when } from '/staff-crm-kit.js';
 import {
   CANVAS_NODE, CANVAS_LANES, CANVAS_MAIN_LANE, CANVAS_EDGES, canvasDefaults, canvasMerge, canvasDots, canvasPath, canvasFit, canvasClamp,
+  canvasExtraSpots, canvasExtraPath, canvasCut,
 } from '/staff-canvas-model.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -17,7 +19,7 @@ const LIGHTS = { green: ['Moving', 'good'], amber: ['Slow', 'warn'], red: ['Stuc
 const VIEW_KEY = 'gh-wf-view';
 const STEP = 16;
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-// 24 x 24 stroke icons, one per step.
+// 24 x 24 stroke icons, one per step and one per thing an automation does.
 const ICONS = {
   enquiries: 'M4 5h16v11H8l-4 3V5z M8 9h8 M8 12h5',
   'fit-checks': 'M9 4h6v3H9z M7 5H5v15h14V5h-2 M9 13l2 2 4-4',
@@ -35,6 +37,8 @@ const ICONS = {
   mail: 'M3 6h18v12H3z M3 7l9 6 9-6',
   knowledge: 'M4 19a2 2 0 0 1 2-2h13V3H6a2 2 0 0 0-2 2z M4 19a2 2 0 0 0 2 2h13v-4 M8 7h7',
   extra: 'M13 3L5 14h6l-1 7 8-11h-6z',
+  task: 'M5 4h14v16H5z M9 12l2 2 4-4',
+  webhook: 'M10 8H7a4 4 0 0 0 0 8h3 M14 8h3a4 4 0 0 1 0 8h-3 M9 12h6',
 };
 
 const cv = {
@@ -46,7 +50,8 @@ const cv = {
 
 // ---------- Stage 2 hooks ----------
 export function canvasCan() { return { save: Boolean(cv.me?.can.has('workflow')) }; }
-// nodes: [{ id: 'rule:<id>', label, tone, word, anchor: '<step id>' }], edges: [{ from, to, dashed, active }]
+// nodes: [{ id: 'rule:<id>', label, action, icon, tone, word, detail, facts: [[name, value]], anchor: '<step id>' }],
+// edges: [{ from, to, dashed, active }]
 export function canvasSetExtras(nodes = [], edges = []) {
   cv.extras = { nodes, edges };
   placeExtras();
@@ -80,21 +85,14 @@ const SCREENS = { '#workflow-library': 'Knowledge library', '#leads': 'Leads', '
 const screenName = (hash) => document.querySelector(`.s-tabs a[href="${hash}"] .s-tab-name, nav a[href="${hash}"] .s-tab-name`)?.textContent?.trim()
   || SCREENS[hash] || 'screen';
 
-// A new automation node sits just below its step, staggered when a step has several.
-function extraDefault(node) {
-  const anchor = cv.positions[node.anchor] || { x: 40, y: 60 };
-  const k = Math.max(0, cv.extras.nodes.filter((item) => item.anchor === node.anchor).indexOf(node));
-  return { x: anchor.x + 30 + k * 26, y: anchor.y + 84 + k * 26 };
-}
-
-function placeExtras() {
-  const ids = new Set(cv.extras.nodes.map((node) => node.id));
-  for (const id of Object.keys(cv.positions)) if (id.startsWith('rule:') && !ids.has(id)) delete cv.positions[id];
-  for (const node of cv.extras.nodes) {
-    if (cv.positions[node.id]) continue;
-    const saved = canvasMerge({}, { nodes: cv.saved }, [node.id])[node.id];
-    cv.positions[node.id] = saved || extraDefault(node);
-  }
+const isExtra = (id) => id.startsWith('rule:');
+// Automation cards keep the place they have on the map, then the one the team saved; a new one goes to free ground
+// (canvasExtraSpots). The card of a deleted automation leaves its place.
+function placeExtras(saved = cv.saved) {
+  const places = Object.entries(cv.positions);
+  const steps = Object.fromEntries(places.filter(([id]) => !isExtra(id)));
+  const now = Object.fromEntries(places.filter(([id]) => isExtra(id)));
+  cv.positions = { ...steps, ...canvasExtraSpots(steps, cv.extras.nodes, { ...saved, ...now }) };
 }
 
 function applyView() {
@@ -110,14 +108,26 @@ function applyView() {
 function fit() {
   const box = stage()?.getBoundingClientRect();
   if (!box || !box.width || !box.height) return false;
-  const shown = Object.fromEntries(Object.entries(cv.positions).filter(([id]) => cv.byId[id] || id.startsWith('rule:')));
-  const tools = Math.ceil(byId('workflow-canvas').querySelector('.wf-tools').getBoundingClientRect().height) + 12;
+  const shown = Object.fromEntries(Object.entries(cv.positions).filter(([id]) => cv.byId[id] || isExtra(id)));
+  const tools = toolsHeight();
   const { scale, tx, ty } = canvasFit(shown, box.width, box.height - tools, 24);
   cv.view = { s: scale, tx, ty: ty + tools };
   applyView();
   cv.fitted = true;
   return true;
 }
+
+// The first look at the map. On a phone the whole map is too small to read, so it starts at the first step, large enough
+// to read, and the rest is a swipe away. Fit shows all of it.
+function firstLook() {
+  const box = stage()?.getBoundingClientRect();
+  if (!box?.width || box.width >= 600) return fit();
+  cv.view = { s: 0.8, tx: 12 - 16 * 0.8, ty: toolsHeight() + 8 - 24 * 0.8 };
+  applyView();
+  cv.fitted = true;
+  return true;
+}
+const toolsHeight = () => Math.ceil(byId('workflow-canvas').querySelector('.wf-tools').getBoundingClientRect().height) + 12;
 
 function zoomAt(clientX, clientY, next) {
   const box = stage().getBoundingClientRect();
@@ -132,10 +142,16 @@ const zoomCentre = (factor) => {
   zoomAt(box.left + box.width / 2, box.top + box.height / 2, cv.view.s * factor);
 };
 
+// Reset and Save stand in the bar only while the map is being arranged or has a change to save.
+function paintTools() {
+  const shown = canvasCan().save && (cv.arrange || cv.dirty);
+  byId('wf-reset-layout').hidden = byId('wf-save-layout').hidden = !shown;
+  byId('wf-save-layout').disabled = !cv.dirty;
+}
 function markDirty() {
   cv.dirty = true;
-  byId('wf-save-layout').disabled = !canvasCan().save;
-  say(byId('wf-canvas-note'), 'Layout changed. Save it to share it with the team.');
+  paintTools();
+  say(byId('wf-canvas-note'), canvasCan().save ? 'Layout changed. Save it to share it with the team.' : 'Layout changed on this screen only.');
 }
 
 // ---------- Drawing ----------
@@ -159,17 +175,17 @@ function edgeNode(edge, index) {
   const a = cv.positions[edge.from]; const b = cv.positions[edge.to];
   if (!a || !b) return null;
   const to = cv.byId[edge.to];
-  const extra = edge.from.startsWith('rule:') || edge.to.startsWith('rule:');
+  const extra = isExtra(edge.from) || isExtra(edge.to);
   const stuck = !extra && to?.light === 'red';
-  const d = canvasPath(a, b);
+  const d = extra ? canvasExtraPath(a, b) : canvasPath(a, b);
   const pathId = 'wf-e-' + index;
   const week = extra ? (edge.active ? 1 : 0) : (edge.dashed ? 0 : Number(to?.week || 0));
   const dots = reduceMotion.matches ? 0 : canvasDots(week);
-  const length = Math.hypot(b.x - a.x - W, b.y - a.y) + 60;
+  const length = extra ? Math.abs(b.x - a.x) + Math.abs(b.y - a.y) + 60 : Math.hypot(b.x - a.x - W, b.y - a.y) + 60;
   const dur = Math.min(6, Math.max(2, length / 90));
   return svg('g', { class: 'wf-edge' + (edge.dashed ? ' is-dashed' : '') + (stuck ? ' is-stuck' : '') + (extra ? ' is-extra' : ''),
     'data-from': edge.from, 'data-to': edge.to, 'data-tip-text': extra ? null : edgeTip(edge) },
-  svg('path', { class: 'wf-edge-line', id: pathId, d, 'marker-end': stuck ? 'url(#wf-arrow-bad)' : 'url(#wf-arrow)' }),
+  svg('path', { class: 'wf-edge-line', id: pathId, d, 'marker-end': stuck ? 'url(#wf-arrow-bad)' : extra ? 'url(#wf-arrow-extra)' : 'url(#wf-arrow)' }),
   svg('path', { class: 'wf-edge-hit', d }),
   Array.from({ length: dots }, (_, k) => svg('circle', { class: 'wf-dot', r: 3.2 },
     svg('animateMotion', { dur: dur.toFixed(2) + 's', repeatCount: 'indefinite', begin: (-(k / dots) * dur).toFixed(2) + 's' },
@@ -177,19 +193,34 @@ function edgeNode(edge, index) {
 }
 
 function nodeBody({ id, name, tone, word, detail, icon }) {
-  const label = svg('text', { class: 'wf-name', x: 52, y: 28 }, name);
+  const live = cv.ports && !isExtra(id);
   return svg('g', { class: 'wf-node-body' },
     svg('rect', { class: 'wf-card', width: W, height: H, rx: 12 }),
     svg('rect', { class: 'wf-icon-tile', x: 10, y: 16, width: 32, height: 32, rx: 9 }),
     svg('path', { class: 'wf-icon', d: ICONS[icon] || ICONS.extra, transform: 'translate(17 23) scale(0.75)' }),
-    label,
-    svg('text', { class: 'wf-line', x: 52, y: 47 }, svg('tspan', { class: 'wf-word' }, word), detail ? ' · ' + detail : ''),
-    svg('circle', { class: 'wf-port is-in', cx: 0, cy: H / 2, r: 5 }),
-    svg('circle', { class: 'wf-port is-out' + (cv.ports && !id.startsWith('rule:') ? ' is-live' : ''), cx: W, cy: H / 2, r: 5,
-      tabindex: cv.ports && !id.startsWith('rule:') ? '0' : null, role: cv.ports && !id.startsWith('rule:') ? 'button' : null,
-      'aria-label': cv.ports && !id.startsWith('rule:') ? 'Add an automation after ' + name : null }),
+    svg('text', { class: 'wf-name', x: 52, y: 28 }, name),
+    svg('text', { class: 'wf-line', x: 52, y: 47 }, svg('tspan', { class: 'wf-word' }, word), detail ? svg('tspan', { class: 'wf-detail' }, ' · ' + detail) : null),
+    // Lines between steps go in at the left and out at the right. An automation is the end of its line, so it has no ports.
+    isExtra(id) ? null : svg('circle', { class: 'wf-port is-in', cx: 0, cy: H / 2, r: 5 }),
+    isExtra(id) ? null : svg('circle', { class: 'wf-port is-out' + (live ? ' is-live' : ''), cx: W, cy: H / 2, r: 5,
+      tabindex: live ? '0' : null, role: live ? 'button' : null, 'aria-label': live ? 'Add an automation after ' + name : null }),
     // The port is a few pixels wide at fit zoom: an invisible ring around it is what the pointer grabs.
-    cv.ports && !id.startsWith('rule:') ? svg('circle', { class: 'wf-port is-out is-live is-hit', cx: W, cy: H / 2, r: 16, 'aria-hidden': 'true' }) : null);
+    live ? svg('circle', { class: 'wf-port is-out is-live is-hit', cx: W, cy: H / 2, r: 16, 'aria-hidden': 'true' }) : null);
+}
+
+// A text wider than its card is first set smaller, then cut with "…". The hover card, the sheet and the label for screen
+// readers have all of it. Zero while the map is hidden, so opening the map draws it again.
+function shorten(text, room) {
+  const width = () => text.getComputedTextLength?.() || 0;
+  while (width() > room && text.textContent.length > 2) text.textContent = canvasCut(text.textContent.replace(/…$/, ''), width(), room);
+}
+function fitTexts(root) {
+  const room = W - 62;
+  for (const text of root.querySelectorAll('.wf-name')) {
+    if (text.getComputedTextLength?.() > room) text.classList.add('is-long');
+    shorten(text, room);
+  }
+  for (const text of root.querySelectorAll('.wf-detail')) shorten(text, room - (text.previousSibling?.getComputedTextLength?.() || 0));
 }
 
 // The entrance stagger is set through CSSOM (the site's CSP refuses style attributes).
@@ -211,7 +242,7 @@ function progressMark(progress) {
 function stepNode(step, index) {
   const [word, tone] = lightOf(step);
   const at = cv.positions[step.id];
-  const detail = step.errors ? step.errors + ' failed' : step.waiting ? step.waiting + ' waiting' : step.waiting === 0 ? 'none waiting' : '';
+  const detail = step.errors ? step.errors + ' failed' : step.waiting ? step.waiting + ' waiting' : step.waiting === 0 && step.light !== 'grey' ? '0 waiting' : '';
   const label = step.team ? `${step.name}: team-wide, not counted per customer`
     : `${step.name}: ${word}, ${step.waiting === null ? 'waiting not measured' : (step.waiting || 0) + ' waiting'}${step.errors ? ', ' + step.errors + ' failed' : ''}`;
   const where = { now: ', current stage', waiting: ', waiting', done: ', done', 'not-yet': ', not reached yet' }[step.progress] || '';
@@ -225,8 +256,8 @@ function extraNode(node, index) {
   const at = cv.positions[node.id];
   if (!at) return null;
   return staggered(svg('g', { class: 'wf-node wf-extra' + (cv.painted ? '' : ' is-new'), 'data-id': node.id, 'data-tone': node.tone || 'muted',
-    transform: `translate(${at.x} ${at.y})`, tabindex: '0', role: 'button', 'aria-label': `${node.label}: ${node.word}` },
-  nodeBody({ id: node.id, name: node.label, tone: node.tone, word: node.word, detail: node.detail || '', icon: 'extra' })), index + 15);
+    transform: `translate(${at.x} ${at.y})`, tabindex: '0', role: 'button', 'aria-label': `${node.action}: ${node.label}: ${node.word}` },
+  nodeBody({ id: node.id, name: node.label, tone: node.tone, word: node.word, detail: node.detail || '', icon: node.icon })), index + 15);
 }
 
 function render() {
@@ -240,10 +271,8 @@ function render() {
     svg('g', { class: 'wf-nodes' }, CANVAS_LANES.flatMap(([, , ids]) => ids).map((id) => cv.byId[id]).filter(Boolean).map(stepNode),
       cv.extras.nodes.map(extraNode)));
   cv.painted = true;
-  for (const text of root.querySelectorAll('.wf-name')) {
-    if (text.getComputedTextLength?.() > W - 62) text.classList.add('is-long');
-  }
-  if (!cv.fitted) fit();
+  fitTexts(root);
+  if (!cv.fitted) firstLook();
   applyView();
   centreNow();
 }
@@ -256,8 +285,8 @@ function centreNow() {
   const box = stage()?.getBoundingClientRect();
   if (!box || !box.width || !box.height) return;
   cv.centredOn = id;
-  if (!id || !cv.positions[id]) { fit(); return; }
-  const tools = Math.ceil(byId('workflow-canvas').querySelector('.wf-tools').getBoundingClientRect().height) + 12;
+  if (!id || !cv.positions[id]) { firstLook(); return; }
+  const tools = toolsHeight();
   const at = cv.positions[id];
   // Already fully in view (for example the whole map fits in full screen): leave the view as it is.
   const x = at.x * cv.view.s + cv.view.tx; const y = at.y * cv.view.s + cv.view.ty;
@@ -269,7 +298,7 @@ function centreNow() {
 
 function moveEdges(id) {
   for (const group of world().querySelectorAll(`.wf-edge[data-from="${CSS.escape(id)}"], .wf-edge[data-to="${CSS.escape(id)}"]`)) {
-    const d = canvasPath(cv.positions[group.dataset.from], cv.positions[group.dataset.to]);
+    const d = (group.classList.contains('is-extra') ? canvasExtraPath : canvasPath)(cv.positions[group.dataset.from], cv.positions[group.dataset.to]);
     for (const path of group.querySelectorAll('path')) path.setAttribute('d', d);
   }
 }
@@ -294,18 +323,24 @@ function showTip(target, lines, clientX, clientY) {
   const below = y < 150;
   tip.classList.toggle('is-below', below);
   if (below && target) y = target.getBoundingClientRect().bottom - box.top;
-  tip.style.left = Math.round(Math.max(120, Math.min(box.width - 120, x))) + 'px';
+  const half = tip.offsetWidth / 2 + 8; // its middle stands over x, and all of it stays on the map
+  tip.style.left = Math.round(Math.max(half, Math.min(box.width - half, x))) + 'px';
   tip.style.top = Math.round(y) + 'px';
 }
 const hideTip = () => { const tip = byId('wf-tip'); if (tip) tip.hidden = true; };
 
-function stepTip(step) {
-  const [word, tone] = lightOf(step);
-  const rows = [['Last 7 days', String(step.week ?? 0)], ['Waiting', step.waiting === null ? 'Not measured' : String(step.waiting ?? 0)],
-    ['Oldest wait', step.waiting ? age(step.oldestAt) : '–'], ['Failed in 24 h', String(step.errors || 0)], ['Last activity', step.lastAt ? when(step.lastAt) : '–']];
-  return [el('p', { class: 'wf-tip-head' }, el('strong', { text: step.name }), chip(word, tone)),
-    el('dl', {}, rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })])),
-    el('p', { class: 'wf-tip-foot', text: 'Click for details' })];
+const tipCard = (name, word, tone, rows) => [el('p', { class: 'wf-tip-head' }, el('strong', { text: name }), chip(word, tone)),
+  el('dl', {}, rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })])),
+  el('p', { class: 'wf-tip-foot', text: 'Click for details' })];
+// The hover card of a step or an automation, by the id of its card on the map.
+function tipFor(id) {
+  const step = cv.byId[id];
+  if (!step) {
+    const node = cv.extras.nodes.find((item) => item.id === id);
+    return node ? tipCard(node.label, node.word, node.tone === 'off' ? 'muted' : node.tone, node.facts || []) : [];
+  }
+  return tipCard(step.name, ...lightOf(step), [['Last 7 days', String(step.week ?? 0)], ['Waiting', step.waiting === null ? 'Not measured' : String(step.waiting ?? 0)],
+    ['Oldest wait', step.waiting ? age(step.oldestAt) : '–'], ['Failed in 24 h', String(step.errors || 0)], ['Last activity', step.lastAt ? when(step.lastAt) : '–']]);
 }
 
 // ---------- Sheet ----------
@@ -325,7 +360,8 @@ function openStep(id) {
 }
 
 function openNode(id) {
-  if (id.startsWith('rule:')) document.dispatchEvent(new CustomEvent('gh:canvas-open', { detail: { id } }));
+  hideTip();
+  if (isExtra(id)) document.dispatchEvent(new CustomEvent('gh:canvas-open', { detail: { id } }));
   else openStep(id);
 }
 const port = (step) => document.dispatchEvent(new CustomEvent('gh:canvas-port', { detail: { step } }));
@@ -374,6 +410,7 @@ function pointerMove(event) {
   }
   const dx = event.clientX - g.x0; const dy = event.clientY - g.y0;
   if (!g.moved && Math.hypot(dx, dy) < 4) return;
+  if (!g.moved) hideTip(); // the press put the focus on the card, which shows its hover card
   g.moved = true;
   if (g.kind === 'pan') {
     cv.view = { ...cv.view, tx: g.tx0 + dx, ty: g.ty0 + dy };
@@ -421,7 +458,7 @@ function hover(event) {
   if (cv.gesture) return;
   const target = event.target instanceof Element ? event.target : null;
   const node = target?.closest('.wf-node');
-  if (node && !node.dataset.id.startsWith('rule:')) { showTip(node, stepTip(cv.byId[node.dataset.id])); return; }
+  if (node) { showTip(node, tipFor(node.dataset.id)); return; }
   const edge = target?.closest('.wf-edge');
   if (edge?.dataset.tipText && target.classList.contains('wf-edge-hit')) { showTip(null, [el('strong', { text: edge.dataset.tipText })], event.clientX, event.clientY); return; }
   hideTip();
@@ -444,22 +481,38 @@ async function loadLayout() {
 
 async function saveLayout() {
   const button = byId('wf-save-layout');
+  const note = byId('wf-canvas-note');
   button.disabled = true;
   try {
     const data = await api('/api/staff/workflow/layout', { method: 'PUT', data: { version: cv.version, nodes: cv.positions } });
     cv.version = data.version;
     cv.saved = data.nodes;
     cv.dirty = false;
-    say(byId('wf-canvas-note'), 'Layout saved for the whole team.');
+    say(note, 'Layout saved for the whole team.');
+    paintTools();
+    // Save goes away with the change it saved: the keyboard goes on at Arrange.
+    byId('wf-arrange').focus({ preventScroll: true });
   } catch (error) {
     button.disabled = false;
-    say(byId('wf-canvas-note'), error.message, true);
+    say(note, error.message, true);
+    // A teammate saved first (409): their layout is one press away, instead of a reload of the page.
+    if (error.status === 409) {
+      note.append(' ', el('button', { type: 'button', class: 'wf-tool', text: 'Show their layout', onclick: async () => {
+        cv.dirty = false;
+        cv.fitted = false;
+        say(note, '');
+        await loadLayout();
+        paintTools();
+        byId('wf-arrange').focus({ preventScroll: true });
+      } }));
+    }
   }
 }
 
+// Every step and every automation back to its own place, also those the team saved somewhere else.
 function resetLayout() {
   cv.positions = canvasDefaults();
-  placeExtras();
+  placeExtras({});
   cv.fitted = false;
   render();
   markDirty();
@@ -512,7 +565,7 @@ function setFull(on) {
   button.textContent = on ? 'Collapse' : 'Expand';
   paintFullTitle();
   if (on) placeFull();
-  requestAnimationFrame(() => { cv.fitted = false; cv.centredOn = undefined; fit(); centreNow(); button.focus({ preventScroll: true }); });
+  requestAnimationFrame(() => { cv.fitted = false; cv.centredOn = undefined; firstLook(); centreNow(); button.focus({ preventScroll: true }); });
   if (!on) box.scrollIntoView({ block: 'nearest' });
 }
 
@@ -524,7 +577,8 @@ function setView(view, remember = true) {
   byId('wf-view-canvas').setAttribute('aria-pressed', String(canvas));
   byId('wf-view-table').setAttribute('aria-pressed', String(!canvas));
   if (remember) sessionStorage.setItem(VIEW_KEY, view);
-  if (canvas) requestAnimationFrame(() => { if (!cv.fitted) fit(); centreNow(); });
+  // Drawn again now that it is on screen: only then the browser can measure the texts.
+  if (canvas && cv.loaded) requestAnimationFrame(render);
 }
 
 document.addEventListener('gh:workflow-steps', (event) => {
@@ -559,12 +613,12 @@ whenStaffReady((session) => {
   arrange.addEventListener('click', () => {
     cv.arrange = !cv.arrange;
     arrange.setAttribute('aria-pressed', String(cv.arrange));
-    say(byId('wf-canvas-note'), cv.arrange ? 'Arrange: select a step, then move it with the arrow keys.' : '');
+    paintTools();
+    say(byId('wf-canvas-note'), cv.arrange ? 'Drag a card, or select it and press the arrow keys.' + (canvasCan().save ? ' Save layout shares the map with the team.' : '') : '');
   });
   byId('wf-save-layout').addEventListener('click', saveLayout);
   byId('wf-reset-layout').addEventListener('click', resetLayout);
-  byId('wf-save-layout').hidden = !canvasCan().save;
-  byId('wf-reset-layout').hidden = !canvasCan().save;
+  paintTools();
   const svgEl = byId('wf-svg');
   svgEl.addEventListener('pointerdown', pointerDown);
   svgEl.addEventListener('pointermove', pointerMove);
@@ -575,7 +629,7 @@ whenStaffReady((session) => {
   svgEl.addEventListener('pointerleave', hideTip);
   svgEl.addEventListener('focusin', (event) => {
     const node = event.target instanceof Element ? event.target.closest('.wf-node') : null;
-    if (node && !node.dataset.id.startsWith('rule:') && event.target === node) showTip(node, stepTip(cv.byId[node.dataset.id]));
+    if (node && event.target === node) showTip(node, tipFor(node.dataset.id));
   });
   svgEl.addEventListener('focusout', hideTip);
   // The page scrolls with the wheel; Ctrl or a trackpad pinch zooms the map.
@@ -584,7 +638,7 @@ whenStaffReady((session) => {
     event.preventDefault();
     zoomAt(event.clientX, event.clientY, cv.view.s * Math.exp(-event.deltaY * 0.0025));
   }, { passive: false });
-  new ResizeObserver(() => { if (!cv.fitted && cv.steps.length) fit(); }).observe(stage());
+  new ResizeObserver(() => { if (!cv.fitted && cv.steps.length) firstLook(); }).observe(stage());
   reduceMotion.addEventListener('change', render);
-  loadLayout();
+  whenViewOpens(byId('workflow'), loadLayout);
 });

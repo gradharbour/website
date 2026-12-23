@@ -3,10 +3,12 @@
 //    word as well as a colour: Moving, Slow, Stuck or Not measured.
 // 2. Knowledge library: what we tell customers (GET /api/staff/knowledge). Owners and admins edit drafts; only owners
 //    publish, archive, roll back, load the starter library, copy the reply templates in and acknowledge changed code facts.
+// Both are read when the Workflow tab opens, not before (QA 23 Dec 2026). On a phone a table row is a name with its state and,
+// under it, the other cells with their data-label.
 // Built with DOM calls only (no HTML strings), so entry text always shows as text. The server checks every request.
-import { api, byId } from '/portal-shared.js';
+import { api, byId, dateLabel, refocus } from '/portal-shared.js';
 import { openSheet, clickable } from '/dash-detail.js';
-import { whenStaffReady, el, chip, say, when } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, el, chip, say, when } from '/staff-crm-kit.js';
 
 const LIGHTS = { green: ['Moving', 'good'], amber: ['Slow', 'warn'], red: ['Stuck', 'bad'], grey: ['Not measured', 'muted'] };
 const KINDS = { faq: 'FAQ answer', fact: 'Fact', policy: 'Policy', service: 'Service', template: 'Reply template' };
@@ -51,11 +53,11 @@ function stepRow(step) {
   return el('tr', { 'data-light': step.light },
     el('th', { scope: 'row', class: step.progress ? 'wf-at-' + step.progress : null }, step.name,
       step.progress ? chip(...PROGRESS[step.progress]) : null),
-    el('td', {}, chip(word, tone), failed),
-    el('td', { text: String(step.week ?? 0) }),
-    el('td', { text: step.waiting === null ? '–' : String(step.waiting ?? 0) }),
-    el('td', { text: step.waiting ? age(step.oldestAt) : '–' }),
-    el('td', {}, el('a', { href: step.opens, text: 'Open', 'aria-label': 'Open ' + step.name })));
+    el('td', { class: 'row-state' }, chip(word, tone), failed),
+    el('td', { 'data-label': '7 days', text: String(step.week ?? 0) }),
+    el('td', { 'data-label': 'Waiting', text: step.waiting === null ? '–' : String(step.waiting ?? 0) }),
+    el('td', { 'data-label': 'Oldest', class: step.waiting ? null : 'row-none', text: step.waiting ? age(step.oldestAt) : '–' }),
+    el('td', { class: 'row-go' }, el('a', { href: step.opens, text: 'Open', 'aria-label': 'Open ' + step.name })));
 }
 
 function paintSteps() {
@@ -171,10 +173,10 @@ function paintLibrary() {
   const shown = wf.entries.filter(matches);
   rows.replaceChildren(...(shown.length ? shown.map((entry) => clickable(el('tr', { 'data-id': entry.id },
     el('th', { scope: 'row', text: entry.title }),
+    el('td', { class: 'row-state' }, stateChip(entry)),
     el('td', { text: KINDS[entry.kind] || entry.kind }),
-    el('td', {}, stateChip(entry)),
-    el('td', {}, entry.problems.length ? chip(entry.problems.length + ' to fix', 'bad', entry.problems.join(' · ')) : '–'),
-    el('td', { text: when(entry.updated_at) })), () => openEntry(entry.id), 'Open ' + entry.title))
+    el('td', { class: entry.problems.length ? null : 'row-none' }, entry.problems.length ? chip(entry.problems.length + ' to fix', 'bad', entry.problems.join(' · ')) : '–'),
+    el('td', { 'data-label': 'Updated', text: dateLabel(entry.updated_at) })), () => openEntry(entry.id), 'Open ' + entry.title))
     : [el('tr', {}, el('td', { colspan: '5', class: 'empty', text: wf.entries.length ? 'No entries match these filters.' : 'The library is empty.' }))]));
   const live = wf.entries.filter((entry) => entry.state === 'published').length;
   byId('kb-counts').textContent = wf.entries.length
@@ -204,8 +206,8 @@ function paintNotices() {
   gaps.hidden = !(wf.entries.length && lines.length);
 }
 
-async function loadLibrary() {
-  const feedback = byId('kb-feedback');
+// feedback: the message line next to the button that asked.
+async function loadLibrary(feedback = byId('kb-feedback')) {
   try {
     const data = await api('/api/staff/knowledge');
     wf.entries = data.entries;
@@ -214,8 +216,10 @@ async function loadLibrary() {
     wf.services = data.services;
     wf.loaded = true;
     paintLibrary();
+    return true;
   } catch (error) {
     say(feedback, error.message, true);
+    return false;
   }
 }
 
@@ -478,7 +482,17 @@ function startLibrary() {
   for (const input of ['kb-kind', 'kb-state']) byId(input).addEventListener('change', paintLibrary);
   byId('kb-search').addEventListener('input', paintLibrary);
   byId('kb-filters').addEventListener('submit', (event) => event.preventDefault());
-  byId('kb-refresh').addEventListener('click', () => { say(byId('kb-feedback'), ''); loadLibrary(); });
+  // The buttons under the list have a message line of their own: the one above the list may be out of sight.
+  const near = byId('kb-more-feedback');
+  const refresh = byId('kb-refresh');
+  refresh.addEventListener('click', async () => {
+    refresh.disabled = true;
+    say(byId('kb-feedback'), '');
+    const read = await loadLibrary(near);
+    if (read) say(near, 'Library refreshed.');
+    refresh.disabled = false;
+    refocus(refresh, near, !read);
+  });
   byId('kb-new').addEventListener('click', () => editor(null));
   const seed = byId('kb-seed');
   seed.addEventListener('click', async () => {
@@ -502,12 +516,12 @@ function startLibrary() {
       const text = [added ? 'Copied ' + added + (added === 1 ? ' template as a draft.' : ' templates as drafts.') : 'No new templates to copy.',
         differs.length ? 'Already in the library with different text, left as they are: ' + differs.join(', ') + '.' : '',
         problems.length ? 'To fix before publishing: ' + problems.map((item) => item.title + ' (' + item.problems.join('; ') + ')').join(', ') + '.' : ''];
-      await loadLibrary();
-      say(byId('kb-feedback'), text.filter(Boolean).join(' '));
+      if (await loadLibrary(near)) say(near, text.filter(Boolean).join(' '));
     } catch (error) {
-      say(byId('kb-feedback'), error.message, true);
+      say(near, error.message, true);
     } finally {
       copy.disabled = false;
+      refocus(copy, near, near.hasAttribute('data-error'));
     }
   });
   const ack = byId('kb-facts-ack');
@@ -524,7 +538,7 @@ function startLibrary() {
       ack.disabled = false;
     }
   });
-  loadLibrary();
+  whenViewOpens(byId('workflow-library'), () => loadLibrary());
 }
 
 whenStaffReady((session) => {
@@ -534,11 +548,13 @@ whenStaffReady((session) => {
   byId('refresh-workflow').addEventListener('click', loadSteps);
   try { wf.customer = sessionStorage.getItem(CUSTOMER_KEY) || ''; } catch { wf.customer = ''; }
   byId('wf-customer').addEventListener('change', (event) => chooseCustomer(event.target.value));
-  loadSteps();
-  loadCustomers();
-  // Opening the tab again refreshes the lights when they are more than a minute old.
-  new MutationObserver(() => {
-    if (view.classList.contains('is-active') && Date.now() - wf.loadedAt > 60000) loadSteps();
-  }).observe(view, { attributes: true, attributeFilter: ['class'] });
+  whenViewOpens(view, () => {
+    loadSteps();
+    loadCustomers();
+    // Opening the tab again refreshes the lights when they are more than a minute old.
+    new MutationObserver(() => {
+      if (view.classList.contains('is-active') && wf.loadedAt && Date.now() - wf.loadedAt > 60000) loadSteps();
+    }).observe(view, { attributes: true, attributeFilter: ['class'] });
+  });
   if (session.can.has('knowledge')) startLibrary();
 });

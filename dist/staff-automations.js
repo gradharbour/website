@@ -1,6 +1,6 @@
 // Operations > Workflow > Canvas: built-in automations (docs/superpowers/specs/2026-12-10-workflow-canvas-design.md, 5.2-5.6).
-// Each rule is an action node under its step ("Task: reply to enquiry"), with its last run as a word and a colour. Owners
-// drag from a step's right port (or use "Add automation" in its sheet) to make one, and edit, turn on and delete rules;
+// Each rule is a card on free ground with a line from its step, an icon for what it does, and its last run as a word and a
+// colour. Owners drag from a step's right port (or use "Add automation" in its sheet) to make one, and edit, turn on and delete rules;
 // admins see rules read-only and may run tests. Settings > Automation keys makes keys for outside tools (owners only).
 // Starter automations (owners) switch on ready-made rules in one press. A customer email draft only makes a draft from a
 // published library email template in Operations > Messages > Emails to approve; a team member sends it.
@@ -10,8 +10,9 @@ import { openSheet, closeSheet } from '/dash-detail.js';
 import { whenStaffReady, whenViewOpens, el, chip, say, when } from '/staff-crm-kit.js';
 import { canvasSetExtras, canvasPorts, canvasOnSheet } from '/staff-canvas.js';
 
-const ACTIONS = { task: ['Task', 'Create task'], email: ['Email team', 'Email the team'], webhook: ['Webhook', 'Call a webhook'],
-  'customer-email': ['Customer email', 'Customer email draft'] };
+// What an automation does: in one or two words, in full, and its icon on the map.
+const ACTIONS = { task: ['Task', 'Create task', 'task'], email: ['Email team', 'Email the team', 'mail'], webhook: ['Webhook', 'Call a webhook', 'webhook'],
+  'customer-email': ['Customer email', 'Customer email draft', 'mail'] };
 const ALL_STEPS = 'all-steps';
 const LAST = { ok: ['OK', 'good'], failed: ['Failed', 'bad'], queued: ['Waiting', 'warn'] };
 const WEEK = 7 * 86400000;
@@ -32,8 +33,10 @@ const lastWord = (rule) => LAST[rule.lastRun?.status] || ['Never run', 'muted'];
 function paint() {
   const nodes = au.rules.map((rule) => {
     const [word, tone] = rule.enabled ? lastWord(rule) : ['Off', 'off'];
-    const detail = [rule.test ? 'Test' : '', !rule.enabled && rule.lastRun ? 'last ' + lastWord(rule)[0] : ''].filter(Boolean).join(' · ');
-    return { id: 'rule:' + rule.id, label: ACTIONS[rule.action][0] + ': ' + rule.name, tone, word, detail, anchor: rule.step };
+    const [action, does, icon] = ACTIONS[rule.action];
+    const event = eventChoices(rule.step, rule.action, rule.event).find(([type]) => type === rule.event)?.[1] || rule.event;
+    return { id: 'rule:' + rule.id, label: rule.name, action, icon, tone, word, detail: rule.test ? 'Test' : '', anchor: rule.step,
+      facts: [['When', event], ['Does', does], ['Last run', rule.lastRun ? lastWord(rule)[0] + ', ' + when(rule.lastRun.at) : 'Never'], ['Test mode', rule.test ? 'On' : 'Off']] };
   });
   const edges = au.rules.map((rule) => ({ from: rule.step, to: 'rule:' + rule.id,
     active: Boolean(rule.enabled && rule.lastRun && Date.now() - Date.parse(rule.lastRun.at) < WEEK) }));
@@ -394,9 +397,8 @@ whenStaffReady((session) => {
     ? el('p', { class: 'crm-row' }, el('button', { type: 'button', class: 'button secondary', text: 'Add automation', onclick: () => menu(step.id) }))
     : null));
   byId('refresh-workflow').addEventListener('click', load);
-  if (au.owner) {
-    byId('refresh-workflow').after(' ', el('button', { type: 'button', class: 'button secondary', id: 'wf-starters', text: 'Starter automations',
-      onclick: async () => { await load(); startersSheet(); } }));
-  }
-  load();
+  const starters = byId('wf-starters');
+  starters.hidden = !au.owner;
+  starters.addEventListener('click', async () => { await load(); startersSheet(); });
+  whenViewOpens(byId('workflow'), load);
 });

@@ -312,9 +312,11 @@
 </div>
 <div class="s-view" id="workflow" data-need="workflow" hidden>
 <section class="portal-panel" id="workflow-steps">
-  <h2>Workflow</h2><p>Every major step from first enquiry to interview, and how long the oldest item has waited. Grey means there is nothing to measure yet.</p>
-  <div class="crm-row wf-head"><button class="button secondary" id="refresh-workflow" type="button">Refresh steps</button>
+  <h2>Workflow</h2><p>Each step from first enquiry to interview, for the whole team or one customer.</p>
+  <button class="button secondary" id="refresh-workflow" type="button">Refresh steps</button>
+  <div class="crm-row wf-head">
     <label class="wf-customer" for="wf-customer">Workflow for <select id="wf-customer"><option value="">Whole team</option></select></label>
+    <button class="button secondary" id="wf-starters" type="button" hidden>Starter automations</button>
     <div class="wf-switch" role="group" aria-label="Show the steps as"><button type="button" id="wf-view-canvas" aria-pressed="true">Canvas</button><button type="button" id="wf-view-table" aria-pressed="false">Table</button></div></div>
   <p id="workflow-counts" class="crm-counts" aria-live="polite"></p>
   <section class="wf-journey" id="wf-journey" aria-label="Where this customer is now" hidden></section>
@@ -322,10 +324,10 @@
   <div class="wf-canvas" id="workflow-canvas">
     <div class="wf-tools" role="toolbar" aria-label="Map tools">
       <button class="wf-tool" id="wf-zoom-out" type="button" aria-label="Zoom out">−</button><button class="wf-tool" id="wf-zoom-in" type="button" aria-label="Zoom in">+</button><button class="wf-tool" id="wf-fit" type="button">Fit</button><button class="wf-tool" id="wf-arrange" type="button" aria-pressed="false">Arrange</button><button class="wf-tool" id="wf-full" type="button" aria-pressed="false" aria-keyshortcuts="Escape">Expand</button>
-      <span class="wf-full-title" id="wf-full-title" hidden></span><span class="wf-test-badge" id="wf-test-badge" tabindex="0" hidden>Test mode</span><span class="wf-gap"></span><button class="wf-tool" id="wf-reset-layout" type="button">Reset layout</button><button class="wf-tool is-primary" id="wf-save-layout" type="button" disabled>Save layout</button>
+      <span class="wf-full-title" id="wf-full-title" hidden></span><span class="wf-test-badge" id="wf-test-badge" tabindex="0" hidden>Test mode</span><span class="wf-gap"></span><button class="wf-tool" id="wf-reset-layout" type="button" hidden>Reset layout</button><button class="wf-tool is-primary" id="wf-save-layout" type="button" hidden disabled>Save layout</button>
     </div>
     <div class="wf-stage" id="wf-stage">
-      <svg id="wf-svg" role="group" aria-label="Workflow map. Each step is a button; press Enter for details."><defs><marker id="wf-arrow" class="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker><marker id="wf-arrow-bad" class="wf-arrow is-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker></defs><g id="wf-world"></g></svg>
+      <svg id="wf-svg" role="group" aria-label="Workflow map. Each step is a button; press Enter for details."><defs><marker id="wf-arrow" class="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker><marker id="wf-arrow-bad" class="wf-arrow is-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker><marker id="wf-arrow-extra" class="wf-arrow is-extra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker></defs><g id="wf-world"></g></svg>
       <div class="wf-tip" id="wf-tip" role="tooltip" hidden></div>
     </div>
     <p class="wf-note" id="wf-canvas-note" role="status" hidden></p>
@@ -335,16 +337,10 @@
     <tbody id="workflow-rows"></tbody></table></div></div>
 </section>
 <section class="portal-panel" id="workflow-library" data-need="knowledge" hidden>
-  <h2>Knowledge library</h2><p>One place for what we tell customers: FAQ answers, facts, policies, services and reply templates. Anyone here can edit a draft; an owner checks and publishes it. A published entry is used by the WhatsApp assistant, the reply templates or Apply Desk, as chosen in the entry. The public pages do not read it yet.</p>
+  <h2>Knowledge library</h2><p>What we tell customers. Anyone here can edit a draft; an owner checks and publishes it.</p>
+  <button class="button primary" id="kb-new" type="button">New entry</button>
   <div class="crm-row" id="kb-facts" role="status" hidden><p id="kb-facts-text"></p><button class="button secondary" id="kb-facts-ack" type="button">I reviewed them</button></div>
   <p class="crm-meta" id="kb-services" hidden></p>
-  <div class="crm-row">
-    <button class="button primary" id="kb-new" type="button">New entry</button>
-    <button class="button secondary" id="kb-seed" type="button" hidden>Load starter library</button>
-    <button class="button secondary" id="kb-import" type="button" hidden>Copy current templates into the library</button>
-    <a class="button secondary" id="kb-export" href="/api/staff/knowledge/export" download="gradharbour-knowledge.json">Export published</a>
-    <button class="button secondary" id="kb-refresh" type="button">Refresh library</button>
-  </div>
   <form class="crm-toolbar" id="kb-filters" role="search" aria-label="Filter the library">
     <label>Kind<select id="kb-kind"><option value="">All kinds</option><option value="faq">FAQ answers</option><option value="fact">Facts</option><option value="policy">Policies</option><option value="service">Services</option><option value="template">Reply templates</option></select></label>
     <label>State<select id="kb-state"><option value="">Any state</option><option value="draft">Draft</option><option value="changes">Changes waiting</option><option value="published">Published</option><option value="archived">Archived</option><option value="problems">Needs fixing</option></select></label>
@@ -352,9 +348,16 @@
   </form>
   <p id="kb-counts" class="crm-counts" aria-live="polite"></p>
   <p id="kb-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div class="gh-table-scroll"><table class="gh-founder-table">
-    <thead><tr><th scope="col">Entry</th><th scope="col">Kind</th><th scope="col">State</th><th scope="col">To fix</th><th scope="col">Updated</th></tr></thead>
+  <button class="button secondary" id="kb-seed" type="button" hidden>Load starter library</button>
+  <div class="gh-table-scroll"><table class="gh-founder-table kb-table">
+    <thead><tr><th scope="col">Entry</th><th scope="col">State</th><th scope="col">Kind</th><th scope="col">To fix</th><th scope="col">Updated</th></tr></thead>
     <tbody id="kb-rows" data-compact="8"></tbody></table></div>
+  <details class="s-fold kb-more"><summary>Refresh, export and copy</summary>
+    <p>A published entry is used by the WhatsApp assistant, the reply templates or Apply Desk, as chosen in the entry. The public pages do not read it yet.</p>
+    <div class="portal-actions"><button class="button secondary" id="kb-refresh" type="button">Refresh library</button>
+      <a class="button secondary" id="kb-export" href="/api/staff/knowledge/export" download="gradharbour-knowledge.json">Export published</a>
+      <button class="button secondary" id="kb-import" type="button" hidden>Copy current templates into the library</button></div>
+    <p id="kb-more-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p></details>
 </section>
 </div>
 <div class="s-view" id="whatsapp" data-need="bookings" hidden>

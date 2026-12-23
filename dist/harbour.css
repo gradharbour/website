@@ -227,6 +227,43 @@ body.staff-page .set-day > .crm-check { color: var(--ink); font-size: 15px; }
   body.staff-page .portal-list > .s-member > .portal-actions { grid-area: 1 / 2 / span 2; }
 }
 
+/* Workflow (staff-workflow.js, staff-canvas.js; the map's other styles are in staff-crm.css). The stage has the shape of the map, so there is
+   no empty band above and below it, and the texts are as large as a card allows (QA 23 Dec 2026). */
+body.staff-page .wf-stage { height: auto; min-height: 440px; max-height: 620px; aspect-ratio: 2.05; }
+body.staff-page .wf-canvas.is-full .wf-stage { max-height: none; aspect-ratio: auto; }
+body.staff-page .wf-name { font-size: 14.5px; }
+body.staff-page .wf-name.is-long { font-size: 13px; }
+body.staff-page .wf-line { font-size: 12.5px; }
+body.staff-page .wf-lane text { font-size: 14px; }
+body.staff-page .wf-node.wf-extra[data-tone="off"] { opacity: .75; }
+body.staff-page .wf-arrow.is-extra path { fill: var(--d-accent); }
+body.staff-page .wf-note .wf-tool { margin-inline-start: 6px; }
+body.staff-page :is(.wf-steps, .kb-table) tbody th { color: var(--ink); font-size: 14px; }
+.kb-more { margin-top: 8px; }
+/* A panel with a button beside its title is a grid: its "Show all" stays a small button there too. */
+body.staff-page .portal-panel > .gh-more { justify-self: start; }
+@media (max-width: 767px) {
+  body.staff-page .wf-stage { height: 420px; min-height: 0; aspect-ratio: auto; }
+  body.staff-page .wf-tool { min-width: 44px; min-height: 44px; }
+}
+@media (max-width: 699px) {
+  body.staff-page .wf-head > .wf-customer { flex: 1 0 100%; }
+  body.staff-page .wf-customer select { flex: 1; min-width: 0; min-height: 44px; max-width: none; }
+  /* A step or an entry: its name and state, then the rest in one line with short names. The whole row opens it. */
+  body.staff-page :is(.wf-steps, .kb-table) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  body.staff-page :is(.wf-steps, .kb-table), body.staff-page :is(.wf-steps, .kb-table) tbody { display: block; }
+  body.staff-page :is(.wf-steps, .kb-table) tr { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 44px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+  body.staff-page :is(.wf-steps, .kb-table) :is(th, td) { display: block; padding: 0; border: 0; }
+  body.staff-page :is(.wf-steps, .kb-table) tbody th { flex: 1 0 55%; min-width: 0; font-size: 15px; }
+  body.staff-page :is(.wf-steps, .kb-table) td[colspan] { flex: 1 0 100%; }
+  body.staff-page :is(.wf-steps, .kb-table) .row-state { margin-inline-start: auto; }
+  body.staff-page :is(.wf-steps, .kb-table) td:not(.row-state) { color: var(--muted); font-size: 13px; }
+  body.staff-page :is(.wf-steps, .kb-table) td[data-label]::before { content: attr(data-label) " "; }
+  body.staff-page :is(.wf-steps, .kb-table) .row-none { display: none; }
+  body.staff-page .wf-steps .row-go { margin-inline-start: auto; }
+  body.staff-page .wf-steps .row-go a::after { content: ""; position: absolute; inset: 0; }
+}
+
 /* Search and conversation tools keep their layout when content or filters change. */
 .aq-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-block: 12px; }
 .aq-toolbar .harbour-board-toggle { margin: 0; }
