@@ -340,6 +340,13 @@ function templatePicker(person, kit) {
       el('div', { class: 'portal-actions' }, open, copyText), copied));
 }
 
+// Contacts holds the full record and the "Do not contact" switch. The tab opens first, so its page is there to show the person.
+function openInContacts(email) {
+  closeSheet();
+  showViewFor(byId('contacts-root'));
+  document.dispatchEvent(new CustomEvent('gh:open-contact', { detail: { email } }));
+}
+
 async function showPerson(email) {
   const body = el('div', { class: 'crm-person' }, el('p', { class: 'crm-meta', text: 'Loading…' }));
   openSheet({ kicker: 'Person', title: email, body });
@@ -352,8 +359,9 @@ async function showPerson(email) {
     if (person.phone) facts.push(['Phone', person.phone]);
     const quick = el('div', { class: 'portal-actions crm-quick' });
     const put = (item) => { if (item) quick.append(item); };
-    if (kit) put(link('Email in Gmail', gmailCompose(kit.mailbox, person.email), { external: true, buttonStyle: 'secondary' }));
-    if (person.whatsapp) put(link('WhatsApp', person.whatsapp, { external: true, buttonStyle: 'secondary' }));
+    // "Do not contact" in Contacts holds here too: no email, WhatsApp or template (QA 23 Dec 2026).
+    if (kit && !person.dnc) put(link('Email in Gmail', gmailCompose(kit.mailbox, person.email), { external: true, buttonStyle: 'secondary' }));
+    if (person.whatsapp && !person.dnc) put(link('WhatsApp', person.whatsapp, { external: true, buttonStyle: 'secondary' }));
     if (realName(person.name)) put(link('Find on LinkedIn', linkedinSearch(person.name), { external: true, buttonStyle: 'secondary' }));
     const copyEmail = button('Copy email', async () => {
       copyEmail.textContent = await copy(person.email) ? 'Copied' : 'Copy did not work';
@@ -362,7 +370,9 @@ async function showPerson(email) {
     put(copyEmail);
     put(button('Show their messages', () => showMessagesFor(person.email)));
     if (me.can.has('tasks')) put(button('New task', () => { closeSheet(); newTask({ title: 'Follow up with ' + (person.name || person.email), contactEmail: person.email }); }));
-    body.replaceChildren(answerList(facts), quick, kit?.templates?.length ? templatePicker(person, kit) : '', el('h3', { text: 'History' }), timeline(person, kit));
+    if (me.can.has('ops')) put(button('Open in Contacts', () => openInContacts(person.email)));
+    body.replaceChildren(person.dnc ? chip('Do not contact' + (person.dncReason ? ': ' + person.dncReason : ''), 'bad') : '', answerList(facts), quick,
+      kit?.templates?.length && !person.dnc ? templatePicker(person, kit) : '', el('h3', { text: 'History' }), timeline(person, kit));
   } catch (error) {
     if (body.isConnected) body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': true, text: error.message }));
   }
