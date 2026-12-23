@@ -2,6 +2,24 @@ import { api, byId, node, tell, showList } from './portal-shared.js';
 
 const target = byId('service-operations');
 const feedback=byId('service-operations-feedback');
+// CV files of deleted customers that storage has not removed yet. The site alert "deleted CV files are still in storage" names this button.
+function fileRemoval(model) {
+  const waiting=model.pendingFiles;
+  if (!waiting || !model.canToggle) return [];
+  const item=node('li',waiting===1?'1 CV file of a deleted customer is still in storage. ':waiting+' CV files of deleted customers are still in storage. ');
+  const retry=node('button','Retry file removal','button secondary');
+  retry.type='button';
+  retry.addEventListener('click',async ()=>{
+    retry.disabled=true;
+    try {
+      const {pendingFiles}=await api('/api/staff/application-service/deletion',{method:'POST',data:{retryFiles:true}});
+      await loadServiceOperations();
+      tell(feedback,pendingFiles?(pendingFiles===1?'1 file is':pendingFiles+' files are')+' still waiting. Try again later.':'All waiting files are removed.',Boolean(pendingFiles));
+    } catch (error) { tell(feedback,error.message,true);retry.disabled=false; }
+  });
+  item.append(retry);
+  return [item];
+}
 async function loadServiceOperations() {
   try {
     const model = await api('/api/staff/application-service');
@@ -41,10 +59,9 @@ async function loadServiceOperations() {
       ['Email retrying',model.email.retrying || 0], ['Last run',last],
       ...model.sources.map(source=>[source.name,source.found+' matches evaluated · '+source.applications+' applications recorded · '+source.interviews+' interviews']),
     ].map(figure));
+    // Deletion work comes first: the list folds after five rows, and a deletion request has a legal deadline of one month.
     showList(byId('service-operations-issues'),[
-      ...model.health.issues.map(issue=>node('li',issue)),
-      ...model.issues.map(row=>node('li',row.role+' at '+row.company+' · '+row.email+' · '+row.id+' · '+row.reason+' '+row.recovery)),
-      ...model.mailboxes.map(row=>node('li','Disconnected mailbox · '+row.address+' · '+row.email+' · Ask the customer to reconnect in Profile.')),
+      ...fileRemoval(model),
       ...model.deletions.map(row=>{
         const item=node('li','Data deletion requested · '+row.email+' · '+row.requestedAt);
         const remove=node('button','Delete GradHarbour records','button secondary');
@@ -61,6 +78,9 @@ async function loadServiceOperations() {
         item.append(remove);
         return item;
       }),
+      ...model.health.issues.map(issue=>node('li',issue)),
+      ...model.issues.map(row=>node('li',row.role+' at '+row.company+' · '+row.email+' · '+row.id+' · '+row.reason+' '+row.recovery)),
+      ...model.mailboxes.map(row=>node('li','Disconnected mailbox · '+row.address+' · '+row.email+' · Ask the customer to reconnect in Profile.')),
     ],'Nothing needs attention.');
     feedback.hidden = true;
   } catch (error) {

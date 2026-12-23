@@ -30,6 +30,9 @@ sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/',import.meta.url);
 for (const name of (await readdir(migrations)).filter(name=>name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name,migrations),'utf8'));
 let beforeWorkSelection=null;
+// Database calls of one request, counted as Cloudflare counts them (one batch is one call); past callLimit every call fails as it does there.
+let dbCalls=0,callLimit=Infinity;
+const dbCall=()=>{ if (++dbCalls>callLimit) throw new Error('Too many API requests by single worker invocation.'); };
 class Statement {
   constructor(query,args=[]) { this.query=query; this.args=args; }
   bind(...args) {
@@ -37,8 +40,9 @@ class Statement {
     const query=this.query.replace(/\?(\d+)/g,(_,index)=>{indexed.push(args[Number(index)-1]);return '?';});
     return new Statement(query,indexed.length ? indexed : args);
   }
-  first() { return sql.prepare(this.query).get(...this.args) || null; }
-  all() {
+  first() { dbCall(); return sql.prepare(this.query).get(...this.args) || null; }
+  all() { dbCall(); return this.answer(); }
+  answer() {
     if (beforeWorkSelection && this.query.includes('ORDER BY (w.state=')) {
       beforeWorkSelection();
       beforeWorkSelection=null;
@@ -50,15 +54,17 @@ class Statement {
   run() { return this.all(); }
 }
 const DB={ prepare:query=>new Statement(query),batch(queries) {
+  dbCall();
   sql.exec('BEGIN');
-  try { const result=queries.map(query=>query.all());sql.exec('COMMIT');return result; }
+  try { const result=queries.map(query=>query.answer());sql.exec('COMMIT');return result; }
   catch (error) { sql.exec('ROLLBACK');throw error; }
 }};
 const files=new Map();
+let stuckFile='none'; // a file whose removal from storage fails
 const BUCKET={ put(key,bytes) {files.set(key,new Uint8Array(bytes));},get(key) {
   const bytes=files.get(key);
   return bytes ? {body:bytes,arrayBuffer:async()=>bytes.slice().buffer} : null;
-},delete(key) {files.delete(key);} };
+},delete(key) { if (key.includes(stuckFile)) throw new Error('Storage is not available.'); files.delete(key);} };
 const env={DB,GRADHARBOUR_ACCOUNT_SIGN_IN:'headers',BUCKET,GRADHARBOUR_OLD_ENGINE:'on',GRADHARBOUR_SERVICE_GATEWAY:'https://mock.invalid',GRADHARBOUR_SERVICE_GATEWAY_KEY:'mock-key',
   GRADHARBOUR_SERVICE_RUN_KEY:'t'.repeat(32),GRADHARBOUR_SUBMISSIONS_ENABLED:'true',GRADHARBOUR_OWNER_EMAIL:'owner@example.com',
   GRADHARBOUR_GOOGLE_CLIENT_ID:'test-client',GRADHARBOUR_GOOGLE_CLIENT_SECRET:'test-secret',GRADHARBOUR_JOB_MAILBOX_KEY:'v'.repeat(32)};
@@ -598,6 +604,96 @@ for (const table of ['account_passwords','account_password_failures','account_em
 }
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM agent_records WHERE candidate_id='candidate'").get().n,0);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_id='candidate' OR candidate_id='candidate' OR actor_email='candidate@example.com'").get().n,0);
+// A customer with 60 tailored CVs (QA 23 Dec 2026, G1 and H6): the export and the deletion stay far below the Free plan's 50 database
+// calls, and a file that storage would not remove is reported as waiting, stays in the ledger and goes with the owner's retry (G4).
+{
+  const big={'oai-authenticated-user-id':'big','oai-authenticated-user-email':'big@example.com'};
+  await jsonCall('/api/account',{...post,headers:big});
+  const at=new Date().toISOString();
+  for (let n=0;n<60;n++) {
+    sql.prepare("INSERT INTO matches (id,candidate_id,company,role,location,url,notes,decision,created_at) VALUES (?,'big',?,'Analyst','Dublin',?,'','pending',?)").run('big-m-'+n,'Employer '+n,'https://jobs.example.com/big-'+n,at);
+    sql.prepare("INSERT INTO application_cv_versions (id,candidate_id,match_id,filename,bytes,created_at) VALUES (?,'big',?,'cv.pdf',10,?)").run('big-cv-'+n,'big-m-'+n,at);
+    files.set('candidate-cvs/big-cv-'+n,new Uint8Array([1]));
+    files.set('candidate-cv-docx/big-cv-'+n,new Uint8Array([1]));
+  }
+  sql.prepare("INSERT INTO intro_calls (id,name,email,phone,starts_at,created_at) VALUES ('big-call','Big','big@example.com','+353 87 123 4567',?,?)").run(at,at);
+  sql.prepare("INSERT INTO wa_chats (id,wa_id,name,created_at,updated_at) VALUES ('big-chat','353871234567','Big',?,?)").run(at,at);
+  sql.prepare("INSERT INTO wa_messages (id,chat_id,direction,author,body,created_at) VALUES ('big-wa','big-chat','in','customer','Hello from Big',?)").run(at);
+  dbCalls=0;
+  const copy=JSON.parse(await (await request('/api/application-service/export',{headers:big})).text());
+  assert(dbCalls<=10,'the export made '+dbCalls+' database calls');
+  assert.equal(copy.matches.length,60);
+  assert.equal(copy.cvs.length,60);
+  assert.equal(copy.whatsapp[0].messages[0].body,'Hello from Big');
+  assert.deepEqual(copy.formEntries,[]);
+  await jsonCall('/api/application-service/deletion',{...post,headers:big,data:{confirm:true}},202);
+  stuckFile='big-cv-7'; // the PDF and the Word copy of one CV
+  dbCalls=0;callLimit=45;
+  assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'big'}}),{removed:true,pendingFiles:1});
+  callLimit=Infinity;
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id='big'").get().n,0);
+  assert.deepEqual(sql.prepare('SELECT file_id FROM service_file_deletions').all().map(row=>row.file_id),['big-cv-7']);
+  assert.deepEqual([...files.keys()].filter(key=>key.includes('big-cv-')).sort(),['candidate-cv-docx/big-cv-7','candidate-cvs/big-cv-7']);
+  assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).pendingFiles,1);
+  assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{retryFiles:true}}),{pendingFiles:1});
+  stuckFile='none';
+  assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{retryFiles:true}}),{pendingFiles:0});
+  assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).pendingFiles,0);
+  assert(![...files.keys()].some(key=>key.includes('big-cv-')));
+  // The account is gone once its batch has run, so a database that fails while the files are removed must not answer with an error:
+  // the owner would delete again and read "Deletion request not found".
+  await jsonCall('/api/account',{...post,headers:big});
+  sql.prepare("INSERT INTO cv_cleanup (id,candidate_id,created_at) VALUES ('big-old','big',?)").run(at);
+  await jsonCall('/api/application-service/deletion',{...post,headers:big,data:{confirm:true}},202);
+  const prepare=DB.prepare;
+  DB.prepare=query=>{ if (query.startsWith('SELECT file_id FROM service_file_deletions')) throw new Error('Database is not available.'); return prepare(query); };
+  assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'big'}}),{removed:true,pendingFiles:1});
+  DB.prepare=prepare;
+  assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{retryFiles:true}}),{pendingFiles:0});
+}
+// The Engine tab's "Needs attention" list, run from the page's own script with a small stand-in for the page (G4 and I14).
+{
+  const element=tag=>({tag,children:[],listeners:{},hidden:false,textContent:'',append(...rows) {this.children.push(...rows);},replaceChildren(...rows) {this.children=rows;},
+    addEventListener(name,action) {this.listeners[name]=action;}});
+  const parts={}, sent=[];
+  const byId=id=>parts[id]||=element('div');
+  const words=item=>[item.textContent,...item.children.map(words)].join(' ').trim();
+  const model=(pendingFiles,canToggle)=>({pendingFiles,canToggle,sourceCapabilities:[],interviews:[],integrations:{},work:[],sources:[],email:{},applicationTiming:{},
+    health:{issues:['A health issue']},issues:[],mailboxes:[],deletions:canToggle?[{id:'c1',email:'someone@example.com',requestedAt:'2026-12-01'}]:[]});
+  let answer=model(3,true), left=1;
+  const context={byId,window:{confirm:()=>true},Intl,Date,JSON,String,Object,
+    node:(tag,text,className)=>Object.assign(element(tag),{textContent:text??'',className}),
+    tell:(target,text,error=false)=>Object.assign(target,{textContent:text,hidden:false,error}),
+    showList:(target,rows,empty)=>target.replaceChildren(...(rows.length?rows:[Object.assign(element('li'),{textContent:empty})])),
+    api:async (path,options)=>{ if (!options) return answer; sent.push([path,options.data]); if (left instanceof Error) throw left; answer=model(left,true); return {pendingFiles:left}; }};
+  const script=(await readFile(new URL('../dist/application-operations.js',import.meta.url),'utf8')).replace(/^import .*$/m,'');
+  runInNewContext(script,context);
+  const settle=()=>new Promise(resolve=>setTimeout(resolve,5));
+  const rows=()=>byId('service-operations-issues').children;
+  const retry=()=>rows().flatMap(row=>row.children).find(child=>child.textContent==='Retry file removal');
+  await settle();
+  // Deletion work comes first: the list folds after five rows, and this work has a legal deadline.
+  assert.deepEqual(rows().map(words).map(text=>text.split(' ')[0]),['3','Data','A']);
+  assert.match(words(rows()[0]),/^3 CV files of deleted customers are still in storage\./);
+  await retry().listeners.click();await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)),[['/api/staff/application-service/deletion',{retryFiles:true}]]);
+  assert.match(words(rows()[0]),/^1 CV file of a deleted customer is still in storage\./);
+  assert.equal(byId('service-operations-feedback').textContent,'1 file is still waiting. Try again later.');
+  assert.equal(byId('service-operations-feedback').hidden,false);
+  left=new Error('Storage is not available.');
+  const button=retry();
+  await button.listeners.click();
+  assert.equal(byId('service-operations-feedback').textContent,'Storage is not available.');
+  assert.equal(button.disabled,false);
+  left=0;
+  await button.listeners.click();await settle();
+  assert.equal(byId('service-operations-feedback').textContent,'All waiting files are removed.');
+  assert.equal(retry(),undefined);
+  // Only an owner can remove files, so nobody else is offered the button.
+  answer=model(3,false);
+  await byId('service-operations-refresh').listeners.click();
+  assert.equal(retry(),undefined);
+}
 env.GRADHARBOUR_BOOKING_MAIL_KEY='b'.repeat(32);
 env.GRADHARBOUR_PUBLIC_EMAIL='gradharbour@example.com';
 env.GRADHARBOUR_CONTACT_KEY='c'.repeat(32);
