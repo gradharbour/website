@@ -949,6 +949,152 @@ await section('On the deals board a day that has passed is a red chip; any other
   assert.equal(page.document.getElementById('task-drag').classList.contains('crm-drag'), true);
 });
 
+await section('A list of Contacts that did not load says why, can be asked again, and the reason goes when it did load.', async () => {
+  const page = await deskPage();
+  const box = page.document.getElementById('contacts');
+  const line = box.querySelector('.portal-feedback');
+  page.refuse = '/api/staff/crm/people';
+  page.show('contacts');
+  await page.until(() => /The server is busy/.test(line.textContent), 'the reason');
+  assert.equal(page.button('Show more', box).hidden, true, 'there is nothing to show more of');
+  page.refuse = '';
+  const again = page.button('Load the list again', line);
+  again.focus();
+  again.click();
+  await page.until(() => box.querySelectorAll('button.ct-open').length, 'the people');
+  assert.equal(line.hidden, true, 'the reason is gone');
+  assert.equal(page.document.activeElement.dataset.object, 'people', 'the button is gone, the keyboard is on the choice above the list');
+  // The same for the other lists, and by opening the tab again. Whoever is typing meanwhile stays in the box.
+  for (const [name, path, there] of [['Companies', '/api/staff/crm/companies', '.ct-companies tbody tr'], ['Deals', '/api/staff/crm/deals', '.crm-card'], ['Imports', '/api/staff/crm/imports', '.ct-import-list tbody tr']]) {
+    page.refuse = path;
+    page.button(name, box).click();
+    const search = name === 'Companies' ? page.field('Search', box) : null;
+    search?.focus();
+    await page.until(() => /The server is busy/.test(line.textContent), name + ': the reason');
+    if (search) assert.ok(page.document.activeElement === search, 'still in the search box');
+    page.refuse = '';
+    page.show('today');
+    await page.settle();
+    page.show('contacts');
+    await page.until(() => box.querySelector(there), name);
+    await page.settle();
+    assert.equal(line.hidden, true, name + ': the reason is gone');
+  }
+});
+
+await section('A change shows in the list behind its sheet, also when the sheet was closed while it was saved; the keyboard is back where it was.', async () => {
+  await call('/api/staff/crm/companies', { method: 'POST', data: { name: 'Company One', kind: 'employer' }, status: 201 });
+  const page = await openContacts();
+  const row = () => page.box.querySelectorAll('.ct-people tbody tr').find((item) => item.textContent.includes('Person 07'));
+  await page.open('Person 07');
+  page.field('Job title', page.sheet()).value = 'Analyst';
+  const answer = hold(page, 'PATCH /api/staff/crm/people/person-07');
+  page.button('Save changes', page.sheet()).closest('form').submit();
+  page.close();
+  answer();
+  await page.until(() => /Analyst/.test(row().textContent), 'the change in the list');
+  // Deals and companies: the card or the name that opened the sheet is drawn again, and has the focus.
+  const opened = async (item, title) => {
+    item.focus();
+    item.click();
+    await page.until(() => page.document.getElementById('d-sheet-title')?.textContent === title && page.button('Save changes', page.sheet()), 'the sheet of ' + title);
+  };
+  const saved = async (label, value) => {
+    page.field(label, page.sheet()).value = value;
+    page.button('Save changes', page.sheet()).closest('form').submit();
+    await page.until(() => /Saved\./.test(page.sheet().textContent), 'the confirmation');
+    page.close();
+  };
+  page.button('Deals', page.box).click();
+  const card = () => page.box.querySelectorAll('.crm-card').find((item) => item.querySelector('h4').textContent === 'deal-soon');
+  const before = await page.until(card, 'the deals');
+  await opened(before, 'deal-soon');
+  await saved('Amount', '260');
+  await page.until(() => /260\.00/.test(card()?.textContent), 'the new amount');
+  assert.ok(card() !== before && page.document.activeElement === card(), 'back on the deal');
+  page.button('Companies', page.box).click();
+  const name = await page.until(() => page.button('Company One', page.box), 'the companies');
+  await opened(name, 'Company One');
+  await saved('City', 'Sligo');
+  await page.until(() => /Sligo/.test(page.box.querySelector('.ct-companies').textContent), 'the new city');
+  assert.ok(page.document.activeElement === page.button('Company One', page.box) && page.document.activeElement !== name, 'back on the company');
+});
+
+await section('What is typed in one part of a sheet stays when another part is saved.', async () => {
+  const page = await openContacts();
+  await page.open('Person 08');
+  const field = (label) => page.field(label, page.sheet());
+  const send = (text) => page.button(text, page.sheet()).closest('form').submit();
+  field('Note').value = 'Wants to start in March';
+  field('City').value = 'Cork';
+  // The person goes on writing the note while the details are saved.
+  const answer = hold(page, 'PATCH /api/staff/crm/people/person-08');
+  send('Save changes');
+  field('Note').focus();
+  answer();
+  await page.until(() => /Saved\./.test(page.sheet().textContent), 'the confirmation');
+  assert.match(page.sheet().querySelector('.s-facts').textContent, /Cork/);
+  assert.equal(field('Note').value, 'Wants to start in March');
+  assert.equal(field('Note').closest('details').open, true, 'its fold is open, so the text is in sight');
+  assert.ok(page.document.activeElement === field('Note'), 'still in the note');
+  // The other way round: a change of the details waits while the note is added, and can be saved after it.
+  field('City').value = 'Galway';
+  send('Add to timeline');
+  await page.until(() => /Added to the timeline\./.test(page.sheet().textContent), 'the note');
+  assert.match(page.sheet().querySelector('.ct-timeline').textContent, /Wants to start in March/);
+  assert.equal(field('Note').value, '', 'it is in the timeline now');
+  assert.equal(field('City').value, 'Galway');
+  send('Save changes');
+  await page.until(() => /Galway/.test(page.sheet().querySelector('.s-facts').textContent), 'the city');
+  assert.equal(one("SELECT city FROM crm_people WHERE id = 'person-08'").city, 'Galway');
+  assert.equal(field('Note').value, '');
+});
+
+await section('An answer that comes late leaves a sheet that was opened meanwhile alone.', async () => {
+  const page = await openContacts();
+  const line = page.box.querySelector('.portal-feedback');
+  const title = () => page.document.getElementById('d-sheet-title').textContent;
+  // Added, but the form was closed and somebody else is open: the list says it, the open sheet stays.
+  const late = async (add, fields, words) => {
+    page.button(add, page.box).click();
+    await page.until(() => page.sheet()?.querySelector('form') && page.document.getElementById('d-sheet-title').textContent !== 'Person 09', add);
+    for (const [label, value] of fields) page.field(label, page.sheet()).value = value;
+    const answer = hold(page, 'POST /api/staff/crm/');
+    page.sheet().querySelector('form').submit();
+    page.close();
+    page.button('People', page.box).click();
+    await page.until(() => page.names().length, 'the people');
+    await page.open('Person 09');
+    answer();
+    await page.until(() => words.test(line.textContent), add + ': the words');
+    await page.settle();
+    assert.equal(title(), 'Person 09');
+    page.close();
+  };
+  await late('Add person', [['Email', 'late@example.com']], /Added to Contacts\./);
+  page.button('Companies', page.box).click();
+  await late('Add company', [['Name', 'Late Limited']], /Company added\./);
+  page.button('Deals', page.box).click();
+  await late('New deal', [['Deal', 'Late deal'], ['Person', 'person09@example.com']], /Deal opened\./);
+  assert.deepEqual([one("SELECT COUNT(*) AS n FROM crm_people WHERE email = 'late@example.com'").n, one("SELECT COUNT(*) AS n FROM crm_companies WHERE name = 'Late Limited'").n,
+    one("SELECT COUNT(*) AS n FROM crm_deals WHERE name = 'Late deal'").n], [1, 1, 1]);
+  // Erased, and somebody else is open by then.
+  await page.open('late@example.com');
+  page.button('Erase this person', page.sheet()).click();
+  const answer = hold(page, 'DELETE /api/staff/crm/people/');
+  page.button('Erase late@example.com for good?', page.sheet()).click();
+  page.close();
+  await page.open('Person 09');
+  answer();
+  await page.until(() => /late@example\.com was erased\./.test(line.textContent), 'the words');
+  await page.settle();
+  assert.equal(title(), 'Person 09');
+  assert.equal(page.document.querySelector('.d-sheet').hidden, false);
+  page.close();
+  await page.until(() => !page.names().includes('late@example.com'), 'the list to follow');
+  run("DELETE FROM crm_deals WHERE name = 'Late deal'");
+});
+
 // ---------- Tasks ----------
 const inDublin = (days) => new Date(Date.now() + days * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
 const task = (id, values = {}) => {

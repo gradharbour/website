@@ -6,7 +6,7 @@
 import { api, byId, dateLabel, link, button, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
 import { el, chip, say, answerList, when, dayLabel, dublinDay, whenStaffReady, templates, gmailCompose, linkedinSearch, copy, draggable, dropTarget } from '/staff-crm-kit.js';
-import { customerLine, foldFilters, forget, isOld, longText, noContact, oneLine, onTabOpen, shortList, shortWhen, time } from '/staff-desk.js';
+import { customerLine, foldFilters, forget, inSight, isOld, longText, noContact, oneLine, onTabOpen, redraw, sayWhy, shortList, shortWhen, time } from '/staff-desk.js';
 
 const SEGMENTS = [['', 'Everyone'], ['customers', 'Customers'], ['past', 'Past customers'], ['leads', 'Leads'], ['prospects', 'Prospects'],
   ['employers', 'Employers and partners'], ['other', 'Other']];
@@ -53,7 +53,7 @@ let me = null;
 // The team and the paid services, for the choices in filters and forms: asked once, when Contacts is first used.
 let meta = null;
 let metaAsked = null;
-const loadMeta = () => metaAsked ||= api('/api/staff/crm/meta').then((answer) => { meta = answer; }, (error) => { metaAsked = null; fail(error); });
+const loadMeta = () => metaAsked ||= api('/api/staff/crm/meta').then((answer) => { meta = answer; }, (error) => { metaAsked = null; notLoaded(error); });
 const ownerName = (email) => (email === me.email ? 'You' : email || '');
 const root = byId('contacts-root');
 const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
@@ -62,9 +62,25 @@ const noFilter = () => ({ segment: '', q: '', owner: '', stage: '', source: '', 
 // chosen: the people ticked for a change. changed: something was saved in a sheet, so the list behind it is read again when it closes.
 const state = { object: 'people', filter: noFilter(), chosen: new Set(), lists: [], list: '', company: { kind: '', q: '' }, changed: false, askedAt: 0 };
 
-function fail(error, where = feedback) {
-  say(where, error?.message || String(error), true);
-  if (where === feedback) feedback.focus({ preventScroll: true });
+// What went wrong, above the list. It has the focus, unless somebody went on with something else meanwhile.
+function fail(error, pressed = null) {
+  say(feedback, error?.message || String(error), true);
+  refocus(pressed, feedback, true);
+}
+// A list that did not load says why there, with a button that asks once more. The line goes when a list is asked for again.
+const retry = button('Load the list again', () => {
+  objects.querySelector('[aria-pressed="true"]').focus(); // the line goes now, and this button with it
+  show();
+});
+retry.className = 'crm-link';
+function notLoaded(error) {
+  state.askedAt = 0;
+  fail(error);
+  feedback.append(' ', retry);
+}
+function asking() {
+  state.askedAt = Date.now();
+  if (feedback.contains(retry)) say(feedback, '');
 }
 
 // One request per press (QA 17 Dec H14): a second click while the first is on its way does nothing. What went wrong is said beside it.
@@ -76,8 +92,8 @@ async function once(control, note, work) {
     control.disabled = false;
   } catch (error) {
     control.disabled = false;
-    if (note === feedback) return fail(error);
-    say(note, error.message, true);
+    if (note === feedback) return fail(error, control);
+    sayWhy(note, feedback, error);
     refocus(control, note, true);
   }
 }
@@ -136,18 +152,30 @@ function sheet(kicker) {
 }
 // What other screens remember about people (staff-desk.js) is old after a change here.
 const peopleChanged = () => { forget('/api/staff/crm/people'); forget('/api/staff/crm/person'); };
-const saved = () => { state.changed = true; peopleChanged(); };
+// The list is read again when the sheet closes, or now when it was closed while this was saved.
+function saved() {
+  state.changed = true;
+  peopleChanged();
+  if (!sheetIsOpen()) sheetClosed();
+}
 function sheetClosed() {
   if (!state.changed) return;
   state.changed = false;
   OBJECTS[state.object].again();
 }
-// The record is gone: its sheet closes, and what happened is said above the list. The focus goes there, because its row is gone too.
-function leaveSheet(text) {
+// Added: its sheet opens, or the line above the list says so when the form was closed meanwhile.
+function added(control, open, text) {
+  const here = inSight(control);
   saved();
-  closeSheet();
+  if (here) open(text); else say(feedback, text);
+}
+// The record is gone: its sheet closes, and what happened is said above the list. The focus goes there, because its row is gone too.
+function leaveSheet(note, text) {
+  const here = inSight(note);
+  saved();
+  if (here) closeSheet();
   say(feedback, text);
-  feedback.focus();
+  if (here) feedback.focus();
 }
 // The open sheet's heading is made by dash-detail.js, so it is looked up when needed.
 const sheetTitle = (text) => { const heading = document.getElementById('d-sheet-title'); if (heading) heading.textContent = text; };
@@ -169,6 +197,7 @@ function longList(ask, paint) {
     // On to the first row that is new. The button may be gone.
     body.querySelectorAll('.ct-open')[from]?.focus({ preventScroll: true });
   });
+  more.hidden = true; // until there is something to show more of
   function draw() {
     more.hidden = !list.left && list.rows.length <= list.limit;
     paint();
@@ -176,7 +205,7 @@ function longList(ask, paint) {
   async function read(wanted, keep = false) {
     const mine = ++ticket;
     more.disabled = true;
-    state.askedAt = Date.now();
+    asking();
     if (!list.data) counts.textContent = 'Loading…';
     try {
       const answers = await Promise.all(wanted.map(ask));
@@ -190,9 +219,8 @@ function longList(ask, paint) {
       return true;
     } catch (error) {
       if (mine !== ticket) return false;
-      state.askedAt = 0;
       if (!list.data) counts.textContent = '';
-      fail(error);
+      notLoaded(error);
       return false;
     } finally {
       if (mine === ticket) more.disabled = false;
@@ -402,7 +430,7 @@ const rowOf = (id) => [...peopleRows.children].find((row) => row.dataset.person 
 
 async function showPeople() {
   body.replaceChildren(peopleScreen());
-  const lists = api('/api/staff/crm/lists').then((answer) => { state.lists = answer.lists; paintLists(); }, fail);
+  const lists = api('/api/staff/crm/lists').then((answer) => { state.lists = answer.lists; paintLists(); }, notLoaded);
   await Promise.all([people.open(), lists]);
 }
 
@@ -481,16 +509,47 @@ const miniRow = (name, about, open) => el('li', {}, el('button', { type: 'button
 const miniList = (rows, key) => (rows.length ? el('ul', { class: 'ct-mini' }, shortList(rows, key)) : null);
 const dealRows = (deals, key) => miniList(deals.map((deal) => miniRow(deal.name, DEAL_STAGES[deal.stage] + ' · ' + money(deal.amountCents), () => openDeal(deal.id))), 'deals:' + key);
 // Someone else saved this record first. Nothing of ours was saved, and the sheet shows it as it is now.
-const orReload = (refresh, work) => work().catch((error) => {
-  if (!/^Someone else changed/.test(error.message)) throw error;
+const orReload = (note, refresh, work) => work().catch((error) => {
+  if (!/^Someone else changed/.test(error.message) || !inSight(note)) throw error;
   return refresh(error.message);
 });
-// The sheet is drawn again after a change. What was done is said at the top, where the focus goes.
+// The sheet is drawn again after a change, and what was done is said at the top, where the focus goes. What was typed in its other forms
+// and not saved yet is put back, and whoever is typing there stays there: before this, a note was gone when the details were saved first
+// (QA 23 Dec 2026).
+const boxesIn = (form) => [...form.querySelectorAll('input, select, textarea')];
+const valueOf = (box) => (box.type === 'checkbox' ? Boolean(box.checked) : box.value);
+const asDrawn = new WeakMap(); // form -> what its boxes held when it was drawn
 function drawSheet(content, parts, note, message) {
+  const kept = [];
+  const at = document.activeElement;
+  [...content.querySelectorAll('form')].forEach((form, place) => {
+    if (form.querySelector('[type="submit"]').disabled) return; // the one that was saved
+    boxesIn(form).forEach((box, index, all) => {
+      const typed = valueOf(box) !== asDrawn.get(form)[index];
+      if (typed || box === at) kept.push({ place, index, of: all.length, typed, value: valueOf(box), held: box === at, cursor: box === at && box.selectionStart });
+    });
+  });
   content.replaceChildren(...parts.flat().filter(Boolean));
+  const forms = [...content.querySelectorAll('form')];
+  for (const form of forms) asDrawn.set(form, boxesIn(form).map(valueOf));
+  let back = null;
+  for (const { place, index, of, typed, value, held, cursor } of kept) {
+    const boxes = forms[place] ? boxesIn(forms[place]) : [];
+    if (boxes.length !== of) continue; // other boxes than before: a lead became a customer meanwhile
+    const box = boxes[index];
+    if (typed) {
+      box[box.type === 'checkbox' ? 'checked' : 'value'] = value;
+      box.dispatchEvent(new Event('change')); // what shows or hides with it
+    }
+    const around = box.closest('details');
+    if (around) around.open = true;
+    if (held) back = { box, cursor };
+  }
   if (!message) return;
   say(note, message);
-  note.focus();
+  if (!back) return note.focus();
+  back.box.focus();
+  if (Number.isInteger(back.cursor)) back.box.setSelectionRange?.(back.cursor, back.cursor);
 }
 
 const ENTRY_TONE = { active: 'good', removed: 'bad', spam: 'bad', booked: 'info', done: 'good', new: 'info', replied: 'good', converted: 'good' };
@@ -586,7 +645,7 @@ function personDetails(person, refresh) {
   const save = el('button', { type: 'submit', class: 'button primary', text: 'Save changes' });
   return el('form', { class: 'ct-grid', onsubmit: (event) => {
     event.preventDefault();
-    once(save, note, () => orReload(refresh, async () => {
+    once(save, note, () => orReload(note, refresh, async () => {
       const data = { updatedAt: person.updatedAt, tags: f.tags.value.split(','), dnc: f.dnc.checked, companyId: await company.resolve(f.kind.value === 'partner' ? 'partner' : 'employer') };
       for (const key of ['firstName', 'lastName', 'phone', 'jobTitle', 'linkedinUrl', 'city', 'kind', 'stage', 'leadStatus', 'owner', 'emailStatus', 'consent', 'consentNote', 'dncReason']) data[key] = f[key].value;
       if (!person.candidateId) data.email = f.email.value;
@@ -620,7 +679,7 @@ async function fillPerson(content, id, message = '') {
       person.dnc ? null : outside('WhatsApp', person.whatsapp), person.linkedinUrl ? outside('LinkedIn', person.linkedinUrl) : person.name ? outside('Find on LinkedIn', linkedinSearch(person.name)) : null,
       copyButton, person.companyId ? button('Open company', () => openCompany(person.companyId)) : null);
     const duplicates = mergePanel(person, refresh);
-    const fine = button('It is fine', () => once(fine, note, () => orReload(refresh, async () => {
+    const fine = button('It is fine', () => once(fine, note, () => orReload(note, refresh, async () => {
       await api('/api/staff/crm/people/' + encodeURIComponent(person.id), { method: 'PATCH', data: { updatedAt: person.updatedAt, needsReview: false } });
       saved();
       await refresh('Marked as checked.');
@@ -657,6 +716,7 @@ function mergePanel(person, refresh) {
     sureButton('Merge into this person', 'Merge ' + other.email + ' now?', note, async () => {
       await api('/api/staff/crm/people/' + encodeURIComponent(person.id) + '/merge', { method: 'POST', data: { otherId: other.id } });
       saved();
+      email.value = '';
       await refresh('Merged. ' + other.email + ' now opens this record.');
     }));
   const find = el('button', { type: 'submit', class: 'button secondary', text: 'Find' });
@@ -689,7 +749,7 @@ function erasePanel(person) {
     sureButton('Erase this person', 'Erase ' + person.email + ' for good?', note, async () => {
       await api('/api/staff/crm/people/' + encodeURIComponent(person.id), { method: 'DELETE' });
       state.chosen.delete(person.id);
-      leaveSheet(person.email + ' was erased.');
+      leaveSheet(note, person.email + ' was erased.');
     }, { danger: true, warn: 'This removes their record, timeline, website forms, the email drafts to them and the emails they sent to support, and keeps their email out of imports and the scraper feed. It cannot be undone.' }), note);
   panel.classList.add('ct-erase');
   return panel;
@@ -713,10 +773,9 @@ async function personForm(opener) {
       const companyId = await company.resolve(f.kind.value === 'partner' ? 'partner' : 'employer');
       const { id } = await api('/api/staff/crm/people', { method: 'POST', data: { email: f.email.value, firstName: f.firstName.value, lastName: f.lastName.value,
         phone: f.phone.value, jobTitle: f.jobTitle.value, kind: f.kind.value, stage: f.stage.value, owner: f.owner.value, companyId } });
-      saved();
-      openPerson(id, 'Added to Contacts.');
+      added(submit, (text) => openPerson(id, text), 'Added to Contacts.');
     } catch (error) {
-      say(note, error.message, true);
+      sayWhy(note, feedback, error);
       submit.disabled = false;
       refocus(submit, note, true);
     }
@@ -745,8 +804,8 @@ function paintCompanies() {
   companyKinds.paint(companies.data.counts, kind);
   countLine(companies, q ? null : companies.data.counts[kind || 'all'], ['company', 'companies']);
   const cell = (name, text) => el('td', { class: name, title: text || null, text: text || '—' });
-  companyRows.replaceChildren(...(companies.rows.length ? companies.rows.slice(0, companies.limit).map((company) => el('tr', {},
-    el('td', { class: 'ct-name' }, el('button', { type: 'button', class: 'crm-link ct-open', title: company.name, text: company.name, onclick: () => openCompany(company.id) }),
+  redraw(companyRows, ...(companies.rows.length ? companies.rows.slice(0, companies.limit).map((company) => el('tr', {},
+    el('td', { class: 'ct-name' }, el('button', { type: 'button', class: 'crm-link ct-open', 'data-id': company.id, title: company.name, text: company.name, onclick: () => openCompany(company.id) }),
       company.domain ? el('span', { class: 'ct-email', title: company.domain, text: company.domain }) : null),
     cell('ct-kind', COMPANY_KINDS[company.kind]), cell('ct-people-count', String(company.people)), cell('ct-wide', company.openDeals ? company.openDeals + ' · ' + money(company.openCents) : ''),
     cell('ct-wide', [company.industry, company.city].filter(Boolean).join(' · ')), cell('ct-owner', ownerName(company.owner))))
@@ -789,9 +848,8 @@ async function companyForm() {
     event.preventDefault();
     once(add, note, async () => {
       const { id } = await api('/api/staff/crm/companies', { method: 'POST', data: { ...companyData(f), domain: '' } });
-      saved();
       companyNames = null;
-      openCompany(id, 'Company added.');
+      added(add, (text) => openCompany(id, text), 'Company added.');
     });
   } }, companyGrid(f), el('div', { class: 'portal-actions is-wide' }, add), note));
   f.name.focus();
@@ -812,7 +870,7 @@ async function fillCompany(content, id, message = '') {
     const save = el('button', { type: 'submit', class: 'button primary', text: 'Save changes' });
     const form = el('form', { class: 'ct-grid', onsubmit: (event) => {
       event.preventDefault();
-      once(save, formNote, () => orReload(refresh, async () => {
+      once(save, formNote, () => orReload(formNote, refresh, async () => {
         await api(address, { method: 'PATCH', data: { ...companyData(f), updatedAt: company.updatedAt } });
         saved();
         companyNames = null;
@@ -831,7 +889,7 @@ async function fillCompany(content, id, message = '') {
       me.can.has('delete') ? el('div', { class: 'portal-actions' }, sureButton('Remove company', 'Remove ' + company.name + ' for good?', note, async () => {
         await api(address, { method: 'DELETE' });
         companyNames = null;
-        leaveSheet(company.name + ' was removed.');
+        leaveSheet(note, company.name + ' was removed.');
       }, { danger: true })) : null], note, message);
   } catch (error) { sheetFailed(content, error); }
 }
@@ -845,7 +903,7 @@ function dealCard(deal) {
   const closed = CLOSED.includes(deal.stage);
   const late = Boolean(!closed && deal.closeOn && deal.closeOn < dublinDay());
   const open = () => openDeal(deal.id);
-  const card = el('li', { class: 'crm-card' + (late ? ' is-late' : ''), tabindex: '0', role: 'button', 'aria-label': deal.name + ', ' + money(deal.amountCents) + ', ' + DEAL_STAGES[deal.stage],
+  const card = el('li', { class: 'crm-card' + (late ? ' is-late' : ''), 'data-id': deal.id, tabindex: '0', role: 'button', 'aria-label': deal.name + ', ' + money(deal.amountCents) + ', ' + DEAL_STAGES[deal.stage],
     onclick: open, onkeydown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } } },
   el('h4', { text: deal.name }), oneLine([money(deal.amountCents), deal.personName || deal.companyName, deal.closeOn && !late ? (closed ? 'closed ' : 'closes ') + dayLabel(deal.closeOn) : '']),
   // Colour is for what needs someone now: a day that has passed.
@@ -855,18 +913,15 @@ function dealCard(deal) {
 }
 
 async function loadDeals() {
-  state.askedAt = Date.now();
+  asking();
   try {
     deals = (await api('/api/staff/crm/deals')).deals;
-  } catch (error) {
-    state.askedAt = 0;
-    return fail(error);
-  }
+  } catch (error) { return notLoaded(error); }
   if (state.object !== 'deals') return;
   const open = deals.filter((deal) => !CLOSED.includes(deal.stage));
   const total = (list) => money(list.reduce((sum, deal) => sum + deal.amountCents, 0));
   counts.textContent = open.length ? many(open.length, 'open deal', 'open deals') + ' · ' + total(open) : 'No open deals';
-  board.replaceChildren(...Object.entries(DEAL_STAGES).map(([stage, label]) => {
+  redraw(board, ...Object.entries(DEAL_STAGES).map(([stage, label]) => {
     const mine = deals.filter((deal) => deal.stage === stage);
     const cards = el('ul', { class: 'crm-cards' }, mine.length ? shortList(mine.map(dealCard), 'stage:' + stage) : el('li', { class: 'crm-none', text: 'None' }));
     dropTarget(cards, 'deal', (id) => moveDeal(id, stage));
@@ -927,8 +982,7 @@ async function dealForm(start = {}) {
     event.preventDefault();
     once(add, note, async () => {
       const { id } = await api('/api/staff/crm/deals', { method: 'POST', data: await f.data() });
-      saved();
-      openDeal(id, 'Deal opened.');
+      added(add, (text) => openDeal(id, text), 'Deal opened.');
     });
   } }, dealGrid(f), el('div', { class: 'portal-actions is-wide' }, add), note));
   f.name.focus();
@@ -950,7 +1004,7 @@ async function fillDeal(content, id, message = '') {
     const save = el('button', { type: 'submit', class: 'button primary', text: 'Save changes' });
     const form = el('form', { class: 'ct-grid', onsubmit: (event) => {
       event.preventDefault();
-      once(save, formNote, () => orReload(refresh, async () => {
+      once(save, formNote, () => orReload(formNote, refresh, async () => {
         await api(address, { method: 'PATCH', data: { ...await f.data(), updatedAt: deal.updatedAt } });
         saved();
         await refresh('Saved.');
@@ -960,7 +1014,7 @@ async function fillDeal(content, id, message = '') {
       deal.companyId ? button('Open ' + (deal.companyName || 'company'), () => openCompany(deal.companyId)) : null,
       me.can.has('delete') ? sureButton('Remove deal', 'Remove it for good?', note, async () => {
         await api(address, { method: 'DELETE' });
-        leaveSheet('Deal removed.');
+        leaveSheet(note, 'Deal removed.');
       }, { danger: true }) : null].filter(Boolean);
     drawSheet(content, [note, form, el('div', { class: 'portal-actions' }, links), logForm({ dealId: id, personId: deal.personId, companyId: deal.companyId }, refresh)], note, message);
   } catch (error) { sheetFailed(content, error); }
@@ -1153,17 +1207,14 @@ function importRow(item) {
   cell('Left out', String(item.skipped)), cell('Still here', String(item.stillThere)), el('td', { class: 'ct-undo' }, undo));
 }
 async function loadImports() {
-  state.askedAt = Date.now();
+  asking();
   try {
     const { feed, imports } = await api('/api/staff/crm/imports');
     feedLine.replaceChildren(el('summary', {}, 'Scraper feed ', chip(feed ? 'Connected' : 'Not connected', feed ? 'good' : 'muted')),
       el('p', { class: 'crm-meta', text: feed ? 'GradHarbour tools can send prospects to /api/feed/people. Each batch shows in this list and can be undone.'
         : 'Set the GRADHARBOUR_FEED_KEY secret (32+ characters) to let a GradHarbour scraper send prospects here.' }));
     importRows.replaceChildren(...(imports.length ? shortList(imports.map(importRow), 'imports', 5, (toggle) => el('tr', {}, el('td', { colspan: '8', class: 'crm-all' }, toggle))) : [noneRow(8, 'No imports yet.')]));
-  } catch (error) {
-    state.askedAt = 0;
-    fail(error);
-  }
+  } catch (error) { notLoaded(error); }
 }
 function showImports() {
   importView ||= el('div', { class: 'ct-imports' }, importer(loadImports), part('Past imports'),
@@ -1181,17 +1232,18 @@ whenStaffReady((session) => {
   // Open Contacts on a person from elsewhere: gh:open-contact with an email. The sheet that was open there is closed, so the focus waits
   // on the switch, where it comes back to when this one closes.
   document.addEventListener('gh:open-contact', async (event) => {
-    [...objects.children].find((item) => item.dataset.object === state.object).focus({ preventScroll: true });
+    const place = [...objects.children].find((item) => item.dataset.object === state.object);
+    place.focus({ preventScroll: true });
     try {
       const found = await personByEmail(event.detail?.email);
       if (found) openPerson(found.id);
-      else fail(event.detail?.email + ' is not in Contacts.');
-    } catch (error) { fail(error); }
+      else fail(event.detail?.email + ' is not in Contacts.', place);
+    } catch (error) { fail(error, place); }
   });
-  // Opened again after a minute, the list reads what came in meanwhile, and stays where it was.
+  // Opened again after a minute, the list reads what came in meanwhile, and stays where it was. What did not load starts anew.
   let shown = false;
   onTabOpen(root, () => {
-    if (shown) return isOld(state.askedAt) && OBJECTS[state.object].again();
+    if (shown && state.askedAt) return isOld(state.askedAt) && OBJECTS[state.object].again();
     shown = true;
     show();
   });
