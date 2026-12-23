@@ -5,7 +5,7 @@
 import { api, byId } from '/portal-shared.js';
 import { chip, el, say, templates, when, whenStaffReady } from '/staff-crm-kit.js';
 import { messageRow, previewOf, showWaiting } from '/staff-crm.js';
-import { chatRow, customerButtons, foldFilters, isOld, onScreen, onTabOpen, pause, shared } from '/staff-desk.js';
+import { chatRow, customerButtons, foldFilters, isOld, keepFocus, onScreen, onTabOpen, pause, shared } from '/staff-desk.js';
 import { supportMessages, supportRow } from '/staff-support.js';
 import { aboutChat, whatsappChats, whatsappConversation } from '/staff-whatsapp.js';
 
@@ -201,12 +201,13 @@ function startAllInOne(session) {
     paint();
     const show = (...parts) => {
       pane.replaceChildren(el('button', { type: 'button', class: 'button secondary compact crm-back', text: 'Back to conversations', onclick: () => closeConversation() }), ...parts);
+      if (!focus) return;
+      // On a phone it takes the place of the list, which can be far down the page.
+      if (!again && pane.getBoundingClientRect().top < 0) root.scrollIntoView({ block: 'start' });
       const title = pane.querySelector('h3');
-      if (!focus || !title) return;
+      if (!title) return;
       title.tabIndex = -1;
       title.focus({ preventScroll: true });
-      // On a phone it takes the place of the list, which can be far down the page.
-      if (pane.getBoundingClientRect().top < 0) root.scrollIntoView({ block: 'start' });
     };
     if (!again) show(el('p', { class: 'crm-counts', text: 'Loading…' }));
     pane.setAttribute('aria-busy', 'true');
@@ -215,16 +216,18 @@ function startAllInOne(session) {
         const kit = await templates().catch(() => null);
         if (mine === opening) show(messageRow(row, { kit, place: { feedback: notice, reload: websiteChanged } }));
       } else if (channel === 'support') {
-        show(el('ul', { class: 'portal-list' }, supportRow(row, { alone: true })));
+        show(el('ul', { class: 'portal-list' }, supportRow(row, { alone: true, feedback: notice })));
       } else if (channel === 'whatsapp') {
         const chat = await api('/api/staff/whatsapp/chats/' + encodeURIComponent(row.id));
         if (mine !== opening) return;
-        const body = el('div');
-        show(body);
-        whatsappConversation(body, row.id, chat, feeds.get(channel).data, async () => {
-          await loadChannel(channel, { fresh: false });
-          const fresh = feeds.get(channel).rows.get(row.id);
-          if (fresh && mine === opening) await openConversation(channel, fresh);
+        keepFocus(pane, () => {
+          const body = el('div');
+          show(body);
+          whatsappConversation(body, row.id, chat, feeds.get(channel).data, async () => {
+            await loadChannel(channel, { fresh: false });
+            const fresh = feeds.get(channel).rows.get(row.id);
+            if (fresh && mine === opening) await openConversation(channel, fresh);
+          }, notice);
         });
       } else {
         show(updateCard(row));

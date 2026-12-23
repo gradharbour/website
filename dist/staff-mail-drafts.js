@@ -4,7 +4,7 @@
 // made it, for example which library entries an AI draft used. Owners choose here which emails are written.
 import { api, byId, refocus } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
-import { customerButtons, customerNames, forget, isOld, onTabOpen, panelCount, pause, time } from '/staff-desk.js';
+import { customerButtons, customerNames, forget, isOld, onTabOpen, panelCount, pause, redraw, time } from '/staff-desk.js';
 
 const drafts = {
   list: byId('mail-drafts-list'), decided: byId('drafts-decided'), done: byId('drafts-done'), refresh: byId('refresh-drafts'), feedback: byId('draft-feedback'),
@@ -69,7 +69,7 @@ function draftRow(draft, name, senderReady) {
     }
     await load();
     say(drafts.feedback, said, refused);
-    drafts.feedback.focus();
+    refocus(pressed, drafts.feedback, true); // whoever is writing in another email by now stays there
   };
   discard.addEventListener('click', () => decide('discard', discard));
   const form = el('form', { class: 'portal-form crm-draft-form', 'aria-label': 'Email to ' + draft.toEmail },
@@ -103,7 +103,7 @@ async function load() {
       const known = before.get(draft.id);
       return [draft.id, known?.key === key ? known : { key, row: draftRow(draft, name, data.senderReady) }];
     }));
-    drafts.list.replaceChildren(...(drafts.rows.size ? [...drafts.rows.values()].map(({ row }) => row) : [el('li', { class: 'empty', text: 'No emails are waiting.' })]));
+    redraw(drafts.list, ...(drafts.rows.size ? [...drafts.rows.values()].map(({ row }) => row) : [el('li', { class: 'empty', text: 'No emails are waiting.' })]));
     drafts.decided.hidden = !data.recent.length;
     drafts.done.replaceChildren(...data.recent.map((draft) => el('li', {}, el('strong', { text: draft.subject }),
       el('p', { class: 'crm-meta', text: [(draft.state === 'sent' ? 'Sent ' + when(draft.sentAt) : 'Discarded ' + when(draft.decidedAt)) + (draft.decidedBy ? ' by ' + draft.decidedBy : ''),

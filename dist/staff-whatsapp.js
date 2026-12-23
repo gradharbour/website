@@ -7,11 +7,11 @@
 // Built with DOM calls only (no HTML strings), so message text always shows as text. The server checks every request.
 import { api, byId, refocus } from '/portal-shared.js';
 import { whenStaffReady, el, chip, dublinDay, fill, say, when } from '/staff-crm-kit.js';
-import { chatRow, customerLine, dayAndTime, forget, isOld, longText, onScreen, onTabOpen, shared, timeOf } from '/staff-desk.js';
+import { chatRow, customerLine, dayAndTime, forget, isOld, keepFocus, keepTyped, longText, onScreen, onTabOpen, pause, redraw, shared, timeOf } from '/staff-desk.js';
 
 const STATES = { waiting: ['Needs a person', 'warn'], human: ['With the team', 'info'], bot: ['Assistant', 'good'], closed: ['Closed', 'muted'] };
 const SENT = { 'not-sent': ['Not sent', 'warn'], failed: ['Failed', 'bad'], sent: ['Sent', 'muted'], delivered: ['Delivered', 'muted'], read: ['Read', 'good'], received: null };
-const wa = { data: null, filter: 'open', askedAt: 0, open: null, request: 0 };
+const wa = { data: null, filter: 'open', askedAt: 0, open: null, request: 0, form: '' };
 
 const stateChip = (state) => chip(...(STATES[state] || [state, 'muted']));
 // Who wrote a line. Whoever writes to us is not always a customer, so it is their name.
@@ -28,6 +28,7 @@ export const whatsappChats = (fresh = false) => shared('/api/staff/whatsapp', { 
 
 async function load({ fresh = true } = {}) {
   const feedback = byId('wa-feedback');
+  const resume = pause(byId('wa-refresh'));
   wa.askedAt = Date.now();
   try {
     wa.data = await whatsappChats(fresh);
@@ -36,7 +37,7 @@ async function load({ fresh = true } = {}) {
   } catch (error) {
     wa.askedAt = 0;
     say(feedback, error.message, true);
-  }
+  } finally { resume(); }
 }
 
 function paint() {
@@ -57,7 +58,7 @@ function paintInbox() {
     ? chat.assignedTo === me && chat.state === 'human' : chat.state === 'waiting' || chat.state === 'human'))
     && [chat.display, chat.phone, chat.lastBody].some((value) => String(value || '').toLowerCase().includes(query)));
   for (const button of byId('wa-filter').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.filter === wa.filter));
-  byId('wa-chats').replaceChildren(...shown.map((chat) => chatRow({ name: 'data-chat', key: chat.id, current: chat.id === wa.open, onOpen: () => openChat(chat.id),
+  redraw(byId('wa-chats'), ...shown.map((chat) => chatRow({ name: 'data-chat', key: chat.id, current: chat.id === wa.open, onOpen: () => openChat(chat.id),
     title: chat.display, about: aboutChat(chat, me), at: chat.updatedAt, words: chat.lastBody,
     state: chat.state === 'human' && chat.needsReply ? chip('Needs a reply', 'warn') : stateChip(chat.state) })));
   byId('wa-empty').hidden = shown.length > 0;
@@ -98,50 +99,62 @@ async function openChat(id) {
   }
   if (wa.request !== version) return;
   byId('wa-workspace').classList.add('has-conversation');
-  const body = el('div');
-  pane.replaceChildren(el('button', { type: 'button', class: 'button secondary compact crm-back', text: 'Back to conversations', onclick: closeChat }), body);
-  whatsappConversation(body, id, data, wa.data, async () => {
-    await load();
-    if (wa.open === id) await openChat(id);
+  keepFocus(pane, () => {
+    const body = el('div');
+    pane.replaceChildren(el('button', { type: 'button', class: 'button secondary compact crm-back', text: 'Back to conversations', onclick: closeChat }), body);
+    whatsappConversation(body, id, data, wa.data, async () => {
+      await load();
+      if (wa.open === id) await openChat(id);
+    }, byId('wa-feedback'));
   });
   // On a phone the chat takes the place of the list, which can be far down the page.
   if (pane.getBoundingClientRect().top < 0) byId('wa-inbox').scrollIntoView({ block: 'start' });
 }
 
-// A reply that is being typed stays with its chat, also when the chat is drawn again after "Take this chat" or opened in the other list.
-const typed = new Map();
 // What the last button did, said once in the chat that is drawn again after it.
 let said = null;
 
-export function whatsappConversation(pane, id, conversation, settings, reload) {
+// reload: reads the list and draws the chat again when it is still the open one. notice: the line above the list.
+export function whatsappConversation(pane, id, conversation, settings, reload, notice) {
   const { chat, messages } = conversation;
   const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
   let busy = false;
+  // Reads the chat again, which then says what happened. When another chat has its place by now, the line above the list says it.
+  const again = async (words, error = false) => {
+    const mine = said = { id, text: words, error };
+    forget('/api/staff/whatsapp');
+    document.dispatchEvent(new CustomEvent('gh:inbox-changed', { detail: 'whatsapp' }));
+    await reload();
+    if (said !== mine) return;
+    said = null;
+    say(notice, chat.display + ': ' + words, error);
+  };
   // done: what to say when it worked. Only one button of a chat works at a time.
   const act = async (payload, done) => {
     if (busy) return;
     busy = true;
     const controls = [...pane.querySelectorAll('button')];
+    const pressed = controls.find((control) => control === document.activeElement);
     for (const control of controls) control.disabled = true;
+    const reply = payload.action === 'reply';
+    if (reply) { text.readOnly = true; typing.sending(); }
     try {
       const { sent } = await api('/api/staff/whatsapp/chats/' + encodeURIComponent(id), { method: 'POST', data: { ...payload, version: chat.version } });
-      if (payload.action === 'reply') typed.delete(id);
-      said = sent && sent.status !== 'sent' ? { id, text: 'The reply is kept here but was not sent. ' + (sent.error || 'WhatsApp refused it') + '.', error: true } : { id, text: done };
-      forget('/api/staff/whatsapp');
-      document.dispatchEvent(new CustomEvent('gh:inbox-changed', { detail: 'whatsapp' }));
-      await reload();
+      if (reply) text.value = '';
+      if (sent && sent.status !== 'sent') await again('The reply is kept here but was not sent. ' + (sent.error || 'WhatsApp refused it') + '.', true);
+      else await again(done);
     } catch (error) {
-      if (error.status === 409) {
-        // Someone else was faster: show the chat as it is now, with the reason.
-        said = { id, text: error.message, error: true };
-        forget('/api/staff/whatsapp');
-        await reload();
-      } else {
+      if (reply) typing.refused();
+      // Someone else was faster: the chat as it is now, with the reason.
+      if (error.status === 409) await again(error.message, true);
+      else if (!pane.isConnected) say(notice, chat.display + ': ' + error.message, true);
+      else {
         say(feedback, error.message, true);
-        feedback.focus();
+        refocus(pressed, feedback, true); // whoever is typing stays in the box
       }
     } finally {
       busy = false;
+      text.readOnly = false;
       for (const control of controls) control.disabled = false;
     }
   };
@@ -155,8 +168,7 @@ export function whatsappConversation(pane, id, conversation, settings, reload) {
 
   // ---------- The reply ----------
   const text = el('textarea', { name: 'reply', rows: 3, maxlength: 4096, required: true });
-  text.value = typed.get(id) || '';
-  text.addEventListener('input', () => typed.set(id, text.value));
+  const typing = keepTyped(text, 'whatsapp:' + id);
   let filled = '';
   const templates = settings.templates.length ? el('select', { onchange: (event) => {
     const item = settings.templates.find((template) => template.id === event.target.value);
@@ -165,7 +177,7 @@ export function whatsappConversation(pane, id, conversation, settings, reload) {
     // Filled like an email reply. A chat has no email address, so {email} is left out.
     text.value = fill(item.body, { name: chat.name });
     filled = text.value;
-    typed.set(id, text.value);
+    typing.keep();
   } }, el('option', { value: '', text: 'None' }), ...settings.templates.map((item) => el('option', { value: item.id, text: item.name }))) : null;
   const send = el('button', { type: 'submit', class: 'button primary', text: 'Send reply' });
   const form = el('form', { class: 'wa-reply' }, el('label', {}, 'Reply', text),
@@ -196,9 +208,9 @@ export function whatsappConversation(pane, id, conversation, settings, reload) {
     chat.optedOut || !chat.windowOpen ? '' : form, actions, handOver);
   if (said?.id === id) {
     say(feedback, said.text, said.error);
+    said = null;
     feedback.focus({ preventScroll: true });
   } else title.focus({ preventScroll: true });
-  said = null;
   thread.scrollTop = thread.scrollHeight;
 }
 
@@ -223,6 +235,10 @@ function paintSettings() {
   byId('wa-settings').hidden = !canSettings;
   byId('wa-settings-locked').hidden = canSettings;
   if (!canSettings) return;
+  // The form is only filled again when what is saved changed: an owner may be typing in it while the chats are read again.
+  const stored = JSON.stringify([number, settings, team, connected.ai]);
+  if (stored === wa.form) return;
+  wa.form = stored;
   form.elements.number.value = number.source === 'operations' ? number.display : '';
   form.elements.bot.checked = settings.bot;
   form.elements.ai.checked = settings.ai;

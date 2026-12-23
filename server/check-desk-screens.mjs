@@ -3,6 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
 import { openPage } from '../scripts/page-probe.mjs';
+import '../scripts/page-focus.mjs';
 
 // The desk screens of Operations, run with no browser (scripts/page-probe.mjs): the real page modules against this worker and a small
 // database. Messages (All in one, Website, Support, Emails to approve), Contacts, Tasks, WhatsApp and Hiring contacts: what is asked
@@ -90,7 +91,9 @@ const supportPage = async (session = OWNER) => {
   const page = await openPage({ views: { today: 'cc-today' }, html: ['messages'], modules: ['staff-support.js'], fetch: site, session });
   page.opened = [];
   window.addEventListener('gh:open-customer', (event) => page.opened.push(event.detail));
-  page.document.getElementById('inbox').classList.remove('is-off'); // the list the switch would choose (staff-inbox.js)
+  const inbox = page.document.getElementById('inbox');
+  inbox.classList.remove('is-off'); // the list the switch would choose (staff-inbox.js)
+  inbox.hidden = false; // as staff.js does for whoever may see it
   page.start();
   page.show('messages');
   await page.until(() => page.document.querySelectorAll('#staff-support li').length, 'the support messages');
@@ -133,14 +136,14 @@ await section('The reply form is folded until Reply is pressed, and says what Se
     reply.click();
     assert.equal(form.hidden, false);
     assert.equal(reply.getAttribute('aria-expanded'), 'true');
-    assert.equal(page.document.activeElement, form.querySelector('textarea'), 'the box has the focus');
+    assert.ok(page.document.activeElement === form.querySelector('textarea'), 'the box has the focus');
     assert.match(form.textContent, line);
     assert.ok(page.button('Send reply', form));
     // Escape closes it, gives the focus back and keeps what was typed.
     form.querySelector('textarea').write('Half an answer');
     form.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
     assert.equal(form.hidden, true);
-    assert.equal(page.document.activeElement, reply);
+    assert.ok(page.document.activeElement === reply, 'Reply has the focus again');
     assert.equal(form.querySelector('textarea').value, 'Half an answer');
   }
 });
@@ -221,12 +224,17 @@ const VIEWS = ['contacts', 'hiring-contacts', 'messages', 'tasks', 'whatsapp', '
 // Every desk tab as the page has it, signed in as this teammate, with none of them open. staff.js shows what the role may use and then
 // says that the page is ready.
 // page.refuse: an address that answers "busy" as long as it is set. page.slow: [words of an address, a promise] holds its answer back.
-// page.plus: [an address, more fields] for what this small database does not hold.
+// page.plus: [an address, more fields] for what this small database does not hold. page.held: the next request with these words waits (hold).
 const deskPage = async (session = OWNER, remembered = {}) => {
   const busy = () => new Response(JSON.stringify({ error: 'The server is busy. Try again.' }), { status: 503, headers: { 'content-type': 'application/json' } });
   const page = await openPage({ views: { today: 'cc-today' }, html: VIEWS, modules: DESK, session,
     fetch: async (path, init) => {
       if (page.slow && path.includes(page.slow[0])) await page.slow[1];
+      if (page.held && ((init?.method || 'GET') + ' ' + path).includes(page.held.words)) {
+        const { answered } = page.held;
+        page.held = null;
+        await answered;
+      }
       if (page.refuse && path.startsWith(page.refuse)) return busy();
       const answer = await site(path, init);
       if (!page.plus || !path.startsWith(page.plus[0])) return answer;
@@ -250,6 +258,13 @@ const deskPage = async (session = OWNER, remembered = {}) => {
   return page;
 };
 const BADGES = ['/api/staff/contact', '/api/staff/tasks'];
+// Keeps the next request with these words ("POST /api/staff/tasks") waiting until the function it returns is called: time for what a person
+// does meanwhile.
+const hold = (page, words) => {
+  let answer;
+  page.held = { words, answered: new Promise((resolve) => { answer = resolve; }) };
+  return () => answer();
+};
 
 await section('At the start only the two menu numbers are read; a tab asks when it is opened, each address once.', async () => {
   const page = await deskPage();
@@ -430,6 +445,96 @@ await section('Where a website message came from is said as text; "Direct or unk
   assert.doesNotMatch(row('Do you help').textContent, /Direct/);
 });
 
+// Opens the conversation with these words in "All in one", and returns the place it is read in.
+const openInAll = async (page, words) => {
+  const pane = page.document.querySelector('#unified-inbox .harbour-inbox-thread');
+  (await page.until(() => page.document.querySelectorAll('#unified-inbox [data-conversation]').find((item) => item.textContent.includes(words)), words)).click();
+  await page.until(() => pane.textContent.includes(words) && !pane.hasAttribute('aria-busy'), 'the open conversation');
+  return pane;
+};
+const supportItem = (page, words) => page.document.querySelectorAll('#staff-support li').concat(page.document.querySelectorAll('#staff-support-done li')).find((item) => item.textContent.includes(words));
+
+await section('A support reply that is being typed stays with its message: after another conversation, in the other list, and when a colleague answered first.', async () => {
+  wrote('dash-typed', 'aoife', 5, 'Which roles did you apply for?');
+  const page = await deskPage();
+  page.go('#unified-inbox');
+  const pane = await openInAll(page, 'Which roles did you');
+  page.button('Reply', pane).click();
+  pane.querySelector('textarea').write('Hello Aoife, we');
+  await openInAll(page, 'Can I book a session');
+  await openInAll(page, 'Which roles did you');
+  assert.equal(pane.querySelector('textarea').value, 'Hello Aoife, we');
+  assert.equal(pane.querySelector('form').hidden, false, 'open, so the text is in sight');
+  // The list of Support was read before that, and has the same message.
+  page.go('#inbox');
+  const row = () => supportItem(page, 'Which roles did you');
+  assert.equal(row().querySelector('textarea').value, 'Hello Aoife, we');
+  row().querySelector('textarea').write('Hello Aoife, we applied for');
+  page.go('#unified-inbox');
+  assert.equal(pane.querySelector('textarea').value, 'Hello Aoife, we applied for', 'the newer text, not the one from before');
+  // A colleague answers meanwhile: the message is drawn again with that answer, and what was typed is still there.
+  run("UPDATE support_messages SET reply = 'We applied for two.', replied_at = ? WHERE id = 'dash-typed'", ago(0));
+  page.go('#inbox');
+  page.document.getElementById('refresh-support').click();
+  await page.until(() => row().textContent.includes('We applied for two.'), 'the answer of the colleague');
+  assert.equal(row().querySelector('textarea').value, 'Hello Aoife, we applied for');
+  // While it is on its way it is not offered a second time, and once it is sent it is gone.
+  const answer = hold(page, 'PATCH /api/staff/support/dash-typed');
+  row().querySelector('form').submit();
+  page.go('#unified-inbox');
+  await openInAll(page, 'Can I book a session');
+  await openInAll(page, 'Which roles did you');
+  assert.equal(pane.querySelector('textarea').value, '');
+  answer();
+  page.go('#inbox');
+  await page.until(() => /emailed/.test(row().textContent), 'the note of the server');
+  assert.equal(row().querySelector('textarea').value, '');
+  run("DELETE FROM support_messages WHERE id = 'dash-typed'");
+});
+
+await section('Whoever goes on writing while something is saved stays in that box; nobody else loses their place.', async () => {
+  wrote('dash-one', 'aoife', 6, 'Can I change my phone number?');
+  wrote('dash-two', 'mei', 7, 'Is my CV ready?');
+  const page = await deskPage();
+  page.go('#inbox');
+  const row = (words) => supportItem(page, words);
+  await page.until(() => row('phone number'), 'the support messages');
+  for (const words of ['phone number', 'my CV ready']) page.button('Reply', row(words)).click();
+  row('phone number').querySelector('textarea').write('Yes, in your profile.');
+  let answer = hold(page, 'PATCH /api/staff/support/dash-one');
+  row('phone number').querySelector('form').submit();
+  const other = row('my CV ready').querySelector('textarea');
+  other.focus();
+  other.write('Nearly');
+  answer();
+  await page.until(() => /emailed/.test(row('phone number').textContent), 'the note of the server');
+  await page.settle();
+  assert.ok(page.document.activeElement === other, 'still in the other reply');
+  // Nobody went on with something else: back on the button of that message.
+  page.button('Send reply', row('my CV ready')).focus();
+  row('my CV ready').querySelector('form').submit();
+  await page.until(() => /emailed/.test(row('my CV ready').textContent), 'the second note');
+  assert.ok(page.document.activeElement === page.button('Reply again', row('my CV ready')));
+  // The same with a button on a website message in "All in one": the search box, or else the line that says what happened.
+  page.go('#unified-inbox');
+  const pane = await openInAll(page, 'Can I book a session');
+  const line = page.document.getElementById('unified-feedback');
+  answer = hold(page, 'PATCH /api/staff/contact/11111111');
+  page.button('Mark replied', pane).focus();
+  page.button('Mark replied', pane).click();
+  const search = page.document.getElementById('unified-search');
+  search.focus();
+  answer();
+  await page.until(() => page.button('Mark closed', pane) && /Message updated\./.test(line.textContent), 'the confirmation');
+  await page.settle();
+  assert.ok(page.document.activeElement === search, 'still in the search box');
+  page.button('Mark closed', pane).focus();
+  page.button('Mark closed', pane).click();
+  await page.until(() => page.document.activeElement === line, 'the line to have the focus');
+  run("UPDATE public_enquiries SET workflow_status = 'new', replied_by = NULL, replied_at = NULL WHERE message LIKE 'Can I book%'");
+  run("DELETE FROM support_messages WHERE id IN ('dash-one', 'dash-two')");
+});
+
 // ---------- WhatsApp ----------
 const chatOf = (id, number, name, state, owner, body, version = 1) => {
   run(`INSERT INTO wa_chats (id, wa_id, name, state, assigned_to, handoff_reason, last_in_at, version, created_at, updated_at)
@@ -500,6 +605,57 @@ await section('A WhatsApp chat of a customer leads to their window, their jobs a
   assert.equal(desk.requests.some((line) => /crm\/people|candidates/.test(line)), false);
 });
 
+await section('Whoever goes on typing after "Take this chat" stays in the box, on WhatsApp and in "All in one".', async () => {
+  const page = await openWhatsApp('Grace');
+  const typing = async (pane) => {
+    const answer = hold(page, 'POST /api/staff/whatsapp/chats/');
+    page.button('Take this chat', pane).click();
+    const box = pane.querySelector('textarea');
+    box.focus();
+    box.write('Hi Grace');
+    answer();
+    await page.until(() => /This chat is with you now\./.test(pane.textContent), 'the confirmation');
+    await page.settle();
+    assert.ok(page.document.activeElement === pane.querySelector('textarea') && pane.contains(page.document.activeElement), 'still in the box');
+    assert.equal(pane.querySelector('textarea').value, 'Hi Grace');
+    run("UPDATE wa_chats SET state = 'waiting', assigned_to = NULL, version = version + 1 WHERE name = 'Grace Test'");
+  };
+  await typing(page.pane);
+  page.go('#unified-inbox');
+  await typing(await openInAll(page, 'Do you help with CVs?'));
+  // Both show the newest text, also where the chat was open before.
+  page.document.querySelector('#unified-inbox textarea').write('Hi Grace, yes');
+  page.go('#whatsapp');
+  assert.equal(page.pane.querySelector('textarea').value, 'Hi Grace, yes');
+});
+
+await section('Refresh on WhatsApp asks once for each press, and leaves the number that an owner is typing alone.', async () => {
+  const page = await openWhatsApp('Grace');
+  const refresh = page.document.getElementById('wa-refresh');
+  const number = page.document.getElementById('wa-settings-form').elements.number;
+  page.asked();
+  number.write('+353 86 444 4444');
+  refresh.focus();
+  refresh.click();
+  refresh.click();
+  await page.until(() => !refresh.disabled, 'the chats');
+  await page.settle();
+  assert.deepEqual(page.asked(), ['/api/staff/whatsapp']);
+  assert.ok(page.document.activeElement === refresh);
+  assert.equal(number.value, '+353 86 444 4444');
+  // A chat that does not load leaves the keyboard on its row, which is drawn again.
+  page.refuse = '/api/staff/whatsapp/chats/';
+  page.chat('Riya').focus();
+  page.chat('Riya').click();
+  await page.until(() => /The server is busy/.test(page.document.getElementById('wa-feedback').textContent), 'the reason');
+  assert.ok(page.document.activeElement === page.chat('Riya'), 'on the row');
+  page.refuse = '';
+  // Another owner saved a number meanwhile: that one shows.
+  await call('/api/staff/whatsapp/settings', { method: 'PUT', data: { number: '+353 86 555 5555', bot: true, ai: false, handoffTo: [], updatedAt: (await call('/api/staff/whatsapp')).settings.updatedAt } });
+  refresh.click();
+  await page.until(() => /555 ?5555/.test(number.value), 'the number of the other owner');
+});
+
 // ---------- Emails to approve ----------
 const draftRow = (page, words) => page.document.querySelectorAll('#mail-drafts-list .crm-draft').find((item) => item.textContent.includes(words));
 await section('A refresh, or a decision about another email, keeps what is typed in an email that waits.', async () => {
@@ -529,7 +685,7 @@ await section('An email that cannot be sent says why without opening it, and can
   page.button('Discard', row).click();
   await page.until(() => /Draft discarded\./.test(page.document.getElementById('draft-feedback').textContent), 'the confirmation');
   await page.until(() => !draftRow(page, 'Your job search this week'), 'the row to go');
-  assert.equal(page.document.activeElement, page.document.getElementById('draft-feedback'));
+  assert.ok(page.document.activeElement === page.document.getElementById('draft-feedback'), 'the focus is on what happened');
   assert.deepEqual(page.choices().at(-1), 'Emails to approve 1');
   assert.match(page.document.getElementById('drafts-done').textContent, /Your job search this week/);
 });
@@ -546,6 +702,28 @@ await section('Sending an email sends the text on screen once, and says to whom.
   assert.equal(outbox.length, before + 1);
   assert.match(outbox.at(-1).text, /We sent your application today\./);
   await page.until(() => page.document.getElementById('mail-drafts-list').textContent.includes('No emails are waiting.'), 'the empty list');
+});
+
+await section('Whoever types in one email while another one is sent stays in that box.', async () => {
+  draft('draft-one', 'application-sent', 0, 'aoife', 'aoife@example.com', 'First email');
+  draft('draft-two', 'application-sent', 0, 'mei', 'mei@example.com', 'Second email');
+  const page = await deskPage();
+  page.go('#mail-drafts');
+  await page.until(() => draftRow(page, 'First email'), 'the emails');
+  const answer = hold(page, 'POST /api/staff/mail-drafts/draft-one');
+  draftRow(page, 'First email').querySelector('form').submit();
+  const other = draftRow(page, 'Second email');
+  other.querySelector('details').open = true;
+  const box = other.querySelector('textarea');
+  box.focus();
+  box.write('Hello Mei, my own words');
+  answer();
+  await page.until(() => /Sent to aoife@example\.com\./.test(page.document.getElementById('draft-feedback').textContent), 'the confirmation');
+  await page.settle();
+  assert.equal(draftRow(page, 'First email'), undefined);
+  assert.ok(page.document.activeElement === box && box.isConnected, 'still in the second email');
+  assert.equal(box.value, 'Hello Mei, my own words');
+  run("DELETE FROM mail_drafts WHERE id = 'draft-two'");
 });
 
 // ---------- Contacts ----------
@@ -1233,6 +1411,23 @@ await section('"Mark quote sent" is one request for each press, also for two qui
   assert.ok(one("SELECT quote_sent_at AS at FROM funnel_leads WHERE id = 'lead-lena'").at);
 });
 
+await section('A quote that is recorded late leaves the lead that was opened meanwhile alone.', async () => {
+  run("UPDATE funnel_leads SET quote_sent_at = NULL WHERE id = 'lead-lena'");
+  const page = await deskPage();
+  page.show('growth');
+  const open = (name) => page.document.querySelectorAll('#lead-board .crm-card').find((item) => item.textContent.includes(name)).click();
+  await page.until(() => page.document.querySelectorAll('#lead-board .crm-card').length, 'the board');
+  open('Lena Test');
+  const answer = hold(page, 'POST /api/staff/leads/lead-lena/quote');
+  page.button('Mark quote sent').click();
+  page.button('Close').click();
+  open('Aoife Lead');
+  answer();
+  await page.until(() => /Quote recorded for Lena Test\./.test(page.document.getElementById('lead-feedback').textContent), 'the confirmation');
+  assert.equal(page.document.querySelector('.d-sheet').hidden, false);
+  assert.equal(page.document.getElementById('d-sheet-title').textContent, 'Aoife Lead');
+});
+
 // ---------- The keyboard in a list that is read again ----------
 await section('Refresh keeps the keyboard focus, and older messages go on with the first one that is new.', async () => {
   const page = await deskPage();
@@ -1256,6 +1451,7 @@ await section('Refresh keeps the keyboard focus, and older messages go on with t
   await refreshed('growth', byId('refresh-leads'));
   await refreshed('growth', byId('refresh-channels'));
   await refreshed('hiring-contacts', () => page.button('Refresh', page.document.getElementById('hc-root')));
+  await refreshed('whatsapp', byId('wa-refresh'));
   // Older ones: the button goes when there are no more, so the first new message has the focus.
   for (const [path, items, list, name, row] of [
     ['/api/staff/contact', 'enquiries', 'staff-enquiries', 'enquiries', { id: '77777777-7777-4777-8777-777777777777', name: 'Earlier Test', email: 'earlier@example.com', message: 'From before', createdAt: ago(900), status: 'new' }],

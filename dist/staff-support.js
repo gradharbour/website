@@ -4,7 +4,7 @@
 // says beforehand what Send does and afterwards what happened. "All in one" (staff-inbox.js) shows the same rows.
 import { api, button, byId, refocus } from '/portal-shared.js';
 import { chip, el, openCustomer, say, waitingChip, when, whenStaffReady } from '/staff-crm-kit.js';
-import { customerNames, dashboardLink, forget, isOld, longText, onScreen, onTabOpen, panelCount, pause, shared } from '/staff-desk.js';
+import { customerNames, dashboardLink, forget, isOld, keepTyped, longText, onScreen, onTabOpen, panelCount, pause, redraw, shared } from '/staff-desk.js';
 
 const inbox = {
   list: byId('staff-support'), done: byId('staff-support-done'), folded: byId('support-done'), more: byId('more-support'),
@@ -28,35 +28,39 @@ function missing({ byEmail, cut, attachments }) {
   return files + ' came with it. ' + (attachments === 1 ? 'It is' : 'They are') + ' in the owner’s mailbox.';
 }
 
-// alone: the row is the open conversation of "All in one", so Reply is the one thing to do there.
+// alone: the row is the open conversation of "All in one", so Reply is the one thing to do there. feedback: the line above the list.
 let made = 0;
-export function supportRow(message, { alone = false } = {}) {
+export function supportRow(message, { alone = false, feedback = inbox.feedback } = {}) {
   const path = '/api/staff/support/' + encodeURIComponent(message.id);
   const id = 'support-reply-' + ++made;
   const row = el('li', { class: 'crm-support' });
   const chips = el('div', { class: 'crm-chips' });
   const answer = el('div', { class: 'crm-answer' });
   const sent = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
+  // What happened to a reply is said in this row, or above the list when something else has its place by then.
+  const tell = (line, text, error = false) => (row.isConnected ? say(line, text, error) : say(feedback, (message.name || message.email) + ': ' + text, error));
 
-  // ---------- The reply form: closed until Reply is pressed ----------
+  // ---------- The reply form: closed until Reply is pressed, open when a reply is waiting in it ----------
   const box = el('textarea', { name: 'reply', rows: '4', maxlength: '2000', required: true });
+  const typing = keepTyped(box, 'support:' + message.id);
   const problem = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
   const send = el('button', { type: 'submit', class: 'button primary', text: 'Send reply' });
   const suggest = message.suggestedReply ? button('Use suggested reply', () => {
     if (box.value.trim() && box.value !== message.suggestedReply && !window.confirm('Replace what you typed with the suggested reply?')) return;
     box.value = message.suggestedReply;
+    typing.keep();
     box.focus();
   }) : null;
-  const form = el('form', { class: 'portal-form crm-reply', id, hidden: true }, el('label', {}, 'Your reply', box), problem,
+  const form = el('form', { class: 'portal-form crm-reply', id, hidden: !box.value }, el('label', {}, 'Your reply', box), problem,
     el('p', { class: 'crm-meta', text: message.byEmail ? 'Goes in full by email to the address they wrote from, and shows in their dashboard.'
       : 'Shows in their dashboard. They also get a short email that there is an answer.' }),
     el('div', { class: 'portal-actions' }, send, suggest));
   const reply = button('Reply', () => open(form.hidden));
   reply.setAttribute('aria-controls', id);
-  function open(on) {
+  function open(on, focus = true) {
     form.hidden = !on;
     showReply();
-    (on ? box : reply).focus();
+    if (focus) (on ? box : reply).focus();
   }
   function showReply() {
     reply.textContent = message.reply ? 'Reply again' : 'Reply';
@@ -68,10 +72,11 @@ export function supportRow(message, { alone = false } = {}) {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (send.disabled) return;
-    send.disabled = true;
+    send.disabled = box.readOnly = true;
     form.setAttribute('aria-busy', 'true');
     say(problem, '');
     say(sent, '');
+    typing.sending();
     let refused = false;
     try {
       const result = await api(path, { method: 'PATCH', data: { reply: box.value } });
@@ -80,16 +85,19 @@ export function supportRow(message, { alone = false } = {}) {
       box.value = '';
       suggest?.remove();
       paint();
-      say(sent, result.emailNote);
+      tell(sent, result.emailNote);
       document.dispatchEvent(new CustomEvent('gh:inbox-changed', { detail: 'support' }));
     } catch (error) {
       // Nothing was saved: the text stays in the box, with the reason under it.
       refused = true;
-      say(problem, error.message, true);
+      typing.refused();
+      tell(problem, error.message, true);
     } finally {
-      send.disabled = false;
+      send.disabled = box.readOnly = false;
       form.removeAttribute('aria-busy');
-      if (refused) refocus(send, problem, true); else open(false);
+      // Whoever went on with something else meanwhile stays there.
+      const here = document.activeElement === document.body || form.contains(document.activeElement);
+      if (refused) refocus(send, problem, true); else open(false, here);
     }
   });
 
@@ -145,9 +153,9 @@ function paintInbox() {
   const all = [...inbox.rows.values()];
   const waiting = all.filter(({ message }) => !message.reply).sort((a, b) => a.message.createdAt.localeCompare(b.message.createdAt));
   const done = all.filter(({ message }) => message.reply).sort((a, b) => b.message.createdAt.localeCompare(a.message.createdAt));
-  inbox.list.replaceChildren(...(waiting.length ? waiting.map(({ row }) => row)
+  redraw(inbox.list, ...(waiting.length ? waiting.map(({ row }) => row)
     : [el('li', { class: 'empty', text: all.length ? 'Every message has an answer.' : 'No support messages yet.' })]));
-  inbox.done.replaceChildren(...done.map(({ row }) => row));
+  redraw(inbox.done, ...done.map(({ row }) => row));
   inbox.folded.hidden = !done.length;
   const count = inbox.folded.querySelector('.crm-col-count');
   if (count) count.textContent = String(done.length);

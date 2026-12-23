@@ -5,13 +5,13 @@
 // - Growth: the leads pipeline board (drag a card to change its stage, every open lead shows its next step), leads by
 //   channel, and a tracked-link builder for each social channel.
 // The server checks the role on every request; hiding a button here is presentation only.
-import { api, button, byId, link, dateLabel } from '/portal-shared.js';
+import { api, button, byId, link, dateLabel, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, bindTips, clickable } from '/dash-detail.js';
 import {
   whenStaffReady, whenViewOpens, el, chip, say, answerList, when, dayLabel, dublinDay, waitingChip, dateFilter, templates, fill, realName,
   gmailCompose, gmailThread, whatsappText, linkedinSearch, copy, openPerson, newTask, draggable, dropTarget,
 } from '/staff-crm-kit.js';
-import { customerLine, dayAndTime, foldFilters, forget, isOld, noContact, onScreen, onTabOpen, panelCount, pause, redraw, shared, shortList, shortWhen, stopLine, time } from '/staff-desk.js';
+import { customerLine, dayAndTime, foldFilters, forget, inSight, isOld, noContact, onScreen, onTabOpen, panelCount, pause, redraw, shared, shortList, shortWhen, stopLine, time } from '/staff-desk.js';
 import { showViewFor } from '/staff-views.js';
 
 const plural = (count, word) => count.toLocaleString('en-IE') + ' ' + word + (count === 1 ? '' : 's');
@@ -85,7 +85,7 @@ function draftFor(kit, type, person) {
 
 // A button that changes one message, then reloads the list it stands in and says there what it did. Only one change runs at a time.
 function messageAction(actions, place, label, request, { question = '', done = 'Message updated.' } = {}) {
-  return button(label, async () => {
+  const pressed = button(label, async () => {
     const m = messages;
     if (m.busy || m.loading || (question && !window.confirm(question))) return;
     m.busy = true;
@@ -100,9 +100,10 @@ function messageAction(actions, place, label, request, { question = '', done = '
     } finally {
       m.busy = false;
       for (const control of actions.querySelectorAll('button')) control.disabled = false;
-      place.feedback.focus();
+      refocus(pressed, place.feedback, true); // whoever went on with something else stays there
     }
   });
+  return pressed;
 }
 
 export function messageRow(entry, { place = ownList, kit = messages.kit } = {}) {
@@ -482,12 +483,13 @@ function leadSheet(lead) {
   if (!lead.quoteSentAt) {
     const quote = button('Mark quote sent', async () => {
       pause(quote); // the sheet closes when it is done
+      const close = () => { if (inSight(quote)) closeSheet(); }; // not another one that was opened meanwhile
       try {
         await api('/api/staff/leads/' + encodeURIComponent(lead.id) + '/quote', { method: 'POST', data: {} });
-        closeSheet();
+        close();
         await loadLeads();
         say(leads.feedback, 'Quote recorded for ' + lead.name + '. They appear in follow-ups after 3 days.');
-      } catch (error) { say(leads.feedback, error.message, true); closeSheet(); }
+      } catch (error) { say(leads.feedback, error.message, true); close(); }
     });
     actions.append(quote);
   }

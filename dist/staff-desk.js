@@ -3,7 +3,7 @@
 // dashboard, and what keeps a screen short: long texts, long lists and the filters on a phone open on request.
 import { api, button } from '/portal-shared.js';
 import { closeSheet, sheetIsOpen } from '/dash-detail.js';
-import { chip, customerDashboard, dublinDay, el, firstLoad, openCustomer, when, whenStaffReady } from '/staff-crm-kit.js';
+import { chip, customerDashboard, dublinDay, el, firstLoad, openCustomer, say, when, whenStaffReady } from '/staff-crm-kit.js';
 
 let session = null;
 whenStaffReady((staff) => { session = staff; });
@@ -80,6 +80,12 @@ export function pause(...buttons) {
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && document.activeElement === document.body && sheetIsOpen()) closeSheet();
 });
+
+// ---------- A sheet that is closed while its answer is on the way ----------
+// Or another one has its place by then, which stays as it is. What did not work is said beside its button (line) while that can be seen,
+// and above the list when not: before this a change that was refused was gone without a word (QA 23 Dec 2026).
+export const inSight = (part) => part.isConnected && (sheetIsOpen() || !part.closest('.d-sheet'));
+export const sayWhy = (line, above, error) => (inSight(line) ? say(line, error.message, true) : say(above, 'That did not work. ' + error.message, true));
 
 // ---------- Customers ----------
 // The 50 newest accounts, which the Customers tab reads at the start as well.
@@ -182,9 +188,9 @@ export const oneLine = (facts) => el('p', { class: 'crm-meta' }, facts.filter(Bo
 
 // ---------- One conversation in a list ----------
 // Two short lines, the same in "All in one" (staff-inbox.js) and in the WhatsApp tab (staff-whatsapp.js): who, what it is and when, then
-// the last words and what it waits for. name: the attribute a list finds its row by.
+// the last words and what it waits for. name: the attribute a list finds its row by (data-id is for redraw).
 export const chatRow = ({ name, key, current, onOpen, title, about, at, words, state }) => el('li', {},
-  el('button', { type: 'button', class: 'wa-chat', [name]: key, 'aria-current': current ? 'true' : null, onclick: onOpen },
+  el('button', { type: 'button', class: 'wa-chat', [name]: key, 'data-id': key, 'aria-current': current ? 'true' : null, onclick: onOpen },
     el('span', { class: 'wa-chat-top' }, el('strong', { text: title }), el('span', { class: 'crm-chat-about', text: about || '' }), time(at)),
     el('span', { class: 'crm-chat-words' }, el('span', { class: 'wa-chat-last', text: words || '' }), state)));
 
@@ -211,15 +217,47 @@ export function foldFilters(toolbar, on, { always = false } = {}) {
   return update;
 }
 
-// ---------- Drawn anew ----------
-// A board, a list or a calendar is drawn anew after each change. The card (data-id) that had the focus has it again afterwards, so
-// somebody on the keyboard goes on from there and not from the top of the page.
-export const cardOf = (box, id) => [...box.querySelectorAll('[data-id]')].find((card) => card.dataset.id === id);
-export function redraw(box, ...parts) {
-  const held = box.contains(document.activeElement) ? document.activeElement.dataset.id : '';
-  box.replaceChildren(...parts);
-  if (held) cardOf(box, held)?.focus({ preventScroll: true });
+// ---------- A reply that is being typed ----------
+// It stays with its conversation (key): when another one is opened in between, when it is drawn again after a button or after the answer of
+// a colleague, and in the other list that shows it ("All in one" and the list of its channel).
+const typed = new Map();
+const boxesOf = (part, key) => [...part.querySelectorAll('[data-typed]')].filter((box) => box.dataset.typed === key);
+export function keepTyped(box, key) {
+  box.dataset.typed = key;
+  box.value = typed.get(key) || '';
+  const share = (text) => {
+    typed.set(key, text);
+    for (const other of boxesOf(document, key)) if (other !== box) other.value = text;
+  };
+  const keep = () => share(box.value);
+  box.addEventListener('input', keep);
+  // keep: a button changed the text. sending: it is on its way, so it is not offered a second time. refused: it was not sent.
+  return { keep, sending: () => share(''), refused: () => { if (!typed.get(key)) keep(); } };
 }
+
+// ---------- Drawn anew ----------
+// A board, a list or a conversation is drawn anew after each change, which takes the keyboard focus away. What had it has it again
+// afterwards: the same element when it was only moved, the box with the same reply, or the new card in its place (data-id). So somebody
+// goes on from there and not from the top of the page, and what they type does not end up in the console's shortcuts (QA 23 Dec 2026).
+export const cardOf = (box, id) => [...box.querySelectorAll('[data-id]')].find((card) => card.dataset.id === id);
+export function keepFocus(box, draw) {
+  const at = box.contains(document.activeElement) ? document.activeElement : null;
+  const cursor = at?.dataset.typed && [at.selectionStart, at.selectionEnd];
+  draw();
+  if (!at || document.activeElement === at) return;
+  const now = box.contains(at) ? at : cursor ? boxesOf(box, at.dataset.typed)[0] : cardOf(box, at.dataset.id);
+  now?.focus({ preventScroll: true });
+  if (cursor && now !== at) now?.setSelectionRange?.(...cursor);
+}
+export const redraw = (box, ...parts) => keepFocus(box, () => {
+  // What stays is not taken off the page and put back: on a phone that closes the keyboard under somebody who is typing.
+  const staying = new Set(parts);
+  for (const child of [...box.children]) if (!staying.has(child)) child.remove();
+  parts.forEach((part, index) => {
+    if (box.children[index] === part) return;
+    if (index) box.children[index - 1].after(part); else box.prepend(part);
+  });
+});
 
 // ---------- Long columns ----------
 // A column of cards, or a timeline, shows its first entries and the rest on request. One entry over the limit shows in full, because a
