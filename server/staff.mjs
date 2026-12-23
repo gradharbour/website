@@ -327,8 +327,7 @@ async function recordApplication(request, db, user, link = null) {
         ${link ? 'AND ' + link.guard[0] : ''}
       ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, coverLetter, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
     auditStaff(db, user, 'Application recorded', id, timestamp, true),
-    ...(link ? link.after(timestamp, id) : [agentQueueFollows(db, matchId, 'applied', null, timestamp)]),
-    applydeskTaskDone(db, matchId, timestamp),
+    ...(link ? [...link.after(timestamp, id), applydeskTaskDone(db, matchId, timestamp)] : agentQueueFollows(db, matchId, 'applied', null, timestamp)),
   ]);
   if (inserted.results?.length) return json({ application: await getApplication(db, id) }, 201);
 

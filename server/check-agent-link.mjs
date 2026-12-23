@@ -795,6 +795,43 @@ console.log('Passed past applications: on or before the join day, checked dates 
   assert.equal(snap.roles.every((item) => item.byYou === true || item.byYou === undefined), true);
   sql.prepare("DELETE FROM applydesk_queue WHERE candidate_id = 'erin'").run(); // the queue checks below start from an empty queue
 }
+// QA 23 Dec 2026 (D8): however an agent moves a role out of Needs a person, the task that asked for help is done in the same
+// save. It stayed open on the Tasks board. A role that stays there keeps its open task.
+{
+  const roles = Object.fromEntries((await sync([20, 21, 22, 23].map((n) => erinMatch(hex(900 + n), n)))).map((made, i) => [20 + i, made.id]));
+  const at = new Date().toISOString();
+  // The role waits for a person, with the task that says so.
+  const needs = (n) => {
+    const task = crypto.randomUUID();
+    sql.prepare("INSERT INTO staff_tasks (id, title, status, created_by, created_at, updated_at) VALUES (?, 'Apply Desk: needs a person', 'todo', 'applydesk', ?, ?)").run(task, at, at);
+    sql.prepare(`INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, task_id, needs_person_at, state_at, updated_at) VALUES (?, 'erin', 'needs-person', 'code', ?, ?, ?, ?)
+      ON CONFLICT(match_id) DO UPDATE SET state = 'needs-person', reason = 'code', task_id = excluded.task_id`).run(roles[n], task, at, at, at);
+    return () => [sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(roles[n]).state, sql.prepare('SELECT status FROM staff_tasks WHERE id = ?').get(task).status];
+  };
+  const self = (key, n) => ({ key, kind: 'application', ...E, url: erinJob(n), appliedBy: 'customer', submittedOn: dublinDay(-1) });
+  const send = async (label, n, record, answer, after) => {
+    const now = needs(n);
+    const [result] = await sync([record]);
+    assert.equal(result.status ?? result.state, answer, label + ': ' + JSON.stringify(result));
+    assert.deepEqual(now(), after, label);
+  };
+  await send('the customer applied alone', 20, self(hex(930), 20), 'created', ['applied', 'done']);
+  await send('the same again', 20, self(hex(931), 20), 'duplicate', ['applied', 'done']);
+  await send('a past application', 21, past(hex(932), 21), 'created', ['applied', 'done']);
+  await send('the same past application again', 21, past(hex(933), 21), 'duplicate', ['applied', 'done']);
+  await send('an application already on record', 21, { key: hex(934), kind: 'application', ...E, url: erinJob(21), cvSha256: 'd'.repeat(64) }, 'duplicate', ['applied', 'done']);
+  await send('the job closed', 22, { key: hex(935), kind: 'close', ...E, url: erinJob(22), reason: 'Advert expired' }, 'updated', ['closed', 'done']);
+  await send('a job with an application is not closed', 20, { key: hex(936), kind: 'close', ...E, url: erinJob(20), reason: 'Advert expired' }, 409, ['needs-person', 'todo']);
+  // An application the agent sends after the team approved the role and its CV.
+  const bytes = Buffer.concat([pdf, Buffer.from('\n'.repeat(5))]);
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  await agent('/api/agent/cv', { method: 'PUT', body: bytes, headers: { 'content-type': 'application/pdf', 'x-record-key': hex(937), 'x-candidate-id': 'erin',
+    'x-candidate-email': 'erin@example.com', 'x-job-url': erinJob(23), 'x-content-sha256': sha, 'x-ats-score': '90', 'x-filename': 'erin-cv-23.pdf' } }, 201);
+  decideRole(roles[23], 'approved');
+  await send('an approved application', 23, { key: hex(938), kind: 'application', ...E, url: erinJob(23), cvSha256: sha }, 'created', ['applied', 'done']);
+  sql.prepare("DELETE FROM applydesk_queue WHERE candidate_id = 'erin'").run();
+  sql.prepare("DELETE FROM staff_tasks WHERE title = 'Apply Desk: needs a person'").run();
+}
 console.log('Passed applied by the customer (QA G14): no approval or CV needed, checked date and CV, marked, queue row Applied, duplicates, declined and closed refused, shown to the person and the team.');
 
 // One email, one person: a second sign-in method with the same verified email opens the same record.
