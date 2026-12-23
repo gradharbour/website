@@ -61,6 +61,7 @@ jobs:
           node server/check-service-access.mjs
           node server/check-cv-pdf.mjs
           node server/check-customer-isolation.mjs
+          node server/check-customer-page.mjs
           node server/check-customer-file.mjs
           node server/check-customer-view.mjs
           node server/check-customer-window.mjs
