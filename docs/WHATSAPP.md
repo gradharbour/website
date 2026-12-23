@@ -16,8 +16,12 @@ Migration `0031_whatsapp` adds `wa_chats` and `wa_messages`. Full design: `docs/
    reply. The teammates on the handoff list (or the form-alert people) get an email through the company Gmail bridge,
    and automations see the event **WhatsApp chat needs a person** (make a task, email the team, call a webhook).
 4. In Operations > WhatsApp anyone with Messages access can take a chat, give it to a teammate, reply, hand it back
-   to the assistant or close it. While a teammate has a chat, the assistant stays quiet. WhatsApp allows a free reply
-   only within 24 hours of the customer's last message.
+   to the assistant or close it. While a teammate has a chat, the assistant stays quiet. When the customer wrote last
+   (a reply WhatsApp refused does not count), the chat shows "Needs a reply" here and in the Unified inbox. Through the
+   company Gmail bridge the teammate gets one email when someone else gives them a chat, and one when the customer
+   writes again after a team reply; if they have left the team it goes to the handoff list. WhatsApp allows a free reply
+   only within 24 hours of the customer's last message. A reaction, a sticker or a number change is kept, but it gets
+   no answer, does not open a closed chat and does not need a reply.
 5. STOP stops every message to that person; START turns them back on.
 6. AI answers (Claude Haiku) are off by default. When an owner turns them on and `ANTHROPIC_API_KEY` is set, they are
    used only when no words match. The AI must name a library entry, and a reply with a price, a promise or a
