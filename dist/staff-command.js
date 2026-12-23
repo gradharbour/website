@@ -652,7 +652,8 @@ function firstCard() {
   const rest = [PROGRESS, FUNNEL, ENGINE].filter((path) => !known(path));
   const missing = rest.filter((path) => answers.get(path)?.error);
   const loading = rest.length > missing.length;
-  return card('actions-title', 'What to do first', items.length ? el('span', { class: 'd-sub', text: loading ? 'Loading…' : items.length + ' open' }) : null,
+  const count = loading ? 'Loading…' : missing.length ? '' : items.length + ' open';
+  return card('actions-title', 'What to do first', items.length && count ? el('span', { class: 'd-sub', text: count }) : null,
     items.length ? lines(items, { name: 'first', limit: 6, lead: 'chip' }) : loading ? quiet('Loading…') : missing.length ? null : quiet('Nothing is waiting.'),
     missing.length ? failure('Part of this list did not load.', missing[0]) : null);
 }
@@ -926,7 +927,7 @@ function pipelineCard() {
         el('button', { class: 'd-linkish', type: 'button', 'data-part': 'snooze', text: 'Snooze', 'data-tip': withKey('Ask again tomorrow', 'z'), onclick: once(() => snooze([row])) })));
       noteCell.classList.toggle('is-empty', !row.notes && note?.id !== row.id);
       if (note?.id === row.id) {
-        if (!noteCell.contains(note.input)) noteCell.replaceChildren(note.input, el('span', { class: 'd-sub', id: 'cc-note-hint', text: (note.unsaved ? 'This was not saved. ' : '') + 'The customer sees this. Enter saves' + (onTouch() ? '.' : ', Esc cancels.') }));
+        if (!noteCell.contains(note.input)) noteCell.replaceChildren(note.input, el('span', { class: 'd-sub', id: 'cc-note-hint', text: (note.unsaved ? 'Not saved yet. Enter saves it for the customer' : 'The customer sees this. Enter saves') + (onTouch() ? '.' : ', Esc cancels.') }));
       } else noteCell.replaceChildren(el('button', { class: 'd-inline' + (row.notes ? '' : ' is-empty'), type: 'button', 'data-notes': row.id, 'data-part': 'note', 'data-tip': withKey('Note to the customer: they see it under this job', 'n'), text: row.notes || 'Add note', onclick: () => editNote(row) }));
     });
     refreshers.get(row.id)();
@@ -1012,7 +1013,7 @@ function pipelineCard() {
     count.textContent = total === null ? (error ? '' : 'Loading…') : countText(rows.length, listed.length, total);
     for (const button of layouts.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.layout === layout));
     notice.hidden = !error;
-    if (error) notice.replaceChildren(el('div', { class: 'd-error', role: 'alert' }, el('span', { text: total === null ? error.message : 'This list could not be refreshed. It may be out of date.' }),
+    if (error) notice.replaceChildren(el('div', { class: 'd-error', role: 'alert' }, el('span', { text: total !== null ? 'This list could not be refreshed. It may be out of date.' : error.message + (rows.length ? ' Below is only a part of this customer’s applications.' : '') }),
       el('button', { class: 'button secondary compact', type: 'button', text: 'Try again', onclick: async ({ currentTarget: button }) => {
         button.textContent = 'Trying…';
         await show('pipeline', { again: true });

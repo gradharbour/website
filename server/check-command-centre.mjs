@@ -768,6 +768,10 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     assert.ok(calm.button('Trying…', calm.document.getElementById('cc-actions')));
     calls.go();
     await calm.until(() => /Nothing is waiting/.test(text(calm, 'cc-actions')), 'an empty list');
+
+    const some = await command('today', { fetch: instead({ funnel: () => broken() }) });
+    await some.until(() => /Part of this list did not load/.test(text(some, 'cc-actions')), 'the fault of one part');
+    assert.ok(waiting(some, /follow-ups? (is|are) due/).length && !/\d open/.test(text(some, 'cc-actions')), 'a count of a list that is not whole: ' + text(some, 'cc-actions'));
   });
 
   await part('one customer\'s list that does not load', async () => {
@@ -778,6 +782,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     own.go();
     const notice = page.document.querySelector('.s-notice');
     await page.until(() => /A synthetic fault/.test(notice.textContent), 'the fault');
+    assert.ok(page.rows().length && /only a part of this customer/.test(notice.textContent), 'the rows below are not all: ' + notice.textContent);
     page.document.getElementById('cc-more').click();
     page.button('Export this list as CSV', page.document.getElementById('cc-menu')).click();
     await page.settle();
@@ -862,6 +867,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     assert.equal(cell().textContent, saved);
     cell().click();
     assert.equal(page.document.activeElement.value, 'A long note somebody typed');
+    assert.ok(/^Not saved yet/.test(text(page, 'cc-note-hint')) && !/customer sees/.test(text(page, 'cc-note-hint')), 'the customer does not see it: ' + text(page, 'cc-note-hint'));
     press(page.document.activeElement, 'Escape');
     cell().click();
     assert.equal(page.document.activeElement.value, saved, 'Escape forgets it');

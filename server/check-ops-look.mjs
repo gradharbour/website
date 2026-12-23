@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 //    Week / Month / So far control (grey capsule track, the same selected thumb).
 // 2. The staff stat tiles keep each label, number and split figure on one line (1280px, 1440px, 1700px and phone width).
 // 3. The "Sent each day" chart says so when nothing was sent in the range, instead of showing empty bars.
+// 4. A line of Today opens when it is pressed anywhere, not only on its words, on a wide window and on a phone (QA 23 Dec 2026).
 // Synthetic people only (example.com).
 const chromePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome',
   '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
@@ -108,12 +109,12 @@ try {
     socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
   // Opens a page and waits until wanted() (a page expression) is true; returns run(expression) for that tab.
-  async function open(who, path, { theme, width }, wanted) {
+  async function open(who, path, { theme, width, motion = 'reduce' }, wanted) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Page.enable', {}, sessionId);
     await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 500 }, sessionId);
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: theme }] }, sessionId);
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }, { name: 'prefers-color-scheme', value: theme }] }, sessionId);
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('hirebridge-theme', '${theme}'); } catch {}` }, sessionId);
     await send('Page.navigate', { url: base(who) + path }, sessionId);
     const run = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId)).result.value;
@@ -121,7 +122,8 @@ try {
     for (let i = 0; i < 150 && !ready; i++) { await new Promise((resolve) => setTimeout(resolve, 100)); ready = await run(wanted).catch(() => false); }
     assert.ok(ready, `${who} ${path}: the page did not finish loading (${wanted})`);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    return { run, close: () => send('Target.closeTarget', { targetId }) };
+    const press = async (x, y) => { for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, sessionId); };
+    return { run, press, close: () => send('Target.closeTarget', { targetId }) };
   }
   const segment = (track) => `(() => {
     const track = document.querySelector(${JSON.stringify(track)});
@@ -178,8 +180,27 @@ try {
       views++;
     }
   }
+  // 4. A role that the team has to decide is one line of Today. It is pressed on its mark, just after its words and at its end.
+  // With motion, because only then a pressed button moves.
+  sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at)
+    VALUES ('m-d', 'dan', 'Synthetic Co', 'Analyst', 'Dublin', 'https://example.com/job', '', 'pending', ?)`).run(old);
+  sql.prepare(`INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES ('m-d', 'dan', 'ready-to-decide', ?, ?)`).run(old, old);
+  const places = `(() => {
+    const words = [...document.querySelectorAll('#cc-actions .d-action-link')].find((node) => /to decide/.test(node.textContent));
+    const [line, text] = [words.closest('li').getBoundingClientRect(), words.getBoundingClientRect()];
+    return [['its mark', line.left + 11, (line.top + line.bottom) / 2], ['after its words', text.right + 8, (text.top + text.bottom) / 2], ['its end', line.right - 6, (line.top + line.bottom) / 2]];
+  })()`;
+  for (const width of [1280, 390]) for (const at of [0, 1, 2]) {
+    const today = await open('owner', '/staff', { theme: 'light', width, motion: 'no-preference' }, `[...document.querySelectorAll('#cc-actions .d-action-link')].some((node) => /to decide/.test(node.textContent))`);
+    const [place, x, y] = (await today.run(places))[at];
+    await today.press(x, y);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(await today.run('location.hash'), '#apply-queue', `${width}px: a press on ${place} opens the line`);
+    await today.close();
+    views++;
+  }
   socket.close();
-  console.log(`ops look: one segmented control, stat tiles on one line, empty chart message; ${views} views in Chrome`);
+  console.log(`ops look: one segmented control, stat tiles on one line, empty chart message, a line that opens wherever it is pressed; ${views} views in Chrome`);
 } finally {
   chrome.kill();
   for (const server of Object.values(servers)) server.close();

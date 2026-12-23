@@ -146,6 +146,10 @@ body.staff-page .s-line .d-sub { font-size: 13px; line-height: 1.35; overflow-wr
 body.staff-page:has(#staff-signin) .s-lines .s-line .d-action-link { min-height: 0; }
 body.staff-page .s-line .d-action-link { font: 600 15px/1.35 var(--font); text-decoration: none; }
 body.staff-page .s-line .d-action-link::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
+/* A button gets a little smaller while it is pressed (glass.css). This one would then cover no more than its words, and a
+   press beside them did nothing (QA 23 Dec 2026). So the button stays as it is, and the line shows the press. */
+html body.customer-page.dash.staff-page .s-line .d-action-link:active { transform: none; }
+body.staff-page .s-lines > li:has(.d-action-link:active) { background: var(--hover-surface); }
 body.staff-page .s-line .d-action-link:focus-visible { outline: none; }
 body.staff-page .s-line .d-action-link:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) { body.staff-page .s-lines > li:hover { background: var(--hover-surface); } }
@@ -156,6 +160,7 @@ body.staff-page .s-line-side .s-name { overflow: hidden; max-width: 140px; text-
 body.staff-page .s-line-side .button { min-height: 34px; }
 body.staff-page .s-line-side .s-dots { display: none; }
 body.staff-page .d-fold-more { margin-top: 10px; }
+body.staff-page :is(.s-lines, .d-fold-more) + .d-error { margin-top: 10px; }
 body.staff-page .s-quiet { margin: 0; }
 /* A narrow list: the chip keeps only its mark, because the line says the same in words, and the links are in the small menu. */
 @container s-lines (max-width: 470px) {
@@ -208,6 +213,7 @@ body.staff-page .s-filter {
 }
 body.staff-page .s-filter::after { content: '\00d7'; font-size: 17px; font-weight: 500; }
 body.staff-page .s-notice { margin-bottom: 10px; }
+body.staff-page .s-notice .d-error > span { margin-right: auto; }
 /* The selected applications: a bar that floats at the foot of the window until the end of the list, with its messages over it. */
 body.staff-page .s-pipeline .d-bulk {
   position: sticky; z-index: 2; bottom: 12px; order: 1; align-self: center; justify-content: center; gap: 6px 14px; max-width: 100%; margin-top: 10px; padding: 8px 16px 8px 18px;
@@ -327,6 +333,7 @@ body.staff-page .s-pipeline .s-job .d-chip { font-size: 12px; }
 body.staff-page .s-menu {
   position: fixed; z-index: 75; display: grid; gap: 1px; width: max-content; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain;
   border: 1px solid var(--g-edge); border-radius: 14px; background: var(--g-solid); color: var(--ink); box-shadow: 0 2px 6px rgb(0 0 0 / .08), 0 18px 40px -12px rgb(0 0 0 / .3);
+  overflow-wrap: anywhere; /* a long email address or company name goes on, it is not cut */
 }
 body.staff-page .s-menu:focus { outline: none; }
 body.staff-page .s-menu-item {
