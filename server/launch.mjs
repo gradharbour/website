@@ -43,6 +43,8 @@ async function companySave(request, env, user) {
   const data = await readJson(request, 2000);
   const company = {};
   for (const [key, label, max] of COMPANY_FIELDS) {
+    // Left out is not the same as cleared: an empty text clears a detail, a missing one is refused (QA 23 Dec 2026, G9).
+    if (!Object.hasOwn(data, key)) fail(422, label + ' is missing.');
     const value = field(data[key], label, max);
     if (/[\r\n]/.test(value)) fail(422, label + ' must be on one line.');
     company[key] = value;

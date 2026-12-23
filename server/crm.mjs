@@ -802,10 +802,22 @@ async function crmBridgeClaim(env, data) {
   jobs.push(...await crmBridgeWeekly(env, lease, leaseUntil, at, Math.max(0, cap - mailed), site));
   const sheet = await crmSetting(db, 'sheet');
   // Open website messages from the last 14 days: the bridge looks for the team's replies to these people in Gmail.
-  const watch = await all(stmt(db, `SELECT reply_email AS email, MIN(created_at) AS since FROM public_enquiries
+  const open = await all(stmt(db, `SELECT reply_email AS email, MIN(created_at) AS since FROM public_enquiries
     WHERE workflow_status = 'new' AND spam_status <> 'spam' AND reply_email IS NOT NULL AND created_at >= ?
-    GROUP BY reply_email ORDER BY since DESC LIMIT 25`, new Date(Date.now() - 14 * 86400000).toISOString()));
-  return json({ lease, jobs, sheet: sheet.enabled === true, watch });
+    GROUP BY reply_email ORDER BY since DESC, reply_email LIMIT 500`, new Date(Date.now() - 14 * 86400000).toISOString()));
+  return json({ lease, jobs, sheet: sheet.enabled === true, watch: crmWatchList(open) });
+}
+
+// The script looks up at most 25 people, once every 15 minutes. The newest 15 are always on the list and the older ones take
+// turns in the other 10 places, a new group every 15 minutes, so the person who waited longest is not left out (QA 23 Dec 2026,
+// E9). Each round starts three groups later: a script that always comes 5 minutes late would otherwise skip the same group every time.
+function crmWatchList(open) {
+  const rest = open.slice(15);
+  if (rest.length <= 10) return open;
+  const groups = Math.ceil(rest.length / 10);
+  const turn = Math.floor(Date.now() / 900000);
+  const from = (turn + 3 * Math.floor(turn / groups)) % groups * 10;
+  return [...open.slice(0, 15), ...rest.slice(from, from + 10)];
 }
 
 async function crmBridgeDone(env, data) {
@@ -966,7 +978,8 @@ async function crmRenderReceipt(env, job, site) {
 }
 
 async function crmRenderSupportAlert(env, job, site) {
-  const row = await stmt(env.DB, `SELECT s.id, s.message, s.created_at AS createdAt, s.reply, c.email FROM support_messages s
+  const row = await stmt(env.DB, `SELECT s.id, s.message, s.created_at AS createdAt, s.reply, c.email,
+    EXISTS (SELECT 1 FROM inbound_mail i WHERE i.candidate_id = s.candidate_id AND i.support_message_id = s.id) AS byEmail FROM support_messages s
     JOIN candidates c ON c.id = s.candidate_id WHERE s.id = ?`, job.refId).first();
   if (!row) return { skip: 'the message was removed' };
   if (row.reply) return { skip: 'already answered' };
@@ -975,9 +988,9 @@ async function crmRenderSupportAlert(env, job, site) {
   const to = await crmAlertRecipients(env, alerts);
   if (!to.length) return { skip: 'no one to alert' };
   const refund = SUPPORT_REFUND_PATTERN.test(row.message);
-  const lines = ['A customer asked for help in their dashboard.', '', 'Received: ' + introCallLabel(row.createdAt), 'Customer: ' + row.email,
+  const lines = [row.byEmail ? 'A customer sent an email to support@.' : 'A customer asked for help in their dashboard.', '', 'Received: ' + introCallLabel(row.createdAt), 'Customer: ' + row.email,
     ...(refund ? ['Looks like: a refund request or billing complaint. A founder decides; do not promise an outcome in the first reply.'] : []),
-    '', 'Message:', row.message, '', 'Answer in Operations: ' + site.origin + '/staff#customers', 'Reference: ' + row.id, '',
+    '', 'Message:', row.message, '', 'Answer in Operations: ' + site.origin + '/staff#inbox', 'Reference: ' + row.id, '',
     'You get this email because new form alerts are on in Operations > Settings.'];
   const subject = (refund ? '[Refund] ' : '') + 'Customer help message: ' + row.email;
   return { payload: { to, replyTo: site.email, subject: subject.slice(0, 180), text: lines.join('\n') } };
