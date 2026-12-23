@@ -1,21 +1,23 @@
-// Operations > WhatsApp (server/whatsapp.mjs, docs/WHATSAPP.md). Three parts:
-// 1. Inbox: chats with the company number, the ones waiting for a person first. Open one to take it, give it to a
-//    teammate, reply, hand it back to the automatic assistant or close it.
-// 2. Number and assistant: the company WhatsApp number (the website follows it), the assistant and AI switches and who
-//    gets handoff alerts. Owners change these; everyone else sees them.
-// 3. Replies: the knowledge library entries the assistant uses, with the words that bring each one up. They are edited
-//    in Workflow > Knowledge library, so one change updates every place.
+// Operations > WhatsApp (server/whatsapp.mjs, docs/WHATSAPP.md). Two parts:
+// 1. The chats with the company number, the ones waiting for a person first. Open one to answer it, take it, give it to a teammate,
+//    hand it back to the automatic assistant or close it. "All in one" (staff-inbox.js) shows the same chats with the same buttons.
+// 2. Number and assistant: the company WhatsApp number (the website follows it), the assistant and AI switches and who gets handoff
+//    alerts (owners change these, everyone else sees them), what the assistant answers, and the reply templates. The answers are
+//    entries of the knowledge library and are edited in Workflow > Knowledge library, so one change updates every place.
 // Built with DOM calls only (no HTML strings), so message text always shows as text. The server checks every request.
 import { api, byId, refocus } from '/portal-shared.js';
 import { whenStaffReady, el, chip, fill, say, when } from '/staff-crm-kit.js';
-import { isOld, onTabOpen, shared } from '/staff-desk.js';
+import { chatRow, customerLine, forget, isOld, longText, onScreen, onTabOpen, shared } from '/staff-desk.js';
 
-const STATES = { waiting: ['Needs a person', 'bad'], human: ['With the team', 'warn'], bot: ['Assistant', 'good'], closed: ['Closed', 'muted'] };
+const STATES = { waiting: ['Needs a person', 'warn'], human: ['With the team', 'info'], bot: ['Assistant', 'good'], closed: ['Closed', 'muted'] };
 const SENT = { 'not-sent': ['Not sent', 'warn'], failed: ['Failed', 'bad'], sent: ['Sent', 'muted'], delivered: ['Delivered', 'muted'], read: ['Read', 'good'], received: null };
 const wa = { data: null, filter: 'open', askedAt: 0, open: null, request: 0 };
 
 const stateChip = (state) => chip(...(STATES[state] || [state, 'muted']));
 const who = (author) => author === 'customer' ? 'Customer' : author === 'bot' ? 'Assistant' : author === 'system' ? 'Automatic' : author;
+// Who has the chat, or why it waits, or else its number: one short text for a row in a list.
+export const aboutChat = (chat, me) => (chat.assignedTo ? 'With ' + (chat.assignedTo === me ? 'you' : chat.assignedTo)
+  : (chat.state === 'waiting' && chat.handoffReason) || (chat.phone === chat.display ? '' : chat.phone));
 
 // The chats are read again after half a minute: people wait for an answer there.
 const CHATS_SECONDS = 30;
@@ -49,15 +51,23 @@ function paintInbox() {
     ? chat.assignedTo === me && chat.state === 'human' : chat.state === 'waiting' || chat.state === 'human'))
     && [chat.display, chat.phone, chat.lastBody].some((value) => String(value || '').toLowerCase().includes(query)));
   for (const button of byId('wa-filter').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.filter === wa.filter));
-  const list = byId('wa-chats');
-  list.replaceChildren(...shown.map((chat) => el('li', {},
-    el('button', { type: 'button', class: 'wa-chat', 'data-chat': chat.id, 'aria-current': chat.id === wa.open ? 'true' : null, onclick: () => openChat(chat.id) },
-      el('span', { class: 'wa-chat-top' }, el('strong', { text: chat.display }), chat.state === 'human' && chat.needsReply ? chip('Needs a reply', 'bad') : null, stateChip(chat.state)),
-      el('span', { class: 'wa-chat-last', text: chat.lastBody || '' }),
-      el('span', { class: 'wa-chat-meta', text: [chat.handoffReason && chat.state === 'waiting' ? chat.handoffReason : '',
-        chat.assignedTo ? 'With ' + chat.assignedTo : '', when(chat.updatedAt)].filter(Boolean).join(' · ') })))));
+  byId('wa-chats').replaceChildren(...shown.map((chat) => chatRow({ name: 'data-chat', key: chat.id, current: chat.id === wa.open, onOpen: () => openChat(chat.id),
+    title: chat.display, about: aboutChat(chat, me), at: chat.updatedAt, words: chat.lastBody,
+    state: chat.state === 'human' && chat.needsReply ? chip('Needs a reply', 'warn') : stateChip(chat.state) })));
   byId('wa-empty').hidden = shown.length > 0;
   byId('wa-empty').textContent = query ? 'No conversations match your search.' : chats.length ? 'Nothing here. Choose All to see every chat.' : 'No WhatsApp chats yet. They show here once WhatsApp is connected.';
+}
+
+function closeChat() {
+  const id = wa.open;
+  const pane = byId('wa-conversation');
+  wa.open = null;
+  wa.request++;
+  pane.removeAttribute('aria-busy');
+  byId('wa-workspace').classList.remove('has-conversation');
+  pane.replaceChildren(el('p', { class: 'crm-counts', text: 'Choose a conversation to read and answer it.' }));
+  paintInbox();
+  ([...byId('wa-chats').querySelectorAll('[data-chat]')].find((item) => item.dataset.chat === id) || byId('wa-search')).focus();
 }
 
 async function openChat(id) {
@@ -65,7 +75,6 @@ async function openChat(id) {
   const previous = wa.open;
   wa.open = id;
   const pane = byId('wa-conversation');
-  const workspace = byId('wa-workspace');
   paintInbox();
   pane.setAttribute('aria-busy', 'true');
   let data;
@@ -82,38 +91,52 @@ async function openChat(id) {
     if (wa.request === version) pane.removeAttribute('aria-busy');
   }
   if (wa.request !== version) return;
-  const backToList = el('button', { type: 'button', class: 'button secondary compact', text: 'Back to conversations', onclick: () => {
-    wa.open = null;
-    wa.request++;
-    pane.removeAttribute('aria-busy');
-    workspace.classList.remove('has-conversation');
-    pane.replaceChildren(el('p', { class: 'crm-counts', text: 'Choose a conversation to see its messages.' }));
-    paintInbox();
-    const previousChat = [...byId('wa-chats').querySelectorAll('[data-chat]')].find((item) => item.dataset.chat === id);
-    (previousChat || byId('wa-search')).focus();
-  } });
-  workspace.classList.add('has-conversation');
+  byId('wa-workspace').classList.add('has-conversation');
   const body = el('div');
-  pane.replaceChildren(backToList, body);
+  pane.replaceChildren(el('button', { type: 'button', class: 'button secondary compact crm-back', text: 'Back to conversations', onclick: closeChat }), body);
   whatsappConversation(body, id, data, wa.data, async () => {
     await load();
     if (wa.open === id) await openChat(id);
   });
+  // On a phone the chat takes the place of the list, which can be far down the page.
+  if (pane.getBoundingClientRect().top < 0) byId('wa-inbox').scrollIntoView({ block: 'start' });
 }
+
+// A reply that is being typed stays with its chat, also when the chat is drawn again after "Take this chat" or opened in the other list.
+const typed = new Map();
+// What the last button did, said once in the chat that is drawn again after it.
+let said = null;
 
 export function whatsappConversation(pane, id, conversation, settings, reload) {
   const { chat, messages } = conversation;
-  const feedback = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
-  const act = async (payload, button) => {
-    button.disabled = true;
+  const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
+  let busy = false;
+  // done: what to say when it worked. Only one button of a chat works at a time.
+  const act = async (payload, done) => {
+    if (busy) return;
+    busy = true;
+    const controls = [...pane.querySelectorAll('button')];
+    for (const control of controls) control.disabled = true;
     try {
-      await api('/api/staff/whatsapp/chats/' + encodeURIComponent(id), { method: 'POST', data: { ...payload, version: chat.version } });
+      const { sent } = await api('/api/staff/whatsapp/chats/' + encodeURIComponent(id), { method: 'POST', data: { ...payload, version: chat.version } });
+      if (payload.action === 'reply') typed.delete(id);
+      said = sent && sent.status !== 'sent' ? { id, text: 'The reply is kept here but was not sent. ' + (sent.error || 'WhatsApp refused it') + '.', error: true } : { id, text: done };
+      forget('/api/staff/whatsapp');
       document.dispatchEvent(new CustomEvent('gh:inbox-changed', { detail: 'whatsapp' }));
       await reload();
     } catch (error) {
-      button.disabled = false;
-      say(feedback, error.message, true);
-      if (/changed this chat/.test(error.message)) await reload();
+      if (error.status === 409) {
+        // Someone else was faster: show the chat as it is now, with the reason.
+        said = { id, text: error.message, error: true };
+        forget('/api/staff/whatsapp');
+        await reload();
+      } else {
+        say(feedback, error.message, true);
+        feedback.focus();
+      }
+    } finally {
+      busy = false;
+      for (const control of controls) control.disabled = false;
     }
   };
   const thread = el('ol', { class: 'wa-thread', 'aria-label': 'Messages' }, ...messages.map((message) => {
@@ -123,48 +146,53 @@ export function whatsappConversation(pane, id, conversation, settings, reload) {
       el('span', { class: 'wa-msg-text', text: message.body }),
       status ? el('span', { class: 'wa-msg-status' }, chip(status[0], status[1], message.error || ''), message.error ? el('span', { text: ' ' + message.error }) : null) : null);
   }));
-  const actions = el('div', { class: 'crm-row wa-actions' });
-  if (chat.state !== 'human' || chat.assignedTo !== settings.me) {
-    const take = el('button', { type: 'button', class: 'button', text: 'Take this chat' });
-    take.addEventListener('click', () => act({ action: 'take' }, take));
-    actions.append(take);
-  }
-  const giveTo = el('select', { 'aria-label': 'Teammate' }, ...settings.team.map((person) => el('option', { value: person.email, text: person.email })));
-  if (chat.assignedTo && settings.team.some((person) => person.email === chat.assignedTo)) giveTo.value = chat.assignedTo;
-  const give = el('button', { type: 'button', class: 'button secondary', text: 'Give to teammate' });
-  give.addEventListener('click', () => act({ action: 'assign', to: giveTo.value }, give));
-  actions.append(el('label', { class: 'wa-give' }, el('span', { class: 'c-sr', text: 'Teammate' }), giveTo), give);
-  if (chat.state !== 'bot') {
-    const back = el('button', { type: 'button', class: 'button secondary', text: 'Hand back to assistant' });
-    back.addEventListener('click', () => act({ action: 'release' }, back));
-    actions.append(back);
-  }
-  if (chat.state !== 'closed') {
-    const close = el('button', { type: 'button', class: 'button secondary', text: 'Close chat' });
-    close.addEventListener('click', () => act({ action: 'close' }, close));
-    actions.append(close);
-  }
+
+  // ---------- The reply ----------
   const text = el('textarea', { name: 'reply', rows: 3, maxlength: 4096, required: true });
-  const send = el('button', { type: 'submit', class: 'button', text: 'Send reply' });
-  const templates = settings.templates.length ? el('select', { 'aria-label': 'Reply template', onchange: (event) => {
+  text.value = typed.get(id) || '';
+  text.addEventListener('input', () => typed.set(id, text.value));
+  let filled = '';
+  const templates = settings.templates.length ? el('select', { onchange: (event) => {
     const item = settings.templates.find((template) => template.id === event.target.value);
+    if (!item) return;
+    if (text.value.trim() && text.value !== filled && !window.confirm('Replace what you typed with this template?')) { event.target.value = ''; return; }
     // Filled like an email reply. A chat has no email address, so {email} is left out.
-    if (item) text.value = fill(item.body, { name: chat.name });
-  } }, el('option', { value: '', text: 'Use a template' }), ...settings.templates.map((item) => el('option', { value: item.id, text: item.name }))) : null;
-  const form = el('form', { class: 'wa-reply' },
-    el('label', {}, 'Reply', text), el('div', { class: 'crm-row' }, templates, send));
-  form.addEventListener('submit', (event) => { event.preventDefault(); act({ action: 'reply', text: text.value }, send); });
+    text.value = fill(item.body, { name: chat.name });
+    filled = text.value;
+    typed.set(id, text.value);
+  } }, el('option', { value: '', text: 'None' }), ...settings.templates.map((item) => el('option', { value: item.id, text: item.name }))) : null;
+  const send = el('button', { type: 'submit', class: 'button primary', text: 'Send reply' });
+  const form = el('form', { class: 'wa-reply' }, el('label', {}, 'Reply', text),
+    el('div', { class: 'crm-inline' }, templates ? el('label', {}, 'Template', templates) : null, send));
+  form.addEventListener('submit', (event) => { event.preventDefault(); act({ action: 'reply', text: text.value }, 'Reply sent.'); });
+
+  // ---------- Who has the chat ----------
+  const step = (label, payload, done) => el('button', { type: 'button', class: 'button secondary', text: label, onclick: () => act(payload, done) });
+  const others = settings.team.filter((person) => person.email !== chat.assignedTo);
+  const giveTo = el('select', {}, ...others.map((person) => el('option', { value: person.email, text: person.email === settings.me ? person.email + ' (you)' : person.email })));
+  const give = el('button', { type: 'button', class: 'button secondary', text: 'Give to teammate', onclick: () => act({ action: 'assign', to: giveTo.value }, 'Given to ' + giveTo.value + '.') });
+  const actions = el('div', { class: 'portal-actions wa-actions' },
+    chat.state !== 'human' || chat.assignedTo !== settings.me ? step('Take this chat', { action: 'take' }, 'This chat is with you now.') : null,
+    chat.state !== 'closed' ? step('Close chat', { action: 'close' }, 'Chat closed. It opens again when they write.') : null);
+  const handOver = el('details', { class: 's-fold' }, el('summary', { text: 'Give it to someone else' }),
+    el('div', { class: 'crm-inline' }, others.length ? [el('label', {}, 'Teammate', giveTo), give] : null,
+      chat.state !== 'bot' ? step('Hand back to assistant', { action: 'release' }, 'The assistant answers this chat again.') : null));
+
   const notes = [];
   if (!chat.windowOpen) notes.push('Their last message was more than 24 hours ago, so WhatsApp only allows a reply after they write again.');
   if (chat.optedOut) notes.push('This person sent STOP. Nothing can be sent to them.');
   if (!settings.connected.send) notes.push('WhatsApp is not connected yet: replies are kept here but not sent.');
   const title = el('h3', { tabindex: '-1', text: chat.display });
-  pane.replaceChildren( title, el('p', { class: 'crm-counts', text: chat.phone }),
-    el('p', {}, stateChip(chat.state), chat.assignedTo ? el('span', { text: ' With ' + chat.assignedTo }) : null,
-      chat.handoffReason && chat.state === 'waiting' ? el('span', { text: ' · ' + chat.handoffReason }) : null),
-    thread, ...notes.map((note) => el('p', { class: 'wa-note', text: note })), feedback, actions,
-    chat.optedOut || !chat.windowOpen ? '' : form);
-  title.focus({ preventScroll: true });
+  pane.replaceChildren(el('div', { class: 'crm-msg-head' }, title, el('div', { class: 'crm-chips' }, stateChip(chat.state))),
+    el('p', { class: 'crm-meta', text: [chat.phone === chat.display ? '' : chat.phone, chat.assignedTo ? 'With ' + (chat.assignedTo === settings.me ? 'you' : chat.assignedTo) : '',
+      chat.state === 'waiting' ? chat.handoffReason : ''].filter(Boolean).join(' · ') }),
+    customerLine({ phone: chat.phone }), thread, ...notes.map((note) => el('p', { class: 'wa-note', text: note })), feedback,
+    chat.optedOut || !chat.windowOpen ? '' : form, actions, handOver);
+  if (said?.id === id) {
+    say(feedback, said.text, said.error);
+    feedback.focus({ preventScroll: true });
+  } else title.focus({ preventScroll: true });
+  said = null;
   thread.scrollTop = thread.scrollHeight;
 }
 
@@ -222,17 +250,20 @@ async function saveSettings(event) {
   }
 }
 
-// ---------- Replies from the library ----------
+// ---------- What the assistant answers, and the templates for the team ----------
 function paintReplies() {
   const { replies, templates } = wa.data;
-  byId('wa-replies').replaceChildren(...replies.map((item) => el('li', { class: 'wa-reply-item' },
-    el('span', { class: 'wa-chat-top' }, el('strong', { text: item.title }),
+  const count = (fold, rows) => { byId(fold).querySelector('.crm-col-count').textContent = String(rows.length); };
+  byId('wa-replies').replaceChildren(...replies.map((item) => el('li', {},
+    el('div', { class: 'crm-msg-head' }, el('strong', { text: item.title }), el('div', { class: 'crm-chips' },
       chip(item.state === 'published' ? (item.hasChanges ? 'Live, draft changes' : 'Live') : 'Draft', item.state === 'published' ? 'good' : 'warn'),
-      chip(item.botMode === 'handoff' ? 'Hands to a person' : 'Answers', item.botMode === 'handoff' ? 'warn' : 'muted')),
-    el('span', { class: 'wa-chat-meta', text: item.words ? 'Words: ' + item.words : 'No words yet: the assistant will never pick this answer.' }))));
+      item.botMode === 'handoff' ? chip('Hands to a person', 'info') : null)),
+    el('p', { class: 'crm-meta', text: item.words ? 'Words: ' + item.words : 'No words yet: the assistant will never pick this answer.' }))));
   byId('wa-replies-empty').hidden = replies.length > 0;
-  byId('wa-templates').replaceChildren(...templates.map((item) => el('li', {}, el('strong', { text: item.name }), el('span', { class: 'wa-chat-meta', text: item.body }))));
+  count('wa-answers', replies);
+  byId('wa-templates').replaceChildren(...templates.map((item) => el('li', {}, el('strong', { text: item.name }), longText(item.body))));
   byId('wa-templates-empty').hidden = templates.length > 0;
+  count('wa-reply-templates', templates);
 }
 
 whenStaffReady((session) => {
@@ -247,4 +278,6 @@ whenStaffReady((session) => {
   });
   byId('wa-settings-form').addEventListener('submit', saveSettings);
   onTabOpen(byId('wa-inbox'), () => { if (isOld(wa.askedAt, CHATS_SECONDS)) load({ fresh: false }); });
+  // A chat was answered in "All in one" (staff-inbox.js): this list asks again when it is opened.
+  document.addEventListener('gh:inbox-changed', ({ detail }) => { if (detail === 'whatsapp' && !onScreen(byId('wa-inbox'))) wa.askedAt = 0; });
 });

@@ -1,16 +1,18 @@
 // Shared pieces of the desk screens of Operations: Messages (staff-inbox.js, staff-crm.js, staff-support.js, staff-mail-drafts.js),
 // Contacts, Tasks, WhatsApp and Hiring contacts. When a list asks the server, the way from a person to their customer window and
 // dashboard, and what keeps a screen short: long texts, long lists and the filters on a phone open on request.
-import { api } from '/portal-shared.js';
-import { customerDashboard, el, firstLoad, whenStaffReady } from '/staff-crm-kit.js';
+import { api, button } from '/portal-shared.js';
+import { closeSheet } from '/dash-detail.js';
+import { chip, customerDashboard, dublinDay, el, firstLoad, openCustomer, when, whenStaffReady } from '/staff-crm-kit.js';
 
 let session = null;
 whenStaffReady((staff) => { session = staff; });
 
 // ---------- When a list asks the server ----------
 // Two lists can show the same messages ("All in one" and the list of one channel). An answer younger than a minute serves both; fresh
-// asks again, for Refresh and after a change. Every caller gets its own copy.
+// asks again, for Refresh. After a change, forget drops the answers of that address, with every filter. Every caller gets its own copy.
 const answers = new Map();
+export const forget = (path) => { for (const key of [...answers.keys()]) if (key.startsWith(path)) answers.delete(key); };
 export function shared(path, { fresh = false, seconds = 60 } = {}) {
   const known = answers.get(path);
   if (fresh || !known || Date.now() - known.at > seconds * 1000) {
@@ -21,18 +23,21 @@ export function shared(path, { fresh = false, seconds = 60 } = {}) {
   return answers.get(path).answer.then((answer) => structuredClone(answer));
 }
 
-// Runs each time the tab that holds this element is opened. A tab nobody opens costs nothing.
-export const onScreen = (element) => Boolean(element?.closest('.s-view')?.classList.contains('is-active'));
+// On screen: its tab is open and, in Messages, its list is the one chosen on the switch (.is-off, staff-inbox.js).
+export const onScreen = (element) => Boolean(element?.closest('.s-view')?.classList.contains('is-active') && !element.closest('.is-off'));
+// Runs each time this element comes on screen. A tab or a list nobody opens costs nothing.
 export function onTabOpen(element, run) {
   const view = element?.closest('.s-view');
   if (!view) return;
   let open = false;
   const look = () => {
-    const now = onScreen(view);
+    const now = onScreen(element);
     if (now && !open) run();
     open = now;
   };
-  new MutationObserver(look).observe(view, { attributes: true, attributeFilter: ['class'] });
+  // One link can open a tab and choose a list in it, one after the other: look when both have happened.
+  const watch = new MutationObserver(() => setTimeout(look));
+  for (const part of [view, element.closest('.portal-panel')]) if (part) watch.observe(part, { attributes: true, attributeFilter: ['class'] });
   look();
 }
 // Asked more than a minute (or the seconds given) ago: a list that is opened again reads what came in meanwhile, without pressing
@@ -40,19 +45,108 @@ export function onTabOpen(element, run) {
 export const isOld = (askedAt, seconds = 60) => Date.now() - (askedAt || 0) > seconds * 1000;
 
 // ---------- Customers ----------
-// Names by account id. The support list names an email address only (staffSupport in server/staff.mjs), so the names come from the list
-// of accounts: the 50 newest. Anyone else shows with their email address.
-let names = null;
-export function customerNames() {
-  names ||= firstLoad('/api/staff/candidates?q=&offset=0')
-    .then(({ candidates }) => new Map(candidates.map(({ id, name, profile }) => [id, name || profile?.name || ''])))
-    .catch(() => { names = null; return new Map(); });
-  return names;
+// The 50 newest accounts, which the Customers tab reads at the start as well.
+let newest = null;
+const newestAccounts = () => (newest ||= firstLoad('/api/staff/candidates?q=&offset=0').then(({ candidates }) => candidates)
+  .catch(() => { newest = null; return []; }));
+// Names by account id. The support list names an email address only (staffSupport in server/staff.mjs), so the names come from that list.
+// Anyone else shows with their email address.
+export const customerNames = () => newestAccounts().then((list) => new Map(list.map(({ id, name, profile }) => [id, name || profile?.name || ''])));
+
+// The account of a person, { id, email }, or null when they are no customer. A task, a website message and the person sheet know an
+// email address; a WhatsApp chat knows a number, and Contacts holds the account next to the number (server/crm-records.mjs). Only owners
+// and admins may see customers, so nobody else asks.
+export async function findCustomer({ email = '', phone = '' }) {
+  if (!session?.can.has('ops')) return null;
+  const address = email.trim().toLowerCase();
+  if (address) {
+    const same = (list) => list.find((row) => row.email.toLowerCase() === address);
+    return same(await newestAccounts()) || same((await shared('/api/staff/candidates?q=' + encodeURIComponent(address) + '&offset=0')).candidates) || null;
+  }
+  // A number is written in many ways ("086 333 3333", "+353 86 3333333"): search for its last four digits, then compare the last nine.
+  const ending = (value) => String(value || '').replace(/\D/g, '').slice(-9);
+  const wanted = ending(phone);
+  if (wanted.length < 9) return null;
+  const { people } = await shared('/api/staff/crm/people?q=' + wanted.slice(-4));
+  const person = people.find((row) => row.candidateId && ending(row.phone) === wanted);
+  return person ? { id: person.candidateId, email: person.email } : null;
 }
 
 // The customer's own dashboard, read only, in a new tab. Only owners and admins may open it (server/customer-view.mjs).
 export const dashboardLink = (id, part = '') => (id && session?.can.has('audit')
   ? el('a', { class: 'button secondary', href: customerDashboard(id, part), target: '_blank', rel: 'noopener', text: 'Dashboard' }) : null);
+// Opens the customer window (staff-customer-window.js). An open sheet closes first, so there is one thing to read and one way back.
+const customerButton = (text, customer, tab) => button(text, () => { closeSheet(); openCustomer({ ...customer, tab }); });
+// From a person to what they are to us as a customer: their window and their dashboard. An id or an email is enough for the window.
+// Empty for someone who is no customer.
+export const customerButtons = ({ id, email, tab = 'overview', part = '' }) => (id || email
+  ? [customerButton('Open customer', { id, email }, tab), dashboardLink(id, part)].filter(Boolean) : []);
+
+// The same line wherever a person is shown who can be a customer (Contacts, the person sheet, a task, a WhatsApp chat): their window, the
+// jobs we applied for, their dashboard. It stays out of sight until the account is found, and for good when there is none.
+export function customerLine({ id = '', email = '', phone = '' }) {
+  const line = el('div', { class: 'crm-customer', hidden: true });
+  const show = (customer) => {
+    if (!customer) return;
+    line.append(...[chip('Customer', 'good'), customerButton('Open customer', customer, 'overview'), customerButton('Jobs applied', customer, 'jobs'), dashboardLink(customer.id)].filter(Boolean));
+    line.hidden = false;
+  };
+  if (id) show({ id, email }); else if (email || phone) findCustomer({ email, phone }).then(show, () => {});
+  return line;
+}
+
+// ---------- Messages: how many wait in each list ----------
+// The number on the switch (staff-inbox.js). more: the server has older ones that are not counted.
+export function panelCount(panel, count, more = false) {
+  const badge = document.querySelector('#message-switch [data-panel="' + panel + '"] .crm-col-count');
+  if (!badge) return;
+  badge.hidden = !count;
+  badge.textContent = count > 99 ? '99+' : count + (more ? '+' : '');
+}
+
+// ---------- Short dates ----------
+// As few letters as a row in a list needs: the time today, else the day ("14:05", "8 Dec", "8 Dec 2025"). The whole date is its title.
+const clock = new Intl.DateTimeFormat('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
+export function shortWhen(value) {
+  const date = new Date(value || '');
+  if (Number.isNaN(date.valueOf())) return '';
+  const day = dublinDay(date);
+  const today = dublinDay();
+  if (day === today) return clock.format(date);
+  return date.toLocaleDateString('en-IE', { day: 'numeric', month: 'short', ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }), timeZone: 'Europe/Dublin' });
+}
+export const time = (value) => (value ? el('time', { datetime: value, title: when(value), text: shortWhen(value) }) : null);
+
+// ---------- One conversation in a list ----------
+// Two short lines, the same in "All in one" (staff-inbox.js) and in the WhatsApp tab (staff-whatsapp.js): who, what it is and when, then
+// the last words and what it waits for. name: the attribute a list finds its row by.
+export const chatRow = ({ name, key, current, onOpen, title, about, at, words, state }) => el('li', {},
+  el('button', { type: 'button', class: 'wa-chat', [name]: key, 'aria-current': current ? 'true' : null, onclick: onOpen },
+    el('span', { class: 'wa-chat-top' }, el('strong', { text: title }), el('span', { class: 'crm-chat-about', text: about || '' }), time(at)),
+    el('span', { class: 'crm-chat-words' }, el('span', { class: 'wa-chat-last', text: words || '' }), state)));
+
+// ---------- Filters ----------
+// The search box stays in sight; the other filters wait behind one button that says how many are on: on a phone, or everywhere (always).
+// on() counts the filters that are not at their usual choice. Returns the function that counts them again.
+export function foldFilters(toolbar, on, { always = false } = {}) {
+  const count = el('span', { class: 'crm-col-count', hidden: true });
+  const toggle = el('button', { type: 'button', class: 'button secondary crm-filters', 'aria-expanded': 'false' }, 'Filters', count);
+  toggle.addEventListener('click', () => {
+    const open = toggle.getAttribute('aria-expanded') !== 'true';
+    toggle.setAttribute('aria-expanded', String(open));
+    toolbar.classList.toggle('is-folded', !open);
+  });
+  toolbar.classList.add('is-folded', ...(always ? ['is-always'] : []));
+  toolbar.querySelector('.crm-grow')?.after(toggle);
+  const update = () => {
+    const number = on();
+    count.hidden = !number;
+    count.textContent = String(number);
+  };
+  toolbar.addEventListener('change', update);
+  update();
+  return update;
+}
 
 // ---------- Long texts ----------
 // A long text shows its first lines and opens on request. The line breaks of the person who wrote it stay.

@@ -71,6 +71,18 @@ mailed('mail-file', 'noname', 'no.name@example.com', 'My CV', 'Here is my CV.', 
 wrote('dash-done', 'aoife', 200, 'When does my service end?');
 run("UPDATE support_messages SET reply = 'It ends on 3 March.', replied_at = ? WHERE id = 'dash-done'", ago(190));
 
+// Two website messages that wait, and two emails to approve: one ready, one for a person who asked for no contact.
+for (const [id, name, email, message] of [['11111111-1111-4111-8111-111111111111', 'Noor Test', 'noor@example.com', 'Can I book a session on Friday?'],
+  ['22222222-2222-4222-8222-222222222222', 'Pat Test', 'pat@example.com', 'Do you help with cover letters?']]) {
+  run("INSERT INTO public_enquiries (id, customer_name, reply_email, message, created_at) VALUES (?, ?, ?, ?, ?)", id, name, email, message, ago(2));
+}
+run(`INSERT INTO crm_people (id, email, first_name, do_not_contact, dnc_reason, dnc_at, source, created_by, updated_by, created_at, updated_at)
+  VALUES ('p-stop', 'stop@example.com', 'Stop', 1, 'Asked by phone', ?1, 'manual', 'owner@example.com', 'owner@example.com', ?1, ?1)`, ago(90));
+const draft = (id, kind, tips, who, email, subject) => run(`INSERT INTO mail_drafts (id, source_key, kind, marketing, candidate_id, to_email, subject, body, state, created_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, 'Hello,\n\nThe text of the email.\n\nKind regards,\nGradHarbour', 'draft', ?)`, id, 'desk:' + id, kind, tips, who, email, subject, ago(3));
+draft('draft-ready', 'application-sent', 0, 'aoife', 'aoife@example.com', 'We sent your application');
+draft('draft-stop', 'fit-nurture-2-week', 1, null, 'stop@example.com', 'Your job search this week');
+
 const OWNER = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks', 'tasks-all', 'audit', 'settings'] };
 
 // ---------- Support inbox (QA 23 Dec 2026) ----------
@@ -78,6 +90,7 @@ const supportPage = async (session = OWNER) => {
   const page = await openPage({ views: { today: 'cc-today' }, html: ['messages'], modules: ['staff-support.js'], fetch: site, session });
   page.opened = [];
   window.addEventListener('gh:open-customer', (event) => page.opened.push(event.detail));
+  page.document.getElementById('inbox').classList.remove('is-off'); // the list the switch would choose (staff-inbox.js)
   page.start();
   page.show('messages');
   await page.until(() => page.document.querySelectorAll('#staff-support li').length, 'the support messages');
@@ -213,6 +226,11 @@ const deskPage = async (session = OWNER, remembered = {}) => {
   page.start();
   page.document.dispatchEvent(new Event('gh:staff-ready'));
   await page.settle();
+  // The list Messages shows, and the choices of its switch as a person reads them.
+  page.panel = () => page.document.getElementById('messages').children.filter((item) => item.classList.contains('portal-panel') && !item.hidden && !item.classList.contains('is-off'))
+    .map((panel) => panel.id).join();
+  page.choices = () => page.document.querySelectorAll('#message-switch button').filter((item) => !item.hidden)
+    .map((item) => item.children.filter((part) => !part.hidden && !part.classList.contains('crm-short')).map((part) => part.textContent).join(' '));
   // Which addresses were asked since the last call, without their questions.
   page.asked = () => page.requests.splice(0).map((line) => line.replace(/^GET /, '').split('?')[0]).sort();
   return page;
@@ -230,9 +248,9 @@ await section('At the start only the two menu numbers are read; a tab asks when 
     await page.settle();
     assert.deepEqual(page.asked(), wanted, view);
   };
-  await opens('messages', ['/api/staff/candidates', '/api/staff/crm/templates', '/api/staff/employer-inbox', '/api/staff/mail-drafts', '/api/staff/support', '/api/staff/whatsapp']);
+  await opens('messages', ['/api/staff/candidates', '/api/staff/employer-inbox', '/api/staff/mail-drafts', '/api/staff/support', '/api/staff/whatsapp']);
   await opens('whatsapp', []); // "All in one" read the chats a moment ago
-  await opens('growth', ['/api/staff/crm/channels', '/api/staff/leads']);
+  await opens('growth', ['/api/staff/crm/channels', '/api/staff/crm/templates', '/api/staff/leads']);
   await opens('contacts', ['/api/staff/crm/lists', '/api/staff/crm/meta', '/api/staff/crm/people']);
   await opens('hiring-contacts', ['/api/staff/hiring-contacts']);
   await opens('tasks', []);
@@ -293,7 +311,219 @@ await section('A bookings teammate asks only for what the role may see.', async 
   page.show('messages');
   await page.settle();
   await page.settle();
-  assert.deepEqual(page.asked(), ['/api/staff/crm/templates', '/api/staff/whatsapp']);
+  assert.deepEqual(page.asked(), ['/api/staff/whatsapp']);
+  assert.deepEqual(page.choices(), ['All in one', 'Website 2'], 'two lists to choose from');
+  page.go('#inbox');
+  assert.equal(page.panel(), 'unified-inbox', 'a list the role may not see is not opened');
+});
+
+// ---------- Messages: one switch, four lists (QA 23 Dec 2026) ----------
+await section('Each address of Messages opens its own list; #messages keeps the one on screen.', async () => {
+  const page = await deskPage();
+  page.go('#messages');
+  assert.equal(page.panel(), 'unified-inbox', 'the first time');
+  for (const id of ['enquiries', 'inbox', 'mail-drafts', 'unified-inbox']) {
+    page.go('#' + id);
+    assert.equal(page.panel(), id);
+    assert.equal(page.document.querySelector('#message-switch [aria-pressed="true"]').dataset.panel, id);
+  }
+  page.go('#support-done');
+  assert.equal(page.panel(), 'inbox', 'something inside a list opens that list');
+  page.go('#today');
+  page.go('#messages');
+  assert.equal(page.panel(), 'inbox');
+});
+
+await section('The switch shows what waits in each list, and the address follows it.', async () => {
+  const page = await deskPage();
+  page.go('#messages');
+  await page.until(() => page.choices().join().includes('approve'), 'the switch');
+  await page.settle();
+  const waiting = one("SELECT COUNT(*) AS n FROM support_messages WHERE reply IS NULL").n;
+  assert.deepEqual(page.choices(), ['All in one', 'Website 2', 'Support ' + waiting, 'Emails to approve 2']);
+  page.document.querySelector('#message-switch [data-panel="inbox"]').click();
+  assert.equal(page.panel(), 'inbox');
+  assert.equal(location.hash, '#inbox', 'reloading the page opens the same list');
+  // The website list asks for its reply templates when it is chosen, and for the messages not again.
+  page.asked();
+  page.document.querySelector('#message-switch [data-panel="enquiries"]').click();
+  await page.until(() => page.document.querySelectorAll('#staff-enquiries .crm-msg').length === 2, 'the website messages');
+  assert.deepEqual(page.asked(), ['/api/staff/crm/templates']);
+});
+
+await section('An action in "All in one" says there what it did; the number in the menu and on the switch follow.', async () => {
+  const page = await deskPage();
+  page.go('#unified-inbox');
+  const chat = (words) => page.document.querySelectorAll('#unified-inbox [data-conversation]').find((item) => item.textContent.includes(words));
+  (await page.until(() => chat('Can I book a session'), 'the message in the list')).click();
+  const pane = page.document.querySelector('#unified-inbox .harbour-inbox-thread');
+  const done = await page.until(() => page.button('Mark replied', pane), 'the open message');
+  assert.match(chat('Can I book a session').textContent, /Needs a reply/);
+  done.click();
+  await page.until(() => /Message updated\./.test(page.document.getElementById('unified-feedback').textContent), 'the confirmation');
+  await page.until(() => !/Needs a reply/.test(chat('Can I book a session').textContent), 'the row in the list');
+  assert.equal(one("SELECT workflow_status AS state FROM public_enquiries WHERE message LIKE 'Can I book%'").state, 'replied');
+  await page.until(() => page.choices().includes('Website 1'), 'the number on the switch');
+  assert.ok(page.button('Close', pane), 'the message stays open, with what can be done next');
+  run("UPDATE public_enquiries SET workflow_status = 'new', replied_by = NULL, replied_at = NULL WHERE message LIKE 'Can I book%'");
+});
+
+await section('A change in "All in one" is said there, also while the Website list shows another form.', async () => {
+  const page = await deskPage();
+  page.go('#enquiries');
+  await page.until(() => page.document.querySelectorAll('#staff-enquiries .crm-msg').length === 2, 'the website messages');
+  page.document.getElementById('enquiry-form').choose('fit-check');
+  await page.until(() => !page.document.querySelectorAll('#staff-enquiries .crm-msg').length, 'the list of one form');
+  page.go('#unified-inbox');
+  const chat = () => page.document.querySelectorAll('#unified-inbox [data-conversation]').find((item) => item.textContent.includes('cover letters'));
+  (await page.until(chat, 'the message')).click();
+  const pane = page.document.querySelector('#unified-inbox .harbour-inbox-thread');
+  (await page.until(() => page.button('Close', pane), 'the open message')).click();
+  await page.until(() => /Message updated\./.test(page.document.getElementById('unified-feedback').textContent), 'the confirmation');
+  await page.until(() => page.button('Reopen', pane), 'what can be done next');
+  assert.equal(page.document.getElementById('enquiry-form').value, 'fit-check', 'the filter of the other list stays');
+  run("UPDATE public_enquiries SET workflow_status = 'new' WHERE message LIKE 'Do you help%'");
+});
+
+await section('A support answer from "All in one" lowers the number of Support and stays on screen.', async () => {
+  const page = await deskPage();
+  page.go('#unified-inbox');
+  const chat = await page.until(() => page.document.querySelectorAll('#unified-inbox [data-conversation]').find((item) => item.textContent.includes('Here is my CV')), 'the message');
+  const waiting = one('SELECT COUNT(*) AS n FROM support_messages WHERE reply IS NULL').n;
+  await page.until(() => page.choices().includes('Support ' + waiting), 'the number before');
+  chat.click();
+  const pane = page.document.querySelector('#unified-inbox .harbour-inbox-thread');
+  (await page.until(() => page.button('Reply', pane), 'the open message')).click();
+  pane.querySelector('textarea').write('We read it on Friday.');
+  pane.querySelector('form').submit();
+  await page.until(() => /emailed to the customer/.test(pane.textContent), 'the note of the server');
+  assert.match(pane.textContent, /We read it on Friday\./);
+  await page.until(() => page.choices().includes(waiting > 1 ? 'Support ' + (waiting - 1) : 'Support'), 'the number after');
+});
+
+await section('Where a website message came from is said as text; "Direct or unknown" is left out.', async () => {
+  run("UPDATE public_enquiries SET source = 'linkedin', source_detail = 'spring post' WHERE message LIKE 'Can I book%'");
+  run("UPDATE public_enquiries SET source = 'direct' WHERE message LIKE 'Do you help%'");
+  const page = await deskPage();
+  page.go('#enquiries');
+  const row = (words) => page.document.querySelectorAll('#staff-enquiries .crm-msg').find((item) => item.textContent.includes(words));
+  await page.until(() => row('Can I book'), 'the website messages');
+  assert.match(row('Can I book').querySelector('.crm-msg-preview').textContent, /From LinkedIn · Can I book/);
+  assert.match(row('Can I book').querySelector('.crm-msg-body .crm-meta').textContent, /From LinkedIn \(spring post\)/);
+  assert.equal(row('Can I book').querySelectorAll('.d-chip').some((item) => item.textContent.includes('LinkedIn')), false);
+  assert.doesNotMatch(row('Do you help').textContent, /Direct/);
+});
+
+// ---------- WhatsApp ----------
+const chatOf = (id, number, name, state, owner, body, version = 1) => {
+  run(`INSERT INTO wa_chats (id, wa_id, name, state, assigned_to, handoff_reason, last_in_at, version, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, number, name, state, owner, state === 'waiting' ? 'Asked for a person' : '', ago(1), version, ago(1), ago(1));
+  run("INSERT INTO wa_messages (id, chat_id, wa_message_id, direction, author, body, status, created_at) VALUES (?, ?, ?, 'in', 'customer', ?, 'received', ?)", 'm-' + id, id, 'wamid.' + id, body, ago(1));
+};
+chatOf('wa-33333333-3333-4333-8333-333333333333', '353863333333', 'Grace Test', 'waiting', null, 'Do you help with CVs?');
+chatOf('wa-44444444-4444-4444-8444-444444444444', '353861111111', 'Riya Test', 'human', 'owner@example.com', 'Is Saturday possible?');
+// Contacts knows Grace's number, written another way, next to the account of a customer.
+run(`INSERT INTO crm_people (id, email, first_name, phone, candidate_id, source, created_by, updated_by, created_at, updated_at)
+  VALUES ('p-mei', 'mei@example.com', 'Mei', '086 333 3333', 'mei', 'account', 'owner@example.com', 'owner@example.com', ?1, ?1)
+  ON CONFLICT (email) DO UPDATE SET phone = excluded.phone, candidate_id = excluded.candidate_id`, ago(90));
+const openWhatsApp = async (words, session = OWNER) => {
+  const page = await deskPage(session);
+  page.go('#whatsapp');
+  page.pane = page.document.getElementById('wa-conversation');
+  page.chat = (text) => page.document.querySelectorAll('#wa-chats [data-chat]').find((item) => item.textContent.includes(text));
+  (await page.until(() => page.chat(words), 'the chats')).click();
+  await page.until(() => page.pane.querySelector('form'), 'the open chat');
+  return page;
+};
+
+await section('A reply that is being typed on WhatsApp stays when the chat is taken, and when a colleague was faster.', async () => {
+  const page = await openWhatsApp('Grace');
+  assert.match(page.chat('Grace').textContent, /Asked for a person.*Do you help with CVs\?.*Needs a person/);
+  page.pane.querySelector('textarea').write('Hi Grace, yes we do');
+  page.button('Take this chat', page.pane).click();
+  await page.until(() => /This chat is with you now\./.test(page.pane.textContent), 'the confirmation');
+  assert.equal(page.pane.querySelector('textarea').value, 'Hi Grace, yes we do');
+  assert.equal(page.button('Take this chat', page.pane), null);
+  // A colleague changes the chat meanwhile: the reason, the chat as it is now, and the text is still there.
+  run("UPDATE wa_chats SET version = version + 1, assigned_to = 'mate@example.com' WHERE name = 'Grace Test'");
+  page.pane.querySelector('form').submit();
+  await page.until(() => /Someone else changed this chat\. It has been reloaded\./.test(page.pane.textContent), 'the reason');
+  assert.equal(page.pane.querySelector('textarea').value, 'Hi Grace, yes we do');
+  assert.ok(page.button('Take this chat', page.pane), 'the chat is with the colleague now');
+  // Sent once, also when Send is pressed twice. This server has no WhatsApp connection, and the screen says so.
+  page.pane.querySelector('form').submit();
+  page.pane.querySelector('form').submit();
+  await page.until(() => /The reply is kept here but was not sent\. WhatsApp is not connected yet\./.test(page.pane.textContent), 'what happened to the reply');
+  assert.equal(one("SELECT COUNT(*) AS n FROM wa_messages WHERE direction = 'out'").n, 1);
+  assert.equal(page.pane.querySelector('textarea').value, '');
+  run("UPDATE wa_chats SET state = 'waiting', assigned_to = NULL WHERE name = 'Grace Test'");
+});
+
+await section('A WhatsApp chat of a customer leads to their window, their jobs and their dashboard; the number is enough.', async () => {
+  const page = await openWhatsApp('Grace');
+  const line = page.pane.querySelector('.crm-customer');
+  await page.until(() => !line.hidden, 'the customer');
+  page.button('Open customer', line).click();
+  page.button('Jobs applied', line).click();
+  assert.deepEqual(page.opened, [{ id: 'mei', email: 'mei@example.com', tab: 'overview' }, { id: 'mei', email: 'mei@example.com', tab: 'jobs' }]);
+  assert.equal(page.link('Dashboard', line).getAttribute('href'), '/dashboard?customer=mei');
+  // Someone who is no customer has no line, and a role that may not see customers does not ask for them.
+  const other = await openWhatsApp('Riya');
+  await other.settle();
+  assert.equal(other.pane.querySelector('.crm-customer').hidden, true);
+  const desk = await openWhatsApp('Grace', { role: 'bookings', email: 'desk@example.com', can: ['bookings', 'tasks'] });
+  desk.document.querySelectorAll('#wa-filter button').find((item) => item.dataset.filter === 'all').click();
+  await desk.settle();
+  assert.equal(desk.pane.querySelector('.crm-customer').hidden, true);
+  assert.equal(desk.requests.some((line) => /crm\/people|candidates/.test(line)), false);
+});
+
+// ---------- Emails to approve ----------
+const draftRow = (page, words) => page.document.querySelectorAll('#mail-drafts-list .crm-draft').find((item) => item.textContent.includes(words));
+await section('A refresh, or a decision about another email, keeps what is typed in an email that waits.', async () => {
+  const page = await deskPage();
+  page.go('#mail-drafts');
+  const row = await page.until(() => draftRow(page, 'We sent your application'), 'the emails');
+  assert.equal(row.querySelector('details').open, false, 'folded');
+  row.querySelector('details').open = true;
+  row.querySelector('textarea').write('Hello Aoife, my own words');
+  page.document.getElementById('refresh-drafts').click();
+  await page.until(() => !page.document.getElementById('refresh-drafts').disabled, 'the refresh');
+  await page.settle();
+  const after = draftRow(page, 'We sent your application');
+  assert.equal(after.querySelector('textarea').value, 'Hello Aoife, my own words');
+  assert.equal(after.querySelector('details').open, true);
+});
+
+await section('An email that cannot be sent says why without opening it, and can only be discarded.', async () => {
+  const page = await deskPage();
+  page.go('#mail-drafts');
+  const row = await page.until(() => draftRow(page, 'Your job search this week'), 'the emails');
+  assert.match(row.textContent, /Cannot be sent/);
+  assert.match(row.querySelector('.crm-why').textContent, /asked us not to contact them/i);
+  assert.equal(row.querySelector('details').contains(row.querySelector('.crm-why')), false);
+  assert.equal(page.button('Send email', row), null);
+  assert.equal(row.querySelector('textarea').hasAttribute('readonly'), true);
+  page.button('Discard', row).click();
+  await page.until(() => /Draft discarded\./.test(page.document.getElementById('draft-feedback').textContent), 'the confirmation');
+  await page.until(() => !draftRow(page, 'Your job search this week'), 'the row to go');
+  assert.equal(page.document.activeElement, page.document.getElementById('draft-feedback'));
+  assert.deepEqual(page.choices().at(-1), 'Emails to approve 1');
+  assert.match(page.document.getElementById('drafts-done').textContent, /Your job search this week/);
+});
+
+await section('Sending an email sends the text on screen once, and says to whom.', async () => {
+  const page = await deskPage();
+  page.go('#mail-drafts');
+  const row = await page.until(() => draftRow(page, 'We sent your application'), 'the emails');
+  const before = outbox.length;
+  row.querySelector('textarea').write('Hello Aoife,\n\nWe sent your application today.\n\nKind regards,\nGradHarbour');
+  row.querySelector('form').submit();
+  row.querySelector('form').submit();
+  await page.until(() => /Sent to aoife@example\.com\./.test(page.document.getElementById('draft-feedback').textContent), 'the confirmation');
+  assert.equal(outbox.length, before + 1);
+  assert.match(outbox.at(-1).text, /We sent your application today\./);
+  await page.until(() => page.document.getElementById('mail-drafts-list').textContent.includes('No emails are waiting.'), 'the empty list');
 });
 
 assert.deepEqual(failed, [], failed.length + ' sections failed');

@@ -425,7 +425,7 @@ function taskForm(data, task, comments, prefill = {}) {
 
   const save = el('button', { type: 'submit', class: 'button primary', text: task ? 'Save changes' : 'Create task' });
   const actions = el('div', { class: 'portal-actions' }, save);
-  if (task && task.contactEmail) actions.append(button('Person', () => openPerson(task.contactEmail)));
+  if (task && task.contactEmail) actions.append(button('Person and history', () => openPerson(task.contactEmail)));
   if (task && data.canDelete) {
     actions.append(button('Delete task', async () => {
       if (!window.confirm('Delete this task and its comments? This cannot be undone.')) return;

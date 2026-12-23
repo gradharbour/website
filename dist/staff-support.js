@@ -4,7 +4,7 @@
 // says beforehand what Send does and afterwards what happened. "All in one" (staff-inbox.js) shows the same rows.
 import { api, button, byId, refocus } from '/portal-shared.js';
 import { chip, el, openCustomer, say, waitingChip, when, whenStaffReady } from '/staff-crm-kit.js';
-import { customerNames, dashboardLink, isOld, longText, onTabOpen, shared } from '/staff-desk.js';
+import { customerNames, dashboardLink, forget, isOld, longText, onScreen, onTabOpen, panelCount, shared } from '/staff-desk.js';
 
 const inbox = {
   list: byId('staff-support'), done: byId('staff-support-done'), folded: byId('support-done'), more: byId('more-support'),
@@ -14,8 +14,11 @@ const inbox = {
 // One page of messages, with the names of the customers where they are known. This list and "All in one" share one answer (shared).
 export async function supportMessages(query = '', { fresh = false } = {}) {
   const [page, names] = await Promise.all([shared('/api/staff/support' + query, { fresh }), customerNames()]);
+  if (!query) showUnanswered(page.messages, page.next);
   return { ...page, messages: page.messages.map((message) => ({ ...message, name: message.name || names.get(message.candidateId) || '' })) };
 }
+// How many wait for an answer, on the switch in Messages. next: older messages exist that are not loaded.
+const showUnanswered = (messages, next) => panelCount('inbox', messages.filter((message) => !message.reply).length, Boolean(next));
 
 // What came with an email and is not kept here (the owner's mailbox has the whole email).
 function missing({ byEmail, cut, attachments }) {
@@ -25,8 +28,9 @@ function missing({ byEmail, cut, attachments }) {
   return files + ' came with it. ' + (attachments === 1 ? 'It is' : 'They are') + ' in the owner’s mailbox.';
 }
 
+// alone: the row is the open conversation of "All in one", so Reply is the one thing to do there.
 let made = 0;
-export function supportRow(message) {
+export function supportRow(message, { alone = false } = {}) {
   const path = '/api/staff/support/' + encodeURIComponent(message.id);
   const id = 'support-reply-' + ++made;
   const row = el('li', { class: 'crm-support' });
@@ -51,8 +55,13 @@ export function supportRow(message) {
   reply.setAttribute('aria-controls', id);
   function open(on) {
     form.hidden = !on;
-    reply.setAttribute('aria-expanded', String(on));
+    showReply();
     (on ? box : reply).focus();
+  }
+  function showReply() {
+    reply.textContent = message.reply ? 'Reply again' : 'Reply';
+    reply.className = 'button ' + (alone && form.hidden && !message.reply ? 'primary' : 'secondary');
+    reply.setAttribute('aria-expanded', String(!form.hidden));
   }
   // Closing keeps what was typed: Reply shows it again.
   form.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); open(false); } });
@@ -66,12 +75,12 @@ export function supportRow(message) {
     let refused = false;
     try {
       const result = await api(path, { method: 'PATCH', data: { reply: box.value } });
+      forget('/api/staff/support');
       Object.assign(message, { reply: result.message.reply, repliedAt: result.message.repliedAt });
       box.value = '';
       suggest?.remove();
       paint();
       say(sent, result.emailNote);
-      settle(message, row);
       document.dispatchEvent(new CustomEvent('gh:inbox-changed', { detail: 'support' }));
     } catch (error) {
       // Nothing was saved: the text stays in the box, with the reason under it.
@@ -88,8 +97,7 @@ export function supportRow(message) {
   function paint() {
     chips.replaceChildren(...[message.byEmail ? chip('By email') : null, message.reply ? chip('Answered', 'good') : waitingChip(message.createdAt),
       !message.reply && message.reviewKind === 'Complaint or billing decision' ? chip('Complaint or billing', 'warn') : null].filter(Boolean));
-    reply.textContent = message.reply ? 'Reply again' : 'Reply';
-    reply.setAttribute('aria-expanded', String(!form.hidden));
+    showReply();
     answer.replaceChildren(...(message.reply ? [el('p', { class: 'crm-meta', text: 'Answered ' + when(message.repliedAt) }), longText(message.reply), history(path)] : []));
   }
   const gone = missing(message);
@@ -133,15 +141,6 @@ function history(path) {
 }
 
 // ---------- The list ----------
-// The same message can be on screen twice (here and in "All in one"): an answer sent in one place shows in the other. The row where it
-// was sent stays as it is, with the note about the email; it moves to the answered ones at the next load.
-function settle(message, sender) {
-  const known = inbox.rows.get(message.id);
-  if (!known || known.row === sender) return;
-  inbox.rows.set(message.id, { message, row: supportRow(message) });
-  paintInbox();
-}
-
 function paintInbox() {
   const all = [...inbox.rows.values()];
   const waiting = all.filter(({ message }) => !message.reply).sort((a, b) => a.message.createdAt.localeCompare(b.message.createdAt));
@@ -173,6 +172,7 @@ async function loadInbox({ append = false, fresh = true } = {}) {
     inbox.next = next;
     inbox.more.hidden = !next;
     paintInbox();
+    showUnanswered([...inbox.rows.values()].map((item) => item.message), next);
     if (append) say(inbox.feedback, messages.length ? messages.length + ' older messages loaded.' : 'No older messages.');
   } catch (error) {
     if (!append) inbox.askedAt = 0;
@@ -188,5 +188,15 @@ whenStaffReady((session) => {
   if (!session.can.has('ops')) return;
   inbox.more.addEventListener('click', () => loadInbox({ append: true }));
   inbox.refresh.addEventListener('click', () => loadInbox());
-  onTabOpen(inbox.list, () => { if (isOld(inbox.askedAt)) loadInbox({ fresh: false }); });
+  // Loads with the tab, not only with this list: how many wait is on the switch above every list of Messages.
+  const tabs = byId('message-switch');
+  for (const part of [tabs, inbox.list]) onTabOpen(part, () => { if (isOld(inbox.askedAt)) loadInbox({ fresh: false }); });
+  // An answer sent from this list stays where it was sent, with the note about the email, and moves to the answered ones at the next load.
+  // One sent from "All in one", or by approving an email, loads this list again.
+  document.addEventListener('gh:inbox-changed', ({ detail }) => {
+    if (detail !== 'support') return;
+    if (onScreen(inbox.list)) { showUnanswered([...inbox.rows.values()].map((item) => item.message), inbox.next); return; }
+    inbox.askedAt = 0;
+    if (onScreen(tabs)) loadInbox({ fresh: false });
+  });
 });

@@ -7,16 +7,37 @@
 body.staff-page :is(#enquiries, #leads, #task-work, #projects) { grid-column: 1 / -1; }
 body.staff-page #settings-root { display: contents; }
 
+/* ---------- Messages: a switch above four lists, one on screen (staff-inbox.js) ---------- */
+body.staff-page #messages.is-active { grid-template-columns: minmax(0, 1fr); }
+body.staff-page #messages > .is-off { display: none; }
+body.staff-page .crm-switch { justify-self: start; max-width: 100%; }
+body.staff-page .crm-switch button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+body.staff-page .crm-switch .crm-short { display: none; }
+/* How many wait there: the blue of the numbers in the menu. */
+body.staff-page .crm-switch .crm-col-count { min-width: 20px; margin: 0; padding: 0 6px; background: var(--action); color: var(--action-ink); font-weight: 600; }
+body.staff-page .crm-switch .crm-col-count[hidden] { display: none; }
+
 /* ---------- Filters ---------- */
 body.staff-page .crm-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; margin: 6px 0 10px; }
 body.staff-page .crm-toolbar > label { display: grid; gap: 4px; margin: 0; font-size: 13px; font-weight: 650; color: var(--d-ink-2); }
 body.staff-page .crm-toolbar > label[hidden] { display: none; }
+/* Buttons and switches in line with the boxes beside them (a phone has 44 px for all of them). */
+@media (pointer: fine) {
+  body.staff-page :is(.crm-toolbar, .crm-inline) > .button { min-height: 40px; }
+  body.staff-page .crm-toolbar > .crm-seg button { min-height: 34px; }
+}
 body.staff-page .crm-toolbar .crm-grow { flex: 1 1 220px; }
 body.staff-page .crm-toolbar .crm-grow input { width: 100%; }
 body.staff-page :is(.crm-toolbar, .crm-dates, .crm-inline) :is(select, input:not([type="checkbox"])) {
   min-width: 0; min-height: 40px; margin: 0; padding: 7px 10px; border: 1px solid var(--control-line); border-radius: 8px;
   background: var(--canvas); color: var(--ink); font-family: inherit; font-size: 14px; font-weight: 500; line-height: 1.3;
 }
+/* The button that opens the other filters (foldFilters in staff-desk.js): on a phone, or everywhere with .is-always. */
+body.staff-page .crm-toolbar > .crm-filters { display: none; }
+body.staff-page .crm-toolbar.is-always > .crm-filters { display: inline-flex; align-items: center; gap: 6px; }
+body.staff-page .crm-toolbar.is-always.is-folded > :not(.crm-grow, .crm-filters, .crm-stay) { display: none; }
+body.staff-page .crm-filters .crm-col-count { margin: 0; background: var(--action); color: var(--action-ink); }
+body.staff-page .crm-filters .crm-col-count[hidden] { display: none; }
 body.staff-page .crm-dates { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: end; gap: 4px 8px; }
 body.staff-page .crm-dates > label { grid-column: 1 / -1; margin: 0; font-size: 13px; font-weight: 650; color: var(--d-ink-2); }
 body.staff-page .crm-custom { display: inline-flex; flex-wrap: wrap; gap: 8px; }
@@ -58,16 +79,76 @@ body.staff-page .crm-msg-toggle[aria-expanded="true"]::before { transform: rotat
 body.staff-page .crm-msg-toggle:hover { color: var(--action); }
 body.staff-page .crm-msg-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 body.staff-page .crm-msg-preview {
-  margin: 0 0 2px 22px; overflow: hidden; color: var(--d-ink-2); font-size: 14px; white-space: nowrap; text-overflow: ellipsis;
+  margin: 0 0 2px 19px; overflow: hidden; color: var(--d-ink-2); font-size: 14px; white-space: nowrap; text-overflow: ellipsis;
 }
 /* The list rules in portal.css and staff-premium.css space every h3 and p in a list; a folded row is tighter. */
 body.staff-page .crm-list > .crm-msg .crm-msg-head > h3 { margin: 0; }
-body.staff-page .crm-list > .crm-msg > .crm-meta { margin: 0 0 2px 22px; }
-body.staff-page .crm-list > .crm-msg > .crm-msg-preview { margin: 0 0 2px 22px; }
-body.staff-page .crm-list > .crm-msg > .crm-msg-body { margin: 6px 0 0 22px; }
+body.staff-page .crm-list > .crm-msg > .crm-meta { margin: 0 0 2px 19px; }
+body.staff-page .crm-list > .crm-msg > .crm-msg-preview { margin: 0 0 2px 19px; }
+body.staff-page .crm-list > .crm-msg > .crm-msg-body { margin: 6px 0 0 19px; }
 body.staff-page .crm-msg-body[hidden], body.staff-page .crm-msg-preview[hidden] { display: none; }
 body.staff-page .crm-msg.is-new { box-shadow: inset 3px 0 var(--action); padding-left: 12px; }
 @media (prefers-reduced-motion: reduce) { body.staff-page .crm-msg-toggle::before { transition: none; } }
+
+/* ---------- Conversations: All in one (staff-inbox.js) and WhatsApp (staff-whatsapp.js) ---------- */
+/* The list and the open conversation side by side; on a phone one takes the place of the other (harbour.css). */
+@media (min-width: 761px) { body.staff-page .harbour-inbox { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); } }
+/* A row (chatRow in staff-desk.js) is two short lines on the card itself: no box and no shadow of its own (harbour.css). */
+body.staff-page .crm-chats { grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; }
+body.staff-page .crm-chats > li + li { border-top: 1px solid var(--line); }
+body.staff-page .crm-chats .wa-chat { grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 8px 12px; border: 0; border-radius: 10px; background: none; box-shadow: none; }
+body.staff-page .crm-chats .wa-chat:hover { background: var(--hover-surface); transform: none; }
+body.staff-page .crm-chats .wa-chat[aria-current="true"] { background: var(--g-accent-tint); }
+body.staff-page .crm-chats .wa-chat:focus-visible { outline-offset: -2px; }
+body.staff-page .crm-chats .wa-chat-top { flex-wrap: nowrap; align-items: baseline; }
+body.staff-page .crm-chats .wa-chat-top > strong { min-width: 0; overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .crm-chat-about { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--d-ink-2); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .crm-chats time { flex: none; color: var(--d-ink-2); font-size: 13px; }
+body.staff-page .crm-chat-words { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+body.staff-page .crm-chat-words > .wa-chat-last { flex: 1 1 0; min-width: 0; color: var(--d-ink-2); font-size: 14px; }
+body.staff-page .crm-chat-words > .d-chip { flex: none; }
+body.staff-page .harbour-inbox-list > .button { margin-top: 8px; }
+/* The open one. Its panel is grey, so its boxes are white. */
+body.staff-page .harbour-inbox-thread { padding: 14px 18px; }
+body.staff-page .harbour-inbox-thread .crm-msg { padding: 0; box-shadow: none; }
+body.staff-page .harbour-inbox-thread .portal-list { margin: 0; }
+body.staff-page .harbour-inbox-thread .crm-support { padding: 0; border: 0; }
+body.staff-page .harbour-inbox-thread :is(.crm-msg, .crm-support, .crm-msg-head) > h3, body.staff-page .harbour-inbox-thread .crm-support > .crm-msg-head > h3 { margin: 0; font-size: 17px; }
+body.staff-page .harbour-inbox-thread h3:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 6px; }
+body.staff-page .harbour-inbox-thread .wa-reply > label { display: grid; gap: 4px; margin: 0; font-size: 13px; font-weight: 650; color: var(--d-ink-2); }
+body.staff-page .harbour-inbox-thread .crm-inline > label { display: grid; gap: 4px; margin: 0; font-size: 13px; font-weight: 650; color: var(--d-ink-2); }
+body.staff-page .harbour-inbox-thread .s-fold > summary { font-size: 14px; }
+body.staff-page .crm-back { display: none; margin: 0 0 10px; }
+/* Someone who is a customer: their window, the jobs we applied for, their dashboard (customerLine in staff-desk.js). */
+body.staff-page .crm-customer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 8px; }
+body.staff-page .crm-customer[hidden] { display: none; }
+
+/* What someone types reads as text, not as bold as the label above it (.portal-form in portal.css). */
+body.staff-page :is(.crm-draft-form, .crm-reply, .wa-reply, .crm-templates, .crm-task-form, #wa-settings-form, #utm-form) :is(input, select, textarea) { font-weight: 450; }
+/* WhatsApp: the switch beside the search box, and the number and assistant form. */
+body.staff-page .crm-toolbar #wa-search { margin: 0; border-color: var(--control-line); }
+body.staff-page .wa-settings > summary { font-weight: 650; }
+body.staff-page .wa-settings .crm-counts { margin: 0; font-size: 13px; }
+body.staff-page .wa-tick input[type="checkbox"] { flex: none; min-height: 0; padding: 0; }
+body.staff-page .wa-msg-text { font-size: 15px; }
+body.staff-page #wa-replies { margin-top: 12px; }
+
+/* ---------- Emails to approve (staff-mail-drafts.js): the subject opens the email ---------- */
+body.staff-page .crm-draft > details > summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 6px; list-style: none; cursor: pointer; }
+body.staff-page .crm-draft > details > summary::-webkit-details-marker { display: none; }
+body.staff-page .crm-draft > details > summary::before {
+  content: ""; width: 7px; height: 7px; margin: 8px 5px 0 1px; border: solid var(--d-ink-2); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform .15s ease;
+}
+body.staff-page .crm-draft > details[open] > summary::before { transform: rotate(45deg); }
+body.staff-page .crm-draft > details > summary > .crm-meta { grid-column: 2; margin: 0; overflow-wrap: anywhere; }
+body.staff-page .crm-draft > details > summary strong { min-width: 0; overflow-wrap: anywhere; }
+body.staff-page .crm-draft > details > summary:hover strong { color: var(--action); }
+body.staff-page .crm-draft > details > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+body.staff-page .crm-draft > :is(.crm-draft-form, .crm-why, .portal-actions), body.staff-page .crm-draft-form { margin: 8px 0 0 19px; }
+body.staff-page .crm-draft-form { display: grid; gap: 8px; }
+body.staff-page .crm-draft-form > label { display: grid; gap: 4px; margin: 0; }
+body.staff-page .crm-draft-form [readonly] { color: var(--d-ink-2); }
+@media (prefers-reduced-motion: reduce) { body.staff-page .crm-draft > details > summary::before { transition: none; } }
 
 /* ---------- Support rows (staff-support.js) and long texts (staff-desk.js) ---------- */
 /* The person's name is the button that opens their customer window. */
@@ -208,9 +289,29 @@ body.staff-page .crm-pages[hidden] { display: none; }
 body.staff-page #utm-link { flex: 1 1 260px; font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; }
 
 /* ---------- Phones ---------- */
+/* The list and the open conversation take each other's place (harbour.css), so the way back is needed, and the boxes that filter the
+   list go with it. The page scrolls, not the list. */
+@media (max-width: 760px) {
+  body.staff-page .crm-toolbar:has(~ .harbour-inbox.has-conversation) { display: none; }
+  body.staff-page .crm-back { display: inline-flex; }
+  body.staff-page .harbour-inbox-list .crm-chats { max-height: none; }
+  body.staff-page .harbour-inbox-thread { padding: 12px; }
+}
 @media (max-width: 720px) {
+  body.staff-page .crm-toolbar > .crm-seg { display: flex; grid-column: 1 / -1; }
+  body.staff-page .crm-toolbar > .crm-seg button { flex: 1 1 auto; min-height: 44px; }
+  /* The switch of Messages: the whole width, short words. */
+  body.staff-page .crm-switch { display: flex; justify-self: stretch; }
+  body.staff-page .crm-switch button { flex: 1 1 auto; min-height: 44px; padding: 4px 8px; font-size: 14px; }
+  body.staff-page .crm-switch .crm-long { display: none; }
+  body.staff-page .crm-switch .crm-short { display: inline; }
   /* Phones: filters two to a row (search and a custom date range take a whole row), so messages start sooner. */
   body.staff-page .crm-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  body.staff-page .crm-toolbar:has(> .crm-filters) { display: flex; }
+  body.staff-page .crm-toolbar > .crm-filters { display: inline-flex; align-items: center; gap: 6px; }
+  body.staff-page .crm-toolbar:has(> .crm-filters) > :not(.crm-filters) { flex: 1 1 calc(50% - 12px); }
+  body.staff-page .crm-toolbar:has(> .crm-filters) > .crm-grow { flex-basis: calc(100% - 140px); }
+  body.staff-page .crm-toolbar.is-folded > :not(.crm-grow, .crm-filters, .crm-stay) { display: none; }
   body.staff-page .crm-toolbar > :is(.crm-grow, .crm-dates:has(.crm-custom:not([hidden]))) { grid-column: 1 / -1; }
   body.staff-page .crm-toolbar :is(select, input), body.staff-page .crm-dates select { width: 100%; }
   body.staff-page .crm-dates { grid-template-columns: minmax(0, 1fr); }
@@ -219,9 +320,14 @@ body.staff-page #utm-link { flex: 1 1 260px; font: 13px/1.4 ui-monospace, SFMono
   body.staff-page .customer-content .portal-panel:has(> h2 + p + .button) > h2 + p + .button { grid-row: 1; align-self: center; }
   body.staff-page .crm-board { grid-auto-columns: minmax(78%, 1fr); }
   body.staff-page .crm-msg-head { align-items: start; }
+  body.staff-page :is(.crm-list > .crm-msg, .harbour-inbox-thread) .crm-msg-head { flex-wrap: nowrap; align-items: center; }
+  body.staff-page :is(.crm-list > .crm-msg, .harbour-inbox-thread) .crm-msg-head > h3 { flex: 1 1 0; }
+  body.staff-page :is(.crm-list > .crm-msg, .harbour-inbox-thread) .crm-msg-head > .crm-chips { justify-content: flex-end; max-width: 60%; }
   /* Names, small links and folds are 44 px high to the finger; a name takes that room from the space around it. */
   body.staff-page :is(.crm-who, .crm-link), body.staff-page :is(.portal-panel, .crm-answer) .s-fold > summary { min-height: 44px; }
   body.staff-page .crm-who { margin-block: -8px; }
+  /* Two buttons to a row where their words allow it. */
+  body.staff-page :is(.crm-msg, .crm-support, .wa-actions) .button { padding-inline: 14px; }
   /* The task list: each row becomes a small card (title on top, then labelled facts two to a row) instead of a
      six-column table squeezed into a phone. The column headings stay for screen readers only. */
   body.staff-page #task-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
