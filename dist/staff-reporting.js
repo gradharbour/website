@@ -35,7 +35,7 @@ function start(session) {
   const state = el('p', { class: 'crm-counts', role: 'status' });
   const body = el('div');
   const fold = el('details', { class: 'set-row' },
-    el('summary', {}, el('h2', { text: 'Founder report' }), el('span', { class: 'crm-summary', text: 'Applications, interviews and leads by day, and the workload now' })),
+    el('summary', {}, el('h2', { text: 'Founder report' }), el('span', { class: 'crm-summary', text: 'Results by day, and the workload now' })),
     el('div', { class: 'set-body is-wide' }, form, state, body));
   root.replaceChildren(fold);
   let ticket = 0;

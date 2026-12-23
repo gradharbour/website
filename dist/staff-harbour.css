@@ -60,8 +60,13 @@ body.staff-page .set-body.is-wide { max-width: none; }
 body.staff-page .portal-panel > .set-row { margin: -8px -6px; border: 0; }
 body.staff-page .portal-panel > .set-row > .set-body { padding-bottom: 8px; }
 body.staff-page .set-body > p:first-child { margin-top: 0; color: var(--muted); font-size: 14px; }
+body.staff-page .set-body > p + .portal-list { margin-top: 10px; }
+body.staff-page .set-body label > .crm-meta { font-weight: 400; } /* a hint is not as heavy as the label it stands in */
+/* Reply templates: a long name wraps in its own line. It made the whole form wider than a phone. */
+body.staff-page .crm-template-list { grid-template-columns: minmax(0, 1fr); }
+body.staff-page .crm-template > summary { overflow-wrap: anywhere; }
 /* Support hours: a day and its two times on one line, also on a phone. */
-body.staff-page .set-day { display: grid; grid-template-columns: 76px minmax(0, 132px) auto minmax(0, 132px); align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+body.staff-page .set-day { display: grid; grid-template-columns: 76px minmax(0, 132px) auto minmax(0, 132px); justify-content: start; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
 body.staff-page .set-day > .crm-check { color: var(--ink); font-size: 15px; }
 @media (max-width: 699px) {
   body.staff-page .set-row > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 8px; min-height: 60px; }
@@ -69,6 +74,8 @@ body.staff-page .set-day > .crm-check { color: var(--ink); font-size: 15px; }
   body.staff-page .set-row > summary > .d-chip:not([hidden]) { grid-area: 1 / 2; }
   body.staff-page .set-row > summary::after { grid-area: 1 / 3 / span 2; align-self: center; }
   body.staff-page .set-row > summary > .crm-summary { grid-area: 2 / 1 / auto / span 2; }
+  body.staff-page .set-day { grid-template-columns: 62px minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; justify-content: stretch; }
+  body.staff-page .set-day > input { padding-inline: 8px; }
 }
 /* Growth: two lists or tables beside each other where there is room; the five lead stages fit in one view and say "Show all" in the column. */
 .growth-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; gap: 8px 28px; }
@@ -78,7 +85,7 @@ body.staff-page #lead-summary { margin: 0 0 9px; }
 body.staff-page .portal-panel #lead-board h3 { margin: 2px 4px 8px; }
 body.staff-page .portal-panel #lead-board h4 { margin: 0 0 2px; font-size: 14.5px; }
 body.staff-page #lead-board .gh-more { width: 100%; }
-body.staff-page .crm-inline > label { display: grid; gap: 6px; font-weight: 650; }
+body.staff-page .crm-inline > label:not(.crm-check) { display: grid; gap: 6px; font-weight: 650; }
 @media (min-width: 721px) { body.staff-page #lead-board { grid-auto-columns: minmax(168px, 1fr); } }
 @media (max-width: 720px) { body.staff-page #lead-summary { grid-column: 1 / -1; margin: 0; } }
 /* Rows with something to press: the words at the left, the state and the button at the end. */
@@ -103,6 +110,7 @@ body.staff-page .portal-panel :is(.s-member, .s-log) h3 { margin: 0; }
 body.staff-page .s-access-form { display: flex; flex-wrap: wrap; align-items: end; }
 body.staff-page .s-access-form > label { flex: 0 1 auto; }
 body.staff-page .s-access-form > label:first-child { flex: 1 1 300px; }
+body.staff-page .s-agent-key { margin-bottom: 10px; }
 body.staff-page .s-agent-key input { min-height: 40px; padding: 0 12px; }
 /* Search and Who above the log look like the filters of every other list. */
 body.staff-page .s-activity-form > label { gap: 4px; color: var(--d-ink-2); font-size: 13px; }
