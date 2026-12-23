@@ -3,14 +3,18 @@
 // we are of the address in words. Each contact has an email draft written from the customer's record and the role, marked
 // Draft. Nothing here sends email: a team member copies the draft, edits it and sends it by hand from a GradHarbour address,
 // then presses "Mark sent by hand" (one message per contact per role). "Do not contact" puts the address on the
-// do-not-contact list for good, here and in the DSM Ops Console.
+// do-not-contact list for good, here and in the DSM Ops Console. The list loads when the tab opens, a draft when it is opened.
 import { api, byId } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
 
 const root = byId('hc-root');
+// What the team typed in a draft, by role and contact. The page draws every draft again after each button, so without this
+// an edit in one draft was lost when another was marked sent (QA 23 Dec 2026). It lasts until this page is closed.
+const edits = new Map();
 const VERIFY_TONE = { printed: 'good', vendor: 'good', pattern: 'warn', unknown: 'muted' };
 
 function contactItem(role, contact, reload, feedback) {
+  const key = role.matchId + '|' + contact.id;
   const who = [contact.fullName, contact.title].filter(Boolean).join(', ') || contact.email;
   const head = el('p', {}, el('strong', { text: who }), ' ', chip(contact.kindLabel), ' ',
     chip(contact.verificationLabel, VERIFY_TONE[contact.verification] || 'muted', 'How sure we are of this address'),
@@ -22,6 +26,7 @@ function contactItem(role, contact, reload, feedback) {
     optOut.disabled = true;
     try {
       await api('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', data: { contactId: contact.id } });
+      for (const kept of [...edits.keys()]) if (kept.endsWith('|' + contact.id)) edits.delete(kept);
       say(feedback, contact.email + ' is on the do-not-contact list.');
       await reload();
     } catch (error) {
@@ -33,15 +38,43 @@ function contactItem(role, contact, reload, feedback) {
     actions.append(chip('Sent by hand', 'good'), el('span', { text: ' ' + contact.sent.by + ' · ' + when(contact.sent.at) }), ' ', optOut);
     return el('li', {}, head, actions);
   }
-  if (!contact.draft) {
+  if (!contact.canDraft) {
     actions.append(el('span', { class: 'crm-meta', text: 'No draft: the customer\'s record has no name.' }), ' ', optOut);
     return el('li', {}, head, actions);
   }
-  const subject = el('input', { name: 'subject', maxlength: '180', value: contact.draft.subject, 'aria-label': 'Draft subject' });
+  // Written to before, about another role: the team decides if a second message is right.
+  if (contact.lastSent) head.append(' ', chip('Already written to on ' + when(contact.lastSent.at), 'warn', 'By ' + contact.lastSent.by + ', about another role'));
+  const edited = edits.get(key);
+  const subject = el('input', { name: 'subject', maxlength: '180', value: edited?.subject || '', 'aria-label': 'Draft subject' });
   const body = el('textarea', { name: 'body', rows: '14', maxlength: '6000', 'aria-label': 'Draft email text' });
-  body.value = contact.draft.body;
+  body.value = edited?.body || '';
+  // The text comes when the draft is first opened or copied. The boxes stay closed to typing until it is there.
+  const wait = el('p', { class: 'crm-meta', role: 'status', hidden: true });
+  let ready = Boolean(edited);
+  let loading = null;
+  subject.disabled = body.disabled = !ready;
+  const load = () => loading ||= (async () => {
+    if (ready) return true;
+    say(wait, 'Loading…');
+    try {
+      const { draft } = await api('/api/staff/hiring-contacts/draft?' + new URLSearchParams({ matchId: role.matchId, contactId: contact.id }));
+      subject.value = draft?.subject || '';
+      body.value = draft?.body || '';
+      ready = true;
+      subject.disabled = body.disabled = false;
+      say(wait, '');
+    } catch (error) {
+      say(wait, error.message + ' Close this draft and open it again to retry.', true);
+      loading = null;
+    }
+    return ready;
+  })();
+  const keep = () => edits.set(key, { subject: subject.value, body: body.value });
+  subject.addEventListener('input', keep);
+  body.addEventListener('input', keep);
   const copy = el('button', { type: 'button', class: 'button secondary', text: 'Copy draft' });
   copy.addEventListener('click', async () => {
+    if (!await load()) { say(feedback, 'The draft did not load. Try again.', true); return; }
     try {
       await navigator.clipboard.writeText('To: ' + contact.email + '\nSubject: ' + subject.value + '\n\n' + body.value);
       say(feedback, 'Draft copied. Send it yourself from your GradHarbour address, then press Mark sent by hand.');
@@ -54,6 +87,7 @@ function contactItem(role, contact, reload, feedback) {
     sent.disabled = true;
     try {
       await api('/api/staff/hiring-contacts/sent', { method: 'POST', data: { matchId: role.matchId, contactId: contact.id } });
+      edits.delete(key);
       say(feedback, 'Marked as sent by you. One message per contact per role: no second draft for this contact and role.');
       await reload();
     } catch (error) {
@@ -62,10 +96,10 @@ function contactItem(role, contact, reload, feedback) {
     }
   });
   actions.append(copy, sent, optOut);
-  return el('li', {}, head,
-    el('details', {}, el('summary', {}, chip('Draft', 'warn'), el('span', { text: ' Not sent. Edit it, send it yourself, then mark it sent.' })),
-      el('div', { class: 'portal-form' }, el('label', {}, 'Subject', subject), el('label', {}, 'Email text', body))),
-    actions);
+  const draft = el('details', { open: Boolean(edited) || null }, el('summary', {}, chip('Draft', 'warn'), el('span', { text: ' Not sent. Edit it, send it yourself, then mark it sent.' })),
+    el('div', { class: 'portal-form' }, wait, el('label', {}, 'Subject', subject), el('label', {}, 'Email text', body)));
+  draft.addEventListener('toggle', () => { if (draft.open) load(); });
+  return el('li', {}, head, draft, actions);
 }
 
 function roleCard(role, reload, feedback) {
@@ -110,7 +144,16 @@ function start(session) {
     el('p', { text: 'HR, talent and hiring-manager contacts for each role we have sent, team only. Every email here is a draft: nothing is sent '
       + 'from this page. Edit it, send it yourself from your GradHarbour address, then mark it sent. One message per contact per role.' }),
     el('div', { class: 'button-row' }, refresh), el('p', {}, el('label', {}, onlyWith, ' Only roles with contacts')), totals, feedback, list);
-  reload();
+  // The first load waits for the tab, like Contacts (staff-contacts.js): most console visits never open it.
+  const view = root.closest('.s-view');
+  let started = false;
+  const open = () => {
+    if (started || !view?.classList.contains('is-active')) return;
+    started = true;
+    reload();
+  };
+  new MutationObserver(open).observe(view, { attributes: true, attributeFilter: ['class'] });
+  open();
 }
 
 whenStaffReady(start);
