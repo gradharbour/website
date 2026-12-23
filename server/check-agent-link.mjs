@@ -157,6 +157,18 @@ assert.equal(daveContext.matches, undefined);
 assert.equal(daveContext.knowledgeVersion, notes.knowledgeVersion);
 assert.equal((await agent('/api/agent/people/alice', { headers: { 'x-candidate-email': 'alice@example.com' } })).knowledgeVersion, notes.knowledgeVersion);
 
+// The agents work from what the customer saves in the form of the dashboard. The profile has the answers that were saved before the service was
+// on. One answer changed while it is on is in the form and in the profile, and the other answers stay.
+const savedFor = async (id) => {
+  const { profile, form } = await agent('/api/agent/people/' + id, { headers: { 'x-candidate-email': id + '@example.com' } });
+  return { profile: ['name', 'location', 'educationLevel', 'targetRoles', 'skills'].map((name) => profile?.[name]),
+    form: ['name', 'locations', 'educationLevel', 'roles', 'skills'].map((name) => form[name]) };
+};
+assert.deepEqual((await savedFor('alice')).profile, ['Alice', 'Dublin', "Master's", 'Analyst', 'SQL']);
+await call('/api/me/details', { method: 'PUT', headers: bob, data: { values: { skills: 'SQL, Power BI' } } });
+assert.deepEqual(await savedFor('bob'), { profile: ['Bob', 'Dublin', "Master's", 'Analyst', 'SQL, Power BI'],
+  form: ['Bob', 'Dublin', 'master', 'Analyst', 'SQL, Power BI'] });
+
 // Leases: one agent per person per step; renewing keeps the start; expired leases can be taken over.
 const lease = (data, key = key1, status = 200) => agent('/api/agent/leases', { method: 'POST', data, key }, status);
 const first = await lease({ ...A, stage: 'find' });

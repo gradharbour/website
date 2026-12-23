@@ -257,6 +257,8 @@ const draftOf = async (matchId, contactId, status = 200, headers = owner) => cal
 const noraDraft = (await draftOf('m-acme', nora.id)).draft;
 assert.match(noraDraft.body, /^Hello Nora,/);
 assert.match(noraDraft.body, /Eva Example recently applied for the Sales Development Representative role at Acme\./);
+assert.match(noraDraft.body, /\n- Education: Master's\n- Skills: Sales, CRM, Cold calling\n- Based in: Dublin\n/,
+  'the facts are the ones the customer saved in the form');
 let drafts = 0;
 for (const r of data.roles) for (const c of r.contacts) {
   const { draft: text } = await draftOf(r.matchId, c.id);
