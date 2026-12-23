@@ -21,7 +21,7 @@ https://gradharbour.com runs the Cloudflare worker `www` (`docs/HOSTING.md`). On
 6. **Check.** `npx wrangler deployments status` shows the version that is now live and its message. https://gradharbour.com/api/version must show the `main` commit from step 3 and `"dirty": false`. Then open the pages the change touched.
 7. **Record.** Write the commit and the site version in the pull request.
 8. **Knowledge library.** If the release changes what customers are told (a service, a policy, booking times, a reply template), list in the pull request the library entries an owner must update and publish in Operations > Workflow (`docs/OPERATIONS.md`, Workflow tab), and update them straight after the deploy. When a fact in code changes, `facts` on `/api/version` changes too: add a line to `docs/KNOWLEDGE-CHANGES.md` (`server/check-knowledge-drift.mjs` fails without it).
-9. **Crons.** The worker has three crons (`0 8 * * *`, `0 7 * * *` and `*/5 * * * *` in `wrangler.jsonc`). Before a release that adds a cron, the releasing founder confirms the account's total stays within the 5 the Workers free plan allows (`docs/OPERATIONS.md`, Automations).
+9. **Crons.** The worker has four crons (`0 8 * * *`, `0 7 * * *`, `*/5 * * * *` and `15 * * * *` in `wrangler.jsonc`). Before a release that adds a cron, the releasing founder confirms the account's total stays within the 5 the Workers free plan allows (`docs/OPERATIONS.md`, Automations).
 
 To go back, `npx wrangler deployments list` lists the earlier versions and `npx wrangler rollback <version-id>` makes one live again. A rollback does not undo migrations. Migrations only add tables and columns, so the older code keeps working on the newer database.
 
@@ -46,7 +46,7 @@ Other places that used the old address: the canonical, social and sitemap addres
 
 ## Public customer website
 
-Website visitors can access Contact and Booking or choose My dashboard and sign in with Google, or with an email and password. Customers can update their profile and search preferences, upload an original CV, review shortlisted roles and tailored materials, and track confirmed applications. They can also contact the team within their account. The separate structure and role keyword checks read files locally in the browser. The primary owner can manage candidates and log confirmed submissions in Operations. Authorised booking staff can manage the booking inbox. The activity log records staff changes, support replies and CV downloads.
+Website visitors can access Contact and Booking or choose My dashboard and sign in with Google, or with an email and password. Customers can update their profile and search preferences, upload an original CV, see the roles our team chose and the tailored CVs, stop an application before it is sent, and track confirmed applications. They can also contact the team within their account. The separate structure and role keyword checks read files locally in the browser. The primary owner can manage candidates and log confirmed submissions in Operations. Authorised booking staff can manage the booking inbox. The activity log records staff changes, support replies and CV downloads.
 
 ## Company accounts
 
@@ -71,13 +71,13 @@ Add only verified settings to the host. `GRADHARBOUR_PUBLIC_EMAIL` is the public
 
 ## Real onboarding and payments
 
-Agree the founders' legal roles, company identity, policies and service scope. Confirm the licensing and charging position for the exact model. Finish candidate review of the final CV and answers, support response times, CV scanning, candidate account deletion, retention, and verified backup restoration. If candidate or employer payments are approved for this model, choose invoicing or hosted checkout and test receipts, duplicate payment events and refunds in the payment provider’s sandbox before enabling live billing.
+Agree the founders' legal roles, company identity, policies and service scope. Confirm the licensing and charging position for the exact model. Finish the team's check of the final CV and answers, support response times, CV scanning, candidate account deletion, retention, and verified backup restoration. If candidate or employer payments are approved for this model, choose invoicing or hosted checkout and test receipts, duplicate payment events and refunds in the payment provider’s sandbox before enabling live billing.
 
 ## Draft licensing enquiry
 
 Hello,
 
-We are planning GradHarbour, a graduate job-search service in Ireland. We are considering helping candidates identify suitable vacancies, tailor their CVs and, where a candidate expressly approves, submit applications on their behalf. We are also considering how the service could be funded, including an employer-funded option, a candidate fee, or separate CV and interview coaching.
+We are planning GradHarbour, a job application service for job seekers in any country. We are considering choosing suitable vacancies within the preferences a candidate gives us, tailoring their CV and, with the candidate's permission for the service, submitting applications on their behalf. A named member of our team would check each application, and the candidate could stop one before it is sent. We are also considering how the service could be funded, including an employer-funded option, a candidate fee, or separate CV and interview coaching.
 
 Could you please confirm whether the proposed activities require an employment agency licence, who may pay for each service, and whether any conditions apply to offering a refund if a paying customer does not secure an interview?
 

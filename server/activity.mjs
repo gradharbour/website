@@ -39,7 +39,14 @@ async function trackRequest(env, kind, actor, request, pathname, response, candi
     try {
       const body = await response.clone().json();
       if (body.match?.decision) action = { approved: 'Match approved', declined: 'Match declined', pending: 'Match decision withdrawn' }[body.match.decision] || action;
-      if (body.mode) details = { mode: body.mode, revision: body.revision ?? null };
+      // A role the customer stops is saved as declined with withdrawn_at; the log says who ended it (QA 23 Dec 2026).
+      if (body.match?.decision === 'declined' && body.match.withdrawnAt) action = 'Customer stopped the application';
+      if (body.mode) {
+        details = { mode: body.mode, revision: body.revision ?? null };
+        // The change by name. The form saved again with the same setting is not a change and keeps the general label.
+        const before = await stmt(env.DB, 'SELECT mode FROM application_permission_events WHERE candidate_id = ? AND revision = ?', candidateId || actor.id, (body.revision || 0) - 1).first();
+        if (before?.mode !== body.mode) action = { active: 'Application service turned on', paused: 'Application service paused', withdrawn: 'Application service stopped' }[body.mode] || action;
+      }
     } catch { /* The label alone is enough. */ }
   }
   const subject = found ? pathname.match(found[0])[1] || (candidateId || pathname) : pathname;
@@ -58,7 +65,7 @@ function systemActivity(db, actor, action, subjectId, candidateId, at, details =
   return trackActivity(db, 'system', actor, action, subjectId, at, { candidateId, details, afterWrite: true });
 }
 function mailActivity(db, row, at) {
-  const label = { weekly: 'Weekly update sent', access: 'Service email sent', 'service-mode': 'Application service email sent', 'account-setup': 'Account set-up email sent' }[row.kind];
+  const label = { weekly: 'Weekly report sent', monthly: 'Monthly report sent', access: 'Service email sent', 'service-mode': 'Application service email sent', 'account-setup': 'Account set-up email sent' }[row.kind];
   return systemActivity(db, ACTIVITY_MAILER, label || 'Email sent: ' + String(row.kind).replace(/-/g, ' '),
     row.id, row.candidate_id, at);
 }

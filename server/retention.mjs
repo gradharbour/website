@@ -4,7 +4,8 @@
 // public.mjs) and job-site logins after a service ends (VAULT_PURGE_DAYS, applydesk-vault.mjs). The periods below are
 // cautious ones that keep records only while the team still needs them. The privacy notice states them too (dist/privacy.html
 // and dist/data-privacy.html, "How long we keep it"; server/check-public-legal.mjs compares them). Change a period here, in
-// docs/OPERATIONS.md and in both privacy pages together.
+// docs/OPERATIONS.md and in both privacy pages together. Rows are read and written in batches, never one call per row: the hour's
+// other jobs share the same 50 database calls (QA 23 Dec 2026, A1).
 const RETENTION = Object.freeze({
   // WhatsApp messages with the company number. A chat with no message left goes too, unless the person opted out: then
   // only the number stays (name cleared), so the opt-out is still honoured.
@@ -32,6 +33,8 @@ const RETENTION = Object.freeze({
   deletionTaskDays: 21,
   deletionAlertDays: 28,
 });
+// Where the owner completes a deletion request, in the words of the menu (application-operations.js, "Needs attention").
+const DELETION_PLACE = 'Operations > Engine > Application service > Needs attention';
 const RETENTION_PROOFS_PER_RUN = 50;
 const RETENTION_VAULT_PER_RUN = 20;
 
@@ -56,31 +59,32 @@ async function retentionRun(env, at = now()) {
     stmt(db, 'DELETE FROM ops_runs WHERE started_at < ?', before(RETENTION.opsDays)),
     stmt(db, 'DELETE FROM ops_error_counts WHERE day < ?', before(RETENTION.opsDays).slice(0, 10)),
     stmt(db, 'DELETE FROM ops_alerts WHERE resolved_at IS NOT NULL AND resolved_at < ?', before(RETENTION.opsDays)),
+    stmt(db, `SELECT id, proof_key AS proofKey FROM applydesk_cloud_sessions WHERE proof_key IS NOT NULL
+      AND COALESCE(closed_at, updated_at) < ? ORDER BY COALESCE(closed_at, updated_at) LIMIT ?`, before(RETENTION.proofDays), RETENTION_PROOFS_PER_RUN),
+    // Job-site logins of customers who never had a paid service (applydeskVaultPurge covers those whose service ended).
+    stmt(db, `SELECT v.id, v.candidate_id AS candidateId, v.host FROM applydesk_portal_accounts v
+      WHERE NOT EXISTS (SELECT 1 FROM customer_services s WHERE s.candidate_id = v.candidate_id) AND v.updated_at < ?
+      ORDER BY v.updated_at, v.id LIMIT ?`, before(RETENTION.vaultNoServiceDays), RETENTION_VAULT_PER_RUN),
   ]);
+  const [oldProofs, oldLogins] = results.slice(-2).map((result) => result.results || []);
   const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, opsRuns, opsErrors, opsAlerts] = results.map(retentionChanges);
   // Screenshots: the file first, then the key, so a file that can not be removed is tried again tomorrow.
-  let proofs = 0;
-  for (const row of await all(stmt(db, `SELECT id, proof_key AS proofKey FROM applydesk_cloud_sessions WHERE proof_key IS NOT NULL
-    AND COALESCE(closed_at, updated_at) < ? ORDER BY COALESCE(closed_at, updated_at) LIMIT ?`, before(RETENTION.proofDays), RETENTION_PROOFS_PER_RUN))) {
+  const removed = [];
+  for (const row of oldProofs) {
     try {
       await env.BUCKET.delete(row.proofKey);
-      await run(stmt(db, 'UPDATE applydesk_cloud_sessions SET proof_key = NULL WHERE id = ? AND proof_key = ?', row.id, row.proofKey));
-      proofs += 1;
+      removed.push(stmt(db, 'UPDATE applydesk_cloud_sessions SET proof_key = NULL WHERE id = ? AND proof_key = ?', row.id, row.proofKey));
     } catch {
       console.error('Retention: a confirmation screenshot could not be removed; it is tried again tomorrow');
     }
   }
-  // Job-site logins of customers who never had a paid service (applydeskVaultPurge covers those whose service ended).
-  let logins = 0;
-  for (const row of await all(stmt(db, `SELECT v.id, v.candidate_id AS candidateId, v.host FROM applydesk_portal_accounts v
-    WHERE NOT EXISTS (SELECT 1 FROM customer_services s WHERE s.candidate_id = v.candidate_id) AND v.updated_at < ?
-    ORDER BY v.updated_at, v.id LIMIT ?`, before(RETENTION.vaultNoServiceDays), RETENTION_VAULT_PER_RUN))) {
-    await batch(db, [stmt(db, 'DELETE FROM applydesk_portal_accounts WHERE id = ?', row.id),
-      trackActivity(db, 'system', applydeskSystem(), 'Portal password deleted (no paid service)', row.candidateId, at,
-        { candidateId: row.candidateId, details: { host: row.host }, afterWrite: true })]);
-    logins += 1;
-  }
-  return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, proofs, logins,
+  // Each login's activity row follows its own delete in the batch, so it is written only when that delete removed the login.
+  const writes = [...removed, ...oldLogins.flatMap((row) => [stmt(db, 'DELETE FROM applydesk_portal_accounts WHERE id = ?', row.id),
+    trackActivity(db, 'system', applydeskSystem(), 'Portal password deleted (no paid service)', row.candidateId, at,
+      { candidateId: row.candidateId, details: { host: row.host }, afterWrite: true })])];
+  if (writes.length) await batch(db, writes);
+  return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts,
+    proofs: removed.length, logins: oldLogins.length,
     opsRuns, opsErrors, opsAlerts } };
 }
 
@@ -94,18 +98,19 @@ async function deletionReminders(env, at = now()) {
     WHERE d.requested_at <= ? AND NOT EXISTS (SELECT 1 FROM automation_state s WHERE s.key = 'deletion-task:' || d.candidate_id)
     ORDER BY d.requested_at LIMIT 20`, retentionBefore(at, RETENTION.deletionTaskDays)));
   const day = (iso, plus = 0) => new Date(Date.parse(iso) + plus * 86400000).toISOString().slice(0, 10);
-  for (const row of due) {
+  const writes = due.flatMap((row) => {
     const key = 'deletion-task:' + row.id;
     const notes = `A customer asked for their data to be deleted on ${day(row.requestedAt)}. GDPR gives one month: complete it by `
-      + `${day(row.requestedAt, 30)} in Operations > Application service > Deletion requests. From day ${RETENTION.deletionAlertDays} the owners get a red alert.`;
-    await batch(db, [
+      + `${day(row.requestedAt, 30)} in ${DELETION_PLACE} (${automationOrigin(env)}/staff#service-operations). From day ${RETENTION.deletionAlertDays} the owners get a red alert.`;
+    return [
       stmt(db, `INSERT INTO staff_tasks (id, project_id, title, notes, status, priority, assignee_email, due_on, contact_email, enquiry_id,
         checklist, position, created_by, created_at, updated_at, done_at) SELECT ?1, NULL, ?2, ?3, 'todo', 'high', ?4, ?5, NULL, NULL, '[]', ?6, 'automation', ?7, ?7, NULL
         WHERE NOT EXISTS (SELECT 1 FROM automation_state WHERE key = ?8)`,
       crypto.randomUUID(), 'Deletion request waiting ' + RETENTION.deletionTaskDays + ' days', notes, owner, day(row.requestedAt, RETENTION.deletionAlertDays),
       Date.now(), at, key),
       stmt(db, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING', key, '1', at),
-    ]);
-  }
+    ];
+  });
+  if (writes.length) await batch(db, writes);
   return { detail: { tasks: due.length } };
 }

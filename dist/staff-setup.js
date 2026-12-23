@@ -1,14 +1,13 @@
 import { api, byId, node, tell, refocus } from './portal-shared.js';
 
 // Customer set-up by the team (server/customer-setup.mjs): set up a new customer from a lead, and fill the selected
-// customer's application form, upload their CV and turn their application service on, pause it or withdraw it, on
-// their instruction. The form is the customer's own record: their edits show here and these show in their Profile.
+// customer's application form, upload their CV and turn their application service on, pause it or stop it. The team decides;
+// no tick from the customer is needed. The form is the customer's own record: their edits show here and these show in their Profile.
 const FIELDS = ['name', 'experience', 'skills', 'facts', 'linkedin', 'roles', 'locations', 'industries', 'commute', 'workModes', 'seniority',
   'employmentTypes', 'programmeTypes', 'availability', 'dailyLimit', 'minimumPay', 'authorised', 'sponsorship', 'workRight', 'exclusions', 'answers', 'mail'];
 const ACTIONS = { account: 'Account set up', profile: 'Form saved', cv: 'CV uploaded', active: 'Application service turned on',
-  paused: 'Applications paused', withdrawn: 'Permission withdrawn' };
-const MODES = { active: 'On', paused: 'Paused', withdrawn: 'Withdrawn' };
-const CONSENT = 'gradharbour-delegated-v1';
+  paused: 'Applications paused', withdrawn: 'Applications stopped' };
+const MODES = { active: 'On', paused: 'Paused', withdrawn: 'Stopped' };
 const when = (value) => new Intl.DateTimeFormat('en-IE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Dublin' }).format(new Date(value));
 
 const select = byId('candidate-select');
@@ -16,12 +15,13 @@ const fold = byId('setup-service');
 const form = byId('setup-form');
 const feedback = byId('setup-feedback');
 let current = null; // { id, view }
+let shownLinkedin = ''; // the LinkedIn link the form was filled with
 
 function path(suffix = '/application-service') {
   return '/api/staff/candidates/' + encodeURIComponent(current.id) + suffix;
 }
 
-function instruction() {
+function details() {
   return { channel: form.elements.channel.value, note: form.elements.note.value.trim() };
 }
 
@@ -29,6 +29,8 @@ function values() {
   const data = {};
   for (const name of FIELDS) data[name] = form.elements[name].value.trim();
   data.availabilityReplies = form.elements.availabilityReplies.checked;
+  // A link saved elsewhere while this form is open is newer than the one shown here: the server keeps it unless this one was changed.
+  data.linkedinWas = shownLinkedin;
   if (data.dailyLimit !== '') data.dailyLimit = Number(data.dailyLimit);
   return data;
 }
@@ -39,8 +41,8 @@ function fill(profile = {}) {
     const value = profile[name];
     element.value = value == null ? (name === 'dailyLimit' ? '5' : name === 'mail' ? 'each' : '') : String(value);
   }
+  shownLinkedin = form.elements.linkedin.value.trim();
   form.elements.availabilityReplies.checked = profile.availabilityReplies === true;
-  for (const name of ['confirmed', 'tailor', 'apply']) form.elements[name].checked = false;
 }
 
 function render(keepForm = false) {
@@ -49,7 +51,7 @@ function render(keepForm = false) {
   const state = view.deletion ? 'The customer asked for their account to be deleted. Their record cannot be changed.'
     : permission ? 'Application service: ' + (MODES[permission.mode] || permission.mode) + ' (since ' + when(permission.updatedAt) + ').'
       : 'Application service: not turned on yet.';
-  byId('setup-state').textContent = state + (view.draft ? ' Form saved ' + when(view.draft.updatedAt) + ', not yet confirmed.' : '');
+  byId('setup-state').textContent = state + (view.draft ? ' Form saved ' + when(view.draft.updatedAt) + ', not in use until you press Save and turn on.' : '');
   byId('setup-cv').textContent = view.cv ? 'Current CV: ' + view.cv.filename + ', uploaded ' + when(view.cv.createdAt) + '.' : 'No CV uploaded yet.';
   if (!keepForm) fill(view.draft?.profile || permission?.profile || {});
   for (const id of ['setup-save-draft', 'setup-turn-on', 'setup-pause', 'setup-withdraw', 'setup-cv-upload']) byId(id).disabled = view.deletion;
@@ -59,8 +61,7 @@ function render(keepForm = false) {
   list.replaceChildren(...(view.setups.length ? view.setups.map((row) => {
     const item = node('li');
     const channel = view.channels.find((option) => option.value === row.channel)?.label || row.channel;
-    item.append(node('strong', ACTIONS[row.action] || row.action), node('p', 'On the customer’s instruction (' + channel + '), '
-      + when(row.at) + ', by ' + row.staffEmail + '.'));
+    item.append(node('strong', ACTIONS[row.action] || row.action), node('p', when(row.at) + ', by ' + row.staffEmail + ' (details from a ' + channel + ').'));
     if (row.note) item.append(node('p', 'Note: ' + row.note));
     return item;
   }) : [node('li', 'Nothing done by the team yet.')]));
@@ -97,22 +98,19 @@ async function act(button, operation, keepForm = false) {
 
 byId('setup-save-draft').addEventListener('click', (event) => act(event.currentTarget, async () => {
   const previous = current.view.draft?.updatedAt || '';
-  await api(path(), { method: 'PUT', data: { mode: 'draft', previous, ...instruction(), ...values() } });
+  await api(path(), { method: 'PUT', data: { mode: 'draft', previous, ...details(), ...values() } });
   return 'Form saved. The customer sees it in Profile.';
 }));
 
 byId('setup-turn-on').addEventListener('click', (event) => act(event.currentTarget, async () => {
   if (!current.view.cv) throw new Error('Upload the customer’s CV first.');
-  const agreed = ['confirmed', 'tailor', 'apply'].every((name) => form.elements[name].checked);
-  if (!agreed) throw new Error('Tick the three things the customer agreed to before turning the service on.');
-  await api(path(), { method: 'PUT', data: { mode: 'active', revision: current.view.permission?.revision || 0, cvId: current.view.cv.id,
-    consent: CONSENT, confirmed: true, tailor: true, apply: true, ...instruction(), ...values() } });
+  await api(path(), { method: 'PUT', data: { mode: 'active', revision: current.view.permission?.revision || 0, ...details(), ...values() } });
   return 'Application service turned on. The customer has been emailed.';
 }));
 
-for (const [id, mode, done] of [['setup-pause', 'paused', 'Applications paused.'], ['setup-withdraw', 'withdrawn', 'Permission withdrawn.']]) {
+for (const [id, mode, done] of [['setup-pause', 'paused', 'Applications paused.'], ['setup-withdraw', 'withdrawn', 'Applications stopped.']]) {
   byId(id).addEventListener('click', (event) => act(event.currentTarget, async () => {
-    await api(path(), { method: 'PUT', data: { mode, revision: current.view.permission?.revision || 0, ...instruction() } });
+    await api(path(), { method: 'PUT', data: { mode, revision: current.view.permission?.revision || 0, ...details() } });
     return done + ' The customer has been emailed.';
   }));
 }

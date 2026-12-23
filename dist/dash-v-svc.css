@@ -1,7 +1,7 @@
 /* dash-v-svc: view redesign (5 Dec 2026). Loaded after dash-premium.css.
-   Services (#services), Weekly report (#reports) and Support (#support): glass panels from the --p-glass tokens,
-   the Overview's service meter and status dots, a day-card and time-pill session picker, glass report numbers with
-   a small applied-per-day chart, and a calm message thread. Light + dark. Reduced motion: no transitions.
+   Services (#services), Reports (#reports) and Support (#support): glass panels from the --p-glass tokens,
+   the Overview's service meter and status dots, a day-card and time-pill session picker, the list of weekly and monthly
+   reports, and a calm message thread. Light + dark. Reduced motion: no transitions.
    Reduced transparency: solid surfaces. */
 
 body.customer-page :is(#services, #reports, #support) {
@@ -146,31 +146,35 @@ body.customer-page #progress-list .vs-app:is([data-stage="offer"], [data-stage="
 body.customer-page #progress-list .vs-app:is([data-stage="rejected"], [data-stage="withdrawn"], [data-stage="declined"]) .is-current::after { background: color-mix(in srgb, var(--ink) 40%, transparent); box-shadow: none; }
 body.customer-page #progress-list > li.empty { padding: 18px 4px; color: var(--vs-sub); }
 
-/* ---------- Weekly report ---------- */
-.customer-page .vs-report-head { align-items: center; margin-bottom: 16px; }
-body.customer-page #report-period { margin: 0; font: 650 20px/1.25 var(--font); letter-spacing: -.02em; }
-body.customer-page #report-form { display: flex; align-items: center; gap: 6px; padding: 5px; border: 1px solid var(--p-glass-edge, var(--line)); border-radius: 999px; background: var(--vs-glass); box-shadow: var(--p-glass-hl, none), var(--p-shadow, none); }
-/* The label keeps its accessible name; only its visible text is hidden. */
-body.customer-page #report-form label { display: block; margin: 0; font-size: 0; line-height: 0; }
-body.customer-page #report-form input { min-height: 40px; margin: 0; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font: 500 14.5px/1 var(--font); box-shadow: none; }
-body.customer-page #report-form .button { min-height: 40px; margin: 0; padding-inline: 16px; }
-body.customer-page #report-counts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin: 0; }
-body.customer-page #report-counts > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 4px; margin: 0; padding: 14px 16px 12px; border: 1px solid var(--vs-tile-edge); border-radius: 18px; background: var(--vs-glass); box-shadow: var(--p-glass-hl, none); }
-body.customer-page #report-counts dd { margin: 0; color: var(--ink); font: 700 2rem/1 var(--font); letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
-body.customer-page #report-counts dt { margin: 0; color: var(--vs-sub); font-size: 13px; font-weight: 500; }
-body.customer-page #report-counts > [data-key="submitted"] dd { color: var(--vs-teal); }
-body.customer-page #report-counts > [data-key="declined"] dd, body.customer-page #report-counts > [data-key="withdrawn"] dd { color: var(--vs-sub); }
-
-.customer-page .vs-days { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: end; gap: 10px; height: 150px; margin: 18px 0 0; padding: 34px 16px 10px; border: 1px solid var(--vs-tile-edge); border-radius: 18px; background: var(--vs-glass); box-shadow: var(--p-glass-hl, none); }
-.customer-page .vs-days[hidden] { display: none; }
-.customer-page .vs-days::before { content: 'Applied per day'; position: absolute; top: 12px; left: 16px; color: var(--vs-sub); font: 600 12.5px/1.2 var(--font); }
-.customer-page .vs-day { display: grid; grid-template-rows: auto 1fr auto; justify-items: center; align-items: end; gap: 6px; height: 100%; }
-.customer-page .vs-day b { color: var(--vs-sub); font: 600 12px/1 var(--font); font-variant-numeric: tabular-nums; }
-.customer-page .vs-bar { align-self: end; width: min(28px, 70%); height: calc(4px + var(--h, 0) * (100% - 4px)); min-height: 4px; border-radius: 8px; background: color-mix(in srgb, var(--vs-teal) 22%, transparent); }
-.customer-page .vs-day:not([data-zero]) .vs-bar { background: linear-gradient(180deg, color-mix(in srgb, var(--vs-teal) 70%, #9ff0d2), var(--vs-teal)); }
-.customer-page .vs-day small { color: var(--vs-sub); font-size: 12px; }
-.customer-page .vs-day[data-today] small { color: var(--ink); font-weight: 700; }
-.customer-page .vs-report-link { margin: 14px 0 0; font-size: 14px; }
+/* ---------- Reports ---------- */
+/* This week and this month so far side by side, then one line for each weekly and monthly report. */
+.customer-page .vs-now-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 16px; }
+.customer-page .vs-now-row:empty { display: none; }
+.customer-page .vs-now-row .d-skel { min-height: 128px; border-radius: 22px; }
+.customer-page .vs-now { display: grid; align-content: start; gap: 2px; min-width: 0; padding: 16px; border-radius: 22px; background: var(--g-card, var(--surface)); box-shadow: var(--g-shadow, none); color: var(--vs-sub); font-size: 14px; line-height: 1.4; text-decoration: none; }
+.customer-page .vs-now strong { color: var(--ink); font: 700 2rem/1.2 var(--font); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.customer-page .vs-now .vs-now-title { color: var(--ink); font-weight: 650; }
+body.customer-page #reports .vs-head { align-items: center; }
+body.customer-page .vs-reports { margin: 0; padding: 0; list-style: none; }
+body.customer-page .vs-reports > li { margin: 0; padding: 0; border: 0; border-top: 1px solid var(--vs-line); }
+body.customer-page .vs-reports > li:first-child { border-top: 0; }
+body.customer-page .vs-reports > li.empty { padding: 14px 0; color: var(--vs-sub); }
+.customer-page .vs-report { display: flex; align-items: center; gap: 6px 12px; min-height: 60px; padding: 10px 0; color: var(--ink); text-decoration: none; }
+.customer-page .vs-report-words { display: grid; flex: 1 1 auto; min-width: 0; color: var(--vs-sub); font-size: 14px; line-height: 1.4; }
+.customer-page .vs-report-words strong { color: var(--ink); font-size: 15px; font-weight: 600; }
+.customer-page .vs-report .d-chip { flex: none; }
+.customer-page .vs-report-go { flex: none; color: var(--vs-sub); font-size: 20px; line-height: 1; }
+.customer-page :is(.vs-now, .vs-report):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 14px; }
+@media (hover: hover) {
+  .customer-page .vs-report:hover strong { color: var(--g-accent-text, var(--blue)); }
+  .customer-page .vs-now:hover .vs-now-title { color: var(--g-accent-text, var(--blue)); }
+}
+@media (max-width: 560px) {
+  .customer-page .vs-report { flex-wrap: wrap; }
+  .customer-page .vs-report-words { flex-basis: calc(100% - 40px); order: 0; }
+  .customer-page .vs-report-go { order: 1; }
+  .customer-page .vs-report .d-chip { order: 2; }
+}
 
 /* ---------- Support ---------- */
 .customer-page .vs-compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; padding: 10px !important; border: 1px solid var(--vs-tile-edge) !important; border-radius: 20px; background: var(--vs-glass) !important; box-shadow: var(--p-glass-hl, none) !important; }
@@ -202,21 +206,13 @@ body.customer-page #more-support[hidden] { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   body.customer-page #services :is(#session-days, #session-times) button { transition: background-color .18s var(--ease, ease), border-color .18s var(--ease, ease), box-shadow .18s var(--ease, ease), transform .18s var(--ease, ease); }
   body.customer-page #services :is(#session-days, #session-times) button:active { transform: scale(.97); }
-  .customer-page .vs-bar { transition: height .5s var(--ease, ease); }
 }
 
 /* ---------- Small screens ---------- */
 @media (max-width: 900px) {
   .customer-page .vs-grid { grid-template-columns: minmax(0, 1fr); }
-  body.customer-page #report-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
-  body.customer-page #report-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  body.customer-page #report-counts > [data-key="submitted"] { grid-column: 1 / -1; order: -1; }
-  body.customer-page #report-form { width: 100%; }
-  body.customer-page #report-form label { flex: 1; }
-  body.customer-page #report-form input { width: 100%; min-height: 44px; }
-  body.customer-page #report-form .button { min-height: 44px; }
   .customer-page .vs-app { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main main" "stage score"; }
   .customer-page .vs-stage { justify-self: start; }
   .customer-page .vs-score { display: flex; align-items: baseline; gap: 5px; }
@@ -230,5 +226,4 @@ body.customer-page #more-support[hidden] { display: none; }
 /* ---------- Reduced transparency: solid surfaces ---------- */
 @media (prefers-reduced-transparency: reduce) {
   body.customer-page :is(#services, #reports, #support) { --vs-glass: var(--surface); }
-  body.customer-page #report-form { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }

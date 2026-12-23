@@ -144,7 +144,33 @@ await put('alerts', alertsOn, bookingStaff, 403);
 await refusedWith('/api/staff/crm/settings', { method: 'PUT', data: { key: 'colours', value: {} }, headers: owner }, 422, /listed setting/);
 await put('alerts', alertsOn);
 assert.equal(activity('Changed CRM settings: alerts').at(-1).actor, 'owner@example.com');
-console.log('Passed CRM settings defaults and owner-only access.');
+// QA 23 Dec 2026 G2: two owners with Settings open. The second save, made from the old copy, is refused, so the first one's work stays.
+{
+  assert.deepEqual(Object.keys(view.versions).sort(), Object.keys(view.settings).sort());
+  assert.equal(view.versions.templates, '', 'never saved: an empty version');
+  const akshay = as('akshay', 'akshay@example.com');
+  const template = (name) => ({ id: name.toLowerCase(), name, channel: 'email', subject: 'Hello', body: 'Hi {first_name}' });
+  const save = (names, version, headers = owner, status = 200) => call('/api/staff/crm/settings',
+    { method: 'PUT', data: { key: 'templates', value: { items: names.map(template) }, version }, headers }, status);
+  const names = async () => (await settings()).templates.items.map((item) => item.name);
+  const first = await save(['One', 'Two'], '');
+  assert.match(first.version, /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal((await save(['Other'], '', akshay, 409)).error, 'Someone else changed this setting. Reload it to see their version.');
+  const loaded = (await call('/api/staff/crm/settings', { headers: akshay })).versions.templates;
+  assert.equal(loaded, first.version);
+  await pause();
+  await save(['One', 'Two', 'Three'], loaded);
+  const logged = activity('Changed CRM settings: templates').length;
+  await save(['One renamed', 'Two'], loaded, akshay, 409);
+  assert.deepEqual(await names(), ['One', 'Two', 'Three'], 'the first owner\'s template is still there');
+  assert.equal(activity('Changed CRM settings: templates').length, logged, 'a refused save is not logged');
+  await save(['x'], 5, owner, 422);
+  // Without a version it saves as before.
+  await save(['Only'], undefined);
+  assert.deepEqual(await names(), ['Only']);
+  sql.exec("DELETE FROM crm_settings WHERE key = 'templates'");
+}
+console.log('Passed CRM settings defaults, owner-only access and saves from an old copy.');
 
 // 1. Misspelled, throwaway and fake email addresses are refused with a message the person can act on, and only counted.
 for (const [email, pattern] of [
@@ -869,6 +895,12 @@ for (const [data, pattern] of [
 ]) {
   await refusedWith('/api/staff/tasks', { method: 'POST', data, headers: owner }, 422, pattern);
 }
+// QA 23 Dec 2026 G8: a blank project or message id means none. It answered 503.
+const blankIds = await call('/api/staff/tasks', { method: 'POST', data: { title: 'Blank ids', projectId: ' ', enquiryId: '  ' }, headers: owner }, 201);
+assert.deepEqual([blankIds.projectId, blankIds.enquiryId], [null, null]);
+assert.equal((await call('/api/staff/tasks/' + blankIds.id, { method: 'PATCH', data: { projectId: ' ' }, headers: owner })).projectId, null);
+await call('/api/staff/tasks/' + blankIds.id, { method: 'DELETE', headers: owner }, 204);
+sql.exec("DELETE FROM staff_activity WHERE action = 'Deleted task'");
 // A bookings teammate sees and changes only their own tasks.
 const staffBoard = await tasks('', bookingStaff);
 assert.deepEqual(staffBoard.tasks.map((item) => item.title).sort(), ['Check the Spam view', 'Reply to session requests']);
@@ -946,6 +978,20 @@ assert.deepEqual(activity('Deleted task').map((row) => row.subject), [own.id]);
 assert.equal((await call('/api/staff/projects/' + project.id, { method: 'PATCH', data: { status: 'paused' }, headers: mate })).status, 'paused');
 await call('/api/staff/projects/' + project.id, { method: 'PATCH', data: {}, headers: mate }, 422);
 await call('/api/staff/projects/missing', { method: 'PATCH', data: { status: 'done' }, headers: mate }, 404);
+// QA 23 Dec 2026 G7: a project saved from an old copy is refused, as tasks are. Without a version it still saves.
+const projectVersion = async () => (await tasks()).projects.find((item) => item.id === project.id).updatedAt;
+const seenProject = await projectVersion();
+await refusedWith('/api/staff/projects/' + project.id, { method: 'PATCH', data: { name: 'Old copy', updatedAt: '2020-01-01T00:00:00.000Z' }, headers: mate },
+  409, /Someone else changed this project/);
+await call('/api/staff/projects/missing', { method: 'PATCH', data: { status: 'done', updatedAt: seenProject }, headers: mate }, 404);
+await call('/api/staff/projects/' + project.id, { method: 'PATCH', data: { name: 'x', updatedAt: 7 }, headers: mate }, 422);
+assert.equal((await tasks()).projects.find((item) => item.id === project.id).name, 'January intake');
+await pause();
+await call('/api/staff/projects/' + project.id, { method: 'PATCH', data: { description: 'First cohort', updatedAt: seenProject }, headers: mate });
+assert.notEqual(await projectVersion(), seenProject);
+const projectSaves = activity('Updated project').length;
+await call('/api/staff/projects/' + project.id, { method: 'PATCH', data: { description: 'Second copy', updatedAt: seenProject }, headers: owner }, 409);
+assert.equal(activity('Updated project').length, projectSaves, 'a refused save is not logged');
 await call('/api/staff/projects/' + project.id, { method: 'PATCH', data: { status: 'done' }, headers: bookingStaff }, 403);
 await call('/api/staff/projects/' + project.id, { method: 'DELETE', headers: mate }, 403);
 await call('/api/staff/projects/' + project.id, { method: 'DELETE', headers: owner }, 204);
@@ -965,6 +1011,58 @@ for (const [value, pattern] of [[{ hours: [], replyTime: 'soon' }, /Choose the d
   await refusedWith('/api/staff/crm/settings', { method: 'PUT', data: { key: 'support', value }, headers: owner }, 422, pattern);
 }
 await put('support', { hours: [openOn(1)], replyTime: 'soon' }, mate, 403);
+
+// QA 23 Dec 2026 E9: with more open senders than the Gmail script can look up in one go (25), the newest 15 are always on the
+// list and the others take turns, so the person who waited longest is looked up too.
+{
+  const waiting = sql.prepare("SELECT id FROM public_enquiries WHERE workflow_status = 'new'").all().map((row) => row.id);
+  sql.exec("UPDATE public_enquiries SET workflow_status = 'closed' WHERE workflow_status = 'new'");
+  const people = Array.from({ length: 58 }, (_, i) => 'waits' + String(i).padStart(2, '0') + '@example.com');
+  const add = sql.prepare('INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES (?, ?, ?, ?)');
+  people.forEach((email, i) => add.run('waits-' + i, email, 'Hello', new Date(Date.now() - (i + 1) * 5 * 3600000).toISOString()));
+  const realNow = Date.now;
+  const watchAt = async (minutes) => {
+    Date.now = () => realNow() + minutes * 60000;
+    try { return (await bridge('claim', { quota: 0, calendar: false })).watch.map((item) => item.email); } finally { Date.now = realNow; }
+  };
+  // The script looks every 15 minutes, or every 20 when its trigger comes a moment early.
+  for (const [every, looks] of [[15, 7], [20, 11]]) {
+    const looked = new Set();
+    for (let i = 0; i < looks; i++) {
+      const watch = await watchAt(i * every);
+      assert.equal(new Set(watch).size, watch.length);
+      assert(watch.length <= 25, 'the script reads at most 25');
+      assert(people.slice(0, 15).every((email) => watch.includes(email)), 'the newest are always looked up');
+      watch.forEach((email) => looked.add(email));
+    }
+    assert.deepEqual(people.filter((email) => !looked.has(email)), [], 'everyone is looked up within ' + looks + ' looks, one every ' + every + ' minutes');
+  }
+  sql.exec("DELETE FROM public_enquiries WHERE id LIKE 'waits-%'");
+  for (const id of waiting) sql.prepare("UPDATE public_enquiries SET workflow_status = 'new' WHERE id = ?").run(id);
+}
+
+// QA 23 Dec 2026: a website message whose call is still to come can not be deleted: the row holds the only button that cancels the call.
+{
+  const add = (id, status, hours) => {
+    sql.prepare("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES (?, 'held@example.com', 'Booked a call', ?)").run(id, new Date().toISOString());
+    sql.prepare("INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, status, created_at) VALUES (?, ?, 'Held', 'held@example.com', ?, ?, ?)")
+      .run('call-' + id, id, new Date(Date.now() + hours * 3600000).toISOString(), status, new Date().toISOString());
+  };
+  add('held-booked', 'booked', 400);
+  add('held-cancelled', 'cancelled', 401);
+  add('held-past', 'booked', -400);
+  const remove = (id) => ['/api/staff/contact/' + id, { method: 'DELETE', headers: owner }];
+  await refusedWith(...remove('held-booked'), 409, /Cancel the call first\..*“Cancel call”/);
+  assert.equal(sql.prepare("SELECT enquiry_id AS id FROM intro_calls WHERE id = 'call-held-booked'").get().id, 'held-booked');
+  assert.equal(activity('Deleted website message').length, 0, 'a refused delete is not logged');
+  await call('/api/staff/intro-calls/call-held-booked', { method: 'PATCH', data: { status: 'cancelled' }, headers: owner });
+  for (const id of ['held-booked', 'held-cancelled', 'held-past']) await call(...remove(id), 204);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM public_enquiries WHERE id LIKE 'held-%'").get().n, 0);
+  assert.equal(activity('Deleted website message').length, 3);
+  sql.exec("DELETE FROM intro_calls WHERE id LIKE 'call-held-%'");
+  clearJobs();
+}
+console.log('Passed the reply watch list for every open sender and the guard on deleting a message with a call to come.');
 
 // 12. One person's history, reply templates, leads by channel and the pipeline's next step.
 const person = await call('/api/staff/crm/person?email=Guest%40Example.com', { headers: owner });
@@ -1061,6 +1159,71 @@ const exportLog = activity('Exported CRM data');
 assert.equal(exportLog.length, 3);
 assert.deepEqual(JSON.parse(exportLog[0].details), { rows: exported.sheets.reduce((total, sheet) => total + sheet.rows.length, 0), from: null, to: null,
   includeSpam: false });
+// QA 23 Dec 2026 G6, H11: the screen offers every sheet of the export, and asks for one sheet at a time in parts of 500 rows.
+// The parts together are the same rows, and one export is one line in the activity log however many parts it took.
+{
+  const screen = await readFile(new URL('../dist/staff-settings.js', import.meta.url), 'utf8');
+  const listed = [...screen.slice(screen.indexOf('const SHEETS = ['), screen.indexOf('];', screen.indexOf('const SHEETS = ['))).matchAll(/'([^']+)'/g)].map(([, name]) => name);
+  assert.deepEqual(listed, exported.sheets.map((sheet) => sheet.name), 'the CSV menu has every sheet of the export');
+  assert.doesNotMatch(screen, /a sheet for each form and one for tasks:/);
+
+  // 1,203 people, many added in the same millisecond, as an import does.
+  const add = sql.prepare(`INSERT INTO crm_people (id, email, created_at, updated_at, last_activity_at, kind, lifecycle, source, consent, email_status, created_by, updated_by)
+    VALUES (?1, ?1 || '@many.example', ?2, ?2, ?2, 'employer', 'prospect', 'import', 'none', 'unknown', 'owner@example.com', 'owner@example.com')`);
+  for (let i = 0; i < 1203; i++) {
+    const at = new Date(Date.UTC(2026, 0, 5, 9) + Math.floor(i / 700) * 1000).toISOString();
+    add.run('many-' + String(i * 7919 % 1203).padStart(4, '0'), at);
+  }
+  const asked = [];
+  const { prepare } = env.DB;
+  env.DB.prepare = (query) => { asked.push(query); return prepare(query); };
+  const part = (params, headers = owner, status = 200) => call('/api/staff/crm/export?' + new URLSearchParams(params), { headers }, status);
+  const before = activity('Exported CRM data').length;
+  const logged = () => activity('Exported CRM data').slice(before);
+  let log = '';
+  const joined = [];
+  const sizes = {};
+  for (const name of listed) {
+    let after = '';
+    const rows = [];
+    let columns = null;
+    do {
+      asked.length = 0;
+      const answer = await part({ sheet: name, ...(after ? { after } : {}), ...(log ? { log } : {}) });
+      assert.deepEqual(answer.sheets.map((sheet) => sheet.name), [name]);
+      assert(answer.sheets[0].rows.length <= 500, 'a part is at most 500 rows');
+      assert.equal(asked.some((query) => /FROM people x/.test(query)), name === 'People', 'only the query of the sheet that was asked for runs');
+      columns = answer.sheets[0].columns;
+      rows.push(...answer.sheets[0].rows);
+      sizes[name] = (sizes[name] || 0) + 1;
+      log = String(answer.log);
+      after = answer.next;
+    } while (after);
+    joined.push({ name, columns, rows });
+  }
+  env.DB.prepare = prepare;
+  const whole = await call('/api/staff/crm/export', { headers: owner });
+  assert.deepEqual(joined, whole.sheets, 'the parts together are the same as the whole export');
+  assert.equal(whole.next, undefined);
+  assert.equal(sizes.People, 3);
+  const total = whole.sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0);
+  assert.equal(logged().length, 2, 'one line for the export in parts and one for the whole one');
+  assert.deepEqual(JSON.parse(logged()[0].details), { rows: total, from: null, to: null, includeSpam: false, sheets: listed });
+  // A part that names another person's export, other dates or nothing real gets its own line: nothing leaves unrecorded.
+  const lines = logged().length;
+  await part({ sheet: 'Tasks', log }, as('akshay', 'akshay@example.com'));
+  await part({ sheet: 'Tasks', log, from: '2021-01-01' });
+  await part({ sheet: 'Tasks', log, spam: 'include' });
+  await part({ sheet: 'Tasks', log: 'x' });
+  assert.equal(logged().length, lines + 4);
+  assert.deepEqual(JSON.parse(logged()[0].details).rows, total);
+  const spamRows = (await part({ sheet: 'Contact messages', spam: 'include' })).sheets[0].rows;
+  assert(spamRows.some((row) => row[10] === 'Spam'));
+  await part({ sheet: 'Nobody' }, owner, 422);
+  await part({ sheet: 'People', after: 'nonsense' }, owner, 422);
+  await part({ sheet: 'People' }, mate, 403);
+  sql.exec("DELETE FROM crm_people WHERE id LIKE 'many-%'");
+}
 assert.deepEqual(await bridge('sheet'), { enabled: false, sheets: [] });
 await put('sheet', { enabled: true });
 const sheet = await bridge('sheet');
@@ -1168,3 +1331,6 @@ console.log('Passed the Excel workbook and CSV files: Irish dates, escaping, no 
   }
   console.log('Passed the staff page: every element the CRM screens look up exists, and every imported name is exported.');
 }
+
+// 16. The Settings screen itself, on a stand-in for the page, against this same Worker.
+await import('./check-staff-settings.mjs');

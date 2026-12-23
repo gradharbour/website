@@ -1,0 +1,437 @@
+import '../scripts/d1-limits.mjs';
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../dist/server/index.js';
+
+// The site runs on Cloudflare's Free plan: 50 database calls per request or scheduled run (a db.batch() counts as one), and D1 refuses a
+// LIKE pattern over 50 bytes. This check opens every staff page's data with many customers and fails on the call that would fail live.
+const CUSTOMERS = 60;
+const CALLS_ALLOWED = 50;
+const ROUTE_BUDGET = 30; // leaves room for the pages to grow before they reach the limit
+
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+
+let calls = 0;
+const used = () => { calls += 1; if (calls > CALLS_ALLOWED) throw new Error('Too many API requests by single Worker invocation.'); };
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  run_() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args), meta: {} };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  async first() { used(); return this.run_().results[0] || null; }
+  async all() { used(); return this.run_(); }
+  async run() { used(); return this.run_(); }
+}
+const DB = { prepare: (query) => new Statement(query), async batch(queries) {
+  used();
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.run_()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example',
+  GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com',
+  GRADHARBOUR_RESEND_KEY: 're_test_' + 'x'.repeat(24), AUTOMATION_SIGNING_SECRET: 'a'.repeat(40), GRADHARBOUR_PORTAL_VAULT_KEY: 'v'.repeat(40) };
+let mails = 0;
+globalThis.fetch = async () => { mails += 1; return new Response('{"id":"mail-1"}', { status: 200, headers: { 'content-type': 'application/json' } }); };
+const origin = 'https://gradharbour.example';
+const owner = { 'oai-authenticated-user-id': 'owner', 'oai-authenticated-user-email': 'owner@example.com' };
+let ip = 1;
+async function call(path, { method = 'GET', data } = {}, status = 200) {
+  calls = 0;
+  const response = await worker.fetch(new Request(origin + path, { method, headers: { origin, ...owner, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1), ...(data ? { 'content-type': 'application/json' } : {}) },
+    body: data ? JSON.stringify(data) : undefined }), env);
+  const text = await response.text();
+  assert.equal(response.status, status, `${path}: ${response.status} after ${calls} database calls ${text.slice(0, 200)}`);
+  try { return text ? JSON.parse(text) : null; } catch { return text; }
+}
+const put = (query, ...args) => sql.prepare(query).run(...args);
+const iso = (daysAgo = 0) => new Date(Date.now() - daysAgo * 86400000).toISOString();
+const day = (ahead = 0) => new Date(Date.now() + ahead * 86400000).toISOString().slice(0, 10);
+
+// ---------- Many customers, each with a service, a consent, jobs in the Apply queue and applications ----------
+await call('/api/staff/overview');
+const LONG_NAME = 'Department of Enterprise, Trade and Employment Shared Services Dublin';
+sql.exec('BEGIN');
+for (let n = 0; n < CUSTOMERS; n++) {
+  const id = 'c' + n;
+  put('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)', id, `customer${n}@example.net`, iso(90 - n));
+  put("INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at) VALUES (?, ?, 'Dublin', 'MSc', 'Analyst', 'SQL', '', ?)", id, 'Customer ' + n, iso(1));
+  put("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, ?, 1, ?, ?, ?)", id, n === 1 ? 'withdrawn' : 'active', 'cv-' + id,
+    JSON.stringify({ roles: 'Analyst', locations: 'Dublin', ...(n === 2 ? { visaExpiry: day(-3) } : {}) }), iso(20));
+  put('INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES (?, ?, ?, 600, ?)', id, 'cv-' + id, 'cv.pdf', iso(20));
+  if (n !== 3) put("INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at) VALUES (?, ?, 'application-support', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)", 's' + n, id, day(-10), day(30), iso(10), iso(10));
+  put("INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, team_decides, started_at, updated_by, updated_at) VALUES (?, ?, 12, 1, ?, 'owner@example.com', ?)", id, n === 4 ? 0 : 1, iso(9), iso(9));
+  for (let j = 0; j < 3; j++) {
+    const match = `${id}-m${j}`;
+    put("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?, ?, ?, 'Analyst', 'Dublin', ?, '', ?, ?, ?)", match, id, 'Company ' + j, `https://jobs.example.com/${id}/${j}`, j ? 'approved' : 'pending', iso(3), j ? iso(2) : null);
+    if (j < 2) put("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(match_id) DO UPDATE SET state = excluded.state, state_at = excluded.state_at", match, id, j ? 'ready-to-apply' : 'ready-to-decide', iso(0.1), iso(0.1));
+    else put("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on) VALUES (?, ?, 'submitted', '', '', ?, ?, ?)", id + '-a', match, iso(1), iso(1), day(-1));
+  }
+}
+sql.exec('COMMIT');
+
+// ---------- Every page's data answers inside the budget ----------
+const from = day(-30), to = day(14), today = day();
+const READS = ['/api/session', '/api/staff/overview', '/api/staff/progress', `/api/staff/reporting?from=${from}&to=${today}`, '/api/staff/alerts', '/api/staff/application-service', '/api/staff/funnel', '/api/staff/leads',
+  '/api/staff/activity', '/api/staff/candidates', '/api/staff/candidates?q=customer', '/api/staff/candidates/c0', '/api/staff/candidates/c0/file', '/api/staff/candidates/c0/timeline', '/api/staff/candidates/c0/progress',
+  '/api/staff/candidates/c0/services', '/api/staff/candidates/c0/application-service', '/api/staff/candidates/c0/autopilot', '/api/staff/candidates/c0/details-checklist', '/api/staff/candidates/c0/portal-accounts',
+  '/api/staff/candidates/c0/connections', '/api/staff/candidates/c0/weekly', '/api/staff/matches?candidateId=c0', '/api/staff/applications?candidateId=c0', '/api/staff/service-access?view=all', '/api/staff/apply-queue',
+  '/api/staff/apply-queue?state=ready-to-decide', '/api/staff/apply-queue/results', '/api/staff/applydesk/settings', '/api/staff/hiring-contacts', '/api/staff/crm/meta', '/api/staff/crm/people', '/api/staff/crm/companies',
+  '/api/staff/crm/deals', '/api/staff/crm/lists', '/api/staff/crm/imports', '/api/staff/crm/settings', '/api/staff/crm/templates', `/api/staff/crm/channels?from=${from}&to=${today}`, '/api/staff/crm/person?email=customer0@example.net',
+  '/api/staff/crm/export?dataset=people', '/api/staff/contact', '/api/staff/support', '/api/staff/employer-inbox', '/api/staff/whatsapp', '/api/staff/mail-drafts', '/api/staff/tasks', `/api/staff/calendar?from=${today}&to=${to}`,
+  '/api/staff/workflow', '/api/staff/workflow?customer=c0', '/api/staff/workflow/customers', '/api/staff/workflow/layout', '/api/staff/automations', '/api/staff/automation-keys', '/api/staff/knowledge', '/api/staff/knowledge/export',
+  '/api/staff/access', '/api/staff/agents', '/api/staff/launch', '/api/staff/company'];
+const heavy = [];
+for (const path of READS) {
+  try { await call(path); } catch (error) { heavy.push(error.message); continue; }
+  if (calls > ROUTE_BUDGET) heavy.push(`${path}: ${calls} database calls, the budget is ${ROUTE_BUDGET}`);
+}
+assert.deepEqual(heavy, [], 'staff pages over the Free plan budget');
+
+// The Apply queue still says why each customer is blocked, and only for that customer.
+const queue = await call('/api/staff/apply-queue');
+assert.equal(queue.items.length, CUSTOMERS * 2);
+const blockedFor = (id) => [...new Set(queue.items.filter((item) => item.candidateId === id).map((item) => item.blocked))];
+assert.deepEqual(blockedFor('c0'), [null]);
+assert.deepEqual(blockedFor('c1'), ['Application Support is stopped for this customer.']);
+assert.deepEqual(blockedFor('c2'), ['The customer\'s permission to work has expired. Ask them to update it.']);
+assert.deepEqual(blockedFor('c3'), ['This customer\'s service has ended.']);
+assert.deepEqual(blockedFor('c4'), ['Apply Desk is paused for this customer.']);
+assert.equal(queue.items.filter((item) => item.blocked).length, 8);
+
+// ---------- Searches take a long text (a pasted company or job title), and names with a fada ----------
+const company = await call('/api/staff/crm/companies', { method: 'POST', data: { name: LONG_NAME, kind: 'employer' } }, 201);
+const companyId = company.company?.id || company.id;
+await call('/api/staff/crm/people', { method: 'POST', data: { email: 'orla.long@example.net', firstName: 'Órla', lastName: 'Ní Bhriain', jobTitle: LONG_NAME, segment: 'employer', companyId } }, 201);
+await call('/api/staff/crm/deals', { method: 'POST', data: { name: LONG_NAME, companyId } }, 201);
+const find = (path, text) => call(path + (path.includes('?') ? '&' : '?') + 'q=' + encodeURIComponent(text));
+assert.deepEqual((await find('/api/staff/crm/companies', LONG_NAME)).companies.map((row) => row.name), [LONG_NAME]);
+assert.deepEqual((await find('/api/staff/crm/people', LONG_NAME)).people.map((row) => row.email), ['orla.long@example.net']);
+assert.deepEqual((await find('/api/staff/crm/deals', LONG_NAME)).deals.map((row) => row.name), [LONG_NAME]);
+put("INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, candidate_id, occurred_at) VALUES ('T-long', 'staff', 'owner', 'owner@example.com', ?, 'c0', 'c0', ?)", 'Note: ' + LONG_NAME, iso());
+assert.deepEqual((await find('/api/staff/activity', LONG_NAME)).activity.map((row) => row.trackingId), ['T-long']);
+for (const text of ['Órla', 'órla', 'orla', 'NÍ BHRIAIN', 'ni bhriain']) {
+  assert.deepEqual((await find('/api/staff/crm/people', text)).people.map((row) => row.email), ['orla.long@example.net'], 'people search: ' + text);
+}
+// A % or _ is searched as itself.
+assert.deepEqual((await find('/api/staff/crm/companies', '%')).companies, []);
+assert.deepEqual((await find('/api/staff/activity', '100%')).activity, []);
+
+// ---------- The 5-minute job ----------
+const later = (minutes) => new Date(Date.now() + minutes * 60000);
+async function tick() {
+  calls = 0;
+  const waits = [];
+  await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: later(0).getTime() }, env, { waitUntil: (promise) => waits.push(promise) });
+  await Promise.all(waits);
+  assert.ok(calls <= CALLS_ALLOWED, 'the 5-minute job used ' + calls + ' database calls');
+}
+// A rule for every event there is: the job reads them in one call, so its own steps still have room (22 Dec 2026: with three
+// automations on, the job emails were never read).
+const state = (key) => sql.prepare('SELECT value FROM automation_state WHERE key = ?').get(key)?.value ?? null;
+const automations = await call('/api/staff/automations');
+for (const starter of automations.starters) await call('/api/staff/automations/starters', { method: 'POST', data: { key: starter.key } }, 201);
+const steps = { 'enquiry.created': 'enquiries', 'fitcheck.created': 'fit-checks', 'call.booked': 'intro-calls', 'signup.created': 'sign-ups', 'service.granted': 'paid-services', 'scrape.finished': 'job-search',
+  'resume.created': 'cv-tailoring', 'match.approved': 'matches', 'application.sent': 'applications', 'reply.received': 'replies', 'support.created': 'support', 'knowledge.published': 'knowledge' };
+for (const [index, [event, step]] of Object.entries(steps).entries()) {
+  put(`INSERT INTO automation_rules (id, name, step, event, action, config, enabled, test, version, created_by, created_at, updated_by, updated_at)
+    VALUES (?, ?, ?, ?, 'task', '{"title":"Look at {id}","dueDays":1,"assignee":"owner@example.com"}', 1, 1, 1, 'owner@example.com', ?, 'owner@example.com', ?)`, 'r' + String(index).padStart(20, '0'), 'Rule ' + event, step, event, iso(), iso());
+}
+await tick(); // the first tick only starts each event's cursor
+sql.exec("DELETE FROM automation_state WHERE key = 'applydesk_mail_at'");
+await tick();
+assert.ok(state('applydesk_mail_at'), 'the job-email step has room with every automation on');
+const NAMES = ['mail', 'purge', 'watchdog', 'mailboxes', 'needs', 'cloud', 'customer-mail', 'pause', 'drafts', 'support'];
+const waiting = () => JSON.parse(state('tick_waiting'));
+assert.ok(!('mail' in waiting()));
+// Every step waiting at once still fits the 400 characters that table takes.
+assert.ok(JSON.stringify(Object.fromEntries(NAMES.map((name) => [name, iso().slice(0, 16)]))).length <= 400);
+
+// An event is still picked up once, and its cursor moves on.
+put("INSERT INTO candidates (id, email, created_at) VALUES ('new-1', 'new.one@example.net', ?)", new Date(Date.now() + 1000).toISOString());
+const signups = () => sql.prepare("SELECT COUNT(*) AS n FROM automation_runs WHERE event_id = 'signup.created:new-1'").get().n;
+await tick();
+await tick();
+assert.equal(signups(), 1, 'one run for one sign-up');
+
+// A step that gets no room for 3 hours opens one alert that names it, and closes when it runs again.
+const alerts = async () => (await call('/api/staff/alerts', { method: 'POST' })).alerts.filter((alert) => !alert.resolvedAt).map((alert) => alert.key);
+const STARVED = 'starved:automation-steps';
+const starvedFor = (steps) => sql.prepare("UPDATE automation_state SET value = ? WHERE key = 'tick_waiting'").run(JSON.stringify(steps));
+assert.ok(!(await alerts()).includes(STARVED));
+starvedFor({ mail: iso(0.1).slice(0, 16), retired: iso(30).slice(0, 16) });
+assert.ok(!(await alerts()).includes(STARVED), 'a wait of 2.4 hours is not an alert, nor is a step that no longer exists');
+starvedFor({ mail: iso(0.2).slice(0, 16) });
+assert.ok((await alerts()).includes(STARVED));
+assert.match(sql.prepare('SELECT detail FROM ops_alerts WHERE key = ?').get(STARVED).detail, /^Job emails and follow-ups \(waiting since /);
+// A tick with no room for the step keeps the time its wait began; a tick that runs it ends the wait and the alert.
+sql.exec("UPDATE automation_rules SET enabled = 0");
+await tick();
+assert.ok(!('mail' in waiting()), 'the step ran');
+assert.ok(!(await alerts()).includes(STARVED), 'closed once the step ran');
+// ---------- The scheduled runs: 03:15, the weekly and monthly reports and 07:00 (QA 23 Dec 2026, A1, H1, H2, H12) ----------
+// Every run is one request to the database limit, with its emails on top. A run keeps to RUN_BUDGET, so it has room for a busier day.
+const RUN_BUDGET = 45;
+const QUIET_BACKUP = 35;
+const RealDate = Date;
+const at = (time) => {
+  const fixed = RealDate.parse(time);
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [fixed])); }
+    static now() { return fixed; }
+  };
+  return fixed;
+};
+function store() {
+  const objects = new Map();
+  let version = 0;
+  const bucket = { objects, failPut: false, failGet: null,
+    async put(key, value, options = {}) {
+      if (bucket.failPut) throw new Error('R2 put failed');
+      objects.set(key, { bytes: new Uint8Array(value), etag: 'e' + (++version), httpMetadata: options.httpMetadata || {} });
+    },
+    async get(key) {
+      if (bucket.failGet === key) throw new Error('R2 get failed');
+      const object = objects.get(key);
+      return object ? { httpMetadata: object.httpMetadata, arrayBuffer: async () => object.bytes.slice().buffer } : null;
+    },
+    async delete(key) { objects.delete(key); },
+    async list({ prefix = '' } = {}) {
+      const keys = [...objects.keys()].filter((key) => key.startsWith(prefix)).sort();
+      return { objects: keys.map((key) => ({ key, etag: objects.get(key).etag, size: objects.get(key).bytes.length })), truncated: false };
+    } };
+  return bucket;
+}
+const BUCKET = store();
+const BACKUPS = store();
+for (let n = 0; n < 60; n++) await BUCKET.put('cv/c' + n + '/one.pdf', new Uint8Array([1, 2, n]));
+const nightly = { ...env, BUCKET, BACKUPS, GRADHARBOUR_SERVICE_RUN_KEY: 'r'.repeat(40), GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40) };
+async function runs(cron, time, useEnv = nightly) {
+  calls = 0;
+  mails = 0;
+  const waits = [];
+  const errors = [];
+  const [log, error] = [console.log, console.error];
+  console.log = () => {};
+  console.error = (...line) => errors.push(line.join(' '));
+  try {
+    await worker.scheduled({ cron, scheduledTime: at(time) }, useEnv, { waitUntil: (promise) => waits.push(promise) });
+    await Promise.all(waits);
+  } finally { [console.log, console.error] = [log, error]; }
+  return { calls, mails, errors };
+}
+const measured = [];
+const inBudget = (label, run, budget = RUN_BUDGET) => { measured.push(label + ': ' + run.calls + (run.mails ? ' and ' + run.mails + ' emails' : '')); assert.ok(run.calls + run.mails <= budget,
+  label + ' used ' + run.calls + ' database calls and sent ' + run.mails + ' emails; the budget is ' + budget + '. ' + run.errors.join(' | ')); };
+const lastRun = (job) => sql.prepare('SELECT status, detail FROM ops_runs WHERE job = ? ORDER BY started_at DESC, rowid DESC LIMIT 1').get(job);
+const openAlert = (key) => sql.prepare('SELECT title, detail FROM ops_alerts WHERE key = ? AND resolved_at IS NULL').get(key);
+const count = (query, ...args) => sql.prepare(query).get(...args).n;
+
+// 2027-01-05 is a Tuesday. The first night copies every file; there are also old screenshots, unused job-site logins and deletion
+// requests to work through, and one table over a page long.
+const old = '2025-06-01T00:00:00.000Z';
+sql.exec('BEGIN');
+for (let n = 0; n < 1300; n++) put("INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, candidate_id, occurred_at) VALUES (?, 'staff', 'owner', 'owner@example.com', 'Note', 'c0', 'c0', '2026-12-30T00:00:00.000Z')", 'T-page-' + n);
+for (let n = 0; n < 30; n++) {
+  put("INSERT INTO applydesk_cloud_sessions (id, match_id, candidate_id, context_id, state, started_by, proof_key, created_at, updated_at, last_activity_at, closed_at) VALUES (?, ?, ?, ?, 'done', 'owner@example.com', ?, ?, ?, ?, ?)", 'cs' + n, `c${n}-m2`, 'c' + n, 'ctx' + n, 'proof/' + n, old, old, old, old);
+  await BUCKET.put('proof/' + n, new Uint8Array([9]));
+}
+for (let n = 40; n < 55; n++) {
+  put('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)', 'free' + n, `free${n}@example.net`, old);
+  put("INSERT INTO applydesk_portal_accounts (id, candidate_id, host, login_email, secret_enc, created_by, created_at, updated_by, updated_at) VALUES (?, ?, 'jobs.example.com', 'x@example.net', 'enc', 'owner@example.com', ?, 'owner@example.com', ?)", 'pa' + n, 'free' + n, old, old);
+}
+for (let n = 30; n < 45; n++) put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, '2026-12-13T00:00:00.000Z')", 'c' + n);
+sql.exec('COMMIT');
+const first = await runs('15 * * * *', '2027-01-05T03:15:00Z');
+inBudget('The first 03:15 run', first);
+for (const job of ['backup', 'retention', 'deletion-reminders', 'self-check']) assert.equal(lastRun(job)?.status, 'ok', job + ' on the first night: ' + first.errors.join(' | '));
+const backed = JSON.parse(lastRun('backup').detail);
+assert.equal(backed.files.copied, 60, 'every file copied, after the clean-up removed the old screenshots');
+assert.equal(count('SELECT COUNT(*) AS n FROM ops_backup_files WHERE gone_at IS NULL'), 60);
+assert.ok(backed.database.rows > 1300, 'a table over a page long is read to its end');
+assert.deepEqual([JSON.parse(lastRun('retention').detail).proofs, JSON.parse(lastRun('retention').detail).logins, JSON.parse(lastRun('deletion-reminders').detail).tasks], [30, 15, 15]);
+assert.equal(count("SELECT COUNT(*) AS n FROM applydesk_cloud_sessions WHERE proof_key IS NOT NULL"), 0);
+assert.equal(count("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Portal password deleted (no paid service)'"), 15);
+assert.equal(count("SELECT COUNT(*) AS n FROM staff_tasks WHERE title LIKE 'Deletion request waiting%'"), 15);
+// A quiet night: nothing new to copy.
+const quiet = await runs('15 * * * *', '2027-01-06T03:15:00Z');
+inBudget('A quiet 03:15 run', quiet, QUIET_BACKUP);
+assert.equal(lastRun('backup').status, 'ok');
+// Files that changed, went and came back are all written down in the same few calls.
+for (let n = 0; n < 40; n++) BUCKET.objects.delete('cv/c' + n + '/one.pdf');
+for (let n = 40; n < 50; n++) await BUCKET.put('cv/c' + n + '/one.pdf', new Uint8Array([7, n]));
+inBudget('A 03:15 run after many files changed', await runs('15 * * * *', '2027-01-07T03:15:00Z'), QUIET_BACKUP);
+assert.deepEqual((({ copied, gone }) => ({ copied, gone }))(JSON.parse(lastRun('backup').detail).files), { copied: 10, gone: 40 });
+for (let n = 0; n < 10; n++) await BUCKET.put('cv/c' + n + '/one.pdf', new Uint8Array([8, n]));
+await runs('15 * * * *', '2027-01-08T03:15:00Z');
+assert.equal(count('SELECT COUNT(*) AS n FROM ops_backup_files WHERE gone_at IS NOT NULL'), 30);
+inBudget('A 03:15 run that removes old copies', await runs('15 * * * *', '2027-02-10T03:15:00Z'), QUIET_BACKUP);
+assert.equal(count('SELECT COUNT(*) AS n FROM ops_backup_files WHERE gone_at IS NOT NULL'), 0, 'the 30-day copies are removed');
+assert.equal([...BACKUPS.objects.keys()].filter((key) => key.startsWith('files/')).length, 30);
+
+// A backup that fails never stops the other jobs, and its own failure is written down and alerted in the same hour.
+BACKUPS.failPut = true;
+await BUCKET.put('cv/c55/two.pdf', new Uint8Array([5]));
+put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c46', '2027-01-15T00:00:00.000Z')");
+const failing = await runs('15 * * * *', '2027-02-11T03:15:00Z');
+inBudget('A 03:15 run with a failing backup', failing);
+assert.deepEqual(['backup', 'retention', 'deletion-reminders', 'self-check'].map((job) => lastRun(job).status), ['failed', 'ok', 'ok', 'ok']);
+assert.equal(openAlert('job:backup')?.title, 'Daily backup failed');
+assert.equal(count("SELECT COUNT(*) AS n FROM automation_state WHERE key = 'deletion-task:c46'"), 1);
+BACKUPS.failPut = false;
+// One file that cannot be read does not lose the note of the files that were copied, nor stop the ones after it.
+BUCKET.failGet = 'cv/c56/two.pdf';
+for (const n of [56, 57]) await BUCKET.put(`cv/c${n}/two.pdf`, new Uint8Array([n]));
+await runs('15 * * * *', '2027-02-12T03:15:00Z');
+assert.equal(lastRun('backup').status, 'failed');
+assert.deepEqual(sql.prepare("SELECT key FROM ops_backup_files WHERE key LIKE '%two.pdf' ORDER BY key").all().map((row) => row.key), ['cv/c55/two.pdf', 'cv/c57/two.pdf']);
+BUCKET.failGet = null;
+// A database that would need more calls than the run has: the backup stops with a name that says so, and the other jobs still run.
+sql.exec('CREATE TABLE qa_big (n INTEGER)');
+sql.exec('WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM t WHERE n < 260000) INSERT INTO qa_big SELECT n FROM t');
+const big = await runs('15 * * * *', '2027-02-13T03:15:00Z');
+inBudget('A 03:15 run with too much to back up', big);
+assert.deepEqual([lastRun('backup').status, JSON.parse(lastRun('backup').detail).error, lastRun('self-check').status], ['failed', 'BackupTooLarge', 'ok']);
+assert.match(openAlert('job:backup').detail, /BackupTooLarge/);
+assert.ok(BACKUPS.objects.has('files/cv/c56/two.pdf'), 'the files are copied even when the database export stops');
+sql.exec('DROP TABLE qa_big');
+sql.exec("DELETE FROM service_deletion_requests");
+
+// The Monday run (2027-03-01) reads the weeks of 20 customers together and sends a few emails itself. The hourly run makes the next 20
+// reports until every customer has theirs, and the 5-minute job sends the rest.
+const RUN = 20;
+const queued = (kind, day) => count("SELECT COUNT(*) AS n FROM service_mail WHERE kind = ? AND id LIKE '%-' || ?", kind, day);
+const wentOut = () => count("SELECT COUNT(*) AS n FROM service_mail WHERE kind = 'weekly' AND sent_at IS NOT NULL");
+const runsOf = (job, since) => sql.prepare('SELECT status FROM ops_runs WHERE job = ? AND started_at >= ? ORDER BY started_at, rowid').all(job, since).map((row) => row.status);
+sql.exec("UPDATE customer_services SET expires_on = '2027-12-31'");
+sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");
+const active = count("SELECT COUNT(*) AS n FROM application_permissions WHERE mode = 'active'");
+assert.equal(active, CUSTOMERS - 1);
+const monday = await runs('0 8 * * *', '2027-03-01T08:00:00Z');
+inBudget('The Monday 08:00 run', monday);
+assert.deepEqual([lastRun('weekly').status, JSON.parse(lastRun('weekly').detail).error, queued('weekly', '2027-03-01')], ['failed', 'WeeklyNotFinished', RUN], monday.errors.join(' | '));
+assert.ok(wentOut() > 0 && wentOut() === monday.mails);
+inBudget('The 08:15 run that carries on with the weekly reports', await runs('15 * * * *', '2027-03-01T08:15:00Z'));
+assert.equal(openAlert('job:weekly'), undefined, 'a run that carries on is no fault');
+await runs('15 * * * *', '2027-03-01T09:15:00Z');
+assert.deepEqual([runsOf('weekly', '2027-03-01'), queued('weekly', '2027-03-01')], [['failed', 'failed', 'ok'], active], 'every active customer has a report');
+const before = wentOut();
+inBudget('A 5-minute run with weekly reports waiting', await runs('*/5 * * * *', '2027-03-01T09:20:00Z'), CALLS_ALLOWED);
+assert.ok(wentOut() > before, 'the 5-minute job goes on sending');
+// This Monday is the 1st as well: the monthly reports begin once every weekly one is made, and go on in the same way.
+assert.equal(queued('monthly', '2027-02'), 0);
+for (const hour of [10, 11, 12]) inBudget('The ' + hour + ':15 run with monthly reports', await runs('15 * * * *', '2027-03-01T' + hour + ':15:00Z'));
+assert.deepEqual([runsOf('monthly', '2027-03-01'), queued('monthly', '2027-02')], [['failed', 'failed', 'ok'], active]);
+await runs('15 * * * *', '2027-03-01T13:15:00Z');
+assert.deepEqual([runsOf('weekly', '2027-03-01').length, runsOf('monthly', '2027-03-01').length], [3, 3], 'nothing to carry on');
+
+// Twice as many customers: a run costs the same number of calls, and the day is finished an hour at a time.
+sql.exec('BEGIN');
+for (let n = 0; n < CUSTOMERS; n++) {
+  put('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)', 'd' + n, `second${n}@example.net`, old);
+  put("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, ?, '{}', ?)", 'd' + n, 'cv-d' + n, old);
+}
+sql.exec('COMMIT');
+inBudget('A Monday run with 119 customers', await runs('0 8 * * *', '2027-03-08T08:00:00Z'));
+assert.equal(queued('weekly', '2027-03-08'), RUN);
+for (const hour of ['08', '09', '10', '11', '12']) await runs('15 * * * *', '2027-03-08T' + hour + ':15:00Z');
+assert.deepEqual([runsOf('weekly', '2027-03-08'), queued('weekly', '2027-03-08')], [['failed', 'failed', 'failed', 'failed', 'failed', 'ok'], CUSTOMERS * 2 - 1]);
+// A Monday run that never happened is picked up by the hourly one.
+inBudget('The hourly run after a Monday run that never ran', await runs('15 * * * *', '2027-03-15T08:15:00Z'));
+assert.equal(queued('weekly', '2027-03-15'), RUN);
+await runs('15 * * * *', '2027-03-22T07:15:00Z');
+assert.equal(queued('weekly', '2027-03-22'), 0, 'not before 08:00 UTC');
+// In summer the Irish Monday starts at 23:00 UTC on Sunday: nobody gets a weekly report at midnight.
+await runs('15 * * * *', '2027-06-06T23:15:00Z');
+assert.equal(queued('weekly', '2027-06-07'), 0, 'not on Sunday night');
+
+// 07:00: many service emails due at once. The run sends some, the 5-minute job the rest; a refusing sender costs no more.
+sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");
+const dueEmails = (time, attempts = 0) => { for (let n = 0; n < 40; n++) put("INSERT INTO service_mail (id, candidate_id, kind, next_at, attempts, payload_json) VALUES (?, ?, 'access', ?, ?, ?)",
+  'access-' + time + n, 'd' + n, time, attempts, JSON.stringify({ event: 'given', service: 'application-support', purchasedOn: '2027-03-01', expiresOn: '2027-04-01' })); };
+dueEmails('2027-03-30T06:00:00.000Z');
+const seven = await runs('0 7 * * *', '2027-03-30T07:00:00Z');
+inBudget('The 07:00 run', seven);
+assert.equal(lastRun('service-emails').status, 'ok');
+assert.ok(seven.mails >= 10, 'it sent ' + seven.mails);
+sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");
+dueEmails('2027-03-31T06:00:00.000Z', 4);
+const answer = globalThis.fetch;
+globalThis.fetch = async () => { mails += 1; return new Response('{"message":"no"}', { status: 422 }); };
+const tasks = () => count("SELECT COUNT(*) AS n FROM staff_tasks WHERE title LIKE '%email%' AND status <> 'done'");
+const tasksBefore = tasks();
+const refused = await runs('0 7 * * *', '2027-03-31T07:00:00Z', { ...nightly, GRADHARBOUR_BRIDGE_KEY: undefined });
+inBudget('The 07:00 run with a sender that refuses', refused);
+assert.equal(tasks(), tasksBefore + 1, 'one task for the owner, not one for each email');
+globalThis.fetch = answer;
+globalThis.Date = RealDate;
+
+// ---------- The agent link: one full batch of the Apply Desk client, and the 50 records an older copy of it sends (D2) ----------
+const SYNC_LIMIT = Number((await readFile(new URL('../apply-desk/applydesk/link.py', import.meta.url), 'utf8')).match(/^SYNC_LIMIT = (\d+)/m)[1]);
+const { key: agentKey } = await call('/api/staff/agents', { method: 'POST', data: { name: 'desk-limits' } }, 201);
+async function agent(path, data) {
+  calls = 0;
+  const response = await worker.fetch(new Request(origin + path, { method: 'POST', headers: { authorization: 'Bearer ' + agentKey, 'content-type': 'application/json' }, body: JSON.stringify(data) }), env);
+  const body = await response.json();
+  assert.equal(response.status, 200, path + ' after ' + calls + ' database calls: ' + JSON.stringify(body).slice(0, 300));
+  return body;
+}
+const sync = async (label, records) => {
+  const { results } = await agent('/api/agent/sync', { schema: 'gradharbour.applydesk.push.v2', records });
+  inBudget(label, { calls, mails: 0, errors: [] });
+  assert.deepEqual(results.map((row) => row.key), records.map((row) => row.key), 'one result for each record, in order');
+  return results;
+};
+const who = (n) => ({ candidateId: 'c' + n, email: `customer${n}@example.net` });
+for (const n of [0, 5, 6, 7, 8, 9, 10, 11]) for (const stage of ['find', 'apply', 'track']) await agent('/api/agent/leases', { ...who(n), stage });
+let keys = 0;
+const record = (n, kind, url, more = {}) => ({ key: (++keys).toString(16).padStart(32, '0'), kind, ...who(n), url, ...more });
+const newRole = (n, i) => record(n, 'match', `https://boards.example.com/${n}/${i}`, { company: 'Fresh ' + n + ' ' + i, role: 'Role ' + i, location: 'Dublin', source: 'Greenhouse', route: 'https://apply.example.com/' + i,
+  fit: { score: 80, verdict: 'Good fit', flags: ['SQL'] }, notes: 'Found today', matchId: 'c' + n + '-m0', cvId: 'cv-c' + n });
+const states = (results) => [...new Set(results.map((row) => row.state))];
+const fresh = Array.from({ length: SYNC_LIMIT }, (_, i) => newRole(0, i));
+assert.deepEqual(states(await sync('A full batch of new roles', fresh)), ['created']);
+assert.equal(count("SELECT COUNT(*) AS n FROM matches m JOIN applydesk_queue q ON q.match_id = m.id JOIN agent_records r ON r.result_id = m.id WHERE m.url LIKE 'https://boards.example.com/0/%' AND m.fit_json LIKE '%Good fit%' AND m.source = 'Greenhouse' AND q.state = 'ready-to-decide'"), SYNC_LIMIT);
+assert.deepEqual(states(await sync('The same batch sent again', fresh)), ['duplicate']);
+assert.deepEqual(states(await sync('A full batch for different customers', [5, 6, 7, 8, 9, 10, 11].slice(0, SYNC_LIMIT).map((n) => newRole(n, 1)))), ['created']);
+const lastWeek = day(-3);
+const applied = await sync('A full batch of applications', Array.from({ length: SYNC_LIMIT }, (_, i) => record(0, 'application', `https://boards.example.com/0/${i}`, { appliedBy: 'customer', submittedOn: lastWeek, matchId: 'c0-m0' })));
+assert.deepEqual(states(applied), ['created']);
+assert.equal(count("SELECT COUNT(*) AS n FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE m.url LIKE 'https://boards.example.com/0/%' AND q.state = 'applied'"), SYNC_LIMIT);
+assert.deepEqual(states(await sync('A full batch of outcomes', Array.from({ length: SYNC_LIMIT }, (_, i) => record(0, 'status', `https://boards.example.com/0/${i}`, { status: 'interview', notes: 'Called' })))), ['updated']);
+// 50 at once: what has no room is refused as "send it again", never lost and never an error for the whole call.
+let left = Array.from({ length: 50 }, (_, i) => newRole(5, 100 + i));
+let rounds = 0;
+while (left.length) {
+  rounds += 1;
+  assert.ok(rounds < 20, 'each call saves some records');
+  const results = await sync('50 records at once', left);
+  assert.ok(results.every((row) => row.state === 'created' || (row.state === 'rejected' && row.status === 503)), JSON.stringify(results.find((row) => row.state === 'rejected' && row.status !== 503)));
+  left = left.filter((_, i) => results[i].state !== 'created');
+}
+assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE url LIKE 'https://boards.example.com/5/1__'"), 50);
+
+// ---------- gatherReads: functions that read together themselves (readTogether, batch) join the same call ----------
+const { gatherReads, readTogether, batch, stmt } = new Function((await readFile(new URL('./common.mjs', import.meta.url), 'utf8'))
+  + (await readFile(new URL('./job-updates.mjs', import.meta.url), 'utf8')).match(/^function gatherReads[\s\S]*?^}$/m)[0] + '\nreturn { gatherReads, readTogether, batch, stmt };')();
+calls = 0;
+const shared = gatherReads(DB);
+const { one, list } = readTogether(shared);
+const readBoth = await Promise.all([one('SELECT COUNT(*) AS n FROM candidates'), list('SELECT id FROM candidates WHERE id IN (?, ?) ORDER BY id', 'c0', 'c1'),
+  batch(shared, [stmt(shared, 'SELECT id FROM candidates WHERE id = ?', 'c2')]), stmt(shared, 'SELECT id FROM candidates WHERE id = ?', 'c3').first()]);
+assert.deepEqual([readBoth[0].n > 0, readBoth[1].map((row) => row.id), readBoth[2][0].results[0].id, readBoth[3].id], [true, ['c0', 'c1'], 'c2', 'c3']);
+assert.equal(calls, 1, 'one database call for all of them');
+
+console.log('Database calls: ' + measured.join('; ') + '.');
+console.log('Free plan check passed: every staff read within ' + ROUTE_BUDGET + ' database calls for ' + CUSTOMERS + ' customers, long searches answered, and the 5-minute job had room for its steps.');

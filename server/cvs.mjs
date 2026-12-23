@@ -210,6 +210,8 @@ async function saveCv(request, env, user) {
         ON CONFLICT(candidate_id) DO UPDATE SET id = excluded.id, filename = excluded.filename,
           bytes = excluded.bytes, created_at = excluded.created_at`,
         user.id, cv.id, cv.filename, cv.bytes, cv.createdAt),
+      // Application Support uses the new CV at once: nobody confirms it (Deepak, 23 Dec 2026). A row without a CV has never been on.
+      stmt(env.DB, "UPDATE application_permissions SET cv_id = ? WHERE candidate_id = ? AND cv_id <> ''", cv.id, user.id),
       stmt(env.DB, 'DELETE FROM cv_cleanup WHERE id = ?', cv.id),
   ]);
   try { await flushCvCleanup(env, user.id); } catch { /* The cleanup ledger already exists. */ }
@@ -218,6 +220,8 @@ async function saveCv(request, env, user) {
 
 // Each tailored CV with its score and the kind of score (ATS Hound out of 100, or the engine's keyword match in %), and
 // the advert keywords it lacks. The score's breakdown stays with the team (docs/AGENT-LINK.md, rule 11).
+// A CV version and its application belong to the same role, so both are found through the role (matches and applications have an
+// index for that): searching applications by CV version read every application of every customer (QA 23 Dec 2026).
 async function listTailoredCvs(db, candidateId) {
   const rows = await all(stmt(db, `SELECT v.id, v.filename, v.created_at AS createdAt, m.role, m.company, a.status,
       v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
@@ -225,8 +229,8 @@ async function listTailoredCvs(db, candidateId) {
       CASE WHEN a.first_interview_at IS NOT NULL OR a.status = 'interview' THEN 1 ELSE 0 END AS interviewed,
       CASE WHEN a.first_offer_at IS NOT NULL OR a.status = 'offer' THEN 1 ELSE 0 END AS offered
     FROM application_cv_versions v JOIN matches m ON m.id = v.match_id
-    LEFT JOIN applications a ON a.cv_version_id = v.id
-    WHERE v.candidate_id = ? ORDER BY offered DESC, interviewed DESC, v.created_at DESC, v.id`, candidateId));
+    LEFT JOIN applications a ON a.match_id = v.match_id AND a.cv_version_id = v.id
+    WHERE m.candidate_id = ?1 AND v.candidate_id = ?1 ORDER BY offered DESC, interviewed DESC, v.created_at DESC, v.id`, candidateId));
   return rows.map(({ atsMissing, ...row }) => {
     const missing = jsonOr(atsMissing, []);
     return { ...row, atsMissing: Array.isArray(missing) ? missing.filter((item) => typeof item === 'string').slice(0, 20) : [] };
@@ -246,6 +250,7 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   if (proof.sha256 && proof.sha256 !== sha256) fail(422, 'The CV file does not match the SHA-256 that was sent with it.');
   await run(stmt(db, 'INSERT INTO cv_cleanup (id, candidate_id, created_at) VALUES (?, ?, ?)', cv.id, match.candidateId, cv.createdAt));
   await env.BUCKET.put(cvKey(cv.id), data, { httpMetadata: { contentType: PDF_TYPE } });
+  const at = now();
   const [saved] = await batch(db, [
     stmt(db, `INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, sha256, ats_score,
         ats_kind, ats_detail_json, ats_missing_json)
@@ -258,6 +263,12 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
       decided_at = CASE WHEN decision = 'approved' THEN NULL ELSE decided_at END
       WHERE id = ? AND EXISTS (SELECT 1 FROM application_cv_versions WHERE id = ?)`, cv.id, matchId, cv.id),
     stmt(db, `DELETE FROM cv_cleanup WHERE id = ? AND EXISTS (SELECT 1 FROM application_cv_versions WHERE id = ?)`, cv.id, cv.id),
+    // A new CV takes back the approval above, so the role returns to Ready to decide for the team to look at the new file. Left where
+    // it was, nobody could approve it there and nobody could record the application (QA 23 Dec 2026).
+    stmt(db, `UPDATE applydesk_queue SET state = 'ready-to-decide', taken_by = NULL, taken_at = NULL, state_at = ?1, updated_at = ?1
+      WHERE match_id = ?2 AND state IN ('ready-to-apply', 'needs-person', 'waiting-customer')
+        AND EXISTS (SELECT 1 FROM matches WHERE id = ?2 AND decision = 'pending' AND review_cv_id = ?3)`, at, matchId, cv.id),
+    applydeskTaskDone(db, matchId, at),
   ]);
   if (!saved.results?.length) {
     await run(stmt(db, 'UPDATE cv_cleanup SET ready = 1 WHERE id = ?', cv.id));

@@ -79,6 +79,11 @@ for (const id of ['who-decides', 'job-logins', 'cost', 'refunds', 'booking-call'
 }
 assert.equal(all.find((item) => item.id === 'job-accounts').legal_anchor, '/terms#job-accounts');
 assert.equal(all.find((item) => item.id === 'interview-guarantee').legal_anchor, '/refunds');
+// GradHarbour is for people in every country: both answers about places say so, and the FAQ page says the same (QA 23 Dec 2026, I10).
+const places = all.find((item) => item.id === 'countries').answer;
+assert.equal(places, 'Any country. Tell us where you want to work and our team searches there.');
+assert((await readFile(new URL('../dist/faq.html', import.meta.url), 'utf8')).includes(places), 'the FAQ page gives the same answer');
+for (const item of all) assert.doesNotMatch([item.title, item.answer, item.short].join(' '), /Ireland only|only in Ireland|jobs in Ireland/i, item.id);
 for (const item of all) assert.deepEqual(item.problems, [], item.id + ' passes the gate: ' + item.problems.join('; '));
 
 // 2. Admins save drafts but cannot publish.
@@ -161,6 +166,19 @@ const created = await save('hello-template', { version: 0, kind: 'template', top
   title: 'Hello', answer: 'Hi {first_name}, book here: {booking_link}' }, admin);
 assert.deepEqual(created.entry.problems, []);
 await save('hello-template', { version: 0, kind: 'template', topic: 'greeting', channel: 'email', title: 'Again', answer: 'x' }, admin, 409);
+// An email template follows the email rules before it is published: an automation that uses it would fail on each customer (QA 23 Dec 2026,
+// F9). The rules are for what is sent, the subject and the answer, not for the title the team sees.
+for (const [subject, answer, problem] of [['Hello', 'Great news! We have started your job search.', /exclamation mark/], ['Good news!', 'We have started.', /exclamation mark/],
+  ['Hello', 'We guarantee an answer soon.', /promise/]]) {
+  const broken = await save('loud-template', { version: (await entry('loud-template'))?.version || 0, kind: 'template', topic: 'other', channel: 'email', subject, title: 'Loud!', answer }, admin);
+  assert.match(broken.entry.problems.join('; '), problem);
+  await act('loud-template', 'publish', { version: broken.entry.version }, owner, 422);
+}
+const quiet = await save('loud-template', { version: (await entry('loud-template')).version, kind: 'template', topic: 'other', channel: 'email', subject: 'Hello',
+  title: 'Loud!', answer: 'We have started your job search.' }, admin);
+assert.deepEqual(quiet.entry.problems, []);
+await act('loud-template', 'publish', { version: quiet.entry.version });
+sql.exec("DELETE FROM kb_versions WHERE entry_id = 'loud-template'; DELETE FROM kb_entries WHERE id = 'loud-template';");
 const faqPerson = await save('faq-person', { version: 0, kind: 'faq', topic: 'other', title: 'Hi', answer: 'Hi {first_name}' }, admin);
 assert(faqPerson.entry.problems.includes('Unknown placeholder {first_name}'));
 
@@ -261,7 +279,7 @@ await call('/api/staff/knowledge/import-templates', { method: 'POST', data: {}, 
 const copied = await call('/api/staff/knowledge/import-templates', { method: 'POST', data: {} });
 assert.equal(copied.added, 2);
 assert.deepEqual(copied.kept, [{ id: 'reply', title: 'Reply to a message', differs: true }]);
-assert.deepEqual(copied.problems, [{ id: 'price-note', title: 'Price note', problems: ['Prices stay off the site'] }]);
+assert.deepEqual(copied.problems, [{ id: 'price-note', title: 'Price note', problems: ['Prices stay off the site', 'Take out the currency sign'] }]);
 assert.equal((await entry('reply')).version, replyVersion);
 assert.deepEqual([(await entry('thanks')).state, (await entry('thanks')).answer], ['draft', 'Hi {first_name}, thanks.']);
 const again = await call('/api/staff/knowledge/import-templates', { method: 'POST', data: {} });

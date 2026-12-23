@@ -1,4 +1,4 @@
-import { api, node, button, addLink, byId, tell, showList, dateLabel, applicationLabels } from './portal-shared.js';
+import { api, node, button, addLink, byId, tell, showList, dateLabel, applicationLabels, own } from './portal-shared.js';
 
 const filters = byId('tracker-filters');
 const more = byId('more-applications');
@@ -205,7 +205,7 @@ function applicationRow(application, expandHistory = false) {
   addLink(links, 'Job advert', application.url, { external: true, buttonStyle: 'secondary' });
   addLink(links, 'Submission evidence', application.evidenceUrl, { external: true, buttonStyle: 'secondary' });
   if (application.cvVersionId && application.cvFilename) {
-    addLink(links, 'CV used: ' + application.cvFilename, '/api/cv/' + encodeURIComponent(application.cvVersionId), { buttonStyle: 'secondary' });
+    addLink(links, 'CV used: ' + application.cvFilename, own('/api/cv/' + encodeURIComponent(application.cvVersionId)), { buttonStyle: 'secondary' });
   }
   const score = cvScore(application.atsScore, application.atsKind);
   if (score) links.append(score);

@@ -63,7 +63,10 @@ function knowledgeProblems(entry, { id = '', hosts = [], owned = [], checkedTerm
   if (kind !== 'policy' && KB_PROMISE.test(text)) problems.push('Remove the promise ("guarantee", "we will refund", "we will find you"): only a policy may state one');
   const copy = [...(surfaces.some((surface) => KB_PAGE_SURFACES.includes(surface)) ? copyProblems(text, 'page') : []),
     // A "hand it to a person" entry is never sent on WhatsApp: the team answers instead.
-    ...(entry.bot_mode !== 'handoff' && surfaces.some((surface) => KB_BOT_SURFACES.includes(surface)) ? copyProblems(text, 'whatsapp') : [])];
+    ...(entry.bot_mode !== 'handoff' && surfaces.some((surface) => KB_BOT_SURFACES.includes(surface)) ? copyProblems(text, 'whatsapp') : []),
+    // What an email template sends, by the same rules as an automation that uses it (automationCustomerDraft): refused here, or every
+    // customer's email would fail there (QA 23 Dec 2026, F9).
+    ...(kind === 'template' && entry.channel === 'email' ? copyProblems(String(entry.subject || '') + '\n' + answer, 'email') : [])];
   problems.push(...new Set(copy));
   // A live value typed by hand goes wrong as soon as the setting changes.
   const typed = new Map(copyOwnedFound(text, owned).map((hit) => [hit.text.toLowerCase(), hit]));

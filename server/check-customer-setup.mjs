@@ -8,7 +8,7 @@ import worker from '../dist/server/index.js';
 // application form, uploads the CV and turns the application service on, each step recorded with how the customer
 // asked, the date and the staff member. It is one shared record: when the customer signs in with that email they see
 // the same data, and an edit on either side shows on the other. The customer gets an email for the account and for
-// every on, pause or withdraw, with a way to undo it. Synthetic people only.
+// every on, pause or stop, with a way to undo it. Synthetic people only.
 const sql = new DatabaseSync(':memory:');
 sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
@@ -57,7 +57,6 @@ const dayWords = new Intl.DateTimeFormat('en-IE', { timeZone: 'Europe/Dublin', d
 const tinyPdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 >>\nstartxref\n29\n%%EOF\n');
 const form = { name: 'Riya Test', roles: 'Data Analyst', locations: 'Dublin', workRight: 'Stamp 1G until 2027', facts: 'MSc Data Analytics, 2026',
   experience: 'Two years of analytics work', skills: 'SQL, Python', sponsorship: 'no', authorised: 'yes', mail: 'each' };
-const agreed = { consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true };
 
 for (const id of ['owner', 'akshay', 'desk']) await call('/api/account', { method: 'POST', headers: person(id) });
 await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'akshay@example.com', role: 'admin', enabled: true } });
@@ -84,7 +83,7 @@ assert.equal(sql.prepare("SELECT status FROM funnel_leads WHERE id = 'lead-riya'
 let mail = take();
 assert.equal(mail.length, 1);
 assert.deepEqual([mail[0].to, mail[0].subject], ['riya@example.com', 'Your GradHarbour account is ready']);
-assert.match(mail[0].text, new RegExp('on your instruction \\(WhatsApp call, ' + dayWords + '\\)'));
+assert.match(mail[0].text, new RegExp('set up your GradHarbour account on ' + dayWords + ', with the details you gave us \\(WhatsApp call\\)\\.'));
 assert.match(mail[0].text, /https:\/\/gradharbour\.example\/dashboard/);
 assert.match(mail[0].text, /If you did not ask for this, reply to this email/);
 assert.doesNotMatch(mail[0].text, /Paid on the call|akshay/);
@@ -127,23 +126,23 @@ assert.equal(view.draft.updatedAt, edited.updatedAt);
 await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'draft', previous: draft.updatedAt, channel: 'whatsapp-call', ...form } }, 409);
 
 // ---------- 3. The team uploads the CV and turns the service on ----------
-await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'whatsapp-call', ...form, ...agreed } }, 422);
+await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'whatsapp-call', ...form } }, 422);
 await call(`/api/staff/candidates/${riya}/cv?channel=whatsapp`, { method: 'POST', headers: bookings, body: tinyPdf, type: 'application/pdf' }, 403);
 await call(`/api/staff/candidates/${riya}/cv`, { method: 'POST', headers: admin, body: tinyPdf, type: 'application/pdf' }, 422);
 const { cv } = await call(`/api/staff/candidates/${riya}/cv?channel=whatsapp`, { method: 'POST', headers: { ...admin, 'X-Filename': 'Riya-CV.pdf' }, body: tinyPdf, type: 'application/pdf' }, 201);
 mine = await call('/api/application-service', { headers: customer });
 assert.deepEqual([mine.cv.id, mine.cv.filename], [cv.id, 'Riya-CV.pdf']);
 
-// Turning it on needs the customer's agreement to each permission, recorded by the team, and the current CV.
-await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'whatsapp-call', cvId: cv.id, ...form, ...agreed, apply: false } }, 422);
-await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'whatsapp-call', cvId: 'old-cv', ...form, ...agreed } }, 422);
-const on = await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'whatsapp-call', cvId: cv.id, ...form, ...agreed,
+// Turning it on needs the CV and the details, nothing else: the team decides, nobody ticks anything for the customer (Deepak, 23 Dec 2026).
+await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'whatsapp-call', ...form, roles: '' } }, 422);
+const on = await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'whatsapp-call', ...form,
   note: 'Agreed on the call to applications and tailored CVs' } });
 assert.deepEqual(on, { mode: 'active', revision: 1 });
 mail = take();
 assert.deepEqual(mail.map((item) => [item.to, item.subject]), [['riya@example.com', 'Your GradHarbour Application Support is on']]);
-assert.match(mail[0].text, new RegExp('The GradHarbour team turned on Application Support for you on your instruction \\(WhatsApp call, ' + dayWords + '\\)\\.'));
-assert.match(mail[0].text, /pause or withdraw it in your dashboard/);
+assert.match(mail[0].text, new RegExp('The GradHarbour team turned on Application Support for you on ' + dayWords + ', with the details you gave us \\(WhatsApp call\\)\\. Our team decides which roles to apply for'));
+assert.match(mail[0].text, /pause or stop it in your dashboard at any time/);
+assert.doesNotMatch(mail[0].text, /permission|consent|agree|instruction/i);
 assert.doesNotMatch(mail[0].text, /Agreed on the call/);
 
 // The customer sees it on, and who turned it on.
@@ -164,15 +163,15 @@ view = await call(staffPath, { headers: admin });
 assert.deepEqual([view.permission.mode, view.permission.revision], ['paused', 2]);
 mine = await call('/api/application-service', { headers: customer });
 assert.equal(mine.permission.setBy, null);
-await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 1, channel: 'whatsapp-call', cvId: cv.id, ...form, ...agreed } }, 409);
+await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 1, channel: 'whatsapp-call', ...form } }, 409);
 assert.equal(take().length, 0);
 
-// The customer asks on WhatsApp to withdraw: the team does it, the profile stays, the customer is told.
+// The customer asks on WhatsApp to stop: the team does it, the profile stays, the customer is told.
 await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'withdrawn', revision: 2, channel: 'whatsapp' } });
 mail = take();
 assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour Application Support is off']);
 assert.deepEqual(untold(), [], 'the team email replaces the customer pause that had not gone yet');
-assert.match(mail[0].text, new RegExp('The GradHarbour team withdrew your application permission on your instruction \\(WhatsApp message, ' + dayWords + '\\)\\.'));
+assert.match(mail[0].text, new RegExp('The GradHarbour team stopped Application Support for you on ' + dayWords + '\\. We send no more applications for you\\.'));
 view = await call(staffPath, { headers: admin });
 assert.deepEqual([view.permission.mode, view.permission.profile.roles], ['withdrawn', 'Data Analyst']);
 assert.deepEqual(view.setups.map((row) => row.action), ['withdrawn', 'active', 'cv', 'profile', 'account']);
@@ -189,5 +188,80 @@ await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'draft', pr
 await call(`/api/staff/candidates/${riya}/cv?channel=phone`, { method: 'POST', headers: admin, body: tinyPdf, type: 'application/pdf' }, 409);
 await call('/api/staff/candidates/nobody/application-service', { headers: admin }, 404);
 assert.equal(take().length, 0);
+
+// ---------- 5. What the team types shows on the customer's card ----------
+// QA 23 Dec 2026 (B9, B12, B13): the name, the permission dates and the LinkedIn link of a customer the team sets up were in
+// the form only, so the card showed an email address, no dates and an older link.
+{
+  const card = async (id) => (await call('/api/staff/progress', { headers: owner })).customers.find((row) => row.id === id);
+  const link = async (id) => (await call(`/api/staff/candidates/${id}/linkedin`, { headers: owner })).linkedin;
+  const { id } = await call('/api/staff/customers', { method: 'POST', headers: admin, data: { email: 'nia@example.com', name: 'Nia Draft', channel: 'phone' } }, 201);
+  take();
+  assert.equal((await card(id)).name, 'Nia Draft');
+  assert.equal((await call(`/api/staff/candidates/${id}/file`, { headers: owner })).file.customer.name, 'Nia Draft');
+
+  const servicePath = `/api/staff/candidates/${id}/application-service`;
+  const ends = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
+  const typed = { ...form, name: 'Nia Draft', visaType: 'stamp-1g', visaExpiry: ends };
+  const saveDraft = async (data) => call(servicePath, { method: 'PUT', headers: admin, data: { mode: 'draft', channel: 'phone', ...typed, ...data,
+    previous: (await call(servicePath, { headers: admin })).draft.updatedAt } });
+  // A link typed into the set-up form is the customer's link; saving the form again without changing it does not touch a newer one.
+  await saveDraft({ linkedin: 'https://www.linkedin.com/in/nia-one' });
+  assert.deepEqual([(await link(id)).url, (await link(id)).by, (await card(id)).linkedin], ['https://www.linkedin.com/in/nia-one', 'akshay@example.com', 'https://www.linkedin.com/in/nia-one']);
+  await call(`/api/staff/candidates/${id}/linkedin`, { method: 'PUT', headers: owner, data: { url: 'linkedin.com/in/nia-two' } });
+  await saveDraft({ linkedin: (await call(servicePath, { headers: admin })).draft.profile.linkedin });
+  assert.deepEqual([(await link(id)).url, (await link(id)).by], ['https://www.linkedin.com/in/nia-two', 'owner@example.com'], 'nothing changed, so nothing is written');
+  // The set-up form was open while the customer saved a newer link. The form says which link it showed (linkedinWas), so the save
+  // keeps the newer one everywhere instead of putting the old one back. A link that was changed in the form still wins.
+  const [one, two, four] = ['one', 'two', 'four'].map((name) => 'https://www.linkedin.com/in/nia-' + name);
+  await saveDraft({ linkedin: one, linkedinWas: one, skills: 'SQL, Power BI' });
+  const held = async () => [(await link(id)).url, (await call(servicePath, { headers: admin })).draft.profile.linkedin];
+  assert.deepEqual(await held(), [two, two], 'a stale form does not undo a newer link');
+  assert.equal((await link(id)).by, 'owner@example.com');
+  assert.equal((await call(servicePath, { headers: admin })).draft.profile.skills, 'SQL, Power BI');
+  await saveDraft({ linkedin: four, linkedinWas: one });
+  assert.deepEqual(await held(), [four, four]);
+  await saveDraft({ linkedin: '', linkedinWas: four });
+  assert.deepEqual(await held(), [null, ''], 'a link removed in the form is removed');
+  // A customer who saved a link in Profile and has no application form yet: the form the team saves for them takes it over.
+  const { id: olga } = await call('/api/staff/customers', { method: 'POST', headers: admin, data: { email: 'olga@example.com', name: 'Olga Test', channel: 'phone' } }, 201);
+  take();
+  sql.prepare('DELETE FROM onboarding_drafts WHERE candidate_id = ?').run(olga);
+  await call(`/api/staff/candidates/${olga}/linkedin`, { method: 'PUT', headers: owner, data: { url: 'linkedin.com/in/olga-own' } });
+  await call(`/api/staff/candidates/${olga}/application-service`, { method: 'PUT', headers: admin, data: { mode: 'draft', channel: 'phone', ...typed, previous: '', linkedin: '', linkedinWas: '' } });
+  assert.equal((await call(`/api/staff/candidates/${olga}/application-service`, { headers: admin })).draft.profile.linkedin, 'https://www.linkedin.com/in/olga-own');
+  assert.deepEqual([(await link(olga)).url, (await link(olga)).by], ['https://www.linkedin.com/in/olga-own', 'owner@example.com']);
+  const setupJs = await readFile(new URL('../dist/staff-setup.js', import.meta.url), 'utf8');
+  assert.match(setupJs, /data\.linkedinWas = shownLinkedin/, 'the page sends the link its form was filled with');
+
+  // Turned on by the team: the permission answer reaches My services and the card, as when the customer confirms it.
+  const { cv: niaCv } = await call(`/api/staff/candidates/${id}/cv?channel=phone`, { method: 'POST', headers: { ...admin, 'X-Filename': 'Nia.pdf' }, body: tinyPdf, type: 'application/pdf' }, 201);
+  await call(servicePath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'phone', ...typed, linkedin: 'https://www.linkedin.com/in/nia-three' } });
+  take();
+  assert.deepEqual({ ...sql.prepare('SELECT permission_type AS type, permission_end AS ends FROM candidate_search_preferences WHERE candidate_id = ?').get(id) }, { type: 'Stamp 1G', ends });
+  const shown = await card(id);
+  assert.deepEqual([shown.name, shown.permissionType, shown.permissionEnd, shown.linkedin], ['Nia Draft', 'Stamp 1G', ends, 'https://www.linkedin.com/in/nia-three']);
+  assert.match(shown.behind.join(), /Permission ends in (19|20|21) days/);
+
+  // An older record, where only the form has the answer, shows the same on the card and in the customer's workspace.
+  sql.prepare('DELETE FROM candidate_search_preferences WHERE candidate_id = ?').run(id);
+  const older = await card(id);
+  const workspace = (await call(`/api/staff/candidates/${id}/progress`, { headers: owner })).permission;
+  assert.deepEqual([older.permissionType, older.permissionEnd, older.daysLeft], [workspace.type, workspace.end, workspace.daysLeft]);
+  assert.equal(older.permissionEnd, ends);
+
+  // The words for a date that is today, tomorrow or in the past ("ends in -3 days" was on the card).
+  const ending = async (days) => {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date());
+    sql.prepare(`INSERT INTO candidate_search_preferences (candidate_id, permission_type, permission_end) VALUES (?1, 'Stamp 1G', ?2)
+      ON CONFLICT(candidate_id) DO UPDATE SET permission_end = excluded.permission_end`.replace(/\?\d/g, '?')).run(id, new Date(Date.parse(today) + days * 86400000).toISOString().slice(0, 10));
+    return (await card(id)).behind.filter((line) => line.startsWith('Permission'));
+  };
+  assert.deepEqual(await ending(-3), ['Permission end date has passed (self-declared)']);
+  assert.deepEqual(await ending(0), ['Permission ends today (self-declared)']);
+  assert.deepEqual(await ending(1), ['Permission ends in 1 day (self-declared)']);
+  assert.deepEqual(await ending(60), ['Permission ends in 60 days (self-declared)']);
+  assert.deepEqual(await ending(61), []);
+}
 
 console.log('Customer set-up checks passed.');

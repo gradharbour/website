@@ -9,20 +9,34 @@ export const canCloseBlocked = (item, owner) => Boolean(owner && item.blocked &&
 export const needsHands = (item) => !item.blocked && !item.takenBy
   && (item.state === 'needs-person' || item.state === 'ready-to-apply' || item.state === 'ready-to-decide');
 
+// A posting is checked before anything is sent; once applied it is often gone, so nobody is asked. Mirrors applydeskTake.
+export const asksPosting = (item) => !item.postingOpen && !['applied', 'reply', 'closed'].includes(item.state);
+
+// The log-in code can be read from the customer's job mailbox while the role needs a code or a new account.
+// The server checks again who is asking. Mirrors applydeskWantsCode.
+export const readsCode = (item, canAct) => Boolean(canAct && !item.blocked && ['needs-person', 'waiting-customer'].includes(item.state) && ['code', 'account'].includes(item.reason));
+
+// A question for the customer: never a log-in code (Deepak, 23 Dec 2026). Mirrors applydeskMove.
+export const asksCustomer = (item) => item.state === 'needs-person' && item.reason !== 'code';
+
+// The apply pack is kept only for a role this person holds and can apply to now.
+export const wantsPack = (item, email) => item.takenBy === email && !item.blocked && ['ready-to-apply', 'needs-person'].includes(item.state);
+
 // Cloud apply controls (#63). Session states mirror server/applydesk-cloud.mjs: opening, running, paused, review, manual, submitting are live;
 // done, closed and failed are over. Only the holder of the take or an owner may act; the server rechecks every call and is the real gate.
 const CLOUD_LIVE = ['opening', 'running', 'paused', 'review', 'manual', 'submitting'];
 export const cloudLive = (session) => Boolean(session && CLOUD_LIVE.includes(session.state));
 
-// The cloud buttons a row offers, in order: 'start', 'continue', 'approve', 'close'. Approve only on review, never for a by-hand job-board
-// session, and nothing while the submit is running.
+// The cloud buttons a row offers, in order: 'start', 'continue', 'approve', 'close'. Continue only on paused: a by-hand session has no
+// software step to go on with, and the server refuses it. Approve only on review, never for a by-hand job-board session, and nothing
+// while the submit is running.
 export function cloudControls({ item, session, holder, owner }) {
   if (!(holder || owner) || item.blocked) return [];
   if (!cloudLive(session)) return item.state === 'ready-to-apply' ? ['start'] : [];
   const state = session.state;
   if (state === 'submitting') return [];
   const buttons = [];
-  if (state === 'paused' || state === 'manual') buttons.push('continue');
+  if (state === 'paused') buttons.push('continue');
   if (state === 'review' && session.route !== 'job-board') buttons.push('approve');
   buttons.push('close');
   return buttons;

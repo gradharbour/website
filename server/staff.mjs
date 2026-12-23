@@ -70,6 +70,8 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
   // A customer's whole file and timeline, sign-ins and account security included (customer-file.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/(file|timeline)$/.test(pathname)) return 'audit';
+  // The customer's own dashboard, read only (customer-view.mjs): owners and admins.
+  if (/^\/api\/staff\/candidates\/[^/]+\/view\//.test(pathname)) return 'audit';
   // Workflow tab (workflow.mjs, knowledge.mjs): admins read the steps and edit library drafts; only owners publish,
   // archive, roll back or load the starter library.
   if (['/api/staff/workflow', '/api/staff/workflow/layout', '/api/staff/workflow/customers'].includes(pathname)) return 'workflow';
@@ -253,6 +255,10 @@ async function staffCandidate(db, id) {
   } : null } });
 }
 
+// A role a team member adds by hand joins the Apply queue in the same batch, waiting for the decision, whether or not Apply Desk runs
+// for the customer: the queue is the only place a role can be decided, so without a row it could never be applied for (QA 23 Dec 2026).
+// The duplicate rule applies as for any arriving role: a duplicate is saved as closed with the reason, and the answer says so.
+// An agent's role gets its row from agentQueueRow (agents.mjs), with the run's reason and route.
 async function addMatch(request, db, user) {
   const data = await readJson(request);
   const candidateId = field(data.candidateId, 'Candidate', 200, true);
@@ -264,18 +270,33 @@ async function addMatch(request, db, user) {
   if (!await candidateExists(db, candidateId)) fail(404, 'This candidate was not found.');
   const id = crypto.randomUUID();
   const at = now();
+  const duplicate = user.isAgent ? null : applydeskDuplicateIn(applydeskJobKeys({ company, role, url }), await applydeskJobsBefore(readTogether(db).list, candidateId, '', at));
+  const queue = { state: duplicate ? 'closed' : 'ready-to-decide', note: duplicate ? applydeskDuplicateNote(duplicate) : null };
   const [inserted] = await batch(db, [
     stmt(db, `INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at)
       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
       WHERE NOT EXISTS (SELECT 1 FROM matches WHERE candidate_id = ?2 AND url = ?6)
       RETURNING id`, id, candidateId, company, role, location, url, notes, at),
     auditStaff(db, user, 'Match added', id, at, true),
+    ...(user.isAgent ? [] : [
+      stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at)
+        SELECT id, candidate_id, ?2, ?3, ?4, ?4 FROM matches WHERE id = ?1 ON CONFLICT(match_id) DO NOTHING`, id, queue.state, queue.note, at),
+      ...(duplicate ? [trackActivity(db, 'staff', user, 'Apply Desk dropped a role: duplicate', id, at, { candidateId, afterWrite: true })] : []),
+    ]),
   ]);
   if (!inserted.results?.length) fail(409, 'This job advert is already on this candidate’s shortlist. Find the existing match below.');
-  return json({ match: await getMatch(db, id) }, 201);
+  return json({ match: await getMatch(db, id), ...(user.isAgent ? {} : { queue }) }, 201);
+}
+
+// A follow-up date a person could mean: a real day from 2020 to 2100, as everywhere else in the CRM (crmDay). A slip like 1900 or 9999
+// was saved before and the reminder never came at the right time (QA 23 Dec 2026).
+function followUpDay(value) {
+  calendarDate(value, 'Choose a valid follow-up date.');
+  if (value < '2020-01-01' || value > '2100-12-31') fail(422, 'Choose a follow-up date from 2020 to 2100.');
 }
 
 // link (Apply Desk, applydeskMove): { guard: [sql, ...params] only inserts while the queue row is still as expected, after(timestamp) -> statements run in the same batch }.
+// Without link (the customer record, the agent link) the queue row follows the application here, so the two never disagree.
 async function recordApplication(request, db, user, link = null) {
   const data = await readJson(request);
   const matchId = field(data.matchId, 'Match', 200, true);
@@ -287,7 +308,7 @@ async function recordApplication(request, db, user, link = null) {
   calendarDate(submittedOn, 'Choose a valid submission date.');
   if (submittedOn > today) fail(422, 'Choose a submission date up to today.');
   const followUpOn = field(data.followUpOn, 'Follow-up date', 10);
-  if (followUpOn) calendarDate(followUpOn, 'Choose a valid follow-up date.');
+  if (followUpOn) followUpDay(followUpOn);
   // Whether a cover letter went with the application: true, false, or left out when not known.
   if (data.coverLetter !== undefined && data.coverLetter !== null && typeof data.coverLetter !== 'boolean') fail(422, 'Send coverLetter as true or false.');
   const coverLetter = typeof data.coverLetter === 'boolean' ? Number(data.coverLetter) : null;
@@ -304,7 +325,8 @@ async function recordApplication(request, db, user, link = null) {
         ${link ? 'AND ' + link.guard[0] : ''}
       ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, coverLetter, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
     auditStaff(db, user, 'Application recorded', id, timestamp, true),
-    ...(link ? link.after(timestamp, id) : []),
+    ...(link ? link.after(timestamp, id) : [agentQueueFollows(db, matchId, 'applied', null, timestamp)]),
+    applydeskTaskDone(db, matchId, timestamp),
   ]);
   if (inserted.results?.length) return json({ application: await getApplication(db, id) }, 201);
 
@@ -332,7 +354,7 @@ async function updateApplication(request, db, user, id) {
   const notes = 'notes' in data ? field(data.notes, 'Notes', 1000) : null;
   const evidenceUrl = 'evidenceUrl' in data ? httpsUrl(data.evidenceUrl, 'Evidence URL') : null;
   const followUpOn = data.followUpOn === undefined ? null : field(data.followUpOn, 'Follow-up date', 10);
-  if (followUpOn) calendarDate(followUpOn, 'Choose a valid follow-up date.');
+  if (followUpOn) followUpDay(followUpOn);
   const previous = field(data.previousUpdatedAt, 'Previous update', 24, true);
   const previousTime = Date.parse(previous);
   if (!Number.isFinite(previousTime) || new Date(previousTime).toISOString() !== previous) {
@@ -340,15 +362,26 @@ async function updateApplication(request, db, user, id) {
   }
   // Each save advances the comparison token, including writes in the same millisecond.
   const at = new Date(Math.max(Date.now(), previousTime + 1)).toISOString();
-  const [updated, , current] = await batch(db, [
+  // The dates go with the status: put back to Submitted there was no interview and no offer, put back to Interview there was no offer
+  // yet (a wrong pick that was corrected). Rejected and withdrawn keep them: those can follow an interview or an offer.
+  const [, updated, , current] = await batch(db, [
+    // The queue goes back from Reply to Applied when an outcome is corrected to Submitted, unless the employer really wrote (a recorded
+    // update, or the reply task of the mail tick). It runs first, while the application still has the status being corrected.
+    stmt(db, `UPDATE applydesk_queue SET state = 'applied', state_at = ?1, updated_at = ?1 WHERE ?2 = 'submitted' AND state = 'reply'
+      AND match_id = (SELECT match_id FROM applications WHERE id = ?3 AND updated_at = ?4 AND status IN ('interview', 'offer', 'rejected'))
+      AND NOT EXISTS (SELECT 1 FROM application_updates WHERE application_id = ?3)
+      AND NOT EXISTS (SELECT 1 FROM automation_state WHERE key = 'applydesk-reply:' || ?3)`, at, data.status, id, previous),
     stmt(db, `UPDATE applications SET status = ?1, notes = coalesce(?2, notes),
       evidence_url = coalesce(?3, evidence_url), updated_at = ?4,
       follow_up_on = CASE WHEN ?6 IS NULL THEN follow_up_on ELSE nullif(?6, '') END,
-      first_interview_at = CASE WHEN ?1 = 'interview' THEN coalesce(first_interview_at, ?4) ELSE first_interview_at END,
-      first_offer_at = CASE WHEN ?1 = 'offer' THEN coalesce(first_offer_at, ?4) ELSE first_offer_at END
+      first_interview_at = CASE ?1 WHEN 'interview' THEN coalesce(first_interview_at, ?4) WHEN 'submitted' THEN NULL ELSE first_interview_at END,
+      first_offer_at = CASE WHEN ?1 = 'offer' THEN coalesce(first_offer_at, ?4) WHEN ?1 IN ('submitted', 'interview') THEN NULL ELSE first_offer_at END
       WHERE id = ?5 AND updated_at = ?7 RETURNING id`, data.status, notes, evidenceUrl, at, id, followUpOn, previous),
     auditStaff(db, user, 'Application updated', id, at, true),
     stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE a.id = ?`, id),
+    // An answer from the employer saved here moves the queue to Reply with it (audited above as the application's update).
+    stmt(db, `UPDATE applydesk_queue SET state = 'reply', state_at = ?1, updated_at = ?1 WHERE state = 'applied'
+      AND match_id = (SELECT match_id FROM applications WHERE id = ?2 AND updated_at = ?1 AND status IN ('interview', 'offer', 'rejected'))`, at, id),
   ]);
   const application = current.results?.[0];
   if (!application) fail(404, 'This application was not found.');
@@ -358,17 +391,22 @@ async function updateApplication(request, db, user, id) {
 
 const STAFF_SUPPORT_PAGE_SIZE = 50;
 
+// byEmail: it came to support@ by email, so the reply is emailed in full. cut: the email was longer than the thread keeps.
+// attachments: files that came with it and are not kept here (the copy in the owner's mailbox has them).
 async function staffSupport(db, query) {
   const before = query.get('before');
   const after = query.get('after');
   if ((before !== null || after !== null) && (!before || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(before) ||
       !after || after.length > 200)) fail(422, 'Choose a valid support message page.');
   const rows = await all(stmt(db, `SELECT s.id, s.candidate_id AS candidateId, c.email, s.message,
-      s.created_at AS createdAt, s.reply, s.replied_at AS repliedAt
+      s.created_at AS createdAt, s.reply, s.replied_at AS repliedAt, i.id IS NOT NULL AS byEmail,
+      COALESCE(length(COALESCE(i.subject || char(10) || char(10), '') || COALESCE(i.body, '')) > ${INBOUND_MAX_THREAD}, 0) AS cut, COALESCE(i.attachments, 0) AS attachments
     FROM support_messages s JOIN candidates c ON c.id = s.candidate_id
+      LEFT JOIN inbound_mail i ON i.candidate_id = s.candidate_id AND i.support_message_id = s.id AND i.status = 'accepted'
     WHERE (?1 IS NULL OR s.created_at < ?1 OR (s.created_at = ?1 AND s.id > ?2))
     ORDER BY s.created_at DESC, s.id LIMIT ?3`, before, after, STAFF_SUPPORT_PAGE_SIZE + 1));
-  const messages = rows.slice(0, STAFF_SUPPORT_PAGE_SIZE).map(message=>{
+  const messages = rows.slice(0, STAFF_SUPPORT_PAGE_SIZE).map(row=>{
+    const message = { ...row, byEmail: Boolean(row.byEmail), cut: Boolean(row.cut) };
     if(message.reply) return message;
     const complaint=SUPPORT_REFUND_PATTERN.test(message.message);
     return {...message,reviewKind:complaint?'Complaint or billing decision':'Needs a founder reply',
@@ -397,9 +435,19 @@ async function staffSupportReplies(db, id, query) {
   return json({ replies, next: rows.length > STAFF_SUPPORT_PAGE_SIZE ? replies.at(-1).id : null });
 }
 
-async function replySupport(request, db, user, id) {
+// The answer to a customer's message. It shows in their dashboard, and one email goes for each saved reply: the answer in full
+// to a customer who wrote by email, a short notice to one who wrote in the dashboard (support-drafts.mjs).
+async function replySupport(request, env, user, id, origin) {
+  const db = env.DB;
   const data = await readJson(request);
   const reply = field(data.reply, 'Reply', 2000, true);
+  const thread = await stmt(db, `SELECT s.id, s.candidate_id AS candidateId, i.id AS mailId, i.from_address AS mailFrom, i.subject AS mailSubject
+    FROM support_messages s LEFT JOIN inbound_mail i ON i.candidate_id = s.candidate_id AND i.support_message_id = s.id AND i.status = 'accepted'
+    WHERE s.id = ?`, id).first();
+  if (!thread) fail(404, 'This support message was not found.');
+  const mail = thread.mailId ? { id: thread.mailId, from: thread.mailFrom, subject: thread.mailSubject } : null;
+  const problems = mail ? copyProblems(reply, 'email') : [];
+  if (problems.length) fail(422, 'This reply is emailed to the customer, so change it first. ' + problems.join('. ') + '.');
   const at = now();
   const [, , , , saved] = await batch(db, [
     stmt(db, `INSERT INTO support_replies (message_id, reply, created_at)
@@ -414,10 +462,12 @@ async function replySupport(request, db, user, id) {
     stmt(db, `SELECT s.id, s.candidate_id AS candidateId, s.message, s.created_at AS createdAt,
       s.reply, s.replied_at AS repliedAt, c.email FROM support_messages s
       JOIN candidates c ON c.id = s.candidate_id WHERE s.id = ?`, id),
+    ...supportReplyMail(db, thread, mail, reply, user, at),
   ]);
   const message = saved.results?.[0];
   if (!message) fail(404, 'This support message was not found.');
-  return json({ message });
+  if (message.repliedAt !== at) return json({ message, emailed: false, emailKind: null, emailNote: 'This reply was already saved, so no new email went.' });
+  return json({ message, ...await supportReplySend(env, origin, 'support-reply-' + id + '-' + at, mail ? 'reply' : 'notice') });
 }
 
 // Activity log search: newest first, 50 a page. q matches a tracking id, an email (actor or person), an action, or a
@@ -429,14 +479,13 @@ async function staffActivity(db, query) {
   const q = field(query.get('q'), 'Search', 120);
   const before = query.get('before') ? Number(query.get('before')) : null;
   if (before !== null && !Number.isSafeInteger(before)) fail(422, 'Choose a valid page.');
-  const like = q ? '%' + q.toLowerCase().replace(/[!%_]/g, (character) => '!' + character) + '%' : null;
   const rows = await all(stmt(db, `SELECT s.id, s.tracking_id AS trackingId, s.actor_kind AS kind, s.actor_id AS actorId, s.actor_email AS actorEmail, s.action,
       s.subject_id AS subjectId, s.candidate_id AS candidateId, c.email AS candidateEmail, s.details, s.occurred_at AS occurredAt
     FROM staff_activity s LEFT JOIN candidates c ON c.id = s.candidate_id
     WHERE (?1 = '' OR s.actor_kind = ?1) AND (?2 IS NULL OR s.id < ?2)
-      AND (?3 IS NULL OR upper(s.tracking_id) = upper(?4) OR lower(s.actor_email) LIKE ?3 ESCAPE '!' OR lower(c.email) LIKE ?3 ESCAPE '!'
-        OR lower(s.action) LIKE ?3 ESCAPE '!' OR s.subject_id = ?4 OR s.candidate_id = ?4)
-    ORDER BY s.id DESC LIMIT 51`, kind, before, like, q));
+      AND (?3 IS NULL OR upper(s.tracking_id) = upper(?4) OR instr(lower(s.actor_email), ?3) > 0 OR instr(lower(c.email), ?3) > 0
+        OR instr(${searchSql('s.action')}, ?3) > 0 OR s.subject_id = ?4 OR s.candidate_id = ?4)
+    ORDER BY s.id DESC LIMIT 51`, kind, before, searchText(q), q));
   const page = rows.slice(0, 50).map(({ details, ...row }) => {
     let parsed = null;
     try { parsed = details ? JSON.parse(details) : null; } catch { parsed = null; }
@@ -479,10 +528,14 @@ async function staffRoute(request, env, url, user) {
   if (pathname === '/api/staff/candidates' && method === 'GET') return staffCandidates(DB, searchParams);
   const fileResponse = await staffCustomerFileRoute(request, env, url, user);
   if (fileResponse) return fileResponse;
+  const viewResponse = await customerViewRoute(request, env, url, user);
+  if (viewResponse) return viewResponse;
   const funnelResponse = await staffFunnelRoute(request, env, url, user);
   if (funnelResponse) return funnelResponse;
   const servicesResponse = await staffServicesRoute(request, env, url, user);
   if (servicesResponse) return servicesResponse;
+  const reportsResponse = await staffReportsRoute(request, env, url, user);
+  if (reportsResponse) return reportsResponse;
   const linksResponse = await staffLinksRoute(request, env, url, user);
   if (linksResponse) return linksResponse;
   const accessResponse = await staffAccessRoute(request, env, url, user);
@@ -510,10 +563,16 @@ async function staffRoute(request, env, url, user) {
   if (enquiry && method === 'PATCH') return changeEnquiryState(request, DB, user, decodePath(enquiry[1]));
   if (enquiry && method === 'DELETE') {
     const id = decodePath(enquiry[1]);
+    // The message row holds the only button that cancels its call, so a call that is still to come is cancelled first
+    // (QA 23 Dec 2026). Otherwise the time stays taken and the guest is still expected.
+    const at = now();
+    const upcoming = `SELECT starts_at AS startsAt FROM intro_calls WHERE enquiry_id = ? AND status = 'booked' AND starts_at > ?`;
     await batch(DB, [
-      stmt(DB, 'DELETE FROM public_enquiries WHERE id = ?', id),
-      auditStaff(DB, user, 'Deleted website message', id, now(), true),
+      stmt(DB, `DELETE FROM public_enquiries WHERE id = ? AND NOT EXISTS (${upcoming})`, id, id, at),
+      auditStaff(DB, user, 'Deleted website message', id, at, true),
     ]);
+    const call = await stmt(DB, upcoming, id, at).first();
+    if (call) fail(409, 'Cancel the call first. This message has a call booked for ' + introCallLabel(call.startsAt) + '. Choose “Cancel call” under “More”, then delete the message.');
     return new Response(null, { status: 204 });
   }
   // Fit check leads: reached by the owner and admins (see staffNeed and the role check in worker.mjs).
@@ -538,7 +597,7 @@ async function staffRoute(request, env, url, user) {
   }
 
   const support = pathname.match(/^\/api\/staff\/support\/([^/]+)$/);
-  if (support && method === 'PATCH') return replySupport(request, DB, user, decodePath(support[1]));
+  if (support && method === 'PATCH') return replySupport(request, env, user, decodePath(support[1]), url.origin);
   if (support && method === 'GET') return staffSupportReplies(DB, decodePath(support[1]), searchParams);
 
   const app = pathname.match(/^\/api\/staff\/applications\/([^/]+)$/);

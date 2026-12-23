@@ -57,8 +57,9 @@ for (const name of ['staff.js', 'staff-whatsapp.js', 'staff-views.js']) {
 }
 
 // The hash in an import is the hash of the file as served, so the year-long cache rule in the worker applies to it.
+// (The team's own scripts are for the team alone: check-team-only.mjs.)
 const worker = (await import(new URL('dist/server/index.js?module-urls', root).href)).default;
-const response = await worker.fetch(new Request(`https://gradharbour.com/staff-views.js?v=${hashOf('staff-views.js')}`), {});
+const response = await worker.fetch(new Request(`https://gradharbour.com/portal-shared.js?v=${hashOf('portal-shared.js')}`), {});
 assert.equal(response.status, 200);
 assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, immutable');
 

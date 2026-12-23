@@ -162,10 +162,11 @@ async function serviceProcess(env, row, fresh) {
   }
   const account = await stmt(db, "SELECT p.*, c.email FROM application_permissions p JOIN candidates c ON c.id=p.candidate_id JOIN candidate_cvs v ON v.candidate_id=p.candidate_id AND v.id=p.cv_id WHERE p.candidate_id=? AND p.mode='active'",row.candidate_id).first();
   if (!account || account.revision !== row.permission_revision || isRetiredOperator(env, account.email)) {
-    return serviceSetState(db,row.id,'matched','Application permission is paused or needs reconfirmation.');
+    return serviceSetState(db,row.id,'matched','Applications are paused or stopped, or your details changed. This role is checked again.');
   }
   const match = await getMatch(db,row.id);
-  if (match?.decision === 'declined') return serviceSetState(db,row.id,'skipped','You declined or withdrew this vacancy.');
+  // The customer reads this reason: the team decides the roles, the customer can only stop an application.
+  if (match?.decision === 'declined') return serviceSetState(db,row.id,'skipped',match.withdrawnAt ? 'You stopped this application.' : 'Our team did not choose this role.');
   if (await getApplication(db,row.id)) return serviceSetState(db,row.id,'issue','A submission is already recorded. Check the existing application.');
   const p = JSON.parse(account.profile_json);
   const issue = serviceReason(job,p);
@@ -229,7 +230,7 @@ async function serviceProcess(env, row, fresh) {
   const reserve=keys.map(key=>stmt(db,"INSERT OR IGNORE INTO vacancy_send_claims(candidate_id,identity_key,work_id) SELECT candidate_id,?,id FROM delegated_work WHERE id=? AND state='checking' AND send_started_at=?",key,row.id,started));
   const [claimed] = await batch(db, [stmt(db, "UPDATE delegated_work SET state='checking',reason='Checking provider confirmation.',next_at=?,delivery_day=?,delivery_method=?,delivery_address=?,send_started_at=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM vacancy_send_claims v WHERE v.candidate_id=delegated_work.candidate_id AND v.work_id<>delegated_work.id AND v.identity_key IN ("+conflicts+")) AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.id=delegated_work.id AND m.decision='declined') AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id=delegated_work.id) AND NOT EXISTS (SELECT 1 FROM job_feedback f WHERE f.work_id=delegated_work.id AND f.value IN ('irrelevant','already_applied')) AND EXISTS (SELECT 1 FROM job_mailboxes j WHERE j.candidate_id=delegated_work.candidate_id AND j.disconnected_at IS NULL AND j.connected_at=?) AND NOT EXISTS (SELECT 1 FROM service_control c WHERE c.key='integration:submission' AND c.value='paused') AND EXISTS (SELECT 1 FROM application_permissions p JOIN candidate_cvs c ON c.candidate_id=p.candidate_id AND c.id=p.cv_id WHERE p.candidate_id=? AND p.mode='active' AND p.revision=?) RETURNING id",
     serviceFuture(10),today,job.email?'gmail':'provider',mailbox.address,started,row.id,...keys,mailbox.connectedAt,row.candidate_id,row.permission_revision),...reserve]);
-  if (!claimed.results.length) return serviceSetState(db,row.id,'matched','Application permission or approval changed before submission.');
+  if (!claimed.results.length) return serviceSetState(db,row.id,'matched','Applications were paused or stopped before this one was sent.');
   row.send_started_at=started;
   if (job.email) {
     const sent=await jobMailCall(env,row.candidate_id,mailbox,'messages/send',{method:'POST',
@@ -404,7 +405,7 @@ async function serviceTick(request,env,url) {
       try { await jobReadReplies(env,pilot?.candidate); if(!pilot) await pilotAvailabilityReplies(env); } catch { outcomes='retry'; }
     } else outcomes='paused';
     if (switches.notifications && (jobGatewayReady(env) || pilot?.companyMail)) {
-      await jobScheduleCustomerUpdates(db,pilot?.candidate,env.GRADHARBOUR_WEEKLY_SUMMARY_ENABLED==='true');
+      await jobScheduleCustomerUpdates(db,pilot?.candidate);
       if(!pilot) await serviceDeliver(env,url.origin);
     }
     const discoveryResult=fresh?.partial?'partial':discovery;

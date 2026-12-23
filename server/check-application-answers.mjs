@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
 
 // Task 16: application answers on the customer form (phone, city, visa, notice, pay, education ...) and the per-customer
-// details checklist (customer and staff views, Ask the customer to update, account-access consent, LinkedIn items).
+// details checklist (customer and staff views, Ask the customer to update, LinkedIn items).
 // Synthetic people only.
 const sql = new DatabaseSync(':memory:');
 sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
@@ -32,9 +32,8 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
   catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
 const mails = [];
-const codeMailBox = []; // the 'Log-in code needed' emails (Task 14) are kept apart so the older counts of customer emails stay as they were
 let mailFail = false;
-const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET: { put() {}, get() { return null; }, delete() {} }, MAIL: { async send(message) { if (mailFail) throw new Error('mail down'); (/^Log-in code needed/.test(message.subject) ? codeMailBox : mails).push(message); return { messageId: 'm' }; } },
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET: { put() {}, get() { return null; }, delete() {} }, MAIL: { async send(message) { if (mailFail) throw new Error('mail down'); mails.push(message); return { messageId: 'm' }; } },
   GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
 const origin = 'https://gradharbour.example';
 const person = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });
@@ -75,7 +74,7 @@ const answers = { phone: '+353 85 000 0000', city: 'Dublin', visaType: 'stamp-1g
 const revision = (id) => sql.prepare('SELECT revision FROM application_permissions WHERE candidate_id = ?').get(id)?.revision ?? 0;
 const stored = (id) => JSON.parse(sql.prepare('SELECT profile_json FROM application_permissions WHERE candidate_id = ?').get(id).profile_json);
 const save = (id, extra = {}, status = 200, remove = []) => {
-  const data = { ...base, ...answers, ...extra, revision: revision(id), cvId: 'cv-' + id, mode: 'active', consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true };
+  const data = { ...base, ...answers, ...extra, revision: revision(id), mode: 'active' };
   for (const key of remove) delete data[key];
   return call(SERVICE, { method: 'PUT', headers: person(id), data }, status);
 };
@@ -109,14 +108,14 @@ for (const key of ['phone', 'city', 'visaType', 'visaExpiry', 'noticePeriod', 's
   'educationSubject', 'educationSchool', 'educationYear', 'languages', 'relocate', 'drivingLicence', 'portfolio', 'diversity']) assert.ok(key in profile, key + ' is in profile_json');
 assert.deepEqual([profile.visaType, profile.visaExpiry, profile.expectedPay, profile.educationYear, profile.portfolio], ['stamp-1g', day(200), 42000, 2026, 'https://example.com/riya']);
 assert.deepEqual(profile.languages, [{ language: 'English', level: 'native' }]);
-// The draft carries them too, before the customer confirms.
+// The draft carries them too, before the customer saves.
 const draftUser = customer('c-draft');
 await call(SERVICE + '/draft', { method: 'PUT', headers: person('c-draft'), data: { ...base, ...answers, previous: '' } });
 assert.equal(JSON.parse(sql.prepare('SELECT profile_json FROM onboarding_drafts WHERE candidate_id = ?').get('c-draft').profile_json).phone, '+353 85 000 0000');
 
 // ---------- 3. The details checklist ----------
 let list = await mine('c-riya');
-assert.deepEqual([...new Set(list.items.map((entry) => entry.group))], ['Contact', 'Right to work', 'Job wanted', 'Background', 'Links', 'Extras', 'Consents']);
+assert.deepEqual([...new Set(list.items.map((entry) => entry.group))], ['Contact', 'Right to work', 'Job wanted', 'Background', 'Links', 'Extras']);
 for (const entry of list.items) assert.deepEqual(Object.keys(entry).filter((k) => ['key', 'label', 'group', 'status', 'why'].includes(k)).sort(), ['group', 'key', 'label', 'status', 'why']);
 assert.equal(item(list, 'phone').status, 'done');
 assert.equal(item(list, 'visa-type').status, 'done');
@@ -217,21 +216,16 @@ assert.match(msg(expired), /permission to work has expired/);
 await save('c-gate', { visaExpiry: day(300) });
 assert.equal((await call(AUTOPILOT('c-gate'), { method: 'PUT', headers: admin, data: { action: 'start', version: 0 } })).autopilot.state, 'running');
 
-// ---------- 6. Consent to use the customer's LinkedIn or Indeed account ----------
-const ACCESS = '/api/me/applydesk/account-access';
+// ---------- 6. The customer's LinkedIn, Indeed and Glassdoor accounts: no consent is asked for ----------
+// Deepak, 15 and 23 Dec 2026: a role on a job board needs no tick from the customer, and there is no route for one.
 const SETTINGS = '/api/staff/applydesk/settings';
 let settings = await call(SETTINGS, { headers: admin });
 assert.equal(settings.settings.accountAccessLive, false);
 list = await mine('c-gate');
-assert.equal(list.accountAccess.live, false);
-assert.equal(item(list, 'account-access'), undefined, 'hidden while the wording is not live');
+assert.ok(!('accountAccess' in list), 'the checklist carries no consent');
 // Final review I1: no wording about the team signing in or deciding shows while both switches are off.
-for (const key of ['job-email-linkedin', 'indeed-job-email', 'linkedin-forwarded', 'team-decides']) assert.equal(item(list, key), undefined, key + ' is hidden while its switch is off');
+for (const key of ['job-email-linkedin', 'indeed-job-email', 'linkedin-forwarded', 'team-decides', 'account-access']) assert.equal(item(list, key), undefined, key + ' is hidden while its switch is off');
 assert.ok(!JSON.stringify(list.items).match(/sign in|sign-in|team decides|approve roles/i), 'no account-access or team-decides wording');
-assert.equal(msg(await call(ACCESS, { method: 'POST', headers: person('c-gate'), data: { allow: true } }, 409)), 'The new public wording is not live yet.');
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'account-access:%'").get().n, 0);
-// A role on a job board is no longer blocked without the consent: the founder removed the account-access gate on 15 Dec 2026 (Apply Desk
-// Connections spec). The consent checkbox and the accountAccessLive wording switch stay as they are, for the founder to settle.
 let seq = 0;
 function boardRole(candidateId, state = 'ready-to-apply') {
   const id = 'jb' + (++seq);
@@ -245,7 +239,7 @@ function boardRole(candidateId, state = 'ready-to-apply') {
 const board = boardRole('c-gate');
 assert.equal((await call('/api/staff/apply-queue/' + board + '/take', { method: 'POST', headers: admin, data: {} })).item.takenBy, 'akshay@example.com', 'no consent needed to take');
 assert.equal((await call('/api/staff/apply-queue', { headers: admin })).items.find((entry) => entry.matchId === board).blocked, null);
-// The owner makes the wording live (admins cannot); the checkbox appears and the consent can be given.
+// The owner's switch (admins cannot use it) shows the LinkedIn and Indeed steps on the checklist, and still asks for no consent.
 await call(SETTINGS, { method: 'PUT', headers: admin, data: { owner: null, teamDecidesLive: false, parallel: 4, accountAccessLive: true } }, 403);
 const version = (await call(SETTINGS, { headers: owner })).version;
 settings = await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: 4, accountAccessLive: true, version } });
@@ -254,22 +248,9 @@ assert.equal(settings.settings.accountAccessLive, true);
   assert.deepEqual([change.before.accountAccessLive, change.after.accountAccessLive], [false, true], 'accountAccessLive before and after are audited'); }
 await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: 4, accountAccessLive: 'yes' } }, 422);
 list = await mine('c-gate');
-assert.deepEqual([list.accountAccess.live, list.accountAccess.granted], [true, false]);
-assert.equal(item(list, 'account-access').status, 'missing');
-assert.match(list.accountAccess.text, /extra checks/);
-await call(ACCESS, { headers: person('c-gate') }, 405);
-await call(ACCESS, { method: 'POST', headers: person('c-gate'), data: { allow: 'yes' } }, 422);
-await call(ACCESS, { method: 'POST', headers: person('c-gate'), data: { allow: true } });
-assert.equal(item(await mine('c-gate'), 'account-access').status, 'done');
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE '%gradharbour-account-access-v1%' AND subject_id = 'c-gate'").get().n, 1, 'audited');
-await call(ACCESS, { method: 'POST', headers: person('c-gate'), data: { allow: true } });
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE '%gradharbour-account-access-v1%' AND subject_id = 'c-gate'").get().n, 1, 'giving it twice is one record');
-const taken = await call('/api/staff/apply-queue/' + board + '/take', { method: 'POST', headers: admin, data: {} });
-assert.equal(taken.item.takenBy, 'akshay@example.com');
-// One click withdraws it, audited; withdrawing no longer blocks the team on a job-board role.
-await call(ACCESS, { method: 'POST', headers: person('c-gate'), data: { allow: false } });
-assert.equal(item(await mine('c-gate'), 'account-access').status, 'missing');
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Customer withdrew%account-access%' AND subject_id = 'c-gate'").get().n, 1);
+assert.equal(item(list, 'account-access'), undefined, 'no consent to give, also while the switch is on');
+for (const key of ['job-email-linkedin', 'indeed-job-email', 'linkedin-forwarded']) assert.equal(item(list, key)?.status, 'missing', key + ' shows');
+for (const method of ['GET', 'POST']) await call('/api/me/applydesk/account-access', { method, headers: person('c-gate'), ...(method === 'POST' ? { data: { allow: true } } : {}) }, 404);
 await call('/api/staff/apply-queue/' + board + '/move', { method: 'POST', headers: admin, data: { to: 'applied', confirmation: 'REF-555666' } });
 assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(board).state, 'applied', 'Applied on a job-board role without consent');
 
@@ -314,29 +295,29 @@ assert.deepEqual([shown['Phone'], shown['Visa or residence status'], shown['Noti
   shown['Languages and level'], shown['Willing to relocate']], ['+353 85 000 0000', 'Stamp 1G', '2 weeks', '€42,000', 'Master\'s degree', 'English (native)', 'No']);
 assert.equal(shown['Diversity questions'], undefined, 'the default answer is not listed');
 
-// ---------- 10. Review fixes: staff setup keeps the customer's answers; closing a job-board role needs no consent; stale expiry ignored ----------
+// ---------- 10. Review fixes: staff setup keeps the customer's answers; closing a stuck job-board role; stale expiry ignored ----------
 const STAFF_SETUP = '/api/staff/candidates/c-riya/application-service';
 const staffBase = { channel: 'whatsapp-call', note: '', ...base, mail: 'each' };
 await call(STAFF_SETUP, { method: 'PUT', headers: admin, data: { mode: 'draft', previous: '', ...staffBase } });
 const keptDraft = JSON.parse(sql.prepare('SELECT profile_json FROM onboarding_drafts WHERE candidate_id = ?').get('c-riya').profile_json);
 assert.deepEqual([keptDraft.phone, keptDraft.visaType, keptDraft.visaExpiry, keptDraft.expectedPay], ['+353 85 000 0000', 'stamp-1g', day(200), 42000], 'staff draft keeps the answers');
 const jobWanted = stored('c-riya').jobWantedAt;
-await call(STAFF_SETUP, { method: 'PUT', headers: admin, data: { mode: 'active', revision: revision('c-riya'), cvId: 'cv-c-riya', consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true, ...staffBase } });
+await call(STAFF_SETUP, { method: 'PUT', headers: admin, data: { mode: 'active', revision: revision('c-riya'), ...staffBase } });
 const keptActive = stored('c-riya');
 assert.deepEqual([keptActive.phone, keptActive.visaType, keptActive.visaExpiry, keptActive.educationYear, keptActive.languages.length], ['+353 85 000 0000', 'stamp-1g', day(200), 2026, 1], 'staff turn-on keeps the answers');
 assert.ok(jobWanted);
-// Consent withdrawn: staff can still close or hand back a job-board role.
+// Staff can close or hand back a job-board role that is stuck at a sign-in.
 const stuck = boardRole('c-gate');
 sql.prepare("UPDATE applydesk_queue SET state = 'needs-person', reason = 'sign-in' WHERE match_id = ?").run(stuck);
 sql.prepare("UPDATE applydesk_queue SET route = 'job-board' WHERE match_id = ?").run(stuck);
 await call('/api/staff/apply-queue/' + stuck + '/move', { method: 'POST', headers: owner, data: { to: 'closed' } });
-assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(stuck).state, 'closed', 'closed without consent');
+assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(stuck).state, 'closed');
 // A stale permission date is not kept for Stamp 4 / EU.
 const staleOne = customer('c-stale');
 await save('c-stale', { visaType: 'stamp-4', visaExpiry: day(-30) });
 assert.equal(stored('c-stale').visaExpiry, '', 'expiry ignored for stamp 4');
 // The customer dashboard has no account-access tick box: since 15 Dec 2026 (#81) it stopped nothing, and the public Terms (#91)
-// describe job accounts without it. The server route stays for the records already kept.
+// describe job accounts without it. The server route went on 23 Dec 2026.
 const dashboardHtml = await readFile(new URL('../dist/dashboard.html', import.meta.url), 'utf8');
 const serviceJs = await readFile(new URL('../dist/application-service.js', import.meta.url), 'utf8');
 assert.doesNotMatch(dashboardHtml, /id="account-access/, 'the dashboard has no account-access tick box');

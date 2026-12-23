@@ -256,6 +256,31 @@ sql.prepare("INSERT INTO ops_usage (day, kind, used, refused, tokens, cost_cents
 sql.prepare("INSERT INTO applydesk_cloud_sessions (id, match_id, candidate_id, route, context_id, state, started_by, last_activity_at, created_at, updated_at, closed_at) VALUES ('s1', ?, 'aoibhe', 'portal', 'gh-1', 'closed', 'owner@example.com', ?, ?, ?, ?)")
   .run(aoibheJob, '2027-01-03T10:00:00.000Z', '2027-01-03T10:00:00.000Z', '2027-01-03T10:04:30.000Z', '2027-01-03T10:04:30.000Z');
 sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES (?, 'aoibhe', 'ready-to-decide', ?, ?)").run(aoibheJob, stamp, stamp);
+// QA 23 Dec 2026 (I6): what customers stopped since the digest a day ago. Niamh stopped a role and paused (one customer), Ciaran stopped
+// one in the Apply queue and Liam stopped his applications: three customers. Not counted: the team paused Maeve, Orla only saved her form while
+// paused, Sean paused two days ago, and Aoibhe turned her service on.
+{
+  const recent = '2027-01-03T20:00:00.000Z', older = '2027-01-02T06:00:00.000Z';
+  const mode = (id, revision, name, at) => sql.prepare('INSERT INTO application_permission_events (candidate_id, revision, mode, occurred_at) VALUES (?, ?, ?, ?)').run(id, revision, name, at);
+  sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at, withdrawn_at)
+    VALUES ('stopped-1', 'niamh', 'Example Ltd', 'Analyst', 'Dublin', 'https://jobs.example.com/stopped-1', '', 'declined', ?1, ?2, ?2)`).run(older, recent);
+  for (const id of ['niamh', 'liam', 'maeve', 'sean']) mode(id, 1, 'active', older);
+  mode('niamh', 2, 'paused', recent);
+  mode('liam', 2, 'withdrawn', recent);
+  mode('maeve', 2, 'paused', recent);
+  sql.prepare(`INSERT INTO customer_setups (id, candidate_id, revision, action, channel, note, staff_email, created_at)
+    VALUES ('team-pause', 'maeve', 2, 'paused', 'phone', '', 'owner@example.com', ?)`).run(recent);
+  mode('orla', 1, 'paused', recent);
+  mode('sean', 2, 'paused', older);
+  mode('aoibhe', 1, 'active', recent);
+  for (const [id, at] of [['ciaran', recent], ['grainne', older]]) sql.prepare(`INSERT INTO staff_activity (actor_id, actor_email, action, subject_id, occurred_at, candidate_id)
+    VALUES (?1, ?1 || '@example.com', 'Customer said not for me', 'some-role', ?2, ?1)`).run(id, at);
+}
+// QA 23 Dec 2026 (A6): Una asked for deletion, so her role is in no count of the Apply queue, as in Operations.
+sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at)
+  VALUES ('leaving-1', 'una', 'Example Ltd', 'Analyst', 'Dublin', 'https://jobs.example.com/leaving-1', '', 'pending', ?)`).run(stamp);
+sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES ('leaving-1', 'una', 'ready-to-decide', ?, ?)").run(stamp, stamp);
+sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('una', '2027-01-03T18:00:00.000Z')").run();
 const names = ['Niamh', 'Ciaran', 'Liam', 'Maeve', 'Orla', 'Sean', 'Aoibhe', 'Fionn', 'Una', 'Ruairi', 'Grainne', 'Testperson', '@example.com>'];
 const customerEmail = (text) => /(niamh|ciaran|liam|maeve|orla|sean|aoibhe|fionn|una|ruairi|grainne)@example\.com/.test(text);
 
@@ -284,7 +309,8 @@ assert.equal(digest.headers['idempotency-key'], 'founder-mail:day:2027-01-04');
 assert.equal(digest.body.subject, 'GradHarbour digest 2027-01-04: 1 red, 1 open alert');
 const text = digest.body.text;
 for (const line of ['Red and amber', 'Waiting for a person', '- Apply queue: 1 to decide, 0 to apply, 0 need a person, 0 waiting on the customer',
-  '- WhatsApp chats waiting for a person: 2', '- Refund checks open: 2', 'Failures in the last 24 hours', 'AI and cloud use on 2027-01-03',
+  '- WhatsApp chats waiting for a person: 2', '- Refund checks open: 2', '- Deletion requests: 1',
+  '- Customers who stopped a role, or paused or stopped their applications, in the last 24 hours: 3', 'Failures in the last 24 hours', 'AI and cloud use on 2027-01-03',
   '- WhatsApp AI answers: 12 of 100, 2 stopped by the limit, 8,400 tokens', '- Cloud runs: 20 customer runs of 50, recorded cost €1.50',
   '- Cloud browser minutes: 4.5 of 10', 'Open Operations: https://gradharbour.example/staff#today', 'This email names no customer.']) {
   assert(text.includes(line), 'the digest has: ' + line + '\n' + text);
@@ -309,6 +335,8 @@ await cron(MONDAY + DAY);
 mails = founderMails();
 assert.equal(mails.length, 3);
 assert.match(mails[2].body.subject, /^GradHarbour digest 2027-01-05/);
+assert(mails[2].body.text.includes('- Customers who stopped a role, or paused or stopped their applications, in the last 24 hours: 0'), 'each change is counted in one digest only');
+sql.prepare("DELETE FROM service_deletion_requests WHERE candidate_id = 'una'").run();
 sql.prepare("DELETE FROM ops_runs WHERE id LIKE 'seed-%'").run();
 console.log('PASS 89: one digest a day from the hourly cron at 07:00 Irish time, the weekly report on Mondays, to the owners, naming no customer');
 

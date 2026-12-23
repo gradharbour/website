@@ -185,14 +185,26 @@ function founderMinutes(rows, from, to) {
   return rows.reduce((total, row) => total + Math.max(0, Math.min(end, Date.parse(row.closedAt || to)) - Math.max(start, Date.parse(row.createdAt))), 0) / 60000;
 }
 
+// Customers who stopped something themselves since a time: withdrew a role or said "not for me" to it, or paused or stopped
+// their applications. Nothing else told the team (QA 23 Dec 2026, I6). Not counted: a change the team made for a customer
+// (customer_setups has that revision), and a form first saved while paused, which stops nothing.
+const FOUNDER_STOPPED = `SELECT COUNT(*) AS n FROM (
+  SELECT candidate_id FROM matches WHERE withdrawn_at >= ?1
+  UNION SELECT candidate_id FROM staff_activity WHERE occurred_at >= ?1 AND action = 'Customer said not for me' AND candidate_id IS NOT NULL
+  UNION SELECT e.candidate_id FROM application_permission_events e WHERE e.occurred_at >= ?1 AND e.mode IN ('paused', 'withdrawn')
+    AND e.mode <> (SELECT p.mode FROM application_permission_events p WHERE p.candidate_id = e.candidate_id AND p.revision < e.revision ORDER BY p.revision DESC LIMIT 1)
+    AND NOT EXISTS (SELECT 1 FROM customer_setups s WHERE s.candidate_id = e.candidate_id AND s.revision = e.revision))`;
+
 async function founderDigestData(env, at) {
   const db = env.DB;
   const today = founderDay(at);
   const yesterday = accessAddDays(today, -1);
   const since = new Date(Date.parse(at) - 86400000).toISOString();
-  const [alerts, queue, waiting, failedRuns, mailFails, errors, autoFails, usage, sessions] = (await batch(db, [
+  const [alerts, queue, waiting, failedRuns, mailFails, errors, autoFails, usage, sessions, stopped] = (await batch(db, [
     stmt(db, `SELECT level, title, first_at AS firstAt FROM ops_alerts WHERE resolved_at IS NULL ORDER BY level = 'amber', first_at LIMIT 20`),
-    stmt(db, `SELECT state, COUNT(*) AS n FROM applydesk_queue WHERE state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer') GROUP BY state`),
+    // Without the customers who asked for deletion, so the numbers match the Apply queue in Operations (QA 23 Dec 2026, A6).
+    stmt(db, `SELECT state, COUNT(*) AS n FROM applydesk_queue WHERE state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer')
+      AND ${NOT_DELETING} GROUP BY state`),
     stmt(db, `SELECT (SELECT COUNT(*) FROM wa_chats WHERE state = 'waiting') AS whatsapp,
       (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status = 'new' AND spam_status <> 'spam') AS website,
       (SELECT COUNT(*) FROM support_messages m WHERE NOT EXISTS (SELECT 1 FROM support_replies r WHERE r.message_id = m.id)) AS help,
@@ -207,11 +219,12 @@ async function founderDigestData(env, at) {
     stmt(db, 'SELECT kind, used, refused, tokens, cost_cents AS costCents FROM ops_usage WHERE day = ?', yesterday),
     stmt(db, 'SELECT created_at AS createdAt, closed_at AS closedAt FROM applydesk_cloud_sessions WHERE created_at < ?1 AND COALESCE(closed_at, ?2) >= ?3',
       founderDayStart(today), at, founderDayStart(yesterday)),
+    stmt(db, FOUNDER_STOPPED, since),
   ])).map((result) => result.results || []);
   const of = (kind) => usage.find((row) => row.kind === kind) || { used: 0, refused: 0, tokens: 0, costCents: 0 };
   const states = Object.fromEntries(queue.map((row) => [row.state, row.n]));
   return { today, yesterday, alerts, states, waiting: waiting[0] || {}, failedRuns, mailFails: mailFails[0]?.n || 0, errors: errors[0]?.n || 0,
-    autoFails: autoFails[0]?.n || 0, whatsapp: of('whatsapp-ai'), cloud: of('cloud-run'), limits: await crmSetting(db, 'spend'),
+    autoFails: autoFails[0]?.n || 0, stopped: stopped[0]?.n || 0, whatsapp: of('whatsapp-ai'), cloud: of('cloud-run'), limits: await crmSetting(db, 'spend'),
     minutes: Math.round(founderMinutes(sessions, founderDayStart(yesterday), founderDayStart(today)) * 10) / 10, minuteCap: applydeskCloudMinutes(env) };
 }
 
@@ -231,6 +244,7 @@ function founderDigestMail(env, data) {
     '- Open tasks: ' + (w.tasks || 0) + ' (' + (w.overdue || 0) + ' overdue)',
     '- Refund checks open: ' + (w.refunds || 0),
     '- Deletion requests: ' + (w.deletions || 0),
+    '- Customers who stopped a role, or paused or stopped their applications, in the last 24 hours: ' + data.stopped,
     '', 'Failures in the last 24 hours',
     '- Scheduled jobs: ' + (data.failedRuns.length ? data.failedRuns.map((row) => opsLabel(row.job) + ' (' + row.n + ')').join(', ') : 'none failed'),
     '- Emails through the Gmail bridge that failed: ' + data.mailFails,

@@ -197,6 +197,13 @@ assert.notEqual(again[2].id, again[3].id);
 assert.notEqual(again[4].id, made.id);
 assert.equal(again[5].status, 404);
 assert.match(again[6].error, /already used/);
+// The keys of a call are read together at its start, so a key used twice inside one call must still save one role only (QA 23 Dec 2026, D2).
+const twin = { key: hex(90), kind: 'match', ...A, ...job, url: 'https://jobs.example.com/twin' };
+const [firstTwin, secondTwin, otherTwin] = await sync([twin, twin, { ...twin, key: hex(91) }]);
+assert.deepEqual([firstTwin.state, secondTwin.state, otherTwin.state], ['created', 'duplicate', 'duplicate']);
+assert.deepEqual([secondTwin.id, otherTwin.id], [firstTwin.id, firstTwin.id]);
+assert.equal(sql.prepare("SELECT COUNT(*) AS total FROM matches WHERE url LIKE '%/twin'").get().total, 1);
+sql.prepare('DELETE FROM matches WHERE id = ?').run(firstTwin.id);
 sql.prepare(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at)
   VALUES ('engine-1', 'alice', 'v-engine-1', ?, 'matched', '', 1, ?)`).run(JSON.stringify({ url: 'https://jobs.example.com/engine-job?utm_medium=feed', company: 'E', role: 'R' }), new Date().toISOString());
 const [engine] = await sync([{ key: hex(8), kind: 'match', ...A, ...job, url: 'https://jobs.example.com/engine-job' }]);
@@ -314,17 +321,17 @@ const tracked = sql.prepare('SELECT status, notes FROM applications WHERE id = ?
 assert.equal(tracked.status, 'interview');
 assert.match(tracked.notes, /\d{4}-\d{2}-\d{2}: Phone screen 12 Dec$/);
 
-// Paused: no new work, outcomes still tracked. Withdrawn: nothing. A repeated key still answers as before.
+// Paused: no new work, outcomes still tracked. Stopped: nothing. A repeated key still answers as before.
 sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'alice'").run();
 assert.match((await sync([{ key: hex(10), kind: 'match', ...A, ...job, url: 'https://jobs.example.com/new' }]))[0].error, /not on/);
 assert.equal((await sync([{ key: hex(43), kind: 'status', ...A, url, status: 'offer' }]))[0].state, 'updated');
 sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'alice'").run();
-assert.match((await sync([{ key: hex(44), kind: 'status', ...A, url, status: 'rejected' }]))[0].error, /withdrew/);
+assert.match((await sync([{ key: hex(44), kind: 'status', ...A, url, status: 'rejected' }]))[0].error, /Application Support is stopped/);
 assert.equal((await sync([{ key: hex(1), kind: 'match', ...A, ...job, url }]))[0].state, 'duplicate');
 sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'alice'").run();
 
 // Employer emails (kind "email", track lease): one row per key, checked kind and date, only for the person's own
-// applications; allowed while paused, never after withdrawal. The person sees them; the key is used across ledgers.
+// applications; allowed while paused, never after a stop. The person sees them; the key is used across ledgers.
 const today = new Date().toISOString().slice(0, 10);
 const email = (key, extra = {}) => ({ key, kind: 'email', ...A, url, category: 'interview', from: 'careers@example.com', subject: 'Interview: Data Analyst', receivedOn: today, ...extra });
 await lease({ ...A, stage: 'track' }, key2, 409);
@@ -342,7 +349,7 @@ sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_
 const twoDaysAgo = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
 assert.equal((await sync([email(hex(46), { category: 'received', subject: null, from: null, receivedOn: twoDaysAgo })]))[0].state, 'created');
 sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'alice'").run();
-assert.match((await sync([email(hex(47))]))[0].error, /withdrew/);
+assert.match((await sync([email(hex(47))]))[0].error, /Application Support is stopped/);
 sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'alice'").run();
 const mailRow = sql.prepare('SELECT source, category, sender, record_key AS recordKey, added_by AS addedBy, application_id AS applicationId FROM application_updates WHERE id = ?').get(mailed.id);
 assert.deepEqual({ ...mailRow }, { source: 'email', category: 'interview', sender: 'careers@example.com', recordKey: hex(45), addedBy: 'agent:desk-1', applicationId: applied.id });
@@ -750,7 +757,7 @@ console.log('Passed past applications: on or before the join day, checked dates 
   assert.equal(sql.prepare('SELECT value FROM automation_state WHERE key = ?').get('applydesk-self-applied:' + selfMade[0].id).value, 'customer');
   assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(selfMade[0].id).decision, 'approved', 'nobody is asked to decide it again');
   assert.deepEqual({ ...sql.prepare('SELECT state, note FROM applydesk_queue WHERE match_id = ?').get(selfMade[0].id) }, { state: 'applied', note: 'Applied by the customer on their own.' });
-  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Application recorded: the customer applied on their own (sent %)' AND candidate_id = 'erin'").get().n, 1);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE instr(action, 'Application recorded: the customer applied on their own (sent ') = 1 AND candidate_id = 'erin'").get().n, 1);
   // Sent again (same key or a new one): the same application, nothing new.
   assert.deepEqual((await sync([self(hex(242), 6)])).map((r) => [r.state, r.id]), [['duplicate', mine.id]]);
   assert.deepEqual((await sync([self(hex(243), 6)])).map((r) => [r.state, r.id]), [['duplicate', mine.id]]);
@@ -780,12 +787,12 @@ console.log('Passed past applications: on or before the join day, checked dates 
   const weeklyProbe = new URL('../dist/server/_weekly-probe.mjs', import.meta.url);
   const { writeFile: writeProbe, unlink: dropProbe } = await import('node:fs/promises');
   await writeProbe(weeklyProbe, (await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8')).replace('export default createWorker(',
-    "export const __probe = { snapshot: weeklySnapshot };\nexport default createWorker("));
+    "export const __probe = { report: (db, id, day) => customerReport(gatherReads(db), id, 'weekly', customerWeek(day)) };\nexport default createWorker("));
   const { __probe: weekly } = await import(weeklyProbe.href);
   await dropProbe(weeklyProbe);
-  const snap = await weekly.snapshot(DB, 'erin', null, dublinDay(0));
-  assert.equal(snap.roles.filter((item) => item.byYou).length >= 1, true, 'the weekly roles mark the one the person sent');
-  assert.equal(snap.roles.every((item) => item.byYou === true || item.byYou === undefined), true);
+  const weeklyRoles = (await Promise.all([dublinDay(0), dublinDay(-7)].map((day) => weekly.report(DB, 'erin', day)))).flatMap((report) => report.roles);
+  assert.equal(weeklyRoles.filter((item) => item.byYou).length >= 1, true, 'the weekly roles mark the one the person sent');
+  assert.equal(weeklyRoles.every((item) => item.byYou === true || item.byYou === undefined), true);
   sql.prepare("DELETE FROM applydesk_queue WHERE candidate_id = 'erin'").run(); // the queue checks below start from an empty queue
 }
 console.log('Passed applied by the customer (QA G14): no approval or CV needed, checked date and CV, marked, queue row Applied, duplicates, declined and closed refused, shown to the person and the team.');

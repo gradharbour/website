@@ -32,7 +32,10 @@ jobs:
           for script in $(grep -lE '^(import|export) ' dist/*.js); do
             node --input-type=module --check < "$script"
           done
+      # NODE_OPTIONS gives every check's in-memory database Cloudflare D1's own limits, so a query D1 would refuse fails here.
       - name: Build and verify the Worker
+        env:
+          NODE_OPTIONS: --import ./scripts/d1-limits.mjs
         run: |
           node server/build.mjs
           node --check dist/server/index.js
@@ -40,6 +43,7 @@ jobs:
           node server/check-funnel.mjs
           node server/check-form-details.mjs
           node server/check-customer-services.mjs
+          node server/check-customer-reports.mjs
           node server/check-customer-dashboard.mjs
           node server/check-funnel-growth.mjs
           node server/check-command-centre.mjs
@@ -58,6 +62,8 @@ jobs:
           node server/check-cv-pdf.mjs
           node server/check-customer-isolation.mjs
           node server/check-customer-file.mjs
+          node server/check-customer-view.mjs
+          node server/check-customer-window.mjs
           node server/check-workflow.mjs
           node server/check-facts.mjs
           node server/check-knowledge.mjs
@@ -70,7 +76,10 @@ jobs:
           node server/check-crm-records.mjs
           node server/check-whatsapp.mjs
           node server/check-applydesk-autopilot.mjs
+          node server/check-applydesk-queue-page.mjs
           node server/check-application-answers.mjs
+          node server/check-no-customer-approval.mjs
+          node server/check-team-only.mjs
           node server/check-applydesk-vault.mjs
           node server/check-applydesk-connections.mjs
           node server/check-applydesk-cloud.mjs
@@ -97,6 +106,7 @@ jobs:
           node server/check-cv-checker.mjs
           node server/check-cv-builder.mjs
           node server/check-engine-fixes.mjs
+          node server/check-free-plan-limits.mjs
 
   apply-desk:
     runs-on: ubuntu-latest

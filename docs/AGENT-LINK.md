@@ -22,9 +22,9 @@ GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone i
    `gclid`, `msclkid`, `mc_cid`, `mc_eid`, `_hsenc`, `_hsmi`), host case and `www.`, parameter order, trailing slash and
    plain `#anchors` ignored. Parameters that can carry a job id (`gh_jid`, `id`, `jobId`, `ref`, ...) are kept. A job
    the application engine is already handling for that person is refused.
-6. **The exact CV the person approved.** Each tailored CV is stored with the SHA-256 of its file, its ATS Hound
-   score and, when sent, the ATS report (the breakdown and the missing keywords). A new CV sends the job back to the
-   person for approval. An application must send the SHA-256 of the CV it
+6. **The exact CV our team approved.** Each tailored CV is stored with the SHA-256 of its file, its ATS Hound
+   score and, when sent, the ATS report (the breakdown and the missing keywords). A new CV sends the job back to
+   our team for approval. An application must send the SHA-256 of the CV it
    used, and it must equal the approved version's hash.
 7. **Consent.** New work (`find`, `tailor`, `apply`, deliverables) needs the person's application service on
    (`active`). Outcomes (`track`: statuses, employer emails and closed jobs) may still be synced while it is paused. Nothing is accepted
@@ -79,7 +79,7 @@ access gate (they check their own key).
 | `GET /api/agent/knowledge` | | `{knowledgeVersion, entries:[{id,kind,topic,service,title,question,answer,short,publishedAt}]}`. The published library entries that have **Agents** ticked, with live values filled in. `service` is a catalogue id or null. An entry with a value the site cannot fill is left out. No customer data. |
 | `POST /api/agent/leases` | `{candidateId,email,stage,seconds?}` | `{lease:{candidateId,stage,agent,acquiredAt,expiresAt}}`, or `409` naming the holder and expiry. A new `find` lease starts one customer run and counts against the owner's daily cloud run limit (Operations > Settings > AI spend caps, 50 by default, per Irish day); a renewal does not count. Past the limit: `429` with the reason, and no lease. |
 | `POST /api/agent/leases/release` | `{candidateId,email,stage}` | `{released:true}` (only your own lease is removed). |
-| `POST /api/agent/sync` | `{schema:"gradharbour.applydesk.push.v2", records:[...]}`, 1 to 50 records | `{schema, results:[{key,kind,state,id?,status?,error?}]}`, one result per record, in order. |
+| `POST /api/agent/sync` | `{schema:"gradharbour.applydesk.push.v2", records:[...]}`, 1 to 50 records, best sent 6 at a time (see below) | `{schema, results:[{key,kind,state,id?,status?,error?}]}`, one result per record, in order. |
 | `GET /api/agent/people/:candidateId/connections` + header `X-Candidate-Email` | | `{connections:[{site,label,host,status,loginEmail,attentionReason}]}`: that one customer's job accounts (job email first; empty for a person asking for deletion). Never a password: a person reveals it in Operations. Looked up only by that customer's id and email; anything else is 404. |
 | `GET /api/agent/people/:candidateId/cv` + header `X-Candidate-Email` | | The base CV the customer uploaded (the PDF bytes, `Content-Security-Policy: default-src 'none'; sandbox`), so the run can build its facts from the form and the CV. Only for a person on the roster whose `autopilot` is true. Anything else (wrong email, another person, switch off, no CV) is the same `404 {"error":"No CV on file."}`. Each read is one activity-log row, `Base CV read`. Never keep the file. |
 | `POST /api/agent/runs` | `{candidateId,startedAt,finishedAt,found,dropped,built,avgAts,errors,costCents?}` | `201 {id}`. `costCents` (optional, whole euro cents, 0 to 100000) is what the run cost when it knows: recorded spend for the weekly founder report. One run's summary for one customer, shown on the customer file and in Operations. `startedAt` and `finishedAt` are ISO times (finish not before start); `found`, `built` are whole numbers; `dropped` is `{fit,ats,closed,"job-board",duplicate,language,"right-to-work"}` counts (`language`: roles dropped because they need a language the customer has not named; `right-to-work`: roles closed to the customer's permission) (any subset); `avgAts` is 0 to 100; `errors` is up to 20 strings of up to 200 characters. `checkedOpen` (up to 100 match ids) and `checkedOpenUrls` (up to 100 https job links, matched like sync records) name the postings the run read as still open: a team member may take those roles for the next 24 hours (QA G13; `autopilot.py route --folder --job-id` notes them and `report --folder` sends them). Only the person's own jobs are marked; an unknown link is skipped. Only counts and short reasons, never CV or job text. `422` for a wrong shape, `404` for an unknown person. |
@@ -92,6 +92,11 @@ access gate (they check their own key).
 `state` is `created`, `updated` (status), `duplicate` (already there: same key, or same job for that person) or
 `rejected` (with `status` and `error`; nothing was written). A rejected record can be sent again with the same key
 after the cause is fixed.
+
+One call may ask the database 50 questions (the Cloudflare Free plan), and one record can need up to nine. ApplyDesk sends
+six at a time, which normally fit. In a longer call the first records are saved and each one there was no
+room for comes back as `rejected` with `status` 503 and "This call is full. Send this record again with the same key."
+Nothing is wrong with that record: send it again at once. A 503 is the only `rejected` answer that needs no fix.
 
 `knowledgeVersion` is also on the roster and person answers. It changes when an owner publishes, archives or rolls back an entry, or when a release changes the code facts: fetch the library again then. It does not change when an owner edits booking hours, support hours or the number, so also fetch the library at the start of each run.
 
@@ -196,7 +201,7 @@ date), `actor_kind` (`customer`, `staff`, `agent`, `system`, `visitor`), actor i
 - Website: messages, bookings, fit checks, CV check requests, intro calls, early access sign-ups (no form content).
 - System (the platform's own jobs): `system:engine` logs applications the engine submits, emails it sends to an
   employer, employer updates it reads and provider withdrawals; `system:mail` logs each email sent to a customer
-  (welcome, application emails, digests, the weekly update).
+  (welcome, application emails, digests, the weekly and monthly reports).
 - Sign-ins and sign-outs: with Google sign-in when they happen; with the hosting platform's sign-in the first visit in
   12 hours counts as the sign-in. Staff rows show the role.
 
@@ -209,8 +214,8 @@ Search it in **Operations > Team > Activity log** by tracking ID, email, action 
    `SELECT lower(email), COUNT(*) FROM candidates GROUP BY 1 HAVING COUNT(*) > 1;`
    For each pair, keep the id that has the data, move rows from the other id, then delete it.
 2. Apply migrations 0017, 0018 and 0019 to D1, then deploy the worker.
-3. Weekly updates need the scheduler running and the mail sender configured; `GRADHARBOUR_WEEKLY_SUMMARY_ENABLED=true`
-   adds the average ATS score and the average CV keyword match (one per kind of score), interviews and next steps.
+3. Weekly and monthly reports need the scheduler running and the mail sender configured (`docs/CRM.md`). The average
+   ATS score and the average CV keyword match (one per kind of score) are on the report page.
 4. Migration 0022 adds the ATS breakdown, fit, closed jobs, cover-letter flag and deliverable scores. Export the
    database, apply 0021 and 0022, then deploy the worker. A worker without 0022 refuses `close` and `deliverable`
    records (`422`; send them again with the same keys after the deploy) and ignores `fit`, `coverLetter` and

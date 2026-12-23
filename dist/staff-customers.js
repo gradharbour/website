@@ -13,9 +13,10 @@ import { api, byId, dateLabel } from './portal-shared.js';
 import { el, chip, say, whenStaffReady } from '/staff-crm-kit.js';
 import { accessSection, accessReady } from '/staff-access.js';
 import { cvView } from '/staff-cv-view.js';
+import { reportsPart } from '/staff-customer-reports.js';
 
 const KEY = 'gh-customers-view';
-const MODE = { active: ['Auto-apply on', 'good'], paused: ['Auto-apply paused', 'warn'], withdrawn: ['Auto-apply withdrawn', 'bad'] };
+const MODE = { active: ['Auto-apply on', 'good'], paused: ['Auto-apply paused', 'warn'], withdrawn: ['Auto-apply stopped', 'bad'] };
 const MODE_OFF = ['Auto-apply off', 'muted'];
 const STATUS = { attention: ['Needs attention', 'warn'], track: ['On track', 'good'], new: ['No service yet', 'muted'], team: ['Team account', 'info'] };
 const GROUPS = [
@@ -40,7 +41,7 @@ const METHOD = { google: 'Google', password: 'Email and password', email: 'Email
 const KIND = { customer: 'Customer', staff: 'Team', agent: 'Agent', system: 'System', visitor: 'Website' };
 const TIMELINE = [['all', 'All'], ['account', 'Log-in and security'], ['customer', 'Customer'], ['team', 'Team'], ['agent', 'Agents'], ['system', 'System'], ['website', 'Website']];
 const ALERT = new Set(['Wrong password entered', 'Sign-in paused after wrong passwords', 'Emailed code locked after wrong tries']);
-const MAIL = { weekly: 'Weekly report', welcome: 'Welcome email', onboarding: 'Finish setting up reminder', reconnect: 'Reconnect mailbox',
+const MAIL = { weekly: 'Weekly report', monthly: 'Monthly report', welcome: 'Welcome email', onboarding: 'Finish setting up reminder', reconnect: 'Reconnect mailbox',
   'sent-email': 'Application email sent' };
 const words = (text) => String(text || '').replace(/[-_]+/g, ' ').replace(/^./, (first) => first.toUpperCase());
 const moment = new Intl.DateTimeFormat('en-IE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Dublin' });
@@ -281,7 +282,7 @@ function serviceChips(row) {
 
 // ---------- Apply Desk switch (Start / Pause) ----------
 // The state words are the server's autopilotState (server/applydesk-autopilot.mjs). A button that cannot work is disabled and says why.
-const AUTO = { ready: ['Ready to start', 'info'], 'missing-cv': ['Missing CV', 'warn'], 'needs-consent': ['Needs consent', 'warn'], 'no-facts': ['Missing facts', 'warn'],
+const AUTO = { ready: ['Ready to start', 'info'], 'missing-cv': ['Missing CV', 'warn'], 'service-off': ['Not turned on', 'warn'], 'no-facts': ['Missing facts', 'warn'],
   running: ['Running', 'good'], paused: ['Paused', 'muted'], 'service-ended': ['Service ended', 'bad'] };
 const autoChip = (auto) => chip(...(AUTO[auto?.state] || ['Unknown', 'muted']));
 
@@ -299,7 +300,7 @@ async function autopilotAct(row, version, data, tell) {
   }
 }
 
-// A running customer can always be paused, even when a blocker (missing CV, no consent, service ended) wins the state word.
+// A running customer can always be paused, even when a blocker (missing CV, service off, service ended) wins the state word.
 const autoButton = (auto) => {
   const step = auto.running ? { action: 'pause', label: 'Pause Apply Desk' } : { action: 'start', label: 'Start Apply Desk' };
   const can = auto.running || ['ready', 'paused'].includes(auto.state);
@@ -752,7 +753,7 @@ function resumeTab() {
       app.cvVersionId ? cvView(person(ws.row.id, 'cv/' + encodeURIComponent(app.cvVersionId)), app.cvFilename || 'Tailored CV.pdf')
         : el('span', { class: 'cd-ws-sub', text: 'CV file not recorded' }),
       app.atsMissing?.length ? el('span', { class: 'cd-ws-sub', text: 'Missing: ' + app.atsMissing.slice(0, 6).join(', ') + (app.atsMissing.length > 6 ? '…' : '') }) : null,
-      app.createdAt ? el('span', { class: 'cd-ws-sub', text: 'Made ' + when(app.createdAt) + (app.sent ? ' · sent with the application' : app.current ? ' · waiting for the customer' : ' · not sent') }) : null),
+      app.createdAt ? el('span', { class: 'cd-ws-sub', text: 'Made ' + when(app.createdAt) + (app.sent ? ' · sent with the application' : app.current ? ' · not sent yet' : ' · not sent') }) : null),
     el('div', { class: 'cd-cv-side' }, scoreChip(app.atsScore, app.atsKind),
       !app.id ? null : el('button', { type: 'button', class: 'cd-stage-link', onclick: () => setTab('workflow', { stage: 'all', app: app.id }), 'aria-label': (STAGE[app.stage]?.[0] || app.stage) + '. See ' + app.role + ' in the workflow' },
         stageChip(app.stage)))))) : el('p', { class: 'cd-ws-sub', text: 'No tailored CVs yet. They appear here as the agents tailor a CV for each job.' });
@@ -876,24 +877,10 @@ function accountTab() {
   ];
 }
 
-async function sendWeekly(button) {
-  button.disabled = true;
-  try {
-    const result = await api(person(ws.row.id, 'weekly-email'), { method: 'POST', data: {} });
-    wsSay(result.state === 'already-sent' ? 'This week’s report was already sent ' + when(result.sentAt) + '.' : result.state === 'sent' ? 'Weekly report sent.' : 'Weekly report queued; it goes out when the mail sender is ready.');
-    ws.file = (await api(person(ws.row.id, 'file'))).file;
-    paintBody();
-  } catch (error) {
-    wsSay('Not sent: ' + error.message, true);
-    button.disabled = false;
-  }
-}
-
 function emailsTab() {
   const file = ws.file;
   if (!file) return [noFile()];
   const items = file.mail.items;
-  const weekly = items.filter((item) => item.kind === 'weekly');
   const mailRow = (item) => el('li', {}, el('div', { class: 'cd-cv-main' }, el('strong', { text: MAIL[item.kind] || words(item.kind) }),
     el('span', { class: 'cd-ws-sub', text: item.sentAt ? 'Sent ' + when(item.sentAt) : item.ended ? item.ended + ' Queued for ' + when(item.queuedFor) + '.'
       : 'Queued for ' + when(item.queuedFor) + (item.attempts ? ' · ' + plural(item.attempts, 'try') + ' so far' : '') })),
@@ -902,14 +889,10 @@ function emailsTab() {
   return [
     el('div', { class: 'cd-kpis is-inner' },
       kpi('Emails sent', String(file.mail.sent), plural(items.length - file.mail.sent - (file.mail.ended || 0), 'waiting') + (file.mail.ended ? ' · ' + file.mail.ended + ' not sent' : '')),
-      kpi('Weekly reports', String(weekly.filter((item) => item.sentAt).length), weekly[0]?.sentAt ? 'Last ' + when(weekly[0].sentAt) : 'None sent yet'),
       kpi('Employer emails', String(file.mail.employerUpdates.length), 'Replies to their applications', { tone: file.mail.employerUpdates.length ? 'info' : '' }),
       kpi('Support messages', String(file.support.length), file.support.some((item) => !item.repliedAt) ? 'Some waiting for a reply' : 'All answered', { tone: file.support.some((item) => !item.repliedAt) ? 'warn' : '' })),
-    card2('Weekly reports', list(weekly.map(mailRow), 'No weekly report sent yet.'),
-      el('div', { class: 'cd-ws-actions' },
-        el('a', { class: 'button secondary compact', href: person(ws.row.id, 'weekly'), target: '_blank', rel: 'noopener', text: 'See this week’s report' }),
-        el('button', { type: 'button', class: 'button primary compact', text: 'Send weekly report now', onclick: (event) => sendWeekly(event.currentTarget) }))),
-    card2('Every email GradHarbour sent them', list(items.filter((item) => item.kind !== 'weekly').map(mailRow), 'No other email sent yet.')),
+    reportsPart(ws.row.id),
+    card2('Every other email GradHarbour sent them', list(items.filter((item) => !['weekly', 'monthly'].includes(item.kind)).map(mailRow), 'No other email sent yet.')),
     card2('Emails from employers', list(file.mail.employerUpdates.map((item) => el('li', {}, el('div', { class: 'cd-cv-main' },
       el('strong', { text: item.subject || words(item.category) }), el('span', { class: 'cd-ws-sub', text: [item.sender, when(item.receivedAt)].filter(Boolean).join(' · ') })),
     chip(words(item.category), item.category === 'interview' || item.category === 'offer' ? 'good' : item.category === 'rejection' ? 'bad' : 'info'))), 'No employer email recorded.')),

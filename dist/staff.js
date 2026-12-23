@@ -79,7 +79,7 @@ function renderMatches(matches) {
   showList(byId('staff-matches'), matches.map((match) => {
     const row = node('li');
     const decisions = { pending: 'Waiting for the team to decide', approved: 'Approved', declined: 'Declined' };
-    const status = match.applicationRecorded ? 'Submission recorded' : match.withdrawnAt ? 'Approval withdrawn' : decisions[match.decision];
+    const status = match.applicationRecorded ? 'Submission recorded' : match.withdrawnAt ? 'Stopped by the customer' : decisions[match.decision];
     row.append(node('h3', match.role + ' · ' + match.company), node('p', [match.location, status].filter(Boolean).join(' · ')));
     if (match.notes) row.append(node('p', 'Candidate-visible note: ' + match.notes));
     const actions = node('div', null, 'portal-actions');

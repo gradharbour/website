@@ -67,13 +67,22 @@ async function applicationPage(db, candidateId, params, { team = false } = {}) {
   return json({ applications, next });
 }
 
+// The status steps a customer may see. Steps above the status now are left out: the team picked a wrong status and put it
+// right (QA 23 Dec 2026: a wrong "Offer" stayed on the customer's page). The same status twice in a row is then one step.
+const STATUS_ORDER = ['submitted', 'interview', 'offer', 'rejected', 'withdrawn'];
+function statusSteps(events, status) {
+  const highest = STATUS_ORDER.indexOf(status);
+  return events.filter((event) => STATUS_ORDER.indexOf(event.status) <= highest)
+    .filter((event, index, kept) => event.status !== kept[index - 1]?.status);
+}
+
 async function applicationHistory(db, candidateId, id) {
   const application = await stmt(db, 'SELECT ' + APPLICATION_COLUMNS + ' ' + APPLICATION_SOURCE +
     ' WHERE a.id = ? AND m.candidate_id = ?', id, candidateId).first();
   if (!application) fail(404, 'This application was not found.');
   const updates = await all(stmt(db, 'SELECT status, occurred_at AS date FROM application_status_events ' +
     'WHERE application_id = ? ORDER BY id', id));
-  const history = [{ status: 'submitted', date: application.submittedOn }, ...updates];
+  const history = statusSteps([{ status: 'submitted', date: application.submittedOn }, ...updates], application.status);
   if (!updates.length && application.status !== 'submitted') {
     history.push({ status: application.status, date: application.updatedAt });
   }
@@ -97,7 +106,9 @@ async function candidateOverview(db, candidateId) {
     stmt(db, 'SELECT m.company, count(*) AS total' + candidateApplications + 'GROUP BY m.company ORDER BY m.company', candidateId),
     stmt(db, 'SELECT a.id, m.role, m.company, a.follow_up_on AS followUpOn, count(*) OVER () AS total' +
       candidateApplications + 'AND ' + ACTIVE_FOLLOW_UP + ' ORDER BY a.follow_up_on, a.created_at DESC, a.id LIMIT 8', candidateId),
-    stmt(db, "SELECT count(*) AS total FROM matches WHERE candidate_id = ?1 AND decision = 'pending' AND closed_at IS NULL", candidateId),
+    // "New roles found": the waiting roles the customer's own list shows, by the same rule (listMatches in candidates.mjs).
+    stmt(db, `SELECT count(*) AS total FROM matches WHERE candidate_id = ?1 AND decision = 'pending' AND closed_at IS NULL AND review_cv_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = matches.id AND q.state = 'closed' AND q.note LIKE 'Dropped:%')`, candidateId),
   ]);
   const dailyTotals = new Map(activity.results.map((entry) => [entry.day, entry.total]));
   const days = Array.from({ length: 14 }, (_, index) => {

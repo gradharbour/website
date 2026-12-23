@@ -123,12 +123,12 @@ for (const person of Object.values(people)) {
 // The export: everything held about the person, without secrets (vault password, link tokens) or staff-only notes.
 const exported = await call('/api/application-service/export', { headers: who(people.gone) });
 const text = JSON.stringify(exported);
-for (const key of ['jobAccounts', 'collectLinks', 'applyQueue', 'autopilot', 'cloudSessions', 'runs', 'setups', 'whatsapp', 'inboundMail', 'contactRecord',
+for (const key of ['jobAccounts', 'collectLinks', 'roleSteps', 'workSettings', 'applicationSessions', 'workRuns', 'setups', 'whatsapp', 'inboundMail', 'contactRecord',
   'activity', 'checklist', 'cvs', 'statusEvents', 'emails']) assert(key in exported, 'export has ' + key);
 assert.equal(exported.jobAccounts.length, 1);
 assert.equal(exported.jobAccounts[0].host, 'www.linkedin.com');
-assert.equal(exported.applyQueue[0].state, 'needs-person');
-assert.equal(exported.cloudSessions[0].proofScreenshot, true);
+assert.equal(exported.roleSteps[0].state, 'needs-person');
+assert.equal(exported.applicationSessions[0].proofScreenshot, true);
 assert.equal(exported.whatsapp.length, 1, 'their WhatsApp chat, matched on the phone number they gave');
 assert.equal(exported.whatsapp[0].messages.length, 1);
 assert.equal(exported.inboundMail.length, 1);
@@ -265,13 +265,20 @@ assert.equal(reminders.length, 1, 'one task, however often the job runs');
 assert.equal(reminders[0].assignee_email, 'owner@example.com');
 assert(!reminders[0].notes.includes('del.21@example.com'), 'the task names no customer');
 assert.equal(reminders[0].due_on, daysAgo(22 - 28).slice(0, 10), 'due at day 28');
+// The task and both alerts name the place as the menu does, with its link (QA 23 Dec 2026, I14 and G4).
+const PLACE = /Operations > Engine > Application service > Needs attention \(https:\/\/[^ ]+\/staff#service-operations\)/;
+assert.match(reminders[0].notes, PLACE);
 assert.equal(count("SELECT COUNT(*) AS n FROM ops_alerts WHERE key = 'deletion-overdue' AND resolved_at IS NULL"), 0, 'no alert before day 28');
 sql.prepare("UPDATE service_deletion_requests SET requested_at = ? WHERE candidate_id = 'del-21'").run(daysAgo(29));
+ins('service_file_deletions', { file_id: 'stuck-1', requested_at: daysAgo(2) });
 await opsCron();
-const overdue = rows("SELECT level, title FROM ops_alerts WHERE key = 'deletion-overdue' AND resolved_at IS NULL");
+assert.match(rows("SELECT detail FROM ops_alerts WHERE key = 'files:pending' AND resolved_at IS NULL")[0].detail, PLACE);
+assert.match(rows("SELECT detail FROM ops_alerts WHERE key = 'files:pending' AND resolved_at IS NULL")[0].detail, /"Retry file removal"/);
+const overdue = rows("SELECT level, title, detail FROM ops_alerts WHERE key = 'deletion-overdue' AND resolved_at IS NULL");
 assert.equal(overdue.length, 1);
 assert.equal(overdue[0].level, 'red');
 assert.match(overdue[0].title, /deletion request/i);
+assert.match(overdue[0].detail, PLACE);
 console.log('PASS 85: deletion reminders');
 
 // ---------- Item 88: error logs with a request id and route, no personal data; agent keys expire ----------

@@ -20,7 +20,7 @@ const LINK_RE = /\[([^\]]+)\]\((\{\{[A-Za-z][A-Za-z0-9]*\}\})\)/g;
 const SAFE_URL_RE = /^(https?:\/\/|mailto:)/i;
 const SIGN_OFF = 'Thanks,\nThe GradHarbour team';
 const BOOK = { button: 'Book a free intro call', url: '{{bookUrl}}' };
-const OFFICIAL = 'For your own permission, the official sources are [Irish Immigration Service]({{irishImmigrationUrl}}) in Ireland. We are not immigration advisers and we do not give immigration advice.';
+const OFFICIAL = 'For your own permission, the official source is the [Irish Immigration Service]({{irishImmigrationUrl}}). We are not immigration advisers and we do not give immigration advice.';
 const REASON_FIT = 'You are getting this because you took the GradHarbour fit check and asked for tips and offers.';
 const REASON_CALL = 'You are getting this because you had an intro call with GradHarbour and asked for tips and offers.';
 const REASON_CLIENT = 'You are getting this because you are a GradHarbour customer and asked for tips and offers.';
@@ -110,8 +110,8 @@ const drafts = [
   { id: 'fit-nurture-1-sponsorship', sequence: 'fit-check', kind: 'marketing', trigger: FIT, delayHours: 24, segment: { blocker: 'sponsorship' },
     subject: 'Finding employers that may sponsor', subjectB: 'The sponsorship question', preheader: 'Where to look, and what we can and cannot do.',
     blocks: ['Hi {{firstName}},', 'In the fit check you said you are not sure which employers can sponsor. That is the most common question we hear.',
-      'Two places are worth knowing. In Ireland, the Department of Enterprise publishes statistics on employment permits issued to companies.',
-      'These lists show what employers have done before. They do not tell you whether a particular employer will sponsor you. Only the employer can say that.',
+      'One place is worth knowing. In Ireland, the Department of Enterprise publishes statistics on employment permits issued to companies.',
+      'These statistics show what employers have done before. They do not tell you whether a particular employer will sponsor you. Only the employer can say that.',
       OFFICIAL, 'What we can do is help you prepare strong applications for the employers you choose to target.', BOOK, SIGN_OFF] },
   { id: 'fit-nurture-1-resume', sequence: 'fit-check', kind: 'marketing', trigger: FIT, delayHours: 24, segment: { blocker: 'resume' },
     subject: 'What a recruiter reads first on your CV', subjectB: 'Your CV in six seconds', preheader: 'A short checklist before your next application.',
@@ -131,7 +131,7 @@ const drafts = [
   { id: 'fit-nurture-2-week', sequence: 'fit-check', kind: 'marketing', trigger: FIT, delayHours: 72,
     subject: 'What working with GradHarbour looks like', subjectB: 'A week with GradHarbour', preheader: 'From the intro call to your first tailored CV.',
     blocks: ['Hi {{firstName}},', 'Here is what happens after an intro call.',
-      { steps: ['You tell us the job titles and places you want.', 'You log in, set your preferences and upload your CV.', 'Our team decides which roles to apply for within them, and a named team member checks each role and CV before we apply. For a CV Rewrite or LinkedIn work, we send it to you to review.', 'You follow progress in your dashboard. You can pause, say "Not for me" to a role, or withdraw permission at any time.'] },
+      { steps: ['You tell us the job titles and places you want.', 'You log in, set your preferences and upload your CV.', 'Our team decides which roles to apply for within them, and a named team member checks each role and CV before we apply. A CV Rewrite or LinkedIn work comes to you when it is ready, with one round of changes for a CV.', 'You follow progress in your dashboard. You can pause or stop applications, or stop a single one, at any time.'] },
       'Hiring decisions are made by employers alone, so we cannot promise a job offer. If Application Support brings you no interview invitation in your agreed period, you can ask for a refund: our [refunds page]({{refundsUrl}}) explains how.', BOOK, SIGN_OFF] },
   { id: 'fit-nurture-3-timeline', sequence: 'fit-check', kind: 'marketing', trigger: FIT, delayHours: 168,
     subject: 'Plan your search backwards from your end date', subjectB: 'Your dates, week by week', preheader: 'A simple way to plan the months you have.',
@@ -151,24 +151,24 @@ const drafts = [
       'It helps to have your CV and one or two job adverts you are interested in. Please do not send identification or payment details by email.', SIGN_OFF] },
   { id: 'intro-call-reminder-24h', sequence: 'intro-call', kind: 'service', trigger: CALL, delayHours: -24,
     subject: 'Reminder: your GradHarbour call tomorrow', preheader: '{{callTime}}.',
-    blocks: ['Hi {{firstName}},', 'A reminder that your intro call is at {{callTime}}.', 'If you need to move it, reply to this email.', SIGN_OFF] },
+    blocks: ['Hi {{firstName}},', 'A reminder that your intro call is on {{callTime}}.', 'If you need to move it, reply to this email.', SIGN_OFF] },
   { id: 'intro-call-reminder-1h', sequence: 'intro-call', kind: 'service', trigger: CALL, delayHours: -1,
     subject: 'Your GradHarbour call starts in one hour', preheader: '{{callTime}}.',
     blocks: ['Hi {{firstName}},', 'Your intro call starts at {{callTime}}. Join here: [call link]({{callUrl}}).', SIGN_OFF] },
   { id: 'intro-call-no-show', sequence: 'intro-call', kind: 'service', trigger: CALL, delayHours: 1,
-    subject: 'We missed you today', preheader: 'Pick another time if you still want the call.',
-    blocks: ['Hi {{firstName}},', 'We were ready for your intro call at {{callTime}} but did not see you. These things happen.',
+    subject: 'We missed you at your intro call', preheader: 'Pick another time if you still want the call.',
+    blocks: ['Hi {{firstName}},', 'We were ready for your intro call on {{callTime}} but did not see you. These things happen.',
       'If you would still like a call, pick another time.', { button: 'Pick another time', url: '{{bookUrl}}' }, SIGN_OFF] },
 
   // (c) After the call, for people who did not go ahead yet.
   { id: 'post-call-1-recap', sequence: 'post-call', kind: 'marketing', reason: REASON_CALL, trigger: CALL_DONE, delayHours: 2,
     subject: 'Notes from our call', subjectB: 'Your next steps, {{firstName}}', preheader: 'What we discussed and what we suggested.',
-    blocks: ['Hi {{firstName}},', 'Thanks for talking to us today. As discussed, the service we suggested is {{serviceName}}. You can read what it includes on our [services page]({{servicesUrl}}).',
+    blocks: ['Hi {{firstName}},', 'Thanks for talking to us. As discussed, the service we suggested is {{serviceName}}. You can read what it includes on our [services page]({{servicesUrl}}).',
       'When you are ready, reply to this email and we will send you a written quote.', SIGN_OFF] },
   { id: 'post-call-2-questions', sequence: 'post-call', kind: 'marketing', reason: REASON_CALL, trigger: CALL_DONE, delayHours: 72,
     subject: 'Any questions after our call', subjectB: 'Questions people often ask us', preheader: 'Answers to the questions we hear most.',
     blocks: ['Hi {{firstName}},', 'People often ask us these questions after an intro call.',
-      { list: ['Are you a recruitment agency? No. We are a career support service. You set the job titles and places, and our team decides which roles to apply for within them.', 'Can you promise a job? No. Hiring decisions are made by employers alone.', 'Who checks my applications? A named team member checks each role and CV before we apply. You can pause, say "Not for me" to a role, or withdraw permission at any time.'] },
+      { list: ['Are you a recruitment agency? No. We are a career support service. You set the job titles and places, and our team decides which roles to apply for within them.', 'Can you promise a job? No. Hiring decisions are made by employers alone.', 'Who checks my applications? A named team member checks each role and CV before we apply. You can pause or stop applications, or stop a single one, at any time.'] },
       'If Application Support brings you no interview invitation in your agreed period, you can ask for a refund: our [refunds page]({{refundsUrl}}) explains how. Reply to this email if your question is not here.', SIGN_OFF] },
   { id: 'post-call-3-close', sequence: 'post-call', kind: 'marketing', reason: REASON_CALL, trigger: CALL_DONE, delayHours: 168,
     subject: 'Should we keep your notes open', subjectB: 'Closing your notes soon', preheader: 'One reply keeps things open.',

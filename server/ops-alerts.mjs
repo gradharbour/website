@@ -1,8 +1,10 @@
 // Alerts and the self-check (audit items 80 and 88; docs/OPERATIONS.md "Alerts, backups and retention").
 // - Every scheduled job records its run in ops_runs (opsJob): the daily ones every time, the 5-minute automations tick only
 //   when it fails. Server errors are counted per route in ops_error_counts and logged with a request id (opsLogError).
-// - The hourly ops cron (15 * * * *, wrangler.jsonc) runs opsHourly: at 03:15 UTC the daily backup, retention and deletion
-//   reminders, then every hour the self-check. The self-check turns what it finds into open alerts in ops_alerts and
+// - The hourly ops cron (15 * * * *, wrangler.jsonc) runs opsHourly: at 03:15 UTC retention, deletion reminders and then the
+//   daily backup, and every hour the self-check. The whole run has 50 database calls (server/check-free-plan-limits.mjs keeps it
+//   to 45, QA 23 Dec 2026), so each job reads and writes in batches. The backup goes last of the three: its size grows with the
+//   data, and a backup that fails must not cost the clean-up or the reminders. The self-check turns what it finds into open alerts in ops_alerts and
 //   resolves the ones that went away. Owners get one email listing the open alerts when any of them was not emailed in the
 //   last 23 hours, so each problem is emailed at most once a day. Email goes through Resend (GRADHARBOUR_RESEND_KEY), else
 //   the company Gmail bridge (GRADHARBOUR_BRIDGE_KEY), the same senders the site already uses for team email.
@@ -21,7 +23,8 @@ const AGENT_KEY_WARN_DAYS = 14;
 const AGENT_KEY_SINCE = '2026-12-17T00:00:00.000Z';
 const OPS_JOBS = {
   backup: ['Daily backup', 30], retention: ['Retention clean-up', 30], 'deletion-reminders': ['Deletion reminders', 30],
-  cleanup: ['Website records clean-up', 30], 'service-emails': ['Service emails', 30], weekly: ['Weekly updates', 8 * 24 + 6],
+  cleanup: ['Website records clean-up', 30], 'service-emails': ['Service emails', 30], weekly: ['Weekly reports', 8 * 24 + 6],
+  monthly: ['Monthly reports', 32 * 24],
   'founder-digest': ['Founder digest', 30],
 };
 // Records that are not scheduled jobs of their own: the 5-minute tick (recorded only when it fails) and its steps that failed.
@@ -32,6 +35,7 @@ const opsLabel = (job) => OPS_JOBS[job]?.[0] || OPS_LABELS[job] || job;
 // the company Gmail bridge, when it is on, must have asked for work within this many hours.
 const OPS_HEARTBEAT_MINUTES = 30;
 const OPS_STEP_FAILS = 3;
+const OPS_STEP_WAIT_HOURS = 3; // a step of the 5-minute job with no room to run for this long (AUTOMATION_STEPS, automations.mjs)
 const OPS_MAIL_WAIT_HOURS = 6;
 const OPS_BRIDGE_LATE_HOURS = 1;
 // The newest docs/crm-bridge.gs (its VERSION): an older copy in the Apps Script project is an alert, so an owner pastes it.
@@ -94,11 +98,12 @@ function opsResendKey(env) {
 
 // What is wrong now. Each problem: { key, level: 'red' | 'amber', title, detail }. No customer is named.
 async function opsProblems(env, at) {
-  const db = env.DB;
+  const db = gatherReads(env.DB); // all of these reads go as one call
   const problems = [];
   const add = (key, level, title, detail = '') => problems.push({ key, level, title: title.slice(0, 200), detail: detail.slice(0, 1000) });
   const day = (iso) => String(iso).slice(0, 10);
-  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge] = await Promise.all([
+  const service = typeof env.GRADHARBOUR_SERVICE_RUN_KEY === 'string' && env.GRADHARBOUR_SERVICE_RUN_KEY;
+  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge, stepWaits, health, spend] = await Promise.all([
     all(stmt(db, `SELECT r.job, r.status, r.started_at AS startedAt, r.detail FROM ops_runs r
       WHERE r.job NOT IN ('self-check', 'automations', 'automation-steps') AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job)`)),
     stmt(db, "SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'automations' AND status = 'failed' AND started_at >= ?", opsHoursAgo(at, 24)).first(),
@@ -119,6 +124,9 @@ async function opsProblems(env, at) {
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = service_mail.candidate_id)`,
     opsHoursAgo(at, OPS_MAIL_WAIT_HOURS), SERVICE_MAIL_ENDED, opsHoursAgo(at, 6 * 24), at).first(),
     stmt(db, "SELECT value FROM crm_settings WHERE key = 'bridge'").first(),
+    stmt(db, 'SELECT value FROM automation_state WHERE key = ?', AUTOMATION_WAITING).first(),
+    service ? pilotHealth({ DB: db }) : null,
+    spendProblems({ DB: db }, at),
   ]);
   const ran = new Set(latest.map((row) => row.job));
   for (const row of latest) {
@@ -126,6 +134,8 @@ async function opsProblems(env, at) {
     if (row.status === 'failed') {
       let reason = '';
       try { reason = JSON.parse(row.detail).error || ''; } catch { reason = ''; }
+      // Reports are made for some customers at a time (REPORT_RUN): a run with more to do is carried on by the next hourly run.
+      if (/NotFinished$/.test(reason) && row.startedAt >= opsHoursAgo(at, 2)) continue;
       add('job:' + row.job, 'red', label + ' failed', 'Last run ' + row.startedAt + (reason ? ' (' + reason + ')' : '') + '. Workers Logs have the details.');
     }
     if (row.startedAt < opsHoursAgo(at, lateHours)) add('late:' + row.job, 'amber', label + ' has not run since ' + day(row.startedAt), 'Check the cron triggers in Cloudflare.');
@@ -143,6 +153,14 @@ async function opsProblems(env, at) {
   if (heartbeat?.at ? heartbeat.at < heartbeatLate : Boolean(firstCheck?.at && firstCheck.at < heartbeatLate)) {
     add('heartbeat:automations', 'red', 'The 5-minute job has ' + (heartbeat?.at ? 'not finished since ' + heartbeat.at.slice(0, 16).replace('T', ' ') + ' UTC' : 'never finished'),
       'Customer emails, Apply Desk reminders and automations wait until it runs again. Check the */5 cron trigger in Cloudflare and Workers Logs.');
+  }
+  let waitingSince = {};
+  try { waitingSince = JSON.parse(stepWaits?.value || '{}'); } catch { waitingSince = {}; }
+  const starved = Object.keys(AUTOMATION_STEPS).filter((name) => waitingSince[name] && waitingSince[name] < opsHoursAgo(at, OPS_STEP_WAIT_HOURS));
+  if (starved.length && heartbeat?.at >= heartbeatLate) {
+    add('starved:automation-steps', 'amber', 'Part of the 5-minute job has had no room to run for ' + OPS_STEP_WAIT_HOURS + ' hours',
+      starved.map((name) => AUTOMATION_STEPS[name] + ' (waiting since ' + waitingSince[name].replace('T', ' ') + ' UTC)').join(', ')
+      + '. The job is too busy: turn off automations you do not need (Operations > Workflow), or ask for the job to be split.');
   }
   const steps = new Map();
   for (const row of stepRuns) {
@@ -177,7 +195,7 @@ async function opsProblems(env, at) {
   }
   if (deletions.n) {
     add('deletion-overdue', 'red', deletions.n + ' deletion request' + (deletions.n === 1 ? ' is' : 's are') + ' ' + RETENTION.deletionAlertDays + ' or more days old',
-      'GDPR gives one month. The oldest was made on ' + day(deletions.oldest) + '. Complete it in Operations > Application service > Deletion requests.');
+      'GDPR gives one month. The oldest was made on ' + day(deletions.oldest) + '. Complete it in ' + DELETION_PLACE + ' (' + automationOrigin(env) + '/staff#service-operations).');
   }
   for (const key of keys) {
     const ends = agentKeyEnds(key.createdAt);
@@ -185,15 +203,12 @@ async function opsProblems(env, at) {
     add('agent-key:' + key.name, 'amber', 'Agent key "' + key.name + '" ' + (ends <= at ? 'has ended' : 'ends on ' + day(ends)),
       'Make a new key in Operations > Team > Apply Desk agents (revoke, then create) and give it to the agent.');
   }
-  if (pendingFiles.n) add('files:pending', 'amber', pendingFiles.n + ' deleted CV file(s) are still in storage', 'Use "Retry file removal" in Operations > Application service.');
+  if (pendingFiles.n) add('files:pending', 'amber', pendingFiles.n + ' deleted CV file(s) are still in storage', 'Use "Retry file removal" in ' + DELETION_PLACE + ' (' + automationOrigin(env) + '/staff#service-operations).');
   if (mailFails.n) add('mail:failed', 'amber', mailFails.n + ' email(s) through the Gmail bridge failed in 24 hours', 'Operations > Settings > Gmail bridge lists them.');
   if (!opsResendKey(env) && !crmBridgeOn(env)) add('mail:none', 'amber', 'Alerts can not be emailed', 'Set GRADHARBOUR_RESEND_KEY or the Gmail bridge key.');
-  if (typeof env.GRADHARBOUR_SERVICE_RUN_KEY === 'string' && env.GRADHARBOUR_SERVICE_RUN_KEY) {
-    const health = await pilotHealth(env);
-    if (health.issues.length) add('service', 'amber', 'The application service needs attention', health.issues.join(' '));
-  }
+  if (health?.issues.length) add('service', 'amber', 'The application service needs attention', health.issues.join(' '));
   // AI spend caps reached today (founder-ops.mjs): open until the Irish day ends.
-  for (const alert of await spendProblems(env, at)) add(alert.key, alert.level, alert.title, alert.detail);
+  for (const alert of spend) add(alert.key, alert.level, alert.title, alert.detail);
   return problems;
 }
 
@@ -284,16 +299,18 @@ async function opsSelfCheck(env, at = now(), { email = true } = {}) {
 async function opsHourly(env, scheduledTime) {
   const at = new Date(Number.isFinite(scheduledTime) ? scheduledTime : Date.now()).toISOString();
   if (new Date(at).getUTCHours() === OPS_MAINTENANCE_HOUR) {
-    await opsJob(env, 'backup', () => backupRun(env, at));
     await opsJob(env, 'retention', () => retentionRun(env, at));
     await opsJob(env, 'deletion-reminders', () => deletionReminders(env, at));
+    await opsJob(env, 'backup', () => backupRun(env, at));
   }
-  // A Monday weekly run that could not queue every customer, or failed, is carried on here each hour until it is done
-  // (QA 17 Dec 2026, H10; customer-links.mjs).
+  // A Monday weekly run that could not make every report, failed or never ran is carried on here each hour until it is done
+  // (QA 17 Dec 2026, H10; customer-links.mjs). The monthly reports are made here on the 1st (customer-reports.mjs), never in the same
+  // hour as the weekly ones: both read every customer.
   try {
-    if (await customerWeeklyDue(env, at)) await opsJob(env, 'weekly', () => customerScheduled(env), { detail: false, label: 'Weekly run' });
+    if (await customerWeeklyDue(env, at)) await opsJob(env, 'weekly', () => customerScheduled(env, { send: 0 }), { detail: false, label: 'Weekly run' });
+    else if (await customerMonthlyDue(env, at)) await opsJob(env, 'monthly', () => customerMonthlyRun(env), { label: 'Monthly report run' });
   } catch (error) {
-    console.error('Weekly run check failed:', JSON.stringify({ error: String(error?.name || 'Error').slice(0, 60) }));
+    console.error('Report run check failed:', JSON.stringify({ error: String(error?.name || 'Error').slice(0, 60) }));
   }
   try {
     await opsSelfCheck(env, at);

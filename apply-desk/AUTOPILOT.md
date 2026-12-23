@@ -39,24 +39,22 @@ A run keeps its state: jobs already tailored, decided or applied on the site are
 - Nothing solves, skips or outsources CAPTCHAs, one-time codes, sign-ins or account creation. "Needs a person" items
   are only ever done by a team member.
 - No software submits on job boards. Changed by Deepak 13 Dec: LinkedIn Easy Apply / Indeed Apply roles get route
-  `job-board` and a team member applies by hand in the customer's own account after consent
-  `gradharbour-account-access-v1`; without it the customer clicks (Waiting on customer). Max 5 job-board a day per
-  customer inside the daily cap. See "Job boards" at the end.
-- Update 15 Dec 2026 (Deepak, Connections spec; overrides the consent part above): the account-access consent is no longer
-  checked. Glassdoor is a job board too. A team member signs in by hand to the customer's own job account with the
+  `job-board` and a team member applies by hand in the customer's own account. No separate consent is asked for (Deepak,
+  15 and 23 Dec 2026). Max 5 job-board a day per customer inside the daily cap. See "Job boards" at the end.
+- Glassdoor is a job board too. A team member signs in by hand to the customer's own job account with the
   audited vault reveal and applies by hand. Software never types passwords or codes and never auto-applies.
-- The cloud run never approves. Approval is a named team member's; the team always decides roles and needs no consent or switch for it.
+- The cloud run never approves. Approval is a named team member's; the customer approves no role and no CV.
 - No customer file, base CV, real CV, key or token in the repo. Temporary run folders live under the OS temp dir and
   are deleted at the end of each customer's run.
 - Every write is audited (`auditStaff` for staff, `agentRecord`/activity log for agents).
 - Daily cap per customer: default 12 tailored CVs (raised from 8 on 15 Dec 2026, master prompt Phase 0), range 1–20.
-- Codes from portals never travel by WhatsApp or chat; customers answer through their dashboard only.
+- Codes from portals never travel by WhatsApp or chat, and a customer is never asked for one (Deepak, 23 Dec 2026).
 - Form boxes carry labels only, no example text.
 - Customer accounts (Deepak, 13 Dec 2026): every application uses the customer's own email. Portal accounts
   (Workday and similar) are made with the customer's email; their passwords live only in the encrypted portal vault
   (Task 13). Software never types a password or a code: the apply-assistant stops, and the team member signs in,
   creates the account or enters the code. Email codes are read from the customer's connected mailbox and shown to
-  that team member (Task 14); SMS codes go to Waiting on customer.
+  that team member. A role whose code went to the customer's phone cannot be finished: close it.
 - Job email (Deepak, 13 Dec 2026): each customer creates a NEW Gmail just for job applications and connects it
   (one per customer, the existing `job_mailboxes`). Every application, portal account and code uses that address;
   both the customer and the team track replies there. The backend reads the connected mailboxes of ALL customers,

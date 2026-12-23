@@ -17,6 +17,8 @@ async function candidateRoute(request, env, url, user) {
   if (pathname === '/api/application-service' || pathname.startsWith('/api/application-service/')) return servicePrivateRoute(request, env, url, user);
   const serviceResponse = await customerServicesRoute(request, env, url, user);
   if (serviceResponse) return serviceResponse;
+  const reportsResponse = await customerReportsRoute(request, env, url, user);
+  if (reportsResponse) return reportsResponse;
   const linksResponse = await customerLinksRoute(request, env, url, user);
   if (linksResponse) return linksResponse;
   const accessResponse = await customerAccessRoute(request, env, url, user);
@@ -33,7 +35,7 @@ async function candidateRoute(request, env, url, user) {
   const cv = pathname.match(/^\/api\/cv\/([^/]+)$/);
   if (cv && method === 'GET') return downloadCv(env, user.id, decodePath(cv[1]));
   if (cv && method === 'DELETE') return deleteCv(env, user.id, decodePath(cv[1]));
-  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id, { customer: true }), codeRequests: await applydeskCodeRequests(DB, user.id), stoppable: await applydeskStoppable(DB, user.id) });
+  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id, { customer: true }), stoppable: await applydeskStoppable(DB, user.id) });
   if (pathname === '/api/me/details-checklist') {
     if (method !== 'GET') fail(405, 'Use GET to read your details checklist.');
     return json(await detailsChecklist(DB, user.id));
@@ -42,21 +44,14 @@ async function candidateRoute(request, env, url, user) {
     if (method !== 'POST') fail(405, 'Use POST to tick an item.');
     return detailsTick(request, env, user, user.id, false);
   }
-  if (pathname === '/api/me/applydesk/account-access') {
-    if (method !== 'POST') fail(405, 'Use POST to give or withdraw this permission.');
-    return detailsAccountAccess(request, env, user);
-  }
   if (pathname === '/api/me/job-accounts') {
     if (method !== 'GET') fail(405, 'Use GET to read your job accounts.');
     return connectionsMine(DB, user.id);
   }
-  if (pathname === '/api/me/applydesk/stop') {
+  // The second address is the one before 23 Dec 2026: a dashboard that was open during the release still calls it.
+  if (pathname === '/api/me/applications/stop' || pathname === '/api/me/applydesk/stop') {
     if (method !== 'POST') fail(405, 'Use POST to stop a role.');
     return applydeskCustomerStop(request, env, user, isRetiredOperator(env, user.email));
-  }
-  if (pathname === '/api/me/applydesk/code') {
-    if (method !== 'POST') fail(405, 'Use POST to send a code.');
-    return applydeskCodeSend(request, env, user, isRetiredOperator(env, user.email));
   }
   const decision = pathname.match(/^\/api\/matches\/([^/]+)\/decision$/);
   if (decision && method === 'POST') return decideMatch(request, DB, user, decodePath(decision[1]), isRetiredOperator(env, user.email));
@@ -128,7 +123,11 @@ async function api(request, env, url) {
     const role = await operationsRole(env, user);
     return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email) } });
   }
-  if (!user) fail(401, 'Log in to continue.');
+  if (!user) {
+    const place = mailLinkPlace(request, pathname);
+    if (place) return privateRedirect('/dashboard' + place);
+    fail(401, 'Log in to continue.');
+  }
 
   if (pathname.startsWith('/api/staff/')) {
     // The role is read on every request; each route needs one permission from roleCan (see staff.mjs).
@@ -152,7 +151,15 @@ async function api(request, env, url) {
   }
   const response = await candidateRoute(request, env, url, user);
   await trackRequest(env, 'customer', user, request, pathname, response, user.id);
-  return response;
+  return outsideAnswer(response);
+}
+
+// Our emails link straight to a report, a CV and an application's papers. A browser that opens one while logged out goes to the log-in,
+// and then to the part of the dashboard that has it. A script still gets 401.
+const MAIL_LINKS = [[/^\/api\/report\//, '#reports'], [/^\/api\/cv\//, '#cv'], [/^\/api\/application-service\/[^/]+\/[^/]+$/, '#applications']];
+function mailLinkPlace(request, pathname) {
+  if (request.method !== 'GET' || !/\btext\/html\b/.test(request.headers.get('Accept') || '')) return null;
+  return MAIL_LINKS.find(([path]) => path.test(pathname))?.[1] || null;
 }
 
 function privateRedirect(location) {
@@ -172,9 +179,18 @@ function noAccessPage() {
 // A year for an address that names the file's hash (or a vendored file with its version in the name), a day for pictures
 // and video, and revalidate-every-time for the rest, so a release shows at once.
 function assetCacheControl(path, entry, version) {
+  if (entry.team) return version === entry.hash ? 'private, max-age=31536000, immutable' : 'private, no-cache';
   if (version === entry.hash || /-\d+\.\d+\.\d+\.m?js$/.test(path)) return 'public, max-age=31536000, immutable';
   if (entry.type.startsWith('image/') || entry.type === 'video/mp4') return 'public, max-age=86400';
   return 'no-cache';
+}
+
+// The scripts and styles of the team's page show how we work (Deepak, 23 Dec 2026: "its our secret automation"). The build marks
+// them (build.mjs, teamFiles). For a visitor or a customer they do not exist: the same answer as for a file that is not there.
+async function teamFile(request, env, url, entry) {
+  if (!entry?.team) return true;
+  const user = await accountUser(request, env, url);
+  return Boolean(user && await operationsRole(env, user));
 }
 
 function etagMatches(request, etag) {
@@ -298,6 +314,9 @@ export function createWorker(assets) {
       const signedIn = dashboard || url.pathname === '/login' ? await accountUser(request, env, url) : null;
       if (dashboard && !signedIn) return privateRedirect(url.pathname === '/staff' ? '/login?area=staff' : '/login');
       if (url.pathname === '/staff' && !await operationsRole(env, signedIn)) return noAccessPage();
+      // /dashboard?customer=<id> is the team's read-only look at one customer's dashboard (customer-view.mjs): anyone who may
+      // not look goes to their own dashboard.
+      if (url.pathname === '/dashboard' && url.searchParams.has('customer') && !roleCan(await operationsRole(env, signedIn)).includes('audit')) return privateRedirect('/dashboard');
       if (url.pathname === '/login' && signedIn) return privateRedirect(url.searchParams.get('area') === 'staff' ? '/staff' : '/dashboard');
       const path = url.pathname === '/' ? '/index.html' : url.pathname === '/login' ? '/login.html' : publicPage || dashboard ? url.pathname + '.html' : url.pathname;
       const enquiryPage = path === '/contact.html' || path === '/book.html';
@@ -306,7 +325,7 @@ export function createWorker(assets) {
         ...(env.GRADHARBOUR_STAGE_ACCESS_REQUIRED==='true' ? {'X-Robots-Tag':'noindex, nofollow'} : {}),
         // nosniff, the referrer policy and the other security headers are added to every answer by securityHeaders.
       };
-      let found = assets.has(path) && path !== '/404.html';
+      let found = assets.has(path) && path !== '/404.html' && await teamFile(request, env, url, assets.get(path));
       // Browser caching (server/build.mjs names files /file?v=<hash>): a hashed address is kept a year, other files are
       // revalidated (stylesheets, scripts) or kept a day (pictures, video); the hash is the ETag, so revalidating is a 304.
       const entry = found ? assets.get(path) : null;

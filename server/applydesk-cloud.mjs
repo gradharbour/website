@@ -24,6 +24,7 @@ const CLOUD_LIVE_STATES = "('opening', 'running', 'paused', 'review', 'manual', 
 const CLOUD_NOT_LIVE = 'Cloud applying is not switched on.';
 const CLOUD_NO_BROWSER = 'The cloud browser is not connected yet.';
 const CLOUD_STILL = 'The page still needs a person. Finish the step in the live view, then tap Done, continue.';
+const CLOUD_OLD_CV = 'The CV was replaced after this form was filled. Nothing was sent. Close the session and start again.';
 const CLOUD_METHODS = ['open', 'look', 'fill', 'liveView', 'submit', 'close'];
 const CLOUD_MANUAL_TEXT = 'apply by hand in the live view';
 // Browser minutes per Dublin day (audit item 87). Cloudflare's Workers Free plan gives 10 browser minutes a day; a paid plan can set
@@ -291,6 +292,9 @@ async function applydeskCloudApprove(env, user, matchId) {
   if (!session || session.state !== 'review') fail(409, 'The form is not ready to submit. Finish the steps first.');
   if (session.route === 'job-board') fail(409, 'LinkedIn, Indeed and Glassdoor applications are sent by hand.');
   if (!['ready-to-apply', 'needs-person'].includes(queue.state)) fail(409, 'This role is no longer open to apply. Nothing was sent.');
+  await applydeskRequireJobOpen(db, matchId);
+  // Approved again after the form was filled: the CV was replaced in between, and the form still holds the old one.
+  if (await stmt(db, 'SELECT 1 AS yes FROM matches WHERE id = ? AND decided_at > ?', matchId, session.updated_at).first()) fail(409, CLOUD_OLD_CV);
   // The person may have kept working in the live view since the alert: look again, and submit only a clean review page.
   let page;
   try { page = await browser.look(session.provider_session_id); } catch { page = null; }
@@ -301,7 +305,7 @@ async function applydeskCloudApprove(env, user, matchId) {
   }
   const at = now();
   const [moved] = await batch(db, [stmt(db, `UPDATE applydesk_cloud_sessions SET state = 'submitting', approved_by = ?1, approved_at = ?2, last_activity_at = ?2, updated_at = ?2
-    WHERE id = ?3 AND state = 'review' AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?4 AND state IN ('ready-to-apply', 'needs-person')) RETURNING id`, user.email, at, session.id, matchId), auditStaff(db, user, 'Apply Desk approved the final submit', queue.candidate_id, at, true)]);
+    WHERE id = ?3 AND state = 'review' AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?4 AND state IN ('ready-to-apply', 'needs-person') AND ${APPLYDESK_JOB_OPEN}) RETURNING id`, user.email, at, session.id, matchId), auditStaff(db, user, 'Apply Desk approved the final submit', queue.candidate_id, at, true)]);
   if (!moved.results?.length) fail(409, 'The form is not ready to submit. Finish the steps first.');
   let shot;
   try { shot = await browser.submit(session.provider_session_id); }
@@ -339,9 +343,10 @@ async function applydeskCloudApprove(env, user, matchId) {
   const saved = Boolean(shot?.screenshot) && proofSaved;
   await stmt(db, 'UPDATE applydesk_cloud_sessions SET proof_key = ?, state = ?, closed_at = ?, closed_reason = ?, updated_at = ? WHERE id = ?', saved ? proofKey : null, 'done', now(), 'submitted', now(), session.id).run();
   try {
-    // Applied needs proof: the saved confirmation screenshot (linked in the note). No screenshot, no Applied: the team records it by hand.
+    // Applied needs proof: the saved confirmation screenshot. No screenshot, no Applied: the team records it by hand. The customer reads
+    // this note, so it names no team member and no storage path: those stay in the session row (approved_by, proof_key) and the activity log.
     if (!saved) throw new Error('no confirmation screenshot');
-    await applydeskMove(db, env, user, matchId, 'applied', { screenSeen: true, note: 'Submitted in the cloud session after approval by ' + user.email + '. Confirmation screenshot: ' + proofKey });
+    await applydeskMove(db, env, user, matchId, 'applied', { screenSeen: true, note: 'Confirmation screenshot saved' });
   } catch (error) {
     // The portal has the application; the role still needs recording. Say so for the team.
     console.error('Apply Desk cloud record failed:', error?.name || 'Error', error?.message);

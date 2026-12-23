@@ -13,7 +13,8 @@
 // Routes:
 //   POST /api/agent/contacts                  an agent: { contacts: [contract record] } -> { results: [{ email, state, reason? }], counts }
 //   GET  /api/agent/contacts/optouts?since=   an agent -> { optouts: [{ email, opted_out_at, source }], next }
-//   GET  /api/staff/hiring-contacts           'ops' -> { roles: [{ ...role, contacts: [{ ...contact, sent, draft }] }], counts }
+//   GET  /api/staff/hiring-contacts           'ops' -> { roles: [{ ...role, contacts: [{ ...contact, sent, lastSent, canDraft }] }], counts }
+//   GET  /api/staff/hiring-contacts/draft?matchId=&contactId=   'ops' -> { draft: { subject, body } or null }
 //   POST /api/staff/hiring-contacts/sent      'ops' { matchId, contactId } -> { sent: { by, at } }
 //   POST /api/staff/hiring-contacts/do-not-contact   'ops' { contactId } or { email }, reason? -> { optedOut: true }
 // Contract record: { email, full_name, title, company, company_domain, kind: hr|talent|hiring-manager|inbox|other,
@@ -26,7 +27,8 @@ const HC_VERIFICATION = { printed: 'Printed on their site', vendor: 'Vendor veri
 const HC_BATCH_MAX = 200;
 const HC_ROLE_LIMIT = 200;
 const HC_OPTOUT_PAGE = 500;
-const HC_OPT_OUT = 'You are getting this one message because you are listed as a hiring contact at {company}. If you would rather not hear '
+// Not "this one message": the rule is one message per role, so the same person can hear from us about another role (QA 23 Dec 2026).
+const HC_OPT_OUT = 'You are getting this message because you are listed as a hiring contact at {company}. If you would rather not hear '
   + 'from GradHarbour again, reply "no thanks" and we will not contact you again.';
 
 // Personal webmail: never a work address. Provider families are matched in any country (gmail.*, hotmail.*, outlook.*, yahoo.* ...),
@@ -307,12 +309,29 @@ const HC_ROLE_SQL = `SELECT m.id AS matchId, m.candidate_id AS candidateId, m.co
 const HC_CONTACT_SQL = `SELECT id, email, full_name AS fullName, title, company, company_domain AS companyDomain, kind, job_function AS jobFunction,
   verification, source, updated_at AS updatedAt FROM hiring_contacts ORDER BY company_domain, email LIMIT 5000`;
 
-function hcContactView(contact, sent, draft) {
+// sent: this contact's message for this role. lastSent: the latest message to this address for any role, so the team sees that
+// this person already heard from us before writing about another role. canDraft: not sent yet and the customer's record has a
+// name. The draft text itself is read when a draft is opened (hcStaffDraft): in the list it made an answer of up to 1 MB.
+function hcContactView(contact, { sent, lastSent, canDraft }) {
   return { id: contact.id, email: contact.email, fullName: contact.fullName, title: contact.title, kind: contact.kind, kindLabel: HC_KINDS[contact.kind],
-    verification: contact.verification, verificationLabel: HC_VERIFICATION[contact.verification], source: contact.source, sent, draft };
+    verification: contact.verification, verificationLabel: HC_VERIFICATION[contact.verification], source: contact.source, sent, lastSent, canDraft };
 }
 
-async function hcStaffList(env, user) {
+// The contacts that can belong to a role, found by domain or company name without reading everyone again for each role: with
+// 800 contacts and 200 roles that took over ten times the 10 ms a request gets (QA 23 Dec 2026). hcRoleContacts then
+// applies the rules and the order.
+function hcContactFinder(contacts) {
+  const byDomain = new Map();
+  const byCompany = new Map();
+  const put = (map, key, contact) => { if (key) map.has(key) ? map.get(key).push(contact) : map.set(key, [contact]); };
+  for (const contact of contacts) {
+    put(byDomain, contact.companyDomain, contact);
+    put(byCompany, hcCompanyKey(contact.company), contact);
+  }
+  return (role) => hcRoleContacts(role, [...new Set([...(byDomain.get(hcRoleDomain(role.url)) || []), ...(byCompany.get(hcCompanyKey(role.company)) || [])])]);
+}
+
+async function hcStaffList(env) {
   const db = env.DB;
   const [roles, contacts, sends, optouts] = await Promise.all([
     all(stmt(db, HC_ROLE_SQL + ` ORDER BY appliedAt DESC LIMIT ${HC_ROLE_LIMIT}`)),
@@ -320,12 +339,21 @@ async function hcStaffList(env, user) {
     all(stmt(db, 'SELECT email, match_id AS matchId, sent_by AS sentBy, sent_at AS sentAt FROM hiring_contact_sends')),
     stmt(db, 'SELECT COUNT(*) AS n FROM hiring_contact_optouts').first(),
   ]);
-  const sent = new Map(sends.map((s) => [s.matchId + '|' + s.email.toLowerCase(), { by: s.sentBy, at: s.sentAt }]));
+  const sent = new Map();
+  const last = new Map();
+  for (const s of sends) {
+    const email = s.email.toLowerCase();
+    const send = { by: s.sentBy, at: s.sentAt };
+    sent.set(s.matchId + '|' + email, send);
+    if (!last.has(email) || last.get(email).at < send.at) last.set(email, send);
+  }
+  const contactsOf = hcContactFinder(contacts);
   const out = roles.map((role) => {
-    const customer = { name: role.customerName, educationLevel: role.educationLevel, skills: role.skills, location: role.customerLocation };
-    const linked = hcRoleContacts(role, contacts).map((contact) => {
-      const done = sent.get(role.matchId + '|' + contact.email.toLowerCase()) || null;
-      return hcContactView(contact, done, done ? null : hcDraft({ customer, role, contact, staffName: user.name }));
+    const named = Boolean(String(role.customerName || '').trim());
+    const linked = contactsOf(role).map((contact) => {
+      const email = contact.email.toLowerCase();
+      const done = sent.get(role.matchId + '|' + email) || null;
+      return hcContactView(contact, { sent: done, lastSent: last.get(email) || null, canDraft: !done && named });
     });
     return { matchId: role.matchId, candidateId: role.candidateId, customerName: role.customerName || null, company: role.company, role: role.role,
       location: role.location, url: role.url, appliedAt: role.appliedAt, status: role.status, contacts: linked };
@@ -334,11 +362,10 @@ async function hcStaffList(env, user) {
     sent: sends.length, doNotContact: optouts?.n || 0 } });
 }
 
-async function hcStaffSent(request, env, user) {
-  const db = env.DB;
-  const data = await readJson(request, 1024);
-  const matchId = field(data.matchId, 'Role', 200, true);
-  const contactId = field(data.contactId, 'Contact', 200, true);
+// One role the team can follow up and one contact of its employer, or a clear refusal. Used to write and to mark a message.
+async function hcRoleAndContact(db, input) {
+  const matchId = field(input.matchId, 'Role', 200, true);
+  const contactId = field(input.contactId, 'Contact', 200, true);
   const role = await stmt(db, HC_ROLE_SQL + ' AND m.id = ?', matchId).first();
   if (!role) fail(404, 'This role is not a sent role the team can follow up.');
   const contact = await stmt(db, HC_CONTACT_SQL.replace(' ORDER BY company_domain, email LIMIT 5000', ' WHERE id = ?'), contactId).first();
@@ -346,6 +373,19 @@ async function hcStaffSent(request, env, user) {
   if (!hcRoleContacts(role, [contact]).length) fail(422, 'This contact is not linked to this role\'s employer.');
   const optedOut = await stmt(db, 'SELECT 1 AS x FROM hiring_contact_optouts WHERE email = ?', contact.email).first();
   if (optedOut) fail(409, 'This address is on the do-not-contact list.');
+  return { role, contact };
+}
+
+async function hcStaffDraft(env, user, query) {
+  const { role, contact } = await hcRoleAndContact(env.DB, { matchId: query.get('matchId'), contactId: query.get('contactId') });
+  const customer = { name: role.customerName, educationLevel: role.educationLevel, skills: role.skills, location: role.customerLocation };
+  return json({ draft: hcDraft({ customer, role, contact, staffName: user.name }) });
+}
+
+async function hcStaffSent(request, env, user) {
+  const db = env.DB;
+  const { role, contact } = await hcRoleAndContact(db, await readJson(request, 1024));
+  const { matchId } = role;
   const at = now();
   const [saved] = await batch(db, [
     stmt(db, `INSERT INTO hiring_contact_sends (id, email, match_id, candidate_id, sent_by, sent_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -390,7 +430,11 @@ async function hiringContactsStaffRoute(request, env, url, user) {
   const { pathname } = url;
   if (pathname === '/api/staff/hiring-contacts') {
     if (request.method !== 'GET') fail(405, 'Use GET to read hiring contacts.');
-    return hcStaffList(env, user);
+    return hcStaffList(env);
+  }
+  if (pathname === '/api/staff/hiring-contacts/draft') {
+    if (request.method !== 'GET') fail(405, 'Use GET to read a draft.');
+    return hcStaffDraft(env, user, url.searchParams);
   }
   if (pathname === '/api/staff/hiring-contacts/sent') {
     if (request.method !== 'POST') fail(405, 'Use POST to mark a draft as sent by hand.');

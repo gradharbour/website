@@ -51,7 +51,7 @@ Secrets, set once with `npx wrangler secret put <NAME>`:
 | `AUTOMATION_SIGNING_SECRET` | Optional, webhook automations only. 32 or more random characters; it signs every webhook call (`docs/OPERATIONS.md`, Automations). Without it a webhook run fails and says so. |
 | `GRADHARBOUR_RESEND_KEY` | Optional, email accounts only. A Resend API key with Sending access for gradharbour.com only; it starts with `re_`. With it, codes come from `GradHarbour <noreply@gradharbour.com>`. Without it, or when Resend refuses a code, gradharbour@gmail.com sends it. Store it from the clipboard (step 10 of "Email accounts"). |
 
-Rate limits (`ratelimits`), Workers Logs (`observability`) and the runs (`triggers`) are set in `wrangler.jsonc`. The daily 08:00 UTC run deletes old website records on the schedule in the privacy notice (`publicCleanup` in `server/public.mjs`), and on Mondays it also runs customers' weekly updates. The daily 07:00 UTC run sends service emails, and every 5 minutes the automations run. Weekly updates and service emails need a sender: the company Gmail bridge (free, `GRADHARBOUR_BRIDGE_KEY`), or Cloudflare Email Sending, which reaches customers only on the Workers Paid plan (`docs/CRM.md`, "Customers: LinkedIn, employer emails and the weekly update"). `docs/SECURITY.md` lists every protection and the Cloudflare settings only the owner can change.
+Rate limits (`ratelimits`), Workers Logs (`observability`) and the runs (`triggers`) are set in `wrangler.jsonc`. The daily 08:00 UTC run deletes old website records on the schedule in the privacy notice (`publicCleanup` in `server/public.mjs`), and on Mondays it also makes customers' weekly reports. The hourly run at 15 minutes past makes the monthly reports from the 1st. The daily 07:00 UTC run sends service emails, and every 5 minutes the automations run. Reports and service emails need a sender: the company Gmail bridge (free, `GRADHARBOUR_BRIDGE_KEY`), or Cloudflare Email Sending, which reaches customers only on the Workers Paid plan (`docs/CRM.md`, "Customers: weekly and monthly reports"). `docs/SECURITY.md` lists every protection and the Cloudflare settings only the owner can change.
 
 Mail, Gmail and background-service keys are listed in `docs/CRM.md`, `docs/OPERATIONS.md` and `docs/APPLICATION-SERVICE.md`. Add them when those features are turned on. `GRADHARBOUR_ACCOUNT_SIGN_IN` must stay `google` on Cloudflare: it is the only sign-in this host can check. Email accounts work next to Google when all three email-account secrets are set. Without them `/login` shows Google only.
 
@@ -87,9 +87,9 @@ After any change to the script, use Manage deployments > Edit > New version, so 
 3. **CV files.** Copy the bucket with any S3-compatible tool, such as `rclone`, using an R2 access key made for that copy.
 4. **Code.** Hosts that run Cloudflare-style workers, such as ChatGPT Sites, take the normal build (`node server/build.mjs`, everything in one file). Other hosts need a small adapter that gives the worker a SQLite database as `DB` and file storage as `BUCKET`.
 
-## Apply Desk sign-in codes (KV namespace)
+## Apply Desk log-in codes
 
-A customer can type a one-time sign-in code into their dashboard for the team member working on their application. The code is kept only
-in a KV namespace bound as `APPLYDESK_CODES` (expires after 10 minutes, never written to D1). Create it once and add the printed id to
-`wrangler.jsonc` (see the commented `kv_namespaces` example there): `npx wrangler kv namespace create APPLYDESK_CODES`. Without the binding the
-code is kept in the Cache API of one Cloudflare location, so a code sent from one location may not be found from another.
+A customer is never asked for a log-in code (Deepak, 23 Dec 2026). The team member who holds the role reads it from the customer's
+connected job mailbox, and nothing is stored. The KV namespace `APPLYDESK_CODES` and its binding are no longer used: the binding is
+gone from `wrangler.jsonc`, and an owner can delete the empty namespace in the Cloudflare dashboard.
+

@@ -73,15 +73,14 @@ function fileDetails(text) {
 
 async function staffCustomerFile(env, user, id) {
   const db = env.DB;
-  const person = await stmt(db, `SELECT c.id, c.email, c.created_at AS joinedAt, p.name, p.location, p.education_level AS educationLevel,
+  const person = await stmt(db, `SELECT c.id, c.email, c.created_at AS joinedAt, ${CUSTOMER_NAME} AS name, p.location, p.education_level AS educationLevel,
       p.target_roles AS targetRoles, p.skills, p.employment_preferences AS employmentPreferences, p.updated_at AS profileUpdatedAt
-    FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?`, id).first();
+    FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE c.id = ?`, id).first();
   if (!person) fail(404, 'This customer was not found.');
   const email = person.email;
   const at = now();
   const monthAgo = new Date(Date.parse(at) - 30 * 86400000).toISOString();
-  const list = (sql, ...args) => all(stmt(db, sql, ...args));
-  const one = (sql, ...args) => stmt(db, sql, ...args).first();
+  const { one, list } = readTogether(db);
   const [password, failures, sessions, codes, methods, lastSignIn, lastSeen, signIns, service, permissionEvents, draft, deletion,
     mailbox, paid, deliverables, matches, applications, cvs, cvVersions, mail, updates, support, calls, leads, enquiries,
     signup, tasks, agentRecords, leases, kinds, accountEvents, preferences, linkedin, jobs, resumes, answers] = await Promise.all([
@@ -103,9 +102,9 @@ async function staffCustomerFile(env, user, id) {
     serviceAccessFor(db, id, { staff: true }),
     list(`SELECT service, status, score, score_before AS scoreBefore, updated_by AS updatedBy, updated_at AS updatedAt
       FROM service_deliverables WHERE candidate_id = ? ORDER BY updated_at DESC`, id),
-    one(`SELECT COUNT(*) AS total, COALESCE(SUM(decision = 'pending' AND closed_at IS NULL), 0) AS pending,
-        COALESCE(SUM(decision = 'approved'), 0) AS approved, COALESCE(SUM(decision = 'declined'), 0) AS declined,
-        COALESCE(SUM(closed_at IS NOT NULL), 0) AS closed FROM matches WHERE candidate_id = ?`, id),
+    one(`SELECT COUNT(*) AS total, COALESCE(SUM(${matchWaitingSql('m')}), 0) AS pending,
+        COALESCE(SUM(m.decision = 'approved'), 0) AS approved, COALESCE(SUM(m.decision = 'declined'), 0) AS declined,
+        COALESCE(SUM(m.closed_at IS NOT NULL), 0) AS closed FROM matches m WHERE m.candidate_id = ?`, id),
     list(`SELECT a.status, COUNT(*) AS n FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?
       GROUP BY a.status ORDER BY n DESC`, id),
     list('SELECT id, filename, bytes, created_at AS createdAt FROM candidate_cvs WHERE candidate_id = ? ORDER BY created_at DESC LIMIT ?', id, FILE_LIST),
@@ -140,10 +139,12 @@ async function staffCustomerFile(env, user, id) {
     getSearchPreferences(db, id),
     linkedinFor(db, id),
     customerProgress(db, id, { staff: true }),
+    // From the customer's roles to their CVs, so the indexes on the role are used. A CV belongs to one role, and an
+    // application uses a CV of its own role, so looking at that role's application is enough (QA 23 Dec 2026, H10).
     list(`SELECT v.id, v.filename, v.bytes, v.created_at AS createdAt, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
         v.ats_missing_json AS atsMissing, v.ats_detail_json AS atsDetail, v.sha256, m.company, m.role, m.url,
-        EXISTS (SELECT 1 FROM applications a WHERE a.cv_version_id = v.id) AS sent, (m.review_cv_id = v.id) AS current
-      FROM application_cv_versions v LEFT JOIN matches m ON m.id = v.match_id WHERE v.candidate_id = ? ORDER BY v.created_at DESC LIMIT 200`, id),
+        EXISTS (SELECT 1 FROM applications a WHERE a.match_id = v.match_id AND a.cv_version_id = v.id) AS sent, (m.review_cv_id = v.id) AS current
+      FROM matches m JOIN application_cv_versions v ON v.match_id = m.id WHERE m.candidate_id = ? AND v.candidate_id = ? ORDER BY v.created_at DESC LIMIT 200`, id, id),
     one('SELECT profile_json AS profile FROM application_permissions WHERE candidate_id = ? UNION ALL SELECT profile_json FROM onboarding_drafts WHERE candidate_id = ? LIMIT 1', id, id),
   ]);
 

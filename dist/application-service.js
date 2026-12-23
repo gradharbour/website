@@ -1,4 +1,4 @@
-import { api, byId, node, run, tell, addLink } from './portal-shared.js';
+import { api, byId, node, run, tell, addLink, own } from './portal-shared.js';
 
 const form = byId('application-permission-form');
 const feedback = byId('application-permission-feedback');
@@ -18,7 +18,7 @@ const VISA_NO_EXPIRY=['eu-eea-uk','stamp-4'];
 const LEVELS=['A1','A2','B1','B2','C1','C2','native'];
 const languageRows=byId('application-language-rows');
 // The edit link of each checklist group opens the form at the step that holds its fields.
-const GROUP_STEP={'Contact':2,'Right to work':2,'Job wanted':1,'Background':2,'Links':0,'Extras':2,'Consents':3};
+const GROUP_STEP={'Contact':2,'Right to work':2,'Job wanted':1,'Background':2,'Links':0,'Extras':2};
 const STATUS_TEXT={done:'Done',missing:'Missing','out-of-date':'Out of date'};
 
 function addLanguage(language='',level='B2') {
@@ -56,7 +56,7 @@ async function loadService(fill = false) {
   mailboxState.textContent=mail.mailbox?.connected ? 'Connected: '+mail.mailbox.address : mail.available ? 'No mailbox connected. Documents can be prepared while email submission waits.' : 'Google mailbox connectivity is waiting for setup.';
   byId('application-mailbox-connect').hidden=!mail.available || Boolean(mail.mailbox?.connected);
   byId('application-mailbox-disconnect').hidden=!mail.mailbox?.connected;
-  const { permission, cv, connected, deletion, work } = overview;
+  const { permission, cv, deletion, work } = overview;
   revision = permission?.revision || 0;
   cvId = cv?.id || '';
   savedFacts=permission?.profile?.facts || '';
@@ -70,16 +70,15 @@ async function loadService(fill = false) {
   }
   if (fill) { languageRows.replaceChildren(); for (const entry of saved?.languages||checklist?.answers?.languages||[]) addLanguage(entry.language,entry.level); syncVisaExpiry(); }
   showNextAction(overview,mail);
-  if (draftResponse.draft && fill) tell(feedback,'Saved draft restored. Confirm it when you are ready.');
+  if (draftResponse.draft && fill) tell(feedback,'Saved draft restored. Press Save my details when you have finished.');
   loadedMode = permission?.mode || 'paused';
   showModeButtons(permission, deletion);
-  byId('application-permission-state').textContent = deletion ? 'Deletion requested. Applications are paused.' :
-    (loadedMode === 'active' ? (permission.cvId === cvId ? 'Permission is active.' : 'Confirm your replacement CV before applications resume.') :
-      loadedMode === 'withdrawn' ? 'Permission withdrawn.' : 'Applications are paused.') +
-    (connected ? '' : ' Job search and submission are waiting for a provider connection.') +
-    // Set by the team on the customer's instruction (customer-setup.mjs): say so, so the customer can undo it here.
-    (permission?.setBy && !deletion ? ' Set by the GradHarbour team on your instruction (' + permission.setBy.channelLabel + ', ' +
-      new Intl.DateTimeFormat('en-IE', { dateStyle: 'long', timeZone: 'Europe/Dublin' }).format(new Date(permission.setBy.at)) + '). You can change it here.' : '');
+  byId('application-permission-state').dataset.mode = deletion ? 'withdrawn' : loadedMode;
+  byId('application-permission-state').textContent = deletion ? 'Deletion requested. Applications are stopped.' :
+    (permission ? {active:'Applications are on.',withdrawn:'Applications are stopped.'}[loadedMode] || 'Applications are paused.' : 'Applications are not on yet.') +
+    // Set by the team for the customer (customer-setup.mjs): say so, so the customer can change it here.
+    (permission?.setBy && !deletion ? ' Set by our team on ' +
+      new Intl.DateTimeFormat('en-IE', { dateStyle: 'long', timeZone: 'Europe/Dublin' }).format(new Date(permission.setBy.at)) + '. You can change it here.' : '');
   const list = byId('delegated-work-list');
   list.replaceChildren();
   for (const row of work) {
@@ -90,18 +89,18 @@ async function loadService(fill = false) {
     item.append(node('p', [row.source,row.deliveryMethod==='gmail'?'Email':row.deliveryMethod==='provider'?'Employer integration':'',row.sentAt?'Sent '+new Date(row.sentAt).toLocaleString('en-IE'):''].filter(Boolean).join(' · ')));
     addLink(item, 'View vacancy', row.url, { external:true });
     if (row.actionUrl) addLink(item, 'Complete employer step', row.actionUrl, { external:true });
-    if (row.cvId) addLink(item, ['submitted','emailed'].includes(row.state) ? 'Download the CV sent' : 'Download tailored CV', '/api/cv/' + encodeURIComponent(row.cvId));
-    if (row.hasCover) addLink(item, 'Download cover letter', '/api/application-service/' + encodeURIComponent(row.id) + '/cover');
+    if (row.cvId) addLink(item, ['submitted','emailed'].includes(row.state) ? 'Download the CV sent' : 'Download tailored CV', own('/api/cv/' + encodeURIComponent(row.cvId)));
+    if (row.hasCover) addLink(item, 'Download cover letter', own('/api/application-service/' + encodeURIComponent(row.id) + '/cover'));
     if (row.confirmation) item.append(node('p','Confirmation: '+row.confirmation+(row.confirmedAt?' · '+new Date(row.confirmedAt).toLocaleString('en-IE'):'')));
     if(row.interview) {
       item.append(node('p',(row.pilotBoard?'Simulated ':'')+row.interview.category.replaceAll('-',' ')+' · '+new Date(row.interview.received_at).toLocaleString('en-IE')));
       if(row.interview.meeting_json) {
         const meeting=JSON.parse(row.interview.meeting_json);
         item.append(node('p',new Intl.DateTimeFormat('en-IE',{dateStyle:'medium',timeStyle:'short',timeZone:meeting.timeZone}).format(new Date(meeting.start))+' ('+meeting.timeZone+')'));
-        addLink(item,'Download calendar entry','/api/application-service/'+encodeURIComponent(row.id)+'/interview.ics');
+        addLink(item,'Download calendar entry',own('/api/application-service/'+encodeURIComponent(row.id)+'/interview.ics'));
       }
     }
-    if(row.applicationStatus==='interview') addLink(item,'Download interview preparation','/api/application-service/'+encodeURIComponent(row.id)+'/interview-prep');
+    if(row.applicationStatus==='interview') addLink(item,'Download interview preparation',own('/api/application-service/'+encodeURIComponent(row.id)+'/interview-prep'));
     const threadId=row.interview?.source_thread || row.deliveryThread;
     if (threadId && mail.mailbox?.address) {
       const thread='https://mail.google.com/mail/u/?authuser='+encodeURIComponent(mail.mailbox.address)+'#all/'+encodeURIComponent(threadId);
@@ -123,43 +122,38 @@ async function loadService(fill = false) {
     item.append(actions);
     list.append(item);
   }
-  if (!list.children.length) list.append(node('li','No vacancies processed yet.'));
+  // Only the online application engine fills this list: without a role in it, the heading stays away too.
+  byId('delegated-work').hidden = !work.length;
 }
 
+// The one thing the customer can do now, beside the line that says whether applications are on. Nothing to do: no line.
 function showNextAction(overview,mail) {
   const {permission,cv,deletion,work}=overview;
   const interview=work.filter(row=>row.applicationStatus==='interview' && row.interview?.category!=='interview-cancelled')
     .map(row=>({row,meeting:row.interview?.meeting_json?JSON.parse(row.interview.meeting_json):null}))
     .sort((a,b)=>(a.meeting?.deadline||'9999').localeCompare(b.meeting?.deadline||'9999'))[0];
   const needsAnswer=work.find(row=>row.state==='action');
-  let message='Searching for roles that match your preferences.';
+  let message='';
   let link;
-  if (deletion) message='Your deletion request is in the Operations queue.';
+  if (deletion) message='';
   else if (interview) {
     const due=interview.meeting?.deadline;
     message=(interview.row.pilotBoard?'Simulated interview':'Interview reply')+(due?' due '+new Intl.DateTimeFormat('en-IE',{dateStyle:'full',timeZone:interview.meeting.timeZone}).format(new Date(due)):' needs your attention')+' for '+interview.row.role+' at '+interview.row.company+'.';
     link=['See the interview','#applications'];
-  } else if (!cv?.id) { message='Upload your PDF CV.';link=['Open My CVs','#cv']; }
-  else if (!permission || permission.cvId!==cv.id) { message='Review your CV facts and confirm your application permission.';link=['Open Profile','#profile']; }
+  } else if (!cv?.id) { message='Upload your CV so our team can start.';link=['Open My CVs','#cv']; }
+  else if (!permission) message='Fill in the details below so our team can start.';
   else if (needsAnswer) {
     message='Needs your answer for '+needsAnswer.role+' at '+needsAnswer.company+'.';
     link=['See the application','#applications'];
-  } else if (permission.mode!=='active') {
-    // Paused: one click on Resume applications. Withdrawn: the form is confirmed again.
-    message=permission.mode==='withdrawn'?'Applications are withdrawn. Confirm your profile and permission to start again.':'Applications are paused. Press Resume applications when you are ready.';
-    link=['Open Profile','#profile'];
-  }
-  else if (!mail.mailbox?.connected && mail.available) { message='Connect your dedicated job-search Gmail. We can still prepare documents while sending waits.';link=['Connect in Profile','#profile']; }
-  else if (!mail.mailbox?.connected || !overview.connected || !overview.runnerRecent || !overview.submissionsEnabled) {
-    message='Your profile is saved. GradHarbour is setting up application delivery.';
-  } else if (overview.pilotMember) message='Your pilot setup is complete. Test applications go to the GradHarbour test inbox.';
-  for (const id of ['application-next-action','overview-next-action']) {
-    const element=byId(id);
-    element.textContent=message;
-    if (link) {
-      element.append(document.createTextNode(' '));
-      addLink(element,...link);
-    }
+  } else if (permission.mode!=='active') message='Press '+(permission.mode==='withdrawn'?'Start again':'Resume applications')+' when you want us to continue.';
+  else if (!mail.mailbox?.connected && mail.available) message='Connect your job-search Gmail below. We can still prepare documents while sending waits.';
+  else if (overview.pilotMember) message='Your pilot setup is complete. Test applications go to the GradHarbour test inbox.';
+  const element=byId('application-next-action');
+  element.hidden=!message;
+  element.textContent=message;
+  if (link) {
+    element.append(document.createTextNode(' '));
+    addLink(element,...link);
   }
 }
 
@@ -176,7 +170,7 @@ byId('linkedin-copy-request').addEventListener('click',async event=>{
   finally { button.disabled=false; }
 });
 
-// The details checklist: one tick list in seven groups. Edit opens the form at that group's step.
+// The details checklist: one tick list in six groups. Edit opens the form at that group's step.
 async function loadChecklist() {
   const list=await api('/api/me/details-checklist');
   const open=list.items.filter(entry=>entry.required && entry.status!=='done').length;
@@ -256,11 +250,11 @@ byId('application-draft-save').addEventListener('click',async event=>{
     const {updatedAt}=await api('/api/application-service/draft',{method:'PUT',data:{...Object.fromEntries(new FormData(form)),languages:readLanguages(),previous:draftAt,availabilityReplies:form.elements.availabilityReplies.checked}});
     draftAt=updatedAt;
     byId('application-draft-discard').hidden=false;
-    tell(feedback,'Progress saved. Your application permission has not changed.');
+    tell(feedback,'Progress saved. Press Save my details when you have finished.');
   } catch(error) {tell(feedback,error.message,true);} finally {button.disabled=false;}
 });
-// Deletes the saved draft from GradHarbour. The answers on screen stay until the page is reloaded; a confirmed
-// profile and permission are not changed.
+// Deletes the saved draft from GradHarbour. The answers on screen stay until the page is reloaded; the details saved
+// before are not changed.
 byId('application-draft-discard').addEventListener('click',async event=>{
   const button=event.currentTarget;
   button.disabled=true;
@@ -268,7 +262,7 @@ byId('application-draft-discard').addEventListener('click',async event=>{
     await api('/api/application-service/draft',{method:'DELETE'});
     draftAt='';
     button.hidden=true;
-    tell(feedback,'Saved progress deleted. Your application permission has not changed.');
+    tell(feedback,'Saved progress deleted. The details you saved before have not changed.');
   } catch(error) {tell(feedback,error.message,true);} finally {button.disabled=false;}
 });
 showStep(0);
@@ -278,25 +272,26 @@ form.addEventListener('submit', event => {
     const invalid=invalidIn(section);
     if(invalid) { showStep(index); invalid.reportValidity(); return; }
   }
+  // Saving is all the customer does: our team decides on every role and CV (Deepak, 23 Dec 2026). The first save turns
+  // applications on; while they are paused or stopped the new details are kept and nothing starts.
   run(form,feedback,async () => {
-    const { cv } = await api('/api/cv');
     const data = Object.fromEntries(new FormData(form));
-    await api('/api/application-service',{method:'PUT',data:{...data,languages:readLanguages(),revision,cvId:cv?.id,mode:'active',
-      consent:'gradharbour-delegated-v1',confirmed:form.elements.confirmed.checked,
-      tailor:form.elements.tailor.checked,apply:form.elements.apply.checked,availabilityReplies:form.elements.availabilityReplies.checked}});
-    form.elements.confirmed.checked = form.elements.tailor.checked = form.elements.apply.checked = false;
+    const {mode}=await api('/api/application-service',{method:'PUT',data:{...data,languages:readLanguages(),revision,mode:'active',
+      availabilityReplies:form.elements.availabilityReplies.checked}});
     await Promise.all([loadService(),loadChecklist()]);
-    tell(feedback,'Your confirmed profile and permission have been saved. Follow the next step shown above.');
+    tell(feedback,'Your details are saved.'+(mode==='paused'?' Applications are still paused. Press Resume applications when you want us to continue.':
+      mode==='withdrawn'?' Applications are still stopped. Press Start again when you want us to continue.':' Our team uses them from now on.'));
   });
 });
 
-// Pause, Resume and Withdraw. Resume shows after a pause with the same CV: the confirmed profile and permissions still
-// stand, so one press turns applications back on. Withdraw asks first, on the page (QA, 17 Dec 2026).
+// Pause, Stop, and one button to start again after either: the saved details still stand, so one press is enough, also with
+// a new CV. Stop asks first, on the page (QA, 17 Dec 2026).
 let canResume=false;
 function showModeButtons(permission, deletion) {
   const mode=permission?.mode;
-  canResume=!deletion && mode==='paused' && Boolean(cvId) && permission?.cvId===cvId;
+  canResume=!deletion && ['paused','withdrawn'].includes(mode) && Boolean(cvId);
   byId('application-mode-active').hidden=!canResume;
+  byId('application-mode-active').textContent=mode==='withdrawn'?'Start again':'Resume applications';
   byId('application-mode-paused').hidden=deletion || mode!=='active';
   byId('application-mode-withdrawn').hidden=deletion || !permission || mode==='withdrawn';
   if (byId('application-mode-withdrawn').hidden) askWithdraw(false);
@@ -313,7 +308,7 @@ async function setMode(mode, button) {
     await api('/api/application-service',{method:'PUT',data:mode==='active'?{mode,revision,resume:true}:{mode,revision}});
     askWithdraw(false);
     await Promise.all([loadService(),loadChecklist()]);
-    tell(feedback,mode === 'paused' ? 'Applications paused. Press Resume applications to turn them back on.' : mode === 'active' ? 'Applications are back on.' : 'Application permission withdrawn.');
+    tell(feedback,mode === 'paused' ? 'Applications paused. Press Resume applications to turn them back on.' : mode === 'active' ? 'Applications are back on.' : 'Applications stopped. Press Start again when you want us to continue.');
   } catch (error) { tell(feedback,error.message,true); } finally { button.disabled = false; }
 }
 byId('application-mode-active').addEventListener('click',event=>setMode('active',event.currentTarget));
@@ -328,7 +323,7 @@ byId('application-extract').addEventListener('click', async event => {
   try {
     const { cv } = await api('/api/cv');
     if (!cv) throw new Error('Upload your original PDF in CVs first.');
-    const response = await fetch('/api/cv/'+encodeURIComponent(cv.id),{signal:AbortSignal.timeout(30000),credentials:'same-origin',cache:'no-store'});
+    const response = await fetch(own('/api/cv/'+encodeURIComponent(cv.id)),{signal:AbortSignal.timeout(30000),credentials:'same-origin',cache:'no-store'});
     if (!response.ok) throw new Error('The saved CV could not be opened.');
     const parsed = await globalThis.HBScore.readFile(new File([await response.blob()],cv.filename,{type:'application/pdf'}));
     if (!parsed.text.trim()) throw new Error('This PDF has no selectable text.');
@@ -344,7 +339,6 @@ byId('application-extract').addEventListener('click', async event => {
     applyExtractedFacts();
     const firstLine=proposedFacts.split('\n')[0].trim();
     if (!form.elements.name.value && /^[\p{L} .'-]{3,70}$/u.test(firstLine)) form.elements.name.value=firstLine;
-    form.elements.confirmed.checked = false;
     tell(feedback,'Review these CV details. Remove contact details and anything you do not want sent to employers.');
   } catch (error) { tell(feedback,error.message,true); } finally { button.disabled = false; }
 });
@@ -356,7 +350,7 @@ byId('application-delete').addEventListener('click', async event => {
   try {
     await api('/api/application-service/deletion',{method:'POST',data:{confirm:true}});
     await loadService();
-    tell(feedback,'Deletion requested and application permission withdrawn.');
+    tell(feedback,'Deletion requested. Applications are stopped.');
   } catch (error) { tell(feedback,error.message,true); } finally { button.disabled=false; }
 });
 
@@ -372,9 +366,8 @@ function applyExtractedFacts() {
 }
 byId('application-cv-use').addEventListener('click',()=>{
   applyExtractedFacts();
-  form.elements.confirmed.checked=false;
   byId('application-cv-diff').hidden=true;
-  tell(feedback,'The proposed text is in the editor. Review it before saving.');
+  tell(feedback,'The new text is in the form. Check it, then save your details.');
 });
 byId('application-mailbox-connect').addEventListener('click',async event=>{
   const button=event.currentTarget;

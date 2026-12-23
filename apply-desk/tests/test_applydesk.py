@@ -110,6 +110,7 @@ class Fake:
         self.matches, self.apps, self.ledger, self.leases, self.calls, self.deliverables = [], [], {}, {}, [], {}
         self.emails = {}
         self.busy, self.reject, self.fail, self.answer_as, self.url = set(), {}, set(), None, ""
+        self.room = None                                    # how many records one sync call takes; None: all of them
 
     def add_match(self, url, decision="pending", sha=None, applied=False):
         n = len(self.matches) + 1
@@ -152,7 +153,10 @@ class Fake:
                 if body.get("schema") != link.SCHEMA or not 1 <= len(body.get("records") or []) <= 50:
                     raise Reject(422, "Send 1 to 50 records.")
                 results = []
-                for rec in body["records"]:
+                for n, rec in enumerate(body["records"]):
+                    if self.room is not None and n >= self.room:
+                        results.append(dict(key=rec.get("key"), kind=rec.get("kind"), state="rejected", status=503, error="This call is full."))
+                        continue
                     try:
                         results.append(dict(key=rec.get("key"), kind=rec.get("kind"), **self.record(rec)))
                     except Reject as e:
@@ -274,11 +278,11 @@ class Fake:
                 res = {"state": "duplicate", "id": app["id"]}
             else:
                 if match["reviewCvSha256"] != rec.get("cvSha256"):
-                    raise Reject(409, "This CV is not the one the person approved for this job.")
+                    raise Reject(409, "This CV is not the one the team approved for this job.")
                 if match["closedAt"]:
                     raise Reject(409, "This job was closed. Nothing can be applied to it.")
                 if match["decision"] != "approved":
-                    raise Reject(409, "The person has not approved this job and CV yet.")
+                    raise Reject(409, "The team has not approved this job and CV yet.")
                 self.apps.append(dict(id=f"a{len(self.apps) + 1}", matchId=match["id"], status="submitted",
                                       coverLetter=rec.get("coverLetter")))
                 res = {"state": "created", "id": self.apps[-1]["id"]}
@@ -564,7 +568,7 @@ def test_gate_blocks_everything_not_approved_with_this_cv(tmp_path):
     ready, blocked = gate.approved(core.read_status("t1", base), gate.load_approvals("t1", base))
     assert [r["url"] for r, _, _ in ready] == [urls[6]]
     reasons = " | ".join(why for _, why, _ in blocked)
-    for expected in ("pending", "without a tailored CV", "another CV version", "withdrew", "already has an application",
+    for expected in ("pending", "without a tailored CV", "another CV version", "client stopped", "already has an application",
                      "status is shortlisted", "not on the platform", "2 matches"):
         assert expected in reasons
     assert len(blocked) == 8
@@ -729,12 +733,28 @@ def test_dry_run_sends_and_writes_nothing(tmp_path, server):
     assert not os.path.exists(os.path.join(base, "t1", "approvals.json")) and not os.path.exists(os.path.join(base, "t1", "sync"))
 
 
-def test_more_than_50_records_go_in_several_calls(tmp_path, server):
+def test_many_records_go_in_several_small_calls(tmp_path, server):
+    # QA 23 Dec 2026 (D2): the site may make 50 database calls per request and a record needs up to 9, so a call carries few records
     base = str(tmp_path)
-    make_client(base, rows=[row(url=f"https://ex.test/jobs/{i}", status="shortlisted") for i in range(120)])
+    make_client(base, rows=[row(url=f"https://ex.test/jobs/{i}", status="shortlisted") for i in range(20)])
     run, _ = run_sync(server, base)
-    assert [len(b["records"]) for m, p, b in server.writes() if p == "/api/agent/sync"] == [50, 50, 20]
-    assert all(sync.marks(r) for r in core.read_status("t1", base)) and len(server.matches) == 120
+    assert [len(b["records"]) for m, p, b in server.writes() if p == "/api/agent/sync"] == [6, 6, 6, 2]
+    assert all(sync.marks(r) for r in core.read_status("t1", base)) and len(server.matches) == 20
+
+
+def test_records_a_full_call_left_out_are_sent_again(tmp_path, server):
+    base = str(tmp_path)
+    make_client(base, rows=[row(url=f"https://ex.test/jobs/{i}", status="shortlisted") for i in range(6)])
+    server.room = 4                                         # the site answers 503 for the rest of the call
+    run, _ = run_sync(server, base)
+    assert [len(b["records"]) for m, p, b in server.writes() if p == "/api/agent/sync"] == [6, 2]
+    assert [r["state"] for r in run["results"]] == ["created"] * 6 and len(server.matches) == 6
+    # a site that saves nothing is not asked again and again, and the record stays unmarked for the next run
+    make_client(str(tmp_path / "b"), rows=[row(url="https://ex.test/jobs/z", status="shortlisted")])
+    server.room, before = 0, len(server.writes())
+    run, _ = run_sync(server, str(tmp_path / "b"))
+    assert [r["status"] for r in run["results"]] == [503]
+    assert len([1 for m, p, b in server.writes()[before:] if p == "/api/agent/sync"]) == 1
 
 
 def test_roster_and_cli(tmp_path, server, monkeypatch, capsys):
@@ -1313,7 +1333,7 @@ def test_past_application_held_back_until_its_data_is_right(tmp_path, server):
     assert "category must be one of" in why[(jid[5], "email")] and why[("0123456789", "email")].startswith("emails.csv names")
     assert why[(jid[0], "email")] == "waits for its application"
     assert [x["url"] for x in sent_records(server, "application")] == [u[5]]
-    # an old job whose application cannot go up sends nothing: its match alone would ask the person to approve it
+    # an old job whose application cannot go up sends nothing: its match alone would ask the team to decide on it
     for j in jid[:5]:
         assert why[(j, "match")].startswith("its past application is held back: ")
     assert [x["url"] for x in sent_records(server, "match")] == [u[5]] and not sent_records(server, "cv")

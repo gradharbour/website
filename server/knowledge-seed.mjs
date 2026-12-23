@@ -8,12 +8,12 @@ const KB_SEED_FAQ = [
   ['get-started', 'how-it-works', 'How do I get started?', 'Take the two-minute fit check, or pick a time for a free intro call. You can also create your account now and upload your CV. Fit check: {fit_check_link} Intro call: {booking_link}'],
   ['cost', 'prices', 'How much does it cost?', 'You get a written quote with the scope, price and start date before any work starts. The fit check and intro call are free.'],
   ['one-service', 'services', 'Can I buy just one service?', 'Yes. Each of our six services can be bought on its own: Application Support, Job Search Support, Interview preparation, CV Rewrite, LinkedIn Profile Optimisation and the Career Launch Package, which brings your CV, LinkedIn and interview work together.'],
-  ['countries', 'services', 'Which countries do you cover?', 'Ireland only.'],
-  ['who-decides', 'how-it-works', 'Who decides which jobs you apply to?', 'Our team does, within the job titles, places and other preferences you set, and a named team member checks each role and its tailored CV before it goes out. You see every role in your dashboard, and you can pause or withdraw permission at any time.'],
+  ['countries', 'services', 'Which countries do you cover?', 'Any country. Tell us where you want to work and our team searches there.'],
+  ['who-decides', 'how-it-works', 'Who decides which jobs you apply to?', 'Our team does, within the job titles, places and other preferences you set, and a named team member checks each role and its tailored CV before it goes out. You see every role in your dashboard, and you can pause or stop applications at any time.'],
   ['job-logins', 'account', 'Do you need my LinkedIn or Indeed login?', 'Only if you want us to apply through those sites. A team member signs in by hand, never software. The login is stored encrypted, every look at it is logged, and it is deleted 30 days after your service ends. You can say no and apply there yourself.'],
-  ['apply-for-me', 'how-it-works', 'Can you apply for jobs on my behalf?', 'Yes, it is our main service. Where the employer allows it, we apply within the permission you give us. Otherwise we prepare everything and you send it.'],
+  ['apply-for-me', 'how-it-works', 'Can you apply for jobs on my behalf?', 'Yes, it is our main service. Where the employer allows it, we send the application for you. Otherwise we prepare everything and you send it.'],
   ['never-invent', 'how-it-works', 'Will you add anything to my CV that is not true?', 'No. We never add experience, qualifications or other facts you have not given us. We tailor how your real experience is written for each role.'],
-  ['pause-withdraw', 'account', 'Can I pause or stop the applications?', 'Yes. Pause applications or withdraw permission in your dashboard profile at any time. Withdrawing does not undo applications already sent.'],
+  ['pause-withdraw', 'account', 'Can I pause or stop the applications?', 'Yes. Choose Pause applications or Stop applications in your dashboard profile at any time, and start again there when you want. It does not undo applications already sent.'],
   ['track-applications', 'account', 'Where can I see my applications?', 'In your dashboard. Every role we apply to for you shows there, with any employer replies.'],
   ['cv-checker', 'data', 'What happens to my CV in the CV checker?', 'The checker reads your file on your device and never sends it to us. If you ask us to email your results, we receive your score and list of fixes, not your CV.'],
   ['trust', 'other', 'Is GradHarbour a real company I can trust?', 'We are a career support service, not a recruitment or employment agency. Meet us first on a free intro call: {booking_link}'],
@@ -21,7 +21,7 @@ const KB_SEED_FAQ = [
 
 const KB_SEED_POLICIES = [
   ['how-we-apply', 'how-it-works', 'How we apply for you', 'How do you choose and send my applications?',
-    'Our team decides which roles to apply for, within the job titles, places and other preferences you set. A named member of our team checks each role and its tailored CV before we submit it. We never add experience, qualifications or other facts you have not given us. Every role shows in your dashboard. You can pause applications or withdraw permission in your profile at any time. Withdrawing does not undo applications already sent.',
+    'Our team decides which roles to apply for, within the job titles, places and other preferences you set. A named member of our team checks each role and its tailored CV before we submit it. We never add experience, qualifications or other facts you have not given us. Every role shows in your dashboard. You can pause or stop applications in your profile at any time. That does not undo applications already sent.',
     '/terms#how-we-apply', ['dist/terms.html', 'dist/faq.html', 'dist/data-privacy.html']],
   ['job-accounts', 'account', 'Your job accounts', 'What happens if I give you a job site login?',
     'If you give us the login for a job account, such as your job email, LinkedIn, Indeed, Glassdoor, IrishJobs, Jobs.ie or an employer portal, a member of our team signs in to it by hand to apply and to follow up on replies. Our software never signs in to job sites for you. We fill in each application form with your details and CV, and a named team member checks and approves every application before it is sent. We keep the login encrypted, log every time a team member views it, and delete it 30 days after your service ends, or sooner if you ask. Some sites ask for extra checks, or limit an account used from a new device or by another person, and their own terms may not allow it. You can refuse or take back access at any time.',
@@ -41,7 +41,7 @@ const KB_SEED_POLICIES = [
 ];
 
 const KB_SEED_SERVICES = [
-  ['application-support', 'We pick the roles and apply for you, with a CV tailored to each. We agree which steps we handle. Where the employer allows it, we submit within the permission you give; otherwise we prepare the materials for you. You track it all in your dashboard.'],
+  ['application-support', 'We pick the roles and apply for you, with a CV tailored to each. We agree which steps we handle. Where the employer allows it, we send the application for you; otherwise we prepare the materials for you. You track it all in your dashboard.'],
   ['job-search', 'Find the roles worth your time: role titles, employers and places that fit your experience, and a realistic search plan.'],
   ['interview-prep', 'Practise answers from your own examples. Bring the job description and format, and we work through likely questions and what to read.'],
   ['cv-rewrite', 'Your summary and bullets rewritten around real evidence. You get an editable CV for your target role, with one round of revisions.'],

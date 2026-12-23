@@ -43,6 +43,8 @@ async function companySave(request, env, user) {
   const data = await readJson(request, 2000);
   const company = {};
   for (const [key, label, max] of COMPANY_FIELDS) {
+    // Left out is not the same as cleared: an empty text clears a detail, a missing one is refused (QA 23 Dec 2026, G9).
+    if (!Object.hasOwn(data, key)) fail(422, label + ' is missing.');
     const value = field(data[key], label, max);
     if (/[\r\n]/.test(value)) fail(422, label + ' must be on one line.');
     company[key] = value;
@@ -99,7 +101,6 @@ async function launchView(env) {
     item('website', 'booking-mail', 'Booking emails', launchSet(env.GRADHARBOUR_BOOKING_MAIL_KEY), 'GRADHARBOUR_BOOKING_MAIL_KEY'),
     item('website', 'bridge', 'Company Gmail bridge', launchSet(env.GRADHARBOUR_BRIDGE_KEY), 'GRADHARBOUR_BRIDGE_KEY (docs/CRM.md)'),
     item('website', 'storage', 'CV storage', Boolean(env.BUCKET), 'R2 binding BUCKET'),
-    item('website', 'codes', 'Sign-in codes for roles', Boolean(env.APPLYDESK_CODES), 'KV binding APPLYDESK_CODES'),
     item('website', 'vault', 'Portal accounts vault', launchSet(env.GRADHARBOUR_PORTAL_VAULT_KEY), 'GRADHARBOUR_PORTAL_VAULT_KEY'),
     item('website', 'signing', 'Automation webhooks signed', launchSet(env.AUTOMATION_SIGNING_SECRET), 'AUTOMATION_SIGNING_SECRET'),
     item('website', 'whatsapp', 'WhatsApp connected', waConnected(env) && waWebhookReady(env),

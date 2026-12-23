@@ -472,6 +472,85 @@ for (const name of ['fit-check.html', 'book-call.html', 'index.html', 'dashboard
 }
 console.log('Passed public pages: one primary path, sticky mobile button, next three times, WhatsApp only when set, next steps, objection FAQ, offer and testimonials off until approved, sample previews, image sizes, labels and page metadata.');
 
+// ---------- QA 23 Dec 2026: findings A9 and C12, each section runs even when an earlier one fails ----------
+const failed = [];
+async function section(name, run) {
+  try { await run(); console.log('Passed ' + name); } catch (error) { failed.push(name); console.error('FAILED ' + name + '\n  ' + (error?.stack || error).split('\n').slice(0, 14).join('\n  ')); }
+}
+const funnelNow = () => call('/api/staff/funnel', { headers: owner });
+const totals = (data) => Object.fromEntries(data.steps.map((item) => [item.key, item.total]));
+const addLead = sql.prepare(`INSERT INTO funnel_leads (id, enquiry_id, name, email, country, visa_type, target_role, blocker, recommended_service, score, consent_version, status, landing_page,
+  created_at, updated_at, source, quote_sent_at, utm_source) SELECT ?1, ?2, ?3, ?4, country, visa_type, target_role, blocker, recommended_service, score, consent_version, ?5, landing_page, ?6, ?6, ?7, ?8, ?9
+  FROM funnel_leads WHERE source = 'fit-check' LIMIT 1`);
+const addForm = sql.prepare("INSERT INTO public_enquiries (id, message, customer_name, reply_email, created_at) VALUES (?, 'Text', ?, ?, ?)");
+await section('A9: leads marked as spam are left out of the funnel, its sources and the follow-ups.', async () => {
+  const before = await funnelNow();
+  const spamLead = (id, extra = {}) => {
+    const { source = 'fit-check', status = 'new', quote = null } = extra;
+    addForm.run('form-' + id, 'Spam ' + id, id + '@spam.example', iso(-3 * 86400000));
+    addLead.run(id, 'form-' + id, 'Spam ' + id, id + '@spam.example', status, iso(-3 * 86400000), source, quote, 'spamsource');
+  };
+  spamLead('s-new');
+  spamLead('s-quote', { status: 'contacted', quote: iso(-5 * 86400000) });
+  spamLead('s-cv', { source: 'cv-check' });
+  spamLead('s-won', { status: 'converted' });
+  let after = await funnelNow();
+  assert.equal(totals(after).leads, totals(before).leads + 4);
+  assert.deepEqual(after.followUps.filter((item) => item.email.endsWith('@spam.example')).map((item) => item.id).sort(), ['s-new', 's-quote']);
+  sql.prepare("UPDATE public_enquiries SET spam_status = 'spam' WHERE id LIKE 'form-s-%'").run();
+  after = await funnelNow();
+  assert.deepEqual(after.followUps.filter((item) => item.email.endsWith('@spam.example')), []);
+  assert.deepEqual([totals(after).leads, totals(after).customers, after.sources], [totals(before).leads, totals(before).customers, before.sources]);
+  // A lead with no website message (its form was removed after 90 days) still counts.
+  addLead.run('s-alone', null, 'No Form', 'alone@example.com', 'new', iso(-3 * 86400000), 'fit-check', null, '');
+  assert.ok((await funnelNow()).followUps.some((item) => item.id === 's-alone'));
+});
+
+await section('C12: a no-show is no longer a follow-up after a later call took place, or once the lead is a customer or closed.', async () => {
+  const add = sql.prepare("INSERT INTO intro_calls (id, kind, name, email, starts_at, created_at, status) VALUES (?, ?, 'No Show', ?, ?, ?, ?)");
+  const missed = (email, kind = 'intro') => add.run('ns-' + email, kind, email, iso(-5 * 86400000), iso(-6 * 86400000), 'no_show');
+  const shown = async (email) => (await funnelNow()).followUps.some((item) => item.reason === 'No-show' && item.email === email);
+  missed('rebooked@example.com');
+  assert.equal(await shown('rebooked@example.com'), true);
+  add.run('ns-2', 'intro', 'rebooked@example.com', iso(-86400000 - 3600000), iso(-3 * 86400000), 'booked');
+  assert.equal(await shown('rebooked@example.com'), false);
+  sql.prepare("UPDATE intro_calls SET status = 'done' WHERE id = 'ns-2'").run();
+  assert.equal(await shown('rebooked@example.com'), false, 'they came to the later call');
+  sql.prepare("UPDATE intro_calls SET status = 'cancelled' WHERE id = 'ns-2'").run();
+  assert.equal(await shown('rebooked@example.com'), true, 'a cancelled later call is no call');
+  const lead = (email, status, at) => addLead.run('l-' + email, null, 'No Show', email, status, at, 'fit-check', null, '');
+  missed('won@example.com');
+  lead('won@example.com', 'converted', iso(-20 * 86400000));
+  assert.equal(await shown('won@example.com'), false);
+  missed('closed@example.com');
+  lead('closed@example.com', 'closed', iso(-86400000));
+  assert.equal(await shown('closed@example.com'), false);
+  missed('back@example.com');
+  lead('back@example.com', 'closed', iso(-20 * 86400000));
+  assert.equal(await shown('back@example.com'), true, 'closed before they booked again: the new missed call still counts');
+  missed('session@example.com', 'session');
+  lead('session@example.com', 'converted', iso(-20 * 86400000));
+  assert.equal(await shown('session@example.com'), true, 'a customer who missed a 1-on-1 session stays a follow-up');
+});
+await section('I10: nobody is shown as living in Ireland who was not asked, or who said they live elsewhere.', async () => {
+  // The CV check does not ask for a country: the column holds IE because it cannot be empty.
+  await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, name: 'No Country', email: 'no.country@example.com' } }, 201);
+  const { message } = sql.prepare("SELECT message FROM public_enquiries WHERE reply_email = 'no.country@example.com'").get();
+  assert.match(message, /^CV check results requested/);
+  assert.doesNotMatch(message, /^Country/m);
+  assert.doesNotMatch(JSON.stringify(await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, country: 'FR' } }, 422)), /Ireland/);
+  // The facts of a lead on the Leads board, from the page's own function (browser code, so its helpers are stood in for here).
+  const crmPage = (await page('staff-crm.js')).replaceAll('\r\n', '\n');
+  const start = crmPage.indexOf('function leadFacts(lead)');
+  const leadFacts = new Function('LEAD_STAGE', 'LEAD_BLOCKERS', 'LEAD_SERVICES', 'dateLabel', 'when', 'dayLabel',
+    crmPage.slice(start, crmPage.indexOf('\n}\n', start) + 2) + '; return leadFacts;')({}, {}, {}, String, String, String);
+  const country = (lead) => Object.fromEntries(leadFacts({ source: 'fit-check', country: 'IE', ...lead })).Country;
+  assert.equal(country({ visaType: 'Stamp 1G' }), 'Ireland');
+  assert.equal(country({ visaType: 'I live outside Ireland' }), 'Outside Ireland');
+  assert.equal(country({ source: 'cv-check', visaType: '' }), undefined);
+});
+assert.deepEqual(failed, [], failed.length + ' sections failed');
+
 // Page fade: every page turns it on inline in <head>. Chrome decides on the fade as soon as it reaches <body>, usually
 // before site-v3.css has downloaded, and then cancels the fade with an "opt-in disabled" error.
 const fade = '<style>@media (prefers-reduced-motion: no-preference) and (scripting: enabled) { @view-transition { navigation: auto; } }</style>';

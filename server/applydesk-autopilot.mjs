@@ -1,7 +1,8 @@
 // Apply Desk autopilot switch (spec 2026-12-13-apply-desk-autopilot-design.md): one row per customer in
 // applydesk_autopilot says whether the autopilot runs for them and how many applications a day it may send. The team
 // starts and pauses it from the customer file; nothing starts unless the customer is ready (a CV, the application
-// service on with the customer's consents, a live paid service that covers applying, and target roles and locations).
+// service on, a live paid service that covers applying, and target roles and locations). The team takes every decision:
+// no approval, consent or log-in code is ever asked from the customer (Deepak, 23 Dec 2026).
 // Routes (staff need 'ops': owners and admins):
 //   GET /api/staff/candidates/:id/autopilot    -> { autopilot: autopilotState }
 //   PUT /api/staff/candidates/:id/autopilot    body { action: 'start' | 'pause' | 'cap', version, dailyCap? } -> { autopilot }
@@ -12,8 +13,7 @@
 //   GET  /api/staff/apply-queue?state=          -> { items: [{ matchId, candidateId, customer, company, role, state, reason, route, note, cvId, waitedHours, takenBy }], counts }
 //   POST /api/staff/apply-queue/:matchId/take    a take lasts 2 hours; one holder at a time -> { item }
 //   POST /api/staff/apply-queue/:matchId/release the holder (or an owner) gives it back -> { item }
-//   POST /api/staff/apply-queue/:matchId/code   the team member who holds the role (or an owner) reads a log-in code -> { code, from, receivedAt } (see "Log-in codes" at the end)
-//   POST /api/me/applydesk/code                  body { matchId, code } the customer's one-time code for the team (kept 10 minutes in the cache, never in D1)
+//   POST /api/staff/apply-queue/:matchId/code   the team member who holds the role (or an owner) reads a log-in code from the customer's job mailbox -> { code, from, receivedAt } (see "Log-in codes" at the end)
 //   POST /api/staff/apply-queue/:matchId/move    body { to, reason?, note?, customerNote?, askCustomer? } the state moves in QUEUE_MOVES; moving needs your live take (owners and agents are exempt) -> { item }
 //   POST /api/staff/apply-queue/:matchId/open   the team saw the posting still open (counts for 24 hours; a take needs it) -> { item }
 //   GET  /api/staff/apply-queue/:matchId/pack    the holder of the take (or an owner) reads the apply pack, which also renews the take -> { pack }
@@ -28,13 +28,17 @@ const AUTOPILOT_STALE = 'Someone else changed Apply Desk for this customer. Relo
 const AUTOPILOT_DEFAULT_CAP = 12; // 10 to 15 a day is the target (master prompt, Phase 0). The column default in live migration 0032 stays 8, so inserts always pass this value.
 const SETTINGS_STALE = 'Someone else changed the Apply Desk settings. Reload to see them.';
 
+// Rows of the customers asked about, whose ids are bound as one JSON list (D1 allows 100 bound values in a query).
+const CUSTOMERS_ASKED = 'candidate_id IN (SELECT value FROM json_each(?))';
+
 // ---------- Eligibility gate (hardening G1, G13, G18) ----------
 const BLOCK_PAUSED = 'Apply Desk is paused for this customer.';
 const BLOCK_ENDED = 'This customer\'s service has ended.';
-const BLOCK_WITHDREW = 'The customer withdrew permission to apply.';
+const BLOCK_SERVICE_STOPPED = 'Application Support is stopped for this customer.';
+const BLOCK_SERVICE_PAUSED = 'The customer\'s applications are paused.';
+const BLOCK_SERVICE_OFF = 'Application Support is not turned on for this customer yet.';
 const BLOCK_EXPIRED = 'The customer\'s permission to work has expired. Ask them to update it.';
 const BLOCK_DELETING = 'This customer asked for their data to be deleted.';
-const BLOCK_NOT_LIVE = 'The new public wording is not live yet.';
 
 // The right-to-work date (profile_json.visaExpiry, an ISO date) is past when it is before today in Dublin. No date: not expired.
 function applydeskVisaExpired(profileJson) {
@@ -48,20 +52,40 @@ function applydeskVisaExpired(profileJson) {
 // deletion, permission, service, right to work, paused.
 // A job-board role (LinkedIn, Indeed, Glassdoor) needs no extra consent: the founder removed the account-access gate on 15 Dec 2026
 // (spec 2026-12-15-apply-desk-connections-design.md); the team runs the customer's job accounts. Software still never applies there.
-async function applydeskEligible(db, candidateId) {
-  const [row, permission, services, deletion] = await Promise.all([
-    stmt(db, 'SELECT running, started_at FROM applydesk_autopilot WHERE candidate_id = ?', candidateId).first(),
-    stmt(db, 'SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
-    agentLiveServices(db, candidateId),
-    stmt(db, 'SELECT 1 AS yes FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first(),
+const applydeskEligible = async (db, candidateId) => (await applydeskEligibleFor(db, [candidateId])).get(candidateId);
+
+// The same answer for many customers (the Apply queue) in one database call, however many there are: a Map of customer id to { ok, reason }.
+async function applydeskEligibleFor(db, candidateIds) {
+  const ids = [...new Set(candidateIds)];
+  if (!ids.length) return new Map();
+  const asked = JSON.stringify(ids);
+  const { list } = readTogether(db);
+  const [autos, permissions, services, deletions] = await Promise.all([
+    list(`SELECT candidate_id AS id, running, started_at FROM applydesk_autopilot WHERE ${CUSTOMERS_ASKED}`, asked),
+    list(`SELECT candidate_id AS id, mode, profile_json FROM application_permissions WHERE ${CUSTOMERS_ASKED}`, asked),
+    list(`SELECT candidate_id AS id, service FROM customer_services WHERE ${CUSTOMERS_ASKED} AND removed_at IS NULL AND expires_on >= ?`, asked, todayInDublin()),
+    list(`SELECT candidate_id AS id FROM service_deletion_requests WHERE ${CUSTOMERS_ASKED}`, asked),
   ]);
-  const no = (reason) => ({ ok: false, reason });
-  if (deletion) return no(BLOCK_DELETING);
-  if (!permission || permission.mode !== 'active') return no(BLOCK_WITHDREW);
-  if (!services.some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service))) return no(BLOCK_ENDED);
-  if (applydeskVisaExpired(permission.profile_json)) return no(BLOCK_EXPIRED);
-  if (row && row.running !== 1 && row.started_at) return no(BLOCK_PAUSED);
-  return { ok: true, reason: null };
+  const by = (rows) => new Map(rows.map((row) => [row.id, row]));
+  const [autoBy, permissionBy] = [by(autos), by(permissions)];
+  const deleting = new Set(deletions.map((row) => row.id));
+  const covered = new Set(services.filter((live) => AGENT_STAGE_SERVICES.apply.includes(live.service)).map((live) => live.id));
+  const reasonFor = (id) => {
+    const permission = permissionBy.get(id);
+    const row = autoBy.get(id);
+    if (deleting.has(id)) return BLOCK_DELETING;
+    // Never turned on, paused and stopped are three different things to put right, so each says which it is (QA 23 Dec 2026).
+    if (!permission) return BLOCK_SERVICE_OFF;
+    if (permission.mode !== 'active') return permission.mode === 'paused' ? BLOCK_SERVICE_PAUSED : BLOCK_SERVICE_STOPPED;
+    if (!covered.has(id)) return BLOCK_ENDED;
+    if (applydeskVisaExpired(permission.profile_json)) return BLOCK_EXPIRED;
+    if (row && row.running !== 1 && row.started_at) return BLOCK_PAUSED;
+    return null;
+  };
+  return new Map(ids.map((id) => {
+    const reason = reasonFor(id);
+    return [id, { ok: !reason, reason }];
+  }));
 }
 
 // Staff actions stop here with a 409 and the reason; the system and agents are not gated (the mail tick records replies on a paused customer).
@@ -85,7 +109,7 @@ function autopilotAssess({ row, cv, permission, deletion, liveApply }) {
   let state = null;
   const block = (value, text) => { state ||= value; missing.push(text); };
   if (!cv) block('missing-cv', 'The customer\'s CV is not uploaded.');
-  if (!permission || permission.mode !== 'active') block('needs-consent', 'The application service is not on, or the customer has not agreed to it.');
+  if (permission?.mode !== 'active') block('service-off', !permission ? 'Application Support is not turned on yet.' : permission.mode === 'paused' ? 'Application Support is paused.' : 'Application Support is stopped.');
   if (deletion) block('service-ended', 'The customer asked for their data to be deleted.');
   if (!liveApply) block('service-ended', 'The customer has no live paid service that covers applying.');
   if (permission) {
@@ -99,20 +123,16 @@ function autopilotAssess({ row, cv, permission, deletion, liveApply }) {
   return { state, missing };
 }
 
-// The Customers list: the same state for many customers with five queries in all (not seven per customer). rows need id and services.
+// The Customers list: the same state for many customers in one database call. rows need id and services.
 async function autopilotStatesFor(db, rows) {
-  const ids = rows.map((row) => row.id);
-  if (!ids.length) return new Map();
-  // D1 allows 100 bound parameters per query, so ask for at most 90 customers at a time.
-  const chunks = [];
-  for (let at = 0; at < ids.length; at += 90) chunks.push(ids.slice(at, at + 90));
-  const fetchAll = async (select) => (await Promise.all(chunks.map((part) =>
-    all(stmt(db, `${select} WHERE candidate_id IN (${part.map(() => '?').join(',')})`, ...part))))).flat();
+  if (!rows.length) return new Map();
+  const ids = JSON.stringify(rows.map((row) => row.id));
+  const { list } = readTogether(db);
   const [autos, cvs, permissions, deletions] = await Promise.all([
-    fetchAll('SELECT candidate_id, running, started_at, version, daily_cap FROM applydesk_autopilot'),
-    fetchAll('SELECT candidate_id FROM candidate_cvs'),
-    fetchAll('SELECT candidate_id, mode, profile_json FROM application_permissions'),
-    fetchAll('SELECT candidate_id FROM service_deletion_requests'),
+    list(`SELECT candidate_id, running, started_at, version, daily_cap FROM applydesk_autopilot WHERE ${CUSTOMERS_ASKED}`, ids),
+    list(`SELECT DISTINCT candidate_id FROM candidate_cvs WHERE ${CUSTOMERS_ASKED}`, ids),
+    list(`SELECT candidate_id, mode, profile_json FROM application_permissions WHERE ${CUSTOMERS_ASKED}`, ids),
+    list(`SELECT candidate_id FROM service_deletion_requests WHERE ${CUSTOMERS_ASKED}`, ids),
   ]);
   const by = (list) => new Map(list.map((item) => [item.candidate_id, item]));
   const [autoBy, cvBy, permissionBy, deletionBy] = [by(autos), by(cvs), by(permissions), by(deletions)];
@@ -124,7 +144,7 @@ async function autopilotStatesFor(db, rows) {
   }));
 }
 
-// state: ready | missing-cv | needs-consent | no-facts | running | paused | service-ended. missing lists, in plain words,
+// state: ready | missing-cv | service-off | no-facts | running | paused | service-ended. missing lists, in plain words,
 // what stops it from starting.
 async function autopilotState(db, env, candidateId) {
   const [row, cv, permission, services, deletion, mailbox, settings, lastRun] = await Promise.all([
@@ -182,7 +202,7 @@ async function autopilotSave(request, env, user, id) {
     const [untold] = await batch(db, [stmt(db, 'DELETE FROM automation_state WHERE key = ? RETURNING key', APPLYDESK_PAUSE_MAIL + id)]);
     const customer = untold.results?.length ? null : await stmt(db, 'SELECT email FROM candidates WHERE id = ?', id).first();
     if (customer) await applydeskCustomerMail(env, 'applydesk-switch:' + id + ':' + saved.results[0].version, customer.email, 'Application Support has started for you',
-      'Application Support is now on for you. Our team looks for roles that fit and prepares your applications, and you can see them in your dashboard.\n\nIf a role is not for you, choose "Not for me" on your dashboard before it is applied.'
+      'Application Support is now on for you. Our team looks for roles that fit and prepares your applications, and you can see them in your dashboard.\n\nOur team decides which roles to apply for. You can stop a role there before it is applied.'
       + '\n\nYour dashboard: ' + automationOrigin(env) + '/dashboard' + customerSignOff());
   }
   return json({ autopilot: await autopilotState(db, env, id) });
@@ -210,22 +230,40 @@ async function applydeskPauseMails(env, at = now(), { limit = 2 } = {}) {
 
 // Matches synced while the autopilot was off never got a queue row (a re-sent record stops at the ledger): queue each pending, open match
 // without an application now, on every start or resume. Same 90-day duplicate rule as an arriving match; an existing row is never changed.
+// Everything is read once, compared here and written together: three database calls however many roles wait. One role at a time took
+// four calls each, so a dozen waiting roles went past the 50 a request may make and Start failed half way (QA 23 Dec 2026).
+const APPLYDESK_WAITING_ROLES = 300;
 async function applydeskQueueWaiting(db, candidateId, at) {
-  const waiting = await all(stmt(db, `SELECT m.id FROM matches m WHERE m.candidate_id = ? AND m.decision = 'pending' AND m.closed_at IS NULL
-    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id) ORDER BY m.created_at, m.id LIMIT 90`, candidateId));
-  for (const { id } of waiting) {
-    const duplicate = await applydeskDuplicateOf(db, candidateId, id, at);
-    const note = duplicate ? applydeskDuplicateNote(duplicate) : null;
-    const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
-      ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, id, candidateId, duplicate ? 'closed' : 'ready-to-decide', note, at)]);
-    if (duplicate && saved.results?.length) await run(trackActivity(db, 'system', applydeskSystem(), 'Apply Desk dropped a role: duplicate', id, at, { candidateId }));
-  }
+  const { list } = readTogether(db);
+  const [waiting, before] = await Promise.all([
+    list(`SELECT m.id, m.company, m.role, m.url FROM matches m WHERE m.candidate_id = ? AND m.decision = 'pending' AND m.closed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id)
+      ORDER BY m.created_at, m.id LIMIT ${APPLYDESK_WAITING_ROLES}`, candidateId),
+    applydeskJobsBefore(list, candidateId, '', at),
+  ]);
+  if (!waiting.length) return;
+  const rows = waiting.map((job) => {
+    const own = applydeskJobKeys(job);
+    const duplicate = applydeskDuplicateIn(own, before);
+    // A role queued here counts at once: a later twin in the same list is the duplicate.
+    if (!duplicate) before.open.push(own);
+    return { id: job.id, note: duplicate ? applydeskDuplicateNote(duplicate) : null };
+  });
+  const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at)
+    SELECT json_extract(value, '$.id'), ?2, CASE WHEN json_extract(value, '$.note') IS NULL THEN 'ready-to-decide' ELSE 'closed' END, json_extract(value, '$.note'), ?3, ?3
+    FROM json_each(?1) WHERE true ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, JSON.stringify(rows), candidateId, at)]);
+  const added = new Set((saved.results || []).map((row) => row.match_id));
+  const dropped = rows.filter((row) => row.note && added.has(row.id));
+  if (dropped.length) await batch(db, dropped.map((row) => trackActivity(db, 'system', applydeskSystem(), 'Apply Desk dropped a role: duplicate', row.id, at, { candidateId })));
 }
+
+// The people who can own the Apply queue: a bookings-only person cannot open it, so their tasks and emails would reach nobody who can act.
+const applydeskOwnerChoices = async (env) => (await crmTeam(env)).filter((person) => person.role !== 'bookings').map((person) => person.email);
 
 // Owner-only Apply Desk settings, saved under crm_settings 'applydesk'. version is the row's updated_at ('' before the first save).
 async function applydeskSettingsView(env) {
   const row = await stmt(env.DB, "SELECT updated_at AS updatedAt FROM crm_settings WHERE key = 'applydesk'").first();
-  return json({ settings: await applydeskSettings(env.DB), version: row?.updatedAt ?? '', team: (await crmTeam(env)).map((person) => person.email) });
+  return json({ settings: await applydeskSettings(env.DB), version: row?.updatedAt ?? '', team: await applydeskOwnerChoices(env) });
 }
 
 // The settings as the audit keeps them: the switches and numbers, and only whether the owner's WhatsApp number is set (never the number).
@@ -235,7 +273,7 @@ async function applydeskSettingsSave(request, env, user) {
   const data = await readJson(request, 2000);
   if (data.owner !== null && typeof data.owner !== 'string') fail(422, 'Choose a team member as the Apply Desk owner, or none.');
   const owner = data.owner === null ? null : cleanEmail(data.owner);
-  if (owner !== null && !(await crmTeam(env)).some((person) => person.email === owner)) fail(422, 'Choose a current team member as the Apply Desk owner.');
+  if (owner !== null && !(await applydeskOwnerChoices(env)).includes(owner)) fail(422, 'Choose an owner or an admin of the team as the Apply Desk owner.');
   if (!Number.isInteger(data.parallel) || data.parallel < 1 || data.parallel > 8) fail(422, 'Parallel customers must be a whole number from 1 to 8.');
   if (data.version !== undefined && typeof data.version !== 'string') fail(422, 'Send the version you last saw.');
   if (data.accountAccessLive !== undefined && typeof data.accountAccessLive !== 'boolean') fail(422, 'Account access must be on or off.');
@@ -279,6 +317,13 @@ async function applydeskTeamDecide(request, env, user, matchId) {
     (at) => auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true));
   // The reason stays with the match for the team and the cloud run only; the customer's pages never show it.
   if (won && !approve) await run(stmt(db, "UPDATE matches SET decline_reason = ? WHERE id = ? AND decision = 'declined' AND decline_reason IS NULL", data.reason, matchId));
+  // A role that was blocked before its CV was replaced goes back to Needs a person: it needs a new task, the first one was finished.
+  if (won && approve) {
+    try {
+      const blocked = await stmt(db, "SELECT * FROM applydesk_queue WHERE match_id = ? AND state = 'needs-person'", matchId).first();
+      if (blocked) await applydeskNotifyNeedsPerson(db, env, blocked, true);
+    } catch (error) { console.error('Apply Desk notification failed:', error?.name || 'Error'); } // the decision is saved
+  }
   return won ? json({ match }) : json({ match, already: true });
 }
 
@@ -288,6 +333,7 @@ const QUEUE_LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': '
 // Forward only, except Waiting on customer, which returns to Needs a person when the customer answers. Ready to decide is left only through the decide route.
 const QUEUE_MOVES = { 'ready-to-apply': ['needs-person', 'applied', 'closed'], 'needs-person': ['waiting-customer', 'applied', 'closed'],
   'waiting-customer': ['needs-person', 'closed'], applied: ['reply', 'closed'], reply: ['closed'], 'ready-to-decide': [], closed: [] };
+const QUEUE_OPEN = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer']; // still to do: nothing sent yet
 const QUEUE_REASONS = ['captcha', 'sign-in', 'account', 'code', 'unreadable'];
 const TAKE_MS = 2 * 3600000;
 const takeCutoff = () => new Date(Date.now() - TAKE_MS).toISOString();
@@ -305,7 +351,8 @@ async function applydeskTaker(db, staffEmail, candidateId) {
 
 const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(NULLIF(p.name, ''), c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
     m.review_cv_id AS cvId, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
-    CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || q.match_id) THEN 'customer' END AS appliedBy
+    CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || q.match_id) THEN 'customer' END AS appliedBy,
+    CASE WHEN m.withdrawn_at IS NOT NULL THEN 'customer' WHEN m.decision = 'declined' THEN 'team' END AS stoppedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = q.candidate_id
   LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
   WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`;
@@ -321,15 +368,22 @@ function queueItem(row) {
 
 // blocked: why the team cannot act on the item now (the same text a 409 would carry), or null; the page hides the buttons.
 async function queueBlocked(db, items) {
-  const reasons = new Map(await Promise.all([...new Set(items.map((item) => item.candidateId))].map(async (id) => [id, (await applydeskEligible(db, id)).reason])));
-  return items.map((item) => ({ ...item,
-    blocked: reasons.get(item.candidateId) ?? null }));
+  const eligible = await applydeskEligibleFor(db, items.map((item) => item.candidateId));
+  // A role still open in the queue although it was stopped (rows from before QA 23 Dec 2026) says so; an owner can close it.
+  return items.map(({ stoppedBy, ...item }) => ({ ...item, blocked: (QUEUE_OPEN.includes(item.state) && APPLYDESK_STOPPED[stoppedBy])
+    || (eligible.get(item.candidateId)?.reason ?? null) }));
 }
 
+// At most 500 roles. Which ones, when there are more: open work first (a person needed, then the longest waiting), then the newest
+// finished roles. By age alone, old closed roles took every place and new roles were counted but never listed (QA 23 Dec 2026).
 async function applydeskQueueList(db, state) {
   if (state !== null && !QUEUE_STATES.includes(state)) fail(422, 'Choose a queue state: ' + QUEUE_STATES.join(', ') + '.');
   const [rows, counted] = await Promise.all([
-    all(stmt(db, QUEUE_ITEM + ` AND (?2 IS NULL OR q.state = ?2) ORDER BY CASE q.state WHEN 'needs-person' THEN 0 ELSE 1 END, q.state_at ASC, q.match_id LIMIT 500`, takeCutoff(), state)),
+    all(stmt(db, QUEUE_ITEM + ` AND q.match_id IN (SELECT l.match_id FROM applydesk_queue l WHERE (?2 IS NULL OR l.state = ?2)
+        AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = l.candidate_id)
+      ORDER BY CASE l.state WHEN 'needs-person' THEN 0 WHEN 'applied' THEN 2 WHEN 'reply' THEN 2 WHEN 'closed' THEN 3 ELSE 1 END,
+        CASE WHEN l.state IN ('applied', 'reply', 'closed') THEN l.state_at END DESC, l.state_at, l.match_id LIMIT 500)
+      ORDER BY CASE q.state WHEN 'needs-person' THEN 0 ELSE 1 END, q.state_at ASC, q.match_id`, takeCutoff(), state)),
     all(stmt(db, `SELECT q.state, COUNT(*) AS n FROM applydesk_queue q WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) GROUP BY q.state`)),
   ]);
   const counts = Object.fromEntries(QUEUE_STATES.map((name) => [name, 0]));
@@ -353,25 +407,34 @@ async function queueRowLive(db, matchId) {
   const { job_url: jobUrl, ...rest } = row;
   return applydeskIsBoard(rest.route, jobUrl) ? { ...rest, route: 'job-board' } : rest;
 }
-// A role is worked on (taken, started in the cloud) only while its job is open and has no application, whatever its queue
-// row says (audit 17 Dec 2026: rows left on Ready to apply after an application could be applied to a second time).
-const APPLYDESK_JOB_OPEN = `EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND m.closed_at IS NULL)
+// A role is worked on (taken, started in the cloud) only while its job is open, nobody stopped it and it has no application,
+// whatever its queue row says (audit 17 Dec 2026: rows left on Ready to apply after an application could be applied to a second
+// time; QA 23 Dec 2026: so could a role the customer had stopped). A role still waiting for the decision may be taken.
+const APPLYDESK_STOPPED = { customer: 'The customer stopped this application.', team: 'The team declined this role.' };
+const APPLYDESK_JOB_OPEN = `EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND m.closed_at IS NULL AND m.decision <> 'declined')
   AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = applydesk_queue.match_id)`;
 async function applydeskRequireJobOpen(db, matchId) {
-  const job = await stmt(db, `SELECT m.closed_at AS closedAt, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AS applied
+  const job = await stmt(db, `SELECT m.closed_at AS closedAt, m.decision, m.withdrawn_at AS withdrawnAt, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AS applied
     FROM matches m WHERE m.id = ?`, matchId).first();
   if (job?.applied) fail(409, 'This role already has an application recorded.');
   if (job?.closedAt) fail(409, 'This job was closed.');
+  if (job?.withdrawnAt) fail(409, APPLYDESK_STOPPED.customer);
+  if (job?.decision === 'declined') fail(409, APPLYDESK_STOPPED.team);
 }
+// The "needs a person" task is done once its role has left that state, however it left: goes into the same batch, after the queue
+// row's own statement. The role coming back later gets a new task with the new reason (applydeskNotifyNeedsPerson).
+const applydeskTaskDone = (db, matchId, at) => stmt(db, `UPDATE staff_tasks SET status = 'done', done_at = ?1, updated_at = ?1
+  WHERE status <> 'done' AND id = (SELECT task_id FROM applydesk_queue WHERE match_id = ?2 AND state <> 'needs-person')`, at, matchId);
 const NOT_DELETING = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = applydesk_queue.candidate_id)';
 
 async function applydeskTake(db, user, matchId) {
   const found = await queueRowLive(db, matchId);
   if (!found) fail(404, 'This role is not in the Apply queue.');
-  if (!['applied', 'reply', 'closed'].includes(found.state)) await applydeskRequireJobOpen(db, matchId);
+  if (QUEUE_OPEN.includes(found.state)) await applydeskRequireJobOpen(db, matchId);
   await applydeskRequireEligible(db, user, found.candidate_id);
-  // The posting must have been seen open in the last 24 hours (by the last run or by a person); a holder taking again is not asked.
-  if (!user.isAgent && !(found.taken_by === user.email && holds(found)) && found.state !== 'closed' && !(await applydeskPostingChecked(db, matchId))) fail(409, BLOCK_NOT_CHECKED);
+  // The posting must have been seen open in the last 24 hours (by the last run or by a person); a holder taking again is not asked,
+  // and nor is anyone for a role already applied: its posting is often gone by then, and an admin still has to follow it up or close it.
+  if (!user.isAgent && !(found.taken_by === user.email && holds(found)) && QUEUE_OPEN.includes(found.state) && !(await applydeskPostingChecked(db, matchId))) fail(409, BLOCK_NOT_CHECKED);
   const at = now();
   const [taken] = await batch(db, [
     stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND state <> 'closed' AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4)
@@ -435,6 +498,7 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
     }
   }
   moveRefusal(row, to, user);
+  if (to === 'waiting-customer' && row.reason === 'code') fail(409, 'We never ask a customer for a log-in code. Read it from their job email, or close this role.');
   // Applied needs proof from a person: a confirmation number, or the confirmation screen ticked (the mail tick then looks for the portal's email).
   const proof = to === 'applied' && !user.isAgent ? applydeskProofOf(extra) : null;
   const at = now();
@@ -464,6 +528,12 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
         to, reason, note, at, matchId, row.state, free, user.email, cutoff),
       auditStaff(db, user, label, row.candidate_id, at, true),
       ...(closedBlocked ? [auditStaff(db, user, 'Apply Desk closed a role after the block: ' + closedBlocked, row.candidate_id, at, true)] : []),
+      // Closed by the team before anything was sent: the role is declined too, so the customer's list says so and no application can be
+      // recorded for it. closed_at stays empty (that means the employer closed the job) and so does withdrawn_at (the customer stopped it).
+      ...(to === 'closed' ? [stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?1 WHERE id = ?2 AND decision <> 'declined' AND closed_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?2)
+        AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?2 AND state = 'closed' AND state_at = ?1)`, at, matchId)] : []),
+      applydeskTaskDone(db, matchId, at),
     ]);
     if (!moved.results?.length) {
       moveRefusal(await queueRowLive(db, matchId), to, user);
@@ -479,8 +549,6 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
     // The move is saved; a role still missing its task gets one from the next reminder pass.
     console.error('Apply Desk notification failed:', error?.name || 'Error');
   }
-  try { if (saved.state === 'needs-person') await applydeskAskCode(db, env, saved); }
-  catch (error) { console.error('Apply Desk code request failed:', error?.name || 'Error'); }
   return saved;
 }
 
@@ -501,7 +569,8 @@ async function applydeskStillOpen(db, user, matchId) {
   const row = await queueRowLive(db, matchId);
   if (!row) fail(404, 'This role is not in the Apply queue.');
   await applydeskRequireEligible(db, user, row.candidate_id);
-  if (['applied', 'reply', 'closed'].includes(row.state)) fail(409, 'This role is already ' + QUEUE_LABELS[row.state] + '.');
+  if (!QUEUE_OPEN.includes(row.state)) fail(409, 'This role is already ' + QUEUE_LABELS[row.state] + '.');
+  await applydeskRequireJobOpen(db, matchId);
   const at = now();
   await batch(db, [
     stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, applydeskOpenKey(matchId), user.email, at),
@@ -544,6 +613,7 @@ async function applydeskPack(db, user, matchId) {
   await applydeskRequireEligible(db, user, row.candidate_id);
   const holder = row.taken_by === user.email && holds(row);
   if (!holder && !user.isOwner) fail(409, holds(row) ? row.taken_by + ' is working on this role.' : 'Take this role first.');
+  if (QUEUE_OPEN.includes(row.state)) await applydeskRequireJobOpen(db, matchId);
   if (holder) {
     const renewed = await stmt(db, `UPDATE applydesk_queue SET taken_at = ?1 WHERE match_id = ?2 AND taken_by = ?3 AND taken_at > ?4 AND ${NOT_DELETING} RETURNING match_id`,
       now(), matchId, user.email, takeCutoff()).first();
@@ -560,7 +630,7 @@ async function applydeskPack(db, user, matchId) {
   let profile = {};
   try { profile = JSON.parse(permission?.profile_json || '{}') || {}; } catch { profile = {}; }
   const text = (value) => (Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' ? Object.values(entry).join(' ') : String(entry))).join(', ') : String(value));
-  // The checklist's merged answers: a detail the customer gave in any dashboard form (QA G17), the confirmed profile first.
+  // The checklist's merged answers: a detail the customer gave in any dashboard form (QA G17), the saved application details first.
   const known = checklist.answers || profile;
   const answers = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(known[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
     .map((item) => ({ key: item.key, label: item.label, group: item.group, value: text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
@@ -600,31 +670,50 @@ function applydeskRoleKey(role) {
   return [...new Set(words)].join(' ');
 }
 
+// What two jobs are compared by. company and appliedOn are kept for the note. The title key is the slow one, so it is worked out only
+// when it is asked for: most jobs already differ by the employer, and a start can compare hundreds of roles in one request.
+function applydeskJobKeys(job) {
+  let title;
+  return { company: job.company, appliedOn: job.appliedOn ?? null, name: applydeskCompanyKey(job.company),
+    domain: applydeskBaseDomain(applydeskHostOf(job.url)), get title() { return title ??= applydeskRoleKey(job.role); } };
+}
+
+// The customer's jobs a new role is compared with: { applied, open }. list: the reader of readTogether, so the reads share one
+// database call with the caller's own. skipId: the role itself when it is saved already, else ''.
+async function applydeskJobsBefore(list, candidateId, skipId, at) {
+  const since = new Date(Date.parse(at) - APPLYDESK_DUPLICATE_DAYS * 86400000).toISOString().slice(0, 10);
+  const [applied, open] = await Promise.all([
+    list(`SELECT m.company, m.role, m.url, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS appliedOn FROM applications a JOIN matches m ON m.id = a.match_id
+      WHERE m.candidate_id = ?1 AND m.id <> ?2 AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?3 ORDER BY appliedOn DESC LIMIT 300`, candidateId, skipId, since),
+    // The same job found on another site (audit 17 Dec 2026): an open, not declined role of this customer still in the queue.
+    list(`SELECT m.company, m.role, m.url FROM matches m JOIN applydesk_queue q ON q.match_id = m.id
+      WHERE m.candidate_id = ?1 AND m.id <> ?2 AND m.closed_at IS NULL AND m.decision <> 'declined' AND q.state <> 'closed'
+        AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) ORDER BY m.created_at LIMIT 300`, candidateId, skipId),
+  ]);
+  return { applied: applied.map(applydeskJobKeys), open: open.map(applydeskJobKeys) };
+}
+
 // The customer's application in the last 90 days to the same job: the same employer (the same name once suffixes like Ltd and Ireland
 // are ignored, or the same employer domain; job boards and application systems identify no employer) AND the same job title (audit
-// item 54: another job at that employer is not a duplicate). { company, on } or null.
-async function applydeskDuplicateOf(db, candidateId, matchId, at = now()) {
-  const since = new Date(Date.parse(at) - APPLYDESK_DUPLICATE_DAYS * 86400000).toISOString().slice(0, 10);
-  const [match, applied, open] = await Promise.all([
-    stmt(db, 'SELECT company, role, url FROM matches WHERE id = ? AND candidate_id = ?', matchId, candidateId).first(),
-    all(stmt(db, `SELECT m.company, m.role, m.url, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS appliedOn FROM applications a JOIN matches m ON m.id = a.match_id
-      WHERE m.candidate_id = ?1 AND m.id <> ?2 AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?3 ORDER BY appliedOn DESC LIMIT 300`, candidateId, matchId, since)),
-    // The same job found on another site (audit 17 Dec 2026): an open, not declined role of this customer still in the queue.
-    all(stmt(db, `SELECT m.company, m.role, m.url FROM matches m JOIN applydesk_queue q ON q.match_id = m.id
-      WHERE m.candidate_id = ?1 AND m.id <> ?2 AND m.closed_at IS NULL AND m.decision <> 'declined' AND q.state <> 'closed'
-        AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) ORDER BY m.created_at LIMIT 300`, candidateId, matchId)),
-  ]);
-  if (!match) return null;
-  const key = applydeskCompanyKey(match.company);
-  const domain = applydeskBaseDomain(applydeskHostOf(match.url));
-  const title = applydeskRoleKey(match.role);
-  const sameTitle = (other) => title && applydeskRoleKey(other.role) === title;
-  const sameName = (other) => key.length >= 3 && applydeskCompanyKey(other.company) === key;
-  const found = applied.find((other) => (sameName(other) || (domain && applydeskBaseDomain(applydeskHostOf(other.url)) === domain)) && sameTitle(other));
+// item 54: another job at that employer is not a duplicate). own: the new role's applydeskJobKeys. { company, on } or null.
+function applydeskDuplicateIn(own, { applied, open }) {
+  const sameTitle = (other) => own.title && other.title === own.title;
+  const sameName = (other) => own.name.length >= 3 && other.name === own.name;
+  const found = applied.find((other) => (sameName(other) || (own.domain && other.domain === own.domain)) && sameTitle(other));
   if (found) return { company: found.company, on: found.appliedOn };
   // A role still in the queue is a twin only by the employer's name: two employers' jobs can share one host (an agency's site).
   const twin = open.find((other) => sameName(other) && sameTitle(other));
   return twin ? { company: twin.company, on: null } : null;
+}
+
+// The same answer for one role that is saved already.
+async function applydeskDuplicateOf(db, candidateId, matchId, at = now()) {
+  const { one, list } = readTogether(db);
+  const [match, before] = await Promise.all([
+    one('SELECT company, role, url FROM matches WHERE id = ? AND candidate_id = ?', matchId, candidateId),
+    applydeskJobsBefore(list, candidateId, matchId, at),
+  ]);
+  return match ? applydeskDuplicateIn(applydeskJobKeys(match), before) : null;
 }
 // The queue note for a dropped duplicate: applied before (on a date) or the same role already in the queue (on null).
 const applydeskDuplicateNote = (duplicate) => (duplicate.on
@@ -636,9 +725,9 @@ const applydeskDuplicateNote = (duplicate) => (duplicate.on
 const applydeskSystem = () => ({ id: 'applydesk-system', email: 'applydesk@system', isAgent: true });
 const APPLYDESK_REASON_TEXT = { captcha: 'the portal shows a CAPTCHA', 'sign-in': 'the portal needs a sign-in', account: 'the portal needs a new account',
   code: 'the portal needs a one-time code', unreadable: 'the run could not read the page' };
-// What the customer is asked for, by reason (the customer only ever answers in their dashboard).
-const APPLYDESK_ASK_TEXT = { code: 'the one-time code the employer\'s site sent to you', account: 'a confirmation of the details to use for a new account on the employer\'s site',
-  'sign-in': 'a confirmation of how you log in to the employer\'s site' };
+// What the customer is asked for, by reason: a detail only they know, never an approval and never a log-in code (applydeskMove refuses
+// that one). They answer in their dashboard, under Support.
+const APPLYDESK_ASK_TEXT = { account: 'the details to use for a new account on the employer\'s site', 'sign-in': 'how you log in to the employer\'s site' };
 const APPLYDESK_FALLBACK_ASK = 'a detail the employer\'s site asked for';
 const APPLYDESK_REMIND_HOURS = 4;
 const APPLYDESK_ESCALATE_HOURS = 24;
@@ -699,8 +788,8 @@ function applydeskAskBody(env, info, reason, note, reminder) {
   const need = APPLYDESK_ASK_TEXT[reason] || APPLYDESK_FALLBACK_ASK;
   return (reminder ? 'A reminder: your ' : 'Your ') + `application for the ${info.role} role at ${info.company} is waiting for one quick thing from you: ${need}.\n\n`
     + (note ? `A note from our team: ${note}\n\n` : '')
-    + `Please answer in your GradHarbour dashboard: ${automationOrigin(env)}/dashboard\n\n`
-    + 'Please do not send it by email, WhatsApp or chat. Your dashboard is the safe place for it.' + customerSignOff();
+    + `Please answer in your GradHarbour dashboard, under Support: ${automationOrigin(env)}/dashboard#support\n\n`
+    + 'Please do not send passwords or log-in codes in a message. If we need a log-in, we send you a private link for it.' + customerSignOff();
 }
 
 // "Ask the customer": one email to the customer's sign-in address naming the employer and what is needed, and one notice in
@@ -741,7 +830,7 @@ async function applydeskTeamMail(env, to, subject, text, idempotencyKey) {
 // The time limits of the process table, run by the 5-minute automations tick (at: the tick's clock; limit: most roles handled).
 // Each reminder fires once per time in the state: reminded_at / escalated_at older than state_at mean "not yet".
 //   Needs a person  4 h, not held -> reminder to the owner; 24 h -> the owner again (one email saying 24 h if the 4 h one was missed)
-//   Waiting on customer  24 h -> one reminder to the customer; 72 h -> back to Needs a person
+//   Waiting on customer  24 h -> one reminder to the customer (none about a log-in code); 72 h -> back to Needs a person
 //   Ready to decide / Ready to apply  24 h -> one reminder to the owner
 // Then three failed runs in a row for a customer make one owner task. Customers being deleted get nothing.
 async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
@@ -755,7 +844,7 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
       (q.state = 'needs-person' AND (NOT EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id)
         OR (q.state_at <= ?1 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at) AND NOT (q.taken_by IS NOT NULL AND q.taken_at > ?4))
         OR (q.state_at <= ?2 AND (q.escalated_at IS NULL OR q.escalated_at < q.state_at))))
-      OR (q.state = 'waiting-customer' AND COALESCE(q.reason, '') <> 'code' AND ((q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)) OR q.state_at <= ?3))
+      OR (q.state = 'waiting-customer' AND ((COALESCE(q.reason, '') <> 'code' AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)) OR q.state_at <= ?3))
       OR (q.state IN ('ready-to-decide', 'ready-to-apply') AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)))
     ORDER BY tr.key IS NOT NULL, q.state_at, q.match_id LIMIT ?5`, h4, h24, h72, held, limit));
   const owner = rows.length ? await applydeskNotifyOwner(db, env) : null;
@@ -825,7 +914,7 @@ async function applydeskRemindOne(env, db, row, owner, at, cut) {
     else if (remind) await team('reminder', 'Reminder: ' + row.company + ' still needs a person', `${who} has needed a person for 4 hours and nobody has taken it.`, false);
   } else if (row.state === 'waiting-customer') {
     if (row.state_at <= cut.h72) {
-      await applydeskMove(db, env, applydeskSystem(), row.match_id, 'needs-person', { reason: row.reason || 'code', note: 'No answer from the customer in ' + APPLYDESK_WAIT_BACK_HOURS + ' hours.' });
+      await applydeskMove(db, env, applydeskSystem(), row.match_id, 'needs-person', { reason: row.reason || 'unreadable', note: 'No answer from the customer in ' + APPLYDESK_WAIT_BACK_HOURS + ' hours.' });
     } else if (!serviceMailReady(env)) {
       await applydeskLog(db, 'Apply Desk: reminder not sent (mail is off)', row, at);
       await applydeskReminderDone(db, row, at, false);
@@ -1143,13 +1232,14 @@ async function applydeskReadMessage(env, db, candidateId, account, apps, stub, a
   }
 }
 
-// An Applied role 7 days old with no recorded update gets one owner task, "Follow up: <company>", once ever.
+// An Applied role 7 days old with no recorded update gets one owner task, "Follow up: <company>", once ever. Only while the
+// application still waits for an answer: one the team marked as rejected, interview, offer or withdrawn is not chased.
 // Returns { made, more }: tasks made, and whether the limit cut the list short.
 async function applydeskFollowUps(env, db, at, limit = APPLYDESK_FOLLOW_ITEMS) {
   const rows = await all(stmt(db, `SELECT a.id, m.id AS matchId, m.company, m.role, COALESCE(NULLIF(p.name, ''), 'A customer') AS customer
     FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id
     LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
-    WHERE q.state = 'applied' AND a.created_at <= ?1 AND NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id)
+    WHERE q.state = 'applied' AND a.status = 'submitted' AND a.created_at <= ?1 AND NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id)
       AND NOT EXISTS (SELECT 1 FROM automation_state s WHERE s.key = 'applydesk-follow:' || a.id)
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = m.candidate_id)
     ORDER BY a.created_at, a.id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_FOLLOW_DAYS * 24), limit));
@@ -1214,49 +1304,20 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
 }
 
 // ---------- Log-in codes for the team member ----------
-// A portal (or LinkedIn) sends a one-time code to the customer. The team member who holds the role gets it one of two ways:
-//   1. The customer types it into their dashboard (POST /api/me/applydesk/code). It is kept only in the Cloudflare Cache API
-//      (wrangler.jsonc has no KV binding) under a synthetic URL for the role, for 10 minutes, and given out once. Never D1, a log,
-//      an email, a support message or the audit.
-//   2. The code arrived in the customer's connected job mailbox: the last 30 minutes of mail from a sender that passes DMARC and is
-//      the portal's own domain or a known application system. It is read on request and not stored.
+// A portal (or LinkedIn) sends a one-time code to the customer's job mailbox. The team member who holds the role reads it from there:
+// the last 30 minutes of mail from a sender that passes DMARC and is the portal's own domain or a known application system. It is read
+// on request and not stored. The customer is never asked for a code (Deepak, 23 Dec 2026: "dont keep this login code"): with no
+// connected job mailbox there is no code to read, and the answer says so.
 // Only the team member holding a live take on the role, or an owner, can read it; each read is audited without the code
-// ("Portal code viewed", or "LinkedIn code shown to <member>" for LinkedIn). When the job mailbox cannot get a portal's codes
-// (LinkedIn, or no mailbox), the customer gets one email, with no code in it, asking them to use the dashboard.
-const APPLYDESK_CODE_MINUTES = 10;
+// ("Portal code viewed", or "LinkedIn code shown to <member>" for LinkedIn).
 const APPLYDESK_CODE_MAIL_MINUTES = 30;
 const APPLYDESK_CODE_MAIL_RESULTS = 5;
 const APPLYDESK_CODE_HOSTS = [...APPLYDESK_ATS_HOSTS, 'hire.lever.co']; // known application systems, for any portal
 // LinkedIn and Indeed are trusted only for a role on that site. General-purpose hosts never count as a portal: their sign-in mail
 // (accounts.google.com...) is for the account, not the employer.
-const APPLYDESK_CODE_SITES = ['linkedin.com', 'indeed.com'];
 const APPLYDESK_CODE_GENERAL = ['google.com', 'googleusercontent.com', 'microsoft.com', 'microsoftonline.com', 'live.com', 'office.com', 'outlook.com', 'apple.com',
   'icloud.com', 'github.io', 'github.com', 'gmail.com', 'yahoo.com', 'amazon.com', 'amazonaws.com', 'cloudfront.net', 'facebook.com', 'wordpress.com', 'wixsite.com', 'notion.site'];
-const APPLYDESK_CODE_FORMAT = /^[A-Za-z0-9]{4,10}$/;
 const APPLYDESK_NO_CODE = 'No code yet. Try again in a minute.';
-
-// Where a code lives: the KV namespace APPLYDESK_CODES when it is bound (shared by every Cloudflare location, 10-minute expirationTtl),
-// otherwise the Cache API of the location that served the request (a code sent from one location may then not be found from another).
-const applydeskCodeName = (matchId) => 'applydesk-code:' + matchId;
-const applydeskCodeUrl = (matchId) => new Request('https://applydesk-codes.gradharbour.invalid/' + encodeURIComponent(matchId));
-function applydeskCodeCache() {
-  const cache = globalThis.caches?.default;
-  if (!cache) fail(503, 'Log-in codes are not available right now. Ask the customer to read it out to a team member another way.');
-  return cache;
-}
-async function applydeskCodePut(env, matchId, value) {
-  if (env.APPLYDESK_CODES) return env.APPLYDESK_CODES.put(applydeskCodeName(matchId), value, { expirationTtl: APPLYDESK_CODE_MINUTES * 60 });
-  return applydeskCodeCache().put(applydeskCodeUrl(matchId), new Response(value, { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=' + APPLYDESK_CODE_MINUTES * 60 } }));
-}
-async function applydeskCodeGet(env, matchId) {
-  if (env.APPLYDESK_CODES) return env.APPLYDESK_CODES.get(applydeskCodeName(matchId));
-  const hit = await applydeskCodeCache().match(applydeskCodeUrl(matchId));
-  return hit ? hit.text() : null;
-}
-async function applydeskCodeDelete(env, matchId) {
-  if (env.APPLYDESK_CODES) return env.APPLYDESK_CODES.delete(applydeskCodeName(matchId));
-  return applydeskCodeCache().delete(applydeskCodeUrl(matchId));
-}
 
 // The portal whose own mail may carry the code: the role's registrable domain, unless it is a general-purpose host.
 function applydeskCodePortal(url) {
@@ -1267,18 +1328,6 @@ function applydeskCodePortal(url) {
 // The portal's registrable domain from a match URL (careers.acme.ie -> acme.ie), or null.
 function applydeskPortalHost(url) {
   try { return applydeskRegistrable(new URL(url).hostname); } catch { return null; }
-}
-
-// The code the customer sent, if it is still fresh (never older than 10 minutes, whatever the cache kept). { code, receivedAt } or null.
-async function applydeskCodePeek(env, matchId) {
-  const raw = await applydeskCodeGet(env, matchId);
-  if (!raw) return null;
-  let value;
-  try { value = JSON.parse(raw); } catch { return null; }
-  const sent = Date.parse(value?.receivedAt);
-  if (typeof value?.code !== 'string' || !APPLYDESK_CODE_FORMAT.test(value.code) || !Number.isFinite(sent)
-    || Date.now() - sent > APPLYDESK_CODE_MINUTES * 60000 || sent > Date.now() + 60000) return null;
-  return { code: value.code, receivedAt: new Date(sent).toISOString() };
 }
 
 // A code in the text: 4 to 8 digits, or 6 to 10 letters and digits with at least one digit, shortly after "code",
@@ -1328,93 +1377,43 @@ async function applydeskCodeFromMail(env, candidateId, portal) {
   return best ? { code: best.code, from: best.from, receivedAt: best.receivedAt } : null;
 }
 
-// The team member's read. Order: the role and who is asking, its state, the customer's gate, then the dashboard code, then the mailbox.
+// The states in which a log-in code can be read: also while the role waits on the customer for the details of a new account, because
+// the portal may send its code in that time.
+const APPLYDESK_CODE_STATES = ['needs-person', 'waiting-customer'];
+const applydeskWantsCode = (row) => APPLYDESK_CODE_STATES.includes(row.state) && ['code', 'account'].includes(row.reason);
+
+// The team member's read. Order: the role and who is asking, its state, the customer's gate, the job mailbox, then the mail in it.
 async function applydeskCodeView(env, user, matchId) {
   const db = env.DB;
   const row = await queueRowLive(db, matchId);
   if (!row) fail(404, 'This role is not in the Apply queue.');
   if (!(user.isOwner || (!user.isAgent && row.taken_by === user.email && holds(row)))) fail(403, 'Only the team member working on this role, or an owner, can see its log-in code.');
-  if (row.state !== 'needs-person' || !['code', 'account'].includes(row.reason)) fail(409, 'A log-in code can be read only while the role needs a person for a code or a new account.');
+  if (!applydeskWantsCode(row)) fail(409, 'A log-in code can be read only while the role needs a code or a new account.');
   await applydeskRequireEligible(db, user, row.candidate_id);
+  const mailbox = await jobMailboxRow(db, row.candidate_id);
+  if (!mailbox || mailbox.disconnected_at) fail(409, 'The customer\'s job email is not connected, so there is no code to read. Connect it, or close this role.');
   const match = await stmt(db, 'SELECT url FROM matches WHERE id = ?', matchId).first();
-  const portal = applydeskCodePortal(match?.url);
-  let found = await applydeskCodePeek(env, matchId);
-  if (found) found = { code: found.code, from: 'customer dashboard', receivedAt: found.receivedAt };
-  else {
-    try { found = await applydeskCodeFromMail(env, row.candidate_id, portal); }
-    catch (error) {
-      console.error('Apply Desk code read failed:', error?.name || 'Error');
-      fail(502, 'The mailbox could not be read. Try again in a minute.');
-    }
+  let found = null;
+  try { found = await applydeskCodeFromMail(env, row.candidate_id, applydeskCodePortal(match?.url)); }
+  catch (error) {
+    console.error('Apply Desk code read failed:', error?.name || 'Error');
+    fail(502, 'The mailbox could not be read. Try again in a minute.');
   }
   if (!found) fail(404, APPLYDESK_NO_CODE);
-  const at = now();
-  const linkedin = found.from === 'customer dashboard' ? applydeskPortalHost(match?.url) === 'linkedin.com' : /(^|\.)linkedin\.com$/.test(found.from);
-  const action = linkedin ? 'LinkedIn code shown to ' + user.email : 'Portal code viewed';
-  // Audited first: when the audit cannot be written the code is not given out and a dashboard code is still there for the next try.
-  await batch(db, [trackActivity(db, 'staff', user, action, row.candidate_id, at, { details: { host: applydeskPortalHost(match?.url) } })]);
-  // "Seen once" is not atomic: two reads at the same instant could both get it (only one person holds the role, so one reader).
-  if (found.from === 'customer dashboard') await applydeskCodeDelete(env, matchId);
+  const action = /(^|\.)linkedin\.com$/.test(found.from) ? 'LinkedIn code shown to ' + user.email : 'Portal code viewed';
+  // Audited first: when the audit cannot be written the code is not given out.
+  await batch(db, [trackActivity(db, 'staff', user, action, row.candidate_id, now(), { details: { host: applydeskPortalHost(match?.url) } })]);
   return json(found);
 }
 
-// The customer's box on their dashboard. Only for their own role that needs a person for a code or account, and only while a team
-// member holds it (so the code goes to someone who is waiting for it).
-async function applydeskCodeSend(request, env, user, retired) {
-  if (retired) fail(403, 'Contact GradHarbour for help with this account.');
-  const db = env.DB;
-  const data = await readJson(request, 500);
-  const code = typeof data.code === 'string' ? data.code.trim() : '';
-  if (!APPLYDESK_CODE_FORMAT.test(code)) fail(422, 'Type the code exactly as it was sent: 4 to 10 letters or numbers.');
-  if (typeof data.matchId !== 'string' || !data.matchId || data.matchId.length > 200) fail(422, 'Choose the role this code is for.');
-  const row = await queueRowLive(db, data.matchId);
-  if (!row || row.candidate_id !== user.id) fail(404, 'This role is not in your list.');
-  const gate = await applydeskEligible(db, user.id);
-  if (!gate.ok) fail(409, gate.reason);
-  if (row.state !== 'needs-person' || !['code', 'account'].includes(row.reason)) fail(409, 'Our team is not asking for a log-in code for this role.');
-  if (!holds(row)) fail(409, 'Our team member is not ready for your code yet. Try again in a few minutes.');
-  const at = now();
-  await applydeskCodePut(env, row.match_id, JSON.stringify({ code, receivedAt: at }));
-  try { await batch(db, [trackActivity(db, 'customer', user, 'Customer sent a log-in code', user.id, at, { candidateId: user.id, details: { matchId: row.match_id } })]); }
-  catch (error) { await applydeskCodeDelete(env, row.match_id); throw error; }
-  return json({ sent: true, minutes: APPLYDESK_CODE_MINUTES });
-}
-
-// Roles that need a person for a code or a new account: the card on the customer's dashboard (the email goes only where the job mailbox cannot help).
-async function applydeskCodeRequests(db, candidateId) {
-  return all(stmt(db, `SELECT q.match_id AS matchId, m.company, m.role FROM applydesk_queue q JOIN matches m ON m.id = q.match_id
-    WHERE q.candidate_id = ? AND q.state = 'needs-person' AND q.reason IN ('code', 'account')
-      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) ORDER BY q.state_at DESC LIMIT 10`, candidateId));
-}
-
-// A role entered Needs a person for a code and the job mailbox cannot get that portal's codes (LinkedIn, or no mailbox): one email to the
-// customer's sign-in address with no code in it, once for each time the role enters the state. Returns true when it was claimed.
-async function applydeskAskCode(db, env, row) {
-  if (row.state !== 'needs-person' || !['code', 'account'].includes(row.reason)) return false;
-  const info = await stmt(db, `SELECT c.email, m.company, m.url FROM matches m JOIN candidates c ON c.id = m.candidate_id WHERE m.id = ?`, row.match_id).first();
-  if (!info) return false;
-  if (!APPLYDESK_CODE_SITES.includes(applydeskPortalHost(info.url))
-    && await stmt(db, "SELECT 1 AS yes FROM job_mailboxes WHERE candidate_id = ? AND disconnected_at IS NULL AND encrypted_token <> ''", row.candidate_id).first()) return false;
-  const at = now();
-  if (!await stmt(db, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2) ON CONFLICT(key) DO NOTHING RETURNING key',
-    'applydesk-code-ask:' + row.match_id + ':' + row.state_at, at).first()) return false;
-  const body = `Open your GradHarbour dashboard to send our team a log-in code for ${info.company}.\n\n${automationOrigin(env)}/dashboard\n\n`
-    + 'Please do not send the code by email, WhatsApp or chat. The box on your dashboard is the safe place for it. It is kept for 10 minutes and only the team member working on your application (or a GradHarbour owner) can see it.' + customerSignOff();
-  if (!await applydeskCustomerMail(env, 'applydesk-code:' + row.match_id + ':' + row.state_at, info.email, 'Log-in code needed for your ' + info.company + ' application', body)) {
-    await applydeskLog(db, 'Apply Desk: customer email not sent', row, at);
-  }
-  return true;
-}
-
-// ---------- Health, digests and honest numbers (hardening G5, G7, G10, G11, G20) ----------
+// ---------- Health and the team's digest (hardening G5, G7, G10, G20) ----------
 // All of it rides on the 5-minute automations tick (automations.mjs) and keeps its state in automation_state:
 //   watchdog       no cloud run summary for 6 hours while a customer is running: one owner task, one open at a time.
 //   mailbox health a disconnected job mailbox (an auth error on read marks it): the control shows "Reconnect job email", the customer
 //                  gets an email at most every 24 hours (applydesk-mbox:<customer>), the owner one task for each disconnect.
 //   needs digest   one team email an hour listing the new Needs a person items (the per-item staff tasks stay, without their own email);
-//                  a code item says "Live: call the customer now" and has no 24 h / 72 h Waiting on customer timers.
-//   weekly digest  Monday from 09:00 Dublin time, once a week (applydesk-weekly:<customer>): roles applied, replies, interviews, with counts.
-//   Not for me     the customer closes a role that is not applied yet (POST /api/me/applydesk/stop).
+//                  a code item says "Live: open it now", because a code runs out in minutes.
+//   Stopped role   the customer stops a role that is not applied yet (POST /api/me/applications/stop).
 const APPLYDESK_WATCH_HOURS = 6;
 const APPLYDESK_WATCH_TITLE = 'Apply Desk cloud run has stopped';
 const APPLYDESK_MBOX_HOURS = 24;
@@ -1491,7 +1490,7 @@ async function applydeskNeedsDigest(env, at = now()) {
   const owner = await applydeskNotifyOwner(db, env);
   if (!owner) return 0;
   const lines = rows.map((row) => `- ${row.company}: ${row.role} for ${row.customer} (${APPLYDESK_REASON_TEXT[row.reason] || row.reason})`
-    + (row.reason === 'code' ? ' - Live: call the customer now' : ''));
+    + (row.reason === 'code' ? ' - Live: open it now, the code runs out in minutes' : ''));
   const last = rows[rows.length - 1].arrived;
   const text = `${rows.length} new ${rows.length === 1 ? 'item needs' : 'items need'} a person:\n\n${lines.join('\n')}\n\n`
     + (rows.length >= APPLYDESK_DIGEST_ITEMS ? 'There may be more: the rest come in the next digest.\n\n' : '') + 'Open the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue';
@@ -1502,75 +1501,12 @@ async function applydeskNeedsDigest(env, at = now()) {
   return rows.length;
 }
 
-// ---- The customer's weekly email (Monday from 09:00 Dublin, once a week) ----
-const applydeskClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', weekday: 'short', hour: '2-digit', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit' });
-function applydeskDublinNow(at) {
-  const parts = Object.fromEntries(applydeskClock.formatToParts(new Date(at)).map(({ type, value }) => [type, value]));
-  return { weekday: parts.weekday, hour: Number(parts.hour), date: parts.year + '-' + parts.month + '-' + parts.day };
-}
-const applydeskPercent = (part, whole) => (whole ? ' (' + Math.round(100 * part / whole) + '%)' : '');
-
-async function applydeskWeeklyFigures(db, candidateId, at) {
-  const [week, month] = [applydeskHoursAgo(at, 7 * 24), applydeskHoursAgo(at, 30 * 24)];
-  const roles = `FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id WHERE m.candidate_id = ?1`;
-  const reply = (category, since) => `EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id AND ${category} AND u.received_at > ${since} AND u.received_at <= ?2)`;
-  const [rates, recent] = await Promise.all([
-    stmt(db, `SELECT COUNT(*) AS applied30, COALESCE(SUM(a.created_at > ?4), 0) AS applied7, COALESCE(SUM(${reply("u.category <> 'received'", '?3')}), 0) AS replies30,
-      COALESCE(SUM(${reply("u.category = 'interview'", '?3')}), 0) AS interviews30 ${roles} AND a.created_at > ?3 AND a.created_at <= ?2`, candidateId, at, month, week).first(),
-    stmt(db, `SELECT COALESCE(SUM(${reply("u.category <> 'received'", '?3')}), 0) AS replies7, COALESCE(SUM(${reply("u.category = 'interview'", '?3')}), 0) AS interviews7 ${roles}`, candidateId, at, week).first(),
-  ]);
-  return { ...rates, ...recent };
-}
-
-async function applydeskWeeklyDigests(env, at = now(), { limit = 2 } = {}) {
-  const clock = applydeskDublinNow(at);
-  if (clock.weekday !== 'Mon' || clock.hour < 9) return 0;
-  const db = env.DB;
-  const rows = await all(stmt(db, `SELECT a.candidate_id AS candidateId, c.email, COALESCE(NULLIF(p.name, ''), '') AS name FROM applydesk_autopilot a JOIN candidates c ON c.id = a.candidate_id
-    LEFT JOIN candidate_profiles p ON p.candidate_id = a.candidate_id LEFT JOIN automation_state s ON s.key = 'applydesk-weekly:' || a.candidate_id
-    WHERE a.running = 1 AND (s.value IS NULL OR s.value <> ?1) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = a.candidate_id)
-      -- One Monday email: a customer whose application service is on gets these counts in the weekly update (weeklySnapshot).
-      AND NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = a.candidate_id AND ap.mode = 'active')
-    ORDER BY a.candidate_id LIMIT ?2`, clock.date, limit));
-  let sent = 0;
-  // After APPLYDESK_TRIES failed sends the week is closed for that customer, and the owner gets the task the other customer
-  // emails use (serviceMailProblem; QA 17 Dec 2026, H13), so a lost weekly email is never only a log line.
-  const giveUp = async (row, reason) => {
-    await applydeskStampState(db, 'applydesk-weekly:' + row.candidateId, clock.date, at);
-    await serviceMailProblem(env, SERVICE_MAIL_FAILING, 'The Apply Desk weekly email to a customer (customer ID ' + row.candidateId + ') for ' + clock.date
-      + ' was not sent after ' + APPLYDESK_TRIES + ' tries and will not be tried again this week. The last answer was: ' + reason
-      + '. Check the sender (Operations > Settings) and Operations > Today > Alerts, then close this task.');
-  };
-  for (const row of rows) {
-    try {
-      const f = await applydeskWeeklyFigures(db, row.candidateId, at);
-      const text = `Hello${row.name ? ' ' + row.name.split(/\s+/)[0] : ''},\n\nHere is your Application Support week.\n\n`
-        + `Roles applied this week: ${f.applied7}\nReplies this week: ${f.replies7}\nInterviews this week: ${f.interviews7}\n\n`
-        + `Replies (last 30 days): ${f.replies30} of ${f.applied30} roles${applydeskPercent(f.replies30, f.applied30)}\n`
-        + `Interviews (last 30 days): ${f.interviews30} of ${f.applied30} roles${applydeskPercent(f.interviews30, f.applied30)}\n\n`
-        + 'These are real counts of roles we applied for. A reply is any message from the employer after the automatic receipt. '
-        + 'Many employers take weeks to answer, so the numbers can change.\n\n'
-        + 'See your roles in your dashboard: ' + automationOrigin(env) + '/dashboard\nYou can stop any role that has not been applied for yet with "Not for me" there.' + customerSignOff();
-      if (!await applydeskCustomerMail(env, 'applydesk-weekly:' + row.candidateId + ':' + clock.date, row.email, 'Your GradHarbour week', text)) {
-        if (await applydeskTried(db, 'applydesk-weekly-try:' + row.candidateId + ':' + clock.date, at)) await giveUp(row, 'the sender refused it');
-        continue;
-      }
-      await applydeskStampState(db, 'applydesk-weekly:' + row.candidateId, clock.date, at);
-      sent += 1;
-    } catch (error) { console.error('Apply Desk weekly email failed:', error?.name || 'Error');
-      if (await applydeskTried(db, 'applydesk-weekly-try:' + row.candidateId + ':' + clock.date, at).catch(() => false)) {
-        await giveUp(row, String(error?.name || 'Error').slice(0, 60)).catch(() => {});
-      }
-    }
-  }
-  return sent;
-}
-
-// ---- "Not for me": the customer closes a role before it is applied ----
+// ---- "Stop this application" on a role in the queue: the customer stops it before it is applied ----
+const APPLYDESK_STOPPED_NOTE = 'The customer stopped this application'; // the queue note, whichever of the two buttons was used
 const APPLYDESK_STOPPABLE = ['ready-to-apply', 'needs-person', 'waiting-customer'];
 async function applydeskStoppable(db, candidateId) {
   return (await all(stmt(db, `SELECT match_id FROM applydesk_queue WHERE candidate_id = ? AND state IN ('ready-to-apply', 'needs-person', 'waiting-customer')
-    AND ${NOT_DELETING} ORDER BY state_at DESC LIMIT 200`, candidateId))).map((row) => row.match_id);
+    AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND m.decision = 'declined') AND ${NOT_DELETING} ORDER BY state_at DESC LIMIT 200`, candidateId))).map((row) => row.match_id);
 }
 
 async function applydeskCustomerStop(request, env, user, retired) {
@@ -1580,22 +1516,26 @@ async function applydeskCustomerStop(request, env, user, retired) {
   if (typeof data.matchId !== 'string' || !data.matchId || data.matchId.length > 200) fail(422, 'Choose the role to stop.');
   const row = await queueRowLive(db, data.matchId);
   if (!row || row.candidate_id !== user.id) fail(404, 'This role is not in your list.');
-  if (row.state === 'ready-to-decide') fail(409, 'Use Decline role for a role that is waiting for your decision.');
+  if (row.state === 'ready-to-decide') fail(409, 'Our team is still checking this role. Contact us to stop it.');
   if (row.state === 'closed') fail(409, 'This role is already closed.');
   if (!APPLYDESK_STOPPABLE.includes(row.state)) fail(409, 'This role is already applied, so it cannot be stopped here.');
   const at = now();
   const [moved] = await batch(db, [
-    stmt(db, `UPDATE applydesk_queue SET state = 'closed', taken_by = NULL, taken_at = NULL, note = 'The customer said not for me', state_at = ?1, updated_at = ?1
-      WHERE match_id = ?2 AND state = ?3 AND ${NOT_DELETING} RETURNING match_id`, at, row.match_id, row.state),
-    trackActivity(db, 'customer', user, 'Customer said not for me', row.match_id, at, { candidateId: user.id }),
+    stmt(db, `UPDATE applydesk_queue SET state = 'closed', taken_by = NULL, taken_at = NULL, note = ?4, state_at = ?1, updated_at = ?1
+      WHERE match_id = ?2 AND state = ?3 AND ${NOT_DELETING} RETURNING match_id`, at, row.match_id, row.state, APPLYDESK_STOPPED_NOTE),
+    trackActivity(db, 'customer', user, 'Customer said not for me', row.match_id, at, { candidateId: user.id, afterWrite: true }),
+    // The role itself is stopped too, exactly as with "Stop this application" (decideMatch), so both buttons read the same everywhere.
+    stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?1, withdrawn_at = ?1 WHERE id = ?2 AND decision IN ('approved', 'pending')
+      AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?2)
+      AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?2 AND state = 'closed' AND state_at = ?1)`, at, row.match_id),
+    applydeskTaskDone(db, row.match_id, at),
   ]);
   if (!moved.results?.length) fail(409, 'This role changed while you were closing it. Reload and try again.');
-  try { await applydeskCodeDelete(env, row.match_id); } catch { /* an open code request expires on its own */ }
   return json({ closed: true, matchId: row.match_id });
 }
 
 // ---- Codes never go into messages ----
-// A log-in code belongs in the dashboard box only (kept 10 minutes, never in D1). A support message that looks like one is refused, not saved; an inbound email from a customer (server/support-inbox.mjs) is kept as rejected with no body.
+// The team never needs a code from the customer. A support message that looks like one is refused, not saved; an inbound email from a customer (server/support-inbox.mjs) is kept as rejected with no body.
 const APPLYDESK_CODE_WORDS = /\b(?:code|otp|passcode|pin|2fa|verification|one[- ]time)\b/i;
 const APPLYDESK_CODE_TOKEN = /(?<![\w-])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,10}(?![\w-])|(?<!\d)\d{3}[ -]\d{3}(?!\d)/g;
 const applydeskYear = (value) => /^(?:19|20)\d\d$/.test(value);
@@ -1604,4 +1544,4 @@ function applydeskLooksLikeCode(text) {
   const tokens = [...value.matchAll(APPLYDESK_CODE_TOKEN)].map((found) => found[0]).filter((token) => !applydeskYear(token));
   return (tokens.length > 0 && APPLYDESK_CODE_WORDS.test(value)) || /^\s*(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,10}\s*$/.test(value) && !applydeskYear(value.trim());
 }
-const APPLYDESK_NO_CODES_IN_MESSAGES = 'Please do not send log-in codes in messages. Use the code box on your dashboard instead: it keeps the code for 10 minutes and only our team member working on your application can see it. Your message was not saved.';
+const APPLYDESK_NO_CODES_IN_MESSAGES = 'Please do not send log-in codes in messages. We never need one from you. Your message was not saved.';

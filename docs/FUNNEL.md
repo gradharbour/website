@@ -6,7 +6,7 @@ This adds to the existing site and engine. Nothing here sends employer applicati
 
 | Piece | Files | Data | Check |
 | --- | --- | --- | --- |
-| Fit check (6 questions, result from the person's own dates) | `dist/fit-check.*`, `server/funnel.mjs` | `funnel_leads`, plus a `public_enquiries` row for Website messages | `check-funnel.mjs` |
+| Fit check (5 questions, result from the person's own dates; 4 for EU, EEA, Swiss, UK and Irish citizens and for people who live outside Ireland, who are asked no dates). Someone outside Ireland is saved with country `IE`, because the column holds only `IE` or `UK`: `funnelCountryName` reads the country with the visa answer | `dist/fit-check.*`, `server/funnel.mjs` | `funnel_leads`, plus a `public_enquiries` row for Website messages | `check-funnel.mjs` |
 | Resume a part-finished fit check | `dist/fit-check.js` (answers in `localStorage` on the device only, cleared on completion) | none on the server | `check-funnel-growth.mjs` |
 | Intro-call booking. By default Mon to Fri 10:00 to 18:00 Europe/Dublin, next 14 weekdays, 2 hours notice, 24 a day; the owner changes the hours in Operations > Settings (`docs/CRM.md`) | `dist/book-call.*`, `server/funnel.mjs`, `server/crm-booking.mjs` | `intro_calls` (unique index stops double booking) | `check-funnel.mjs`, `check-crm.mjs` |
 | Next three free times, WhatsApp button, next steps after booking | `dist/book-call.*` (the number comes from `/api/site-info`) | none | `check-funnel-growth.mjs` |
@@ -35,7 +35,7 @@ Without the bridge, every lead and booking uses the existing `booking_mail` queu
 
 Redeploy `docs/booking-mail.gs` in the company mailbox's Apps Script project so it knows the `intro-call` and `follow-up` kinds. Until then those rows wait in the queue. An older copy of the script sends CV check requests the plain acknowledgement, and the script must use `SITE = 'https://gradharbour.com'`.
 
-`server/funnel-emails.mjs` holds 18 templates and a renderer that escapes HTML, rejects unsafe links and throws on a missing variable. No template sends on its own. While an owner has switched **Funnel email drafts** on (Operations > Messages > Emails to approve; off by default), `server/customer-mail.mjs` makes drafts on the 5-minute tick for `fit-nurture-*` and `post-call-*` (marketing: only with `marketing_opt_in=1`, Ireland only, one tip series per email address, with a signed `/api/unsubscribe` link, `List-Unsubscribe` and `List-Unsubscribe-Post` headers (one-click, RFC 8058) and the registered postal address; opening the link shows one Unsubscribe button, and pressing it stops tips and offers to that email address) and `intro-call-no-show`. A team member reads each draft and presses Send or Discard. `fit-result`, the call confirmation and reminders, `onboarding-cv-reminder` (the site sends its own set-up reminder) and `referral-ask` are not made. The events:
+`server/funnel-emails.mjs` holds 18 templates and a renderer that escapes HTML, rejects unsafe links and throws on a missing variable. No template sends on its own. While an owner has switched **Funnel email drafts** on (Operations > Messages > Emails to approve; off by default), `server/customer-mail.mjs` makes drafts on the 5-minute tick for `fit-nurture-*` and `post-call-*` (marketing: only with `marketing_opt_in=1`, Ireland only, one tip series per email address, with a signed `/api/unsubscribe` link, `List-Unsubscribe` and `List-Unsubscribe-Post` headers (one-click, RFC 8058) and the registered postal address; opening the link shows one Unsubscribe button, and pressing it stops tips and offers to that email address and takes the opt-in off their Contacts record) and `intro-call-no-show`. No draft is made for a form held as spam, or for a person marked Do not contact in Contacts; if they are marked later, the waiting draft can only be discarded. A team member reads each draft and presses Send or Discard. A draft can wait, so its text names no "today" and counts no days. `fit-result`, the call confirmation and reminders, `onboarding-cv-reminder` (the site sends its own set-up reminder) and `referral-ask` are not made. The events:
 
 | Event | Templates |
 | --- | --- |
@@ -55,12 +55,9 @@ Redeploy `docs/booking-mail.gs` in the company mailbox's Apps Script project so 
 | CV and LinkedIn deliverables | `service_deliverables`; customers read `/api/deliverables`, founders write `PUT /api/staff/candidates/:id/deliverables` (audited) | `check-customer-services.mjs` |
 | Permission dates | `candidate_search_preferences.permission_type` and `permission_end`, self-declared; days left in both dashboards with official links. Matching already skips jobs without sponsorship for people who need it (`serviceReason`) | `check-customer-services.mjs` |
 | 1-on-1 sessions | `/api/sessions` on the intro-call slot engine (`intro_calls.kind='session'`) | `check-customer-services.mjs` |
-| Progress | `/api/progress` (timeline per job) and `/api/staff/progress` (who is behind, today's actions) | `check-customer-services.mjs` |
-| Weekly summary | `/api/report/weekly` and `/api/staff/candidates/:id/weekly` | `check-customer-services.mjs` |
-
-### Weekly summary email (off by default)
-
-The existing Monday weekly update is unchanged unless `GRADHARBOUR_WEEKLY_SUMMARY_ENABLED` is set to `true` in the Worker settings. When it is on, the queued `service_mail` row also carries the summary, and the email adds interviews, the keyword-match average, next steps and a link to the full summary.
+| Progress | `/api/progress` (timeline per job, up to 500 roles, the ones with an application first) and `/api/staff/progress` (who is behind, today's actions; up to 200 accounts, paying and waiting customers first, and `totalAccounts`) | `check-customer-services.mjs`, `check-command-centre.mjs` |
+| Today | `/api/staff/overview` (totals, up to 200 applications with due follow-ups, interviews and offers kept, and `pipelineTotal`); `?customer=<id>` gives one customer's applications, up to 500 | `check-command-centre.mjs` |
+| Weekly and monthly reports | `/api/me/reports`, `/api/report/weekly`, `/api/report/monthly`, and the same under `/api/staff/candidates/:id/` (`docs/CRM.md`, "Customers: weekly and monthly reports") | `check-customer-reports.mjs` |
 
 ## Founder views
 

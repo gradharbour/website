@@ -12,8 +12,32 @@ function fail(status, message) {
   throw new ApiError(status, message);
 }
 
+// The text of an answer made here, kept with it, so the last gate (outsideAnswer) reads it without taking the answer apart.
+const ANSWER_TEXT = new WeakMap();
 function json(body, status = 200) {
-  return Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+  const text = JSON.stringify(body);
+  const response = new Response(text, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+  ANSWER_TEXT.set(response, text);
+  return response;
+}
+
+// How we find jobs and apply is ours alone (Deepak, 23 Dec 2026: "its our secret automation"). A teammate's note, a reply or an
+// old message can name one of our tools. This is the last gate before it leaves: what a customer reads or gets by email or
+// WhatsApp says "our team" instead. It works on plain text and on JSON (where a new line is the two characters \n).
+const TOOL_NAMES = /(^|\\[nrt]|[^A-Za-z0-9])apply(?:\\n|[\s_-])?(?:desk|jet)(?![A-Za-z0-9])/gi;
+function outsideWords(text) {
+  return String(text ?? '').replace(TOOL_NAMES, (all, before, offset, whole) => {
+    const inside = /^[ \t(,;-]$/.test(before) && !(offset && '.!?:'.includes(whole[offset - 1]));
+    return before + (inside ? 'our team' : 'Our team');
+  });
+}
+// The same for a whole answer of the server. Files (a CV, a picture) go out as they are.
+async function outsideAnswer(response) {
+  if (!response.body || !/^(?:application\/json|text\/)/i.test(response.headers.get('Content-Type') || '')) return response;
+  const kept = ANSWER_TEXT.get(response);
+  const text = kept ?? await response.text();
+  const words = outsideWords(text);
+  return kept === words ? response : new Response(words, response);
 }
 
 // Smooth fade between pages. It must sit inline in each page's <head>: Chrome decides on the fade as soon as it reaches
@@ -169,6 +193,35 @@ async function batch(db, queries) {
   if (results.some((result) => result.success === false)) throw new Error('Database transaction failed');
   return results;
 }
+
+// Reads asked for at the same time go to D1 as one batch: a batch counts as one query against the Free plan's 50 per request, and is
+// one trip to the database. list gives every row, one the first row or null. Used like the plain helpers, inside one Promise.all:
+//   const { one, list } = readTogether(db);  const [person, jobs] = await Promise.all([one('SELECT ...', id), list('SELECT ...', id)]);
+function readTogether(db) {
+  let waiting = [];
+  const send = async () => {
+    const reads = waiting;
+    waiting = [];
+    try {
+      const results = await batch(db, reads.map((read) => read.query));
+      reads.forEach((read, index) => read.resolve(read.pick(results[index].results || [])));
+    } catch (error) {
+      reads.forEach((read) => read.reject(error));
+    }
+  };
+  const reader = (pick) => (sql, ...params) => new Promise((resolve, reject) => {
+    const query = stmt(db, sql, ...params);
+    if (!waiting.length) queueMicrotask(send);
+    waiting.push({ query, pick, resolve, reject });
+  });
+  return { one: reader((rows) => rows[0] || null), list: reader((rows) => rows) };
+}
+
+// Text search. D1 refuses a LIKE pattern over 50 bytes, so a search looks for the text with instr(searchSql(column), searchText(typed)).
+// SQLite's lower() knows only A to Z, so the vowels with a fada are folded on both sides: "orla" and "\u00d3rla" find the same person.
+const SEARCH_FOLDS = [['\u00e1', 'a'], ['\u00e9', 'e'], ['\u00ed', 'i'], ['\u00f3', 'o'], ['\u00fa', 'u']];
+const searchText = (typed) => (typed ? SEARCH_FOLDS.reduce((text, [from, to]) => text.replaceAll(from, to), typed.toLowerCase()) : null);
+const searchSql = (column) => SEARCH_FOLDS.reduce((sql, [from, to]) => `replace(replace(${sql}, '${from}', '${to}'), '${from.toUpperCase()}', '${to}')`, `lower(${column})`);
 
 const now = () => new Date().toISOString();
 

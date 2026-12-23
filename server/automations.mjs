@@ -27,6 +27,17 @@ const AUTOMATION_EVENTS = Object.freeze({
   'deletion.due': { step: 'sign-ups', fields: [], label: 'Deletion request waiting 21 days' },
   'step.stuck': { step: '*', fields: [], label: 'Step turned red' },
 });
+// Steps whose light can never be red: the Workflow map counts nothing waiting and no errors for them (WORKFLOW_SQL, workflow.mjs), so
+// step.stuck would never fire there (QA 23 Dec 2026, F7).
+const AUTOMATION_NEVER_RED = ['replies', 'interviews'];
+// The values a filter can meet, for the fields with a fixed list: a mistyped value used to be saved and the rule then never ran (QA 23 Dec
+// 2026, F8). Sources, kinds and WhatsApp reasons have no fixed list and take any text. A function, because the lists live in modules
+// that come later in the bundle.
+const automationFilterValues = () => ({
+  'service.granted': { service: [...SERVICE_ACCESS].map(([value, label]) => ({ value, label })) },
+  'scrape.finished': { result: [{ value: 'ok', label: 'Finished' }, { value: 'failed', label: 'Failed' }] },
+  'applydesk.needs_person': { reason: QUEUE_REASONS.map((value) => ({ value, label: APPLYDESK_REASON_TEXT[value] || value })) },
+});
 // Stored actions (the CHECK of automation_rules.action). A customer email draft is stored as an 'email' rule whose config has
 // audience 'customer'; the API and the page call it 'customer-email'.
 const AUTOMATION_ACTIONS = ['task', 'email', 'webhook'];
@@ -81,12 +92,16 @@ function automationWebhookUrl(env, value) {
   return url.href;
 }
 
+// Trimmed text of min to max characters, or null. Control characters are refused like in field() (common.mjs; tab and new line may stay):
+// a NUL character made the save itself fail with a 503 (QA 23 Dec 2026, G8).
 function automationText(value, min, max) {
-  return typeof value === 'string' && value.trim().length >= min && value.trim().length <= max ? value.trim() : null;
+  if (typeof value !== 'string' || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value.trim())) return null;
+  return value.trim().length >= min && value.trim().length <= max ? value.trim() : null;
 }
 
-// Checks a rule from the staff page and returns its clean fields. Any problem answers 422 with one plain sentence.
-async function automationRuleInput(env, input) {
+// Checks a rule from the staff page and returns its clean fields. Any problem answers 422 with one plain sentence. kept is the filter
+// value of a rule that is being saved switched off: it may stay as it was, so an old rule can always be turned off.
+async function automationRuleInput(env, input, kept = null) {
   const name = automationText(input.name, 1, 80);
   if (!name) fail(422, 'Name: 1 to 80 characters.');
   const event = AUTOMATION_EVENTS[input.event] ? input.event : null;
@@ -100,6 +115,10 @@ async function automationRuleInput(env, input) {
   const filterField = hasFilter ? input.filterField : null;
   const filterValue = hasFilter ? automationText(input.filterValue, 1, 80) : null;
   if (hasFilter && (!spec.fields.includes(filterField) || !filterValue)) fail(422, 'Filter: choose a field this event has.');
+  const values = hasFilter ? automationFilterValues()[event]?.[filterField] : null;
+  if (values && filterValue !== kept && !values.some((item) => item.value === filterValue)) {
+    fail(422, `Filter: ${filterField} must be one of ${values.map((item) => item.value).join(', ')}.`);
+  }
   const action = AUTOMATION_ACTIONS.includes(input.action) || input.action === 'customer-email' ? input.action : null;
   if (!action) fail(422, 'Choose an action: task, email, webhook or customer email draft.');
   const config = input.config && typeof input.config === 'object' && !Array.isArray(input.config) ? input.config : {};
@@ -174,9 +193,14 @@ function automationCursorStart(db, event, id, version, at) {
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, event, at, id, version);
 }
 
+function automationCanBeStuck(rule) {
+  if (rule.event === 'step.stuck' && AUTOMATION_NEVER_RED.includes(rule.step)) fail(422, `${automationStepLabel(rule.step)} never turns Stuck: choose another event.`);
+}
+
 async function automationCreate(request, env, user) {
   const input = await readJson(request, 8192);
   const rule = await automationRuleInput(env, input);
+  automationCanBeStuck(rule);
   const enabled = input.enabled === true ? 1 : 0;
   const id = automationId();
   const at = now();
@@ -194,9 +218,11 @@ async function automationCreate(request, env, user) {
 async function automationChange(request, env, user, id) {
   const input = await readJson(request, 8192);
   if (!Number.isInteger(input.version) || input.version < 1) fail(422, 'Send the version you started from.');
-  const before = await stmt(env.DB, 'SELECT event, enabled, test FROM automation_rules WHERE id = ?', id).first();
+  const before = await stmt(env.DB, 'SELECT step, event, filter_value, enabled, test FROM automation_rules WHERE id = ?', id).first();
   if (!before) fail(404, 'This automation was not found.');
-  const rule = await automationRuleInput(env, input);
+  const rule = await automationRuleInput(env, input, input.enabled === false ? before.filter_value : null);
+  // A rule saved with step.stuck before that check may still be changed or turned off.
+  if (rule.event !== before.event || rule.step !== before.step) automationCanBeStuck(rule);
   const enabled = typeof input.enabled === 'boolean' ? Number(input.enabled) : before.enabled;
   const test = typeof input.test === 'boolean' ? Number(input.test) : before.test;
   const at = now();
@@ -240,12 +266,19 @@ const AUTOMATION_PER_TICK = 25;
 const AUTOMATION_LEASE_MS = 120000;
 const AUTOMATION_KEEP_DAYS = 90;
 const AUTOMATION_ACTOR = Object.freeze({ id: 'automation', email: 'automation' });
-// Workers Free allows 50 subrequests (D1 calls and fetches) per invocation. A tick counts its own and starts no more work
-// than fits in 45: the scan stops reading event types at 20, and each run is budgeted at its worst case (a task: team read,
-// settings read, write batch, result write). What does not fit waits for the next tick.
+// Workers Free allows 50 subrequests (D1 calls and fetches) per invocation; a batch counts once. A tick counts its own and starts
+// no more work than fits in 45: the scan reads every event type in one batch, and each run is budgeted at its worst case (a task:
+// team read, settings read, write batch, result write). What does not fit waits for the next tick.
 const AUTOMATION_TICK_CALLS = 45;
-const AUTOMATION_SCAN_CALLS = 20;
 const AUTOMATION_RUN_CALLS = 4;
+// The steps of a tick that need room in the budget, with the words the self-check uses. A step the tick had no room for is noted with
+// the minute its wait began, in one JSON object in automation_state 'tick_waiting' (that table takes 400 characters a value); running
+// takes it out again. A step that waits OPS_STEP_WAIT_HOURS opens an alert (ops-alerts.mjs; found 22 Dec 2026: the job emails were
+// never read once three automations were on, and nobody was told).
+const AUTOMATION_WAITING = 'tick_waiting';
+const AUTOMATION_STEPS = { mail: 'Job emails and follow-ups', purge: 'Portal password clean-up', watchdog: 'Apply Desk watchdog', mailboxes: 'Job mailbox check',
+  needs: 'Needs a person digest', cloud: 'Cloud session clean-up', 'customer-mail': 'Customer emails', pause: 'Apply Desk pause emails',
+  drafts: 'Email drafts', support: 'Support AI drafts' };
 
 // Wraps env.DB for one tick so every D1 call (a batch counts once) adds to meter.used; fetches are added by the runner.
 function automationMeter(env) {
@@ -289,10 +322,17 @@ const AUTOMATION_SOURCES = {
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
   'match.approved': [['matches'], `SELECT id, decided_at AS ts, candidate_id AS candidate FROM matches
     WHERE decision = 'approved' AND decided_at >= ?1 ORDER BY decided_at, id LIMIT 100`],
-  // The engine dates an application by when it was sent, often hours before the row is written, so the cursor follows
-  // updated_at (written with the row). A later status change reads it again; the one-run-per-rule-and-event index drops it.
-  'application.sent': [['applications', 'matches'], `SELECT a.id, a.updated_at AS ts, m.candidate_id AS candidate FROM applications a
-    JOIN matches m ON m.id = a.match_id WHERE a.updated_at >= ?1 ORDER BY a.updated_at, a.id LIMIT 100`],
+  // The time is that of the activity written in one batch with a new application: the engine dates the application itself by when it
+  // was sent, often hours earlier, and updated_at also moves on every later change, so an old application marked rejected used to
+  // tell the customer "we applied for you" (QA 23 Dec 2026, F1). Imported past applications and ones a customer recorded have
+  // another activity: we did not send those. A tracking number starts with the day of its activity (trackingId, common.mjs), so its
+  // index reads only the activity since the cursor's day; from the applications it would read a customer's whole log for each one
+  // changed since the cursor. CROSS JOIN keeps that order.
+  'application.sent': [['applications', 'matches', 'staff_activity'], `SELECT a.id, MIN(s.occurred_at) AS ts, m.candidate_id AS candidate
+    FROM staff_activity s CROSS JOIN applications a ON a.id = s.subject_id CROSS JOIN matches m ON m.id = a.match_id
+    WHERE s.tracking_id >= 'T' || substr(replace(?1, '-', ''), 3, 6) AND s.occurred_at >= ?1
+      AND s.action IN ('Application recorded', 'Application submitted by the engine')
+    GROUP BY a.id ORDER BY ts, a.id LIMIT 100`],
   'reply.received': [['application_updates'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM application_updates
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
   // Not the notices Apply Desk puts on a customer's dashboard (applydeskAskCustomer): those come from the team.
@@ -335,22 +375,22 @@ const automationStateSet = (db, key, value, at, onlyLater = false) => stmt(db, `
   VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
   ${onlyLater ? 'WHERE excluded.value > automation_state.value' : ''}`, key, value, at);
 
-async function automationSourceRows(env, type, cursor) {
+// One event type's rows since its cursor. read is readTogether's list, so the types asked about together are one database call.
+async function automationSourceRows(read, type, cursor) {
   const [, query] = AUTOMATION_SOURCES[type];
-  if (type !== 'scrape.finished') return all(stmt(env.DB, query, cursor));
-  const row = await stmt(env.DB, query).first();
+  if (type !== 'scrape.finished') return read(query, cursor);
+  const [row] = await read(query);
   let last = null;
   try { last = row ? JSON.parse(row.value) : null; } catch { last = null; }
   if (!last?.at || last.at < cursor) return [];
   return [{ id: last.at, ts: last.at, candidate: null, result: last.discoveryFailure ? 'failed' : 'ok' }];
 }
 
-// step.stuck: a step whose light turns red since the last scan. The light of every step is kept, so a step that stays red
-// fires once.
-async function automationStuck(env, at, writes) {
+// step.stuck: a step whose light turns red since the last scan. The light of every step is kept (state: the scan's own read of
+// automation_state), so a step that stays red fires once.
+async function automationStuck(env, at, writes, state) {
   const { steps } = await workflowStepData(env);
-  const kept = new Map((await all(stmt(env.DB, "SELECT key, value FROM automation_state WHERE key LIKE 'light:%'")))
-    .map((row) => [row.key.slice(6), row.value]));
+  const kept = new Map([...state].filter(([key]) => key.startsWith('light:')).map(([key, value]) => [key.slice(6), value]));
   const events = [];
   for (const step of steps) {
     if (kept.get(step.id) === step.light) continue;
@@ -378,33 +418,47 @@ function automationQueue(db, rule, event, at, extra = {}) {
 }
 
 // Queues one run per new event and matching enabled rule, then moves each cursor to the newest event seen. Two scans at
-// once queue nothing twice (one run per rule and event) and never move a cursor back. Within the tick's budget (meter) it
-// reads event types from where the last scan stopped (scan_next), so a type left out now is read in a later tick.
-async function automationScan(env, at, meter = { used: 0 }) {
-  const rules = (await all(stmt(env.DB, 'SELECT * FROM automation_rules WHERE enabled = 1'))).map(automationRuleOut);
-  if (!rules.length) return 0;
-  const tables = new Set((await all(stmt(env.DB, "SELECT name FROM sqlite_master WHERE type = 'table'"))).map((row) => row.name));
+// once queue nothing twice (one run per rule and event) and never move a cursor back. Every event type is read in one database
+// call. A scan that finds a lot (100 events) stops there and starts from the next type in the next tick (scan_next).
+async function automationScan(env, at) {
+  const { list } = readTogether(env.DB);
+  const [ruleRows, tableRows, stateRows] = await Promise.all([
+    list('SELECT * FROM automation_rules WHERE enabled = 1'),
+    list("SELECT name FROM sqlite_master WHERE type = 'table'"),
+    list("SELECT key, value FROM automation_state WHERE key LIKE 'cursor:%' OR key LIKE 'light:%' OR key = 'scan_next'"),
+  ]);
+  if (!ruleRows.length) return 0;
+  const rules = ruleRows.map(automationRuleOut);
+  const tables = new Set(tableRows.map((row) => row.name));
+  const state = new Map(stateRows.map((row) => [row.key, row.value]));
   const writes = [];
   const events = [];
   const listened = new Set(rules.map((rule) => rule.event));
   const types = Object.keys(AUTOMATION_EVENTS).filter((type) => listened.has(type));
-  const state = new Map((await all(stmt(env.DB, "SELECT key, value FROM automation_state WHERE key LIKE 'cursor:%' OR key = 'scan_next'")))
-    .map((row) => [row.key, row.value]));
-  // Start where the last scan stopped, so every type is read within a few ticks however many there are.
+  const ready = (type) => type !== 'step.stuck' && AUTOMATION_SOURCES[type][0].every((name) => tables.has(name));
+  const found = new Map(await Promise.all(types.filter((type) => ready(type) && state.get('cursor:' + type))
+    .map(async (type) => [type, await automationSourceRows(list, type, state.get('cursor:' + type))])));
+  // Start where the last scan stopped, so every type gets its turn however busy the others are.
   const first = Math.max(0, types.indexOf(state.get('scan_next')));
   let read = 0;
   for (const type of [...types.slice(first), ...types.slice(0, first)]) {
-    if (read && (meter.used >= AUTOMATION_SCAN_CALLS || events.length >= 100)) break;
+    if (read && events.length >= 100) break;
     read += 1;
-    if (type === 'step.stuck') { events.push(...await automationStuck(env, at, writes)); continue; }
-    if (!AUTOMATION_SOURCES[type][0].every((name) => tables.has(name))) continue;
+    if (type === 'step.stuck') { events.push(...await automationStuck(env, at, writes, state)); continue; }
+    if (!ready(type)) continue;
     const key = 'cursor:' + type;
     const cursor = state.get(key);
     if (!cursor) { writes.push(automationStateSet(env.DB, key, at, at, true)); continue; }
-    const rows = await automationSourceRows(env, type, cursor);
+    const rows = found.get(type);
     events.push(...rows.map((row) => automationEvent(env, type, AUTOMATION_EVENTS[type].step, row, at)));
     const newest = rows.reduce((latest, row) => (row.ts > latest ? row.ts : latest), cursor);
     if (newest > cursor) writes.push(automationStateSet(env.DB, key, newest, at, true));
+    // 100 or more rows with exactly one time (only a bulk write makes that) fill every read: step over that moment, or nothing after it
+    // is ever read. Events of it past the first 100 are left out (QA 23 Dec 2026, F10).
+    else if (rows.length >= 100) {
+      console.error('Automation events left out:', type, 'has 100 or more events at', newest);
+      writes.push(automationStateSet(env.DB, key, automationLater(newest, 1), at, true));
+    }
   }
   writes.push(automationStateSet(env.DB, 'scan_next', types[(first + read) % types.length], at));
   const queued = events.flatMap((event) => rules.filter((rule) => automationMatches(rule, event)).map((rule) => automationQueue(env.DB, rule, event, at)));
@@ -596,35 +650,39 @@ async function automationTick(env) {
     failed.push(label);
     console.error(label + ' failed:', error?.name || 'Error');
   };
-  try { await automationScan(meter.env, at, meter); } catch (error) { stepFailed('Automation scan', error); }
+  // Each step with a place in the budget: run it when there is room, else note that it waits (AUTOMATION_WAITING).
+  const waiting = {};
+  const ran = {};
+  const step = async (name, room, label, work) => {
+    if (!room) {
+      waiting[name] = at.slice(0, 16);
+      console.error(label + ' skipped: no room left in this tick (' + meter.used + ' calls used)');
+      return;
+    }
+    ran[name] = null;
+    try { await work(); } catch (error) { stepFailed(label, error); }
+  };
+  try { await automationScan(meter.env, at); } catch (error) { stepFailed('Automation scan', error); }
   // Apply Desk reminders and run-problem tasks ride on this tick (no cron of their own). They run before the rule runs, so a busy
   // tick never starves them; how many roles they handle depends on the calls left (1 to 10, about 8 calls each at worst).
   const reminderRoles = Math.min(APPLYDESK_TICK_ITEMS, Math.max(1, Math.floor((AUTOMATION_TICK_CALLS - meter.used - 12) / 8)));
   try { await applydeskReminders(meter.env, at, { limit: reminderRoles }); } catch (error) { stepFailed('Apply Desk reminders', error); }
   // Email tracking and follow-ups: D1 and Gmail calls are counted on the meter and stop at the cap, so rule runs keep 20 calls.
   const mailCap = AUTOMATION_TICK_CALLS - 20;
-  if (mailCap - meter.used < APPLYDESK_MAIL_CALLS) console.error('Apply Desk mail tick skipped: no room left in this tick (' + meter.used + ' calls used)');
-  else {
-    try { await applydeskMailTick(meter.env, at, { meter, cap: mailCap }); }
-    catch (error) { stepFailed('Apply Desk mail tick', error); }
-  }
+  await step('mail', mailCap - meter.used >= APPLYDESK_MAIL_CALLS, 'Apply Desk mail tick', () => applydeskMailTick(meter.env, at, { meter, cap: mailCap }));
   // Portal passwords of customers whose service ended over 30 days ago (applydesk-vault.mjs): a few per tick, after the mail tick, from
   // calls the rule runs do not need (1 read and 1 delete batch a row).
   const purgeRoom = mailCap - meter.used;
-  if (purgeRoom < 2) console.error('Portal vault purge skipped: no room left in this tick (' + meter.used + ' calls used)');
-  else {
-    try { await applydeskVaultPurge(meter.env, at, { limit: Math.min(3, purgeRoom - 1) }); } catch (error) { stepFailed('Portal vault purge', error); }
-    // Rows still sealed with the old vault key are sealed again with the current one, from what is left (1 read and 1 write a row).
-    const resealRoom = mailCap - meter.used;
-    if (resealRoom >= 2) {
-      try { await applydeskVaultReseal(meter.env, { limit: Math.min(3, resealRoom - 1) }); } catch (error) { stepFailed('Portal vault re-seal', error); }
-    }
+  await step('purge', purgeRoom >= 2, 'Portal vault purge', () => applydeskVaultPurge(meter.env, at, { limit: Math.min(3, purgeRoom - 1) }));
+  // Rows still sealed with the old vault key are sealed again with the current one, from what is left (1 read and 1 write a row).
+  const resealRoom = mailCap - meter.used;
+  if (resealRoom >= 2) {
+    try { await applydeskVaultReseal(meter.env, { limit: Math.min(3, resealRoom - 1) }); } catch (error) { stepFailed('Portal vault re-seal', error); }
   }
   // Apply Desk health and digests, from the calls left (each step is one query when it has nothing to do).
-  for (const [name, need, step] of [['watchdog', 3, () => applydeskWatchdog(meter.env, at)], ['mailbox health', 3, () => applydeskMailboxHealth(meter.env, at, { limit: 1 })],
-    ['needs digest', 3, () => applydeskNeedsDigest(meter.env, at)], ['weekly digest', 3, () => applydeskWeeklyDigests(meter.env, at, { limit: 1 })], ['cloud sessions', 3, () => applydeskCloudSweep(meter.env, at, { limit: 2 })]]) {
-    if (mailCap - meter.used < need) { console.error('Apply Desk ' + name + ' skipped: no room left in this tick (' + meter.used + ' calls used)'); continue; }
-    try { await step(); } catch (error) { stepFailed('Apply Desk ' + name, error); }
+  for (const [name, label, work] of [['watchdog', 'watchdog', () => applydeskWatchdog(meter.env, at)], ['mailboxes', 'mailbox health', () => applydeskMailboxHealth(meter.env, at, { limit: 1 })],
+    ['needs', 'needs digest', () => applydeskNeedsDigest(meter.env, at)], ['cloud', 'cloud sessions', () => applydeskCloudSweep(meter.env, at, { limit: 2 })]]) {
+    await step(name, mailCap - meter.used >= 3, 'Apply Desk ' + label, work);
   }
   await automationRunDue(meter.env, at, meter);
   // Customer emails (customer-links.mjs), then new drafts for a team member to approve (customer-mail.mjs), from the calls the
@@ -632,22 +690,24 @@ async function automationTick(env) {
   // is not on the meter), the drafts step up to 12 (one batch per kind of draft), and 3 calls stay free for the clean-up below.
   // A busy tick leaves them to the next one, and the 07:00 run (accessScheduled) sends every queued customer email once a day.
   const left = () => AUTOMATION_TICK_CALLS - 3 - meter.used;
-  if (left() < 7) console.error('Customer email step skipped: no room left in this tick (' + meter.used + ' calls used)');
-  else { try { await customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 3) / 5)) }); } catch (error) { stepFailed('Customer email step', error); } }
+  await step('customer-mail', left() >= 7, 'Customer email step', () => customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 3) / 5)) }));
   // The Apply Desk "paused" email after a pause of 10 minutes (applydesk-autopilot.mjs): one query when there is none.
-  if (left() >= 6) { try { await applydeskPauseMails(meter.env, at, { limit: 1 }); } catch (error) { stepFailed('Apply Desk pause emails', error); } }
-  if (left() < 12) console.error('Email drafts step skipped: no room left in this tick (' + meter.used + ' calls used)');
-  else { try { await mailDraftsTick(meter.env, at); } catch (error) { stepFailed('Email drafts step', error); } }
+  await step('pause', left() >= 6, 'Apply Desk pause emails', () => applydeskPauseMails(meter.env, at, { limit: 1 }));
+  await step('drafts', left() >= 12, 'Email drafts step', () => mailDraftsTick(meter.env, at));
   // AI draft answers to support@ mail (support-drafts.mjs): one mail a tick, up to 10 calls with its model fetch. Without the
   // model key it makes no call; with the key but the owner's switch off, one.
-  if (left() >= 10) { try { await supportDraftsTick(meter.env, at, { meter }); } catch (error) { stepFailed('Support AI drafts step', error); } }
-  // One call: the clean-up day, the heartbeat and, when a step failed, its record.
+  await step('support', left() >= 10, 'Support AI drafts step', () => supportDraftsTick(meter.env, at, { meter }));
+  // One call: the clean-up day, the heartbeat, the steps still waiting for room and, when a step failed, its record.
   const [day] = await batch(env.DB, [
     stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <> excluded.value`,
     at.slice(0, 10), at),
     stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, AUTOMATION_HEARTBEAT, at),
+    // A step already waiting keeps the time its wait began; a step that ran (null) is taken out.
+    stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, json_patch(?2, ?3), ?4)
+      ON CONFLICT(key) DO UPDATE SET value = json_patch(json_patch(?2, automation_state.value), ?3), updated_at = excluded.updated_at`,
+    AUTOMATION_WAITING, JSON.stringify(waiting), JSON.stringify(ran), at),
     ...(failed.length ? [stmt(env.DB, "INSERT INTO ops_runs (id, job, status, started_at, finished_at, detail) VALUES (?, 'automation-steps', 'failed', ?, ?, ?)",
       crypto.randomUUID(), at, now(), JSON.stringify({ steps: failed }).slice(0, 2000))] : []),
   ]);
@@ -720,6 +780,8 @@ async function automationsRoute(request, env, user, url) {
       return json({ rules, events: AUTOMATION_EVENTS, steps: WORKFLOW_STEPS.map(([id]) => id),
         team: (await crmTeam(env)).map((person) => person.email), templates: await automationTemplates(env),
         customerEvents: AUTOMATION_CUSTOMER_EVENTS, allSteps: AUTOMATION_ALL_STEPS,
+        // filterValues: what a filter field with a fixed list may be ({ event: { field: [{ value, label }] } }). neverRed: no step.stuck there.
+        filterValues: automationFilterValues(), neverRed: AUTOMATION_NEVER_RED,
         starters: AUTOMATION_STARTERS.map(({ key, name, step, event, action }) => ({ key, name, step, event, action,
           added: rules.some((rule) => rule.name === name) })) });
     }

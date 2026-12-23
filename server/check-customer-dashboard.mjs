@@ -75,7 +75,7 @@ const base = { name: 'Niamh Test', roles: 'Data Analyst', locations: 'Cork', wor
 const revision = (id) => sql.prepare('SELECT revision FROM application_permissions WHERE candidate_id = ?').get(id)?.revision ?? 0;
 const service = (id) => sql.prepare('SELECT mode, cv_id, profile_json FROM application_permissions WHERE candidate_id = ?').get(id);
 const save = (id, extra = {}, status = 200) => call(SERVICE, { method: 'PUT', headers: person(id),
-  data: { ...base, ...extra, revision: revision(id), cvId: 'cv-' + id, mode: 'active', consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true } }, status);
+  data: { ...base, ...extra, revision: revision(id), mode: 'active' } }, status);
 const setMode = (id, mode, extra = {}, status = 200) => call(SERVICE, { method: 'PUT', headers: person(id), data: { mode, revision: revision(id), ...extra } }, status);
 const checklist = (id) => call('/api/me/details-checklist', { headers: person(id) });
 const status = (list, key) => list.items.find((entry) => entry.key === key)?.status;
@@ -135,34 +135,47 @@ assert.match(customerServicesJs, /form\.elements\.permissionEnd\.max = permissio
 assert.match(serviceJs, /form\.elements\.visaExpiry\.max=permission\.max/);
 console.log('Passed permission end date: 5 years from today at most, 2099 refused with a clear message, the limit shown as the date box max.');
 
-// ---------- 4. Resume after Pause; Withdraw asks first ----------
+// ---------- 4. One press starts again after a pause or a stop; Stop applications asks first ----------
 const r = customer('c-resume');
 await save(r);
-const confirmed = service(r).profile_json;
+const saved = service(r).profile_json;
 await setMode(r, 'paused');
 assert.equal(service(r).mode, 'paused');
 await setMode(r, 'active', { resume: true });
 assert.equal(service(r).mode, 'active');
-assert.equal(service(r).profile_json, confirmed, 'resume keeps the confirmed profile');
-// A new CV since the pause: the customer confirms the form again.
+assert.equal(service(r).profile_json, saved, 'resume keeps the saved details');
+// A new CV since the pause: one press is still enough (Deepak, 23 Dec 2026), and the service uses the new CV.
 await setMode(r, 'paused');
 sql.prepare("UPDATE candidate_cvs SET id = 'cv-c-resume-2' WHERE candidate_id = ?").run(r);
-await setMode(r, 'active', { resume: true }, 409);
-sql.prepare("UPDATE candidate_cvs SET id = 'cv-c-resume' WHERE candidate_id = ?").run(r);
-// After a withdrawal there is no one-click resume.
+await setMode(r, 'active', { resume: true });
+assert.deepEqual([service(r).mode, service(r).cv_id], ['active', 'cv-c-resume-2']);
+// After a stop as well: the details are still saved, so the customer presses "Start again" once.
 await setMode(r, 'withdrawn');
-const afterWithdraw = await setMode(r, 'active', { resume: true }, 409);
-assert.match(afterWithdraw.error ?? afterWithdraw.message, /Confirm your profile and permission/);
-assert.equal(service(r).mode, 'withdrawn');
+await setMode(r, 'active', { resume: true });
+assert.deepEqual([service(r).mode, service(r).profile_json], ['active', saved]);
+// Without saved details there is nothing to start: the customer is told what to do.
+const nothingSaved = await setMode(customer('c-nothing'), 'active', { resume: true }, 409);
+assert.match(nothingSaved.error ?? nothingSaved.message, /Save your details first/);
+// Saved details with gaps: the answer names each one by its label in the form, so nobody has to look for it.
+const gaps = customer('c-gaps');
+await save(gaps);
+await setMode(gaps, 'paused');
+sql.prepare("UPDATE application_permissions SET profile_json = json_remove(profile_json, '$.workRight', '$.sponsorship') WHERE candidate_id = ?").run(gaps);
+const gapAnswer = await setMode(gaps, 'active', { resume: true }, 409);
+assert.equal(gapAnswer.error ?? gapAnswer.message, 'Some details are missing: Work authorisation details, Sponsorship. Fill them in and press "Save my details" first.');
+assert.equal(service(gaps).mode, 'paused');
+sql.prepare("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.workRight', 'EU citizen', '$.sponsorship', 'no', '$.dailyLimit', 99) WHERE candidate_id = ?").run(gaps);
+const wrongAnswer = await setMode(gaps, 'active', { resume: true }, 409);
+assert.equal(wrongAnswer.error ?? wrongAnswer.message, 'Choose a daily limit from 1 to 20. Then press "Save my details" first.');
 const html = await readFile(new URL('../dist/dashboard.html', import.meta.url), 'utf8');
 assert.match(html, /id="application-mode-active"[^>]*hidden>Resume applications</);
 assert.match(html, /id="application-withdraw-confirm"[^>]*hidden/);
 assert.match(html, /id="application-withdraw-yes"/);
 assert.match(serviceJs, /\{mode,revision,resume:true\}/);
-// Withdraw opens the inline confirm; only "Yes, withdraw" sends it.
+// "Stop applications" opens the inline confirm; only "Yes, stop" sends it.
 assert.match(serviceJs, /byId\('application-mode-withdrawn'\)\.addEventListener\('click',\(\)=>askWithdraw\(/);
 assert.match(serviceJs, /byId\('application-withdraw-yes'\)\.addEventListener\('click',event=>setMode\('withdrawn'/);
-console.log('Passed Resume and Withdraw: resume from a pause with the same CV, refused after a new CV or a withdrawal, a second step before Withdraw.');
+console.log('Passed resume and stop: one press starts again after a pause, a stop or a new CV, refused without saved details, a second step before Stop.');
 
 // ---------- 3. The next step reloads after a CV upload ----------
 const portalJs = await readFile(new URL('../dist/portal.js', import.meta.url), 'utf8');
@@ -188,7 +201,7 @@ assert.equal(actionable({ id: 'b', decision: 'pending' }, none), false, 'the tea
 assert.equal(actionable({ id: 'c', decision: 'approved', applicationRecorded: true }, none), false);
 assert.equal(actionable({ id: 'd', decision: 'approved', closedAt: at }, none), false);
 assert.equal(actionable({ id: 'e', decision: 'approved', withdrawnAt: at }, none), false);
-assert.equal(actionable({ id: 'f', decision: 'pending' }, new Set(['f'])), true, 'Apply Desk can still be stopped: Not for me');
+assert.equal(actionable({ id: 'f', decision: 'pending' }, new Set(['f'])), true, 'Apply Desk can still be stopped: Stop this application');
 assert.match(portalJs, /shortlistCount\(ordered\.filter\(\(match\) => shortlistActionable\(match, stoppableIds\)\)\.length\)/);
 console.log('Passed shortlist badge: counts only roles with a button for the person.');
 
@@ -214,6 +227,8 @@ const reportMonday = addDays(reportDay, -((new Date(reportDay + 'T00:00:00Z').ge
 const T = reportMonday + 'T12:00:00.000Z';
 const later = (minutes) => new Date(Date.parse(T) + minutes * 60000).toISOString();
 const k = customer('c-week');
+// On a Monday the report is about last week, and somebody who joined after it gets none.
+sql.prepare('UPDATE candidates SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 30 * 86400000).toISOString(), k);
 await save(k);
 const match = (id) => sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
   VALUES (?, ?, 'Synthetic Co', ?, 'Dublin', 'https://example.com/job', '', 'approved', ?, ?)`).run(id, k, 'Role ' + id, T, T);
@@ -249,30 +264,101 @@ const reportStart = Date.parse(new Date(Date.parse(reportMonday + 'T00:00:00Z'))
 const dashboardCount = (stage, from, to) => mine.applications.filter((item) => { const when = firstReach(item, stage); return when !== null && when >= from && when < to; }).length;
 assert.equal(mine.applications.find((item) => item.id === 'wk-1').timeline.filter((step) => step.stage === 'reply').length, 0, '"Application received" is not a reply');
 
-// The weekly email (Operations' "Send weekly update now", the same code as the Monday run) and the report page.
+// The weekly email (Operations' "send now", the same code as the Monday run) and the report page.
 await call('/api/staff/candidates/' + k + '/weekly-email', { method: 'POST', headers: owner });
 const snapshot = JSON.parse(sql.prepare("SELECT payload_json FROM service_mail WHERE candidate_id = ? AND kind = 'weekly'").get(k).payload_json);
 assert.equal(snapshot.week.start, reportMonday);
 assert.equal(snapshot.week.end, addDays(reportMonday, 7));
 assert.deepEqual(snapshot.counts, { submitted: 3, replies: 2, interviews: 0, offers: 0 });
-assert.equal(snapshot.summary.weekStart, reportMonday);
-assert.deepEqual([snapshot.summary.submitted, snapshot.summary.replies], [3, 2]);
-assert.equal(snapshot.total + snapshot.emailTotal, snapshot.counts.submitted);
+assert.deepEqual([snapshot.roles.length, snapshot.unconfirmed], [3, 0], 'every counted application is in the list, the one by email too; its employer answered, so it waits for nothing');
 // The dashboard counts the same applications in that week (Dublin midnight to Dublin midnight).
 const weekFrom = Date.parse(mine.week.start) - (reportMonday === thisMonday ? 0 : 7 * 86400000);
 assert.ok(Math.abs(weekFrom - reportStart) <= 2 * 3600000, 'the report week starts on the same Monday');
 for (const [stage, key] of [['submitted', 'submitted'], ['reply', 'replies'], ['interview', 'interviews'], ['offer', 'offers']]) {
   assert.equal(dashboardCount(stage, weekFrom, weekFrom + 7 * 86400000 + 3600000), snapshot.counts[key], key + ': dashboard and email agree');
 }
-const page = await (await request('/api/report/weekly?week=' + reportMonday, { headers: person(k) })).text();
-assert.match(page, /Applications submitted<\/th><td>3</);
-assert.match(page, /Employer replies<\/th><td>2</);
+const reportWords = async (path, headers) => (await (await request(path, { headers })).text()).replace(/<head>[\s\S]*?<\/head>/, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+assert.match(await reportWords('/api/report/weekly?week=' + reportMonday, person(k)), /Applications sent 3 .*Employer replies 2 /);
 assert.equal((await request('/api/report/weekly?week=2026-02-30', { headers: person(k) })).status, 422);
 assert.equal((await request('/api/report/weekly?week=soon', { headers: person(k) })).status, 422);
-assert.match(await (await request('/api/staff/candidates/' + k + '/weekly?week=' + reportMonday, { headers: owner })).text(), /Employer replies<\/th><td>2</);
+assert.match(await reportWords('/api/staff/candidates/' + k + '/weekly?week=' + reportMonday, owner), /Employer replies 2 /);
 // The email says the reply count and links to the same week's report.
 const [, email] = updates.jobMailCopy({ kind: 'weekly', payload_json: JSON.stringify(snapshot) }, origin);
-assert.match(email, /Employer replies this week: 2\./);
+assert.match(email, /\nEmployer replies: 2\n/);
 assert.ok(email.includes(origin + '/api/report/weekly?week=' + reportMonday));
-assert.match(email, /View your dashboard: https:\/\/gradharbour\.example\/dashboard#overview/);
+assert.ok(email.includes('All your reports: https://gradharbour.example/dashboard#reports'));
 console.log('Passed one week and one reply rule: the dashboard, the report page and the weekly email count the same applications and replies.');
+
+// ---------- 10. What the pages say (QA 23 Dec 2026) ----------
+// The scripts run as they are, without a browser: the functions are taken from the page's own source.
+const pick = (source, name) => source.match(new RegExp('^(?:async )?function ' + name + '\\([\\s\\S]*?^}', 'm'))[0];
+const constant = (source, name) => source.match(new RegExp('^const ' + name + ' = [\\s\\S]*?;\\r?$', 'm'))[0];
+{
+  // I-extra: a role the customer stopped says so on the home page, as the shortlist does; I9: a new answer from the team is an update.
+  const home = runInNewContext([constant(homeJs, 'STAGE'), constant(homeJs, 'SERVICE'), constant(homeJs, 'STAGE_TIP'), constant(homeJs, 'stageOf'), "const seenKey = () => 'seen';",
+    pick(homeJs, 'changesSince'), '({ changesSince, STAGE, STAGE_TIP, stageOf })'].join('\n'), { localStorage: { getItem: () => String(Date.parse(T)), setItem() {} } });
+  const role = (extra) => ({ role: 'Analyst', company: 'Acme', stage: 'declined', timeline: [{ stage: 'shortlisted', date: later(5) }, { stage: 'declined', date: later(10) }], ...extra });
+  const texts = (...args) => Array.from(home.changesSince(...args).items, (item) => item.text);
+  assert.deepEqual(texts([role({ stoppedByCustomer: true }), role({})], [], [], []), ['Analyst at Acme: stopped by you', 'Analyst at Acme: skipped']);
+  assert.equal(home.STAGE[home.stageOf(role({ stoppedByCustomer: true }))][0], 'Stopped by you');
+  assert.match(home.STAGE_TIP.stopped, /^You stopped /);
+  assert.equal(home.stageOf({ stage: 'interview', stoppedByCustomer: true }), 'interview');
+  assert.doesNotMatch(homeJs, /chip\(item\.stage\)/, 'every status chip goes through stageOf');
+
+  const message = (repliedAt, extra = {}) => ({ id: 's', message: 'Can you check my CV?', createdAt: later(1), reply: repliedAt && 'Yes.', repliedAt, ...extra });
+  const [answered] = home.changesSince([], [], [], [message(later(30))]).items;
+  assert.deepEqual([answered.text, answered.href], ['The team answered your message “Can you check my CV?”', '#support']);
+  assert.deepEqual(texts([], [], [], [message(null), message(later(1)), message(later(-30), { createdAt: later(-60) })]), [], 'not without an answer, not an answer given at once, not one already seen');
+  assert.ok(texts([], [], [], [message(later(30), { message: 'x'.repeat(500) })])[0].length < 110, 'a long message is cut');
+  assert.match(homeJs, /api\('\/api\/support'\)/);
+  assert.match(homeJs, /changesSince\(apps, pending, progress\.deliverables, messages\)/);
+  // The route gives what the page reads.
+  sql.prepare("INSERT INTO support_messages (id, candidate_id, message, created_at, reply, replied_at) VALUES ('sup-1', ?, 'Question', ?, 'Answer', ?)").run(k, later(1), later(2));
+  const [fromRoute] = (await call('/api/support', { headers: person(k) })).messages;
+  assert.deepEqual([fromRoute.message, fromRoute.createdAt, fromRoute.repliedAt], ['Question', later(1), later(2)]);
+}
+{
+  // G5: the length and hours of a 1-on-1 come from the owner's booking settings. I13: Refresh reloads My services too.
+  const parts = new Map();
+  const part = () => ({ hidden: false, textContent: '', dataset: {}, style: { setProperty() {} }, listeners: {}, elements: new Proxy({}, { get: (target, key) => (target[key] ??= {}) }),
+    append() {}, replaceChildren() {}, setAttribute() {}, toggleAttribute() {}, querySelector: () => null, addEventListener(type, action) { this.listeners[type] = action; } });
+  const byId = (id) => { if (!parts.has(id)) parts.set(id, part()); return parts.get(id); };
+  byId('session-facts').textContent = '30 min · Mon to Fri, 10:00 to 18:00 Irish time';
+  const asked = [];
+  let slots = { days: [], durationMin: 45, hours: 'Saturday, 09:00 to 11:00 Irish time' };
+  const api = async (path) => { asked.push(path); return path === '/api/sessions/slots' ? slots : JSON.parse(JSON.stringify({ ...mine, services: [] })); };
+  const timers = [];
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 5); });
+  runInNewContext(customerServicesJs.replace(/^import .*$/m, ''), { api, byId, node: () => part(), tell() {}, window: { addEventListener() {} }, document: { dispatchEvent() {} }, CustomEvent, Intl,
+    setTimeout: (action) => timers.push(action) });
+  for (const action of timers.splice(0)) action();
+  await settle();
+  assert.deepEqual(asked.splice(0), ['/api/progress', '/api/sessions/slots']);
+  assert.equal(byId('session-facts').textContent, '45 min · Saturday, 09:00 to 11:00 Irish time');
+  slots = { days: [] };
+  byId('refresh-dashboard').listeners.click?.();
+  await settle();
+  assert.deepEqual(asked.splice(0), ['/api/progress', '/api/sessions/slots'], 'Refresh loads the services again while they are open');
+  assert.equal(byId('session-facts').textContent, '45 min · Saturday, 09:00 to 11:00 Irish time', 'an answer without the hours keeps the line');
+  byId('services').hidden = true;
+  byId('refresh-dashboard').listeners.click?.();
+  await settle();
+  assert.deepEqual(asked, [], 'a closed view loads when it opens');
+  assert.match(html, /<span class="vs-sub" id="session-facts">/);
+  assert.doesNotMatch(homeJs, /30-minute/);
+}
+{
+  // I12: other roles in About you than in the saved application details: the page says which form applications use.
+  const note = async (permission, roles) => runInNewContext(pick(portalJs, 'savedRolesNote') + ';savedRolesNote', { api: async () => ({ permission }) })(roles);
+  const inUse = { mode: 'active', profile: { roles: 'Data Analyst, Business Analyst' } };
+  const text = ' Applications still use the roles saved in Applications on your behalf. Update them there too.';
+  assert.equal(await note(inUse, 'Nurse'), text);
+  assert.equal(await note({ ...inUse, mode: 'paused' }, 'Nurse'), text);
+  assert.equal(await note(inUse, ' data analyst,business analyst '), '', 'the same roles');
+  assert.equal(await note({ ...inUse, mode: 'withdrawn' }, 'Nurse'), '', 'no applications are made');
+  assert.equal(await note(null, 'Nurse'), '');
+  assert.equal(await runInNewContext(pick(portalJs, 'savedRolesNote') + ';savedRolesNote', { api: async () => { throw new Error('offline'); } })('Nurse'), '', 'the profile is saved all the same');
+  assert.match(portalJs, /await savedRolesNote\(data\.targetRoles\)/);
+  assert.match(html, /Applications on your behalf/);
+}
+console.log('Passed the page texts: stopped roles, new answers from the team, session length and hours, Refresh for My services, and the roles applications use.');

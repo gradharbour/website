@@ -28,7 +28,7 @@ Operations → Job search → Screening → CV writing ⇄ CV checking (at most 
 Applying (only after approval) → Tracking → Quality report.
 
 ## Who may do what
-- Only Applying submits, and only for a role the customer or a founder approved, following PLAYBOOK G.
+- Only Applying submits, and only for a role our team approved, following PLAYBOOK G. The customer approves no role and no CV.
 - Only CV writing changes CV text. CV checking returns a fix list; it does not rewrite.
 - Quality reads everything and changes nothing. Its report goes to the founders and into the run summary.
 - Every department reports in the same shape: first line `DONE`, `WAITING:` or `FAILED:` with one sentence, then

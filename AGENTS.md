@@ -48,4 +48,5 @@ other's approval. Changes made by either of them, or by an AI working for either
 ## Before a pull request
 
 1. Run `node server/build.mjs` and every `server/check-*.mjs`. All must pass.
-2. Public copy never says applications are automated. No made-up reviews, numbers, logos or ratings. No personal visa advice. Ireland only. Prices stay off the site.
+2. Public copy never says applications are automated. No made-up reviews, numbers, logos or ratings. No personal visa advice. GradHarbour is for job seekers in every country, not only in Ireland. Our team decides which roles to apply for and the customer can stop an application: never write that customers approve or choose each role. Prices stay off the site.
+3. How we find jobs and apply is ours alone (Deepak, 23 Dec 2026). Nothing a visitor or a customer can read names our tools or says that AI or a robot applies: no page, no dashboard, no email, report, file name or answer of the server. Nothing claims that we use no software either: that would be untrue. The scripts and styles of `/staff` are served to the team only. `server/check-team-only.mjs` checks all of it.

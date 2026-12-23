@@ -1,4 +1,4 @@
-// The one-time collect-login page (server/applydesk-connections.mjs, /collect-login). The token is read from the #fragment and the address
+// The one-time collect-login page. The token is read from the #fragment and the address
 // bar is cleared at once, so the token is not left in the history or sent as a referrer. Nothing typed here is stored in the browser.
 const byId = (id) => document.getElementById(id);
 const token = location.hash.slice(1);

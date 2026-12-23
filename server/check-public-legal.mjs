@@ -12,8 +12,10 @@ const page = Object.fromEntries(await Promise.all([...legalPages, 'faq.html', 's
   .map(async (name) => [name, await read('dist/' + name)])));
 
 // G18. Every legal page says when it was last updated, in the same place: a muted line right under the heading.
+const updated = { 'refunds.html': ['2026-12-17', '17 December 2026'] };
 for (const name of legalPages) {
-  assert.match(page[name], /<\/h1>\n\s*<p class="v3-updated">Last updated: <time datetime="2026-12-17">17 December 2026<\/time><\/p>/, name + ' last updated');
+  const [day, words] = updated[name] || ['2026-12-23', '23 December 2026'];
+  assert.match(page[name], new RegExp('</h1>\\n\\s*<p class="v3-updated">Last updated: <time datetime="' + day + '">' + words + '</time></p>'), name + ' last updated');
 }
 assert.match(await read('dist/site-v3.css'), /\.v3-updated \{[^}]*color: var\(--muted\)/, 'the date line has its own muted style');
 
@@ -139,7 +141,7 @@ const noPersonalData = {
   'boards-api.greenhouse.io': 'reads public job listings', 'job-boards.greenhouse.io': 'links to public job listings',
   'job-boards': "an employer's application page (\"the employer's application provider\" on the pages)",
   'cloudflare-dns.com': 'looks up a company domain (Cloudflare, named)', 'wa.me': 'a link the visitor opens', 'www.linkedin.com': 'a link',
-  'www.irishimmigration.ie': 'a link in an email', 'agent.internal': 'an internal address', 'applydesk-codes.gradharbour.invalid': 'an internal address',
+  'www.irishimmigration.ie': 'a link in an email', 'agent.internal': 'an internal address',
   'fake.host': 'an internal address',
 };
 const serverFiles = (await readdir(new URL('server/', root))).filter((name) => name.endsWith('.mjs') && !/^(check|eval)-/.test(name));

@@ -33,7 +33,7 @@ The local checks (`server/check-*.mjs`) run the built Worker with an in-memory d
 | One vacancy from shortlist to tailored CV, approval, sending, employer reply and interview | `check-application-service.mjs` and `check-agent-link.mjs`, with a mock provider, Gmail and Greenhouse. | Nothing more while real submissions stay off. |
 | Customer and staff views show the same status | `check-agent-link.mjs`, `check-customer-tracking.mjs`, `check-customer-services.mjs` and `check-application-service.mjs`. | One look at every status, side by side, in a browser. |
 | Retries do not make duplicates | `check-application-service.mjs`, `check-agent-link.mjs`, `check-crm.mjs` and `check-funnel.mjs`. | The duplicate protection of the real provider and of Gmail. |
-| Pausing and withdrawing stop pending sends | `check-application-service.mjs`, `check-agent-link.mjs` and `check-customer-tracking.mjs`. | Work that is already being processed, or mail that is already queued, when the customer pauses. |
+| Pausing and stopping stop pending sends | `check-application-service.mjs`, `check-agent-link.mjs` and `check-customer-tracking.mjs`. | Work that is already being processed, or mail that is already queued, when the customer pauses. |
 | Real employer submissions stay off | `check-application-service.mjs`: `wrangler.jsonc` keeps `GRADHARBOUR_SUBMISSIONS_ENABLED` at "false", and nothing is sent unless it is exactly "true". | Check the live setting in the Cloudflare dashboard. |
 
 ## Founder dashboard and email
@@ -42,7 +42,7 @@ The local checks (`server/check-*.mjs`) run the built Worker with an in-memory d
 |---|---|---|
 | Owner, admin and booking staff see and change only what they may | `check-staff-roles.mjs`, `check-crm.mjs`, `check-funnel.mjs` and `check-command-centre.mjs`. | A real Google sign-in for each role. |
 | Removing a teammate's access | `check-staff-roles.mjs` and `check-crm.mjs`: no staff pages or data after removal. | The removed person's real session. |
-| Alerts and weekly reports arrive once | `check-crm.mjs`, `check-customer-tracking.mjs` (the Monday run twice) and `check-application-service.mjs`. | The no-resend guard in `docs/crm-bridge.gs`, which runs only in Google. |
+| Alerts, weekly and monthly reports arrive once | `check-crm.mjs`, `check-customer-tracking.mjs` (the Monday run twice), `check-customer-reports.mjs` and `check-application-service.mjs`. | The no-resend guard in `docs/crm-bridge.gs`, which runs only in Google. |
 | Failed sends are visible | `check-customer-tracking.mjs`: the failed state and the Gmail error show to staff. `check-crm.mjs`: the error is stored. | The failed-jobs count in Settings. Failures of the booking-mail script. |
 | The company Gmail trigger uses the right account | The repository has no Gmail webhook and no "connection ID". Gmail work runs as Apps Script timers, every 5 minutes, in the gradharbour@gmail.com account (`docs/crm-bridge.gs`, `docs/booking-mail.gs`). | Akshay: which tool sent the webhook events with the other connection ID? It is outside this repository. |
 

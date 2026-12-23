@@ -37,6 +37,7 @@
     submit.disabled = true;
     requestId ||= Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
     try {
+      // The country is not asked: the column holds only IE or UK, and IE says nothing about where the person lives.
       const response = await fetch('/api/cv-check-lead', { signal: AbortSignal.timeout(30000), method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
         requestId, name, email, country: form.querySelector('input[name=country]:checked')?.value || 'IE', consent: true,
         marketingOptIn: form.elements.marketingOptIn.checked, score, fixes, website: form.elements.website.value,

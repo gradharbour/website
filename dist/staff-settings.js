@@ -1,9 +1,11 @@
 // Operations > Settings (owners only, docs/CRM.md): the company Gmail bridge's health, then one panel per setting:
 // new-form alerts, AI spend caps and the founder digest, call booking hours, support hours, reply templates, the company's social
-// pages, task emails and the Google Sheet,
+// pages, task emails and the Google Sheet, the Apply Desk queue (its own route), old CV files,
 // and the data export (one Excel workbook, or one sheet as CSV). Each panel shows the setting in one line and folds its
 // form away, so the page stays short. Each form saves one setting with PUT /api/staff/crm/settings, and the server
-// checks every value again. Built with DOM calls only (no HTML strings), like the other Operations screens.
+// checks every value again. A save carries the version this page read: when someone else saved first the server refuses it,
+// the form keeps what was typed and offers Reload. Built with DOM calls only (no HTML strings), like the other Operations
+// screens. check-staff-settings.mjs runs this file against the real server.
 import { api, byId, refocus } from '/portal-shared.js';
 import { whenStaffReady, el, chip, say, answerList, when, dayLabel, dublinDay, dateFilter, templates } from '/staff-crm-kit.js';
 import { buildXlsx, buildCsv, download, XLSX_TYPE } from '/staff-export.js';
@@ -11,11 +13,13 @@ import { buildXlsx, buildCsv, download, XLSX_TYPE } from '/staff-export.js';
 const ROLE = { owner: 'Owner', admin: 'Admin', bookings: 'Bookings' };
 const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 const PAGES = [['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['youtube', 'YouTube'], ['x', 'X']];
-const SHEETS = ['Contact messages', 'Session requests', 'Fit checks', 'CV checks', 'Intro calls', '1-on-1 sessions', 'Tasks'];
+// Every sheet of the export, in the order of the workbook (server/crm-export.mjs; check-crm.mjs compares the two lists).
+const SHEETS = ['Contact messages', 'Session requests', 'Fit checks', 'CV checks', 'Intro calls', '1-on-1 sessions', 'Tasks', 'Applications',
+  'Service deliverables', 'People', 'Companies', 'Deals'];
 const FILL_INS = ['first_name', 'name', 'email', 'booking_link', 'fit_check_link', 'site', ...PAGES.map(([key]) => key)].map((key) => '{' + key + '}');
 
 const s = { root: byId('settings-root'), bridge: byId('bridge-status'), feedback: byId('settings-feedback'), refresh: byId('refresh-settings'),
-  data: null, me: null, loading: false };
+  data: null, desk: null, me: null, loading: false };
 
 // ---------- Small builders ----------
 const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
@@ -43,27 +47,84 @@ function panel(id, title, intro, summary, fold, form) {
   return { section, line };
 }
 
-// Saves one setting. The page keeps the value the server returns, which is the cleaned one it stored.
-async function save(key, value, form, feedback) {
+// Sends one save and says how it went. Null when it failed. reload brings in the other person's version after a clash.
+async function saving(form, feedback, send, reload) {
   const submit = form?.querySelector('button[type="submit"]');
   if (submit) submit.disabled = true;
   form?.setAttribute('aria-busy', 'true');
   say(feedback, 'Saving…');
   let failed = false;
   try {
-    const result = await api('/api/staff/crm/settings', { method: 'PUT', data: { key, value } });
-    s.data.settings[key] = result.value;
+    const result = await send();
     say(feedback, 'Saved at ' + new Date().toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' }) + '.');
-    return result.value;
+    return result;
   } catch (error) {
     failed = true;
-    say(feedback, error.message, true);
+    // api() gives only the message, so the clash is known by its first words (crmSaveSettings and applydeskSettingsSave).
+    if (/^Someone else changed /.test(error.message)) offerReload(feedback, error.message + (form ? ' What you typed is kept.' : ''), reload);
+    else say(feedback, error.message, true);
     return null;
   } finally {
     if (submit) submit.disabled = false;
     form?.removeAttribute('aria-busy');
     if (submit) refocus(submit, feedback, failed);
   }
+}
+
+// Saves one setting with the version this page read. The page keeps the value the server returns, which is the cleaned one it stored.
+async function save(key, value, form, feedback) {
+  const result = await saving(form, feedback,
+    () => api('/api/staff/crm/settings', { method: 'PUT', data: { key, value, version: s.data.versions[key] } }),
+    () => reloadSetting(key, feedback));
+  if (!result) return null;
+  s.data.settings[key] = result.value;
+  s.data.versions[key] = result.version;
+  return result.value;
+}
+
+function offerReload(feedback, text, reload) {
+  say(feedback, text, true);
+  const button = el('button', { type: 'button', class: 'button secondary', text: 'Reload', onclick: async () => {
+    button.disabled = true;
+    try { await reload(); } catch (error) { offerReload(feedback, error.message, reload); }
+  } });
+  feedback.append(' ', button);
+}
+
+// Takes over this one setting only. The other forms on the page keep the version they were filled in from, so an older one
+// among them is still refused and cannot undo a teammate's change.
+async function reloadSetting(key, feedback) {
+  const fresh = await api('/api/staff/crm/settings');
+  s.data.settings[key] = fresh.settings[key];
+  s.data.versions[key] = fresh.versions[key];
+  s.data.team = fresh.team;
+  swap(feedback, PANELS[key]());
+}
+
+// Puts a rebuilt panel in place of the one this message is in. The form that was refused moves under it, to read and copy from:
+// nothing typed is lost, not even after a second clash.
+function swap(feedback, section) {
+  const old = feedback.closest('.crm-setting');
+  const typed = old.querySelector('form');
+  const kept = old.querySelectorAll('.crm-typed');
+  const news = section.querySelector('.portal-feedback');
+  const fold = section.querySelector('details');
+  if (fold) fold.open = true;
+  if (typed) {
+    // Read-only text can still be selected and copied; a disabled submit button also stops Enter from saving.
+    for (const control of typed.querySelectorAll('input, select, textarea, button')) {
+      if (control.matches('select, button, input[type="checkbox"]')) control.disabled = true;
+      else control.readOnly = true;
+    }
+    say(feedback, '');
+    typed.setAttribute('aria-label', 'What you typed before the reload');
+    section.append(el('details', { class: 's-fold crm-typed' }, el('summary', { text: 'What you typed before the reload' }), typed));
+  }
+  section.append(...kept);
+  say(news, 'This is the version saved now.' + (typed ? ' What you typed is under it, to copy from.' : ''));
+  old.replaceWith(section);
+  news.tabIndex = -1;
+  news.focus();
 }
 
 // ---------- The company Gmail bridge ----------
@@ -243,7 +304,7 @@ function supportPanel() {
   const form = el('form', { class: 'portal-form', 'aria-label': 'Support hours' },
     el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Days and times the team answers (Irish time)' }), rows.map((row) => row.line)),
     field('We reply', reply, 'Plain words that finish the sentence "We aim to reply by email …".'),
-    el('p', { class: 'crm-meta', text: 'The website pages still have their own text for the reply time. Change them too if you change this.' }),
+    el('p', { class: 'crm-meta', text: 'The website pages and customer emails still have their own text for the reply time. Change them too if you change this.' }),
     el('button', { class: 'button primary', type: 'submit', text: 'Save support hours' }), feedback);
   const { section, line } = panel('support', 'Support hours', 'When a person answers messages, and how fast. Knowledge library entries use them as {support_hours} and {reply_time}. Irish public holidays are closed.',
     supportSummary(value), 'Change support hours', form);
@@ -395,6 +456,91 @@ function switchesPanel() {
     feedback);
 }
 
+// ---------- The Apply Desk queue (applydesk-autopilot.mjs) ----------
+function deskSummary({ settings, team }) {
+  const owner = !settings.owner ? 'Nobody is chosen, so the first site owner gets the tasks'
+    : settings.owner + (team.includes(settings.owner) ? '' : ' (no access now)') + ' gets the tasks';
+  return owner + '. One cloud run works on ' + plural(settings.parallel, 'customer') + ' at a time.';
+}
+// Only the owner and the number can be changed here. The two switches are shown as they are and never sent, so the server
+// keeps them (applydeskSettingsSave).
+function deskPanel() {
+  const { settings, team } = s.desk;
+  const owner = el('select', {}, el('option', { value: '', text: 'Nobody' }),
+    [...team, ...(settings.owner && !team.includes(settings.owner) ? [settings.owner] : [])].map((email) =>
+      el('option', { value: email, text: email + (team.includes(email) ? '' : ' (no access now)'), selected: email === settings.owner })));
+  const parallel = picker([1, 2, 3, 4, 5, 6, 7, 8], settings.parallel, String);
+  const feedback = status();
+  const form = el('form', { class: 'portal-form', 'aria-label': 'Apply Desk' },
+    el('div', { class: 'fields-2' }, field('Owner of the queue', owner, 'Gets a task when a role in the queue needs a person.'),
+      field('Customers one cloud run works on at a time', parallel)),
+    el('button', { class: 'button primary', type: 'submit', text: 'Save Apply Desk settings' }), feedback);
+  const { section, line } = panel('applydesk', 'Apply Desk', 'Who looks after the Apply Desk queue, and how much one cloud run does at once.', deskSummary(s.desk), 'Change Apply Desk settings', form);
+  const switches = el('div');
+  const paint = () => {
+    line.textContent = deskSummary(s.desk);
+    switches.replaceChildren(answerList([['Cloud applying', s.desk.settings.cloudLive ? 'On' : 'Off'],
+      ['Account access wording', s.desk.settings.accountAccessLive ? 'On' : 'Off']]));
+  };
+  paint();
+  line.after(switches, el('p', { class: 'crm-meta', text: 'These two switches are shown here only. Nothing on this page changes them.' }));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const saved = await saving(form, feedback, () => api('/api/staff/applydesk/settings',
+      { method: 'PUT', data: { owner: owner.value || null, parallel: whole(parallel), version: s.desk.version } }), () => reloadDesk(feedback));
+    if (!saved) return;
+    s.desk = saved;
+    paint();
+  });
+  return section;
+}
+async function reloadDesk(feedback) {
+  s.desk = await api('/api/staff/applydesk/settings');
+  swap(feedback, deskPanel());
+}
+// The queue's settings come from their own route. When it does not answer, only this panel says so.
+function deskFailed(message) {
+  const feedback = status();
+  const again = el('button', { type: 'button', class: 'button secondary', text: 'Try again', onclick: async () => {
+    again.disabled = true;
+    try { await reloadDesk(feedback); } catch (error) { again.disabled = false; say(feedback, error.message, true); }
+  } });
+  say(feedback, message, true);
+  return panel('applydesk', 'Apply Desk', 'Who looks after the Apply Desk queue, and how much one cloud run does at once.', 'Not loaded.', '',
+    el('div', {}, el('div', { class: 'portal-actions' }, again), feedback)).section;
+}
+
+// ---------- Old CV files (cvs.mjs, flushCvCleanup) ----------
+// The site deletes an old file itself when a CV is replaced or removed. A file stays on the list when that did not work, or
+// when an upload did not finish. One press takes up to 25 files that no customer CV and no application uses.
+function cvFilesPanel() {
+  const feedback = status();
+  const button = el('button', { type: 'button', class: 'button secondary', text: 'Delete old CV files', onclick: async () => {
+    if (!window.confirm('Delete CV files that no record uses? Up to 25 files are deleted at a time. This cannot be undone.')) return;
+    button.disabled = true;
+    say(feedback, 'Deleting…');
+    let failed = false;
+    try {
+      const { removed, retrying } = await api('/api/staff/cv-cleanup', { method: 'POST', data: {} });
+      failed = retrying > 0;
+      say(feedback, [removed ? 'Deleted ' + plural(removed, 'old CV file') + '.' : '',
+        retrying ? plural(retrying, 'file') + ' could not be deleted. ' + (retrying === 1 ? 'It stays' : 'They stay') + ' on the list for the next try.' : '',
+        removed + retrying >= 25 ? 'There may be more: press the button again.' : '',
+        removed + retrying ? '' : 'There are no old CV files to delete.'].filter(Boolean).join(' '), failed);
+    } catch (error) {
+      failed = true;
+      say(feedback, error.message, true);
+    } finally {
+      button.disabled = false;
+      refocus(button, feedback, failed);
+    }
+  } });
+  return el('section', { class: 'portal-panel crm-setting', id: 'setting-cv-files', 'aria-labelledby': 'setting-cv-files-title' },
+    el('h2', { id: 'setting-cv-files-title', text: 'Old CV files' }),
+    el('p', { text: 'When a CV is replaced or removed, the site deletes the old file. A file is left over when that did not work or an upload did not finish. This deletes those files. CVs that a customer or an application still uses stay.' }),
+    el('div', { class: 'portal-actions' }, button), feedback);
+}
+
 // ---------- Export ----------
 function exportName(range, extension, sheet = '') {
   const today = dublinDay();
@@ -409,20 +555,41 @@ function exportPanel() {
   const excel = el('button', { type: 'button', class: 'button primary', text: 'Download Excel file' });
   const csv = el('button', { type: 'button', class: 'button secondary', text: 'Download CSV' });
   const busy = (on) => { excel.disabled = csv.disabled = on; };
-  const fetchExport = () => {
+  // One sheet per request, in parts, joined here: the whole export in one answer was too much work for the server at once
+  // (QA 23 Dec 2026, H11). The dates and the spam choice are read once, so every part answers the same question, and the log
+  // number the first answer gives keeps it one line in the activity log.
+  const fetchSheets = async (names) => {
     const query = dates.query(new URLSearchParams());
     if (spam.input.checked) query.set('spam', 'include');
-    return api('/api/staff/crm/export?' + query);
+    const sheets = [];
+    for (const name of names) {
+      if (names.length > 1) say(feedback, 'Preparing the file… sheet ' + (sheets.length + 1) + ' of ' + names.length);
+      query.set('sheet', name);
+      query.delete('after');
+      let sheet = null;
+      let next = null;
+      do {
+        const part = await api('/api/staff/crm/export?' + query);
+        if (sheet) sheet.rows.push(...part.sheets[0].rows); else sheet = part.sheets[0];
+        ({ next } = part);
+        query.set('log', part.log);
+        if (next) query.set('after', next);
+      } while (next);
+      sheets.push(sheet);
+    }
+    return sheets;
   };
   const range = () => (dates.describe() ? ' ' + dates.describe() : '');
   excel.addEventListener('click', async () => {
     busy(true);
     say(feedback, 'Preparing the file…');
+    // The file is named after the dates it was asked for, also when someone changes them while it loads.
+    const [name, span] = [exportName(dates.value(), 'xlsx'), range()];
     try {
-      const data = await fetchExport();
-      const rows = data.sheets.reduce((total, sheet) => total + sheet.rows.length, 0);
-      download(buildXlsx(data.sheets), exportName(dates.value(), 'xlsx'), XLSX_TYPE);
-      say(feedback, 'Downloaded ' + plural(rows, 'row') + ' in ' + plural(data.sheets.length, 'sheet') + range() + '.');
+      const sheets = await fetchSheets(SHEETS);
+      const rows = sheets.reduce((total, sheet) => total + sheet.rows.length, 0);
+      download(buildXlsx(sheets), name, XLSX_TYPE);
+      say(feedback, 'Downloaded ' + plural(rows, 'row') + ' in ' + plural(sheets.length, 'sheet') + span + '.');
     } catch (error) {
       say(feedback, error.message, true);
     } finally {
@@ -432,12 +599,11 @@ function exportPanel() {
   csv.addEventListener('click', async () => {
     busy(true);
     say(feedback, 'Preparing the file…');
+    const [name, span] = [exportName(dates.value(), 'csv', sheetPick.value), range()];
     try {
-      const data = await fetchExport();
-      const sheet = data.sheets.find((item) => item.name === sheetPick.value);
-      if (!sheet) throw new Error('That sheet is not in the export. Refresh the page and try again.');
-      download(buildCsv(sheet), exportName(dates.value(), 'csv', sheet.name), 'text/csv;charset=utf-8');
-      say(feedback, 'Downloaded ' + plural(sheet.rows.length, 'row') + ' of ' + sheet.name + range() + '.');
+      const [sheet] = await fetchSheets([sheetPick.value]);
+      download(buildCsv(sheet), name, 'text/csv;charset=utf-8');
+      say(feedback, 'Downloaded ' + plural(sheet.rows.length, 'row') + ' of ' + sheet.name + span + '.');
     } catch (error) {
       say(feedback, error.message, true);
     } finally {
@@ -446,22 +612,30 @@ function exportPanel() {
   });
   return el('section', { class: 'portal-panel crm-setting crm-export', id: 'setting-export', 'aria-labelledby': 'setting-export-title' },
     el('h2', { id: 'setting-export-title', text: 'Export data' }),
-    el('p', { text: 'One Excel file with a sheet for each form and one for tasks: fixed columns, dates in Irish time and a filter on every column. Google Sheets opens it too (File, Import, Upload). Every export is in the activity log.' }),
+    el('p', { text: 'One Excel file with a sheet for each form, and for tasks, applications, service deliverables, people, companies and deals: fixed columns, dates in Irish time and a filter on every column. Google Sheets opens it too (File, Import, Upload). Every export is in the activity log.' }),
     el('div', { class: 'crm-toolbar' }, dates.element), spam.label,
     el('div', { class: 'portal-actions' }, excel),
     el('div', { class: 'crm-toolbar' }, el('label', {}, 'Or one sheet as CSV', sheetPick), csv), feedback);
 }
 
 // ---------- Start ----------
+// The panel each saved setting is shown in, to build it again after a clash.
+const PANELS = { alerts: alertsPanel, spend: spendPanel, booking: bookingPanel, support: supportPanel, templates: templatesPanel, channels: pagesPanel,
+  tasks: switchesPanel, sheet: switchesPanel };
+
 async function load() {
   if (s.loading) return;
   s.loading = true;
   s.refresh.disabled = true;
   s.root.setAttribute('aria-busy', 'true');
   try {
-    s.data = await api('/api/staff/crm/settings');
+    let missing = '';
+    [s.data, s.desk] = await Promise.all([api('/api/staff/crm/settings'),
+      api('/api/staff/applydesk/settings').catch((error) => { missing = error.message; return null; })]);
     paintBridge();
-    const panels = [alertsPanel(), spendPanel(), bookingPanel(), supportPanel(), templatesPanel(), pagesPanel(), switchesPanel()];
+    const panels = [alertsPanel(), spendPanel(), bookingPanel(), supportPanel(), templatesPanel(), pagesPanel(), switchesPanel(),
+      s.desk ? deskPanel() : deskFailed(missing)];
+    if (s.me.can.has('service-control')) panels.push(cvFilesPanel());
     if (s.me.can.has('export')) panels.splice(0, 0, exportPanel());
     s.root.replaceChildren(...panels);
     say(s.feedback, '');

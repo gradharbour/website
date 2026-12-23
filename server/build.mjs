@@ -78,6 +78,20 @@ const visit = (entry, path) => {
   scriptOrder.push(entry);
 };
 for (const entry of files) if (isScript(entry)) visit(entry, []);
+// The team's own files: what /staff loads and no other page does. They show how we work, so the worker gives them to the team
+// alone (worker.mjs, teamFile; check-team-only.mjs). A script or stylesheet named staff-... is one too, also when no page names it.
+const namedIn = (entry) => (entry.type === mime.get('.html') ? [/\s(?:href|src|data-src|data-poster)="\/?([A-Za-z0-9._-]+)(?:\?[^"]*)?"/g]
+  : entry.type === mime.get('.css') ? [/url\("?\/([A-Za-z0-9._-]+)"?\)/g] : isScript(entry) ? [/(?:\bfrom\s*|\bimport\s*\(?\s*)['"]\.?\/([A-Za-z0-9._-]+)['"]/g] : [])
+  .flatMap((pattern) => [...entry.content.matchAll(pattern)].map((match) => byName.get(match[1]))).filter((other) => other && other.type !== mime.get('.html'));
+const usedBy = (pages) => {
+  const used = new Set();
+  const add = (entry) => { if (!used.has(entry)) { used.add(entry); namedIn(entry).forEach(add); } };
+  pages.forEach(add);
+  return used;
+};
+const openFiles = usedBy(files.filter((entry) => entry.type === mime.get('.html') && entry.name !== 'staff.html'));
+const teamFiles = new Set([...usedBy(files.filter((entry) => entry.name === 'staff.html')), ...files.filter((entry) => /^staff-/.test(entry.name))]
+  .filter((entry) => entry.name !== 'staff.html' && !openFiles.has(entry)).map((entry) => entry.name));
 const ordered = [...files].sort((a, b) => rank(a) - rank(b));
 ordered.splice(ordered.findIndex(isScript), scriptOrder.length, ...scriptOrder);
 for (const entry of ordered) {
@@ -100,15 +114,15 @@ const assets = [];
 for (const { name, type, bytes, binary, content, hash } of files) {
   if (externalFolder && type !== mime.get('.html') && (binary || bytes.length >= EXTERNAL_MIN_BYTES)) {
     await writeFile(join(externalFolder, name), binary ? bytes : content);
-    assets.push([`/${name}`, { type, external: true, hash }]);
+    assets.push([`/${name}`, { type, external: true, hash, ...(teamFiles.has(name) ? { team: true } : {}) }]);
     continue;
   }
-  assets.push([`/${name}`, { type, content: binary ? bytes.toString('base64') : content, binary, hash }]);
+  assets.push([`/${name}`, { type, content: binary ? bytes.toString('base64') : content, binary, hash, ...(teamFiles.has(name) ? { team: true } : {}) }]);
 }
 if (!assets.some(([path]) => path === '/index.html')) throw new Error('Missing site homepage');
 
 // Keep the source separated by purpose, with one self-contained deploy entry.
-const modules = ['common', 'facts', 'copy-rules', 'candidates', 'tracking', 'search-preferences', 'support-history', 'cvs', 'public', 'funnel', 'staff', 'mail', 'application-service', 'application-jobs', 'application-admin', 'job-mailbox', 'job-messages', 'job-updates', 'public-job-sources', 'pilot-operations', 'pilot-availability', 'pilot-identity', 'pilot-controlled', 'pilot-notices', 'account-auth', 'account-email', 'stage-access', 'security', 'customer-services', 'customer-links', 'service-access', 'customer-setup', 'funnel-emails', 'customer-mail', 'support-drafts', 'applydesk-autopilot', 'applydesk-vault', 'applydesk-connections', 'applydesk-browser', 'applydesk-forms', 'applydesk-cloud', 'applydesk-contacts', 'details-checklist', 'support-inbox', 'whatsapp', 'funnel-growth', 'form-details', 'crm', 'crm-booking', 'crm-export', 'crm-tasks', 'crm-records', 'operations-views', 'launch', 'agents', 'activity', 'customer-file', 'knowledge-seed', 'knowledge', 'automations', 'automation-api', 'workflow', 'retention', 'backup', 'ops-alerts', 'founder-ops', 'worker'];
+const modules = ['common', 'facts', 'copy-rules', 'candidates', 'tracking', 'search-preferences', 'support-history', 'cvs', 'public', 'funnel', 'staff', 'mail', 'application-service', 'application-jobs', 'application-admin', 'job-mailbox', 'job-messages', 'job-updates', 'public-job-sources', 'pilot-operations', 'pilot-availability', 'pilot-identity', 'pilot-controlled', 'pilot-notices', 'account-auth', 'account-email', 'stage-access', 'security', 'customer-services', 'customer-reports', 'customer-links', 'service-access', 'customer-setup', 'funnel-emails', 'customer-mail', 'support-drafts', 'applydesk-autopilot', 'applydesk-vault', 'applydesk-connections', 'applydesk-browser', 'applydesk-forms', 'applydesk-cloud', 'applydesk-contacts', 'details-checklist', 'support-inbox', 'whatsapp', 'funnel-growth', 'form-details', 'crm', 'crm-booking', 'crm-export', 'crm-tasks', 'crm-records', 'operations-views', 'launch', 'agents', 'activity', 'customer-file', 'customer-view', 'knowledge-seed', 'knowledge', 'automations', 'automation-api', 'workflow', 'retention', 'backup', 'ops-alerts', 'founder-ops', 'worker'];
 const source = await Promise.all(modules.map((name) => readFile(new URL(`./${name}.mjs`, import.meta.url), 'utf8')));
 // funnel-emails.mjs is also imported by its own check, so it keeps its exports; here it gets its own scope (its helper
 // names stay private) and gives the worker FUNNEL_EMAILS and renderFunnelEmail.

@@ -1,0 +1,318 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
+import worker from '../dist/server/index.js';
+
+// Operations > Settings as an owner uses it: the real dist/staff-settings.js on a small stand-in for the page, with its
+// requests answered by the real Worker on a local database (QA 23 Dec 2026: G2, H11, the Apply Desk and old CV files panels).
+// No browser and no network: layout is not proved here. check-crm.mjs runs this file at its end, so CI runs it too.
+
+// ---------- The Worker and its database ----------
+const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((file) => file.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  all() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  run() { return this.all(); }
+}
+const files = new Set();
+let bucketDown = false;
+const env = { DB: { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} }, BUCKET: { delete: async (key) => { if (bucketDown) throw new Error('down'); files.delete(key); } },
+GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com,second@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32) };
+const origin = 'https://gradharbour.example';
+const ask = (path, { method = 'GET', body, headers = {} } = {}, who = 'owner') => worker.fetch(new Request(origin + path, { method, body, headers: { ...headers, origin,
+  'oai-authenticated-user-id': who, 'oai-authenticated-user-email': who + '@example.com' } }), env);
+// The other owner saves something, from their own screen.
+const other = async (path, data) => {
+  const response = await ask(path, { method: 'PUT', body: JSON.stringify(data), headers: { 'content-type': 'application/json' } }, 'second');
+  assert.equal(response.status, 200, await response.clone().text());
+  return response.json();
+};
+const pause = () => new Promise((resolve) => setTimeout(resolve, 5)); // the version is the time of the save
+
+// ---------- A small stand-in for the page ----------
+class Text { constructor(text) { this.text = String(text); } get textContent() { return this.text; } }
+class HTMLElement extends EventTarget {
+  constructor(tag) { super(); this.tag = tag; this.children = []; this.attrs = new Map(); this.parent = null; }
+  setAttribute(name, value) { if (name === 'value') this.value = value; else this.attrs.set(name, String(value)); }
+  getAttribute(name) { return this.attrs.get(name) ?? null; }
+  hasAttribute(name) { return this.attrs.has(name); }
+  removeAttribute(name) { this.attrs.delete(name); }
+  toggleAttribute(name, on) { if (on) this.attrs.set(name, ''); else this.attrs.delete(name); }
+  detach() { if (this.parent) this.parent.children = this.parent.children.filter((kid) => kid !== this); this.parent = null; }
+  adopt(kids) { return kids.map((kid) => { if (!(kid instanceof HTMLElement)) return new Text(kid); kid.detach(); kid.parent = this; return kid; }); }
+  append(...kids) { this.children.push(...this.adopt(kids)); }
+  replaceChildren(...kids) { for (const kid of this.children) if (kid.parent) kid.parent = null; this.children = this.adopt(kids); }
+  after(...kids) { const { parent } = this; const added = parent.adopt(kids); parent.children.splice(parent.children.indexOf(this) + 1, 0, ...added); }
+  replaceWith(kid) { const { parent } = this; if (!parent) return; const at = parent.children.indexOf(this); this.parent = null; parent.children[at] = kid; kid.detach?.(); kid.parent = parent; }
+  get textContent() { return this.children.map((kid) => kid.textContent).join(''); }
+  set textContent(text) { this.replaceChildren(...(text ? [text] : [])); }
+  get isConnected() { return this === page || Boolean(this.parent?.isConnected); }
+  get className() { return this.getAttribute('class') || ''; }
+  set className(value) { this.attrs.set('class', value); }
+  get lastElementChild() { return this.children.at(-1) || null; }
+  get options() { return this.children; }
+  get value() { return this.typed ?? (this.tag === 'select' ? (this.children.find((kid) => kid.hasAttribute('selected')) || this.children[0])?.value : ''); }
+  set value(text) { this.typed = String(text); }
+  get checked() { return Boolean(this.ticked); }
+  set checked(on) { this.ticked = on; }
+  matches(selector) {
+    return selector.split(',').some((one) => {
+      assert.doesNotMatch(one.trim(), /[\s>+~:]/, 'this stand-in knows only simple selectors');
+      const [, tag, rest] = /^([a-z0-9]*)(.*)$/.exec(one.trim());
+      return (!tag || tag === this.tag) && [...rest.matchAll(/([.#])([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([, mark, name, attr, value]) =>
+        mark === '.' ? this.className.split(/\s+/).includes(name) : mark === '#' ? this.getAttribute('id') === name
+          : value === undefined ? this.hasAttribute(attr) : this.getAttribute(attr) === value);
+    });
+  }
+  querySelectorAll(selector) { return this.children.flatMap((kid) => kid instanceof HTMLElement ? [...(kid.matches(selector) ? [kid] : []), ...kid.querySelectorAll(selector)] : []); }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  closest(selector) { return this.matches(selector) ? this : this.parent?.closest(selector) || null; }
+  focus() { document.activeElement = this; }
+  click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
+}
+for (const name of ['hidden', 'disabled', 'open', 'readOnly']) {
+  Object.defineProperty(HTMLElement.prototype, name, { get() { return this.hasAttribute(name.toLowerCase()); }, set(on) { this.toggleAttribute(name.toLowerCase(), Boolean(on)); } });
+}
+Object.defineProperty(HTMLElement.prototype, 'tabIndex', { set(value) { this.attrs.set('tabindex', String(value)); } });
+const page = new HTMLElement('body');
+const make = (tag, attrs = {}) => { const element = new HTMLElement(tag); for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, value); page.append(element); return element; };
+const root = make('div', { id: 'settings-root' });
+const refresh = make('button', { id: 'refresh-settings' });
+make('div', { id: 'bridge-status' });
+make('p', { id: 'settings-feedback' });
+const downloads = [];
+const questions = [];
+let sayYes = true;
+globalThis.HTMLElement = HTMLElement;
+globalThis.document = { body: page, activeElement: page, createElement: (tag) => new HTMLElement(tag), getElementById: (id) => page.querySelector('#' + id) };
+globalThis.window = { confirm: (text) => { questions.push(text); return sayYes; } };
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+
+// ---------- The screen's own files, with its requests sent to the Worker ----------
+const sent = [];
+let refuse = null; // one path that answers 503
+globalThis.fetch = async (path, options) => {
+  sent.push({ path, method: options.method, data: options.body ? JSON.parse(options.body) : undefined });
+  if (path === refuse) return Response.json({ error: 'Not available now.' }, { status: 503 });
+  return ask(path, options);
+};
+const folder = await mkdtemp(join(tmpdir(), 'gh-settings-'));
+try {
+  const names = ['portal-shared.js', 'staff-crm-kit.js', 'staff-export.js', 'staff-settings.js'];
+  for (const name of names) {
+    let code = await readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
+    code = code.replace(/from '\/([a-z-]+)\.js'/g, "from './$1.mjs'");
+    if (name === 'staff-export.js') code = code.replace(/export function download\([\s\S]*?\n\}/, 'export function download(data, name, type) { globalThis.saved.push({ data, name, type }); }');
+    await writeFile(join(folder, name.replace('.js', '.mjs')), code);
+  }
+  globalThis.saved = downloads;
+  const load = (name) => import(pathToFileURL(join(folder, name)));
+  const kit = await load('staff-crm-kit.mjs');
+  await load('staff-settings.mjs');
+
+  // Waits until a condition holds; the screen has no "finished" signal of its own.
+  const until = async (test, what) => {
+    for (let turn = 0; turn < 400; turn++) { if (test()) return; await new Promise((resolve) => setTimeout(resolve, 5)); }
+    assert.fail('Never happened: ' + what);
+  };
+  const section = (id) => page.querySelector('#setting-' + id);
+  const labelled = (within, text, tag) => within.querySelectorAll('label').find((label) => label.textContent.startsWith(text)).querySelector(tag);
+  const button = (within, text) => within.querySelectorAll('button').find((item) => item.textContent === text);
+  const feedback = (within) => within.querySelector('.portal-feedback');
+  const submit = async (id, wait = /^Saved at|\S/) => {
+    const form = section(id).querySelector('form');
+    document.activeElement = page; // a browser drops the focus of the button this disables
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await until(() => !form.hasAttribute('aria-busy') && wait.test(feedback(form).textContent), 'save ' + id);
+    return feedback(form).textContent;
+  };
+  const stored = (key) => JSON.parse(sql.prepare('SELECT value FROM crm_settings WHERE key = ?').get(key)?.value || 'null');
+  const lastPut = () => sent.filter((item) => item.method === 'PUT').at(-1).data;
+
+  // The Apply Desk settings failing to load leaves every other panel working.
+  refuse = '/api/staff/applydesk/settings';
+  kit.staffReady({ role: 'owner', email: 'owner@example.com', can: ['settings', 'export', 'service-control'] });
+  await until(() => section('switches'), 'the screen opens');
+  assert.deepEqual(root.children.map((item) => item.getAttribute('id').replace('setting-', '')),
+    ['export', 'alerts', 'spend', 'booking', 'support', 'templates', 'pages', 'switches', 'applydesk', 'cv-files']);
+  assert.match(section('applydesk').textContent, /Not available now\./);
+  refuse = null;
+  button(section('applydesk'), 'Try again').click();
+  await until(() => section('applydesk').querySelector('form'), 'the Apply Desk panel comes back');
+
+  // G2. Two owners have the reply templates open. The other one saves first.
+  const template = (id, name, body) => ({ id, name, channel: 'email', subject: 'Hello', body });
+  labelled(section('templates'), 'Text', 'textarea'); // the default templates are listed
+  const mine = section('templates').querySelector('textarea');
+  mine.value = 'A long answer I typed for ten minutes.';
+  mine.dispatchEvent(new Event('input'));
+  const theirs = { items: [template('one', 'Theirs', 'Written by the other owner.')] };
+  await other('/api/staff/crm/settings', { key: 'templates', value: theirs });
+  // They also change the social pages, which this owner is typing in too.
+  const linkedin = labelled(section('pages'), 'LinkedIn page', 'input');
+  linkedin.value = 'https://www.linkedin.com/company/mine';
+  await other('/api/staff/crm/settings', { key: 'channels', value: { linkedin: 'https://www.linkedin.com/company/theirs' } });
+  assert.match(await submit('templates'), /^Someone else changed this setting\. Reload it to see their version\. What you typed is kept\. Reload$/);
+  assert.deepEqual(stored('templates').items.map((item) => item.name), ['Theirs'], 'nothing was overwritten');
+  assert.equal(section('templates').querySelector('textarea').value, 'A long answer I typed for ten minutes.', 'the form is as it was');
+  assert.equal(document.activeElement, feedback(section('templates')), 'the message takes the focus');
+  button(feedback(section('templates')), 'Reload').click();
+  await until(() => section('templates').querySelector('.crm-typed'), 'the reload');
+  const [fresh, kept] = section('templates').querySelectorAll('form');
+  assert.deepEqual(fresh.querySelectorAll('textarea').map((box) => box.value), ['Written by the other owner.'], 'their version is in the form');
+  assert.equal(kept.querySelector('textarea').value, 'A long answer I typed for ten minutes.', 'what was typed is under it');
+  assert.equal(kept.querySelector('textarea').readOnly, true, 'and can still be selected and copied');
+  assert(kept.querySelectorAll('button, select').every((item) => item.disabled), 'but not saved');
+  assert.match(section('templates').querySelector('.crm-summary').textContent, /Theirs/);
+  assert.match(feedback(fresh).textContent, /What you typed is under it/);
+  // Reloading one setting takes only that one: the other form still carries its old version, so it is refused as well.
+  assert.match(await submit('pages'), /^Someone else changed/);
+  assert.equal(stored('channels').linkedin, 'https://www.linkedin.com/company/theirs');
+  assert.equal(labelled(section('pages'), 'LinkedIn page', 'input').value, 'https://www.linkedin.com/company/mine');
+  // After the reload a save works, and the next one too, with the version the server gave back.
+  for (const text of ['Both together.', 'Both together, once more.']) {
+    const box = section('templates').querySelector('textarea');
+    box.value = text;
+    box.dispatchEvent(new Event('input'));
+    await pause();
+    assert.match(await submit('templates', /^(Saved|Someone)/), /^Saved at/);
+    assert.equal(stored('templates').items[0].body, text);
+  }
+  assert.equal(section('templates').querySelector('.crm-typed').querySelector('textarea').value, 'A long answer I typed for ten minutes.', 'a save does not remove the kept text');
+  // A second clash keeps both texts.
+  await pause();
+  await other('/api/staff/crm/settings', { key: 'templates', value: theirs });
+  const again = section('templates').querySelector('textarea');
+  again.value = 'My second try.';
+  again.dispatchEvent(new Event('input'));
+  await submit('templates', /^Someone/);
+  button(feedback(section('templates')), 'Reload').click();
+  await until(() => section('templates').querySelectorAll('.crm-typed').length === 2, 'the second reload');
+  assert.deepEqual(section('templates').querySelectorAll('.crm-typed').map((item) => item.querySelector('textarea').value), ['My second try.', 'A long answer I typed for ten minutes.']);
+
+  // A switch goes back, and Reload shows the other owner's choice.
+  await other('/api/staff/crm/settings', { key: 'tasks', value: { assignMail: false } });
+  await other('/api/staff/crm/settings', { key: 'tasks', value: { assignMail: true } });
+  const flip = () => section('switches').querySelector('input');
+  flip().checked = false;
+  flip().dispatchEvent(new Event('change'));
+  await until(() => /^Someone/.test(feedback(section('switches')).textContent), 'the switch is refused');
+  assert.equal(flip().checked, true);
+  assert.doesNotMatch(feedback(section('switches')).textContent, /typed/);
+  button(section('switches'), 'Reload').click();
+  await until(() => !button(section('switches'), 'Reload'), 'the switches reload');
+  flip().checked = false;
+  flip().dispatchEvent(new Event('change'));
+  await until(() => /^Saved/.test(feedback(section('switches')).textContent), 'the switch saves');
+  assert.deepEqual(stored('tasks'), { assignMail: false });
+
+  // G3: the note says what an owner must still change by hand.
+  assert.match(section('support').textContent, /The website pages and customer emails still have their own text for the reply time\. Change them too if you change this\./);
+
+  // The Apply Desk panel: owner and number at once, the switches as facts, and never sent.
+  await other('/api/staff/applydesk/settings', { owner: null, parallel: 4, cloudLive: true, accountAccessLive: false });
+  refresh.click();
+  await until(() => /Cloud applyingOn/.test(section('applydesk')?.textContent || ''), 'the switches show their state');
+  assert.match(section('applydesk').textContent, /Account access wordingOff/);
+  assert.match(section('applydesk').querySelector('.crm-summary').textContent, /^Nobody is chosen, so the first site owner gets the tasks\. One cloud run works on 4 customers at a time\.$/);
+  const desk = () => section('applydesk').querySelector('form').querySelectorAll('select');
+  assert.equal(section('applydesk').querySelectorAll('input').length, 0, 'no switch can be pressed');
+  desk()[0].value = 'second@example.com';
+  desk()[1].value = '2';
+  await pause();
+  assert.match(await submit('applydesk', /^(Saved|Someone)/), /^Saved at/);
+  assert.deepEqual(Object.keys(lastPut()).sort(), ['owner', 'parallel', 'version']);
+  assert.deepEqual(stored('applydesk'), { owner: 'second@example.com', accountAccessLive: false, parallel: 2, cloudLive: true, ownerWhatsapp: null });
+  assert.match(section('applydesk').querySelector('.crm-summary').textContent, /^second@example\.com gets the tasks\. One cloud run works on 2 customers at a time\.$/);
+  await pause();
+  await other('/api/staff/applydesk/settings', { owner: 'owner@example.com', parallel: 1, cloudLive: false });
+  desk()[1].value = '8';
+  assert.match(await submit('applydesk', /^(Saved|Someone)/), /^Someone else changed the Apply Desk settings\. Reload to see them\. What you typed is kept\. Reload$/);
+  assert.equal(stored('applydesk').parallel, 1);
+  button(section('applydesk'), 'Reload').click();
+  await until(() => section('applydesk').querySelector('.crm-typed'), 'the Apply Desk reload');
+  assert.deepEqual(desk().map((item) => item.value), ['owner@example.com', '1']);
+  assert.equal(section('applydesk').querySelector('.crm-typed').querySelectorAll('select')[1].value, '8');
+  assert.match(section('applydesk').textContent, /Cloud applyingOff/);
+  // A queue owner whose access was removed is shown as that, not as nobody.
+  sql.prepare("UPDATE crm_settings SET value = json_set(value, '$.owner', 'gone@example.com') WHERE key = 'applydesk'").run();
+  refresh.click();
+  await until(() => /gone@example\.com \(no access now\)/.test(section('applydesk')?.textContent || ''), 'the person who left');
+  assert.equal(desk()[0].value, 'gone@example.com');
+
+  // Old CV files: asks first, deletes nothing on No, and says what happened.
+  const cleanup = async (wait) => {
+    button(section('cv-files'), 'Delete old CV files').click();
+    await until(() => wait.test(feedback(section('cv-files')).textContent), 'the clean-up: ' + wait);
+  };
+  sql.prepare("INSERT OR IGNORE INTO candidates (id, email, created_at) VALUES ('c1', 'c1@example.com', '2026-01-01T00:00:00.000Z')").run();
+  for (let index = 0; index < 27; index++) sql.prepare('INSERT INTO cv_cleanup (id, candidate_id, created_at, ready) VALUES (?, ?, ?, 1)').run('cv-' + index, 'c1', '2026-01-01T00:00:00.000Z');
+  const waiting = () => sql.prepare('SELECT count(*) AS total FROM cv_cleanup').get().total;
+  sayYes = false;
+  button(section('cv-files'), 'Delete old CV files').click();
+  assert.match(questions.at(-1), /^Delete CV files that no record uses\?/);
+  assert.equal(waiting(), 27);
+  assert(!sent.some((item) => item.path === '/api/staff/cv-cleanup'), 'No sends nothing');
+  sayYes = true;
+  await cleanup(/^Deleted 25 old CV files\. There may be more: press the button again\.$/);
+  bucketDown = true;
+  await cleanup(/^2 files could not be deleted\. They stay on the list for the next try\.$/);
+  bucketDown = false;
+  await cleanup(/^Deleted 2 old CV files\.$/);
+  await cleanup(/^There are no old CV files to delete\.$/);
+  assert.equal(waiting(), 0);
+
+  // H11: Excel asks for one sheet after another, in parts, and is one line in the activity log.
+  const now = new Date().toISOString();
+  const add = sql.prepare(`INSERT INTO crm_people (id, email, created_at, updated_at, last_activity_at, kind, lifecycle, source, consent, email_status, created_by, updated_by)
+    VALUES (?1, ?1 || '@many.example', ?2, ?2, ?2, 'employer', 'prospect', 'import', 'none', 'unknown', 'owner@example.com', 'owner@example.com')`);
+  for (let index = 0; index < 1100; index++) add.run('p' + index, now);
+  const exports = () => sql.prepare("SELECT details FROM staff_activity WHERE action = 'Exported CRM data'").all().map((row) => JSON.parse(row.details));
+  sent.length = 0;
+  button(section('export'), 'Download Excel file').click();
+  await until(() => downloads.length === 1 && /^Downloaded/.test(feedback(section('export')).textContent), 'the workbook');
+  assert.equal(feedback(section('export')).textContent, 'Downloaded 1100 rows in 12 sheets.');
+  const asked = sent.map((item) => new URLSearchParams(item.path.split('?')[1]));
+  assert(asked.every((query) => query.get('sheet')), 'never the whole export at once');
+  assert.equal(new Set(asked.map((query) => query.get('sheet'))).size, 12);
+  assert.equal(asked.filter((query) => query.get('sheet') === 'People').length, 3, '1,100 people come in 3 parts');
+  assert.match(downloads[0].name, /^gradharbour-crm-all-.*\.xlsx$/);
+  const book = Buffer.from(downloads[0].data).toString('latin1');
+  assert(book.includes('p0@many.example<') && book.includes('p1099@many.example<'), 'the first and the last person are in the file');
+  assert.equal(exports().length, 1);
+  assert.equal(exports()[0].rows, 1100);
+  assert.equal(exports()[0].sheets.length, 12);
+  // CSV: only its own sheet.
+  sent.length = 0;
+  labelled(section('export'), 'Or one sheet as CSV', 'select').value = 'People';
+  button(section('export'), 'Download CSV').click();
+  await until(() => downloads.length === 2 && /^Downloaded/.test(feedback(section('export')).textContent), 'the CSV');
+  assert.equal(feedback(section('export')).textContent, 'Downloaded 1100 rows of People.');
+  assert.deepEqual([...new Set(sent.map((item) => new URLSearchParams(item.path.split('?')[1]).get('sheet')))], ['People']);
+  assert.equal(String(downloads[1].data).trim().split('\r\n').length, 1101);
+  assert.equal(exports().length, 2);
+} finally {
+  await rm(folder, { recursive: true, force: true });
+}
+console.log('Passed the Settings screen: a save from an old copy keeps what was typed and offers Reload, Apply Desk, old CV files and exports in parts.');

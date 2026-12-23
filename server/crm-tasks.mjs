@@ -67,12 +67,13 @@ async function crmTaskInput(env, input, scope, user) {
     out.contactEmail = email;
   }
   if ('projectId' in input) {
-    const id = input.projectId ? field(input.projectId, 'Project', 36) : null;
+    // Blank text means none: '' is no project and the database refuses it (QA 23 Dec 2026, G8).
+    const id = field(input.projectId, 'Project', 36) || null;
     if (id && !await stmt(env.DB, 'SELECT 1 FROM staff_projects WHERE id = ?', id).first()) fail(422, 'Choose a listed project.');
     out.projectId = id;
   }
   if ('enquiryId' in input) {
-    const id = input.enquiryId ? field(input.enquiryId, 'Message', 36) : null;
+    const id = field(input.enquiryId, 'Message', 36) || null;
     if (id && !await stmt(env.DB, 'SELECT 1 FROM public_enquiries WHERE id = ?', id).first()) fail(422, 'This website message was removed.');
     out.enquiryId = id;
   }
@@ -251,12 +252,20 @@ async function crmSaveProject(request, env, user, id = null) {
   const columns = { name: 'name', description: 'description', status: 'status', dueOn: 'due_on', owner: 'owner_email' };
   const keys = Object.keys(fields);
   if (!keys.length) fail(422, 'Nothing to change.');
+  // The version the editor saw, as for tasks: an old copy never replaces a newer one (QA 23 Dec 2026, G7). Left out, it saves.
+  const seen = input.updatedAt;
+  if (seen !== undefined && typeof seen !== 'string') fail(422, 'Send the version you last saw.');
   const [changed] = await batch(db, [
-    stmt(db, `UPDATE staff_projects SET ${keys.map((key) => columns[key] + ' = ?').join(', ')}, updated_at = ? WHERE id = ? RETURNING id`,
-      ...keys.map((key) => fields[key]), at, id),
+    stmt(db, `UPDATE staff_projects SET ${keys.map((key) => columns[key] + ' = ?').join(', ')}, updated_at = ? WHERE id = ?${seen === undefined ? '' : ' AND updated_at = ?'} RETURNING id`,
+      ...keys.map((key) => fields[key]), at, id, ...(seen === undefined ? [] : [seen])),
     auditStaff(db, user, 'Updated project', id, at, true),
   ]);
-  if (!changed.results?.length) fail(404, 'This project was not found.');
+  if (!changed.results?.length) {
+    if (seen !== undefined && await stmt(db, 'SELECT 1 FROM staff_projects WHERE id = ?', id).first()) {
+      fail(409, 'Someone else changed this project. Reload tasks and try again.');
+    }
+    fail(404, 'This project was not found.');
+  }
   return json({ id, ...fields });
 }
 

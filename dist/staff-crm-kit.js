@@ -19,6 +19,39 @@ export function whenStaffReady(start) {
   if (session) start(session); else waiting.push(start);
 }
 
+// ---------- Loading ----------
+// While Operations opens, several screens need the same answer. firstLoad asks each address once and gives every screen
+// its own copy. After the first 20 seconds, and for a Refresh or a reload after a save, use api(): that asks again.
+const firstAnswers = new Map();
+export function firstLoad(path) {
+  if (performance.now() > 20000) return api(path);
+  if (!firstAnswers.has(path)) firstAnswers.set(path, api(path));
+  return firstAnswers.get(path).then((answer) => structuredClone(answer));
+}
+
+// Runs load once, the first time the tab that holds this element is opened. A tab nobody opens costs nothing.
+export function whenViewOpens(element, load) {
+  const view = element?.closest('.s-view');
+  if (!view) return;
+  let opened = false;
+  const look = () => {
+    if (opened || !view.classList.contains('is-active')) return;
+    opened = true;
+    watch.disconnect();
+    load();
+  };
+  const watch = new MutationObserver(look);
+  watch.observe(view, { attributes: true, attributeFilter: ['class'] });
+  look();
+}
+
+// ---------- One customer ----------
+// Opens the customer's window over whatever tab is open (staff-customer-window.js). An id or an email is enough.
+// tab: overview, jobs, services, resume, account, emails or timeline. job: the application or match to open in Jobs applied.
+export const openCustomer = (detail) => window.dispatchEvent(new CustomEvent('gh:open-customer', { detail }));
+// The customer's own dashboard as they see it, read only (server/customer-view.mjs; owners and admins).
+export const customerDashboard = (id, part = '') => '/dashboard?customer=' + encodeURIComponent(id) + (part ? '#' + part : '');
+
 // ---------- DOM ----------
 // el('a', { href, class, text, onclick }, ...children). Attributes set to null or false are left out.
 export function el(tag, attrs = {}, ...kids) {
