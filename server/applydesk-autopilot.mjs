@@ -35,6 +35,8 @@ const CUSTOMERS_ASKED = 'candidate_id IN (SELECT value FROM json_each(?))';
 const BLOCK_PAUSED = 'Apply Desk is paused for this customer.';
 const BLOCK_ENDED = 'This customer\'s service has ended.';
 const BLOCK_WITHDREW = 'The customer withdrew permission to apply.';
+const BLOCK_SERVICE_PAUSED = 'The customer\'s applications are paused.';
+const BLOCK_NO_PERMISSION = 'The customer has not given permission to apply yet.';
 const BLOCK_EXPIRED = 'The customer\'s permission to work has expired. Ask them to update it.';
 const BLOCK_DELETING = 'This customer asked for their data to be deleted.';
 const BLOCK_NOT_LIVE = 'The new public wording is not live yet.';
@@ -73,7 +75,9 @@ async function applydeskEligibleFor(db, candidateIds) {
     const permission = permissionBy.get(id);
     const row = autoBy.get(id);
     if (deleting.has(id)) return BLOCK_DELETING;
-    if (!permission || permission.mode !== 'active') return BLOCK_WITHDREW;
+    // Never given, paused and withdrawn are three different things to put right, so each says which it is (QA 23 Dec 2026).
+    if (!permission) return BLOCK_NO_PERMISSION;
+    if (permission.mode !== 'active') return permission.mode === 'paused' ? BLOCK_SERVICE_PAUSED : BLOCK_WITHDREW;
     if (!covered.has(id)) return BLOCK_ENDED;
     if (applydeskVisaExpired(permission.profile_json)) return BLOCK_EXPIRED;
     if (row && row.running !== 1 && row.started_at) return BLOCK_PAUSED;
@@ -227,22 +231,40 @@ async function applydeskPauseMails(env, at = now(), { limit = 2 } = {}) {
 
 // Matches synced while the autopilot was off never got a queue row (a re-sent record stops at the ledger): queue each pending, open match
 // without an application now, on every start or resume. Same 90-day duplicate rule as an arriving match; an existing row is never changed.
+// Everything is read once, compared here and written together: three database calls however many roles wait. One role at a time took
+// four calls each, so a dozen waiting roles went past the 50 a request may make and Start failed half way (QA 23 Dec 2026).
+const APPLYDESK_WAITING_ROLES = 300;
 async function applydeskQueueWaiting(db, candidateId, at) {
-  const waiting = await all(stmt(db, `SELECT m.id FROM matches m WHERE m.candidate_id = ? AND m.decision = 'pending' AND m.closed_at IS NULL
-    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id) ORDER BY m.created_at, m.id LIMIT 90`, candidateId));
-  for (const { id } of waiting) {
-    const duplicate = await applydeskDuplicateOf(db, candidateId, id, at);
-    const note = duplicate ? applydeskDuplicateNote(duplicate) : null;
-    const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
-      ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, id, candidateId, duplicate ? 'closed' : 'ready-to-decide', note, at)]);
-    if (duplicate && saved.results?.length) await run(trackActivity(db, 'system', applydeskSystem(), 'Apply Desk dropped a role: duplicate', id, at, { candidateId }));
-  }
+  const { list } = readTogether(db);
+  const [waiting, before] = await Promise.all([
+    list(`SELECT m.id, m.company, m.role, m.url FROM matches m WHERE m.candidate_id = ? AND m.decision = 'pending' AND m.closed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id)
+      ORDER BY m.created_at, m.id LIMIT ${APPLYDESK_WAITING_ROLES}`, candidateId),
+    applydeskJobsBefore(list, candidateId, '', at),
+  ]);
+  if (!waiting.length) return;
+  const rows = waiting.map((job) => {
+    const own = applydeskJobKeys(job);
+    const duplicate = applydeskDuplicateIn(own, before);
+    // A role queued here counts at once: a later twin in the same list is the duplicate.
+    if (!duplicate) before.open.push(own);
+    return { id: job.id, note: duplicate ? applydeskDuplicateNote(duplicate) : null };
+  });
+  const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at)
+    SELECT json_extract(value, '$.id'), ?2, CASE WHEN json_extract(value, '$.note') IS NULL THEN 'ready-to-decide' ELSE 'closed' END, json_extract(value, '$.note'), ?3, ?3
+    FROM json_each(?1) WHERE true ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, JSON.stringify(rows), candidateId, at)]);
+  const added = new Set((saved.results || []).map((row) => row.match_id));
+  const dropped = rows.filter((row) => row.note && added.has(row.id));
+  if (dropped.length) await batch(db, dropped.map((row) => trackActivity(db, 'system', applydeskSystem(), 'Apply Desk dropped a role: duplicate', row.id, at, { candidateId })));
 }
+
+// The people who can own the Apply queue: a bookings-only person cannot open it, so their tasks and emails would reach nobody who can act.
+const applydeskOwnerChoices = async (env) => (await crmTeam(env)).filter((person) => person.role !== 'bookings').map((person) => person.email);
 
 // Owner-only Apply Desk settings, saved under crm_settings 'applydesk'. version is the row's updated_at ('' before the first save).
 async function applydeskSettingsView(env) {
   const row = await stmt(env.DB, "SELECT updated_at AS updatedAt FROM crm_settings WHERE key = 'applydesk'").first();
-  return json({ settings: await applydeskSettings(env.DB), version: row?.updatedAt ?? '', team: (await crmTeam(env)).map((person) => person.email) });
+  return json({ settings: await applydeskSettings(env.DB), version: row?.updatedAt ?? '', team: await applydeskOwnerChoices(env) });
 }
 
 // The settings as the audit keeps them: the switches and numbers, and only whether the owner's WhatsApp number is set (never the number).
@@ -252,7 +274,7 @@ async function applydeskSettingsSave(request, env, user) {
   const data = await readJson(request, 2000);
   if (data.owner !== null && typeof data.owner !== 'string') fail(422, 'Choose a team member as the Apply Desk owner, or none.');
   const owner = data.owner === null ? null : cleanEmail(data.owner);
-  if (owner !== null && !(await crmTeam(env)).some((person) => person.email === owner)) fail(422, 'Choose a current team member as the Apply Desk owner.');
+  if (owner !== null && !(await applydeskOwnerChoices(env)).includes(owner)) fail(422, 'Choose an owner or an admin of the team as the Apply Desk owner.');
   if (!Number.isInteger(data.parallel) || data.parallel < 1 || data.parallel > 8) fail(422, 'Parallel customers must be a whole number from 1 to 8.');
   if (data.version !== undefined && typeof data.version !== 'string') fail(422, 'Send the version you last saw.');
   if (data.accountAccessLive !== undefined && typeof data.accountAccessLive !== 'boolean') fail(422, 'Account access must be on or off.');
@@ -296,6 +318,13 @@ async function applydeskTeamDecide(request, env, user, matchId) {
     (at) => auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true));
   // The reason stays with the match for the team and the cloud run only; the customer's pages never show it.
   if (won && !approve) await run(stmt(db, "UPDATE matches SET decline_reason = ? WHERE id = ? AND decision = 'declined' AND decline_reason IS NULL", data.reason, matchId));
+  // A role that was blocked before its CV was replaced goes back to Needs a person: it needs a new task, the first one was finished.
+  if (won && approve) {
+    try {
+      const blocked = await stmt(db, "SELECT * FROM applydesk_queue WHERE match_id = ? AND state = 'needs-person'", matchId).first();
+      if (blocked) await applydeskNotifyNeedsPerson(db, env, blocked, true);
+    } catch (error) { console.error('Apply Desk notification failed:', error?.name || 'Error'); } // the decision is saved
+  }
   return won ? json({ match }) : json({ match, already: true });
 }
 
@@ -305,6 +334,7 @@ const QUEUE_LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': '
 // Forward only, except Waiting on customer, which returns to Needs a person when the customer answers. Ready to decide is left only through the decide route.
 const QUEUE_MOVES = { 'ready-to-apply': ['needs-person', 'applied', 'closed'], 'needs-person': ['waiting-customer', 'applied', 'closed'],
   'waiting-customer': ['needs-person', 'closed'], applied: ['reply', 'closed'], reply: ['closed'], 'ready-to-decide': [], closed: [] };
+const QUEUE_OPEN = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer']; // still to do: nothing sent yet
 const QUEUE_REASONS = ['captcha', 'sign-in', 'account', 'code', 'unreadable'];
 const TAKE_MS = 2 * 3600000;
 const takeCutoff = () => new Date(Date.now() - TAKE_MS).toISOString();
@@ -322,7 +352,8 @@ async function applydeskTaker(db, staffEmail, candidateId) {
 
 const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(NULLIF(p.name, ''), c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
     m.review_cv_id AS cvId, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
-    CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || q.match_id) THEN 'customer' END AS appliedBy
+    CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || q.match_id) THEN 'customer' END AS appliedBy,
+    CASE WHEN m.withdrawn_at IS NOT NULL THEN 'customer' WHEN m.decision = 'declined' THEN 'team' END AS stoppedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = q.candidate_id
   LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
   WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`;
@@ -339,13 +370,21 @@ function queueItem(row) {
 // blocked: why the team cannot act on the item now (the same text a 409 would carry), or null; the page hides the buttons.
 async function queueBlocked(db, items) {
   const eligible = await applydeskEligibleFor(db, items.map((item) => item.candidateId));
-  return items.map((item) => ({ ...item, blocked: eligible.get(item.candidateId)?.reason ?? null }));
+  // A role still open in the queue although it was stopped (rows from before QA 23 Dec 2026) says so; an owner can close it.
+  return items.map(({ stoppedBy, ...item }) => ({ ...item, blocked: (QUEUE_OPEN.includes(item.state) && APPLYDESK_STOPPED[stoppedBy])
+    || (eligible.get(item.candidateId)?.reason ?? null) }));
 }
 
+// At most 500 roles. Which ones, when there are more: open work first (a person needed, then the longest waiting), then the newest
+// finished roles. By age alone, old closed roles took every place and new roles were counted but never listed (QA 23 Dec 2026).
 async function applydeskQueueList(db, state) {
   if (state !== null && !QUEUE_STATES.includes(state)) fail(422, 'Choose a queue state: ' + QUEUE_STATES.join(', ') + '.');
   const [rows, counted] = await Promise.all([
-    all(stmt(db, QUEUE_ITEM + ` AND (?2 IS NULL OR q.state = ?2) ORDER BY CASE q.state WHEN 'needs-person' THEN 0 ELSE 1 END, q.state_at ASC, q.match_id LIMIT 500`, takeCutoff(), state)),
+    all(stmt(db, QUEUE_ITEM + ` AND q.match_id IN (SELECT l.match_id FROM applydesk_queue l WHERE (?2 IS NULL OR l.state = ?2)
+        AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = l.candidate_id)
+      ORDER BY CASE l.state WHEN 'needs-person' THEN 0 WHEN 'applied' THEN 2 WHEN 'reply' THEN 2 WHEN 'closed' THEN 3 ELSE 1 END,
+        CASE WHEN l.state IN ('applied', 'reply', 'closed') THEN l.state_at END DESC, l.state_at, l.match_id LIMIT 500)
+      ORDER BY CASE q.state WHEN 'needs-person' THEN 0 ELSE 1 END, q.state_at ASC, q.match_id`, takeCutoff(), state)),
     all(stmt(db, `SELECT q.state, COUNT(*) AS n FROM applydesk_queue q WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) GROUP BY q.state`)),
   ]);
   const counts = Object.fromEntries(QUEUE_STATES.map((name) => [name, 0]));
@@ -369,25 +408,34 @@ async function queueRowLive(db, matchId) {
   const { job_url: jobUrl, ...rest } = row;
   return applydeskIsBoard(rest.route, jobUrl) ? { ...rest, route: 'job-board' } : rest;
 }
-// A role is worked on (taken, started in the cloud) only while its job is open and has no application, whatever its queue
-// row says (audit 17 Dec 2026: rows left on Ready to apply after an application could be applied to a second time).
-const APPLYDESK_JOB_OPEN = `EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND m.closed_at IS NULL)
+// A role is worked on (taken, started in the cloud) only while its job is open, nobody stopped it and it has no application,
+// whatever its queue row says (audit 17 Dec 2026: rows left on Ready to apply after an application could be applied to a second
+// time; QA 23 Dec 2026: so could a role the customer had stopped). A role still waiting for the decision may be taken.
+const APPLYDESK_STOPPED = { customer: 'The customer stopped this application.', team: 'The team declined this role.' };
+const APPLYDESK_JOB_OPEN = `EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND m.closed_at IS NULL AND m.decision <> 'declined')
   AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = applydesk_queue.match_id)`;
 async function applydeskRequireJobOpen(db, matchId) {
-  const job = await stmt(db, `SELECT m.closed_at AS closedAt, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AS applied
+  const job = await stmt(db, `SELECT m.closed_at AS closedAt, m.decision, m.withdrawn_at AS withdrawnAt, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AS applied
     FROM matches m WHERE m.id = ?`, matchId).first();
   if (job?.applied) fail(409, 'This role already has an application recorded.');
   if (job?.closedAt) fail(409, 'This job was closed.');
+  if (job?.withdrawnAt) fail(409, APPLYDESK_STOPPED.customer);
+  if (job?.decision === 'declined') fail(409, APPLYDESK_STOPPED.team);
 }
+// The "needs a person" task is done once its role has left that state, however it left: goes into the same batch, after the queue
+// row's own statement. The role coming back later gets a new task with the new reason (applydeskNotifyNeedsPerson).
+const applydeskTaskDone = (db, matchId, at) => stmt(db, `UPDATE staff_tasks SET status = 'done', done_at = ?1, updated_at = ?1
+  WHERE status <> 'done' AND id = (SELECT task_id FROM applydesk_queue WHERE match_id = ?2 AND state <> 'needs-person')`, at, matchId);
 const NOT_DELETING = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = applydesk_queue.candidate_id)';
 
 async function applydeskTake(db, user, matchId) {
   const found = await queueRowLive(db, matchId);
   if (!found) fail(404, 'This role is not in the Apply queue.');
-  if (!['applied', 'reply', 'closed'].includes(found.state)) await applydeskRequireJobOpen(db, matchId);
+  if (QUEUE_OPEN.includes(found.state)) await applydeskRequireJobOpen(db, matchId);
   await applydeskRequireEligible(db, user, found.candidate_id);
-  // The posting must have been seen open in the last 24 hours (by the last run or by a person); a holder taking again is not asked.
-  if (!user.isAgent && !(found.taken_by === user.email && holds(found)) && found.state !== 'closed' && !(await applydeskPostingChecked(db, matchId))) fail(409, BLOCK_NOT_CHECKED);
+  // The posting must have been seen open in the last 24 hours (by the last run or by a person); a holder taking again is not asked,
+  // and nor is anyone for a role already applied: its posting is often gone by then, and an admin still has to follow it up or close it.
+  if (!user.isAgent && !(found.taken_by === user.email && holds(found)) && QUEUE_OPEN.includes(found.state) && !(await applydeskPostingChecked(db, matchId))) fail(409, BLOCK_NOT_CHECKED);
   const at = now();
   const [taken] = await batch(db, [
     stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND state <> 'closed' AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4)
@@ -480,6 +528,12 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
         to, reason, note, at, matchId, row.state, free, user.email, cutoff),
       auditStaff(db, user, label, row.candidate_id, at, true),
       ...(closedBlocked ? [auditStaff(db, user, 'Apply Desk closed a role after the block: ' + closedBlocked, row.candidate_id, at, true)] : []),
+      // Closed by the team before anything was sent: the role is declined too, so the customer's list says so and no application can be
+      // recorded for it. closed_at stays empty (that means the employer closed the job) and so does withdrawn_at (the customer stopped it).
+      ...(to === 'closed' ? [stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?1 WHERE id = ?2 AND decision <> 'declined' AND closed_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?2)
+        AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?2 AND state = 'closed' AND state_at = ?1)`, at, matchId)] : []),
+      applydeskTaskDone(db, matchId, at),
     ]);
     if (!moved.results?.length) {
       moveRefusal(await queueRowLive(db, matchId), to, user);
@@ -517,7 +571,8 @@ async function applydeskStillOpen(db, user, matchId) {
   const row = await queueRowLive(db, matchId);
   if (!row) fail(404, 'This role is not in the Apply queue.');
   await applydeskRequireEligible(db, user, row.candidate_id);
-  if (['applied', 'reply', 'closed'].includes(row.state)) fail(409, 'This role is already ' + QUEUE_LABELS[row.state] + '.');
+  if (!QUEUE_OPEN.includes(row.state)) fail(409, 'This role is already ' + QUEUE_LABELS[row.state] + '.');
+  await applydeskRequireJobOpen(db, matchId);
   const at = now();
   await batch(db, [
     stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, applydeskOpenKey(matchId), user.email, at),
@@ -560,6 +615,7 @@ async function applydeskPack(db, user, matchId) {
   await applydeskRequireEligible(db, user, row.candidate_id);
   const holder = row.taken_by === user.email && holds(row);
   if (!holder && !user.isOwner) fail(409, holds(row) ? row.taken_by + ' is working on this role.' : 'Take this role first.');
+  if (QUEUE_OPEN.includes(row.state)) await applydeskRequireJobOpen(db, matchId);
   if (holder) {
     const renewed = await stmt(db, `UPDATE applydesk_queue SET taken_at = ?1 WHERE match_id = ?2 AND taken_by = ?3 AND taken_at > ?4 AND ${NOT_DELETING} RETURNING match_id`,
       now(), matchId, user.email, takeCutoff()).first();
@@ -616,31 +672,50 @@ function applydeskRoleKey(role) {
   return [...new Set(words)].join(' ');
 }
 
+// What two jobs are compared by. company and appliedOn are kept for the note. The title key is the slow one, so it is worked out only
+// when it is asked for: most jobs already differ by the employer, and a start can compare hundreds of roles in one request.
+function applydeskJobKeys(job) {
+  let title;
+  return { company: job.company, appliedOn: job.appliedOn ?? null, name: applydeskCompanyKey(job.company),
+    domain: applydeskBaseDomain(applydeskHostOf(job.url)), get title() { return title ??= applydeskRoleKey(job.role); } };
+}
+
+// The customer's jobs a new role is compared with: { applied, open }. list: the reader of readTogether, so the reads share one
+// database call with the caller's own. skipId: the role itself when it is saved already, else ''.
+async function applydeskJobsBefore(list, candidateId, skipId, at) {
+  const since = new Date(Date.parse(at) - APPLYDESK_DUPLICATE_DAYS * 86400000).toISOString().slice(0, 10);
+  const [applied, open] = await Promise.all([
+    list(`SELECT m.company, m.role, m.url, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS appliedOn FROM applications a JOIN matches m ON m.id = a.match_id
+      WHERE m.candidate_id = ?1 AND m.id <> ?2 AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?3 ORDER BY appliedOn DESC LIMIT 300`, candidateId, skipId, since),
+    // The same job found on another site (audit 17 Dec 2026): an open, not declined role of this customer still in the queue.
+    list(`SELECT m.company, m.role, m.url FROM matches m JOIN applydesk_queue q ON q.match_id = m.id
+      WHERE m.candidate_id = ?1 AND m.id <> ?2 AND m.closed_at IS NULL AND m.decision <> 'declined' AND q.state <> 'closed'
+        AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) ORDER BY m.created_at LIMIT 300`, candidateId, skipId),
+  ]);
+  return { applied: applied.map(applydeskJobKeys), open: open.map(applydeskJobKeys) };
+}
+
 // The customer's application in the last 90 days to the same job: the same employer (the same name once suffixes like Ltd and Ireland
 // are ignored, or the same employer domain; job boards and application systems identify no employer) AND the same job title (audit
-// item 54: another job at that employer is not a duplicate). { company, on } or null.
-async function applydeskDuplicateOf(db, candidateId, matchId, at = now()) {
-  const since = new Date(Date.parse(at) - APPLYDESK_DUPLICATE_DAYS * 86400000).toISOString().slice(0, 10);
-  const [match, applied, open] = await Promise.all([
-    stmt(db, 'SELECT company, role, url FROM matches WHERE id = ? AND candidate_id = ?', matchId, candidateId).first(),
-    all(stmt(db, `SELECT m.company, m.role, m.url, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS appliedOn FROM applications a JOIN matches m ON m.id = a.match_id
-      WHERE m.candidate_id = ?1 AND m.id <> ?2 AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?3 ORDER BY appliedOn DESC LIMIT 300`, candidateId, matchId, since)),
-    // The same job found on another site (audit 17 Dec 2026): an open, not declined role of this customer still in the queue.
-    all(stmt(db, `SELECT m.company, m.role, m.url FROM matches m JOIN applydesk_queue q ON q.match_id = m.id
-      WHERE m.candidate_id = ?1 AND m.id <> ?2 AND m.closed_at IS NULL AND m.decision <> 'declined' AND q.state <> 'closed'
-        AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) ORDER BY m.created_at LIMIT 300`, candidateId, matchId)),
-  ]);
-  if (!match) return null;
-  const key = applydeskCompanyKey(match.company);
-  const domain = applydeskBaseDomain(applydeskHostOf(match.url));
-  const title = applydeskRoleKey(match.role);
-  const sameTitle = (other) => title && applydeskRoleKey(other.role) === title;
-  const sameName = (other) => key.length >= 3 && applydeskCompanyKey(other.company) === key;
-  const found = applied.find((other) => (sameName(other) || (domain && applydeskBaseDomain(applydeskHostOf(other.url)) === domain)) && sameTitle(other));
+// item 54: another job at that employer is not a duplicate). own: the new role's applydeskJobKeys. { company, on } or null.
+function applydeskDuplicateIn(own, { applied, open }) {
+  const sameTitle = (other) => own.title && other.title === own.title;
+  const sameName = (other) => own.name.length >= 3 && other.name === own.name;
+  const found = applied.find((other) => (sameName(other) || (own.domain && other.domain === own.domain)) && sameTitle(other));
   if (found) return { company: found.company, on: found.appliedOn };
   // A role still in the queue is a twin only by the employer's name: two employers' jobs can share one host (an agency's site).
   const twin = open.find((other) => sameName(other) && sameTitle(other));
   return twin ? { company: twin.company, on: null } : null;
+}
+
+// The same answer for one role that is saved already.
+async function applydeskDuplicateOf(db, candidateId, matchId, at = now()) {
+  const { one, list } = readTogether(db);
+  const [match, before] = await Promise.all([
+    one('SELECT company, role, url FROM matches WHERE id = ? AND candidate_id = ?', matchId, candidateId),
+    applydeskJobsBefore(list, candidateId, matchId, at),
+  ]);
+  return match ? applydeskDuplicateIn(applydeskJobKeys(match), before) : null;
 }
 // The queue note for a dropped duplicate: applied before (on a date) or the same role already in the queue (on null).
 const applydeskDuplicateNote = (duplicate) => (duplicate.on
@@ -1159,13 +1234,14 @@ async function applydeskReadMessage(env, db, candidateId, account, apps, stub, a
   }
 }
 
-// An Applied role 7 days old with no recorded update gets one owner task, "Follow up: <company>", once ever.
+// An Applied role 7 days old with no recorded update gets one owner task, "Follow up: <company>", once ever. Only while the
+// application still waits for an answer: one the team marked as rejected, interview, offer or withdrawn is not chased.
 // Returns { made, more }: tasks made, and whether the limit cut the list short.
 async function applydeskFollowUps(env, db, at, limit = APPLYDESK_FOLLOW_ITEMS) {
   const rows = await all(stmt(db, `SELECT a.id, m.id AS matchId, m.company, m.role, COALESCE(NULLIF(p.name, ''), 'A customer') AS customer
     FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id
     LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
-    WHERE q.state = 'applied' AND a.created_at <= ?1 AND NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id)
+    WHERE q.state = 'applied' AND a.status = 'submitted' AND a.created_at <= ?1 AND NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id)
       AND NOT EXISTS (SELECT 1 FROM automation_state s WHERE s.key = 'applydesk-follow:' || a.id)
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = m.candidate_id)
     ORDER BY a.created_at, a.id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_FOLLOW_DAYS * 24), limit));
@@ -1344,13 +1420,18 @@ async function applydeskCodeFromMail(env, candidateId, portal) {
   return best ? { code: best.code, from: best.from, receivedAt: best.receivedAt } : null;
 }
 
+// The states in which a log-in code can be asked for, sent and read: also while the role waits on the customer, because "Ask the
+// customer" moves it there and the code is exactly what they were asked for (QA 23 Dec 2026).
+const APPLYDESK_CODE_STATES = ['needs-person', 'waiting-customer'];
+const applydeskWantsCode = (row) => APPLYDESK_CODE_STATES.includes(row.state) && ['code', 'account'].includes(row.reason);
+
 // The team member's read. Order: the role and who is asking, its state, the customer's gate, then the dashboard code, then the mailbox.
 async function applydeskCodeView(env, user, matchId) {
   const db = env.DB;
   const row = await queueRowLive(db, matchId);
   if (!row) fail(404, 'This role is not in the Apply queue.');
   if (!(user.isOwner || (!user.isAgent && row.taken_by === user.email && holds(row)))) fail(403, 'Only the team member working on this role, or an owner, can see its log-in code.');
-  if (row.state !== 'needs-person' || !['code', 'account'].includes(row.reason)) fail(409, 'A log-in code can be read only while the role needs a person for a code or a new account.');
+  if (!applydeskWantsCode(row)) fail(409, 'A log-in code can be read only while the role needs a code or a new account.');
   await applydeskRequireEligible(db, user, row.candidate_id);
   const match = await stmt(db, 'SELECT url FROM matches WHERE id = ?', matchId).first();
   const portal = applydeskCodePortal(match?.url);
@@ -1374,7 +1455,7 @@ async function applydeskCodeView(env, user, matchId) {
   return json(found);
 }
 
-// The customer's box on their dashboard. Only for their own role that needs a person for a code or account, and only while a team
+// The customer's box on their dashboard. Only for their own role that needs a code or account (applydeskWantsCode), and only while a team
 // member holds it (so the code goes to someone who is waiting for it).
 async function applydeskCodeSend(request, env, user, retired) {
   if (retired) fail(403, 'Contact GradHarbour for help with this account.');
@@ -1387,7 +1468,7 @@ async function applydeskCodeSend(request, env, user, retired) {
   if (!row || row.candidate_id !== user.id) fail(404, 'This role is not in your list.');
   const gate = await applydeskEligible(db, user.id);
   if (!gate.ok) fail(409, gate.reason);
-  if (row.state !== 'needs-person' || !['code', 'account'].includes(row.reason)) fail(409, 'Our team is not asking for a log-in code for this role.');
+  if (!applydeskWantsCode(row)) fail(409, 'Our team is not asking for a log-in code for this role.');
   if (!holds(row)) fail(409, 'Our team member is not ready for your code yet. Try again in a few minutes.');
   const at = now();
   await applydeskCodePut(env, row.match_id, JSON.stringify({ code, receivedAt: at }));
@@ -1396,10 +1477,11 @@ async function applydeskCodeSend(request, env, user, retired) {
   return json({ sent: true, minutes: APPLYDESK_CODE_MINUTES });
 }
 
-// Roles that need a person for a code or a new account: the card on the customer's dashboard (the email goes only where the job mailbox cannot help).
+// Roles that need a code or a new account: the card on the customer's dashboard (the email goes only where the job mailbox cannot help).
+// A role the customer stopped is never asked about.
 async function applydeskCodeRequests(db, candidateId) {
   return all(stmt(db, `SELECT q.match_id AS matchId, m.company, m.role FROM applydesk_queue q JOIN matches m ON m.id = q.match_id
-    WHERE q.candidate_id = ? AND q.state = 'needs-person' AND q.reason IN ('code', 'account')
+    WHERE q.candidate_id = ? AND q.state IN ('needs-person', 'waiting-customer') AND q.reason IN ('code', 'account') AND m.decision <> 'declined'
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) ORDER BY q.state_at DESC LIMIT 10`, candidateId));
 }
 
@@ -1583,10 +1665,11 @@ async function applydeskWeeklyDigests(env, at = now(), { limit = 2 } = {}) {
 }
 
 // ---- "Not for me": the customer closes a role before it is applied ----
+const APPLYDESK_STOPPED_NOTE = 'The customer stopped this application'; // the queue note, whichever of the two buttons was used
 const APPLYDESK_STOPPABLE = ['ready-to-apply', 'needs-person', 'waiting-customer'];
 async function applydeskStoppable(db, candidateId) {
   return (await all(stmt(db, `SELECT match_id FROM applydesk_queue WHERE candidate_id = ? AND state IN ('ready-to-apply', 'needs-person', 'waiting-customer')
-    AND ${NOT_DELETING} ORDER BY state_at DESC LIMIT 200`, candidateId))).map((row) => row.match_id);
+    AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND m.decision = 'declined') AND ${NOT_DELETING} ORDER BY state_at DESC LIMIT 200`, candidateId))).map((row) => row.match_id);
 }
 
 async function applydeskCustomerStop(request, env, user, retired) {
@@ -1596,14 +1679,19 @@ async function applydeskCustomerStop(request, env, user, retired) {
   if (typeof data.matchId !== 'string' || !data.matchId || data.matchId.length > 200) fail(422, 'Choose the role to stop.');
   const row = await queueRowLive(db, data.matchId);
   if (!row || row.candidate_id !== user.id) fail(404, 'This role is not in your list.');
-  if (row.state === 'ready-to-decide') fail(409, 'Use Decline role for a role that is waiting for your decision.');
+  if (row.state === 'ready-to-decide') fail(409, 'Our team is still checking this role. Contact us to stop it.');
   if (row.state === 'closed') fail(409, 'This role is already closed.');
   if (!APPLYDESK_STOPPABLE.includes(row.state)) fail(409, 'This role is already applied, so it cannot be stopped here.');
   const at = now();
   const [moved] = await batch(db, [
-    stmt(db, `UPDATE applydesk_queue SET state = 'closed', taken_by = NULL, taken_at = NULL, note = 'The customer said not for me', state_at = ?1, updated_at = ?1
-      WHERE match_id = ?2 AND state = ?3 AND ${NOT_DELETING} RETURNING match_id`, at, row.match_id, row.state),
-    trackActivity(db, 'customer', user, 'Customer said not for me', row.match_id, at, { candidateId: user.id }),
+    stmt(db, `UPDATE applydesk_queue SET state = 'closed', taken_by = NULL, taken_at = NULL, note = ?4, state_at = ?1, updated_at = ?1
+      WHERE match_id = ?2 AND state = ?3 AND ${NOT_DELETING} RETURNING match_id`, at, row.match_id, row.state, APPLYDESK_STOPPED_NOTE),
+    trackActivity(db, 'customer', user, 'Customer said not for me', row.match_id, at, { candidateId: user.id, afterWrite: true }),
+    // The role itself is stopped too, exactly as with "Stop this application" (decideMatch), so both buttons read the same everywhere.
+    stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?1, withdrawn_at = ?1 WHERE id = ?2 AND decision IN ('approved', 'pending')
+      AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?2)
+      AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?2 AND state = 'closed' AND state_at = ?1)`, at, row.match_id),
+    applydeskTaskDone(db, row.match_id, at),
   ]);
   if (!moved.results?.length) fail(409, 'This role changed while you were closing it. Reload and try again.');
   try { await applydeskCodeDelete(env, row.match_id); } catch { /* an open code request expires on its own */ }
