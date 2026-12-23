@@ -8,8 +8,10 @@ const ORDER = ['shortlisted', 'approved', 'submitted', 'reply', 'interview', 'of
 const STAGE = {
   shortlisted: ['Shortlisted', 'muted'], approved: ['Approved', 'info'], submitted: ['Submitted', 'info'], reply: ['Employer replied', 'good'],
   interview: ['Interview', 'warn'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'],
-  declined: ['Skipped', 'muted'], closed: ['Closed before we applied', 'muted'],
+  declined: ['Skipped', 'muted'], stopped: ['Stopped by you', 'muted'], closed: ['Closed before we applied', 'muted'],
 };
+// The status to show: a role the customer stopped is saved as declined, like one the team did not choose, and says so here.
+const stageOf = (item, stage = item.stage) => (stage === 'declined' && item.stoppedByCustomer ? 'stopped' : stage);
 const SERVICE = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
 const DAY = 86400000;
 const root = byId('customer-home');
@@ -31,7 +33,7 @@ const STAGE_TIP = {
   shortlisted: 'The team found this role for you and is reviewing it.', approved: 'The team approved this role and is preparing the application.',
   submitted: 'The team submitted this application to the employer.', reply: 'The employer replied to this application.',
   interview: 'This application reached the interview stage.', offer: 'The employer made an offer.', rejected: 'The employer did not go ahead with this application.',
-  withdrawn: 'This application was withdrawn.', declined: 'This role was skipped.',
+  withdrawn: 'This application was withdrawn.', declined: 'This role was skipped.', stopped: 'You stopped this role, so we do not apply for it.',
   closed: 'The employer closed this job before we could apply. Nothing is needed from you.',
 };
 // A CV's score is either its keyword match out of 100 (ATS Hound) or, for CVs from the application engine, the share of
@@ -112,14 +114,16 @@ async function allApplications() {
 async function load({ quiet = false } = {}) {
   if (!quiet) skeleton();
   try {
-    const [progress, matches, applications, profile, cv, known] = await Promise.all([
+    const [progress, matches, applications, profile, cv, known, messages] = await Promise.all([
       api('/api/progress'), api('/api/matches'), allApplications(),
       api('/api/profile').then((result) => result.profile || null).catch(() => undefined),
       api('/api/cv').then((result) => result.cv || null).catch(() => undefined),
       // Answers given in any form (Profile, My services, the application form), so the next step never asks for them again.
-      api('/api/me/details-checklist').then((result) => result.answers || {}).catch(() => undefined), goalReady(),
+      api('/api/me/details-checklist').then((result) => result.answers || {}).catch(() => undefined),
+      // Help messages, so a new answer from the team shows here; without them the page still loads.
+      api('/api/support').then((result) => result.messages || []).catch(() => []), goalReady(),
     ]);
-    render({ progress, matches: matches.matches, applications, profile, cv, known, animate: !quiet });
+    render({ progress, matches: matches.matches, applications, profile, cv, known, messages, animate: !quiet });
   } catch (error) {
     if (!quiet) failed(error.message);
   }
@@ -127,16 +131,21 @@ async function load({ quiet = false } = {}) {
 
 // "What changed since your last visit": compared with the time you last marked updates as seen on this device.
 const seenKey = () => 'gh-seen-' + (user?.id || 'me');
-function changesSince(apps, pending, deliverables) {
+function changesSince(apps, pending, deliverables, messages) {
   const since = Number(localStorage.getItem(seenKey()) || 0);
   if (!since) { localStorage.setItem(seenKey(), String(Date.now())); return { since: 0, items: [] }; }
   const items = [];
   for (const item of apps) for (const step of item.timeline) {
     const at = Date.parse(step.date);
-    if (at > since && step.stage !== 'shortlisted') items.push({ at, text: item.role + ' at ' + item.company + ': ' + (STAGE[step.stage]?.[0] || step.stage).toLowerCase(), tone: step.stage });
+    if (at > since && step.stage !== 'shortlisted') items.push({ at, text: item.role + ' at ' + item.company + ': ' + (STAGE[stageOf(item, step.stage)]?.[0] || step.stage).toLowerCase(), tone: step.stage });
   }
   for (const match of pending) if (Date.parse(match.createdAt) > since) items.push({ at: Date.parse(match.createdAt), text: 'New role found: ' + match.role + ' at ' + match.company, tone: 'shortlisted' });
   for (const item of deliverables) if (item.updatedAt && Date.parse(item.updatedAt) > since) items.push({ at: Date.parse(item.updatedAt), text: item.label + ': ' + (SERVICE[item.status]?.[0] || item.status).toLowerCase(), tone: item.status === 'delivered' ? 'offer' : 'submitted' });
+  // The team answers help messages on the page only, so a new answer is an update (QA 23 Dec 2026, I9). An answer given at
+  // once, while the customer was writing, is not news.
+  for (const message of messages) if (message.reply && message.repliedAt !== message.createdAt && Date.parse(message.repliedAt) > since) {
+    items.push({ at: Date.parse(message.repliedAt), text: 'The team answered your message “' + (message.message.length > 60 ? message.message.slice(0, 57).trimEnd() + '…' : message.message) + '”', tone: 'reply', href: '#support' });
+  }
   return { since, items: items.sort((a, b) => b.at - a.at) };
 }
 
@@ -163,7 +172,7 @@ function pullToRefresh() {
   });
 }
 
-function render({ progress, matches, applications, profile, cv, known, animate = true }) {
+function render({ progress, matches, applications, profile, cv, known, messages = [], animate = true }) {
   const now = new Date();
   const apps = progress.applications;
   const byMatch = new Map(applications.map((row) => [row.matchId, row]));
@@ -177,7 +186,7 @@ function render({ progress, matches, applications, profile, cv, known, animate =
   // 1. Greeting with a mood emoji earned from the data, and one line: updates since your last visit (opens them) or today's date.
   const hour = now.getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const changes = changesSince(apps, pending, progress.deliverables);
+  const changes = changesSince(apps, pending, progress.deliverables, messages);
   const sub = el('p', { class: 'c-greet-sub' });
   const paintSub = () => sub.replaceChildren(changes.items.length
     ? el('button', { type: 'button', class: 'c-news', onclick: () => openChanges(changes, () => { changes.items = []; paintSub(); }) },
@@ -219,7 +228,7 @@ function stageSheet(title, kicker, rows, note, trackerStatus) {
   const list = rows.sort((a, b) => (b.at || 0) - (a.at || 0));
   const body = openSheet({ kicker: kicker + ' · ' + plural(list.length, 'application'), title, body: [
     list.length ? el('ul', { class: 'd-rows' }, list.map(({ item, at, extra }) => clickable(el('li', {},
-      el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.role }), el('p', {}, item.company + ' · ', extra ? extra + ' · ' : '', at ? time(new Date(at).toISOString()) : '')), chip(item.stage))),
+      el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.role }), el('p', {}, item.company + ' · ', extra ? extra + ' · ' : '', at ? time(new Date(at).toISOString()) : '')), chip(stageOf(item)))),
     () => appSheet(item), 'Open ' + item.role + ' at ' + item.company))) : empty('None yet'),
     note ? el('details', { class: 'c-howto' }, el('summary', { text: 'How this is counted' }), el('p', { class: 'd-sheet-note', text: note })) : null,
     el('div', { class: 'd-actions' }, el('button', { class: 'button secondary compact', type: 'button', text: 'Open in tracker', onclick: () => openTracker(trackerStatus) })),
@@ -233,14 +242,14 @@ function appSheet(item) {
   const close = () => closeSheet();
   const why = whyTable(item, detail?.profile);
   const body = openSheet({ kicker: item.company + (item.location ? ' · ' + item.location : ''), title: item.role, body: [
-    el('div', { class: 'c-sheet-facts' }, chip(item.stage), last ? el('span', { class: 'd-sub' }, 'Updated ', time(last.date)) : null,
+    el('div', { class: 'c-sheet-facts' }, chip(stageOf(item)), last ? el('span', { class: 'd-sub' }, 'Updated ', time(last.date)) : null,
       Number.isFinite(item.atsScore) ? el('span', { class: 'd-score', tabindex: '0', 'data-tip': scoreOf(item).tip }, el('span', { text: scoreOf(item).value }), el('small', { text: scoreOf(item).label })) : null),
     el('div', { class: 'd-actions' },
       record?.cvVersionId ? el('a', { class: 'button secondary compact', href: own('/api/cv/' + encodeURIComponent(record.cvVersionId)), text: 'Tailored CV' }) : null,
       /^https:\/\//.test(record?.url || '') ? el('a', { class: 'd-link', href: record.url, target: '_blank', rel: 'noopener noreferrer', text: 'Job advert' }) : null,
       item.stage === 'closed' ? null : item.stage === 'shortlisted' ? el('a', { class: 'd-link', href: '#matches', text: 'See role', onclick: close })
         : el('a', { class: 'd-link', href: '#applications', text: 'Open tracker', onclick: close })),
-    el('section', {}, el('h3', { text: 'Timeline' }), el('ol', { class: 'd-timeline', 'aria-label': 'Timeline for ' + item.role }, item.timeline.map((step) => el('li', {}, el('span', { text: STAGE[step.stage]?.[0] || step.stage }), time(step.date))))),
+    el('section', {}, el('h3', { text: 'Timeline' }), el('ol', { class: 'd-timeline', 'aria-label': 'Timeline for ' + item.role }, item.timeline.map((step) => el('li', {}, el('span', { text: STAGE[stageOf(item, step.stage)]?.[0] || step.stage }), time(step.date))))),
     why ? el('details', { class: 'c-howto' }, el('summary', { text: 'Why this job' }), why) : null,
   ] });
   focusChips(body);
@@ -430,7 +439,7 @@ function nextCard({ pending, profile, cv, progress, now, known }) {
   if (booked) items.push(['1-on-1 on ' + when(booked.startsAt), 'Irish time', '#services', '']);
   // An application reached interview in the last 3 weeks and no 1-on-1 is booked: offer one to prepare.
   const interviews = progress.applications.filter((item) => item.stage === 'interview' && firstReach(item, 'interview') > now - 21 * DAY);
-  if (!booked && interviews.length) items.push([interviews.length === 1 ? 'Prepare for ' + interviews[0].company : 'Prepare for ' + plural(interviews.length, 'interview'), 'Book a 30-minute 1-on-1 with the team.', '#services', 'is-key']);
+  if (!booked && interviews.length) items.push([interviews.length === 1 ? 'Prepare for ' + interviews[0].company : 'Prepare for ' + plural(interviews.length, 'interview'), 'Book a 1-on-1 with the team.', '#services', 'is-key']);
   const days = progress.permission?.daysLeft;
   if (days != null && days <= 60) items.push([days >= 0 ? 'Permission ends in ' + plural(days, 'day') : 'Permission end date passed', 'Based on the date you gave us.', '#services', 'is-warn']);
   return el('section', { class: 'd-card c-next', 'aria-labelledby': 'next-title' },
@@ -447,7 +456,8 @@ function nextCard({ pending, profile, cv, progress, now, known }) {
 function openChanges(changes, seen) {
   openSheet({ kicker: 'Since your last visit', title: plural(changes.items.length, 'update'), body: [
     el('ul', { class: 'd-feed' }, changes.items.slice(0, 20).map((item) => el('li', {},
-      el('span', { class: 'd-dot', 'data-tone': STAGE[item.tone]?.[1] || 'info', 'aria-hidden': 'true' }), el('span', { text: item.text }),
+      el('span', { class: 'd-dot', 'data-tone': STAGE[item.tone]?.[1] || 'info', 'aria-hidden': 'true' }),
+      el('span', {}, item.text, item.href ? [' ', el('a', { class: 'd-link', href: item.href, text: 'Read the answer', onclick: () => closeSheet() })] : null),
       el('time', { datetime: new Date(item.at).toISOString(), text: dateLabel(new Date(item.at)) })))),
     el('div', { class: 'd-actions' }, el('button', { class: 'button primary compact', type: 'button', text: 'Mark as seen', onclick: () => {
       localStorage.setItem(seenKey(), String(Date.now()));

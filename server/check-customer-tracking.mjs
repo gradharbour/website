@@ -111,6 +111,41 @@ const linkLog = sql.prepare("SELECT action, actor_email AS actor FROM staff_acti
 assert.deepEqual(linkLog, [...Array(3).fill('LinkedIn link saved by alice@example.com'), 'LinkedIn link saved by mate@example.com', 'LinkedIn link removed by owner@example.com', 'LinkedIn link saved by owner@example.com']);
 console.log('Passed LinkedIn links: application-form fallback, profile links only, customer and team saves, who saved it, roles, removal and the log.');
 
+// One link everywhere (QA 23 Dec 2026, B13): the application form, its draft and so the contact line of a tailored CV follow
+// a link saved by the team or the person. The form's revision and date stay, so a form open in another tab still saves.
+{
+  const forms = () => ['application_permissions', 'onboarding_drafts'].map((table) => { const row = sql.prepare(`SELECT profile_json, updated_at FROM ${table} WHERE candidate_id = 'bob'`).get();
+    return [JSON.parse(row.profile_json), row.updated_at]; });
+  sql.prepare("UPDATE application_permissions SET profile_json = ? WHERE candidate_id = 'bob'").run(JSON.stringify({ name: 'Bob', linkedin: 'https://www.linkedin.com/in/old-one', roles: 'Sales' }));
+  insert("INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES ('bob', '', ?, ?)", JSON.stringify({ name: 'Bob' }), at);
+  await call('/api/staff/candidates/bob/linkedin', { method: 'PUT', headers: owner, data: { url: 'linkedin.com/in/new-one' } });
+  const link = 'https://www.linkedin.com/in/new-one';
+  assert.deepEqual(forms(), [[{ name: 'Bob', linkedin: link, roles: 'Sales' }, at], [{ name: 'Bob', linkedin: link }, at]]);
+  assert.equal(sql.prepare("SELECT revision FROM application_permissions WHERE candidate_id = 'bob'").get().revision, 1);
+  await call('/api/linkedin', { method: 'PUT', headers: bob, data: { url: '' } });
+  assert.deepEqual(forms().map(([profile]) => profile.linkedin), ['', ''], 'a removed link is removed there too');
+  assert.equal(JSON.parse(sql.prepare("SELECT profile_json FROM application_permissions WHERE candidate_id = 'alice'").get().profile_json).linkedin, 'https://www.linkedin.com/in/alice-final');
+  sql.exec("DELETE FROM onboarding_drafts WHERE candidate_id = 'bob'; UPDATE application_permissions SET profile_json = '{}' WHERE candidate_id = 'bob'; DELETE FROM candidate_links WHERE candidate_id = 'bob'");
+}
+
+// "New roles found" counts the roles its own list shows (QA 23 Dec 2026, F-extra): not a role without a prepared CV, and not
+// one the Apply queue dropped as a duplicate.
+{
+  const found = async () => [(await call('/api/overview', { headers: bob })).readyToReview,
+    (await call('/api/matches', { headers: bob })).matches.filter((match) => match.decision === 'pending').length];
+  const waiting = (id, prepared, note = null) => {
+    insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at)
+      VALUES (?, 'bob', 'Synthetic Media', 'Waiting Role', 'Dublin', 'https://jobs.example.com/w', '', 'pending', ?)`, id, at);
+    if (!prepared) return;
+    insert("INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at) VALUES (?, 'bob', ?, 'w.pdf', 10, ?)", 'cv-' + id, id, at);
+    insert('UPDATE matches SET review_cv_id = ? WHERE id = ?', 'cv-' + id, id);
+    if (note) insert("INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?, 'bob', 'closed', ?, ?, ?)", id, note, at, at);
+  };
+  waiting('w-no-cv', false); waiting('w-ready', true); waiting('w-dropped', true, 'Dropped: duplicate. Already applied.');
+  assert.deepEqual(await found(), [1, 1]);
+  sql.exec("DELETE FROM applydesk_queue; UPDATE matches SET review_cv_id = NULL WHERE id LIKE 'w-%'; DELETE FROM application_cv_versions WHERE id LIKE 'cv-w-%'; DELETE FROM matches WHERE id LIKE 'w-%'");
+}
+
 // ---------- 2. Employer updates ----------
 insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
   VALUES ('m-a', 'alice', 'Synthetic Bank', 'Data Analyst', 'Dublin', 'https://jobs.example.com/a', '', 'approved', ?, ?),

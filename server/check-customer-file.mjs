@@ -12,6 +12,7 @@ sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a comp
 sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+const asked = []; // every statement sent to the database, so a check can look at its query plan
 class Statement {
   constructor(query, args = []) { this.query = query; this.args = args; }
   bind(...args) {
@@ -19,8 +20,9 @@ class Statement {
     const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
     return new Statement(query, indexed.length ? indexed : args);
   }
-  first() { return sql.prepare(this.query).get(...this.args) || null; }
+  first() { asked.push(this); return sql.prepare(this.query).get(...this.args) || null; }
   all() {
+    asked.push(this);
     const prepared = sql.prepare(this.query);
     if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
     return { success: true, results: [], meta: prepared.run(...this.args) };
@@ -185,6 +187,13 @@ assert.deepEqual(file.resumes.uploaded.map((cv) => cv.filename), ['Alice-base.pd
 assert.deepEqual(file.resumes.tailored.map((cv) => [cv.filename, cv.company, cv.atsScore, cv.atsKind, cv.atsMissing, cv.sent]),
   [['Alice-bank-cv.pdf', 'Alice Bank', 88, 'ats-hound', ['Alice Power BI', 'Tableau'], true]]);
 assert.equal(file.resumes.tailored[0].atsDetail.technical.pct, 90);
+// The tailored CVs are found through the customer's own roles (QA 23 Dec 2026, H10): reading every customer's CVs, and every
+// application for each of them, took most of the time of this page.
+{
+  const query = asked.findLast((statement) => /FROM application_cv_versions v|JOIN application_cv_versions v/.test(statement.query) && /AS sent/.test(statement.query));
+  const steps = sql.prepare('EXPLAIN QUERY PLAN ' + query.query).all(...query.args).map((step) => step.detail);
+  assert.ok(steps.some((step) => /SEARCH v USING INDEX application_cv_match/.test(step)) && !steps.some((step) => /^SCAN (v|a|m)\b/.test(step)), steps.join('\n'));
+}
 assert.deepEqual(file.jobs.map((job) => [job.company, job.stage, job.cvFilename, job.atsScore, job.coverLetter]).sort(),
   [['Alice Bank', 'submitted', 'Alice-bank-cv.pdf', 88, 1], ['Alice Telecom', 'shortlisted', null, null, null]]);
 assert.equal(file.work.matches.total, 2);

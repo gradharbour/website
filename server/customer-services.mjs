@@ -188,14 +188,33 @@ async function customerWeekCounts(db, candidateId, week) {
   return { submitted: count('submitted'), replies: count('reply'), interviews: count('interview'), offers: count('offer') };
 }
 
+// A role still waiting for the team's decision (m: matches). One the Apply queue closed is not waiting for anybody, such as
+// a duplicate it dropped: no screen offers a decision for it (QA 23 Dec 2026, F3).
+const matchWaitingSql = (m) => `${m}.decision = 'pending' AND ${m}.closed_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = ${m}.id AND q.state = 'closed')`;
+
+// The customer's name: their profile, or the name in the application form or its draft, which is where the team's own
+// set-up keeps it until the customer confirms (QA 23 Dec 2026, B12). p, ap and d are the three tables of CUSTOMER_NAME_JOINS.
+const CUSTOMER_NAME = "COALESCE(NULLIF(p.name, ''), NULLIF(json_extract(ap.profile_json, '$.name'), ''), NULLIF(json_extract(d.profile_json, '$.name'), ''))";
+const CUSTOMER_NAME_JOINS = `LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
+    LEFT JOIN application_permissions ap ON ap.candidate_id = c.id LEFT JOIN onboarding_drafts d ON d.candidate_id = c.id`;
+
+// The day an application was sent, for "Applications sent" on Today, the weekly goal and the customer's own numbers: not the
+// day somebody typed it in (QA 23 Dec 2026, A7). Founder reporting counts "Applications recorded", by the day of the record.
+const SENT_DAY = 'COALESCE(a.submitted_on, substr(a.created_at, 1, 10))';
+
 // Progress timeline per shortlisted job, using the existing matches, decisions, delegated work, status events and tracked replies.
 const PROGRESS_ORDER = ['shortlisted', 'approved', 'declined', 'closed', 'submitted', 'reply', 'interview', 'offer', 'rejected', 'withdrawn'];
 
 // One row per shortlisted job. The team's view (staff) adds the CV file, the ATS breakdown, Apply Desk's fit, the
 // cover letter, the evidence link and why a job closed; the customer's own view never has those.
+// Every number on the customer's page, week and weekly email is counted from these rows, so roles with an application come
+// before the rest: past the limit only the oldest roles nobody applied to are left out (QA 23 Dec 2026: the newest 100
+// roles were read, and an older interview went missing after a few weeks).
+const PROGRESS_LIMIT = 500;
 async function customerProgress(db, candidateId, { staff = false } = {}) {
   const rows = await all(stmt(db, `SELECT m.id, m.company, m.role, m.location, m.created_at AS shortlistedAt, m.decision, m.decided_at AS decidedAt,
-      m.closed_at AS closedAt, m.closed_reason AS closedReason, m.fit_json AS fit, m.url,
+      m.closed_at AS closedAt, m.closed_reason AS closedReason, m.withdrawn_at AS withdrawnAt, m.fit_json AS fit, m.url,
       a.id AS applicationId, a.status, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn, a.updated_at AS updatedAt,
       a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl,
       d.state AS workState, d.delivery_day AS deliveryDay,
@@ -205,26 +224,33 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
     FROM matches m LEFT JOIN applications a ON a.match_id = m.id
     LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id
     LEFT JOIN application_cv_versions v ON v.id = COALESCE(a.cv_version_id, m.review_cv_id, d.cv_id)
-    WHERE m.candidate_id = ? ORDER BY m.created_at DESC, m.id LIMIT 100`, candidateId));
-  const ids = rows.map((row) => row.id);
-  const events = ids.length ? await all(stmt(db, `SELECT e.application_id AS id, e.status, e.occurred_at AS date FROM application_status_events e
+    WHERE m.candidate_id = ? ORDER BY (a.id IS NULL AND COALESCE(d.state, '') <> 'emailed'), m.created_at DESC, m.id LIMIT ${PROGRESS_LIMIT}`, candidateId));
+  // Shown newest first, whether or not an application was made.
+  const before = (a, b) => (a < b ? -1 : Number(a > b));
+  rows.sort((a, b) => before(b.shortlistedAt, a.shortlistedAt) || before(a.id, b.id));
+  const events = rows.length ? await all(stmt(db, `SELECT e.application_id AS id, e.status, e.occurred_at AS date FROM application_status_events e
     JOIN applications a ON a.id = e.application_id JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ? ORDER BY e.id`, candidateId)) : [];
-  const replies = ids.length ? await all(stmt(db, `SELECT e.work_id AS id, e.category, e.received_at AS date FROM job_mail_events e
+  const replies = rows.length ? await all(stmt(db, `SELECT e.work_id AS id, e.category, e.received_at AS date FROM job_mail_events e
     JOIN delegated_work d ON d.id = e.work_id WHERE d.candidate_id = ? AND e.category NOT IN ('receipt', 'review') ORDER BY e.received_at`, candidateId)) : [];
-  const employer = ids.length ? await updatesFor(db, candidateId) : [];
+  const employer = rows.length ? await updatesFor(db, candidateId) : [];
+  // Grouped once: with hundreds of roles, searching each whole list for every row costs too much time on the Free plan.
+  const group = (list, key) => list.reduce((map, item) => { if (map.has(item[key])) map.get(item[key]).push(item); else map.set(item[key], [item]); return map; }, new Map());
+  const [eventsOf, repliesOf, updatesOf] = [group(events, 'id'), group(replies, 'id'), group(employer, 'applicationId')];
   return rows.map((row) => {
     const timeline = [{ stage: 'shortlisted', date: row.shortlistedAt }];
     if (row.decision !== 'pending') timeline.push({ stage: row.decision === 'approved' ? 'approved' : 'declined', date: row.decidedAt });
     if (row.closedAt && !row.applicationId) timeline.push({ stage: 'closed', date: row.closedAt });
     if (row.applicationId) timeline.push({ stage: 'submitted', date: row.submittedOn });
     else if (row.workState === 'emailed') timeline.push({ stage: 'submitted', date: row.deliveryDay, note: 'Application email sent, awaiting employer confirmation' });
-    for (const reply of replies.filter((item) => item.id === row.id)) {
+    for (const reply of repliesOf.get(row.id) || []) {
       timeline.push({ stage: reply.category === 'interview' ? 'interview' : 'reply', date: reply.date, note: reply.category.replaceAll('-', ' ') });
     }
-    const updates = row.applicationId ? employer.filter((item) => item.applicationId === row.applicationId) : [];
+    const updates = (row.applicationId && updatesOf.get(row.applicationId)) || [];
     // "Application received" is a receipt, not a reply: it stays at submitted, as the engine's own receipts do (one reply rule, QA 17 Dec 2026).
     for (const update of [...updates].reverse()) timeline.push({ stage: update.category === 'received' ? 'submitted' : 'reply', date: update.receivedAt, note: update.label });
-    for (const event of events.filter((item) => item.id === row.applicationId && item.status !== 'submitted')) timeline.push({ stage: event.status, date: event.date });
+    // A step above the status now was a mistake the team put right, so the customer does not see it (statusSteps, tracking.mjs).
+    const steps = row.applicationId ? statusSteps([{ status: 'submitted' }, ...eventsOf.get(row.applicationId) || []], row.status) : [];
+    for (const step of steps) if (step.status !== 'submitted') timeline.push({ stage: step.status, date: step.date });
     if (row.applicationId && row.status !== 'submitted' && !timeline.some((item) => item.stage === row.status)) {
       timeline.push({ stage: row.status, date: row.status === 'interview' ? row.interviewAt || row.updatedAt : row.status === 'offer' ? row.offerAt || row.updatedAt : row.updatedAt });
     }
@@ -234,6 +260,8 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
       atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], timeline };
     // appliedBy: 'customer' only when the person applied on their own and Apply Desk recorded it (QA G14).
     if (row.appliedBy === 'customer') item.appliedBy = 'customer';
+    // The customer stopped this role: the stage stays 'declined', and the pages say who stopped it.
+    if (row.withdrawnAt) item.stoppedByCustomer = true;
     if (!staff) return item;
     return { ...item, url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
@@ -247,6 +275,13 @@ async function customerSessions(db, candidateId) {
     WHERE candidate_id = ? AND kind = 'session' ORDER BY starts_at DESC LIMIT 20`, candidateId));
 }
 
+// The answer saved in My services or, without one, the application form's. A date from the form is used only when it
+// belongs to the type shown. type and endDate: candidate_search_preferences; visaType and visaExpiry: the form.
+function permissionAnswer({ type, endDate, visaType, visaExpiry }) {
+  const formType = VISA_TO_PERMISSION[visaType];
+  return { type: type || formType || '', end: endDate || (type && type !== formType ? null : visaExpiry || null) };
+}
+
 // The permission dates as the customer gave them in My services or, when they gave them only in the application form,
 // from there (QA G17: never ask twice). max is the latest end date the form accepts.
 async function customerPermission(db, candidateId) {
@@ -254,8 +289,7 @@ async function customerPermission(db, candidateId) {
       json_extract(p.profile_json, '$.visaType') AS visaType, json_extract(p.profile_json, '$.visaExpiry') AS visaExpiry
     FROM candidates c LEFT JOIN candidate_search_preferences s ON s.candidate_id = c.id LEFT JOIN application_permissions p ON p.candidate_id = c.id
     WHERE c.id = ?`, candidateId).first();
-  const type = saved?.type || VISA_TO_PERMISSION[saved?.visaType] || '';
-  const end = saved?.endDate || (saved?.type && saved.type !== VISA_TO_PERMISSION[saved?.visaType] ? null : saved?.visaExpiry || null);
+  const { type, end } = permissionAnswer(saved || {});
   const today = todayInDublin();
   return { type, end, daysLeft: permissionDaysLeft(end, today), max: permissionEndMax(today) };
 }
@@ -338,7 +372,7 @@ async function weeklySummary(db, candidateId, today = todayInDublin(), week = cu
     stmt(db, `SELECT ROUND(AVG(CASE WHEN kind = 'ats-hound' THEN score END)) AS atsAvg, ROUND(AVG(CASE WHEN kind = 'requirements' THEN score END)) AS matchAvg
       FROM (SELECT v.ats_score AS score, ${cvAtsKind('v')} AS kind FROM application_cv_versions v
         WHERE v.candidate_id = ? AND v.created_at >= ? AND v.created_at < ? AND v.ats_score IS NOT NULL)`, candidateId, start, end).first(),
-    stmt(db, "SELECT COUNT(*) AS total FROM matches WHERE candidate_id = ? AND decision = 'pending' AND closed_at IS NULL", candidateId).first(),
+    stmt(db, `SELECT COUNT(*) AS total FROM matches m WHERE m.candidate_id = ? AND ${matchWaitingSql('m')}`, candidateId).first(),
     customerPermission(db, candidateId),
     listDeliverables(db, candidateId),
     customerSessions(db, candidateId),
@@ -380,48 +414,80 @@ function weeklyReportPage(summary, name) {
 // H15: Today counted the last 7 days and Customers counted from Monday, so the two showed different numbers).
 // onPlan: a paying customer, not a teammate, with a live service (the Customers tab's "Paying customers"). Only they can
 // be behind plan, so "Behind plan N of M" counts them alone (QA 17 Dec H15: new accounts with no service were counted).
+// Up to 200 accounts, and the ones that need the team come first: a live service, a role waiting for a decision, then
+// anyone with the application service (QA 23 Dec 2026, A4 and B6: 200 newer free accounts hid a paying customer).
+// totalAccounts says how many there are, so the page can say when some are left out.
+const FOUNDER_ACCOUNTS = 200;
+// Active on Today (the tile and its list): a role found in the last 30 days, Irish time.
+const activeSince = (today) => dublinMidnight(accessAddDays(today, -29));
 async function founderProgress(db, team = new Set()) {
   const today = todayInDublin();
   const week = customerWeek(today);
-  const customers = await all(stmt(db, `SELECT c.id, c.email, c.created_at AS joinedAt, p.name, s.weekly_goal AS weeklyGoal, s.permission_type AS permissionType, s.permission_end AS permissionEnd,
-      ap.mode AS serviceMode, l.linkedin_url AS linkedinSaved, l.updated_at AS linkedinSavedAt, json_extract(ap.profile_json, '$.linkedin') AS linkedinGiven,
-      (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id) AS appliedTotal,
-      (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id AND a.status = 'interview') AS interviews,
-      (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id AND a.status = 'offer') AS offers,
-      (SELECT MAX(x) FROM (SELECT MAX(a.updated_at) AS x FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id
-        UNION ALL SELECT MAX(u.received_at) FROM application_updates u WHERE u.candidate_id = c.id)) AS lastUpdate,
-      (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = c.id AND m.decision = 'pending' AND m.closed_at IS NULL) AS pendingReview,
-      (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id AND a.created_at >= ?1)
-        + (SELECT COUNT(*) FROM delegated_work d WHERE d.candidate_id = c.id AND d.state = 'emailed' AND d.delivery_day >= ?3) AS appliedThisWeek,
-      (SELECT ROUND(AVG(v.ats_score)) FROM application_cv_versions v WHERE v.candidate_id = c.id AND ${cvAtsKind('v')} = 'ats-hound') AS atsAverage,
-      (SELECT ROUND(AVG(v.ats_score)) FROM application_cv_versions v WHERE v.candidate_id = c.id AND ${cvAtsKind('v')} = 'requirements') AS matchAverage,
-      (SELECT COUNT(*) FROM service_deliverables x WHERE x.candidate_id = c.id AND x.status = 'in_progress') AS deliverablesOpen,
-      (SELECT MIN(starts_at) FROM intro_calls i WHERE i.candidate_id = c.id AND i.status = 'booked' AND i.starts_at >= ?2) AS nextSession
-    FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN candidate_search_preferences s ON s.candidate_id = c.id
-    LEFT JOIN application_permissions ap ON ap.candidate_id = c.id LEFT JOIN candidate_links l ON l.candidate_id = c.id
-    ORDER BY c.created_at DESC LIMIT 200`, week.start, now(), week.startDay));
-  const access = await liveAccessByCustomer(db, today);
+  const { one, list } = readTogether(db);
+  const dayStart = dublinToUtc(today, 0, 0).toISOString();
+  const dayEnd = dublinToUtc(today, 23, 59).toISOString();
+  const [customers, accounts, calls, followUps, deliverables, leads] = await Promise.all([
+    list(`SELECT c.id, c.email, c.created_at AS joinedAt, ${CUSTOMER_NAME} AS name, s.weekly_goal AS weeklyGoal, s.permission_type AS type, s.permission_end AS endDate,
+        json_extract(ap.profile_json, '$.visaType') AS visaType, json_extract(ap.profile_json, '$.visaExpiry') AS visaExpiry,
+        ap.mode AS serviceMode, l.linkedin_url AS linkedinSaved, l.updated_at AS linkedinSavedAt, json_extract(ap.profile_json, '$.linkedin') AS linkedinGiven,
+        x.candidate_id IS NOT NULL AS deleting
+      FROM candidates c ${CUSTOMER_NAME_JOINS} LEFT JOIN candidate_search_preferences s ON s.candidate_id = c.id
+      LEFT JOIN candidate_links l ON l.candidate_id = c.id LEFT JOIN service_deletion_requests x ON x.candidate_id = c.id
+      ORDER BY c.id IN (SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= ?1) DESC,
+        c.id IN (SELECT m.candidate_id FROM matches m WHERE ${matchWaitingSql('m')}) DESC,
+        ap.candidate_id IS NOT NULL DESC, c.created_at DESC, c.id LIMIT ${FOUNDER_ACCOUNTS}`, today),
+    one('SELECT COUNT(*) AS total FROM candidates'),
+    list(`SELECT kind, name, email, starts_at AS startsAt FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at <= ? ORDER BY starts_at`, dayStart, dayEnd),
+    // Due today or overdue, oldest first: the same rule as the "due" filter on Today.
+    list(`SELECT c.email, m.role, m.company FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
+      WHERE a.follow_up_on <= ? AND a.status IN ('submitted', 'interview') ORDER BY a.follow_up_on, a.id LIMIT 50`, today),
+    list("SELECT c.email, x.service FROM service_deliverables x JOIN candidates c ON c.id = x.candidate_id WHERE x.status = 'in_progress' ORDER BY x.updated_at, c.email, x.service LIMIT 50"),
+    // Without spam, as the leads board and the New leads tile count them.
+    one(`SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.status = 'new'
+      AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')`),
+  ]);
+  // One grouped query per kind of record, all in one database call. The console asks every minute, and a query per customer
+  // read the same tables again for each of them (QA 23 Dec 2026, H13).
+  const ids = JSON.stringify(customers.map((row) => row.id));
+  const ASKED = 'IN (SELECT value FROM json_each(?1))';
+  const [access, roles, emailed, updates, scores, open, sessions] = await Promise.all([
+    liveAccessByCustomer(db, today),
+    list(`SELECT m.candidate_id AS id, COUNT(a.id) AS appliedTotal, COUNT(CASE WHEN a.status = 'interview' THEN 1 END) AS interviews,
+        COUNT(CASE WHEN a.status = 'offer' THEN 1 END) AS offers, MAX(a.updated_at) AS lastUpdate, COUNT(CASE WHEN ${SENT_DAY} >= ?2 THEN 1 END) AS appliedThisWeek,
+        COUNT(CASE WHEN ${matchWaitingSql('m')} THEN 1 END) AS pendingReview, MAX(m.created_at) AS newestRole
+      FROM matches m LEFT JOIN applications a ON a.match_id = m.id WHERE m.candidate_id ${ASKED} GROUP BY m.candidate_id`, ids, week.startDay),
+    list(`SELECT candidate_id AS id, COUNT(*) AS total FROM delegated_work WHERE candidate_id ${ASKED} AND state = 'emailed' AND delivery_day >= ?2 GROUP BY candidate_id`, ids, week.startDay),
+    list(`SELECT candidate_id AS id, MAX(received_at) AS lastUpdate FROM application_updates WHERE candidate_id ${ASKED} GROUP BY candidate_id`, ids),
+    list(`SELECT id, ROUND(AVG(CASE WHEN kind = 'ats-hound' THEN score END)) AS atsAverage, ROUND(AVG(CASE WHEN kind = 'requirements' THEN score END)) AS matchAverage
+      FROM (SELECT v.candidate_id AS id, v.ats_score AS score, ${cvAtsKind('v')} AS kind FROM application_cv_versions v WHERE v.candidate_id ${ASKED}) GROUP BY id`, ids),
+    list(`SELECT candidate_id AS id, COUNT(*) AS total FROM service_deliverables WHERE candidate_id ${ASKED} AND status = 'in_progress' GROUP BY candidate_id`, ids),
+    list(`SELECT candidate_id AS id, MIN(starts_at) AS startsAt FROM intro_calls WHERE candidate_id ${ASKED} AND status = 'booked' AND starts_at >= ?2 GROUP BY candidate_id`, ids, now()),
+  ]);
+  const by = (rows) => { const map = new Map(rows.map((row) => [row.id, row])); return (id) => map.get(id) || {}; };
+  const [roleOf, emailedOf, updateOf, scoreOf, openOf, sessionOf] = [roles, emailed, updates, scores, open, sessions].map(by);
   const autopilot = await autopilotStatesFor(db, customers.map((row) => ({ id: row.id, services: access.get(row.id) || [] })));
-  const rows = customers.map(({ linkedinSaved, linkedinSavedAt, linkedinGiven, ...row }) => {
-    row.linkedin = linkedinSavedAt ? linkedinSaved || null : linkedinOrNull(linkedinGiven);
-    row.services = access.get(row.id) || [];
+  const active = activeSince(today);
+  const rows = customers.map(({ id, email, joinedAt, name, weeklyGoal, serviceMode, linkedinSaved, linkedinSavedAt, linkedinGiven, deleting, ...given }) => {
+    const [role, score] = [roleOf(id), scoreOf(id)];
+    const permission = permissionAnswer(given);
+    const row = { id, email, joinedAt, name, weeklyGoal, permissionType: permission.type, permissionEnd: permission.end, serviceMode,
+      appliedTotal: role.appliedTotal || 0, interviews: role.interviews || 0, offers: role.offers || 0,
+      lastUpdate: [role.lastUpdate, updateOf(id).lastUpdate].filter(Boolean).sort().at(-1) || null,
+      // Nobody decides roles for an account that is being deleted.
+      pendingReview: deleting ? 0 : role.pendingReview || 0,
+      appliedThisWeek: (role.appliedThisWeek || 0) + (emailedOf(id).total || 0),
+      atsAverage: score.atsAverage ?? null, matchAverage: score.matchAverage ?? null,
+      deliverablesOpen: openOf(id).total || 0, nextSession: sessionOf(id).startsAt || null, active: (role.newestRole || '') >= active,
+      linkedin: linkedinSavedAt ? linkedinSaved || null : linkedinOrNull(linkedinGiven), services: access.get(id) || [] };
     const daysLeft = permissionDaysLeft(row.permissionEnd, today);
     const behind = [];
     if (row.weeklyGoal && row.appliedThisWeek < row.weeklyGoal) behind.push('Below weekly goal (' + row.appliedThisWeek + ' of ' + row.weeklyGoal + ')');
-    if (row.pendingReview) behind.push(row.pendingReview + ' job' + (row.pendingReview === 1 ? '' : 's') + ' waiting for the customer');
-    if (daysLeft !== null && daysLeft <= 60) behind.push('Permission ends in ' + daysLeft + ' days (self-declared)');
+    if (row.pendingReview) behind.push(row.pendingReview + ' job' + (row.pendingReview === 1 ? '' : 's') + ' waiting for our team to decide');
+    if (daysLeft !== null && daysLeft <= 60) behind.push((daysLeft < 0 ? 'Permission end date has passed' : daysLeft === 0 ? 'Permission ends today'
+      : 'Permission ends in ' + daysLeft + ' day' + (daysLeft === 1 ? '' : 's')) + ' (self-declared)');
     const isTeam = team.has(row.email);
     return { ...row, daysLeft, behind, team: isTeam, onPlan: !isTeam && row.services.length > 0, autopilotState: autopilot.get(row.id) };
   });
-  const dayStart = dublinToUtc(today, 0, 0).toISOString();
-  const dayEnd = dublinToUtc(today, 23, 59).toISOString();
-  const [calls, followUps, deliverables, leads] = await Promise.all([
-    all(stmt(db, `SELECT kind, name, email, starts_at AS startsAt FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at <= ? ORDER BY starts_at`, dayStart, dayEnd)),
-    all(stmt(db, `SELECT c.email, m.role, m.company FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
-      WHERE a.follow_up_on = ? AND a.status IN ('submitted', 'interview', 'offer') LIMIT 50`, today)),
-    all(stmt(db, `SELECT c.email, x.service FROM service_deliverables x JOIN candidates c ON c.id = x.candidate_id WHERE x.status = 'in_progress' LIMIT 50`)),
-    stmt(db, "SELECT COUNT(*) AS total FROM funnel_leads WHERE status = 'new'").first(),
-  ]);
   const actions = [
     ...calls.map((call) => (call.kind === 'session' ? 'Session' : 'Intro call') + ' with ' + call.name + ' at ' + introCallLabel(call.startsAt)),
     ...followUps.map((item) => 'Follow up ' + item.role + ' at ' + item.company + ' for ' + item.email),
@@ -429,10 +495,39 @@ async function founderProgress(db, team = new Set()) {
     // Paid services that end within a week, so the team can offer a renewal in time.
     ...rows.flatMap((row) => row.services.filter((item) => item.daysLeft <= 7).map((item) => item.label + ' for ' + row.email
       + (item.daysLeft === 0 ? ' ends today' : ' ends in ' + item.daysLeft + ' day' + (item.daysLeft === 1 ? '' : 's')))),
-    ...(leads.total ? ['Contact ' + leads.total + ' new fit check lead' + (leads.total === 1 ? '' : 's')] : []),
+    ...(leads.total ? ['Contact ' + leads.total + ' new lead' + (leads.total === 1 ? '' : 's')] : []),
   ];
   const onPlan = rows.filter((row) => row.onPlan);
-  return json({ today, weekStart: week.startDay, customers: rows, onPlan: onPlan.length, behind: onPlan.filter((row) => row.behind.length).length, actions });
+  return json({ today, weekStart: week.startDay, customers: rows, totalAccounts: accounts.total, onPlan: onPlan.length, behind: onPlan.filter((row) => row.behind.length).length, actions });
+}
+
+// The rows of the pipeline on Today. pick chooses the applications by id first, so the names, CVs and phone numbers are
+// looked up only for the ones shown. The addresses in funnel_leads are saved in small letters (cleanEmail), so the lead
+// is found through its index: lower() around the column read every lead for every application (QA 23 Dec 2026, H4).
+async function pipelineRows(read, pick, ...params) {
+  const rows = await read(`SELECT a.id, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
+      a.notes, a.cv_version_id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
+      v.ats_missing_json AS atsMissing, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl, m.url,
+      m.company, m.role, c.id AS candidateId, c.email, ${CUSTOMER_NAME} AS name,
+      (SELECT l.phone FROM funnel_leads l WHERE l.email = lower(c.email) AND l.phone IS NOT NULL AND l.phone <> ''
+        ORDER BY l.created_at DESC LIMIT 1) AS phone
+    FROM (${pick}) chosen JOIN applications a ON a.id = chosen.id JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
+      ${CUSTOMER_NAME_JOINS} LEFT JOIN application_cv_versions v ON v.id = a.cv_version_id
+    ORDER BY a.updated_at DESC, a.id`, ...params);
+  return rows.map(({ atsMissing, ...row }) => ({ ...row, atsMissing: jsonOr(atsMissing, []) }));
+}
+
+// GET /api/staff/overview?customer=<id>: one customer's applications, newest first, for the pipeline's customer filter.
+// The full overview holds 200 applications of everybody, so an older customer could have none there (QA 23 Dec 2026, H7).
+async function founderCustomerPipeline(db, candidateId) {
+  if (!await candidateExists(db, candidateId)) fail(404, 'This customer was not found.');
+  const { one, list } = readTogether(db);
+  const [pipeline, counted] = await Promise.all([
+    pipelineRows(list, `SELECT a.id FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?
+      ORDER BY a.updated_at DESC, a.id LIMIT 500`, candidateId),
+    one('SELECT COUNT(*) AS total FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?', candidateId),
+  ]);
+  return json({ pipeline, pipelineTotal: counted.total });
 }
 
 // Founder command centre: totals, the application pipeline across customers, this week's bookings and the weekly mail run.
@@ -447,29 +542,28 @@ async function founderOverview(db) {
   // "This week" is customerWeek, from Monday 00:00 Irish time, as the Customers tab counts it (founderProgress).
   const week = customerWeek(today);
   const [applied, outcomes, replies, customers, leads, calls, pipeline, bookings, weekly] = await Promise.all([
-    stmt(db, `SELECT
-        (SELECT COUNT(*) FROM applications WHERE created_at >= ?1) + (SELECT COUNT(*) FROM delegated_work WHERE state = 'emailed' AND delivery_day >= ?4) AS today,
-        (SELECT COUNT(*) FROM applications WHERE created_at >= ?2) + (SELECT COUNT(*) FROM delegated_work WHERE state = 'emailed' AND delivery_day >= ?5) AS week,
-        (SELECT COUNT(*) FROM applications WHERE created_at >= ?3) + (SELECT COUNT(*) FROM delegated_work WHERE state = 'emailed' AND delivery_day >= ?6) AS month`,
-      since(0), week.start, since(29), sinceDay(0), week.startDay, sinceDay(29)).first(),
-    stmt(db, `SELECT SUM(CASE WHEN first_interview_at >= ?1 THEN 1 ELSE 0 END) AS interviews,
+    stmt(db, `SELECT COUNT(CASE WHEN day >= ?1 THEN 1 END) AS today, COUNT(CASE WHEN day >= ?2 THEN 1 END) AS week, COUNT(CASE WHEN day >= ?3 THEN 1 END) AS month
+      FROM (SELECT ${SENT_DAY} AS day FROM applications a UNION ALL SELECT delivery_day FROM delegated_work WHERE state = 'emailed')`,
+    today, week.startDay, sinceDay(29)).first(),
+    stmt(db, `SELECT COUNT(*) AS total, SUM(CASE WHEN first_interview_at >= ?1 THEN 1 ELSE 0 END) AS interviews,
         SUM(CASE WHEN first_offer_at >= ?1 THEN 1 ELSE 0 END) AS offers FROM applications`, since(29)).first(),
-    stmt(db, "SELECT COUNT(DISTINCT work_id) AS total FROM job_mail_events WHERE category = 'recruiter-reply' AND received_at >= ?", since(29)).first(),
-    stmt(db, 'SELECT COUNT(DISTINCT candidate_id) AS total FROM matches WHERE created_at >= ?', since(29)).first(),
+    // Applications with a reply, from the engine's own mail and from the replies Apply Desk read or the team recorded. The
+    // same rule as the customer's page (customerProgress): a receipt is not a reply, and one role counts once (QA 23 Dec 2026, A5).
+    stmt(db, `SELECT COUNT(*) AS total FROM (SELECT a.match_id AS id FROM application_updates u JOIN applications a ON a.id = u.application_id
+        WHERE u.category <> 'received' AND u.received_at >= ?1
+      UNION SELECT work_id FROM job_mail_events WHERE category NOT IN ('receipt', 'review') AND received_at >= ?1)`, since(29)).first(),
+    stmt(db, 'SELECT COUNT(DISTINCT candidate_id) AS total FROM matches WHERE created_at >= ?', activeSince(today)).first(),
     // New leads leave out spam, as the leads board does (staffLeads in funnel.mjs).
     stmt(db, `SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.created_at >= ?
       AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')`, since(6)).first(),
     stmt(db, "SELECT COUNT(*) AS total FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at < ?",
       dublinToUtc(today, 0, 0).toISOString(), dublinToUtc(today, 23, 59).toISOString()).first(),
-    all(stmt(db, `SELECT a.id, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
-        a.notes, a.cv_version_id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
-        v.ats_missing_json AS atsMissing, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl, m.url,
-        m.company, m.role, c.id AS candidateId, c.email, p.name,
-        (SELECT l.phone FROM funnel_leads l WHERE lower(l.email) = lower(c.email) AND l.phone IS NOT NULL AND l.phone <> ''
-          ORDER BY l.created_at DESC LIMIT 1) AS phone
-        FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
-        LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN application_cv_versions v ON v.id = a.cv_version_id
-        ORDER BY a.updated_at DESC LIMIT 200`)),
+    // 200 applications: every follow-up that is due, the newest interviews and offers, then the newest of the rest. By last
+    // change alone, the ones that needed work were the first to drop out (QA 23 Dec 2026, A3, B7 and H7).
+    pipelineRows((query, ...params) => all(stmt(db, query, ...params)), `SELECT a.id FROM applications a
+      ORDER BY COALESCE(a.follow_up_on <= ? AND a.status IN ('submitted', 'interview'), 0) DESC,
+        a.id IN (SELECT id FROM applications WHERE status IN ('interview', 'offer') ORDER BY updated_at DESC, id LIMIT 100) DESC,
+        a.updated_at DESC, a.id LIMIT 200`, today),
     all(stmt(db, `SELECT c.id, c.kind, c.name, c.email, c.starts_at AS startsAt, c.status, c.duration_min AS durationMin, c.created_at AS createdAt,
         l.score AS leadScore, l.target_role AS leadRole, l.phone, e.message
         FROM intro_calls c LEFT JOIN funnel_leads l ON l.id = ${FORM_BOOKING_FIT_CHECK} LEFT JOIN public_enquiries e ON e.id = c.enquiry_id
@@ -492,7 +586,9 @@ async function founderOverview(db) {
       newLeads: leads?.total || 0,
       callsToday: calls?.total || 0,
     },
-    pipeline: pipeline.map(({ atsMissing, ...row }) => ({ ...row, atsMissing: jsonOr(atsMissing, []) })),
+    pipeline,
+    // Every application there is, so the page can say when the list above is only part of them.
+    pipelineTotal: outcomes?.total || 0,
     bookings: bookings.map(({ message, ...booking }) => ({ ...booking, note: bookingNote(message) })),
     weekly: { lastSent: weekly?.lastSent || null, pending: weekly?.pending || 0 },
   });
@@ -526,7 +622,10 @@ async function staffServicesRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
   if (pathname === '/api/staff/progress' && method === 'GET') return founderProgress(env.DB, new Set((await crmTeam(env)).map((person) => person.email)));
-  if (pathname === '/api/staff/overview' && method === 'GET') return founderOverview(env.DB);
+  if (pathname === '/api/staff/overview' && method === 'GET') {
+    const customer = url.searchParams.get('customer');
+    return customer ? founderCustomerPipeline(env.DB, customer) : founderOverview(env.DB);
+  }
   const match = pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/(progress|deliverables|weekly)$/);
   if (!match) return null;
   const id = decodePath(match[1]);

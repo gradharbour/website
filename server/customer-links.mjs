@@ -52,6 +52,9 @@ function linkedinForCustomer(link) {
   return { url: link.url, updatedAt: link.updatedAt, by: !link.by ? null : ['customer', 'application-service'].includes(link.by) ? 'you' : 'team' };
 }
 
+// The application form and its draft hold the link too, and the contact line of a tailored CV is made from the form, so a
+// save writes all three (QA 23 Dec 2026, B13: the form and new CVs kept the old link). The form's revision and date stay as
+// they are, so a form that is open in another tab can still be saved.
 async function saveLinkedin(db, actor, candidateId, value, by) {
   const url = linkedinProfileUrl(value);
   const at = now();
@@ -61,6 +64,8 @@ async function saveLinkedin(db, actor, candidateId, value, by) {
     candidateId, url, at, by),
     trackActivity(db, actor.isAgent ? 'agent' : by === 'customer' ? 'customer' : 'staff', actor, url ? 'LinkedIn link saved' : 'LinkedIn link removed',
       candidateId, at, { candidateId }),
+    ...['application_permissions', 'onboarding_drafts'].map((table) => stmt(db, `UPDATE ${table} SET profile_json = json_set(profile_json, '$.linkedin', ?)
+      WHERE candidate_id = ? AND json_valid(profile_json)`, url || '', candidateId)),
   ]);
   return { url, updatedAt: at, by };
 }

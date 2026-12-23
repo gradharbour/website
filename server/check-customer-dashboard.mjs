@@ -276,3 +276,77 @@ assert.match(email, /Employer replies this week: 2\./);
 assert.ok(email.includes(origin + '/api/report/weekly?week=' + reportMonday));
 assert.match(email, /View your dashboard: https:\/\/gradharbour\.example\/dashboard#overview/);
 console.log('Passed one week and one reply rule: the dashboard, the report page and the weekly email count the same applications and replies.');
+
+// ---------- 10. What the pages say (QA 23 Dec 2026) ----------
+// The scripts run as they are, without a browser: the functions are taken from the page's own source.
+const pick = (source, name) => source.match(new RegExp('^(?:async )?function ' + name + '\\([\\s\\S]*?^}', 'm'))[0];
+const constant = (source, name) => source.match(new RegExp('^const ' + name + ' = [\\s\\S]*?;\\r?$', 'm'))[0];
+{
+  // I-extra: a role the customer stopped says so on the home page, as the shortlist does; I9: a new answer from the team is an update.
+  const home = runInNewContext([constant(homeJs, 'STAGE'), constant(homeJs, 'SERVICE'), constant(homeJs, 'STAGE_TIP'), constant(homeJs, 'stageOf'), "const seenKey = () => 'seen';",
+    pick(homeJs, 'changesSince'), '({ changesSince, STAGE, STAGE_TIP, stageOf })'].join('\n'), { localStorage: { getItem: () => String(Date.parse(T)), setItem() {} } });
+  const role = (extra) => ({ role: 'Analyst', company: 'Acme', stage: 'declined', timeline: [{ stage: 'shortlisted', date: later(5) }, { stage: 'declined', date: later(10) }], ...extra });
+  const texts = (...args) => Array.from(home.changesSince(...args).items, (item) => item.text);
+  assert.deepEqual(texts([role({ stoppedByCustomer: true }), role({})], [], [], []), ['Analyst at Acme: stopped by you', 'Analyst at Acme: skipped']);
+  assert.equal(home.STAGE[home.stageOf(role({ stoppedByCustomer: true }))][0], 'Stopped by you');
+  assert.match(home.STAGE_TIP.stopped, /^You stopped /);
+  assert.equal(home.stageOf({ stage: 'interview', stoppedByCustomer: true }), 'interview');
+  assert.doesNotMatch(homeJs, /chip\(item\.stage\)/, 'every status chip goes through stageOf');
+
+  const message = (repliedAt, extra = {}) => ({ id: 's', message: 'Can you check my CV?', createdAt: later(1), reply: repliedAt && 'Yes.', repliedAt, ...extra });
+  const [answered] = home.changesSince([], [], [], [message(later(30))]).items;
+  assert.deepEqual([answered.text, answered.href], ['The team answered your message “Can you check my CV?”', '#support']);
+  assert.deepEqual(texts([], [], [], [message(null), message(later(1)), message(later(-30), { createdAt: later(-60) })]), [], 'not without an answer, not an answer given at once, not one already seen');
+  assert.ok(texts([], [], [], [message(later(30), { message: 'x'.repeat(500) })])[0].length < 110, 'a long message is cut');
+  assert.match(homeJs, /api\('\/api\/support'\)/);
+  assert.match(homeJs, /changesSince\(apps, pending, progress\.deliverables, messages\)/);
+  // The route gives what the page reads.
+  sql.prepare("INSERT INTO support_messages (id, candidate_id, message, created_at, reply, replied_at) VALUES ('sup-1', ?, 'Question', ?, 'Answer', ?)").run(k, later(1), later(2));
+  const [fromRoute] = (await call('/api/support', { headers: person(k) })).messages;
+  assert.deepEqual([fromRoute.message, fromRoute.createdAt, fromRoute.repliedAt], ['Question', later(1), later(2)]);
+}
+{
+  // G5: the length and hours of a 1-on-1 come from the owner's booking settings. I13: Refresh reloads My services too.
+  const parts = new Map();
+  const part = () => ({ hidden: false, textContent: '', dataset: {}, style: { setProperty() {} }, listeners: {}, elements: new Proxy({}, { get: (target, key) => (target[key] ??= {}) }),
+    append() {}, replaceChildren() {}, setAttribute() {}, toggleAttribute() {}, querySelector: () => null, addEventListener(type, action) { this.listeners[type] = action; } });
+  const byId = (id) => { if (!parts.has(id)) parts.set(id, part()); return parts.get(id); };
+  byId('session-facts').textContent = '30 min · Mon to Fri, 10:00 to 18:00 Irish time';
+  const asked = [];
+  let slots = { days: [], durationMin: 45, hours: 'Saturday, 09:00 to 11:00 Irish time' };
+  const api = async (path) => { asked.push(path); return path === '/api/sessions/slots' ? slots : JSON.parse(JSON.stringify({ ...mine, services: [] })); };
+  const timers = [];
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 5); });
+  runInNewContext(customerServicesJs.replace(/^import .*$/m, ''), { api, byId, node: () => part(), tell() {}, window: { addEventListener() {} }, document: { dispatchEvent() {} }, CustomEvent, Intl,
+    setTimeout: (action) => timers.push(action) });
+  for (const action of timers.splice(0)) action();
+  await settle();
+  assert.deepEqual(asked.splice(0), ['/api/progress', '/api/sessions/slots']);
+  assert.equal(byId('session-facts').textContent, '45 min · Saturday, 09:00 to 11:00 Irish time');
+  slots = { days: [] };
+  byId('refresh-dashboard').listeners.click?.();
+  await settle();
+  assert.deepEqual(asked.splice(0), ['/api/progress', '/api/sessions/slots'], 'Refresh loads the services again while they are open');
+  assert.equal(byId('session-facts').textContent, '45 min · Saturday, 09:00 to 11:00 Irish time', 'an answer without the hours keeps the line');
+  byId('services').hidden = true;
+  byId('refresh-dashboard').listeners.click?.();
+  await settle();
+  assert.deepEqual(asked, [], 'a closed view loads when it opens');
+  assert.match(html, /<span class="vs-sub" id="session-facts">/);
+  assert.doesNotMatch(homeJs, /30-minute/);
+}
+{
+  // I12: other roles in About you than in the confirmed application form: the page says which form applications use.
+  const note = async (permission, roles) => runInNewContext(pick(portalJs, 'confirmedRolesNote') + ';confirmedRolesNote', { api: async () => ({ permission }) })(roles);
+  const confirmed = { mode: 'active', profile: { roles: 'Data Analyst, Business Analyst' } };
+  const text = ' Applications still use the roles you confirmed in Applications on your behalf. Update them there too.';
+  assert.equal(await note(confirmed, 'Nurse'), text);
+  assert.equal(await note({ ...confirmed, mode: 'paused' }, 'Nurse'), text);
+  assert.equal(await note(confirmed, ' data analyst,business analyst '), '', 'the same roles');
+  assert.equal(await note({ ...confirmed, mode: 'withdrawn' }, 'Nurse'), '', 'no applications are made');
+  assert.equal(await note(null, 'Nurse'), '');
+  assert.equal(await runInNewContext(pick(portalJs, 'confirmedRolesNote') + ';confirmedRolesNote', { api: async () => { throw new Error('offline'); } })('Nurse'), '', 'the profile is saved all the same');
+  assert.match(portalJs, /await confirmedRolesNote\(data\.targetRoles\)/);
+  assert.match(html, /Applications on your behalf/);
+}
+console.log('Passed the page texts: stopped roles, new answers from the team, session length and hours, Refresh for My services, and the roles applications use.');

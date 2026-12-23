@@ -205,7 +205,7 @@ assert.equal(aliceRow.deliverablesOpen, 1);
 // The Customers dashboard sorts and labels by when each account was made.
 assert.match(aliceRow.joinedAt, /^\d{4}-\d{2}-\d{2}T/);
 assert.ok(aliceRow.behind.some((reason) => reason.startsWith('Below weekly goal (2 of 5)')));
-assert.ok(aliceRow.behind.some((reason) => reason === '1 job waiting for the customer'));
+assert.ok(aliceRow.behind.some((reason) => reason === '1 job waiting for our team to decide'));
 assert.ok(aliceRow.behind.some((reason) => /^Permission ends in 4[456] days \(self-declared\)$/.test(reason)));
 assert.ok(founder.actions.some((action) => action.startsWith('Follow up Data Analyst <script> at Synthetic Co')));
 assert.ok(founder.actions.includes('Finish CV Rewrite for alice@example.com'));
@@ -252,3 +252,94 @@ assert.match(withSummary, /- Our team is checking 1 new job/);
 const jobs = await readFile(new URL('./application-jobs.mjs', import.meta.url), 'utf8');
 assert.match(jobs, /jobScheduleCustomerUpdates\(db,pilot\?\.candidate,env\.GRADHARBOUR_WEEKLY_SUMMARY_ENABLED==='true'\)/);
 console.log('Passed weekly summary: counts, keyword average, interviews, next steps, escaping, sign-in, owner view and the email addition gated off by default.');
+
+// 8. A long list keeps every application (QA 23 Dec 2026, A-extra, B3, I3). Carol has an interview from two months ago, 130
+// newer roles without an application and three applications from today. The page, the week's numbers and the weekly page
+// all used the newest 100 roles, so the interview and part of the applications went missing.
+await call('/api/account', { method: 'POST', headers: { 'oai-authenticated-user-id': 'carol', 'oai-authenticated-user-email': 'carol@example.com' } });
+const carol = { 'oai-authenticated-user-id': 'carol', 'oai-authenticated-user-email': 'carol@example.com' };
+const daysAgo = (days) => new Date(Date.now() - days * 86400000).toISOString();
+const role = (id, created, decision = 'approved') => insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
+  VALUES (?, 'carol', 'Synthetic Co', ?, 'Dublin', 'https://example.com/job', '', ?, ?, ?)`, id, 'Role ' + id, decision, created, decision === 'pending' ? null : created);
+const applied = (id, created) => {
+  role('m-' + id, created);
+  insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on)
+    VALUES (?, ?, 'submitted', '', '', ?, ?, ?)`, id, 'm-' + id, created, created, created.slice(0, 10));
+};
+const setStatus = (id, status, when) => sql.prepare('UPDATE applications SET status = ?, updated_at = ? WHERE id = ?').run(status, when, id);
+applied('c-old', daysAgo(60));
+setStatus('c-old', 'interview', daysAgo(50));
+for (const id of ['c-1', 'c-2', 'c-3']) applied(id, at);
+for (let index = 0; index < 130; index++) role('m-c-wait-' + String(index).padStart(3, '0'), new Date(Date.now() + 1000 + index).toISOString(), 'pending');
+{
+  const { applications } = await call('/api/progress', { headers: carol });
+  assert.equal(applications.find((item) => item.id === 'm-c-old')?.stage, 'interview', 'an old interview stays on the page');
+  assert.equal(applications.length, 134, 'every role of this customer');
+  assert.equal(applications[0].id, 'm-c-wait-129', 'newest first, as before');
+  assert.equal(applications.at(-1).id, 'm-c-old');
+  assert.match(await (await request('/api/report/weekly', { headers: carol })).text(), /Applications submitted<\/th><td>3</);
+  assert.equal((await call('/api/staff/candidates/carol/progress', { headers: owner })).applications.length, 134);
+}
+
+// 9. A corrected status is corrected everywhere (QA 23 Dec 2026, B5): the steps above the status now are left out of the
+// customer's timeline, stage, week and "Status history". The database keeps the events for the team's record.
+{
+  const seen = async (id) => {
+    const item = (await call('/api/progress', { headers: carol })).applications.find((row) => row.id === 'm-' + id);
+    const { history } = await call('/api/applications/' + id + '/history', { headers: carol });
+    return [item.stage, item.timeline.map((step) => step.stage).join(), history.map((step) => step.status).join()];
+  };
+  setStatus('c-1', 'offer', at);
+  assert.deepEqual(await seen('c-1'), ['offer', 'shortlisted,approved,submitted,offer', 'submitted,offer']);
+  setStatus('c-1', 'submitted', at);
+  assert.deepEqual(await seen('c-1'), ['submitted', 'shortlisted,approved,submitted', 'submitted'], 'a wrong offer, put back');
+  assert.match(await (await request('/api/report/weekly', { headers: carol })).text(), /Offers<\/th><td>0</);
+  setStatus('c-2', 'interview', at);
+  setStatus('c-2', 'rejected', at);
+  assert.deepEqual(await seen('c-2'), ['rejected', 'shortlisted,approved,submitted,interview,rejected', 'submitted,interview,rejected'], 'a real refusal keeps the interview');
+  setStatus('c-2', 'interview', at);
+  assert.deepEqual(await seen('c-2'), ['interview', 'shortlisted,approved,submitted,interview', 'submitted,interview'], 'a wrong refusal, put back');
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM application_status_events WHERE application_id = 'c-2'").get().n, 3, 'the events stay in the database');
+}
+
+// 10. A role the customer stopped is told apart from one the team did not choose (QA 23 Dec 2026, I-extra). The stage stays
+// 'declined', so counts and filters do not change.
+{
+  role('m-c-stopped', at, 'declined');
+  sql.prepare("UPDATE matches SET withdrawn_at = ? WHERE id = 'm-c-stopped'").run(at);
+  role('m-c-passed', at, 'declined');
+  const pick = (list, id) => { const { stage, stoppedByCustomer } = list.applications.find((item) => item.id === id); return [stage, stoppedByCustomer]; };
+  for (const list of [await call('/api/progress', { headers: carol }), await call('/api/staff/candidates/carol/progress', { headers: owner })]) {
+    assert.deepEqual(pick(list, 'm-c-stopped'), ['declined', true]);
+    assert.deepEqual(pick(list, 'm-c-passed'), ['declined', undefined]);
+  }
+}
+// 11. A role the Apply queue closed is not waiting for anybody (QA 23 Dec 2026, F3): the weekly page and the team's customer
+// file count the same roles as the queue.
+{
+  const waiting = async () => [(await (await request('/api/report/weekly', { headers: carol })).text()).match(/checking (\d+) new jobs/)[1],
+    (await call('/api/staff/candidates/carol/file', { headers: owner })).file.work.matches.pending];
+  assert.deepEqual(await waiting(), ['130', 130]);
+  for (const [id, state, note] of [['m-c-wait-001', 'closed', 'Dropped: duplicate.'], ['m-c-wait-002', 'closed', 'Job expired'], ['m-c-wait-003', 'ready-to-decide', null]]) {
+    insert("INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?, 'carol', ?, ?, ?, ?)", id, state, note, at, at);
+  }
+  assert.deepEqual(await waiting(), ['128', 128]);
+}
+// 12. The activity log names what the customer did (QA 23 Dec 2026, I5 and I-extra): stopping a role read "Match declined", as
+// if the team had passed on it, and on, paused and withdrawn all read "Application service setting saved".
+{
+  const logged = () => sql.prepare("SELECT action FROM staff_activity WHERE candidate_id = 'carol' AND actor_kind = 'customer' ORDER BY id DESC LIMIT 1").get().action;
+  role('m-c-stop-me', at);
+  await call('/api/matches/m-c-stop-me/decision', { method: 'POST', data: { decision: 'withdraw' }, headers: carol });
+  assert.equal(logged(), 'Customer stopped the application');
+  insert("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('carol', 'cv-carol', 'carol.pdf', 10, ?)", at);
+  const answers = { name: 'Carol', roles: 'Data Analyst', locations: 'Dublin', workRight: 'Stamp 1G', facts: 'MSc', experience: 'Two years', skills: 'SQL', sponsorship: 'no', authorised: 'yes', mail: 'none',
+    cvId: 'cv-carol', consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true };
+  const save = async (mode, revision, data = {}) => { await call('/api/application-service', { method: 'PUT', data: { mode, revision, ...data }, headers: carol }); return logged(); };
+  assert.equal(await save('active', 0, answers), 'Application service turned on');
+  assert.equal(await save('active', 1, answers), 'Application service setting saved', 'the form saved again while it is on');
+  assert.equal(await save('paused', 2), 'Application service paused');
+  assert.equal(await save('active', 3, { resume: true }), 'Application service turned on');
+  assert.equal(await save('withdrawn', 4), 'Application service withdrawn');
+}
+console.log('Passed long lists, corrected statuses and roles the customer stopped: page, week, weekly page and status history agree.');
