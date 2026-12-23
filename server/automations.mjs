@@ -325,13 +325,14 @@ const AUTOMATION_SOURCES = {
   // The time is that of the activity written in one batch with a new application: the engine dates the application itself by when it
   // was sent, often hours earlier, and updated_at also moves on every later change, so an old application marked rejected used to
   // tell the customer "we applied for you" (QA 23 Dec 2026, F1). Imported past applications and ones a customer recorded have
-  // another activity: we did not send those. updated_at is never earlier than that activity,
-  // so it keeps the read to rows changed since the cursor.
-  'application.sent': [['applications', 'matches', 'staff_activity'], `SELECT a.id, MIN(s.occurred_at) AS ts, m.candidate_id AS candidate FROM applications a
-    JOIN matches m ON m.id = a.match_id
-    JOIN staff_activity s ON s.candidate_id = m.candidate_id AND s.subject_id = a.id
+  // another activity: we did not send those. A tracking number starts with the day of its activity (trackingId, common.mjs), so its
+  // index reads only the activity since the cursor's day; from the applications it would read a customer's whole log for each one
+  // changed since the cursor. CROSS JOIN keeps that order.
+  'application.sent': [['applications', 'matches', 'staff_activity'], `SELECT a.id, MIN(s.occurred_at) AS ts, m.candidate_id AS candidate
+    FROM staff_activity s CROSS JOIN applications a ON a.id = s.subject_id CROSS JOIN matches m ON m.id = a.match_id
+    WHERE s.tracking_id >= 'T' || substr(replace(?1, '-', ''), 3, 6) AND s.occurred_at >= ?1
       AND s.action IN ('Application recorded', 'Application submitted by the engine')
-    WHERE a.updated_at >= ?1 AND s.occurred_at >= ?1 GROUP BY a.id ORDER BY ts, a.id LIMIT 100`],
+    GROUP BY a.id ORDER BY ts, a.id LIMIT 100`],
   'reply.received': [['application_updates'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM application_updates
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
   // Not the notices Apply Desk puts on a customer's dashboard (applydeskAskCustomer): those come from the team.

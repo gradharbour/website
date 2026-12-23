@@ -431,6 +431,17 @@ sql.prepare("UPDATE applications SET status = 'rejected', updated_at = ? WHERE i
 await tick();
 assert.deepEqual(runsOf(appR.id).map((run) => run.event_id).sort(), ['application.sent:a-late', 'application.sent:a-new'],
   'an old application edited after the rule was turned on makes no run');
+// The read runs every five minutes: it goes through the activity since the cursor's day, never through every application or a customer's
+// whole activity log (D1 Free allows 5 million rows a day for the whole site).
+const asked = [];
+const prepare = DB.prepare;
+DB.prepare = (query) => { asked.push(query); return prepare(query); };
+await tick();
+DB.prepare = prepare;
+const sentQuery = asked.find((query) => query.includes('Application submitted by the engine'));
+const sentPlan = sql.prepare('EXPLAIN QUERY PLAN ' + sentQuery.replaceAll('?1', "'2026-12-23T08:00:00.000Z'")).all().map((row) => row.detail).join('; ');
+assert.match(sentPlan, /SEARCH s USING INDEX staff_activity_tracking \(tracking_id>\?\)/, sentPlan);
+assert.doesNotMatch(sentPlan, /SCAN/, sentPlan);
 await edit(appR, { enabled: false });
 
 // N. A task rule whose assignee has left the team fails and makes no task.
