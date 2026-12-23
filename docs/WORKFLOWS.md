@@ -2,7 +2,9 @@
 
 Step-by-step flows with the route and code names, so a new contributor can find the code for each step. Part of the set [ARCHITECTURE.md](ARCHITECTURE.md), [DATA-MODEL.md](DATA-MODEL.md), [WORKFLOWS.md](WORKFLOWS.md).
 
-Every step comes from the code or an existing doc. Where the code does not settle a point, the text says "unclear". Status tags: "live" means on `main` (commit `add5ba4`); "branch" means only on `apply-desk-autopilot-design`, not released. `GRADHARBOUR_SUBMISSIONS_ENABLED` is `false`: no software submits a real application to an employer.
+Every step comes from the code or an existing doc. Where the code does not settle a point, the text says "unclear". Status tags: "live" means on `main`; "branch" meant only on `apply-desk-autopilot-design` on 15 December 2026, the day this was written.
+
+Update of 23 December 2026: that branch is merged into `main` (pull requests 46 and 72), so read "branch" as live, also in the task map of (d). `GRADHARBOUR_SUBMISSIONS_ENABLED` is `true` in `wrangler.jsonc` since the founder's written OK of 15 December 2026 (pull request 85). Each send still needs its own gate: an owner's switch and, in the cloud browser, a named person's "Approve and submit".
 
 Contents: (a) enquiry to call, (b) sign-up to checklist, (c) job search to weekly digest, (d) autopilot, (e) cloud apply, (f) export and deletion, (g) staff access.
 
@@ -12,7 +14,7 @@ Pages: `dist/fit-check.html` and `fit-check.js`, `dist/book-call.html` and `book
 
 ```mermaid
 flowchart TD
-  V["Visitor"] --> FC["Fit check, 6 questions: POST /api/fit-check"]
+  V["Visitor"] --> FC["Fit check, 5 questions: POST /api/fit-check"]
   V --> CV["CV checker in browser, results by email: POST /api/cv-check-lead"]
   V --> MSG["Contact or book form: POST /api/contact, POST /api/book"]
   FC --> LEAD["funnel_leads row, plus a public_enquiries row"]
@@ -31,7 +33,7 @@ flowchart TD
 
 Steps:
 
-1. A visitor does the fit check (6 questions; the result uses their own dates), runs the CV checker (the CV stays in the browser; only the score and fix sentences are sent if they ask for results by email), or sends a contact or book message. Each accepted form calls `limitPublicForm` (`signup_rate_limits`) and needs `GRADHARBOUR_CONTACT_KEY` to be set, otherwise the public forms stay closed. A visitor activity row is added without the form text.
+1. A visitor does the fit check (5 questions, or 4 for people who are asked no dates; the result uses their own dates), runs the CV checker (the CV stays in the browser; only the score and fix sentences are sent if they ask for results by email), or sends a contact or book message. Each accepted form calls `limitPublicForm` (`signup_rate_limits`) and needs `GRADHARBOUR_CONTACT_KEY` to be set, otherwise the public forms stay closed. A visitor activity row is added without the form text.
 2. The server stores a `funnel_leads` row (fit check or CV check) and a `public_enquiries` row (so it shows under Website messages). Contact and book messages create only a `public_enquiries` row.
 3. A booking uses the slot engine in `funnel.mjs` and `crm-booking.mjs`. Default hours are Monday to Friday 10:00 to 18:00 Europe/Dublin, the next 14 weekdays, 2 hours notice, up to 24 a day; an owner changes the hours in Operations > Settings (`crm_settings`). Booked times, breaks, blocked dates and (with the bridge on) busy times in the company calendar (`crm_settings` key `calendar_busy`) are never offered. The result is an `intro_calls` row.
 4. The guest gets a private link `/book-call?manage=...`, signed with `GRADHARBOUR_CONTACT_KEY`, to move or cancel until the call starts. Changing that key breaks old links.
@@ -83,10 +85,12 @@ flowchart TD
   L --> F["find_jobs.py, screen against eligibility and 90-day employer rule"]
   F --> M["POST /api/agent/sync, kind match"]
   M --> Q1["applydesk_queue: ready-to-decide, or closed if duplicate"]
+  H["Team member adds a role: POST /api/staff/matches"] --> Q3["applydesk_queue: ready-to-decide, with a note if it looks like a duplicate"]
   Q1 --> T["tailor.py: audit 85+, ATS Hound 80+; PUT /api/agent/cv; sync deliverable"]
-  T --> D{"Who decides"}
-  D -->|"customer: POST /api/matches/:id/decision"| Q2["ready-to-apply, or needs-person if the row has a reason"]
-  D -->|"the team always decides: POST /api/staff/apply-queue/:matchId/decide"| Q2
+  Q3 --> T
+  T --> D{"Our team decides: POST /api/staff/apply-queue/:matchId/decide"}
+  D -->|"approve"| Q2["ready-to-apply, or needs-person if the row has a reason"]
+  D -->|"decline, with a reason"| X["closed"]
   Q2 --> A["Apply: by hand (this workflow) or cloud (workflow e)"]
   A --> P["Move to applied with proof: confirmation number or screen seen"]
   P --> TR["Track replies: mail tick, application_updates, status events"]
@@ -98,7 +102,7 @@ Steps and code:
 1. Roster. The agent calls `GET /api/agent/roster` with its `gha_` key. It gets the people with a live paid service, each with their services and the day each ends, whether the autopilot switch is on, whether the team may decide, the daily cap, and how many CVs were built today, plus the current leases and the `parallel` setting. The agent reads one person with `GET /api/agent/people/:id` (header `X-Candidate-Email` must match) and the base CV with `GET /api/agent/people/:id/cv`.
 2. Lease. `POST /api/agent/leases` takes a lease per customer and stage (`find`, `tailor`, `apply`, `track`; 60 to 3600 seconds) so two workers never work the same customer. `POST /api/agent/leases/release` frees it. Table `agent_leases`.
 3. Find and screen. `apply-desk/find_jobs.py` finds roles; `applydesk/fit.py` and `applydesk/gate.py` screen them (right to work, sponsorship, a duplicate at the same employer within 90 days).
-4. Sync a match. `POST /api/agent/sync` (schema `gradharbour.applydesk.push.v2`, 1 to 50 records, each with a 32-hex idempotency key kept in `agent_records` or `agent_records_extra`). Record kinds: `match`, `application` (with `past:true` for history), `status`, `email`, `close`, `deliverable`. A `match` creates a `matches` row and an `applydesk_queue` row in state `ready-to-decide` (state `closed` when it duplicates an employer in the last 90 days). A match synced while the customer's autopilot is off has no row yet, so starting or resuming the autopilot (`PUT /api/staff/candidates/:id/autopilot`, action `start`) queues every pending, open match without an application or row (up to 300 at a time, in three database calls), with the same 90-day duplicate rule. A role a team member adds by hand (`POST /api/staff/matches`) gets its row in the same batch whether or not the autopilot runs; the answer has `queue: {state, note}`, `closed` with the reason when it is a duplicate.
+4. Sync a match. `POST /api/agent/sync` (schema `gradharbour.applydesk.push.v2`, 1 to 50 records, each with a 32-hex idempotency key kept in `agent_records` or `agent_records_extra`). Record kinds: `match`, `application` (with `past:true` for history), `status`, `email`, `close`, `deliverable`. A `match` creates a `matches` row and an `applydesk_queue` row in state `ready-to-decide` (state `closed` when it duplicates an employer in the last 90 days). A match synced while the customer's autopilot is off has no row yet, so starting or resuming the autopilot (`PUT /api/staff/candidates/:id/autopilot`, action `start`) queues every pending, open match without an application or row (up to 300 at a time, in three database calls), with the same 90-day duplicate rule. A role a team member adds by hand (`POST /api/staff/matches`) gets its row in the same batch whether or not the autopilot runs. It is always `ready-to-decide`, because a person chose it: when it looks like a duplicate, the row's note and the answer's `queue: {state, note}` say "Looks like a duplicate: ...". Start does the same for such a role, which it knows by its activity "Match added"; only an agent's role is closed as a duplicate. A role of the older engine (`application-jobs.mjs`, off unless `GRADHARBOUR_OLD_ENGINE` is `on`) gets no row on purpose: that engine sends its roles without the team's decision, so a row would let a person apply a second time.
 5. Tailored CV and ATS score. `apply-desk/tailor.py` writes the CV with prompt `prompts/resume_prompt_v5.md`, humanises it and checks it: the pass mark is audit 85 or more and ATS Hound 80 or more. `PUT /api/agent/cv` uploads the PDF (`application_cv_versions`, file `candidate-cvs/<cvId>` in R2; the keyword match is in `ats_score` and `ats_missing_json`; `customer-services.mjs` scores it with the same whole-phrase rule as the CV checker). Right after it, sync sends the Word copy tailor.py wrote next to it with `POST /api/agent/cv/<cvId>/docx` (file `candidate-cv-docx/<cvId>`, the `docx_*` columns from migration `0035`): application forms get the Word CV, not the PDF (founder rule, 15 Dec 2026).
 6. Run summary. At the end of a customer's run the agent posts `POST /api/agent/runs` (found, dropped, built, average ATS, errors) into `applydesk_runs`. Counts and short reasons only.
 7. The customer does not decide roles. The dashboard lists matches (`GET /api/matches`, which also returns `codeRequests`, `stoppable`) and shows a pending role as "Our team is reviewing this role". `POST /api/matches/:id/decision` (`decideMatch`) refuses a customer's approve or decline with 409 "Our team decides on roles for you."; the customer can still stop an application before it is recorded (`decision: withdraw`), which closes its queue row in the same batch. Decisions are in `match_decision_events`.
@@ -107,7 +111,7 @@ Steps and code:
 
 | From | Can move to |
 | --- | --- |
-| `ready-to-decide` | none (only the decide routes) |
+| `ready-to-decide` | `closed`, only when nobody can approve the role any more (see below); otherwise only the decide route of step 8 |
 | `ready-to-apply` | `needs-person`, `applied`, `closed` |
 | `needs-person` | `waiting-customer`, `applied`, `closed` |
 | `waiting-customer` | `needs-person`, `closed` |
@@ -115,14 +119,17 @@ Steps and code:
 | `reply` | `closed` |
 | `closed` | none |
 
+   Nobody can approve a role any more when its customer cannot be applied for now (step 6), the customer stopped it, the team declined it or its job closed. Saying no sends nothing, so an owner, or the staff member who holds the role, can still move it to `closed`, from `ready-to-decide` too. For a customer who cannot be applied for now they can also decline it there (`mayClearBlocked`), and the holder can still record `applied`, because the application may already be sent; the activity log says each of these was done after the block. A customer who asked for deletion is hidden from the queue, and nobody can move their roles.
+
    A staff member takes a role (`POST /api/staff/apply-queue/:matchId/take`, a take lasts 2 hours, one holder at a time; `release` gives it back). The take needs an open-check ("the team saw the posting still open", valid 24 hours: `POST .../open`), except for a role in `applied` or `reply`. A role that was declined or that the customer stopped cannot be taken, opened or submitted. The team closing a role that was not applied for also declines it (`decision` `declined`, `closed_at` and `withdrawn_at` stay empty). A new tailored CV for an approved role takes the approval back and returns the row to `ready-to-decide`. The list (`GET /api/staff/apply-queue`) holds up to 500 roles, open work first; `?state=` reads one state. The holder reads the apply pack (`GET .../pack`, which renews the take): job link, tailored CV, answers from the details checklist. The person applies on the employer's own site. Every move needs the live take (owners and agents are exempt) and passes `applydeskEligible`.
 10. Needs a person. A role that needs a CAPTCHA, a sign-in, a new account, a one-time code or has an unreadable page moves to `needs-person` with a reason (`captcha`, `sign-in`, `account`, `code`, `unreadable`). One staff task goes to the owner (the emails are one digest an hour); it is marked done when the role leaves `needs-person`, and coming back makes a new one. Reminders: 4 hours to the assignee, 24 hours to the owner. `askCustomer` (only to `waiting-customer`) emails the customer and adds a dashboard notice; after 72 hours the role returns to the team (a role waiting for a one-time code has neither the reminder nor the 72-hour return). While the reason is `code` or `account`, in `needs-person` or `waiting-customer`, and a team member holds the role, the customer can send a one-time code (`POST /api/me/applydesk/code`); the code lives 10 minutes in KV or the Cache API (`applydesk-code:<matchId>`), never in D1; the holder reads it with "Get log-in code" on the row (`POST /api/staff/apply-queue/:matchId/code`). In branch Task 14 a code can also come from the customer's connected mailbox. Software never types a password or code and never solves a CAPTCHA.
 11. Proof. Moving to `applied` needs proof: a confirmation number (`{confirmation}`) or `{screenSeen:true}` (the mail tick then looks for the portal's email). The `applications` row and `application_status_events` are written. Staff can also record an application directly with `POST /api/staff/applications` and update it with `PATCH /api/staff/applications/:id`; the queue row follows: `applied` with the application, `reply` with an interview, an offer or a rejection, and back to `applied` when such a status is corrected to submitted and no employer reply was recorded.
 12. Tracking replies. A mail tick every 60 minutes per connected mailbox (up to 25 mailboxes per tick, within the subrequest budget; `applydesk-autopilot.mjs`) reads the customer's job mailbox (`job_mailboxes`, Google OAuth, token sealed with `GRADHARBOUR_JOB_MAILBOX_KEY`), classifies mail, writes `application_updates` and moves the role to `reply`. A reply makes a staff task ("Reply needed", key `applydesk-reply:<applicationId>`). An `applied` role whose application is still `submitted`, with no update after 7 days, gets a follow-up task (`applydesk-follow:<applicationId>`). Agents can also post `status` and `email` records through `/api/agent/sync`. The customer's timeline reads `tracking.mjs`.
-13. Weekly digest. Every Monday the 08:00 UTC cron queues the weekly customer update (`customerScheduled`, `service_mail`; the richer summary needs `GRADHARBOUR_WEEKLY_SUMMARY_ENABLED`). The Apply Desk weekly customer digest (marker `applydesk-weekly:<candidateId>`) uses real database counts. An hourly digest of roles that need a person goes to the owner. A watchdog flags a customer whose agent runs keep failing (marker `applydesk-run-fail:<candidateId>`; the HANDOFF describes it as a 6-hour check).
+13. Weekly digest. Every Monday the 08:00 UTC cron queues the weekly customer update (`customerScheduled`, `service_mail`; the richer summary needs `GRADHARBOUR_WEEKLY_SUMMARY_ENABLED`) for up to 60 customers and sends the first 8; the hourly cron queues the rest and the 5-minute tick sends them, 4 at a time. The Apply Desk weekly customer digest (marker `applydesk-weekly:<candidateId>`) uses real database counts. An hourly digest of roles that need a person goes to the owner. A watchdog flags a customer whose agent runs keep failing (marker `applydesk-run-fail:<candidateId>`; the HANDOFF describes it as a 6-hour check).
 14. Customer stop. The customer can stop one role (`POST /api/me/applydesk/stop`) while it is still stoppable. It does the same as step 7: the match gets `decision` `declined` and `withdrawn_at`, the queue row closes with the note "The customer stopped this application", and an open needs-a-person task is done.
+15. Time limits (`applydeskReminders`, on the 5-minute tick, once for each time in a state). `needs-person`: the owner after 4 hours when nobody holds the role, and again after 24 hours. `ready-to-decide` and `ready-to-apply`: the owner after 24 hours. `waiting-customer`: the customer after 24 hours, and the role goes back to `needs-person` after 72. A role that is over (stopped, declined or its job closed) gets none of these and is not in the hourly digest, also when its row is still open from before 23 December 2026.
 
-Status: steps 1 to 6 and the queue API (Tasks 1 to 6, 13, 17) are live. Mailbox codes, the details checklist, the apply pack and proof details, and the health digests (Tasks 14, 16, 18, 19) are on the branch. Real employer submission stays off.
+Status: every step is live. For real employer submissions see the update at the top.
 
 ## (d) Apply Desk autopilot: roster, prepare, agents, sync, queue
 
@@ -151,7 +158,7 @@ Control:
 | Global settings | `GET` or `PUT /api/staff/applydesk/settings` (read `ops`, write owner), one JSON row in `crm_settings` key `applydesk`: `owner`, `accountAccessLive`, `parallel`, `cloudLive`, `ownerWhatsapp` | All off or null; `parallel` 4 |
 | Worker isolation | Each customer: own temp folder, own lease, own run summary row. A worker never opens another customer's folder. | |
 
-Task map (plan order is 1 to 6, 17, 13, 14, 15, 16, 18, 19, 20, then 7 to 12). Status is from the HANDOFF (13 December) and the branch today.
+Task map (plan order is 1 to 6, 17, 13, 14, 15, 16, 18, 19, 20, then 7 to 12). Status is from the HANDOFF (13 December) and the branch on 15 December 2026; everything marked "Branch" is on `main` now.
 
 | Task | What | Status |
 | --- | --- | --- |
@@ -176,7 +183,7 @@ Task map (plan order is 1 to 6, 17, 13, 14, 15, 16, 18, 19, 20, then 7 to 12). S
 | 11 | Public wording draft | In Akshay's PR #61, waiting for the founder's written OK |
 | 12 | Docs and full verification | Done on the branch |
 
-The branch now waits for the final whole-branch review (which must re-check Tasks 18, 19, 20 and 7) and for the founder's OK to merge and deploy.
+The branch was merged on 15 December 2026 (pull request 72). The cloud browser (83), the Connections card (81) and small corrections (86 to 89) followed that day and the next.
 
 Job boards (LinkedIn Easy Apply, Indeed Apply, Glassdoor): no software applies. The role gets route `job-board`. A team member applies by hand in the customer's own account, with the login from Connections. Since 15 Dec 2026 no account-access consent is checked (founder decision); `accountAccessLive` stays as a setting but no longer blocks. `apply-desk/CLAUDE.md` and `apply-desk/README.md` say the same since 15 December: the team signs in by hand with the audited vault reveal; software never types passwords or codes and never auto-applies.
 
@@ -186,7 +193,7 @@ To run it locally with fictional customers, follow `docs/superpowers/TESTING-GUI
 
 ## (e) Cloud apply with phone approval and the human-handoff rules
 
-Status: branch only (Task 20, migration `0034`, `server/applydesk-cloud.mjs`). Off until an owner turns on `cloudLive`. No browser provider adapter ships, so `start` answers 503 "The cloud browser is not connected yet." Doc: `docs/APPLYDESK-CLOUD.md`.
+Status: on `main`, off until an owner turns on `cloudLive` (Task 20, migration `0034`, `server/applydesk-cloud.mjs`). The browser is Cloudflare Browser Run (`server/applydesk-browser.mjs`, the `BROWSER` binding in `wrangler.jsonc`); without that binding `start` answers 503 "The cloud browser is not connected yet." Doc: `docs/APPLYDESK-CLOUD.md`.
 
 ```mermaid
 stateDiagram-v2
@@ -225,7 +232,7 @@ Rules:
 4. For LinkedIn Easy Apply, Indeed Apply and Glassdoor (route `job-board`, decided on the server from the role's link by `applydeskIsBoard`) the code (`applydeskCloudDrive`) opens the page and pauses with reason `sign-in`. The person reveals the customer's own password with the audited vault reveal and signs in inside the live view, then taps Done, continue; the session goes to `manual` and the person does every click. Software never types a password (ruling of 15 Dec 2026).
 5. "Approve and submit" is done by the named holder or an owner, from a phone through the live view. It rechecks `cloudLive` and `GRADHARBOUR_SUBMISSIONS_ENABLED`. While submissions are off it answers 409.
 6. Each session has its own browser context (no shared cookies). A session is closed and wiped after each role and after 15 minutes idle while software has it, or 2 hours idle while a person has it (`applydeskCloudSweep`, on the 5-minute tick). Only the confirmation screenshot is kept, in R2 `applydesk-proof/<candidateId>/<matchId>-<sessionId>.jpg` (`.png` from older sessions).
-7. The provider object `APPLYDESK_BROWSER` must have the methods `open`, `look`, `fill`, `liveView`, `submit`, `close`. Which provider (Cloudflare Browser Rendering or Browserbase), its cost, and whether it supports a live view are unclear and listed as open questions in the HANDOFF.
+7. The provider is Cloudflare Browser Run, with its own live view. Another one can be given as `env.APPLYDESK_BROWSER`, as the checks do, when it has the methods `open`, `look`, `fill`, `liveView`, `submit` and `close`. Limits and cost: `docs/APPLYDESK-CLOUD.md`.
 
 Human-handoff rules in one table (from `apply-desk/AUTOPILOT.md`, `applydesk-autopilot.mjs`, `applydesk-cloud.mjs`):
 
@@ -267,8 +274,8 @@ Steps:
 2. Request. `POST /api/application-service/deletion` with `{confirm:true}` withdraws the service (`application_permissions.mode='withdrawn'`, revision up, event logged) and adds the customer to `service_deletion_requests`. Nothing is deleted yet. While a request is open, engine and autopilot actions for that customer are blocked (`BLOCK_DELETING`).
 3. Approval. Only an owner can complete it: `POST /api/staff/application-service/deletion` with `{candidateId}` (need `service-control`, handler also checks `isOwner`). It answers 404 if there is no request and 409 while a role is `checking` or the run lease is held.
 4. Cleanup order: revoke the Google mailbox grant (failure does not stop it); delete cloud proof screenshots from R2 (a failure stops with 502 and keeps the rows); one batch deletes Contacts rows and adds a hashed email to `crm_suppressions`, deletes sign-in rows, the per-customer `automation_state` keys, applications, matches and every other per-customer row, anonymises `staff_activity`, queues the CV files in `service_file_deletions`, then deletes `candidates`; finally the CV files are removed from R2.
-5. Retry. If a file removal fails, the object stays in `service_file_deletions`. `POST` with `{retryFiles:true}` retries. `POST /api/staff/cv-cleanup` retries replaced-CV cleanup.
-6. Website forms (`public_enquiries`, `funnel_leads`) are not removed by this batch. The daily cron removes them on the retention schedule (90 days for messages, 12 months for leads). Whether a customer's WhatsApp chat or task text is removed on request is unclear.
+5. Retry. If a file removal fails, the object stays in `service_file_deletions`. `POST` with `{retryFiles:true}` retries: the owner's button "Retry file removal" in Operations > Engine > Application service, shown while files wait. `POST /api/staff/cv-cleanup` retries replaced-CV cleanup.
+6. The same batch removes what the person sent without an account, found by the account's email and the phone numbers they gave: website messages, fit checks, calls, mail to support@, queued emails and their WhatsApp chat. Team tasks and comments stay, because they are the team's work, with the contact email removed and the person's name and email replaced by "a deleted customer".
 
 ## (g) Staff access changes
 
@@ -289,6 +296,6 @@ Steps:
 2. Admin and bookings roles are rows in `booking_access`. `GET /api/staff/access` lists them; `PUT /api/staff/access` with `{email, role, enabled}` grants, changes or removes. Both need the `team` permission, so owners only. Role is `admin` or `bookings` (default `bookings`). `enabled` must be a boolean. Removing access sets `enabled=0` and keeps the row and the old role.
 3. The route refuses (422) the caller's own email, any owner email and any retired operator. A write that changes nothing writes no audit row.
 4. The role is read from the database on every staff request, so a change takes effect on the next request.
-5. Legacy: an address in `HIREBRIDGE_STAFF_EMAILS` gets role `bookings` without a row. Retired operators (`GRADHARBOUR_RETIRED_OPERATOR_EMAILS`) are never owners, and their account is read-only except deleting CVs and deciding matches.
+5. Legacy: an address in `HIREBRIDGE_STAFF_EMAILS` gets role `bookings` without a row. Retired operators (`GRADHARBOUR_RETIRED_OPERATOR_EMAILS`) are never owners, and their account is read-only except deleting CVs and stopping an application.
 6. Per `AGENTS.md`, any change to access or owners needs a founder's written OK in the PR when it is done through code.
 7. Agent keys are separate: `/api/staff/agents` (GET needs `audit`, changes need `team`) creates or revokes `gha_` keys; only the SHA-256 is stored. Automation keys (`gau_`) are managed in the automations area. Revoked keys keep their row.
