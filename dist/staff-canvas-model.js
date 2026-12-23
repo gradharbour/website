@@ -136,6 +136,19 @@ export function canvasCut(text, width, room) {
   return text.slice(0, Math.max(1, Math.floor(text.length * room / width) - 1)).trimEnd() + '…';
 }
 
+// ---------- Waiting, in words ----------
+// How long something waits. A dash when nobody has a time for it.
+export function canvasAge(value, now = Date.now()) {
+  const ms = now - Date.parse(value || '');
+  if (!Number.isFinite(ms)) return '–';
+  const hours = Math.max(0, Math.floor(ms / 3600000));
+  if (hours < 1) return 'Under an hour';
+  if (hours < 48) return hours + (hours === 1 ? ' hour' : ' hours');
+  return Math.floor(hours / 24) + ' days';
+}
+// The same as the end of a sentence: ", for 8 hours", or nothing (QA 23 Dec 2026).
+export const canvasWaited = (value, now) => { const age = canvasAge(value, now); return age === '–' ? '' : ', for ' + age.toLowerCase(); };
+
 export function canvasClamp(scale) {
   if (!Number.isFinite(scale)) return 1;
   return Math.min(2, Math.max(0.3, scale));

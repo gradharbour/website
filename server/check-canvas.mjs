@@ -7,7 +7,7 @@ import worker from '../dist/server/index.js';
 // Part 1: the layout model in dist/staff-canvas-model.js, which has no imports and no DOM so node can test it.
 const {
   CANVAS_NODE, CANVAS_LANES, CANVAS_MAIN_LANE, CANVAS_EDGES, canvasDefaults, canvasMerge, canvasDots, canvasPath, canvasFit, canvasClamp,
-  canvasExtraSpots, canvasExtraPath, canvasCut,
+  canvasExtraSpots, canvasExtraPath, canvasCut, canvasAge, canvasWaited,
 } = await import(new URL('../dist/staff-canvas-model.js', import.meta.url));
 
 assert.deepEqual({ ...CANVAS_NODE }, { w: 190, h: 64 });
@@ -114,8 +114,14 @@ for (const at of [{ x: 40, y: 240 }, { x: -300, y: 60 }, { x: 45, y: -400 }, { x
 // A name wider than its card is cut with a sign that it goes on.
 assert.equal(canvasCut('Any step turns red: email the owner', 260, 130), 'Any step turns r…');
 assert.equal(canvasCut('Fit checks', 60, 130), 'Fit checks');
+// How long something waits, in words and as the end of a sentence. A step nobody has a time for says nothing instead of "for –".
+const noon = Date.parse('2026-12-23T12:00:00Z');
+assert.deepEqual(['2026-12-23T11:30:00Z', '2026-12-23T10:59:00Z', '2026-12-22T09:00:00Z', '2026-12-20T11:00:00Z', null, 'soon'].map((at) => canvasAge(at, noon)),
+  ['Under an hour', '1 hour', '27 hours', '3 days', '–', '–']);
+assert.equal(canvasWaited('2026-12-23T04:00:00Z', noon), ', for 8 hours');
+assert.equal(canvasWaited(null, noon), '');
 
-console.log('Passed: automation cards (free ground beside the lanes, lines in the gaps, places kept by hand, long names cut).');
+console.log('Passed: automation cards (free ground beside the lanes, lines in the gaps, places kept by hand, long names cut) and waiting times in words.');
 
 // Part 2: one shared team layout in crm_settings key workflow_canvas, versioned so a stale save is refused.
 const sql = new DatabaseSync(':memory:');

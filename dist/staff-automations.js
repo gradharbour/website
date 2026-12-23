@@ -24,6 +24,9 @@ const select = (name, choices, value) => {
   return input;
 };
 const stepName = (id) => (id === ALL_STEPS ? 'Any step' : au.steps[id]?.name || id);
+// What an event and a filter field are called for a person.
+const eventName = (type, step) => (type === 'step.stuck' ? (step === ALL_STEPS ? 'Any step turns Stuck' : 'Step turns Stuck') : au.events[type]?.label || type);
+const fieldName = (name) => name[0].toUpperCase() + name.slice(1).replaceAll('_', ' ');
 // The events of a step a customer email draft may follow (each is about one customer).
 const customerEventsOf = (step) => Object.entries(au.events).filter(([type, spec]) => spec.step === step && au.customerEvents.includes(type));
 const ruleById = (id) => au.rules.find((rule) => rule.id === id);
@@ -34,9 +37,8 @@ function paint() {
   const nodes = au.rules.map((rule) => {
     const [word, tone] = rule.enabled ? lastWord(rule) : ['Off', 'off'];
     const [action, does, icon] = ACTIONS[rule.action];
-    const event = eventChoices(rule.step, rule.action, rule.event).find(([type]) => type === rule.event)?.[1] || rule.event;
     return { id: 'rule:' + rule.id, label: rule.name, action, icon, tone, word, detail: rule.test ? 'Test' : '', anchor: rule.step,
-      facts: [['When', event], ['Does', does], ['Last run', rule.lastRun ? lastWord(rule)[0] + ', ' + when(rule.lastRun.at) : 'Never'], ['Test mode', rule.test ? 'On' : 'Off']] };
+      facts: [['When', eventName(rule.event, rule.step)], ['Does', does], ['Last run', rule.lastRun ? lastWord(rule)[0] + ', ' + when(rule.lastRun.at) : 'Never'], ['Test mode', rule.test ? 'On' : 'Off']] };
   });
   const edges = au.rules.map((rule) => ({ from: rule.step, to: 'rule:' + rule.id,
     active: Boolean(rule.enabled && rule.lastRun && Date.now() - Date.parse(rule.lastRun.at) < WEEK) }));
@@ -72,7 +74,7 @@ function menu(step) {
     return;
   }
   openSheet({ kicker: 'New automation', title: 'After ' + stepName(step), body: [
-    el('p', { text: 'Choose what happens when something happens at this step. You set the event next.' }),
+    el('p', { text: 'Choose what it does. Next you set when it runs.' }),
     el('div', { class: 'wf-menu' }, Object.entries(ACTIONS).filter(([action]) => action !== 'customer-email' || customerEventsOf(step).length).map(([action, [, label]]) =>
       el('button', { type: 'button', class: 'button secondary', text: label, onclick: () => ruleSheet(null, { step, action }) }))),
   ] });
@@ -82,10 +84,10 @@ function menu(step) {
 // ---------- Rule sheet ----------
 // kept: the event of a rule that is already saved. It stays in the list although a new rule could not choose it.
 function eventChoices(step, action, kept) {
-  if (step === ALL_STEPS) return [['step.stuck', 'Any step turns Stuck']];
+  if (step === ALL_STEPS) return [['step.stuck', eventName('step.stuck', step)]];
   if (action === 'customer-email') return customerEventsOf(step).map(([type, spec]) => [type, spec.label]);
   const own = Object.entries(au.events).filter(([, spec]) => spec.step === step).map(([type, spec]) => [type, spec.label]);
-  return au.neverRed.includes(step) && kept !== 'step.stuck' ? own : [...own, ['step.stuck', 'Step turns Stuck']];
+  return au.neverRed.includes(step) && kept !== 'step.stuck' ? own : [...own, ['step.stuck', eventName('step.stuck', step)]];
 }
 
 function actionFields(action, config, readOnly) {
@@ -128,7 +130,7 @@ function runRow(run) {
   const [word, tone] = LAST[run.status] || ['Waiting', 'warn'];
   return el('li', { class: 'wf-run' }, chip(word, tone), ' ', el('span', { text: when(run.doneAt || run.createdAt) }),
     run.test ? el('span', { class: 'crm-meta', text: ' · test' }) : null,
-    el('span', { class: 'crm-meta', text: ' · ' + run.event.type + (run.attempts > 1 ? ' · ' + run.attempts + ' tries' : '') }),
+    el('span', { class: 'crm-meta', text: ' · ' + eventName(run.event.type) + (run.attempts > 1 ? ' · ' + run.attempts + ' tries' : '') }),
     run.note ? el('p', { class: 'crm-meta', text: run.note }) : null);
 }
 
@@ -164,7 +166,8 @@ function ruleSheet(rule, fresh = {}) {
   // The value: a list where the server knows every value a field can have, a text box where it does not. A saved value that is not in
   // the list stays visible, marked, so the owner sees why the rule never runs.
   const filterBox = el('span');
-  const filterRow = el('div', { class: 'fields-2' }, el('label', {}, 'Only when', filterField), el('label', {}, 'is', filterBox));
+  const valueLabel = el('label', {}, 'is', filterBox); // there once a field is chosen
+  const filterRow = el('div', { class: 'fields-2' }, el('label', {}, 'Only when', filterField), valueLabel);
   const drawValue = () => {
     const values = (au.filterValues[event.value]?.[filterField.value] || []).map((item) => [item.value, item.label]);
     const saved = rule?.event === event.value && rule.filterField === filterField.value ? rule.filterValue || '' : '';
@@ -172,11 +175,12 @@ function ruleSheet(rule, fresh = {}) {
     const input = values.length ? select('filterValue', values, saved)
       : el('input', { name: 'filterValue', type: 'text', maxlength: '80', autocomplete: 'off', value: saved });
     input.disabled = readOnly || !filterField.value;
+    valueLabel.hidden = !filterField.value;
     filterBox.replaceChildren(input);
   };
   const drawFilter = () => {
     const fields = au.events[event.value]?.fields || [];
-    filterField.replaceChildren(el('option', { value: '', text: 'Always (no filter)' }), ...fields.map((name) => el('option', { value: name, text: name.replaceAll('_', ' ') })));
+    filterField.replaceChildren(el('option', { value: '', text: 'Always (no filter)' }), ...fields.map((name) => el('option', { value: name, text: fieldName(name) })));
     filterField.value = fields.includes(rule?.filterField) ? rule.filterField : '';
     filterRow.hidden = !fields.length;
     drawValue();
@@ -192,7 +196,7 @@ function ruleSheet(rule, fresh = {}) {
     filterRow,
     ...actionFields(action, rule?.config || {}, readOnly),
     // Read-only: the state in words (a disabled checkbox's tick is hard to see, above all in dark mode).
-    readOnly ? el('p', { class: 'crm-row' }, chip(rule.test ? 'Test mode on' : 'Test mode off', rule.test ? 'warn' : 'muted'), ' ',
+    readOnly ? el('p', { class: 'portal-actions' }, chip(rule.test ? 'Test mode on' : 'Test mode off', rule.test ? 'warn' : 'muted'),
       chip(rule.enabled ? 'On' : 'Off', rule.enabled ? 'good' : 'muted')) : null,
     readOnly ? null : el('label', { class: 'wf-check' }, test, rule ? 'Test mode: tasks, emails and drafts go to the owner, webhooks are marked test' : 'Test mode (a new automation always starts in test mode)'),
     readOnly ? null : el('label', { class: 'wf-check' }, on, 'On: run it for new events'));
@@ -222,7 +226,7 @@ function ruleSheet(rule, fresh = {}) {
       feedback.focus();
     }
   });
-  const runs = el('ul', { class: 'portal-list wf-runs', 'aria-label': 'Last 20 runs' });
+  const runs = el('ul', { class: 'wf-runs', 'aria-label': 'Last 20 runs' });
   const status = () => (rule ? (rule.enabled ? lastWord(rule) : ['Off', 'muted']) : ['New', 'info']);
   const badge = chip(...status());
   badge.classList.add('wf-rule-status');
@@ -277,9 +281,8 @@ async function remove(rule, button, feedback) {
 function startersSheet() {
   const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
   const list = el('ul', { class: 'portal-list' });
-  const draw = () => list.replaceChildren(...au.starters.map((starter) => el('li', {},
+  const draw = () => list.replaceChildren(...au.starters.map((starter) => el('li', { class: 'wf-starter' },
     el('strong', { text: starter.name }),
-    el('p', { class: 'crm-meta', text: 'When ' + (au.events[starter.event]?.label || starter.event).toLowerCase() + ' · ' + stepName(starter.step) }),
     starter.added ? chip('Added', 'good')
       : el('button', { type: 'button', class: 'button secondary', text: 'Switch on', onclick: async (e) => {
         const control = e.currentTarget;
@@ -288,7 +291,7 @@ function startersSheet() {
           await api('/api/staff/automations/starters', { method: 'POST', data: { key: starter.key } });
           await load();
           draw();
-          say(feedback, 'Switched on in test mode: "' + starter.name + '". Run a test from its node on the map.');
+          say(feedback, 'Switched on in test mode: "' + starter.name + '". Open its card on the map to run a test.');
         } catch (error) {
           control.disabled = false;
           say(feedback, error.message, true);
@@ -296,7 +299,7 @@ function startersSheet() {
       } }))));
   draw();
   openSheet({ kicker: 'Automations', title: 'Starter automations', body: [
-    el('p', { text: 'Ready-made automations. Each one starts on and in test mode, and emails or makes a task for the owner. Change or delete it like any other automation.' }),
+    el('p', { text: 'Ready-made, for the owner. Each one starts in test mode; open its card on the map to change or delete it.' }),
     list, feedback] });
 }
 
@@ -393,9 +396,7 @@ whenStaffReady((session) => {
   if (au.owner) startKeys();
   if (!session.can.has('workflow')) return;
   canvasPorts(au.owner);
-  canvasOnSheet((step) => (au.owner && !step.team
-    ? el('p', { class: 'crm-row' }, el('button', { type: 'button', class: 'button secondary', text: 'Add automation', onclick: () => menu(step.id) }))
-    : null));
+  canvasOnSheet((step) => (au.owner && !step.team ? el('button', { type: 'button', class: 'button secondary', text: 'Add automation', onclick: () => menu(step.id) }) : null));
   byId('refresh-workflow').addEventListener('click', load);
   const starters = byId('wf-starters');
   starters.hidden = !au.owner;

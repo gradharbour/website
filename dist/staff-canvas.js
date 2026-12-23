@@ -10,7 +10,7 @@ import { openSheet, closeSheet } from '/dash-detail.js';
 import { whenStaffReady, whenViewOpens, el, chip, say, when } from '/staff-crm-kit.js';
 import {
   CANVAS_NODE, CANVAS_LANES, CANVAS_MAIN_LANE, CANVAS_EDGES, canvasDefaults, canvasMerge, canvasDots, canvasPath, canvasFit, canvasClamp,
-  canvasExtraSpots, canvasExtraPath, canvasCut,
+  canvasExtraSpots, canvasExtraPath, canvasCut, canvasAge as age,
 } from '/staff-canvas-model.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -19,6 +19,7 @@ const LIGHTS = { green: ['Moving', 'good'], amber: ['Slow', 'warn'], red: ['Stuc
 const VIEW_KEY = 'gh-wf-view';
 const STEP = 16;
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const canHover = matchMedia('(hover: hover)'); // a finger taps a card to open it, so the hover card would only be in the way
 // 24 x 24 stroke icons, one per step and one per thing an automation does.
 const ICONS = {
   enquiries: 'M4 5h16v11H8l-4 3V5z M8 9h8 M8 12h5',
@@ -42,7 +43,7 @@ const ICONS = {
 };
 
 const cv = {
-  me: null, steps: [], byId: {}, at: null, loaded: false,
+  me: null, steps: [], byId: {}, at: null, customer: '', loaded: false,
   saved: {}, version: 0, positions: canvasDefaults(), dirty: false,
   view: { s: 1, tx: 0, ty: 0 }, fitted: false, arrange: false, ports: false,
   extras: { nodes: [], edges: [] }, sheetFns: [], gesture: null, pointers: new Map(), pending: false, painted: false,
@@ -66,15 +67,6 @@ function svg(tag, attrs = {}, ...kids) {
   for (const [key, value] of Object.entries(attrs)) if (value != null && value !== false) node.setAttribute(key, String(value));
   node.append(...kids.flat().filter((kid) => kid != null && kid !== false));
   return node;
-}
-
-function age(value) {
-  const ms = Date.now() - Date.parse(value || '');
-  if (!Number.isFinite(ms)) return '–';
-  const hours = Math.max(0, Math.floor(ms / 3600000));
-  if (hours < 1) return 'Under an hour';
-  if (hours < 48) return hours + (hours === 1 ? ' hour' : ' hours');
-  return Math.floor(hours / 24) + ' days';
 }
 
 const stage = () => byId('wf-stage');
@@ -229,8 +221,8 @@ const staggered = (node, index) => { node.style.setProperty('--i', String(index)
 // A customer's journey marks on a node: a "Now here" flag above the current step, a tick on steps already done.
 function progressMark(progress) {
   if (progress === 'now') {
-    return svg('g', { class: 'wf-now-flag', transform: `translate(${W - 92} -26)`, 'aria-hidden': 'true' },
-      svg('rect', { width: 92, height: 20, rx: 10 }), svg('text', { x: 46, y: 14 }, 'NOW HERE'));
+    return svg('g', { class: 'wf-now-flag', transform: `translate(${W - 78} -26)`, 'aria-hidden': 'true' },
+      svg('rect', { width: 78, height: 20, rx: 10 }), svg('text', { x: 39, y: 14 }, 'Now here'));
   }
   if (progress === 'done') {
     return svg('g', { class: 'wf-done-mark', transform: `translate(${W - 12} 12)`, 'aria-hidden': 'true' },
@@ -354,8 +346,8 @@ function openStep(id) {
     ['Failed in the last 24 hours', String(step.errors || 0)], ['Last activity', step.lastAt ? when(step.lastAt) : '–']]
     .flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]));
   const open = el('a', { class: 'button primary', href: step.opens, text: 'Open ' + screenName(step.opens), onclick: () => closeSheet() });
-  const extra = cv.sheetFns.map((fn) => { try { return fn(step); } catch (error) { console.error(error); return null; } });
-  openSheet({ kicker: cv.customerLabel ? 'Workflow step · ' + cv.customerLabel : 'Workflow step', title: step.name, body: [el('p', {}, chip(word, tone)), facts, el('p', { class: 'crm-row' }, open), ...extra],
+  const more = cv.sheetFns.map((fn) => { try { return fn(step); } catch (error) { console.error(error); return null; } });
+  openSheet({ kicker: cv.customerLabel ? 'Workflow step · ' + cv.customerLabel : 'Workflow step', title: step.name, body: [el('p', {}, chip(word, tone)), facts, el('div', { class: 'portal-actions' }, open, more)],
     closed: () => world()?.querySelector(`.wf-node[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }) });
 }
 
@@ -455,7 +447,7 @@ function keyDown(event) {
 }
 
 function hover(event) {
-  if (cv.gesture) return;
+  if (cv.gesture || !canHover.matches) return;
   const target = event.target instanceof Element ? event.target : null;
   const node = target?.closest('.wf-node');
   if (node) { showTip(node, tipFor(node.dataset.id)); return; }
@@ -494,8 +486,8 @@ async function saveLayout() {
     byId('wf-arrange').focus({ preventScroll: true });
   } catch (error) {
     button.disabled = false;
-    say(note, error.message, true);
     // A teammate saved first (409): their layout is one press away, instead of a reload of the page.
+    say(note, error.status === 409 ? 'Someone else saved the layout first.' : error.message, true);
     if (error.status === 409) {
       note.append(' ', el('button', { type: 'button', class: 'wf-tool', text: 'Show their layout', onclick: async () => {
         cv.dirty = false;
@@ -582,6 +574,10 @@ function setView(view, remember = true) {
 }
 
 document.addEventListener('gh:workflow-steps', (event) => {
+  // What was said about the last map ("Automation deleted.") does not belong to another customer's.
+  const customer = event.detail?.customer || '';
+  if (customer !== cv.customer) say(byId('wf-canvas-note'), '');
+  cv.customer = customer;
   cv.steps = event.detail?.steps || [];
   cv.at = event.detail?.at || null;
   cv.customerLabel = event.detail?.customerLabel || '';
@@ -629,7 +625,7 @@ whenStaffReady((session) => {
   svgEl.addEventListener('pointerleave', hideTip);
   svgEl.addEventListener('focusin', (event) => {
     const node = event.target instanceof Element ? event.target.closest('.wf-node') : null;
-    if (node && event.target === node) showTip(node, tipFor(node.dataset.id));
+    if (node && event.target === node && node.matches(':focus-visible')) showTip(node, tipFor(node.dataset.id));
   });
   svgEl.addEventListener('focusout', hideTip);
   // The page scrolls with the wheel; Ctrl or a trackpad pinch zooms the map.

@@ -8,7 +8,8 @@
 // Built with DOM calls only (no HTML strings), so entry text always shows as text. The server checks every request.
 import { api, byId, dateLabel, refocus } from '/portal-shared.js';
 import { openSheet, clickable } from '/dash-detail.js';
-import { whenStaffReady, whenViewOpens, el, chip, say, when } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, openCustomer, customerDashboard, el, chip, say, when } from '/staff-crm-kit.js';
+import { canvasAge, canvasWaited } from '/staff-canvas-model.js';
 
 const LIGHTS = { green: ['Moving', 'good'], amber: ['Slow', 'warn'], red: ['Stuck', 'bad'], grey: ['Not measured', 'muted'] };
 const KINDS = { faq: 'FAQ answer', fact: 'Fact', policy: 'Policy', service: 'Service', template: 'Reply template' };
@@ -38,25 +39,20 @@ const HELD_UP = {
 const PROGRESS = { now: ['Now here', 'info'], waiting: ['Waiting', 'warn'], done: ['Done', 'good'], 'not-yet': ['Not yet', 'muted'] };
 
 // ---------- Steps ----------
-function age(value) {
-  const ms = Date.now() - Date.parse(value || '');
-  if (!Number.isFinite(ms)) return '–';
-  const hours = Math.max(0, Math.floor(ms / 3600000));
-  if (hours < 1) return 'Under an hour';
-  if (hours < 48) return hours + (hours === 1 ? ' hour' : ' hours');
-  return Math.floor(hours / 24) + ' days';
-}
-
 function stepRow(step) {
-  const [word, tone] = step.team ? TEAM_WIDE : LIGHTS[step.light] || LIGHTS.grey;
+  // A cell without a value is left out on a phone.
+  const cell = (name, text) => el('td', { 'data-label': name, class: text === '–' ? 'row-none' : null, text });
+  // One customer's step says where they are: Done, Waiting, Now here. The light stands beside it only when it is slow or stuck.
+  const place = PROGRESS[step.progress];
+  const light = step.team ? TEAM_WIDE : LIGHTS[step.light] || LIGHTS.grey;
+  const states = [place, !place || ['amber', 'red'].includes(step.light) ? light : null].filter(Boolean);
   const failed = step.errors ? el('span', { class: 'crm-meta wf-failed', text: step.errors + ' failed' }) : null;
   return el('tr', { 'data-light': step.light },
-    el('th', { scope: 'row', class: step.progress ? 'wf-at-' + step.progress : null }, step.name,
-      step.progress ? chip(...PROGRESS[step.progress]) : null),
-    el('td', { class: 'row-state' }, chip(word, tone), failed),
-    el('td', { 'data-label': '7 days', text: String(step.week ?? 0) }),
-    el('td', { 'data-label': 'Waiting', text: step.waiting === null ? '–' : String(step.waiting ?? 0) }),
-    el('td', { 'data-label': 'Oldest', class: step.waiting ? null : 'row-none', text: step.waiting ? age(step.oldestAt) : '–' }),
+    el('th', { scope: 'row', class: step.progress ? 'wf-at-' + step.progress : null, text: step.name }),
+    el('td', { class: 'row-state' }, states.map((state) => chip(...state)), failed),
+    cell('7 days', String(step.week ?? 0)),
+    cell('Waiting', step.waiting === null ? '–' : String(step.waiting ?? 0)),
+    cell('Oldest', step.waiting ? canvasAge(step.oldestAt) : '–'),
     el('td', { class: 'row-go' }, el('a', { href: step.opens, text: 'Open', 'aria-label': 'Open ' + step.name })));
 }
 
@@ -74,7 +70,8 @@ function paintSteps() {
     ? (label ? label + '’s workflow: ' : '') + parts.join(', ') + '. Checked ' + when(wf.steps.at) + '.' : '';
 }
 
-// The banner says plainly where the customer is now, then shows the whole journey as one row of marked steps.
+// The banner says plainly where the customer is now and what else is held up. The map and the table under it mark every step, so it does
+// not list them again. The name opens the customer's window; Dashboard is their own page, read only (QA 23 Dec 2026).
 function paintJourney(label) {
   const box = byId('wf-journey');
   const stage = wf.steps?.stage;
@@ -82,22 +79,22 @@ function paintJourney(label) {
   const now = stage && steps.find((step) => step.id === stage.now);
   box.hidden = !now;
   if (!now) { box.replaceChildren(); return; }
+  const id = wf.steps.customer;
   const byStep = Object.fromEntries(steps.map((step) => [step.id, step]));
   const why = (step) => (step.errors ? step.errors + ' failed' + (step.waiting ? '; ' : '') : '')
-    + (step.waiting ? (HELD_UP[step.id] ? HELD_UP[step.id](step.waiting) : step.waiting + ' waiting') + ', for ' + age(step.oldestAt).toLowerCase() : '');
+    + (step.waiting ? (HELD_UP[step.id] ? HELD_UP[step.id](step.waiting) : step.waiting + ' waiting') + canvasWaited(step.oldestAt) : '');
   const next = byStep[stage.next];
   const detail = (stage.waiting ? why(now) + '.' : 'Nothing is waiting here.') + (next ? ' Next: ' + next.name + '.' : '');
   const heldUp = stage.heldUp.map((id) => byStep[id]).filter(Boolean);
   // DOM replaceChildren() prints a null as the word "null": the held-up list goes in only when there is one.
   box.replaceChildren(...[
-    el('p', { class: 'wf-journey-head' }, el('span', { text: label + ' is at' }), el('strong', { text: now.name }),
-      chip(...(stage.waiting ? [now.light === 'red' ? 'Stuck' : 'Waiting', now.light === 'red' ? 'bad' : 'warn'] : ['Up to date', 'good']))),
+    el('p', { class: 'wf-journey-head' },
+      el('span', {}, el('button', { type: 'button', class: 'crm-link aq-name', title: 'Open this customer', text: label, onclick: () => openCustomer({ id }) }), ' is at ', el('strong', { text: now.name })),
+      chip(...(stage.waiting ? [now.light === 'red' ? 'Stuck' : 'Waiting', now.light === 'red' ? 'bad' : 'warn'] : ['Up to date', 'good'])),
+      el('a', { class: 'aq-dash', href: customerDashboard(id), target: '_blank', rel: 'noopener', 'aria-label': 'Dashboard of ' + label + ', opens in a new tab', text: 'Dashboard' })),
     el('p', { class: 'wf-journey-detail', text: detail }),
     heldUp.length ? el('ul', { class: 'wf-journey-held', 'aria-label': 'Also held up' }, heldUp.map((step) => el('li', {},
-      el('strong', { text: step.name + ': ' }), why(step) + '.'))) : null,
-    el('ol', { class: 'wf-journey-steps' }, steps.filter((step) => step.progress).map((step) => el('li', {
-      class: 'is-' + step.progress, 'aria-current': step.progress === 'now' ? 'step' : null,
-    }, el('span', { text: step.name }), el('span', { class: 'wf-journey-word', text: PROGRESS[step.progress][0] }))))].filter((kid) => kid != null));
+      el('strong', { text: step.name + ': ' }), why(step) + '.'))) : null].filter((kid) => kid != null));
 }
 
 function customerLabel(id) {

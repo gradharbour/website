@@ -132,6 +132,10 @@ body.customer-page :is(.d-sheet, .wa-chat, .crm-board > *, .cd-today) {
   box-shadow: var(--gh-shadow);
   backdrop-filter: none;
 }
+/* A sheet is solid. hirebridge.css paints it with see-through glass by !important, and without the blur the words of the page behind it
+   showed through its own (QA 23 Dec 2026). Forms and tables in it have no box of their own. */
+body.customer-page .d-sheet { background: var(--g-card, var(--gh-paper)) !important; }
+body.customer-page .d-sheet :is(form, table), body.staff-page .portal-panel table { background: none; }
 body.customer-page :is(.c-top, .s-side, .c-rail) { border-color: var(--gh-line); }
 body.customer-page :is(.s-side, .c-rail) { background: var(--gh-paper); }
 body.customer-page :is(.c-rail, .s-tabs, .c-tabs) a:is(.is-active, [aria-current]) {
@@ -230,21 +234,33 @@ body.staff-page .set-day > .crm-check { color: var(--ink); font-size: 15px; }
 /* Workflow (staff-workflow.js, staff-canvas.js; the map's other styles are in staff-crm.css). The stage has the shape of the map, so there is
    no empty band above and below it, and the texts are as large as a card allows (QA 23 Dec 2026). */
 body.staff-page .wf-stage { height: auto; min-height: 440px; max-height: 620px; aspect-ratio: 2.05; }
+body.staff-page .wf-canvas.is-full { background: var(--g-card); }
 body.staff-page .wf-canvas.is-full .wf-stage { max-height: none; aspect-ratio: auto; }
+body.staff-page .wf-tools:has(#wf-save-layout:not([hidden])) #wf-starters { display: none; }
 body.staff-page .wf-name { font-size: 14.5px; }
 body.staff-page .wf-name.is-long { font-size: 13px; }
 body.staff-page .wf-line { font-size: 12.5px; }
 body.staff-page .wf-lane text { font-size: 14px; }
 body.staff-page .wf-node.wf-extra[data-tone="off"] { opacity: .75; }
 body.staff-page .wf-arrow.is-extra path { fill: var(--d-accent); }
+body.staff-page .wf-now-flag text { font: 650 12px/1 var(--font); letter-spacing: 0; }
 body.staff-page .wf-note .wf-tool { margin-inline-start: 6px; }
+body.staff-page .wf-journey-detail { margin-bottom: 0; }
+body.staff-page .wf-journey-held { margin: 10px 0 0; font-size: 14.5px; }
+body.staff-page .wf-check input { flex: none; min-width: 16px; }
+body.staff-page .wf-starter { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+body.staff-page .wf-starter .button { flex: none; }
 body.staff-page :is(.wf-steps, .kb-table) tbody th { color: var(--ink); font-size: 14px; }
 .kb-more { margin-top: 8px; }
+.kb-more > p:first-of-type { margin: 0 0 10px; color: var(--muted); font-size: 14px; }
+.wf-steps .row-state > * + * { margin-inline-start: 6px; }
 /* A panel with a button beside its title is a grid: its "Show all" stays a small button there too. */
 body.staff-page .portal-panel > .gh-more { justify-self: start; }
 @media (max-width: 767px) {
   body.staff-page .wf-stage { height: 420px; min-height: 0; aspect-ratio: auto; }
   body.staff-page .wf-tool { min-width: 44px; min-height: 44px; }
+  /* The second row of tools has room for two: Reset and Save while the map is arranged. */
+  body.staff-page .wf-tools:has(#wf-save-layout:not([hidden])) .wf-test-badge { display: none; }
 }
 @media (max-width: 699px) {
   body.staff-page .wf-head > .wf-customer { flex: 1 0 100%; }
@@ -254,7 +270,16 @@ body.staff-page .portal-panel > .gh-more { justify-self: start; }
   body.staff-page :is(.wf-steps, .kb-table), body.staff-page :is(.wf-steps, .kb-table) tbody { display: block; }
   body.staff-page :is(.wf-steps, .kb-table) tr { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 44px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
   body.staff-page :is(.wf-steps, .kb-table) :is(th, td) { display: block; padding: 0; border: 0; }
-  body.staff-page :is(.wf-steps, .kb-table) tbody th { flex: 1 0 55%; min-width: 0; font-size: 15px; }
+  body.staff-page :is(.wf-steps, .kb-table) tbody th { flex: 1 1 55%; min-width: 0; font-size: 15px; }
+  body.staff-page :is(.wf-steps, .kb-table) tbody tr::before { content: ""; order: 1; flex: 1 0 100%; } /* the line ends after the state */
+  body.staff-page :is(.wf-steps, .kb-table) td:not(.row-state) { order: 2; }
+  /* The mark of a stuck step and of where a customer is stands at the edge of the whole row, clear of the name. */
+  body.staff-page .wf-steps tbody tr { padding-inline-start: 10px; }
+  body.staff-page .wf-steps tr[data-light] > th { box-shadow: none; }
+  body.staff-page .wf-steps tr[data-light="red"] { box-shadow: inset 3px 0 var(--d-bad); }
+  body.staff-page .wf-steps tr:has(> .wf-at-now) { box-shadow: inset 3px 0 var(--d-accent); }
+  body.staff-page .wf-steps td[data-label="Oldest"] { text-transform: lowercase; }
+  body.staff-page .wf-steps td[data-label="Oldest"]::before { text-transform: none; }
   body.staff-page :is(.wf-steps, .kb-table) td[colspan] { flex: 1 0 100%; }
   body.staff-page :is(.wf-steps, .kb-table) .row-state { margin-inline-start: auto; }
   body.staff-page :is(.wf-steps, .kb-table) td:not(.row-state) { color: var(--muted); font-size: 13px; }
