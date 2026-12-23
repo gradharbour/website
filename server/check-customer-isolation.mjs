@@ -129,4 +129,5 @@ const aoifeText = await (await request('/api/application-service/export', { head
 assert.match(aoifeText, /Aoife contact form message/, 'Aoife’s export includes her own contact form');
 assert.doesNotMatch(aoifeText, /brian/i, 'Aoife’s export holds nothing of Brian’s');
 
-console.log('Passed: migrations only add, CV upload/replace/delete per customer, no cross-customer CV read or delete, details, support and export isolation.');
+console.log('Passed: migrations only add, CV upload/replace/delete per customer, no cross-customer CV read or delete, '
+  + 'details, support and export isolation.');

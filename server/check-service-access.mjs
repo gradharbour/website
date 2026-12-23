@@ -78,7 +78,7 @@ await call(services('', 'alice'), { method: 'POST', headers: alice, data: first 
 await call('/api/staff/service-access', { headers: alice }, 403);
 await call(services('', 'alice'), { method: 'POST', data: first }, 401);
 await call(services('', 'alice'), { method: 'POST', headers: owner, data: first, from: 'https://evil.example' }, 403);
-// The customer's own list can only be read, and the address it had before 23 Dec 2026 takes nothing any more.
+// The customer's own list can only be read, and the address that a page still open in a browser asks for takes nothing.
 await call('/api/progress', { method: 'POST', headers: alice, data: first }, 405);
 await call('/api/services', { method: 'POST', headers: alice, data: first }, 410);
 assert.equal(rows().length, 0);

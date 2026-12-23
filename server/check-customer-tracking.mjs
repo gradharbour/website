@@ -197,7 +197,8 @@ await call(`/api/staff/application-updates/${received.id}`, { method: 'DELETE', 
 assert.deepEqual((await call('/api/staff/candidates/alice/progress', { headers: owner })).applications.find((row) => row.applicationId === 'a-a').updates.map((row) => row.category), ['interview']);
 assert.deepEqual(sql.prepare("SELECT action, actor_email AS actor FROM staff_activity WHERE action LIKE 'Employer update%' AND candidate_id = 'alice' ORDER BY id").all().map((row) => row.action + ' by ' + row.actor),
   ['Employer update recorded: application received by owner@example.com', 'Employer update recorded: interview invitation by mate@example.com', 'Employer update deleted by owner@example.com']);
-console.log('Passed employer updates: team adds (owner and admins), checked kind, date and lengths, the person\'s own page, the team panel, owner-only delete and the log.');
+console.log('Passed employer updates: team adds (owner and admins), checked kind, date and lengths, the person\'s own page, '
+  + 'the team panel, owner-only delete and the log.');
 
 // ---------- 3. Weekly report email ----------
 // The reports themselves (who gets one, what they say, the list, the page): check-customer-reports.mjs. Here: how a weekly one is sent.

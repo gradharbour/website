@@ -329,10 +329,12 @@ assert.equal(take().length, 0);
   const saves = () => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE candidate_id = 'lena' AND action LIKE 'LinkedIn link%'").get().n;
   const [one, two, three, four, five] = ['one', 'two', 'three', 'four', 'five'].map((name) => 'https://www.linkedin.com/in/lena-' + name);
   const whole = { ...form, name: 'Lena Test', phone: '+353 85 000 0000', city: 'Dublin', visaType: 'stamp-4', workRight: '', expectedPay: 42000,
-    noticePeriod: '1-month', educationLevel: 'master', educationSubject: 'Data Analytics', educationSchool: 'University College Dublin', educationYear: 2026 };
+    noticePeriod: '1-month', educationLevel: 'master', educationSubject: 'Data Analytics', educationSchool: 'University College Dublin',
+    educationYear: 2026 };
   await save({ name: 'Lena Test', linkedin: one, linkedinWas: '' });
   // The team reads the link here, so it sees it too.
-  assert.deepEqual([(await link()).url, (await link()).by, draftNow().linkedin], [one, 'customer', one], 'a link typed into the form is the customer\'s link');
+  assert.deepEqual([(await link()).url, (await link()).by, draftNow().linkedin], [one, 'customer', one],
+    'a link typed into the form is the customer\'s link');
   // The team saved a newer link while the form was open: the form was filled with the old one and did not change it.
   await teamLink(two);
   const { answers } = await save({ linkedin: one, linkedinWas: one, skills: 'SQL, Power BI' });

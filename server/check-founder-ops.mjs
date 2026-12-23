@@ -263,9 +263,10 @@ sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_a
 {
   const recent = '2027-01-03T20:00:00.000Z', older = '2027-01-02T06:00:00.000Z';
   const mode = (id, revision, name, at) => sql.prepare('INSERT INTO application_permission_events (candidate_id, revision, mode, occurred_at) VALUES (?, ?, ?, ?)').run(id, revision, name, at);
-  for (const [id, at] of [['niamh', recent], ['ciaran', recent], ['grainne', older]]) sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location,
-    url, notes, decision, created_at, decided_at, withdrawn_at)
-    VALUES (?1, ?2, 'Example Ltd', 'Analyst', 'Dublin', 'https://jobs.example.com/' || ?1, '', 'declined', ?3, ?4, ?4)`).run('stopped-' + id, id, older, at);
+  const stopped = sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at,
+    decided_at, withdrawn_at)
+    VALUES (?1, ?2, 'Example Ltd', 'Analyst', 'Dublin', 'https://jobs.example.com/' || ?1, '', 'declined', ?3, ?4, ?4)`);
+  for (const [id, at] of [['niamh', recent], ['ciaran', recent], ['grainne', older]]) stopped.run('stopped-' + id, id, older, at);
   for (const id of ['niamh', 'liam', 'maeve', 'sean']) mode(id, 1, 'active', older);
   mode('niamh', 2, 'paused', recent);
   mode('liam', 2, 'withdrawn', recent);

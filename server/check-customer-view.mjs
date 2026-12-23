@@ -98,7 +98,8 @@ function seed(id, tag) {
     VALUES (?, ?, 'application-support', '2026-12-01', '2027-03-01', 'PRIVATE TEAM NOTE', 'team-private@example.com', ?, 'team-private@example.com', ?)`, tag + '-svc', id, at(-32), at(-32));
   put(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, cv_id, cover_text)
     VALUES (?, ?, ?, ?, 'submitted', '', 1, ?, ?, ?)`, tag + '-a1', id, tag + '-key', JSON.stringify({ company: tag + ' Bank', role: 'Data Analyst', url: 'https://jobs.example/' + tag + '/1' }), at(-31), tag + '-v1', 'Dear ' + tag + ' Bank');
-  const meeting = { start: at(3000), end: at(3060), timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: 'https://meet.example/' + tag, deadline: null };
+  const meeting = { start: at(3000), end: at(3060), timeZone: 'Europe/Dublin', format: 'Video call', location: '',
+    link: 'https://meet.example/' + tag, deadline: null };
   put(`INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json)
     VALUES (?, ?, 'interview', ?, 'Your interview', ?)`, tag + '-a1', tag + '-e1', at(-30), JSON.stringify(meeting));
   put("INSERT INTO job_mailboxes (candidate_id, address, encrypted_token, connected_at) VALUES (?, ?, 'SEALED-TOKEN', ?)", id, tag.toLowerCase() + '.jobs@mail.example', at(-30));
@@ -171,16 +172,17 @@ console.log('Passed the same view: ' + reads('Alice').length + ' addresses give 
 const change = { values: { city: 'Cork' }, item: 'linkedin-forwarded', done: true, decision: 'withdraw', matchId: 'Alice-m2', mode: 'paused', revision: 1,
   confirm: true, code: '123456', message: 'Hello' };
 for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-  for (const path of ['me/details', 'me/details/tick', 'cv', 'cv/Alice-cv', 'support', 'account', 'me/applydesk/code', 'me/applications/stop', 'me/applydesk/stop',
-    'matches/Alice-m2/decision', 'application-service', 'application-service/mailbox/connect', 'application-service/deletion', 'sessions', 'progress']) {
+  for (const path of ['me/details', 'me/details/tick', 'cv', 'cv/Alice-cv', 'support', 'account', 'me/applydesk/code', 'me/applications/stop',
+    'me/applydesk/stop', 'matches/Alice-m2/decision', 'application-service', 'application-service/mailbox/connect', 'application-service/deletion',
+    'sessions', 'progress']) {
     const response = await call(view(alice, path), { method, cookie: cookies.owner, data: method === 'DELETE' ? undefined : change });
     assert.equal(response.status, 405, method + ' ' + path);
   }
 }
 for (const path of ['application-service/export', 'application-service/deletion', 'application-service/mailbox', 'application-service/mailbox/connect',
-  'application-service/feedback/Alice-a1', 'me/applydesk/code', 'me/details/tick', 'account', 'staff/overview', 'staff/candidates', 'agent/desk', 'version', '',
-  'session/', 'progress/', 'cv/', 'cv/a/b', '%2e%2e/staff/overview', 'cv/%2e%2e%2fstaff', 'report', 'unknown',
-  // What the dashboard read before 23 Dec 2026.
+  'application-service/feedback/Alice-a1', 'me/applydesk/code', 'me/details/tick', 'account', 'staff/overview', 'staff/candidates', 'agent/desk',
+  'version', '', 'session/', 'progress/', 'cv/', 'cv/a/b', '%2e%2e/staff/overview', 'cv/%2e%2e%2fstaff', 'report', 'unknown',
+  // The addresses that tell the customer "Reload this page" (410, customer-dashboard.mjs): a look does not open them either.
   'profile', 'cv', 'cv-versions', 'matches', 'applications', 'applications/Alice-a1/history', 'overview', 'services', 'deliverables', 'linkedin',
   'search-preferences', 'sessions', 'application-service', 'application-service/draft', 'application-service/linkedin-copy', 'me/details-checklist',
   'me/job-accounts']) {

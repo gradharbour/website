@@ -188,7 +188,7 @@ await setMode('c-gone', 'paused');
 sql.prepare("DELETE FROM candidate_cvs WHERE candidate_id = 'c-gone'").run();
 assert.match(msg(await setMode('c-gone', 'active', 409)), /upload your cv/i);
 assert.equal(row('c-gone').mode, 'paused');
-// The fields of the page before this change are not kept, and the whole form of such a page is refused where it was sent.
+// A page that is still open in a browser may send ticks of consent. The details keep none of them, and the whole form of such a page is refused.
 const old = { consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true, cvId: 'cv-c-save' };
 assert.equal((await save('c-save', old)).service.mode, 'active');
 const kept = row('c-save');
