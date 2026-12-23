@@ -20,13 +20,14 @@ function button(label,action,style='') {
   return press;
 }
 // One row: what it is, the customer (their email opens the customer window) and the rest; its buttons stand at the end.
-function row(before,email='',after='',...extras) {
+// customer: { email }, with their id where the server gives it, and the tab of the window that shows what the row is about.
+function row(before,customer=null,after='',...extras) {
   const words=node('span',before);
-  if (email) {
-    const person=node('button',email,'crm-link aq-name');
+  if (customer) {
+    const person=node('button',customer.email,'crm-link aq-name');
     person.type='button';
-    person.title='Open this customer';
-    person.addEventListener('click',()=>openCustomer({id:email}));
+    person.title=customer.tab==='jobs'?'Open their jobs applied':'Open this customer';
+    person.addEventListener('click',()=>openCustomer(customer));
     words.append(person,node('span',after));
   }
   const item=node('li');
@@ -53,7 +54,7 @@ function fileRemoval(model) {
       tell(feedback,pendingFiles?(pendingFiles===1?'1 file is':pendingFiles+' files are')+' still waiting. Try again later.':'All waiting files are removed.',Boolean(pendingFiles));
     } catch (error) { tell(feedback,error.message,true);retry.disabled=false; }
   });
-  return [row(waiting===1?'1 CV file of a deleted customer is still in storage.':waiting+' CV files of deleted customers are still in storage.','','',retry)];
+  return [row(waiting===1?'1 CV file of a deleted customer is still in storage.':waiting+' CV files of deleted customers are still in storage.',null,'',retry)];
 }
 function deletionRow(request) {
   const remove=button('Delete GradHarbour records',async ()=>{
@@ -65,7 +66,7 @@ function deletionRow(request) {
       tell(feedback,result.pendingFiles?'Account records deleted. Some file deletions are waiting for retry.':'Everything of '+request.email+' is deleted.',Boolean(result.pendingFiles));
     } catch (error) { tell(feedback,error.message,true);remove.disabled=false; }
   },' wf-danger');
-  return row('Data deletion requested · ',request.email,' · '+dateLabel(request.requestedAt)+', due by '+dateLabel(dueBy(request.requestedAt)),remove);
+  return row('Data deletion requested · ',{id:request.id,email:request.email},' · '+dateLabel(request.requestedAt)+', due by '+dateLabel(dueBy(request.requestedAt)),remove);
 }
 function switchRow([integration,enabled]) {
   const words=node('span');
@@ -89,7 +90,7 @@ function interviewRow(event) {
   const meeting=event.meeting_json ? JSON.parse(event.meeting_json) : null;
   const zone=meeting?.timeZone||'Europe/Dublin';
   const due=event.deadline ? 'Reply by '+new Intl.DateTimeFormat('en-IE',{dateStyle:'medium',timeStyle:'short',timeZone:zone}).format(new Date(event.deadline))+' ('+zone+')' : 'Reply deadline unconfirmed';
-  return row((job.pilotBoard?'Simulated interview':'Interview')+' · '+job.role+' at '+job.company+' · ',event.email,' · '+due);
+  return row((job.pilotBoard?'Simulated interview':'Interview')+' · '+job.role+' at '+job.company+' · ',{email:event.email,tab:'jobs'},' · '+due);
 }
 // The figures as label and value pairs in a compact grid.
 function figures(model) {
@@ -115,8 +116,8 @@ async function loadServiceOperations(get=api) {
       ...fileRemoval(model),
       ...model.deletions.map(deletionRow),
       ...(healthCard?[]:model.health.issues.map(issue=>row(issue))),
-      ...model.issues.map(work=>row(work.role+' at '+work.company+' · ',work.email,' · '+work.reason+' '+work.recovery)),
-      ...model.mailboxes.map(box=>row('Disconnected mailbox '+box.address+' · ',box.email,' · Ask the customer to reconnect in Profile.')),
+      ...model.issues.map(work=>row(work.role+' at '+work.company+' · ',{email:work.email,tab:'jobs'},' · '+work.reason+' '+work.recovery)),
+      ...model.mailboxes.map(box=>row('Disconnected mailbox '+box.address+' · ',{email:box.email},' · Ask the customer to reconnect in Profile.')),
     ],'Nothing needs attention.');
     byId('service-interviews-part').hidden=!model.interviews.length;
     byId('service-interviews').replaceChildren(...model.interviews.map(interviewRow));

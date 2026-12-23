@@ -692,8 +692,17 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   // A deletion request says when it was asked for and the last day the law allows, and its customer can be opened first.
   const request=()=>words(rows()[1]).replace(/\s+/g,' ');
   assert.match(request(),/^Data deletion requested · someone@example\.com · 2026-12-01, due by 2027-01-01/);
-  press('someone@example.com').listeners.click();
-  assert.deepEqual(JSON.parse(JSON.stringify(opened)),[{id:'someone@example.com'}]);
+  // Their window is asked for as the rest of Operations asks: the customer's id where the server gives it, else the email alone, never
+  // the email in the place of the id. A job, or an interview, opens on Jobs applied.
+  const asks=email=>{ opened.length=0; press(email,[...rows(),...byId('service-interviews').children]).listeners.click(); return JSON.parse(JSON.stringify(opened)); };
+  assert.deepEqual(asks('someone@example.com'),[{id:'c1',email:'someone@example.com'}]);
+  answer.issues=[{id:'w1',email:'work@example.com',company:'Openco',role:'Analyst',state:'checking',reason:'No receipt yet.',recovery:'Check it.'}];
+  answer.mailboxes=[{address:'box@example.com',email:'mail@example.com'}];
+  answer.interviews=[{id:'w2',email:'meet@example.com',vacancy_json:'{"company":"Openco","role":"Analyst"}',meeting_json:null,deadline:null}];
+  open();await settle();
+  assert.deepEqual(['work@example.com','mail@example.com','meet@example.com'].flatMap(asks),
+    [{email:'work@example.com',tab:'jobs'},{email:'mail@example.com'},{email:'meet@example.com',tab:'jobs'}]);
+  Object.assign(answer,{issues:[],mailboxes:[],interviews:[]});
   answer.deletions[0].requestedAt='2027-01-31T10:00:00.000Z';
   open();await settle();
   assert.match(request(),/due by 2027-02-28/,'a month after 31 January is the end of February');
