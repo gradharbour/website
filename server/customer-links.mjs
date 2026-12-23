@@ -191,6 +191,15 @@ const SERVICE_MAIL_DAYS = 8;
 const SERVICE_MAIL_ENDED = 'Not sent: ';
 const SERVICE_MAIL_LATE = 'Customer emails were not sent in time';
 
+// The team's answer to a customer who wrote to support@ (supportReplyMail, support-drafts.mjs) goes back to the address they
+// wrote from, which can be their job mailbox. Every other customer email goes to the log-in email.
+function serviceMailTo(row) {
+  return (row.id.startsWith('support-reply-') && cleanEmail(JSON.parse(row.payload_json || '{}').to)) || row.email;
+}
+// No email goes to an account that is being deleted, except an answer a team member wrote to that person's own message.
+const serviceMailKept = (alias) => `(substr(${alias}.id, 1, 14) = 'support-reply-'
+  OR NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = ${alias}.candidate_id))`;
+
 // Replies go to the public email (the company Gmail until it is set), never to noreply@.
 function serviceMailReplyTo(env) {
   return cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) || COMPANY_EMAIL_DEFAULT;
@@ -248,7 +257,7 @@ function serviceMailDue(db, onlyId, maxAttempts, limit) {
       AND (m.kind NOT IN ('welcome', 'onboarding') OR m.next_at >= ?4) AND (m.bridge_until IS NULL OR m.bridge_until < ?2)
       AND (m.kind <> 'onboarding' OR NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = m.candidate_id AND ap.cv_id <> ''))
       AND ${weeklyOnce('m', '?7', '?8')}
-      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = m.candidate_id) ORDER BY m.next_at LIMIT ?6`,
+      AND ${serviceMailKept('m')} ORDER BY m.next_at LIMIT ?6`,
   new Date(Date.now() - 8 * 86400000).toISOString(), at, onlyId, new Date(Date.now() - WELCOME_MAIL_DAYS * 86400000).toISOString(), maxAttempts, limit, weeklyGap(), at));
 }
 
@@ -285,7 +294,7 @@ async function deliverWeekly(env, origin, onlyId = null, { limit = 50 } = {}) {
     if (!claimed) continue;
     const [subject, body] = jobMailCopy(row, origin);
     try {
-      await serviceMailSend(env, { idempotencyKey: row.id, to: row.email, subject, body: body + customerSignOff() });
+      await serviceMailSend(env, { idempotencyKey: row.id, to: serviceMailTo(row), subject, body: body + customerSignOff() });
       const at = now();
       await batch(db, [stmt(db, 'UPDATE service_mail SET sent_at = ? WHERE id = ? AND sent_at IS NULL', at, row.id), mailActivity(db, row, at)]);
       sent += 1;
@@ -318,14 +327,14 @@ async function crmBridgeWeekly(env, lease, leaseUntil, at, limit, site) {
         AND next_at <= ? AND next_at >= ? AND (kind NOT IN ('welcome', 'onboarding') OR next_at >= '${new Date(Date.now() - WELCOME_MAIL_DAYS * 86400000).toISOString()}')
         AND (kind <> 'onboarding' OR NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = service_mail.candidate_id AND ap.cv_id <> ''))
         AND (bridge_until IS NULL OR bridge_until < ?) AND ${weeklyOnce('service_mail', `'${weeklyGap()}'`, `'${at}'`)}
-        AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = service_mail.candidate_id) ORDER BY next_at LIMIT ?)`,
+        AND ${serviceMailKept('service_mail')} ORDER BY next_at LIMIT ?)`,
     lease, leaseUntil, at, new Date(Date.now() - 8 * 86400000).toISOString(), at, limit),
     stmt(db, `SELECT m.*, c.email, p.name FROM service_mail m JOIN candidates c ON c.id = m.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
       WHERE m.bridge_lease = ? ORDER BY m.next_at`, lease),
   ]);
   return leased.results.map((row) => {
     const [subject, body] = jobMailCopy(row, site.origin);
-    return { id: 'w-' + row.bridge_job, kind: 'mail', topic: row.kind === 'weekly' ? 'weekly-update' : 'service-update', to: [row.email], replyTo: site.email,
+    return { id: 'w-' + row.bridge_job, kind: 'mail', topic: row.kind === 'weekly' ? 'weekly-update' : 'service-update', to: [serviceMailTo(row)], replyTo: site.email,
       subject: subject.slice(0, 180), text: body + customerSignOff() };
   });
 }

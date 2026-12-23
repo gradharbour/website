@@ -135,6 +135,7 @@ function serviceNoticeCopy(row, origin) {
       + 'If this was a mistake, reply to this email or turn it back on in your dashboard.\n\n' + origin + '/dashboard'];
   }
   if (row.kind !== 'access') return null;
+  if (data.event === 'support-reply') return supportReplyCopy(row, data, origin);
   const label = SERVICE_ACCESS.get(data.service) || data.service;
   const span = 'from ' + accessDayWords(data.purchasedOn) + ' to ' + accessDayWords(data.expiresOn) + '.';
   const end = 'Access runs to the end of that day. See your services: ' + services;

@@ -295,6 +295,95 @@ assert.equal(inbound("message_id LIKE '<dbdown%'").length, 0);
 await send(mail({ id: '<garbage@example.com>', raw: new Uint8Array([0xff, 0xfe, 0x00, 0x41]) }));
 await send(mail({ id: '<nofrom@example.com>', raw: 'Subject: nothing\r\n\r\nbody' }));
 
+// QA 23 Dec 2026 (E2, I9): the team's answer to a customer who wrote by email is emailed to them in full, once for each saved
+// reply, to the address they wrote from. The answer to a dashboard message is a short notice (check-form-details.mjs).
+{
+  const site = 'https://gradharbour.example';
+  const outbox = [];
+  let refuse = false;
+  const MAIL = { async send(message) { if (refuse) throw Object.assign(new Error('rejected'), { code: 'E_DELIVERY_FAILED' }); outbox.push(message); return { messageId: 'm' + outbox.length }; } };
+  const mailEnv = { ...env, MAIL, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_ACCOUNT_ORIGIN: site, GRADHARBOUR_PUBLIC_EMAIL: 'team@gradharbour.example' };
+  let ip = 20;
+  const staff = async (path, data, status = 200, useEnv = mailEnv) => {
+    const response = await worker.fetch(new Request(site + path, { method: data ? 'PATCH' : 'GET', body: data ? JSON.stringify(data) : undefined,
+      headers: { origin: site, ...(data ? { 'content-type': 'application/json' } : {}), 'CF-Connecting-IP': '192.0.2.' + (ip++), 'oai-authenticated-user-id': 'owner', 'oai-authenticated-user-email': 'owner@example.com' } }), useEnv);
+    const body = await response.json();
+    assert.equal(response.status, status, path + ' ' + JSON.stringify(body));
+    return body;
+  };
+  const queued = () => rows("SELECT * FROM service_mail WHERE substr(id, 1, 14) = 'support-reply-' ORDER BY next_at, id");
+  sql.prepare("INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at) VALUES ('c1', 'Aoife Byrne', '', '', '', '', '', ?)").run(stamp);
+  await send(mail({ id: '<ask@example.net>', from: 'jobs.customer@example.net', subject: 'Re: My CV!', body: 'Please change my phone number. ' + 'x'.repeat(3000), auth: 'mx.cloudflare.net; dmarc=pass header.from=example.net' }));
+  const asked = inbound("message_id = '<ask@example.net>'")[0];
+  const id = asked.support_message_id;
+  const path = '/api/staff/support/' + id;
+  sql.prepare("UPDATE inbound_mail SET attachments = 2 WHERE id = ?").run(asked.id);
+  // An AI draft that waits for the same email is put away once a person answers, so the customer is not answered twice.
+  sql.prepare(`INSERT INTO mail_drafts (id, source_key, kind, candidate_id, to_email, subject, body, state, created_at) VALUES ('ai1', ?, 'support-answer', 'c1', 'jobs.customer@example.net', 'Re: My CV', 'x', 'draft', ?)`)
+    .run('support-answer:' + asked.id, stamp);
+  // The list says what came by email and what was cut or left out.
+  const listed = (await staff('/api/staff/support')).messages;
+  const shown = listed.find((message) => message.id === id);
+  assert.deepEqual([shown.byEmail, shown.cut, shown.attachments], [true, true, 2]);
+  assert.ok(listed.some((message) => message.byEmail && !message.cut && message.attachments === 0));
+  // Words an email may not hold are refused before anything is saved, because this answer goes out as an email.
+  assert.match((await staff(path, { reply: 'Done!' }, 422)).error, /emailed.*exclamation mark/i);
+  assert.equal(rows('SELECT reply FROM support_messages WHERE id = ?', id)[0].reply, null);
+  let answer = await staff(path, { reply: 'Yes, we changed it today.' });
+  assert.equal(answer.message.reply, 'Yes, we changed it today.');
+  assert.deepEqual([answer.emailed, answer.emailKind], [true, 'reply']);
+  assert.match(answer.emailNote, /emailed/);
+  assert.equal(outbox.length, 1);
+  assert.equal(outbox[0].to, 'jobs.customer@example.net', 'to the address they wrote from, not the log-in email');
+  assert.equal(outbox[0].subject, 'Re: My CV');
+  assert.ok(outbox[0].text.startsWith('Hi Aoife,\n\nYes, we changed it today.\n\n') && outbox[0].text.includes('The GradHarbour team'), outbox[0].text);
+  assert.equal(outbox[0].replyTo, 'team@gradharbour.example');
+  assert.equal(rows("SELECT state FROM mail_drafts WHERE id = 'ai1'")[0].state, 'discarded');
+  assert.ok(rows("SELECT 1 FROM staff_activity WHERE action = 'Service email sent' AND candidate_id = 'c1'").length);
+  // The same reply saved again sends nothing.
+  answer = await staff(path, { reply: 'Yes, we changed it today.' });
+  assert.deepEqual([answer.emailed, answer.emailKind, outbox.length, queued().length], [false, null, 1, 1]);
+  // A sender that refuses never loses the reply: it is saved, waits, and goes on a later run, once. A newer reply replaces a waiting one.
+  refuse = true;
+  console.error = () => {};
+  answer = await staff(path, { reply: 'Dear Aoife, first try.' });
+  assert.deepEqual([answer.message.reply, answer.emailed, answer.emailKind], ['Dear Aoife, first try.', false, 'reply']);
+  assert.match(answer.emailNote, /try again/);
+  await new Promise((done) => setTimeout(done, 5));
+  answer = await staff(path, { reply: 'Dear Aoife, second try.' });
+  console.error = quiet;
+  assert.deepEqual(queued().filter((item) => !item.sent_at).map((item) => JSON.parse(item.payload_json).reply), ['Dear Aoife, second try.'], 'only the newest answer waits');
+  refuse = false;
+  sql.prepare("UPDATE service_mail SET next_at = ? WHERE sent_at IS NULL AND substr(id, 1, 14) = 'support-reply-'").run(new Date(Date.now() - 1000).toISOString());
+  const cron = async () => { const jobs = []; await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, mailEnv, { waitUntil: (job) => jobs.push(job) }); await Promise.all(jobs); };
+  await cron();
+  await cron();
+  const second = outbox.filter((message) => message.text.includes('second try'));
+  assert.equal(second.length, 1, 'sent once by the 5-minute run');
+  assert.ok(second[0].text.startsWith('Dear Aoife, second try.'), 'a reply with its own greeting gets no second one');
+  assert.ok(!outbox.some((message) => message.text.includes('first try')));
+  // Through the company Gmail bridge the answer goes to the same address.
+  const gmailEnv = { ...env, GRADHARBOUR_ACCOUNT_ORIGIN: site, GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40), GRADHARBOUR_PUBLIC_EMAIL: 'team@gradharbour.example' };
+  answer = await staff(path, { reply: 'By the bridge.' }, 200, gmailEnv);
+  assert.deepEqual([answer.emailed, answer.emailKind], [false, 'reply']);
+  assert.match(answer.emailNote, /few minutes/);
+  const claimed = await (await worker.fetch(new Request(site + '/api/bridge/claim', { method: 'POST', body: JSON.stringify({ quota: 100, calendar: false }),
+    headers: { 'content-type': 'application/json', Authorization: 'Bearer ' + 'k'.repeat(40), 'CF-Connecting-IP': '192.0.2.200' } }), gmailEnv)).json();
+  const bridged = claimed.jobs.find((job) => job.text.includes('By the bridge.'));
+  assert.deepEqual([bridged.to, bridged.subject], [['jobs.customer@example.net'], 'Re: My CV']);
+  // With no sender at all the reply is saved and the screen is told no email went.
+  answer = await staff(path, { reply: 'No sender now.' }, 200, { ...env, GRADHARBOUR_ACCOUNT_ORIGIN: site });
+  assert.deepEqual([answer.message.reply, answer.emailed], ['No sender now.', false]);
+  assert.match(answer.emailNote, /no email sender/i);
+  // A customer who asked for deletion and then wrote to us is still answered.
+  sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c1', ?)").run(stamp);
+  answer = await staff(path, { reply: 'Your account will be deleted this week.' });
+  assert.equal(answer.emailed, true);
+  assert.equal(outbox.at(-1).to, 'jobs.customer@example.net');
+  sql.exec("DELETE FROM service_deletion_requests");
+  await staff('/api/staff/support/nothing', { reply: 'Hello' }, 404);
+}
+
 // customer deletion removes inbound rows
 assert.ok(inbound("candidate_id = 'c1'").length >= 3);
 sql.prepare("INSERT INTO inbound_mail (id, message_id, from_address, subject, body, candidate_id, received_at) VALUES ('keep', '<keep@example.com>', 'other@example.com', 's', 'b', 'c2', ?)").run(stamp);

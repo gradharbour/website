@@ -358,17 +358,22 @@ async function updateApplication(request, db, user, id) {
 
 const STAFF_SUPPORT_PAGE_SIZE = 50;
 
+// byEmail: it came to support@ by email, so the reply is emailed in full. cut: the email was longer than the thread keeps.
+// attachments: files that came with it and are not kept here (the copy in the owner's mailbox has them).
 async function staffSupport(db, query) {
   const before = query.get('before');
   const after = query.get('after');
   if ((before !== null || after !== null) && (!before || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(before) ||
       !after || after.length > 200)) fail(422, 'Choose a valid support message page.');
   const rows = await all(stmt(db, `SELECT s.id, s.candidate_id AS candidateId, c.email, s.message,
-      s.created_at AS createdAt, s.reply, s.replied_at AS repliedAt
+      s.created_at AS createdAt, s.reply, s.replied_at AS repliedAt, i.id IS NOT NULL AS byEmail,
+      COALESCE(length(COALESCE(i.subject || char(10) || char(10), '') || COALESCE(i.body, '')) > ${INBOUND_MAX_THREAD}, 0) AS cut, COALESCE(i.attachments, 0) AS attachments
     FROM support_messages s JOIN candidates c ON c.id = s.candidate_id
+      LEFT JOIN inbound_mail i ON i.candidate_id = s.candidate_id AND i.support_message_id = s.id AND i.status = 'accepted'
     WHERE (?1 IS NULL OR s.created_at < ?1 OR (s.created_at = ?1 AND s.id > ?2))
     ORDER BY s.created_at DESC, s.id LIMIT ?3`, before, after, STAFF_SUPPORT_PAGE_SIZE + 1));
-  const messages = rows.slice(0, STAFF_SUPPORT_PAGE_SIZE).map(message=>{
+  const messages = rows.slice(0, STAFF_SUPPORT_PAGE_SIZE).map(row=>{
+    const message = { ...row, byEmail: Boolean(row.byEmail), cut: Boolean(row.cut) };
     if(message.reply) return message;
     const complaint=SUPPORT_REFUND_PATTERN.test(message.message);
     return {...message,reviewKind:complaint?'Complaint or billing decision':'Needs a founder reply',
@@ -397,9 +402,19 @@ async function staffSupportReplies(db, id, query) {
   return json({ replies, next: rows.length > STAFF_SUPPORT_PAGE_SIZE ? replies.at(-1).id : null });
 }
 
-async function replySupport(request, db, user, id) {
+// The answer to a customer's message. It shows in their dashboard, and one email goes for each saved reply: the answer in full
+// to a customer who wrote by email, a short notice to one who wrote in the dashboard (support-drafts.mjs).
+async function replySupport(request, env, user, id, origin) {
+  const db = env.DB;
   const data = await readJson(request);
   const reply = field(data.reply, 'Reply', 2000, true);
+  const thread = await stmt(db, `SELECT s.id, s.candidate_id AS candidateId, i.id AS mailId, i.from_address AS mailFrom, i.subject AS mailSubject
+    FROM support_messages s LEFT JOIN inbound_mail i ON i.candidate_id = s.candidate_id AND i.support_message_id = s.id AND i.status = 'accepted'
+    WHERE s.id = ?`, id).first();
+  if (!thread) fail(404, 'This support message was not found.');
+  const mail = thread.mailId ? { id: thread.mailId, from: thread.mailFrom, subject: thread.mailSubject } : null;
+  const problems = mail ? copyProblems(reply, 'email') : [];
+  if (problems.length) fail(422, 'This reply is emailed to the customer, so change it first. ' + problems.join('. ') + '.');
   const at = now();
   const [, , , , saved] = await batch(db, [
     stmt(db, `INSERT INTO support_replies (message_id, reply, created_at)
@@ -414,10 +429,12 @@ async function replySupport(request, db, user, id) {
     stmt(db, `SELECT s.id, s.candidate_id AS candidateId, s.message, s.created_at AS createdAt,
       s.reply, s.replied_at AS repliedAt, c.email FROM support_messages s
       JOIN candidates c ON c.id = s.candidate_id WHERE s.id = ?`, id),
+    ...supportReplyMail(db, thread, mail, reply, user, at),
   ]);
   const message = saved.results?.[0];
   if (!message) fail(404, 'This support message was not found.');
-  return json({ message });
+  if (message.repliedAt !== at) return json({ message, emailed: false, emailKind: null, emailNote: 'This reply was already saved, so no new email went.' });
+  return json({ message, ...await supportReplySend(env, origin, 'support-reply-' + id + '-' + at, mail ? 'reply' : 'notice') });
 }
 
 // Activity log search: newest first, 50 a page. q matches a tracking id, an email (actor or person), an action, or a
@@ -537,7 +554,7 @@ async function staffRoute(request, env, url, user) {
   }
 
   const support = pathname.match(/^\/api\/staff\/support\/([^/]+)$/);
-  if (support && method === 'PATCH') return replySupport(request, DB, user, decodePath(support[1]));
+  if (support && method === 'PATCH') return replySupport(request, env, user, decodePath(support[1]), url.origin);
   if (support && method === 'GET') return staffSupportReplies(DB, decodePath(support[1]), searchParams);
 
   const app = pathname.match(/^\/api\/staff\/applications\/([^/]+)$/);

@@ -181,7 +181,7 @@ async function supportDraftsTick(env, at = now(), { limit = 1, meter = { used: 0
     meter.used += 1;
     const answer = await supportAsk(env, library.entries, row);
     if (!answer || supportAnswerProblems(answer.reply, library.hosts).length) continue;
-    const subject = ('Re: ' + (String(row.subject || '').replace(/^\s*re:\s*/i, '').replace(/!/g, '').trim() || 'your message to GradHarbour')).slice(0, 180);
+    const subject = supportSubject(row.subject);
     const note = ('AI draft from the knowledge library: ' + answer.entries.map((entry) => entry.title).join('; ')).slice(0, 250)
       + '. Check every word before you send.';
     const [saved] = await batch(db, [mailDraftInsert(db, at, { sourceKey: 'support-answer:' + row.id, kind: 'support-answer', candidateId: row.candidateId,
@@ -208,4 +208,48 @@ function supportAnswerThread(db, row, body, user, at) {
     stmt(db, `INSERT INTO support_replies (message_id, reply, created_at, actor_email)
       SELECT id, ?, ?, ? FROM support_messages WHERE id = ${thread} AND changes() > 0`, reply, at, user.email, inbound, row.candidate_id),
   ];
+}
+
+// ---------- The email about an answer typed in Operations (replySupport, staff.mjs; QA 23 Dec 2026, E2 and I9) ----------
+// Before, an answer showed only in the dashboard, even to a customer who had written by email and was told to expect an email.
+// A customer who wrote by email gets the answer in full. One who wrote in the dashboard gets a short notice with a link and no
+// text of the answer. Each is one service_mail row of kind 'access', so it is retried, logged and sent like the other service
+// emails, and by every sender. The id holds the time of the reply, so a reply saved twice is one email.
+const supportSubject = (subject) => ('Re: ' + (String(subject || '').replace(/^\s*re:\s*/i, '').replace(/!/g, '').trim() || 'your message to GradHarbour')).slice(0, 180);
+
+function supportReplyCopy(row, data, origin) {
+  if (!data.reply) return ['We answered your message', mailGreeting(row) + 'We answered the message you sent us in your dashboard. Read our answer here:\n\n' + origin + '/dashboard#support'];
+  // Many replies are typed with a greeting already.
+  const greeted = /^\s*(hi|hello|hey|dear|good (morning|afternoon|evening))\b/i.test(data.reply);
+  return [supportSubject(data.subject), (greeted ? '' : mailGreeting(row)) + data.reply];
+}
+
+// The statements that go at the end of replySupport's batch. mail: the support@ email behind the thread ({ id, from, subject }),
+// or null for a dashboard message. Nothing is queued unless this very reply was saved at `at`.
+function supportReplyMail(db, thread, mail, reply, user, at) {
+  const prefix = 'support-reply-' + thread.id + '-';
+  const saved = 'EXISTS (SELECT 1 FROM support_messages s WHERE s.id = ? AND s.replied_at = ? AND s.reply = ?)';
+  const payload = mail ? { event: 'support-reply', to: mail.from, subject: mail.subject, reply } : { event: 'support-reply' };
+  return [
+    // An earlier answer that still waits to go is replaced by this one.
+    stmt(db, `DELETE FROM service_mail WHERE candidate_id = ? AND substr(id, 1, ?) = ? AND sent_at IS NULL AND (bridge_until IS NULL OR bridge_until < ?) AND ${saved}`,
+      thread.candidateId, prefix.length, prefix, at, thread.id, at, reply),
+    stmt(db, `INSERT OR IGNORE INTO service_mail (id, candidate_id, kind, next_at, payload_json) SELECT ?, ?, 'access', ?, ? WHERE ${saved}`,
+      prefix + at, thread.candidateId, at, JSON.stringify(payload), thread.id, at, reply),
+    // An AI draft that waits for the same email is put away, so the customer is not answered twice.
+    ...(mail ? [stmt(db, `UPDATE mail_drafts SET state = 'discarded', decided_by = ?, decided_at = ? WHERE source_key = ? AND state IN ('draft', 'failed') AND ${saved}`,
+      user.email, at, 'support-answer:' + mail.id, thread.id, at, reply)] : []),
+  ];
+}
+
+// Sends that email now when a sender is set up, and says in plain words what happened, for the screen. A failure never fails
+// the saved reply: the row waits and the 5-minute run tries again.
+async function supportReplySend(env, origin, id, kind) {
+  let result = { ready: true, sent: 0 };
+  try { result = await deliverWeekly(env, origin, id); } catch (error) { console.error('Support reply email not sent:', error?.name || 'Error'); }
+  const emailNote = !result.ready ? 'The reply is saved and shows in the dashboard. No email went: no email sender is set up.'
+    : result.sent ? (kind === 'reply' ? 'The reply is saved and was emailed to the customer.' : 'The reply is saved. The customer was emailed that there is an answer in their dashboard.')
+      : result.handed ? 'The reply is saved. The email goes through the company Gmail within a few minutes.'
+        : 'The reply is saved. The email did not go yet, and we try again within a few minutes.';
+  return { emailed: result.sent > 0, emailKind: kind, emailNote };
 }
