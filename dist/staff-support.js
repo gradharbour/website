@@ -4,7 +4,7 @@
 // says beforehand what Send does and afterwards what happened. "All in one" (staff-inbox.js) shows the same rows.
 import { api, button, byId, refocus } from '/portal-shared.js';
 import { chip, el, openCustomer, say, waitingChip, when, whenStaffReady } from '/staff-crm-kit.js';
-import { customerNames, dashboardLink, forget, isOld, longText, onScreen, onTabOpen, panelCount, shared } from '/staff-desk.js';
+import { customerNames, dashboardLink, forget, isOld, longText, onScreen, onTabOpen, panelCount, pause, shared } from '/staff-desk.js';
 
 const inbox = {
   list: byId('staff-support'), done: byId('staff-support-done'), folded: byId('support-done'), more: byId('more-support'),
@@ -122,7 +122,7 @@ function history(path) {
   let ticket = 0;
   async function load(append = false) {
     const mine = ++ticket;
-    earlier.disabled = true;
+    const resume = pause(earlier);
     say(status, '');
     try {
       const result = await api(path + (append ? '?before=' + encodeURIComponent(next) : ''));
@@ -134,7 +134,7 @@ function history(path) {
       earlier.hidden = !next;
     } catch (error) {
       if (mine === ticket) say(status, error.message, true);
-    } finally { if (mine === ticket) earlier.disabled = false; }
+    } finally { if (mine === ticket) resume(); }
   }
   box.addEventListener('toggle', () => { if (box.open) load(); });
   return box;
@@ -157,7 +157,8 @@ async function loadInbox({ append = false, fresh = true } = {}) {
   if (inbox.loading || (append && !inbox.next)) return;
   inbox.loading = true;
   if (!append) inbox.askedAt = Date.now();
-  inbox.more.disabled = inbox.refresh.disabled = true;
+  const resume = pause(inbox.more, inbox.refresh);
+  let first = null; // of the older messages that came in
   inbox.list.setAttribute('aria-busy', 'true');
   say(inbox.feedback, '');
   try {
@@ -173,13 +174,16 @@ async function loadInbox({ append = false, fresh = true } = {}) {
     inbox.more.hidden = !next;
     paintInbox();
     showUnanswered([...inbox.rows.values()].map((item) => item.message), next);
-    if (append) say(inbox.feedback, messages.length ? messages.length + ' older messages loaded.' : 'No older messages.');
+    if (append) {
+      say(inbox.feedback, messages.length ? messages.length + ' older messages loaded.' : 'No older messages.');
+      first = inbox.rows.get(messages[0]?.id)?.row.querySelector('button');
+    }
   } catch (error) {
     if (!append) inbox.askedAt = 0;
     say(inbox.feedback, error.message, true);
   } finally {
     inbox.loading = false;
-    inbox.more.disabled = inbox.refresh.disabled = false;
+    resume(first);
     inbox.list.removeAttribute('aria-busy');
   }
 }

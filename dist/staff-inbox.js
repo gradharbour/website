@@ -5,7 +5,7 @@
 import { api, byId } from '/portal-shared.js';
 import { chip, el, say, templates, when, whenStaffReady } from '/staff-crm-kit.js';
 import { messageRow, previewOf, showWaiting } from '/staff-crm.js';
-import { chatRow, customerButtons, foldFilters, isOld, onScreen, onTabOpen, shared } from '/staff-desk.js';
+import { chatRow, customerButtons, foldFilters, isOld, onScreen, onTabOpen, pause, shared } from '/staff-desk.js';
 import { supportMessages, supportRow } from '/staff-support.js';
 import { aboutChat, whatsappChats, whatsappConversation } from '/staff-whatsapp.js';
 
@@ -82,6 +82,7 @@ function startAllInOne(session) {
   let opening = 0;
   let askedAt = 0;
   let limit = STEP;
+  let resume = null; // while a channel loads
   const search = el('input', { type: 'search', id: 'unified-search', maxlength: 120, autocomplete: 'off' });
   const scope = el('select', { id: 'unified-channel' }, el('option', { value: 'all', text: 'All' }), [...feeds].map(([key, feed]) => el('option', { value: key, text: feed.label })));
   const waiting = el('strong', { text: '0' });
@@ -142,7 +143,8 @@ function startAllInOne(session) {
     list.setAttribute('aria-busy', String(pending));
     waiting.textContent = String(loaded().filter((entry) => entry.waiting).length);
     more.hidden = found.length <= limit && !shown().some(([, feed]) => feed.next);
-    more.disabled = refresh.disabled = pending;
+    if (pending) resume ||= pause(more, refresh);
+    else { resume?.(); resume = null; }
     const failed = shown().filter(([, feed]) => feed.failed).map(([, feed]) => feed.label);
     say(problem, failed.length ? 'Not loaded: ' + failed.join(', ') + '. Press Refresh to try again.' : '', true);
   }

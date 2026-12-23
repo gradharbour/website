@@ -4,7 +4,7 @@
 // made it, for example which library entries an AI draft used. Owners choose here which emails are written.
 import { api, byId, refocus } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
-import { customerButtons, customerNames, forget, isOld, onTabOpen, panelCount, time } from '/staff-desk.js';
+import { customerButtons, customerNames, forget, isOld, onTabOpen, panelCount, pause, time } from '/staff-desk.js';
 
 const drafts = {
   list: byId('mail-drafts-list'), decided: byId('drafts-decided'), done: byId('drafts-done'), refresh: byId('refresh-drafts'), feedback: byId('draft-feedback'),
@@ -87,7 +87,7 @@ function draftRow(draft, name, senderReady) {
 
 async function load() {
   drafts.askedAt = Date.now();
-  drafts.refresh.disabled = true;
+  const resume = pause(drafts.refresh);
   try {
     const [data, names] = await Promise.all([api('/api/staff/mail-drafts'), customerNames()]);
     if (drafts.feedback.hasAttribute('data-error')) say(drafts.feedback, ''); // why the last load did not work
@@ -112,7 +112,7 @@ async function load() {
   } catch (error) {
     drafts.askedAt = 0;
     say(drafts.feedback, error.message, true);
-  } finally { drafts.refresh.disabled = false; }
+  } finally { resume(); }
 }
 
 // Owners choose which emails are written. A choice that was not saved goes back.

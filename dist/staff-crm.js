@@ -11,7 +11,7 @@ import {
   whenStaffReady, whenViewOpens, el, chip, say, answerList, when, dayLabel, dublinDay, waitingChip, dateFilter, templates, fill, realName,
   gmailCompose, gmailThread, whatsappText, linkedinSearch, copy, openPerson, newTask, draggable, dropTarget,
 } from '/staff-crm-kit.js';
-import { customerLine, dayAndTime, foldFilters, forget, isOld, noContact, onScreen, onTabOpen, panelCount, redraw, shared, shortList, shortWhen, time } from '/staff-desk.js';
+import { customerLine, dayAndTime, foldFilters, forget, isOld, noContact, onScreen, onTabOpen, panelCount, pause, redraw, shared, shortList, shortWhen, stopLine, time } from '/staff-desk.js';
 import { showViewFor } from '/staff-views.js';
 
 const plural = (count, word) => count.toLocaleString('en-IE') + ' ' + word + (count === 1 ? '' : 's');
@@ -222,7 +222,8 @@ async function loadMessages({ append = false, fresh = true } = {}) {
   m.countFilters();
   if (!append) m.askedAt = Date.now();
   m.list.setAttribute('aria-busy', 'true');
-  m.more.disabled = m.refresh.disabled = true;
+  const resume = pause(m.more, m.refresh);
+  let first = null; // of the older messages that came in
   say(m.feedback, '');
   try {
     const [result, kit] = await Promise.all([shared('/api/staff/contact?' + query, { fresh }), templates().catch(() => null)]);
@@ -231,8 +232,10 @@ async function loadMessages({ append = false, fresh = true } = {}) {
     showWaiting(result.waiting);
     showCounts(result);
     const rows = result.enquiries.map((entry) => messageRow(entry));
-    if (append) m.list.append(...rows);
-    else {
+    if (append) {
+      m.list.append(...rows);
+      first = rows[0]?.querySelector('button');
+    } else {
       const empty = m.spam.value === 'only' ? 'No spam in these dates.' : 'No website messages match these filters.';
       m.list.replaceChildren(...(rows.length ? rows : [el('li', { class: 'empty', text: empty })]));
     }
@@ -255,7 +258,7 @@ async function loadMessages({ append = false, fresh = true } = {}) {
     if (ticket === m.ticket) {
       m.loading = false;
       m.list.removeAttribute('aria-busy');
-      m.more.disabled = m.refresh.disabled = false;
+      resume(first);
     }
   }
 }
@@ -484,7 +487,7 @@ function leadSheet(lead) {
   }
   openSheet({ kicker: leadCheck(lead), title: lead.name,
     // Someone who bought, or who made an account, is one press from their window and their dashboard.
-    body: el('div', { class: 'crm-person' }, customerLine({ email: lead.email }), answerList(leadFacts(lead), { list: lead.fixes || [], listLabel: 'Fixes to email' }),
+    body: el('div', { class: 'crm-person' }, stopLine(lead.email), customerLine({ email: lead.email }), answerList(leadFacts(lead), { list: lead.fixes || [], listLabel: 'Fixes to email' }),
       el('h3', { text: 'Next' }), actions, el('h3', { text: 'Stage' }), stages) });
 }
 
@@ -528,7 +531,7 @@ async function loadLeads(append = false) {
   const ticket = ++leads.ticket;
   const query = leads.dates.query(new URLSearchParams({ offset: String(append ? leads.offset : 0) }));
   if (!append) leads.askedAt = Date.now();
-  leads.more.disabled = leads.refresh.disabled = true;
+  const resume = pause(leads.more, leads.refresh);
   leads.board.setAttribute('aria-busy', 'true');
   try {
     const result = await api('/api/staff/leads?' + query);
@@ -556,7 +559,7 @@ async function loadLeads(append = false) {
     say(leads.feedback, error.message, true);
   } finally {
     if (ticket === leads.ticket) {
-      leads.more.disabled = leads.refresh.disabled = false;
+      resume();
       leads.board.removeAttribute('aria-busy');
     }
   }
@@ -587,7 +590,7 @@ const channels = { rows: byId('channel-rows'), feedback: byId('channel-feedback'
 async function loadChannels() {
   const ticket = ++channels.ticket;
   channels.askedAt = Date.now();
-  channels.refresh.disabled = true;
+  const resume = pause(channels.refresh);
   try {
     const result = await api('/api/staff/crm/channels?' + channels.dates.query());
     if (ticket !== channels.ticket) return;
@@ -604,7 +607,7 @@ async function loadChannels() {
     channels.rows.replaceChildren();
     say(channels.feedback, error.message, true);
   } finally {
-    if (ticket === channels.ticket) channels.refresh.disabled = false;
+    if (ticket === channels.ticket) resume();
   }
 }
 

@@ -126,7 +126,11 @@ for (const name of ['id', 'type', 'href', 'target', 'rel', 'name']) {
   Object.defineProperty(Element.prototype, name, { get() { return this.getAttribute(name) || ''; }, set(value) { this.setAttribute(name, value); } });
 }
 for (const name of ['hidden', 'disabled', 'open', 'required']) {
-  Object.defineProperty(Element.prototype, name, { get() { return this.hasAttribute(name); }, set(on) { this.toggleAttribute(name, Boolean(on)); } });
+  Object.defineProperty(Element.prototype, name, { get() { return this.hasAttribute(name); }, set(on) {
+    this.toggleAttribute(name, Boolean(on));
+    // As in a browser: a control that is switched off loses the keyboard focus to the page.
+    if (name === 'disabled' && on && this.page.activeElement === this) this.page.activeElement = this.page.body;
+  } });
 }
 
 // The first element of this markup as elements, attributes and text (a view of dist/staff.html: plain, well-formed, no scripts).

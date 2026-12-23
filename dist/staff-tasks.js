@@ -7,7 +7,7 @@
 import { api, button, byId, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, shiftDay, openCustomer, openPerson, draggable, dropTarget } from '/staff-crm-kit.js';
-import { cardOf, customerLine, foldFilters, forget, isOld, oneLine, onScreen, onTabOpen, redraw, shared, shortList, shortWhen, timeOf } from '/staff-desk.js';
+import { cardOf, customerLine, foldFilters, forget, isOld, oneLine, onScreen, onTabOpen, pause, redraw, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
 
 const STATUS = [['todo', 'To do'], ['doing', 'In progress'], ['waiting', 'Waiting'], ['done', 'Done']];
 const STATUS_LABEL = Object.fromEntries(STATUS);
@@ -31,6 +31,11 @@ const tasks = {
 const notify = (created = '') => document.dispatchEvent(new CustomEvent('gh:task-saved', { detail: { created } }));
 const nameOf = (email) => !email ? 'Not assigned' : email === tasks.data?.me ? 'You' : email.split('@')[0];
 const late = (task) => Boolean(task.dueOn) && task.status !== 'done' && task.dueOn < dublinDay();
+// What is due first stands first, on the same day the most urgent, and what has no date comes last. Done tasks follow, the latest on top.
+// The server's order was the order they were made in, with a moved task at the end of its column (QA 23 Dec 2026).
+const urgency = (task) => PRIORITY.findIndex(([key]) => key === task.priority);
+const byDue = (a, b) => Number(a.status === 'done') - Number(b.status === 'done')
+  || (a.status === 'done' ? (b.doneAt || '').localeCompare(a.doneAt || '') : (a.dueOn || '9999').localeCompare(b.dueOn || '9999') || urgency(b) - urgency(a));
 
 // Colour is for what needs someone now: overdue, due today, high or urgent. The rest of a task is plain words.
 const dueChip = (task) => late(task) ? chip('Overdue, ' + shortWhen(task.dueOn), 'bad')
@@ -75,7 +80,7 @@ async function loadTasks() {
   const search = t.search.value.trim();
   if (search) query.set('q', search);
   t.askedAt = Date.now();
-  t.refresh.disabled = true;
+  const resume = pause(t.refresh);
   t.board.setAttribute('aria-busy', 'true');
   try {
     const data = await api('/api/staff/tasks?' + query);
@@ -110,7 +115,7 @@ async function loadTasks() {
     return null;
   } finally {
     if (ticket === t.ticket) {
-      t.refresh.disabled = false;
+      resume();
       t.board.removeAttribute('aria-busy');
     }
   }
@@ -135,13 +140,14 @@ function showView() {
   t.board.hidden = t.view !== 'board';
   t.table.hidden = t.view !== 'list';
   cal.box.hidden = t.view !== 'calendar';
+  byId('task-drag').hidden = t.view !== 'board';
   for (const choice of t.views.querySelectorAll('button')) choice.setAttribute('aria-pressed', String(choice.dataset.view === t.view));
 }
 
 function paint() {
   const t = tasks;
   const data = t.data;
-  const shown = data.tasks;
+  const shown = data.tasks.sort(byDue);
   const open = shown.filter((task) => task.status !== 'done');
   const range = dueWords();
   t.counts.textContent = [plural(open.length, 'open task') + (range ? ' ' + range : ''), data.counts.mine + ' for you',
@@ -449,15 +455,25 @@ function taskForm(data, task, comments, prefill = {}) {
 
   const save = el('button', { type: 'submit', class: 'button primary', text: task ? 'Save changes' : 'Create task' });
   const actions = el('div', { class: 'portal-actions' }, save);
+  // The change that is made most, in one press and with whatever else was changed here. On a phone a card cannot be dragged.
+  const quick = task ? button('Mark done', async () => {
+    status.value = task.status === 'done' ? 'todo' : 'done';
+    if (!await store()) { status.value = task.status; return; }
+    if (task.status !== 'done') return;
+    closeSheet();
+    say(tasks.feedback, 'Done: ' + task.title + '.');
+  }) : null;
   // Who the task is about and where its notes point, above everything that can be changed.
   const about = el('div', { class: 'crm-about' });
   const drawAbout = () => {
-    const links = [task.contactEmail ? button('Person and history', () => openPerson(task.contactEmail)) : null, ...noteLinks(task.notes)].filter(Boolean);
-    about.replaceChildren(...[links.length ? el('div', { class: 'portal-actions' }, links) : null, task.contactEmail ? customerLine({ email: task.contactEmail }) : null].filter(Boolean));
+    about.replaceChildren(...[task.contactEmail ? stopLine(task.contactEmail) : null, el('div', { class: 'portal-actions' }, quick,
+      task.contactEmail ? button('Person and history', () => openPerson(task.contactEmail)) : null, noteLinks(task.notes)),
+    task.contactEmail ? customerLine({ email: task.contactEmail }) : null].filter(Boolean));
   };
-  if (task) drawAbout();
+  const showQuick = () => { quick.textContent = task.status === 'done' ? 'Open again' : 'Mark done'; };
+  if (task) { showQuick(); drawAbout(); }
   if (task && data.canDelete) {
-    actions.append(button('Delete task', async () => {
+    const remove = button('Delete task', async () => {
       if (!window.confirm('Delete this task and its comments? This cannot be undone.')) return;
       try {
         await api('/api/staff/tasks/' + encodeURIComponent(task.id), { method: 'DELETE' });
@@ -465,39 +481,47 @@ function taskForm(data, task, comments, prefill = {}) {
         say(tasks.feedback, 'Task deleted.');
         notify();
         loadTasks();
-      } catch (error) { say(feedback, error.message, true); }
-    }));
+      } catch (error) {
+        say(feedback, error.message, true);
+        refocus(remove, feedback, true);
+      }
+    });
+    remove.classList.add('ct-danger');
+    actions.append(remove);
   }
   const form = el('form', { class: 'portal-form crm-task-form', novalidate: true },
     el('label', {}, 'Title', title),
-    el('div', { class: 'fields-2' }, el('label', {}, 'Status', status), el('label', {}, 'Priority', priority)),
+    el('div', { class: 'fields-2 is-short' }, el('label', {}, 'Status', status), el('label', {}, 'Priority', priority)),
     el('div', { class: 'fields-2' }, el('label', {}, 'Assigned to', assignee), el('label', {}, 'Due date', due)),
     el('div', { class: 'fields-2' }, el('label', {}, 'Project', project), el('label', {}, 'Person’s email (optional)', contact)),
     el('label', {}, 'Notes', notes),
     el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Checklist' }), progress, items,
       el('div', { class: 'crm-inline' }, newItem, addItem)),
     actions, feedback);
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
+  // Saves what is in the form. True when the server has it.
+  async function store() {
     if (!title.value.trim()) {
       say(feedback, 'Give the task a title.', true);
-      return title.focus();
+      title.focus();
+      return false;
     }
     const fields = { title: title.value.trim(), notes: notes.value.trim(), status: status.value, priority: priority.value, dueOn: due.value || null,
       projectId: project.value || null, contactEmail: contact.value.trim() || null };
     if (manage) fields.assignee = assignee.value || null;
-    save.disabled = true;
+    const resume = pause(...[save, quick].filter(Boolean));
     let created = '';
+    let refused = false;
     try {
       await saving;
       if (task) {
         const before = { title: task.title, notes: task.notes || '', status: task.status, priority: task.priority, dueOn: task.dueOn || null,
           projectId: task.projectId || null, contactEmail: task.contactEmail || null, assignee: task.assignee || null };
         const changes = Object.fromEntries(Object.entries(fields).filter(([key, next]) => (next ?? null) !== (before[key] ?? null)));
-        if (!Object.keys(changes).length) return say(feedback, 'Nothing to save.');
+        if (!Object.keys(changes).length) { say(feedback, 'Nothing to save.'); return true; }
         const saved = await api('/api/staff/tasks/' + encodeURIComponent(task.id), { method: 'PATCH', data: { ...changes, updatedAt: task.updatedAt } });
         Object.assign(task, saved);
         document.getElementById('d-sheet-title').textContent = saved.title;
+        showQuick();
         if ('contactEmail' in changes || 'notes' in changes) drawAbout();
         say(feedback, 'Task saved.');
       } else {
@@ -508,14 +532,16 @@ function taskForm(data, task, comments, prefill = {}) {
       }
       notify(created);
       loadTasks();
+      return true;
     } catch (error) {
+      refused = true;
       say(feedback, error.message, true);
-      save.disabled = false;
-      refocus(save, feedback, true);
+      return false;
     } finally {
-      save.disabled = false;
+      resume(refused ? feedback : null);
     }
-  });
+  }
+  form.addEventListener('submit', (event) => { event.preventDefault(); store(); });
   return task ? [about, form, commentsBox(task, comments)] : [form];
 }
 
@@ -524,13 +550,14 @@ function commentsBox(task, comments) {
   const list = el('ol', { class: 'crm-comments' }, comments.length ? comments.map(item) : el('li', { class: 'crm-none', text: 'No comments yet.' }));
   const text = el('textarea', { rows: '3', maxlength: '2000' });
   const post = el('button', { type: 'submit', class: 'button secondary', text: 'Add comment' });
-  const feedback = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
+  const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
   const form = el('form', { class: 'portal-form' }, el('label', {}, 'New comment', text), post, feedback);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const body = text.value.trim();
     if (!body) return text.focus();
-    post.disabled = true;
+    const resume = pause(post);
+    let refused = false;
     try {
       await api('/api/staff/tasks/' + encodeURIComponent(task.id) + '/comments', { method: 'POST', data: { body } });
       // A comment changes the task's "updated" time, so the sheet takes the fresh task before the next save.
@@ -541,9 +568,10 @@ function commentsBox(task, comments) {
       say(feedback, 'Comment added.');
       loadTasks();
     } catch (error) {
+      refused = true;
       say(feedback, error.message, true);
     } finally {
-      post.disabled = false;
+      resume(refused ? feedback : null);
     }
   });
   return el('section', { class: 'crm-comments-box' }, el('h3', { text: 'Comments' }), list, form);
@@ -577,7 +605,7 @@ async function newTaskSheet(prefill = {}) {
 function projectSheet(project) {
   const data = tasks.data;
   const manage = data?.canManage;
-  const feedback = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
+  const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
   // All of them: the other filters go, and so does the calendar, which has no place for a task without a date.
   const show = button('Show its tasks', () => {
     const t = tasks;
@@ -591,7 +619,7 @@ function projectSheet(project) {
   });
   const body = [el('p', { class: 'crm-meta', text: project ? project.done + ' of ' + plural(project.total, 'task') + ' done' : 'Group related tasks and follow their progress.' })];
   if (project?.description) body.push(el('p', { text: project.description }));
-  if (project) body.push(el('div', { class: 'portal-actions' }, show));
+  if (project) body.push(el('div', { class: 'crm-about' }, el('div', { class: 'portal-actions' }, show)));
   if (manage) {
     const name = el('input', { name: 'name', type: 'text', maxlength: '80', required: true, value: project?.name || '' });
     const description = el('textarea', { name: 'description', rows: '3', maxlength: '2000' });
@@ -604,7 +632,7 @@ function projectSheet(project) {
     const save = el('button', { type: 'submit', class: 'button primary', text: project ? 'Save project' : 'Create project' });
     const actions = el('div', { class: 'portal-actions' }, save);
     if (project && data.canDelete) {
-      actions.append(button('Delete project', async () => {
+      const remove = button('Delete project', async () => {
         if (!window.confirm('Delete this project? Its tasks stay, without a project.')) return;
         try {
           await api('/api/staff/projects/' + encodeURIComponent(project.id), { method: 'DELETE' });
@@ -612,10 +640,15 @@ function projectSheet(project) {
           closeSheet();
           say(tasks.projectFeedback, 'Project deleted. Its tasks are kept.');
           loadTasks();
-        } catch (error) { say(feedback, error.message, true); }
-      }));
+        } catch (error) {
+          say(feedback, error.message, true);
+          refocus(remove, feedback, true);
+        }
+      });
+      remove.classList.add('ct-danger');
+      actions.append(remove);
     }
-    const form = el('form', { class: 'portal-form', novalidate: true }, el('label', {}, 'Name', name), el('label', {}, 'Description', description),
+    const form = el('form', { class: 'portal-form crm-task-form', novalidate: true }, el('label', {}, 'Name', name), el('label', {}, 'Description', description),
       el('div', { class: 'fields-2' }, el('label', {}, 'Lead', owner), el('label', {}, 'Status', status)), el('label', {}, 'Due date', due), actions, feedback);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -623,25 +656,24 @@ function projectSheet(project) {
         say(feedback, 'Give the project a name.', true);
         return name.focus();
       }
-      save.disabled = true;
       const fields = { name: name.value.trim(), description: description.value.trim(), owner: owner.value || null, status: status.value, dueOn: due.value || null };
       // An edit sends only what changed, so a lead who has since lost access stays unless someone picks another.
       const data = project ? Object.fromEntries(Object.entries(fields).filter(([key, next]) => (next ?? null) !== ((key === 'description' ? project.description || '' : project[key]) ?? null))) : fields;
-      if (project && !Object.keys(data).length) {
-        save.disabled = false;
-        return say(feedback, 'Nothing to save.');
-      }
+      if (project && !Object.keys(data).length) return say(feedback, 'Nothing to save.');
       // The version this sheet was opened with, so an old copy never replaces a newer one (QA 23 Dec 2026, G7).
       if (project) data.updatedAt = project.updatedAt;
+      const resume = pause(save);
+      let refused = false;
       try {
         await api(project ? '/api/staff/projects/' + encodeURIComponent(project.id) : '/api/staff/projects', { method: project ? 'PATCH' : 'POST', data });
         closeSheet();
         say(tasks.projectFeedback, project ? 'Project saved.' : 'Project created: ' + fields.name + '.');
         loadTasks();
       } catch (error) {
+        refused = true;
         say(feedback, error.message, true);
       } finally {
-        save.disabled = false;
+        resume(refused ? feedback : null);
       }
     });
     body.push(form);

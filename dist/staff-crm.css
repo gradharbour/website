@@ -260,6 +260,8 @@ body.staff-page .crm-timeline p { margin: 2px 0; }
 body.staff-page .crm-timeline .portal-actions { margin-top: 6px; }
 
 /* ---------- Tasks ---------- */
+/* A finger moves the page and not a card, so that way to change a task is named only where it works. */
+@media (pointer: coarse) { body.staff-page #task-drag { display: none; } }
 body.staff-page .crm-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
 body.staff-page .crm-seg { display: inline-flex; gap: 2px; margin: 0; padding: 3px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-bg); }
 body.staff-page .crm-seg button {
@@ -360,6 +362,7 @@ body.staff-page .crm-inline { display: flex; flex-wrap: wrap; align-items: end; 
 body.staff-page .crm-inline > :is(input, label):first-child { flex: 1 1 200px; }
 body.staff-page .crm-comments { display: grid; gap: 10px; margin: 0 0 10px; padding: 0; list-style: none; }
 body.staff-page .crm-comments > li:not(.crm-none) { padding: 8px 10px; border-radius: 10px; background: var(--d-bg); }
+body.staff-page .crm-comments > .crm-none { padding: 0; }
 body.staff-page .crm-comments p { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 body.staff-page .crm-comments-box { margin-top: 14px; }
 
@@ -420,10 +423,14 @@ body.staff-page #utm-link { flex: 1 1 260px; font: 13px/1.4 ui-monospace, SFMono
   body.staff-page :is(.crm-list > .crm-msg, .harbour-inbox-thread) .crm-msg-head > h3 { flex: 1 1 0; }
   body.staff-page :is(.crm-list > .crm-msg, .harbour-inbox-thread) .crm-msg-head > .crm-chips { justify-content: flex-end; max-width: 60%; }
   /* Names, small links and folds are 44 px high to the finger; a name takes that room from the space around it. */
-  body.staff-page :is(.crm-who, .crm-link), body.staff-page :is(.portal-panel, .crm-answer) .s-fold > summary { min-height: 44px; }
+  body.staff-page :is(.crm-who, .crm-link), body.staff-page :is(.portal-panel, .crm-answer, .d-sheet) .s-fold > summary, body.staff-page .d-sheet .crm-inline input { min-height: 44px; }
   body.staff-page .crm-who { margin-block: -8px; }
-  body.staff-page .crm-customer { gap: 6px; }
-  body.staff-page .crm-customer .button { padding-inline: 12px; font-size: 14px; }
+  /* A customer's three buttons share one row. "Open customer" says already what they are to us. */
+  body.staff-page .crm-customer { gap: 5px; }
+  body.staff-page .crm-customer > .d-chip { display: none; }
+  body.staff-page .crm-customer .button { flex: 1 1 auto; padding-inline: 8px; font-size: 14px; }
+  body.staff-page .crm-about > .portal-actions > .button { padding-inline: 12px; font-size: 14px; }
+  body.staff-page .crm-task-form .is-short { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   /* Two buttons to a row where their words allow it. */
   body.staff-page :is(.crm-msg, .crm-support, .wa-actions) .button { padding-inline: 14px; }
   body.staff-page .hc-people .portal-actions .button { padding-inline: 12px; font-size: 14px; }

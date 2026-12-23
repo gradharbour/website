@@ -7,7 +7,7 @@
 // when it is opened.
 import { api, byId, link, refocus } from '/portal-shared.js';
 import { chip, copy, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
-import { customerButtons, isOld, onTabOpen, shortList, time } from '/staff-desk.js';
+import { customerButtons, isOld, onTabOpen, pause, shortList, time } from '/staff-desk.js';
 
 const root = byId('hc-root');
 // What the team typed in a draft, by role and contact. The page draws every draft again after each button, so without this
@@ -135,7 +135,7 @@ function start(session) {
   };
   async function reload() {
     askedAt = Date.now();
-    refresh.disabled = true;
+    const resume = pause(refresh);
     try {
       const data = await api('/api/staff/hiring-contacts');
       notes.clear();
@@ -149,7 +149,7 @@ function start(session) {
     } catch (error) {
       askedAt = 0;
       say(feedback, error.message, true);
-    } finally { refresh.disabled = false; }
+    } finally { resume(); }
   }
   async function press(button, path, data, note, done) {
     button.disabled = true;

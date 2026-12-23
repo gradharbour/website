@@ -2,7 +2,7 @@
 // Contacts, Tasks, WhatsApp and Hiring contacts. When a list asks the server, the way from a person to their customer window and
 // dashboard, and what keeps a screen short: long texts, long lists and the filters on a phone open on request.
 import { api, button } from '/portal-shared.js';
-import { closeSheet } from '/dash-detail.js';
+import { closeSheet, sheetIsOpen } from '/dash-detail.js';
 import { chip, customerDashboard, dublinDay, el, firstLoad, openCustomer, when, whenStaffReady } from '/staff-crm-kit.js';
 
 let session = null;
@@ -61,6 +61,26 @@ document.addEventListener('click', (event) => {
 // Pressing the mouse button moves the focus: it stays where the first click put it, so Escape closes the sheet.
 document.addEventListener('mousedown', (event) => { if (astray(event)) event.preventDefault(); }, true);
 
+// ---------- The keyboard ----------
+// A button that is switched off while its answer is on the way drops the focus to the page (QA 17 Dec H14), or to the sheet around it when
+// it is clicked once more. This switches the buttons off and returns what switches them on again: the one that was pressed has the focus
+// back, or next has it (the reason why something did not work, or the first of the rows that came in). Someone who went on with something
+// else meanwhile is left there.
+export function pause(...buttons) {
+  const held = buttons.find((item) => item === document.activeElement);
+  for (const item of buttons) item.disabled = true;
+  return (next = null) => {
+    for (const item of buttons) item.disabled = false;
+    const at = document.activeElement;
+    if (held && (!at || at === document.body || at.contains(held))) (next || held).focus({ preventScroll: !next });
+  };
+}
+// Escape closes a sheet also when the focus fell out of it, because what had it was drawn anew or is gone (dash-detail.js listens inside
+// the sheet only).
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && document.activeElement === document.body && sheetIsOpen()) closeSheet();
+});
+
 // ---------- Customers ----------
 // The 50 newest accounts, which the Customers tab reads at the start as well.
 let newest = null;
@@ -116,6 +136,19 @@ export function customerLine({ id = '', email = '', phone = '', named = true }) 
 
 // "Do not contact", with the reason, at the top of everything we know about a person.
 export const noContact = (reason) => el('p', { class: 'crm-why is-stop' }, el('strong', { text: 'Do not contact' + (reason ? '.' : '') }), reason ? ' ' + reason : '');
+
+// The same for someone we know by their email address only: a lead, or the person a task is about. It shows when the answer is in.
+export function stopLine(email) {
+  const line = el('div', { hidden: true });
+  if (email && session?.can.has('bookings')) {
+    shared('/api/staff/crm/person?email=' + encodeURIComponent(email)).then((person) => {
+      if (!person.dnc) return;
+      line.append(noContact(person.dncReason));
+      line.hidden = false;
+    }, () => {});
+  }
+  return line;
+}
 
 // ---------- Messages: how many wait in each list ----------
 // The number on the switch (staff-inbox.js). more: the server has older ones that are not counted.

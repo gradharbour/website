@@ -134,7 +134,9 @@ function sheet(kicker) {
   showSheet(kicker, 'Loading…', content);
   return content;
 }
-const saved = () => { state.changed = true; forget('/api/staff/crm/people'); };
+// What other screens remember about people (staff-desk.js) is old after a change here.
+const peopleChanged = () => { forget('/api/staff/crm/people'); forget('/api/staff/crm/person'); };
+const saved = () => { state.changed = true; peopleChanged(); };
 function sheetClosed() {
   if (!state.changed) return;
   state.changed = false;
@@ -454,7 +456,7 @@ function bulkForm() {
       const ids = [...state.chosen];
       const change = { dncOn: { action: 'dnc', value: true, reason: value?.value }, dncOff: { action: 'dnc', value: false } }[kind] || { action: kind, value: value.value };
       const { changed } = await api('/api/staff/crm/people/bulk', { method: 'POST', data: { ids, ...change } });
-      forget('/api/staff/crm/people');
+      peopleChanged();
       state.chosen.clear();
       paintRows();
       say(feedback, !changed ? 'Nobody changed: it was so already.' : 'Changed ' + changed + ' of ' + many(ids.length, 'person', 'people') + '.' + (changed < ids.length ? ' The rest had it already.' : ''));
@@ -1099,7 +1101,7 @@ function importer(onDone) {
           if (importId) onDone();
           throw new Error(error.message + (importId ? ' The rows sent before this stay in the import; you can undo it below.' : ''));
         }
-        forget('/api/staff/crm/people');
+        peopleChanged();
         companyNames = null;
         say(note, '');
         const reasons = (problems) => (problems.length ? el('ul', { class: 'ct-problems' }, problems.slice(0, 25).map((problem) => el('li', { text: 'Row ' + problem.row + ': ' + problem.reason }))) : null);
@@ -1138,7 +1140,7 @@ function importRow(item) {
   const cell = (label, value) => el('td', { 'data-label': label }, value);
   const undo = item.undoneAt ? chip('Undone', 'muted', 'By ' + item.undoneBy + ', ' + when(item.undoneAt)) : sureButton('Undo', 'Undo this import?', feedback, async () => {
     const done = await api('/api/staff/crm/imports/' + encodeURIComponent(item.id) + '/undo', { method: 'POST' });
-    forget('/api/staff/crm/people');
+    peopleChanged();
     companyNames = null;
     await loadImports();
     say(feedback, `Undone: ${many(done.removed, 'person', 'people')} and ${many(done.companies, 'company', 'companies')} removed.`

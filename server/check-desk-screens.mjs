@@ -787,6 +787,82 @@ await section('On the task board colour is for what needs someone now; the rest 
   assert.match(page.document.getElementById('task-counts').textContent, /^3 open tasks · 3 for you · 1 overdue across the team$/);
 });
 
+await section('What is due first stands first, on the board and in the list; what has no date comes last.', async () => {
+  for (const [id, due, priority] of [['No date', null, 'high'], ['Tomorrow, low', inDublin(1), 'low'], ['Tomorrow, urgent', inDublin(1), 'urgent'], ['Tomorrow', inDublin(1), 'normal']]) task(id, { due, priority });
+  for (const [id, hours] of [['Done before', 40], ['Done last', 2]]) {
+    task(id, { status: 'done', due: inDublin(-3) });
+    run('UPDATE staff_tasks SET done_at = ? WHERE id = ?', ago(hours), id);
+  }
+  const wanted = ['Late one', 'Today one', 'Tomorrow, urgent', 'Tomorrow', 'Tomorrow, low', 'Later one', 'No date'];
+  const page = await openTasks();
+  const column = (stage) => page.document.querySelectorAll('#task-board .crm-col').find((item) => item.dataset.stage === stage).querySelectorAll('h4').map((item) => item.textContent);
+  assert.deepEqual(column('todo'), wanted);
+  assert.deepEqual(column('done'), ['Done last', 'Done before'], 'what was done last');
+  page.document.querySelector('#task-views [data-view="list"]').click();
+  await page.until(() => page.document.querySelectorAll('#task-rows tr').length, 'the list');
+  assert.deepEqual(page.document.querySelectorAll('#task-rows th').map((item) => item.textContent), [...wanted, 'Done last', 'Done before']);
+  run("DELETE FROM staff_tasks WHERE id = 'No date' OR id LIKE 'Tomorrow%' OR id LIKE 'Done %'");
+});
+
+await section('Mark done saves the task with what was changed in the sheet, and closes it; Open again takes it back.', async () => {
+  task('Quick one', { due: inDublin(6) });
+  const page = await openTasks();
+  const saved = () => ({ ...one("SELECT status, priority, done_at IS NOT NULL AS done FROM staff_tasks WHERE id = 'Quick one'") });
+  const sheet = await page.openTask('Quick one');
+  page.field('Priority', sheet).value = 'high';
+  page.button('Mark done', sheet).click();
+  await page.until(() => page.document.querySelector('.d-sheet').hidden, 'the sheet to close');
+  assert.deepEqual(saved(), { status: 'done', priority: 'high', done: 1 });
+  assert.equal(page.document.getElementById('task-feedback').textContent, 'Done: Quick one.');
+  await page.until(() => page.card('Quick one')?.closest('.crm-col').dataset.stage === 'done', 'the card under Done');
+  const again = await page.openTask('Quick one');
+  page.button('Open again', again).click();
+  await page.until(() => page.button('Mark done', again), 'the task to be open');
+  assert.equal(saved().status, 'todo');
+  assert.equal(page.document.querySelector('.d-sheet').hidden, false, 'its date can be changed next');
+  run("DELETE FROM staff_tasks WHERE id = 'Quick one'");
+});
+
+await section('After a save the keyboard is still in the sheet, and Escape closes the sheet wherever the focus went.', async () => {
+  task('Keys', { due: inDublin(9) });
+  const page = await openTasks();
+  const sheet = await page.openTask('Keys');
+  const press = async (text, words) => {
+    const pressed = page.button(text, sheet);
+    pressed.focus();
+    pressed.closest('form').submit();
+    await page.until(() => sheet.querySelectorAll('.portal-feedback').some((item) => item.textContent === words), words);
+    await page.settle();
+    assert.ok(page.document.activeElement === pressed, text + ' has the focus again');
+  };
+  page.field('Priority', sheet).value = 'low';
+  await press('Save changes', 'Task saved.');
+  page.field('New comment', sheet).value = 'Seen.';
+  // The second half of a double click lands on a button that is switched off by then, and leaves the focus on the sheet around it.
+  let answer;
+  page.slow = ['/comments', new Promise((resolve) => { answer = resolve; })];
+  const saved = press('Add comment', 'Comment added.');
+  await page.settle();
+  page.document.querySelector('.d-sheet').focus();
+  answer();
+  await saved;
+  page.slow = null;
+  page.document.activeElement = page.document.body;
+  page.document.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+  assert.equal(page.document.querySelector('.d-sheet').hidden, true);
+  // What the server refuses is said, and the reason has the focus.
+  const open = await page.openTask('Keys');
+  page.refuse = '/api/staff/tasks/Keys';
+  const remove = page.button('Delete task', open);
+  remove.focus();
+  remove.click();
+  await page.until(() => /The server is busy/.test(page.document.activeElement.textContent), 'the reason to have the focus');
+  assert.ok(page.document.activeElement.classList.contains('portal-feedback'));
+  page.refuse = '';
+  run("DELETE FROM staff_task_comments");
+  run("DELETE FROM staff_tasks WHERE id = 'Keys'");
+});
+
 await section('A long task column shows six and the rest on request, also after a refresh.', async () => {
   for (let i = 1; i <= 8; i++) task('Waiting ' + i, { status: 'waiting' });
   const page = await openTasks();
@@ -821,12 +897,21 @@ await section('A task leads to the person it is about, to their customer window,
   assert.equal(location.hash, '#apply-queue?match=m-1');
   assert.equal(page.document.querySelector('.d-sheet').hidden, true);
   const other = await page.openTask('About nobody');
-  assert.equal(other.querySelector('.crm-about').childElementCount, 0);
+  assert.deepEqual(other.querySelector('.crm-about').querySelectorAll('button, a').map((item) => item.textContent), ['Mark done']);
   // A person written in the task appears once it is saved.
   page.field('Person’s email (optional)', other).value = 'mei@example.com';
   page.button('Save changes', other).closest('form').submit();
   await page.until(() => page.button('Person and history', other), 'the person');
   await page.until(() => !other.querySelector('.crm-customer').hidden, 'the customer line');
+});
+
+await section('A task about someone who asked for no contact says so first.', async () => {
+  task('Call them', { contact: 'stop@example.com' });
+  const page = await openTasks();
+  const sheet = await page.openTask('Call them');
+  await page.until(() => sheet.querySelector('.is-stop'), 'the red line');
+  assert.match(sheet.querySelector('.crm-about').textContent, /^Do not contact\. Asked by phone/);
+  run("DELETE FROM staff_tasks WHERE id = 'Call them'");
 });
 
 await section('The filters of Tasks fold behind one button that counts them.', async () => {
@@ -1078,6 +1163,69 @@ await section('A lead who has an account is one press from their customer window
   await page.until(() => sheet.querySelector('.crm-customer') && !sheet.querySelector('.crm-customer').hidden, 'the customer line');
   page.button('Open customer', sheet).click();
   assert.deepEqual(page.opened, [{ id: 'aoife', email: 'aoife@example.com', tab: 'overview' }]);
+});
+
+await section('A lead who asked for no contact says so first, where people read the number to call.', async () => {
+  run("INSERT INTO public_enquiries (id, customer_name, reply_email, message, created_at) VALUES ('66666666-6666-4666-8666-666666666666', 'Stop Lead', 'stop@example.com', 'Fit check', ?)", ago(9));
+  run(`INSERT INTO funnel_leads (id, enquiry_id, name, email, country, visa_type, target_role, blocker, recommended_service, score, status, consent_version, created_at, updated_at)
+    VALUES ('lead-stop', '66666666-6666-4666-8666-666666666666', 'Stop Lead', 'stop@example.com', 'IE', 'Stamp 1G', 'Analyst', 'other', 'cv', 70, 'new', 'v1', ?1, ?1)`, ago(9));
+  const page = await deskPage();
+  page.show('growth');
+  const open = async (name) => {
+    await page.until(() => page.document.querySelectorAll('#lead-board .crm-card').length, 'the board');
+    page.document.querySelectorAll('#lead-board .crm-card').find((item) => item.textContent.includes(name)).click();
+    return page.document.querySelector('.d-sheet-body');
+  };
+  const sheet = await open('Stop Lead');
+  await page.until(() => sheet.querySelector('.is-stop'), 'the red line');
+  assert.match(sheet.textContent, /^Do not contact\. Asked by phone/);
+  page.button('Close').click();
+  const other = await open('Lena Test');
+  await page.settle();
+  assert.equal(other.querySelector('.is-stop'), null);
+  assert.match(other.textContent, /^Email/);
+});
+
+// ---------- The keyboard in a list that is read again ----------
+await section('Refresh keeps the keyboard focus, and older messages go on with the first one that is new.', async () => {
+  const page = await deskPage();
+  const refreshed = async (view, find) => {
+    page.show(view);
+    await page.settle();
+    await page.settle();
+    const pressed = await page.until(() => { const found = find(); return found && !found.disabled && found; }, view);
+    pressed.focus();
+    pressed.click();
+    await page.until(() => !pressed.disabled, view + ' to be read again');
+    await page.settle();
+    assert.ok(page.document.activeElement === pressed, view + ' keeps the focus on Refresh');
+  };
+  const byId = (id) => () => page.document.getElementById(id);
+  await refreshed('messages', byId('refresh-enquiries'));
+  await refreshed('messages', byId('refresh-support'));
+  await refreshed('messages', byId('refresh-drafts'));
+  await refreshed('messages', () => page.button('Refresh', page.document.getElementById('unified-inbox')));
+  await refreshed('tasks', byId('refresh-tasks'));
+  await refreshed('growth', byId('refresh-leads'));
+  await refreshed('growth', byId('refresh-channels'));
+  await refreshed('hiring-contacts', () => page.button('Refresh', page.document.getElementById('hc-root')));
+  // Older ones: the button goes when there are no more, so the first new message has the focus.
+  for (const [path, items, list, name, row] of [
+    ['/api/staff/contact', 'enquiries', 'staff-enquiries', 'enquiries', { id: '77777777-7777-4777-8777-777777777777', name: 'Earlier Test', email: 'earlier@example.com', message: 'From before', createdAt: ago(900), status: 'new' }],
+    ['/api/staff/support', 'messages', 'staff-support', 'support', { id: 'earlier', candidateId: 'aoife', email: 'aoife@example.com', message: 'From before', createdAt: ago(900) }]]) {
+    const older = await deskPage();
+    older.show('messages');
+    await older.settle();
+    older.plus = [path, { next: { before: ago(800), after: '88888888-8888-4888-8888-888888888888' } }];
+    older.document.getElementById('refresh-' + name).click();
+    const button = await older.until(() => { const found = older.document.getElementById('more-' + name); return !found.hidden && !found.disabled && found; }, name);
+    older.plus = [path, { next: null, [items]: [row] }];
+    button.focus();
+    button.click();
+    await older.until(() => button.hidden && !button.disabled, 'the older ones');
+    const fresh = older.document.getElementById(list).children.find((item) => item.textContent.includes('From before'));
+    assert.ok(fresh.contains(older.document.activeElement), 'the focus is on the first new row of ' + list);
+  }
 });
 
 assert.deepEqual(failed, [], failed.length + ' sections failed');
