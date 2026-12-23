@@ -378,14 +378,17 @@ function pointerDown(event) {
   const target = event.target instanceof Element ? event.target : null;
   const live = target?.closest('.wf-port.is-live');
   const node = target?.closest('.wf-node');
-  if (live && node) {
+  // A finger that starts on a card moves the map, because on a phone the cards cover most of it. Only while the map is being arranged it
+  // moves the card, or draws a line from its port (QA 23 Dec 2026: a swipe changed the layout). A tap opens the card in both cases.
+  const holds = event.pointerType !== 'touch' || cv.arrange;
+  if (live && node && holds) {
     const at = cv.positions[node.dataset.id];
     cv.gesture = { kind: 'wire', id: node.dataset.id, x0: event.clientX, y0: event.clientY, from: { x: at.x + W, y: at.y + H / 2 }, moved: false };
-  } else if (node) {
+  } else if (node && holds) {
     node.focus({ preventScroll: true });
     cv.gesture = { kind: 'node', id: node.dataset.id, x0: event.clientX, y0: event.clientY, origin: { ...cv.positions[node.dataset.id] }, moved: false, node };
   } else {
-    cv.gesture = { kind: 'pan', x0: event.clientX, y0: event.clientY, tx0: cv.view.tx, ty0: cv.view.ty, moved: false };
+    cv.gesture = { kind: 'pan', x0: event.clientX, y0: event.clientY, tx0: cv.view.tx, ty0: cv.view.ty, moved: false, tap: node && { id: node.dataset.id, port: Boolean(live) } };
     stage().classList.add('is-panning');
   }
 }
@@ -420,15 +423,17 @@ function pointerMove(event) {
 function pointerUp(event) {
   cv.pointers.delete(event.pointerId);
   const g = cv.gesture;
-  if (!g || cv.pointers.size) { if (g?.kind === 'pinch') cv.gesture = null; return; }
-  cv.gesture = null;
+  if (cv.pointers.size) { if (g?.kind === 'pinch') cv.gesture = null; return; }
+  cv.gesture = null; // after two fingers it is gone already, and what waited is still drawn below
   stage().classList.remove('is-panning');
-  if (g.kind === 'node') {
+  if (g?.kind === 'node') {
     g.node.classList.remove('is-dragging');
     if (g.moved) { markDirty(); render(); } else if (event.type === 'pointerup') openNode(g.id);
-  } else if (g.kind === 'wire') {
+  } else if (g?.kind === 'wire') {
     g.wire?.remove();
     if (event.type === 'pointerup') port(g.id);
+  } else if (g?.tap && !g.moved && event.type === 'pointerup') {
+    if (g.tap.port) port(g.tap.id); else openNode(g.tap.id);
   }
   if (cv.pending) { cv.pending = false; render(); }
 }
