@@ -193,6 +193,17 @@ assert(result.text.includes('<script>'));
 assert.throws(() => renderFunnelEmail('fit-result', { ...vars, targetRole: ' ' }), /Missing variable for fit-result: targetRole/);
 assert.throws(() => renderFunnelEmail('fit-result', { ...vars, bookUrl: 'javascript:alert(1)' }), /must be an http/);
 assert.throws(() => renderFunnelEmail('no-such-email', vars), /Unknown email template/);
+// QA 23 Dec 2026 (E14): one named place is "one place", and a draft that can wait for approval does not say "today".
+{
+  const words = (id) => JSON.stringify(FUNNEL_EMAILS.find((item) => item.id === id));
+  assert.match(words('fit-nurture-1-sponsorship'), /One place is worth knowing\. In Ireland, the Department of Enterprise publishes statistics/);
+  assert.match(words('fit-nurture-1-sponsorship'), /These statistics show what employers have done before/);
+  for (const item of FUNNEL_EMAILS) assert.doesNotMatch(JSON.stringify(item), /official sources are|Two places are|These lists/, item.id);
+  assert.match(words('fit-result'), /the official source is the Irish Immigration Service/);
+  assert.match(words('post-call-1-recap'), /Thanks for talking to us\. /);
+  for (const id of ['post-call-1-recap', 'intro-call-no-show']) assert.doesNotMatch(words(id), /today/, id);
+  assert.match(words('intro-call-no-show'), /your intro call on \{\{callTime\}\}/);
+}
 assert.equal(renderFunnelEmail('intro-call-confirmation', { firstName: 'Ana\nBcc: x', callTime: 'Monday', postalAddress: 'Dublin' }).subject, 'Your GradHarbour intro call is booked');
 const { copyProblems } = runInNewContext(await readFile(new URL('./copy-rules.mjs', import.meta.url), 'utf8') + '\n;({ copyProblems });', {});
 for (const email of FUNNEL_EMAILS) {

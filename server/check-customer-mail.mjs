@@ -148,6 +148,10 @@ sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url
 sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('a-1', 'm-1', 'submitted', '', '', ?, ?)").run(iso(1), iso(1));
 sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m-old', 'aoife', 'Oldco', 'Analyst', 'Dublin', 'https://example.com/2', '', ?)").run(iso(100));
 sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('a-old', 'm-old', 'submitted', '', '', ?, ?)").run(iso(100), iso(100));
+// E3 (QA 23 Dec 2026): a role the customer applied to on their own (applydesk-self-applied, kept by the agent sync) is not "we sent".
+sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m-own', 'aoife', 'Ownco', 'Analyst', 'Dublin', 'https://example.com/3', '', ?)").run(iso(1));
+sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('a-own', 'm-own', 'submitted', '', '', ?, ?)").run(iso(1), iso(1));
+sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('applydesk-self-applied:m-own', 'customer', ?)").run(iso(1));
 const update = (id, category) => sql.prepare(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, received_at, added_by, created_at)
   VALUES (?, 'a-1', 'aoife', 'team', ?, ?, 'owner@example.com', ?)`).run(id, category, iso(0.5), iso(0.5));
 update('u-1', 'interview'); update('u-2', 'offer'); update('u-3', 'rejection'); update('u-4', 'received');
@@ -171,6 +175,7 @@ assert.match(draftOf('employer-update', 'Update on').body, /^Hi Aoife,\n\nAcme h
 assert.match(draftOf('employer-update', 'Update on').body, /We are sorry\./);
 assert.match(draftOf('employer-update', 'Job offer').body, /Congratulations\./);
 assert.match(draftOf('ending-soon').body, /Reply to this email and we will send you a renewal quote\./);
+assert.doesNotMatch(draftOf('ending-soon').body, /, in \d+ days?/, 'the draft can wait, so it counts no days');
 assert.match(draftOf('ending-soon').body, /ask for a refund within 14 days after it ends\. How to ask: https:\/\/gradharbour\.example\/refunds#interview-refund/);
 for (const row of drafts()) {
   assert.doesNotMatch(row.subject + row.body, /!|€|£|\$|guarantee|Apply Desk|sign in/i, row.kind + ' follows the email copy rules');
@@ -185,6 +190,59 @@ assert.equal(list.funnel, false);
 assert.equal(list.senderReady, true);
 const sentDraft = list.drafts.find((row) => row.kind === 'application-sent');
 assert.equal(sentDraft.label, 'Application sent');
+
+// E4 (QA 23 Dec 2026): a draft that is no longer true is marked in the list and cannot be sent; Discard still works.
+{
+  const post = (draft, action, status) => call('/api/staff/mail-drafts/' + draft.id, { method: 'POST', headers: owner, data: { action } }, status);
+  const find = (prefix) => sql.prepare('SELECT id FROM mail_drafts WHERE substr(source_key, 1, ?) = ?').get(prefix.length, prefix);
+  const marked = async (draft) => (await call('/api/staff/mail-drafts', { headers: owner })).drafts.find((row) => row.id === draft.id).blocked;
+  const stale = 'This is out of date. Discard it.';
+  const outdated = async (draft, spoil, restore, name) => {
+    assert.equal(await marked(draft), null, name + ' can be sent at first');
+    sql.exec(spoil);
+    assert.equal(await marked(draft), stale, name);
+    assert.equal((await post(draft, 'send', 409)).error, stale, name);
+    sql.exec(restore);
+    assert.equal(await marked(draft), null, name + ' again');
+  };
+  const sentKey = find('app-sent:a-1');
+  const endKey = find('ending:svc-1:');
+  await outdated(sentKey, "UPDATE applications SET status = 'withdrawn' WHERE id = 'a-1'", "UPDATE applications SET status = 'submitted' WHERE id = 'a-1'", 'withdrawn');
+  await outdated(sentKey, "INSERT INTO automation_state (key, value, updated_at) VALUES ('applydesk-self-applied:m-1', 'customer', '2026')", "DELETE FROM automation_state WHERE key = 'applydesk-self-applied:m-1'", 'applied by the customer');
+  await outdated(find('update:u-1'), "UPDATE application_updates SET id = 'u-gone' WHERE id = 'u-1'", "UPDATE application_updates SET id = 'u-1' WHERE id = 'u-gone'", 'update removed');
+  await outdated(endKey, "UPDATE customer_services SET expires_on = '" + day(95) + "' WHERE id = 'svc-1'", "UPDATE customer_services SET expires_on = '" + day(5) + "' WHERE id = 'svc-1'", 'end date moved');
+  await outdated(endKey, "UPDATE customer_services SET removed_at = '" + iso(0) + "', removed_by = 'x' WHERE id = 'svc-1'", "UPDATE customer_services SET removed_at = NULL, removed_by = NULL WHERE id = 'svc-1'", 'service removed');
+  await outdated(endKey, `INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+    VALUES ('svc-2', 'aoife', 'application-support', '${day(0)}', '${day(60)}', 'o', '${iso(0)}', 'o', '${iso(0)}')`, "DELETE FROM customer_services WHERE id = 'svc-2'", 'bought again');
+  for (const draft of [sentKey, endKey, find('update:u-1')]) {
+    await outdated(draft, "INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('aoife', '" + iso(0) + "')", 'DELETE FROM service_deletion_requests', 'account being deleted');
+  }
+  // An answer to their own message may still go while the account is being deleted, and an old one can always be discarded.
+  sql.prepare("INSERT INTO mail_drafts (id, source_key, kind, candidate_id, to_email, subject, body, state, created_at) VALUES ('ans-1', 'support-answer:x', 'support-answer', 'aoife', 'aoife@example.com', 'Re: Help', 'Hello.', 'draft', ?)").run(iso(0));
+  sql.prepare("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('aoife', ?)").run(iso(0));
+  assert.equal(await marked({ id: 'ans-1' }), null);
+  await post({ id: 'ans-1' }, 'send', 200);
+  assert.equal(take().length, 1);
+  const spare = sql.prepare("INSERT INTO mail_drafts (id, source_key, kind, candidate_id, to_email, subject, body, state, created_at, decided_at) VALUES (?, ?, 'application-sent', 'aoife', 'aoife@example.com', 'S', 'B', ?, ?, ?)");
+  spare.run('old-1', 'app-sent:gone', 'draft', iso(0), null);
+  await post({ id: 'old-1' }, 'send', 409);
+  await post({ id: 'old-1' }, 'discard', 200);
+  sql.exec('DELETE FROM service_deletion_requests');
+  // E14: a send that stopped half way (the worker died) can be tried again or discarded after 10 minutes, not before.
+  spare.run('half-1', 'app-sent:a-1 ', 'sending', iso(1), iso(5 / 60));
+  spare.run('half-2', 'half:2', 'sending', iso(1), iso(1));
+  sql.exec("UPDATE mail_drafts SET kind = 'automation' WHERE id IN ('half-1', 'half-2')");
+  const half = async (id) => (await call('/api/staff/mail-drafts', { headers: owner })).drafts.find((row) => row.id === id).stopped;
+  assert.deepEqual([await half('half-1'), await half('half-2')], [false, true]);
+  await post({ id: 'half-1' }, 'send', 409);
+  await post({ id: 'half-1' }, 'discard', 409);
+  await post({ id: 'half-2' }, 'send', 200);
+  assert.equal(take()[0].key, 'draft-half-2', 'with the same key, so the sender drops a second copy');
+  sql.exec("UPDATE mail_drafts SET decided_at = '" + iso(1) + "' WHERE id = 'half-1'");
+  await post({ id: 'half-1' }, 'discard', 200);
+  sql.exec("DELETE FROM mail_drafts WHERE id IN ('ans-1', 'old-1', 'half-1', 'half-2')");
+  sql.exec("DELETE FROM staff_activity WHERE action LIKE 'Email draft approved and sent:%'");
+}
 
 // Send, with a corrected subject; a second click sends nothing more. The copy rules hold for edits.
 await call('/api/staff/mail-drafts/' + sentDraft.id, { method: 'POST', headers: owner, data: { action: 'send', subject: 'Sent today!' } }, 422);
@@ -213,12 +271,28 @@ delete env.GRADHARBOUR_RESEND_KEY;
 const ending = list.drafts.find((row) => row.kind === 'ending-soon');
 await call('/api/staff/mail-drafts/' + ending.id, { method: 'POST', headers: owner, data: { action: 'send' } }, 409);
 assert.equal(sql.prepare('SELECT state FROM mail_drafts WHERE id = ?').get(ending.id).state, 'draft');
+// E8 (QA 23 Dec 2026): the company Gmail bridge cannot send a draft, so with that as the only sender the screen says so at once.
+env.GRADHARBOUR_BRIDGE_KEY = 'k'.repeat(40);
+assert.equal((await call('/api/staff/mail-drafts', { headers: owner })).senderReady, false);
+assert.match((await call('/api/staff/mail-drafts/' + ending.id, { method: 'POST', headers: owner, data: { action: 'send' } }, 409)).error, /No email sender is set up/);
+assert.equal(sql.prepare('SELECT state FROM mail_drafts WHERE id = ?').get(ending.id).state, 'draft');
+delete env.GRADHARBOUR_BRIDGE_KEY;
 env.GRADHARBOUR_RESEND_KEY = RESEND_KEY;
 
 // ---------- 6. Funnel drafts (item 36): off by default, owners switch them on, opt-in and Ireland only ----------
 const lead = (id, { optIn = 1, hours = 25, blocker = 'resume', country = 'IE' } = {}) => sql.prepare(`INSERT INTO funnel_leads (id, name, email, country, visa_type, target_role,
   blocker, recommended_service, score, consent_version, marketing_opt_in, created_at, updated_at)
   VALUES (?, 'Niamh Lead', ?, ?, 'Stamp 1G', 'Analyst', ?, 'cv', 60, 'v1', ?, ?, ?)`).run(id, id + '@example.com', country, blocker, optIn, iso(hours), iso(hours));
+// A lead whose form is held as spam, and people the team marked Do not contact in Contacts (one of them merged into another
+// record), get no tips (QA 23 Dec 2026, C1 and C-extra).
+const contact = sql.prepare(`INSERT INTO crm_people (id, email, first_name, source, consent, consent_at, consent_note, do_not_contact, dnc_at, merged_into, created_by, created_at, updated_by, updated_at)
+  VALUES (?, ?, 'Niamh', 'website', ?, ?, '', ?, ?, ?, 'o', '2026', 'o', '2026')`);
+lead('lead-spam'); lead('lead-dnc'); lead('lead-merged');
+sql.prepare("INSERT INTO public_enquiries (id, reply_email, message, created_at, spam_status) VALUES ('enq-spam', 'lead-spam@example.com', 'x', ?, 'spam')").run(iso(25));
+sql.exec("UPDATE funnel_leads SET enquiry_id = 'enq-spam' WHERE id = 'lead-spam'");
+contact.run('p-dnc', 'lead-dnc@example.com', 'none', null, 1, iso(1), null);
+contact.run('p-main', 'main@example.com', 'none', null, 1, iso(1), null);
+contact.run('p-merged', 'lead-merged@example.com', 'none', null, 0, null, 'p-main');
 lead('lead-yes'); lead('lead-no', { optIn: 0 }); lead('lead-uk', { country: 'UK' }); lead('lead-old', { hours: 24 * 5 });
 await tick();
 assert.equal(drafts().filter((row) => row.lead_id).length, 0, 'off by default');
@@ -237,6 +311,39 @@ assert.match(funnel[0].body, /1 Example Street, Dublin/);
 const unsubscribe = funnel[0].body.match(/https:\/\/gradharbour\.example\/api\/unsubscribe\?lead=lead-yes&t=[0-9a-f]{32}/)?.[0];
 assert.ok(unsubscribe, 'a signed unsubscribe link');
 assert.equal(take().length, 0);
+
+// C1: marked Do not contact after the draft was made: Send is refused, also for the missed call email; a customer's own emails still go.
+{
+  const post = (id, status) => call('/api/staff/mail-drafts/' + id, { method: 'POST', headers: owner, data: { action: 'send' } }, status);
+  contact.run('p-yes', 'lead-yes@example.com', 'opt_in', iso(25), 1, iso(0), null);
+  assert.match((await post(funnel[0].id, 409)).error, /asked us not to contact them/);
+  const listed = (await call('/api/staff/mail-drafts', { headers: owner })).drafts.find((row) => row.id === funnel[0].id);
+  assert.match(listed.blocked, /asked us not to contact them/);
+  const extra = sql.prepare("INSERT INTO mail_drafts (id, source_key, kind, to_email, subject, body, state, created_at) VALUES (?, ?, ?, 'Lead-Yes@example.com', 'S', 'B', 'draft', ?)");
+  extra.run('x-noshow', 'x:1', 'intro-call-no-show', iso(0));
+  extra.run('x-service', 'x:2', 'automation', iso(0));
+  await post('x-noshow', 409);
+  await post('x-service', 200);
+  assert.equal(take().length, 1);
+  sql.exec("DELETE FROM mail_drafts WHERE id IN ('x-noshow', 'x-service'); UPDATE crm_people SET do_not_contact = 0, dnc_at = NULL WHERE id = 'p-yes'");
+  sql.exec("DELETE FROM staff_activity WHERE action = 'Email draft approved and sent: automation'");
+}
+
+// C4: the missed call draft keeps its lead, so erasing the person removes it with the lead. It is a service email: no unsubscribe headers.
+lead('lead-late', { optIn: 0 }); lead('lead-late-dnc', { optIn: 0 });
+contact.run('p-late', 'lead-late-dnc@example.com', 'none', null, 1, iso(1), null);
+const missed = sql.prepare(`INSERT INTO intro_calls (id, lead_id, name, email, starts_at, duration_min, status, kind, created_at) VALUES (?, ?, 'Niamh Lead', ?, ?, 30, 'no_show', 'intro', ?)`);
+missed.run('call-late', 'lead-late', 'lead-late@example.com', iso(3), iso(48));
+missed.run('call-dnc', 'lead-late-dnc', 'lead-late-dnc@example.com', iso(4), iso(48));
+await tick();
+const noShow = drafts().filter((row) => row.kind === 'intro-call-no-show');
+assert.deepEqual(noShow.map((row) => [row.to_email, row.lead_id, row.marketing]), [['lead-late@example.com', 'lead-late', 0]]);
+assert.equal(noShow[0].subject, 'We missed you at your intro call');
+assert.match(noShow[0].body, /for your intro call on [A-Z]/);
+await call('/api/staff/mail-drafts/' + noShow[0].id, { method: 'POST', headers: owner, data: { action: 'send' } });
+assert.equal(take()[0].headers, undefined);
+sql.exec("UPDATE mail_drafts SET state = 'draft' WHERE kind = 'intro-call-no-show'; DELETE FROM intro_calls WHERE id IN ('call-late', 'call-dnc'); DELETE FROM funnel_leads WHERE id IN ('lead-late', 'lead-late-dnc')");
+assert.equal(drafts().filter((row) => row.kind === 'intro-call-no-show').length, 0, 'gone with the lead');
 
 // QA 17 Dec 2026 (H2): a second fit check from the same address does not start a second tip series.
 lead('lead-dup');
@@ -268,20 +375,28 @@ assert.match(done, /<h1>You are unsubscribed<\/h1>/);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM funnel_leads WHERE lower(email) = 'lead-yes@example.com' AND marketing_opt_in = 1").get().n, 0, 'every record of that address');
 assert.equal(sql.prepare("SELECT state FROM mail_drafts WHERE id = 'draft-dup'").get().state, 'discarded', 'and its waiting tips');
 assert.equal(activity('Unsubscribed from tips and offers'), 1);
+// C5: Contacts says so too, so nobody uses the address for another mailing.
+const consent = (id) => ({ ...sql.prepare('SELECT consent, consent_at, consent_note FROM crm_people WHERE id = ?').get(id) });
+assert.deepEqual(consent('p-yes'), { consent: 'none', consent_at: null, consent_note: 'Unsubscribed by link' });
+sql.exec("UPDATE crm_people SET consent = 'customer', consent_note = 'kept' WHERE id = 'p-yes'");
 // A repeat (a second press, or the mail app's one-click post with no Origin) changes nothing and logs nothing more.
 const oneClick = await worker.fetch(new Request(unsubscribe, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'CF-Connecting-IP': '192.0.2.250' },
   body: 'List-Unsubscribe=One-Click' }), env);
 assert.equal(oneClick.status, 200);
+assert.equal(consent('p-yes').consent_note, 'kept', 'only an opt-in is changed');
 assert.equal(activity('Unsubscribed from tips and offers'), 1);
 // The mail app's one-click post (no Origin, no page) unsubscribes a new address at once.
 lead('lead-click');
 sql.prepare("UPDATE funnel_leads SET email = 'click@example.com' WHERE id = 'lead-click'").run();
+contact.run('p-kept', 'kept@example.com', 'opt_in', iso(1), 0, null, null);
+contact.run('p-click', 'click@example.com', 'opt_in', iso(1), 0, null, 'p-kept');
 const clickToken = createHmac('sha256', env.GRADHARBOUR_CONTACT_KEY).update('unsubscribe:lead-click').digest('hex').slice(0, 32);
 const oneClickNew = await worker.fetch(new Request(origin + '/api/unsubscribe?lead=lead-click&t=' + clickToken, { method: 'POST', body: 'List-Unsubscribe=One-Click',
   headers: { 'content-type': 'application/x-www-form-urlencoded', 'CF-Connecting-IP': '192.0.2.251' } }), env);
 assert.equal(oneClickNew.status, 200);
 assert.equal(sql.prepare("SELECT marketing_opt_in AS n FROM funnel_leads WHERE id = 'lead-click'").get().n, 0);
 assert.equal(activity('Unsubscribed from tips and offers'), 2);
+assert.equal(consent('p-kept').consent, 'none', 'a merged record changes the one it was merged into');
 
 // ---------- 8. Deleting an account removes its drafts ----------
 assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM mail_drafts WHERE candidate_id = 'aoife'").get().n > 0);
