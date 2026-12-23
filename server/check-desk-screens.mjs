@@ -1181,6 +1181,24 @@ await section('Whoever goes on with something else while Contacts works keeps th
   await meanwhile(page, 'POST /api/staff/crm/imports/', () => page.button('Undo this import?', page.box).click(), page.button('People', page.box), () => /Undone: 1 person/.test(page.box.textContent));
 });
 
+await section('What an import cuts off can be read in full: the names of its columns, and where a list came from.', async () => {
+  const page = await openContacts();
+  page.button('Imports', page.box).click();
+  const file = await page.until(() => page.box.querySelector('input[type="file"]'), 'the import form');
+  const notes = 'Notes from the careers fair in the big hall in November';
+  file.files = [new File(['Email,' + notes + ',\nlong.names@example.com,Wants to work in Cork or Galway,\n'], 'long-names.csv')];
+  file.dispatchEvent(new Event('change'));
+  const heads = await page.until(() => { const found = page.box.querySelectorAll('.ct-map-head'); return found.length && found; }, 'the columns');
+  assert.deepEqual(heads.map((head) => head.getAttribute('title')), ['Email: long.names@example.com', notes + ': Wants to work in Cork or Galway', null]);
+  const from = 'The careers fair of the technical university, first day, second hall';
+  await call('/api/staff/crm/imports', { method: 'POST', data: { fileName: 'long-names.csv', sourceDetail: from, kind: 'graduate', stage: 'prospect', rows: [{ email: 'long.names@example.com' }] } });
+  page.button('People', page.box).click();
+  page.button('Imports', page.box).click();
+  const line = await page.until(() => page.box.querySelectorAll('.ct-import-list .ct-email').find((item) => item.textContent === from), 'the import in the list');
+  assert.equal(line.getAttribute('title'), from);
+  run("DELETE FROM crm_people WHERE email = 'long.names@example.com'");
+});
+
 // ---------- Tasks ----------
 const inDublin = (days) => new Date(Date.now() + days * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
 const task = (id, values = {}) => {
@@ -1339,6 +1357,22 @@ await section('A task about someone who asked for no contact says so first.', as
   await page.until(() => sheet.querySelector('.is-stop'), 'the red line');
   assert.match(sheet.querySelector('.crm-about').textContent, /^Do not contact\. Asked by phone/);
   run("DELETE FROM staff_tasks WHERE id = 'Call them'");
+});
+
+await section('The Done column speaks of the last 30 days only when no filter hides what was done.', async () => {
+  task('Finished', { status: 'done' });
+  run("UPDATE staff_tasks SET done_at = ? WHERE id = 'Finished'", ago(20));
+  task('Still open');
+  const page = await openTasks();
+  const done = () => page.document.querySelectorAll('#task-board .crm-col').find((item) => item.dataset.stage === 'done');
+  assert.ok(page.card('Finished'));
+  page.document.getElementById('task-search').write('Still open');
+  await page.until(() => !page.card('Finished'), 'the search');
+  assert.equal(done().querySelector('.crm-none').textContent, 'No tasks here');
+  run("DELETE FROM staff_tasks WHERE status = 'done'");
+  page.document.getElementById('task-search').write('');
+  await page.until(() => done().querySelector('.crm-none')?.textContent === 'Nothing done in the last 30 days', 'the words without a filter');
+  run("DELETE FROM staff_tasks WHERE id = 'Still open'");
 });
 
 await section('The filters of Tasks fold behind one button that counts them.', async () => {
@@ -1702,6 +1736,19 @@ await section('The person sheet has the way to the customer, and says first when
   assert.equal(stop.sheet.querySelector('.crm-why').classList.contains('is-stop'), true);
   await stop.settle();
   assert.equal(stop.sheet.querySelector('.crm-customer').hidden, true, 'no customer, no line');
+});
+
+await section('The name of who wrote stands once in an opened website message, in its heading.', async () => {
+  const page = await deskPage();
+  page.show('messages');
+  page.go('#enquiries');
+  const row = await page.until(() => page.document.querySelectorAll('#staff-enquiries .crm-msg').find((item) => item.textContent.includes('Pat Test')), 'the message');
+  const facts = (box) => box.querySelectorAll('.s-facts dt').map((item) => item.textContent);
+  assert.ok(facts(row).includes('Email') && !facts(row).includes('Name'), facts(row).join());
+  page.go('#unified-inbox');
+  const pane = await openInAll(page, 'Do you help with cover letters?');
+  assert.equal(pane.querySelector('h3').textContent, 'Pat Test');
+  assert.ok(facts(pane).includes('Email') && !facts(pane).includes('Name'), facts(pane).join());
 });
 
 await section('"Show their messages" shows them all, whatever dates the list was on.', async () => {

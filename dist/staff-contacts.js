@@ -1176,7 +1176,7 @@ function importer(onDone) {
     } },
     el('h3', { text: 'Match the columns' }),
     el('div', { class: 'ct-map' }, headers.map((header, index) => el('div', { class: 'ct-map-row' },
-      el('span', { class: 'ct-map-head' }, el('strong', { text: header || 'Column ' + (index + 1) }), el('span', { class: 'gh-small', text: rows[0]?.[index] || '' })), selects[index]))),
+      el('span', { class: 'ct-map-head', title: [header, rows[0]?.[index]].filter(Boolean).join(': ') || null }, el('strong', { text: header || 'Column ' + (index + 1) }), el('span', { class: 'gh-small', text: rows[0]?.[index] || '' })), selects[index]))),
     summary, sample,
     el('h3', { text: 'These people are' }),
     el('div', { class: 'ct-grid' }, labelled('Type', kind), labelled('Stage', stage), labelled('Where the list came from', sourceDetail, { wide: true }),
@@ -1204,7 +1204,7 @@ function importRow(item) {
     goOn(feedback);
   });
   return el('tr', {}, el('td', { class: 'ct-name' }, el('strong', { text: item.fileName || item.sourceDetail || (item.source === 'scraper' ? 'Scraper feed' : 'Import') }),
-    item.fileName && item.sourceDetail ? el('span', { class: 'ct-email', text: item.sourceDetail }) : null),
+    item.fileName && item.sourceDetail ? el('span', { class: 'ct-email', title: item.sourceDetail, text: item.sourceDetail }) : null),
   cell('When', time(item.createdAt)), cell('By', item.createdBy === 'feed' ? 'Scraper feed' : ownerName(item.createdBy)), cell('Added', String(item.added)), cell('Already there', String(item.updated)),
   cell('Left out', String(item.skipped)), cell('Still here', String(item.stillThere)), el('td', { class: 'ct-undo' }, undo));
 }

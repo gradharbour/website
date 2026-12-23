@@ -187,10 +187,11 @@ function taskCard(task) {
 
 function paintBoard(list) {
   const t = tasks;
+  const filtered = [t.search.value.trim(), t.who.value, t.due.value, t.project.value].some(Boolean);
   redraw(t.board, ...STATUS.map(([status, label]) => {
     const rows = list.filter((task) => task.status === status);
     const column = el('ul', { class: 'crm-cards', 'aria-label': label },
-      rows.length ? shortList(rows.map(taskCard), 'tasks ' + status, 6) : el('li', { class: 'crm-none', text: status === 'done' ? 'Nothing done in the last 30 days' : 'No tasks here' }));
+      rows.length ? shortList(rows.map(taskCard), 'tasks ' + status, 6) : el('li', { class: 'crm-none', text: status === 'done' && !filtered ? 'Nothing done in the last 30 days' : 'No tasks here' }));
     dropTarget(column, 'task', (id) => {
       const task = t.data.tasks.find((row) => row.id === id);
       if (task && task.status !== status) moveTask(task, status);

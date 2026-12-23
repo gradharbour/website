@@ -139,7 +139,8 @@ export function messageRow(entry, { place = ownList, kit = messages.kit } = {}) 
         spam ? chip('Spam', 'bad') : entry.spamStatus === 'suspect' ? chip('Possible spam', 'warn') : null)),
     preview, body);
   if (entry.spamReasons && entry.spamStatus !== 'clean') body.append(el('p', { class: 'crm-why', text: 'Spam check: ' + entry.spamReasons }));
-  body.append(answerList(details.fields, { list: details.list || [], listLabel: 'Fixes to email', text: details.text || '' }));
+  // The name is the heading of the message, so it does not stand here once more.
+  body.append(answerList(details.fields.filter(([name, value]) => name !== 'Name' || value !== who), { list: details.list || [], listLabel: 'Fixes to email', text: details.text || '' }));
 
   const actions = el('div', { class: 'portal-actions' });
   const add = (...items) => actions.append(...items.filter(Boolean));
