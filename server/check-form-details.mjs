@@ -248,6 +248,7 @@ assert.match(refundMail.text, /^A customer asked for help in their dashboard\./)
 const mailedHelp = helpClaim.jobs.find((job) => job.subject.startsWith('Customer help message'));
 assert.match(mailedHelp.text, /^A customer sent an email to support@\./);
 for (const mail of [refundMail, mailedHelp]) assert.match(mail.text, /\/staff#inbox\n/);
+sql.prepare("DELETE FROM inbound_mail WHERE id = 'mail-1'").run(); // From here on it is a dashboard message again.
 delete env.GRADHARBOUR_BRIDGE_KEY;
 
 console.log('Form details checks passed.');
