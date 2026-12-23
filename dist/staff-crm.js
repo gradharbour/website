@@ -371,7 +371,8 @@ async function showPerson(email) {
     put(button('Show their messages', () => showMessagesFor(person.email)));
     if (me.can.has('tasks')) put(button('New task', () => { closeSheet(); newTask({ title: 'Follow up with ' + (person.name || person.email), contactEmail: person.email }); }));
     if (me.can.has('ops')) put(button('Open in Contacts', () => openInContacts(person.email)));
-    body.replaceChildren(person.dnc ? chip('Do not contact' + (person.dncReason ? ': ' + person.dncReason : ''), 'bad') : '', answerList(facts), quick,
+    // The reason is plain text beside the chip: a chip never wraps, and a reason can be 200 letters.
+    body.replaceChildren(person.dnc ? el('p', {}, chip('Do not contact', 'bad'), person.dncReason ? el('span', { text: ' ' + person.dncReason }) : null) : '', answerList(facts), quick,
       kit?.templates?.length && !person.dnc ? templatePicker(person, kit) : '', el('h3', { text: 'History' }), timeline(person, kit));
   } catch (error) {
     if (body.isConnected) body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': true, text: error.message }));

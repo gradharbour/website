@@ -719,7 +719,7 @@ await section('C6 on screen: the person sheet warns and offers no email, WhatsAp
   assert.equal(fine.page.button('Open in Contacts'), null, 'booking staff cannot open Contacts');
   assert.ok(!fine.text.includes('Do not contact'));
   const stop = await sheet('sheet.stop@example.ie');
-  assert.ok(stop.text.startsWith('Do not contact: Asked us by phone to stop'), stop.text.slice(0, 80));
+  assert.ok(stop.text.startsWith('Do not contact Asked us by phone to stop'), stop.text.slice(0, 80));
   assert.equal(stop.page.link('Email in Gmail'), null);
   assert.equal(stop.page.link('WhatsApp'), null);
   assert.ok(!stop.text.includes('Write from a template'));
