@@ -55,13 +55,17 @@ const mailOutOfDate = (today) => `CASE WHEN d.kind NOT IN ('application-sent', '
     AND x.candidate_id = d.candidate_id AND x.removed_at IS NULL AND x.expires_on >= '${today}'
     AND NOT EXISTS (SELECT 1 FROM customer_services o WHERE o.candidate_id = x.candidate_id AND o.service = x.service AND o.removed_at IS NULL AND o.expires_on > x.expires_on))
   ELSE 0 END`;
+// An AI answer to a support@ mail that a person answered by hand since then, or closed: a second answer would only confuse.
+const mailAnswered = `(d.kind = 'support-answer' AND EXISTS (SELECT 1 FROM inbound_mail i LEFT JOIN support_messages s ON s.id = i.support_message_id
+  LEFT JOIN public_enquiries e ON e.id = i.enquiry_id WHERE i.id = substr(d.source_key, 16) AND (s.reply IS NOT NULL OR e.workflow_status <> 'new')))`;
 // What mailDraftBlocked needs, read with the draft (no extra query). mailDraftJoin goes with it.
-const mailDraftChecks = () => `l.marketing_opt_in AS opt_in, ${mailOutOfDate(todayInDublin())} AS out_of_date, ${mailNoContact('d.to_email')} AS no_contact`;
+const mailDraftChecks = () => `l.marketing_opt_in AS opt_in, ${mailOutOfDate(todayInDublin())} AS out_of_date, ${mailAnswered} AS answered, ${mailNoContact('d.to_email')} AS no_contact`;
 const mailDraftJoin = 'LEFT JOIN funnel_leads l ON l.id = d.lead_id';
 // Why this draft cannot be sent, in words for the team, or null. Do not contact stops tips, offers and the missed call email; a
 // customer still gets the emails about their own applications and services.
 function mailDraftBlocked(row) {
   if (row.out_of_date) return 'This is out of date. Discard it.';
+  if (row.answered) return 'This message was already answered or closed. Discard it.';
   if (row.no_contact && (row.marketing === 1 || row.kind === 'intro-call-no-show')) return 'This person asked us not to contact them (Contacts), so this email cannot be sent. Discard it.';
   if (row.marketing === 1 && row.opt_in !== 1) return 'This person no longer wants tips and offers, so this email cannot be sent. Discard it.';
   return null;
@@ -69,7 +73,8 @@ function mailDraftBlocked(row) {
 // Drafts go out at once through serviceMailSend, which the company Gmail bridge cannot do: with that as the only sender none can be sent.
 const mailDraftSender = (env) => { const sender = serviceMailSender(env); return sender === 'gmail' ? null : sender; };
 // A send that stopped half way (the worker died) leaves the draft on 'sending'. After 10 minutes it can be sent again or
-// discarded. The sender's idempotency key stays 'draft-<id>', so a copy that did go is not sent twice.
+// discarded. The idempotency key stays 'draft-<id>', so for 24 hours Resend does not send a copy that did go again. After that,
+// and with the other senders, a second copy can go, so the screen says that the email may already have gone.
 const MAIL_DRAFT_STUCK_MINUTES = 10;
 const MAIL_DRAFT_OPEN = "(state IN ('draft', 'failed') OR (state = 'sending' AND decided_at < ?))";
 const mailDraftStuckBefore = (at) => new Date(Date.parse(at) - MAIL_DRAFT_STUCK_MINUTES * 60000).toISOString();
@@ -222,8 +227,8 @@ async function mailDraftsTick(env, at = now(), { limit = MAIL_DRAFT_LIMIT } = {}
 }
 
 // blocked: why it cannot be sent (or null). stopped: a send that stopped half way, so it may already have gone.
-const mailDraftOut = ({ opt_in, out_of_date, no_contact, ...row }, stuckBefore = '') => ({ ...row, marketing: row.marketing === 1, label: MAIL_DRAFT_LABELS[row.kind] || MAIL_DRAFT_LABELS.funnel,
-  blocked: ['sent', 'discarded'].includes(row.state) ? null : mailDraftBlocked({ ...row, opt_in, out_of_date, no_contact }),
+const mailDraftOut = ({ opt_in, out_of_date, answered, no_contact, ...row }, stuckBefore = '') => ({ ...row, marketing: row.marketing === 1, label: MAIL_DRAFT_LABELS[row.kind] || MAIL_DRAFT_LABELS.funnel,
+  blocked: ['sent', 'discarded'].includes(row.state) ? null : mailDraftBlocked({ ...row, opt_in, out_of_date, answered, no_contact }),
   stopped: row.state === 'sending' && row.decidedAt < stuckBefore });
 
 async function mailDraftsList(env) {

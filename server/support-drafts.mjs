@@ -159,7 +159,7 @@ async function supportDraftsTick(env, at = now(), { limit = 1, meter = { used: 0
     FROM inbound_mail i LEFT JOIN candidate_profiles p ON p.candidate_id = i.candidate_id
       LEFT JOIN public_enquiries e ON e.id = i.enquiry_id LEFT JOIN support_messages s ON s.id = i.support_message_id
     WHERE i.status = 'accepted' AND i.received_at >= ?1 AND i.body IS NOT NULL
-      AND ((i.support_message_id IS NOT NULL AND s.id IS NOT NULL AND s.reply IS NULL) OR (i.enquiry_id IS NOT NULL AND e.id IS NOT NULL AND e.spam_status <> 'spam'))
+      AND ((i.support_message_id IS NOT NULL AND s.id IS NOT NULL AND s.reply IS NULL) OR (i.enquiry_id IS NOT NULL AND e.id IS NOT NULL AND e.spam_status <> 'spam' AND e.workflow_status = 'new'))
       AND (i.candidate_id IS NULL OR NOT EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = i.candidate_id))
       AND NOT EXISTS (SELECT 1 FROM automation_state a WHERE a.key = 'support-ai:' || i.id)
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'support-answer:' || i.id)
