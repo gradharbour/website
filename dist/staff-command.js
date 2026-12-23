@@ -6,14 +6,13 @@
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
-import { customerDashboard, draggable, dropTarget, dublinDay, firstLoad, openCustomer, realName, shiftDay, whenStaffReady } from '/staff-crm-kit.js';
+import { customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whenStaffReady } from '/staff-crm-kit.js';
 import { showViewFor } from '/staff-views.js';
 
 const root = byId('command-centre');
 const pipelineRoot = byId('pipeline-root');
 const engineRoot = byId('engine-root');
 const STATUS = { submitted: ['Submitted', 'info'], interview: ['Interview', 'warn'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'] };
-const DAY = 86400000;
 const MINUTE = 60000;
 const UNDO_MS = 6000;
 const PRESET_VIEWS = [
@@ -25,7 +24,7 @@ const PRESET_VIEWS = [
 ];
 let started = false;
 let paused = localStorage.getItem('gh-cc-paused') === '1';
-let seesDashboards = false; // may open a customer's own dashboard (the audit right)
+let canAudit = false; // may open a customer's own dashboard and read the activity log
 const filters = readFilters();
 
 const el = (tag, attrs = {}, ...kids) => {
@@ -52,6 +51,7 @@ const scoreChip = (score, kind) => Number.isFinite(score)
 const coverText = (value) => value === 1 ? 'Sent' : value === 0 ? 'Not sent' : 'Not recorded';
 const head = (id, title, extra) => el('div', { class: 'd-card-head' }, el('h2', { id, text: title }), extra || null);
 const card = (id, title, extra, ...body) => el('section', { class: 'd-card', id: 'cc-' + id.replace('-title', ''), 'aria-labelledby': id, tabindex: '-1' }, head(id, title, extra), ...body);
+const quiet = (text) => el('p', { class: 'd-sub s-quiet', text });
 const empty = (strong, text) => el('div', { class: 'd-empty' }, el('strong', { text: strong }), text ? el('span', { text }) : null);
 const fmtTime = (value) => new Date(value).toLocaleString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
 const isoDay = (offset = 0) => shiftDay(dublinDay(), offset);
@@ -68,8 +68,19 @@ const plural = (count, one, more = one + 's') => count.toLocaleString('en-IE') +
 const typing = (target) => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName));
 const nameOf = (person) => person.name || person.email || '';
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clock = (value) => new Date(value).toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
+// "Today 15:00", "Tomorrow 10:30", "Mon 28 Dec 11:00".
+function dayAndTime(value) {
+  const day = dublinDay(new Date(value));
+  return (day === isoDay() ? 'Today' : day === isoDay(1) ? 'Tomorrow' : dayLabel(day)) + ' ' + clock(value);
+}
+// "Aoife, Mei and 3 more".
+function someNames(people, most = 3) {
+  const names = people.map(nameOf);
+  return new Intl.ListFormat('en-IE').format(names.length > most ? [...names.slice(0, most - 1), names.length - most + 1 + ' more'] : names);
+}
 // A customer's own dashboard, as they see it, in a new tab. Only for people who may look at it.
-const dashboardLink = (person, attrs = {}) => seesDashboards ? el('a', { class: 'd-link', href: customerDashboard(person.id), target: '_blank', rel: 'noopener',
+const dashboardLink = (person, attrs = {}) => canAudit ? el('a', { class: 'd-link', href: customerDashboard(person.id), target: '_blank', rel: 'noopener',
   'aria-label': 'Dashboard of ' + nameOf(person) + ' (opens in a new tab)', text: 'Dashboard', ...attrs }) : null;
 
 // ---------- URL state ----------
@@ -220,7 +231,7 @@ const asking = new Map();
 const known = (path) => answers.get(path)?.value || null;
 const data = {
   get overview() { return known(OVERVIEW); }, get progress() { return known(PROGRESS); }, get funnel() { return known(FUNNEL); }, get engine() { return known(ENGINE); },
-  get activity() { return known(ACTIVITY)?.activity || []; }, get leads() { return known(LEADS)?.leads || []; },
+  get leads() { return known(LEADS)?.leads || []; },
 };
 // Asks one address. The first answer is shared with the other screens (firstLoad). When a refresh fails, the last answer stays.
 function ask(path) {
@@ -235,7 +246,7 @@ function ask(path) {
 }
 // What a tab shows, and after how many minutes it is asked again while the tab stays open (0: once is enough).
 const NEEDS = {
-  today: () => [[OVERVIEW, 1], [PROGRESS, 1], [FUNNEL, 5], [ENGINE, 5], [ACTIVITY, 1]],
+  today: () => [[OVERVIEW, 1], [PROGRESS, 1], [FUNNEL, 5], [ENGINE, 5], ...(folds.has('activity') ? [[ACTIVITY, 1]] : [])],
   pipeline: () => [[listPath(), 1], [PROGRESS, 0]],
   engine: () => [[ENGINE, 1], [OVERVIEW, 5]],
 };
@@ -339,24 +350,61 @@ function kpi(label, value, base, cls = '', opts = {}) {
   return tile;
 }
 
-// Active customers in a side sheet: this week against goal and approvals waiting. Each row opens the customer.
-function customersSheet(progress) {
-  const rows = [...(progress?.customers || [])].sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));
-  openSheet({ kicker: rows.length + ' customer' + (rows.length === 1 ? '' : 's'), title: 'Active customers', body: rows.length ? el('ul', { class: 'd-rows' }, rows.map((row) => clickable(el('li', {},
-    el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: row.name || row.email }), el('p', { text: (row.weeklyGoal ? row.appliedThisWeek + ' of ' + row.weeklyGoal + ' this week' : row.appliedThisWeek + ' this week') + (row.pendingReview ? ' · ' + row.pendingReview + ' to approve' : '') })),
-      row.behind.length ? chip('Behind', { Behind: ['Behind', 'warn'] }) : chip('On plan', { 'On plan': ['On plan', 'good'] }))),
-  () => { closeSheet(); openCustomer({ id: row.id, email: row.email }); }, 'Open ' + (row.name || row.email)))) : empty('No customers yet') });
+// ---------- Lists of lines ----------
+// One line: a chip or a time, what it is, what can be done at once, and links. Pressing the line opens the place where the
+// work is done. links: [text, what it runs or its address] pairs about one thing (about); a narrow list has them in a menu.
+function line({ lead, text, sub, tip, run, actions, about, links = [] }) {
+  const open = (event) => openMenu(event.currentTarget, 'More: ' + about, el('p', { class: 's-menu-head', text: about }),
+    links.map(([name, go]) => (typeof go === 'string' ? menuLink(name, go, inNewTab) : menuItem(name, go))));
+  return el('li', {}, lead || null,
+    el('div', { class: 's-line' }, el('button', { class: 'd-action-link', type: 'button', text, 'data-tip': tip, onclick: run }), sub ? el('span', { class: 'd-sub', text: sub }) : null),
+    actions || links.length ? el('div', { class: 's-line-side' }, actions || null,
+      links.slice(0, 3).map(([name, go]) => (typeof go === 'string' ? el('a', { class: 'd-link', href: go, ...inNewTab, 'aria-label': name + ', ' + about + ' (opens in a new tab)', text: name })
+        : el('button', { class: 'd-linkish', type: 'button', 'aria-label': name + ', ' + about, text: name, onclick: go }))),
+      links.length > 3 ? el('span', { class: 'd-sub', text: '+' + (links.length - 3) }) : null,
+      links.length ? el('button', { class: 's-dots', type: 'button', 'aria-expanded': 'false', 'aria-label': 'More: ' + about, onclick: open }, el('span', { 'aria-hidden': 'true', text: '•••' })) : null) : null);
+}
+// The two places people look for next to a customer's name.
+const customerLinks = (person, leave = () => {}) => [
+  ['Jobs applied', () => { leave(); openCustomer({ id: person.id, email: person.email, tab: 'jobs' }); }],
+  canAudit && person.id ? ['Dashboard', customerDashboard(person.id)] : null].filter(Boolean);
+
+// A list shows its first lines and "Show all N". One line over the limit shows in full: hiding a single one saves no space.
+// folds: the lists and parts somebody opened. They stay open when the tab is drawn again.
+const folds = new Set();
+function lines(items, { name, limit = Infinity, lead = '' } = {}) {
+  const list = el('ul', { class: 's-lines' + (lead && ' has-lead is-' + lead) }, items);
+  if (items.length <= limit + 1) return [list];
+  const more = el('button', { class: 'button secondary compact d-fold-more', type: 'button', onclick: () => {
+    folds.has(name) ? folds.delete(name) : folds.add(name);
+    paint();
+    if (folds.has(name)) items[limit].querySelector('button').focus({ preventScroll: true });
+  } });
+  const paint = () => {
+    const open = folds.has(name);
+    items.forEach((item, index) => { item.hidden = index >= limit && !open; });
+    more.textContent = open ? 'Show fewer' : 'Show all ' + items.length;
+    more.setAttribute('aria-expanded', String(open));
+  };
+  paint();
+  return [list, more];
 }
 
 // ---------- Today ----------
 const refresh = () => show(openView(), { again: true });
-let stampNode = null;
+let today = null; // the parts of the tab that are drawn again
 function setStamp() {
   const answer = answers.get(OVERVIEW);
-  if (!stampNode || !answer?.value) return;
+  if (!today || !answer?.value) return;
   const minutes = Math.floor((Date.now() - answer.at) / MINUTE);
   const text = answer.error ? 'Not refreshed. Trying again in a minute' : (paused ? 'Paused · ' : '') + (minutes < 1 ? 'Updated just now' : 'Updated ' + minutes + ' min ago');
-  if (stampNode.textContent !== text) stampNode.textContent = text;
+  if (today.stamp.textContent !== text) today.stamp.textContent = text;
+}
+function togglePause() {
+  paused = !paused;
+  localStorage.setItem('gh-cc-paused', paused ? '1' : '0');
+  setStamp();
+  announce(paused ? 'Auto-refresh paused' : 'Auto-refresh every minute');
 }
 function skeleton(box) {
   if (box.childElementCount) return;
@@ -378,122 +426,247 @@ function drawEngine() {
   redraw(engineRoot, engineCard(data.engine), data.overview ? weeklyCard(data.overview) : null);
 }
 
+// The tab from top to bottom: what to do first, the numbers, who is behind and the next calls, and the activity log, folded.
+function todayParts() {
+  const more = el('button', { class: 'button secondary compact s-caret', id: 'cc-today-more', type: 'button', 'aria-expanded': 'false', text: 'More', onclick: () => openMenu(more, 'More for Today',
+    menuItem(paused ? 'Resume auto-refresh' : 'Pause auto-refresh', togglePause), menuItem('Founder report', () => goTo('operations-reporting')), menuItem('Keyboard shortcuts', openHelp)) });
+  const log = el('div');
+  const feed = el('details', { class: 'd-card s-fold', id: 'cc-feed' }, el('summary', {}, el('h2', { text: 'Recent activity' })), log);
+  feed.addEventListener('toggle', () => {
+    if (feed.open === folds.has('activity')) return;
+    feed.open ? folds.add('activity') : folds.delete('activity');
+    show('today');
+  });
+  const parts = { day: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub', id: 'cc-stamp' }), first: el('div'),
+    tiles: el('dl', { class: 's-band', 'aria-label': 'The numbers' }), cards: el('div', { class: 'f-row' }), log };
+  root.replaceChildren(el('div', { class: 'd-card-head f-cc-head' }, el('h2', { id: 'cc-title', class: 'f-tools-title' }, 'Today ', parts.day),
+    el('div', { class: 'd-actions' }, parts.stamp, el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': 'Refresh (r)', onclick: refresh }), more)),
+  parts.first, parts.tiles, parts.cards, ...(canAudit ? [feed] : []));
+  return parts;
+}
 function drawToday() {
   if (!root) return;
-  const { overview, progress, funnel, engine, activity } = data;
-  if (!overview) return drawWithout(root, OVERVIEW);
-  const t = overview.totals;
-  const stamp = el('span', { class: 'd-pill', text: 'Updated just now' });
-  const pause = el('button', { class: 'button secondary compact', id: 'cc-pause', type: 'button', 'aria-pressed': String(paused), 'aria-label': paused ? 'Resume auto-refresh' : 'Pause auto-refresh', 'data-tip': 'Auto-refresh every 60 s (p)', text: paused ? 'Resume' : 'Pause', onclick: () => togglePause() });
-  const day = new Date(Date.parse(overview.today + 'T12:00:00Z')).toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
-  const top = el('div', { class: 'd-card-head f-cc-head' },
-    el('h2', { id: 'cc-title', class: 'f-tools-title' }, 'Today ', el('span', { class: 'd-sub', text: day })),
-    el('div', { class: 'd-actions' }, stamp, pause,
-      el('a', { class: 'button secondary compact', href: '#operations-reporting', text: 'Reports' }),
-      el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': 'Refresh (r)', onclick: refresh })));
-
-  const issues = engine ? engine.health.issues.length : 0;
-  const approvals = progress ? progress.customers.reduce((sum, row) => sum + (row.pendingReview || 0), 0) : null;
-  const hero = el('dl', { class: 'd-kpis s-hero', 'aria-label': 'Results' },
-    clickable(el('div', { class: 'd-kpi is-lead', 'data-tip': 'Applications submitted: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' this week (since Monday), ' + t.applicationsMonth + ' in 30 days. Click for the pipeline.' }, el('dt', { text: 'Applications sent' }), el('dd', {}, el('div', { class: 'd-split' },
-      el('span', {}, el('b', { text: t.applicationsToday }), 'today'), el('span', {}, el('b', { text: t.applicationsWeek }), 'this week'), el('span', {}, el('b', { text: t.applicationsMonth }), '30 days')))),
-    () => setFilters({}, true), 'Applications: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' this week since Monday, ' + t.applicationsMonth + ' in 30 days. Open the pipeline'),
-    kpi('Reply rate', t.replyRate == null ? '—' : t.replyRate + '%', t.replies + ' replies · 30 days', '', { tip: t.replies + ' employer replies in the last 30 days' + (t.replyRate == null ? '.' : ', a ' + t.replyRate + '% reply rate.') + ' Click for submitted applications still waiting.', open: () => setFilters({ status: 'submitted' }, true), action: 'Show submitted applications' }),
-    kpi('Interviews', t.interviews, '30 days', '', { tip: t.interviews + ' interviews in the last 30 days. Click to filter the pipeline.', open: () => setFilters({ status: 'interview' }, true), action: 'Filter the pipeline to interviews' }),
-    kpi('Offers', t.offers || 0, '30 days', '', { tip: (t.offers || 0) + ' offers in the last 30 days. Click to filter the pipeline.', open: () => setFilters({ status: 'offer' }, true), action: 'Filter the pipeline to offers' }));
-  const ops = el('dl', { class: 'd-kpis s-ops', 'aria-label': 'Work waiting' },
-    kpi('Active customers', t.activeCustomers, null, '', { tip: t.activeCustomers + ' customers with roles in the last 30 days. Click for the list.', open: () => customersSheet(progress), action: 'Show the list' }),
-    kpi('Approvals waiting', approvals ?? '—', null, approvals ? 'is-warn' : '', progress ? { tip: approvals + ' roles shortlisted and waiting for the team to decide. A named person checks each application. Click for today’s actions.', open: () => goTo('actions'), action: 'Go to today’s actions' } : {}),
-    kpi('Behind plan', progress ? progress.behind + ' of ' + progress.onPlan : '—', null, progress?.behind ? 'is-warn' : '', progress ? { tip: progress.behind + ' of ' + progress.onPlan + ' paying customers are below their weekly goal or have roles waiting. Click for the list.', open: () => goTo('customers'), action: 'Go to customers behind' } : {}),
-    kpi('New leads · 7 days', t.newLeads, null, '', { tip: t.newLeads + ' new leads in the last 7 days. Click for leads.', open: () => leadsFrom('7d'), action: 'Go to leads' }),
-    kpi('Calls today', t.callsToday, null, '', { tip: t.callsToday + ' intro calls and 1-on-1 sessions today. Click for the week.', open: () => goTo('bookings'), action: 'Go to bookings' }),
-    kpi('Engine', engine ? (issues ? issues + ' issue' + (issues === 1 ? '' : 's') : 'Healthy') : '—', null, issues ? 'is-warn' : '', engine ? { tip: (issues ? engine.health.issues.join(' · ') : 'No open issues.') + ' Last run ' + (engine.health.lastRun ? ago(engine.health.lastRun) : 'not recorded') + '. Click for the engine.', open: () => goTo('engine'), action: 'Go to the engine' } : {}));
-
+  const { overview, progress } = data;
+  if (!overview) { today = null; return drawWithout(root, OVERVIEW); }
   root.removeAttribute('aria-busy');
-  redraw(root, top, el('div', { class: 's-band' }, hero, ops),
-    el('div', { class: 'f-row is-3' }, actionsCard(progress, funnel), behindCard(progress), activityCard(activity)),
-    bookingsCard(overview));
-  stampNode = root.querySelector('.d-pill');
+  today ||= todayParts();
+  today.day.textContent = new Date(overview.today + 'T12:00:00Z').toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  redraw(today.first, firstCard());
+  redraw(today.tiles, ...tiles(overview.totals));
+  redraw(today.cards, behindCard(progress), callsCard(overview));
+  redraw(today.log, ...recentActivity());
   setStamp();
 }
 
-function togglePause() {
-  paused = !paused;
-  localStorage.setItem('gh-cc-paused', paused ? '1' : '0');
-  const control = byId('cc-pause');
-  if (control) { control.setAttribute('aria-pressed', String(paused)); control.setAttribute('aria-label', paused ? 'Resume auto-refresh' : 'Pause auto-refresh'); control.textContent = paused ? 'Resume' : 'Pause'; }
-  announce(paused ? 'Auto-refresh paused' : 'Auto-refresh every minute');
+// The numbers, in one row. Each tile opens the list behind it.
+const tiles = (t) => [
+  kpi('Applications', t.applicationsWeek, 'this week, ' + t.applicationsToday + ' today', '', { tip: 'Applications sent: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' this week (since Monday), ' + t.applicationsMonth
+    + ' in the last 30 days. Opens the Pipeline.', open: () => setFilters({}, true), action: 'Open the Pipeline' }),
+  kpi('Reply rate', t.replyRate == null ? '–' : t.replyRate + '%', 'last 30 days', '', { tip: (t.replyRate == null ? 'No applications were sent in the last 30 days.' : t.replies + ' of the ' + plural(t.applicationsMonth, 'application')
+    + ' sent in the last 30 days got a reply from the employer.') + ' Opens the applications that wait for one.', open: () => setFilters({ status: 'submitted' }, true), action: 'Open the applications that wait for a reply' }),
+  kpi('Interviews', t.interviews, 'last 30 days', '', { tip: plural(t.interviews, 'application') + ' reached an interview in the last 30 days. Opens the applications that are at Interview now.', open: () => setFilters({ status: 'interview' }, true),
+    action: 'Open the applications at Interview' }),
+  kpi('Offers', t.offers || 0, 'last 30 days', '', { tip: plural(t.offers || 0, 'offer') + ' in the last 30 days. Opens the applications that are at Offer now.', open: () => setFilters({ status: 'offer' }, true), action: 'Open the applications at Offer' }),
+  kpi('Active customers', t.activeCustomers, 'last 30 days', '', { tip: 'Customers with a new role in the last 30 days. Opens the list.', open: (event) => customersSheet(event.currentTarget), action: 'Open the list' }),
+  kpi('New leads', t.newLeads, 'last 7 days', '', { tip: 'People who sent a form in the last 7 days. Opens the leads board for those days.', open: () => leadsFrom('7d'), action: 'Open the leads board' }),
+];
+
+// The customers behind the number on the tile: those with a new role in the last 30 days (QA 23 Dec 2026, A14).
+async function customersSheet(opener) {
+  if (!data.progress) await ask(PROGRESS);
+  const rows = (data.progress?.customers || []).filter((row) => row.active).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  const all = data.overview.totals.activeCustomers;
+  // With over 200 accounts the server leaves some out: then the list says how many of them it holds.
+  openSheet({ opener, kicker: (rows.length < all ? rows.length + ' of ' : '') + plural(all, 'customer') + ' with a new role in the last 30 days', title: 'Active customers', body: rows.length ? lines(rows.map((row) => line({
+    text: nameOf(row), about: nameOf(row), sub: (row.weeklyGoal ? row.appliedThisWeek + ' of ' + row.weeklyGoal : row.appliedThisWeek) + ' sent this week',
+    run: () => { closeSheet(); openCustomer({ id: row.id, email: row.email }); }, links: customerLinks(row, closeSheet),
+    actions: !row.onPlan ? null : row.behind.length ? chip('behind', { behind: ['Behind', 'warn'] }) : chip('fine', { fine: ['On plan', 'good'] }) })))
+    : quiet(data.progress ? 'No customer has a new role yet.' : 'The list did not load. Close this and press Refresh.') });
 }
 
-function behindCard(progress) {
-  if (!progress) return card('behind-title', 'Customers behind on their plan', null, empty('Progress did not load', 'Use Refresh to try again.'));
-  const rows = progress.customers.map((row) => ({ ...row, gap: Math.max(0, (row.weeklyGoal || 0) - row.appliedThisWeek) }))
-    .filter((row) => row.onPlan && row.behind.length).sort((a, b) => b.gap - a.gap || b.pendingReview - a.pendingReview);
-  return card('behind-title', 'Customers behind on their plan', el('span', { class: 'd-sub', text: 'By gap to goal' }),
-    rows.length ? el('ul', { class: 'd-rows' }, rows.map((row) => {
-      const share = row.weeklyGoal ? Math.min(100, Math.round((row.appliedThisWeek / row.weeklyGoal) * 100)) : 0;
-      return clickable(el('li', { 'data-tip': (row.weeklyGoal ? row.appliedThisWeek + ' of ' + row.weeklyGoal + ' this week' + (row.gap ? ', ' + row.gap + ' behind' : '') + '. ' : '') + 'Click to open the customer.' },
-        el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: row.name || row.email }), el('p', { text: row.behind.join(' · ') })),
-          el('div', { class: 'd-actions' },
-            el('button', { class: 'button secondary compact', type: 'button', text: 'Applications', onclick: () => setFilters({ customer: row.id }, true) }),
-            el('button', { class: 'button secondary compact', type: 'button', text: 'Open', onclick: () => openCustomer({ id: row.id, email: row.email }) }))),
-        row.weeklyGoal ? el('div', { class: 'f-gap' },
-          el('div', { class: 'd-track', role: 'img', 'aria-label': row.appliedThisWeek + ' of ' + row.weeklyGoal + ' applications this week' }, el('span', { style: { width: share + '%' } })),
-          el('span', { class: 'd-sub', text: row.appliedThisWeek + ' of ' + row.weeklyGoal }), el('b', { text: row.gap ? '−' + row.gap : '0' })) : null),
-      () => openCustomer({ id: row.id, email: row.email }), 'Open ' + (row.name || row.email) + ': ' + row.behind.join(', '));
-    })) : empty('Everyone is on plan'));
+// ----- What to do first -----
+// The Apply queue at the roles the team has to decide: the only screen where a role is decided (QA 23 Dec 2026, A6).
+function openQueue() {
+  window.dispatchEvent(new CustomEvent('gh:apply-queue', { detail: { state: 'ready-to-decide' } }));
+  location.hash = '#apply-queue';
 }
-
-const ACTION_TIP = { Approval: 'Opens the customer. The team decides the roles there, and a named person checks each application.', 'Follow-up': 'Filters the pipeline to follow-ups due today.', Delivery: 'Goes to customers behind.', Call: 'Goes to bookings.', Lead: 'Goes to leads.', 'No-show': 'Goes to leads.', Quote: 'Goes to leads.', Outcome: 'Goes to leads to record the call outcome.' };
-function actionsCard(progress, funnel) {
-  const items = [];
-  const approvals = progress ? progress.customers.filter((row) => row.pendingReview) : [];
-  for (const row of approvals) items.push(['Approval', 'warn', row.pendingReview + ' role' + (row.pendingReview === 1 ? '' : 's') + ' waiting for ' + (row.name || row.email) + ' to approve', () => openCustomer({ id: row.id, email: row.email, tab: 'jobs' })]);
-  const due = (answers.get(OVERVIEW)?.rows || []).filter(isDue);
-  if (due.length) items.push(['Follow-up', 'info', due.length + ' application follow-up' + (due.length === 1 ? '' : 's') + ' due', () => setFilters({ due: '1' }, true)]);
-  for (const text of progress?.actions || []) if (!/^Follow up/.test(text)) {
-    const label = /^Finish/.test(text) ? 'Delivery' : /call|Session/i.test(text) ? 'Call' : 'Lead';
-    items.push([label, 'muted', text, () => (label === 'Lead' ? leadsFrom('all') : goTo(label === 'Delivery' ? 'customers' : 'bookings'))]);
-  }
-  for (const item of funnel?.followUps || []) items.push([item.reason === 'No-show' ? 'No-show' : /quote/i.test(item.reason) ? 'Quote' : 'Lead', item.reason === 'No-show' ? 'bad' : 'warn', item.reason + ': ' + (item.name || item.email || ''), () => leadsFrom('all')]);
-  for (const call of funnel?.callsAwaitingOutcome || []) items.push(['Outcome', 'warn', 'Record the outcome of the call with ' + (call.name || call.email || 'a lead'), () => leadsFrom('all')]);
-  const stale = (data.leads || []).filter((lead) => lead.quoteSentAt && Date.now() - Date.parse(lead.quoteSentAt) > 3 * DAY && !['customer', 'closed', 'lost'].includes(lead.status));
-  for (const lead of stale) items.push(['Quote', 'warn', 'Quote older than 3 days: ' + (lead.name || lead.email), () => leadsFrom('all')]);
-  return card('actions-title', 'Today’s actions', el('span', { class: 'd-sub', text: items.length + ' open' }),
-    items.length ? foldList(el('ul', { class: 'd-rows d-fold' }, items.map(([label, tone, text, go]) => el('li', {}, el('div', { class: 'd-row-main' },
-      el('button', { class: 'd-linkish d-action-link', type: 'button', text, 'data-tip': ACTION_TIP[label] || null, onclick: go }),
-      chip(label, { [label]: [label, tone] }))))), 5) :
-      empty('Nothing waiting today'));
+// Who an email belongs to. The server names customers by email in its list of actions.
+function personOf(email) {
+  const row = data.progress?.customers.find((item) => item.email === email);
+  if (row) return row;
+  const job = answers.get(OVERVIEW)?.rows?.find((item) => item.email === email);
+  return job ? customerOf(job) : { email };
 }
+const callName = (item) => (item.kind === 'session' ? '1-on-1 session' : 'Intro call');
+const isOver = (item) => Date.parse(item.startsAt) + (item.durationMin || 30) * MINUTE <= Date.now();
+const nextCalls = (overview) => overview.bookings.filter((item) => item.status === 'booked' && !isOver(item)).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
 
-// A list that shows its first rows and a "Show all N" button (compact.js does the same for lists in the page).
-// One row over the limit shows in full: hiding a single row saves no space.
-function foldList(list, limit) {
-  const rows = [...list.children];
-  if (rows.length <= limit + 1) return list;
-  rows.forEach((row, index) => { if (index >= limit) row.hidden = true; });
-  const more = el('button', { class: 'button secondary compact d-fold-more', type: 'button', 'aria-expanded': 'false', text: 'Show all ' + rows.length });
-  more.addEventListener('click', () => {
-    const open = more.getAttribute('aria-expanded') !== 'true';
-    rows.forEach((row, index) => { if (index >= limit) row.hidden = !open; });
-    more.setAttribute('aria-expanded', String(open));
-    more.textContent = open ? 'Show fewer' : 'Show all ' + rows.length;
-    if (open) rows[limit].querySelector('button')?.focus({ preventScroll: true });
+// Did they come? Saved here, with undo. A no-show then comes back as a person to offer a new time.
+const answered = new Set(); // calls whose outcome was just chosen
+function setOutcome(call, status, words) {
+  withUndo(nameOf(call) + ': ' + words, {
+    apply: () => { answered.add(call.id); drawToday(); },
+    revert: () => { answered.delete(call.id); drawToday(); },
+    save: async () => {
+      await api('/api/staff/intro-calls/' + encodeURIComponent(call.id), { method: 'PATCH', keepalive: true, data: { status } });
+      ask(FUNNEL).then(drawToday);
+    },
   });
-  return el('div', { class: 'd-fold-wrap' }, list, more);
+}
+
+// Everything that waits for somebody, the most urgent first. Applications, leads and calls come from the lists on this
+// page; what the server words itself (work in progress, a service that ends) is read from its list of actions.
+function toDo() {
+  const { overview, progress, funnel, engine } = data;
+  const items = [];
+  const add = (kind, tone, text, run, more = {}) => items.push(line({ lead: chip(kind, { [kind]: [kind, tone] }), text, run, ...more }));
+  const forCustomer = (email, tab) => { const person = personOf(email); return [nameOf(person), () => openCustomer({ id: person.id, email, tab }), { about: nameOf(person), links: customerLinks(person) }]; };
+
+  for (const item of nextCalls(overview)) {
+    const minutes = Math.round((Date.parse(item.startsAt) - Date.now()) / MINUTE);
+    if (minutes <= 60) add('Call', 'warn', callName(item) + ' with ' + nameOf(item) + ' at ' + clock(item.startsAt), () => bookingSheet(item), { sub: minutes > 0 ? 'Starts in ' + plural(minutes, 'minute') : 'On now', tip: 'Opens the booking: their phone number and their note' });
+  }
+
+  const waits = (progress?.customers || []).filter((row) => row.pendingReview).sort((a, b) => b.pendingReview - a.pendingReview);
+  const roles = waits.reduce((sum, row) => sum + row.pendingReview, 0);
+  if (roles) add('Approval', 'warn', plural(roles, 'role') + (roles === 1 ? ' waits' : ' wait') + ' for the team to decide', openQueue, { tip: 'Opens the Apply queue at Ready to decide. The team decides, and a named person checks each application',
+    about: 'Jobs applied', links: waits.map((row) => [nameOf(row) + ' (' + row.pendingReview + ')', customerLinks(row)[0][1]]) });
+
+  // Follow-ups that are due, by customer. The list on this page holds the latest applications; the server also names the
+  // ones on older applications, which show when the customer is chosen.
+  const latest = answers.get(OVERVIEW).rows;
+  const due = latest.filter(isDue);
+  const listed = new Set(latest.map((row) => 'Follow up ' + row.role + ' at ' + row.company + ' for ' + row.email));
+  const older = (progress?.actions || []).filter((text) => /^Follow up /.test(text) && !listed.has(text)).map((text) => text.split(' ').at(-1));
+  const byCustomer = new Map();
+  for (const email of [...due.map((row) => row.email), ...older]) byCustomer.set(email, (byCustomer.get(email) || 0) + 1);
+  if (byCustomer.size) {
+    const dueOf = (email) => () => setFilters({ due: '1', customer: personOf(email).id || '' }, true);
+    const first = due.map((row) => row.followUpOn).sort()[0];
+    add('Follow-up', 'warn', plural(due.length + older.length, 'follow-up') + (due.length + older.length === 1 ? ' is' : ' are') + ' due', due.length ? () => setFilters({ due: '1' }, true) : dueOf(older[0]), {
+      sub: [first < isoDay() ? 'The oldest was due ' + shortDay(first) : '', older.length ? older.length + ' on older applications: choose the customer' : ''].filter(Boolean).join('. '),
+      tip: 'Opens the Pipeline at the follow-ups that are due', about: 'Follow-ups due', links: [...byCustomer].map(([email, count]) => [nameOf(personOf(email)) + ' (' + count + ')', dueOf(email)]) });
+  }
+
+  const leads = Number((progress?.actions || []).map((text) => text.match(/^Contact (\d+) new lead/)?.[1]).find(Boolean) || 0);
+  const people = (reason) => (funnel?.followUps || []).filter((item) => reason.test(item.reason));
+  if (leads) {
+    const unfinished = people(/^Booking/);
+    add('Lead', 'info', 'Contact ' + plural(leads, 'new lead'), () => leadsFrom('all'), { sub: unfinished.length ? 'Did not finish booking a call: ' + someNames(unfinished) : '', tip: 'Opens the leads board' });
+  }
+
+  for (const call of funnel?.callsAwaitingOutcome || []) {
+    // A call that is still going on has no outcome yet.
+    if (answered.has(call.id) || !isOver({ ...call, ...overview.bookings.find((item) => item.id === call.id) })) continue;
+    const answer = (status, text) => el('button', { class: 'button secondary compact', type: 'button', text, 'aria-label': text + ', ' + nameOf(call), onclick: () => setOutcome(call, status, text.toLowerCase()) });
+    add('Outcome', 'info', 'How did the ' + (call.kind === 'session' ? 'session' : 'call') + ' with ' + nameOf(call) + ' go?', () => openPerson(call.email), { sub: dayAndTime(call.startsAt), tip: 'Opens this person and their history',
+      actions: [answer('done', 'Showed up'), answer('no_show', 'No-show')] });
+  }
+
+  const work = new Map(); // email: the services in progress
+  const rest = [];
+  for (const text of progress?.actions || []) {
+    const [, service, email] = text.match(/^Finish (.+) for (\S+@\S+)$/) || [];
+    const [, plan, owner, end] = text.match(/^(.+) for (\S+@\S+) ends (today|in \d+ days?)$/) || [];
+    if (service) work.set(email, [...(work.get(email) || []), service]);
+    else if (plan) {
+      const [name, run, more] = forCustomer(owner, 'services');
+      add('Renewal', /^(today|in [12] )/.test(end) ? 'warn' : 'info', plan + ' for ' + name + ' ends ' + end, run, { ...more, tip: 'Opens the customer at Services, where it is renewed' });
+    } else if (!/^(Follow up |Contact \d|Session with|Intro call with)/.test(text)) rest.push(text);
+  }
+
+  // Several people for the same reason are one line, which opens their names.
+  const groupOf = (kind, found, one, many, title, sub) => {
+    if (found.length === 1) add(kind, 'info', one(nameOf(found[0])), () => openPerson(found[0].email), { sub: sub + ' ' + shortDay(found[0].since), tip: 'Opens this person, with their history and email templates' });
+    else if (found.length) add(kind, 'info', many(found.length), (event) => peopleSheet(title, found, sub, event.currentTarget), { sub: someNames(found), tip: 'Opens the list' });
+  };
+  groupOf('No-show', people(/^No-show/), (name) => 'Offer ' + name + ' a new time', (count) => 'Offer ' + count + ' people a new time', 'Missed their call', 'Missed the call on');
+  groupOf('Quote', people(/^Quote/), (name) => 'Follow up the quote for ' + name, (count) => 'Follow up ' + count + ' quotes', 'Quotes with no answer', 'Sent');
+
+  for (const [email, services] of work) {
+    const [name, run, more] = forCustomer(email, 'services');
+    add('Delivery', 'muted', 'Finish ' + new Intl.ListFormat('en-IE').format(services) + ' for ' + name, run, { ...more, tip: 'Opens the customer at Services' });
+  }
+  for (const text of rest) add('To do', 'muted', text, () => goTo('customers'));
+  if (engine?.health.issues.length) add('Engine', 'bad', 'The engine needs attention', () => goTo('engine'), { sub: engine.health.issues.join(' '), tip: 'Opens the Engine tab' });
+  return items;
+}
+function peopleSheet(title, people, sub, opener) {
+  openSheet({ opener, kicker: plural(people.length, 'person', 'people'), title, body: lines(people.map((person) => line({ text: nameOf(person), sub: sub + ' ' + shortDay(person.since), run: () => { closeSheet(); openPerson(person.email); } }))) });
+}
+function firstCard() {
+  const items = toDo();
+  const missing = NEEDS.today().map(([path]) => answers.get(path)).filter((answer) => answer?.error && !answer.value).length;
+  return card('actions-title', 'What to do first', items.length ? el('span', { class: 'd-sub', text: items.length + ' open' }) : null,
+    items.length ? lines(items, { name: 'first', limit: 6, lead: 'chip' }) : missing ? null : quiet('Nothing is waiting.'),
+    missing ? el('div', { class: 'd-error' }, el('span', { text: 'Part of this list did not load.' }), el('button', { class: 'button secondary compact', type: 'button', text: 'Try again', onclick: refresh })) : null);
+}
+
+// ----- Who is behind, and the next calls -----
+function behindCard(progress) {
+  if (!progress) return card('behind-title', 'Behind on their plan', null, quiet(answers.get(PROGRESS)?.error ? 'This list did not load. Press Refresh to try again.' : 'Loading…'));
+  const gap = (row) => Math.max(0, (row.weeklyGoal || 0) - row.appliedThisWeek);
+  const rows = progress.customers.filter((row) => row.onPlan && row.behind.length).sort((a, b) => gap(b) - gap(a) || b.pendingReview - a.pendingReview);
+  return card('behind-title', 'Behind on their plan', progress.onPlan ? el('span', { class: 'd-sub', text: progress.behind + ' of ' + progress.onPlan + (progress.onPlan === 1 ? ' customer' : ' customers') }) : null,
+    rows.length ? lines(rows.map((row) => line({ text: nameOf(row), sub: row.behind.join(' · '), tip: 'Opens the customer', about: nameOf(row), links: customerLinks(row), run: () => openCustomer({ id: row.id, email: row.email }) })), { name: 'behind', limit: 4 })
+      : quiet(progress.onPlan ? 'Everyone is on plan.' : 'No customer has a service yet.'));
+}
+
+function callsCard(overview) {
+  const calls = nextCalls(overview);
+  return card('bookings-title', 'Calls, next 7 days', calls.length ? el('span', { class: 'd-sub', text: calls.length + ' booked' }) : null, calls.length
+    ? lines(calls.map((item) => line({ lead: el('time', { class: 's-when', datetime: item.startsAt, text: dayAndTime(item.startsAt) }), text: nameOf(item) || 'A contact', sub: callName(item), tip: 'Opens the booking', run: () => bookingSheet(item) })), { name: 'calls', limit: 4, lead: 'time' })
+    : quiet('No calls are booked.'));
+}
+
+// Everything the person gave when booking. Answers they left empty are not shown.
+function bookingSheet(item) {
+  const customer = data.progress?.customers.find((row) => row.email === item.email);
+  const facts = [['When', dayAndTime(item.startsAt) + ' Irish time'], ['Length', (item.durationMin || 30) + ' minutes'], ['Email', item.email], ['Phone', item.phone],
+    item.kind === 'session' ? null : ['Fit check', item.leadScore == null ? 'None on file' : 'Score ' + item.leadScore + ' of 100' + (item.leadRole ? ' · ' + item.leadRole : '')],
+    ['Note', item.note], ['Booked', item.createdAt ? fmtTime(item.createdAt) : '']].filter((fact) => fact && fact[1]);
+  const go = (text, run) => el('button', { class: 'button secondary compact', type: 'button', text, onclick: () => { closeSheet(); run(); } });
+  openSheet({ kicker: callName(item), title: nameOf(item) || 'Booking', body: [
+    el('ul', { class: 'd-health s-booking' }, facts.map(([label, value]) => el('li', {}, el('span', { text: label }), el('b', { text: value })))),
+    item.email ? el('div', { class: 'd-actions' }, el('a', { class: 'button secondary compact', href: 'mailto:' + item.email, text: 'Email' }), go('Person and history', () => openPerson(item.email)),
+      customer ? go('Open the customer', () => openCustomer({ id: customer.id, email: customer.email })) : null) : null,
+  ] });
+}
+
+// ----- Recent activity, folded -----
+// Who or what an entry is about, as in Team > Activity log: the customer's email, else the subject when it is not the actor
+// themself or a page address, else the person who did it. A sign-in reads "Signed in · their email", not an account id.
+function activityAbout(item) {
+  const subject = item.subjectId && !item.subjectId.startsWith('/') && ![item.actorId, item.actorEmail].includes(item.subjectId) ? item.subjectId : '';
+  return item.candidateEmail || subject || item.actorEmail || '';
+}
+function recentActivity() {
+  if (!folds.has('activity')) return [];
+  const { value, error } = answers.get(ACTIVITY) || {};
+  if (!value) return [quiet(error ? 'The activity log did not load. Press Refresh to try again.' : 'Loading…')];
+  return [value.activity.length ? el('ul', { class: 's-feed' }, value.activity.slice(0, 8).map((item) => {
+    const about = activityAbout(item);
+    return el('li', {}, el('span', { text: item.action + (about ? ' · ' + about : '') }), el('time', { class: 'd-sub', datetime: item.occurredAt, text: ago(item.occurredAt) }));
+  })) : quiet('Nothing recorded yet.'), el('button', { class: 'd-linkish', type: 'button', text: 'Open the activity log', onclick: () => goTo('staff-activity') })];
 }
 
 // ---------- Filters and saved views ----------
 const savedViews = () => { try { return JSON.parse(localStorage.getItem('gh-cc-views') || '[]'); } catch { return []; } };
 const saveViews = (views) => localStorage.setItem('gh-cc-views', JSON.stringify(views));
 const filtered = () => Object.values(filters).some(Boolean);
-function setFilters(next, scroll = false) {
+// go: also open the Pipeline. That comes first, so the address of the tab that is left stays as it was.
+function setFilters(next, go = false) {
+  if (go) goTo('pipeline');
   Object.assign(filters, { status: '', customer: '', q: '', due: '' }, next);
   writeFilters();
   pipeline?.fresh();
-  if (scroll) goTo('pipeline');
   if (openView() === 'pipeline') show('pipeline');
 }
+// Back and Forward: the filters are the ones in the address.
+addEventListener('popstate', () => {
+  Object.assign(filters, readFilters());
+  if (openView() === 'pipeline') show('pipeline');
+});
 
 // ---------- Pipeline ----------
 let pipeline = null;
@@ -647,7 +820,7 @@ function pipelineCard() {
     openMenu(owner, row.role + ' at ' + row.company,
       el('p', { class: 's-menu-head', text: row.role + ' · ' + nameOf(row) }),
       menuItem('Jobs applied', () => openRow(row)),
-      seesDashboards ? menuLink('Dashboard', customerDashboard(row.candidateId), inNewTab) : null,
+      canAudit ? menuLink('Dashboard', customerDashboard(row.candidateId), inNewTab) : null,
       menuItem('Followed up, next check in 7 days', () => followedUp([row])),
       menuItem('Snooze to tomorrow', () => snooze([row])),
       layout === 'table' ? menuItem(row.notes ? 'Edit the note to the customer' : 'Add a note to the customer', () => editNote(row)) : null,
@@ -916,59 +1089,6 @@ function weeklyCard(overview) {
 );
 }
 
-// Who or what a row is about, as in Team > Activity log: the customer's email, else the subject when it is not the actor
-// themself or a page address, else the person who did it. A sign-in reads "Signed in · their email", not an account id.
-function activityAbout(item) {
-  const subject = item.subjectId && !item.subjectId.startsWith('/') && ![item.actorId, item.actorEmail].includes(item.subjectId) ? item.subjectId : '';
-  return item.candidateEmail || subject || item.actorEmail || '';
-}
-
-function activityCard(activity) {
-  return card('feed-title', 'Recent activity', null,
-    activity.length ? el('ul', { class: 'd-feed' }, activity.slice(0, 8).map((item) => {
-      const about = activityAbout(item);
-      return el('li', {},
-        el('span', { class: 'd-avatar', 'aria-hidden': 'true', text: (item.actorEmail || '?').slice(0, 1) }),
-        el('span', { text: item.action + (about ? ' · ' + about : '') }), el('time', { datetime: item.occurredAt, text: ago(item.occurredAt) }));
-    })) :
-      empty('No activity yet'));
-}
-
-function bookingsCard(overview) {
-  const start = Date.parse(overview.today + 'T00:00:00Z');
-  const days = Array.from({ length: 7 }, (_, index) => new Date(start + index * DAY));
-  const dayKey = (value) => new Date(value).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
-  return card('bookings-title', 'Bookings, next 7 days', el('span', { class: 'd-sub', text: overview.bookings.filter((item) => item.status === 'booked').length + ' booked' }),
-    el('div', { class: 'd-week' }, days.map((date, index) => {
-      const key = date.toISOString().slice(0, 10);
-      const events = overview.bookings.filter((item) => dayKey(item.startsAt) === key);
-      return el('section', { class: 'd-day' + (index === 0 ? ' is-today' : ''), 'aria-label': date.toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }) },
-        el('h3', { text: (index === 0 ? 'Today · ' : '') + date.toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', timeZone: 'UTC' }) }),
-        events.length ? events.map((item) => {
-          const kind = item.kind === 'session' ? '1-on-1 session' : 'Intro call';
-          const at = new Date(item.startsAt).toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
-          return clickable(el('div', { class: 'd-event', 'data-kind': item.kind === 'session' ? 'session' : 'intro', 'data-tip': kind + ' at ' + at + ' Irish time with ' + (item.name || item.email || 'a contact') + ' · ' + item.status.replace('_', ' ') },
-            el('b', { text: at + ' ' + (item.kind === 'session' ? 'Session' : 'Intro call') }),
-            el('span', { text: item.name }), item.status !== 'booked' ? el('span', { class: 'd-sub', text: item.status.replace('_', ' ') }) : null),
-          () => bookingSheet(item, kind), kind + ' at ' + at + ' with ' + (item.name || item.email || 'a contact'));
-        }) : el('span', { class: 'd-sub', text: 'Free' }));
-    })));
-}
-
-function bookingSheet(item, kind) {
-  // Everything the person gave when booking. Answers they left empty are not shown.
-  const facts = [['When', fmtTime(item.startsAt) + ' Irish time'], ['Length', (item.durationMin || 30) + ' minutes'], ['Status', item.status.replace('_', ' ')],
-    ['Email', item.email], ['Phone', item.phone],
-    item.kind === 'session' ? null : ['Fit check', item.leadScore == null ? 'None on file' : 'Score ' + item.leadScore + ' of 100' + (item.leadRole ? ' · ' + item.leadRole : '')],
-    ['Note', item.note], ['Booked', item.createdAt ? fmtTime(item.createdAt) : '']].filter((fact) => fact && fact[1]);
-  openSheet({ kicker: kind, title: item.name || item.email || 'Booking', body: [
-    el('ul', { class: 'd-health s-booking' }, facts.map(([label, value]) => el('li', {}, el('span', { text: label }), el('b', { text: value })))),
-    el('div', { class: 'd-actions', style: { 'margin-top': '12px' } },
-      item.email ? el('a', { class: 'button secondary compact', href: 'mailto:' + item.email, text: 'Email' }) : null,
-      el('button', { class: 'button secondary compact', type: 'button', text: item.kind === 'session' ? 'Go to bookings' : 'Go to leads', onclick: () => { closeSheet(); if (item.kind === 'session') goTo('bookings'); else leadsFrom('all'); } })),
-  ] });
-}
-
 // ---------- One customer: deliverables, application facts, LinkedIn, employer emails and the weekly email ----------
 // moves to staff-customer-window.js: everything from here to "Navigation". Nothing in this file uses these parts any more.
 const SERVICE = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
@@ -1159,9 +1279,9 @@ function weeklySection(id, row, state) {
 }
 
 // ---------- Navigation ----------
-// Shows the view that holds the target (Today, Pipeline, Customers...), then scrolls to it. The address keeps the
-// view's name, so a reload opens the same view.
-const TARGETS = { pipeline: 'cc-pipeline', customers: 'cc-behind', bookings: 'cc-bookings', leads: 'leads', actions: 'cc-actions', engine: 'engine' };
+// Opens the tab that holds the target, then scrolls to it. The address names the open tab, so a reload opens the same one,
+// its tab in the menu works, and Back returns to the tab before (QA 23 Dec 2026, A10).
+const TARGETS = { behind: 'cc-behind', bookings: 'cc-bookings', actions: 'cc-actions' };
 // The leads board keeps its own date filter (staff-crm.js). A jump to leads first sets the days the click is about, so
 // the board shows what was counted: the last 7 days for the New leads tile, every date for one lead's action.
 function leadsFrom(choice) {
@@ -1173,15 +1293,19 @@ function leadsFrom(choice) {
   goTo('leads');
 }
 
-function goTo(key) {
-  const target = byId(TARGETS[key] || key);
+async function goTo(key) {
+  const id = TARGETS[key] || key;
+  // Today draws its cards when it is opened.
+  if (id.startsWith('cc-') && !byId(id)) { showViewFor(root); await show('today'); }
+  const target = byId(id);
   if (!target) return;
   const view = showViewFor(target);
   if (view === target) window.scrollTo({ top: 0 });
   else target.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' });
   if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
   target.focus({ preventScroll: true });
-  history.replaceState(null, '', location.pathname + location.search + '#' + (view?.id || target.id));
+  const hash = '#' + (view?.id || target.id);
+  if (location.hash !== hash) history.pushState(null, '', location.pathname + location.search + hash);
 }
 
 // ---------- Command palette ----------
@@ -1212,7 +1336,7 @@ function commands() {
   for (const link of document.querySelectorAll('#staff-tabs a:not([hidden])')) {
     items.push({ group: 'Page', label: (link.querySelector('.s-tab-name') || link).textContent.trim(), hint: 'Tab', run: () => link.click() });
   }
-  for (const [key, label] of [['customers', 'Customers behind'], ['actions', 'Today’s actions'], ['bookings', 'Bookings this week']]) items.push({ group: 'Page', label, hint: 'Today', run: () => goTo(key) });
+  for (const [key, label] of [['behind', 'Customers behind'], ['actions', 'What to do first'], ['bookings', 'Calls, next 7 days']]) items.push({ group: 'Page', label, hint: 'Today', run: () => goTo(key) });
   for (const view of [...PRESET_VIEWS, ...savedViews()]) items.push({ group: 'View', label: view.name, hint: 'Filter the pipeline', run: () => setFilters(view.filters, true) });
   items.push({ group: 'Action', label: 'Refresh now', hint: 'r', run: refresh });
   items.push({ group: 'Action', label: paused ? 'Resume auto-refresh' : 'Pause auto-refresh', hint: 'p', run: togglePause });
@@ -1267,11 +1391,11 @@ let goPending = 0;
 document.addEventListener('keydown', (event) => {
   if (!started) return;
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); palette.open ? palette.close() : openPalette(); return; }
-  if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || document.querySelector('dialog[open]') || sheetIsOpen()) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target) || document.querySelector('dialog[open]') || sheetIsOpen() || menuIsOpen()) return;
   const key = event.key;
   if (Date.now() - goPending < 1500) {
     goPending = 0;
-    const where = { c: 'customers', l: 'leads', a: 'pipeline', b: 'bookings' }[key];
+    const where = { c: 'behind', l: 'leads', a: 'pipeline', b: 'bookings' }[key];
     if (where) { event.preventDefault(); goTo(where); }
     return;
   }
@@ -1280,9 +1404,9 @@ document.addEventListener('keydown', (event) => {
   // Row keys act on the pipeline only while the Pipeline tab is open.
   if ('jkxsnfzeo'.includes(key) && key.length === 1 && !pipelineRoot?.closest('.s-view')?.classList.contains('is-active')) return;
   const actions = {
-    '?': openHelp, '/': () => { showViewFor(pipelineRoot); pipeline?.focusSearch(); }, j: () => pipeline?.move(1), k: () => pipeline?.move(-1), x: () => pipeline?.toggle(),
+    '?': openHelp, '/': () => { goTo('pipeline'); show('pipeline'); pipeline?.focusSearch(); }, j: () => pipeline?.move(1), k: () => pipeline?.move(-1), x: () => pipeline?.toggle(),
     s: () => pipeline?.status(), n: () => pipeline?.notes(), f: () => pipeline?.followed(), z: () => pipeline?.snooze(), e: () => pipeline?.email(),
-    o: () => pipeline?.open(), a: () => goTo('actions'), r: refresh, p: togglePause, g: () => { goPending = Date.now(); },
+    o: () => pipeline?.open(), a: openQueue, r: refresh, p: togglePause, g: () => { goPending = Date.now(); },
   };
   if (actions[key]) { event.preventDefault(); actions[key](); }
 });
@@ -1291,7 +1415,7 @@ whenStaffReady((session) => {
   if (!root || !session.can.has('ops')) return;
   started = true;
   canDelete = session.can.has('delete');
-  seesDashboards = session.can.has('audit');
+  canAudit = session.can.has('audit');
   // Some screens still ask for a customer on the document (Customers, Contacts, Service access): the same window answers them.
   document.addEventListener('gh:open-customer', (event) => openCustomer(event.detail));
   root.hidden = false;

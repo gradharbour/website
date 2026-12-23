@@ -92,48 +92,83 @@ body.staff-page .s-frame:has(.s-tabs[hidden]) > .s-side { display: none; }
   }
 }
 
-/* ---------- Today: head, KPI band, rows ---------- */
+/* ---------- Today ---------- */
 body.staff-page .f-cc { gap: 12px; margin: 0; }
-body.staff-page .f-row { gap: 12px; }
-body.staff-page .f-cc-head { margin: 0; gap: 8px 12px; }
-body.staff-page .f-cc > .f-cc-head { margin: 0; }
-body.staff-page .f-cc-head h2 {
-  display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 0;
-  font: 650 20px/1.25 var(--font); letter-spacing: -.015em;
-}
-body.staff-page .f-cc-head h2 .d-sub { font-size: 14px; font-weight: 500; letter-spacing: 0; }
-
-body.staff-page .s-band { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-@media (min-width: 1180px) { body.staff-page .s-band { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } }
-body.staff-page :is(.s-hero, .s-ops) { margin: 0; }
-body.staff-page .s-hero { --kpi-cols: 2; gap: 10px; }
-@media (min-width: 700px) { body.staff-page .s-hero { --kpi-cols: 4; } }
-body.staff-page .s-hero .d-kpi { gap: 4px; padding: 12px 16px; }
-body.staff-page .s-hero .d-kpi .d-num { font-size: clamp(1.5rem, 2.2vw, 1.9rem); }
-body.staff-page .s-hero .d-kpi .d-base { margin-top: 2px; }
-body.staff-page .s-hero .d-kpi .d-split { gap: 14px; }
-body.staff-page .s-ops { --kpi-cols: 2; gap: 8px; }
-@media (min-width: 600px) { body.staff-page .s-ops { --kpi-cols: 3; } }
-body.staff-page .s-ops .d-kpi { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 0; padding: 10px 14px; }
-body.staff-page .s-ops .d-kpi dt { font-size: 12.5px; }
-body.staff-page .s-ops .d-kpi .d-num { font: 650 1.15rem/1 var(--font); letter-spacing: -.01em; white-space: nowrap; }
-body.staff-page .s-ops .d-kpi.is-warn .d-num { color: var(--d-warn); }
-
 body.staff-page .d-card { padding: 16px 18px; }
 body.staff-page .d-card-head { margin-bottom: 10px; }
-body.staff-page #today .f-row :is(.d-rows, .d-feed) { max-height: 380px; overflow-y: auto; overscroll-behavior: contain; }
-/* A folded list (foldList in staff-command.js) shows a few rows and its own "Show all" button, so it never scrolls inside. */
-body.staff-page #today .f-row .d-rows.d-fold { max-height: none; overflow: visible; }
-body.staff-page .d-fold > li[hidden] { display: none; }
-body.staff-page .d-fold-more { margin-top: 10px; }
+/* What a link inside the page jumps to: it takes the focus for the keyboard, without a ring around half the page. */
+body.staff-page :is(.s-view, .d-card):focus { outline: none; }
+/* Head: the day, how old the numbers are, Refresh and what is rarely needed. */
+body.staff-page .f-cc > .f-cc-head { flex-wrap: nowrap; align-items: center; margin: 0; }
+body.staff-page .f-cc-head h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin: 0; font: 650 20px/1.25 var(--font); letter-spacing: -.015em; }
+body.staff-page .f-cc-head h2 .d-sub { font-size: 14px; font-weight: 500; letter-spacing: 0; }
+body.staff-page .f-cc-head .d-actions { flex: none; flex-wrap: nowrap; }
+body.staff-page .f-cc-head #cc-stamp { font-size: 13px; }
 
-/* Bookings week: shorter day cells; on phones one line per day. */
-body.staff-page .d-day { min-height: 76px; padding: 6px 8px; }
-@media (max-width: 600px) {
-  body.staff-page .d-week { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  body.staff-page .d-day { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 0; }
-  body.staff-page .d-day h3 { flex: 0 0 96px; margin: 0; }
-  body.staff-page .d-day .d-event { flex: 1 1 200px; margin: 0; }
+/* The numbers: one row at every width. Where six do not fit, it moves sideways and the next tile shows in part. */
+html body.customer-page.dash.staff-page .f-cc .s-band {
+  display: grid; grid-template-columns: repeat(6, minmax(150px, 1fr)); gap: 12px; margin: -4px; padding: 4px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding: 4px; scroll-snap-type: x proximity; scrollbar-width: none;
+}
+body.staff-page .s-band .d-kpi { gap: 1px; padding: 10px 14px 11px; border-radius: 14px; scroll-snap-align: start; }
+body.staff-page .s-band .d-kpi dt { font-size: 13px; font-weight: 500; }
+body.staff-page .s-band .d-kpi .d-num { font: 650 1.4rem/1.2 var(--font); letter-spacing: -.02em; }
+body.staff-page .s-band .d-kpi .d-base { display: block; margin: 0; font-size: 12px; }
+
+/* Lists of lines (line in staff-command.js): a chip or a time, the thing itself, what can be done at once, links and a
+   chevron. The button that opens a line covers all of it, so the whole line can be pressed. */
+body.staff-page .s-lines { container: s-lines / inline-size; margin: 0; padding: 0; list-style: none; }
+body.staff-page .s-lines > li {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto 7px; align-items: center; gap: 2px 14px; min-height: 48px; margin-inline: -8px; padding: 6px 10px 6px 8px; border-radius: 10px;
+}
+body.staff-page .s-lines.has-lead > li { grid-template-columns: 92px minmax(0, 1fr) auto 7px; }
+body.staff-page .s-lines.is-time > li { grid-template-columns: 112px minmax(0, 1fr) auto 7px; }
+body.staff-page .s-lines > li + li::before { content: ''; position: absolute; inset: 0 8px auto; border-top: 1px solid var(--d-line); }
+body.staff-page .s-lines > li::after {
+  content: ''; grid-area: 1 / -2 / 2 / -1; width: 7px; height: 7px; margin-left: -2px; border: solid var(--muted); border-width: 1.6px 1.6px 0 0; opacity: .7; transform: rotate(45deg);
+}
+body.staff-page .s-lines .d-chip { justify-self: start; }
+body.staff-page .s-when { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+body.staff-page .s-line { display: grid; gap: 1px; min-width: 0; }
+body.staff-page .s-line .d-sub { font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+/* The whole line is what a finger presses, so the words need no height of their own on a phone. */
+body.staff-page:has(#staff-signin) .s-lines .s-line .d-action-link { min-height: 0; }
+body.staff-page .s-line .d-action-link { font: 600 15px/1.35 var(--font); text-decoration: none; }
+body.staff-page .s-line .d-action-link::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
+body.staff-page .s-line .d-action-link:focus-visible { outline: none; }
+body.staff-page .s-line .d-action-link:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) { body.staff-page .s-lines > li:hover { background: var(--hover-surface); } }
+body.staff-page .s-line-side { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 14px; font-size: 14px; }
+body.staff-page .s-line-side :is(.d-link, .d-linkish) { display: inline-flex; align-items: center; min-height: 32px; font-size: 14px; font-weight: 500; }
+body.staff-page .s-line-side .button { min-height: 34px; }
+body.staff-page .s-line-side .s-dots { display: none; }
+body.staff-page .d-fold-more { margin-top: 10px; }
+body.staff-page .s-quiet { margin: 0; }
+/* A narrow list: the chip keeps only its mark, because the line says the same in words, and the links are in the small menu. */
+@container s-lines (max-width: 470px) {
+  body.staff-page .s-lines.is-chip > li { grid-template-columns: 8px minmax(0, 1fr) auto 7px; column-gap: 12px; }
+  body.staff-page .s-lines.is-chip .d-chip { width: 8px; padding: 0; background: none; font-size: 0; }
+  body.staff-page .s-line-side :is(.d-link, .d-linkish, .d-sub) { display: none; }
+  body.staff-page .s-line-side .s-dots { display: grid; width: 44px; height: 44px; margin-block: -4px; }
+  /* Two answers go under the question. */
+  body.staff-page .s-line-side:has(.button) { grid-area: 2 / 2 / 3 / -1; justify-content: flex-start; padding: 4px 0; }
+}
+
+/* Two cards side by side, equally high, and the activity log, folded */
+body.staff-page .f-row { align-items: stretch; gap: 12px; }
+body.staff-page #cc-feed { padding-block: 6px; }
+body.staff-page #cc-feed > summary { min-height: 44px; width: auto; }
+body.staff-page #cc-feed > summary h2 { margin: 0; font: 600 16px/1.3 var(--font); letter-spacing: -.01em; }
+body.staff-page #cc-feed[open] { padding-bottom: 14px; }
+body.staff-page .s-feed { margin: 0 0 8px; padding: 0; list-style: none; }
+body.staff-page .s-feed > li { display: flex; justify-content: space-between; gap: 4px 16px; padding: 7px 0; border-top: 1px solid var(--d-line); font-size: 14px; }
+body.staff-page .s-feed span { min-width: 0; overflow-wrap: anywhere; }
+body.staff-page .s-feed time { flex: none; font-size: 13px; }
+@media (max-width: 760px) {
+  /* Two short lines: the title with the buttons, the day with how old the numbers are. */
+  body.staff-page .f-cc > .f-cc-head { gap: 0 8px; }
+  body.staff-page .f-cc-head h2 { display: grid; flex: 1; grid-template-rows: 44px auto; align-items: center; }
+  body.staff-page .f-cc-head .d-actions { display: grid; grid-template-columns: auto auto; grid-template-rows: 44px auto; align-items: center; gap: 0 8px; }
+  body.staff-page .f-cc-head #cc-stamp { grid-area: 2 / 1 / 3 / 3; max-width: 200px; text-align: right; }
 }
 
 /* ---------- Pipeline and Engine ---------- */
@@ -268,7 +303,7 @@ body.staff-page .s-pipeline .s-job .d-chip { font-size: 12px; }
 
 /* Small menus (openMenu in staff-command.js) */
 body.staff-page .s-menu {
-  position: fixed; z-index: 59; display: grid; gap: 1px; width: max-content; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain;
+  position: fixed; z-index: 75; display: grid; gap: 1px; width: max-content; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain;
   border: 1px solid var(--g-edge); border-radius: 14px; background: var(--g-solid); color: var(--ink); box-shadow: 0 2px 6px rgb(0 0 0 / .08), 0 18px 40px -12px rgb(0 0 0 / .3);
 }
 body.staff-page .s-menu:focus { outline: none; }
