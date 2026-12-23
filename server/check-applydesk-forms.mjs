@@ -182,10 +182,21 @@ const [w, k, o, n] = made.map((r) => r.id);
 assert.match((await decide(w, { decision: 'decline' }, owner, 422)).error, /^Say why: level, field, location, employer, pay, permission, language, other\.$/);
 await decide(w, { decision: 'decline', reason: 'bored' }, owner, 422);
 await decide(w, { decision: 'decline', reason: 'toString' }, owner, 422);
+await decide(w, { decision: 'decline', reason: ['pay'] }, owner, 422);
 assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(w).decision, 'pending', 'a refused decline changes nothing');
 await decide(w, { decision: 'decline', reason: 'pay' }, as('desk'), 403);
+// The reason is saved with the decision. When its write fails nothing is declined, so the same press works again: a role that was
+// declined without its reason could never get it back (QA 23 Dec 2026).
+const working = DB.prepare;
+DB.prepare = (query) => (/SET decline_reason/.test(query) ? Object.assign(new Statement(query), { bind() { return this; }, all() { throw new Error('D1 is down'); } }) : working(query));
+try { await decide(w, { decision: 'decline', reason: 'pay' }, owner, 503); } finally { DB.prepare = working; }
+assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(w).decision, 'pending', 'no reason saved: not declined either');
+assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(w).state, 'ready-to-decide');
+const declinedInLog = () => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk team declined a role'").get().n;
+assert.equal(declinedInLog(), 0, 'and nothing in the log');
 await decide(w, { decision: 'decline', reason: 'pay' });
 assert.deepEqual({ ...sql.prepare('SELECT decision, decline_reason FROM matches WHERE id = ?').get(w) }, { decision: 'declined', decline_reason: 'pay' });
+assert.equal(declinedInLog(), 1);
 assert.equal((await decide(w, { decision: 'decline', reason: 'level' })).already, true, 'a second decline is no new decision');
 assert.equal(sql.prepare('SELECT decline_reason FROM matches WHERE id = ?').get(w).decline_reason, 'pay', 'and does not change the reason');
 await decide(k, { decision: 'decline', reason: 'employer' });

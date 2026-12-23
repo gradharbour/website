@@ -317,7 +317,7 @@ async function applydeskTeamDecide(request, env, user, matchId) {
   const db = env.DB;
   const data = await readJson(request, 2000);
   if (data.decision !== 'approve' && data.decision !== 'decline') fail(422, 'Choose approve or decline.');
-  if (data.decision === 'decline' && !Object.hasOwn(APPLYDESK_DECLINE_REASONS, data.reason)) fail(422, 'Say why: ' + Object.keys(APPLYDESK_DECLINE_REASONS).join(', ') + '.');
+  if (data.decision === 'decline' && (typeof data.reason !== 'string' || !Object.hasOwn(APPLYDESK_DECLINE_REASONS, data.reason))) fail(422, 'Say why: ' + Object.keys(APPLYDESK_DECLINE_REASONS).join(', ') + '.');
   const row = await stmt(db, `SELECT m.candidate_id AS candidateId, m.review_cv_id AS reviewCvId, q.reason, q.taken_by, q.taken_at
     FROM matches m JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?`, matchId).first();
   if (!row) fail(404, 'This role is not in the Apply queue.');
@@ -327,9 +327,10 @@ async function applydeskTeamDecide(request, env, user, matchId) {
   if (approve && !row.reviewCvId) fail(409, 'This role has no tailored CV to review yet.');
   const { match, won } = await applyMatchDecision(db, row.candidateId, matchId, approve ? 'approved' : 'declined', approve ? row.reviewCvId : '', user.email,
     (at) => [auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true),
-      ...(gate.ok ? [] : [auditStaff(db, user, 'Apply Desk declined a role after the block: ' + gate.reason, row.candidateId, at, true)])]);
-  // The reason stays with the match for the team and the cloud run only; the customer's pages never show it.
-  if (won && !approve) await run(stmt(db, "UPDATE matches SET decline_reason = ? WHERE id = ? AND decision = 'declined' AND decline_reason IS NULL", data.reason, matchId));
+      ...(gate.ok ? [] : [auditStaff(db, user, 'Apply Desk declined a role after the block: ' + gate.reason, row.candidateId, at, true)]),
+      // The reason stays with the match for the team and the cloud run only; the customer's pages never show it. It is saved with the
+      // decision, after the log rows (each needs the row before it), because a declined role is never asked for its reason again.
+      ...(approve ? [] : [stmt(db, "UPDATE matches SET decline_reason = ? WHERE id = ? AND decision = 'declined' AND decided_at = ? AND decline_reason IS NULL", data.reason, matchId, at)])]);
   // A role that was blocked before its CV was replaced goes back to Needs a person: it needs a new task, the first one was finished.
   if (won && approve) {
     try {

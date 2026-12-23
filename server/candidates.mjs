@@ -87,7 +87,7 @@ async function decideMatch(request, db, user, matchId, retired) {
 // The one rule for approving or declining a role (the Apply Desk team, applydeskTeamDecide): the CV version must be the one
 // under review, the job must still be open, and only the first decision counts. won is false when the same decision
 // was already recorded (nothing changed); a different earlier decision, a stale CV or a closed job fail.
-// audit: (at) -> the audit statements, each written only when the one before it was.
+// audit: (at) -> the audit statements, each written only when the one before it was, and after them anything else to save with the decision.
 async function applyMatchDecision(db, candidateId, matchId, decision, versionId, decidedBy, audit = null) {
   const at = now();
   // One batch: the decision, its audit rows (only if the decision was won) and the queue row move together.
