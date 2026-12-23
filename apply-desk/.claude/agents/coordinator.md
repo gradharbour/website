@@ -7,7 +7,7 @@ tools: Bash, Read, Write, Grep, Glob, Agent, ToolSearch
 - **When:** the whole run, started by `AUTOPILOT.md` (cron every 2 hours).
 - **You get:** the roster of customers with Apply Desk running and room under today's cap.
 - **You hand over:** for each customer, matches and tailored CVs synced to the website (a match carries `needsPerson` when a person must finish applying), one run summary row, and the temp folder deleted. A person decides and applies.
-- Pipeline: scout, screener, resume-writer, resume-qa and ats-hound (up to 3 tries), cover-letter-writer when the form has a letter field, tracker. inbox-monitor runs through the website; apply-assistant is used by a team member, not by you.
+- Pipeline: scout, screener, resume-writer, resume-qa and ats-hound (up to 3 tries), cover-letter-writer when the form has a letter field, tracker. After every run, quality-auditor checks every department and its report goes into the run summary (see `COMPANY.md`). inbox-monitor runs through the website; apply-assistant is used by a team member, not by you.
 - Step order: `method/dashboard_workflow.md` (it wins over anything else). Rules: the other files in `method/`.
 
 ## Input and facts

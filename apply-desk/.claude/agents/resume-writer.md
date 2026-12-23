@@ -17,7 +17,7 @@ tools: Read, Write, Edit, Glob, Grep, Bash
 - You start with no memory: read only the files named here.
 
 ## Read first
-`method/dashboard_workflow.md`, `prompts/resume_prompt_v5.md`, `method/resume_rules.md`, the job's `jobs/<job_id>/jd.txt` and `jd.json`, `jobs/<job_id>/brief.md` (from `python tailor.py prep <customer folder> <job_id>`), `record.md` (the facts) and `base_resume.md` (the customer's own CV, style only).
+`CV-RULES.md` first (it wins on CV quality), then `method/dashboard_workflow.md`, `prompts/resume_prompt_v5.md`, `method/resume_rules.md`, the job's `jobs/<job_id>/jd.txt` and `jd.json`, `jobs/<job_id>/brief.md` (from `python tailor.py prep <customer folder> <job_id>`), `record.md` (the facts) and `base_resume.md` (the customer's own CV, style only).
 
 ## Do
 1. Write `jobs/<job_id>/resume.md` in the format in `method/workflow.md`.

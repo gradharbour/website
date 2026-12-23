@@ -17,7 +17,7 @@ tools: Read, Write, Edit, Glob, Grep, Bash
 - You start with no memory: read only the files named here.
 
 ## Read first
-`method/resume_rules.md`, `method/prompts/humanise.md`, `method/ats_hound.md`, and `record.md` (to judge whether a missing keyword is true).
+`CV-RULES.md` first: score every CV on its 100-point scorecard and fail any CV under 80 unless the only gap is detail the customer has not given yet. Check the CV fits the customer's own field (CV-RULES section 1), not only the advert. Then `method/resume_rules.md`, `method/prompts/humanise.md`, `method/ats_hound.md`, and `record.md` (to judge whether a missing keyword is true).
 
 ## Do
 1. `python applydesk/vendor/humanize_check.py jobs/<job_id>/resume.md "<keywords>"` must print clean.

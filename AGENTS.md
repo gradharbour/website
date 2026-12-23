@@ -14,6 +14,10 @@ to apply for, how to fill forms truthfully, what to hand back to the customer, h
 to report. When a founder or Akash asks to change one of those rules, edit PLAYBOOK.md (branch and pull request as below)
 and add a line to its change log.
 
+CVs and cover letters follow [apply-desk/CV-RULES.md](apply-desk/CV-RULES.md). Who does what (job search, screening, CV
+writing, CV checking, applying, tracking, and the Quality department that checks everyone) is in
+[apply-desk/COMPANY.md](apply-desk/COMPANY.md). Change those files the same way when asked.
+
 ## Shared development handoff
 
 1. Read [project context](PROJECT_CONTEXT.md), [progress](PROGRESS.md), [roadmap](ROADMAP.md) and [local QA](QA_TEST_PLAN.md). For Apply Desk, also read issue #60 and the handoff in docs/superpowers. CLAUDE.md already imports this file.
