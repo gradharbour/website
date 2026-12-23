@@ -1,7 +1,8 @@
 // Operations > Tasks (docs/CRM.md), after Asana and Linear: projects with progress, and tasks on a board (drag a card
-// between To do, In progress, Waiting and Done) or in a list. Filters: assigned to, due (overdue, today, the next 7 days,
-// this month, no due date or custom dates), project and search, remembered on this device. The task sheet edits title, notes, project, assignee, due date,
-// priority, status, checklist and the person it is about, and holds the comments.
+// between To do, In progress, Waiting and Done), in a list, or in a calendar next to the calls, interviews and follow-ups. Filters:
+// assigned to, due (overdue, today, the next 7 days, this month, no due date or custom dates), project and search, remembered on this
+// device. The task sheet edits title, notes, project, assignee, due date, priority, status, checklist and the person it is about, and
+// holds the comments.
 // Owners and admins manage every task and project. Bookings teammates see and update their own tasks. Only an owner
 // deletes. The server checks all of this on every request.
 import { api, button, byId, link, refocus } from '/portal-shared.js';
@@ -618,7 +619,7 @@ function projectSheet(project) {
     loadTasks();
   });
   const body = [el('p', { class: 'crm-meta', text: project ? project.done + ' of ' + plural(project.total, 'task') + ' done' : 'Group related tasks and follow their progress.' })];
-  if (project?.description) body.push(el('p', { text: project.description }));
+  if (project?.description && !manage) body.push(el('p', { text: project.description }));
   if (project) body.push(el('div', { class: 'crm-about' }, el('div', { class: 'portal-actions' }, show)));
   if (manage) {
     const name = el('input', { name: 'name', type: 'text', maxlength: '80', required: true, value: project?.name || '' });
@@ -678,7 +679,7 @@ function projectSheet(project) {
     });
     body.push(form);
   }
-  openSheet({ kicker: project ? 'Project · ' + (PROJECT_LABEL[project.status] || project.status) : 'New project', title: project?.name || 'New project', body });
+  openSheet({ kicker: project ? 'Project · ' + (PROJECT_LABEL[project.status] || project.status) : 'New project', title: project?.name || 'New project', body: el('div', {}, ...body) });
 }
 
 // ---------- Start ----------

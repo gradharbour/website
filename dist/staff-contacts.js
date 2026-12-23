@@ -227,7 +227,6 @@ function pickRow(label, choices, onPick) {
   } };
 }
 
-
 // ---------- People ----------
 const people = longList(async (page) => {
   const query = new URLSearchParams({ page: String(page) });
@@ -822,9 +821,9 @@ async function fillCompany(content, id, message = '') {
     } }, companyGrid(f), el('div', { class: 'portal-actions is-wide' }, save), formNote);
     const outside = (text, url) => (url ? link(text, url, { external: true, buttonStyle: 'secondary' }) : null);
     const people = data.people.map((person) => miniRow(nameOf(person), [person.jobTitle, STAGE[person.stage]?.[0]].filter(Boolean).join(' · '), () => openPerson(person.id)));
-    const open = [outside('Website', company.website), outside('LinkedIn', company.linkedinUrl)].filter(Boolean);
+    const open = [outside(company.domain || 'Website', company.website), outside('LinkedIn', company.linkedinUrl)].filter(Boolean);
     drawSheet(content, [open.length ? el('div', { class: 'portal-actions crm-quick' }, open) : null, note,
-      facts([['Type', COMPANY_KINDS[company.kind]], ['Website', company.domain], ['Industry', company.industry], ['Size', COMPANY_SIZES[company.size]], ['City', company.city], ['Owner', ownerName(company.owner)]]),
+      facts([['Type', COMPANY_KINDS[company.kind]], ['Website', company.website ? null : company.domain], ['Industry', company.industry], ['Size', COMPANY_SIZES[company.size]], ['City', company.city], ['Owner', ownerName(company.owner)]]),
       fold('Edit details', form), logForm({ companyId: company.id }, refresh),
       part('People'), miniList(people, 'people:' + id) || el('p', { class: 'crm-meta', text: 'Nobody yet. Choose this company on a person to link them.' }),
       part('Deals', button('New deal', () => dealForm({ companyId: company.id, companyName: company.name, name: company.name + ' · ' }))), dealRows(data.deals, id),
@@ -887,7 +886,8 @@ async function moveDeal(id, stage) {
 }
 
 function showDeals() {
-  body.replaceChildren(board, el('p', { class: 'crm-meta', text: 'Drag a deal to another stage, or open it to change it. Won and lost deals stay here for 180 days.' }));
+  body.replaceChildren(board, el('p', { class: 'crm-meta' }, 'Open a deal to change it', el('span', { class: 'crm-drag', text: ', or drag it to another stage' }),
+    '. Won and lost deals stay here for 180 days.'));
   return loadDeals();
 }
 

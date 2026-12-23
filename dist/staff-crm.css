@@ -70,7 +70,7 @@ body.staff-page .crm-msg .portal-actions > [hidden] { display: none; }
 body.staff-page .crm-more[aria-expanded="true"] { background: var(--hover-surface); }
 body.staff-page .crm-msg.is-spam .crm-why { background: var(--d-bad-soft); }
 body.staff-page .crm-msg .portal-actions { margin-top: 6px; }
-/* Folded messages: the title is the button that opens the answers and actions; a new message has a teal edge. */
+/* Folded messages: the title is the button that opens the answers and actions; a new message has a blue edge. */
 body.staff-page .crm-msg-head > h3 { flex: 1 1 260px; font-size: 15px; }
 body.staff-page .crm-msg-toggle {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 2px 0; border: 0; background: none;
@@ -260,8 +260,8 @@ body.staff-page .crm-timeline p { margin: 2px 0; }
 body.staff-page .crm-timeline .portal-actions { margin-top: 6px; }
 
 /* ---------- Tasks ---------- */
-/* A finger moves the page and not a card, so that way to change a task is named only where it works. */
-@media (pointer: coarse) { body.staff-page #task-drag { display: none; } }
+/* A finger moves the page and not a card, so that way to change a task or a deal is named only where it works. */
+@media (pointer: coarse) { body.staff-page .crm-drag { display: none; } }
 body.staff-page .crm-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
 body.staff-page .crm-seg { display: inline-flex; gap: 2px; margin: 0; padding: 3px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-bg); }
 body.staff-page .crm-seg button {
@@ -328,6 +328,8 @@ body.staff-page .crm-cal-open {
   text-align: start; text-decoration: none; overflow-wrap: anywhere; cursor: pointer;
 }
 body.staff-page .crm-cal-open::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+/* So the box is what is 44px high on a phone, not the line with the name in it (dash.css). */
+body.staff-page.dash #task-calendar .crm-cal-entry > .crm-cal-open { min-height: 0; }
 body.staff-page .crm-cal-entry:hover > .crm-cal-open { color: var(--g-accent-text); }
 body.staff-page .crm-cal-open:focus-visible { outline: none; }
 body.staff-page .crm-cal-open:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -807,6 +809,7 @@ body.staff-page .ct-feed > .crm-meta { margin: 0; overflow-wrap: anywhere; }
   body.staff-page .ct-table tbody td.crm-none { grid-column: 1 / -1; padding: 20px 0; }
   body.staff-page .ct-table tbody .ct-name { grid-row: 1 / span 2; width: auto; }
   body.staff-page .ct-open::after { content: ""; position: absolute; inset: 0; }
+  body.staff-page.dash #contacts .ct-table .ct-open { min-height: 0; }
   body.staff-page .ct-people tbody tr { grid-template-columns: 44px minmax(0, 1fr) auto; column-gap: 6px; }
   body.staff-page .ct-people .ct-open::after { left: 44px; }
   body.staff-page .ct-people tbody .ct-check { grid-row: 1 / span 2; width: 44px; }

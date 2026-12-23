@@ -164,7 +164,7 @@ export function messageRow(entry, { place = ownList, kit = messages.kit } = {}) 
   const path = '/api/staff/contact/' + encodeURIComponent(entry.id);
   const setStatus = (text, status) => messageAction(actions, place, text, () => api(path, { method: 'PATCH', data: { status, previousStatus: entry.status } }));
   if (entry.status === 'new') add(setStatus('Mark replied', 'replied'));
-  add(entry.status === 'closed' ? setStatus('Reopen', 'new') : setStatus('Close', 'closed'));
+  add(entry.status === 'closed' ? setStatus('Reopen', 'new') : setStatus('Mark closed', 'closed'));
   const markSpam = (value) => messageAction(actions, place, value ? 'Mark spam' : 'Not spam',
     () => api(path + '/spam', { method: 'PATCH', data: { spam: value } }), { done: value ? 'Moved to the Spam view.' : 'Marked not spam.' });
   if (entry.spamStatus !== 'clean') add(markSpam(false));
@@ -476,14 +476,16 @@ function leadSheet(lead) {
     button('Person and history', () => openPerson(lead.email)),
     button(lead.nextTask ? 'Add another step' : 'Add the next step', () => { closeSheet(); newTask({ title: 'Next step with ' + lead.name, contactEmail: lead.email }); }, !lead.nextTask));
   if (!lead.quoteSentAt) {
-    actions.append(button('Mark quote sent', async () => {
+    const quote = button('Mark quote sent', async () => {
+      pause(quote); // the sheet closes when it is done
       try {
         await api('/api/staff/leads/' + encodeURIComponent(lead.id) + '/quote', { method: 'POST', data: {} });
         closeSheet();
         await loadLeads();
         say(leads.feedback, 'Quote recorded for ' + lead.name + '. They appear in follow-ups after 3 days.');
       } catch (error) { say(leads.feedback, error.message, true); closeSheet(); }
-    }));
+    });
+    actions.append(quote);
   }
   openSheet({ kicker: leadCheck(lead), title: lead.name,
     // Someone who bought, or who made an account, is one press from their window and their dashboard.

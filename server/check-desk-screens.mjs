@@ -371,7 +371,7 @@ await section('An action in "All in one" says there what it did; the number in t
   await page.until(() => !/Needs a reply/.test(chat('Can I book a session').textContent), 'the row in the list');
   assert.equal(one("SELECT workflow_status AS state FROM public_enquiries WHERE message LIKE 'Can I book%'").state, 'replied');
   await page.until(() => page.choices().includes('Website 1'), 'the number on the switch');
-  assert.ok(page.button('Close', pane), 'the message stays open, with what can be done next');
+  assert.ok(page.button('Mark closed', pane), 'the message stays open, with what can be done next');
   run("UPDATE public_enquiries SET workflow_status = 'new', replied_by = NULL, replied_at = NULL WHERE message LIKE 'Can I book%'");
 });
 
@@ -385,7 +385,7 @@ await section('A change in "All in one" is said there, also while the Website li
   const chat = () => page.document.querySelectorAll('#unified-inbox [data-conversation]').find((item) => item.textContent.includes('cover letters'));
   (await page.until(chat, 'the message')).click();
   const pane = page.document.querySelector('#unified-inbox .harbour-inbox-thread');
-  (await page.until(() => page.button('Close', pane), 'the open message')).click();
+  (await page.until(() => page.button('Mark closed', pane), 'the open message')).click();
   await page.until(() => /Message updated\./.test(page.document.getElementById('unified-feedback').textContent), 'the confirmation');
   await page.until(() => page.button('Reopen', pane), 'what can be done next');
   assert.equal(page.document.getElementById('enquiry-form').value, 'fit-check', 'the filter of the other list stays');
@@ -464,9 +464,9 @@ await section('A reply that is being typed on WhatsApp stays when the chat is ta
   page.pane.querySelector('form').submit();
   await page.until(() => /The reply is kept here but was not sent\. WhatsApp is not connected yet\./.test(page.pane.textContent), 'what happened to the reply');
   assert.equal(one("SELECT COUNT(*) AS n FROM wa_messages WHERE direction = 'out'").n, 1);
-  // Who wrote it and when: a message of today needs the time only, an older one its day too.
+  // Who wrote it and when: a message of today needs the time only, an older one its day too. Whoever writes is not always a customer.
   const lines = page.pane.querySelectorAll('.wa-msg-who').map((item) => item.textContent);
-  assert.match(lines[0], /^Customer · 8 Dec, \d\d:\d\d$/);
+  assert.match(lines[0], /^Grace Test · 8 Dec, \d\d:\d\d$/);
   assert.match(lines.at(-1), /^You · \d\d:\d\d$/);
   assert.equal(page.pane.querySelector('textarea').value, '');
   run("UPDATE wa_chats SET state = 'waiting', assigned_to = NULL WHERE name = 'Grace Test'");
@@ -680,12 +680,15 @@ await section('A company is added once per press, and is removed only after a se
   page.button('Add company', page.box).click();
   await page.until(() => page.document.getElementById('d-sheet-title')?.textContent === 'Add a company', 'the form');
   page.field('Name', page.sheet()).value = 'Once Limited';
+  page.field('Website', page.sheet()).value = 'once.example';
   const form = page.button('Add company', page.sheet()).closest('form');
   form.submit();
   form.submit();
   await page.until(() => page.document.getElementById('d-sheet-title').textContent === 'Once Limited', 'the company');
   await page.settle();
   assert.equal(one("SELECT COUNT(*) AS total FROM crm_companies WHERE name = 'Once Limited'").total, 1);
+  assert.equal(page.link('once.example', page.sheet()).getAttribute('href'), 'https://once.example/');
+  assert.equal(page.sheet().textContent.split(/website|once\.example/i).length - 1, 2, 'the website is on its button and in the form, not a third time');
   const remove = page.button('Remove company', page.sheet());
   remove.click();
   remove.dispatchEvent(Object.assign(new Event('click', { cancelable: true }), { detail: 2 }));
@@ -752,6 +755,11 @@ await section('On the deals board a day that has passed is a red chip; any other
   assert.match(card('deal-soon').querySelector('.crm-meta').textContent, /^€450\.00 · Person 05 · closes \w+, \d/);
   assert.match(card('deal-won').querySelector('.crm-meta').textContent, / · closed \w+, \d/);
   assert.equal(card('deal-soon').querySelector('.d-chip') || card('deal-won').querySelector('.d-chip'), null);
+  // Dragging works with a mouse only: those words have a class of their own, which staff-crm.css hides on a touch screen. The same in Tasks.
+  const hint = page.box.querySelectorAll('.crm-meta').find((item) => /180 days/.test(item.textContent));
+  assert.equal(hint.textContent, 'Open a deal to change it, or drag it to another stage. Won and lost deals stay here for 180 days.');
+  assert.equal(hint.querySelector('.crm-drag').textContent, ', or drag it to another stage');
+  assert.equal(page.document.getElementById('task-drag').classList.contains('crm-drag'), true);
 });
 
 // ---------- Tasks ----------
@@ -939,6 +947,23 @@ await section('"Show its tasks" shows all tasks of the project, whatever the fil
   assert.equal(page.document.getElementById('task-board').hidden, false, 'a task without a date is in no calendar');
   assert.equal(page.document.getElementById('task-filters').querySelector('.crm-filters').textContent, 'Filters1');
   assert.equal(page.document.querySelector('.d-sheet').hidden, true);
+});
+
+await section('The description of a project stands once: in its box for who may change it, as text for the others.', async () => {
+  run("UPDATE staff_projects SET description = 'Graduates starting in January.' WHERE id = 'intake'");
+  const words = async (canManage) => {
+    const page = await openTasks();
+    const project = () => page.document.querySelector('#task-projects .crm-project');
+    const before = project();
+    page.plus = ['/api/staff/tasks', { canManage }];
+    page.document.getElementById('refresh-tasks').click();
+    await page.until(() => project() !== before, 'the fresh project');
+    project().click();
+    const sheet = page.document.querySelector('.d-sheet-body');
+    return [sheet.querySelectorAll('p').filter((item) => item.textContent === 'Graduates starting in January.').length, page.field('Description', sheet)?.value];
+  };
+  assert.deepEqual(await words(true), [0, 'Graduates starting in January.']);
+  assert.deepEqual(await words(false), [1, undefined]);
 });
 
 await section('When the sheet of a task closes, the focus is on its card, also when the board was drawn again meanwhile.', async () => {
@@ -1184,6 +1209,19 @@ await section('A lead who asked for no contact says so first, where people read 
   await page.settle();
   assert.equal(other.querySelector('.is-stop'), null);
   assert.match(other.textContent, /^Email/);
+});
+
+await section('"Mark quote sent" is one request for each press, also for two quick ones.', async () => {
+  const page = await deskPage();
+  page.show('growth');
+  await page.until(() => page.document.querySelectorAll('#lead-board .crm-card').length, 'the board');
+  page.document.querySelectorAll('#lead-board .crm-card').find((item) => item.textContent.includes('Lena Test')).click();
+  const quote = page.button('Mark quote sent');
+  quote.click();
+  quote.click();
+  await page.until(() => /Quote recorded for Lena Test\./.test(page.document.getElementById('lead-feedback').textContent), 'the confirmation');
+  assert.equal(page.requests.filter((line) => /^POST .*\/quote/.test(line)).length, 1);
+  assert.ok(one("SELECT quote_sent_at AS at FROM funnel_leads WHERE id = 'lead-lena'").at);
 });
 
 // ---------- The keyboard in a list that is read again ----------

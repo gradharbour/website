@@ -14,7 +14,8 @@ const SENT = { 'not-sent': ['Not sent', 'warn'], failed: ['Failed', 'bad'], sent
 const wa = { data: null, filter: 'open', askedAt: 0, open: null, request: 0 };
 
 const stateChip = (state) => chip(...(STATES[state] || [state, 'muted']));
-const who = (author, me) => ({ customer: 'Customer', bot: 'Assistant', system: 'Automatic', [me]: 'You' })[author] || author;
+// Who wrote a line. Whoever writes to us is not always a customer, so it is their name.
+const who = (author, me, name) => ({ customer: name || 'Them', bot: 'Assistant', system: 'Automatic', [me]: 'You' })[author] || author;
 // When a message was written: the time is enough for today. The whole date is its title.
 const written = (value) => el('time', { datetime: value, title: when(value), text: dublinDay(new Date(value)) === dublinDay() ? timeOf(value) : dayAndTime(value) });
 // Who has the chat, or why it waits, or else its number: one short text for a row in a list.
@@ -144,7 +145,7 @@ export function whatsappConversation(pane, id, conversation, settings, reload) {
   const thread = el('ol', { class: 'wa-thread', 'aria-label': 'Messages' }, ...messages.map((message) => {
     const status = SENT[message.status];
     return el('li', { class: 'wa-msg', 'data-dir': message.direction },
-      el('span', { class: 'wa-msg-who' }, who(message.author, settings.me) + ' · ', written(message.at)),
+      el('span', { class: 'wa-msg-who' }, who(message.author, settings.me, chat.name) + ' · ', written(message.at)),
       el('span', { class: 'wa-msg-text', text: message.body }),
       status ? el('span', { class: 'wa-msg-status' }, chip(status[0], status[1], message.error || ''), message.error ? el('span', { text: ' ' + message.error }) : null) : null);
   }));
