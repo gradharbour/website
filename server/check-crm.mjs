@@ -74,6 +74,10 @@ async function call(path, options = {}, status = 200) {
     body = { text };
   }
   assert.equal(response.status, status, (options.method || 'GET') + ' ' + path + ' ' + text);
+  // The next request comes in a later millisecond. The lists below go by time, and rows of one millisecond by their random ids,
+  // so two quick requests now and then came out the other way round (QA 23 Dec 2026).
+  const answered = Date.now();
+  while (Date.now() === answered) { /* the clock moves on */ }
   return body;
 }
 async function refusedWith(path, options, status, pattern) {

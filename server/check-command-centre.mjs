@@ -51,8 +51,11 @@ async function call(path, options = {}, status = 200) {
   return body;
 }
 
-// The day and the first moment of a day in Ireland, as the console counts them.
+// The day and the first moment of a day in Ireland, as the console counts them. A UTC day is still the day before in the first
+// hour of every summer night, and this check failed then (QA 23 Dec 2026).
+const dayMs = 86400000;
 const irishDay = (value) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date(value));
+const irishDayAfter = (days) => new Date(Date.parse(irishDay(Date.now()) + 'T00:00:00Z') + days * dayMs).toISOString().slice(0, 10);
 const irishMidnight = (day) => [0, 1].map((hours) => Date.parse(day + 'T00:00:00Z') - hours * 3600000)
   .find((time) => irishDay(time) === day && irishDay(time - 1) !== day);
 
@@ -65,7 +68,7 @@ const insert = (query, ...args) => sql.prepare(query).run(...args);
 const match = (id, candidate, role) => insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
   VALUES (?, ?, 'Synthetic Co', ?, 'Dublin', 'https://example.com/job', '', 'approved', ?, ?)`, id, candidate, role, at, at);
 match('m-a', 'alice', 'Data Analyst'); match('m-b', 'bob', 'Bob Role');
-insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on) VALUES ('a-a', 'm-a', 'submitted', '', '', ?, ?, ?), ('a-b', 'm-b', 'submitted', '', '', ?, ?, ?)`, at, at, at.slice(0, 10), at, at, at.slice(0, 10));
+insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on) VALUES ('a-a', 'm-a', 'submitted', '', '', ?, ?, ?), ('a-b', 'm-b', 'submitted', '', '', ?, ?, ?)`, at, at, irishDay(at), at, at, irishDay(at));
 sql.prepare("UPDATE applications SET status = 'interview', first_interview_at = ? WHERE id = 'a-a'").run(at);
 insert(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, cv_id, delivery_day)
   VALUES ('m-a', 'alice', 'm-a', '{}', 'tailored', '', 1, ?, null, null)`, at);
@@ -96,7 +99,7 @@ const lead = (id, created, enquiry = null) => insert(`INSERT INTO funnel_leads (
 insert("INSERT INTO public_enquiries (id, reply_email, message, created_at, spam_status) VALUES ('spam-enquiry', 'lead@example.com', 'Buy now', ?, 'spam')", at);
 lead('lead-new', at);
 lead('lead-spam', at, 'spam-enquiry');
-lead('lead-old', new Date(Date.now() - 8 * 86400000).toISOString());
+lead('lead-old', new Date(Date.now() - 8 * dayMs).toISOString());
 assert.equal((await call('/api/staff/overview', { headers: owner })).totals.newLeads, 1);
 
 // QA 17 Dec H15: Today and Customers count "this week" over one window, from Monday 00:00 Irish time (customerWeek).
@@ -123,9 +126,8 @@ assert.equal((await call('/api/staff/overview', { headers: owner })).totals.newL
 // QA 17 Dec H15: "Behind plan N of M" counts paying customers only. Alice pays; Bob has an account and no service. Both
 // have a role waiting, but only Alice is behind plan, out of one paying customer.
 {
-  const day = new Date().toISOString().slice(0, 10);
   insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
-    VALUES ('svc-alice', 'alice', 'applications', ?, '2099-12-31', 'owner@example.com', ?, 'owner@example.com', ?)`, day, at, at);
+    VALUES ('svc-alice', 'alice', 'applications', ?, '2099-12-31', 'owner@example.com', ?, 'owner@example.com', ?)`, irishDay(at), at, at);
   for (const who of ['alice', 'bob']) insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at)
     VALUES (?, ?, 'Synthetic Co', 'Waiting Role', 'Dublin', 'https://example.com/job', '', 'pending', ?)`, 'm-wait-' + who, who, at);
   const progress = await call('/api/staff/progress', { headers: owner });
@@ -141,7 +143,7 @@ assert.equal((await call('/api/staff/overview', { headers: owner })).totals.newL
 assert.deepEqual((await call('/api/progress', { headers: bob })).applications.map((item) => item.id), ['m-b']);
 
 // Command centre actions reuse existing guarded write routes: inline notes, snooze and status changes.
-const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+const tomorrow = irishDayAfter(1);
 const row = overview.pipeline.find((item) => item.id === 'a-b');
 const edit = { status: 'submitted', notes: 'Chased by phone', followUpOn: tomorrow, previousUpdatedAt: row.updatedAt };
 await call('/api/staff/applications/a-b', { method: 'PATCH', data: edit, headers: bob }, 403);
@@ -242,8 +244,7 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
 
 // QA 23 Dec 2026 (A3, A4, A5, A6, A7, A9, A14, B6, B7, B12, F3, H4, H7, H13): the numbers and lists of Today and Customers.
 {
-  const dayMs = 86400000;
-  const [ago, day] = [(days) => new Date(Date.now() - days * dayMs).toISOString(), (days) => new Date(Date.now() - days * dayMs).toISOString().slice(0, 10)];
+  const [ago, day] = [(days) => new Date(Date.now() - days * dayMs).toISOString(), (days) => irishDayAfter(-days)];
   const account = (id, created, name = null) => {
     insert('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)', id, id + '@example.com', created);
     if (name) insert(`INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES (?, '', ?, ?)`, id, JSON.stringify({ name }), created);
@@ -271,7 +272,6 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   assert.equal(await danWeek(), 1);
 
   // "Bookings, next 7 days" is today and the six Irish days after it. A call on the eighth day was counted and never drawn (A13).
-  const irishDayAfter = (days) => new Date(Date.parse(irishDay(Date.now()) + 'T00:00:00Z') + days * dayMs).toISOString().slice(0, 10);
   const booking = (id, time) => {
     insert("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES (?, 'guest@example.com', 'Booked', ?)", 'enquiry-' + id, at);
     insert("INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind) VALUES (?, ?, 'Fictional Guest', 'guest@example.com', ?, 30, ?, 'intro')",
@@ -311,7 +311,8 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
 
   // Over 200 applications: work that is due, interviews and offers stay on the page, and the page can say how many there are (A3, B7, H7).
   account('cian', ago(80), 'Cian Synthetic');
-  application('cian-due', 'cian', { created: ago(60), submittedOn: day(60), followUpOn: day(1) });
+  const cianLast = ago(60);
+  application('cian-due', 'cian', { created: cianLast, submittedOn: day(60), followUpOn: day(1) });
   application('cian-interview', 'cian', { created: ago(61), submittedOn: day(61), status: 'interview' });
   application('cian-offer', 'cian', { created: ago(62), submittedOn: day(62), status: 'offer' });
   application('cian-quiet', 'cian', { created: ago(63), submittedOn: day(63) });
@@ -385,7 +386,7 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   asked.length = 0;
   const card = row('cian', await get('/api/staff/progress'));
   assert.deepEqual([card.appliedTotal, card.interviews, card.offers, card.lastUpdate, card.pendingReview, card.appliedThisWeek, card.atsAverage, card.matchAverage, card.deliverablesOpen, card.nextSession],
-    [4, 1, 1, ago(60).slice(0, 10) + card.lastUpdate.slice(10), 0, 0, 86, 60, 1, null]);
+    [4, 1, 1, cianLast, 0, 0, 86, 60, 1, null]);
   const dan = row('dan', await get('/api/staff/progress'));
   assert.deepEqual([dan.appliedTotal, dan.interviews, dan.offers, dan.lastUpdate], [2, 0, 0, at]);
   assert.ok(asked.some((statement) => /FROM candidates c/.test(statement.query)));
