@@ -265,6 +265,16 @@ const hold = (page, words) => {
   page.held = { words, answered: new Promise((resolve) => { answer = resolve; }) };
   return () => answer();
 };
+// Starts something whose request waits, goes on to another place on the page, and lets the answer come: the keyboard is still there after it.
+const meanwhile = async (page, words, start, place, done) => {
+  const answer = hold(page, words);
+  start();
+  place.focus();
+  answer();
+  await page.until(done, words);
+  await page.settle();
+  assert.ok(place.isConnected && page.document.activeElement === place, words + ': the keyboard is where the person went');
+};
 
 await section('At the start only the two menu numbers are read; a tab asks when it is opened, each address once.', async () => {
   const page = await deskPage();
@@ -627,6 +637,38 @@ await section('Whoever goes on typing after "Take this chat" stays in the box, o
   page.document.querySelector('#unified-inbox textarea').write('Hi Grace, yes');
   page.go('#whatsapp');
   assert.equal(page.pane.querySelector('textarea').value, 'Hi Grace, yes');
+});
+
+await section('Whoever goes to the search box while a chat is opened or taken stays in it.', async () => {
+  const page = await openWhatsApp('Grace');
+  const search = page.document.getElementById('wa-search');
+  await meanwhile(page, 'POST /api/staff/whatsapp/chats/', () => page.button('Take this chat', page.pane).click(), search, () => /This chat is with you now\./.test(page.pane.textContent));
+  await meanwhile(page, 'GET /api/staff/whatsapp/chats/', () => page.chat('Riya').click(), search, () => page.pane.querySelector('h3')?.textContent === 'Riya Test');
+  run("UPDATE wa_chats SET state = 'waiting', assigned_to = NULL, version = version + 1 WHERE name = 'Grace Test'");
+  page.go('#unified-inbox');
+  const box = page.document.getElementById('unified-search');
+  const pane = await openInAll(page, 'Do you help with CVs?');
+  await meanwhile(page, 'POST /api/staff/whatsapp/chats/', () => page.button('Take this chat', pane).click(), box, () => /This chat is with you now\./.test(pane.textContent));
+  // Without a detour the chat has the keyboard, so a screen reader starts at its name.
+  page.document.querySelectorAll('#unified-inbox .wa-chat').find((item) => item.textContent.includes('Riya Test')).focus();
+  await openInAll(page, 'Riya Test');
+  assert.equal(page.document.activeElement.textContent, 'Riya Test');
+  run("UPDATE wa_chats SET state = 'waiting', assigned_to = NULL, version = version + 1 WHERE name = 'Grace Test'");
+});
+
+await section('A double click on "Take this chat" leaves the keyboard on what it says, not on the page.', async () => {
+  const page = await openWhatsApp('Grace');
+  const answer = hold(page, 'POST /api/staff/whatsapp/chats/');
+  const take = page.button('Take this chat', page.pane);
+  take.focus();
+  take.click();
+  // The second half lands on a button that is switched off by then, so a browser gives the focus to the part of the page around it.
+  page.document.getElementById('whatsapp').focus();
+  answer();
+  await page.until(() => /This chat is with you now\./.test(page.pane.textContent), 'the confirmation');
+  await page.settle();
+  assert.ok(page.document.activeElement.classList.contains('portal-feedback'), 'the confirmation has the focus');
+  run("UPDATE wa_chats SET state = 'waiting', assigned_to = NULL, version = version + 1 WHERE name = 'Grace Test'");
 });
 
 await section('Refresh on WhatsApp asks once for each press, and leaves the number that an owner is typing alone.', async () => {
@@ -1093,6 +1135,27 @@ await section('An answer that comes late leaves a sheet that was opened meanwhil
   page.close();
   await page.until(() => !page.names().includes('late@example.com'), 'the list to follow');
   run("DELETE FROM crm_deals WHERE name = 'Late deal'");
+});
+
+await section('Whoever goes on with something else while Contacts works keeps the keyboard there.', async () => {
+  const page = await openContacts();
+  const search = page.field('Search', page.box);
+  const more = page.button('Show more', page.box);
+  for (const shown of [30, 45]) { more.click(); await page.until(() => page.names().length === shown, shown + ' people'); }
+  await meanwhile(page, 'GET /api/staff/crm/people?', () => more.click(), search, () => page.names().length === 60);
+  const first = page.box.querySelector('.ct-people tbody input');
+  first.checked = true;
+  first.dispatchEvent(new Event('change'));
+  const bar = page.box.querySelector('.ct-bulk');
+  page.field('Change', bar).choose('tag');
+  page.field('Tag', bar).value = 'keyboard';
+  await meanwhile(page, 'POST /api/staff/crm/people/bulk', () => page.button('Apply', bar).closest('form').submit(), search, () => /Changed 1 of 1 person\./.test(page.box.textContent));
+  await call('/api/staff/crm/imports', { method: 'POST', data: { fileName: 'late.csv', sourceDetail: 'Fair', kind: 'graduate', stage: 'prospect', rows: [{ email: 'late.import@example.com' }] } });
+  page.button('Imports', page.box).click();
+  const undo = await page.until(() => page.button('Undo', page.box), 'the import');
+  undo.focus();
+  undo.click();
+  await meanwhile(page, 'POST /api/staff/crm/imports/', () => page.button('Undo this import?', page.box).click(), page.button('People', page.box), () => /Undone: 1 person/.test(page.box.textContent));
 });
 
 // ---------- Tasks ----------

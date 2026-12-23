@@ -6,7 +6,7 @@
 import { api, byId, dateLabel, link, button, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
 import { el, chip, say, answerList, when, dayLabel, dublinDay, whenStaffReady, templates, gmailCompose, linkedinSearch, copy, draggable, dropTarget } from '/staff-crm-kit.js';
-import { customerLine, foldFilters, forget, inSight, isOld, longText, noContact, oneLine, onTabOpen, redraw, sayWhy, shortList, shortWhen, time } from '/staff-desk.js';
+import { customerLine, foldFilters, forget, goOn, inSight, isOld, longText, noContact, oneLine, onTabOpen, redraw, sayWhy, shortList, shortWhen, time } from '/staff-desk.js';
 
 const SEGMENTS = [['', 'Everyone'], ['customers', 'Customers'], ['past', 'Past customers'], ['leads', 'Leads'], ['prospects', 'Prospects'],
   ['employers', 'Employers and partners'], ['other', 'Other']];
@@ -191,11 +191,13 @@ function longList(ask, paint) {
   let pages = 0;
   const more = button('Show more', async () => {
     const from = list.limit;
+    const at = document.activeElement;
+    const here = at.closest('tbody') || at; // the rows are drawn anew
     if (list.left && list.rows.length < from + STEP && !await read([pages], true)) return;
     list.limit += STEP;
     draw();
     // On to the first row that is new. The button may be gone.
-    body.querySelectorAll('.ct-open')[from]?.focus({ preventScroll: true });
+    goOn(body.querySelectorAll('.ct-open')[from], here);
   });
   more.hidden = true; // until there is something to show more of
   function draw() {
@@ -487,7 +489,7 @@ function bulkForm() {
       state.chosen.clear();
       paintRows();
       say(feedback, !changed ? 'Nobody changed: it was so already.' : 'Changed ' + changed + ' of ' + many(ids.length, 'person', 'people') + '.' + (changed < ids.length ? ' The rest had it already.' : ''));
-      feedback.focus();
+      goOn(feedback);
       await people.again();
     });
   } }, el('strong', { class: 'ct-bulk-count' }), el('button', { type: 'button', class: 'crm-link ct-all', onclick: () => chooseShown(true) }), labelled('Change', action), slot,
@@ -1199,7 +1201,7 @@ function importRow(item) {
     await loadImports();
     say(feedback, `Undone: ${many(done.removed, 'person', 'people')} and ${many(done.companies, 'company', 'companies')} removed.`
       + (done.kept ? ` ${done.kept} stayed because the team worked on them or they came back through the website.` : ''));
-    feedback.focus();
+    goOn(feedback);
   });
   return el('tr', {}, el('td', { class: 'ct-name' }, el('strong', { text: item.fileName || item.sourceDetail || (item.source === 'scraper' ? 'Scraper feed' : 'Import') }),
     item.fileName && item.sourceDetail ? el('span', { class: 'ct-email', text: item.sourceDetail }) : null),

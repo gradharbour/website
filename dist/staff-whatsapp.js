@@ -7,7 +7,7 @@
 // Built with DOM calls only (no HTML strings), so message text always shows as text. The server checks every request.
 import { api, byId, refocus } from '/portal-shared.js';
 import { whenStaffReady, el, chip, dublinDay, fill, say, when } from '/staff-crm-kit.js';
-import { chatRow, customerLine, dayAndTime, forget, isOld, keepFocus, keepTyped, longText, onScreen, onTabOpen, pause, redraw, shared, timeOf } from '/staff-desk.js';
+import { chatRow, customerLine, dayAndTime, forget, goOn, isOld, keepFocus, keepTyped, longText, onScreen, onTabOpen, pause, redraw, shared, timeOf } from '/staff-desk.js';
 
 const STATES = { waiting: ['Needs a person', 'warn'], human: ['With the team', 'info'], bot: ['Assistant', 'good'], closed: ['Closed', 'muted'] };
 const SENT = { 'not-sent': ['Not sent', 'warn'], failed: ['Failed', 'bad'], sent: ['Sent', 'muted'], delivered: ['Delivered', 'muted'], read: ['Read', 'good'], received: null };
@@ -209,8 +209,8 @@ export function whatsappConversation(pane, id, conversation, settings, reload, n
   if (said?.id === id) {
     say(feedback, said.text, said.error);
     said = null;
-    feedback.focus({ preventScroll: true });
-  } else title.focus({ preventScroll: true });
+    goOn(feedback);
+  } else goOn(title, document.activeElement.closest('.wa-chats'));
   thread.scrollTop = thread.scrollHeight;
 }
 

@@ -5,7 +5,7 @@
 import { api, byId } from '/portal-shared.js';
 import { chip, el, say, templates, when, whenStaffReady } from '/staff-crm-kit.js';
 import { messageRow, previewOf, showWaiting } from '/staff-crm.js';
-import { chatRow, customerButtons, foldFilters, isOld, keepFocus, onScreen, onTabOpen, pause, shared } from '/staff-desk.js';
+import { chatRow, customerButtons, foldFilters, goOn, isOld, keepFocus, onScreen, onTabOpen, pause, shared } from '/staff-desk.js';
 import { supportMessages, supportRow } from '/staff-support.js';
 import { aboutChat, whatsappChats, whatsappConversation } from '/staff-whatsapp.js';
 
@@ -207,7 +207,7 @@ function startAllInOne(session) {
       const title = pane.querySelector('h3');
       if (!title) return;
       title.tabIndex = -1;
-      title.focus({ preventScroll: true });
+      goOn(title, list);
     };
     if (!again) show(el('p', { class: 'crm-counts', text: 'Loading…' }));
     pane.setAttribute('aria-busy', 'true');

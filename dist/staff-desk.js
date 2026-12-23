@@ -75,6 +75,13 @@ export function pause(...buttons) {
     if (held && (!at || at === document.body || at.contains(held))) (next || held).focus({ preventScroll: !next });
   };
 }
+// What was opened, or came in, has the focus next: when nobody went on with something else while it was on the way. Then the focus is on
+// what is around it (the page, or its main part after a double click on a button that is switched off by the second half). from: what had
+// the focus when it was asked for, or the list around it.
+export function goOn(next, from = null) {
+  const at = document.activeElement;
+  if (at?.contains(next) || (from !== document.body && from?.contains(at))) next?.focus({ preventScroll: true });
+}
 // Escape closes a sheet also when the focus fell out of it, because what had it was drawn anew or is gone (dash-detail.js listens inside
 // the sheet only).
 document.addEventListener('keydown', (event) => {
