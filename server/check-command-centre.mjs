@@ -531,6 +531,8 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   quoted('quote-won', 'Tom Synthetic', 'converted');
   insert("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES ('enquiry-late', 'liam@example.com', 'Booked', ?)", at);
   insert(`INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind) VALUES ('call-late', 'enquiry-late', 'Liam Synthetic', 'liam@example.com', ?, 30, ?, 'intro')`, ago(1), ago(2));
+  insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+    VALUES ('svc-cian', 'cian', 'linkedin', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)`, inDays(-28), inDays(2), at, at);
   const today = await command('today');
   const lines = () => today.all('#cc-actions li');
   await today.until(() => lines().length, 'what to do first');
@@ -542,6 +544,8 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   assert.equal(kind(waits), 'Approval');
   assert.deepEqual(follow(waits), [['gh:apply-queue', { state: 'ready-to-decide' }]]);
   assert.equal(today.address.hash, '#apply-queue');
+  assert.equal(kind(lines()[0]), 'Engine', 'a fault in the engine stands on top, not behind "Show all"');
+  assert.deepEqual(lines().filter((item) => kind(item) === 'Renewal').map((item) => item.textContent.match(/ends in \d days/)?.[0]), ['ends in 2 days', 'ends in 6 days'], 'the service that ends first stands first');
   const [renewal] = action(/Application Support for Nuala Synthetic ends in 6 days/);
   assert.equal(kind(renewal), 'Renewal');
   assert.deepEqual(follow(renewal), [['gh:open-customer', { id: 'nuala', email: 'nuala@example.com', tab: 'services' }]]);

@@ -552,6 +552,7 @@ function toDo() {
     const minutes = Math.round((Date.parse(item.startsAt) - Date.now()) / MINUTE);
     if (minutes <= 60) add('Call', 'warn', callName(item) + ' with ' + nameOf(item) + ' at ' + clock(item.startsAt), () => bookingSheet(item), { sub: minutes > 0 ? 'Starts in ' + plural(minutes, 'minute') : 'On now', tip: 'Opens the booking: their phone number and their note' });
   }
+  if (engine?.health.issues.length) add('Engine', 'bad', 'The engine needs attention', () => goTo('engine'), { sub: engine.health.issues.join(' '), tip: 'Opens the Engine tab' });
 
   const waits = (progress?.customers || []).filter((row) => row.pendingReview).sort((a, b) => b.pendingReview - a.pendingReview);
   const roles = waits.reduce((sum, row) => sum + row.pendingReview, 0);
@@ -590,15 +591,17 @@ function toDo() {
   }
 
   const work = new Map(); // email: the services in progress
-  const rest = [];
+  const [ending, rest] = [[], []];
   for (const text of progress?.actions || []) {
     const [, service, email] = text.match(/^Finish (.+) for (\S+@\S+)$/) || [];
     const [, plan, owner, end] = text.match(/^(.+) for (\S+@\S+) ends (today|in \d+ days?)$/) || [];
     if (service) work.set(email, [...(work.get(email) || []), service]);
-    else if (plan) {
-      const [name, run, more] = forCustomer(owner, 'services');
-      add('Renewal', /^(today|in [12] )/.test(end) ? 'warn' : 'info', plan + ' for ' + name + ' ends ' + end, run, { ...more, tip: 'Opens the customer at Services, where it is renewed' });
-    } else if (!/^(Follow up |Contact \d|Session with|Intro call with)/.test(text)) rest.push(text);
+    else if (plan) ending.push({ days: Number(end.match(/\d+/)?.[0] || 0), plan, owner, end });
+    else if (!/^(Follow up |Contact \d|Session with|Intro call with)/.test(text)) rest.push(text);
+  }
+  for (const { days, plan, owner, end } of ending.sort((a, b) => a.days - b.days)) {
+    const [name, run, more] = forCustomer(owner, 'services');
+    add('Renewal', days <= 2 ? 'warn' : 'info', plan + ' for ' + name + ' ends ' + end, run, { ...more, tip: 'Opens the customer at Services, where it is renewed' });
   }
 
   // Several people for the same reason are one line, which opens their names.
@@ -614,7 +617,6 @@ function toDo() {
     add('Delivery', 'muted', 'Finish ' + new Intl.ListFormat('en-IE').format(services) + ' for ' + name, run, { ...more, tip: 'Opens the customer at Services' });
   }
   for (const text of rest) add('To do', 'muted', text, () => goTo('customers'));
-  if (engine?.health.issues.length) add('Engine', 'bad', 'The engine needs attention', () => goTo('engine'), { sub: engine.health.issues.join(' '), tip: 'Opens the Engine tab' });
   return items;
 }
 function peopleSheet(title, people, sub, opener) {
