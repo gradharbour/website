@@ -1,5 +1,11 @@
 export const byId = (id) => document.getElementById(id);
 
+// The team's read-only look at one customer's dashboard: /dashboard?customer=<id> (server/customer-view.mjs). viewing is
+// that customer's id, or null on every other page. own() gives a customer address (/api/...) its address in the view, so
+// each link and read shows that customer's records; api() below also refuses every change before it leaves the browser.
+export const viewing = (location.pathname === '/dashboard' && new URLSearchParams(location.search).get('customer')) || null;
+export const own = (path) => (viewing && path.startsWith('/api/') ? '/api/staff/candidates/' + encodeURIComponent(viewing) + '/view/' + path.slice(5) : path);
+
 export function node(tag, text, className) {
   const element = document.createElement(tag);
   if (text != null) element.textContent = text;
@@ -31,13 +37,14 @@ export function addLink(parent, text, url, options) {
 
 // timeout: milliseconds before giving up (20 seconds; a CV upload passes longer, as a slow phone connection needs it).
 export async function api(path, { method = 'GET', data, body, headers = {}, timeout = 20000 } = {}) {
+  if (viewing && method !== 'GET') throw new Error('You are only looking at this customer’s dashboard. Make the change in Operations.');
   const request = { method, headers, body, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(timeout) };
   if (data !== undefined) {
     request.body = JSON.stringify(data);
     request.headers = { ...headers, 'content-type': 'application/json' };
   }
   let response;
-  try { response = await fetch(path, request); } catch {
+  try { response = await fetch(own(path), request); } catch {
     const verb = method === 'GET' ? 'load this information' : 'complete that request';
     throw new Error('We couldn’t ' + verb + '. Please try again.');
   }

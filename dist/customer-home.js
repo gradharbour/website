@@ -1,7 +1,7 @@
 // Customer dashboard overview: one monitor. Week / Month / So far buttons drive four numbers and the activity chart;
 // "Next for you" lists only what needs the student, each line pointing to the one view that holds it. No list is repeated here.
 // Reads only the signed-in customer's own routes. Phone first.
-import { api, byId, dateLabel } from '/portal-shared.js';
+import { api, byId, dateLabel, own } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet } from '/dash-detail.js';
 
 const ORDER = ['shortlisted', 'approved', 'submitted', 'reply', 'interview', 'offer'];
@@ -236,7 +236,7 @@ function appSheet(item) {
     el('div', { class: 'c-sheet-facts' }, chip(item.stage), last ? el('span', { class: 'd-sub' }, 'Updated ', time(last.date)) : null,
       Number.isFinite(item.atsScore) ? el('span', { class: 'd-score', tabindex: '0', 'data-tip': scoreOf(item).tip }, el('span', { text: scoreOf(item).value }), el('small', { text: scoreOf(item).label })) : null),
     el('div', { class: 'd-actions' },
-      record?.cvVersionId ? el('a', { class: 'button secondary compact', href: '/api/cv/' + encodeURIComponent(record.cvVersionId), text: 'Tailored CV' }) : null,
+      record?.cvVersionId ? el('a', { class: 'button secondary compact', href: own('/api/cv/' + encodeURIComponent(record.cvVersionId)), text: 'Tailored CV' }) : null,
       /^https:\/\//.test(record?.url || '') ? el('a', { class: 'd-link', href: record.url, target: '_blank', rel: 'noopener noreferrer', text: 'Job advert' }) : null,
       item.stage === 'closed' ? null : item.stage === 'shortlisted' ? el('a', { class: 'd-link', href: '#matches', text: 'See role', onclick: close })
         : el('a', { class: 'd-link', href: '#applications', text: 'Open tracker', onclick: close })),
@@ -440,7 +440,7 @@ function nextCard({ pending, profile, cv, progress, now, known }) {
         el('span', { class: 'c-next-text' }, el('strong', { text: title }), el('span', { text })),
         el('span', { class: 'c-next-go', 'aria-hidden': 'true', text: '›' })))))
       : el('div', { class: 'c-next-clear' }, el('strong', { text: 'All caught up' }), el('span', { text: 'New roles our team finds show up here first.' })),
-    el('p', { class: 'c-next-foot' }, el('a', { class: 'd-link', href: '/api/report/weekly', target: '_blank', rel: 'noopener', text: 'This week’s summary ↗' })));
+    el('p', { class: 'c-next-foot' }, el('a', { class: 'd-link', href: own('/api/report/weekly'), target: '_blank', rel: 'noopener', text: 'This week’s summary ↗' })));
 }
 
 // Updates since your last visit, in a sheet. "Mark as seen" resets the count on this device.

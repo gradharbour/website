@@ -1,4 +1,4 @@
-import { api, node, button, addLink, byId, tell, run, showList, dateLabel } from './portal-shared.js';
+import { api, node, button, addLink, byId, tell, run, showList, dateLabel, own, viewing } from './portal-shared.js';
 import { badge, monogram, cvScore, refreshOverview, refreshApplications } from './customer-tracker.js';
 import { bindSearchPreferences } from './customer-preferences.js';
 // Tell the overview that something it counts has changed (a decision, a CV, the profile), so it reloads quietly.
@@ -89,7 +89,7 @@ async function refreshOriginalCv() {
 }
 
 function cvPath(id) {
-  return '/api/cv/' + encodeURIComponent(id);
+  return own('/api/cv/' + encodeURIComponent(id));
 }
 
 function displayCV(cv) {
@@ -484,6 +484,24 @@ async function loadDashboard(announce = false) {
 refresh.addEventListener('click', () => loadDashboard(true));
 retryDashboard.addEventListener('click', () => loadDashboard(true));
 
+// Says whose dashboard this is and that nothing can be changed, with the way back to this customer in Operations.
+function showViewing() {
+  const name = user.name === user.email ? user.email : user.name;
+  document.title = name + '’s dashboard | GradHarbour';
+  document.body.classList.add('is-viewing');
+  const back = '/staff#customers?customer=' + encodeURIComponent(viewing);
+  byId('staff-link').href = back;
+  if (byId('viewing-banner')) return;
+  const banner = node('div', null, 'c-viewing');
+  banner.id = 'viewing-banner';
+  banner.setAttribute('role', 'note');
+  const text = node('p');
+  text.append(node('strong', name + '’s dashboard'), node('span', 'This is what they see. Nothing can be changed here.'));
+  banner.append(text);
+  addLink(banner, 'Back to Operations', back, { buttonStyle: 'secondary' });
+  byId('main').prepend(banner);
+}
+
 async function init() {
   const loading = byId('loading');
   byId('session-recovery').hidden = true;
@@ -497,8 +515,10 @@ async function init() {
     }
     byId('account-email').textContent = user.email;
     byId('profile-account-email').textContent = user.email;
-    byId('signout').hidden = false;
-    byId('staff-link').hidden = !user.isStaff;
+    // The team's look at this customer's dashboard (viewing): the way back is Operations, and signing out stays there.
+    byId('signout').hidden = Boolean(viewing);
+    byId('staff-link').hidden = !user.isStaff && !viewing;
+    if (viewing) showViewing();
     displayProfile(null, { loaded: false });
     if (user.canManageAccount === false) {
       for (const form of [profileForm, cvForm, supportForm, byId('search-preferences-form')]) {

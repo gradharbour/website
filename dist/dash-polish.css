@@ -52,3 +52,11 @@
 .c-confirm[hidden] { display: none; }
 .c-confirm p { margin: 0 0 10px; }
 #session-booked-note[hidden], #access-work[hidden] { display: none; }
+
+/* The team's read-only look at a customer's dashboard (portal.js, showViewing): whose page it is and the way back. The
+   buttons that would change something stay where the customer sees them, dimmed; pressing one says why it does nothing. */
+.c-viewing { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 0 0 16px; padding: 12px 14px 12px 18px; border-radius: 18px; background: var(--g-accent-tint); color: var(--ink); }
+.c-viewing p { display: grid; flex: 1 1 240px; gap: 2px; min-width: 0; margin: 0; font-size: 14px; line-height: 1.4; }
+.c-viewing strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.c-viewing .button { flex: none; margin: 0; background: var(--g-card); }
+.is-viewing .customer-content form:not(.tracker-filters, #keyword-cv-form) button[type="submit"] { opacity: .45; }

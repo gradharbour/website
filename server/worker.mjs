@@ -298,6 +298,9 @@ export function createWorker(assets) {
       const signedIn = dashboard || url.pathname === '/login' ? await accountUser(request, env, url) : null;
       if (dashboard && !signedIn) return privateRedirect(url.pathname === '/staff' ? '/login?area=staff' : '/login');
       if (url.pathname === '/staff' && !await operationsRole(env, signedIn)) return noAccessPage();
+      // /dashboard?customer=<id> is the team's read-only look at one customer's dashboard (customer-view.mjs): anyone who may
+      // not look goes to their own dashboard.
+      if (url.pathname === '/dashboard' && url.searchParams.has('customer') && !roleCan(await operationsRole(env, signedIn)).includes('audit')) return privateRedirect('/dashboard');
       if (url.pathname === '/login' && signedIn) return privateRedirect(url.searchParams.get('area') === 'staff' ? '/staff' : '/dashboard');
       const path = url.pathname === '/' ? '/index.html' : url.pathname === '/login' ? '/login.html' : publicPage || dashboard ? url.pathname + '.html' : url.pathname;
       const enquiryPage = path === '/contact.html' || path === '/book.html';

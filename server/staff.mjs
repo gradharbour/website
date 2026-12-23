@@ -70,6 +70,8 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
   // A customer's whole file and timeline, sign-ins and account security included (customer-file.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/(file|timeline)$/.test(pathname)) return 'audit';
+  // The customer's own dashboard, read only (customer-view.mjs): owners and admins.
+  if (/^\/api\/staff\/candidates\/[^/]+\/view\//.test(pathname)) return 'audit';
   // Workflow tab (workflow.mjs, knowledge.mjs): admins read the steps and edit library drafts; only owners publish,
   // archive, roll back or load the starter library.
   if (['/api/staff/workflow', '/api/staff/workflow/layout', '/api/staff/workflow/customers'].includes(pathname)) return 'workflow';
@@ -478,6 +480,8 @@ async function staffRoute(request, env, url, user) {
   if (pathname === '/api/staff/candidates' && method === 'GET') return staffCandidates(DB, searchParams);
   const fileResponse = await staffCustomerFileRoute(request, env, url, user);
   if (fileResponse) return fileResponse;
+  const viewResponse = await customerViewRoute(request, env, url, user);
+  if (viewResponse) return viewResponse;
   const funnelResponse = await staffFunnelRoute(request, env, url, user);
   if (funnelResponse) return funnelResponse;
   const servicesResponse = await staffServicesRoute(request, env, url, user);

@@ -1,4 +1,4 @@
-import { api, byId, node, run, tell, addLink } from './portal-shared.js';
+import { api, byId, node, run, tell, addLink, own } from './portal-shared.js';
 
 const form = byId('application-permission-form');
 const feedback = byId('application-permission-feedback');
@@ -90,18 +90,18 @@ async function loadService(fill = false) {
     item.append(node('p', [row.source,row.deliveryMethod==='gmail'?'Email':row.deliveryMethod==='provider'?'Employer integration':'',row.sentAt?'Sent '+new Date(row.sentAt).toLocaleString('en-IE'):''].filter(Boolean).join(' · ')));
     addLink(item, 'View vacancy', row.url, { external:true });
     if (row.actionUrl) addLink(item, 'Complete employer step', row.actionUrl, { external:true });
-    if (row.cvId) addLink(item, ['submitted','emailed'].includes(row.state) ? 'Download the CV sent' : 'Download tailored CV', '/api/cv/' + encodeURIComponent(row.cvId));
-    if (row.hasCover) addLink(item, 'Download cover letter', '/api/application-service/' + encodeURIComponent(row.id) + '/cover');
+    if (row.cvId) addLink(item, ['submitted','emailed'].includes(row.state) ? 'Download the CV sent' : 'Download tailored CV', own('/api/cv/' + encodeURIComponent(row.cvId)));
+    if (row.hasCover) addLink(item, 'Download cover letter', own('/api/application-service/' + encodeURIComponent(row.id) + '/cover'));
     if (row.confirmation) item.append(node('p','Confirmation: '+row.confirmation+(row.confirmedAt?' · '+new Date(row.confirmedAt).toLocaleString('en-IE'):'')));
     if(row.interview) {
       item.append(node('p',(row.pilotBoard?'Simulated ':'')+row.interview.category.replaceAll('-',' ')+' · '+new Date(row.interview.received_at).toLocaleString('en-IE')));
       if(row.interview.meeting_json) {
         const meeting=JSON.parse(row.interview.meeting_json);
         item.append(node('p',new Intl.DateTimeFormat('en-IE',{dateStyle:'medium',timeStyle:'short',timeZone:meeting.timeZone}).format(new Date(meeting.start))+' ('+meeting.timeZone+')'));
-        addLink(item,'Download calendar entry','/api/application-service/'+encodeURIComponent(row.id)+'/interview.ics');
+        addLink(item,'Download calendar entry',own('/api/application-service/'+encodeURIComponent(row.id)+'/interview.ics'));
       }
     }
-    if(row.applicationStatus==='interview') addLink(item,'Download interview preparation','/api/application-service/'+encodeURIComponent(row.id)+'/interview-prep');
+    if(row.applicationStatus==='interview') addLink(item,'Download interview preparation',own('/api/application-service/'+encodeURIComponent(row.id)+'/interview-prep'));
     const threadId=row.interview?.source_thread || row.deliveryThread;
     if (threadId && mail.mailbox?.address) {
       const thread='https://mail.google.com/mail/u/?authuser='+encodeURIComponent(mail.mailbox.address)+'#all/'+encodeURIComponent(threadId);
@@ -328,7 +328,7 @@ byId('application-extract').addEventListener('click', async event => {
   try {
     const { cv } = await api('/api/cv');
     if (!cv) throw new Error('Upload your original PDF in CVs first.');
-    const response = await fetch('/api/cv/'+encodeURIComponent(cv.id),{signal:AbortSignal.timeout(30000),credentials:'same-origin',cache:'no-store'});
+    const response = await fetch(own('/api/cv/'+encodeURIComponent(cv.id)),{signal:AbortSignal.timeout(30000),credentials:'same-origin',cache:'no-store'});
     if (!response.ok) throw new Error('The saved CV could not be opened.');
     const parsed = await globalThis.HBScore.readFile(new File([await response.blob()],cv.filename,{type:'application/pdf'}));
     if (!parsed.text.trim()) throw new Error('This PDF has no selectable text.');
