@@ -115,6 +115,10 @@ The Apply Desk finds roles for a customer, builds a tailored CV for each and han
 
 **Owner settings** (owners change them, the team reads them): who gets the notifications (default the first site owner), `accountAccessLive`, how many customers one cloud run works on at once (1 to 8, default 4), `cloudLive` and the owner's own WhatsApp number for phone alerts. Every one starts off or empty.
 
+### Jobs found
+
+Operations > Jobs found (owners and admins) has what Scrape Studio, the team's own scraper, brings: open jobs from employers' own sites, their hiring contacts, and the team's requests to it. Choose a customer under **For** to see only jobs that fit their target roles and are not on their list, then press **Add to ...'s list**: the job becomes a normal role in the Apply queue. Under **Requests** ask for a job title, an employer, the hiring contacts of an employer, or a full read. Set-up, contract and what to do when it stops: [SCRAPE-STUDIO.md](SCRAPE-STUDIO.md).
+
 ### Apply queue
 
 Operations > Apply queue (owners and admins). The red count on the tab is the roles waiting for a person that nobody holds.
@@ -201,6 +205,7 @@ No binding or secret is needed to receive mail.
 - 5 or more server errors in 24 hours (counted per route in `ops_error_counts`);
 - a deletion request 28 or more days old (red; GDPR gives one month);
 - an agent key that ends within 14 days, or has ended;
+- Scrape Studio has sent nothing for 3 days (only while it has a key);
 - deleted CV files still in storage after a day, failed Gmail bridge emails, no way to email alerts;
 - the application service health issues (`pilotHealth`), when `GRADHARBOUR_SERVICE_RUN_KEY` is set.
 
@@ -215,7 +220,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 1. Retention limits (`server/retention.mjs`, all periods in the `RETENTION` object there).
 2. Deletion reminders: a deletion request 21 days old gets one task for the first owner, due at day 28, naming no customer. From day 28 the red alert above.
 3. Backup (`server/backup.mjs`) into the private bucket `gradharbour-backups` (binding `BACKUPS`):
-   - `d1/<date>.ndjson.gz`: every database table as gzipped NDJSON. Line 1 describes the file; each further line is `{"t": table, "r": row}`. Sign-in sessions, sign-in attempts and codes, mailbox sign-in states and rate-limit rows are left out.
+   - `d1/<date>.ndjson.gz`: every database table as gzipped NDJSON. Line 1 describes the file; each further line is `{"t": table, "r": row}`. Sign-in sessions, sign-in attempts and codes, mailbox sign-in states, rate-limit rows and the jobs of Scrape Studio (it can send them again) are left out.
    - `files/<key>`: a copy of every object in `gradharbour-uploads` (CVs, Word copies, confirmation screenshots), copied again when it changes, at most 300 per day (the rest the next day).
    - Database exports are kept 30 days. A file deleted from the uploads bucket (a CV replaced, a customer deleted) has its copy deleted 30 days later, so a backup never keeps erased data longer than 30 days.
    - Without the binding the run is recorded as skipped and the owners get a red alert.
@@ -233,6 +238,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - Confirmation screenshots: 12 months after the cloud session closed (proof an application was sent, for Interview Guarantee claims).
 - Job-site logins of a customer with no paid service: 30 days after they were last saved.
 - Hiring contacts at employers: 24 months after the record last changed, unless a customer's application record still names them (a "sent by hand" mark, which goes when that customer is deleted). The do-not-contact list is kept for ever.
+- Jobs from Scrape Studio: closed ones 60 days, open ones 180 days after the last change or whole list. Finished requests to it: 90 days.
 - Job runs, error counts and resolved alerts: 90 days.
 - Backups: 30 days (above).
 

@@ -91,9 +91,11 @@ In short: a customer (`candidates`) has a profile, CVs and saved application det
 | `support_messages` | Customer's dashboard messages to the team, with the team's reply | `id`, `candidate_id`, `message`, `reply`, `replied_at` | `candidates`, `staff`, `support-inbox`, `details-checklist`, `applydesk-autopilot` | `staff`, `crm`, `support-history`, `customer-file`, `workflow` | Yes | Account deletion |
 | `support_replies` | Thread of replies to a support message | `message_id`, `reply`, `actor_email` | `staff`, `candidates`, `details-checklist`, `applydesk-autopilot`, `application-admin` | `staff`, `customer-file`, `support-history` | Yes | `ON DELETE CASCADE` from `support_messages`; also in deletion |
 | `inbound_mail` | Mail received at `support@` (branch, `0033`) | `message_id`, `from_address`, `subject`, `body`, `candidate_id`, `status` | `public`, `support-inbox` | `public`, `support-inbox` | Yes | Mail with no customer (`candidate_id` empty) is deleted after 90 days by the daily cron. A customer's mail goes with account deletion. |
-| `hiring_contacts` | Work addresses of HR, talent and hiring-manager contacts copied from the DSM Ops Console (`0043`); never personal webmail or a do-not-contact address | `email`, `company_domain`, `kind`, `verification` | `applydesk-contacts` (agent push, do-not-contact) | `applydesk-contacts` (staff Hiring contacts) | Yes (third parties' work addresses) | Removed when the address is put on the do-not-contact list here or in the Ops Console |
+| `hiring_contacts` | Work addresses of HR, talent and hiring-manager contacts copied from the DSM Ops Console or Scrape Studio (`0043`); never personal webmail or a do-not-contact address | `email`, `company_domain`, `kind`, `verification` | `applydesk-contacts` (agent push, do-not-contact) | `applydesk-contacts` (staff Hiring contacts) | Yes (third parties' work addresses) | Removed when the address is put on the do-not-contact list here or in the Ops Console |
 | `hiring_contact_optouts` | The do-not-contact list for hiring contacts (`0043`) | `email`, `source` (`gradharbour` or `ops-console`), `recorded_at` | `applydesk-contacts` | `applydesk-contacts`; `GET /api/agent/contacts/optouts` | Yes (address only) | Kept forever by design (S.I. 336/2011) |
 | `hiring_contact_sends` | A hiring-contact email a team member sent by hand for a role (`0043`); one per address per role | `email`, `match_id`, `candidate_id`, `sent_by`, `sent_at` | `applydesk-contacts` | `applydesk-contacts` | Yes | Account deletion (by `candidate_id`) |
+| `job_finds` | Jobs that Scrape Studio found and checked (`0047`, [SCRAPE-STUDIO.md](SCRAPE-STUDIO.md)); one row per advert, compared by its link without tracking; never the text of the advert | `link` (unique), `studio_id`, `title`, `company`, `company_site`, `place`, `url`, `fresh_on`, `status` (`open`, `closed`, `dropped`), `updated_at`, `listed_at` | `scrape-studio` (agent key) | `scrape-studio` (staff Jobs found, `GET /api/agent/jobs`) | No | Closed or dropped: 60 days. Open: 180 days after the last change or whole list. Not in the backup |
+| `scrape_requests` | What the team asks Scrape Studio for (`0047`); never a customer's name or address | `kind` (`project`, `employer`, `search`, `contacts`), `value`, `place`, `state`, `asked_by`, `found` | `scrape-studio` (staff, agent key) | `scrape-studio` | Low (the teammate's email) | Finished ones: 90 days |
 
 ## 4. Sign-in
 
@@ -161,7 +163,7 @@ These are the tables of the original application service (`application-service.m
 
 | Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
 | --- | --- | --- | --- | --- | --- | --- |
-| `agent_keys` | One row per agent key; only the SHA-256 is stored | `name`, `key_hash`, `created_by`, `revoked_at`, `last_seen_at` | `agents` | `agents` | No | Revoked, not deleted |
+| `agent_keys` | One row per agent key; only the SHA-256 is stored | `name`, `key_hash`, `scope` (`all`, or `scraper`: Scrape Studio only, no customer; `0047`), `created_by`, `revoked_at`, `last_seen_at` | `agents` | `agents` | No | Revoked, not deleted |
 | `agent_leases` | A lease per customer and stage (`find`, `tailor`, `apply`, `track`; 60 to 3600 seconds) | `candidate_id`, `stage`, `agent`, `expires_at` | `agents` | `agents`, `customer-file` | No | Released by the agent or expires; deleted with the key's agent; account deletion |
 | `agent_records` | Idempotency of synced records (32-hex key per record) | `key`, `candidate_id`, `kind`, `agent`, `result_id` | `agents` (dynamic table name) | `agents`, `customer-file` | Low | Account deletion |
 | `agent_records_extra` | Same, for the record kinds added in `0023` | same | `agents` (dynamic) | `agents` | Low | Account deletion |
@@ -302,5 +304,6 @@ Not removed by the batch, and handled only by the cron or by hand: `public_enqui
 | `0041` | `mail_drafts.note` (add-only): a team-only note on a draft (AI draft answers, automation drafts) |
 | `0042` | Job sources and form answers: `source` and `decline_reason` on `matches`, new table `applydesk_form_entries` (what the cloud browser typed in each form, never a secret) (add-only) |
 | `0043` | Hiring contacts (job engine v2, P4): new `hiring_contacts`, `hiring_contact_optouts` (the do-not-contact list, kept forever) and `hiring_contact_sends` (one message per contact per role, marked by hand) (add-only) |
+| `0047` | Scrape Studio: new `job_finds` and `scrape_requests`, `scope` on `agent_keys`, an index on `matches.url` (add-only) |
 
 The assignment of a few tables to a migration in this list is approximate where one migration also altered older tables. The authoritative source is the SQL in `drizzle/`.

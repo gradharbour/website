@@ -32,7 +32,9 @@ CREATE TABLE job_finds (
   closed_reason TEXT,
   sent_by TEXT NOT NULL,
   received_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  -- When the last whole list that named this job was started (a post with "full").
+  listed_at TEXT
 );
 --> statement-breakpoint
 CREATE INDEX job_finds_status_idx ON job_finds (status, fresh_on);

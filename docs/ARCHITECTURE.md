@@ -112,7 +112,7 @@ Notes on the diagram:
 
 | Path | What it holds |
 | --- | --- |
-| `dist/` | Browser files, served as they are: 18 HTML pages and about 114 JS and CSS files. Customer side: `portal.js`, `application-service.js`, `customer-*.js`, `dash-premium.js`. Staff side: `staff.js` loads `staff-views.js`, `staff-agents.js`, `staff-apply-queue.js` (and `staff-apply-queue-rules.js`), `staff-crm.js`, `staff-contacts.js`, `staff-tasks.js`, `staff-settings.js`, `staff-canvas.js`, `staff-workflow.js`, `staff-automations.js`, `staff-customers.js`, `staff-services.js`, `staff-access.js`, `staff-setup.js`, `staff-whatsapp.js`, `staff-file.js`, `staff-export.js`, `staff-command.js`, `staff-cv-view.js`. Public pages load `site-v3.js`, `funnel-config.js`, `public-settings.js`, `book-call.js`, `fit-check.js`, `cv-lead.js`, `pricing.js`, `login.js`. `dist/server/` is generated and git-ignored. |
+| `dist/` | Browser files, served as they are: 18 HTML pages and about 114 JS and CSS files. Customer side: `portal.js`, `application-service.js`, `customer-*.js`, `dash-premium.js`. Staff side: `staff.js` loads `staff-views.js`, `staff-agents.js`, `staff-jobs-found.js` (jobs, hiring contacts and requests), `staff-apply-queue.js` (and `staff-apply-queue-rules.js`), `staff-crm.js`, `staff-contacts.js`, `staff-tasks.js`, `staff-settings.js`, `staff-canvas.js`, `staff-workflow.js`, `staff-automations.js`, `staff-customers.js`, `staff-services.js`, `staff-access.js`, `staff-setup.js`, `staff-whatsapp.js`, `staff-file.js`, `staff-export.js`, `staff-command.js`, `staff-cv-view.js`. Public pages load `site-v3.js`, `funnel-config.js`, `public-settings.js`, `book-call.js`, `fit-check.js`, `cv-lead.js`, `pricing.js`, `login.js`. `dist/server/` is generated and git-ignored. |
 | `server/` | The Worker source, 52 `.mjs` modules plus `build.mjs`. Grouped below. |
 | `drizzle/` | D1 migrations `0000` to `0034`, add-only. |
 | `apply-desk/` | Apply Desk: the team's Python toolkit and Claude Code agents. See section 3.2. |
@@ -138,7 +138,7 @@ There are no `import` statements and no npm packages. `server/build.mjs` concate
 | Public funnel | `public.mjs` (early access, contact, daily cleanup), `funnel.mjs`, `funnel-growth.mjs`, `funnel-emails.mjs` (templates, not wired to a sender) |
 | Application engine (older path) | `application-service.mjs`, `application-jobs.mjs`, `application-admin.mjs` (also customer export and deletion), `job-mailbox.mjs`, `job-messages.mjs`, `job-updates.mjs`, `public-job-sources.mjs` |
 | Pilot controls (older path) | `pilot-availability.mjs`, `pilot-controlled.mjs`, `pilot-identity.mjs`, `pilot-notices.mjs`, `pilot-operations.mjs` |
-| Agent link | `agents.mjs` |
+| Agent link | `agents.mjs`, `applydesk-contacts.mjs` (hiring contacts), `scrape-studio.mjs` (jobs from the team's own scraper, and the team's requests to it: `docs/SCRAPE-STUDIO.md`) |
 | Apply Desk autopilot | `applydesk-autopilot.mjs` (live), `applydesk-vault.mjs` (live), `applydesk-connections.mjs` (on the branch, not live), `applydesk-cloud.mjs` (on the branch, not live), `support-inbox.mjs` (on the branch, not live), `details-checklist.mjs` (on the branch, not live) |
 | WhatsApp | `whatsapp.mjs` |
 | Tests | 33 `check-*.mjs` scripts |

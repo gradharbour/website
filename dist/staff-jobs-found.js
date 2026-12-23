@@ -5,7 +5,7 @@
 import { api, byId } from '/portal-shared.js';
 import { chip, copy, dayLabel, dublinDay, el, realName, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 
-const PAGE = 50;
+const PAGE = 25;
 const VERIFY_TONE = { printed: 'good', vendor: 'good', pattern: 'warn', unknown: 'muted' };
 const ASK_STATE = { waiting: ['Waiting', 'info'], taken: ['Being done', 'info'], done: ['Done', 'good'], failed: ['Not possible', 'bad'], cancelled: ['Cancelled', 'muted'] };
 // kind: [the choice, the label of its box or none, whether a place can be given, the words before what was asked]
@@ -123,7 +123,7 @@ function start(session) {
   // ---------- Hiring contacts ----------
   function personRow(person) {
     const who = [person.fullName, person.title].filter(Boolean).join(', ') || person.kindLabel;
-    const button = action('Copy email', async () => {
+    const button = action('Copy', async () => {
       const done = await copy(person.email);
       button.textContent = done ? 'Copied' : 'Select it by hand';
     });
@@ -200,8 +200,8 @@ function start(session) {
   // What is under a job: the facts in one line, the advert, a customer to give it to, and the employer's contacts.
   function openJob(job, box, line, chosen) {
     const facts = [job.department, job.type, job.pay, job.validUntil ? 'closes ' + day(job.validUntil) : '', job.checkedAt ? 'seen open ' + when(job.checkedAt) : '',
-      job.system ? 'on ' + job.system : ''].filter(Boolean).join(' · ');
-    const actions = el('div', { class: 'portal-actions' }, outside('Open advert', job.url));
+      job.foundOn ? 'found on ' + job.foundOn : ''].filter(Boolean).join(' · ');
+    const actions = el('div', { class: 'portal-actions crm-inline' }, outside('Open advert', job.url));
     if (!chosen && job.status === 'open' && customers.length) {
       const who = el('select', { 'aria-label': 'Customer' }, el('option', { value: '', text: 'Add to…' }), customers.map((customer) => el('option', { value: customer.id, text: customer.name })));
       const give = action('Add', () => {
@@ -337,7 +337,7 @@ function start(session) {
   }
   more.hidden = peopleMore.hidden = true;
   const refresh = action('Refresh', () => (parts.people[1].hidden ? loadJobs() : loadPeople()));
-  root.replaceChildren(el('h2', { text: 'Jobs found' }), refresh, status, tabs, feedback, ...Object.values(parts).map(([, box]) => box));
+  root.replaceChildren(el('h2', { text: 'Jobs found' }), status, refresh, tabs, feedback, ...Object.values(parts).map(([, box]) => box));
   whenViewOpens(root, () => loadJobs());
 }
 

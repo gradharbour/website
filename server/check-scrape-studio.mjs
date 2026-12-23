@@ -210,7 +210,7 @@ assert.equal(page2.jobs.length, 43);
 assert.equal(page2.next, null);
 assert.equal(new Set([...page1.jobs, ...page2.jobs].map((j) => j.id)).size, 103, 'every open job once');
 const acme = [...page1.jobs, ...page2.jobs].find((j) => j.company === 'Acme' && j.title.startsWith('Sales'));
-assert.deepEqual(Object.keys(acme).sort(), ['agency', 'applyUrl', 'byHand', 'checkedAt', 'closedReason', 'company', 'companySite', 'department', 'freshOn', 'id', 'mode', 'pay', 'place',
+assert.deepEqual(Object.keys(acme).sort(), ['agency', 'applyUrl', 'byHand', 'checkedAt', 'closedReason', 'company', 'companySite', 'department', 'foundOn', 'freshOn', 'id', 'mode', 'pay', 'place',
   'postedOn', 'status', 'system', 'title', 'type', 'updatedAt', 'url', 'validUntil'].sort());
 const everything = await agent('/api/agent/jobs?status=all&limit=300', { auth: agentKey });
 const board = everything.jobs.find((j) => j.company === 'Initech');
@@ -220,6 +220,38 @@ assert.equal(acme.byHand, false);
 await agent('/api/agent/jobs?since=yesterday', {}, 422);
 await agent('/api/agent/jobs?status=odd', {}, 422);
 assert.equal((await agent('/api/agent/jobs?limit=9999')).jobs.length, 103, 'the limit has a top');
+
+// The whole list again (a new start of Scrape Studio, or the team asked): what is not in it any more is taken out, but only once all of it is here.
+const record = (r) => ({ change: 'new', id: r.studio_id, title: r.title, company: r.company, domain: r.company_site, place: r.place, mode: r.mode, type: r.type, pay: r.pay, department: r.department, url: r.url,
+  apply_url: r.apply_url || '', posted: r.posted_on || '', until: r.valid_until || '', found_on: r.found_on, system: r.system, agency: Boolean(r.agency), verdict: 'true', reason: '', first_seen: r.fresh_on });
+const openNow = stored("status = 'open'");
+assert.equal(openNow.length, 103);
+const stillThere = openNow.filter((r) => r.studio_id !== 'bulk:99').map(record);
+await new Promise((resolve) => setTimeout(resolve, 5));
+const startedAt = new Date().toISOString();
+const part1 = await post({ full: startedAt, jobs: stillThere.slice(0, 50) });
+assert.deepEqual(part1.counts, { created: 0, updated: 0, unchanged: 50, closed: 0, dropped: 0, rejected: 0 }, 'the same jobs again are no news');
+const early = await post({ full: startedAt, end: true, open: 102, jobs: [] });
+assert.deepEqual([early.counts.dropped, early.full], [0, { here: 50 }], 'half a list takes nothing out');
+await post({ full: startedAt, jobs: stillThere.slice(50, 100) });
+await post({ jobs: [job({ id: 'late', url: 'https://acme.ie/late' })] });
+const whole = await post({ full: startedAt, end: true, open: 102, jobs: stillThere.slice(100) });
+assert.deepEqual([whole.counts.dropped, whole.full], [1, { here: 102 }]);
+const lost = stored("studio_id = 'bulk:99'")[0];
+assert.deepEqual([lost.status, lost.closed_reason], ['dropped', 'It is not in the whole list of Scrape Studio any more.']);
+assert.equal(stored("studio_id = 'late'")[0].status, 'open', 'a job that came while the list was on its way stays');
+sql.exec("DELETE FROM job_finds WHERE studio_id = 'late'");
+assert.deepEqual(stored("status = 'open'").map((r) => r.updated_at), openNow.filter((r) => r.studio_id !== 'bulk:99').map((r) => r.updated_at), 'the agents do not have to read everything again');
+assert.equal((await post({ full: startedAt, end: true, open: 102, jobs: [] })).counts.dropped, 0, 'said twice is fine');
+const older = new Date(Date.parse(startedAt) - 3600000).toISOString();
+assert.equal((await post({ full: older, end: true, open: 1, jobs: [stillThere[0]] })).counts.dropped, 0, 'an older list that arrives late takes nothing out');
+assert.equal(stored("studio_id = '" + stillThere[0].id + "'")[0].listed_at, startedAt);
+await post({ full: startedAt, end: true, jobs: [] }, 422);
+await post({ full: startedAt, end: true, open: 0, jobs: [] }, 422);
+await post({ full: 'now', jobs: [] }, 422);
+assert.match((await post({ full: day(-3) + 'T00:00:00Z', jobs: [] }, 422)).error, /clock/i, 'a list from the future would block every later one');
+assert.equal((await post({ jobs: [record(lost)], open: 3 })).counts.updated, 1, 'a job that is found again is open again');
+assert.equal(stored("status = 'open'").length, 103);
 
 // 4. What the team asks for. Never with a customer's details in it.
 for (const headers of [as('eva'), as('desk')]) await call('/api/staff/scrapes', { method: 'POST', headers, data: { kind: 'project' } }, 403);
@@ -266,7 +298,7 @@ calls = 0;
 const list = await call('/api/staff/jobs-found', { headers: as('admin') });
 assert.ok(calls <= 8, 'the page needs few database calls: ' + calls);
 assert.equal(list.total, 103);
-assert.equal(list.jobs.length, 50);
+assert.equal(list.jobs.length, 25);
 assert.deepEqual(list.jobs.slice(0, 2).map((j) => j.company), ['Globex Teoranta', 'Acme'], 'the newest adverts first');
 assert.equal(list.counts.open, 103);
 assert.equal(list.counts.newToday, 103);
@@ -293,7 +325,7 @@ serve('eva', 'application-support', '2199-01-01');
 serve('liam', 'interview-prep', '2199-01-01');
 serve('liam', 'job-search', '2026-12-02');
 assert.deepEqual((await call('/api/staff/jobs-found')).customers, [{ id: 'eva', name: 'Eva Example' }], 'not one whose service that finds jobs has ended');
-assert.equal((await call('/api/staff/jobs-found?offset=50')).customers, undefined, 'only with the first page');
+assert.equal((await call('/api/staff/jobs-found?offset=25')).customers, undefined, 'only with the first page');
 // For one customer: roles that fit what they look for, without the ones already on their list.
 const forEva = await call('/api/staff/jobs-found?customer=eva');
 assert.deepEqual(forEva.jobs.map((j) => j.title), ['Account Executive, SMB', 'Sales Development Representative']);
@@ -343,13 +375,15 @@ assert.equal((await call('/api/staff/jobs-found')).studio.key, false);
 const old = (back) => new Date(Date.now() - back * 86400000).toISOString();
 sql.prepare("UPDATE job_finds SET status = 'closed', closed_at = ?, updated_at = ? WHERE studio_id = 'bulk:1'").run(old(61), old(61));
 sql.prepare("UPDATE job_finds SET status = 'closed', closed_at = ?, updated_at = ? WHERE studio_id = 'bulk:2'").run(old(59), old(59));
-sql.prepare("UPDATE job_finds SET updated_at = ? WHERE studio_id = 'bulk:3'").run(old(181));
-sql.prepare("UPDATE job_finds SET updated_at = ? WHERE studio_id = 'bulk:4'").run(old(179));
+sql.prepare("UPDATE job_finds SET updated_at = ?, listed_at = NULL WHERE studio_id = 'bulk:3'").run(old(181));
+sql.prepare("UPDATE job_finds SET updated_at = ?, listed_at = NULL WHERE studio_id = 'bulk:4'").run(old(179));
+sql.prepare("UPDATE job_finds SET updated_at = ?, listed_at = ? WHERE studio_id = 'bulk:5'").run(old(181), old(5));
+sql.prepare("UPDATE job_finds SET updated_at = ?, listed_at = ? WHERE studio_id = 'bulk:6'").run(old(400), old(181));
 sql.prepare("UPDATE scrape_requests SET asked_at = ? WHERE state = 'failed'").run(old(91));
 const cleaned = await P.retention(env);
-assert.equal(cleaned.detail.jobsFound, 2);
+assert.equal(cleaned.detail.jobsFound, 3);
 assert.equal(cleaned.detail.scrapeRequests, 1);
-assert.deepEqual(stored("studio_id IN ('bulk:1','bulk:2','bulk:3','bulk:4')").map((r) => r.studio_id), ['bulk:2', 'bulk:4']);
+assert.deepEqual(stored("studio_id IN ('bulk:1','bulk:2','bulk:3','bulk:4','bulk:5','bulk:6')").map((r) => r.studio_id), ['bulk:2', 'bulk:4', 'bulk:5'], 'a job of a whole list of last week is not old');
 assert.equal(outside, 0, 'the worker never calls anybody for this');
 
 // ---------- Part 3: the page (Operations > Jobs found), with clicks ----------
@@ -367,13 +401,13 @@ const root = at$('jf-root');
 const rows = () => root.querySelectorAll('.jf-job');
 await page.until(() => rows().length, 'the first jobs');
 assert.deepEqual(page.requests, ['GET /api/staff/jobs-found']);
-assert.equal(rows().length, 50);
-assert.match(at$('jf-status').textContent, /Scrape Studio was here .*1\d\d open/);
+assert.equal(rows().length, 25);
+assert.match(at$('jf-status').textContent, /Scrape Studio was here .* 99 open/);
 assert.match(at$('jf-status').textContent, /No key/, 'without a key it says that nothing can come');
 assert.match(rows()[0].textContent, /Account Executive, SMB.*Globex Teoranta.*Cork/s);
 // More, and a search.
-page.button('Show 50 more', root).click();
-await page.until(() => rows().length === 100, 'the next page');
+page.button('Show 25 more', root).click();
+await page.until(() => rows().length === 50, 'the next page');
 page.field('Search', root).write('acme');
 at$('jf-search').submit();
 await page.until(() => rows().length === 2, 'the search');

@@ -29,7 +29,7 @@ Email gradharbour@gmail.com. The same contact is published at https://gradharbou
 - Session cookies use the `__Host-` prefix and are `Secure`, `HttpOnly` and `SameSite=Lax`. The database keeps only a hash of each session, and a session lasts 12 hours.
 - Sign-out ends the session in the database and tells the browser to drop this site's cookies and cached files (`Clear-Site-Data`).
 - Cross-site request forgery: a change is accepted only when `Sec-Fetch-Site` is `same-origin` and `Origin`, when sent, is this site. A request that carries a GradHarbour cookie but neither header is refused.
-- Database queries use bound parameters only. Inputs are checked for type and length. CVs are private PDFs of up to 5 MB and download as attachments. Keys are stored hashed and compared in constant time. Secrets stay in Cloudflare's secret settings.
+- Database queries use bound parameters only. Inputs are checked for type and length. CVs are private PDFs of up to 5 MB and download as attachments. Keys are stored hashed and compared in constant time. An agent key opens only what its owner chose: the customers' job work, or Scrape Studio's lists, which hold no customer. Secrets stay in Cloudflare's secret settings.
 
 ### Code and releases
 

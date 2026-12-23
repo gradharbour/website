@@ -7,7 +7,7 @@
 //   - LinkedIn, Indeed and Glassdoor adverts are marked "by hand": software never applies there.
 //
 // Routes, agent key:
-//   POST /api/agent/jobs           { event: 'jobs', jobs, gone, read_since?, open? } or { event: 'ping' } -> { ok, counts, rejected, asks }
+//   POST /api/agent/jobs           { event: 'jobs', jobs, gone, read_since?, open?, full?, end? } or { event: 'ping' } -> { ok, counts, rejected, asks, full? }
 //   GET  /api/agent/jobs           ?status=open|closed|dropped|all &since= &after= &limit= -> { jobs, next }
 //   GET  /api/agent/scrapes        -> { asks } the requests nobody has taken yet
 //   POST /api/agent/scrapes/:id    { state: 'taken' | 'done' | 'failed', message?, found? } -> { ask }
@@ -20,7 +20,7 @@
 const JF_POST_JOBS = 50;
 const JF_POST_BYTES = 131072;
 const JF_READ_MAX = 300;
-const JF_PAGE = 50;
+const JF_PAGE = 25;
 const JF_ASKS_WAITING = 20;
 const JF_ASKS_SHOWN = 10;
 const JF_STATE = 'scrape-studio';
@@ -104,6 +104,12 @@ const JF_UPSERT = `INSERT INTO job_finds (link, ${JF_COLUMNS.map(([column]) => c
 const JF_GONE = `UPDATE job_finds SET status = g.how, closed_at = ?2, closed_reason = g.reason, updated_at = ?2
   FROM (SELECT json_extract(value, '$.link') AS link, json_extract(value, '$.how') AS how, json_extract(value, '$.reason') AS reason FROM json_each(?1)) AS g
   WHERE job_finds.link = g.link AND job_finds.status = 'open' RETURNING job_finds.status AS status`;
+// The whole list ("full": when it was started). Its jobs get that time, so that what is not in it can go once all of it is here: when as many
+// jobs carry the time as the list has. A job that came or changed after the start stays, and so does all of a list that was started later.
+const JF_LISTED = "UPDATE job_finds SET listed_at = max(COALESCE(listed_at, ''), ?2) WHERE link IN (SELECT json_extract(value, '$.link') FROM json_each(?1))";
+const JF_HERE = "SELECT COUNT(*) AS n FROM job_finds WHERE status = 'open' AND listed_at = ?1";
+const JF_MISSING = `UPDATE job_finds SET status = 'dropped', closed_at = ?2, closed_reason = 'It is not in the whole list of Scrape Studio any more.', updated_at = ?2
+  WHERE status = 'open' AND COALESCE(listed_at, '') < ?1 AND updated_at < ?1 AND (${JF_HERE}) >= ?3 RETURNING status`;
 const JF_ASKS_OPEN = `SELECT id, kind, value, place, asked_at AS askedAt FROM scrape_requests WHERE state = 'waiting' ORDER BY id LIMIT ${JF_ASKS_WAITING}`;
 
 async function jfReceive(request, env, agent) {
@@ -122,6 +128,10 @@ async function jfReceive(request, env, agent) {
   if (!Array.isArray(jobs) || !Array.isArray(gone)) fail(422, 'jobs and gone must be lists.');
   if (jobs.length > JF_POST_JOBS || gone.length > JF_POST_JOBS) fail(413, `Send at most ${JF_POST_JOBS} jobs at a time.`);
   const at = now();
+  const full = data.full == null ? null : jfTime(data.full);
+  if (data.full != null && (!full || Date.parse(full) > Date.parse(at) + 3600000)) fail(422, 'full must be the time this list was started. Check the clock of the computer.');
+  const end = Boolean(full) && data.end === true;
+  if (end && !(Number.isInteger(data.open) && data.open > 0)) fail(422, 'Say in open how many jobs the whole list has, without the refused ones.');
   const today = todayInDublin();
   const rejected = [];
   const rows = new Map();
@@ -140,26 +150,29 @@ async function jfReceive(request, env, agent) {
   // When it was last here, since when every source was read, and how many open jobs it says should be here.
   const readSince = jfTime(data.read_since);
   const state = JSON.stringify({ at, agent: agent.name, ...(readSince ? { readSince } : {}), ...(Number.isInteger(data.open) && data.open >= 0 ? { open: data.open } : {}) });
+  const list = JSON.stringify([...rows.values()]);
   const results = await batch(db, [
-    stmt(db, JF_UPSERT, JSON.stringify([...rows.values()]), agent.name, at),
+    stmt(db, JF_UPSERT, list, agent.name, at),
     stmt(db, JF_GONE, JSON.stringify(shut), at),
     stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
       ON CONFLICT(key) DO UPDATE SET value = json_patch(automation_state.value, excluded.value), updated_at = excluded.updated_at`, JF_STATE, state, at),
     stmt(db, JF_ASKS_OPEN),
+    ...(full ? [stmt(db, JF_LISTED, list, full), stmt(db, JF_HERE, full)] : []),
+    ...(end ? [stmt(db, JF_MISSING, full, at, data.open)] : []),
   ]);
   const written = results[0].results || [];
-  const ended = results[1].results || [];
+  const ended = [...(results[1].results || []), ...(end ? results[6].results || [] : [])];
   const created = written.filter((row) => row.created).length;
   const counts = { created, updated: written.length - created, unchanged: rows.size - written.length, closed: ended.filter((row) => row.status === 'closed').length,
     dropped: ended.filter((row) => row.status === 'dropped').length, rejected: rejected.length };
   // One entry for a post that brought news, with numbers only. Sending the same post again changes nothing and logs nothing.
   if (written.length || ended.length) await run(trackActivity(db, 'agent', agent, 'Jobs received from Scrape Studio', agent.name, at, { details: counts }));
-  return json({ ok: true, counts, rejected, asks: results[3].results || [] });
+  return json({ ok: true, counts, rejected, asks: results[3].results || [], ...(full ? { full: { here: results[5].results[0].n } } : {}) });
 }
 
 // ---------- Jobs out, for the agents that prepare applications ----------
 const JF_SELECT = `j.id, j.title, j.company, j.company_site AS companySite, j.place, j.mode, j.type, j.pay, j.department, j.url, j.apply_url AS applyUrl,
-  j.posted_on AS postedOn, j.valid_until AS validUntil, j.system, j.agency, j.fresh_on AS freshOn, j.checked_at AS checkedAt, j.status, j.closed_reason AS closedReason,
+  j.posted_on AS postedOn, j.valid_until AS validUntil, j.found_on AS foundOn, j.system, j.agency, j.fresh_on AS freshOn, j.checked_at AS checkedAt, j.status, j.closed_reason AS closedReason,
   j.updated_at AS updatedAt`;
 const jfView = (row) => ({ ...row, agency: Boolean(row.agency), byHand: applydeskIsBoard(row.url, row.applyUrl) });
 
