@@ -67,13 +67,22 @@ async function applicationPage(db, candidateId, params, { team = false } = {}) {
   return json({ applications, next });
 }
 
+// The status steps a customer may see. Steps above the status now are left out: the team picked a wrong status and put it
+// right (QA 23 Dec 2026: a wrong "Offer" stayed on the customer's page). The same status twice in a row is then one step.
+const STATUS_ORDER = ['submitted', 'interview', 'offer', 'rejected', 'withdrawn'];
+function statusSteps(events, status) {
+  const highest = STATUS_ORDER.indexOf(status);
+  return events.filter((event) => STATUS_ORDER.indexOf(event.status) <= highest)
+    .filter((event, index, kept) => event.status !== kept[index - 1]?.status);
+}
+
 async function applicationHistory(db, candidateId, id) {
   const application = await stmt(db, 'SELECT ' + APPLICATION_COLUMNS + ' ' + APPLICATION_SOURCE +
     ' WHERE a.id = ? AND m.candidate_id = ?', id, candidateId).first();
   if (!application) fail(404, 'This application was not found.');
   const updates = await all(stmt(db, 'SELECT status, occurred_at AS date FROM application_status_events ' +
     'WHERE application_id = ? ORDER BY id', id));
-  const history = [{ status: 'submitted', date: application.submittedOn }, ...updates];
+  const history = statusSteps([{ status: 'submitted', date: application.submittedOn }, ...updates], application.status);
   if (!updates.length && application.status !== 'submitted') {
     history.push({ status: application.status, date: application.updatedAt });
   }

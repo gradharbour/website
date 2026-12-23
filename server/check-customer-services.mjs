@@ -252,3 +252,66 @@ assert.match(withSummary, /- Our team is checking 1 new job/);
 const jobs = await readFile(new URL('./application-jobs.mjs', import.meta.url), 'utf8');
 assert.match(jobs, /jobScheduleCustomerUpdates\(db,pilot\?\.candidate,env\.GRADHARBOUR_WEEKLY_SUMMARY_ENABLED==='true'\)/);
 console.log('Passed weekly summary: counts, keyword average, interviews, next steps, escaping, sign-in, owner view and the email addition gated off by default.');
+
+// 8. A long list keeps every application (QA 23 Dec 2026, A-extra, B3, I3). Carol has an interview from two months ago, 130
+// newer roles without an application and three applications from today. The page, the week's numbers and the weekly page
+// all used the newest 100 roles, so the interview and part of the applications went missing.
+await call('/api/account', { method: 'POST', headers: { 'oai-authenticated-user-id': 'carol', 'oai-authenticated-user-email': 'carol@example.com' } });
+const carol = { 'oai-authenticated-user-id': 'carol', 'oai-authenticated-user-email': 'carol@example.com' };
+const daysAgo = (days) => new Date(Date.now() - days * 86400000).toISOString();
+const role = (id, created, decision = 'approved') => insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
+  VALUES (?, 'carol', 'Synthetic Co', ?, 'Dublin', 'https://example.com/job', '', ?, ?, ?)`, id, 'Role ' + id, decision, created, decision === 'pending' ? null : created);
+const applied = (id, created) => {
+  role('m-' + id, created);
+  insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on)
+    VALUES (?, ?, 'submitted', '', '', ?, ?, ?)`, id, 'm-' + id, created, created, created.slice(0, 10));
+};
+const setStatus = (id, status, when) => sql.prepare('UPDATE applications SET status = ?, updated_at = ? WHERE id = ?').run(status, when, id);
+applied('c-old', daysAgo(60));
+setStatus('c-old', 'interview', daysAgo(50));
+for (const id of ['c-1', 'c-2', 'c-3']) applied(id, at);
+for (let index = 0; index < 130; index++) role('m-c-wait-' + String(index).padStart(3, '0'), new Date(Date.now() + 1000 + index).toISOString(), 'pending');
+{
+  const { applications } = await call('/api/progress', { headers: carol });
+  assert.equal(applications.find((item) => item.id === 'm-c-old')?.stage, 'interview', 'an old interview stays on the page');
+  assert.equal(applications.length, 134, 'every role of this customer');
+  assert.equal(applications[0].id, 'm-c-wait-129', 'newest first, as before');
+  assert.equal(applications.at(-1).id, 'm-c-old');
+  assert.match(await (await request('/api/report/weekly', { headers: carol })).text(), /Applications submitted<\/th><td>3</);
+  assert.equal((await call('/api/staff/candidates/carol/progress', { headers: owner })).applications.length, 134);
+}
+
+// 9. A corrected status is corrected everywhere (QA 23 Dec 2026, B5): the steps above the status now are left out of the
+// customer's timeline, stage, week and "Status history". The database keeps the events for the team's record.
+{
+  const seen = async (id) => {
+    const item = (await call('/api/progress', { headers: carol })).applications.find((row) => row.id === 'm-' + id);
+    const { history } = await call('/api/applications/' + id + '/history', { headers: carol });
+    return [item.stage, item.timeline.map((step) => step.stage).join(), history.map((step) => step.status).join()];
+  };
+  setStatus('c-1', 'offer', at);
+  assert.deepEqual(await seen('c-1'), ['offer', 'shortlisted,approved,submitted,offer', 'submitted,offer']);
+  setStatus('c-1', 'submitted', at);
+  assert.deepEqual(await seen('c-1'), ['submitted', 'shortlisted,approved,submitted', 'submitted'], 'a wrong offer, put back');
+  assert.match(await (await request('/api/report/weekly', { headers: carol })).text(), /Offers<\/th><td>0</);
+  setStatus('c-2', 'interview', at);
+  setStatus('c-2', 'rejected', at);
+  assert.deepEqual(await seen('c-2'), ['rejected', 'shortlisted,approved,submitted,interview,rejected', 'submitted,interview,rejected'], 'a real refusal keeps the interview');
+  setStatus('c-2', 'interview', at);
+  assert.deepEqual(await seen('c-2'), ['interview', 'shortlisted,approved,submitted,interview', 'submitted,interview'], 'a wrong refusal, put back');
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM application_status_events WHERE application_id = 'c-2'").get().n, 3, 'the events stay in the database');
+}
+
+// 10. A role the customer stopped is told apart from one the team did not choose (QA 23 Dec 2026, I-extra). The stage stays
+// 'declined', so counts and filters do not change.
+{
+  role('m-c-stopped', at, 'declined');
+  sql.prepare("UPDATE matches SET withdrawn_at = ? WHERE id = 'm-c-stopped'").run(at);
+  role('m-c-passed', at, 'declined');
+  const pick = (list, id) => { const { stage, stoppedByCustomer } = list.applications.find((item) => item.id === id); return [stage, stoppedByCustomer]; };
+  for (const list of [await call('/api/progress', { headers: carol }), await call('/api/staff/candidates/carol/progress', { headers: owner })]) {
+    assert.deepEqual(pick(list, 'm-c-stopped'), ['declined', true]);
+    assert.deepEqual(pick(list, 'm-c-passed'), ['declined', undefined]);
+  }
+}
+console.log('Passed long lists, corrected statuses and roles the customer stopped: page, week, weekly page and status history agree.');

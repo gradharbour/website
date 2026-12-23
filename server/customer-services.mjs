@@ -193,9 +193,13 @@ const PROGRESS_ORDER = ['shortlisted', 'approved', 'declined', 'closed', 'submit
 
 // One row per shortlisted job. The team's view (staff) adds the CV file, the ATS breakdown, Apply Desk's fit, the
 // cover letter, the evidence link and why a job closed; the customer's own view never has those.
+// Every number on the customer's page, week and weekly email is counted from these rows, so roles with an application come
+// before the rest: past the limit only the oldest roles nobody applied to are left out (QA 23 Dec 2026: the newest 100
+// roles were read, and an older interview went missing after a few weeks).
+const PROGRESS_LIMIT = 500;
 async function customerProgress(db, candidateId, { staff = false } = {}) {
   const rows = await all(stmt(db, `SELECT m.id, m.company, m.role, m.location, m.created_at AS shortlistedAt, m.decision, m.decided_at AS decidedAt,
-      m.closed_at AS closedAt, m.closed_reason AS closedReason, m.fit_json AS fit, m.url,
+      m.closed_at AS closedAt, m.closed_reason AS closedReason, m.withdrawn_at AS withdrawnAt, m.fit_json AS fit, m.url,
       a.id AS applicationId, a.status, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn, a.updated_at AS updatedAt,
       a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl,
       d.state AS workState, d.delivery_day AS deliveryDay,
@@ -205,26 +209,33 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
     FROM matches m LEFT JOIN applications a ON a.match_id = m.id
     LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id
     LEFT JOIN application_cv_versions v ON v.id = COALESCE(a.cv_version_id, m.review_cv_id, d.cv_id)
-    WHERE m.candidate_id = ? ORDER BY m.created_at DESC, m.id LIMIT 100`, candidateId));
-  const ids = rows.map((row) => row.id);
-  const events = ids.length ? await all(stmt(db, `SELECT e.application_id AS id, e.status, e.occurred_at AS date FROM application_status_events e
+    WHERE m.candidate_id = ? ORDER BY (a.id IS NULL AND COALESCE(d.state, '') <> 'emailed'), m.created_at DESC, m.id LIMIT ${PROGRESS_LIMIT}`, candidateId));
+  // Shown newest first, whether or not an application was made.
+  const before = (a, b) => (a < b ? -1 : Number(a > b));
+  rows.sort((a, b) => before(b.shortlistedAt, a.shortlistedAt) || before(a.id, b.id));
+  const events = rows.length ? await all(stmt(db, `SELECT e.application_id AS id, e.status, e.occurred_at AS date FROM application_status_events e
     JOIN applications a ON a.id = e.application_id JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ? ORDER BY e.id`, candidateId)) : [];
-  const replies = ids.length ? await all(stmt(db, `SELECT e.work_id AS id, e.category, e.received_at AS date FROM job_mail_events e
+  const replies = rows.length ? await all(stmt(db, `SELECT e.work_id AS id, e.category, e.received_at AS date FROM job_mail_events e
     JOIN delegated_work d ON d.id = e.work_id WHERE d.candidate_id = ? AND e.category NOT IN ('receipt', 'review') ORDER BY e.received_at`, candidateId)) : [];
-  const employer = ids.length ? await updatesFor(db, candidateId) : [];
+  const employer = rows.length ? await updatesFor(db, candidateId) : [];
+  // Grouped once: with hundreds of roles, searching each whole list for every row costs too much time on the Free plan.
+  const group = (list, key) => list.reduce((map, item) => { if (map.has(item[key])) map.get(item[key]).push(item); else map.set(item[key], [item]); return map; }, new Map());
+  const [eventsOf, repliesOf, updatesOf] = [group(events, 'id'), group(replies, 'id'), group(employer, 'applicationId')];
   return rows.map((row) => {
     const timeline = [{ stage: 'shortlisted', date: row.shortlistedAt }];
     if (row.decision !== 'pending') timeline.push({ stage: row.decision === 'approved' ? 'approved' : 'declined', date: row.decidedAt });
     if (row.closedAt && !row.applicationId) timeline.push({ stage: 'closed', date: row.closedAt });
     if (row.applicationId) timeline.push({ stage: 'submitted', date: row.submittedOn });
     else if (row.workState === 'emailed') timeline.push({ stage: 'submitted', date: row.deliveryDay, note: 'Application email sent, awaiting employer confirmation' });
-    for (const reply of replies.filter((item) => item.id === row.id)) {
+    for (const reply of repliesOf.get(row.id) || []) {
       timeline.push({ stage: reply.category === 'interview' ? 'interview' : 'reply', date: reply.date, note: reply.category.replaceAll('-', ' ') });
     }
-    const updates = row.applicationId ? employer.filter((item) => item.applicationId === row.applicationId) : [];
+    const updates = (row.applicationId && updatesOf.get(row.applicationId)) || [];
     // "Application received" is a receipt, not a reply: it stays at submitted, as the engine's own receipts do (one reply rule, QA 17 Dec 2026).
     for (const update of [...updates].reverse()) timeline.push({ stage: update.category === 'received' ? 'submitted' : 'reply', date: update.receivedAt, note: update.label });
-    for (const event of events.filter((item) => item.id === row.applicationId && item.status !== 'submitted')) timeline.push({ stage: event.status, date: event.date });
+    // A step above the status now was a mistake the team put right, so the customer does not see it (statusSteps, tracking.mjs).
+    const steps = row.applicationId ? statusSteps([{ status: 'submitted' }, ...eventsOf.get(row.applicationId) || []], row.status) : [];
+    for (const step of steps) if (step.status !== 'submitted') timeline.push({ stage: step.status, date: step.date });
     if (row.applicationId && row.status !== 'submitted' && !timeline.some((item) => item.stage === row.status)) {
       timeline.push({ stage: row.status, date: row.status === 'interview' ? row.interviewAt || row.updatedAt : row.status === 'offer' ? row.offerAt || row.updatedAt : row.updatedAt });
     }
@@ -234,6 +245,8 @@ async function customerProgress(db, candidateId, { staff = false } = {}) {
       atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], timeline };
     // appliedBy: 'customer' only when the person applied on their own and Apply Desk recorded it (QA G14).
     if (row.appliedBy === 'customer') item.appliedBy = 'customer';
+    // The customer stopped this role: the stage stays 'declined', and the pages say who stopped it.
+    if (row.withdrawnAt) item.stoppedByCustomer = true;
     if (!staff) return item;
     return { ...item, url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
