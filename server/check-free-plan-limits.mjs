@@ -42,7 +42,8 @@ const DB = { prepare: (query) => new Statement(query), async batch(queries) {
 const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example',
   GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com',
   GRADHARBOUR_RESEND_KEY: 're_test_' + 'x'.repeat(24), AUTOMATION_SIGNING_SECRET: 'a'.repeat(40), GRADHARBOUR_PORTAL_VAULT_KEY: 'v'.repeat(40) };
-globalThis.fetch = async () => new Response('{"id":"mail-1"}', { status: 200, headers: { 'content-type': 'application/json' } });
+let mails = 0;
+globalThis.fetch = async () => { mails += 1; return new Response('{"id":"mail-1"}', { status: 200, headers: { 'content-type': 'application/json' } }); };
 const origin = 'https://gradharbour.example';
 const owner = { 'oai-authenticated-user-id': 'owner', 'oai-authenticated-user-email': 'owner@example.com' };
 let ip = 1;
@@ -179,4 +180,249 @@ sql.exec("UPDATE automation_rules SET enabled = 0");
 await tick();
 assert.ok(!('mail' in waiting()), 'the step ran');
 assert.ok(!(await alerts()).includes(STARVED), 'closed once the step ran');
+// ---------- The scheduled runs: 03:15, the Monday weekly update and 07:00 (QA 23 Dec 2026, A1, H1, H2, H12) ----------
+// Every run is one request to the database limit, with its emails on top. A run keeps to RUN_BUDGET, so it has room for a busier day.
+const RUN_BUDGET = 45;
+const QUIET_BACKUP = 35;
+const RealDate = Date;
+const at = (time) => {
+  const fixed = RealDate.parse(time);
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [fixed])); }
+    static now() { return fixed; }
+  };
+  return fixed;
+};
+function store() {
+  const objects = new Map();
+  let version = 0;
+  const bucket = { objects, failPut: false, failGet: null,
+    async put(key, value, options = {}) {
+      if (bucket.failPut) throw new Error('R2 put failed');
+      objects.set(key, { bytes: new Uint8Array(value), etag: 'e' + (++version), httpMetadata: options.httpMetadata || {} });
+    },
+    async get(key) {
+      if (bucket.failGet === key) throw new Error('R2 get failed');
+      const object = objects.get(key);
+      return object ? { httpMetadata: object.httpMetadata, arrayBuffer: async () => object.bytes.slice().buffer } : null;
+    },
+    async delete(key) { objects.delete(key); },
+    async list({ prefix = '' } = {}) {
+      const keys = [...objects.keys()].filter((key) => key.startsWith(prefix)).sort();
+      return { objects: keys.map((key) => ({ key, etag: objects.get(key).etag, size: objects.get(key).bytes.length })), truncated: false };
+    } };
+  return bucket;
+}
+const BUCKET = store();
+const BACKUPS = store();
+for (let n = 0; n < 60; n++) await BUCKET.put('cv/c' + n + '/one.pdf', new Uint8Array([1, 2, n]));
+const nightly = { ...env, BUCKET, BACKUPS, GRADHARBOUR_SERVICE_RUN_KEY: 'r'.repeat(40), GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40) };
+async function runs(cron, time, useEnv = nightly) {
+  calls = 0;
+  mails = 0;
+  const waits = [];
+  const errors = [];
+  const [log, error] = [console.log, console.error];
+  console.log = () => {};
+  console.error = (...line) => errors.push(line.join(' '));
+  try {
+    await worker.scheduled({ cron, scheduledTime: at(time) }, useEnv, { waitUntil: (promise) => waits.push(promise) });
+    await Promise.all(waits);
+  } finally { [console.log, console.error] = [log, error]; }
+  return { calls, mails, errors };
+}
+const measured = [];
+const inBudget = (label, run, budget = RUN_BUDGET) => { measured.push(label + ': ' + run.calls + (run.mails ? ' and ' + run.mails + ' emails' : '')); assert.ok(run.calls + run.mails <= budget,
+  label + ' used ' + run.calls + ' database calls and sent ' + run.mails + ' emails; the budget is ' + budget + '. ' + run.errors.join(' | ')); };
+const lastRun = (job) => sql.prepare('SELECT status, detail FROM ops_runs WHERE job = ? ORDER BY started_at DESC, rowid DESC LIMIT 1').get(job);
+const openAlert = (key) => sql.prepare('SELECT title, detail FROM ops_alerts WHERE key = ? AND resolved_at IS NULL').get(key);
+const count = (query, ...args) => sql.prepare(query).get(...args).n;
+
+// 2027-01-05 is a Tuesday. The first night copies every file; there are also old screenshots, unused job-site logins and deletion
+// requests to work through, and one table over a page long.
+const old = '2025-06-01T00:00:00.000Z';
+sql.exec('BEGIN');
+for (let n = 0; n < 1300; n++) put("INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, candidate_id, occurred_at) VALUES (?, 'staff', 'owner', 'owner@example.com', 'Note', 'c0', 'c0', '2026-12-30T00:00:00.000Z')", 'T-page-' + n);
+for (let n = 0; n < 30; n++) {
+  put("INSERT INTO applydesk_cloud_sessions (id, match_id, candidate_id, context_id, state, started_by, proof_key, created_at, updated_at, last_activity_at, closed_at) VALUES (?, ?, ?, ?, 'done', 'owner@example.com', ?, ?, ?, ?, ?)", 'cs' + n, `c${n}-m2`, 'c' + n, 'ctx' + n, 'proof/' + n, old, old, old, old);
+  await BUCKET.put('proof/' + n, new Uint8Array([9]));
+}
+for (let n = 40; n < 55; n++) {
+  put('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)', 'free' + n, `free${n}@example.net`, old);
+  put("INSERT INTO applydesk_portal_accounts (id, candidate_id, host, login_email, secret_enc, created_by, created_at, updated_by, updated_at) VALUES (?, ?, 'jobs.example.com', 'x@example.net', 'enc', 'owner@example.com', ?, 'owner@example.com', ?)", 'pa' + n, 'free' + n, old, old);
+}
+for (let n = 30; n < 45; n++) put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, '2026-12-13T00:00:00.000Z')", 'c' + n);
+sql.exec('COMMIT');
+const first = await runs('15 * * * *', '2027-01-05T03:15:00Z');
+inBudget('The first 03:15 run', first);
+for (const job of ['backup', 'retention', 'deletion-reminders', 'self-check']) assert.equal(lastRun(job)?.status, 'ok', job + ' on the first night: ' + first.errors.join(' | '));
+const backed = JSON.parse(lastRun('backup').detail);
+assert.equal(backed.files.copied, 60, 'every file copied, after the clean-up removed the old screenshots');
+assert.equal(count('SELECT COUNT(*) AS n FROM ops_backup_files WHERE gone_at IS NULL'), 60);
+assert.ok(backed.database.rows > 1300, 'a table over a page long is read to its end');
+assert.deepEqual([JSON.parse(lastRun('retention').detail).proofs, JSON.parse(lastRun('retention').detail).logins, JSON.parse(lastRun('deletion-reminders').detail).tasks], [30, 15, 15]);
+assert.equal(count("SELECT COUNT(*) AS n FROM applydesk_cloud_sessions WHERE proof_key IS NOT NULL"), 0);
+assert.equal(count("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Portal password deleted (no paid service)'"), 15);
+assert.equal(count("SELECT COUNT(*) AS n FROM staff_tasks WHERE title LIKE 'Deletion request waiting%'"), 15);
+// A quiet night: nothing new to copy.
+const quiet = await runs('15 * * * *', '2027-01-06T03:15:00Z');
+inBudget('A quiet 03:15 run', quiet, QUIET_BACKUP);
+assert.equal(lastRun('backup').status, 'ok');
+// Files that changed, went and came back are all written down in the same few calls.
+for (let n = 0; n < 40; n++) BUCKET.objects.delete('cv/c' + n + '/one.pdf');
+for (let n = 40; n < 50; n++) await BUCKET.put('cv/c' + n + '/one.pdf', new Uint8Array([7, n]));
+inBudget('A 03:15 run after many files changed', await runs('15 * * * *', '2027-01-07T03:15:00Z'), QUIET_BACKUP);
+assert.deepEqual((({ copied, gone }) => ({ copied, gone }))(JSON.parse(lastRun('backup').detail).files), { copied: 10, gone: 40 });
+for (let n = 0; n < 10; n++) await BUCKET.put('cv/c' + n + '/one.pdf', new Uint8Array([8, n]));
+await runs('15 * * * *', '2027-01-08T03:15:00Z');
+assert.equal(count('SELECT COUNT(*) AS n FROM ops_backup_files WHERE gone_at IS NOT NULL'), 30);
+inBudget('A 03:15 run that removes old copies', await runs('15 * * * *', '2027-02-10T03:15:00Z'), QUIET_BACKUP);
+assert.equal(count('SELECT COUNT(*) AS n FROM ops_backup_files WHERE gone_at IS NOT NULL'), 0, 'the 30-day copies are removed');
+assert.equal([...BACKUPS.objects.keys()].filter((key) => key.startsWith('files/')).length, 30);
+
+// A backup that fails never stops the other jobs, and its own failure is written down and alerted in the same hour.
+BACKUPS.failPut = true;
+await BUCKET.put('cv/c55/two.pdf', new Uint8Array([5]));
+put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c46', '2027-01-15T00:00:00.000Z')");
+const failing = await runs('15 * * * *', '2027-02-11T03:15:00Z');
+inBudget('A 03:15 run with a failing backup', failing);
+assert.deepEqual(['backup', 'retention', 'deletion-reminders', 'self-check'].map((job) => lastRun(job).status), ['failed', 'ok', 'ok', 'ok']);
+assert.equal(openAlert('job:backup')?.title, 'Daily backup failed');
+assert.equal(count("SELECT COUNT(*) AS n FROM automation_state WHERE key = 'deletion-task:c46'"), 1);
+BACKUPS.failPut = false;
+// One file that cannot be read does not lose the note of the files that were copied, nor stop the ones after it.
+BUCKET.failGet = 'cv/c56/two.pdf';
+for (const n of [56, 57]) await BUCKET.put(`cv/c${n}/two.pdf`, new Uint8Array([n]));
+await runs('15 * * * *', '2027-02-12T03:15:00Z');
+assert.equal(lastRun('backup').status, 'failed');
+assert.deepEqual(sql.prepare("SELECT key FROM ops_backup_files WHERE key LIKE '%two.pdf' ORDER BY key").all().map((row) => row.key), ['cv/c55/two.pdf', 'cv/c57/two.pdf']);
+BUCKET.failGet = null;
+// A database that would need more calls than the run has: the backup stops with a name that says so, and the other jobs still run.
+sql.exec('CREATE TABLE qa_big (n INTEGER)');
+sql.exec('WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM t WHERE n < 260000) INSERT INTO qa_big SELECT n FROM t');
+const big = await runs('15 * * * *', '2027-02-13T03:15:00Z');
+inBudget('A 03:15 run with too much to back up', big);
+assert.deepEqual([lastRun('backup').status, JSON.parse(lastRun('backup').detail).error, lastRun('self-check').status], ['failed', 'BackupTooLarge', 'ok']);
+assert.match(openAlert('job:backup').detail, /BackupTooLarge/);
+assert.ok(BACKUPS.objects.has('files/cv/c56/two.pdf'), 'the files are copied even when the database export stops');
+sql.exec('DROP TABLE qa_big');
+sql.exec("DELETE FROM service_deletion_requests");
+
+// The Monday run (2027-03-01) reads every customer's week together. It sends a few emails itself; the 5-minute job sends the rest.
+const queued = (monday) => count("SELECT COUNT(*) AS n FROM service_mail WHERE kind = 'weekly' AND id LIKE '%-' || ?", monday);
+const wentOut = () => count("SELECT COUNT(*) AS n FROM service_mail WHERE kind = 'weekly' AND sent_at IS NOT NULL");
+sql.exec("UPDATE customer_services SET expires_on = '2027-12-31'");
+sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");
+const active = count("SELECT COUNT(*) AS n FROM application_permissions WHERE mode = 'active'");
+const monday = await runs('0 8 * * *', '2027-03-01T08:00:00Z');
+inBudget('The Monday 08:00 run', monday);
+assert.equal(lastRun('weekly')?.status, 'ok', monday.errors.join(' | '));
+assert.deepEqual([queued('2027-03-01'), active], [CUSTOMERS - 1, CUSTOMERS - 1], 'every active customer has an update');
+assert.ok(wentOut() > 0 && wentOut() === monday.mails);
+inBudget('The 08:15 run after it', await runs('15 * * * *', '2027-03-01T08:15:00Z'));
+assert.equal(count("SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'weekly' AND started_at >= '2027-03-01'"), 1, 'nothing to carry on');
+const before = wentOut();
+inBudget('A 5-minute run with weekly updates waiting', await runs('*/5 * * * *', '2027-03-01T08:20:00Z'), CALLS_ALLOWED);
+assert.ok(wentOut() > before, 'the 5-minute job goes on sending');
+
+// More customers than one run takes: the hourly run finishes the day, and a Monday run that never happened is picked up by it.
+sql.exec('BEGIN');
+for (let n = 0; n < CUSTOMERS; n++) {
+  put('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)', 'd' + n, `second${n}@example.net`, old);
+  put("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, ?, '{}', ?)", 'd' + n, 'cv-d' + n, old);
+}
+sql.exec('COMMIT');
+const part = await runs('0 8 * * *', '2027-03-08T08:00:00Z');
+inBudget('A Monday run with 119 customers', part);
+assert.deepEqual([lastRun('weekly').status, queued('2027-03-08')], ['failed', 60]);
+const rest = await runs('15 * * * *', '2027-03-08T08:15:00Z');
+inBudget('The hourly run that finishes it', rest);
+assert.deepEqual([lastRun('weekly').status, queued('2027-03-08')], ['ok', CUSTOMERS * 2 - 1], rest.errors.join(' | '));
+const missed = await runs('15 * * * *', '2027-03-15T08:15:00Z');
+inBudget('The hourly run after a Monday run that never ran', missed);
+assert.equal(queued('2027-03-15'), 60);
+await runs('15 * * * *', '2027-03-22T07:15:00Z');
+assert.equal(queued('2027-03-22'), 0, 'not before 08:00 UTC');
+// In summer the Irish Monday starts at 23:00 UTC on Sunday: nobody gets a weekly update at midnight.
+await runs('15 * * * *', '2027-06-06T23:15:00Z');
+assert.equal(queued('2027-06-07'), 0, 'not on Sunday night');
+
+// 07:00: many service emails due at once. The run sends some, the 5-minute job the rest; a refusing sender costs no more.
+sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");
+const dueEmails = (time, attempts = 0) => { for (let n = 0; n < 40; n++) put("INSERT INTO service_mail (id, candidate_id, kind, next_at, attempts, payload_json) VALUES (?, ?, 'access', ?, ?, ?)",
+  'access-' + time + n, 'd' + n, time, attempts, JSON.stringify({ event: 'given', service: 'application-support', purchasedOn: '2027-03-01', expiresOn: '2027-04-01' })); };
+dueEmails('2027-03-30T06:00:00.000Z');
+const seven = await runs('0 7 * * *', '2027-03-30T07:00:00Z');
+inBudget('The 07:00 run', seven);
+assert.equal(lastRun('service-emails').status, 'ok');
+assert.ok(seven.mails >= 10, 'it sent ' + seven.mails);
+sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");
+dueEmails('2027-03-31T06:00:00.000Z', 4);
+const answer = globalThis.fetch;
+globalThis.fetch = async () => { mails += 1; return new Response('{"message":"no"}', { status: 422 }); };
+const tasks = () => count("SELECT COUNT(*) AS n FROM staff_tasks WHERE title LIKE '%email%' AND status <> 'done'");
+const tasksBefore = tasks();
+const refused = await runs('0 7 * * *', '2027-03-31T07:00:00Z', { ...nightly, GRADHARBOUR_BRIDGE_KEY: undefined });
+inBudget('The 07:00 run with a sender that refuses', refused);
+assert.equal(tasks(), tasksBefore + 1, 'one task for the owner, not one for each email');
+globalThis.fetch = answer;
+globalThis.Date = RealDate;
+
+// ---------- The agent link: one full batch of the Apply Desk client, and the 50 records an older copy of it sends (D2) ----------
+const SYNC_LIMIT = Number((await readFile(new URL('../apply-desk/applydesk/link.py', import.meta.url), 'utf8')).match(/^SYNC_LIMIT = (\d+)/m)[1]);
+const { key: agentKey } = await call('/api/staff/agents', { method: 'POST', data: { name: 'desk-limits' } }, 201);
+async function agent(path, data) {
+  calls = 0;
+  const response = await worker.fetch(new Request(origin + path, { method: 'POST', headers: { authorization: 'Bearer ' + agentKey, 'content-type': 'application/json' }, body: JSON.stringify(data) }), env);
+  const body = await response.json();
+  assert.equal(response.status, 200, path + ' after ' + calls + ' database calls: ' + JSON.stringify(body).slice(0, 300));
+  return body;
+}
+const sync = async (label, records) => {
+  const { results } = await agent('/api/agent/sync', { schema: 'gradharbour.applydesk.push.v2', records });
+  inBudget(label, { calls, mails: 0, errors: [] });
+  assert.deepEqual(results.map((row) => row.key), records.map((row) => row.key), 'one result for each record, in order');
+  return results;
+};
+const who = (n) => ({ candidateId: 'c' + n, email: `customer${n}@example.net` });
+for (const n of [0, 5, 6, 7, 8, 9, 10, 11]) for (const stage of ['find', 'apply', 'track']) await agent('/api/agent/leases', { ...who(n), stage });
+let keys = 0;
+const record = (n, kind, url, more = {}) => ({ key: (++keys).toString(16).padStart(32, '0'), kind, ...who(n), url, ...more });
+const newRole = (n, i) => record(n, 'match', `https://boards.example.com/${n}/${i}`, { company: 'Fresh ' + n + ' ' + i, role: 'Role ' + i, location: 'Dublin', source: 'Greenhouse', route: 'https://apply.example.com/' + i,
+  fit: { score: 80, verdict: 'Good fit', flags: ['SQL'] }, notes: 'Found today', matchId: 'c' + n + '-m0', cvId: 'cv-c' + n });
+const states = (results) => [...new Set(results.map((row) => row.state))];
+const fresh = Array.from({ length: SYNC_LIMIT }, (_, i) => newRole(0, i));
+assert.deepEqual(states(await sync('A full batch of new roles', fresh)), ['created']);
+assert.equal(count("SELECT COUNT(*) AS n FROM matches m JOIN applydesk_queue q ON q.match_id = m.id JOIN agent_records r ON r.result_id = m.id WHERE m.url LIKE 'https://boards.example.com/0/%' AND m.fit_json LIKE '%Good fit%' AND m.source = 'Greenhouse' AND q.state = 'ready-to-decide'"), SYNC_LIMIT);
+assert.deepEqual(states(await sync('The same batch sent again', fresh)), ['duplicate']);
+assert.deepEqual(states(await sync('A full batch for different customers', [5, 6, 7, 8, 9, 10, 11].slice(0, SYNC_LIMIT).map((n) => newRole(n, 1)))), ['created']);
+const lastWeek = day(-3);
+const applied = await sync('A full batch of applications', Array.from({ length: SYNC_LIMIT }, (_, i) => record(0, 'application', `https://boards.example.com/0/${i}`, { appliedBy: 'customer', submittedOn: lastWeek, matchId: 'c0-m0' })));
+assert.deepEqual(states(applied), ['created']);
+assert.equal(count("SELECT COUNT(*) AS n FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE m.url LIKE 'https://boards.example.com/0/%' AND q.state = 'applied'"), SYNC_LIMIT);
+assert.deepEqual(states(await sync('A full batch of outcomes', Array.from({ length: SYNC_LIMIT }, (_, i) => record(0, 'status', `https://boards.example.com/0/${i}`, { status: 'interview', notes: 'Called' })))), ['updated']);
+// 50 at once: what has no room is refused as "send it again", never lost and never an error for the whole call.
+let left = Array.from({ length: 50 }, (_, i) => newRole(5, 100 + i));
+let rounds = 0;
+while (left.length) {
+  rounds += 1;
+  assert.ok(rounds < 20, 'each call saves some records');
+  const results = await sync('50 records at once', left);
+  assert.ok(results.every((row) => row.state === 'created' || (row.state === 'rejected' && row.status === 503)), JSON.stringify(results.find((row) => row.state === 'rejected' && row.status !== 503)));
+  left = left.filter((_, i) => results[i].state !== 'created');
+}
+assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE url LIKE 'https://boards.example.com/5/1__'"), 50);
+
+// ---------- gatherReads: functions that read together themselves (readTogether, batch) join the same call ----------
+const { gatherReads, readTogether, batch, stmt } = new Function((await readFile(new URL('./common.mjs', import.meta.url), 'utf8'))
+  + (await readFile(new URL('./job-updates.mjs', import.meta.url), 'utf8')).match(/^function gatherReads[\s\S]*?^}$/m)[0] + '\nreturn { gatherReads, readTogether, batch, stmt };')();
+calls = 0;
+const shared = gatherReads(DB);
+const { one, list } = readTogether(shared);
+const readBoth = await Promise.all([one('SELECT COUNT(*) AS n FROM candidates'), list('SELECT id FROM candidates WHERE id IN (?, ?) ORDER BY id', 'c0', 'c1'),
+  batch(shared, [stmt(shared, 'SELECT id FROM candidates WHERE id = ?', 'c2')]), stmt(shared, 'SELECT id FROM candidates WHERE id = ?', 'c3').first()]);
+assert.deepEqual([readBoth[0].n > 0, readBoth[1].map((row) => row.id), readBoth[2][0].results[0].id, readBoth[3].id], [true, ['c0', 'c1'], 'c2', 'c3']);
+assert.equal(calls, 1, 'one database call for all of them');
+
+console.log('Database calls: ' + measured.join('; ') + '.');
 console.log('Free plan check passed: every staff read within ' + ROUTE_BUDGET + ' database calls for ' + CUSTOMERS + ' customers, long searches answered, and the 5-minute job had room for its steps.');

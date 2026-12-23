@@ -63,7 +63,9 @@ A client folder outside `clients/` (the cloud run's temp folder): `python push/s
 - Pushes matches, then CVs, then applications (past ones too), then outcomes, then employer emails, then closed jobs,
   then service deliverables. A CV, an application or a close waits until the platform has taken its match; a past
   application also waits for its CV when the row has one; an outcome and an email wait until the platform has
-  taken the application. Up to 50 records per call.
+  taken the application. Six records per call, because one call may ask
+  the database only 50 questions. A record the server had no room for (`rejected`, 503) is sent again in the next call
+  of the same run.
 - Marks status.csv `synced` (emails.csv `synced` for emails, `sync/deliverables.json` for deliverables) only from
   `created`, `updated` and `duplicate`. A past application the platform created also marks its outcome as taken. A `rejected` record is reported with the server's error, never marked, and is sent again next run with
   the same key.

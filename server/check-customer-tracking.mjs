@@ -5,6 +5,15 @@ import worker from '../dist/server/index.js';
 
 // Synthetic checks for customer tracking (migration 0024): LinkedIn profile links, employer updates about applications,
 // the weekly update email (send now, the mail sender, failures) and the Monday cron run. Fictional example.com people.
+// "Send now" on a Monday reports the week that just ended, so the records made today would not be in it: a run that starts on a Sunday
+// or Monday moves the clock forward to Tuesday, as check-application-service.mjs does.
+const realDate = Date;
+const irishWeekday = new Intl.DateTimeFormat('en-IE', { timeZone: 'Europe/Dublin', weekday: 'short' }).format(new realDate());
+const clockShift = ({ Sun: 2, Mon: 1 }[irishWeekday] || 0) * 86400000;
+if (clockShift) globalThis.Date = class extends realDate {
+  constructor(...args) { super(...(args.length ? args : [realDate.now() + clockShift])); }
+  static now() { return realDate.now() + clockShift; }
+};
 const sql = new DatabaseSync(':memory:');
 sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
@@ -223,6 +232,39 @@ const finnMail = sent.filter((m) => m.to === 'finn@example.com').at(-1);
 assert.match(finnMail.text, /Confirmed applications: 11\./);
 for (let i = 0; i < 11; i++) assert.match(finnMail.text, new RegExp('Role ' + i + ' at Co ' + i + ' '), 'role ' + i + ' is listed');
 sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'finn'").run(); // out of the Monday run below
+// QA 23 Dec 2026 (E5): the 30-day lines follow the same rule as the week's lines. Hugo's three roles are not in the Apply queue; one has
+// an interview the team set by hand (no employer email), one was applied for 40 days ago and has a reply this week.
+await call('/api/account', { method: 'POST', headers: person('hugo') });
+permit('hugo', 'active', {});
+insert("INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, team_decides, started_at, updated_by, updated_at) VALUES ('hugo', 1, 12, 1, ?, 'owner@example.com', ?)", at, at);
+for (const [n, days, status] of [[0, 0, 'submitted'], [1, 10, 'interview'], [2, 40, 'submitted']]) {
+  const applied = daysAgo(days).toISOString();
+  insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?, 'hugo', ?, 'Analyst', 'Dublin', ?, '', 'approved', ?, ?)`,
+    'm-hugo-' + n, 'Firm ' + n, 'https://jobs.example.com/hugo/' + n, applied, applied);
+  insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, first_interview_at) VALUES (?, ?, ?, '', '', ?, ?, ?, ?)`,
+    'a-hugo-' + n, 'm-hugo-' + n, status, applied, applied, applied.slice(0, 10), status === 'interview' ? at : null);
+}
+insert("INSERT INTO application_updates (id, application_id, candidate_id, category, sender, subject, received_at, source, added_by, created_at) VALUES ('u-hugo', 'a-hugo-2', 'hugo', 'rejection', '', '', ?, 'team', 'owner@example.com', ?)", at, at);
+assert.equal((await call('/api/staff/candidates/hugo/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'sent');
+const hugoMail = sent.filter((m) => m.to === 'hugo@example.com').at(-1).text;
+assert.match(hugoMail, /Roles applied this week: 1\n/);
+assert.match(hugoMail, /Interviews this week: 1\n/);
+assert.match(hugoMail, /Replies in the last 30 days: 1 of 2 roles \(50%\)\nInterviews in the last 30 days: 1 of 2 roles \(50%\)/);
+// QA 23 Dec 2026 (B14): no weekly update once the paid service that covers applying has ended. The last paid week is still reported,
+// and a customer with no service on record is not one whose service ended (everyone above).
+const service = (id, name, expires, removed = null) => insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at, removed_at, removed_by)
+  VALUES (?, ?, ?, '2026-01-01', ?, 'owner@example.com', ?, 'owner@example.com', ?, ?, ?)`, 'svc-' + id + '-' + name + '-' + expires, id, name, expires, at, at, removed, removed && 'owner@example.com');
+const endedBefore = daysAgo(20).toISOString().slice(0, 10);
+service('hugo', 'application-support', endedBefore);
+service('hugo', 'cv-rewrite', '2030-01-01');
+service('hugo', 'application-support', '2030-01-02', at);
+sql.prepare("DELETE FROM service_mail WHERE candidate_id = 'hugo'").run();
+assert.equal((await call('/api/staff/candidates/hugo/weekly-email', { method: 'POST', headers: owner, data: {} }, 409, mailEnv)).error, 'This customer’s paid service has ended.');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE candidate_id = 'hugo'").get().n, 0);
+sql.prepare("UPDATE customer_services SET expires_on = ? WHERE id = ?").run(today, 'svc-hugo-application-support-' + endedBefore);
+assert.equal((await call('/api/staff/candidates/hugo/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'sent');
+sql.prepare("DELETE FROM service_mail WHERE candidate_id = 'hugo'").run();
+sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'hugo'").run(); // back for one Monday below
 // Audit 17 Dec 2026: two sends at the same moment (two presses of "Send weekly update now" and the 5-minute tick) send one
 // email. Each email is claimed before it is sent; only the claim's winner sends it.
 await call('/api/account', { method: 'POST', headers: person('gail') });
@@ -353,6 +395,17 @@ try {
   await hourly(monday + 135 * 60000);
   assert.deepEqual(weeklyRuns().slice(runsBefore), ['failed', 'ok'], 'nothing more to do');
   sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id LIKE 'zz-many-%'").run();
+  // QA 23 Dec 2026 (B14): the week reported on 14 December is 7 to 13 December. A service that ended on the 6th gets no update, one
+  // that ended on the 7th does.
+  sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'hugo'").run();
+  const hugoQueued = () => sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE id = 'weekly-hugo-2026-12-14'").get().n;
+  for (const [ends, updates] of [['2026-12-06', 0], ['2026-12-07', 1]]) {
+    sql.prepare("UPDATE customer_services SET expires_on = ? WHERE candidate_id = 'hugo' AND service = 'application-support' AND removed_at IS NULL").run(ends);
+    await worker.scheduled({ cron: '0 8 * * *', scheduledTime: monday }, env, ctx);
+    await Promise.all(waits.splice(0));
+    assert.equal(hugoQueued(), updates, 'service ended ' + ends);
+  }
+  sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'hugo'").run();
 } finally {
   globalThis.Date = RealDate;
 }

@@ -155,7 +155,7 @@ Open a customer file and go to **Connections**. Add or update a site's login (th
 - A cloud session that pauses or is ready to submit also sends the holder (else the owner) an email and the owner a WhatsApp message. They name the reason, never a code or a password.
 - Ask the customer sends one email to the customer's sign-in address and puts a notice in their dashboard messages. It never asks for a code by email, WhatsApp or chat.
 - The 5-minute check sends the reminders in the table above, once per time in the state. A reminder that fails is tried three times, then one owner task "Apply Desk reminders failing". Three failed runs in a row for a customer, or no run summary for 6 hours while customers are running, make an owner task. A disconnected job mailbox is reported to the customer.
-- Each customer gets a weekly Apply Desk email on Monday from 09:00 Dublin time.
+- Each customer gets one weekly email on Monday. With Application Support on, it is the weekly update: the 08:00 UTC run queues up to 60 customers, the hourly run queues the rest, and the 5-minute job sends four at a time. A customer whose Application Support ended before the reported week gets none. A running customer whose application service is off gets the Apply Desk email instead, from 09:00 Dublin time.
 
 ### Cloud run
 
@@ -206,15 +206,18 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 
 **Error logs.** A server error is logged in Workers Logs as `GradHarbour request failed:` with the request id (Cloudflare's `cf-ray`), method, route with ids replaced by `:id`, error name and code location. The error message and request data are never logged, as they can hold personal details. The answer carries the same id in `X-Request-Id`, so a customer or teammate can quote it.
 
-**Daily at 03:15 UTC (before the self-check).**
+**Daily at 03:15 UTC (before the self-check).** The clean-up and the reminders run first, so a backup that fails never stops them; the self-check of the same hour records and alerts the failure.
 
-1. Backup (`server/backup.mjs`) into the private bucket `gradharbour-backups` (binding `BACKUPS`):
+1. Retention limits (`server/retention.mjs`, all periods in the `RETENTION` object there).
+2. Deletion reminders: a deletion request 21 days old gets one task for the first owner, due at day 28, naming no customer. From day 28 the red alert above.
+3. Backup (`server/backup.mjs`) into the private bucket `gradharbour-backups` (binding `BACKUPS`):
    - `d1/<date>.ndjson.gz`: every database table as gzipped NDJSON. Line 1 describes the file; each further line is `{"t": table, "r": row}`. Sign-in sessions, sign-in attempts and codes, mailbox sign-in states and rate-limit rows are left out.
    - `files/<key>`: a copy of every object in `gradharbour-uploads` (CVs, Word copies, confirmation screenshots), copied again when it changes, at most 300 per day (the rest the next day).
    - Database exports are kept 30 days. A file deleted from the uploads bucket (a CV replaced, a customer deleted) has its copy deleted 30 days later, so a backup never keeps erased data longer than 30 days.
    - Without the binding the run is recorded as skipped and the owners get a red alert.
-2. Retention limits (`server/retention.mjs`, all periods in the `RETENTION` object there).
-3. Deletion reminders: a deletion request 21 days old gets one task for the first owner, due at day 28, naming no customer. From day 28 the red alert above.
+   - A file that cannot be copied is tried again the next day; the others are still copied, and the run is recorded as failed. A database export that fails does not stop the file copies.
+
+**Database calls.** Cloudflare's Free plan gives each scheduled run 50 database calls (one `batch()` counts as one). `server/check-free-plan-limits.mjs` keeps the 03:15 run, the Monday weekly update, the 07:00 service emails and an agent sync at 45 or fewer with 60 customers. The backup reads up to 10,000 rows per call and may use 24 calls. A database that needs more ends the export with `BackupTooLarge` in the "Daily backup failed" alert: raise `BACKUP_CALLS` (`server/backup.mjs`) after moving to the paid plan, or shorten a retention period.
 
 **Retention limits.** The privacy notice periods stay where they were: website messages 90 days and mail to support@ from people who are not customers 90 days (`public.mjs`, `facts.mjs`), fit checks and call bookings 12 months (`public.mjs`), job-site logins 30 days after the service ends (`applydesk-vault.mjs`). The periods below are cautious ones; the privacy notice states them too (`server/check-public-legal.mjs` compares the pages with `RETENTION`):
 
@@ -229,7 +232,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - Job runs, error counts and resolved alerts: 90 days.
 - Backups: 30 days (above).
 
-**Deleting a customer** (Operations > Application service > Deletion requests, owners) removes their account data, CV files, screenshots, job-site logins, collect links, the apply queue and cloud sessions, and also what they sent before they were a customer: website messages, fit checks, call bookings, mail to support@, queued emails, their Contacts record and their WhatsApp chat (matched on the phone numbers they gave). Team tasks stay without their name or email; the activity log stays without their identity. "Export account records" in their dashboard includes all of this, without passwords, tokens or the team's notes.
+**Deleting a customer** (Operations > Engine > Application service > Needs attention, `/staff#service-operations`, owners) removes their account data, CV files, screenshots, job-site logins, collect links, the apply queue and cloud sessions, and also what they sent before they were a customer: website messages, fit checks, call bookings, mail to support@, queued emails, their Contacts record and their WhatsApp chat (matched on the phone numbers they gave). Team tasks stay without their name or email; the activity log stays without their identity. "Export account records" in their dashboard includes all of this, without passwords, tokens or the team's notes.
 
 **Restore (manual, a founder with the Cloudflare login).**
 
@@ -273,7 +276,7 @@ Agent keys (Operations > Team > Apply Desk agents) work for 90 days from when th
 
 The first refusal of the day opens an amber alert ("WhatsApp AI answers stopped at today's limit of 100", or "Cloud runs stopped at ..."). The hourly self-check emails it with the other alerts and resolves it when the Irish day ends. A change to a cap is in the activity log.
 
-**Founder digest.** One email a day to the owners (`GRADHARBOUR_OWNER_EMAIL`), from the first hourly run from 07:00 Irish time (07:15; 06:15 UTC in summer). It lists the open red and amber alerts; what waits for a person (Apply queue by state, WhatsApp chats waiting, website messages not answered, help messages with no reply, open and overdue tasks, open refund checks, deletion requests); what failed in the last 24 hours (scheduled jobs, Gmail bridge emails, automation runs, server errors); and yesterday's AI and cloud use against the caps. On Mondays a second email, the weekly report for the 7 days before: customers with a live paid service, paid services started, applications sent, employer replies and interview invitations with their rates, offers, refund risk (Application Support periods ending in the next 14 days with no interview invitation yet, and open refund checks), AI and cloud use, recorded spend and cost per customer. Revenue is not recorded on the site yet (payments are not connected), so the report says so.
+**Founder digest.** One email a day to the owners (`GRADHARBOUR_OWNER_EMAIL`), from the first hourly run from 07:00 Irish time (07:15; 06:15 UTC in summer). It lists the open red and amber alerts; what waits for a person (Apply queue by state, WhatsApp chats waiting, website messages not answered, help messages with no reply, open and overdue tasks, open refund checks, deletion requests, and how many customers stopped a role, paused or withdrew in the last 24 hours); what failed in the last 24 hours (scheduled jobs, Gmail bridge emails, automation runs, server errors); and yesterday's AI and cloud use against the caps. On Mondays a second email, the weekly report for the 7 days before: customers with a live paid service, paid services started, applications sent, employer replies and interview invitations with their rates, offers, refund risk (Application Support periods ending in the next 14 days with no interview invitation yet, and open refund checks), AI and cloud use, recorded spend and cost per customer. Revenue is not recorded on the site yet (payments are not connected), so the report says so.
 
 - Once a day: the run claims the day in `automation_state` (`founder-day:<date>`) before it starts. A run that fails is tried again on the next hours, 3 runs a day in all (QA 17 Dec 2026); Resend's idempotency key and the Gmail bridge's dedupe key keep a retry from sending an email twice. Each run is in `ops_runs` as `founder-digest`; a failed or missing run becomes an alert.
 - Sent through Resend (`GRADHARBOUR_RESEND_KEY`), else the company Gmail bridge, like the alert email. It uses 1 Resend email a day (2 on Mondays), inside the room the 50-a-day automation cap leaves on the Resend free plan. With no sender set up, the run is skipped.

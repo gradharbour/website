@@ -10,34 +10,36 @@ async function servicePrivateRoute(request, env, url, user) {
     // Everything GradHarbour keeps about this person (their copy of their data). Sign-in secrets (password hash,
     // session and mailbox tokens) and staff-only notes are left out. Website forms are matched on the account email.
     const email = cleanEmail(user.email || '');
-    const mine = (sql) => all(stmt(db, sql, user.id));
-    const byEmail = (sql) => email ? all(stmt(db, sql, email)) : [];
+    // All reads below go to the database in one call (gatherReads). One call each made 41, close to the 50 the Free plan allows (QA 23 Dec 2026, H13).
+    const reads = gatherReads(db);
+    const mine = (sql) => all(stmt(reads, sql, user.id));
+    const byEmail = (sql) => email ? all(stmt(reads, sql, email)) : [];
     // Both: rows linked to the account (?1) or carrying the account email (?2).
-    const both = (sql) => all(stmt(db, sql, user.id, email || ''));
+    const both = (sql) => all(stmt(reads, sql, user.id, email || ''));
     const waIds = await serviceWhatsAppIds(db, user.id, email);
     const [profile, cv, cvs, work, permission, permissionEvents, applications, support, supportReplies, searchPreferences, matches,
       decisionEvents, applicationUpdates, jobMail, feedback, availabilityReplies, mailbox, draft, deliverables, sessions, links, services,
       enquiries, leads, introCalls, jobAccounts, collectLinks, applyQueue, autopilot, cloudSessions, runs, setups, waChats, waMessages, inboundMail,
-      contactRecord, activity, checklist, statusEvents, emails] = await Promise.all([
-      getProfile(db,user.id),getCv(db,user.id),listTailoredCvs(db,user.id),
-      all(stmt(db,'SELECT * FROM delegated_work WHERE candidate_id=?',user.id)),
-      stmt(db,'SELECT * FROM application_permissions WHERE candidate_id=?',user.id).first(),
-      all(stmt(db,'SELECT * FROM application_permission_events WHERE candidate_id=? ORDER BY revision',user.id)),
-      all(stmt(db,'SELECT a.* FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?',user.id)),
-      all(stmt(db,'SELECT id,message,created_at,reply,replied_at FROM support_messages WHERE candidate_id=?',user.id)),
+      contactRecord, activity, checklist, statusEvents, emails, formEntries] = await Promise.all([
+      getProfile(reads,user.id),getCv(reads,user.id),listTailoredCvs(reads,user.id),
+      all(stmt(reads,'SELECT * FROM delegated_work WHERE candidate_id=?',user.id)),
+      stmt(reads,'SELECT * FROM application_permissions WHERE candidate_id=?',user.id).first(),
+      all(stmt(reads,'SELECT * FROM application_permission_events WHERE candidate_id=? ORDER BY revision',user.id)),
+      all(stmt(reads,'SELECT a.* FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?',user.id)),
+      all(stmt(reads,'SELECT id,message,created_at,reply,replied_at FROM support_messages WHERE candidate_id=?',user.id)),
       mine('SELECT r.message_id,r.reply,r.created_at FROM support_replies r JOIN support_messages s ON s.id=r.message_id WHERE s.candidate_id=? ORDER BY r.created_at'),
-      stmt(db,'SELECT * FROM candidate_search_preferences WHERE candidate_id=?',user.id).first(),
+      stmt(reads,'SELECT * FROM candidate_search_preferences WHERE candidate_id=?',user.id).first(),
       mine('SELECT id,company,role,location,url,notes,decision,created_at,decided_at FROM matches WHERE candidate_id=? ORDER BY created_at'),
       mine('SELECT match_id,decision,occurred_at FROM match_decision_events WHERE candidate_id=? ORDER BY occurred_at'),
       mine('SELECT application_id,source,category,sender,subject,received_at,added_by,created_at FROM application_updates WHERE candidate_id=? ORDER BY received_at'),
       mine('SELECT e.work_id,e.category,e.subject,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? ORDER BY e.received_at'),
       mine('SELECT work_id,value,at FROM job_feedback WHERE candidate_id=?'),
       mine('SELECT work_id,address,reply_to,subject,availability,status,created_at FROM availability_replies WHERE candidate_id=?'),
-      stmt(db,'SELECT address,connected_at,disconnected_at FROM job_mailboxes WHERE candidate_id=?',user.id).first(),
-      stmt(db,'SELECT cv_id,profile_json,updated_at FROM onboarding_drafts WHERE candidate_id=?',user.id).first(),
+      stmt(reads,'SELECT address,connected_at,disconnected_at FROM job_mailboxes WHERE candidate_id=?',user.id).first(),
+      stmt(reads,'SELECT cv_id,profile_json,updated_at FROM onboarding_drafts WHERE candidate_id=?',user.id).first(),
       mine('SELECT service,status,note,file_url,updated_at FROM service_deliverables WHERE candidate_id=?'),
       mine("SELECT id,starts_at,duration_min,status,created_at FROM intro_calls WHERE candidate_id=? AND kind='session' ORDER BY starts_at"),
-      stmt(db,'SELECT linkedin_url,updated_at FROM candidate_links WHERE candidate_id=?',user.id).first(),
+      stmt(reads,'SELECT linkedin_url,updated_at FROM candidate_links WHERE candidate_id=?',user.id).first(),
       mine('SELECT service,purchased_on,expires_on,removed_at FROM customer_services WHERE candidate_id=? ORDER BY purchased_on'),
       byEmail('SELECT id,message,created_at FROM public_enquiries WHERE lower(reply_email)=? ORDER BY created_at'),
       byEmail(`SELECT id,name,email,phone,country,visa_type,permission_end,graduation_date,target_role,blocker,recommended_service,score,
@@ -50,15 +52,15 @@ async function servicePrivateRoute(request, env, url, user) {
       mine('SELECT site,host,created_at AS createdAt,expires_at AS expiresAt,used_at AS usedAt,revoked_at AS revokedAt FROM applydesk_collect_links WHERE candidate_id=? ORDER BY created_at'),
       mine(`SELECT q.match_id AS matchId,m.company,m.role,q.state,q.reason,q.route,q.decided_at AS decidedAt,q.state_at AS stateAt
         FROM applydesk_queue q LEFT JOIN matches m ON m.id=q.match_id WHERE q.candidate_id=? ORDER BY q.state_at`),
-      stmt(db,`SELECT running,daily_cap AS dailyCap,team_decides AS teamDecides,team_consent_at AS teamConsentAt,team_consent_channel AS teamConsentChannel,
+      stmt(reads,`SELECT running,daily_cap AS dailyCap,team_decides AS teamDecides,team_consent_at AS teamConsentAt,team_consent_channel AS teamConsentChannel,
         team_confirmed_at AS teamConfirmedAt,started_at AS startedAt,updated_at AS updatedAt FROM applydesk_autopilot WHERE candidate_id=?`,user.id).first(),
       mine(`SELECT match_id AS matchId,route,state,pause_reason AS pauseReason,approved_at AS approvedAt,closed_reason AS closedReason,created_at AS createdAt,
         closed_at AS closedAt,proof_key IS NOT NULL AS proofScreenshot FROM applydesk_cloud_sessions WHERE candidate_id=? ORDER BY created_at`),
       mine('SELECT started_at AS startedAt,finished_at AS finishedAt,found,built,avg_ats AS avgAts FROM applydesk_runs WHERE candidate_id=? ORDER BY started_at'),
       mine('SELECT action,channel,created_at AS createdAt FROM customer_setups WHERE candidate_id=? ORDER BY created_at'),
       // WhatsApp chats with the company number, matched on the phone numbers they gave us.
-      waIds.length ? all(stmt(db,`SELECT id,wa_id AS number,name,state,opted_out AS optedOut,created_at AS createdAt FROM wa_chats WHERE wa_id IN (${waIds.map(()=>'?').join(',')})`,...waIds)) : [],
-      waIds.length ? all(stmt(db,`SELECT w.chat_id AS chatId,w.direction,w.body,w.created_at AS createdAt FROM wa_messages w JOIN wa_chats c ON c.id=w.chat_id
+      waIds.length ? all(stmt(reads,`SELECT id,wa_id AS number,name,state,opted_out AS optedOut,created_at AS createdAt FROM wa_chats WHERE wa_id IN (${waIds.map(()=>'?').join(',')})`,...waIds)) : [],
+      waIds.length ? all(stmt(reads,`SELECT w.chat_id AS chatId,w.direction,w.body,w.created_at AS createdAt FROM wa_messages w JOIN wa_chats c ON c.id=w.chat_id
         WHERE c.wa_id IN (${waIds.map(()=>'?').join(',')}) ORDER BY w.created_at`,...waIds)) : [],
       both('SELECT subject,body,status,received_at AS receivedAt FROM inbound_mail WHERE candidate_id=?1 OR lower(from_address)=?2 ORDER BY received_at'),
       both(`SELECT first_name AS firstName,last_name AS lastName,email,phone,job_title AS jobTitle,linkedin_url AS linkedinUrl,city,lifecycle,
@@ -70,8 +72,8 @@ async function servicePrivateRoute(request, env, url, user) {
         OR key='account-access:'||?1`),
       mine('SELECT e.application_id AS applicationId,e.status,e.occurred_at AS occurredAt FROM application_status_events e JOIN applications a ON a.id=e.application_id JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=? ORDER BY e.occurred_at'),
       mine('SELECT kind,next_at AS queuedFor,sent_at AS sentAt FROM service_mail WHERE candidate_id=? ORDER BY next_at'),
+      mine('SELECT match_id AS matchId,step,field,kind,value,created_at AS createdAt FROM applydesk_form_entries WHERE candidate_id=? ORDER BY created_at,step'),
     ]);
-    const formEntries=await mine('SELECT match_id AS matchId,step,field,kind,value,created_at AS createdAt FROM applydesk_form_entries WHERE candidate_id=? ORDER BY created_at,step');
     const whatsapp=waChats.map(chat=>({...chat,messages:waMessages.filter(message=>message.chatId===chat.id).map(({chatId,...message})=>message)}));
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},profile,searchPreferences,links,permission,
       permissionEvents,draft,cv,cvs,matches,decisionEvents,work,applications,statusEvents,applicationUpdates,jobMail,feedback,availabilityReplies,mailbox,
@@ -122,7 +124,7 @@ async function serviceOperations(env,user,role) {
   const pilotFounder=pilot && (await pilotNoticeFounders(env,pilot)).includes(user.email);
   const canReview=role==='owner' || role==='admin' || pilotFounder;
   const pilotCandidate=pilot?.candidate||null;
-  const [customers,work,email,last,issues,deletions,mailboxes,interviews,applicationTiming] = await Promise.all([
+  const [customers,work,email,last,issues,deletions,mailboxes,interviews,applicationTiming,files] = await Promise.all([
     stmt(db,'SELECT COUNT(*) AS total FROM candidates').first(),
     all(stmt(db,'SELECT state, COUNT(*) AS total FROM delegated_work GROUP BY state')),
     stmt(db,'SELECT COUNT(sent_at) AS accepted, COUNT(*)-COUNT(sent_at) AS pending, COALESCE(SUM(CASE WHEN attempts>0 AND sent_at IS NULL THEN 1 ELSE 0 END),0) AS retrying FROM service_mail').first(),
@@ -146,6 +148,7 @@ async function serviceOperations(env,user,role) {
       ) SELECT COUNT(*) AS sampleSize,AVG((julianday(sent.first_at)-julianday(consent.first_at))*24) AS hours
       FROM sent JOIN consent USING(candidate_id) JOIN candidates c ON c.id=consent.candidate_id
       WHERE sent.first_at>=consent.first_at AND (? IS NULL OR c.email=?)`,pilotCandidate,pilotCandidate).first(),
+    stmt(db,FILES_WAITING).first(),
   ]);
   return json({customers:customers.total,work,email,integrations:await jobSwitches(db),canToggle:role==='owner',mailboxAvailable:jobMailboxEnabled(env),
     unfinished:(await stmt(db,"SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'')").first()).total,
@@ -155,6 +158,8 @@ async function serviceOperations(env,user,role) {
     sources:await all(stmt(db,"SELECT COALESCE(json_extract(d.vacancy_json,'$.source'),'Provider') AS name,COUNT(*) AS found,SUM(CASE WHEN d.state IN ('submitted','emailed') THEN 1 ELSE 0 END) AS applications,SUM(CASE WHEN a.first_interview_at IS NOT NULL THEN 1 ELSE 0 END) AS interviews FROM delegated_work d LEFT JOIN applications a ON a.id=d.id GROUP BY name ORDER BY found DESC")),
     connectedMailboxes:(await stmt(db,"SELECT COUNT(*) AS total FROM job_mailboxes WHERE disconnected_at IS NULL").first()).total,last:last?JSON.parse(last.value):null,
     pilot:Boolean(pilot),connected:Boolean(env.GRADHARBOUR_SERVICE_RUN_KEY && (pilot || jobGatewayReady(env))),
+    // Files of deleted accounts that storage has not removed yet: the owner's "Retry file removal" button shows while there are any (G4).
+    pendingFiles:files.pending,
     deletions,issues:issues.map(row=>{
       const job=JSON.parse(row.vacancy_json);
       return {id:row.id,email:row.email,company:job.company,role:job.role,state:row.state,reason:row.reason,attempts:row.attempts,
@@ -179,17 +184,23 @@ function serviceInterviewQueue(db,pilot) {
     ORDER BY deadline IS NULL,deadline,received_at DESC,id LIMIT 25`,pilot?.candidate||null,pilot?.candidate||null,pilot?.board||null));
 }
 
+// Removes the waiting files of deleted accounts from storage, up to 100 a run, and returns how many still wait. A file leaves the ledger
+// only once storage has removed it. All the finished ones leave in one call, so a run makes three database calls however many files there
+// are: one call each took the deletion of a customer with 60 CVs past the Free plan's 50 calls (QA 23 Dec 2026, G1 and H6).
+const FILES_WAITING='SELECT COUNT(*) AS pending FROM service_file_deletions';
 async function serviceRemoveFiles(env) {
   const db = env.DB;
+  const removed = [];
   const files = await all(stmt(db,'SELECT file_id FROM service_file_deletions ORDER BY requested_at LIMIT 100'));
   for (const {file_id} of files) {
     try {
       await env.BUCKET.delete(cvKey(file_id));
       await env.BUCKET.delete(cvDocxKey(file_id));
-      await run(stmt(db,'DELETE FROM service_file_deletions WHERE file_id=?',file_id));
+      removed.push(file_id);
     } catch { /* The outstanding object stays in the deletion ledger. */ }
   }
-  return (await stmt(db,'SELECT COUNT(*) AS pending FROM service_file_deletions').first()).pending;
+  if (removed.length) await run(stmt(db,'DELETE FROM service_file_deletions WHERE file_id IN (SELECT value FROM json_each(?))',JSON.stringify(removed)));
+  return (await stmt(db,FILES_WAITING).first()).pending;
 }
 
 // The WhatsApp numbers (wa_chats.wa_id: country code and number, digits only) of the phones a person gave us: on a fit
@@ -300,6 +311,10 @@ async function serviceApproveDeletion(request,env,user) {
     queries.push(stmt(db,'DELETE FROM '+table+' WHERE candidate_id=?',id));
   }
   queries.push(stmt(db,'DELETE FROM candidates WHERE id=?',id));
-  await batch(db,queries);
-  return json({removed:true,pendingFiles:await serviceRemoveFiles(env)});
+  queries.push(stmt(db,FILES_WAITING));
+  // From here the account is gone: a database error while its files are removed is not an error of the deletion. The answer then says how
+  // many files wait, and the owner's "Retry file removal" (dist/application-operations.js) takes them.
+  let pendingFiles = (await batch(db,queries)).at(-1).results[0].pending;
+  try { pendingFiles = await serviceRemoveFiles(env); } catch { console.error('CV files of a deleted account are waiting for removal.'); }
+  return json({removed:true,pendingFiles});
 }
