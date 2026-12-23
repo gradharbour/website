@@ -258,7 +258,6 @@
 .d-inline { width: 100%; min-height: 32px; padding: 4px 6px; border: 1px dashed transparent; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: text; overflow-wrap: anywhere; }
 .d-inline.is-empty { color: var(--d-ink-2); }
 .d-inline:hover, .d-inline:focus-visible { border-color: var(--control-line); }
-.d-notes input { width: 100%; min-height: 34px; padding: 4px 8px; border: 1px solid var(--action); border-radius: 6px; background: var(--d-card); color: var(--ink); font: inherit; font-size: 13px; }
 .d-due { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 /* A long name with no spaces wraps inside the card instead of running out of it (QA 17 Dec H15). */
 button.d-action-link { min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--d-line); text-underline-offset: 3px; cursor: pointer; overflow-wrap: anywhere; }

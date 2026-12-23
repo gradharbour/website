@@ -484,6 +484,27 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   const inTable = (id) => ({ ...sql.prepare('SELECT status, notes FROM applications WHERE id = ?').get(id) });
   await open.until(() => inTable('cian-due').notes === 'We sent a reminder', 'the note in the table');
   assert.equal(inTable('cian-due').status, 'submitted');
+  // Going through the statuses with the arrow keys saves the last one only: an interview and an offer on the way to Unsuccessful
+  // would be recorded, and the customer sees those. One Undo goes back to what is saved. Also after a change of many.
+  const undos = () => open.all('.d-toast-undo');
+  for (const status of ['interview', 'offer', 'rejected']) open.stage('cian-due').choose(status);
+  assert.equal(undos().length, 1);
+  undos()[0].click();
+  assert.equal(open.stage('cian-due').value, 'submitted');
+  assert.equal(undos().length, 0);
+  open.document.querySelector('#cc-pipeline thead input').checked = true;
+  open.document.querySelector('#cc-pipeline thead input').dispatchEvent(new Event('change'));
+  open.button('Change', open.document.querySelector('.d-bulk')).click();
+  open.button('Set to Offer', open.document.getElementById('cc-menu')).click();
+  const onHowMany = () => Number(open.all('.d-toast').map((toast) => /^Offer set on (\d+)/.exec(toast.textContent)).find(Boolean)[1]);
+  const chosen = onHowMany();
+  open.stage('cian-due').choose('withdrawn');
+  assert.equal(undos().length, 2);
+  assert.equal(onHowMany(), chosen - 1, 'the message counts what it still changes');
+  undos()[1].click();
+  assert.deepEqual([open.stage('cian-due').value, open.stage('cian-quiet').value], ['submitted', 'offer'], 'the change of many no longer holds this one');
+  undos()[0].click();
+  assert.deepEqual([open.stage('cian-due').value, open.stage('cian-quiet').value], ['submitted', inTable('cian-quiet').status]);
   const typed = open.note('cian-offer', 'Half a sent');
   assert.equal(!open.win.dispatchEvent(new Event('beforeunload', { cancelable: true })), true);
   press(typed, 'Escape');
@@ -554,6 +575,10 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   fold.dispatchEvent(new Event('toggle'));
   await today.until(() => fold.querySelectorAll('li').length, 'the recent activity');
   assert.deepEqual(today.asked(), ['GET activity']);
+  // An entry about a record nobody knows by its id says who did it.
+  const entry = fold.querySelectorAll('li').find((item) => /^Call outcome/.test(item.textContent));
+  assert.match(entry.textContent, /· owner@example\.com/);
+  assert.ok(!/call-late/.test(fold.textContent));
 
   // The address names the open tab, also after a key or a tile, so a reload and the Today tab itself work (A10).
   const openTab = (page) => page.all('.s-view').find((item) => item.classList.contains('is-active')).id;
@@ -616,10 +641,16 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   const tabs = async (hash, kept) => {
     const tab = new Map(kept ? [['gh-place-staff', kept]] : []);
     const address = { pathname: '/staff', search: '', hash };
-    const page = await openPage({ views: { today: 'command-centre', tasks: 'crm-tasks' }, modules: ['staff-views.js', 'staff-crm-kit.js'], fetch: site, extra: { window: Object.assign(new EventTarget(), { scrollTo() {} }), location: address,
+    const win = Object.assign(new EventTarget(), { scrollTo() {} });
+    const page = await openPage({ views: { today: 'command-centre', tasks: 'crm-tasks' }, modules: ['staff-views.js', 'staff-crm-kit.js'], fetch: site, extra: { window: win, location: address,
       history: { replaceState: (state, title, url) => { address.hash = new URL(url, origin).hash; } }, sessionStorage: { getItem: (key) => tab.get(key) ?? null, removeItem: (key) => tab.delete(key) } } });
     page.document.dispatchEvent(new Event('gh:staff-ready'));
-    return [page.document.querySelector('.is-active')?.id, address.hash, tab.size];
+    const [opened, at] = [page.document.querySelector('.is-active')?.id, address.hash];
+    // Back to an address with other filters as well: Chrome then sends popstate only, no hashchange.
+    Object.assign(address, { search: '?status=submitted', hash: opened === 'tasks' ? '#today' : '#tasks' });
+    win.dispatchEvent(new Event('popstate'));
+    assert.equal(page.document.querySelector('.is-active')?.id, address.hash.slice(1), 'Back opens the tab in the address');
+    return [opened, at, tab.size];
   };
   assert.deepEqual(await tabs('#%'), ['today', '#%', 0]);
   assert.deepEqual(await tabs('', '#crm-tasks?task=1'), ['tasks', '#crm-tasks?task=1', 0]);

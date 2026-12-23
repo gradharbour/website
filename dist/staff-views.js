@@ -53,6 +53,8 @@ function route() {
 }
 
 window.addEventListener('hashchange', route);
+// Back and Forward between addresses with other filters as well (?status=…): Chrome sends no hashchange for those.
+window.addEventListener('popstate', route);
 document.addEventListener('gh:staff-ready', () => {
   ready = true;
   if (tabs) tabs.hidden = false;

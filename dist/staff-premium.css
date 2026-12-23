@@ -207,6 +207,9 @@ body.staff-page .s-pipeline .d-bulk {
 }
 body.staff-page .s-pipeline .d-bulk :is(.button, .d-linkish) { min-height: 36px; }
 body.staff-page:has(.d-bulk:not([hidden])) .d-toasts { bottom: 84px; }
+/* Messages: a change that was not saved has a red edge, in dark too. The line under a message is the one blue and runs as long as Undo works. */
+html body.customer-page.staff-page .d-toast.is-error { box-shadow: inset 4px 0 0 var(--d-bad), 0 18px 40px -16px rgb(0 0 0 / .4); }
+body.staff-page .d-toast:has(.d-toast-undo)::after { background: var(--action); animation-duration: 6s; }
 
 /* Applications: seven columns that always fit. Where the list is narrow (phones, tablets, a small window beside the open
    menu) each application is a short card instead, so the width of the list decides, not the width of the window. */
@@ -234,6 +237,11 @@ body.staff-page .s-apps .s-lbl { display: none; }
 body.staff-page .s-apps .s-twin { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 3px; font-size: 13px; }
 body.staff-page .s-apps .d-inline { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 body.staff-page .s-apps .d-notes .d-sub { margin-top: 3px; }
+html body.customer-page.dash.staff-page .s-apps .d-notes textarea {
+  display: block; width: 100%; min-height: 52px; max-height: 150px; padding: 5px 8px; resize: none; field-sizing: content; border-color: var(--action); border-radius: 8px; font: 400 13px/1.45 var(--font);
+}
+body.staff-page .s-apps .d-empty { justify-items: start; padding: 10px 8px 14px; border: 0; }
+body.staff-page .s-apps tr:has(.d-empty):hover { background: none; } /* not a row to press */
 /* The status, in its own colour, is the drop-down that changes it. */
 html body.customer-page.dash.staff-page .s-pipeline .s-status {
   width: 100%; min-height: 32px; padding: 3px 6px 3px 10px; border-color: transparent; border-radius: 999px;
@@ -282,7 +290,7 @@ body.staff-page .s-dots:is(:hover, [aria-expanded="true"]) { background: var(--g
   body.staff-page .s-apps .s-dots { width: 44px; height: 44px; }
   body.staff-page .s-apps button.d-linkish { min-height: 44px; }
   body.staff-page .s-apps .d-notes .d-inline { min-height: 44px; padding: 4px 0; border: 0; color: var(--muted); }
-  body.staff-page .s-apps .d-notes input { min-height: 44px; }
+  html body.customer-page.dash.staff-page .s-apps .d-notes textarea { margin: 4px 0; padding: 8px 10px; font-size: 16px; }
 }
 
 /* Board: five lanes side by side where they fit, otherwise one after the other, sideways. */

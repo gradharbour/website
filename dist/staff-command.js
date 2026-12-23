@@ -71,6 +71,7 @@ const nameOf = (person) => person.name || person.email || '';
 // For searching: small letters without accents, so "siobhan" finds Siobhán.
 const plain = (text) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const onTouch = () => matchMedia('(hover: none)').matches; // a phone: no keys to press, so none are named
 const clock = (value) => new Date(value).toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
 // "Today 15:00", "Tomorrow 10:30", "Mon 28 Dec 11:00".
 function dayAndTime(value) {
@@ -109,9 +110,11 @@ function showToast(...content) {
   while (toastRegion.children.length > 4) ([...toastRegion.children].find((item) => !item.classList.contains('is-error')) || toastRegion.children[0]).remove();
   return toast;
 }
+// message: the toast's words, or a function that gives them (a change of many can lose one of them while it waits).
 function withUndo(message, { apply, revert, save }) {
+  const words = () => (typeof message === 'function' ? message() : message);
   apply();
-  const said = el('span', { text: message });
+  const said = el('span', { text: words() });
   const undo = el('button', { type: 'button', class: 'd-toast-undo', text: 'Undo' });
   const toast = showToast(said, undo);
   const entry = {};
@@ -122,7 +125,7 @@ function withUndo(message, { apply, revert, save }) {
     saving += 1;
     try {
       await save();
-      said.textContent = message + ' · saved';
+      said.textContent = words() + ' · saved';
       setTimeout(() => toast.remove(), 3000);
     } catch (error) {
       revert();
@@ -134,13 +137,18 @@ function withUndo(message, { apply, revert, save }) {
     }
     saving -= 1;
   };
-  undo.addEventListener('click', () => {
-    if (!waiting.delete(entry)) return;
+  entry.drop = () => {
+    if (!waiting.delete(entry)) return false;
     clearTimeout(entry.timer);
-    revert(); toast.remove(); announce('Undone: ' + message);
-  });
+    revert();
+    toast.remove();
+    return true;
+  };
+  entry.reword = () => { said.textContent = words(); };
+  undo.addEventListener('click', () => { if (entry.drop()) announce('Undone: ' + words()); });
   entry.timer = setTimeout(entry.finish, UNDO_MS);
   waiting.add(entry);
+  return entry;
 }
 function announce(text) {
   const note = showToast(el('span', { text }));
@@ -153,7 +161,9 @@ function saveAll() {
   for (const entry of [...waiting]) entry.finish();
 }
 addEventListener('pagehide', saveAll);
-addEventListener('beforeunload', (event) => { if (waiting.size || saving || pipeline?.typing()) event.preventDefault(); });
+let mailing = 0; // when an email link was pressed: it opens the mail program and the page stays, so that asks nothing
+addEventListener('click', (event) => { if (event.target.closest?.('a[href^="mailto:"]')) mailing = Date.now(); }, true);
+addEventListener('beforeunload', (event) => { if ((waiting.size || saving || pipeline?.typing()) && Date.now() - mailing > 300) event.preventDefault(); });
 
 // ---------- Applications: one object each, one request at a time ----------
 // Every list holds the same object for an application, so a change shows in all of them. row.saved is what the server
@@ -204,23 +214,36 @@ async function sendRow(row) {
 // Changes one or more applications: values is { status?, notes?, followUpOn? }. message: the toast's text, or a function of
 // how many change. Undo takes back this change only; another change of the same application stays.
 function changeRows(rows, values, message) {
+  // A new status takes the place of one that still waits for its undo. Going through the list with the arrow keys would
+  // otherwise save an interview and an offer on the way to Unsuccessful, and the customer sees those (QA 23 Dec 2026).
+  if ('status' in values) for (const row of rows) for (const older of [...row.changes]) if (!older.due && 'status' in older.values) older.without(row);
   const changed = rows.filter((row) => Object.entries(values).some(([key, value]) => row[key] !== value));
-  if (!changed.length) return announce('Nothing to change');
-  const [left, failed] = [new Set(changed), []];
-  let done;
-  const change = { values, due: false, settle(row, error) { left.delete(row); if (error) failed.push(error); if (!left.size) done(); } };
-  withUndo(typeof message === 'function' ? message(changed.length) : message, {
+  if (!changed.length) { pipeline?.repaint(rows); return announce('Nothing to change'); }
+  const failed = [];
+  let [left, done] = [new Set(), null]; // on their way to the server
+  const change = { values, due: false,
+    settle(row, error) { left.delete(row); if (error) failed.push(error); if (!left.size) done(); },
+    without(row) {
+      if (changed.length === 1) return entry.drop();
+      changed.splice(changed.indexOf(row), 1);
+      row.changes = row.changes.filter((item) => item !== change);
+      blend(row);
+      entry.reword();
+    } };
+  const entry = withUndo(() => (typeof message === 'function' ? message(changed.length) : message), {
     apply: () => { for (const row of changed) { row.changes.push(change); blend(row); } pipeline?.repaint(changed); },
     revert: () => { for (const row of changed) { row.changes = row.changes.filter((item) => item !== change); blend(row); } pipeline?.repaint(changed); },
     save: async () => {
       change.due = true;
+      left = new Set(changed);
       for (const row of changed) dueRows.add(row);
       queueMicrotask(sendDue); // after this turn, so changes that fall due together share one request
       await new Promise((resolve) => { done = resolve; });
       if (!failed.length) return;
-      // Show what changed meanwhile, say a teammate's edit.
+      // Show what changed meanwhile, say a teammate's edit. That is the refresh the server's sentence asks for.
       setTimeout(() => show(openView(), { again: true }), 0);
-      throw changed.length === 1 ? failed[0] : new Error(failed.length + ' of ' + changed.length + ' applications. ' + failed[0].message);
+      const why = failed[0].message.replace('Refresh and try again.', 'The list shows what it is now.');
+      throw new Error(changed.length === 1 ? why : failed.length + ' of ' + changed.length + ' applications. ' + why);
     },
   });
 }
@@ -432,7 +455,7 @@ function drawEngine() {
 // The tab from top to bottom: what to do first, the numbers, who is behind and the next calls, and the activity log, folded.
 function todayParts() {
   const more = el('button', { class: 'button secondary compact s-caret', id: 'cc-today-more', type: 'button', 'aria-expanded': 'false', text: 'More', onclick: () => openMenu(more, 'More for Today',
-    menuItem(paused ? 'Resume auto-refresh' : 'Pause auto-refresh', togglePause), menuItem('Founder report', () => goTo('operations-reporting')), menuItem('Keyboard shortcuts', openHelp, { class: 's-menu-item s-keys-only' })) });
+    menuItem(paused ? 'Resume auto-refresh' : 'Pause auto-refresh', togglePause), menuItem('Founder report', () => goTo('operations-reporting')), onTouch() ? null : menuItem('Keyboard shortcuts', openHelp)) });
   const log = el('div');
   const feed = el('details', { class: 'd-card s-fold', id: 'cc-feed' }, el('summary', {}, el('h2', { text: 'Recent activity' })), log);
   feed.addEventListener('toggle', () => {
@@ -627,7 +650,7 @@ function bookingSheet(item) {
   const customer = data.progress?.customers.find((row) => row.email === item.email);
   const facts = [['When', dayAndTime(item.startsAt) + ' Irish time'], ['Length', (item.durationMin || 30) + ' minutes'], ['Email', item.email], ['Phone', item.phone],
     item.kind === 'session' ? null : ['Fit check', item.leadScore == null ? 'None on file' : 'Score ' + item.leadScore + ' of 100' + (item.leadRole ? ' · ' + item.leadRole : '')],
-    ['Note', item.note], ['Booked', item.createdAt ? fmtTime(item.createdAt) : '']].filter((fact) => fact && fact[1]);
+    ['Note', item.note], ['Booked', item.createdAt ? dayAndTime(item.createdAt) : '']].filter((fact) => fact && fact[1]);
   const go = (text, run) => el('button', { class: 'button secondary compact', type: 'button', text, onclick: () => { closeSheet(); run(); } });
   openSheet({ kicker: callName(item), title: nameOf(item) || 'Booking', body: [
     el('ul', { class: 'd-health s-booking' }, facts.map(([label, value]) => el('li', {}, el('span', { text: label }), el('b', { text: value })))),
@@ -637,12 +660,9 @@ function bookingSheet(item) {
 }
 
 // ----- Recent activity, folded -----
-// Who or what an entry is about, as in Team > Activity log: the customer's email, else the subject when it is not the actor
-// themself or a page address, else the person who did it. A sign-in reads "Signed in · their email", not an account id.
-function activityAbout(item) {
-  const subject = item.subjectId && !item.subjectId.startsWith('/') && ![item.actorId, item.actorEmail].includes(item.subjectId) ? item.subjectId : '';
-  return item.candidateEmail || subject || item.actorEmail || '';
-}
+// Who an entry is about: the customer, else another person it names by email, else the person who did it. The id of a call or
+// a task says nothing here; Team > Activity log has it.
+const activityAbout = (item) => item.candidateEmail || (item.subjectId?.includes('@') ? item.subjectId : '') || item.actorEmail || '';
 function recentActivity() {
   if (!folds.has('activity')) return [];
   const { value, error } = answers.get(ACTIVITY) || {};
@@ -701,6 +721,7 @@ function pipelineCard() {
   let cursor = ''; // the application the keys work on
   let cursorAt = 0;
   let note = null; // the note being typed: { id, input }
+  let statusByKey = ''; // the application whose list of statuses the s key opened
   let names = '';
   let painting = false;
   const selected = new Set();
@@ -850,7 +871,9 @@ function pipelineCard() {
     const job = row.role + ' at ' + row.company;
     const box = el('input', { type: 'checkbox', 'data-part': 'box', 'aria-label': 'Select ' + job, onchange: () => { box.checked ? selected.add(row.id) : selected.delete(row.id); paintSelection(); } });
     const stage = el('select', { class: 's-status', 'data-status': row.id, 'data-part': 'status', 'aria-label': 'Status of ' + job }, statusOptions());
-    stage.addEventListener('change', () => setStatus([row], stage.value));
+    // Opened with the s key, the keyboard goes back to the row, so j and k go on from there. Escape does that too.
+    stage.addEventListener('change', () => { setStatus([row], stage.value); if (statusByKey === row.id) focusOn(row.id); statusByKey = ''; });
+    stage.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); focusOn(row.id); } });
     const [follow, noteCell] = [el('td', { class: 's-c-follow' }), el('td', { class: 's-c-note d-notes' })];
     const tr = el('tr', { tabindex: '-1', 'data-id': row.id },
       el('td', { class: 's-c-box' }, el('label', { class: 's-box' }, box)),
@@ -880,15 +903,16 @@ function pipelineCard() {
     return tr;
   }
 
-  // The customer reads this note under the job, so the box says so, and half a sentence is never saved because another
-  // window came to the front.
+  // The customer reads this note under the job, so the box says so and shows all of it, and half a sentence is never saved
+  // because another window came to the front.
   function editNote(row) {
     note?.close(true);
-    const input = el('input', { type: 'text', maxlength: '1000', value: row.notes || '', 'data-part': 'note', 'aria-label': 'Note to the customer for ' + row.role + ' at ' + row.company, 'aria-describedby': 'cc-note-hint' });
+    const input = el('textarea', { rows: '2', maxlength: '1000', 'data-part': 'note', 'aria-label': 'Note to the customer for ' + row.role + ' at ' + row.company, 'aria-describedby': 'cc-note-hint' });
+    input.value = row.notes || '';
     const close = (save) => {
       if (note?.input !== input) return;
       note = null;
-      const value = input.value.trim();
+      const value = input.value.replace(/\s+/g, ' ').trim();
       if (save && value !== row.notes) changeRows([row], { notes: value }, 'Note on ' + row.role);
       else repaint([row]);
     };
@@ -966,7 +990,8 @@ function pipelineCard() {
     board.hidden = !onBoard || (total === null && !rows.length);
     refreshers.clear();
     if (onBoard) paintBoard(rows);
-    else tbody.replaceChildren(...(visible.length ? visible.map(rowOf) : [el('tr', {}, el('td', { colspan: '8' }, empty(filtered() ? 'No applications match these filters' : 'No applications yet', filtered() ? 'Clear the filters or pick another view.' : '')))]));
+    else tbody.replaceChildren(...(visible.length ? visible.map(rowOf) : [el('tr', {}, el('td', { colspan: '8' }, el('div', { class: 'd-empty' }, el('strong', { text: filtered() ? 'No applications match these filters' : 'No applications yet' }),
+      filtered() ? el('button', { class: 'button secondary compact', type: 'button', text: 'Clear every filter', onclick: () => { setFilters({}); search.focus(); } }) : null)))]));
     showAll.hidden = onBoard || rows.length <= firstRows() + 1;
     showAll.textContent = visible.length === rows.length ? 'Show fewer' : 'Show all ' + rows.length;
     showAll.setAttribute('aria-expanded', String(visible.length === rows.length));
@@ -1043,7 +1068,7 @@ function pipelineCard() {
     busy: () => Boolean(note) || (area.contains(document.activeElement) && document.activeElement.tagName === 'SELECT'),
     focusSearch: () => { search.focus(); search.select(); },
     toggle: withRow((row) => { selected.has(row.id) ? selected.delete(row.id) : selected.add(row.id); paintSelection(); }),
-    status: withRow((row) => { focusOn(row.id, 'status'); try { document.activeElement.showPicker?.(); } catch { /* the list opens with a click */ } }),
+    status: withRow((row) => { focusOn(row.id, 'status'); try { document.activeElement.showPicker(); statusByKey = row.id; } catch { /* the list opens with a click */ } }),
     notes: withRow(editNote),
     followed: withRow((row) => followedUp([row])),
     snooze: withRow((row) => snooze([row])),
@@ -1356,12 +1381,13 @@ function commands(typed) {
     add(rest, 'Page', 'Leads board', '', () => leadsFrom('all'));
   }
   for (const view of [...PRESET_VIEWS, ...savedViews()]) add(rest, 'View', view.name, 'Pipeline', () => setFilters(view.filters, true));
-  add(rest, 'Action', 'Roles the team has to decide', 'a', openQueue);
-  if (openView()) add(rest, 'Action', 'Refresh this page', 'r', refresh);
-  add(rest, 'Action', paused ? 'Resume auto-refresh' : 'Pause auto-refresh', 'p', togglePause);
+  const key = (name) => (onTouch() ? '' : name);
+  add(rest, 'Action', 'Roles the team has to decide', key('a'), openQueue);
+  if (openView()) add(rest, 'Action', 'Refresh this page', key('r'), refresh);
+  add(rest, 'Action', paused ? 'Resume auto-refresh' : 'Pause auto-refresh', key('p'), togglePause);
   add(rest, 'Action', 'Export the Pipeline as CSV', '', async () => { goTo('pipeline'); await show('pipeline'); pipeline?.exportCsv(); });
   add(rest, 'Action', 'Switch light or dark theme', '', () => document.querySelector('[data-theme-toggle]')?.click());
-  add(rest, 'Action', 'Keyboard shortcuts', '?', openHelp);
+  if (!onTouch()) add(rest, 'Action', 'Keyboard shortcuts', '?', openHelp);
   if (!typed) return { items: [...customers, ...rest], left };
 
   for (const lead of data.leads) {
