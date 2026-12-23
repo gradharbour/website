@@ -343,6 +343,9 @@ inBudget('The hourly run after a Monday run that never ran', missed);
 assert.equal(queued('2027-03-15'), 60);
 await runs('15 * * * *', '2027-03-22T07:15:00Z');
 assert.equal(queued('2027-03-22'), 0, 'not before 08:00 UTC');
+// In summer the Irish Monday starts at 23:00 UTC on Sunday: nobody gets a weekly update at midnight.
+await runs('15 * * * *', '2027-06-06T23:15:00Z');
+assert.equal(queued('2027-06-07'), 0, 'not on Sunday night');
 
 // 07:00: many service emails due at once. The run sends some, the 5-minute job the rest; a refusing sender costs no more.
 sql.exec("UPDATE service_mail SET sent_at = next_at WHERE sent_at IS NULL");
@@ -409,6 +412,17 @@ while (left.length) {
   left = left.filter((_, i) => results[i].state !== 'created');
 }
 assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE url LIKE 'https://boards.example.com/5/1__'"), 50);
+
+// ---------- gatherReads: functions that read together themselves (readTogether, batch) join the same call ----------
+const { gatherReads, readTogether, batch, stmt } = new Function((await readFile(new URL('./common.mjs', import.meta.url), 'utf8'))
+  + (await readFile(new URL('./job-updates.mjs', import.meta.url), 'utf8')).match(/^function gatherReads[\s\S]*?^}$/m)[0] + '\nreturn { gatherReads, readTogether, batch, stmt };')();
+calls = 0;
+const shared = gatherReads(DB);
+const { one, list } = readTogether(shared);
+const readBoth = await Promise.all([one('SELECT COUNT(*) AS n FROM candidates'), list('SELECT id FROM candidates WHERE id IN (?, ?) ORDER BY id', 'c0', 'c1'),
+  batch(shared, [stmt(shared, 'SELECT id FROM candidates WHERE id = ?', 'c2')]), stmt(shared, 'SELECT id FROM candidates WHERE id = ?', 'c3').first()]);
+assert.deepEqual([readBoth[0].n > 0, readBoth[1].map((row) => row.id), readBoth[2][0].results[0].id, readBoth[3].id], [true, ['c0', 'c1'], 'c2', 'c3']);
+assert.equal(calls, 1, 'one database call for all of them');
 
 console.log('Database calls: ' + measured.join('; ') + '.');
 console.log('Free plan check passed: every staff read within ' + ROUTE_BUDGET + ' database calls for ' + CUSTOMERS + ' customers, long searches answered, and the 5-minute job had room for its steps.');

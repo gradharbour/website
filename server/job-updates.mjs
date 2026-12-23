@@ -38,7 +38,7 @@ async function jobFeedback(request,env,url,user) {
 // 50 per run. readTogether (common.mjs) does that for reads written side by side; this one also works for functions that read one
 // thing after another and take a plain db: run them together with Promise.all, for many customers at once, and their first reads go as
 // one batch, their second reads as the next, and so on. It waits for a timer, not a microtask, so slower readers catch up first.
-// Reads only: a write belongs in a batch() of its own.
+// A function that calls readTogether or batch() for its reads joins the same call. Reads only: a write belongs in a batch() of its own.
 function gatherReads(db) {
   let waiting = [];
   const send = async () => {
@@ -60,7 +60,7 @@ function gatherReads(db) {
     all: () => ask(query, (result) => result),
     first: () => ask(query, (result) => result.results?.[0] || null),
   });
-  return { prepare: (sql) => wrap(db.prepare(sql)) };
+  return { prepare: (sql) => wrap(db.prepare(sql)), batch: (reads) => Promise.all(reads.map((read) => read.all())) };
 }
 
 // Who gets a weekly update (QA 23 Dec 2026, B14): not a customer whose paid service that covers applying had ended before the week it

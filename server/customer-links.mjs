@@ -459,11 +459,13 @@ async function customerScheduled(env, { send = MAIL_MONDAY } = {}) {
 
 // The hourly ops run (opsHourly) runs customerScheduled again on a Monday whose weekly run is not finished: the last 'weekly'
 // record of the day failed, or there is none by 08:15 UTC (the run never started, or was stopped before it could be recorded;
-// QA 23 Dec 2026, H2). Nothing is recorded when there is nothing to carry on.
+// QA 23 Dec 2026, H2). Monday by Irish and by UTC time: in summer the Irish Monday starts at 23:00 UTC on Sunday, before the weekly
+// run is due. Nothing is recorded when there is nothing to carry on.
 const WEEKLY_HOUR = 8; // UTC, the Monday cron in wrangler.jsonc
 async function customerWeeklyDue(env, at) {
   const today = jobDay();
-  if (new Date(today + 'T12:00:00Z').getUTCDay() !== 1 || new Date(at).getUTCHours() < WEEKLY_HOUR) return false;
+  const time = new Date(at);
+  if (new Date(today + 'T12:00:00Z').getUTCDay() !== 1 || time.getUTCDay() !== 1 || time.getUTCHours() < WEEKLY_HOUR) return false;
   const last = await stmt(env.DB, "SELECT status FROM ops_runs WHERE job = 'weekly' AND started_at >= ? ORDER BY started_at DESC, rowid DESC LIMIT 1",
     new Date(Date.parse(at) - 20 * 3600000).toISOString()).first();
   return last?.status !== 'ok';
