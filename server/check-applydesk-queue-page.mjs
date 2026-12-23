@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 
 // The Apply queue page (dist/staff-apply-queue.js) run for real against a small stand-in for the browser and the server: no browser, no
-// network. QA 23 Dec 2026: the log-in code, the apply pack, a state longer than the list, an Applied role, and the gh:apply-queue event.
+// network. QA 23 Dec 2026: the log-in code, the apply pack, a state longer than the list, an Applied role, and the gh:apply-queue event;
+// in the second round what is read before the tab opens, the way to the customer, the folded choices and what stays on screen.
 // Fictional people only.
-registerHooks({ resolve: (name, context, next) => (/^\/[a-z0-9-]+\.js$/.test(name) ? { url: new URL('../dist' + name, import.meta.url).href, shortCircuit: true } : next(name, context)) });
+registerHooks({ resolve: (name, context, next) => (/^\/[a-z0-9-]+\.js(\?\w+)?$/.test(name) ? { url: new URL('../dist' + name, import.meta.url).href, shortCircuit: true } : next(name, context)) });
 
 // ---------- The stand-in page ----------
 let scrolledTo = [];
@@ -12,7 +13,7 @@ class Node {
   constructor(tag) { Object.assign(this, { tag, attrs: new Map(), kids: [], parent: null, on: new Map(), hidden: false, disabled: false, checked: false, value: '' }); }
   get className() { return this.getAttribute('class') || ''; } set className(value) { this.setAttribute('class', value); }
   get classList() { const all = () => this.className.split(/\s+/).filter(Boolean); return { contains: (name) => all().includes(name), add: (name) => { if (!all().includes(name)) this.className = [...all(), name].join(' '); } }; }
-  setAttribute(name, value) { this.attrs.set(name, String(value)); if (name === 'open') this.open = true; }
+  setAttribute(name, value) { this.attrs.set(name, String(value)); if (name === 'open' || name === 'hidden') this[name] = true; }
   getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
   hasAttribute(name) { return this.attrs.has(name); } removeAttribute(name) { this.attrs.delete(name); if (name === 'disabled') this.disabled = false; }
   toggleAttribute(name, on) { if (on) this.attrs.set(name, ''); else this.attrs.delete(name); }
@@ -24,19 +25,28 @@ class Node {
   get childElementCount() { return this.kids.filter((kid) => typeof kid !== 'string').length; }
   addEventListener(name, run) { this.on.set(name, [...(this.on.get(name) || []), run]); }
   async fire(name, extra = {}) { for (const run of this.on.get(name) || []) await run({ target: this, currentTarget: this, preventDefault() {}, ...extra }); }
-  focus() {} scrollIntoView() { scrolledTo.push(this.getAttribute('data-match') || this.tag); }
+  focus() { document.activeElement = this; } scrollIntoView() { scrolledTo.push(this.getAttribute('data-match') || this.tag); }
+  contains(node) { return node === this || this.all.includes(node); }
+  closest(selector) { for (let node = this; node; node = node.parent) if (node.fits(selector)) return node; return null; }
   get all() { return this.kids.flatMap((kid) => (typeof kid === 'string' ? [] : [kid, ...kid.all])); }
   fits(selector) { const [, tag, rest] = /^([a-z0-9]*)(.*)$/.exec(selector);
     return (!tag || tag === this.tag) && [...rest.matchAll(/\.([\w-]+)|\[([\w-]+)(?:="?([^\]"]*)"?)?\]/g)].every(([, css, name, value]) => (css ? this.classList.contains(css) : this.hasAttribute(name) && (value === undefined || this.getAttribute(name) === value))); }
   querySelectorAll(selector) { const any = selector.split(',').map((one) => one.trim()); return this.all.filter((node) => any.some((one) => node.fits(one))); }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
 }
-const root = new Node('div');
+// The tab this queue lives on. Closed at first, as on every other page of Operations.
+const view = new Node('div'); view.className = 's-view';
+const root = new Node('div'); view.append(root);
+const watching = [];
+globalThis.MutationObserver = class { constructor(run) { this.run = run; } observe() { watching.push(this); } disconnect() { watching.splice(watching.indexOf(this), 1); } };
+const openTab = () => { view.classList.add('is-active'); for (const one of [...watching]) one.run(); };
+const menu = new Node('a');
 const page = new Node('window');
+page.dispatchEvent = (event) => page.fire(event.type, { detail: event.detail });
 const place = { hash: '', origin: 'https://queue.invalid', href: 'https://queue.invalid/staff' };
 let said = [];
 let yes = true;
-Object.assign(globalThis, { document: { createElement: (tag) => new Node(tag), getElementById: (id) => (id === 'aq-root' ? root : null), querySelector: () => null, body: new Node('body'), addEventListener() {} },
+Object.assign(globalThis, { document: { createElement: (tag) => new Node(tag), getElementById: (id) => (id === 'aq-root' ? root : null), querySelector: (selector) => (selector.includes('#staff-tabs') ? menu : null), body: new Node('body'), addEventListener() {} },
   window: Object.assign(page, { confirm: () => yes, location: place }), location: place });
 const timers = [];
 const realTimeout = globalThis.setTimeout;
@@ -80,15 +90,39 @@ const names = (id) => row(id).querySelectorAll('.aq-actions')[0]?.querySelectorA
 const press = async (id, text) => { const one = button(row(id), text); assert.ok(one, text + ' on ' + id + ': ' + names(id).join(', ')); await one.fire('click'); await settle(); };
 const chipFor = (state) => root.querySelector('button[data-state="' + state + '"]');
 const status = () => root.querySelector('.aq-status').textContent;
+const form = (id) => row(id).querySelector('form');
 const showState = async (state) => { await chipFor(state).fire('click'); await settle(); };
 
 const failed = [];
 const qa = async (name, test) => { try { await test(); } catch (error) { failed.push(name + ': ' + String(error.message || error).split('\n').slice(0, 7).join(' ')); } };
 
 await import('/staff-apply-queue.js');
-(await import('/staff-crm-kit.js')).staffReady({ role: 'admin', email: ME, can: ['ops'] });
+const kit = await import('/staff-crm-kit.js');
+kit.staffReady({ role: 'admin', email: ME, can: ['ops'] });
 await settle();
-assert.deepEqual(rows(), ['code', 'captcha', 'free', 'mate'], 'the page opens on Needs a person');
+await qa('before the tab opens only the list is read, for the number in the menu', async () => {
+  assert.deepEqual(sentToServer, ['GET /api/staff/apply-queue']);
+  assert.equal(menu.querySelector('.s-count')?.textContent, '2', 'the free roles that wait for a person');
+  assert.deepEqual(rows(), [], 'nothing is drawn yet');
+});
+await qa('a state asked for while the tab was closed is the one it opens on', async () => {
+  await page.fire('gh:apply-queue', { detail: { state: 'reply' } }); await settle();
+  assert.deepEqual(rows(), []);
+  openTab(); await settle();
+  assert.deepEqual(rows(), ['answer']);
+  assert.ok(sentToServer.includes('GET /api/staff/apply-queue/code/pack'), 'now the packs of the roles this person holds are read');
+});
+openTab(); await page.fire('gh:apply-queue', { detail: { state: 'needs-person' } }); await settle();
+assert.deepEqual(rows(), ['code', 'captcha', 'free', 'mate'], 'Needs a person');
+
+await qa('the name opens the customer on this job; no dashboard link without the right to it', async () => {
+  const opened = []; page.addEventListener('gh:open-customer', (event) => opened.push(event.detail));
+  const name = row('captcha').querySelector('.aq-name');
+  assert.equal(name?.textContent, 'Fictional Tester');
+  await name.fire('click');
+  assert.deepEqual(opened, [{ id: 'c-1', tab: 'jobs', job: 'captcha' }]);
+  assert.ok(!root.querySelector('.aq-dash'));
+});
 
 await qa('D3 the code button is there for the person holding the role', async () => {
   assert.ok(names('code').includes('Get log-in code'));
@@ -161,17 +195,51 @@ await qa('D9 a by-hand cloud session has no Done, continue', async () => {
   assert.ok(cloud.textContent.includes('Open live view'));
 });
 
-await qa('Applied and Reply ask nothing about the posting', async () => {
-  assert.ok(row('ready').querySelector('.aq-check'), 'asked before applying');
+// The question used to stand on every row as a tick box; now Take asks it (QA 23 Dec 2026, second round).
+await qa('Take asks whether the posting is open, but not once it was applied to', async () => {
+  sentToServer = [];
+  await press('ready', 'Take');
+  assert.match(form('ready')?.textContent || '', /posting/, 'asked before applying');
+  assert.deepEqual(sentToServer, [], 'nothing is taken yet');
+  await form('ready').fire('submit'); await settle();
+  assert.deepEqual(sentToServer.slice(0, 2), ['POST /api/staff/apply-queue/ready/open', 'POST /api/staff/apply-queue/ready/take']);
   await showState('applied');
-  assert.ok(!row('sent').querySelector('.aq-check'));
+  sentToServer = [];
   await press('sent', 'Take');
-  assert.ok(sentToServer.includes('POST /api/staff/apply-queue/sent/take') && !sentToServer.includes('POST /api/staff/apply-queue/sent/open'));
+  assert.ok(!form('sent'));
+  assert.equal(sentToServer[0], 'POST /api/staff/apply-queue/sent/take');
   assert.deepEqual(names('sent-mine'), ['Release', 'Mark reply', 'Close']);
   await press('sent-mine', 'Mark reply');
   assert.ok(sentToServer.includes('POST /api/staff/apply-queue/sent-mine/move {"to":"reply"}'));
   await showState('reply');
-  assert.ok(!row('answer').querySelector('.aq-check'));
+  await press('answer', 'Take');
+  assert.ok(!form('answer'));
+});
+
+await qa('a message that is being typed survives a refresh, and a double click sends once', async () => {
+  await showState('needs-person');
+  await press('code', 'Ask the customer');
+  form('code').querySelector('textarea').value = 'Which phone number may we use?';
+  await button(root, 'Refresh queue').fire('click'); await settle();
+  assert.equal(form('code')?.querySelector('textarea').value, 'Which phone number may we use?');
+  sentToServer = [];
+  form('code').fire('submit'); form('code').fire('submit'); await settle();
+  assert.equal(sentToServer.filter((one) => one.startsWith('POST')).length, 1, sentToServer.join(' | '));
+});
+await qa('the search looks in every state and says where the roles are', async () => {
+  const box = root.querySelector('input[type=search]');
+  const type = async (value) => { box.value = value; await box.fire('input'); await settle(); };
+  sentToServer = [];
+  await type('company sent');
+  assert.deepEqual(sentToServer, ['GET /api/staff/apply-queue?state=closed'], 'a state the list holds only a part of is read first');
+  assert.deepEqual(rows(), []);
+  assert.equal(chipFor('applied').textContent, 'Applied 2', 'the numbers count what matches');
+  assert.equal(chipFor('needs-person').textContent, 'Needs a person 0');
+  await button(root.querySelector('.empty'), 'Applied 2').fire('click'); await settle();
+  assert.deepEqual(rows(), ['sent', 'sent-mine']);
+  await type('');
+  assert.equal(chipFor('needs-person').textContent, 'Needs a person 4');
+  await button(root, 'Refresh queue').fire('click'); await settle();
 });
 
 await qa('D5 a state longer than the list is read on its own', async () => {
@@ -217,6 +285,57 @@ await qa('gh:apply-queue opens a state or a role', async () => {
   await ask({ state: 'no-such-state' });
   assert.equal(chipFor('needs-person').getAttribute('aria-pressed'), 'true', 'an unknown state changes nothing');
   await ask(null);
+});
+
+// ---------- An owner, who may also look at a customer's own dashboard ----------
+for (let i = 1; i <= 14; i += 1) everything.push(make('new-' + i, 'ready-to-decide'));
+place.hash = '';
+sentToServer = [];
+kit.staffReady({ role: 'owner', email: 'boss@example.invalid', can: ['ops', 'audit'] });
+await import('/staff-apply-queue.js?owner'); await settle();
+await qa('the dashboard link opens the read-only page in a new tab', async () => {
+  const link = row('code').querySelector('.aq-dash');
+  assert.equal(link?.getAttribute('href'), '/dashboard?customer=c-1#applications');
+  assert.equal(link.getAttribute('target'), '_blank');
+  assert.match(link.getAttribute('rel'), /noopener/);
+  assert.match(link.getAttribute('aria-label'), /Dashboard/);
+});
+await qa('what an owner may do beside Take waits under More', async () => {
+  assert.deepEqual(names('free'), ['Take', 'More']);
+  const more = button(row('free'), 'More');
+  const rest = row('free').querySelector('.aq-more');
+  assert.equal(rest.hidden, true);
+  assert.equal(more.getAttribute('aria-expanded'), 'false');
+  await more.fire('click');
+  assert.equal(rest.hidden, false);
+  assert.equal(more.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(rest.querySelectorAll('button').map((one) => one.textContent), ['Get log-in code', 'Ask the customer', 'Mark applied', 'Close']);
+  await rest.fire('keydown', { key: 'Escape' });
+  assert.equal(rest.hidden, true, 'Escape folds it');
+  assert.equal(document.activeElement, more, 'and the keyboard is back on More');
+});
+await qa('a role without a tailored CV cannot be approved, so the page does not offer it', async () => {
+  // The server answers 409 "This role has no tailored CV to review yet." (applydeskTeamDecide). Seen in the browser, QA 23 Dec 2026.
+  everything.find((item) => item.matchId === 'new-1').cvId = 'cv-new';
+  await button(root, 'Refresh queue').fire('click'); await settle();
+  await showState('ready-to-decide');
+  assert.deepEqual(names('new-1').filter((name) => ['Approve', 'Add the CV', 'Decline'].includes(name)), ['Approve', 'Decline']);
+  assert.deepEqual(names('new-2'), ['Add the CV', 'Decline']);
+  assert.match(row('new-2').textContent, /No tailored CV yet/);
+  const opened = []; page.addEventListener('gh:open-customer', (event) => opened.push(event.detail));
+  await button(row('new-2'), 'Add the CV').fire('click');
+  assert.deepEqual(opened, [{ id: 'c-1', tab: 'jobs', job: 'new-2' }], 'it opens the job in the customer window');
+});
+await qa('a long state shows ten roles and then all', async () => {
+  await button(root, 'Refresh queue').fire('click'); await settle();
+  await showState('ready-to-decide');
+  assert.equal(rows().length, 10);
+  await button(root, 'Show all 14').fire('click'); await settle();
+  assert.equal(rows().length, 14);
+  await button(root, 'Show fewer').fire('click'); await settle();
+  assert.equal(rows().length, 10);
+  place.hash = '#apply-queue?match=new-13'; await page.fire('hashchange'); await settle();
+  assert.ok(rows().includes('new-13'), 'a linked role is always on the list');
 });
 
 assert.deepEqual(failed, [], failed.join('\n'));
