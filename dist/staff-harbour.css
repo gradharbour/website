@@ -198,8 +198,8 @@ body.staff-page .aq-status:not([hidden]) { position: sticky; top: calc(var(--s-t
 .aq-row { min-width: 0; overflow-wrap: anywhere; }
 .aq-who { display: grid; gap: 3px; min-width: 0; }
 /* The dot before a fact hangs to its left. At the start of a line it falls outside the box, so a wrapped line never starts or ends with a dot. */
-body.staff-page .aq-role { display: flex; flex-wrap: wrap; column-gap: 16px; overflow: hidden; }
-.aq-fact { position: relative; align-self: end; color: var(--muted); font-size: 14px; white-space: nowrap; }
+body.staff-page .aq-role { display: flex; flex-wrap: wrap; align-items: end; align-items: last baseline; column-gap: 16px; overflow: hidden; }
+.aq-fact { position: relative; color: var(--muted); font-size: 14px; }
 .aq-fact::before { content: "·" / ""; position: absolute; left: -10px; }
 /* Under the role: why the team may not work on it now, and the note the team or an agent left on it. */
 body.staff-page :is(.aq-blocked, .aq-note) { font-size: 14px; }
@@ -241,11 +241,13 @@ body.staff-page .aq-form input[type="text"] { min-height: 40px; padding: 6px 12p
   .aq-list-wrap .aq-row > .aq-who { grid-area: 1 / 1; }
   .aq-list-wrap .aq-row > .aq-side { grid-area: 1 / 2; }
   .aq-list-wrap :is(.aq-side, .aq-actions, .aq-more, .cv-view-row) { justify-content: flex-end; }
+  /* With more than three buttons the CV stands above them, and the name and the role get the room that was left between them. */
+  .aq-list-wrap .aq-side:has(.aq-actions > :nth-child(4)) { flex-direction: column; align-items: flex-end; }
   .aq-list-wrap .aq-form { justify-self: end; }
 }
 @media (pointer: fine) { body.staff-page .aq-cloud .button { min-height: 36px; } }
 @media (pointer: coarse) {
-  body.staff-page :is(.aq-name, .aq-dash) { display: inline-flex; align-items: center; min-height: 44px; margin-block: -10px; }
+  body.staff-page :is(.aq-name, .aq-dash) { display: inline-flex; align-items: center; min-height: 44px; padding-block: 10px; margin-block: -10px; } /* the padding keeps a name of two lines inside its card */
   .aq-row .cv-view-btn { min-height: 44px; padding-inline: 16px; }
   body.staff-page .aq-chips button { min-height: 40px; }
   body.staff-page .aq-form :is(input[type="text"], select) { min-height: 44px; }
