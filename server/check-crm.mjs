@@ -1111,10 +1111,13 @@ assert.equal((await call('/api/staff/crm/templates', { headers: bookingStaff }))
 for (const [value, pattern] of [[{ items: [{ name: 'x', channel: 'sms', body: 'x' }] }, /email or WhatsApp/], [{ items: Array(21).fill(items[0]) }, /up to 20/],
   [{ items: [{ name: 'x', channel: 'email', body: '' }] }, /Template text is required/], [{ items: 'none' }, /up to 20/],
   [{ items: [{ name: '', channel: 'email', body: 'x' }] }, /Template name is required/],
+  // A chat has a name and a number only, so {email} would leave a gap in the message (QA 23 Dec 2026, E12). An email template keeps it.
+  [{ items: [items[0], { name: 'Chat', channel: 'whatsapp', body: 'Hi {name}, we have {email} for you.' }] }, /^A WhatsApp chat has no email address\. Take \{email\} out of "Chat"\.$/],
   [{ items: Array(20).fill({ name: 'x', channel: 'email', subject: 's', body: 'y'.repeat(1000) }) }, /too long all together/]]) {
   await refusedWith('/api/staff/crm/settings', { method: 'PUT', data: { key: 'templates', value }, headers: owner }, 422, pattern);
 }
 await put('templates', { items }, mate, 403);
+assert.equal((await put('templates', { items: [{ ...items[0], body: 'Hi {name}, we have {email} for you.' }, items[1]] })).value.items[0].body, 'Hi {name}, we have {email} for you.');
 const channels = await call('/api/staff/crm/channels', { headers: owner });
 assert(channels.channels.some((row) => row.source === 'linkedin' && row.label === 'LinkedIn' && row.total >= 2));
 assert(channels.channels.some((row) => row.source === 'facebook' && row.fitChecks === 1));

@@ -263,6 +263,12 @@ assert(!(await templates()).some((item) => item.id === 'stop-text'));
 const extra = await save('wa-extra', { ...system, surfaces: ['templates'] });
 await act('wa-extra', 'publish', { version: extra.entry.version }, owner, 422);
 assert.match(extra.entry.problems[0], /only whatsapp-hello/);
+// The WhatsApp one is filled for a chat, which has no email address: refused as in Settings (QA 23 Dec 2026, E12).
+const hello = await entry('whatsapp-hello');
+const withEmail = await save('whatsapp-hello', { ...hello, answer: 'Hi {first_name}, we have {email} for you.' });
+assert.deepEqual(withEmail.entry.problems, ['A WhatsApp chat has no email address. Take out {email}']);
+await act('whatsapp-hello', 'publish', { version: withEmail.entry.version }, owner, 422);
+await save('whatsapp-hello', { ...withEmail.entry, answer: hello.answer });
 await act('whatsapp-hello', 'publish', { version: (await entry('whatsapp-hello')).version });
 assert.deepEqual((await templates()).filter((item) => item.channel === 'whatsapp').map((item) => item.id), ['whatsapp-hello']);
 // Someone who answers messages but cannot open the library still gets the merged templates.
