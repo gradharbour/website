@@ -179,6 +179,13 @@ await section('A refused reply keeps the typed text, with the reason beside the 
   page.document.getElementById('refresh-support').click();
   await page.until(() => page.document.querySelectorAll('#staff-support-done li').length === 3, 'the answered ones move');
   assert.equal(page.document.querySelectorAll('#staff-support li').length, 1);
+  // "All replies" is the one place that says who answered.
+  const all = page.row('roles in Cork').querySelector('.crm-answer details');
+  all.open = true;
+  all.dispatchEvent(new Event('toggle'));
+  await page.until(() => all.querySelectorAll('li').length, 'the replies');
+  assert.equal(all.querySelectorAll('li').length, 1);
+  assert.match(all.querySelector('li').textContent, /Yes, we will send them today\..*owner@example\.com/s, 'the reply, and who wrote it');
 });
 
 await section('A refresh keeps a reply that is being typed.', async () => {
