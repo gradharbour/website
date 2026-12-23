@@ -226,6 +226,28 @@ try {
       await staff.close();
       views++;
     }
+    // The header gets lower once the page is scrolled and the page moves up by as much: after a small scroll the two went to and fro
+    // for ever, about 30 times a second (QA 23 Dec 2026). The staff console and the dashboard share the header.
+    if (theme === 'light') for (const [who, path, wanted] of [['owner', '/staff#settings', `Boolean(document.querySelector('#setting-export'))`],
+      ['cara', '/dashboard', `Boolean(document.querySelector('.c-range [aria-pressed="true"]'))`]]) {
+      const page = await open(who, path, { theme, width: 1280 }, wanted);
+      const still = await page.run(`(async () => {
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms)), header = document.querySelector('.c-top'), trembles = [];
+        let turns = 0;
+        new MutationObserver((list) => { turns += list.length; }).observe(header, { attributeFilter: ['class'] });
+        for (const to of [9, 12, 20, 40]) {
+          scrollTo(0, 0); await wait(500); scrollTo(0, to); await wait(600);
+          turns = 0; await wait(700);
+          if (turns) trembles.push('scrolled by ' + to + 'px: ' + turns + ' changes in 0.7 s');
+        }
+        const lower = header.classList.contains('is-scrolled'); // also says that the page was long enough to scroll
+        scrollTo(0, 0); await wait(500);
+        return { lower, back: !header.classList.contains('is-scrolled'), trembles };
+      })()`);
+      assert.deepEqual(still, { lower: true, back: true, trembles: [] }, `${who} ${path}: the page stands still after a small scroll`);
+      await page.close();
+      views++;
+    }
   }
   socket.close();
   console.log(`ops look: one segmented control, stat tiles on one line, empty chart message; ${views} views in Chrome`);

@@ -124,6 +124,15 @@ const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lu
 assert.ok(ratio('131316', '409cff') >= 4.5, 'dark pin numbers pass AA on the dark-mode blue');
 assert.match(siteV3, /\.v3-pin \{[^}]*color: #fff;/, 'light mode keeps white numbers');
 
+// A focus ring that asks for a colour no stylesheet of the page has falls back to the colour of the words: the CV buttons had a black ring
+// (white in dark mode) beside the blue one of every other button (QA 23 Dec 2026).
+const sheets = await Promise.all([...html.matchAll(/<link rel="stylesheet" href="\/?([^"]+)"/g)].map((link) => read(link[1])));
+assert.ok(sheets.length > 10, 'the stylesheets of the staff console');
+const colours = new Set(sheets.join('\n').match(/--[\w-]+(?=\s*:)/g));
+for (const [, ring] of sheets.join('\n').matchAll(/:focus-visible[^{}]*\{([^}]*)\}/g)) {
+  for (const [, name] of ring.matchAll(/var\((--[\w-]+)/g)) assert.ok(colours.has(name), `a focus ring asks for ${name}, which no stylesheet has`);
+}
+
 console.log('staff console polish: least-access default, focus after failed saves, one request per click, no bookings 403s, week label, long names wrap, dark tour pins pass AA');
 
 // Workflow, Growth, Team and Alerts by keyboard, on the real page.
