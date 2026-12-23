@@ -15,7 +15,7 @@ const ACTIONS = { task: ['Task', 'Create task'], email: ['Email team', 'Email th
 const ALL_STEPS = 'all-steps';
 const LAST = { ok: ['OK', 'good'], failed: ['Failed', 'bad'], queued: ['Waiting', 'warn'] };
 const WEEK = 7 * 86400000;
-const au = { me: null, owner: false, rules: [], events: {}, team: [], steps: {}, templates: [], customerEvents: [], starters: [], loading: null };
+const au = { me: null, owner: false, rules: [], events: {}, team: [], steps: {}, templates: [], customerEvents: [], starters: [], filterValues: {}, neverRed: [], loading: null };
 
 const select = (name, choices, value) => {
   const input = el('select', { name }, choices.map(([key, label]) => el('option', { value: key, text: label })));
@@ -53,6 +53,8 @@ async function load() {
     au.templates = data.templates || [];
     au.customerEvents = data.customerEvents || [];
     au.starters = data.starters || [];
+    au.filterValues = data.filterValues || {};
+    au.neverRed = data.neverRed || [];
     paint();
   }).catch((error) => say(byId('wf-canvas-note'), 'Automations: ' + error.message, true)).finally(() => { au.loading = null; });
   return au.loading;
@@ -61,6 +63,11 @@ async function load() {
 // ---------- New rule menu ----------
 function menu(step) {
   if (!au.owner) return;
+  // Interviews and offers has no event yet: nothing to start an automation from (QA 23 Dec 2026, F7).
+  if (!eventChoices(step).length) {
+    openSheet({ kicker: 'New automation', title: 'After ' + stepName(step), body: [el('p', { text: 'No events at this step yet.' })] });
+    return;
+  }
   openSheet({ kicker: 'New automation', title: 'After ' + stepName(step), body: [
     el('p', { text: 'Choose what happens when something happens at this step. You set the event next.' }),
     el('div', { class: 'wf-menu' }, Object.entries(ACTIONS).filter(([action]) => action !== 'customer-email' || customerEventsOf(step).length).map(([action, [, label]]) =>
@@ -70,11 +77,12 @@ function menu(step) {
 }
 
 // ---------- Rule sheet ----------
-function eventChoices(step, action) {
+// kept: the event of a rule that is already saved. It stays in the list although a new rule could not choose it.
+function eventChoices(step, action, kept) {
   if (step === ALL_STEPS) return [['step.stuck', 'Any step turns Stuck']];
   if (action === 'customer-email') return customerEventsOf(step).map(([type, spec]) => [type, spec.label]);
   const own = Object.entries(au.events).filter(([, spec]) => spec.step === step).map(([type, spec]) => [type, spec.label]);
-  return [...own, ['step.stuck', 'Step turns Stuck']];
+  return au.neverRed.includes(step) && kept !== 'step.stuck' ? own : [...own, ['step.stuck', 'Step turns Stuck']];
 }
 
 function actionFields(action, config, readOnly) {
@@ -147,20 +155,31 @@ function ruleSheet(rule, fresh = {}) {
   const step = rule?.step || fresh.step;
   const action = rule?.action || fresh.action;
   const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
-  const choices = eventChoices(step, action);
+  const choices = eventChoices(step, action, rule?.event);
   const event = select('event', choices, rule?.event || choices[0]?.[0]);
   const filterField = el('select', { name: 'filterField' });
-  const filterValue = el('input', { name: 'filterValue', type: 'text', maxlength: '80', autocomplete: 'off', value: rule?.filterValue || '' });
-  const filterRow = el('div', { class: 'fields-2' }, el('label', {}, 'Only when', filterField), el('label', {}, 'is', filterValue));
+  // The value: a list where the server knows every value a field can have, a text box where it does not. A saved value that is not in
+  // the list stays visible, marked, so the owner sees why the rule never runs.
+  const filterBox = el('span');
+  const filterRow = el('div', { class: 'fields-2' }, el('label', {}, 'Only when', filterField), el('label', {}, 'is', filterBox));
+  const drawValue = () => {
+    const values = (au.filterValues[event.value]?.[filterField.value] || []).map((item) => [item.value, item.label]);
+    const saved = rule?.event === event.value && rule.filterField === filterField.value ? rule.filterValue || '' : '';
+    if (values.length && saved && !values.some(([value]) => value === saved)) values.push([saved, saved + ' (never happens: choose another)']);
+    const input = values.length ? select('filterValue', values, saved)
+      : el('input', { name: 'filterValue', type: 'text', maxlength: '80', autocomplete: 'off', value: saved });
+    input.disabled = readOnly || !filterField.value;
+    filterBox.replaceChildren(input);
+  };
   const drawFilter = () => {
     const fields = au.events[event.value]?.fields || [];
     filterField.replaceChildren(el('option', { value: '', text: 'Always (no filter)' }), ...fields.map((name) => el('option', { value: name, text: name.replaceAll('_', ' ') })));
     filterField.value = fields.includes(rule?.filterField) ? rule.filterField : '';
     filterRow.hidden = !fields.length;
-    filterValue.disabled = readOnly || !filterField.value;
+    drawValue();
   };
   event.addEventListener('change', drawFilter);
-  filterField.addEventListener('change', () => { filterValue.disabled = readOnly || !filterField.value; });
+  filterField.addEventListener('change', drawValue);
   drawFilter();
   const test = el('input', { type: 'checkbox', name: 'test', checked: rule ? rule.test : true, disabled: !rule });
   const on = el('input', { type: 'checkbox', name: 'enabled', checked: rule ? rule.enabled : false });

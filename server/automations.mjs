@@ -27,6 +27,17 @@ const AUTOMATION_EVENTS = Object.freeze({
   'deletion.due': { step: 'sign-ups', fields: [], label: 'Deletion request waiting 21 days' },
   'step.stuck': { step: '*', fields: [], label: 'Step turned red' },
 });
+// Steps whose light can never be red: the Workflow map counts nothing waiting and no errors for them (WORKFLOW_SQL, workflow.mjs), so
+// step.stuck would never fire there (QA 23 Dec 2026, F7).
+const AUTOMATION_NEVER_RED = ['replies', 'interviews'];
+// The values a filter can meet, for the fields with a fixed list: a mistyped value used to be saved and the rule then never ran (QA 23 Dec
+// 2026, F8). Sources, kinds and WhatsApp reasons have no fixed list and take any text. A function, because the lists live in modules
+// that come later in the bundle.
+const automationFilterValues = () => ({
+  'service.granted': { service: [...SERVICE_ACCESS].map(([value, label]) => ({ value, label })) },
+  'scrape.finished': { result: [{ value: 'ok', label: 'Finished' }, { value: 'failed', label: 'Failed' }] },
+  'applydesk.needs_person': { reason: QUEUE_REASONS.map((value) => ({ value, label: APPLYDESK_REASON_TEXT[value] || value })) },
+});
 // Stored actions (the CHECK of automation_rules.action). A customer email draft is stored as an 'email' rule whose config has
 // audience 'customer'; the API and the page call it 'customer-email'.
 const AUTOMATION_ACTIONS = ['task', 'email', 'webhook'];
@@ -81,12 +92,16 @@ function automationWebhookUrl(env, value) {
   return url.href;
 }
 
+// Trimmed text of min to max characters, or null. Control characters are refused like in field() (common.mjs; tab and new line may stay):
+// a NUL character made the save itself fail with a 503 (QA 23 Dec 2026, G8).
 function automationText(value, min, max) {
-  return typeof value === 'string' && value.trim().length >= min && value.trim().length <= max ? value.trim() : null;
+  if (typeof value !== 'string' || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value.trim())) return null;
+  return value.trim().length >= min && value.trim().length <= max ? value.trim() : null;
 }
 
-// Checks a rule from the staff page and returns its clean fields. Any problem answers 422 with one plain sentence.
-async function automationRuleInput(env, input) {
+// Checks a rule from the staff page and returns its clean fields. Any problem answers 422 with one plain sentence. kept is the filter
+// value of a rule that is being saved switched off: it may stay as it was, so an old rule can always be turned off.
+async function automationRuleInput(env, input, kept = null) {
   const name = automationText(input.name, 1, 80);
   if (!name) fail(422, 'Name: 1 to 80 characters.');
   const event = AUTOMATION_EVENTS[input.event] ? input.event : null;
@@ -100,6 +115,10 @@ async function automationRuleInput(env, input) {
   const filterField = hasFilter ? input.filterField : null;
   const filterValue = hasFilter ? automationText(input.filterValue, 1, 80) : null;
   if (hasFilter && (!spec.fields.includes(filterField) || !filterValue)) fail(422, 'Filter: choose a field this event has.');
+  const values = hasFilter ? automationFilterValues()[event]?.[filterField] : null;
+  if (values && filterValue !== kept && !values.some((item) => item.value === filterValue)) {
+    fail(422, `Filter: ${filterField} must be one of ${values.map((item) => item.value).join(', ')}.`);
+  }
   const action = AUTOMATION_ACTIONS.includes(input.action) || input.action === 'customer-email' ? input.action : null;
   if (!action) fail(422, 'Choose an action: task, email, webhook or customer email draft.');
   const config = input.config && typeof input.config === 'object' && !Array.isArray(input.config) ? input.config : {};
@@ -174,9 +193,14 @@ function automationCursorStart(db, event, id, version, at) {
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, event, at, id, version);
 }
 
+function automationCanBeStuck(rule) {
+  if (rule.event === 'step.stuck' && AUTOMATION_NEVER_RED.includes(rule.step)) fail(422, `${automationStepLabel(rule.step)} never turns Stuck: choose another event.`);
+}
+
 async function automationCreate(request, env, user) {
   const input = await readJson(request, 8192);
   const rule = await automationRuleInput(env, input);
+  automationCanBeStuck(rule);
   const enabled = input.enabled === true ? 1 : 0;
   const id = automationId();
   const at = now();
@@ -194,9 +218,11 @@ async function automationCreate(request, env, user) {
 async function automationChange(request, env, user, id) {
   const input = await readJson(request, 8192);
   if (!Number.isInteger(input.version) || input.version < 1) fail(422, 'Send the version you started from.');
-  const before = await stmt(env.DB, 'SELECT event, enabled, test FROM automation_rules WHERE id = ?', id).first();
+  const before = await stmt(env.DB, 'SELECT step, event, filter_value, enabled, test FROM automation_rules WHERE id = ?', id).first();
   if (!before) fail(404, 'This automation was not found.');
-  const rule = await automationRuleInput(env, input);
+  const rule = await automationRuleInput(env, input, input.enabled === false ? before.filter_value : null);
+  // A rule saved with step.stuck before that check may still be changed or turned off.
+  if (rule.event !== before.event || rule.step !== before.step) automationCanBeStuck(rule);
   const enabled = typeof input.enabled === 'boolean' ? Number(input.enabled) : before.enabled;
   const test = typeof input.test === 'boolean' ? Number(input.test) : before.test;
   const at = now();
@@ -296,10 +322,16 @@ const AUTOMATION_SOURCES = {
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
   'match.approved': [['matches'], `SELECT id, decided_at AS ts, candidate_id AS candidate FROM matches
     WHERE decision = 'approved' AND decided_at >= ?1 ORDER BY decided_at, id LIMIT 100`],
-  // The engine dates an application by when it was sent, often hours before the row is written, so the cursor follows
-  // updated_at (written with the row). A later status change reads it again; the one-run-per-rule-and-event index drops it.
-  'application.sent': [['applications', 'matches'], `SELECT a.id, a.updated_at AS ts, m.candidate_id AS candidate FROM applications a
-    JOIN matches m ON m.id = a.match_id WHERE a.updated_at >= ?1 ORDER BY a.updated_at, a.id LIMIT 100`],
+  // The time is that of the activity written in one batch with a new application: the engine dates the application itself by when it
+  // was sent, often hours earlier, and updated_at also moves on every later change, so an old application marked rejected used to
+  // tell the customer "we applied for you" (QA 23 Dec 2026, F1). Imported past applications and ones a customer recorded have
+  // another activity: we did not send those. updated_at is never earlier than that activity,
+  // so it keeps the read to rows changed since the cursor.
+  'application.sent': [['applications', 'matches', 'staff_activity'], `SELECT a.id, MIN(s.occurred_at) AS ts, m.candidate_id AS candidate FROM applications a
+    JOIN matches m ON m.id = a.match_id
+    JOIN staff_activity s ON s.candidate_id = m.candidate_id AND s.subject_id = a.id
+      AND s.action IN ('Application recorded', 'Application submitted by the engine')
+    WHERE a.updated_at >= ?1 AND s.occurred_at >= ?1 GROUP BY a.id ORDER BY ts, a.id LIMIT 100`],
   'reply.received': [['application_updates'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM application_updates
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
   // Not the notices Apply Desk puts on a customer's dashboard (applydeskAskCustomer): those come from the team.
@@ -420,6 +452,12 @@ async function automationScan(env, at) {
     events.push(...rows.map((row) => automationEvent(env, type, AUTOMATION_EVENTS[type].step, row, at)));
     const newest = rows.reduce((latest, row) => (row.ts > latest ? row.ts : latest), cursor);
     if (newest > cursor) writes.push(automationStateSet(env.DB, key, newest, at, true));
+    // 100 or more rows with exactly one time (only a bulk write makes that) fill every read: step over that moment, or nothing after it
+    // is ever read. Events of it past the first 100 are left out (QA 23 Dec 2026, F10).
+    else if (rows.length >= 100) {
+      console.error('Automation events left out:', type, 'has 100 or more events at', newest);
+      writes.push(automationStateSet(env.DB, key, automationLater(newest, 1), at, true));
+    }
   }
   writes.push(automationStateSet(env.DB, 'scan_next', types[(first + read) % types.length], at));
   const queued = events.flatMap((event) => rules.filter((rule) => automationMatches(rule, event)).map((rule) => automationQueue(env.DB, rule, event, at)));
@@ -742,6 +780,8 @@ async function automationsRoute(request, env, user, url) {
       return json({ rules, events: AUTOMATION_EVENTS, steps: WORKFLOW_STEPS.map(([id]) => id),
         team: (await crmTeam(env)).map((person) => person.email), templates: await automationTemplates(env),
         customerEvents: AUTOMATION_CUSTOMER_EVENTS, allSteps: AUTOMATION_ALL_STEPS,
+        // filterValues: what a filter field with a fixed list may be ({ event: { field: [{ value, label }] } }). neverRed: no step.stuck there.
+        filterValues: automationFilterValues(), neverRed: AUTOMATION_NEVER_RED,
         starters: AUTOMATION_STARTERS.map(({ key, name, step, event, action }) => ({ key, name, step, event, action,
           added: rules.some((rule) => rule.name === name) })) });
     }
