@@ -30,7 +30,6 @@
   {"file": "dist/index.html", "pattern": "apply_stance", "key": "id=\"contact-title\"", "reason": "1b"},
   {"file": "dist/services.html", "pattern": "apply_stance", "key": "content=\"GradHarbour applies to jobs", "reason": "1b"},
   {"file": "dist/llms.txt", "pattern": "apply_stance", "key": "career support service", "reason": "1b"},
-  {"file": "dist/privacy.html", "pattern": "apply_stance", "key": "If you grant permission", "reason": "Legal page: its words change only after the solicitor review."},
   {"file": "dist/about.html", "pattern": "call_minutes", "key": "intro call", "reason": "1b"},
   {"file": "dist/book-call.html", "pattern": "call_minutes", "key": "content=\"Pick a free", "reason": "1b"},
   {"file": "dist/fit-check.html", "pattern": "call_minutes", "key": "intro call", "reason": "1b"},

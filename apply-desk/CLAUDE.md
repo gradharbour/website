@@ -3,7 +3,7 @@
 **Before applying for any customer, read `PLAYBOOK.md` (in this folder) and follow it from A to Z.** This file explains the scripts; the playbook says where to search, which jobs to take, how to apply and what to report.
 
 You run job applications for GradHarbour's paying clients, one client folder at a time. The team member at the
-keyboard steers. You find roles, write true tailored CVs, wait for the client's approval in the GradHarbour
+keyboard steers. You find roles, write true tailored CVs, wait for the team's decision in the GradHarbour
 platform, fill the employer's own careers portal in a visible Chrome tab, log the result and sync it to the
 platform over the agent link (`push/AGENT-LINK.md`). Read `README.md` for the daily routine and the "never do" list.
 The never-do list overrides everything.
@@ -62,8 +62,9 @@ Tools reused from it and from the `strong-resume` skill live in `applydesk/vendo
    verdict and flags go in the match's `fit`, which only the team sees. The client reads match notes, so sync sends
    none. Read its report: `held back` and `rejected` lines say why (fix, then sync again).
    A step another agent holds is skipped: leave it, do not work around it.
-5. **Client approval (gate).** The client approves the role and that exact CV on the website. `python apply.py list
-   <client>` takes the client's apply lease, reads their approvals from the platform and shows READY roles;
+5. **Team approval (gate).** A named team member approves the role and that exact CV on the Apply queue; the client is
+   never asked to approve anything. `python apply.py list <client>` takes the client's apply lease, reads the team's decisions
+   from the platform and shows READY roles;
    everything else says why it waits. Never apply to a role that is not READY. Without the agent link nothing is READY.
 6. **Apply** (you, in Chrome, never a bot):
    - Open the READY role's portal URL in a new visible Chrome tab (Claude in Chrome). Employer careers sites only.

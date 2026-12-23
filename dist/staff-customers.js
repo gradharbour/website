@@ -15,7 +15,7 @@ import { accessSection, accessReady } from '/staff-access.js';
 import { cvView } from '/staff-cv-view.js';
 
 const KEY = 'gh-customers-view';
-const MODE = { active: ['Auto-apply on', 'good'], paused: ['Auto-apply paused', 'warn'], withdrawn: ['Auto-apply withdrawn', 'bad'] };
+const MODE = { active: ['Auto-apply on', 'good'], paused: ['Auto-apply paused', 'warn'], withdrawn: ['Auto-apply stopped', 'bad'] };
 const MODE_OFF = ['Auto-apply off', 'muted'];
 const STATUS = { attention: ['Needs attention', 'warn'], track: ['On track', 'good'], new: ['No service yet', 'muted'], team: ['Team account', 'info'] };
 const GROUPS = [
@@ -281,7 +281,7 @@ function serviceChips(row) {
 
 // ---------- Apply Desk switch (Start / Pause) ----------
 // The state words are the server's autopilotState (server/applydesk-autopilot.mjs). A button that cannot work is disabled and says why.
-const AUTO = { ready: ['Ready to start', 'info'], 'missing-cv': ['Missing CV', 'warn'], 'needs-consent': ['Needs consent', 'warn'], 'no-facts': ['Missing facts', 'warn'],
+const AUTO = { ready: ['Ready to start', 'info'], 'missing-cv': ['Missing CV', 'warn'], 'service-off': ['Not turned on', 'warn'], 'no-facts': ['Missing facts', 'warn'],
   running: ['Running', 'good'], paused: ['Paused', 'muted'], 'service-ended': ['Service ended', 'bad'] };
 const autoChip = (auto) => chip(...(AUTO[auto?.state] || ['Unknown', 'muted']));
 
@@ -299,7 +299,7 @@ async function autopilotAct(row, version, data, tell) {
   }
 }
 
-// A running customer can always be paused, even when a blocker (missing CV, no consent, service ended) wins the state word.
+// A running customer can always be paused, even when a blocker (missing CV, service off, service ended) wins the state word.
 const autoButton = (auto) => {
   const step = auto.running ? { action: 'pause', label: 'Pause Apply Desk' } : { action: 'start', label: 'Start Apply Desk' };
   const can = auto.running || ['ready', 'paused'].includes(auto.state);
@@ -752,7 +752,7 @@ function resumeTab() {
       app.cvVersionId ? cvView(person(ws.row.id, 'cv/' + encodeURIComponent(app.cvVersionId)), app.cvFilename || 'Tailored CV.pdf')
         : el('span', { class: 'cd-ws-sub', text: 'CV file not recorded' }),
       app.atsMissing?.length ? el('span', { class: 'cd-ws-sub', text: 'Missing: ' + app.atsMissing.slice(0, 6).join(', ') + (app.atsMissing.length > 6 ? '…' : '') }) : null,
-      app.createdAt ? el('span', { class: 'cd-ws-sub', text: 'Made ' + when(app.createdAt) + (app.sent ? ' · sent with the application' : app.current ? ' · waiting for the customer' : ' · not sent') }) : null),
+      app.createdAt ? el('span', { class: 'cd-ws-sub', text: 'Made ' + when(app.createdAt) + (app.sent ? ' · sent with the application' : app.current ? ' · not sent yet' : ' · not sent') }) : null),
     el('div', { class: 'cd-cv-side' }, scoreChip(app.atsScore, app.atsKind),
       !app.id ? null : el('button', { type: 'button', class: 'cd-stage-link', onclick: () => setTab('workflow', { stage: 'all', app: app.id }), 'aria-label': (STAGE[app.stage]?.[0] || app.stage) + '. See ' + app.role + ' in the workflow' },
         stageChip(app.stage)))))) : el('p', { class: 'cd-ws-sub', text: 'No tailored CVs yet. They appear here as the agents tailor a CV for each job.' });

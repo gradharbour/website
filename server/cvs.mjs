@@ -210,6 +210,8 @@ async function saveCv(request, env, user) {
         ON CONFLICT(candidate_id) DO UPDATE SET id = excluded.id, filename = excluded.filename,
           bytes = excluded.bytes, created_at = excluded.created_at`,
         user.id, cv.id, cv.filename, cv.bytes, cv.createdAt),
+      // Application Support uses the new CV at once: nobody confirms it (Deepak, 23 Dec 2026). A row without a CV has never been on.
+      stmt(env.DB, "UPDATE application_permissions SET cv_id = ? WHERE candidate_id = ? AND cv_id <> ''", cv.id, user.id),
       stmt(env.DB, 'DELETE FROM cv_cleanup WHERE id = ?', cv.id),
   ]);
   try { await flushCvCleanup(env, user.id); } catch { /* The cleanup ledger already exists. */ }

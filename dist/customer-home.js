@@ -6,7 +6,7 @@ import { bindTips, clickable, openSheet, closeSheet } from '/dash-detail.js';
 
 const ORDER = ['shortlisted', 'approved', 'submitted', 'reply', 'interview', 'offer'];
 const STAGE = {
-  shortlisted: ['Shortlisted', 'muted'], approved: ['Approved', 'info'], submitted: ['Submitted', 'info'], reply: ['Employer replied', 'good'],
+  shortlisted: ['Shortlisted', 'muted'], approved: ['Being prepared', 'info'], submitted: ['Submitted', 'info'], reply: ['Employer replied', 'good'],
   interview: ['Interview', 'warn'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'], withdrawn: ['Withdrawn', 'muted'],
   declined: ['Skipped', 'muted'], stopped: ['Stopped by you', 'muted'], closed: ['Closed before we applied', 'muted'],
 };
@@ -30,7 +30,7 @@ const el = (tag, attrs = {}, ...kids) => {
 };
 // Plain explanations shown when you hover or focus a status chip.
 const STAGE_TIP = {
-  shortlisted: 'The team found this role for you and is reviewing it.', approved: 'The team approved this role and is preparing the application.',
+  shortlisted: 'The team found this role for you and is reviewing it.', approved: 'Our team chose this role and is preparing the application.',
   submitted: 'The team submitted this application to the employer.', reply: 'The employer replied to this application.',
   interview: 'This application reached the interview stage.', offer: 'The employer made an offer.', rejected: 'The employer did not go ahead with this application.',
   withdrawn: 'This application was withdrawn.', declined: 'This role was skipped.', stopped: 'You stopped this role, so we do not apply for it.',

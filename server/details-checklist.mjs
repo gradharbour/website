@@ -1,31 +1,22 @@
 // The details checklist (Deepak, 13 Dec 2026: "a check list of information we need to ask customers, and it can be updated with new
-// info"). One list of what Apply Desk needs from a customer, in seven groups, built from the saved service profile, the CV, the job
-// mailbox, the team's standing OK and a few ticks. Each item is done, missing or out of date, with a plain reason.
+// info"). One list of what Apply Desk needs from a customer, in six groups, built from the saved service profile, the CV, the job
+// mailbox and a few ticks. It asks for details only, never for a consent or an approval (Deepak, 23 Dec 2026). Each item is done, missing or out of date, with a plain reason.
 // Routes:
 //   GET  /api/me/details-checklist                                 the customer's own list
 //   POST /api/me/details-checklist/tick                            body { item, done } the customer ticks "Indeed account on the job email" or "LinkedIn mail forwarded"
-//   POST /api/me/applydesk/account-access                          body { allow } the consent to use their LinkedIn or Indeed account (gradharbour-account-access-v1)
 //   GET  /api/staff/candidates/:id/details-checklist               'ops'  the same list for the customer file
 //   POST /api/staff/candidates/:id/details-checklist/ask           'ops'  one email and one dashboard notice listing the open items, once a day
 //   POST /api/staff/candidates/:id/details-checklist/tick          'ops'  body { item, done } the team ticks "Job email added to LinkedIn" after a test
-// Response: { items: [{ key, label, group, status: 'done' | 'missing' | 'out-of-date', why, required }], complete, required, open, updatedAt, answers, accountAccess }.
+// Response: { items: [{ key, label, group, status: 'done' | 'missing' | 'out-of-date', why, required }], complete, required, open, updatedAt, answers }.
 // answers: the merged answers (customerKnownAnswers), in the application form's shape.
-// complete: every required item is done. required: how many items are required. Ticks and the consent are rows in automation_state
-// (details-tick:<candidate>:<item>, account-access:<candidate>), so no migration is needed; every change is audited.
-const ACCOUNT_ACCESS_CONSENT = 'gradharbour-account-access-v1';
-const ACCOUNT_ACCESS_TEXT = 'Team may sign in to my LinkedIn / Indeed to apply. LinkedIn and Indeed may ask for extra checks or restrict an account used from another device.';
+// complete: every required item is done. required: how many items are required. Ticks are rows in automation_state
+// (details-tick:<candidate>:<item>), so no migration is needed; every change is audited.
 const DETAILS_CV_DAYS = 180;
 const DETAILS_VISA_DAYS = 30;
 const DETAILS_JOB_DAYS = 120;
 const DETAILS_STAFF_TICKS = new Map([['job-email-linkedin', 'job email added to LinkedIn']]);
 const DETAILS_CUSTOMER_TICKS = new Map([['indeed-job-email', 'Indeed account on the job email'], ['linkedin-forwarded', 'LinkedIn mail forwarded to the job email']]);
 const detailsTickKey = (candidateId, item) => 'details-tick:' + candidateId + ':' + item;
-const accountAccessKey = (candidateId) => 'account-access:' + candidateId;
-
-// True when the customer has given the consent to use their LinkedIn or Indeed account and not withdrawn it.
-async function accountAccessGranted(db, candidateId) {
-  return Boolean(await stmt(db, 'SELECT 1 AS yes FROM automation_state WHERE key = ?', accountAccessKey(candidateId)).first());
-}
 
 // Whole days from today (Dublin) to an ISO date: negative when it is in the past.
 const detailsDaysUntil = (date) => Math.round((Date.parse(date.slice(0, 10) + 'T00:00:00Z') - Date.parse(todayInDublin() + 'T00:00:00Z')) / 86400000);
@@ -33,7 +24,7 @@ const detailsDaysSince = (iso) => Math.floor((Date.now() - Date.parse(iso)) / 86
 
 // One answer, asked once (QA G17, 17 Dec 2026): the same detail is asked in Profile (About you, Search preferences, LinkedIn),
 // in My services (permission dates) and in the application form. The checklist and the form prefill read all of them, so a
-// detail saved in any one of them counts as answered. Order: the confirmed application profile, then the saved draft, then
+// detail saved in any one of them counts as answered. Order: the saved application details, then the saved draft, then
 // the other forms. Values come back in the application form's own shape (profile_json keys).
 const KNOWN_VISA_FROM_PERMISSION = { 'Stamp 1G': 'stamp-1g', 'Stamp 2': 'stamp-2', 'Stamp 4': 'stamp-4' };
 const KNOWN_EDUCATION_FROM_PROFILE = { "Master's": 'master', "Bachelor's": 'bachelor', Doctorate: 'phd', Diploma: 'certificate', Other: 'other' };
@@ -70,12 +61,11 @@ async function customerKnownAnswers(db, candidateId, confirmed = undefined) {
 }
 
 async function detailsChecklist(db, candidateId) {
-  const [permission, cv, mailbox, settings, access, ticks] = await Promise.all([
+  const [permission, cv, mailbox, settings, ticks] = await Promise.all([
     stmt(db, 'SELECT mode, profile_json, updated_at FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
     getCv(db, candidateId),
     jobMailboxRow(db, candidateId),
     applydeskSettings(db),
-    accountAccessGranted(db, candidateId),
     // A plain prefix match (live 17 Dec 2026: the LIKE ... ESCAPE form failed on D1 on every load, so the checklist answered 503).
     all(stmt(db, 'SELECT key FROM automation_state WHERE substr(key, 1, length(?1)) = ?1', 'details-tick:' + candidateId + ':')),
   ]);
@@ -94,8 +84,8 @@ async function detailsChecklist(db, candidateId) {
   answered('Contact', 'phone', 'Phone', text('phone'), true);
   answered('Contact', 'city', 'City or county', text('city'), true);
   add('Contact', 'job-email', 'Job email connected', mailbox && !mailbox.disconnected_at ? 'done' : 'missing', 'Connect a separate job-search Gmail in Profile.', false);
-  // The LinkedIn and Indeed items show only while their public wording is live (or the customer already gave it).
-  if (settings.accountAccessLive || access) add('Contact', 'job-email-linkedin', 'Job email added to LinkedIn', ticked.has('job-email-linkedin') ? 'done' : 'missing', 'Our team ticks this after a test sign-in.', access);
+  // The LinkedIn and Indeed items show only while the owner has them on (Settings, accountAccessLive). They are never required.
+  if (settings.accountAccessLive) add('Contact', 'job-email-linkedin', 'Job email added to LinkedIn', ticked.has('job-email-linkedin') ? 'done' : 'missing', 'Our team ticks this after a test log-in.', false);
 
   answered('Right to work', 'visa-type', 'Visa or residence status', visaType, true);
   if (!SERVICE_VISA_NO_EXPIRY.includes(visaType)) {
@@ -110,7 +100,7 @@ async function detailsChecklist(db, candidateId) {
 
   const jobAge = hasPermission ? detailsDaysSince(text('jobWantedAt') || permission.updated_at) : 0;
   for (const [key, label] of [['roles', 'Target roles'], ['locations', 'Locations']]) {
-    if (text(key) && jobAge >= DETAILS_JOB_DAYS) add('Job wanted', key, label, 'out-of-date', 'Not confirmed for over ' + DETAILS_JOB_DAYS + ' days. Check it is still what you want and save.', true);
+    if (text(key) && jobAge >= DETAILS_JOB_DAYS) add('Job wanted', key, label, 'out-of-date', 'Not updated for over ' + DETAILS_JOB_DAYS + ' days. Check it is still what you want and save.', true);
     else answered('Job wanted', key, label, text(key), true);
   }
   answered('Job wanted', 'work-modes', 'Work arrangements', text('workModes'), false);
@@ -127,7 +117,7 @@ async function detailsChecklist(db, candidateId) {
   else if (detailsDaysSince(cv.createdAt) >= DETAILS_CV_DAYS) add('Background', 'cv', 'CV uploaded', 'out-of-date', 'Your CV is over ' + DETAILS_CV_DAYS + ' days old. Upload a fresh one if anything changed.', true);
   else add('Background', 'cv', 'CV uploaded', 'done', '', true);
   answered('Background', 'experience', 'Experience summary', text('experience'), true);
-  answered('Background', 'facts', 'Confirmed CV facts', text('facts'), true);
+  answered('Background', 'facts', 'CV facts', text('facts'), true);
   answered('Background', 'skills', 'Verified skills', text('skills'), false);
   answered('Background', 'education-level', 'Highest education', text('educationLevel'), true);
   answered('Background', 'education-subject', 'Subject', text('educationSubject'), true);
@@ -139,27 +129,18 @@ async function detailsChecklist(db, candidateId) {
 
   answered('Links', 'linkedin', 'LinkedIn profile', text('linkedin'), false);
   answered('Links', 'portfolio', 'Portfolio or website', text('portfolio'), false);
-  if (settings.accountAccessLive || access) add('Links', 'indeed-job-email', 'Indeed account on the job email', ticked.has('indeed-job-email') ? 'done' : 'missing', 'Tick this when your Indeed account uses your job email.', access);
-  if (settings.accountAccessLive || access) add('Links', 'linkedin-forwarded', 'LinkedIn mail forwarded to the job email', ticked.has('linkedin-forwarded') ? 'done' : 'missing', 'Optional. Forward your LinkedIn mail to your job email.', false);
+  if (settings.accountAccessLive) add('Links', 'indeed-job-email', 'Indeed account on the job email', ticked.has('indeed-job-email') ? 'done' : 'missing', 'Optional. Tick this when your Indeed account uses your job email.', false);
+  if (settings.accountAccessLive) add('Links', 'linkedin-forwarded', 'LinkedIn mail forwarded to the job email', ticked.has('linkedin-forwarded') ? 'done' : 'missing', 'Optional. Forward your LinkedIn mail to your job email.', false);
 
   answered('Extras', 'relocate', 'Willing to relocate', text('relocate'), false);
   answered('Extras', 'driving-licence', 'Full driving licence', text('drivingLicence'), false);
   // The form's default is prefer-not-to-say, so an older profile without the key counts as that answer.
   add('Extras', 'diversity', 'Diversity questions', 'done', '', false);
 
-  const active = permission?.mode === 'active';
-  const consent = (key, label) => add('Consents', key, label, active ? 'done' : 'missing', 'Confirm your profile and permission in Profile.', true);
-  consent('consent-facts', 'I confirmed my CV facts are accurate');
-  consent('consent-apply', 'GradHarbour may submit eligible applications for me');
-  consent('consent-tailor', 'GradHarbour may tailor my documents from my facts');
-  // Hidden until the new public wording is live, unless the customer already gave it.
-  if (settings.accountAccessLive || access) add('Consents', 'account-access', 'Team may sign in to my LinkedIn / Indeed to apply', access ? 'done' : 'missing', 'Optional. Tick it in Profile if you want us to use your own accounts.', false);
-
   const open = items.filter((entry) => entry.required && entry.status !== 'done').length;
   // answers: the merged answers behind the list, so the application form can prefill what was already given elsewhere.
   const { jobWantedAt: _jobWantedAt, country: _country, ...answers } = p;
-  return { items, complete: open === 0, required: items.filter((entry) => entry.required).length, open, updatedAt: permission?.updated_at ?? null, answers,
-    accountAccess: { id: ACCOUNT_ACCESS_CONSENT, live: settings.accountAccessLive, granted: access, text: ACCOUNT_ACCESS_TEXT } };
+  return { items, complete: open === 0, required: items.filter((entry) => entry.required).length, open, updatedAt: permission?.updated_at ?? null, answers };
 }
 
 // A tick on one of the items kept in automation_state. Idempotent: ticking twice is one row and one audit entry.
@@ -179,28 +160,6 @@ async function detailsTick(request, env, user, candidateId, staff) {
       audit((staff ? 'Marked ' : 'Customer marked ') + label)]
     : [stmt(db, 'DELETE FROM automation_state WHERE key = ?', key), audit((staff ? 'Cleared ' : 'Customer cleared ') + label)]);
   return json({ checklist: await detailsChecklist(db, candidateId) });
-}
-
-// The customer's consent to use their LinkedIn or Indeed account. Giving it needs the new wording to be live; withdrawing is always one click.
-async function detailsAccountAccess(request, env, user) {
-  const db = env.DB;
-  const data = await readJson(request, 300);
-  if (typeof data.allow !== 'boolean') fail(422, 'Say whether you allow it.');
-  const at = now();
-  user.tracked = true;
-  if (data.allow) {
-    if (!(await applydeskSettings(db)).accountAccessLive) fail(409, BLOCK_NOT_LIVE);
-    await batch(db, [
-      stmt(db, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO NOTHING RETURNING key', accountAccessKey(user.id), JSON.stringify({ consent: ACCOUNT_ACCESS_CONSENT, at }), at),
-      trackActivity(db, 'customer', user, 'Customer allowed the team to use their LinkedIn or Indeed account (' + ACCOUNT_ACCESS_CONSENT + ')', user.id, at, { candidateId: user.id, afterWrite: true }),
-    ]);
-  } else {
-    await batch(db, [
-      stmt(db, 'DELETE FROM automation_state WHERE key = ?', accountAccessKey(user.id)),
-      trackActivity(db, 'customer', user, 'Customer withdrew the team\'s use of their LinkedIn or Indeed account (' + ACCOUNT_ACCESS_CONSENT + ')', user.id, at, { candidateId: user.id, afterWrite: true }),
-    ]);
-  }
-  return json({ checklist: await detailsChecklist(db, user.id) });
 }
 
 // "Ask the customer to update": one email naming only the open items (required and missing, or out of date) and one notice on their

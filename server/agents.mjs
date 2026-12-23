@@ -6,7 +6,7 @@
 //   - One agent per person per step at a time (agent_leases), so two agents never do the same work twice.
 //   - Every record carries a 32-hex key. A repeated key returns the first result and changes nothing.
 //   - Jobs are compared by canonical link within one person only, against their matches and the engine's work.
-//   - An application must name the SHA-256 of the exact CV the person approved for that job.
+//   - An application must name the SHA-256 of the exact CV the team approved for that job.
 //   - Each CV carries its ATS Hound score and, from migration 0022, the score's breakdown and missing keywords.
 //   - Apply Desk's fit for a match is kept for the team only. The person sees the match notes, never the fit.
 //   - Writes go through the staff functions, so the same checks apply and each one is in the activity log.
@@ -111,12 +111,12 @@ async function agentLiveServices(db, candidateId) {
 
 // New work (find, tailor, apply, deliverables) needs the person's application service on AND a live paid service that
 // covers it. Outcomes of past applications, and jobs that closed, can still be recorded while either is off. Nothing
-// happens for a person who withdrew permission or asked for deletion. services: the paid services that cover this
+// happens for a person who stopped the service or asked for deletion. services: the paid services that cover this
 // work; null skips that check (a deliverable of an unknown kind, which its own check then refuses). endedStatus: 409 when
 // an agent asks to take a lease, 403 on a write (sync, CV): a run that held a lease when the service ended is stopped.
 function agentAllowed(person, kind, services = AGENT_KIND_SERVICES[kind] || null, endedStatus = 409) {
   if (person.deleting) fail(409, 'This person asked for their data to be deleted. Stop all work for them.');
-  if (person.mode === 'withdrawn') fail(409, 'This person withdrew their application permission. Stop all work for them.');
+  if (person.mode === 'withdrawn') fail(409, 'Application Support is stopped for this person. Stop all work for them.');
   if (['status', 'close', 'email'].includes(kind)) return;
   if (person.mode !== 'active') fail(409, 'This person’s application service is not on. Do no new work for them.');
   if (services && !person.services.some((live) => services.includes(live.service))) {

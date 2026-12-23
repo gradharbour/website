@@ -571,7 +571,7 @@ function engineCard(engine) {
       ['Recent runs', h.recentRuns.length, 'Runs recorded recently.'],
       ['Mail queue', engine.email.pending + ' waiting · ' + engine.email.retrying + ' retrying', 'Emails waiting to send, and emails being retried after an error.'],
       ['Failed mail', h.failedEmail, 'Emails that failed and need a look.'],
-      ['Setup not finished', engine.unfinished, 'Customers who have not chosen a CV and given permission yet.'],
+      ['Setup not finished', engine.unfinished, 'Customers without a CV or saved details yet.'],
       ['Disconnected mailboxes', h.disconnected, 'Customer mailboxes that need reconnecting.'],
       ['Switches', integrations.map(([key, on]) => key + (on ? ' on' : ' off')).join(', '), 'Which integrations are switched on.'],
     ].map(([label, value, tip]) => clickable(el('li', { 'data-tip': tip + ' Click for service controls.' }, el('span', { text: label }), el('b', { text: value })),
@@ -702,7 +702,7 @@ function applicationFacts(id, item) {
 // ---------- LinkedIn, employer updates and the weekly email in the drill-down ----------
 const UPDATE_KIND = { received: ['Application received', 'info'], assessment: ['Assessment', 'warn'], interview: ['Interview invitation', 'good'],
   offer: ['Offer', 'good'], rejection: ['Not progressing', 'bad'], info: ['Employer update', 'muted'] };
-const MODE = { active: ['Service on', 'good'], paused: ['Paused', 'warn'], withdrawn: ['Withdrawn', 'bad'] };
+const MODE = { active: ['Service on', 'good'], paused: ['Paused', 'warn'], withdrawn: ['Stopped', 'bad'] };
 let canDelete = false;
 const personPath = (id, rest) => '/api/staff/candidates/' + encodeURIComponent(id) + '/' + rest;
 const linkedinBy = (by) => by === 'customer' ? 'added by the customer' : by === 'application-service' ? 'from their application form'

@@ -179,7 +179,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action 
 
 // Eligibility: a paused / ended customer is refused with the reason; an owner can still delete.
 sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'c-a'").run();
-assert.equal(msg(await reveal(a, acct.id, owner, 409)), 'The customer withdrew permission to apply.');
+assert.equal(msg(await reveal(a, acct.id, owner, 409)), 'Application Support is stopped for this customer.');
 await reveal(a, acct.id, admin, 409);
 sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'c-a'").run();
 

@@ -75,7 +75,7 @@ const base = { name: 'Niamh Test', roles: 'Data Analyst', locations: 'Cork', wor
 const revision = (id) => sql.prepare('SELECT revision FROM application_permissions WHERE candidate_id = ?').get(id)?.revision ?? 0;
 const service = (id) => sql.prepare('SELECT mode, cv_id, profile_json FROM application_permissions WHERE candidate_id = ?').get(id);
 const save = (id, extra = {}, status = 200) => call(SERVICE, { method: 'PUT', headers: person(id),
-  data: { ...base, ...extra, revision: revision(id), cvId: 'cv-' + id, mode: 'active', consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true } }, status);
+  data: { ...base, ...extra, revision: revision(id), mode: 'active' } }, status);
 const setMode = (id, mode, extra = {}, status = 200) => call(SERVICE, { method: 'PUT', headers: person(id), data: { mode, revision: revision(id), ...extra } }, status);
 const checklist = (id) => call('/api/me/details-checklist', { headers: person(id) });
 const status = (list, key) => list.items.find((entry) => entry.key === key)?.status;
@@ -135,34 +135,47 @@ assert.match(customerServicesJs, /form\.elements\.permissionEnd\.max = permissio
 assert.match(serviceJs, /form\.elements\.visaExpiry\.max=permission\.max/);
 console.log('Passed permission end date: 5 years from today at most, 2099 refused with a clear message, the limit shown as the date box max.');
 
-// ---------- 4. Resume after Pause; Withdraw asks first ----------
+// ---------- 4. One press starts again after a pause or a stop; Stop applications asks first ----------
 const r = customer('c-resume');
 await save(r);
-const confirmed = service(r).profile_json;
+const saved = service(r).profile_json;
 await setMode(r, 'paused');
 assert.equal(service(r).mode, 'paused');
 await setMode(r, 'active', { resume: true });
 assert.equal(service(r).mode, 'active');
-assert.equal(service(r).profile_json, confirmed, 'resume keeps the confirmed profile');
-// A new CV since the pause: the customer confirms the form again.
+assert.equal(service(r).profile_json, saved, 'resume keeps the saved details');
+// A new CV since the pause: one press is still enough (Deepak, 23 Dec 2026), and the service uses the new CV.
 await setMode(r, 'paused');
 sql.prepare("UPDATE candidate_cvs SET id = 'cv-c-resume-2' WHERE candidate_id = ?").run(r);
-await setMode(r, 'active', { resume: true }, 409);
-sql.prepare("UPDATE candidate_cvs SET id = 'cv-c-resume' WHERE candidate_id = ?").run(r);
-// After a withdrawal there is no one-click resume.
+await setMode(r, 'active', { resume: true });
+assert.deepEqual([service(r).mode, service(r).cv_id], ['active', 'cv-c-resume-2']);
+// After a stop as well: the details are still saved, so the customer presses "Start again" once.
 await setMode(r, 'withdrawn');
-const afterWithdraw = await setMode(r, 'active', { resume: true }, 409);
-assert.match(afterWithdraw.error ?? afterWithdraw.message, /Confirm your profile and permission/);
-assert.equal(service(r).mode, 'withdrawn');
+await setMode(r, 'active', { resume: true });
+assert.deepEqual([service(r).mode, service(r).profile_json], ['active', saved]);
+// Without saved details there is nothing to start: the customer is told what to do.
+const nothingSaved = await setMode(customer('c-nothing'), 'active', { resume: true }, 409);
+assert.match(nothingSaved.error ?? nothingSaved.message, /Save your details first/);
+// Saved details with gaps: the answer names each one by its label in the form, so nobody has to look for it.
+const gaps = customer('c-gaps');
+await save(gaps);
+await setMode(gaps, 'paused');
+sql.prepare("UPDATE application_permissions SET profile_json = json_remove(profile_json, '$.workRight', '$.sponsorship') WHERE candidate_id = ?").run(gaps);
+const gapAnswer = await setMode(gaps, 'active', { resume: true }, 409);
+assert.equal(gapAnswer.error ?? gapAnswer.message, 'Some details are missing: Work authorisation details, Sponsorship. Fill them in and press "Save my details" first.');
+assert.equal(service(gaps).mode, 'paused');
+sql.prepare("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.workRight', 'EU citizen', '$.sponsorship', 'no', '$.dailyLimit', 99) WHERE candidate_id = ?").run(gaps);
+const wrongAnswer = await setMode(gaps, 'active', { resume: true }, 409);
+assert.equal(wrongAnswer.error ?? wrongAnswer.message, 'Choose a daily limit from 1 to 20. Then press "Save my details" first.');
 const html = await readFile(new URL('../dist/dashboard.html', import.meta.url), 'utf8');
 assert.match(html, /id="application-mode-active"[^>]*hidden>Resume applications</);
 assert.match(html, /id="application-withdraw-confirm"[^>]*hidden/);
 assert.match(html, /id="application-withdraw-yes"/);
 assert.match(serviceJs, /\{mode,revision,resume:true\}/);
-// Withdraw opens the inline confirm; only "Yes, withdraw" sends it.
+// "Stop applications" opens the inline confirm; only "Yes, stop" sends it.
 assert.match(serviceJs, /byId\('application-mode-withdrawn'\)\.addEventListener\('click',\(\)=>askWithdraw\(/);
 assert.match(serviceJs, /byId\('application-withdraw-yes'\)\.addEventListener\('click',event=>setMode\('withdrawn'/);
-console.log('Passed Resume and Withdraw: resume from a pause with the same CV, refused after a new CV or a withdrawal, a second step before Withdraw.');
+console.log('Passed resume and stop: one press starts again after a pause, a stop or a new CV, refused without saved details, a second step before Stop.');
 
 // ---------- 3. The next step reloads after a CV upload ----------
 const portalJs = await readFile(new URL('../dist/portal.js', import.meta.url), 'utf8');
@@ -188,7 +201,7 @@ assert.equal(actionable({ id: 'b', decision: 'pending' }, none), false, 'the tea
 assert.equal(actionable({ id: 'c', decision: 'approved', applicationRecorded: true }, none), false);
 assert.equal(actionable({ id: 'd', decision: 'approved', closedAt: at }, none), false);
 assert.equal(actionable({ id: 'e', decision: 'approved', withdrawnAt: at }, none), false);
-assert.equal(actionable({ id: 'f', decision: 'pending' }, new Set(['f'])), true, 'Apply Desk can still be stopped: Not for me');
+assert.equal(actionable({ id: 'f', decision: 'pending' }, new Set(['f'])), true, 'Apply Desk can still be stopped: Stop this application');
 assert.match(portalJs, /shortlistCount\(ordered\.filter\(\(match\) => shortlistActionable\(match, stoppableIds\)\)\.length\)/);
 console.log('Passed shortlist badge: counts only roles with a button for the person.');
 
@@ -336,17 +349,17 @@ const constant = (source, name) => source.match(new RegExp('^const ' + name + ' 
   assert.doesNotMatch(homeJs, /30-minute/);
 }
 {
-  // I12: other roles in About you than in the confirmed application form: the page says which form applications use.
-  const note = async (permission, roles) => runInNewContext(pick(portalJs, 'confirmedRolesNote') + ';confirmedRolesNote', { api: async () => ({ permission }) })(roles);
-  const confirmed = { mode: 'active', profile: { roles: 'Data Analyst, Business Analyst' } };
-  const text = ' Applications still use the roles you confirmed in Applications on your behalf. Update them there too.';
-  assert.equal(await note(confirmed, 'Nurse'), text);
-  assert.equal(await note({ ...confirmed, mode: 'paused' }, 'Nurse'), text);
-  assert.equal(await note(confirmed, ' data analyst,business analyst '), '', 'the same roles');
-  assert.equal(await note({ ...confirmed, mode: 'withdrawn' }, 'Nurse'), '', 'no applications are made');
+  // I12: other roles in About you than in the saved application details: the page says which form applications use.
+  const note = async (permission, roles) => runInNewContext(pick(portalJs, 'savedRolesNote') + ';savedRolesNote', { api: async () => ({ permission }) })(roles);
+  const inUse = { mode: 'active', profile: { roles: 'Data Analyst, Business Analyst' } };
+  const text = ' Applications still use the roles saved in Applications on your behalf. Update them there too.';
+  assert.equal(await note(inUse, 'Nurse'), text);
+  assert.equal(await note({ ...inUse, mode: 'paused' }, 'Nurse'), text);
+  assert.equal(await note(inUse, ' data analyst,business analyst '), '', 'the same roles');
+  assert.equal(await note({ ...inUse, mode: 'withdrawn' }, 'Nurse'), '', 'no applications are made');
   assert.equal(await note(null, 'Nurse'), '');
-  assert.equal(await runInNewContext(pick(portalJs, 'confirmedRolesNote') + ';confirmedRolesNote', { api: async () => { throw new Error('offline'); } })('Nurse'), '', 'the profile is saved all the same');
-  assert.match(portalJs, /await confirmedRolesNote\(data\.targetRoles\)/);
+  assert.equal(await runInNewContext(pick(portalJs, 'savedRolesNote') + ';savedRolesNote', { api: async () => { throw new Error('offline'); } })('Nurse'), '', 'the profile is saved all the same');
+  assert.match(portalJs, /await savedRolesNote\(data\.targetRoles\)/);
   assert.match(html, /Applications on your behalf/);
 }
 console.log('Passed the page texts: stopped roles, new answers from the team, session length and hours, Refresh for My services, and the roles applications use.');

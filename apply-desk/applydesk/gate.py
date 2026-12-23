@@ -1,4 +1,5 @@
-"""Client approval gate. Nothing reaches the apply step unless the client approved it in the GradHarbour platform.
+"""Team approval gate. Nothing reaches the apply step unless a named team member approved it in the GradHarbour platform.
+The client approves nothing (Deepak, 23 Dec 2026): the team decides on every role and every CV.
 
 approvals.json is written by push/sync.py and apply.py from the platform's context for one person
 (GET /api/agent/people/<id>, see push/AGENT-LINK.md):
@@ -55,31 +56,31 @@ def _age(stamp):
 
 
 def check(row, matches):
-    """Return (ok, reason, match). ok=True only for a tailored role the client approved with this exact CV."""
+    """Return (ok, reason, match). ok=True only for a tailored role the team approved with this exact CV."""
     key = url_key(row["url"])
     same = [m for m in matches if key and url_key(m.get("url")) == key]
     match = same[0] if same else None
     if row["status"] != "tailored":
         return False, f"status is {row['status']} (needs a passing tailored CV)", match
     if not match:
-        return False, "not on the platform yet (push/sync.py, then wait for the client)", None
+        return False, "not on the platform yet (push/sync.py, then the team decides on the Apply queue)", None
     if len(same) > 1:
         return False, f"the platform has {len(same)} matches for this job: ask the team to remove the extra one", match
     age = _age(match.get("syncedAt"))
     if age is None or not -300 < age <= MAX_AGE:
         return False, "approvals are not current (older than 1 hour): run apply.py list or push/sync.py", match
     if match.get("withdrawnAt"):
-        return False, "client withdrew approval", match
+        return False, "the client stopped this application", match
     if match.get("closedAt"):
         return False, "the job was closed on the platform", match
     if match.get("decision") != "approved":
-        return False, f"client decision is {match.get('decision') or 'pending'}", match
+        return False, f"the team's decision is {match.get('decision') or 'pending'}", match
     if match.get("applicationRecorded"):
         return False, "platform already has an application for this job", match
     if not match.get("reviewCvId"):
-        return False, "approved without a tailored CV version: sync the CV and wait for the client", match
+        return False, "approved without a tailored CV version: sync the CV, then the team decides", match
     if not match.get("reviewCvSha256") or match["reviewCvSha256"] != row.get("cv_sha256"):
-        return False, "client approved another CV version: sync this CV and wait for the client", match
+        return False, "the team approved another CV version: sync this CV, then the team decides", match
     return True, "approved", match
 
 

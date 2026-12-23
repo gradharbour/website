@@ -321,17 +321,17 @@ const tracked = sql.prepare('SELECT status, notes FROM applications WHERE id = ?
 assert.equal(tracked.status, 'interview');
 assert.match(tracked.notes, /\d{4}-\d{2}-\d{2}: Phone screen 12 Dec$/);
 
-// Paused: no new work, outcomes still tracked. Withdrawn: nothing. A repeated key still answers as before.
+// Paused: no new work, outcomes still tracked. Stopped: nothing. A repeated key still answers as before.
 sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'alice'").run();
 assert.match((await sync([{ key: hex(10), kind: 'match', ...A, ...job, url: 'https://jobs.example.com/new' }]))[0].error, /not on/);
 assert.equal((await sync([{ key: hex(43), kind: 'status', ...A, url, status: 'offer' }]))[0].state, 'updated');
 sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'alice'").run();
-assert.match((await sync([{ key: hex(44), kind: 'status', ...A, url, status: 'rejected' }]))[0].error, /withdrew/);
+assert.match((await sync([{ key: hex(44), kind: 'status', ...A, url, status: 'rejected' }]))[0].error, /Application Support is stopped/);
 assert.equal((await sync([{ key: hex(1), kind: 'match', ...A, ...job, url }]))[0].state, 'duplicate');
 sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'alice'").run();
 
 // Employer emails (kind "email", track lease): one row per key, checked kind and date, only for the person's own
-// applications; allowed while paused, never after withdrawal. The person sees them; the key is used across ledgers.
+// applications; allowed while paused, never after a stop. The person sees them; the key is used across ledgers.
 const today = new Date().toISOString().slice(0, 10);
 const email = (key, extra = {}) => ({ key, kind: 'email', ...A, url, category: 'interview', from: 'careers@example.com', subject: 'Interview: Data Analyst', receivedOn: today, ...extra });
 await lease({ ...A, stage: 'track' }, key2, 409);
@@ -349,7 +349,7 @@ sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_
 const twoDaysAgo = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
 assert.equal((await sync([email(hex(46), { category: 'received', subject: null, from: null, receivedOn: twoDaysAgo })]))[0].state, 'created');
 sql.prepare("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'alice'").run();
-assert.match((await sync([email(hex(47))]))[0].error, /withdrew/);
+assert.match((await sync([email(hex(47))]))[0].error, /Application Support is stopped/);
 sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'alice'").run();
 const mailRow = sql.prepare('SELECT source, category, sender, record_key AS recordKey, added_by AS addedBy, application_id AS applicationId FROM application_updates WHERE id = ?').get(mailed.id);
 assert.deepEqual({ ...mailRow }, { source: 'email', category: 'interview', sender: 'careers@example.com', recordKey: hex(45), addedBy: 'agent:desk-1', applicationId: applied.id });

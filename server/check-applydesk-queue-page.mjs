@@ -55,7 +55,7 @@ const everything = [
 ];
 const pack = { jobUrl: 'https://jobs.example.invalid/1', cv: { id: 'cv-1' }, coverLetter: 'Dear team,\nI would like to join you.', answers: [{ key: 'city', label: 'City', value: 'Cork' }, { key: 'notice', label: 'Notice period', value: '1 month' }],
   answersMissing: ['Phone number'], claims: ['Kubernetes', 'A driving licence'], accounts: [] };
-let codeAnswer = { code: '447755', from: 'customer dashboard', receivedAt: '2026-12-23T10:00:00.000Z' };
+let codeAnswer = { code: '447755', from: 'no-reply@workday.example.invalid', receivedAt: '2026-12-23T10:00:00.000Z' };
 let sentToServer = [];
 let listed = (item) => !item.matchId.startsWith('old-') || item.matchId === 'old-1'; // the full list leaves two closed roles out
 globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
@@ -96,7 +96,7 @@ await qa('D3 the code button is there for the person holding the role', async ()
   await press('code', 'Get log-in code');
   assert.ok(sentToServer.includes('POST /api/staff/apply-queue/code/code'), 'asked with POST');
   assert.match(row('code').textContent, /Log-in code: 447755/);
-  assert.match(row('code').textContent, /dashboard/, 'and where it came from');
+  assert.match(row('code').textContent, /from an email sent by no-reply@workday\.example\.invalid/, 'and where it came from');
   assert.doesNotMatch(status(), /447755/, 'the code is not repeated in the status line');
   // It stays when the list is drawn again, and goes by itself.
   await showState('ready-to-apply'); await showState('needs-person');
@@ -119,11 +119,13 @@ await qa('D3 no code yet', async () => {
   await press('wait', 'Get log-in code');
   assert.match(row('wait').textContent, /Log-in code: AB12/, 'also while the role waits on the customer');
 });
-await qa('D4 asked for a code: keep the role', async () => {
+// Deepak, 23 Dec 2026: a customer is never asked for a log-in code, so a role that waits for one has no such button.
+await qa('D4 a code is never asked from the customer', async () => {
   await showState('needs-person');
-  await press('code', 'Ask the customer');
-  await row('code').querySelector('form').fire('submit'); await settle();
-  assert.match(status(), /Keep this role/);
+  assert.ok(!names('code').includes('Ask the customer'), names('code').join(', '));
+  await press('captcha', 'Ask the customer');
+  await row('captcha').querySelector('form').fire('submit'); await settle();
+  assert.match(status(), /The customer has been asked/);
 });
 
 await qa('the apply pack is a folded panel on a taken row', async () => {

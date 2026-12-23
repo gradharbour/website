@@ -57,7 +57,6 @@ flowchart LR
     D1[("D1 DB gradharbour")]
     R2[("R2 BUCKET gradharbour-uploads")]
     R2B[("R2 BACKUPS gradharbour-backups")]
-    KV[("KV APPLYDESK_CODES, one-time portal codes")]
     ASSETS["ASSETS binding, big files"]
     RL["Rate limit bindings"]
     CRON["Cron triggers"]
@@ -82,7 +81,6 @@ flowchart LR
   Worker --> D1
   Worker --> R2
   Worker -->|"daily backup"| R2B
-  Worker --> KV
   Worker --> ASSETS
   Worker --> RL
   CRON --> Worker
@@ -104,7 +102,7 @@ flowchart LR
 Notes on the diagram:
 
 - The Worker is the only server. There is no separate backend, queue or container.
-- `KV` holds one-time portal codes for 10 minutes. The namespace was created on 15 December 2026 and is bound in `wrangler.jsonc`. Without the binding the code falls back to the Cache API.
+- No KV namespace is bound. Portal log-in codes are read from the customer's connected job mailbox when a team member asks for one, and are stored nowhere (23 December 2026). The namespace `APPLYDESK_CODES` still exists in Cloudflare, empty and unused.
 - `MAIL` (Cloudflare `send_email`) is an optional binding. Outbound mail normally goes through Resend or the Gmail Apps Scripts.
 - Cloud apply (`server/applydesk-cloud.mjs`) opens its browser through the `BROWSER` binding, Cloudflare Browser Run (`server/applydesk-browser.mjs`, `docs/APPLYDESK-CLOUD.md`): 10 browser minutes a day on the Free plan. `APPLYDESK_BROWSER` replaces it with another provider object; the checks use that.
 - The older hosted pilot setup (`operations/`, the `GRADHARBOUR_MODE=pilot` switches and the old ChatGPT Sites host `hirebridge-ireland.akshaykumardbs1.chatgpt.site`, which the Worker redirects with 301 or 410) is legacy. Whether the pilot host is still reachable is unclear.
@@ -322,7 +320,6 @@ Names only. Never put a value in the repository or in chat. Secrets are set with
 | `BUCKET` | R2 `gradharbour-uploads` | CV PDFs, proof screenshots |
 | `BACKUPS` | R2 `gradharbour-backups` | The daily backup of the database and the uploads, kept 30 days (`server/backup.mjs`) |
 | `ASSETS` | Static assets | Large files in the split build |
-| `APPLYDESK_CODES` | KV | One-time portal codes, 10 minutes; Cache API fallback |
 | `MAIL` | `send_email`, optional | Cloudflare outbound mail |
 | `BROWSER` | Browser Run | Cloud apply browser |
 | `APPLYDESK_BROWSER` | Provider object, optional | Another cloud apply browser in place of `BROWSER` |
@@ -446,7 +443,7 @@ The record of 15 December 2026, from `docs/superpowers/HANDOFF-apply-desk-autopi
 | Task | Content | Status |
 | --- | --- | --- |
 | 1 to 6, 17, 13 | Autopilot table and switch, agent link roster, team approval, Apply queue API, notifications, email tracking, eligibility gate, portal vault | Live (PR 46, `add5ba4`, migration `0032` applied) |
-| 14 | Sign-in codes from the customer's mailbox and the dashboard code box | Built and reviewed on the branch, not released |
+| 14 | Log-in codes from the customer's connected job mailbox (the dashboard code box was removed on 23 Dec 2026) | Live |
 | 15 | `support@` inbox (migration `0033`, `support-inbox.mjs`) | Built and reviewed on the branch, not released |
 | 16 | Application answers and details checklist (`details-checklist.mjs`, `applydesk/answers.py`) | Built and reviewed on the branch, not released |
 | 18, 19 | Apply pack, proof, no duplicates; health, digests, honest numbers | Built and reviewed on the branch, not released |
@@ -460,7 +457,7 @@ The record of 15 December 2026, from `docs/superpowers/HANDOFF-apply-desk-autopi
 
 Migrations `0033` and `0034` are not applied to the live database. Files absent on `main`: `server/applydesk-cloud.mjs`, `server/support-inbox.mjs`, `server/details-checklist.mjs`, `dist/staff-apply-queue.js`, `apply-desk/autopilot.py`, `apply-desk/applydesk/answers.py`.
 
-Open items for the founder, from the HANDOFF: set `GRADHARBOUR_PORTAL_VAULT_KEY`; create KV `APPLYDESK_CODES`; check MX records before turning on Email Routing; approve the public wording. Open questions listed there: employment agency licence, Google OAuth verification, Workers Paid plan ($5), billing terms, the job Gmail address, salary per role type. The branch waits for the final whole-branch review (it must re-check Tasks 18, 19, 20 and 7) and for the founder's OK to merge and deploy.
+Open items for the founder, from the HANDOFF: set `GRADHARBOUR_PORTAL_VAULT_KEY`; check MX records before turning on Email Routing; approve the public wording. Open questions listed there: employment agency licence, Google OAuth verification, Workers Paid plan ($5), billing terms, the job Gmail address, salary per role type. The branch waits for the final whole-branch review (it must re-check Tasks 18, 19, 20 and 7) and for the founder's OK to merge and deploy.
 
 Job-board rule (settled 15 December 2026; `apply-desk/CLAUDE.md`, `apply-desk/README.md` and `apply-desk/AUTOPILOT.md` agree): a team member signs in by hand to the customer's own job accounts with the audited vault reveal and applies by hand. Software never types passwords or codes, never signs in and never auto-applies. No consent record is checked.
 

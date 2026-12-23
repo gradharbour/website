@@ -153,7 +153,7 @@ async function refreshCVs() {
   }), 'Tailored CVs will appear here when the team attaches them to a role.');
 }
 
-// The number of shortlist roles the person can act on (stop or "Not for me"), shown on the Shortlist tab and its rail icon.
+// The number of shortlist roles the person can still stop, shown on the Shortlist tab and its rail icon.
 // Roles the team is still checking have no button for the person, so they are not counted (QA, 17 Dec 2026).
 function shortlistCount(count) {
   for (const link of document.querySelectorAll('.customer-nav a[href="#matches"]')) {
@@ -161,64 +161,20 @@ function shortlistCount(count) {
     if (!badge) { badge = node('span', '', 'c-nav-count'); badge.setAttribute('aria-hidden', 'true'); link.append(badge); }
     badge.textContent = count > 9 ? '9+' : String(count);
     badge.hidden = !count;
-    if (link.hasAttribute('aria-label')) link.setAttribute('aria-label', 'Job shortlist' + (count ? ', ' + count + ' you can act on' : ''));
-    else link.title = count ? count + ' you can act on' : '';
+    if (link.hasAttribute('aria-label')) link.setAttribute('aria-label', 'Job shortlist' + (count ? ', ' + count + ' you can still stop' : ''));
+    else link.title = count ? count + ' you can still stop' : '';
   }
 }
-// The same rule as the buttons on each shortlist row: "Stop this application" on an approved role not yet applied for,
-// "Not for me" on a role Apply Desk has not applied for yet.
+// The same rule as the button on each shortlist row: "Stop this application" on a role our team chose and has not applied
+// for yet, and on any other role in the Apply Desk queue that can still be stopped.
 function shortlistActionable(match, stoppableIds) {
   if (match.applicationRecorded || match.closedAt) return false;
   return (match.decision === 'approved' && !match.withdrawnAt) || (stoppableIds.has(match.id) && user.canManageAccount !== false);
 }
 
-// Roles where our team is waiting for a one-time log-in code from the customer: one labelled box and a Send button each.
-// The code goes to the server and nowhere else: it is not kept on the page after it is sent.
-function showCodeRequests(requests) {
-  const card = byId('code-requests');
-  if (!card) return;
-  const open = new Set([...document.querySelectorAll('#code-request-list form')].map((form) => form.dataset.match));
-  const same = requests.length === open.size && requests.every((request) => open.has(request.matchId));
-  card.hidden = !requests.length;
-  if (same) return;
-  byId('code-request-list').replaceChildren(...requests.map((request) => {
-    const form = node('form', null, 'portal-form');
-    form.dataset.match = request.matchId;
-    form.append(node('p', request.company + (request.role ? ' · ' + request.role : '')));
-    const label = node('label', 'Code');
-    const input = node('input');
-    input.name = 'code';
-    input.type = 'text';
-    input.required = true;
-    input.minLength = 4;
-    input.maxLength = 10;
-    input.pattern = '[A-Za-z0-9]{4,10}';
-    input.autocomplete = 'one-time-code';
-    input.autocapitalize = 'off';
-    input.spellcheck = false;
-    label.append(input);
-    const send = node('button', 'Send', 'button primary');
-    send.type = 'submit';
-    const feedback = node('p', null, 'portal-feedback');
-    feedback.setAttribute('role', 'status');
-    feedback.hidden = true;
-    form.append(label, send, feedback);
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      run(form, feedback, async () => {
-        await api('/api/me/applydesk/code', { method: 'POST', data: { matchId: request.matchId, code: input.value.trim() } });
-        input.value = '';
-        tell(feedback, 'Sent. Our team member can see it for 10 minutes.');
-      });
-    });
-    return form;
-  }));
-}
-
 async function refreshMatches() {
-  const { matches, codeRequests, stoppable } = await api('/api/matches');
+  const { matches, stoppable } = await api('/api/matches');
   const stoppableIds = new Set(Array.isArray(stoppable) ? stoppable : []);
-  showCodeRequests(Array.isArray(codeRequests) ? codeRequests : []);
   // A job the employer closed before anyone applied needs nothing from the person, so it is never "to review".
   const pending = matches.filter(({ decision, closedAt }) => decision === 'pending' && !closedAt);
   byId('review-queue').hidden = !pending.length;
@@ -233,7 +189,7 @@ async function refreshMatches() {
   const more = byId('review-queue-more');
   more.hidden = remaining === 0;
   if (remaining) more.textContent = remaining + (remaining === 1 ? ' more role in your shortlist.' : ' more roles in your shortlist.');
-  // Only roles before submission live here: waiting for you, then approved and being prepared, then roles the employer
+  // Only roles before submission live here: the ones our team is checking, then those being prepared, then roles the employer
   // closed before we applied (for 14 days, so the person sees why). Submitted roles live in Applications and declined
   // ones are history, so neither is listed again.
   const prepared = matches.filter((match) => match.decision === 'approved' && !match.applicationRecorded && !match.withdrawnAt && !match.closedAt);
@@ -267,18 +223,19 @@ async function refreshMatches() {
     if (match.closedAt && !match.applicationRecorded) {
       // Nothing to decide: the job closed. The tailored CV stays available to the person.
       item.append(node('p', 'The employer closed this job before we could apply. Nothing is needed from you.', 'va-meta'));
-      if (match.reviewCvId) addLink(actions, 'Review CV: ' + match.reviewCvFilename, cvPath(match.reviewCvId), { buttonStyle: 'secondary' });
+      if (match.reviewCvId) addLink(actions, 'Download tailored CV', cvPath(match.reviewCvId), { buttonStyle: 'secondary' });
       if (actions.childElementCount) item.append(actions);
       return item;
     }
     if (!match.reviewCvId && match.decision === 'pending') item.append(node('p', 'No tailored CV attached yet.', 'va-meta'));
     const feedback = byId('match-feedback');
-    async function decide(decision) {
+    // Our team decides on every role; the one thing the person can do is stop a role we have not applied for yet. A role our
+    // team chose closes with its queue row (decideMatch); any other role in the queue closes through Apply Desk's own route.
+    async function stop() {
       for (const control of actions.querySelectorAll('button')) control.disabled = true;
       try {
-        await api('/api/matches/' + encodeURIComponent(match.id) + '/decision', {
-          method: 'POST', data: { decision, cvVersionId: match.reviewCvId || '' },
-        });
+        if (match.decision === 'approved') await api('/api/matches/' + encodeURIComponent(match.id) + '/decision', { method: 'POST', data: { decision: 'withdraw' } });
+        else await api('/api/me/applydesk/stop', { method: 'POST', data: { matchId: match.id } });
         const sync = await Promise.allSettled([refreshMatches(), refreshOverview()]);
         changed();
         tell(feedback, sync.some(({ status }) => status === 'rejected') ?
@@ -292,24 +249,10 @@ async function refreshMatches() {
         for (const control of actions.querySelectorAll('button')) control.disabled = false;
       }
     }
-    if (!match.applicationRecorded && match.decision === 'approved') actions.append(button('Stop this application', () => decide('withdraw')));
-    // Apply Desk has not applied yet: the person can close the role here ("Not for me").
-    if (stoppableIds.has(match.id) && user.canManageAccount !== false) actions.append(button('Not for me', async () => {
-      for (const control of actions.querySelectorAll('button')) control.disabled = true;
-      const feedback = byId('match-feedback');
-      try {
-        await api('/api/me/applydesk/stop', { method: 'POST', data: { matchId: match.id } });
-        await Promise.allSettled([refreshMatches(), refreshOverview()]);
-        changed();
-        tell(feedback, 'Closed. We will not apply for this role.');
-      } catch (error) {
-        tell(feedback, error.message, true);
-        for (const control of actions.querySelectorAll('button')) control.disabled = false;
-      }
-    }));
+    if (shortlistActionable(match, stoppableIds)) actions.append(button('Stop this application', stop));
     // Our team decides every role: the person only sees that it is being reviewed.
     if (match.decision === 'pending') item.append(node('p', 'Our team is reviewing this role', 'va-meta'));
-    if (match.reviewCvId) addLink(actions, 'Review CV: ' + match.reviewCvFilename, cvPath(match.reviewCvId), { buttonStyle: 'secondary' });
+    if (match.reviewCvId) addLink(actions, 'Download tailored CV', cvPath(match.reviewCvId), { buttonStyle: 'secondary' });
     addLink(actions, 'Job advert', match.url, { external: true, buttonStyle: 'secondary' });
     item.append(actions);
     return item;
@@ -317,15 +260,15 @@ async function refreshMatches() {
   if (document.activeElement?.id === 'matches-title') focusShortlistRole();
 }
 
-// Applications use the roles in the confirmed form "Applications on your behalf", not the ones in About you. When the two
+// Applications use the roles saved in "Applications on your behalf", not the ones in About you. When the two
 // differ, the page says so after a save (QA 23 Dec 2026, I12). Without an answer the save message stays as it is.
-async function confirmedRolesNote(targetRoles) {
+async function savedRolesNote(targetRoles) {
   const { permission } = await api('/api/application-service').catch(() => ({}));
   if (!permission || permission.mode === 'withdrawn') return '';
   const plain = (roles) => (roles || '').toLowerCase().split(',').map((role) => role.trim()).filter(Boolean).join();
-  const confirmed = plain(permission.profile?.roles);
-  return confirmed && confirmed !== plain(targetRoles)
-    ? ' Applications still use the roles you confirmed in Applications on your behalf. Update them there too.' : '';
+  const inUse = plain(permission.profile?.roles);
+  return inUse && inUse !== plain(targetRoles)
+    ? ' Applications still use the roles saved in Applications on your behalf. Update them there too.' : '';
 }
 
 profileForm.addEventListener('input', () => { profileEdits += 1; });
@@ -341,7 +284,7 @@ profileForm.addEventListener('submit', (event) => {
     const savedText = profileEdits === edit ? 'Profile saved.' : 'Profile saved. Your latest changes are still unsaved.';
     tell(byId('profile-feedback'), savedText);
     changed();
-    const note = await confirmedRolesNote(data.targetRoles);
+    const note = await savedRolesNote(data.targetRoles);
     if (note) tell(byId('profile-feedback'), savedText + note);
   });
 });

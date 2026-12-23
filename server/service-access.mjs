@@ -123,7 +123,7 @@ function accessNotice(db, id, candidateId, at, payload, written, ...writtenArgs)
 function serviceNoticeCopy(row, origin) {
   const data = JSON.parse(row.payload_json || '{}');
   const services = origin + '/dashboard#services';
-  // Set up or changed by the team on the customer's instruction (customer-setup.mjs).
+  // Set up or changed by the team (customer-setup.mjs).
   const team = setupNoticeCopy(row, origin);
   if (team) return team;
   if (row.kind === 'service-mode') {
@@ -131,8 +131,8 @@ function serviceNoticeCopy(row, origin) {
       + 'Our team decides which roles to apply for, within the job titles and places you set, and a named team member checks each role and CV before we apply. You can pause it at any time in your dashboard.\n\n' + origin + '/dashboard'];
     if (data.mode === 'paused') return ['Your GradHarbour Application Support is paused', 'You paused GradHarbour Application Support. '
       + 'No new applications go out while it is paused. Turn it back on in your dashboard when you are ready.\n\n' + origin + '/dashboard'];
-    return ['Your GradHarbour Application Support is off', 'You withdrew your application permission. We have stopped all applications for you. '
-      + 'If this was a mistake, reply to this email or turn it back on in your dashboard.\n\n' + origin + '/dashboard'];
+    return ['Your GradHarbour Application Support is off', 'You stopped GradHarbour Application Support. We send no more applications for you. '
+      + 'If this was a mistake, reply to this email or start it again in your dashboard.\n\n' + origin + '/dashboard'];
   }
   if (row.kind !== 'access') return null;
   if (data.event === 'support-reply') return supportReplyCopy(row, data, origin);

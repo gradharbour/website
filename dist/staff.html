@@ -107,7 +107,7 @@
     <label class="cd-search">Search<input type="search" id="cd-search" maxlength="120" autocomplete="off"></label>
     <div class="cd-seg" id="cd-show" role="group" aria-label="Show"></div>
     <label>Service<select id="cd-service"><option value="">Any service</option></select></label>
-    <label>Auto-apply<select id="cd-mode"><option value="">Any</option><option value="active">On</option><option value="paused">Paused</option><option value="withdrawn">Withdrawn</option><option value="off">Off</option></select></label>
+    <label>Auto-apply<select id="cd-mode"><option value="">Any</option><option value="active">On</option><option value="paused">Paused</option><option value="withdrawn">Stopped</option><option value="off">Off</option></select></label>
     <label>Sort<select id="cd-sort"></select></label>
     <div class="cd-seg cd-view" role="group" aria-label="View"><button type="button" id="cd-view-cards" aria-pressed="true">Cards</button><button type="button" id="cd-view-table" aria-pressed="false">Table</button></div>
   </form>
@@ -130,11 +130,11 @@
 <section class="portal-panel" id="candidates" data-need="ops" hidden>
   <h2>Candidates</h2><p>Choose a customer to open their whole file: account and sign-ins, services, job work, emails, support and every recorded step.</p>
   <details class="portal-item s-fold" id="setup-new"><summary><h3>Set up a new customer</h3></summary>
-    <p>For a lead who asked us, on a call or in a message, to set up their account. They get an email saying we did it on their instruction, and they see the same record when they log in with this email.</p>
+    <p>For a lead who gave us their details on a call or in a message. They get an email saying we set up their account, and they see the same record when they log in with this email.</p>
     <form class="portal-form" id="setup-new-form">
       <div class="fields-2"><label>Customer email<input name="email" type="email" maxlength="254" autocomplete="off" required></label>
         <label>Full name<input name="name" maxlength="120" autocomplete="off" required></label></div>
-      <div class="fields-2"><label>How they asked<select name="channel" required><option value="whatsapp-call">WhatsApp call</option><option value="whatsapp">WhatsApp message</option><option value="phone">Phone call</option><option value="email">Email</option><option value="in-person">In person</option></select></label>
+      <div class="fields-2"><label>From a<select name="channel" required><option value="whatsapp-call">WhatsApp call</option><option value="whatsapp">WhatsApp message</option><option value="phone">Phone call</option><option value="email">Email</option><option value="in-person">In person</option></select></label>
         <label>Note for the team<input name="note" maxlength="300" autocomplete="off"></label></div>
       <button class="button primary" type="submit">Set up customer</button><p class="portal-feedback" id="setup-new-feedback" role="status" tabindex="-1" hidden></p>
     </form>
@@ -151,11 +151,11 @@
     <div class="portal-item s-file" id="customer-file" aria-label="Customer file" hidden></div>
     <div class="portal-item" id="candidate-profile"></div>
     <details class="portal-item s-fold" id="setup-service"><summary><h3>Applications on their behalf</h3></summary>
-      <p>Fill the customer’s application form and turn the service on, pause it or withdraw it when they ask. It is the same form the customer sees in Profile: their edits show here and yours show there. Each save is recorded with how they asked, and they get an email for every on, pause or withdraw.</p>
+      <p>Fill the customer’s application form and turn the service on, pause it or stop it. It is the same form the customer sees in Profile: their edits show here and yours show there. Nothing needs the customer’s approval. They get an email each time the service goes on, is paused or is stopped.</p>
       <p id="setup-state" role="status"></p>
       <form class="portal-form" id="setup-form" novalidate>
-        <fieldset><legend>Their instruction</legend>
-          <div class="fields-2"><label>How they asked<select name="channel" required><option value="whatsapp-call">WhatsApp call</option><option value="whatsapp">WhatsApp message</option><option value="phone">Phone call</option><option value="email">Email</option><option value="in-person">In person</option></select></label>
+        <fieldset><legend>How we got these details</legend>
+          <div class="fields-2"><label>From a<select name="channel" required><option value="whatsapp-call">WhatsApp call</option><option value="whatsapp">WhatsApp message</option><option value="phone">Phone call</option><option value="email">Email</option><option value="in-person">In person</option></select></label>
             <label>Note for the team<input name="note" maxlength="300" autocomplete="off"></label></div>
         </fieldset>
         <fieldset><legend>CV</legend>
@@ -188,18 +188,13 @@
           <label>Work authorisation details<textarea name="workRight" maxlength="600" rows="2"></textarea></label>
           <label>Excluded employers, separated by commas<textarea name="exclusions" maxlength="1500" rows="2"></textarea></label>
           <label>Reusable application answers<textarea name="answers" maxlength="4000" rows="3"></textarea></label>
-          <label>Application emails<select name="mail"><option value="each">Each submitted application</option><option value="digest">Daily digest</option><option value="none">Weekly summary only</option></select></label>
-        </fieldset>
-        <fieldset><legend>What the customer agreed to</legend>
-          <label><input type="checkbox" name="confirmed"> They checked these details and confirmed they are accurate.</label>
-          <label><input type="checkbox" name="tailor"> They gave GradHarbour permission to tailor documents from these details.</label>
-          <label><input type="checkbox" name="apply"> They gave GradHarbour permission to submit eligible applications for them within these preferences.</label>
+          <label>Application emails<select name="mail"><option value="each">Each submitted application</option><option value="digest">Daily digest</option><option value="none">Reports only</option></select></label>
         </fieldset>
         <div class="portal-actions">
           <button class="button secondary" type="button" id="setup-save-draft">Save form</button>
           <button class="button primary" type="button" id="setup-turn-on">Save and turn on</button>
           <button class="button secondary" type="button" id="setup-pause">Pause applications</button>
-          <button class="button secondary" type="button" id="setup-withdraw">Withdraw permission</button>
+          <button class="button secondary" type="button" id="setup-withdraw">Stop applications</button>
         </div>
         <p class="portal-feedback" id="setup-feedback" role="status" tabindex="-1" hidden></p>
       </form>

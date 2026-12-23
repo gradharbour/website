@@ -45,9 +45,10 @@ for (const name of customerScripts) assert.ok(!shown(js[name]).some((text) => /A
 const emailCode = await Promise.all(['customer-links', 'job-updates', 'service-access', 'customer-setup', 'customer-mail', 'funnel-emails']
   .map(async (name) => [name, await read('server/' + name + '.mjs')]));
 const autopilot = await read('server/applydesk-autopilot.mjs');
-for (const subject of ['Application Support has started for you', 'Application Support is paused for you', 'Reconnect your job email', 'Your GradHarbour week', 'Log-in code needed for your ']) {
+for (const subject of ['Application Support has started for you', 'Application Support is paused for you', 'Reconnect your job email', 'Your GradHarbour week']) {
   assert.ok(autopilot.includes(subject), subject);
 }
+assert.doesNotMatch(autopilot, /Log-in code needed for your/, 'no email asks a customer for a log-in code');
 assert.doesNotMatch(autopilot, /'Apply Desk (has started|is paused) for you'|'Your Apply Desk week'|Here is your Apply Desk week|for Apply Desk',/);
 
 // 26. "Log in", never "Sign in", in what customers and the team read. "Sign in with Google" stays Google's own name.

@@ -15,7 +15,7 @@ Owners sign in with an address listed in the private GRADHARBOUR_OWNER_EMAIL set
 | Candidate onboarding and HR coordination | The customer uploads the CV, confirms their facts, sets preferences and grants permission | The portal saves a confirmed profile. Ask the customer to supply missing facts or declarations. |
 | Job sourcing and matching | The worker checks active profiles and permitted feeds | The shared application record holds suitable open matches, duplicates and the reason a listing was skipped. |
 | CV and LinkedIn support | Use the confirmed profile and the vacancy criteria | Store the exact CV and cover letter on the application record. Give the customer LinkedIn copy and editing steps. |
-| Submission and replies | The worker verifies live vacancy status, consent, recipient and prior receipts | Record the submission or pending receipt. Track outcomes and surface uncertain cases for review. |
+| Submission and replies | The worker verifies live vacancy status, that the service is on, recipient and prior receipts | Record the submission or pending receipt. Track outcomes and surface uncertain cases for review. |
 | Customer service | Read portal records to answer routine requests and maintain the support conversation | Escalate complaints, refund requests or sensitive decisions with context and a suggested reply. |
 | Development and QA | Build on the team’s source repository. Use controlled staging, test accounts and synthetic CVs. | Save the tested commit, as well as comparison and rollback evidence. The owner approves public rollout and real submissions. |
 | Operations | Review the shared queue, interview response deadlines, overdue notices and recurring failures | Founders handle permissions, exceptions and decisions. They approve costs and handle legal and financial work. |
@@ -27,9 +27,9 @@ Use an approved AI environment for any customer data. Never paste CVs into unapp
 1. Candidate provides an account profile, preferred roles, locations, skills and a CV.
 2. Check each proposed role against the candidate’s preferences and the employer’s stated criteria. Ask the candidate to clarify uncertain work permission, credentials or experience. Do not infer or invent answers.
 3. Add a shortlist entry with the original advert and a short explanation of fit. Draft a CV for the role using only verified claims. Show the candidate the material before anything is sent.
-4. Apply within the customer’s saved authorisation. Recheck that consent and the vacancy before each submission. Ask the customer to supply an unknown answer, make a personal declaration, or complete a platform step.
+4. Apply within the customer’s saved details. Our team decides on every role and every CV; the customer approves neither. Recheck that the service is on and the vacancy is open before each submission. Ask the customer only for a missing detail or a personal declaration, never for a log-in code.
 5. Record a submission only with confirmation from the candidate or permitted source. Log interviews and outcomes separately. Never count drafts or approved roles as submissions.
-6. Use the portal’s weekly report and the customer’s email preferences. Keep job-search mailbox consent separate from account sign-in.
+6. Use the portal’s weekly report and the customer’s email preferences. Keep the job-search mailbox connection separate from account sign-in.
 7. Draft LinkedIn and Indeed profile text for the customer to review and apply themselves unless the platform provides a suitable authorised integration.
 
 ## Workflow tab
@@ -109,7 +109,7 @@ function fromGradHarbour(rawBody, signatureHeader, secret) {
 
 The Apply Desk finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application, solves a CAPTCHA or types a code. The build is on the branch `apply-desk-autopilot-design`: the Apply queue view, the cloud controls and the cloud run are not on `main` yet. Design and task status: `docs/superpowers/HANDOFF-apply-desk-autopilot.md` and the spec next to it. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, the routine prompt in `apply-desk/AUTOPILOT.md`.
 
-**The Apply Desk button.** Operations > Customers > a customer > Apply Desk: Start Apply Desk or Pause Apply Desk, and the daily cap (1 to 20, default 12 tailored CVs a day). Owners and admins can use it. Start works only when the customer has a CV, the application service on with their consents, a live paid service that covers applying, and target roles and locations; if not, the card lists what is missing. Two people changing one customer at once: the second save is refused with "Someone else changed Apply Desk for this customer. Reload to see it."
+**The Apply Desk button.** Operations > Customers > a customer > Apply Desk: Start Apply Desk or Pause Apply Desk, and the daily cap (1 to 20, default 12 tailored CVs a day). Owners and admins can use it. Start works only when the customer has a CV, Application Support turned on, a live paid service that covers applying, and target roles and locations; if not, the card lists what is missing. Two people changing one customer at once: the second save is refused with "Someone else changed Apply Desk for this customer. Reload to see it."
 
 **Who decides a role.** The team always does: staff with Operations access approve or decline each role in Ready to decide. Decline asks why (wrong level, wrong kind of role, wrong place, not this employer, pay too low, right-to-work wording, needs another language, other); the next runs rank similar roles lower. **Results by source** at the foot of the Apply queue counts the last 90 days of roles by where they were found and by job-site system: found, approved, declined, applied, interviews and offers. The customer never decides a role (their dashboard says our team is reviewing it), and no consent, customer confirmation or owner switch is needed for the team to decide. The customer's service, permission and right-to-work checks still apply, and the final submit still needs a named team member.
 
@@ -123,8 +123,8 @@ Operations > Apply queue (owners and admins). The red count on the tab is the ro
 |---|---|---|---|
 | Ready to decide | A role found for the customer; the team approves or declines | Only Approve or Decline | Owner reminder at 24 h |
 | Ready to apply | Approved, CV built; a person applies | Needs a person, Applied, Closed | Owner reminder at 24 h |
-| Needs a person | A CAPTCHA, a sign-in, a new account, a sign-in code or an unreadable page (the reason shows on the row) | Waiting on customer, Applied, Closed | Owner reminder at 4 h if nobody holds it, again at 24 h |
-| Waiting on customer | The customer was asked for one thing on their dashboard | Needs a person, Closed | Customer reminder at 24 h; back to Needs a person at 72 h |
+| Needs a person | A CAPTCHA, a sign-in, a new account, a log-in code or an unreadable page (the reason shows on the row) | Waiting on customer, Applied, Closed | Owner reminder at 4 h if nobody holds it, again at 24 h |
+| Waiting on customer | The customer was asked for one detail on their dashboard, never for a log-in code | Needs a person, Closed | Customer reminder at 24 h; back to Needs a person at 72 h |
 | Applied | Proof recorded | Reply, Closed | Follow-up and reply tasks (see the spec) |
 | Reply | The employer answered | Closed | |
 | Closed | Left the queue | | |
@@ -151,9 +151,9 @@ Open a customer file and go to **Connections**. Add or update a site's login (th
 
 ### Notifications
 
-- A role entering Needs a person makes one task for the owner, due today, with the customer, role, reason and a link to the row. The owner gets one email an hour listing the new items, not one per item. A role waiting for a sign-in code is marked to call the customer now.
+- A role entering Needs a person makes one task for the owner, due today, with the customer, role, reason and a link to the row. The owner gets one email an hour listing the new items, not one per item. A role waiting for a log-in code is marked "Live: open it now": take it and press "Get log-in code", which reads the customer's connected job mailbox. The code runs out in minutes. If it went to the customer's phone, close the role.
 - A cloud session that pauses or is ready to submit also sends the holder (else the owner) an email and the owner a WhatsApp message. They name the reason, never a code or a password.
-- Ask the customer sends one email to the customer's sign-in address and puts a notice in their dashboard messages. It never asks for a code by email, WhatsApp or chat.
+- Ask the customer sends one email to the customer's sign-in address and puts a notice in their dashboard messages. It never asks for a log-in code or an approval, on any channel.
 - The 5-minute check sends the reminders in the table above, once per time in the state. A reminder that fails is tried three times, then one owner task "Apply Desk reminders failing". Three failed runs in a row for a customer, or no run summary for 6 hours while customers are running, make an owner task. A disconnected job mailbox is reported to the customer.
 - Each customer gets one weekly email on Monday. With Application Support on, it is the weekly update: the 08:00 UTC run queues up to 60 customers, the hourly run queues the rest, and the 5-minute job sends four at a time. A customer whose Application Support ended before the reported week gets none. A running customer whose application service is off gets the Apply Desk email instead, from 09:00 Dublin time.
 
@@ -292,7 +292,7 @@ The first refusal of the day opens an amber alert ("WhatsApp AI answers stopped 
 
 Record the build commit, staging URL, job source and vacancy ID, scheduler execution timestamps, PDF hashes, alert delivery count and booking reference. Verify profile access and revocation as separate users. Keep synthetic accounts in staging. Reconcile uncertain sends before changes that would invalidate receipts.
 
-Measure time from first active consent to first recorded application, interview counts by source, and recurring failed attempts in Operations. Cost per active customer needs actual hosting, mail and provider billing data. Publish offers only after confirming the covered services, terms and written prices. Confirm the GitHub footer destination is publicly accessible before adding it. Marketing lists use separate opt-in and unsubscribe controls.
+Measure time from the day the service was first turned on to the first recorded application, interview counts by source, and recurring failed attempts in Operations. Cost per active customer needs actual hosting, mail and provider billing data. Publish offers only after confirming the covered services, terms and written prices. Confirm the GitHub footer destination is publicly accessible before adding it. Marketing lists use separate opt-in and unsubscribe controls.
 
 ## Launch checklist
 

@@ -58,7 +58,7 @@ erDiagram
 
 The links are by `candidate_id` and `match_id` columns. Foreign keys are declared in migrations only in some places (for example `ON DELETE CASCADE` on `support_replies`, `customer_services`, `customer_setups`, `automation_runs`, `intro_calls.candidate_id`, `job_mail_events`, `wa_messages`). Elsewhere the deletion code removes rows explicitly (section 14).
 
-In short: a customer (`candidates`) has a profile, CVs and consents. Agents or staff add `matches` (a role found for them). The customer or, under the standing OK, a named team member approves or declines it (`match_decision_events`). An approved match goes through the Apply queue (`applydesk_queue`) and becomes an `applications` row when applied. `application_status_events` keeps the status history. `application_updates` keeps replies and follow-ups. `application_cv_versions` holds the tailored CV for the match.
+In short: a customer (`candidates`) has a profile, CVs and saved application details. Agents or staff add `matches` (a role found for them). A named team member approves or declines it (`match_decision_events`); the customer approves nothing and can stop an application. An approved match goes through the Apply queue (`applydesk_queue`) and becomes an `applications` row when applied. `application_status_events` keeps the status history. `application_updates` keeps replies and follow-ups. `application_cv_versions` holds the tailored CV for the match.
 
 ## 2. Identity and customer record
 
@@ -70,8 +70,8 @@ In short: a customer (`candidates`) has a profile, CVs and consents. Agents or s
 | `cv_cleanup` | Old CV files whose R2 delete is pending | `id`, `candidate_id`, `ready` | `cvs`, `application-jobs` | `cvs`, `workflow`, `application-admin` | Low (ids only) | Row deleted after the file is removed. Staff can retry with `POST /api/staff/cv-cleanup`. |
 | `candidate_search_preferences` | Role family, seniority, pay floor, keywords, weekly goal; later columns add permission type and end date (`0015`, self-declared) | `candidate_id`, `role_family`, `keywords`, `weekly_goal` | `search-preferences` | `agents`, `customer-services`, `workflow`, `search-preferences` | Yes | Account deletion |
 | `candidate_links` | The customer's LinkedIn address. A save also writes it to the application form and its draft (`profile_json`), and a changed link in the team's set-up form is saved here | `candidate_id`, `linkedin_url` | `customer-links` | `customer-links`, `customer-services` | Yes | Account deletion |
-| `application_permissions` | The customer's application service consent: mode and revision | `candidate_id`, `mode`, `revision`, `cv_id`, `profile_json` | `application-service`, `customer-setup` | `agents`, `application-jobs`, `applydesk-*`, `customer-services`, `staff` and others | Yes | Account deletion. Withdrawal sets mode `withdrawn` first. |
-| `application_permission_events` | History of consent changes | `candidate_id`, `revision`, `mode`, `occurred_at` | `application-service`, `customer-setup` | `customer-file`, `application-admin` | Yes | Account deletion |
+| `application_permissions` | The customer's application service: mode (`active`, `paused`, `withdrawn` = stopped), revision, CV and saved details | `candidate_id`, `mode`, `revision`, `cv_id`, `profile_json` | `application-service`, `customer-setup` | `agents`, `application-jobs`, `applydesk-*`, `customer-services`, `staff` and others | Yes | Account deletion. Stopping sets mode `withdrawn` first. |
+| `application_permission_events` | History of the service: turned on, paused, stopped | `candidate_id`, `revision`, `mode`, `occurred_at` | `application-service`, `customer-setup` | `customer-file`, `application-admin` | Yes | Account deletion |
 | `onboarding_drafts` | The customer's saved application form and chosen CV | `candidate_id`, `cv_id`, `profile_json` | `application-service`, `customer-setup` | `application-service`, `customer-setup`, `staff`, `customer-file` | Yes | Account deletion |
 | `customer_setups` | Log of what staff did on the customer's behalf (create, upload CV, turn service on) | `candidate_id`, `revision`, `action`, `channel`, `staff_email` | `customer-setup` | `customer-setup` | Yes | `ON DELETE CASCADE` from `candidates` |
 | `customer_services` | Paid services a customer holds, with dates; removal keeps history | `candidate_id`, `service`, `purchased_on`, `expires_on`, `removed_at` | `service-access` (owner) | `service-access`, `agents`, `applydesk-vault`, `workflow` and others | Yes | `ON DELETE CASCADE`; also in the deletion list |
@@ -170,7 +170,7 @@ These are the tables of the original application service (`application-service.m
 
 | Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
 | --- | --- | --- | --- | --- | --- | --- |
-| `applydesk_autopilot` | Per-customer switch: running, daily cap (default 12, range 1 to 20; the column default from 0032 is 8, so the code always writes it), team-decides consent fields, version | `candidate_id`, `running`, `daily_cap`, `team_decides`, `team_consent_at`, `team_confirmed_at`, `version` | `applydesk-autopilot` | `agents`, `applydesk-autopilot`, `details-checklist` | Yes | Account deletion |
+| `applydesk_autopilot` | Per-customer switch: running, daily cap (default 12, range 1 to 20; the column default from 0032 is 8, so the code always writes it), old team-decides fields (no longer read), version | `candidate_id`, `running`, `daily_cap`, `team_decides`, `team_consent_at`, `team_confirmed_at`, `version` | `applydesk-autopilot` | `agents`, `applydesk-autopilot`, `details-checklist` | Yes | Account deletion |
 | `applydesk_queue` | The Apply queue: one row per role in a state | `match_id`, `candidate_id`, `state`, `reason`, `route`, `decided_by`, `taken_by`, `taken_at`, `task_id`, `state_at` | `applydesk-autopilot`, `agents`, `candidates` | `applydesk-autopilot`, `applydesk-cloud`, `automations` | Yes | Account deletion |
 | `applydesk_runs` | One summary row per agent run for a customer (found, dropped, built, average ATS, errors) | `candidate_id`, `agent`, `found`, `built`, `avg_ats`, `errors_json` | `agents` | `applydesk-autopilot` | Low (counts and short reasons) | Account deletion |
 | `applydesk_portal_accounts` | Vault: portal sign-in the customer gave the team. Password sealed with AES-GCM. `0036` adds the Connections fields. | `candidate_id`, `host`, `site` (`linkedin`, `indeed`, `glassdoor`, `irishjobs`, `jobs-ie`, `other`), `login_email`, `secret_enc`, `key_version`, `status` (`connected`, `needs-attention`), `attention_reason`, `attention_at`, `attention_by`, `last_revealed_at`, `last_revealed_by`, `received_at` | `applydesk-vault`, `applydesk-connections`, `applydesk-cloud` | `applydesk-vault`, `applydesk-connections`, `applydesk-autopilot`, `applydesk-cloud` | Yes (sensitive) | Staff can delete a row (audited). Reveal is audited. Account deletion removes all. |
@@ -208,7 +208,7 @@ R2 objects are not backed up (`docs/RELEASE.md`).
 
 | Name | Holds | Life |
 | --- | --- | --- |
-| KV `APPLYDESK_CODES`, key `applydesk-code:<matchId>` | The customer's one-time portal sign-in code for the team | 10 minutes (`expirationTtl`). Never written to D1. The KV namespace is not created yet. Without it the same key is kept in the Cache API (`caches.default`), also for 10 minutes. |
+| none | Log-in codes are read from the job mailbox when a team member asks and are kept nowhere (23 Dec 2026). The old KV namespace `APPLYDESK_CODES` is unbound and empty. | none |
 
 ## 13. `automation_state` key prefixes
 
@@ -230,7 +230,7 @@ Apply Desk (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
 | --- | --- | --- |
 | `details-tick:<candidateId>:<item>` | A ticked item of the details checklist | Yes |
 | `details-ask:<candidateId>:<Dublin date>` | Marker so the "open items" email goes once a day | Yes |
-| `account-access:<candidateId>` | The customer's consent `gradharbour-account-access-v1` | Yes |
+| `account-access:<candidateId>` | Old consent `gradharbour-account-access-v1`. Nothing writes or reads it since 23 Dec 2026; account deletion still removes it | Yes |
 | `applydesk-open:<matchId>` | Team saw the posting still open (valid 24 hours) | Yes |
 | `applydesk-proof:<matchId>` | Proof of applying (confirmation number or screen seen) | Yes |
 | `applydesk-try:<matchId>:<state_at>` | Reminder attempt marker for one state change | No (key holds the match id, not the customer id). Cleared when the state moves. |
@@ -242,7 +242,7 @@ Apply Desk (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
 | `applydesk-seen:<hash>` | A mail message already handled (hash of candidate and message id) | No (hash only) |
 | `applydesk-reply:<applicationId>` | A reply task already created | No (application id) |
 | `applydesk-follow:<applicationId>` | The 7-day follow-up task already created | No (application id) |
-| `applydesk-code-ask:<matchId>:<state_at>` | The email asking the customer for a code was sent | No (match id) |
+| `applydesk-code-ask:<matchId>:<state_at>` | Old rows: the email asking the customer for a code was sent. Nothing writes them since 23 Dec 2026 | No (match id) |
 | `applydesk-digest-at`, `applydesk-digest-seen` | When the hourly needs-a-person digest last went and what it listed | No (no customer data) |
 | `applydesk_mail_at` | Global key: when the last hourly follow-up run finished (the 7-day follow-up task for Applied roles with no update) | No |
 

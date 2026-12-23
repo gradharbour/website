@@ -185,8 +185,8 @@ function founderMinutes(rows, from, to) {
   return rows.reduce((total, row) => total + Math.max(0, Math.min(end, Date.parse(row.closedAt || to)) - Math.max(start, Date.parse(row.createdAt))), 0) / 60000;
 }
 
-// Customers who stopped something themselves since a time: withdrew a role or said "not for me" to it, or paused or withdrew their
-// permission to apply. Nothing else told the team (QA 23 Dec 2026, I6). Not counted: a change the team made for a customer
+// Customers who stopped something themselves since a time: withdrew a role or said "not for me" to it, or paused or stopped
+// their applications. Nothing else told the team (QA 23 Dec 2026, I6). Not counted: a change the team made for a customer
 // (customer_setups has that revision), and a form first saved while paused, which stops nothing.
 const FOUNDER_STOPPED = `SELECT COUNT(*) AS n FROM (
   SELECT candidate_id FROM matches WHERE withdrawn_at >= ?1
@@ -244,7 +244,7 @@ function founderDigestMail(env, data) {
     '- Open tasks: ' + (w.tasks || 0) + ' (' + (w.overdue || 0) + ' overdue)',
     '- Refund checks open: ' + (w.refunds || 0),
     '- Deletion requests: ' + (w.deletions || 0),
-    '- Customers who stopped a role, paused or withdrew in the last 24 hours: ' + data.stopped,
+    '- Customers who stopped a role, or paused or stopped their applications, in the last 24 hours: ' + data.stopped,
     '', 'Failures in the last 24 hours',
     '- Scheduled jobs: ' + (data.failedRuns.length ? data.failedRuns.map((row) => opsLabel(row.job) + ' (' + row.n + ')').join(', ') : 'none failed'),
     '- Emails through the Gmail bridge that failed: ' + data.mailFails,

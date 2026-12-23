@@ -101,7 +101,6 @@ async function launchView(env) {
     item('website', 'booking-mail', 'Booking emails', launchSet(env.GRADHARBOUR_BOOKING_MAIL_KEY), 'GRADHARBOUR_BOOKING_MAIL_KEY'),
     item('website', 'bridge', 'Company Gmail bridge', launchSet(env.GRADHARBOUR_BRIDGE_KEY), 'GRADHARBOUR_BRIDGE_KEY (docs/CRM.md)'),
     item('website', 'storage', 'CV storage', Boolean(env.BUCKET), 'R2 binding BUCKET'),
-    item('website', 'codes', 'Sign-in codes for roles', Boolean(env.APPLYDESK_CODES), 'KV binding APPLYDESK_CODES'),
     item('website', 'vault', 'Portal accounts vault', launchSet(env.GRADHARBOUR_PORTAL_VAULT_KEY), 'GRADHARBOUR_PORTAL_VAULT_KEY'),
     item('website', 'signing', 'Automation webhooks signed', launchSet(env.AUTOMATION_SIGNING_SECRET), 'AUTOMATION_SIGNING_SECRET'),
     item('website', 'whatsapp', 'WhatsApp connected', waConnected(env) && waWebhookReady(env),

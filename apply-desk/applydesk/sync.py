@@ -335,7 +335,7 @@ def past_problem(row, joined):
         return why
     if joined and sent > joined:
         return (f"sent {sent}, after the day this person joined ({joined}): a past application must be older than the "
-                "account, so send it as a normal application once they approve it")
+                "account, so send it as a normal application once the team approves it")
     if row["status"] != "applied":
         why = _date_problem(row["status_on"], f"status_on (the date of the {row['status']} outcome)", sent)
     if not why and row["cv_file"] and not SHA256.fullmatch(row["cv_sha256"]):
@@ -389,11 +389,11 @@ def plan(client_id, profile, rows, ctx, base=None, delivered=None, emails=None):
                 why = "the job link is not an https link"
             elif past and kind in ("match", "cv") and "application" not in marks(r) and (
                     past_problem(r, joined) or kind == "match" and r["cv_file"] and cv_problem(cdir, r, True)):
-                # an old job whose application cannot go up yet: its match alone would ask the person to approve it
+                # an old job whose application cannot go up yet: its match alone would ask the team to decide on it
                 why = "its past application is held back: " + (past_problem(r, joined) or cv_problem(cdir, r, True))
             elif kind == "cv":
                 if on_platform.get("reviewCvSha256") == r["cv_sha256"]:
-                    continue  # already there; a second upload would send the job back for approval
+                    continue  # already there; a second upload would send the job back to the team for a decision
                 why = cv_problem(cdir, r, past)
                 if not why and on_platform.get("applicationRecorded"):
                     why = "the platform already has an application for this job (its CV is locked)"

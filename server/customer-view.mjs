@@ -3,7 +3,7 @@
 // and see the page exactly as that customer sees it.
 //   GET /api/staff/candidates/:id/view/<path>   the answer the customer gets from /api/<path>
 // Only the reads the dashboard makes are open (VIEW_READS). Every change is refused, so the team can not act as the
-// customer: no code box, no consent, no upload, no support message. The data export stays closed too. A look is never
+// customer: no change of a setting, no upload, no support message. The data export stays closed too. A look is never
 // recorded as something the customer did; who looked goes on the customer's timeline, once an hour per teammate.
 const VIEW_OPENED = 'Customer dashboard viewed';
 const VIEW_READS = [

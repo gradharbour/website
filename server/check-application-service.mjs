@@ -232,12 +232,12 @@ const {cv}=await jsonCall('/api/cv',{...post,headers:{...user,'content-type':'ap
   assert(rows.includes(cv.id));
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM cv_cleanup').get().n,reserved);
 }
-const profile={mode:'active',consent:'gradharbour-delegated-v1',cvId:cv.id,revision:0,confirmed:true,tailor:true,apply:true,
+const profile={mode:'active',revision:0,
   name:'Test Candidate',roles:'QA Analyst',locations:'Dublin',workRight:'Authorized',facts:'Built Python test suites for a student records system in a college project team of four, covering the login, search, enrolment and payment pages, and ran them on every change so that broken pages were found and fixed before each weekly release reached the staff and students who used the system every day of the term, and wrote a short guide so the next team could run the same tests.\nWrote Python scripts that loaded sample data into a test database, checked the results of more than one hundred search queries against expected answers, and reported any differences in a short daily summary that the lecturer and the other three students read before deciding which faults to fix first in the next working session, which saved the group about two hours each week.\nTested a small Python web shop for a local charity as a volunteer, writing clear bug reports with steps, screenshots and expected results, retesting each fix once the developer had finished it, and keeping a simple spreadsheet of open and closed issues so the charity always knew what was still left to do before the shop opened to the public in the spring.\nMSc in computing.',
   skills:'Python',experience:'Testing graduate.',sponsorship:'no',authorised:'yes',mail:'each',availability:'Tuesday from 14:00 Dublin time.',availabilityReplies:true};
 // QA 17 Dec H14: the button sits in the Profile tab's own steps, so the message names the step to finish, not "Profile".
-assert.equal((await jsonCall('/api/application-service/linkedin-copy',undefined,409)).error,'Finish these steps and press "Confirm profile and permission" first. The LinkedIn draft uses your confirmed profile.');
-await jsonCall('/api/application-service',{method:'PUT',data:{...profile,apply:false}},422);
+assert.equal((await jsonCall('/api/application-service/linkedin-copy',undefined,409)).error,'Finish these steps and press "Save my details" first. The LinkedIn draft uses your saved details.');
+await jsonCall('/api/application-service',{method:'PUT',data:{...profile,roles:''}},422);
 await jsonCall('/api/application-service',{method:'PUT',data:profile});
 // Akshay's QA, 10 Dec 2026: LinkedIn help is review-and-paste. The steps and the Profile card say we never sign in,
 // post, message or apply on LinkedIn.
@@ -347,7 +347,7 @@ await jsonCall('/api/application-service',{method:'PUT',data:{mode:'paused',revi
 vacancies=[...vacancies,{...job,requisition:'job-3',url:'https://jobs.example.com/job-3'}];
 await tick();
 assert.equal(submitted,1);
-await jsonCall('/api/application-service',{method:'PUT',data:{...profile,revision:2}});
+await jsonCall('/api/application-service',{method:'PUT',data:{mode:'active',resume:true,revision:2}});
 failAfterSend=true;
 await tick();
 assert.equal(submitted,2);
@@ -732,7 +732,7 @@ assert.equal(submitted,initialATS);
 env.GRADHARBOUR_CONTROLLED_PILOT=JSON.stringify(pilotConfig);
 await jsonCall('/api/account',post);
 const freshPilotCv=(await jsonCall('/api/cv',{...post,headers:{...user,'content-type':'application/pdf'},body:tinyPdf},201)).cv;
-await jsonCall('/api/application-service',{method:'PUT',data:{...profile,cvId:freshPilotCv.id,revision:0}});
+await jsonCall('/api/application-service',{method:'PUT',data:{...profile,revision:0}});
 await jsonCall('/api/application-service/mailbox/connect',{...post,headers:owner},403);
 async function pilotConnect(expected) {
   const consent=await jsonCall('/api/application-service/mailbox/connect',post);

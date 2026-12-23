@@ -149,6 +149,8 @@
 .customer-page #profile .c-pf-head p:empty { display: none; }
 .customer-page #profile #application-permission-state { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: color-mix(in srgb, #d08a1e 12%, transparent); color: var(--ink); font-size: 13px; font-weight: 600; }
 .customer-page #profile #application-permission-state::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: #d08a1e; }
+.customer-page #profile #application-permission-state[data-mode="active"] { background: var(--d-good-soft); }
+.customer-page #profile #application-permission-state[data-mode="active"]::before { background: var(--d-good); }
 .customer-page #profile #application-next-action { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: rgb(var(--p-teal, 42 138 114) / .1); color: var(--ink); font-size: 13px; font-weight: 600; }
 .customer-page #profile #application-next-action a { color: var(--c-ico); }
 .customer-page #profile .c-pf-perm > .c-pf-sub { margin: 10px 0 14px; }

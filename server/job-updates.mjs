@@ -185,7 +185,7 @@ function jobMailCopy(row,origin) {
     const deskLines=desk ? ['Roles applied this week: '+desk.applied7+'\nReplies this week: '+desk.replies7+'\nInterviews this week: '+desk.interviews7
       +'\nReplies in the last 30 days: '+desk.replies30+' of '+desk.applied30+' roles'+percent(desk.replies30,desk.applied30)
       +'\nInterviews in the last 30 days: '+desk.interviews30+' of '+desk.applied30+' roles'+percent(desk.interviews30,desk.applied30),
-      'These are real counts. The 30-day lines cover the roles we applied for in the last 30 days, so a reply to an older role is not in them. Many employers take weeks to answer, so the numbers can change. You can stop any role we have not applied for yet with "Not for me" in your dashboard.'] : [];
+      'These are real counts. The 30-day lines cover the roles we applied for in the last 30 days, so a reply to an older role is not in them. Many employers take weeks to answer, so the numbers can change. You can stop any role we have not applied for yet in your dashboard.'] : [];
     // A role the person applied to on their own (QA G14) says so, so it is not read as the team's work.
     const roles=(data.roles || []).map(item=>item.role+' at '+item.company+(item.byYou?' · applied by you':'')+' · '+item.status+(Number.isInteger(item.ats)?' · CV keyword match '+item.ats+' out of 100':''));
     const replies=(data.replies || []).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
@@ -222,7 +222,8 @@ async function jobRoutineSupport(db,id,message) {
   }
   if (/^(hi[ ,]+)?(?:how do i pause (?:my )?applications|are my applications paused)$/.test(clean)) {
     const saved=await stmt(db,'SELECT mode FROM application_permissions WHERE candidate_id=?',id).first();
-    return 'Your current application permission is '+(saved?.mode || 'paused')+'. In Profile, choose Pause applications to stop new submissions, or Withdraw permission if you want to end authorisation.\n\nThe GradHarbour team';
+    const state={active:'on',paused:'paused',withdrawn:'stopped'}[saved?.mode] || 'not on yet';
+    return 'Your applications are '+state+'. In your dashboard, under Profile, choose Pause applications for a break or Stop applications to end them. You can start again there at any time.\n\nThe GradHarbour team';
   }
   return null;
 }

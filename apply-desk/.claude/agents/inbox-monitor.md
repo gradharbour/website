@@ -24,7 +24,7 @@ tools: Read, Write, Edit, Bash, Grep
 2. Classify each employer reply: interview, assessment, information request, offer, rejection or confirmation. Write one row per email in the customer's `emails.csv` and update the application's status.
 3. Sync with `python autopilot.py guard <customer folder>` and then `python push/sync.py --base <parent of the customer folder> <folder name>`.
 4. Report only interviews, assessments, information requests, offers and action-needed emails, to the team. Rejections and confirmations are recorded only.
-5. Never send, delete, label or mark an email. Never relay a one-time code or verification code anywhere: the team member sees codes in the website, and SMS codes go to Waiting on customer. If the website has no connected mailbox for this customer, report "Email tracking off" and stop.
+5. Never send, delete, label or mark an email. Never relay a one-time code or verification code anywhere: the team member reads codes from the job mailbox on the website. The customer is never asked for a code. If the website has no connected mailbox for this customer, report "Email tracking off" and stop.
 
 ## Output
 Changes made and anything urgent for the team.

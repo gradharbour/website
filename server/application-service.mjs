@@ -1,5 +1,7 @@
-const SERVICE_CONSENT = 'gradharbour-delegated-v1';
-// Minutes the customer's own "paused" or "withdrawn" email waits, so a quick off and on sends nothing (serviceAccount).
+// The team takes every decision (Deepak, 23 Dec 2026: "no approval taken from customer"). A customer gives us their details and a CV;
+// saving them turns Application Support on. No permission, consent or approval is asked for: not for a role, not for a tailored CV and
+// not for a new CV. They can pause or stop applications, and start them again with one press.
+// Minutes the customer's own "paused" or "stopped" email waits, so a quick off and on sends nothing (serviceAccount).
 const SERVICE_OFF_MAIL_MINUTES = 10;
 const SERVICE_LABELS = ['submitted', 'interview', 'rejected', 'offer', 'withdrawn'];
 const serviceFuture = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
@@ -109,10 +111,23 @@ function serviceProfile(data,draft=false) {
   if (!Number.isInteger(dailyLimit) || dailyLimit < 1 || dailyLimit > 20) fail(422, 'Choose a daily limit from 1 to 20.');
   const linkedin = httpsUrl(data.linkedin,'LinkedIn profile');
   if (linkedin && !['www.linkedin.com','linkedin.com'].includes(new URL(linkedin).hostname)) fail(422,'Enter your LinkedIn profile URL.');
-  // jobWantedAt: when the customer last confirmed their roles and locations (the checklist asks again after 120 days).
+  // jobWantedAt: when the roles and locations were last saved (the checklist asks again after 120 days).
   return { ...values, country: 'IE', minimumPay: salary, sponsorship: data.sponsorship, authorised: data.authorised, mail: data.mail,
     linkedin,dailyLimit,availabilityReplies:data.availabilityReplies === true, ...serviceAnswersProfile(data, draft, salary), jobWantedAt: draft ? '' : now() };
 
+}
+
+// What saved details still need before applications can start again, in the words of the form: the empty required answers by
+// their labels, or what is wrong with an answer. Empty when they are complete.
+const SERVICE_REQUIRED = [['name', 'Full name'], ['experience', 'Experience summary'], ['facts', 'Verified experience, education and achievements'],
+  ['roles', 'Target roles'], ['locations', 'Preferred locations'], ['authorised', 'Authorised to work where you are applying'],
+  ['workRight', 'Work authorisation details'], ['sponsorship', 'Sponsorship']];
+function serviceDetailsGap(profile) {
+  const p = profile || {};
+  const empty = SERVICE_REQUIRED.filter(([key]) => !String(p[key] ?? '').trim()).map(([, label]) => label);
+  if (empty.length) return 'Some details are missing: ' + empty.join(', ') + '. Fill them in and press "Save my details" first.';
+  try { serviceProfile({ ...p, mail: p.mail || 'each' }); } catch (error) { return error.message + ' Then press "Save my details" first.'; }
+  return '';
 }
 
 async function serviceDraft(request,env,user) {
@@ -122,7 +137,7 @@ async function serviceDraft(request,env,user) {
     const row=await stmt(db,'SELECT cv_id,profile_json,updated_at FROM onboarding_drafts WHERE candidate_id=?',user.id).first();
     return json({draft:row?{cvId:row.cv_id,profile:JSON.parse(row.profile_json),updatedAt:row.updated_at}:null});
   }
-  // The customer can throw a saved draft away (Profile, "Discard saved progress"). The confirmed permission is not touched.
+  // The customer can throw a saved draft away (Profile, "Discard saved progress"). The saved details are not touched.
   if (request.method==='DELETE') {
     await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=?',user.id));
     return json({deleted:true});
@@ -140,13 +155,12 @@ async function serviceDraft(request,env,user) {
 }
 
 async function serviceLinkedInCopy(env,user) {
-  const [cv,saved]=await Promise.all([getCv(env.DB,user.id),
-    stmt(env.DB,'SELECT cv_id,profile_json FROM application_permissions WHERE candidate_id=?',user.id).first()]);
+  const saved=await stmt(env.DB,'SELECT profile_json FROM application_permissions WHERE candidate_id=?',user.id).first();
   // The button sits inside the Profile tab's steps, so the messages name the step to finish (QA 17 Dec H14).
-  if (!cv || !saved || saved.cv_id!==cv.id) fail(409,'Finish these steps and press "Confirm profile and permission" first. The LinkedIn draft uses your confirmed profile.');
+  if (!saved) fail(409,'Finish these steps and press "Save my details" first. The LinkedIn draft uses your saved details.');
   const profile=JSON.parse(saved.profile_json);
   const role=serviceList(profile.roles,'Target roles',400)[0];
-  if (!role || !profile.experience) fail(409,'Add a target role and your experience summary in these steps, then press "Confirm profile and permission".');
+  if (!role || !profile.experience) fail(409,'Add a target role and your experience summary in these steps, then press "Save my details".');
   const skills=serviceList(profile.skills,'Verified skills',1500).slice(0,3).join(' · ');
   const headline=['Seeking '+role+' opportunities',skills].filter(Boolean).join(' | ').slice(0,220);
   return json({headline,about:[profile.experience,'I’m looking for '+role.toLowerCase()+' opportunities where I can build on this experience.'].join('\n\n'),
@@ -177,26 +191,30 @@ async function serviceAccount(request, env, user) {
         feedback:row.feedback,applicationStatus:row.applicationStatus,deliveryMethod:row.delivery_method,deliveryThread:row.delivery_thread,interview:interviewByWork.get(row.id)||null })),
     });
   }
-  if (request.method !== 'PUT') fail(405, 'Use PUT to save application permission.');
+  if (request.method !== 'PUT') fail(405, 'Use PUT to save your details or your application setting.');
   const data = await readJson(request, 30000);
   if (!['paused','withdrawn','active'].includes(data.mode)) fail(422, 'Choose an application setting.');
   if (!Number.isSafeInteger(data.revision) || data.revision !== (previous?.revision || 0)) fail(409, 'Reload the page and try again.');
   if (await stmt(db, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', user.id).first()) fail(409, 'This account has requested deletion.');
-  // Resume after a pause: the confirmed profile and both permissions still stand, so nothing is asked again (QA, 17 Dec 2026).
-  // Only from paused and with the same CV; after a withdrawal, or with a new CV, the customer confirms the form again.
+  // Start again after a pause or a stop: the saved details still stand, so one press is enough, also with a newer CV.
   const resume = data.mode === 'active' && data.resume === true;
   if (resume) {
-    if (previous?.mode !== 'paused' || !cv || previous.cv_id !== cv.id) fail(409, 'Confirm your profile and permission below to turn applications back on.');
-    try { serviceProfile(JSON.parse(previous.profile_json || '{}')); } catch { fail(409, 'Some details are missing. Confirm your profile and permission below to turn applications back on.'); }
-  } else if (data.mode === 'active' && (!cv || data.cvId !== cv.id || data.consent !== SERVICE_CONSENT ||
-    data.confirmed !== true || data.apply !== true || data.tailor !== true)) fail(422, 'Upload your CV, confirm your facts and grant both permissions.');
-  const profile = data.mode === 'active' && !resume ? serviceProfile(data) : JSON.parse(previous?.profile_json || '{}');
+    if (!previous) fail(409, 'Save your details first, and our team can start.');
+    if (!cv) fail(409, 'Upload your CV first. Our team needs it for your applications.');
+    const gap = serviceDetailsGap(jsonOr(previous.profile_json, {}));
+    if (gap) fail(409, gap);
+  } else if (data.mode === 'active' && !cv) fail(422, 'Upload your CV first. Our team needs it for your applications.');
+  // Details saved while the service is paused or stopped are kept, and the service stays as it is: only "Resume applications" or
+  // "Start again" turns it on. The first save turns it on.
+  const details = data.mode === 'active' && !resume;
+  if (details && ['paused', 'withdrawn'].includes(previous?.mode)) data.mode = previous.mode;
+  const profile = details ? serviceProfile(data) : JSON.parse(previous?.profile_json || '{}');
   const at = now();
-  // The customer's email when the service goes on, is paused or is withdrawn (service-access.mjs). A first save while
+  // The customer's email when the service goes on, is paused or is stopped (service-access.mjs). A first save while
   // paused, or a save that keeps the mode, is not a change.
   const modeChanged = previous ? previous.mode !== data.mode : data.mode === 'active';
   const modeNotice = modeChanged ? 'mode-' + user.id + '-' + data.mode + '-' + at : null;
-  // QA 17 Dec 2026 (G12, as the Apply Desk pause): the "paused" or "withdrawn" email waits SERVICE_OFF_MAIL_MINUTES, and the
+  // QA 17 Dec 2026 (G12, as the Apply Desk pause): the "paused" or "stopped" email waits SERVICE_OFF_MAIL_MINUTES, and the
   // 5-minute tick sends it then. Switching back on in that time drops it and sends no "started" email either: the customer
   // was never told it was off. A later switch-off replaces an earlier one that has not gone yet.
   const off = data.mode !== 'active';
@@ -208,19 +226,19 @@ async function serviceAccount(request, env, user) {
     ensureCandidate(db, user),
     stmt(db, "INSERT INTO application_permissions(candidate_id,mode,revision,cv_id,profile_json,updated_at) VALUES (?,?,1,?,?,?) " +
       "ON CONFLICT(candidate_id) DO UPDATE SET mode=excluded.mode,revision=application_permissions.revision+1,cv_id=excluded.cv_id,profile_json=excluded.profile_json,updated_at=excluded.updated_at WHERE application_permissions.revision=? RETURNING revision",
-      user.id, data.mode, data.mode === 'active' ? cv.id : previous?.cv_id || '', JSON.stringify(profile), at, data.revision),
+      user.id, data.mode, cv?.id || previous?.cv_id || '', JSON.stringify(profile), at, data.revision),
     stmt(db, 'INSERT OR IGNORE INTO application_permission_events SELECT candidate_id, revision, mode, updated_at FROM application_permissions WHERE candidate_id=? AND updated_at=?', user.id, at),
     ...(modeNotice ? [stmt(db, `INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at,payload_json) SELECT ?,?,'service-mode',?,?
       WHERE ${saved('?')} ${off ? '' : `AND NOT EXISTS (${untold})`}`,
       modeNotice, user.id, sendAt, JSON.stringify({ mode: data.mode }), user.id, at, data.mode, ...(off ? [] : [user.id, at])),
     stmt(db, `DELETE FROM service_mail WHERE id <> ? AND EXISTS (${untold} AND u.id = service_mail.id) AND ${saved('?')}`,
       modeNotice, user.id, at, user.id, at, data.mode)] : []),
-    // The permission answer given here shows in My services too (customer-services.mjs).
-    ...(data.mode === 'active' && !resume ? [profileToPermissionWrite(db, user.id, profile)].filter(Boolean) : []),
+    // The right-to-work answer given here shows in My services too (customer-services.mjs).
+    ...(details ? [profileToPermissionWrite(db, user.id, profile)].filter(Boolean) : []),
   ]);
   if (!_updated.results?.length) fail(409, 'Reload the page and try again.');
   if (!off) await accessSendNow(env, new URL(request.url).origin, modeNotice);
-  if (data.mode==='active') await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=? AND updated_at<=?',user.id,at));
+  if (details || data.mode==='active') await run(stmt(db,'DELETE FROM onboarding_drafts WHERE candidate_id=? AND updated_at<=?',user.id,at));
   return json({ mode: data.mode, revision: _updated.results[0].revision });
 }
 

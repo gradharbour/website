@@ -3,7 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 
 // The Terms ("How we apply for you", #91) say our team decides which roles to apply for, within the job titles and
 // places the customer sets, and a named team member checks each application before it is sent. The customer can pause,
-// say "Not for me" or withdraw permission, but does not approve each job. Nothing a customer reads may still promise
+// stop one application or stop them all, but approves nothing: no role and no CV (server/check-no-customer-approval.mjs). Nothing a customer reads may still promise
 // the old flow: not the public pages, not the dashboard, not the emails, not the weekly report.
 const root = new URL('../', import.meta.url);
 const read = (path) => readFile(new URL(path, root), 'utf8');

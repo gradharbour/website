@@ -290,7 +290,7 @@ async function serviceApproveDeletion(request,env,user) {
       subject_id=CASE WHEN subject_id=?1 THEN 'deleted-account' ELSE subject_id END, candidate_id=NULL, details=NULL
       WHERE actor_id=?1 OR candidate_id=?1 OR subject_id=?1`,id),
     stmt(db,'INSERT OR IGNORE INTO service_file_deletions SELECT id,? FROM candidate_cvs WHERE candidate_id=? UNION SELECT id,? FROM application_cv_versions WHERE candidate_id=? UNION SELECT id,? FROM cv_cleanup WHERE candidate_id=?',now(),id,now(),id,now(),id),
-    // Apply Desk's per-customer markers kept in automation_state: checklist ticks, the account-access consent, ask stamps and each role's open-check and proof.
+    // Apply Desk's per-customer markers kept in automation_state: checklist ticks, the account-access consent some gave before 23 Dec 2026, ask stamps and each role's open-check and proof.
     stmt(db,`DELETE FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':' OR key='account-access:'||?1
       OR substr(key,1,length('details-ask:'||?1||':'))='details-ask:'||?1||':'
       OR key IN ('deletion-task:'||?1,'applydesk-weekly:'||?1,'applydesk-pause-mail:'||?1,'applydesk-mbox:'||?1,'applydesk-mail:'||?1,'applydesk-mail-cursor:'||?1,'applydesk-run-fail:'||?1)

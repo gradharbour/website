@@ -36,7 +36,7 @@ const plural = (count, word) => count + ' ' + (count === 1 ? word : /[^aeiou]y$/
 const words = (text) => String(text || '').replace(/[-_]+/g, ' ').replace(/^./, (first) => first.toUpperCase());
 
 const METHOD = { google: 'Google', password: 'Email and password', email: 'Emailed code (email account)', platform: 'Hosting log-in' };
-const MODE = { active: ['Application service on', 'good'], paused: ['Application service paused', 'warn'], withdrawn: ['Application service withdrawn', 'bad'] };
+const MODE = { active: ['Application service on', 'good'], paused: ['Application service paused', 'warn'], withdrawn: ['Application service stopped', 'bad'] };
 const STATE = { active: 'good', expired: 'warn', removed: 'bad' };
 const KIND = { customer: 'Customer', staff: 'Team', agent: 'Agent', system: 'System', visitor: 'Website' };
 const GROUPS = [['all', 'All'], ['account', 'Log-in and security'], ['customer', 'Customer'], ['team', 'Team'], ['agent', 'Agents'],
@@ -212,7 +212,7 @@ function resumesPart(file) {
       el('td', { 'data-label': 'CV file' }, cvLink(cv.id, cv.filename), el('span', { class: 's-file-meta', text: ' ' + Math.max(1, Math.round(cv.bytes / 1024)) + ' KB' })),
       el('td', { 'data-label': 'Score' }, atsChip(cv.atsScore, cv.atsKind), cv.atsKind ? el('span', { class: 's-file-meta', text: ' ' + (ATS_NAME[cv.atsKind] || cv.atsKind) }) : null),
       el('td', { 'data-label': 'Keywords it lacks', class: 's-file-keys', text: cv.atsMissing.length ? cv.atsMissing.join(', ') : 'None listed' }),
-      el('td', { 'data-label': 'Sent' }, chip(cv.sent ? 'Sent with the application' : cv.current ? 'Waiting for approval or sending' : 'Not sent', cv.sent ? 'good' : cv.current ? 'info' : 'muted'))))
+      el('td', { 'data-label': 'Sent' }, chip(cv.sent ? 'Sent with the application' : cv.current ? 'Not sent yet' : 'Not sent', cv.sent ? 'good' : cv.current ? 'info' : 'muted'))))
       : [el('tr', {}, el('td', { colspan: '6', text: 'No CV tailored for a job yet.' }))])));
   return section('file-resumes', 'CVs and ATS scores', summary, true,
     el('h5', { text: 'Tailored for a job' }), compactTable(table, 6),

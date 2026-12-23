@@ -326,20 +326,19 @@ for (let index = 0; index < 130; index++) role('m-c-wait-' + String(index).padSt
   assert.deepEqual(await waiting(), ['128', 128]);
 }
 // 12. The activity log names what the customer did (QA 23 Dec 2026, I5 and I-extra): stopping a role read "Match declined", as
-// if the team had passed on it, and on, paused and withdrawn all read "Application service setting saved".
+// if the team had passed on it, and on, paused and stopped all read "Application service setting saved".
 {
   const logged = () => sql.prepare("SELECT action FROM staff_activity WHERE candidate_id = 'carol' AND actor_kind = 'customer' ORDER BY id DESC LIMIT 1").get().action;
   role('m-c-stop-me', at);
   await call('/api/matches/m-c-stop-me/decision', { method: 'POST', data: { decision: 'withdraw' }, headers: carol });
   assert.equal(logged(), 'Customer stopped the application');
   insert("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('carol', 'cv-carol', 'carol.pdf', 10, ?)", at);
-  const answers = { name: 'Carol', roles: 'Data Analyst', locations: 'Dublin', workRight: 'Stamp 1G', facts: 'MSc', experience: 'Two years', skills: 'SQL', sponsorship: 'no', authorised: 'yes', mail: 'none',
-    cvId: 'cv-carol', consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true };
+  const answers = { name: 'Carol', roles: 'Data Analyst', locations: 'Dublin', workRight: 'Stamp 1G', facts: 'MSc', experience: 'Two years', skills: 'SQL', sponsorship: 'no', authorised: 'yes', mail: 'none' };
   const save = async (mode, revision, data = {}) => { await call('/api/application-service', { method: 'PUT', data: { mode, revision, ...data }, headers: carol }); return logged(); };
   assert.equal(await save('active', 0, answers), 'Application service turned on');
   assert.equal(await save('active', 1, answers), 'Application service setting saved', 'the form saved again while it is on');
   assert.equal(await save('paused', 2), 'Application service paused');
   assert.equal(await save('active', 3, { resume: true }), 'Application service turned on');
-  assert.equal(await save('withdrawn', 4), 'Application service withdrawn');
+  assert.equal(await save('withdrawn', 4), 'Application service stopped');
 }
 console.log('Passed long lists, corrected statuses and roles the customer stopped: page, week, weekly page and status history agree.');

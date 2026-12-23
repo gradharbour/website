@@ -1,7 +1,8 @@
 // Apply Desk autopilot switch (spec 2026-12-13-apply-desk-autopilot-design.md): one row per customer in
 // applydesk_autopilot says whether the autopilot runs for them and how many applications a day it may send. The team
 // starts and pauses it from the customer file; nothing starts unless the customer is ready (a CV, the application
-// service on with the customer's consents, a live paid service that covers applying, and target roles and locations).
+// service on, a live paid service that covers applying, and target roles and locations). The team takes every decision:
+// no approval, consent or log-in code is ever asked from the customer (Deepak, 23 Dec 2026).
 // Routes (staff need 'ops': owners and admins):
 //   GET /api/staff/candidates/:id/autopilot    -> { autopilot: autopilotState }
 //   PUT /api/staff/candidates/:id/autopilot    body { action: 'start' | 'pause' | 'cap', version, dailyCap? } -> { autopilot }
@@ -12,8 +13,7 @@
 //   GET  /api/staff/apply-queue?state=          -> { items: [{ matchId, candidateId, customer, company, role, state, reason, route, note, cvId, waitedHours, takenBy }], counts }
 //   POST /api/staff/apply-queue/:matchId/take    a take lasts 2 hours; one holder at a time -> { item }
 //   POST /api/staff/apply-queue/:matchId/release the holder (or an owner) gives it back -> { item }
-//   POST /api/staff/apply-queue/:matchId/code   the team member who holds the role (or an owner) reads a log-in code -> { code, from, receivedAt } (see "Log-in codes" at the end)
-//   POST /api/me/applydesk/code                  body { matchId, code } the customer's one-time code for the team (kept 10 minutes in the cache, never in D1)
+//   POST /api/staff/apply-queue/:matchId/code   the team member who holds the role (or an owner) reads a log-in code from the customer's job mailbox -> { code, from, receivedAt } (see "Log-in codes" at the end)
 //   POST /api/staff/apply-queue/:matchId/move    body { to, reason?, note?, customerNote?, askCustomer? } the state moves in QUEUE_MOVES; moving needs your live take (owners and agents are exempt) -> { item }
 //   POST /api/staff/apply-queue/:matchId/open   the team saw the posting still open (counts for 24 hours; a take needs it) -> { item }
 //   GET  /api/staff/apply-queue/:matchId/pack    the holder of the take (or an owner) reads the apply pack, which also renews the take -> { pack }
@@ -34,12 +34,11 @@ const CUSTOMERS_ASKED = 'candidate_id IN (SELECT value FROM json_each(?))';
 // ---------- Eligibility gate (hardening G1, G13, G18) ----------
 const BLOCK_PAUSED = 'Apply Desk is paused for this customer.';
 const BLOCK_ENDED = 'This customer\'s service has ended.';
-const BLOCK_WITHDREW = 'The customer withdrew permission to apply.';
+const BLOCK_SERVICE_STOPPED = 'Application Support is stopped for this customer.';
 const BLOCK_SERVICE_PAUSED = 'The customer\'s applications are paused.';
-const BLOCK_NO_PERMISSION = 'The customer has not given permission to apply yet.';
+const BLOCK_SERVICE_OFF = 'Application Support is not turned on for this customer yet.';
 const BLOCK_EXPIRED = 'The customer\'s permission to work has expired. Ask them to update it.';
 const BLOCK_DELETING = 'This customer asked for their data to be deleted.';
-const BLOCK_NOT_LIVE = 'The new public wording is not live yet.';
 
 // The right-to-work date (profile_json.visaExpiry, an ISO date) is past when it is before today in Dublin. No date: not expired.
 function applydeskVisaExpired(profileJson) {
@@ -75,9 +74,9 @@ async function applydeskEligibleFor(db, candidateIds) {
     const permission = permissionBy.get(id);
     const row = autoBy.get(id);
     if (deleting.has(id)) return BLOCK_DELETING;
-    // Never given, paused and withdrawn are three different things to put right, so each says which it is (QA 23 Dec 2026).
-    if (!permission) return BLOCK_NO_PERMISSION;
-    if (permission.mode !== 'active') return permission.mode === 'paused' ? BLOCK_SERVICE_PAUSED : BLOCK_WITHDREW;
+    // Never turned on, paused and stopped are three different things to put right, so each says which it is (QA 23 Dec 2026).
+    if (!permission) return BLOCK_SERVICE_OFF;
+    if (permission.mode !== 'active') return permission.mode === 'paused' ? BLOCK_SERVICE_PAUSED : BLOCK_SERVICE_STOPPED;
     if (!covered.has(id)) return BLOCK_ENDED;
     if (applydeskVisaExpired(permission.profile_json)) return BLOCK_EXPIRED;
     if (row && row.running !== 1 && row.started_at) return BLOCK_PAUSED;
@@ -110,7 +109,7 @@ function autopilotAssess({ row, cv, permission, deletion, liveApply }) {
   let state = null;
   const block = (value, text) => { state ||= value; missing.push(text); };
   if (!cv) block('missing-cv', 'The customer\'s CV is not uploaded.');
-  if (!permission || permission.mode !== 'active') block('needs-consent', 'The application service is not on, or the customer has not agreed to it.');
+  if (permission?.mode !== 'active') block('service-off', !permission ? 'Application Support is not turned on yet.' : permission.mode === 'paused' ? 'Application Support is paused.' : 'Application Support is stopped.');
   if (deletion) block('service-ended', 'The customer asked for their data to be deleted.');
   if (!liveApply) block('service-ended', 'The customer has no live paid service that covers applying.');
   if (permission) {
@@ -145,7 +144,7 @@ async function autopilotStatesFor(db, rows) {
   }));
 }
 
-// state: ready | missing-cv | needs-consent | no-facts | running | paused | service-ended. missing lists, in plain words,
+// state: ready | missing-cv | service-off | no-facts | running | paused | service-ended. missing lists, in plain words,
 // what stops it from starting.
 async function autopilotState(db, env, candidateId) {
   const [row, cv, permission, services, deletion, mailbox, settings, lastRun] = await Promise.all([
@@ -203,7 +202,7 @@ async function autopilotSave(request, env, user, id) {
     const [untold] = await batch(db, [stmt(db, 'DELETE FROM automation_state WHERE key = ? RETURNING key', APPLYDESK_PAUSE_MAIL + id)]);
     const customer = untold.results?.length ? null : await stmt(db, 'SELECT email FROM candidates WHERE id = ?', id).first();
     if (customer) await applydeskCustomerMail(env, 'applydesk-switch:' + id + ':' + saved.results[0].version, customer.email, 'Application Support has started for you',
-      'Application Support is now on for you. Our team looks for roles that fit and prepares your applications, and you can see them in your dashboard.\n\nIf a role is not for you, choose "Not for me" on your dashboard before it is applied.'
+      'Application Support is now on for you. Our team looks for roles that fit and prepares your applications, and you can see them in your dashboard.\n\nOur team decides which roles to apply for. You can stop a role there before it is applied.'
       + '\n\nYour dashboard: ' + automationOrigin(env) + '/dashboard' + customerSignOff());
   }
   return json({ autopilot: await autopilotState(db, env, id) });
@@ -499,6 +498,7 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
     }
   }
   moveRefusal(row, to, user);
+  if (to === 'waiting-customer' && row.reason === 'code') fail(409, 'We never ask a customer for a log-in code. Read it from their job email, or close this role.');
   // Applied needs proof from a person: a confirmation number, or the confirmation screen ticked (the mail tick then looks for the portal's email).
   const proof = to === 'applied' && !user.isAgent ? applydeskProofOf(extra) : null;
   const at = now();
@@ -549,8 +549,6 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
     // The move is saved; a role still missing its task gets one from the next reminder pass.
     console.error('Apply Desk notification failed:', error?.name || 'Error');
   }
-  try { if (saved.state === 'needs-person') await applydeskAskCode(db, env, saved); }
-  catch (error) { console.error('Apply Desk code request failed:', error?.name || 'Error'); }
   return saved;
 }
 
@@ -632,7 +630,7 @@ async function applydeskPack(db, user, matchId) {
   let profile = {};
   try { profile = JSON.parse(permission?.profile_json || '{}') || {}; } catch { profile = {}; }
   const text = (value) => (Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' ? Object.values(entry).join(' ') : String(entry))).join(', ') : String(value));
-  // The checklist's merged answers: a detail the customer gave in any dashboard form (QA G17), the confirmed profile first.
+  // The checklist's merged answers: a detail the customer gave in any dashboard form (QA G17), the saved application details first.
   const known = checklist.answers || profile;
   const answers = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(known[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
     .map((item) => ({ key: item.key, label: item.label, group: item.group, value: text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
@@ -727,9 +725,9 @@ const applydeskDuplicateNote = (duplicate) => (duplicate.on
 const applydeskSystem = () => ({ id: 'applydesk-system', email: 'applydesk@system', isAgent: true });
 const APPLYDESK_REASON_TEXT = { captcha: 'the portal shows a CAPTCHA', 'sign-in': 'the portal needs a sign-in', account: 'the portal needs a new account',
   code: 'the portal needs a one-time code', unreadable: 'the run could not read the page' };
-// What the customer is asked for, by reason (the customer only ever answers in their dashboard).
-const APPLYDESK_ASK_TEXT = { code: 'the one-time code the employer\'s site sent to you', account: 'a confirmation of the details to use for a new account on the employer\'s site',
-  'sign-in': 'a confirmation of how you log in to the employer\'s site' };
+// What the customer is asked for, by reason: a detail only they know, never an approval and never a log-in code (applydeskMove refuses
+// that one). They answer in their dashboard, under Support.
+const APPLYDESK_ASK_TEXT = { account: 'the details to use for a new account on the employer\'s site', 'sign-in': 'how you log in to the employer\'s site' };
 const APPLYDESK_FALLBACK_ASK = 'a detail the employer\'s site asked for';
 const APPLYDESK_REMIND_HOURS = 4;
 const APPLYDESK_ESCALATE_HOURS = 24;
@@ -790,8 +788,8 @@ function applydeskAskBody(env, info, reason, note, reminder) {
   const need = APPLYDESK_ASK_TEXT[reason] || APPLYDESK_FALLBACK_ASK;
   return (reminder ? 'A reminder: your ' : 'Your ') + `application for the ${info.role} role at ${info.company} is waiting for one quick thing from you: ${need}.\n\n`
     + (note ? `A note from our team: ${note}\n\n` : '')
-    + `Please answer in your GradHarbour dashboard: ${automationOrigin(env)}/dashboard\n\n`
-    + 'Please do not send it by email, WhatsApp or chat. Your dashboard is the safe place for it.' + customerSignOff();
+    + `Please answer in your GradHarbour dashboard, under Support: ${automationOrigin(env)}/dashboard#support\n\n`
+    + 'Please do not send passwords or log-in codes in a message. If we need a log-in, we send you a private link for it.' + customerSignOff();
 }
 
 // "Ask the customer": one email to the customer's sign-in address naming the employer and what is needed, and one notice in
@@ -832,7 +830,7 @@ async function applydeskTeamMail(env, to, subject, text, idempotencyKey) {
 // The time limits of the process table, run by the 5-minute automations tick (at: the tick's clock; limit: most roles handled).
 // Each reminder fires once per time in the state: reminded_at / escalated_at older than state_at mean "not yet".
 //   Needs a person  4 h, not held -> reminder to the owner; 24 h -> the owner again (one email saying 24 h if the 4 h one was missed)
-//   Waiting on customer  24 h -> one reminder to the customer; 72 h -> back to Needs a person
+//   Waiting on customer  24 h -> one reminder to the customer (none about a log-in code); 72 h -> back to Needs a person
 //   Ready to decide / Ready to apply  24 h -> one reminder to the owner
 // Then three failed runs in a row for a customer make one owner task. Customers being deleted get nothing.
 async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
@@ -846,7 +844,7 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
       (q.state = 'needs-person' AND (NOT EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id)
         OR (q.state_at <= ?1 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at) AND NOT (q.taken_by IS NOT NULL AND q.taken_at > ?4))
         OR (q.state_at <= ?2 AND (q.escalated_at IS NULL OR q.escalated_at < q.state_at))))
-      OR (q.state = 'waiting-customer' AND COALESCE(q.reason, '') <> 'code' AND ((q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)) OR q.state_at <= ?3))
+      OR (q.state = 'waiting-customer' AND ((COALESCE(q.reason, '') <> 'code' AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)) OR q.state_at <= ?3))
       OR (q.state IN ('ready-to-decide', 'ready-to-apply') AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)))
     ORDER BY tr.key IS NOT NULL, q.state_at, q.match_id LIMIT ?5`, h4, h24, h72, held, limit));
   const owner = rows.length ? await applydeskNotifyOwner(db, env) : null;
@@ -916,7 +914,7 @@ async function applydeskRemindOne(env, db, row, owner, at, cut) {
     else if (remind) await team('reminder', 'Reminder: ' + row.company + ' still needs a person', `${who} has needed a person for 4 hours and nobody has taken it.`, false);
   } else if (row.state === 'waiting-customer') {
     if (row.state_at <= cut.h72) {
-      await applydeskMove(db, env, applydeskSystem(), row.match_id, 'needs-person', { reason: row.reason || 'code', note: 'No answer from the customer in ' + APPLYDESK_WAIT_BACK_HOURS + ' hours.' });
+      await applydeskMove(db, env, applydeskSystem(), row.match_id, 'needs-person', { reason: row.reason || 'unreadable', note: 'No answer from the customer in ' + APPLYDESK_WAIT_BACK_HOURS + ' hours.' });
     } else if (!serviceMailReady(env)) {
       await applydeskLog(db, 'Apply Desk: reminder not sent (mail is off)', row, at);
       await applydeskReminderDone(db, row, at, false);
@@ -1306,49 +1304,20 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
 }
 
 // ---------- Log-in codes for the team member ----------
-// A portal (or LinkedIn) sends a one-time code to the customer. The team member who holds the role gets it one of two ways:
-//   1. The customer types it into their dashboard (POST /api/me/applydesk/code). It is kept only in the Cloudflare Cache API
-//      (wrangler.jsonc has no KV binding) under a synthetic URL for the role, for 10 minutes, and given out once. Never D1, a log,
-//      an email, a support message or the audit.
-//   2. The code arrived in the customer's connected job mailbox: the last 30 minutes of mail from a sender that passes DMARC and is
-//      the portal's own domain or a known application system. It is read on request and not stored.
+// A portal (or LinkedIn) sends a one-time code to the customer's job mailbox. The team member who holds the role reads it from there:
+// the last 30 minutes of mail from a sender that passes DMARC and is the portal's own domain or a known application system. It is read
+// on request and not stored. The customer is never asked for a code (Deepak, 23 Dec 2026: "dont keep this login code"): with no
+// connected job mailbox there is no code to read, and the answer says so.
 // Only the team member holding a live take on the role, or an owner, can read it; each read is audited without the code
-// ("Portal code viewed", or "LinkedIn code shown to <member>" for LinkedIn). When the job mailbox cannot get a portal's codes
-// (LinkedIn, or no mailbox), the customer gets one email, with no code in it, asking them to use the dashboard.
-const APPLYDESK_CODE_MINUTES = 10;
+// ("Portal code viewed", or "LinkedIn code shown to <member>" for LinkedIn).
 const APPLYDESK_CODE_MAIL_MINUTES = 30;
 const APPLYDESK_CODE_MAIL_RESULTS = 5;
 const APPLYDESK_CODE_HOSTS = [...APPLYDESK_ATS_HOSTS, 'hire.lever.co']; // known application systems, for any portal
 // LinkedIn and Indeed are trusted only for a role on that site. General-purpose hosts never count as a portal: their sign-in mail
 // (accounts.google.com...) is for the account, not the employer.
-const APPLYDESK_CODE_SITES = ['linkedin.com', 'indeed.com'];
 const APPLYDESK_CODE_GENERAL = ['google.com', 'googleusercontent.com', 'microsoft.com', 'microsoftonline.com', 'live.com', 'office.com', 'outlook.com', 'apple.com',
   'icloud.com', 'github.io', 'github.com', 'gmail.com', 'yahoo.com', 'amazon.com', 'amazonaws.com', 'cloudfront.net', 'facebook.com', 'wordpress.com', 'wixsite.com', 'notion.site'];
-const APPLYDESK_CODE_FORMAT = /^[A-Za-z0-9]{4,10}$/;
 const APPLYDESK_NO_CODE = 'No code yet. Try again in a minute.';
-
-// Where a code lives: the KV namespace APPLYDESK_CODES when it is bound (shared by every Cloudflare location, 10-minute expirationTtl),
-// otherwise the Cache API of the location that served the request (a code sent from one location may then not be found from another).
-const applydeskCodeName = (matchId) => 'applydesk-code:' + matchId;
-const applydeskCodeUrl = (matchId) => new Request('https://applydesk-codes.gradharbour.invalid/' + encodeURIComponent(matchId));
-function applydeskCodeCache() {
-  const cache = globalThis.caches?.default;
-  if (!cache) fail(503, 'Log-in codes are not available right now. Ask the customer to read it out to a team member another way.');
-  return cache;
-}
-async function applydeskCodePut(env, matchId, value) {
-  if (env.APPLYDESK_CODES) return env.APPLYDESK_CODES.put(applydeskCodeName(matchId), value, { expirationTtl: APPLYDESK_CODE_MINUTES * 60 });
-  return applydeskCodeCache().put(applydeskCodeUrl(matchId), new Response(value, { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=' + APPLYDESK_CODE_MINUTES * 60 } }));
-}
-async function applydeskCodeGet(env, matchId) {
-  if (env.APPLYDESK_CODES) return env.APPLYDESK_CODES.get(applydeskCodeName(matchId));
-  const hit = await applydeskCodeCache().match(applydeskCodeUrl(matchId));
-  return hit ? hit.text() : null;
-}
-async function applydeskCodeDelete(env, matchId) {
-  if (env.APPLYDESK_CODES) return env.APPLYDESK_CODES.delete(applydeskCodeName(matchId));
-  return applydeskCodeCache().delete(applydeskCodeUrl(matchId));
-}
 
 // The portal whose own mail may carry the code: the role's registrable domain, unless it is a general-purpose host.
 function applydeskCodePortal(url) {
@@ -1359,18 +1328,6 @@ function applydeskCodePortal(url) {
 // The portal's registrable domain from a match URL (careers.acme.ie -> acme.ie), or null.
 function applydeskPortalHost(url) {
   try { return applydeskRegistrable(new URL(url).hostname); } catch { return null; }
-}
-
-// The code the customer sent, if it is still fresh (never older than 10 minutes, whatever the cache kept). { code, receivedAt } or null.
-async function applydeskCodePeek(env, matchId) {
-  const raw = await applydeskCodeGet(env, matchId);
-  if (!raw) return null;
-  let value;
-  try { value = JSON.parse(raw); } catch { return null; }
-  const sent = Date.parse(value?.receivedAt);
-  if (typeof value?.code !== 'string' || !APPLYDESK_CODE_FORMAT.test(value.code) || !Number.isFinite(sent)
-    || Date.now() - sent > APPLYDESK_CODE_MINUTES * 60000 || sent > Date.now() + 60000) return null;
-  return { code: value.code, receivedAt: new Date(sent).toISOString() };
 }
 
 // A code in the text: 4 to 8 digits, or 6 to 10 letters and digits with at least one digit, shortly after "code",
@@ -1420,12 +1377,12 @@ async function applydeskCodeFromMail(env, candidateId, portal) {
   return best ? { code: best.code, from: best.from, receivedAt: best.receivedAt } : null;
 }
 
-// The states in which a log-in code can be asked for, sent and read: also while the role waits on the customer, because "Ask the
-// customer" moves it there and the code is exactly what they were asked for (QA 23 Dec 2026).
+// The states in which a log-in code can be read: also while the role waits on the customer for the details of a new account, because
+// the portal may send its code in that time.
 const APPLYDESK_CODE_STATES = ['needs-person', 'waiting-customer'];
 const applydeskWantsCode = (row) => APPLYDESK_CODE_STATES.includes(row.state) && ['code', 'account'].includes(row.reason);
 
-// The team member's read. Order: the role and who is asking, its state, the customer's gate, then the dashboard code, then the mailbox.
+// The team member's read. Order: the role and who is asking, its state, the customer's gate, the job mailbox, then the mail in it.
 async function applydeskCodeView(env, user, matchId) {
   const db = env.DB;
   const row = await queueRowLive(db, matchId);
@@ -1433,75 +1390,20 @@ async function applydeskCodeView(env, user, matchId) {
   if (!(user.isOwner || (!user.isAgent && row.taken_by === user.email && holds(row)))) fail(403, 'Only the team member working on this role, or an owner, can see its log-in code.');
   if (!applydeskWantsCode(row)) fail(409, 'A log-in code can be read only while the role needs a code or a new account.');
   await applydeskRequireEligible(db, user, row.candidate_id);
+  const mailbox = await jobMailboxRow(db, row.candidate_id);
+  if (!mailbox || mailbox.disconnected_at) fail(409, 'The customer\'s job email is not connected, so there is no code to read. Connect it, or close this role.');
   const match = await stmt(db, 'SELECT url FROM matches WHERE id = ?', matchId).first();
-  const portal = applydeskCodePortal(match?.url);
-  let found = await applydeskCodePeek(env, matchId);
-  if (found) found = { code: found.code, from: 'customer dashboard', receivedAt: found.receivedAt };
-  else {
-    try { found = await applydeskCodeFromMail(env, row.candidate_id, portal); }
-    catch (error) {
-      console.error('Apply Desk code read failed:', error?.name || 'Error');
-      fail(502, 'The mailbox could not be read. Try again in a minute.');
-    }
+  let found = null;
+  try { found = await applydeskCodeFromMail(env, row.candidate_id, applydeskCodePortal(match?.url)); }
+  catch (error) {
+    console.error('Apply Desk code read failed:', error?.name || 'Error');
+    fail(502, 'The mailbox could not be read. Try again in a minute.');
   }
   if (!found) fail(404, APPLYDESK_NO_CODE);
-  const at = now();
-  const linkedin = found.from === 'customer dashboard' ? applydeskPortalHost(match?.url) === 'linkedin.com' : /(^|\.)linkedin\.com$/.test(found.from);
-  const action = linkedin ? 'LinkedIn code shown to ' + user.email : 'Portal code viewed';
-  // Audited first: when the audit cannot be written the code is not given out and a dashboard code is still there for the next try.
-  await batch(db, [trackActivity(db, 'staff', user, action, row.candidate_id, at, { details: { host: applydeskPortalHost(match?.url) } })]);
-  // "Seen once" is not atomic: two reads at the same instant could both get it (only one person holds the role, so one reader).
-  if (found.from === 'customer dashboard') await applydeskCodeDelete(env, matchId);
+  const action = /(^|\.)linkedin\.com$/.test(found.from) ? 'LinkedIn code shown to ' + user.email : 'Portal code viewed';
+  // Audited first: when the audit cannot be written the code is not given out.
+  await batch(db, [trackActivity(db, 'staff', user, action, row.candidate_id, now(), { details: { host: applydeskPortalHost(match?.url) } })]);
   return json(found);
-}
-
-// The customer's box on their dashboard. Only for their own role that needs a code or account (applydeskWantsCode), and only while a team
-// member holds it (so the code goes to someone who is waiting for it).
-async function applydeskCodeSend(request, env, user, retired) {
-  if (retired) fail(403, 'Contact GradHarbour for help with this account.');
-  const db = env.DB;
-  const data = await readJson(request, 500);
-  const code = typeof data.code === 'string' ? data.code.trim() : '';
-  if (!APPLYDESK_CODE_FORMAT.test(code)) fail(422, 'Type the code exactly as it was sent: 4 to 10 letters or numbers.');
-  if (typeof data.matchId !== 'string' || !data.matchId || data.matchId.length > 200) fail(422, 'Choose the role this code is for.');
-  const row = await queueRowLive(db, data.matchId);
-  if (!row || row.candidate_id !== user.id) fail(404, 'This role is not in your list.');
-  const gate = await applydeskEligible(db, user.id);
-  if (!gate.ok) fail(409, gate.reason);
-  if (!applydeskWantsCode(row)) fail(409, 'Our team is not asking for a log-in code for this role.');
-  if (!holds(row)) fail(409, 'Our team member is not ready for your code yet. Try again in a few minutes.');
-  const at = now();
-  await applydeskCodePut(env, row.match_id, JSON.stringify({ code, receivedAt: at }));
-  try { await batch(db, [trackActivity(db, 'customer', user, 'Customer sent a log-in code', user.id, at, { candidateId: user.id, details: { matchId: row.match_id } })]); }
-  catch (error) { await applydeskCodeDelete(env, row.match_id); throw error; }
-  return json({ sent: true, minutes: APPLYDESK_CODE_MINUTES });
-}
-
-// Roles that need a code or a new account: the card on the customer's dashboard (the email goes only where the job mailbox cannot help).
-// A role the customer stopped is never asked about.
-async function applydeskCodeRequests(db, candidateId) {
-  return all(stmt(db, `SELECT q.match_id AS matchId, m.company, m.role FROM applydesk_queue q JOIN matches m ON m.id = q.match_id
-    WHERE q.candidate_id = ? AND q.state IN ('needs-person', 'waiting-customer') AND q.reason IN ('code', 'account') AND m.decision <> 'declined'
-      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) ORDER BY q.state_at DESC LIMIT 10`, candidateId));
-}
-
-// A role entered Needs a person for a code and the job mailbox cannot get that portal's codes (LinkedIn, or no mailbox): one email to the
-// customer's sign-in address with no code in it, once for each time the role enters the state. Returns true when it was claimed.
-async function applydeskAskCode(db, env, row) {
-  if (row.state !== 'needs-person' || !['code', 'account'].includes(row.reason)) return false;
-  const info = await stmt(db, `SELECT c.email, m.company, m.url FROM matches m JOIN candidates c ON c.id = m.candidate_id WHERE m.id = ?`, row.match_id).first();
-  if (!info) return false;
-  if (!APPLYDESK_CODE_SITES.includes(applydeskPortalHost(info.url))
-    && await stmt(db, "SELECT 1 AS yes FROM job_mailboxes WHERE candidate_id = ? AND disconnected_at IS NULL AND encrypted_token <> ''", row.candidate_id).first()) return false;
-  const at = now();
-  if (!await stmt(db, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2) ON CONFLICT(key) DO NOTHING RETURNING key',
-    'applydesk-code-ask:' + row.match_id + ':' + row.state_at, at).first()) return false;
-  const body = `Open your GradHarbour dashboard to send our team a log-in code for ${info.company}.\n\n${automationOrigin(env)}/dashboard\n\n`
-    + 'Please do not send the code by email, WhatsApp or chat. The box on your dashboard is the safe place for it. It is kept for 10 minutes and only the team member working on your application (or a GradHarbour owner) can see it.' + customerSignOff();
-  if (!await applydeskCustomerMail(env, 'applydesk-code:' + row.match_id + ':' + row.state_at, info.email, 'Log-in code needed for your ' + info.company + ' application', body)) {
-    await applydeskLog(db, 'Apply Desk: customer email not sent', row, at);
-  }
-  return true;
 }
 
 // ---------- Health, digests and honest numbers (hardening G5, G7, G10, G11, G20) ----------
@@ -1510,9 +1412,9 @@ async function applydeskAskCode(db, env, row) {
 //   mailbox health a disconnected job mailbox (an auth error on read marks it): the control shows "Reconnect job email", the customer
 //                  gets an email at most every 24 hours (applydesk-mbox:<customer>), the owner one task for each disconnect.
 //   needs digest   one team email an hour listing the new Needs a person items (the per-item staff tasks stay, without their own email);
-//                  a code item says "Live: call the customer now" and has no 24 h / 72 h Waiting on customer timers.
+//                  a code item says "Live: open it now", because a code runs out in minutes.
 //   weekly digest  Monday from 09:00 Dublin time, once a week (applydesk-weekly:<customer>): roles applied, replies, interviews, with counts.
-//   Not for me     the customer closes a role that is not applied yet (POST /api/me/applydesk/stop).
+//   Stopped role   the customer stops a role that is not applied yet (POST /api/me/applydesk/stop).
 const APPLYDESK_WATCH_HOURS = 6;
 const APPLYDESK_WATCH_TITLE = 'Apply Desk cloud run has stopped';
 const APPLYDESK_MBOX_HOURS = 24;
@@ -1589,7 +1491,7 @@ async function applydeskNeedsDigest(env, at = now()) {
   const owner = await applydeskNotifyOwner(db, env);
   if (!owner) return 0;
   const lines = rows.map((row) => `- ${row.company}: ${row.role} for ${row.customer} (${APPLYDESK_REASON_TEXT[row.reason] || row.reason})`
-    + (row.reason === 'code' ? ' - Live: call the customer now' : ''));
+    + (row.reason === 'code' ? ' - Live: open it now, the code runs out in minutes' : ''));
   const last = rows[rows.length - 1].arrived;
   const text = `${rows.length} new ${rows.length === 1 ? 'item needs' : 'items need'} a person:\n\n${lines.join('\n')}\n\n`
     + (rows.length >= APPLYDESK_DIGEST_ITEMS ? 'There may be more: the rest come in the next digest.\n\n' : '') + 'Open the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue';
@@ -1648,7 +1550,7 @@ async function applydeskWeeklyDigests(env, at = now(), { limit = 2 } = {}) {
         + `Interviews (last 30 days): ${f.interviews30} of ${f.applied30} roles${applydeskPercent(f.interviews30, f.applied30)}\n\n`
         + 'These are real counts of roles we applied for. A reply is any message from the employer after the automatic receipt. '
         + 'Many employers take weeks to answer, so the numbers can change.\n\n'
-        + 'See your roles in your dashboard: ' + automationOrigin(env) + '/dashboard\nYou can stop any role that has not been applied for yet with "Not for me" there.' + customerSignOff();
+        + 'See your roles in your dashboard: ' + automationOrigin(env) + '/dashboard\nYou can stop any role that has not been applied for yet there.' + customerSignOff();
       if (!await applydeskCustomerMail(env, 'applydesk-weekly:' + row.candidateId + ':' + clock.date, row.email, 'Your GradHarbour week', text)) {
         if (await applydeskTried(db, 'applydesk-weekly-try:' + row.candidateId + ':' + clock.date, at)) await giveUp(row, 'the sender refused it');
         continue;
@@ -1664,7 +1566,7 @@ async function applydeskWeeklyDigests(env, at = now(), { limit = 2 } = {}) {
   return sent;
 }
 
-// ---- "Not for me": the customer closes a role before it is applied ----
+// ---- "Stop this application" on a role in the queue: the customer stops it before it is applied ----
 const APPLYDESK_STOPPED_NOTE = 'The customer stopped this application'; // the queue note, whichever of the two buttons was used
 const APPLYDESK_STOPPABLE = ['ready-to-apply', 'needs-person', 'waiting-customer'];
 async function applydeskStoppable(db, candidateId) {
@@ -1694,12 +1596,11 @@ async function applydeskCustomerStop(request, env, user, retired) {
     applydeskTaskDone(db, row.match_id, at),
   ]);
   if (!moved.results?.length) fail(409, 'This role changed while you were closing it. Reload and try again.');
-  try { await applydeskCodeDelete(env, row.match_id); } catch { /* an open code request expires on its own */ }
   return json({ closed: true, matchId: row.match_id });
 }
 
 // ---- Codes never go into messages ----
-// A log-in code belongs in the dashboard box only (kept 10 minutes, never in D1). A support message that looks like one is refused, not saved; an inbound email from a customer (server/support-inbox.mjs) is kept as rejected with no body.
+// The team never needs a code from the customer. A support message that looks like one is refused, not saved; an inbound email from a customer (server/support-inbox.mjs) is kept as rejected with no body.
 const APPLYDESK_CODE_WORDS = /\b(?:code|otp|passcode|pin|2fa|verification|one[- ]time)\b/i;
 const APPLYDESK_CODE_TOKEN = /(?<![\w-])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,10}(?![\w-])|(?<!\d)\d{3}[ -]\d{3}(?!\d)/g;
 const applydeskYear = (value) => /^(?:19|20)\d\d$/.test(value);
@@ -1708,4 +1609,4 @@ function applydeskLooksLikeCode(text) {
   const tokens = [...value.matchAll(APPLYDESK_CODE_TOKEN)].map((found) => found[0]).filter((token) => !applydeskYear(token));
   return (tokens.length > 0 && APPLYDESK_CODE_WORDS.test(value)) || /^\s*(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,10}\s*$/.test(value) && !applydeskYear(value.trim());
 }
-const APPLYDESK_NO_CODES_IN_MESSAGES = 'Please do not send log-in codes in messages. Use the code box on your dashboard instead: it keeps the code for 10 minutes and only our team member working on your application can see it. Your message was not saved.';
+const APPLYDESK_NO_CODES_IN_MESSAGES = 'Please do not send log-in codes in messages. We never need one from you. Your message was not saved.';

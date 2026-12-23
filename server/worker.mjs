@@ -33,7 +33,7 @@ async function candidateRoute(request, env, url, user) {
   const cv = pathname.match(/^\/api\/cv\/([^/]+)$/);
   if (cv && method === 'GET') return downloadCv(env, user.id, decodePath(cv[1]));
   if (cv && method === 'DELETE') return deleteCv(env, user.id, decodePath(cv[1]));
-  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id, { customer: true }), codeRequests: await applydeskCodeRequests(DB, user.id), stoppable: await applydeskStoppable(DB, user.id) });
+  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id, { customer: true }), stoppable: await applydeskStoppable(DB, user.id) });
   if (pathname === '/api/me/details-checklist') {
     if (method !== 'GET') fail(405, 'Use GET to read your details checklist.');
     return json(await detailsChecklist(DB, user.id));
@@ -42,10 +42,6 @@ async function candidateRoute(request, env, url, user) {
     if (method !== 'POST') fail(405, 'Use POST to tick an item.');
     return detailsTick(request, env, user, user.id, false);
   }
-  if (pathname === '/api/me/applydesk/account-access') {
-    if (method !== 'POST') fail(405, 'Use POST to give or withdraw this permission.');
-    return detailsAccountAccess(request, env, user);
-  }
   if (pathname === '/api/me/job-accounts') {
     if (method !== 'GET') fail(405, 'Use GET to read your job accounts.');
     return connectionsMine(DB, user.id);
@@ -53,10 +49,6 @@ async function candidateRoute(request, env, url, user) {
   if (pathname === '/api/me/applydesk/stop') {
     if (method !== 'POST') fail(405, 'Use POST to stop a role.');
     return applydeskCustomerStop(request, env, user, isRetiredOperator(env, user.email));
-  }
-  if (pathname === '/api/me/applydesk/code') {
-    if (method !== 'POST') fail(405, 'Use POST to send a code.');
-    return applydeskCodeSend(request, env, user, isRetiredOperator(env, user.email));
   }
   const decision = pathname.match(/^\/api\/matches\/([^/]+)\/decision$/);
   if (decision && method === 'POST') return decideMatch(request, DB, user, decodePath(decision[1]), isRetiredOperator(env, user.email));

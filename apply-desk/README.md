@@ -17,8 +17,8 @@ then fill `profile.md` (its `email` is the client's GradHarbour sign-in email), 
 |---|---|---|
 | 1. Find | Claude | `python find_jobs.py <client>` then read `clients/<client>/shortlist.csv` |
 | 2. Tailor | Claude | `python tailor.py prep\|build\|cover <client> <job_id>` until PASS (audit 85+, no red flags, keyword match 60+) |
-| 3. Sync | Claude | `python push/sync.py <client>`: matches and tailored CVs (PDF + ATS Hound score and report) go to the client; the fit score stays with the team |
-| 4. Client approves | client | approves the job + that exact CV on the GradHarbour website |
+| 3. Sync | Claude | `python push/sync.py <client>`: matches and tailored CVs (PDF + ATS Hound score and report) go to the platform; the fit score stays with the team |
+| 4. The team decides | team member | approves the job + that exact CV on the Apply queue |
 | 5. Apply | Claude + team member | `python apply.py list <client>` (refreshes approvals, holds the apply lease); Claude fills the employer portal in visible Chrome; you handle CAPTCHA/sign-in and say yes to the final Submit |
 | 6. Log | Claude | `python apply.py log <client> <job_id> --confirmation "..."` |
 | 7. Sync | Claude | `python push/sync.py <client>`: applications go up, the apply lease is released |
@@ -31,8 +31,8 @@ while the client's service is paused; a closed job gets no CV and is never READY
 Several agents can work at once: each has its own key (`--agent <name>`), takes the person's lease for a step before
 it writes, and skips a step another agent holds. `python push/sync.py --roster` shows who holds what.
 
-Why approval comes after tailoring: the platform ties a client's approval to one CV version (a new CV upload
-resets it to pending), so the client approves the role and the exact CV we will send.
+Why the decision comes after tailoring: the platform ties the team's approval to one CV version (a new CV upload
+resets it to pending), so a team member approves the role and the exact CV we will send. The client approves nothing.
 
 ## LinkedIn optimisation
 For clients who bought it: `python linkedin.py new|score|start|deliver|report|draft|agree <client>`. `draft` writes

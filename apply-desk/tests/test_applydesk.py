@@ -278,11 +278,11 @@ class Fake:
                 res = {"state": "duplicate", "id": app["id"]}
             else:
                 if match["reviewCvSha256"] != rec.get("cvSha256"):
-                    raise Reject(409, "This CV is not the one the person approved for this job.")
+                    raise Reject(409, "This CV is not the one the team approved for this job.")
                 if match["closedAt"]:
                     raise Reject(409, "This job was closed. Nothing can be applied to it.")
                 if match["decision"] != "approved":
-                    raise Reject(409, "The person has not approved this job and CV yet.")
+                    raise Reject(409, "The team has not approved this job and CV yet.")
                 self.apps.append(dict(id=f"a{len(self.apps) + 1}", matchId=match["id"], status="submitted",
                                       coverLetter=rec.get("coverLetter")))
                 res = {"state": "created", "id": self.apps[-1]["id"]}
@@ -568,7 +568,7 @@ def test_gate_blocks_everything_not_approved_with_this_cv(tmp_path):
     ready, blocked = gate.approved(core.read_status("t1", base), gate.load_approvals("t1", base))
     assert [r["url"] for r, _, _ in ready] == [urls[6]]
     reasons = " | ".join(why for _, why, _ in blocked)
-    for expected in ("pending", "without a tailored CV", "another CV version", "withdrew", "already has an application",
+    for expected in ("pending", "without a tailored CV", "another CV version", "client stopped", "already has an application",
                      "status is shortlisted", "not on the platform", "2 matches"):
         assert expected in reasons
     assert len(blocked) == 8
@@ -1333,7 +1333,7 @@ def test_past_application_held_back_until_its_data_is_right(tmp_path, server):
     assert "category must be one of" in why[(jid[5], "email")] and why[("0123456789", "email")].startswith("emails.csv names")
     assert why[(jid[0], "email")] == "waits for its application"
     assert [x["url"] for x in sent_records(server, "application")] == [u[5]]
-    # an old job whose application cannot go up sends nothing: its match alone would ask the person to approve it
+    # an old job whose application cannot go up sends nothing: its match alone would ask the team to decide on it
     for j in jid[:5]:
         assert why[(j, "match")].startswith("its past application is held back: ")
     assert [x["url"] for x in sent_records(server, "match")] == [u[5]] and not sent_records(server, "cv")

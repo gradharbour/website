@@ -32,8 +32,8 @@ set-up and the routine on an agent computer.
 |---|---|
 | 1. Find | `python find_jobs.py <client>` |
 | 2. Tailor | `python tailor.py prep <client> <job_id>`, write `resume.md`, `python tailor.py build <client> <job_id>` until PASS |
-| 3. Sync | `python push/sync.py <client>`: new matches and tailored CVs (PDF + ATS Hound score and report) go to the client |
-| 4. Client approves | the client approves the job and that exact CV on the website |
+| 3. Sync | `python push/sync.py <client>`: new matches and tailored CVs (PDF + ATS Hound score and report) go to the platform |
+| 4. The team decides | a named team member approves the job and that exact CV on the Apply queue |
 | 5. Apply | `python apply.py list <client>` (READY roles), apply in Chrome, then `python apply.py log <client> <job_id> --confirmation "..."` |
 | 6. Sync | `python push/sync.py <client>`: applications go up; this also releases the apply lease |
 | 7. Track | `python apply.py outcome <client> <job_id> interview\|offer\|rejected\|withdrawn`, then `python push/sync.py <client>` |
@@ -74,7 +74,7 @@ A client folder outside `clients/` (the cloud run's temp folder): `python push/s
 It refuses to send: a CV that is not the scored PDF in `clients/<client>/jobs/<job_id>/` (SHA-256 must equal
 status.csv and audit.json, keyword match at least `core.ATS_FLOOR` = 60 (any score from 0 to 100 for a past application's CV, which records what
 was sent), a complete PDF up to 5 MB); a CV the platform already has (a second upload
-would send the job back to the client for approval); a CV for a job the platform says is closed; a deliverable file
+would send the job back to the team for a decision); a CV for a job the platform says is closed; a deliverable file
 the platform would refuse (the report gives the reason); records for a client folder whose person another folder also
 names; `demo-*` clients to anything but a local test server. One sync per client folder at a time (`sync.lock`).
 
@@ -111,9 +111,9 @@ platform's limits before it sends it; lengths count as the platform counts them 
   sends the CV first, then `{past: true, submittedOn, status, statusOn, cvSha256, notes, evidenceUrl, coverLetter}`.
   The record carries the outcome, so no separate status record follows it; a later change of outcome goes up as a
   normal status. Held back locally: `submitted_at` missing, before 2020 or after the person's `joinedOn` (send it as
-  a normal application once they approve it); `status_on` missing, before `submitted_at` or in the future; a CV
+  a normal application once the team approves it); `status_on` missing, before `submitted_at` or in the future; a CV
   that fails the checks above. Until its application can go up the row sends nothing, not even its match (a match
-  alone would ask the person to approve an old job). The platform answers `created` (and approves the match on the day it went in), or
+  alone would ask the team to decide on an old job). The platform answers `created` (and approves the match on the day it went in), or
   `duplicate` when the job already has an application; `409` when the job was declined or closed, or the CV does
   not match the one it holds (`cvSha256` is required when the platform has a CV for the job, and refused when it
   has none).
@@ -145,7 +145,7 @@ platform's limits before it sends it; lengths count as the platform counts them 
 
 `apply.py list` and `log` need the link. They take the person's `apply` lease for an hour (`log` renews it; sync or
 `python apply.py done <client>` releases it) and refresh `approvals.json` first. A role is READY only when the
-client approved it with the CV whose SHA-256 is in status.csv, nothing was withdrawn, and the approvals are under an
+team approved it with the CV whose SHA-256 is in status.csv, the client did not stop it, and the approvals are under an
 hour old. Without the link nothing is READY.
 
 ## Email

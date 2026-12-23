@@ -45,7 +45,7 @@ async function trackRequest(env, kind, actor, request, pathname, response, candi
         details = { mode: body.mode, revision: body.revision ?? null };
         // The change by name. The form saved again with the same setting is not a change and keeps the general label.
         const before = await stmt(env.DB, 'SELECT mode FROM application_permission_events WHERE candidate_id = ? AND revision = ?', candidateId || actor.id, (body.revision || 0) - 1).first();
-        if (before?.mode !== body.mode) action = { active: 'Application service turned on', paused: 'Application service paused', withdrawn: 'Application service withdrawn' }[body.mode] || action;
+        if (before?.mode !== body.mode) action = { active: 'Application service turned on', paused: 'Application service paused', withdrawn: 'Application service stopped' }[body.mode] || action;
       }
     } catch { /* The label alone is enough. */ }
   }

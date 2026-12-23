@@ -294,7 +294,6 @@ await call('/api/staff/apply-queue/m23/cloud/close', { method: 'POST', headers: 
 // person signs in inside the live view (the vault reveal is theirs); software never signs in and never touches the vault.
 role('m30', 'c-a', 'LinkedIn Co', 'https://www.linkedin.com/jobs/view/1', { route: null });
 role('m31', 'c-b', 'Other Co', 'https://ie.indeed.com/viewjob?jk=2', { route: 'https://apply.example.com/x' });
-for (const c of ['c-a', 'c-b']) sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES (?, 'granted', ?)").run('account-access:' + c, at);
 await call('/api/staff/candidates/c-a/portal-accounts', { method: 'PUT', headers: owner, data: { host: 'linkedin.com', loginEmail: 'c-a.jobs@mail.example', password: PW } });
 reset(); pageText = 'Your feed'; atReview = false;
 const j1 = await start('m30');

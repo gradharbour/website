@@ -2,7 +2,7 @@
 
 ## Current rollout
 
-The Ireland pilot uses GradHarbour's existing customer sign-in, D1 data and private CV bucket. Customers can configure a daily application cap of 1–20. Customers can review extracted PDF text, confirm facts and settings, then grant or withdraw permission. A replacement CV requires confirmation again. Existing website booking delivery remains in Google Apps Script, which checks its queue about every five minutes. Approved booking staff share the Website messages queue and can mark requests Replied or Closed.
+The Ireland pilot uses GradHarbour's existing customer sign-in, D1 data and private CV bucket. Customers can configure a daily application cap of 1–20. Customers can review extracted PDF text and save their details and settings, which turns the service on, and can pause or stop it at any time. A replacement CV is used at once; nothing has to be confirmed (23 Dec 2026). Existing website booking delivery remains in Google Apps Script, which checks its queue about every five minutes. Approved booking staff share the Website messages queue and can mark requests Replied or Closed.
 
 Application data export is a JSON record. Original and tailored documents are available from the private CV links. Deletion immediately withdraws permission. The primary owner can complete the deletion from Operations after uncertain submissions resolve. This removes GradHarbour account rows and CV objects. External employer records and provider-held copies have their own deletion processes.
 

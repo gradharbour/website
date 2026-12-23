@@ -89,8 +89,7 @@ after the third failure the role is not built and a team member decides).
 (`push/AGENT-LINK.md`). Sync is the tracker: it sends the match, the CV with its ATS Hound score and the apply route.
 
 ## 9. A person decides, then applies
-The customer (or a named team member under the customer's standing OK) approves the role and that exact CV on the
-website. A team member applies from the Apply queue with the apply-assistant (`method/portal_playbook.md`).
+A named team member approves the role and that exact CV on the Apply queue. The customer is never asked to approve. A team member applies from the Apply queue with the apply-assistant (`method/portal_playbook.md`).
 
 ## 10. Mark applied
 After the confirmation page: Mark applied on the website; the follow-up date is set 7 days out.

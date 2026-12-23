@@ -33,7 +33,7 @@ The local checks (`server/check-*.mjs`) run the built Worker with an in-memory d
 | One vacancy from shortlist to tailored CV, approval, sending, employer reply and interview | `check-application-service.mjs` and `check-agent-link.mjs`, with a mock provider, Gmail and Greenhouse. | Nothing more while real submissions stay off. |
 | Customer and staff views show the same status | `check-agent-link.mjs`, `check-customer-tracking.mjs`, `check-customer-services.mjs` and `check-application-service.mjs`. | One look at every status, side by side, in a browser. |
 | Retries do not make duplicates | `check-application-service.mjs`, `check-agent-link.mjs`, `check-crm.mjs` and `check-funnel.mjs`. | The duplicate protection of the real provider and of Gmail. |
-| Pausing and withdrawing stop pending sends | `check-application-service.mjs`, `check-agent-link.mjs` and `check-customer-tracking.mjs`. | Work that is already being processed, or mail that is already queued, when the customer pauses. |
+| Pausing and stopping stop pending sends | `check-application-service.mjs`, `check-agent-link.mjs` and `check-customer-tracking.mjs`. | Work that is already being processed, or mail that is already queued, when the customer pauses. |
 | Real employer submissions stay off | `check-application-service.mjs`: `wrangler.jsonc` keeps `GRADHARBOUR_SUBMISSIONS_ENABLED` at "false", and nothing is sent unless it is exactly "true". | Check the live setting in the Cloudflare dashboard. |
 
 ## Founder dashboard and email

@@ -55,7 +55,7 @@ async function loadServiceOperations() {
       ['Customers',model.customers], ['Unfinished onboarding',model.unfinished], ['Connected job-search mailboxes',model.connectedMailboxes], ['Vacancies evaluated',model.work.reduce((total,row)=>total+row.total,0)],
       ...model.work.map(row=>[row.state,row.total]),
       ['Email accepted by provider',model.email.accepted], ['Email queued',model.email.pending],
-      ['Average time from consent to first application',model.applicationTiming.sampleSize ? model.applicationTiming.hours.toFixed(1)+' hours · '+model.applicationTiming.sampleSize+' accounts' : 'No submissions recorded'],
+      ['Average time from set-up to first application',model.applicationTiming.sampleSize ? model.applicationTiming.hours.toFixed(1)+' hours · '+model.applicationTiming.sampleSize+' accounts' : 'No submissions recorded'],
       ['Email retrying',model.email.retrying || 0], ['Last run',last],
       ...model.sources.map(source=>[source.name,source.found+' matches evaluated · '+source.applications+' applications recorded · '+source.interviews+' interviews']),
     ].map(figure));
