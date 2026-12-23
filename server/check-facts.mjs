@@ -33,7 +33,7 @@ const support = { hours: [1, 2, 3, 4, 5].map((day) => ({ day, start: '10:00', en
 const facts = runInNewContext(await read('facts.mjs') + '\n;({ RETENTION_DAYS, AREA, COMPANY_EMAIL_DEFAULT, factsManifest, factsHash });',
   { ...access, ...funnel, CRM_DEFAULTS: { support }, crypto, TextEncoder });
 assert.equal(facts.RETENTION_DAYS, 90);
-assert.equal(facts.AREA, 'Ireland');
+assert.equal(facts.AREA, 'Any country');
 assert.equal(facts.COMPANY_EMAIL_DEFAULT, 'gradharbour@gmail.com');
 const manifest = plain(facts.factsManifest());
 assert.deepEqual(Object.keys(manifest), ['area', 'retentionDays', 'services', 'booking', 'support']);

@@ -10,3 +10,4 @@ Never change or remove an older line.
 |---|---|---|---|
 | `51d3b8c6d16c9fe2` | 2026-12-15 | #95 | First record. Review every entry before it is published, first `approve-each`, `refunds`, `data-use` and `application-support`: the team now decides the roles, and there is an interview guarantee. |
 | `c30e5179baec2682` | 2026-12-16 | #101 | `job-accounts`, `application-support`, `job-search` and any entry naming a service: the services are now called Application Support and Job Search Support, and the terms say the software fills in a form but sends it only after a named team member approves it. |
+| `5bb4f1add9702ba8` | 2026-12-23 | QA fixes of 23 Dec 2026 | `countries` and `area`: we work with job seekers in any country, not only in Ireland. An older starter library has "Ireland only." in `countries`: change it to "Any country. Tell us where you want to work and our team searches there." and publish it. |
