@@ -227,6 +227,8 @@ assert.throws(() => renderFunnelEmail('no-such-email', vars), /Unknown email tem
   assert.match(words('fit-nurture-1-sponsorship'), /These statistics show what employers have done before/);
   for (const item of FUNNEL_EMAILS) assert.doesNotMatch(JSON.stringify(item), /official sources are|Two places are|These lists/, item.id);
   assert.match(words('fit-result'), /the official source is the Irish Immigration Service/);
+  // The fit check asks where the person lives, not where they look for work (I10): "Looking for work in: Outside Ireland" is nobody's answer.
+  assert.match(renderFunnelEmail('fit-result', { ...vars, country: funnel.funnelCountryName('IE', 'I live outside Ireland') }).text, /^- Where you live: Outside Ireland$/m);
   assert.match(words('post-call-1-recap'), /Thanks for talking to us\. /);
   for (const id of ['post-call-1-recap', 'intro-call-no-show']) assert.doesNotMatch(words(id), /today/, id);
   assert.match(words('intro-call-no-show'), /your intro call on \{\{callTime\}\}/);

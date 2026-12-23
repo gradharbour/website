@@ -290,8 +290,8 @@ async function serviceAccessOverview(db, query) {
   const order = view === 'active' || view === 'ending' ? 'x.expires_on, c.email' : view === 'expired' ? 'x.expires_on DESC, c.email'
     : view === 'removed' ? 'x.removed_at DESC' : 'x.granted_at DESC';
   const [rows, counts] = await Promise.all([
-    all(stmt(db, `SELECT ${ACCESS_COLUMNS}, c.email, p.name FROM customer_services x JOIN candidates c ON c.id = x.candidate_id
-      LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE ${where} ORDER BY ${order} LIMIT 200`, ...params)),
+    all(stmt(db, `SELECT ${ACCESS_COLUMNS}, c.email, ${CUSTOMER_NAME} AS name FROM customer_services x JOIN candidates c ON c.id = x.candidate_id
+      ${CUSTOMER_NAME_JOINS} WHERE ${where} ORDER BY ${order} LIMIT 200`, ...params)),
     stmt(db, `SELECT COALESCE(SUM(removed_at IS NULL AND expires_on >= ?1), 0) AS active,
         COALESCE(SUM(removed_at IS NULL AND expires_on >= ?1 AND expires_on <= ?2), 0) AS ending,
         COALESCE(SUM(removed_at IS NULL AND expires_on < ?1), 0) AS expired, COALESCE(SUM(removed_at IS NOT NULL), 0) AS removed,

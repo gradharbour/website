@@ -300,11 +300,10 @@ function hcDraft({ customer, role, contact, staffName }) {
 
 // Sent roles the team can follow up: applied and still open (submitted or at interview), the customer not withdrawn.
 const HC_ROLE_SQL = `SELECT m.id AS matchId, m.candidate_id AS candidateId, m.company, m.role, m.location, m.url,
-    COALESCE(a.submitted_on, a.created_at) AS appliedAt, a.status, p.name AS customerName, p.education_level AS educationLevel,
+    COALESCE(a.submitted_on, a.created_at) AS appliedAt, a.status, ${CUSTOMER_NAME} AS customerName, p.education_level AS educationLevel,
     p.skills, p.location AS customerLocation
   FROM applications a JOIN matches m ON m.id = a.match_id
-  LEFT JOIN candidate_profiles p ON p.candidate_id = m.candidate_id
-  LEFT JOIN application_permissions ap ON ap.candidate_id = m.candidate_id
+  ${customerNameJoins('m.candidate_id')}
   WHERE a.status IN ('submitted', 'interview') AND m.withdrawn_at IS NULL AND COALESCE(ap.mode, '') <> 'withdrawn'`;
 const HC_CONTACT_SQL = `SELECT id, email, full_name AS fullName, title, company, company_domain AS companyDomain, kind, job_function AS jobFunction,
   verification, source, updated_at AS updatedAt FROM hiring_contacts ORDER BY company_domain, email LIMIT 5000`;

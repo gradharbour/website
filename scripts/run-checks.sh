@@ -13,9 +13,12 @@ export NODE_OPTIONS="--import ./scripts/d1-limits.mjs"
 logs=$(mktemp -d)
 # The checks that open a browser take longest, so they start first.
 grep -o 'node server/check-[a-z0-9-]*\.mjs' .github/workflows/checks.yml | awk '{print $2}' > "$logs/list"
-{ grep -E 'browser|-look|forms' "$logs/list"; grep -vE 'browser|-look|forms' "$logs/list"; } | xargs -P "$JOBS" -I{} sh -c '
+run='
   log="$1/$(basename "$2" .mjs).log"
-  if node "$2" > "$log" 2>&1; then echo "PASS $2"; else printf "FAIL %s\n%s\n" "$2" "$(tail -8 "$log")"; fi' sh "$logs" {} | tee "$logs/result"
+  if node "$2" > "$log" 2>&1; then echo "PASS $2"; else printf "FAIL %s\n%s\n" "$2" "$(tail -8 "$log")"; fi'
+# check-static-assets builds the worker in another shape and back, so it runs alone, after the others.
+{ { grep -E 'browser|-look|forms' "$logs/list"; grep -vE 'browser|-look|forms|static-assets' "$logs/list"; } | xargs -P "$JOBS" -I{} sh -c "$run" sh "$logs" {}
+  grep static-assets "$logs/list" | xargs -I{} sh -c "$run" sh "$logs" {}; } | tee "$logs/result"
 grep -q '^FAIL' "$logs/result" && fail=1
 rm -rf "$logs"
 exit $fail

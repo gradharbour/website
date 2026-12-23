@@ -20,6 +20,32 @@ const languageRows=byId('application-language-rows');
 // The edit link of each checklist group opens the form at the step that holds its fields.
 const GROUP_STEP={'Contact':2,'Right to work':2,'Job wanted':1,'Background':2,'Links':0,'Extras':2};
 const STATUS_TEXT={done:'Done',missing:'Missing','out-of-date':'Out of date'};
+// The LinkedIn link this form showed last. Every save sends it along (linkedinWas), so the server can tell a link the customer
+// changed here from a newer one saved elsewhere while the form was open (customer-setup.mjs).
+let shownLinkedin='';
+let savedLinkedin=''; // the link in the saved form at the last load
+function syncLinkedin(saved,answers,fill) {
+  const box=form.elements.linkedin;
+  const link=saved?.linkedin||'';
+  if (fill) shownLinkedin=link||answers?.linkedin||''; // not the box itself: it may hold a link that was typed and never saved
+  else if (link!==savedLinkedin && saved && box.value===shownLinkedin) box.value=shownLinkedin=link; // changed elsewhere and not touched here: it follows
+  savedLinkedin=link;
+}
+// The LinkedIn card on this page shows the link too (customer-linkedin.js). A link saved there comes with its event: a customer without a
+// saved form has it nowhere else, and the empty form went on asking for it (QA 23 Dec 2026). A link that is being typed here stays.
+function linkedinFromCard(link) {
+  const box=form.elements.linkedin;
+  if (link!=null && box.value===shownLinkedin) box.value=shownLinkedin=link;
+}
+// The form was saved. link: the one the site has now, a newer one when somebody saved it elsewhere while this form was open. The card
+// loads again when it changed.
+function linkedinSaved(sent,link=sent) {
+  const box=form.elements.linkedin;
+  if (box.value===sent) box.value=link;
+  const changed=link!==shownLinkedin;
+  shownLinkedin=link;
+  if (changed) document.dispatchEvent(new CustomEvent('gh:changed'));
+}
 
 function addLanguage(language='',level='B2') {
   if (languageRows.children.length>=10) return;
@@ -48,10 +74,14 @@ function syncVisaExpiry() {
 form.elements.visaType.addEventListener('change',syncVisaExpiry);
 byId('application-language-add').addEventListener('click',()=>addLanguage());
 
+let filled=false;
 async function loadService(fill = false) {
+  const draftBefore=draftAt;
   const [overview,mail,draftResponse,checklist] = await Promise.all([api('/api/application-service'),api('/api/application-service/mailbox'),api('/api/application-service/draft'),
-    fill ? api('/api/me/details-checklist').catch(()=>null) : null]);
-  draftAt=draftResponse.draft?.updatedAt||'';
+    fill || !filled ? api('/api/me/details-checklist').catch(()=>null) : null]);
+  // The first load that works fills the form. After one that failed, "Save progress" saved an empty form over the saved one (QA 23 Dec 2026).
+  if (!filled) fill=filled=true;
+  if (draftAt===draftBefore) draftAt=draftResponse.draft?.updatedAt||''; // else a save ended in the meantime and has the newer date
   byId('application-draft-discard').hidden=!draftAt;
   mailboxState.textContent=mail.mailbox?.connected ? 'Connected: '+mail.mailbox.address : mail.available ? 'No mailbox connected. Documents can be prepared while email submission waits.' : 'Google mailbox connectivity is waiting for setup.';
   byId('application-mailbox-connect').hidden=!mail.available || Boolean(mail.mailbox?.connected);
@@ -68,6 +98,7 @@ async function loadService(fill = false) {
     const value=checklist.answers[key];
     if (value!=null && value!=='' && form.elements[key] && !form.elements[key].value) form.elements[key].value=value;
   }
+  syncLinkedin(saved,checklist?.answers,fill);
   if (fill) { languageRows.replaceChildren(); for (const entry of saved?.languages||checklist?.answers?.languages||[]) addLanguage(entry.language,entry.level); syncVisaExpiry(); }
   showNextAction(overview,mail);
   if (draftResponse.draft && fill) tell(feedback,'Saved draft restored. Press Save my details when you have finished.');
@@ -247,8 +278,10 @@ byId('application-draft-save').addEventListener('click',async event=>{
   const button=event.currentTarget;
   button.disabled=true;
   try {
-    const {updatedAt}=await api('/api/application-service/draft',{method:'PUT',data:{...Object.fromEntries(new FormData(form)),languages:readLanguages(),previous:draftAt,availabilityReplies:form.elements.availabilityReplies.checked}});
+    const data=Object.fromEntries(new FormData(form));
+    const {updatedAt,linkedin}=await api('/api/application-service/draft',{method:'PUT',data:{...data,linkedinWas:shownLinkedin,languages:readLanguages(),previous:draftAt,availabilityReplies:form.elements.availabilityReplies.checked}});
     draftAt=updatedAt;
+    linkedinSaved(data.linkedin,linkedin);
     byId('application-draft-discard').hidden=false;
     tell(feedback,'Progress saved. Press Save my details when you have finished.');
   } catch(error) {tell(feedback,error.message,true);} finally {button.disabled=false;}
@@ -276,8 +309,9 @@ form.addEventListener('submit', event => {
   // applications on; while they are paused or stopped the new details are kept and nothing starts.
   run(form,feedback,async () => {
     const data = Object.fromEntries(new FormData(form));
-    const {mode}=await api('/api/application-service',{method:'PUT',data:{...data,languages:readLanguages(),revision,mode:'active',
+    const {mode,linkedin}=await api('/api/application-service',{method:'PUT',data:{...data,linkedinWas:shownLinkedin,languages:readLanguages(),revision,mode:'active',
       availabilityReplies:form.elements.availabilityReplies.checked}});
+    linkedinSaved(data.linkedin,linkedin);
     await Promise.all([loadService(),loadChecklist()]);
     tell(feedback,'Your details are saved.'+(mode==='paused'?' Applications are still paused. Press Resume applications when you want us to continue.':
       mode==='withdrawn'?' Applications are still stopped. Press Start again when you want us to continue.':' Our team uses them from now on.'));
@@ -393,6 +427,7 @@ if (mailboxResult) tell(feedback,mailboxResult==='connected'?'Your dedicated Gma
 window.addEventListener('hashchange',()=>{ if (['#profile','#applications','#overview'].includes(location.hash)) refresh(false); });
 // A CV upload, a profile save or permission dates saved elsewhere change the next step and the checklist: reload them (QA, 17 Dec 2026).
 document.addEventListener('gh:changed',()=>refresh(false));
+document.addEventListener('gh:changed',event=>linkedinFromCard(event.detail?.linkedin));
 // The latest permission end date the server accepts (5 years from today), as the date box's limit.
 api('/api/progress').then(({permission})=>{ if (permission?.max) form.elements.visaExpiry.max=permission.max; }).catch(()=>{});
 

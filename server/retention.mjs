@@ -25,6 +25,11 @@ const RETENTION = Object.freeze({
   // record last changed. A contact that a customer's application record still names (hiring_contact_sends, which goes when
   // that customer is deleted) stays. The do-not-contact list (hiring_contact_optouts) is kept for ever, so an opt-out holds.
   hiringContactDays: 730,
+  // Jobs from Scrape Studio (job_finds; adverts, no personal data): closed ones, counted from when they closed, and open ones that
+  // neither a change nor a whole list has named since. Requests to it that are over, counted from when they were made.
+  jobsClosedDays: 60,
+  jobsOpenDays: 180,
+  scrapeRequestsDays: 90,
   // Job-site logins of a customer who never had a paid service, counted from when the login was last saved.
   vaultNoServiceDays: 30,
   // Ops records: scheduled job runs, server error counts and resolved alerts.
@@ -56,6 +61,8 @@ async function retentionRun(env, at = now()) {
     stmt(db, 'DELETE FROM inbound_mail WHERE candidate_id IS NOT NULL AND received_at < ?', before(RETENTION.inboundCustomerDays)),
     stmt(db, `DELETE FROM hiring_contacts WHERE updated_at < ? AND NOT EXISTS (SELECT 1 FROM hiring_contact_sends s
       WHERE s.email = hiring_contacts.email)`, before(RETENTION.hiringContactDays)),
+    stmt(db, "DELETE FROM job_finds WHERE (status <> 'open' AND closed_at < ?) OR (status = 'open' AND max(updated_at, COALESCE(listed_at, '')) < ?)", before(RETENTION.jobsClosedDays), before(RETENTION.jobsOpenDays)),
+    stmt(db, "DELETE FROM scrape_requests WHERE state IN ('done', 'failed', 'cancelled') AND asked_at < ?", before(RETENTION.scrapeRequestsDays)),
     stmt(db, 'DELETE FROM ops_runs WHERE started_at < ?', before(RETENTION.opsDays)),
     stmt(db, 'DELETE FROM ops_error_counts WHERE day < ?', before(RETENTION.opsDays).slice(0, 10)),
     stmt(db, 'DELETE FROM ops_alerts WHERE resolved_at IS NOT NULL AND resolved_at < ?', before(RETENTION.opsDays)),
@@ -67,7 +74,7 @@ async function retentionRun(env, at = now()) {
       ORDER BY v.updated_at, v.id LIMIT ?`, before(RETENTION.vaultNoServiceDays), RETENTION_VAULT_PER_RUN),
   ]);
   const [oldProofs, oldLogins] = results.slice(-2).map((result) => result.results || []);
-  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, opsRuns, opsErrors, opsAlerts] = results.map(retentionChanges);
+  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests, opsRuns, opsErrors, opsAlerts] = results.map(retentionChanges);
   // Screenshots: the file first, then the key, so a file that can not be removed is tried again tomorrow.
   const removed = [];
   for (const row of oldProofs) {
@@ -83,7 +90,7 @@ async function retentionRun(env, at = now()) {
     trackActivity(db, 'system', applydeskSystem(), 'Portal password deleted (no paid service)', row.candidateId, at,
       { candidateId: row.candidateId, details: { host: row.host }, afterWrite: true })])];
   if (writes.length) await batch(db, writes);
-  return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts,
+  return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests,
     proofs: removed.length, logins: oldLogins.length,
     opsRuns, opsErrors, opsAlerts } };
 }

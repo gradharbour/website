@@ -267,9 +267,9 @@ function workflowStage(steps) {
 
 // Customers with a live paid service, newest grant first, for the switcher. Staff already see customers by name.
 async function workflowCustomers(env) {
-  const rows = await all(stmt(env.DB, `SELECT c.id, COALESCE(NULLIF(trim(p.name), ''), c.email) AS label,
+  const rows = await all(stmt(env.DB, `SELECT c.id, COALESCE(NULLIF(trim(${CUSTOMER_NAME}), ''), c.email) AS label,
       group_concat(DISTINCT g.service) AS services, MAX(g.granted_at) AS grantedAt
-    FROM customer_services g JOIN candidates c ON c.id = g.candidate_id LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
+    FROM customer_services g JOIN candidates c ON c.id = g.candidate_id ${CUSTOMER_NAME_JOINS}
     WHERE g.removed_at IS NULL AND g.expires_on >= ? GROUP BY c.id ORDER BY grantedAt DESC, c.id LIMIT 500`, now().slice(0, 10)));
   return json({ customers: rows.map(({ id, label, services }) => ({ id, label, services: String(services || '').split(',').filter(Boolean) })) });
 }

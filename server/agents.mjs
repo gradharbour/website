@@ -13,6 +13,9 @@
 const AGENT_KEY = /^gha_[A-Za-z0-9_-]{43}$/;
 const AGENT_NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const AGENT_RECORD_KEY = /^[0-9a-f]{32}$/;
+// What a key opens (migration 0047). 'all': an agent that works for customers. 'scraper': Scrape Studio, which brings jobs and hiring
+// contacts and never sees a customer (scrape-studio.mjs).
+const AGENT_SCOPES = ['all', 'scraper'];
 const AGENT_SHA256 = /^[0-9a-f]{64}$/;
 const AGENT_SCHEMA = 'gradharbour.applydesk.push.v2';
 const AGENT_STAGE_KIND = { find: 'match', tailor: 'cv', apply: 'application', track: 'status' };
@@ -56,7 +59,7 @@ async function agentFromRequest(request, env) {
   const header = request.headers.get('Authorization') || '';
   const key = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   if (!AGENT_KEY.test(key)) fail(401, 'Send a valid agent key.');
-  const agent = await stmt(env.DB, 'SELECT name, last_seen_at AS lastSeenAt, created_at AS createdAt FROM agent_keys WHERE key_hash = ? AND revoked_at IS NULL',
+  const agent = await stmt(env.DB, 'SELECT name, scope, last_seen_at AS lastSeenAt, created_at AS createdAt FROM agent_keys WHERE key_hash = ? AND revoked_at IS NULL',
     await serviceHex(jobEncoder.encode(key))).first();
   if (!agent) fail(401, 'Send a valid agent key.');
   // A key works for AGENT_KEY_DAYS (ops-alerts.mjs) from when it was made; the owners get an alert 14 days before it ends.
@@ -65,7 +68,7 @@ async function agentFromRequest(request, env) {
   if (!agent.lastSeenAt || Date.parse(at) - Date.parse(agent.lastSeenAt) > 60000) {
     await run(stmt(env.DB, 'UPDATE agent_keys SET last_seen_at = ? WHERE name = ?', at, agent.name));
   }
-  return { id: 'agent:' + agent.name, email: 'agent:' + agent.name, name: agent.name, isOwner: false, isAgent: true };
+  return { id: 'agent:' + agent.name, email: 'agent:' + agent.name, name: agent.name, scope: agent.scope, isOwner: false, isAgent: true };
 }
 
 // A job link without tracking parameters (stored and shown), and its comparison key, which also ignores case, www.,
@@ -305,7 +308,7 @@ async function agentSyncPastApplication(db, agent, person, record, urlKey, cache
   const applied = (await all(stmt(db, 'SELECT a.id, m.url FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?',
     person.candidateId))).find((row) => agentUrlKey(row.url) === urlKey);
   if (applied) {
-    await run(agentQueueFollows(db, matchId, 'applied', null, now()));
+    await batch(db, agentQueueFollows(db, matchId, 'applied', null, now()));
     return { state: 'duplicate', id: applied.id };
   }
   const submittedOn = agentPastDate(record.submittedOn, 'submittedOn');
@@ -350,16 +353,18 @@ async function agentSyncPastApplication(db, agent, person, record, urlKey, cache
       first_offer_at = CASE WHEN ?1 = 'offer' THEN ?2 END WHERE id = ?3 AND status = 'submitted' AND ?1 <> 'submitted'`, status, statusAt, id),
   ]);
   if (!inserted.results?.length) fail(409, 'This application could not be imported. Check the job and its CV, then send it again.');
-  return { state: 'created', id, writes: [agentQueueFollows(db, matchId, 'applied', null, at)] };
+  return { state: 'created', id, writes: agentQueueFollows(db, matchId, 'applied', null, at) };
 }
 
 // An application or a close sent over the agent link moves the job's Apply Desk queue row too (audit 17 Dec 2026), so
 // the queue, the customer card and the customer file agree. A row already Applied, Reply or Closed stays as it is, and a
-// job with an application is never closed here.
+// job with an application is never closed here. Two statements for one batch: a role that leaves Needs a person here also
+// finishes the task that asked for help (QA 23 Dec 2026: it stayed open on the Tasks board).
 function agentQueueFollows(db, matchId, state, note, at) {
-  return stmt(db, `UPDATE applydesk_queue SET state = ?1, note = COALESCE(?2, note), taken_by = NULL, taken_at = NULL, state_at = ?3, updated_at = ?3
+  return [stmt(db, `UPDATE applydesk_queue SET state = ?1, note = COALESCE(?2, note), taken_by = NULL, taken_at = NULL, state_at = ?3, updated_at = ?3
     WHERE match_id = ?4 AND state NOT IN ('applied', 'reply', 'closed')
-      AND (?1 = 'applied') = EXISTS (SELECT 1 FROM applications WHERE match_id = ?4)`, state, note, at, matchId);
+      AND (?1 = 'applied') = EXISTS (SELECT 1 FROM applications WHERE match_id = ?4)`, state, note, at, matchId),
+  applydeskTaskDone(db, matchId, at)];
 }
 
 // The person applied on their own (appliedBy: 'customer'), outside GradHarbour (QA G14, the Accenture case): the record says
@@ -375,7 +380,7 @@ async function agentSyncSelfApplication(db, agent, person, record, urlKey, cache
   const applied = (await all(stmt(db, 'SELECT a.id, m.url FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?',
     person.candidateId))).find((row) => agentUrlKey(row.url) === urlKey);
   if (applied) {
-    await run(agentQueueFollows(db, matchId, 'applied', null, now()));
+    await batch(db, agentQueueFollows(db, matchId, 'applied', null, now()));
     return { state: 'duplicate', id: applied.id };
   }
   const submittedOn = agentPastDate(record.submittedOn, 'submittedOn');
@@ -408,7 +413,7 @@ async function agentSyncSelfApplication(db, agent, person, record, urlKey, cache
     auditStaff(db, agent, 'Application recorded: the customer applied on their own (sent ' + submittedOn + ')', id, at, true),
   ]);
   if (!inserted.results?.length) fail(409, 'This application could not be recorded. Check the job, then send it again.');
-  return { state: 'created', id, writes: [agentQueueFollows(db, matchId, 'applied', 'Applied by the customer on their own.', at)] };
+  return { state: 'created', id, writes: agentQueueFollows(db, matchId, 'applied', 'Applied by the customer on their own.', at) };
 }
 
 async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
@@ -423,7 +428,7 @@ async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
     person.candidateId))).find((row) => agentUrlKey(row.url) === urlKey);
   if (applied) {
     // A row the older code left in Ready to apply is put right when the application is sent again.
-    return { state: 'duplicate', id: applied.id, writes: [agentQueueFollows(db, matchId, 'applied', null, now())] };
+    return { state: 'duplicate', id: applied.id, writes: agentQueueFollows(db, matchId, 'applied', null, now()) };
   }
   const sha256 = typeof record.cvSha256 === 'string' ? record.cvSha256.toLowerCase() : '';
   if (!AGENT_SHA256.test(sha256)) fail(422, 'Send the SHA-256 of the CV used for this application as cvSha256.');
@@ -439,8 +444,8 @@ async function agentSyncApplication(db, agent, person, record, urlKey, cache) {
   if (match.decision !== 'approved') fail(409, "The team has not approved this job and CV yet. If the person applied on their own, send the application with appliedBy: 'customer'.");
   const saved = await recordApplication(agentInternal({ matchId: match.id, cvVersionId: version.id, submittedOn: record.submittedOn,
     evidenceUrl: record.evidenceUrl, notes: record.notes, followUpOn: record.followUpOn, coverLetter: record.coverLetter }), db, agent);
-  const { application } = await saved.json();
-  return { state: 'created', id: application.id, writes: [agentQueueFollows(db, match.id, 'applied', null, now())] };
+  const { application } = await saved.json(); // recordApplication moved the queue row and finished its task
+  return { state: 'created', id: application.id };
 }
 
 // A job that closed before anyone applied. The person then sees it as closed, and nobody can approve, tailor or
@@ -454,7 +459,7 @@ async function agentSyncClose(db, agent, person, record, urlKey, cache) {
     stmt(db, `UPDATE matches SET closed_at = ?1, closed_reason = ?2 WHERE id = ?3 AND closed_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?3) RETURNING id`, at, reason || null, matchId),
     auditStaff(db, agent, 'Job closed', matchId, at, true),
-    agentQueueFollows(db, matchId, 'closed', reason || 'Job closed', at),
+    ...agentQueueFollows(db, matchId, 'closed', reason || 'Job closed', at),
   ]);
   if (closed.results?.length) return { state: 'updated', id: matchId };
   if ((await stmt(db, 'SELECT closed_at AS closedAt FROM matches WHERE id = ?', matchId).first())?.closedAt) return { state: 'duplicate', id: matchId };
@@ -890,11 +895,16 @@ async function agentRoute(request, env, url) {
   const agent = await agentFromRequest(request, env);
   const { pathname } = url;
   const method = request.method;
-  if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env);
-  if (pathname === '/api/agent/knowledge' && method === 'GET') return agentKnowledge(env);
-  // Hiring contacts from the DSM Ops Console, and the do-not-contact list back to it (applydesk-contacts.mjs).
+  // Jobs from Scrape Studio and the team's requests to it (scrape-studio.mjs).
+  const studioResponse = await scrapeStudioAgentRoute(request, env, url, agent);
+  if (studioResponse) return studioResponse;
+  // Hiring contacts, and the do-not-contact list back to their sender (applydesk-contacts.mjs).
   const contactsResponse = await hiringContactsAgentRoute(request, env, url, agent);
   if (contactsResponse) return contactsResponse;
+  // Everything below is about customers. A Scrape Studio key stops here, whatever it asks for.
+  if (agent.scope !== 'all') fail(403, 'This key is for Scrape Studio. It opens jobs, scrape requests and hiring contacts only.');
+  if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env);
+  if (pathname === '/api/agent/knowledge' && method === 'GET') return agentKnowledge(env);
   const person = pathname.match(/^\/api\/agent\/people\/([^/]+)$/);
   if (person && method === 'GET') return agentContext(request, env, decodePath(person[1]));
   const baseCv = pathname.match(/^\/api\/agent\/people\/([^/]+)\/cv$/);
@@ -920,7 +930,7 @@ async function staffAgentsRoute(request, env, url, user) {
   const method = request.method;
   if (url.pathname === '/api/staff/agents' && method === 'GET') {
     const at = now();
-    const agents = await all(stmt(db, `SELECT k.name, k.created_by AS createdBy, k.created_at AS createdAt, k.last_seen_at AS lastSeenAt,
+    const agents = await all(stmt(db, `SELECT k.name, k.scope, k.created_by AS createdBy, k.created_at AS createdAt, k.last_seen_at AS lastSeenAt,
         k.revoked_at AS revokedAt,
         (SELECT COUNT(*) FROM agent_records r WHERE r.agent = k.name AND r.created_at >= ?1)
           + (SELECT COUNT(*) FROM agent_records_extra r WHERE r.agent = k.name AND r.created_at >= ?1) AS recordsThisWeek,
@@ -932,17 +942,19 @@ async function staffAgentsRoute(request, env, url, user) {
     const data = await readJson(request, 1024);
     const name = typeof data.name === 'string' ? data.name.trim().toLowerCase() : '';
     if (!AGENT_NAME.test(name)) fail(422, 'Name the agent with 2 to 40 lowercase letters, digits or dashes, starting with a letter.');
+    const scope = data.scope ?? 'all';
+    if (!AGENT_SCOPES.includes(scope)) fail(422, 'Choose what this key opens.');
     const key = agentNewKey();
     const at = now();
     const [saved] = await batch(db, [
-      stmt(db, `INSERT INTO agent_keys (name, key_hash, created_by, created_at) VALUES (?, ?, ?, ?)
-        ON CONFLICT(name) DO UPDATE SET key_hash = excluded.key_hash, created_by = excluded.created_by, created_at = excluded.created_at,
+      stmt(db, `INSERT INTO agent_keys (name, key_hash, scope, created_by, created_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(name) DO UPDATE SET key_hash = excluded.key_hash, scope = excluded.scope, created_by = excluded.created_by, created_at = excluded.created_at,
           revoked_at = NULL, last_seen_at = NULL
-        WHERE agent_keys.revoked_at IS NOT NULL RETURNING name`, name, await serviceHex(jobEncoder.encode(key)), user.email, at),
+        WHERE agent_keys.revoked_at IS NOT NULL RETURNING name`, name, await serviceHex(jobEncoder.encode(key)), scope, user.email, at),
       auditStaff(db, user, 'Agent key created', name, at, true),
     ]);
     if (!saved.results?.length) fail(409, 'This agent already has an active key. Revoke it first.');
-    return json({ agent: { name, createdAt: at, expiresAt: agentKeyEnds(at) }, key }, 201);
+    return json({ agent: { name, scope, createdAt: at, expiresAt: agentKeyEnds(at) }, key }, 201);
   }
   const one = url.pathname.match(/^\/api\/staff\/agents\/([^/]+)$/);
   if (one && method === 'DELETE') {

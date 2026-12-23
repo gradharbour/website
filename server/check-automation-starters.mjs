@@ -133,6 +133,18 @@ assert.equal(runsOf(deletion.id).length, 1);
 assert.match(runsOf(deletion.id)[0].event_id, /^deletion\.due:c-del@/);
 await tick();
 assert.equal(runsOf(deletion.id).length, 1, 'once per request');
+// The email sends the owner to a place the menu has, the one retention.mjs names: "Application service > Deletion requests" never
+// existed (QA 23 Dec 2026). A rule switched on before keeps the old place in its saved text; the email and the page show the right one.
+const place = retention.match(/const DELETION_PLACE = '([^']+)';/)[1];
+assert.ok(mail[0].text.includes('Finish it in ' + place + '.'), mail[0].text);
+const oldText = 'A customer asked us to delete their account 21 days ago. GDPR gives one month. Finish it in Operations > Application service > Deletion requests.';
+sql.prepare('UPDATE automation_rules SET config = ? WHERE id = ?').run(JSON.stringify({ ...deletion.config, text: oldText }), deletion.id);
+seen = await call('/api/staff/automations');
+assert.ok(seen.rules.find((rule) => rule.id === deletion.id).config.text.endsWith('Finish it in ' + place + '.'), 'the page shows the right place');
+assert.equal((await call('/api/staff/automations/' + deletion.id + '/test', { method: 'POST', data: {} })).run.status, 'ok');
+mail = take();
+assert.equal(mail.length, 1);
+assert.ok(mail[0].text.includes('Finish it in ' + place + '.'), mail[0].text);
 
 // An email that failed for good: a task for the owner.
 const failed = (await starter('mail-failed-task')).rule;

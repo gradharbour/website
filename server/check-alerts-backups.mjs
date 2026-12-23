@@ -357,6 +357,18 @@ assert.match(alertOf('mail:customer-waiting')?.title || '', /^\d+ customer email
 sql.prepare('UPDATE service_mail SET sent_at = ? WHERE sent_at IS NULL').run(iso(t5));
 await cron(t5 + 5 * HOUR, withBackups);
 assert(!openKeys().includes('mail:customer-waiting'), 'closed once they are sent');
+// A customer whose account is being deleted gets no more email, so theirs never counts as waiting. The team's answer to a message they
+// wrote still goes (serviceMailKept, customer-links.mjs): one that is stuck was missing from the alert (QA 23 Dec 2026).
+ins('candidates', { id: 'alerts-leaving', email: 'leaving.customer@example.com', created_at: iso(t5) });
+ins('service_deletion_requests', { candidate_id: 'alerts-leaving', requested_at: iso(t5) });
+const stuckMail = (id) => ins('service_mail', { id, candidate_id: 'alerts-leaving', kind: 'access', next_at: iso(t5 - 7 * HOUR), payload_json: '{}' });
+stuckMail('access-leaving');
+await cron(t5 + 5 * HOUR + 10 * 60000, withBackups);
+assert(!openKeys().includes('mail:customer-waiting'), 'an email that is never sent is not waiting');
+stuckMail('support-reply-thread-1-' + iso(t5 - 7 * HOUR));
+await cron(t5 + 5 * HOUR + 20 * 60000, withBackups);
+assert.equal(alertOf('mail:customer-waiting')?.title, '1 customer email has waited over 6 hours');
+sql.exec("DELETE FROM service_mail WHERE candidate_id = 'alerts-leaving'; DELETE FROM service_deletion_requests WHERE candidate_id = 'alerts-leaving'; DELETE FROM candidates WHERE id = 'alerts-leaving'");
 // The company Gmail bridge, when it is on, must ask for work within the hour.
 await cron(t5 + 6 * HOUR, bridged);
 assert.match(alertOf('bridge:late')?.title || '', /^The company Gmail bridge has not run since /);

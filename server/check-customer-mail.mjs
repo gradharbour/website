@@ -280,7 +280,7 @@ assert.equal(sql.prepare('SELECT state FROM mail_drafts WHERE id = ?').get(endin
 delete env.GRADHARBOUR_BRIDGE_KEY;
 env.GRADHARBOUR_RESEND_KEY = RESEND_KEY;
 
-// ---------- 6. Funnel drafts (item 36): off by default, owners switch them on, opt-in and Ireland only ----------
+// ---------- 6. Funnel drafts (item 36): off by default, owners switch them on, opt-in only, no older UK leads ----------
 const lead = (id, { optIn = 1, hours = 25, blocker = 'resume', country = 'IE' } = {}) => sql.prepare(`INSERT INTO funnel_leads (id, name, email, country, visa_type, target_role,
   blocker, recommended_service, score, consent_version, marketing_opt_in, created_at, updated_at)
   VALUES (?, 'Niamh Lead', ?, ?, 'Stamp 1G', 'Analyst', ?, 'cv', 60, 'v1', ?, ?, ?)`).run(id, id + '@example.com', country, blocker, optIn, iso(hours), iso(hours));
@@ -352,6 +352,24 @@ await call('/api/staff/mail-drafts/' + noShow[0].id, { method: 'POST', headers: 
 assert.equal(take()[0].headers, undefined);
 sql.exec("UPDATE mail_drafts SET state = 'draft' WHERE kind = 'intro-call-no-show'; DELETE FROM intro_calls WHERE id LIKE 'call-%'; DELETE FROM funnel_leads WHERE id IN ('lead-late', 'lead-late-dnc', 'lead-done', 'lead-done-dnc')");
 assert.equal(drafts().filter((row) => row.kind === 'intro-call-no-show').length, 0, 'gone with the lead');
+
+// QA 23 Dec 2026 (I10): a tip that names Ireland or an Irish office is not drafted for a person who answered "I live outside Ireland".
+// The other tips are true for everybody, so those still come. The rule is in the query: ten people who are left out do not take the
+// places of the ones behind them.
+{
+  const abroad = (id, options) => { lead(id, options); sql.prepare("UPDATE funnel_leads SET visa_type = 'I live outside Ireland' WHERE id = ?").run(id); };
+  for (let index = 0; index < 10; index++) abroad('abroad-sponsor-' + index, { blocker: 'sponsorship', hours: 40 });
+  lead('home-sponsor', { blocker: 'sponsorship' });
+  abroad('abroad-cv');
+  abroad('abroad-week', { hours: 73 });
+  abroad('abroad-dates', { hours: 169 });
+  lead('home-dates', { hours: 169 });
+  await tick();
+  assert.deepEqual(drafts().filter((row) => /^(abroad|home)-/.test(row.lead_id)).map((row) => row.lead_id + ' ' + row.kind).sort(),
+    ['abroad-cv fit-nurture-1-resume', 'abroad-week fit-nurture-2-week', 'home-dates fit-nurture-3-timeline', 'home-sponsor fit-nurture-1-sponsorship']);
+  for (const row of drafts().filter((item) => String(item.lead_id).startsWith('abroad-'))) assert.doesNotMatch(row.subject + row.body.replaceAll('1 Example Street, Dublin', ''), /Ireland|Irish/, row.kind);
+  sql.exec("DELETE FROM funnel_leads WHERE id LIKE 'abroad-%' OR id LIKE 'home-%'");
+}
 
 // QA 17 Dec 2026 (H2): a second fit check from the same address does not start a second tip series.
 lead('lead-dup');

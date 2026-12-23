@@ -59,6 +59,7 @@ function knowledgeProblems(entry, { id = '', hosts = [], owned = [], checkedTerm
   for (const name of new Set([...text.matchAll(/\{([a-z_]+)\}/g)].map((found) => found[1]))) {
     if (!allowed.has(name)) problems.push('Unknown placeholder {' + name + '}');
   }
+  if (kind === 'template' && entry.channel === 'whatsapp' && text.includes('{email}')) problems.push(WHATSAPP_NO_EMAIL + ' Take out {email}');
   if (KB_MONEY.test(text)) problems.push('Prices stay off the site');
   if (kind !== 'policy' && KB_PROMISE.test(text)) problems.push('Remove the promise ("guarantee", "we will refund", "we will find you"): only a policy may state one');
   const copy = [...(surfaces.some((surface) => KB_PAGE_SURFACES.includes(surface)) ? copyProblems(text, 'page') : []),

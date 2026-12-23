@@ -96,6 +96,7 @@ jobs:
           node server/check-founder-ops.mjs
           node server/check-applydesk-forms.mjs
           node server/check-hiring-contacts.mjs
+          node server/check-scrape-studio.mjs
           node server/check-hero-video.mjs
           node server/check-asset-cache.mjs
           node server/check-module-urls.mjs

@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex"><meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>GradHarbour operations</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><script src="theme.js"></script><script src="/staff-side.js"></script>
 <link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css"><link rel="stylesheet" href="/dash.css"><link rel="stylesheet" href="/customer-v2.css"><link rel="stylesheet" href="/dash-premium.css"><link rel="stylesheet" href="/dash-polish.css"><link rel="stylesheet" href="/staff-premium.css"><link rel="stylesheet" href="/staff-crm.css">
-<link rel="stylesheet" href="/staff-file.css">
+<link rel="stylesheet" href="/staff-file.css"><link rel="stylesheet" href="/staff-jobs-found.css">
 <script defer src="/account-menu.js"></script>
 <script type="module" src="staff.js"></script>
 <script type="module" src="application-operations.js"></script>
@@ -17,6 +17,7 @@
 <script type="module" src="staff-whatsapp.js"></script>
 <script type="module" src="/staff-inbox.js"></script>
 <script type="module" src="/staff-mail-drafts.js"></script>
+<script type="module" src="/staff-jobs-found.js"></script>
 <script type="module" src="/staff-hiring-contacts.js"></script>
 <script type="module" src="/staff-reporting.js"></script>
 <script type="module" src="/staff-launch.js"></script>
@@ -64,6 +65,7 @@
     <a href="#pipeline" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="4.5" height="16" rx="1.5"/><rect x="9.75" y="4" width="4.5" height="12" rx="1.5"/><rect x="16" y="4" width="4.5" height="8" rx="1.5"/></svg><span class="s-tab-name">Pipeline</span></a>
     <a href="#customers" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2.5 9.5 9.5-4.5 9.5 4.5-9.5 4.5z"/><path d="M6.5 11.5v4.2c1.6 1.5 3.4 2.3 5.5 2.3s3.9-.8 5.5-2.3v-4.2"/><path d="M21.5 9.5v5"/></svg><span class="s-tab-name">Customers</span></a>
     <a href="#contacts" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="3"/><circle cx="12" cy="10" r="2.8"/><path d="M7.5 17.5c.8-2.2 2.4-3.4 4.5-3.4s3.7 1.2 4.5 3.4"/></svg><span class="s-tab-name">Contacts</span></a>
+    <a href="#jobs-found" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5M8.5 11h5M11 8.5v5"/></svg><span class="s-tab-name">Jobs found</span></a>
     <a href="#apply-queue" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span class="s-tab-name">Apply queue</span></a>
     <a href="#hiring-contacts" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg><span class="s-tab-name">Hiring contacts</span></a>
     <a href="#messages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5h4.5l1.5 2.5h5l1.5-2.5h4.5"/><path d="M5.5 5h13l2 8.5V19a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-5.5z"/></svg><span class="s-tab-name">Messages</span></a>
@@ -236,6 +238,9 @@
 </div>
 <div class="s-view" id="contacts" data-need="ops" hidden>
 <section class="portal-panel" id="contacts-root" aria-labelledby="contacts-title"></section>
+</div>
+<div class="s-view" id="jobs-found" data-need="ops" hidden>
+<section class="portal-panel" id="jf-root" aria-label="Jobs found"></section>
 </div>
 <div class="s-view" id="apply-queue" data-need="ops" hidden>
 <section class="portal-panel aq-panel" id="aq-root"></section>
@@ -466,10 +471,11 @@
   <button class="button secondary" id="refresh-agents" type="button">Refresh agents</button>
   <form class="portal-form s-agent-form" id="agent-form" data-need="team" hidden>
     <label>Agent name<input name="name" autocomplete="off" maxlength="40" pattern="[a-z][a-z0-9\-]{1,39}" required></label>
+    <label>What it opens<select name="scope"><option value="all" selected>Customers’ job work</option><option value="scraper">Scrape Studio only: jobs and HR emails, no customers</option></select></label>
     <button class="button primary" type="submit">Create key</button>
   </form>
   <div class="s-agent-key" id="agent-key" hidden>
-    <p>Key for <b id="agent-key-name"></b>. Copy it now. It is not shown again.</p>
+    <p>Key for <b id="agent-key-name"></b>. Copy it now. It is not shown again. <span id="agent-key-where"></span></p>
     <div class="portal-actions"><input id="agent-key-value" readonly aria-label="New agent key"><button class="button primary" id="agent-key-copy" type="button">Copy</button><button class="button secondary" id="agent-key-done" type="button">Done</button></div>
   </div>
   <p class="portal-feedback" id="agent-feedback" role="status" tabindex="-1" hidden></p>
