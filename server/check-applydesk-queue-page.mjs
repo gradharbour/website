@@ -261,6 +261,16 @@ await qa('D5 a link to a role outside the list opens it', async () => {
   place.hash = '#apply-queue?match=gone'; await page.fire('hashchange'); await settle();
   assert.equal(status(), 'This role is no longer in the Apply queue.');
 });
+await qa('a role that came in after the queue was read is found', async () => {
+  // Added by hand in Customers and opened from the link there: the page said it was no longer in the queue (seen in the browser, QA 23 Dec 2026).
+  everything.push(make('by-hand', 'ready-to-decide'));
+  place.hash = '#apply-queue?match=by-hand'; await page.fire('hashchange'); await settle();
+  assert.deepEqual([rows(), status()], [['by-hand'], '']);
+  assert.equal(chipFor('ready-to-decide').textContent, 'Ready to decide 1', 'the numbers are the new ones too');
+  everything.pop();
+  await showState('needs-person');
+  await button(root, 'Refresh queue').fire('click'); await settle();
+});
 
 const ask = async (detail) => { await page.fire('gh:apply-queue', { detail }); await settle(); };
 await qa('gh:apply-queue opens a state or a role', async () => {

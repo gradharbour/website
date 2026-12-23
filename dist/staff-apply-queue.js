@@ -401,13 +401,17 @@ async function readShown() {
   catch (error) { tell(error.message, true); return false; }
 }
 
-// One role by its id, also when it is past the 500 listed: the states with more roles are read until it is found.
+// One role by its id, also when it is past the 500 listed: the states with more roles are read until it is found. A role that came in after
+// the queue was read here (added by hand on another tab) is found by reading the queue again (QA 23 Dec 2026).
 async function findRole(id) {
-  for (const state of STATES) {
-    if (roleById(id)) break;
-    await readState(state).catch(() => false);
-  }
-  return roleById(id) || null;
+  const look = async () => {
+    for (const state of STATES) {
+      if (roleById(id)) break;
+      await readState(state).catch(() => false);
+    }
+    return roleById(id) || null;
+  };
+  return await look() || (await readQueue().catch(() => false) ? look() : null);
 }
 
 // ---------- The list ----------
@@ -543,7 +547,7 @@ async function show({ state, match, narrow = false }) {
 }
 function paintLinked(gone) {
   paint();
-  if (gone) tell('This role is no longer in the Apply queue.', true);
+  tell(gone ? 'This role is no longer in the Apply queue.' : '', gone);
   parts.list.querySelector('.is-focus')?.scrollIntoView({ block: 'center' });
 }
 const linkedRole = () => new URLSearchParams(location.hash.split('?')[1] || '').get('match');
