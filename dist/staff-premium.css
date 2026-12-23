@@ -111,10 +111,15 @@ body.staff-page .f-cc-head h2 .d-sub { font-size: 14px; font-weight: 500; letter
 body.staff-page .f-cc-head .d-actions { flex: none; flex-wrap: nowrap; }
 body.staff-page .f-cc-head #cc-stamp { font-size: 13px; }
 
-/* The numbers: one row at every width. Where six do not fit, it moves sideways and the next tile shows in part. */
+/* The numbers: one row at every width. Where six do not fit, it moves sideways and runs to the edge of the screen, over the
+   space beside the page (.shell.portal-main): --s-right, and on a phone, where no menu stands on the left, --s-left. */
 html body.customer-page.dash.staff-page .f-cc .s-band {
-  display: grid; grid-template-columns: repeat(6, minmax(150px, 1fr)); gap: 12px; margin: -4px; padding: 4px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding: 4px; scroll-snap-type: x proximity; scrollbar-width: none;
+  --s-right: 24px; --s-left: 4px;
+  display: grid; grid-template-columns: repeat(6, minmax(150px, 1fr)); gap: 12px; margin: -4px calc(-1 * var(--s-right)) -4px calc(-1 * var(--s-left)); padding: 4px var(--s-right) 4px var(--s-left);
+  overflow-x: auto; overscroll-behavior-x: contain; scroll-padding: 4px var(--s-right) 4px var(--s-left); scroll-snap-type: x proximity; scrollbar-width: none;
 }
+@media (max-width: 720px) { html body.customer-page.dash.staff-page .f-cc .s-band { --s-left: 24px; } }
+@media (max-width: 600px) { html body.customer-page.dash.staff-page .f-cc .s-band { --s-right: 12px; --s-left: 12px; } }
 body.staff-page .s-band .d-kpi { gap: 1px; padding: 10px 14px 11px; border-radius: 14px; scroll-snap-align: start; }
 body.staff-page .s-band .d-kpi dt { font-size: 13px; font-weight: 500; }
 body.staff-page .s-band .d-kpi .d-num { font: 650 1.4rem/1.2 var(--font); letter-spacing: -.02em; }
@@ -279,7 +284,7 @@ body.staff-page .s-dots:is(:hover, [aria-expanded="true"]) { background: var(--g
   body.staff-page .s-apps .s-c-role { grid-area: 1 / 2 / 2 / 4; }
   body.staff-page .s-apps .s-c-more { grid-area: 1 / 4; width: auto; }
   body.staff-page .s-apps .s-c-who { grid-area: 2 / 2; width: auto; }
-  body.staff-page .s-apps .s-c-status { grid-area: 2 / 3 / 3 / 5; width: auto; }
+  body.staff-page .s-apps .s-c-status { grid-area: 2 / 3 / 3 / 5; width: auto; margin-right: 6px; }
   body.staff-page .s-apps .s-c-follow { grid-area: 3 / 2 / 4 / 5; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; width: auto; font-size: 13px; color: var(--muted); }
   body.staff-page .s-apps .s-c-note { grid-area: 4 / 2 / 5 / 5; width: auto; }
   body.staff-page .s-apps td[colspan] { grid-column: 1 / -1; padding: 6px 0 0 8px; }
