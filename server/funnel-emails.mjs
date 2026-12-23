@@ -95,7 +95,8 @@ const drafts = [
   { id: 'fit-result', sequence: 'fit-check', kind: 'service', trigger: FIT, delayHours: 0,
     subject: 'Your GradHarbour fit check, {{firstName}}', preheader: 'Your timeline as you told it to us, and a suggested next step.',
     blocks: ['Hi {{firstName}},', 'Thanks for taking the GradHarbour fit check. Here is what you told us and what we suggest.',
-      { list: ['Looking for work in: {{country}}', 'Permission, as you told us: {{visaType}}', 'Your timeline: {{timelineText}}', 'Target role: {{targetRole}}'] },
+      // country is funnelCountryName(lead.country, lead.visa_type) (funnel.mjs): the column alone says Ireland for a person who lives elsewhere.
+      { list: ['Where you live: {{country}}', 'Permission, as you told us: {{visaType}}', 'Your timeline: {{timelineText}}', 'Target role: {{targetRole}}'] },
       'Based on your answers, the service that fits best is {{serviceName}}. You can read what it includes on our [services page]({{servicesUrl}}).',
       OFFICIAL, 'The next step is a free 30-minute intro call. We go through your goals, your CV and the roles you want to target.', BOOK,
       'If you have a question first, reply to this email.', SIGN_OFF] },

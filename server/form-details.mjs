@@ -76,15 +76,15 @@ function enquiryDetails(row) {
       ['Note', bookingNote(row.message)],
     ]) };
   }
+  // No country for a CV check: that form does not ask for one (QA 23 Dec 2026, I10).
   if (lead?.source === 'cv-check') {
     return { type: 'cv-check', title: 'CV check', list: cvFixes(row.message), fields: formPairs([
-      ['CV score', lead.cvScore + ' of 100'], ...contact, ['Country', FUNNEL_COUNTRIES.get(lead.country) || lead.country],
-      ['Marketing emails', lead.marketingOptIn ? 'Yes' : 'No'],
+      ['CV score', lead.cvScore + ' of 100'], ...contact, ['Marketing emails', lead.marketingOptIn ? 'Yes' : 'No'],
     ]) };
   }
   if (lead) {
     return { type: 'fit-check', title: 'Fit check', fields: formPairs([
-      ['Score', lead.score + ' of 100'], ...contact, ['Phone', lead.phone], ['Country', FUNNEL_COUNTRIES.get(lead.country) || lead.country],
+      ['Score', lead.score + ' of 100'], ...contact, ['Phone', lead.phone], ['Country', funnelCountryName(lead.country, lead.visaType)],
       ['Permission (self-declared)', lead.visaType], ['Permission ends', formDate(lead.permissionEnd) || 'Not given'],
       ['Graduation', formDate(lead.graduationDate) || 'Not given'], ['Target role', lead.targetRole],
       ['Biggest blocker', FUNNEL_BLOCKERS.get(lead.blocker) || lead.blocker], ['Suggested service', FUNNEL_SERVICES.get(lead.service) || lead.service],

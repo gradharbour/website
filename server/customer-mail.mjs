@@ -36,6 +36,10 @@ const MAIL_DRAFT_LABELS = { 'application-sent': 'Application sent', 'employer-up
 const MAIL_FUNNEL_FIT = ['fit-nurture-2-week', 'fit-nurture-3-timeline', 'fit-nurture-4-last'];
 const MAIL_FUNNEL_CALL = ['post-call-1-recap', 'post-call-2-questions', 'post-call-3-close'];
 const MAIL_OFFICIAL_INFO = 'https://www.irishimmigration.ie/';
+const mailFirstTip = (blocker) => 'fit-nurture-1-' + blocker.replace(/_/g, '-');
+// An email that names Ireland or an Irish office is not for a person who answered "I live outside Ireland" (FUNNEL_OUTSIDE, funnel.mjs).
+// Read from the template's own words, so an email that is reworded later follows the rule too (QA 23 Dec 2026, I10).
+const mailNamesIreland = (template) => /\b(Ireland|Irish)\b/.test(FUNNEL_EMAILS.find((item) => item.id === template).bodyText);
 
 // Contacts marks the person of an address Do not contact, on the record itself or on the one it was merged into.
 const mailNoContact = (email) => `EXISTS (SELECT 1 FROM crm_people q LEFT JOIN crm_people k ON k.id = q.merged_into
@@ -183,15 +187,18 @@ async function mailFunnelDrafts(env, at, limit) {
   const fitWindow = (hours) => [mailHoursAgo(at, hours + MAIL_DRAFT_DAYS * 24), mailHoursAgo(at, hours)];
   for (const template of ['fit-nurture-1', ...MAIL_FUNNEL_FIT]) {
     const hours = template === 'fit-nurture-1' ? 24 : FUNNEL_EMAILS.find((item) => item.id === template).delayHours;
+    // The blockers for which this tip names Ireland: not for people who live outside it.
+    const irish = [...FUNNEL_BLOCKERS.keys()].filter((blocker) => mailNamesIreland(template === 'fit-nurture-1' ? mailFirstTip(blocker) : template));
     for (const row of await all(stmt(db, `SELECT l.id AS lead_id, l.name, l.email, l.blocker FROM funnel_leads l
       WHERE l.source = 'fit-check' AND l.marketing_opt_in = 1 AND l.status IN ('new', 'contacted') AND l.country = 'IE'
         AND l.created_at >= ? AND l.created_at <= ? AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || l.id)
+        AND (l.visa_type <> ? OR l.blocker NOT IN (SELECT value FROM json_each(?)))
         AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam') AND NOT ${mailNoContact('l.email')}
         AND NOT EXISTS (SELECT 1 FROM funnel_leads o WHERE lower(o.email) = lower(l.email) AND o.id <> l.id AND o.source = 'fit-check'
           AND o.marketing_opt_in = 1 AND o.status IN ('new', 'contacted') AND (o.created_at < l.created_at OR (o.created_at = l.created_at AND o.id < l.id)))
       ORDER BY l.created_at LIMIT ?`,
-    ...fitWindow(hours), template + ':', limit))) {
-      await add(template === 'fit-nurture-1' ? 'fit-nurture-1-' + row.blocker.replace(/_/g, '-') : template, template + ':' + row.lead_id, row);
+    ...fitWindow(hours), template + ':', FUNNEL_OUTSIDE, JSON.stringify(irish), limit))) {
+      await add(template === 'fit-nurture-1' ? mailFirstTip(row.blocker) : template, template + ':' + row.lead_id, row);
     }
   }
   // After an intro call that took place, while the person is not yet a customer.
@@ -200,8 +207,8 @@ async function mailFunnelDrafts(env, at, limit) {
     for (const row of await all(stmt(db, `SELECT c.id, c.lead_id, c.name, c.email, l.recommended_service FROM intro_calls c JOIN funnel_leads l ON l.id = c.lead_id
       WHERE c.status = 'done' AND c.kind = 'intro' AND l.marketing_opt_in = 1 AND l.status <> 'converted' AND l.country = 'IE'
         AND c.starts_at >= ? AND c.starts_at <= ? AND NOT EXISTS (SELECT 1 FROM candidates x WHERE lower(x.email) = lower(c.email)) AND NOT ${mailNoContact('c.email')}
-        AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || c.id) ORDER BY c.starts_at LIMIT ?`,
-    ...fitWindow(hours), template + ':', limit))) {
+        AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = ? || c.id) AND (l.visa_type <> ? OR ? = 0) ORDER BY c.starts_at LIMIT ?`,
+    ...fitWindow(hours), template + ':', FUNNEL_OUTSIDE, Number(mailNamesIreland(template)), limit))) {
       await add(template, template + ':' + row.id, row, { serviceName: FUNNEL_SERVICES.get(row.recommended_service) || 'Application Support' });
     }
   }
