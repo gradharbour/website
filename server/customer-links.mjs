@@ -58,16 +58,24 @@ function linkedinForCustomer(link) {
 async function saveLinkedin(db, actor, candidateId, value, by) {
   const url = linkedinProfileUrl(value);
   const at = now();
-  await batch(db, [
-    stmt(db, `INSERT INTO candidate_links (candidate_id, linkedin_url, updated_at, updated_by) VALUES (?, ?, ?, ?)
+  await batch(db, linkedinWrites(db, actor, candidateId, url, by, at));
+  return { url, updatedAt: at, by };
+}
+
+// form: the table that saves a form at this moment (at) in the same batch (customer-setup.mjs). When that form is refused, because it
+// changed in another tab, the link stays as it is too.
+function linkedinWrites(db, actor, candidateId, url, by, at, form = '') {
+  return [
+    stmt(db, `INSERT INTO candidate_links (candidate_id, linkedin_url, updated_at, updated_by) SELECT ?1, ?2, ?3, ?4
+      WHERE ${form ? `EXISTS (SELECT 1 FROM ${form} WHERE candidate_id = ?1 AND updated_at = ?3)` : '1'}
       ON CONFLICT(candidate_id) DO UPDATE SET linkedin_url = excluded.linkedin_url, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
     candidateId, url, at, by),
     trackActivity(db, actor.isAgent ? 'agent' : by === 'customer' ? 'customer' : 'staff', actor, url ? 'LinkedIn link saved' : 'LinkedIn link removed',
-      candidateId, at, { candidateId }),
-    ...['application_permissions', 'onboarding_drafts'].map((table) => stmt(db, `UPDATE ${table} SET profile_json = json_set(profile_json, '$.linkedin', ?)
-      WHERE candidate_id = ? AND json_valid(profile_json)`, url || '', candidateId)),
-  ]);
-  return { url, updatedAt: at, by };
+      candidateId, at, { candidateId, afterWrite: true }),
+    ...['application_permissions', 'onboarding_drafts'].map((table) => stmt(db, `UPDATE ${table} SET profile_json = json_set(profile_json, '$.linkedin', ?1)
+      WHERE candidate_id = ?2 AND json_valid(profile_json) AND EXISTS (SELECT 1 FROM candidate_links WHERE candidate_id = ?2 AND updated_at = ?3)`,
+    url || '', candidateId, at)),
+  ];
 }
 
 // ---------- Employer updates ----------

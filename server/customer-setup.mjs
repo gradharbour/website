@@ -92,11 +92,11 @@ async function setupView(env, id) {
   });
 }
 
-// The customer's LinkedIn link before a save of the form: the newest form row's or, when the form has none, the link saved on
-// its own (customer-links.mjs). stored: the form's rows before the save.
-async function linkedinBefore(db, id, ...stored) {
-  const row = stored.filter(Boolean).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))[0];
-  return jsonOr(row?.profile_json, {})?.linkedin || (await linkedinFor(db, id)).url || '';
+// The customer's LinkedIn link before a save of the form: the one the form shows. That is the saved progress when there is any, else the
+// confirmed form (both pages fill the form that way), and when it has none, the link saved on its own (customer-links.mjs). The date of the
+// rows says nothing: a pause also gives the confirmed form a new one (QA 23 Dec 2026).
+async function linkedinBefore(db, id, draft, permission) {
+  return jsonOr((draft || permission)?.profile_json, {})?.linkedin || (await linkedinFor(db, id)).url || '';
 }
 
 // The link of a form that is about to be saved, by the team here or by the customer (application-service.mjs). linkedinWas: the
@@ -104,18 +104,19 @@ async function linkedinBefore(db, id, ...stored) {
 // may have saved a newer one while the form was open, and that does not change the form's date. A page from before linkedinWas
 // does not say what it showed, so an empty box there is no wish to remove the link. Returns the link before the save, for
 // linkedinFromForm.
-async function linkedinInForm(db, id, data, ...stored) {
-  const before = await linkedinBefore(db, id, ...stored);
+async function linkedinInForm(db, id, data, draft, permission) {
+  const before = await linkedinBefore(db, id, draft, permission);
   if (data.linkedin === data.linkedinWas || (!data.linkedin && data.linkedinWas === undefined)) data.linkedin = before;
   return before;
 }
 
 // The LinkedIn link typed into the form is the customer's link as well (customer-links.mjs), the last change wins (QA 23 Dec
-// 2026, B13). Only when it differs from the link before the save (linkedinBefore): a form saved again is not a change.
-// by: who saved it, as saveLinkedin keeps it (a staff email, or 'customer').
-async function linkedinFromForm(db, user, id, by, profile, before) {
-  if (profile.linkedin === before) return;
-  if (!profile.linkedin || linkedinOrNull(profile.linkedin)) await saveLinkedin(db, user, id, profile.linkedin, by);
+// 2026, B13). Only when it differs from the link before the save (linkedinBefore): a form saved again is not a change. Returns the
+// writes for the batch that saves the form in this table at this moment: a link that failed on its own was lost, because the form had it
+// already. by: who saved it, as saveLinkedin keeps it (a staff email, or 'customer').
+function linkedinFromForm(db, user, id, by, profile, before, form, at) {
+  if (profile.linkedin === before || (profile.linkedin && !linkedinOrNull(profile.linkedin))) return [];
+  return linkedinWrites(db, user, id, linkedinOrNull(profile.linkedin), by, at, form);
 }
 
 async function setupSave(request, env, user, id) {
@@ -143,9 +144,9 @@ async function setupSave(request, env, user, id) {
         WHERE onboarding_drafts.updated_at = ? RETURNING updated_at`, id, cv?.id || '', JSON.stringify(profile), at, typeof data.previous === 'string' ? data.previous : ''),
       setup('profile'),
       setupActivity(db, user, 'form saved', id, at),
+      ...linkedinFromForm(db, user, id, user.email, profile, savedLinkedin, 'onboarding_drafts', at),
     ]);
     if (!saved.results.length) fail(409, 'The customer or a teammate changed this form. Reload it and try again.');
-    await linkedinFromForm(db, user, id, user.email, profile, savedLinkedin);
     return json({ updatedAt: at });
   }
 
@@ -176,13 +177,13 @@ async function setupSave(request, env, user, id) {
       stmt(db, `DELETE FROM service_mail WHERE candidate_id = ? AND kind = 'service-mode' AND sent_at IS NULL AND id <> ?
         AND json_extract(payload_json, '$.by') IS NULL AND json_extract(payload_json, '$.mode') IN ('paused', 'withdrawn')
         AND EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id = ? AND updated_at = ? AND mode = ?)`, id, notice, id, at, data.mode)] : []),
+    ...(data.mode === 'active' ? linkedinFromForm(db, user, id, user.email, profile, savedLinkedin, 'application_permissions', at) : []),
   ]);
   if (!updated.results?.length) fail(409, 'The customer or a teammate changed this setting. Reload it and try again.');
   if (data.mode === 'active') {
     // The permission answer given here shows in My services and on the customer's card too, as when the customer confirms
     // the form (application-service.mjs; QA 23 Dec 2026, B9).
     await batch(db, [stmt(db, 'DELETE FROM onboarding_drafts WHERE candidate_id = ? AND updated_at <= ?', id, at), profileToPermissionWrite(db, id, profile)].filter(Boolean));
-    await linkedinFromForm(db, user, id, user.email, profile, savedLinkedin);
   }
   await accessSendNow(env, new URL(request.url).origin, notice);
   return json({ mode: data.mode, revision: updated.results[0].revision });

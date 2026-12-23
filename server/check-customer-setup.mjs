@@ -350,6 +350,37 @@ assert.equal(take().length, 0);
   assert.equal((await link()).url, five);
   await confirm({ linkedin: '', linkedinWas: five });
   assert.deepEqual([(await link()).url, (await mine()).profile.linkedin], [null, ''], 'a link removed in the form is removed');
+  // A pause makes the confirmed form newer than the saved progress, but the page still shows the saved progress. A save without a change
+  // put the older link of the confirmed form in it (QA 23 Dec 2026). An old /pub/ address is not a link we know, so only that form has it.
+  const pub = 'https://www.linkedin.com/pub/lena-test/1/2/3';
+  await confirm({ linkedin: five, linkedinWas: '' });
+  await save({ linkedin: pub, linkedinWas: five });
+  await call('/api/application-service', { method: 'PUT', headers: lena, data: { mode: 'paused', revision: (await mine()).revision } });
+  await save({ linkedin: pub, linkedinWas: pub, skills: 'SQL, R' });
+  assert.deepEqual([(await draftNow()).profile.linkedin, (await draftNow()).profile.skills, (await link()).url], [pub, 'SQL, R', five]);
+  await confirm({ linkedin: pub, linkedinWas: pub });
+  assert.deepEqual([(await mine()).profile.linkedin, (await link()).url], [pub, five]);
+  // The form and the link are saved together or not at all (QA 23 Dec 2026). When only the link failed, the form had it already, so no later
+  // save wrote it. A form that is refused, because it changed in another tab, leaves the link alone.
+  await save({ linkedin: five, linkedinWas: pub });
+  const held = await draftNow();
+  const { batch } = DB;
+  DB.batch = (queries) => { if (queries.some(({ query }) => query.includes('candidate_links'))) throw new Error('Database is not available.'); return batch(queries); };
+  const failed = { ...form, name: 'Lena Test', linkedin: one, linkedinWas: five };
+  await call('/api/application-service/draft', { method: 'PUT', headers: lena, data: { ...failed, previous: held.updatedAt } }, 503);
+  DB.batch = batch;
+  assert.deepEqual([await draftNow(), (await link()).url], [held, five], 'a save that failed changed nothing');
+  await call('/api/application-service/draft', { method: 'PUT', headers: lena, data: { ...failed, previous: 'an older save' } }, 409);
+  assert.deepEqual([await draftNow(), (await link()).url], [held, five], 'a save that was refused changed nothing');
+  await call('/api/application-service/draft', { method: 'PUT', headers: lena, data: { ...failed, previous: held.updatedAt } });
+  assert.deepEqual([(await draftNow()).profile.linkedin, (await link()).url], [one, one], 'the same save again works');
+  // Two tabs confirm at the same moment: one is refused, and the link is the one of the form that was saved.
+  const revision = (await mine()).revision;
+  const both = await Promise.all([two, three].map((linkedin) => worker.fetch(new Request(origin + '/api/application-service', { method: 'PUT',
+    headers: { origin, ...lena, 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'active', revision, cvId: lenaCv.id, ...agreed, ...form, name: 'Lena Test', linkedin, linkedinWas: one }) }), env)));
+  assert.deepEqual(both.map(({ status }) => status).sort(), [200, 409]);
+  const kept = both[0].status === 200 ? two : three;
+  assert.deepEqual([(await mine()).profile.linkedin, (await link()).url], [kept, kept]);
   take();
 
   // The page says which link its form showed, and an untouched box follows a link saved elsewhere.
