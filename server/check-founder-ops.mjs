@@ -196,6 +196,8 @@ assert.deepEqual(settings.spendToday.whatsappAi, { used: 2, refused: 2, tokens: 
 console.log('PASS 90: cloud runs stop at the owner\'s daily cap with the reason; renewals are free; run cost is recorded');
 
 // ---------- Item 94 data: Application Support periods around Monday 4 January 2027 ----------
+// What was counted above under the real day goes to an earlier one: from 28 December 2026 to 4 January 2027 it would be in the week and the days below.
+sql.prepare("UPDATE ops_usage SET day = '2026-12-01' WHERE day = ?").run(irishToday);
 const MONDAY = Date.parse('2027-01-04T07:15:00Z');
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
