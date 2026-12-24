@@ -412,6 +412,7 @@
   <form class="portal-form s-agent-form" id="agent-form">
     <label>Agent name<input name="name" autocomplete="off" maxlength="40" pattern="[a-z][a-z0-9\-]{1,39}" required></label>
     <label>What it opens<select name="scope"><option value="all" selected>Customers’ job work</option><option value="scraper">Scrape Studio only: jobs and HR emails, no customers</option></select></label>
+    <label id="agent-code" hidden>Code of its own key, when Scrape Studio shows one<input name="code" autocomplete="off" maxlength="64" pattern="[0-9A-Fa-f]{64}"></label>
     <button class="button primary" type="submit">Create key</button>
   </form>
   </details>

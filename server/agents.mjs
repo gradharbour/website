@@ -1042,17 +1042,22 @@ async function staffAgentsRoute(request, env, url, user) {
     if (!AGENT_NAME.test(name)) fail(422, 'Name the agent with 2 to 40 lowercase letters, digits or dashes, starting with a letter.');
     const scope = data.scope ?? 'all';
     if (!AGENT_SCOPES.includes(scope)) fail(422, 'Choose what this key opens.');
-    const key = agentNewKey();
+    // Scrape Studio can make its key itself and show only the code of it, the SHA-256 that is kept here anyway. Then no key is handed over.
+    // A code counts once: a key that was revoked does not come back with it, and a key that has ended does not start again.
+    const code = data.code === undefined ? '' : String(data.code).trim().toLowerCase();
+    if (code && (scope !== 'scraper' || !AGENT_SHA256.test(code))) fail(422, 'That is not the code of a Scrape Studio key: 64 letters and digits.');
+    if (code && await stmt(db, 'SELECT 1 AS yes FROM agent_keys WHERE key_hash = ?', code).first()) fail(409, 'This code was used before. Let Scrape Studio make a new key and take the code of that one.');
+    const key = code ? null : agentNewKey();
     const at = now();
     const [saved] = await batch(db, [
       stmt(db, `INSERT INTO agent_keys (name, key_hash, scope, created_by, created_at) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(name) DO UPDATE SET key_hash = excluded.key_hash, scope = excluded.scope, created_by = excluded.created_by, created_at = excluded.created_at,
           revoked_at = NULL, last_seen_at = NULL
-        WHERE agent_keys.revoked_at IS NOT NULL RETURNING name`, name, await serviceHex(jobEncoder.encode(key)), scope, user.email, at),
+        WHERE agent_keys.revoked_at IS NOT NULL RETURNING name`, name, code || await serviceHex(jobEncoder.encode(key)), scope, user.email, at),
       auditStaff(db, user, 'Agent key created', name, at, true),
     ]);
     if (!saved.results?.length) fail(409, 'This agent already has an active key. Revoke it first.');
-    return json({ agent: { name, scope, createdAt: at, expiresAt: agentKeyEnds(at) }, key }, 201);
+    return json({ agent: { name, scope, createdAt: at, expiresAt: agentKeyEnds(at) }, ...(key ? { key } : {}) }, 201);
   }
   const one = url.pathname.match(/^\/api\/staff\/agents\/([^/]+)$/);
   if (one && method === 'DELETE') {
