@@ -8,7 +8,7 @@ import { api, byId, dateLabel, plainText as plain } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
 import { customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
 import { showViewFor } from '/staff-views.js';
-import { SCORERS, scoreText, scoreTip, scoreTone } from '/staff-scores.js';
+import { SCORERS, points, scorer, scoreText, scoreTip, scoreTone } from '/staff-scores.js';
 
 const root = byId('command-centre');
 const pipelineRoot = byId('pipeline-root');
@@ -891,14 +891,15 @@ function pipelineCard() {
   const moreButton = (row) => el('button', { class: 's-dots', type: 'button', 'data-part': 'more', 'aria-expanded': 'false', 'aria-label': 'More for ' + row.role + ' at ' + row.company, onclick: (event) => openRowMenu(event.currentTarget, row) },
     el('span', { 'aria-hidden': 'true', text: '•••' }));
 
-  // The CV sent with the application: its score opens the file. The tip has the file's name, what the score means, the
+  // The CV sent with the application: its score opens the file, with the scorer under it, so the column stays narrow. The tip has the file's name, what the score means, the
   // keywords it misses and whether a cover letter went with it; it also shows on keyboard focus.
   function cvLink(row) {
     if (!row.cvVersionId) return el('span', { class: 'd-sub', tabindex: '0', 'data-tip': 'No tailored CV is recorded for this application', text: 'No CV' });
     const scored = Number.isFinite(row.atsScore);
     const text = scored ? scoreText(row.atsScore, row.atsKind) : 'CV';
     const tip = [row.cvFilename, scored ? scoreTip(row.atsScore, row.atsKind) : '', row.atsMissing?.length ? 'Missing: ' + row.atsMissing.join(', ') : '', 'Cover letter: ' + coverText(row.coverLetter).toLowerCase(), 'Opening it is logged'];
-    return el('a', { class: 'd-chip', 'data-tone': scored ? scoreTone(row.atsScore, row.atsKind) : 'muted', 'data-part': 'cv', href: cvPath(row), ...inNewTab, 'aria-label': text + ': open the CV', 'data-tip': tip.filter(Boolean).join(' · '), text });
+    const open = el('a', { class: 'd-chip', 'data-tone': scored ? scoreTone(row.atsScore, row.atsKind) : 'muted', 'data-part': 'cv', href: cvPath(row), ...inNewTab, 'aria-label': text + ': open the CV', 'data-tip': tip.filter(Boolean).join(' · '), text: scored ? points(row.atsScore, row.atsKind) : 'CV' });
+    return scored ? [open, el('span', { class: 'd-sub', text: scorer(row.atsKind) })] : open;
   }
 
   function rowOf(row) {
@@ -930,7 +931,7 @@ function pipelineCard() {
         el('button', { class: 'd-linkish', type: 'button', 'data-part': 'snooze', text: 'Snooze', 'data-tip': withKey('Ask again tomorrow', 'z'), onclick: once(() => snooze([row])) })));
       noteCell.classList.toggle('is-empty', !row.notes && note?.id !== row.id);
       if (note?.id === row.id) {
-        if (!noteCell.contains(note.input)) noteCell.replaceChildren(note.input, el('span', { class: 'd-sub', id: 'cc-note-hint', text: (note.unsaved ? 'Not saved yet. Enter saves it' : 'Only the team sees this here. The copy of their records that a customer can download holds it too. Enter saves') + (onTouch() ? '.' : ', Esc cancels.') }));
+        if (!noteCell.contains(note.input)) noteCell.replaceChildren(note.input, el('span', { class: 'd-sub', id: 'cc-note-hint', text: (note.unsaved ? 'Not saved yet. Enter saves it' : 'The team reads this. The customer’s data download has it too. Enter saves') + (onTouch() ? '.' : ', Esc cancels.') }));
       } else noteCell.replaceChildren(el('button', { class: 'd-inline' + (row.notes ? '' : ' is-empty'), type: 'button', 'data-notes': row.id, 'data-part': 'note', 'data-tip': withKey('Team note: the customer’s dashboard never shows it', 'n'), text: row.notes || 'Add note', onclick: () => editNote(row) }));
     });
     refreshers.get(row.id)();

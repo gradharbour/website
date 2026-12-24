@@ -484,7 +484,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   assert.ok(pipeline.all('#cc-pipeline thead th').some((cell) => cell.textContent === 'Team note'));
   pipeline.document.querySelector('[data-notes="cian-due"]').click();
   assert.match(pipeline.document.activeElement.getAttribute('aria-label'), /^Team note for /);
-  assert.match(pipeline.document.getElementById('cc-note-hint').textContent, /^Only the team sees this here\. The copy of their records that a customer can download holds it too\. Enter saves/);
+  assert.match(pipeline.document.getElementById('cc-note-hint').textContent, /^The team reads this\. The customer’s data download has it too\. Enter saves/);
 
   // The email that is ready to send greets a customer by first name. Somebody saved under their address has no name to greet (B12).
   const greeting = (id) => {

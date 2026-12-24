@@ -7,7 +7,9 @@ export const SCORERS = {
   'ats-hound': { name: 'ATS Hound', unit: '', goal: 85, lowest: 60, low: 'Not accepted', about: 'ATS Hound score out of 100', column: 'ATS Hound (out of 100)' },
   requirements: { name: 'Requirements', unit: '%', goal: 80, lowest: 65, low: 'Low', about: 'share of the advert’s listed requirements found in the CV', column: 'Requirements found (%)' },
 };
-export const scoreText = (score, kind) => (SCORERS[kind]?.name || 'Unknown scorer') + ' ' + score + (SCORERS[kind]?.unit || '');
+export const scorer = (kind) => SCORERS[kind]?.name || 'Unknown scorer';
+export const points = (score, kind) => score + (SCORERS[kind]?.unit || '');
+export const scoreText = (score, kind) => scorer(kind) + ' ' + points(score, kind);
 export const scoreTone = (score, kind) => { const own = SCORERS[kind]; return !own ? 'muted' : score >= own.goal ? 'good' : score >= own.lowest ? 'warn' : 'bad'; };
 export const scoreWord = (score, kind) => ({ good: 'Good', warn: 'Below the goal', bad: SCORERS[kind]?.low, muted: '' })[scoreTone(score, kind)];
 export function scoreTip(score, kind) {
