@@ -218,8 +218,7 @@ body.staff-page .s-notice { margin-bottom: 10px; }
 body.staff-page .s-notice .d-error > span { margin-right: auto; }
 /* The selected applications: a bar that floats at the foot of the window until the end of the list, with its messages over it. */
 body.staff-page .s-pipeline .d-bulk {
-  position: sticky; z-index: 2; bottom: 12px; order: 1; align-self: center; justify-content: center; gap: 6px 14px; max-width: 100%; margin-top: 10px; padding: 8px 16px 8px 18px;
-  border: 1px solid var(--g-edge); border-radius: 999px; background: var(--g-solid); box-shadow: 0 2px 6px rgb(0 0 0 / .08), 0 14px 34px -10px rgb(0 0 0 / .35);
+  position: sticky; z-index: 2; bottom: 12px; order: 1; align-self: center; justify-content: center; gap: 6px 14px; max-width: 100%; margin-top: 10px; padding: 8px 16px 8px 18px; border-radius: 999px;
 }
 body.staff-page .s-pipeline .d-bulk :is(.button, .d-linkish) { min-height: 36px; }
 /* Messages: on a phone at the foot of the screen, because this page has no bar there. One about a failed save is also seen
@@ -229,8 +228,7 @@ body.staff-page .d-toasts:has(.is-error) { z-index: 72; }
 body.staff-page .d-toast > span { min-width: 0; overflow-wrap: anywhere; } /* a long address wraps: it pushed Undo off a phone */
 body.staff-page .d-toast-undo { margin-left: auto; }
 body.staff-page:has(.d-bulk:not([hidden])) .d-toasts { bottom: 84px; }
-/* A change that was not saved has a red edge, in dark too. The line under a message is the one blue and runs as long as Undo works. */
-html body.customer-page.staff-page .d-toast.is-error { box-shadow: inset 4px 0 0 var(--d-bad), 0 18px 40px -16px rgb(0 0 0 / .4); }
+/* The line under a message is the one blue and runs as long as Undo works. */
 body.staff-page .d-toast:has(.d-toast-undo)::after { background: var(--action); animation-duration: 6s; }
 
 /* Applications: seven columns that always fit. Where the list is narrow (phones, tablets, a small window beside the open
@@ -342,12 +340,11 @@ body.staff-page .s-pipeline .s-job .d-chip { font-size: 12px; }
 /* Small menus (openMenu in staff-command.js) */
 body.staff-page .s-menu {
   position: fixed; z-index: 75; display: grid; gap: 1px; width: max-content; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain;
-  border: 1px solid var(--g-edge); border-radius: 14px; background: var(--g-solid); color: var(--ink); box-shadow: 0 2px 6px rgb(0 0 0 / .08), 0 18px 40px -12px rgb(0 0 0 / .3);
   overflow-wrap: anywhere; /* a long email address or company name goes on, it is not cut */
 }
 body.staff-page .s-menu:focus { outline: none; }
 body.staff-page .s-menu-item {
-  display: flex; align-items: center; width: 100%; min-height: 38px; padding: 6px 10px; border: 0; border-radius: 9px; background: none; color: var(--ink);
+  display: flex; align-items: center; width: 100%; min-height: 38px; padding: 6px 10px; border: 0; border-radius: 12px; background: none; color: var(--ink);
   font: 500 14px/1.3 var(--font); text-align: left; text-decoration: none; cursor: pointer;
 }
 @media (hover: hover) and (pointer: fine) { body.staff-page .s-menu-item:hover { background: var(--hover-surface); } }
@@ -521,7 +518,6 @@ body.staff-page .cv-view-pages { display: grid; gap: 10px; max-height: 70vh; ove
 body.staff-page .cv-view-pages[hidden] { display: none; }
 body.staff-page .cv-view-page { display: block; width: 100%; height: auto; border-radius: 4px; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 18%); }
 body.staff-page .cv-view-dialog { width: min(960px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; border: 1px solid var(--d-line); border-radius: 16px; background: var(--surface); color: var(--ink); }
-body.staff-page .cv-view-dialog::backdrop { background: rgb(0 0 0 / 55%); }
 body.staff-page .cv-view-bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--d-line); background: var(--surface); }
 body.staff-page .cv-view-bar .cv-view-name { flex: 1 1 200px; }
 body.staff-page .cv-view-pages.is-large { max-height: none; margin: 14px; border: 0; }
@@ -546,3 +542,66 @@ body.staff-page .aq-results-scroll { overflow-x: auto; margin: 8px 0; }
 body.staff-page .aq-results-table caption { text-align: left; font-weight: 600; padding: 4px 0; }
 body.staff-page .aq-results-table td { text-align: right; font-variant-numeric: tabular-nums; }
 body.staff-page .aq-results-table thead th:not(:first-child) { text-align: right; }
+
+/* ---------- Drop-down with a search, or with several choices (staff-pick.js) ---------- */
+/* Closed it is a box like every other one, with the same line, corner and height. */
+body.staff-page .pick { display: grid; align-content: start; gap: 4px; min-width: 0; }
+body.staff-page .pick-box { position: relative; display: flex; align-items: center; min-width: 0; min-height: 44px; padding: 5px 34px 5px 6px; border: 1px solid var(--control-line); border-radius: 10px; background: var(--g-solid); }
+body.staff-page .pick-box::after { content: ''; position: absolute; top: 50%; right: 15px; width: 7px; height: 7px; margin-top: -6px; border: solid var(--ink); border-width: 0 1.7px 1.7px 0; transform: rotate(45deg); pointer-events: none; }
+html body.customer-page.dash.staff-page .pick-box > .pick-open { position: absolute; inset: 0; width: 100%; padding: 0 34px 0 12px; border: 0; border-radius: 9px; background: none; color: var(--ink); font: 500 15px/1.4 var(--font); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transform: none; }
+html body.customer-page.dash.staff-page .pick-open:is(:focus-visible, [aria-expanded="true"]) { outline: 3px solid color-mix(in srgb, var(--focus) 35%, transparent); outline-offset: 1px; box-shadow: 0 0 0 1px var(--focus); }
+html body.customer-page.dash.staff-page .pick-open:disabled { opacity: .55; cursor: default; }
+html body.customer-page.dash.staff-page .pick-box > .pick-value { position: absolute; inset: auto auto 0 12px; width: 1px; min-width: 0; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+body.staff-page .pick-box.is-missing { border-color: var(--d-bad); }
+body.staff-page .pick-chips { position: relative; display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; pointer-events: none; }
+body.staff-page .pick-chips:empty { display: none; }
+body.staff-page .pick-chip { display: inline-flex; align-items: center; min-width: 0; min-height: 32px; padding: 0 0 0 11px; border-radius: 8px; background: var(--g-fill); color: var(--ink); font: 500 14px/1.25 var(--font); overflow-wrap: anywhere; }
+html body.customer-page.dash.staff-page .pick-chip button { position: relative; flex: none; width: 28px; min-width: 0; height: 32px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--d-ink-2); font: 500 17px/1 var(--font); cursor: pointer; pointer-events: auto; }
+body.staff-page .pick-chip:not(:has(button)) { padding-right: 11px; }
+@media (hover: hover) { html body.customer-page.dash.staff-page .pick-chip button:hover { color: var(--ink); } }
+/* Open it floats: beside its box (--x, --y, --w and --h from staff-pick.js). */
+body.staff-page .pick-pop { position: fixed; inset: var(--y, 0) auto auto var(--x, 0); width: var(--w, 280px); max-height: var(--h, 380px); margin: 0; padding: 6px; overflow: hidden; }
+body.staff-page .pick-pop[data-above] { inset: auto auto var(--y, 0) var(--x, 0); }
+body.staff-page .pick-pop:popover-open { display: flex; flex-direction: column; }
+body.staff-page .pick-head { display: none; }
+html body.customer-page.dash.staff-page .pick-find { flex: none; width: 100%; min-width: 0; min-height: 40px; margin: 0 0 6px; padding: 8px 12px; border-radius: 12px; font: 500 15px/1.4 var(--font); }
+html body.customer-page.dash.staff-page .pick-find[hidden] { display: none; }
+body.staff-page .pick-lines { position: relative; flex: 1 1 auto; min-height: 0; margin: 0; padding: 0; overflow: auto; overscroll-behavior: contain; list-style: none; }
+body.staff-page .pick-lines:focus { outline: none; }
+body.staff-page .pick-line { position: relative; display: grid; align-content: center; gap: 1px; min-height: 38px; padding: 6px 12px 6px 34px; border-radius: 12px; color: var(--ink); font: 500 15px/1.3 var(--font); overflow-wrap: anywhere; cursor: pointer; }
+body.staff-page .pick-line small { color: var(--d-ink-2); font-size: 13px; }
+body.staff-page .pick-line.is-at { background: var(--hover-surface); }
+@media (hover: hover) { body.staff-page .pick-line:hover { background: var(--hover-surface); } }
+/* The chosen line: dark words and a blue mark. */
+body.staff-page .pick-line[aria-selected="true"]::before { content: ''; position: absolute; top: 50%; left: 14px; width: 5px; height: 10px; margin-top: -8px; border: solid var(--d-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+body.staff-page .pick-line.is-own:not(:first-child) { margin-top: 5px; }
+body.staff-page .pick-note { margin: 0; padding: 8px 12px 6px; color: var(--d-ink-2); font-size: 13px; }
+body.staff-page .pick-note:empty { display: none; }
+/* Up to four short choices side by side, like the switches over a list. */
+body.staff-page .pick-row { min-width: 0; margin: 0; padding: 0; border: 0; }
+body.staff-page .pick-row > legend { margin: 0 0 4px; padding: 0; font: inherit; font-size: 13.5px; font-weight: 600; }
+body.staff-page .pick-row > div { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--g-fill); }
+html body.customer-page.dash.staff-page .pick-row label { position: relative; display: grid; flex: 1 1 auto; place-items: center; min-height: 38px; margin: 0; padding: 0 8px; border-radius: 9px; color: var(--d-ink-2); font: 600 14px/1.1 var(--font); text-align: center; cursor: pointer; }
+html body.customer-page.dash.staff-page .pick-row label > input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+html body.customer-page.dash.staff-page .pick-row label:has(:checked) { background: var(--g-selected); color: var(--g-selected-ink); box-shadow: 0 1px 4px rgb(0 0 0 / .14); }
+html body.customer-page.dash.staff-page .pick-row label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+@media (pointer: coarse), (max-width: 600px) {
+  body.staff-page .pick-line { min-height: 44px; }
+  html body.customer-page.dash.staff-page .pick-chip button { width: 36px; height: 36px; }
+  html body.customer-page.dash.staff-page .pick-chip button::after { content: ''; position: absolute; inset: -4px; }
+  body.staff-page .pick-chip { min-height: 36px; }
+  html body.customer-page.dash.staff-page .pick-row label { min-height: 44px; }
+  html body.customer-page.dash.staff-page :is(.pick-find, .pick-box > .pick-open) { min-height: 44px; font-size: 16px; }
+}
+/* On a phone it is a sheet from the bottom, over the keyboard when that is there (--keys). */
+@media (max-width: 600px) {
+  body.staff-page .pick-pop, body.staff-page .pick-pop[data-above] { inset: auto 0 var(--keys, 0) 0; width: 100%; max-width: none; max-height: min(70dvh, calc(100dvh - var(--keys, 0px) - 40px)); padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); }
+  html body.customer-page.dash.staff-page .pick-pop { border-width: 1px 0 0; border-radius: 24px 24px 0 0; }
+  html body.customer-page.dash.staff-page .pick-pop::backdrop { background: var(--g-scrim, rgb(0 0 0 / .4)); }
+  body.staff-page .pick-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 8px 10px; font-size: 17px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body.staff-page .pick-pop:popover-open { animation: pick-in .14s ease-out; }
+  @keyframes pick-in { from { opacity: 0; transform: translateY(-4px); } }
+  @media (max-width: 600px) { body.staff-page .pick-pop:popover-open { animation: d-sheet-in .24s var(--ease, ease-out); } }
+}
