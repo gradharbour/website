@@ -930,6 +930,7 @@ const applydeskActing = (customer) => `EXISTS (SELECT 1 FROM application_permiss
 //   Waiting on customer  24 h -> one reminder to the customer (none about a log-in code or a CAPTCHA, none while their service is paused,
 //                        stopped or over); 72 h -> back to Needs a person
 //   Needs a person       a role whose task is missing gets one
+// Every 3 hours the waiting roles get the marks that an older Worker looks at (applydeskMarkWaiting).
 // Then three failed runs in a row for a customer make one owner task. Customers being deleted get nothing, and nor does a role that is
 // over (the customer stopped it, the team declined it or its job closed) but still open in the queue: rows from before the queue
 // followed those (QA 23 Dec 2026). They are left where they are, to be closed by hand.
@@ -937,7 +938,7 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
   const db = env.DB;
   const [h24, h72] = [applydeskHoursAgo(at, APPLYDESK_ASK_AGAIN_HOURS), applydeskHoursAgo(at, APPLYDESK_WAIT_BACK_HOURS)];
   const { list } = readTogether(db);
-  const [rows, marks, settings, [oldest]] = await Promise.all([
+  const [rows, marks, settings, [oldest], failing] = await Promise.all([
     list(`SELECT q.match_id, q.candidate_id, q.state, q.reason, q.note, q.state_at, q.task_id,
       m.company, m.role, c.email AS customerEmail, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer, tr.key AS tryKey
     FROM applydesk_queue q LEFT JOIN automation_state tr ON tr.key = 'applydesk-try:' || q.match_id || ':' || q.state_at
@@ -949,16 +950,18 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)
       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id) AND m.decision <> 'declined' AND m.closed_at IS NULL
     ORDER BY tr.key IS NOT NULL, q.state_at, q.match_id LIMIT ?3`, h24, h72, limit),
-    list('SELECT key, value FROM automation_state WHERE key IN (?, ?)', APPLYDESK_REMINDED, APPLYDESK_REMIND_LOOK),
+    list('SELECT key, value FROM automation_state WHERE key IN (?, ?, ?)', APPLYDESK_REMINDED, APPLYDESK_REMIND_LOOK, APPLYDESK_MARKED),
     list("SELECT key, value FROM crm_settings WHERE key IN ('engine', 'support')"),
     // One look at the index for each state, however many roles there are.
     list(`SELECT MIN(since) AS since FROM (SELECT (SELECT MIN(q.state_at) FROM applydesk_queue q WHERE q.state = value) AS since FROM json_each(?))`, JSON.stringify(APPLYDESK_TEAM_STATES)),
+    applydeskRunsFailing(list, at),
   ]);
+  const [saved, mark] = [settings, marks].map((list) => new Map(list.map((row) => [row.key, row.value])));
+  if (oldest?.since && !(mark.get(APPLYDESK_MARKED) > applydeskHoursAgo(at, APPLYDESK_MARK_HOURS))) await applydeskMarkWaiting(db, at);
   for (const row of rows) {
     try { await applydeskRemindOne(env, db, row, at, h72); }
     catch (error) { console.error('Apply Desk reminder failed:', error?.name || 'Error'); }
   }
-  const [saved, mark] = [settings, marks].map((list) => new Map(list.map((row) => [row.key, row.value])));
   const sent = mark.get(APPLYDESK_REMINDED);
   const hours = engineTeamValues(engineShared(saved.get('engine'))).remindHours;
   const cutoff = applydeskHoursAgo(at, hours);
@@ -966,7 +969,7 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
     && applydeskTeamHours(crmSettingOf('support', saved.get('support') ?? null).hours, at)) {
     await applydeskTeamReminder(env, db, at, { hours, cutoff, before: sent ?? '' });
   }
-  await applydeskRunProblems(env, db, at);
+  await applydeskRunProblems(env, db, failing, at);
 }
 
 // ---------- One reminder for all roles that wait for the team ----------
@@ -978,6 +981,21 @@ const APPLYDESK_REMINDED = 'applydesk-remind-at';
 // The last look that found nothing to say (every old role belongs to a paused customer, or somebody works on it): looked at again after half an hour.
 const APPLYDESK_REMIND_LOOK = 'applydesk-remind-look';
 const APPLYDESK_TEAM_STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person'];
+
+// Going back to the Worker of 2396c5a (24 Dec 2026) or an older one needs no work by hand. Those write an email about each role whose
+// reminded_at or escalated_at is older than its time in the state, up to 4 every 5 minutes. So the roles they would write about still get
+// both, whether or not a reminder goes, and they find nothing. Their first email comes after 4 hours, so a look every 3 hours is in time. It
+// costs one written row for each role and time in a state. In these states nothing here reads the two. This can go when nobody goes back that far.
+const APPLYDESK_MARKED = 'applydesk-remind-marked';
+const APPLYDESK_MARK_HOURS = 3;
+const applydeskMarkWaiting = (db, at) => batch(db, [
+  stmt(db, `UPDATE applydesk_queue SET reminded_at = ?1, escalated_at = ?1 WHERE state IN (SELECT value FROM json_each(?2))
+      AND (COALESCE(reminded_at, '') < state_at OR COALESCE(escalated_at, '') < state_at)
+      AND EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND m.decision <> 'declined' AND m.closed_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = applydesk_queue.match_id)
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = applydesk_queue.candidate_id)`, at, JSON.stringify(APPLYDESK_TEAM_STATES)),
+  automationStateSet(db, APPLYDESK_MARKED, at, at),
+]);
 
 // Is this a time the team answers? hours: the support hours of the settings (Irish time).
 function applydeskTeamHours(hours, at) {
@@ -1104,15 +1122,17 @@ async function applydeskRemindOne(env, db, row, at, h72) {
 // Three failed runs in a row for one customer (the latest three runs all reported errors) make one task for the owner, not
 // repeated until a clean run is seen (the marker in automation_state is removed then). The task names the customer and says how
 // many runs failed; the errors themselves stay in the run summaries.
-async function applydeskRunProblems(env, db, at) {
-  // The latest runs of each customer through their index: a read of every run of 30 days would grow with each run (24 Dec 2026).
-  // bad is one letter for each run, the newest first: y when it reported errors, n when not.
-  const rows = await all(stmt(db, `SELECT r.candidate_id AS candidateId, s.key AS marker, COALESCE(${CUSTOMER_NAME}, r.candidate_id) AS customer FROM (
+// The latest runs of each customer through their index: a read of every run of 30 days would grow with each run (24 Dec 2026).
+// bad is one letter for each run, the newest first: y when it reported errors, n when not. list: the reader of readTogether, so this
+// question goes with the others of the step.
+const applydeskRunsFailing = (list, at) => list(`SELECT r.candidate_id AS candidateId, s.key AS marker, COALESCE(${CUSTOMER_NAME}, r.candidate_id) AS customer FROM (
       SELECT p.candidate_id, (SELECT group_concat(bad, '') FROM (SELECT CASE WHEN errors_json IS NOT NULL AND errors_json NOT IN ('', '[]', 'null') THEN 'y' ELSE 'n' END AS bad
         FROM applydesk_runs WHERE candidate_id = p.candidate_id AND finished_at >= ?1 ORDER BY finished_at DESC, id DESC LIMIT ?2)) AS bad FROM application_permissions p) r
     LEFT JOIN automation_state s ON s.key = 'applydesk-run-fail:' || r.candidate_id ${customerNameJoins('r.candidate_id')}
     WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = r.candidate_id)
-      AND CASE WHEN s.key IS NULL THEN r.bad = ?3 ELSE r.bad LIKE 'n%' END LIMIT 5`, applydeskHoursAgo(at, 24 * 30), APPLYDESK_RUN_FAILS, 'y'.repeat(APPLYDESK_RUN_FAILS)));
+      AND CASE WHEN s.key IS NULL THEN r.bad = ?3 ELSE r.bad LIKE 'n%' END LIMIT 5`, applydeskHoursAgo(at, 24 * 30), APPLYDESK_RUN_FAILS, 'y'.repeat(APPLYDESK_RUN_FAILS));
+
+async function applydeskRunProblems(env, db, rows, at) {
   for (const row of rows) {
     const key = 'applydesk-run-fail:' + row.candidateId;
     if (row.marker) { await stmt(db, 'DELETE FROM automation_state WHERE key = ?', key).run(); continue; }

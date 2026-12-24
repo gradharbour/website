@@ -637,7 +637,7 @@ assert.match(letter.text, /^4 roles wait for the team, for 2 customers:\n\n- Nor
 assert.ok(letter.text.includes('Open the Apply queue: ' + origin + '/staff#apply-queue\n'), 'and where to go');
 assert.match(letter.text, /every 4 hours, in the support hours only/);
 assert.ok(!/@/.test(letter.text), 'no customer email in the reminder');
-assert.equal(stamp(young), false, 'nothing is written on the roles');
+assert.equal(stamp(young), true, 'the roles carry the mark that the Worker before this one looks at (below: going back)');
 assert.equal(mails.length, 0, 'and no customer hears of it');
 await internals.reminders(env, work('11:05')); await internals.reminders(env, work('14:55'));
 assert.equal(teamMails().length, 1, 'never two within 4 hours');
@@ -689,6 +689,92 @@ clean(); mails.length = 0;
 sql.exec('DELETE FROM applydesk_queue; PRAGMA foreign_keys=OFF');
 for (const table of ['application_permissions', 'customer_services', 'candidate_cvs', 'candidate_profiles', 'application_cv_versions', 'match_decision_events', 'matches']) sql.exec(`DELETE FROM ${table} WHERE candidate_id LIKE 'c-crowd%'`);
 sql.exec("DELETE FROM candidates WHERE id LIKE 'c-crowd%'; PRAGMA foreign_keys=ON");
+// Going back to the Worker before this one (main 2396c5a, 24 Dec 2026). It wrote to the owner about each role whose reminded_at or escalated_at was
+// older than its time in the state, up to 4 every 5 minutes. This is its own question, word for word from FROM on (without the joins for
+// the customer's name). Whatever the step of today sent or did not send, that question must find nothing.
+{
+  const oldRule = (clock) => {
+    const [h4, h24, h72, held] = [4, 24, 72, 2].map((hours) => new Date(Date.parse(clock) - hours * 3600000).toISOString());
+    return DB.prepare(`SELECT q.match_id
+      FROM applydesk_queue q LEFT JOIN automation_state tr ON tr.key = 'applydesk-try:' || q.match_id || ':' || q.state_at LEFT JOIN applications sent ON sent.match_id = q.match_id
+      JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id
+      WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)
+        AND ((sent.id IS NOT NULL AND q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer')) OR (sent.id IS NULL AND m.decision <> 'declined' AND m.closed_at IS NULL AND (
+        (q.state = 'needs-person' AND (NOT EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id)
+          OR (q.state_at <= ?1 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at) AND NOT (q.taken_by IS NOT NULL AND q.taken_at > ?4))
+          OR (q.state_at <= ?2 AND (q.escalated_at IS NULL OR q.escalated_at < q.state_at))))
+        OR (q.state = 'waiting-customer' AND ((COALESCE(q.reason, '') NOT IN ('code', 'captcha') AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)) OR q.state_at <= ?3))
+        OR (q.state IN ('ready-to-decide', 'ready-to-apply') AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)))))
+      ORDER BY tr.key IS NOT NULL, q.state_at, q.match_id LIMIT ?5`).bind(h4, h24, h72, held, 1000).all().results.map((row) => row.match_id);
+  };
+  const later = (clock, minutes) => new Date(Date.parse(clock) + minutes * 60000).toISOString();
+  const MONTH = 30 * 24 * 60;
+  const changes = () => sql.prepare('SELECT total_changes() AS n').get().n;
+  // The role that needs a person has its task, as it gets one when it comes there: the old question also finds a role without one, to make it.
+  sql.prepare("INSERT INTO staff_tasks (id, title, created_by, created_at, updated_at) VALUES ('going-back', 'Needs a person', 'applydesk', ?1, ?1)").run(at);
+  const threeWait = () => {
+    sql.exec('DELETE FROM applydesk_queue'); clean();
+    const roles = [waitsSince('ready-to-decide', work('01:00')), waitsSince('ready-to-apply', work('02:00')), waitsSince('needs-person', work('03:00'))];
+    sql.prepare("UPDATE applydesk_queue SET task_id = 'going-back' WHERE match_id = ?").run(roles[2]);
+    return roles;
+  };
+  // With an email and in every case without one: nobody gets it, mail is off or refused, a setting or the time of day holds it back, or the team may not act.
+  const quietTimes = {
+    'the reminder goes': [work('11:00'), 1], 'at night': [work('05:00'), 0], 'on a Saturday': ['2027-01-09T12:00:00.000Z', 0], 'on a public holiday': ['2027-03-17T12:00:00.000Z', 0],
+    'nobody gets it': [work('11:00'), 0, () => { delete env.GRADHARBOUR_OWNER_EMAIL; }], 'mail is off': [work('11:00'), 0, () => { delete env.GRADHARBOUR_RESEND_KEY; }],
+    'the mail is refused': [work('11:00'), 1, () => { resendStatus = 500; }], '24 hours are chosen': [work('11:00'), 0, () => setting('engine', { customer: {}, team: { remindHours: 24 } })],
+    'the team answers on another day': [work('11:00'), 0, () => setting('support', { hours: [{ day: 4, start: '10:00', end: '18:00' }], replyTime: 'soon' })],
+    ...Object.fromEntries(Object.entries(blockedNote).map(([why, block]) => ['the customer: ' + why, [work('11:00'), 0, block]])),
+  };
+  for (const [why, [clock, mailed, set]] of Object.entries(quietTimes)) {
+    const roles = threeWait(); set?.();
+    await internals.reminders(env, clock);
+    assert.equal(teamMails().length, mailed, why);
+    assert.deepEqual([1, MONTH].map((minutes) => oldRule(later(clock, minutes))), [[], []], why + ': the old Worker finds nothing to write about');
+    sql.exec('UPDATE applydesk_queue SET reminded_at = NULL, escalated_at = NULL');
+    assert.deepEqual(oldRule(later(clock, MONTH)).sort(), [...roles].sort(), why + ': without the marks it would write about each of them');
+    env.GRADHARBOUR_OWNER_EMAIL = 'owner@example.com'; env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30); resendStatus = 200;
+    sql.exec("DELETE FROM crm_settings WHERE key IN ('engine', 'support')"); free();
+  }
+  // Friday 16:00 to Saturday noon, a check every 5 minutes, a new role every 40: whenever somebody goes back, the first check of the old Worker 5 minutes later finds nothing.
+  sql.exec('DELETE FROM applydesk_queue'); clean();
+  const friday = '2027-01-08T16:00:00.000Z';
+  for (let minutes = 0; minutes <= 20 * 60; minutes += 5) {
+    if (minutes % 40 === 0) waitsSince(['needs-person', 'ready-to-decide', 'ready-to-apply'][(minutes / 40) % 3], later(friday, minutes - 3));
+    await internals.reminders(env, later(friday, minutes));
+    assert.deepEqual(oldRule(later(friday, minutes + 5)), [], minutes + ' minutes after Friday 16:00');
+  }
+  assert.equal(teamMails().length, 0, 'and nobody was written to in that time');
+  // It costs one written row for each role and time in a state, and one for the time of the last look.
+  threeWait();
+  sql.exec("UPDATE applydesk_queue SET state = 'ready-to-apply', reason = NULL");
+  const saturday = '2027-01-09T06:00:00.000Z';
+  const written = async (minutes) => { const before = changes(); await internals.reminders(env, later(saturday, minutes)); return changes() - before; };
+  assert.deepEqual([await written(0), await written(5), await written(175)], [4, 0, 0], 'three roles, then nothing for three hours');
+  const lateRole = waitsSince('ready-to-decide', later(saturday, 176));
+  assert.deepEqual([await written(180), await written(360)], [2, 1], 'then only the new one, and in a quiet time only the time of the look');
+  // Roles that are over but still open here, and those of a customer being deleted, cost nothing: the old question passes over them too.
+  const over = ["UPDATE matches SET decision = 'declined' WHERE id = ?", "UPDATE matches SET closed_at = '2027-01-09T00:00:00.000Z' WHERE id = ?",
+    "INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) SELECT 'going-back', id, 'submitted', '', '', created_at, created_at FROM matches WHERE id = ?"]
+    .map((query) => { const id = waitsSince('ready-to-decide', later(saturday, 361)); sql.prepare(query).run(id); return id; });
+  over.push(waitsSince('ready-to-decide', later(saturday, 361), { candidateId: 'c-gone' }));
+  assert.equal(await written(545), 1, 'only the time of the look');
+  assert.ok(over.every((id) => !stamp(id) && !queueRow(id).escalated_at));
+  sql.exec(`DELETE FROM applications WHERE id = 'going-back'; DELETE FROM applydesk_queue WHERE match_id IN ('${over.join("', '")}')`);
+  // A role that comes to another state waits anew: the old mark is older than its time there.
+  sql.prepare("UPDATE applydesk_queue SET state = 'needs-person', reason = 'code', state_at = ? WHERE match_id = ?").run(later(saturday, 600), lateRole);
+  assert.ok(oldRule(later(saturday, MONTH)).includes(lateRole));
+  await written(725);
+  assert.deepEqual(oldRule(later(saturday, MONTH)), []);
+  // A role that waits for the customer has no mark from this, also when it had one before: the customer still gets the one reminder.
+  sql.prepare("UPDATE applydesk_queue SET state = 'waiting-customer', reason = 'account', state_at = ? WHERE match_id = ?").run(later(saturday, 800), lateRole);
+  mails.length = 0;
+  await written(905); assert.deepEqual([stamp(lateRole) && queueRow(lateRole).reminded_at < queueRow(lateRole).state_at, mails.length], [true, 0]);
+  await written(800 + 24 * 60); assert.equal(mails.length, 1, 'after a day in which the customer did not answer');
+  sql.exec('DELETE FROM applydesk_queue'); clean();
+  assert.equal(await written(0), 0, 'nothing waits: nothing is written');
+  clean(); mails.length = 0;
+}
 // Waiting on customer: a reminder to the customer after 24 hours, once; after 72 hours the role goes back to the team.
 sql.exec('DELETE FROM applydesk_queue');
 mails.length = 0; fetched.length = 0;
