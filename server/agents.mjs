@@ -10,6 +10,8 @@
 //   - Each CV carries its ATS Hound score and, from migration 0022, the score's breakdown and missing keywords.
 //   - Apply Desk's fit for a match is kept for the team only. The person sees the match notes, never the fit.
 //   - Writes go through the staff functions, so the same checks apply and each one is in the activity log.
+//   - Paused means paused: no new role, no CV and no find or tailor lease for a customer the team paused (agentAllowed).
+// Beats, orders, evaluations and facts are in engine-link.mjs, the settings in engine-settings.mjs.
 const AGENT_KEY = /^gha_[A-Za-z0-9_-]{43}$/;
 const AGENT_NAME = /^[a-z][a-z0-9-]{1,39}$/;
 const AGENT_RECORD_KEY = /^[0-9a-f]{32}$/;
@@ -17,7 +19,8 @@ const AGENT_RECORD_KEY = /^[0-9a-f]{32}$/;
 // contacts and never sees a customer (scrape-studio.mjs).
 const AGENT_SCOPES = ['all', 'scraper'];
 const AGENT_SHA256 = /^[0-9a-f]{64}$/;
-const AGENT_SCHEMA = 'gradharbour.applydesk.push.v2';
+// The answer repeats the schema that was sent, so an older tool sees no change.
+const AGENT_SCHEMAS = ['gradharbour.applydesk.push.v2', 'gradharbour.applyjet.push.v3'];
 const AGENT_STAGE_KIND = { find: 'match', tailor: 'cv', apply: 'application', track: 'status' };
 const AGENT_KIND_STAGE = { match: 'find', cv: 'tailor', application: 'apply', status: 'track', close: 'track', email: 'track', deliverable: 'tailor' };
 const AGENT_SYNC_KINDS = ['match', 'application', 'status', 'close', 'email', 'deliverable'];
@@ -89,10 +92,13 @@ function agentUrlKey(href) {
   return url.href.toLowerCase();
 }
 
+// The team paused the daily work for customer `c`: it was started once and is off now. Never started is not paused.
+const AGENT_PAUSED = 'EXISTS (SELECT 1 FROM applydesk_autopilot z WHERE z.candidate_id = c.id AND z.started_at IS NOT NULL AND z.running = 0)';
+
 async function agentPerson(db, candidateId, email) {
   const id = typeof candidateId === 'string' ? candidateId.trim() : '';
   const address = cleanEmail(email);
-  const person = id && id.length <= 200 && address ? await stmt(db, `SELECT c.id AS candidateId, c.email, c.created_at AS createdAt, p.name, s.mode,
+  const person = id && id.length <= 200 && address ? await stmt(db, `SELECT c.id AS candidateId, c.email, c.created_at AS createdAt, p.name, s.mode, ${AGENT_PAUSED} AS paused,
       EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting
     FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
     LEFT JOIN application_permissions s ON s.candidate_id = c.id
@@ -213,9 +219,26 @@ function agentAtsReport(header, score) {
   if (audit) detail.audit = { score: whole(audit.score, 100), verdict: words(audit.verdict, 40) };
   detail.pages = whole(report.pages, 50);
   detail.humanize = whole(report.humanize, 1000);
-  if (given(report.missing) && (!Array.isArray(report.missing) || report.missing.length > 40)) bad();
+  // Who scored it, by which settings, the goal it was measured against, and what the tool checked before it sent the CV.
+  const scorer = words(report.scorer, 40), rules = words(report.rules, 64), goal = whole(report.goal, 100), keywords = part(report.keywords);
+  if (scorer) detail.scorer = scorer;
+  if (rules) detail.rules = rules;
+  if (goal !== null) detail.goal = goal;
+  if (keywords) detail.keywords = { found: whole(keywords.found, 1000), total: whole(keywords.total, 1000) };
+  for (const [name, most] of [['missing', 40], ['matched', 40], ['checks', 20]]) if (given(report[name]) && (!Array.isArray(report[name]) || report[name].length > most)) bad();
+  if (given(report.matched)) detail.matched = [...new Set(report.matched.map((term) => words(term, 40)).filter(Boolean))];
+  if (given(report.checks)) detail.checks = report.checks.map((check) => { const item = part(check), name = item && words(item.name, 24); if (!name || typeof item.ok !== 'boolean') bad(); return { name, ok: item.ok, note: words(item.note, 80) }; });
   const missing = given(report.missing) ? [...new Set(report.missing.map((term) => words(term, 80)).filter(Boolean))].slice(0, 20) : null;
-  return { detail: JSON.stringify(detail), missing: missing && JSON.stringify(missing) };
+  return { detail: agentAtsDetail(detail), missing: missing && JSON.stringify(missing) };
+}
+
+// The report as it is kept: at most AGENT_DETAIL_MAX characters (the column's own limit). When it is longer, the notes of the checks that
+// passed go first, then the matched words from the end. The tool shortens in the same order.
+const AGENT_DETAIL_MAX = 4000;
+function agentAtsDetail(detail) {
+  for (const check of detail.checks || []) { if (JSON.stringify(detail).length <= AGENT_DETAIL_MAX) break; if (check.ok) check.note = null; }
+  while (JSON.stringify(detail).length > AGENT_DETAIL_MAX && detail.matched?.length) detail.matched.pop();
+  return JSON.stringify(detail);
 }
 
 // What a sync request reads once for all its records (the person, their lease, the engine's jobs): kept in its cache as a promise.
@@ -267,6 +290,7 @@ async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   const fit = agentFit(record.fit);
   // Where the run found the job (Greenhouse, Workday, LinkedIn ...), for the results by source (audit item 56).
   const source = applydeskSourceName(record.source);
+  const runId = engineRunId(record.runId);
   if (record.needsPerson != null && !AGENT_NEEDS_PERSON.includes(record.needsPerson)) fail(422, 'Choose needsPerson: ' + AGENT_NEEDS_PERSON.join(', ') + '.');
   const asked = record.route == null ? '' : record.route === 'job-board' ? 'job-board' : httpsUrl(record.route, 'Route');
   // LinkedIn and Indeed roles are job-board roles, decided here from the job link (or the apply link); a client link cannot downgrade one.
@@ -285,7 +309,7 @@ async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   (await agentMatchKeys(db, person.candidateId, cache)).set(urlKey, match.id);
   const queued = await agentQueueRow(db, agent, person, match.id, record, route, false);
   return { state: 'created', id: match.id, writes: [
-    ...(fit || source ? [stmt(db, 'UPDATE matches SET fit_json = COALESCE(?1, fit_json), source = COALESCE(?2, source) WHERE id = ?3', fit, source || null, match.id)] : []), ...queued] };
+    ...(fit || source || runId ? [stmt(db, 'UPDATE matches SET fit_json = COALESCE(?1, fit_json), source = COALESCE(?2, source), run_id = COALESCE(?4, run_id) WHERE id = ?3', fit, source || null, match.id, runId)] : []), ...queued] };
 }
 
 // A calendar date for a past application, from 1 January 2020 to today (Irish date).
@@ -502,7 +526,7 @@ async function agentSyncEmail(db, agent, person, record, urlKey) {
   const application = rows.find((row) => agentUrlKey(row.url) === urlKey);
   if (!application) fail(404, 'This person has no application for this job. Sync the application first.');
   const id = await addApplicationUpdate(db, agent, { id: application.id, candidateId: person.candidateId },
-    { category: record.category, from: record.from, subject: record.subject, receivedOn: record.receivedOn }, { source: 'email', key: record.key });
+    { category: record.category, from: record.from, subject: record.subject, receivedOn: record.receivedOn }, { source: 'email', key: record.key, meeting: engineMeeting(record.meeting) });
   return id ? { state: 'created', id } : { state: 'duplicate', id: application.id };
 }
 
@@ -563,7 +587,7 @@ async function agentSyncRecord(db, agent, record, cache, used) {
 
 async function agentSync(request, env, agent) {
   const data = await readJson(request, 262144);
-  if (data.schema !== AGENT_SCHEMA) fail(422, 'Send schema ' + AGENT_SCHEMA + '.');
+  if (!AGENT_SCHEMAS.includes(data.schema)) fail(422, 'Send schema ' + AGENT_SCHEMAS.join(' or ') + '.');
   if (!Array.isArray(data.records) || !data.records.length || data.records.length > AGENT_SYNC_LIMIT) {
     fail(422, `Send 1 to ${AGENT_SYNC_LIMIT} records.`);
   }
@@ -587,8 +611,11 @@ async function agentSync(request, env, agent) {
       results.push({ key, kind, state: 'rejected', status: error.status, error: error.message });
     }
   }
-  return json({ schema: AGENT_SCHEMA, results });
+  return json({ schema: data.schema, results });
 }
+
+// The tailored CVs synced since ?1, which is the start of the Irish day. A CV the team asked for (order_id) is not part of the daily work.
+const AGENT_BUILT = `FROM agent_records r LEFT JOIN application_cv_versions v ON v.id = r.result_id WHERE r.kind = 'cv' AND r.created_at >= ?1 AND v.order_id IS NULL`;
 
 async function agentCv(request, env, agent) {
   const db = env.DB;
@@ -613,20 +640,25 @@ async function agentCv(request, env, agent) {
   const urlKey = agentUrlKey(agentCleanUrl(httpsUrl(header('X-Job-Url'), 'Job URL', true)));
   const matchId = await agentMatchId(db, person.candidateId, urlKey, new Map());
   if (!matchId) fail(404, 'This person has no match for this job. Sync the match first.');
+  const runId = engineRunId(header('X-Run-Id'));
+  const reads = gatherReads(db);
+  const [decided, order, cap, built] = await Promise.all([
+    stmt(reads, 'SELECT decision FROM matches WHERE id = ?', matchId).first(),
+    // The order this CV answers, when the team asked for it (engine-link.mjs).
+    stmt(reads, "SELECT id FROM engine_orders WHERE candidate_id = ?1 AND kind = 'cv' AND match_id = ?2 AND state = 'taken' AND taken_by = ?3", person.candidateId, matchId, agent.name).first(),
+    stmt(reads, 'SELECT daily_cap AS dailyCap FROM applydesk_autopilot WHERE candidate_id = ?', person.candidateId).first(),
+    stmt(reads, `SELECT COUNT(*) AS n ${AGENT_BUILT} AND r.candidate_id = ?2`, agentDayStart(), person.candidateId).first(),
+    engineRunIsOurs(reads, agent, runId, person.candidateId),
+  ]);
   // A role the team already approved keeps the CV it approved: a new one would put the decision back to pending (audit item 40).
-  const decided = await stmt(db, 'SELECT decision FROM matches WHERE id = ?', matchId).first();
   if (decided?.decision === 'approved') fail(409, 'The team already approved this role with its CV. Keep that CV; a new one would undo the decision.');
-  // The daily cap (Apply Desk > daily cap, else the default) counts the tailored CVs synced for this person today (Irish date).
-  if (!past) {
-    const [cap, built] = await Promise.all([
-      stmt(db, 'SELECT daily_cap AS dailyCap FROM applydesk_autopilot WHERE candidate_id = ?', person.candidateId).first(),
-      stmt(db, "SELECT COUNT(*) AS n FROM agent_records WHERE candidate_id = ? AND kind = 'cv' AND created_at >= ?", person.candidateId, agentDayStart()).first(),
-    ]);
+  // The daily cap (Apply Desk > daily cap, else the default). A CV the team asked for is always let through.
+  if (!past && !order) {
     const dailyCap = cap?.dailyCap ?? AUTOPILOT_DEFAULT_CAP;
     if ((built?.n || 0) >= dailyCap) fail(429, 'This person\'s daily cap of ' + dailyCap + ' tailored CVs is reached for today. Try again tomorrow.');
   }
   const saved = await saveTailoredCv(request, env, agent, matchId,
-    { sha256, atsScore: Number(score), atsKind: 'ats-hound', atsDetail: report.detail, atsMissing: report.missing });
+    { sha256, atsScore: Number(score), atsKind: 'ats-hound', atsDetail: report.detail, atsMissing: report.missing, runId, orderId: order?.id });
   const { cv } = await saved.json();
   await run(agentRecord(db, key, person, 'cv', agent, cv.id));
   return json({ state: 'created', id: cv.id, sha256, atsScore: Number(score), atsReport: Boolean(report.detail) }, 201);
@@ -696,15 +728,17 @@ async function agentBaseCv(request, env, agent, candidateId) {
   return response;
 }
 
-// A run's summary for one customer: counts only, shown in the customer's window.
+// A run's summary for one customer: counts only, shown in the customer's window. With runId it also closes the run's row and its order
+// (engine-link.mjs), and the same summary sent again changes nothing. email is checked when it is sent, and needed with runId.
 const AGENT_DROPPED = ['fit', 'ats', 'closed', 'job-board', 'duplicate', 'language', 'right-to-work'];
 
 async function agentRun(request, env, agent) {
   const db = env.DB;
   // Room for 100 job links in checkedOpenUrls.
   const data = await readJson(request, 262144);
+  const given = (value) => value !== undefined && value !== null;
   const count = (value, label, max = 100000) => {
-    if (value === undefined || value === null) return null;
+    if (!given(value)) return null;
     if (!Number.isInteger(value) || value < 0 || value > max) fail(422, 'Send ' + label + ' as a whole number from 0 to ' + max + '.');
     return value;
   };
@@ -750,25 +784,46 @@ async function agentRun(request, env, agent) {
     }
     errors = data.errors;
   }
-  if (typeof data.candidateId !== 'string' || !data.candidateId || data.candidateId.length > 200
-    || !await stmt(db, 'SELECT id FROM candidates WHERE id = ?', data.candidateId).first()) fail(404, 'No person with this candidate id.');
+  const runId = engineRunId(data.runId);
+  const orderId = engineOrderId(data.orderId);
+  if (data.state !== undefined && !['done', 'failed'].includes(data.state)) fail(422, "Send state as 'done' or 'failed'.");
+  const candidateId = typeof data.candidateId === 'string' && data.candidateId.length <= 200 ? data.candidateId : '';
+  const reads = gatherReads(db);
+  const [person, begun, reported] = await Promise.all([stmt(reads, 'SELECT email FROM candidates WHERE id = ?', candidateId).first(),
+    engineRunIsOurs(reads, agent, runId, candidateId),
+    runId ? stmt(reads, 'SELECT id, candidate_id AS candidateId FROM applydesk_runs WHERE run_id = ?', runId).first() : null]);
+  if (!person) fail(404, 'No person with this candidate id.');
+  if ((runId || given(data.email)) && person.email.toLowerCase() !== cleanEmail(data.email)) fail(404, 'No person with this candidate id and email.');
+  if (reported) {
+    if (reported.candidateId !== candidateId) fail(409, 'This runId was already used for another run.');
+    return json({ id: reported.id, state: 'duplicate' });
+  }
   // What the run cost, when it knows (whole euro cents): recorded spend for the weekly report (founder-ops.mjs).
   const costCents = count(data.costCents, 'costCents');
   if (checkedOpenUrls.length) {
     const cache = new Map();
     for (const href of checkedOpenUrls) {
-      const matchId = await agentMatchId(db, data.candidateId, agentUrlKey(href), cache);
+      const matchId = await agentMatchId(db, candidateId, agentUrlKey(href), cache);
       if (matchId) checkedOpen.push(matchId);
     }
     checkedOpen = [...new Set(checkedOpen)];
   }
   const id = crypto.randomUUID();
-  await run(stmt(db, `INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, dropped_json, built, avg_ats, errors_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, data.candidateId, agent.name, startedAt, finishedAt, found, dropped && JSON.stringify(dropped), built, avgAts,
-  errors && JSON.stringify(errors)));
-  if (checkedOpen.length) await batch(db, applydeskOpenStatements(db, data.candidateId, checkedOpen, agent.email, now()));
+  const at = now();
+  const [saved] = await batch(db, [
+    stmt(db, `INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, dropped_json, built, avg_ats, errors_json, run_id)
+      SELECT ?1, id, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 FROM candidates WHERE id = ?2 ON CONFLICT(run_id) WHERE run_id IS NOT NULL DO NOTHING RETURNING id`, id, candidateId, agent.name, startedAt, finishedAt, found,
+    dropped && JSON.stringify(dropped), built, avgAts, errors && JSON.stringify(errors), runId),
+    trackActivity(db, 'agent', agent, 'Run summary', id, at, { candidateId, afterWrite: true }),
+    ...(runId ? engineRunEnds(db, agent, { runId, candidateId, orderId: orderId ?? begun?.orderId ?? null, rev: engineRevText(data.settingsRev), failed: data.state === 'failed', reason: errors?.[0], startedAt, finishedAt }, at) : []),
+    ...applydeskOpenStatements(db, candidateId, checkedOpen, agent.email, at),
+  ]);
+  if (!saved.results?.length) {
+    // The same summary came twice in the same moment, and the first one counts. Or the customer was deleted just now.
+    const first = runId && await stmt(db, 'SELECT id FROM applydesk_runs WHERE run_id = ?', runId).first();
+    return first ? json({ id: first.id, state: 'duplicate' }) : fail(404, 'No person with this candidate id.');
+  }
   await spendRecord(env, 'cloud-run', { costCents: costCents || 0 });
-  await run(trackActivity(db, 'agent', agent, 'Run summary', id, now(), { candidateId: data.candidateId }));
   return json({ id }, 201);
 }
 
@@ -790,48 +845,69 @@ function agentDayStart() {
   return new Date(noon - 12 * 3600000).toISOString();
 }
 
+// When a role last changed: found, decided, closed or taken back, moved in the queue, applied for, or an employer's answer. jobsRev is the
+// newest of them, so the tool reads a customer's roles again only when one changed. The roster and the person's file use the same text.
+const AGENT_ROLES = 'matches m LEFT JOIN applydesk_queue q ON q.match_id = m.id LEFT JOIN applications a ON a.match_id = m.id';
+const AGENT_ROLE_CHANGED = `MAX(m.created_at, ${['m.decided_at', 'm.closed_at', 'm.withdrawn_at', 'q.updated_at', 'a.updated_at',
+  '(SELECT MAX(u.created_at) FROM application_updates u WHERE u.application_id = a.id)'].map((time) => `COALESCE(${time}, '')`).join(', ')})`;
+
 async function agentRoster(env) {
-  const db = env.DB;
+  const db = gatherReads(env.DB); // every read below goes to the database in one call
   const weekStart = agentWeekStart();
   const at = now();
-  const [people, leases, autopilots, built, settings] = await Promise.all([
-    all(stmt(db, `SELECT c.id AS candidateId, c.email, p.name, sp.weekly_goal AS weeklyGoal,
-        (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = c.id
-          AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?) AS appliedThisWeek
+  const [people, roles, leases, autopilots, built, settings, services, shared, newest, version] = await Promise.all([
+    all(stmt(db, `SELECT c.id AS candidateId, c.email, p.name, sp.weekly_goal AS weeklyGoal, ${AGENT_PAUSED} AS paused, ${ENGINE_REV}
       FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
       LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
       LEFT JOIN candidate_search_preferences sp ON sp.candidate_id = c.id
       WHERE s.mode = 'active' AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)
-      ORDER BY c.email`, weekStart)),
+      ORDER BY c.email`)),
+    all(stmt(db, `SELECT m.candidate_id AS candidateId, COUNT(CASE WHEN COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?1 THEN 1 END) AS appliedThisWeek, MAX(${AGENT_ROLE_CHANGED}) AS jobsRev
+      FROM application_permissions s JOIN ${AGENT_ROLES} WHERE s.mode = 'active' AND m.candidate_id = s.candidate_id GROUP BY m.candidate_id`, weekStart)),
     all(stmt(db, 'SELECT candidate_id AS candidateId, stage, agent, expires_at AS expiresAt FROM agent_leases WHERE expires_at > ? ORDER BY candidate_id, stage', at)),
     all(stmt(db, 'SELECT candidate_id AS candidateId, running, daily_cap AS dailyCap FROM applydesk_autopilot')),
-    // Tailored CVs the agents synced for each person today (Irish date): the agent ledger's cv records.
-    all(stmt(db, "SELECT candidate_id AS candidateId, COUNT(*) AS built FROM agent_records WHERE kind = 'cv' AND created_at >= ? GROUP BY candidate_id", agentDayStart())),
+    all(stmt(db, `SELECT r.candidate_id AS candidateId, COUNT(*) AS built ${AGENT_BUILT} GROUP BY r.candidate_id`, agentDayStart())),
     applydeskSettings(db),
+    liveAccessByCustomer(db, todayInDublin()),
+    engineSharedRow(db),
+    stmt(db, 'SELECT MAX(id) AS id FROM staff_activity').first(),
+    knowledgeVersion({ ...env, DB: db }),
   ]);
   const autopilot = new Map(autopilots.map((row) => [row.candidateId, row]));
   const builtToday = new Map(built.map((row) => [row.candidateId, row.built]));
+  const jobs = new Map(roles.map((row) => [row.candidateId, row]));
   // Only people with a live paid service are on the roster, each with their services and the day each one ends.
-  const services = await liveAccessByCustomer(db, todayInDublin());
-  // autopilot: the switch is on for this person; dailyCap: the most
-  // applications a day; builtToday: tailored CVs synced for them today.
-  const working = people.map((person) => ({ ...person, services: (services.get(person.candidateId) || [])
-    .filter((item) => AGENT_ANY_SERVICE.includes(item.service)), autopilot: autopilot.get(person.candidateId)?.running === 1,
-  dailyCap: autopilot.get(person.candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
-  builtToday: builtToday.get(person.candidateId) || 0 })).filter((person) => person.services.length);
-  return json({ weekStart, parallel: settings.parallel, people: working, leases, knowledgeVersion: await knowledgeVersion(env) });
+  // autopilot: the switch is on for this person; paused: it was on once and the team turned it off; dailyCap: the most
+  // applications a day; builtToday: tailored CVs synced for them today, without those the team asked for.
+  // settingsRev, jobsRev: the tool reads the person's file again when one of them is not the one it has.
+  const working = people.map(({ candidateId, email, name, weeklyGoal, paused, ...parts }) => {
+    const live = services.get(candidateId) || [];
+    return { candidateId, email, name, weeklyGoal, appliedThisWeek: jobs.get(candidateId)?.appliedThisWeek || 0, services: live.filter((item) => AGENT_ANY_SERVICE.includes(item.service)),
+      autopilot: autopilot.get(candidateId)?.running === 1, paused: paused === 1, dailyCap: autopilot.get(candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
+      builtToday: builtToday.get(candidateId) || 0, settingsRev: engineRev(parts, live, shared?.updatedAt), jobsRev: jobs.get(candidateId)?.jobsRev || null };
+  }).filter((person) => person.services.length);
+  return json({ weekStart, parallel: settings.parallel, people: working, leases, knowledgeVersion: version,
+    logId: newest?.id || 0, sameJob: engineTeamValues(engineShared(shared?.value)).sameJob });
 }
 
 // Everything an agent needs for one person, and nothing about anyone else. matches has the approvals.json shape.
-async function agentContext(request, env, candidateId) {
-  const db = env.DB;
+// ?since=<jobsRev> leaves out the roles and applications that did not change since that answer. All the rest is always whole.
+async function agentContext(request, env, candidateId, since = null) {
+  const db = gatherReads(env.DB); // reads asked for together go as one call
+  if (since !== null && engineTime(since) !== since) fail(422, 'Send since as the jobsRev of the last answer.');
   const person = await agentPerson(db, candidateId, request.headers.get('X-Candidate-Email'));
   // joinedOn: past applications (past: true) must be sent on or before it. services: the live paid services and their ends.
   const summary = { candidateId: person.candidateId, email: person.email, name: person.name || '', mode: person.mode || 'off', deleting: Boolean(person.deleting),
     joinedOn: person.joinedOn, services: person.services };
-  const version = await knowledgeVersion(env);
-  if (person.deleting) return json({ person: summary, knowledgeVersion: version });
-  const [profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines] = await Promise.all([
+  if (person.deleting) return json({ person: summary, knowledgeVersion: await knowledgeVersion({ ...env, DB: db }) });
+  const [version, roles, tools, parts, own, shared, facts, newest, profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines] = await Promise.all([
+    knowledgeVersion({ ...env, DB: db }),
+    all(stmt(db, `SELECT m.id, q.state AS queue, ${AGENT_ROLE_CHANGED} AS changedAt FROM ${AGENT_ROLES} WHERE m.candidate_id = ?`, person.candidateId)),
+    all(stmt(db, "SELECT result_id AS id FROM agent_records WHERE candidate_id = ? AND kind = 'match'", person.candidateId)),
+    stmt(db, `SELECT ${ENGINE_REV} FROM candidates c WHERE c.id = ?`, person.candidateId).first(),
+    engineOwnRow(db, person.candidateId), engineSharedRow(db),
+    stmt(db, `SELECT ${ENGINE_FACTS_SENT} FROM customer_facts WHERE candidate_id = ?`, person.candidateId).first(),
+    stmt(db, 'SELECT MAX(id) AS id FROM staff_activity').first(),
     getProfile(db, person.candidateId), getSearchPreferences(db, person.candidateId), listMatches(db, person.candidateId),
     all(stmt(db, 'SELECT id, sha256, ats_score AS atsScore FROM application_cv_versions WHERE candidate_id = ?', person.candidateId)),
     all(stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE m.candidate_id = ? ORDER BY a.created_at DESC LIMIT 500`, person.candidateId)),
@@ -848,10 +924,18 @@ async function agentContext(request, env, candidateId) {
   const cvs = new Map(versions.map((version) => [version.id, version]));
   // Each application's employer updates, newest first, so the tracking step can skip emails it already sent.
   const byApplication = Map.groupBy(updates, (update) => update.applicationId);
-  return json({ knowledgeVersion: version, person: { ...summary, linkedin: linkedin.url }, profile: profile || null, form, preferences, deliverables,
-    applications: applications.map((application) => ({ ...application, updates: (byApplication.get(application.id) || [])
+  const role = new Map(roles.map((row) => [row.id, row]));
+  const byTool = new Set(tools.map((row) => row.id));
+  // A role that came in between these reads has no row here yet: it is sent, and the next jobsRev is newer.
+  const fresh = (matchId) => since === null || !role.has(matchId) || role.get(matchId).changedAt >= since;
+  return json({ knowledgeVersion: version, settingsRev: engineRev(parts, person.services, shared?.updatedAt), jobsRev: roles.map((row) => row.changedAt).sort().at(-1) || null, logId: newest?.id || 0,
+    settings: engineMerge(engineShared(shared?.value), engineParse(own?.settingsJson)), facts: engineFactsView(facts),
+    person: { ...summary, linkedin: linkedin.url }, profile: profile || null, form, preferences, deliverables,
+    applications: applications.filter((application) => fresh(application.matchId)).map((application) => ({ ...application, updates: (byApplication.get(application.id) || [])
       .map(({ category, sender, subject, receivedAt, source }) => ({ category, sender, subject, receivedAt, source })) })),
-    matches: matches.map((match) => ({ ...match, reviewCvSha256: cvs.get(match.reviewCvId)?.sha256 || null, reviewCvAtsScore: cvs.get(match.reviewCvId)?.atsScore ?? null,
+    // queue: where the role stands in the team's queue, or null. addedBy: 'tool' for a role an agent brought, else 'team'.
+    matches: matches.filter((match) => fresh(match.id)).map((match) => ({ ...match, reviewCvSha256: cvs.get(match.reviewCvId)?.sha256 || null, reviewCvAtsScore: cvs.get(match.reviewCvId)?.atsScore ?? null,
+      queue: role.get(match.id)?.queue || null, addedBy: byTool.has(match.id) ? 'tool' : 'team',
       ...(declined.has(match.id) ? { declineReason: declined.get(match.id) } : {}) })) });
 }
 
@@ -903,10 +987,12 @@ async function agentRoute(request, env, url) {
   if (contactsResponse) return contactsResponse;
   // Everything below is about customers. A Scrape Studio key stops here, whatever it asks for.
   if (agent.scope !== 'all') fail(403, 'This key is for Scrape Studio. It opens jobs, scrape requests and hiring contacts only.');
+  const linkResponse = engineLinkRoute(request, env, url, agent);
+  if (linkResponse) return linkResponse;
   if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env);
   if (pathname === '/api/agent/knowledge' && method === 'GET') return agentKnowledge(env);
   const person = pathname.match(/^\/api\/agent\/people\/([^/]+)$/);
-  if (person && method === 'GET') return agentContext(request, env, decodePath(person[1]));
+  if (person && method === 'GET') return agentContext(request, env, decodePath(person[1]), url.searchParams.get('since'));
   const baseCv = pathname.match(/^\/api\/agent\/people\/([^/]+)\/cv$/);
   if (baseCv && method === 'GET') return agentBaseCv(request, env, agent, decodePath(baseCv[1]));
   // One customer's job accounts (applydesk-connections.mjs): looked up by that customer's id and email only, never a password.
