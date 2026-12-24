@@ -241,11 +241,13 @@ async function detailsSwitchOn(env, user, origin, { cv, draft, known }, profile,
   profile.jobWantedAt = at;
   const text = JSON.stringify(profile);
   const saved = ['EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id = ? AND updated_at = ? AND profile_json = ?)', user.id, at, text];
+  // Who wrote the LinkedIn link: the teammate only when it was among the answers they typed.
+  const linkBy = by && keys.includes('linkedin') ? by : null;
   const revision = await serviceSettingSave(env, user, origin, { previous: null, mode: 'active', cvId: cv.id, profile, at, more: [
     trackActivity(db, !by ? 'customer' : by.isAgent ? 'agent' : 'staff', by || user, 'Application service turned on', user.id, at, { candidateId: user.id, afterWrite: true, details: { mode: 'active', revision: 1 } }),
     ...(draft ? [stmt(db, `DELETE FROM onboarding_drafts WHERE candidate_id = ? AND profile_json = ? AND ${saved[0]}`, user.id, draft.profile_json, ...saved.slice(1))] : []),
     ...detailsCopies(db, user.id, profile, keys, at, saved),
-    ...linkedinFromForm(db, user, user.id, 'customer', profile, known.linkedin || '', 'application_permissions', at),
+    ...linkedinFromForm(db, linkBy || user, user.id, linkBy ? linkBy.email : 'customer', profile, known.linkedin || '', 'application_permissions', at),
     ...more,
   ] });
   return revision !== null;

@@ -215,11 +215,12 @@ console.log('Passed one customer from the server: the same row as in the list, b
   const { roles, ...rest } = whole;
   assert.deepEqual((await save('ben', rest)).items.filter((item) => item.required && item.status !== 'done').map((item) => item.key), ['roles'], 'one answer is still missing');
   assert.equal(one("SELECT 1 AS there FROM application_permissions WHERE candidate_id = 'ben'"), undefined, 'so nothing has started');
-  const on = await save('ben', { roles }, 200, { note: 'The last answer' });
+  const on = await save('ben', { roles, linkedin: 'https://www.linkedin.com/in/ben-new', linkedinWas: whole.linkedin }, 200, { note: 'The last answer' });
   assert.deepEqual([on.service.mode, on.service.revision, on.complete], ['active', 1, true]);
   assert.equal(one("SELECT 1 AS there FROM onboarding_drafts WHERE candidate_id = 'ben'"), undefined, 'the draft went into the form');
   assert.equal(one("SELECT COUNT(*) AS n FROM customer_setups WHERE candidate_id = 'ben'").n, 3);
   assert.deepEqual(sent.map((mail) => mail.to), ['ben@example.com'], 'the customer is told that applications are on');
+  assert.deepEqual({ ...one("SELECT linkedin_url AS url, updated_by AS by FROM candidate_links WHERE candidate_id = 'ben'") }, { url: 'https://www.linkedin.com/in/ben-new', by: 'owner@example.com' }, 'who wrote the link, also with the last answer');
 }
 console.log("Passed the team's own save of a customer's details: in parts, with the channel and the teammate on record, the same rules as the customer's form, and applications start with the last answer.");
 
