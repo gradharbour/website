@@ -295,7 +295,7 @@ const customerEmail = (text) => /(niamh|ciaran|liam|maeve|orla|sean|aoibhe|fionn
 await call('/api/staff/crm/settings', { method: 'PUT', headers: owner, data: { key: 'spend', value: { whatsappAi: 100, cloudRuns: 50, digest: true } } });
 const founderMails = () => sent.filter((mail) => /^GradHarbour (digest|weekly report)/.test(mail.body.subject));
 // The other scheduled jobs ran and the sign-up welcomes went: the digest below shows only the problems this check makes.
-for (const job of ['backup', 'retention', 'deletion-reminders', 'cleanup', 'service-emails', 'weekly', 'founder-digest']) {
+for (const job of ['backup', 'retention', 'deletion-reminders', 'cleanup', 'service-emails', 'weekly', 'monthly', 'founder-digest']) {
   sql.prepare("INSERT INTO ops_runs (id, job, status, started_at, finished_at, detail) VALUES (?1, ?2, ?3, ?4, ?4, '{}')").run('seed-' + job, job, job === 'founder-digest' ? 'skipped' : 'ok', new Date(MONDAY - 2 * HOUR).toISOString());
 }
 sql.prepare('UPDATE service_mail SET sent_at = ? WHERE sent_at IS NULL').run(new Date(MONDAY - 2 * HOUR).toISOString());
