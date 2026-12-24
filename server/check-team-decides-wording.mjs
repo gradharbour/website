@@ -9,8 +9,8 @@ const root = new URL('../', import.meta.url);
 const read = (path) => readFile(new URL(path, root), 'utf8');
 
 const files = [];
-for (const name of await readdir(new URL('dist/', root))) if (name.endsWith('.html')) files.push('dist/' + name);
-files.push('dist/customer-home.js', 'dist/portal.js', 'dist/application-service.js', 'dist/customer-services.js', 'dist/llms.txt',
+for (const name of await readdir(new URL('dist/', root))) if (/\.html$|^customer-.*\.js$|^portal\.js$/.test(name)) files.push('dist/' + name);
+files.push('dist/llms.txt',
   'server/service-access.mjs', 'server/customer-setup.mjs', 'server/customer-services.mjs', 'server/funnel-emails.mjs',
   'server/candidates.mjs', 'server/application-service.mjs', 'server/application-jobs.mjs', 'apply-desk/weekly.py');
 

@@ -55,7 +55,7 @@ await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 
 const at = new Date().toISOString();
 const day = (offset) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
 const msg = (result) => result.error ?? result.message;
-const SERVICE = '/api/application-service';
+const DETAILS = '/api/me/details';
 function customer(id, { permission = false } = {}) {
   sql.prepare('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)').run(id, id + '@example.com', at);
   sql.prepare('INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES (?, ?, ?, 10, ?)').run(id, 'cv-' + id, 'cv.pdf', at);
@@ -73,12 +73,10 @@ const answers = { phone: '+353 85 000 0000', city: 'Dublin', visaType: 'stamp-1g
   portfolio: 'https://example.com/riya', diversity: 'prefer-not' };
 const revision = (id) => sql.prepare('SELECT revision FROM application_permissions WHERE candidate_id = ?').get(id)?.revision ?? 0;
 const stored = (id) => JSON.parse(sql.prepare('SELECT profile_json FROM application_permissions WHERE candidate_id = ?').get(id).profile_json);
-const save = (id, extra = {}, status = 200, remove = []) => {
-  const data = { ...base, ...answers, ...extra, revision: revision(id), mode: 'active' };
-  for (const key of remove) delete data[key];
-  return call(SERVICE, { method: 'PUT', headers: person(id), data }, status);
-};
-const mine = (id) => call('/api/me/details-checklist', { headers: person(id) });
+// The customer saves the whole form, with these answers changed. mine: the answers and the checklist the customer sees.
+const save = (id, extra = {}, status = 200) => call(DETAILS, { method: 'PUT', headers: person(id),
+  data: { values: { ...base, ...answers, ...extra } } }, status);
+const mine = (id) => call(DETAILS, { headers: person(id) });
 const item = (list, key) => list.items.find((entry) => entry.key === key);
 
 // ---------- 1. Every new field is validated (422) ----------
@@ -95,27 +93,33 @@ for (const [label, bad] of [['bad visa type', { visaType: 'tourist' }], ['expiry
   await save('c-val', bad, 422);
 }
 assert.equal(revision('c-val'), 0, 'nothing was saved by a bad answer');
-// Stamp 4 and EU/EEA/UK need no end date.
-await save('c-val', { visaType: 'stamp-4', visaExpiry: '' });
-assert.equal(stored('c-val').visaType, 'stamp-4');
-await save('c-val', { visaType: 'eu-eea-uk', visaExpiry: '' });
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM onboarding_drafts WHERE candidate_id = 'c-val'").get().n, 0, 'also not as progress of the form');
+// Stamp 4, EU/EEA/UK and a citizen need no end date.
+for (const visaType of ['stamp-4', 'eu-eea-uk', 'citizen']) {
+  await save('c-val', { visaType, visaExpiry: '' });
+  assert.equal(stored('c-val').visaType, visaType);
+}
 
 // ---------- 2. The saved service profile carries every field, visaExpiry included ----------
 const riya = customer('c-riya');
 await save('c-riya');
 const profile = stored('c-riya');
-for (const key of ['phone', 'city', 'visaType', 'visaExpiry', 'noticePeriod', 'startDate', 'expectedPay', 'currentTitle', 'currentEmployer', 'educationLevel',
-  'educationSubject', 'educationSchool', 'educationYear', 'languages', 'relocate', 'drivingLicence', 'portfolio', 'diversity']) assert.ok(key in profile, key + ' is in profile_json');
+const FIELDS = ['phone', 'city', 'visaType', 'visaExpiry', 'noticePeriod', 'startDate', 'expectedPay', 'currentTitle', 'currentEmployer', 'educationLevel',
+  'educationSubject', 'educationSchool', 'educationYear', 'languages', 'relocate', 'drivingLicence', 'portfolio', 'diversity'];
+for (const key of FIELDS) assert.ok(key in profile, key + ' is in profile_json');
 assert.deepEqual([profile.visaType, profile.visaExpiry, profile.expectedPay, profile.educationYear, profile.portfolio], ['stamp-1g', day(200), 42000, 2026, 'https://example.com/riya']);
 assert.deepEqual(profile.languages, [{ language: 'English', level: 'native' }]);
-// The draft carries them too, before the customer saves.
+// The draft carries them too, while the rest of the form is still missing.
 const draftUser = customer('c-draft');
-await call(SERVICE + '/draft', { method: 'PUT', headers: person('c-draft'), data: { ...base, ...answers, previous: '' } });
-assert.equal(JSON.parse(sql.prepare('SELECT profile_json FROM onboarding_drafts WHERE candidate_id = ?').get('c-draft').profile_json).phone, '+353 85 000 0000');
+await call(DETAILS, { method: 'PUT', headers: person('c-draft'), data: { values: answers } });
+assert.equal(revision('c-draft'), 0, 'the service is not on yet');
+const draft = JSON.parse(sql.prepare('SELECT profile_json FROM onboarding_drafts WHERE candidate_id = ?').get('c-draft').profile_json);
+for (const key of FIELDS) assert.deepEqual(draft[key], profile[key], key + ' is in the draft');
 
 // ---------- 3. The details checklist ----------
 let list = await mine('c-riya');
-assert.deepEqual([...new Set(list.items.map((entry) => entry.group))], ['Contact', 'Right to work', 'Job wanted', 'Background', 'Links', 'Extras']);
+assert.deepEqual([...new Set(list.items.map((entry) => entry.group))],
+  ['Contact', 'Right to work', 'Job wanted', 'Experience and education', 'More answers', 'CV', 'Job email']);
 for (const entry of list.items) assert.deepEqual(Object.keys(entry).filter((k) => ['key', 'label', 'group', 'status', 'why'].includes(k)).sort(), ['group', 'key', 'label', 'status', 'why']);
 assert.equal(item(list, 'phone').status, 'done');
 assert.equal(item(list, 'visa-type').status, 'done');
@@ -123,8 +127,8 @@ assert.equal(item(list, 'start-date').status, 'missing', 'an optional answer lef
 assert.equal(item(list, 'current-title').status, 'missing');
 assert.equal(item(list, 'job-email').status, 'missing');
 assert.equal(list.complete, true, 'every required answer is in and fresh');
-assert.ok(list.required > 10);
-assert.ok(list.updatedAt);
+assert.ok(list.items.filter((entry) => entry.required).length > 10);
+assert.ok(list.service.updatedAt);
 // Missing: a customer who has not answered anything new.
 customer('c-bare', { permission: true });
 const bare = await mine('c-bare');
@@ -137,8 +141,8 @@ await save('c-bare', { ...answers });
 assert.equal(revision('c-bare'), beforeRevision + 1);
 assert.equal(item(await mine('c-bare'), 'phone').status, 'done');
 // Only this customer's own list; strangers get nothing.
-await call('/api/me/details-checklist', {}, 401);
-await call('/api/me/details-checklist', { method: 'POST', headers: person('c-bare'), data: {} }, 405);
+await call(DETAILS, {}, 401);
+await call(DETAILS, { method: 'POST', headers: person('c-bare'), data: {} }, 405);
 
 // Out of date rules.
 await save('c-riya', { visaExpiry: day(20) });
@@ -171,6 +175,7 @@ await call(STAFF, { headers: bookings }, 403);
 await call(STAFF, { headers: person('stranger') }, 403);
 await call('/api/staff/candidates/nobody/details-checklist', { headers: admin }, 404);
 const staffList = await call(STAFF, { headers: admin });
+assert.ok(staffList.required > 10 && staffList.updatedAt);
 assert.deepEqual(staffList.items.map((entry) => [entry.key, entry.status]), (await mine('c-riya')).items.map((entry) => [entry.key, entry.status]));
 
 // ---------- 4. Ask the customer to update ----------
@@ -267,11 +272,12 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action 
 await call(TICK, { method: 'POST', headers: admin, data: { item: 'job-email-linkedin', done: false } });
 assert.equal(item(await mine('c-riya'), 'job-email-linkedin').status, 'missing');
 // The customer ticks the Indeed one and the forwarding one; the customer cannot tick the staff one.
-const ME_TICK = '/api/me/details-checklist/tick';
+const ME_TICK = DETAILS + '/tick';
 await call(ME_TICK, { method: 'POST', headers: person('c-riya'), data: { item: 'job-email-linkedin', done: true } }, 422);
 await call(ME_TICK, { method: 'POST', headers: person('c-riya'), data: { item: 'indeed-job-email', done: true } });
 list = await mine('c-riya');
 assert.equal(item(list, 'indeed-job-email').status, 'done');
+assert.equal(item(await mine('c-gate'), 'indeed-job-email').status, 'missing', 'a tick counts only for the customer who gave it');
 assert.equal(item(list, 'linkedin-forwarded').status, 'missing');
 const completeBefore = list.complete;
 await call(ME_TICK, { method: 'POST', headers: person('c-riya'), data: { item: 'linkedin-forwarded', done: true } });
@@ -319,7 +325,7 @@ assert.equal(stored('c-stale').visaExpiry, '', 'expiry ignored for stamp 4');
 // The customer dashboard has no account-access tick box: since 15 Dec 2026 (#81) it stopped nothing, and the public Terms (#91)
 // describe job accounts without it. The server route went on 23 Dec 2026.
 const dashboardHtml = await readFile(new URL('../dist/dashboard.html', import.meta.url), 'utf8');
-const serviceJs = await readFile(new URL('../dist/application-service.js', import.meta.url), 'utf8');
+const detailsJs = await readFile(new URL('../dist/customer-details.js', import.meta.url), 'utf8');
 assert.doesNotMatch(dashboardHtml, /id="account-access/, 'the dashboard has no account-access tick box');
-assert.doesNotMatch(serviceJs, /account-access|will not use your LinkedIn or Indeed account/, 'the dashboard script never offers the old consent');
+assert.doesNotMatch(dashboardHtml + detailsJs, /account-access|will not use your LinkedIn or Indeed account/, 'the page never offers the old consent');
 console.log('application answers ok');

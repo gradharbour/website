@@ -486,7 +486,7 @@ function connectionsPart() {
     const open = (form) => { bar.hidden = true; row.append(form); form.querySelector('input')?.focus(); };
     const close = () => load();
     if (item.site === 'job-email') {
-      if (item.status !== 'connected') row.append(el('p', { class: 's-file-note', text: 'Connect it with Google from the customer’s Profile, logged in as their dedicated job Gmail.' }));
+      if (item.status !== 'connected') row.append(el('p', { class: 's-file-note', text: 'Connect it with Google on the customer’s dashboard, under Details, logged in as their dedicated job Gmail.' }));
       row.append(bar);
       return row;
     }

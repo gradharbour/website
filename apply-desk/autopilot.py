@@ -54,7 +54,7 @@ META = ".lease"                             # in the worker folder: {candidateId
 MAX_CV_TEXT = 60000
 MAX_PAGE = 1500000
 DROPPED = ("fit", "ats", "closed", "job-board", "duplicate", "language", "right-to-work")
-VISA_TYPES = {"stamp-4": "Stamp 4", "stamp-1g": "Stamp 1G", "stamp-2": "Stamp 2", "eu-eea-uk": "Citizen or settled",
+VISA_TYPES = {"stamp-4": "Stamp 4", "stamp-1g": "Stamp 1G", "stamp-2": "Stamp 2", "eu-eea-uk": "Citizen or settled", "citizen": "Citizen or settled",
               "critical-skills": "Critical Skills Employment Permit", "general-employment": "General Employment Permit"}
 # The platform's application status -> status.csv's word (core.STATUSES).
 APPLICATION_STATUS = {"submitted": "applied", "interview": "interview", "offer": "offer", "rejected": "rejected", "withdrawn": "withdrawn"}

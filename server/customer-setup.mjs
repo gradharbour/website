@@ -177,9 +177,9 @@ async function setupSave(request, env, user, id) {
   ]);
   if (!updated.results?.length) fail(409, 'The customer or a teammate changed this setting. Reload it and try again.');
   if (data.mode === 'active') {
-    // The right-to-work answer given here shows in My services and on the customer's card too, as when the customer saves
-    // the form (application-service.mjs; QA 23 Dec 2026, B9).
-    await batch(db, [stmt(db, 'DELETE FROM onboarding_drafts WHERE candidate_id = ? AND updated_at <= ?', id, at), profileToPermissionWrite(db, id, profile)].filter(Boolean));
+    // The lists, the emails and the agents read copies of these answers, as when the customer saves the form (QA 23 Dec 2026, B9).
+    await batch(db, [stmt(db, 'DELETE FROM onboarding_drafts WHERE candidate_id = ? AND updated_at <= ?', id, at),
+      ...detailsCopies(db, id, profile, DETAILS_FORM.map(([key]) => key).filter((key) => data[key] !== undefined), at)]);
   }
   await accessSendNow(env, new URL(request.url).origin, notice);
   return json({ mode: data.mode, revision: updated.results[0].revision });
@@ -199,6 +199,7 @@ async function setupCv(request, env, user, id) {
       VALUES (?, ?, NULL, 'cv', ?, '', ?, ?)`, crypto.randomUUID(), id, channel, user.email, at),
     setupActivity(db, user, 'CV uploaded', id, at),
   ]);
+  await detailsAfterCv(env, { id, email: candidate.email }, url.origin, user);
   return response;
 }
 

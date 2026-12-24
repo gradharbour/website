@@ -1,7 +1,7 @@
 // Customer service tracking on top of the application service: CV keyword match per tailored CV,
 // deliverables, self-declared permission dates, 1-on-1 sessions, progress timelines and the weekly summary.
 
-// Same matching rule as dist/customer-cv-keywords.js: whole phrase, case-insensitive, NFKC-normalised.
+// The matching rule: whole phrase, case-insensitive, NFKC-normalised. The result is for the team; no page or report of a customer has it.
 function atsNormalize(value) {
   return String(value).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 }
@@ -106,15 +106,13 @@ async function saveDeliverable(request, db, user, candidateId) {
 }
 
 // Self-declared permission. Only date arithmetic; never a judgement about the permission.
-const PERMISSION_TYPES = new Set(['', 'Stamp 2', 'Stamp 1G', 'Stamp 1', 'Stamp 4', 'Citizen or settled', 'Not sure']);
-
 function permissionDaysLeft(end, today) {
   if (!end) return null;
   return Math.round((Date.parse(end + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
 }
 
-// The latest permission end date a customer can enter (QA, 17 Dec 2026: 2099 was accepted): 5 years from today. Used by
-// My services (permission dates) and the application form ("Permission valid until"), on the server and as the form's max.
+// The latest permission end date a customer can enter (QA, 17 Dec 2026: 2099 was accepted): 5 years from today. The server
+// checks it and the form has it as its max.
 const PERMISSION_END_MAX_YEARS = 5;
 const PERMISSION_END_TOO_FAR = 'Enter an end date no more than ' + PERMISSION_END_MAX_YEARS + ' years from today.';
 function permissionEndMax(today = todayInDublin()) {
@@ -125,39 +123,10 @@ function permissionEndCheck(end, today = todayInDublin()) {
   return end;
 }
 
-// The permission answer is kept in two places: My services (candidate_search_preferences) and the application form
-// (profile_json visaType and visaExpiry). A save in one updates the other, so the customer is never asked twice and
-// the two never disagree (QA G17).
-const PERMISSION_TO_VISA = { 'Stamp 1G': 'stamp-1g', 'Stamp 2': 'stamp-2', 'Stamp 4': 'stamp-4' };
-const VISA_TO_PERMISSION = { 'stamp-1g': 'Stamp 1G', 'stamp-2': 'Stamp 2', 'stamp-4': 'Stamp 4', 'eu-eea-uk': 'Citizen or settled',
+// The right-to-work answer is asked in one place, the form (profile_json visaType and visaExpiry). This is the word for it in
+// candidate_search_preferences, the copy that the lists, the reports and the agents read (detailsCopies, customer-dashboard.mjs).
+const VISA_TO_PERMISSION = { 'stamp-1g': 'Stamp 1G', 'stamp-2': 'Stamp 2', 'stamp-4': 'Stamp 4', 'eu-eea-uk': 'Citizen or settled', citizen: 'Citizen or settled',
   'critical-skills': 'Stamp 1', 'general-employment': 'Stamp 1' };
-const PERMISSION_NO_END = ['eu-eea-uk', 'stamp-4'];
-// My services saved: the same answer in the confirmed application profile and the saved draft. A type the form cannot
-// name ("Not sure", "Stamp 1") leaves the form's own visa type as it is.
-async function permissionToProfileWrites(db, candidateId, type, end) {
-  const writes = [];
-  for (const table of ['application_permissions', 'onboarding_drafts']) {
-    const row = await stmt(db, `SELECT profile_json FROM ${table} WHERE candidate_id = ?`, candidateId).first();
-    if (!row) continue;
-    let profile;
-    try { profile = JSON.parse(row.profile_json || '{}') || {}; } catch { continue; }
-    const visaType = PERMISSION_TO_VISA[type] || profile.visaType || '';
-    const visaExpiry = PERMISSION_NO_END.includes(visaType) ? '' : end || '';
-    if (profile.visaType === visaType && (profile.visaExpiry || '') === visaExpiry) continue;
-    writes.push(stmt(db, `UPDATE ${table} SET profile_json = ? WHERE candidate_id = ? AND profile_json = ?`,
-      JSON.stringify({ ...profile, visaType, visaExpiry }), candidateId, row.profile_json));
-  }
-  return writes;
-}
-// The application form confirmed: the same answer in My services. An "other" status keeps the type saved there.
-function profileToPermissionWrite(db, candidateId, profile) {
-  if (!profile?.visaType) return null;
-  const type = VISA_TO_PERMISSION[profile.visaType] ?? null;
-  const end = PERMISSION_NO_END.includes(profile.visaType) ? null : profile.visaExpiry || null;
-  return stmt(db, `INSERT INTO candidate_search_preferences (candidate_id, permission_type, permission_end) VALUES (?1, COALESCE(?2, ''), ?3)
-    ON CONFLICT(candidate_id) DO UPDATE SET permission_type = COALESCE(?2, candidate_search_preferences.permission_type), permission_end = ?3`,
-  candidateId, type, end);
-}
 
 // One week for the customer's weekly numbers: the report, its email and the dashboard's Week view all use it (QA, 17 Dec
 // 2026: they counted over different windows). Monday 00:00 to the next Monday 00:00,
@@ -204,7 +173,8 @@ const PROGRESS_ORDER = ['shortlisted', 'approved', 'declined', 'closed', 'submit
 
 // One row per shortlisted job. The team's view (staff) adds the CV file, the ATS breakdown, Apply Desk's fit, the cover letter, the
 // evidence link, why a job closed, and what the edit form of an application needs (note, follow-up day, last change), so one answer
-// fills the whole Jobs tab of the customer's window; the customer's own view never has those.
+// fills the whole Jobs tab of the customer's window. The customer's own page (mine) has the roles of CUSTOMER_ROLES, each as customerRole
+// leaves it, without any of that (customer-dashboard.mjs).
 // Every number on the customer's page, week and weekly email is counted from these rows, so roles with an application come
 // before the rest: past the limit only the oldest roles nobody applied to are left out (QA 23 Dec 2026: the newest 100
 // roles were read, and an older interview went missing after a few weeks).
@@ -216,28 +186,29 @@ const PROGRESS_MOVED = `AND (m.created_at >= ?2 AND m.created_at < ?3 OR ${SENT_
       OR EXISTS (SELECT 1 FROM application_status_events x WHERE x.application_id = a.id AND x.occurred_at >= ?2 AND x.occurred_at < ?3)
       OR EXISTS (SELECT 1 FROM application_updates x WHERE x.application_id = a.id AND x.received_at >= ?2 AND x.received_at < ?3)
       OR EXISTS (SELECT 1 FROM job_mail_events x WHERE x.work_id = d.id AND x.received_at >= ?2 AND x.received_at < ?3))`;
-async function customerProgress(db, candidateId, { staff = false, moved = null } = {}) {
+async function customerProgress(db, candidateId, { staff = false, mine = false, moved = null } = {}) {
   const rows = await all(stmt(db, `SELECT m.id, m.company, m.role, m.location, m.created_at AS shortlistedAt, m.decision, m.decided_at AS decidedAt,
       m.closed_at AS closedAt, m.closed_reason AS closedReason, m.withdrawn_at AS withdrawnAt, m.fit_json AS fit, m.url,
       a.id AS applicationId, a.status, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn, a.updated_at AS updatedAt,
       a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl, a.notes, a.follow_up_on AS followUpOn,
-      d.state AS workState, d.delivery_day AS deliveryDay,
+      d.state AS workState, d.delivery_day AS deliveryDay, d.cover_text IS NOT NULL AS hasCover,
       v.id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
       v.ats_detail_json AS atsDetail,
       CASE WHEN a.id IS NULL THEN NULL WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || m.id) THEN 'customer' ELSE 'team' END AS appliedBy
     FROM matches m LEFT JOIN applications a ON a.match_id = m.id
     LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id
     LEFT JOIN application_cv_versions v ON v.id = COALESCE(a.cv_version_id, m.review_cv_id, d.cv_id)
-    WHERE m.candidate_id = ?1 ${moved ? PROGRESS_MOVED : ''} ORDER BY (a.id IS NULL AND COALESCE(d.state, '') <> 'emailed'), m.created_at DESC, m.id LIMIT ${moved ? 2 * PROGRESS_LIMIT : PROGRESS_LIMIT}`,
-  candidateId, ...(moved ? [moved.start, moved.end, moved.startDay, moved.endDay] : [])));
+    WHERE m.candidate_id = ?1 ${moved ? PROGRESS_MOVED : mine ? CUSTOMER_ROLES : ''} ORDER BY (a.id IS NULL AND COALESCE(d.state, '') <> 'emailed'), m.created_at DESC, m.id LIMIT ${moved ? 2 * PROGRESS_LIMIT : PROGRESS_LIMIT}`,
+  candidateId, ...(moved ? [moved.start, moved.end, moved.startDay, moved.endDay] : mine ? [serviceFuture(-CUSTOMER_ROLE_DAYS * 1440)] : [])));
   // Shown newest first, whether or not an application was made.
   const before = (a, b) => (a < b ? -1 : Number(a > b));
   rows.sort((a, b) => before(b.shortlistedAt, a.shortlistedAt) || before(a.id, b.id));
-  const events = rows.length ? await all(stmt(db, `SELECT e.application_id AS id, e.status, e.occurred_at AS date FROM application_status_events e
-    JOIN applications a ON a.id = e.application_id JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ? ORDER BY e.id`, candidateId)) : [];
-  const replies = rows.length ? await all(stmt(db, `SELECT e.work_id AS id, e.category, e.received_at AS date FROM job_mail_events e
-    JOIN delegated_work d ON d.id = e.work_id WHERE d.candidate_id = ? AND e.category NOT IN ('receipt', 'review') ORDER BY e.received_at`, candidateId)) : [];
-  const employer = rows.length ? await updatesFor(db, candidateId) : [];
+  const [events, replies, employer] = rows.length ? await Promise.all([
+    all(stmt(db, `SELECT e.application_id AS id, e.status, e.occurred_at AS date FROM application_status_events e
+      JOIN applications a ON a.id = e.application_id JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ? ORDER BY e.id`, candidateId)),
+    all(stmt(db, `SELECT e.work_id AS id, e.category, e.received_at AS date, e.meeting_json AS meeting FROM job_mail_events e
+      JOIN delegated_work d ON d.id = e.work_id WHERE d.candidate_id = ? AND e.category NOT IN ('receipt', 'review') ORDER BY e.received_at`, candidateId)),
+    updatesFor(db, candidateId)]) : [[], [], []];
   // Grouped once: with hundreds of roles, searching each whole list for every row costs too much time on the Free plan.
   const group = (list, key) => list.reduce((map, item) => { if (map.has(item[key])) map.get(item[key]).push(item); else map.set(item[key], [item]); return map; }, new Map());
   const [eventsOf, repliesOf, updatesOf] = [group(events, 'id'), group(replies, 'id'), group(employer, 'applicationId')];
@@ -260,17 +231,17 @@ async function customerProgress(db, candidateId, { staff = false, moved = null }
       timeline.push({ stage: row.status, date: row.status === 'interview' ? row.interviewAt || row.updatedAt : row.status === 'offer' ? row.offerAt || row.updatedAt : row.updatedAt });
     }
     const stage = timeline.reduce((best, item) => PROGRESS_ORDER.indexOf(item.stage) > PROGRESS_ORDER.indexOf(best) ? item.stage : best, 'shortlisted');
-    const missing = jsonOr(row.atsMissing, []);
-    const item = { id: row.id, company: row.company, role: row.role, location: row.location, stage, atsScore: row.atsScore,
-      atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], timeline };
+    const item = { id: row.id, company: row.company, role: row.role, location: row.location, stage, timeline };
     // appliedBy: 'customer' only when the person applied on their own and Apply Desk recorded it (QA G14).
     if (row.appliedBy === 'customer') item.appliedBy = 'customer';
     // Sent as an email, and the employer has not confirmed it yet.
     if (!row.applicationId && row.workState === 'emailed') item.unconfirmed = true;
     // The customer stopped this role: the stage stays 'declined', and the pages say who stopped it.
     if (row.withdrawnAt) item.stoppedByCustomer = true;
+    if (mine) return customerRole(item, row, updates, repliesOf.get(row.id) || []);
     if (!staff) return item;
-    return { ...item, url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
+    const missing = jsonOr(row.atsMissing, []);
+    return { ...item, atsScore: row.atsScore, atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
       closedAt: row.closedAt, closedReason: row.closedReason, status: row.status || null, submittedOn: row.applicationId ? row.submittedOn : null,
       notes: row.notes || '', followUpOn: row.followUpOn || null, updatedAt: row.updatedAt || null,
@@ -283,15 +254,14 @@ async function customerSessions(db, candidateId) {
     WHERE candidate_id = ? AND kind = 'session' ORDER BY starts_at DESC LIMIT 20`, candidateId));
 }
 
-// The answer saved in My services or, without one, the application form's. A date from the form is used only when it
+// The answer in candidate_search_preferences or, without one, the form's. A date from the form is used only when it
 // belongs to the type shown. type and endDate: candidate_search_preferences; visaType and visaExpiry: the form.
 function permissionAnswer({ type, endDate, visaType, visaExpiry }) {
   const formType = VISA_TO_PERMISSION[visaType];
   return { type: type || formType || '', end: endDate || (type && type !== formType ? null : visaExpiry || null) };
 }
 
-// The permission dates as the customer gave them in My services or, when they gave them only in the application form,
-// from there (QA G17: never ask twice). max is the latest end date the form accepts.
+// The permission dates as the customer gave them (QA G17: never ask twice). max is the latest end date the form accepts.
 async function customerPermission(db, candidateId) {
   const saved = await stmt(db, `SELECT s.permission_type AS type, s.permission_end AS endDate,
       json_extract(p.profile_json, '$.visaType') AS visaType, json_extract(p.profile_json, '$.visaExpiry') AS visaExpiry
@@ -302,10 +272,11 @@ async function customerPermission(db, candidateId) {
   return { type, end, daysLeft: permissionDaysLeft(end, today), max: permissionEndMax(today) };
 }
 
-async function progressFor(db, candidateId, { staff = false } = {}) {
+// One customer for the team. The customer's own page is customerHome (customer-dashboard.mjs).
+async function progressFor(db, candidateId) {
   const [applications, deliverables, sessions, permission, services] = await Promise.all([
-    customerProgress(db, candidateId, { staff }), listDeliverables(db, candidateId), customerSessions(db, candidateId), customerPermission(db, candidateId),
-    serviceAccessFor(db, candidateId, { staff })]);
+    customerProgress(db, candidateId, { staff: true }), listDeliverables(db, candidateId), customerSessions(db, candidateId), customerPermission(db, candidateId),
+    serviceAccessFor(db, candidateId, { staff: true })]);
   // week: this week as the dashboard's Week view counts it (customerWeek), Monday 00:00 Irish time to the next Monday.
   const { start, end } = customerWeek(todayInDublin());
   return { permission, applications, deliverables, sessions, services, week: { start, end } };
@@ -575,10 +546,7 @@ async function founderOverview(db) {
 async function customerServicesRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
-  if (pathname === '/api/progress' && method === 'GET') return json(await progressFor(env.DB, user.id));
-  if (pathname === '/api/deliverables' && method === 'GET') return json({ deliverables: await listDeliverables(env.DB, user.id) });
   if (pathname === '/api/sessions/slots' && method === 'GET') return introCallSlots(request, env);
-  if (pathname === '/api/sessions' && method === 'GET') return json({ sessions: await customerSessions(env.DB, user.id) });
   if (pathname === '/api/sessions' && method === 'POST') return bookSession(request, env, user);
   return null;
 }
@@ -599,7 +567,7 @@ async function staffServicesRoute(request, env, url, user) {
   if (!match) return null;
   const id = decodePath(match[1]);
   if (!await candidateExists(env.DB, id)) fail(404, 'This customer was not found.');
-  if (match[2] === 'progress' && method === 'GET') return json(await progressFor(env.DB, id, { staff: true }));
+  if (match[2] === 'progress' && method === 'GET') return json(await progressFor(env.DB, id));
   if (match[2] === 'deliverables' && method === 'PUT') return saveDeliverable(request, env.DB, user, id);
   return null;
 }

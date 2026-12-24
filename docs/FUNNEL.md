@@ -51,8 +51,8 @@ Redeploy `docs/booking-mail.gs` in the company mailbox's Apps Script project so 
 | Service | Where | Check |
 | --- | --- | --- |
 | Apply through the application service | His `application-service.mjs` and `application-jobs.mjs`, unchanged; submissions stay disabled and test mail goes to the company inbox only | `check-application-service.mjs` |
-| CV keyword match per tailored CV | `serviceDocument` scores the CV lines against the job title and listed requirements with the same whole-phrase rule as the customer CV checker; stored in `application_cv_versions.ats_score` and `ats_missing_json` | `check-customer-services.mjs` |
-| CV and LinkedIn deliverables | `service_deliverables`; customers read `/api/deliverables`, founders write `PUT /api/staff/candidates/:id/deliverables` (audited) | `check-customer-services.mjs` |
+| CV keyword match per tailored CV | `serviceDocument` scores the CV lines against the job title and listed requirements as whole phrases; stored in `application_cv_versions.ats_score` and `ats_missing_json`. For the team only: no page and no report of a customer has a score | `check-customer-services.mjs` |
+| CV and LinkedIn deliverables | `service_deliverables`; customers read them in `/api/progress` (what is begun or what a service includes), founders write `PUT /api/staff/candidates/:id/deliverables` (audited) | `check-customer-services.mjs` |
 | Permission dates | `candidate_search_preferences.permission_type` and `permission_end`, self-declared; days left in both dashboards with official links. Matching already skips jobs without sponsorship for people who need it (`serviceReason`) | `check-customer-services.mjs` |
 | 1-on-1 sessions | `/api/sessions` on the intro-call slot engine (`intro_calls.kind='session'`) | `check-customer-services.mjs` |
 | Progress | `/api/progress` (timeline per job, up to 500 roles, the ones with an application first) and `/api/staff/progress` (who is behind, today's actions; up to 200 accounts, paying and waiting customers first, and `totalAccounts`) | `check-customer-services.mjs`, `check-command-centre.mjs` |

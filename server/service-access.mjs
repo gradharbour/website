@@ -1,5 +1,5 @@
 // Service access: the paid services a customer has, with the purchase date and the expiry date. A GradHarbour owner
-// gives, changes and removes access in Operations; the team can see it; the customer sees their own in My services.
+// gives, changes and removes access in Operations; the team can see it; the customer sees their own on the Overview of their dashboard.
 // Dates are Irish calendar dates, and access runs to the end of the expiry date. Removing access keeps the record, with
 // who removed it and when, so the customer and the team still see the history. Every change goes to the activity log.
 
@@ -129,7 +129,7 @@ function serviceNoticeCopy(row, origin) {
   const team = setupNoticeCopy(row, origin);
   if (team) return team;
   if (row.kind === 'service-mode') {
-    if (data.mode === 'active') return ['Your GradHarbour Application Support is on', 'You turned on GradHarbour Application Support. '
+    if (data.mode === 'active') return ['Your GradHarbour Application Support is on', 'GradHarbour Application Support is on for your account. '
       + 'Our team decides which roles to apply for, within the job titles and places you set, and a named team member checks each role and CV before we apply. You can pause it at any time in your dashboard.\n\n' + origin + '/dashboard'];
     if (data.mode === 'paused') return ['Your GradHarbour Application Support is paused', 'You paused GradHarbour Application Support. '
       + 'No new applications go out while it is paused. Turn it back on in your dashboard when you are ready.\n\n' + origin + '/dashboard'];
@@ -317,12 +317,6 @@ async function liveAccessByCustomer(db, today) {
 
 function serviceAccessList() {
   return [...SERVICE_ACCESS].map(([service, label]) => ({ service, label }));
-}
-
-async function customerAccessRoute(request, env, url, user) {
-  if (url.pathname !== '/api/services') return null;
-  if (request.method !== 'GET') fail(405, 'Use GET to see your services.');
-  return json({ services: await serviceAccessFor(env.DB, user.id) });
 }
 
 async function staffAccessRoute(request, env, url, user) {

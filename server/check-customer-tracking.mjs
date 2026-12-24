@@ -70,40 +70,45 @@ const permit = (id, mode, profile = {}) => insert(`INSERT INTO application_permi
 permit('alice', 'active', { linkedin: 'linkedin.com/in/alice-given' });
 permit('bob', 'active', {});
 permit('dan', 'paused', {});
+// The person's own page: what it shows under Details, and a save of some of the answers there.
+const details = (headers, values, status) => call('/api/me/details', { headers, ...(values ? { method: 'PUT', data: { values } } : {}) }, status);
+const ownLink = async (headers) => (await details(headers)).answers.linkedin;
 
 // ---------- 1. LinkedIn links ----------
-// Until someone saves a link, the one given with the application service shows (cleaned), for the person and the team.
-assert.deepEqual((await call('/api/linkedin', { headers: alice })).linkedin, { url: 'https://www.linkedin.com/in/alice-given', updatedAt: null, by: 'you' });
+// Until someone saves a link, the one given with the application service shows, for the person as they typed it and for the team cleaned.
+assert.equal(await ownLink(alice), 'linkedin.com/in/alice-given');
 assert.deepEqual((await call('/api/staff/candidates/alice/linkedin', { headers: owner })).linkedin,
   { url: 'https://www.linkedin.com/in/alice-given', updatedAt: null, by: 'application-service' });
 assert.equal((await call('/api/staff/progress', { headers: owner })).customers.find((row) => row.id === 'alice').linkedin, 'https://www.linkedin.com/in/alice-given');
 // Only linkedin.com profile links (/in/<name>), with or without https:// or www, a country subdomain or a trailing slash.
 for (const [input, saved] of [['linkedin.com/in/alice-1', 'https://www.linkedin.com/in/alice-1'], ['https://ie.linkedin.com/in/Alice_Smith/', 'https://www.linkedin.com/in/Alice_Smith'],
   ['http://www.linkedin.com/in/alice-2?trk=x#y', 'https://www.linkedin.com/in/alice-2']]) {
-  assert.equal((await call('/api/linkedin', { method: 'PUT', headers: alice, data: { url: input } })).linkedin.url, saved, input);
+  assert.equal((await details(alice, { linkedin: input, linkedinWas: '' })).answers.linkedin, saved, input);
 }
 for (const bad of ['https://www.linkedin.com/company/acme', 'https://linkedin.com.evil.example/in/alice', 'https://evil.example/linkedin.com/in/alice',
   'javascript:alert(1)', 'ftp://linkedin.com/in/alice', 'https://u:p@linkedin.com/in/alice', 'https://linkedin.com:8443/in/alice',
   'https://www.linkedin.com/in/', 'https://www.linkedin.com/in/a', 'https://www.linkedin.com/in/alice/details', 'x'.repeat(301), 42]) {
-  assert.match((await call('/api/linkedin', { method: 'PUT', headers: alice, data: { url: bad } }, 422)).error, /LinkedIn profile link/, String(bad));
+  assert.match((await details(alice, { linkedin: bad, linkedinWas: '' }, 422)).error, /LinkedIn profile link/, String(bad));
 }
 const savedByAlice = (await call('/api/staff/candidates/alice/linkedin', { headers: owner })).linkedin;
 assert.deepEqual([savedByAlice.url, savedByAlice.by], ['https://www.linkedin.com/in/alice-2', 'customer']);
-// The team saves (owner and admins); the person then sees it as the team's. Booking staff and other people cannot.
+// The team saves (owner and admins); the person then sees that link. Booking staff and other people cannot.
 await call('/api/staff/candidates/alice/linkedin', { method: 'PUT', headers: mate, data: { url: 'linkedin.com/in/alice-team' } });
-assert.deepEqual([(await call('/api/linkedin', { headers: alice })).linkedin.url, (await call('/api/linkedin', { headers: alice })).linkedin.by],
-  ['https://www.linkedin.com/in/alice-team', 'team']);
+assert.equal(await ownLink(alice), 'https://www.linkedin.com/in/alice-team');
 assert.equal(sql.prepare("SELECT updated_by AS by FROM candidate_links WHERE candidate_id = 'alice'").get().by, 'mate@example.com');
 await call('/api/staff/candidates/alice/linkedin', { headers: bookings }, 403);
 await call('/api/staff/candidates/alice/linkedin', { method: 'PUT', headers: bookings, data: { url: '' } }, 403);
 await call('/api/staff/candidates/alice/linkedin', { headers: bob }, 403);
 await call('/api/staff/candidates/nobody/linkedin', { headers: owner }, 404);
 await call('/api/staff/candidates/alice/linkedin', { method: 'DELETE', headers: owner }, 405);
-await call('/api/linkedin', { headers: carol }, 409);
-await call('/api/linkedin', {}, 401);
+// Somebody without an account gets an empty page, and a look at it opens no account.
+assert.deepEqual((await details(carol)).answers, {});
+assert.deepEqual((await call('/api/progress', { headers: carol })).applications, []);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'carol'").get().n, 0);
+await call('/api/me/details', {}, 401);
 // An empty link removes it, and the application-form link does not come back.
 assert.equal((await call('/api/staff/candidates/alice/linkedin', { method: 'PUT', headers: owner, data: { url: '' } })).linkedin.url, null);
-assert.equal((await call('/api/linkedin', { headers: alice })).linkedin.url, null);
+assert.equal(await ownLink(alice), '');
 assert.equal((await call('/api/staff/progress', { headers: owner })).customers.find((row) => row.id === 'alice').linkedin, null);
 await call('/api/staff/candidates/alice/linkedin', { method: 'PUT', headers: owner, data: { url: 'linkedin.com/in/alice-final' } });
 assert.equal((await call('/api/staff/candidates/alice', { headers: owner })).candidate.linkedin.url, 'https://www.linkedin.com/in/alice-final');
@@ -122,17 +127,16 @@ console.log('Passed LinkedIn links: application-form fallback, profile links onl
   const link = 'https://www.linkedin.com/in/new-one';
   assert.deepEqual(forms(), [[{ name: 'Bob', linkedin: link, roles: 'Sales' }, at], [{ name: 'Bob', linkedin: link }, at]]);
   assert.equal(sql.prepare("SELECT revision FROM application_permissions WHERE candidate_id = 'bob'").get().revision, 1);
-  await call('/api/linkedin', { method: 'PUT', headers: bob, data: { url: '' } });
+  await details(bob, { linkedin: '', linkedinWas: link });
   assert.deepEqual(forms().map(([profile]) => profile.linkedin), ['', ''], 'a removed link is removed there too');
   assert.equal(JSON.parse(sql.prepare("SELECT profile_json FROM application_permissions WHERE candidate_id = 'alice'").get().profile_json).linkedin, 'https://www.linkedin.com/in/alice-final');
   sql.exec("DELETE FROM onboarding_drafts WHERE candidate_id = 'bob'; UPDATE application_permissions SET profile_json = '{}' WHERE candidate_id = 'bob'; DELETE FROM candidate_links WHERE candidate_id = 'bob'");
 }
 
-// "New roles found" counts the roles its own list shows (QA 23 Dec 2026, F-extra): not a role without a prepared CV, and not
-// one the Apply queue dropped as a duplicate.
+// The roles in preparation on the person's page (QA 23 Dec 2026, F-extra): not a role without a prepared CV, and not one the
+// Apply queue dropped as a duplicate.
 {
-  const found = async () => [(await call('/api/overview', { headers: bob })).readyToReview,
-    (await call('/api/matches', { headers: bob })).matches.filter((match) => match.decision === 'pending').length];
+  const found = async () => (await call('/api/progress', { headers: bob })).applications.map((item) => [item.id, item.stage]);
   const waiting = (id, prepared, note = null) => {
     insert(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at)
       VALUES (?, 'bob', 'Synthetic Media', 'Waiting Role', 'Dublin', 'https://jobs.example.com/w', '', 'pending', ?)`, id, at);
@@ -142,7 +146,7 @@ console.log('Passed LinkedIn links: application-form fallback, profile links onl
     if (note) insert("INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?, 'bob', 'closed', ?, ?, ?)", id, note, at, at);
   };
   waiting('w-no-cv', false); waiting('w-ready', true); waiting('w-dropped', true, 'Dropped: duplicate. Already applied.');
-  assert.deepEqual(await found(), [1, 1]);
+  assert.deepEqual(await found(), [['w-ready', 'shortlisted']]);
   sql.exec("DELETE FROM applydesk_queue; UPDATE matches SET review_cv_id = NULL WHERE id LIKE 'w-%'; DELETE FROM application_cv_versions WHERE id LIKE 'cv-w-%'; DELETE FROM matches WHERE id LIKE 'w-%'");
 }
 
@@ -166,23 +170,25 @@ for (const [data, why] of [[{ category: 'hired', receivedOn: today }, 'category'
 await add('missing', { category: 'info', receivedOn: today }, owner, 404);
 await add('a-a', { category: 'info', receivedOn: today }, bookings, 403);
 await add('a-a', { category: 'info', receivedOn: today }, alice, 403);
-// The person sees the newest one on the job, every one in its history, and a reply step in their progress.
-const aliceRow = (await call('/api/applications', { headers: alice })).applications.find((row) => row.id === 'a-a');
-assert.deepEqual(aliceRow.latestUpdate, { category: 'interview', label: 'Interview invitation', sender: 'talent@bank.example.com', subject: 'Interview <b>invite</b>', receivedAt: at, source: 'team' });
-assert.deepEqual([aliceRow.atsScore, aliceRow.atsKind], [87, 'ats-hound']);
-assert.equal((await call('/api/applications', { headers: bob })).applications.find((row) => row.id === 'a-b').latestUpdate, null);
-const history = (await call('/api/applications/a-a/history', { headers: alice })).history;
-assert.deepEqual(history.map((item) => item.status || item.update.category), ['received', 'submitted', 'interview']);
-assert.deepEqual(history[0], { date: yesterday + 'T12:00:00.000Z', update: { category: 'received', label: 'Application received', sender: 'noreply@bank.example.com', subject: 'Thanks for applying', source: 'team' } });
-assert(history.some((item) => item.update?.label === 'Application received') && history.some((item) => item.update?.label === 'Interview invitation'));
-for (let index = 1; index < history.length; index++) assert(String(history[index - 1].date) <= String(history[index].date), 'history is in date order');
-await call('/api/applications/a-a/history', { headers: bob }, 404);
+// The person sees the newest one on the job, and every one among its dated steps: found and sent first, then what came back, in the
+// order of its dates. Nobody sees another person's.
+const [aliceRow, ...others] = (await call('/api/progress', { headers: alice })).applications;
+assert.deepEqual([aliceRow.id, others], ['m-a', []]);
+assert.deepEqual(aliceRow.update, { category: 'interview', label: 'Interview invitation', sender: 'talent@bank.example.com',
+  subject: 'Interview <b>invite</b>', receivedAt: at });
+assert.deepEqual(aliceRow.timeline, [{ stage: 'shortlisted', date: at }, { stage: 'submitted', date: today },
+  { stage: 'submitted', date: yesterday + 'T12:00:00.000Z', note: 'Application received' }, { stage: 'reply', date: at, note: 'Interview invitation' }]);
+const bobRows = (await call('/api/progress', { headers: bob })).applications;
+assert.deepEqual(bobRows.map((row) => [row.id, row.update]), [['m-b', undefined]]);
+await call('/api/staff/candidates/alice/progress', { headers: bob }, 403);
+// The team has each one with its sender and subject, and the score of the CV that was sent.
 const team = (await call('/api/staff/candidates/alice/progress', { headers: owner })).applications.find((row) => row.applicationId === 'a-a');
 assert.deepEqual(team.updates.map((row) => row.category), ['interview', 'received']);
+assert.deepEqual(team.updates[1], { id: received.id, category: 'received', label: 'Application received', sender: 'noreply@bank.example.com',
+  subject: 'Thanks for applying', receivedAt: yesterday + 'T12:00:00.000Z', source: 'team', addedBy: 'owner@example.com' });
 assert.deepEqual([team.status, team.submittedOn], ['submitted', today]);
 assert(team.timeline.some((step) => step.stage === 'reply' && step.note === 'Interview invitation'));
-const tailored = (await call('/api/cv-versions', { headers: alice })).versions.find((row) => row.id === 'cv-a');
-assert.deepEqual([tailored.atsScore, tailored.atsKind, tailored.atsMissing], [87, 'ats-hound', ['dbt']]);
+assert.deepEqual([team.cvVersionId, team.atsScore, team.atsKind, team.atsMissing], ['cv-a', 87, 'ats-hound', ['dbt']]);
 const progressRow = (await call('/api/staff/progress', { headers: owner })).customers.find((row) => row.id === 'alice');
 assert.deepEqual([progressRow.serviceMode, progressRow.appliedTotal, progressRow.interviews, progressRow.offers, progressRow.lastUpdate], ['active', 1, 0, 0, at]);
 // Only owners delete, and the log keeps who did each.
@@ -192,7 +198,8 @@ await call(`/api/staff/application-updates/${received.id}`, { method: 'DELETE', 
 assert.deepEqual((await call('/api/staff/candidates/alice/progress', { headers: owner })).applications.find((row) => row.applicationId === 'a-a').updates.map((row) => row.category), ['interview']);
 assert.deepEqual(sql.prepare("SELECT action, actor_email AS actor FROM staff_activity WHERE action LIKE 'Employer update%' AND candidate_id = 'alice' ORDER BY id").all().map((row) => row.action + ' by ' + row.actor),
   ['Employer update recorded: application received by owner@example.com', 'Employer update recorded: interview invitation by mate@example.com', 'Employer update deleted by owner@example.com']);
-console.log('Passed employer updates: team adds (owner and admins), checked kind, date and lengths, the person\'s tracker, history and progress, the team panel, owner-only delete and the log.');
+console.log('Passed employer updates: team adds (owner and admins), checked kind, date and lengths, the person\'s own page, '
+  + 'the team panel, owner-only delete and the log.');
 
 // ---------- 3. Weekly report email ----------
 // The reports themselves (who gets one, what they say, the list, the page): check-customer-reports.mjs. Here: how a weekly one is sent.
@@ -207,7 +214,7 @@ const queued = await call('/api/staff/candidates/alice/weekly-email', { method: 
 assert.deepEqual([queued.state, queued.mail.ready, weeklyOf(queued)], ['queued', false, [['waiting', undefined]]]);
 const key = 'weekly-alice-' + today + '-team';
 const snapshot = JSON.parse(sql.prepare('SELECT payload_json AS p FROM service_mail WHERE id = ?').get(key).p);
-assert.deepEqual(snapshot.roles, [{ company: 'Synthetic Bank', role: 'Data Analyst', status: 'reply', ats: 87 }]);
+assert.deepEqual(snapshot.roles, [{ company: 'Synthetic Bank', role: 'Data Analyst', status: 'reply' }], 'without the score of the CV, which is for the team');
 assert.deepEqual(snapshot.replies.map((item) => item.category), ['interview invitation']);
 // A sender with only one of its two settings is not a sender.
 for (const half of [{ MAIL }, { GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example' }]) assert.deepEqual((await reportsOf('alice', { ...env, ...half })).mail, { ready: false, sender: null });
@@ -216,9 +223,9 @@ const out = await call('/api/staff/candidates/alice/weekly-email', { method: 'PO
 assert.deepEqual([out.state, out.mail.ready, weeklyOf(out), sent.length], ['sent', true, [['emailed', undefined]], 1]);
 assert.deepEqual({ to: sent[0].to, from: sent[0].from, subject: sent[0].subject, replyTo: sent[0].replyTo },
   { to: 'alice@example.com', from: { email: 'updates@gradharbour.example', name: 'GradHarbour' }, subject: 'Your GradHarbour weekly report', replyTo: 'gradharbour@example.com' });
-assert.match(sent[0].text, /Data Analyst at Synthetic Bank · employer replied · CV keyword match 87 out of 100/);
+assert.match(sent[0].text, /Data Analyst at Synthetic Bank · employer replied$/m);
 assert.match(sent[0].text, /Data Analyst at Synthetic Bank · interview invitation/);
-assert.doesNotMatch(sent[0].text, /ATS score/);
+assert.doesNotMatch(sent[0].text, /ATS|keyword|out of 100/i);
 assert.match(sent[0].text, /Thanks,\nThe GradHarbour team$/);
 assert.doesNotMatch(sent[0].text, /<b>|guarantee|automated/i);
 assert.equal((await call('/api/staff/candidates/alice/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'already-sent');

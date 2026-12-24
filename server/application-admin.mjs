@@ -5,9 +5,6 @@ async function servicePrivateRoute(request, env, url, user) {
   const db = env.DB;
   const path = url.pathname;
   if (path === '/api/application-service/mailbox' || path.startsWith('/api/application-service/mailbox/')) return jobMailboxRoute(request,env,url,user);
-  if (path.startsWith('/api/application-service/feedback/')) return jobFeedback(request,env,url,user);
-  if (path === '/api/application-service/draft') return serviceDraft(request,env,user);
-  if (path === '/api/application-service/linkedin-copy' && request.method==='GET') return serviceLinkedInCopy(env,user);
   if (path === '/api/application-service') return serviceAccount(request,env,user);
   if (path === '/api/application-service/export' && request.method === 'GET') {
     // Everything GradHarbour keeps about this person (their copy of their data). Sign-in secrets (password hash,

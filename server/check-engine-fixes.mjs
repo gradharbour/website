@@ -73,14 +73,15 @@ const SCHEMA = 'gradharbour.applydesk.push.v2';
 const at = new Date().toISOString();
 
 // Two customers with the service on, a live paid service and the autopilot running. Eva's form answers are the ones she gave
-// on the service form (application_permissions.profile_json), not her account profile.
+// on the service form (application_permissions.profile_json), not her account profile. Both are written to the database here: a save of
+// the details copies the form into the account profile, and this check needs the two to differ.
 const FORM = { phone: '+353 85 000 0001', city: 'Dublin', visaType: 'stamp-1g', visaExpiry: '2027-06-30', sponsorship: 'needs', authorised: 'yes',
   noticePeriod: '1-month', expectedPay: 45000, minimumPay: 38000, roles: 'Sales Development Representative', locations: 'Dublin, Ireland',
   exclusions: 'Globex', answers: 'I heard about the role on the company site.' };
 for (const [id, name, cap] of [['eva', 'Eva Example', 12], ['finn', 'Finn Example', 2]]) {
-  const headers = as(id, id + '@example.com');
-  await call('/api/account', { method: 'POST', headers });
-  await call('/api/profile', { method: 'PUT', headers, data: { name, location: 'Cork', educationLevel: 'MSc', targetRoles: 'Analyst', skills: 'SQL', employmentPreferences: '' } });
+  await call('/api/account', { method: 'POST', headers: as(id, id + '@example.com') });
+  sql.prepare(`INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at)
+    VALUES (?, ?, 'Cork', 'MSc', 'Analyst', 'SQL', '', ?)`).run(id, name, at);
   sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, 'cv', ?, ?)")
     .run(id, JSON.stringify(id === 'eva' ? FORM : {}), at);
   sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)

@@ -1,0 +1,243 @@
+/* The customer's dashboard (dashboard.html): five tabs, lists with one line for each thing, parts that fold away, and a tab bar at the bottom of
+   a phone. The look (greys, one blue, cards) comes from glass.css, which loads last; the numbers and the chart from dash-premium.css. */
+
+.customer-page .customer-main { min-height: 65vh; }
+.customer-page .customer-signin { max-width: 700px; margin: min(7vh, 60px) auto; padding: clamp(22px, 5vw, 55px); }
+.customer-page .customer-signin > p { margin: 14px 0 22px; color: var(--muted); }
+body.customer-page.dash .customer-content form { padding: 0; border: 0; background: transparent; box-shadow: none; }
+body.customer-page.dash .customer-content [hidden] { display: none; }
+/* An address such as #profile opens its tab at the very top of the page, not a little below it. */
+.customer-page [data-view] { scroll-margin-top: 400px; }
+/* The page moves the focus to a title when a tab opens, for screen readers. A title is no control, so it shows no ring. */
+body.customer-page.dash :is(h2, li)[tabindex="-1"]:focus { outline: none; }
+
+/* ---------- Titles, small words, buttons ---------- */
+.customer-page .cp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin: 0 0 20px; }
+.customer-page .cp-head > h2.c-title { margin: 0; font: 650 clamp(1.75rem, 3vw, 2.35rem)/1.12 var(--font); letter-spacing: -.03em; }
+.customer-page .cp-intro { max-width: 70ch; margin: 0 0 16px; color: var(--muted); font-size: 15px; line-height: 1.5; }
+.customer-page .cp-small { color: var(--muted); font-size: 13.5px; line-height: 1.45; }
+.customer-page p.cp-small { margin: 0; }
+.customer-page .cp-sub { margin: 20px 0 4px; color: var(--muted); font: 600 13px/1.3 var(--font); letter-spacing: 0; }
+.customer-page .cp-calm { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
+.customer-page .cp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.customer-page .cp-actions .button { margin: 0; }
+.customer-page .cp-link { min-height: 32px; padding: 0 2px; border: 0; background: none; color: var(--g-accent-text); font: 600 15px/1.3 var(--font); text-align: left; cursor: pointer; }
+.customer-page .cp-go { flex: none; color: var(--muted); font-size: 20px; line-height: 1; }
+.customer-page .portal-feedback { margin: 0; font-size: 14.5px; }
+/* The button that ends something, always the second step of two. */
+body.customer-page.dash .button.danger { border: 0; background: var(--d-bad-soft); color: var(--d-bad); }
+/* Where nothing can be changed (the team's look at a customer's page), the buttons that change something are not there. */
+.customer-page.is-fixed :is(.cp-file, .cp-save, #cv-read, #language-add, .cp-language .button) { display: none; }
+
+/* ---------- Lists: one line for each role, report or step ---------- */
+.customer-page :is(.cp-rows, .cp-lines, .cp-services, .cp-thread) { margin: 0; padding: 0; list-style: none; }
+.customer-page :is(.cp-rows, .cp-lines) > li { margin: 0; padding: 0; }
+.customer-page :is(.cp-rows, .cp-lines) > li + li { border-top: 1px solid var(--line); }
+.customer-page :is(.cp-rows, .cp-thread) > li.empty { display: grid; gap: 4px; padding: 26px 8px; color: var(--muted); font-size: 14.5px; text-align: center; }
+.customer-page .cp-rows > li.empty strong { color: var(--ink); font-size: 16px; }
+.customer-page :is(.cp-row, .cp-line) { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; margin: 0; padding: 10px 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.customer-page .cp-line { min-height: 48px; padding: 8px 0; font-size: 15px; }
+.customer-page .cp-line > span:first-child:not(.d-dot) { flex: 1; min-width: 0; }
+.customer-page .cp-row-main { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.customer-page .cp-row-main strong { font: 600 15px/1.35 var(--font); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.customer-page .cp-row-main span { color: var(--muted); font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.customer-page .cp-row-end { display: grid; flex: none; justify-items: end; gap: 4px; }
+.customer-page :is(.cp-row, .cp-line) time { flex: none; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.customer-page .cp-mono { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--g-fill); color: var(--muted); font: 650 15px/1 var(--font); }
+.customer-page .cp-line.is-event .d-dot { flex: none; }
+.customer-page :is(.cp-row, .cp-line):focus-visible { border-radius: 10px; outline: 3px solid var(--focus); outline-offset: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .customer-page :is(.cp-row, .cp-line):hover :is(strong, span:first-child:not(.cp-mono, .d-dot)) { color: var(--g-accent-text); }
+  .customer-page .cp-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+body.customer-page.dash .customer-content .cp-list { padding-block: 8px; }
+.customer-page .d-skel.is-row { display: block; height: 20px; margin: 22px 0; }
+
+/* Search and steps above the roles, once there are enough of them. */
+.customer-page .cp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+body.customer-page.dash .customer-content .cp-tools { padding: 8px 0 14px; border-bottom: 1px solid var(--line); }
+.customer-page .cp-tools label { display: flex; align-items: center; gap: 10px; color: var(--muted); font: 600 13.5px/1.3 var(--font); }
+.customer-page .cp-tools :is(input, select) { min-height: 40px; margin: 0; padding: 6px 12px; font: 400 15px/1.3 var(--font); }
+.customer-page .cp-tools input { width: 220px; }
+.customer-page .cp-tools > p:empty { display: none; }
+
+/* ---------- Parts that fold away ---------- */
+.customer-page .cp-fold > summary { display: flex; align-items: center; gap: 14px; min-height: 56px; padding: 0; list-style: none; cursor: pointer; }
+.customer-page .cp-fold > summary::-webkit-details-marker { display: none; }
+.customer-page .cp-fold > summary::before { content: none; }
+.customer-page .cp-fold > summary :is(h2, h3) { flex: none; margin: 0 auto 0 0; font: 600 16px/1.3 var(--font); letter-spacing: -.01em; }
+.customer-page .cp-fold > summary::after { content: ''; flex: none; width: 8px; height: 8px; margin: 0 4px 3px 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.customer-page .cp-fold[open] > summary::after { margin-bottom: -4px; transform: rotate(225deg); }
+.customer-page .cp-fold-now { flex: 1; min-width: 0; overflow: hidden; color: var(--muted); font-size: 14px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.customer-page .cp-fold[open] > summary .cp-fold-now:not(:has(.d-chip)) { visibility: hidden; }
+.customer-page .cp-fold > summary:focus-visible { border-radius: 10px; outline: 3px solid var(--focus); outline-offset: 0; }
+.customer-page .cp-fold > :not(summary) { margin: 0 0 14px; }
+.customer-page :is(.cp-form, .cp-set) .cp-fold { border-top: 1px solid var(--line); }
+.customer-page .cp-form > p + .cp-fold { margin-top: 10px; }
+.customer-page .cp-fold > p { font-size: 15px; line-height: 1.5; }
+/* A card that is one fold. */
+.customer-page .cp-alone > summary { min-height: 44px; margin-block: -8px; }
+.customer-page .cp-alone > summary h2 { font: 650 17px/1.3 var(--font); }
+.customer-page .cp-alone[open] > summary { margin-bottom: 4px; }
+.customer-page .cp-alone > :last-child:not(summary) { margin-bottom: 0; }
+
+/* ---------- Overview ---------- */
+.customer-page .c-act-body > .d-empty { align-content: center; justify-items: center; border: 0; text-align: center; }
+/* The bars: one blue. Today is the full colour, the other days are lighter. */
+.customer-page .c-bars > .has-n .c-bar { background: color-mix(in srgb, var(--g-accent) 24%, var(--g-card)); box-shadow: none; }
+.customer-page .c-bars > .has-n .c-bar b { color: var(--g-accent-text); text-shadow: none; }
+.customer-page .c-bars > .is-now.has-n .c-bar { background: var(--g-accent); box-shadow: none; }
+.customer-page .c-bars > .is-now.has-n .c-bar b { color: var(--g-on-accent); }
+.customer-page .c-bars > .is-now:not(.has-n) .c-bar { box-shadow: inset 0 0 0 1.5px var(--g-accent); }
+.customer-page #home-next { display: contents; }
+.customer-page .c-home.has-failed :is(.c-stats, .c-row, #services, .c-range) { display: none; }
+.customer-page button.c-next-item { width: 100%; font: inherit; text-align: left; cursor: pointer; }
+.customer-page .cp-services { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px 32px; padding: 4px 0; }
+.customer-page .cp-service { display: grid; align-content: start; gap: 6px; min-width: 0; font-size: 14.5px; line-height: 1.45; }
+.customer-page .cp-service p { margin: 0; overflow-wrap: anywhere; }
+.customer-page .cp-service-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.customer-page .cp-service-head strong { font: 600 15px/1.35 var(--font); }
+.customer-page .cp-service .d-chip { flex: none; }
+
+/* ---------- The sheet with one role ---------- */
+.customer-page .cp-back { justify-self: start; min-height: 32px; margin: 0; padding: 0; border: 0; background: none; color: var(--g-accent-text); font: 600 15px/1.3 var(--font); cursor: pointer; }
+.customer-page .cp-lead { display: grid; justify-items: start; gap: 8px; }
+.customer-page .cp-lead p { margin: 0; font-size: 15px; line-height: 1.5; }
+.customer-page .cp-box { display: grid; gap: 4px; padding: 14px 16px; border-radius: 14px; background: var(--g-fill); }
+.customer-page .cp-box h3 { margin: 0; color: var(--muted); font: 600 13px/1.3 var(--font); }
+.customer-page .cp-box p { margin: 0; font-size: 14.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.customer-page .cp-box .cp-big { font: 650 19px/1.3 var(--font); letter-spacing: -.01em; }
+.customer-page .cp-box .cp-actions { margin-top: 8px; }
+.customer-page .cp-stop { padding-top: 16px; border-top: 1px solid var(--line); }
+
+/* ---------- Reports ---------- */
+.customer-page .cp-now { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0 0 16px; }
+.customer-page .cp-now:empty { display: none; }
+.customer-page .cp-now > .d-skel { min-height: 128px; border-radius: 20px; }
+.customer-page .cp-now-card { display: grid; align-content: start; gap: 2px; color: var(--muted); font-size: 14px; line-height: 1.4; text-decoration: none; }
+.customer-page .cp-now-card strong { color: var(--ink); font: 700 2rem/1.2 var(--font); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.customer-page .cp-now-card .cp-now-title { color: var(--ink); font-weight: 650; }
+@media (hover: hover) and (pointer: fine) { .customer-page .cp-now-card:hover .cp-now-title { color: var(--g-accent-text); } }
+
+/* ---------- Details ---------- */
+.customer-page .cp-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.customer-page .cp-grid > .d-card { margin: 0; }
+.customer-page .cp-grid > section > h2, .customer-page .cp-set-row > h2 { margin: 0 0 8px; font: 650 17px/1.3 var(--font); letter-spacing: -.01em; }
+.customer-page .cp-grid > .cp-form > h2 { margin-top: 16px; }
+.customer-page .cp-cv { display: grid; gap: 12px; }
+.customer-page .cp-cv > h2 { margin: 0; }
+.customer-page .cp-cv-now { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.customer-page .cp-cv-now > div { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.customer-page .cp-cv-now p { margin: 0; font-size: 15px; }
+.customer-page .cp-cv-now strong { font: 600 15px/1.35 var(--font); overflow-wrap: anywhere; }
+.customer-page .cp-pdf { display: grid; flex: none; place-items: center; width: 40px; height: 48px; border-radius: 9px; background: var(--g-accent-tint); color: var(--g-accent-text); font: 700 11px/1 var(--font); }
+.customer-page .cp-file { position: relative; overflow: hidden; }
+body.customer-page.dash .cp-file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.customer-page .cp-file:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+.customer-page .cp-fold > form.portal-form { gap: 14px; }
+.customer-page .cp-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+.customer-page .cp-fields .is-wide { grid-column: 1 / -1; }
+.customer-page .portal-form label { display: block; font: 600 14px/1.35 var(--font); }
+.customer-page .portal-form :is(label, legend) small { color: var(--muted); font-size: 12.5px; font-weight: 400; }
+.customer-page .portal-form label > :is(input, select, textarea) { display: block; margin-top: 6px; font: 400 15px/1.4 var(--font); }
+.customer-page .portal-form label .cp-why, .customer-page p.cp-why { display: block; margin-top: 5px; color: var(--d-warn); font-size: 13px; font-weight: 500; }
+.customer-page .portal-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.customer-page .portal-form legend { margin: 0 0 8px; padding: 0; font: 600 14px/1.35 var(--font); }
+.customer-page .cp-language { display: grid; grid-template-columns: minmax(0, 1fr) 96px auto; align-items: center; gap: 8px; margin: 0 0 8px; }
+.customer-page .cp-language .button { margin: 0; }
+.customer-page .cp-save { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.customer-page .cp-save .button { margin: 0; }
+.customer-page .cp-set { display: grid; }
+.customer-page .cp-set > :is(p, .cp-actions, .c-confirm) { margin: 0 0 12px; font-size: 15px; line-height: 1.5; }
+.customer-page .cp-set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; }
+.customer-page .cp-set-row > h2 { margin: 0; }
+.customer-page label.cp-set-row { padding: 8px 0; border-top: 1px solid var(--line); font: 600 15px/1.3 var(--font); }
+.customer-page .cp-set-row select { flex: 0 1 auto; min-width: 0; max-width: 62%; min-height: 40px; padding: 6px 10px; font: 400 14.5px/1.3 var(--font); }
+.customer-page .portal-form label.cp-tick, .customer-page label.cp-tick { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 10px; font: 400 15px/1.45 var(--font); }
+.customer-page label.cp-tick > input { flex: none; width: 20px; min-height: 20px; height: 20px; margin: 1px 0 0; }
+
+/* ---------- Support ---------- */
+.customer-page .cp-compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
+.customer-page .cp-compose label { color: var(--muted); font: 600 13.5px/1.3 var(--font); }
+.customer-page .cp-compose textarea { display: block; width: 100%; min-height: 76px; margin: 6px 0 0; padding: 10px 12px; font: 400 15px/1.5 var(--font); resize: vertical; }
+.customer-page .cp-compose .button { margin: 0; }
+.customer-page .cp-talk > .portal-feedback { margin-top: 10px; }
+.customer-page .cp-thread { display: grid; gap: 18px; margin-top: 18px; }
+.customer-page .cp-msgs { display: grid; gap: 8px; }
+.customer-page .cp-msg { justify-self: start; max-width: min(560px, 88%); padding: 9px 14px 11px; border-radius: 18px 18px 18px 6px; background: var(--g-fill); }
+.customer-page .cp-msg.is-me { justify-self: end; border-radius: 18px 18px 6px; background: var(--g-accent-tint); }
+.customer-page .cp-msg h3 { margin: 0 0 3px; color: var(--muted); font: 600 12px/1.3 var(--font); }
+.customer-page .cp-msg p { margin: 0; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.customer-page .cp-wait { margin: 0; color: var(--muted); font-size: 13.5px; }
+.customer-page .cp-earlier > summary { min-height: 32px; color: var(--g-accent-text); font: 600 14px/1.3 var(--font); cursor: pointer; }
+.customer-page #more-support { margin-top: 14px; }
+.customer-page #session-form.is-empty > :not(.cp-small) { display: none; }
+.customer-page #session-days { display: flex; gap: 8px; padding: 3px 3px 10px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin; overscroll-behavior-x: contain; }
+.customer-page #session-times { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
+.customer-page #session-times button { justify-self: stretch; }
+.customer-page :is(#session-days, #session-times) button { min-width: 0; min-height: 44px; margin: 0; padding: 0 8px; border: 0; border-radius: 12px; background: var(--g-fill); color: var(--ink); font: 600 14.5px/1 var(--font); font-variant-numeric: tabular-nums; cursor: pointer; }
+.customer-page #session-days button { display: grid; flex: 0 0 62px; justify-items: center; gap: 2px; padding: 9px 4px; scroll-snap-align: start; }
+.customer-page #session-days small { font-size: 11.5px; font-weight: 500; opacity: .8; }
+.customer-page #session-days b { font: 700 19px/1.15 var(--font); }
+
+/* ---------- The tab bar of a phone ---------- */
+.customer-page .cp-bar { display: none; }
+@media (max-width: 720px) {
+  body.customer-page .c-tabs { display: none; }
+  body.customer-page .c-top-row { grid-template-areas: "brand actions"; min-height: 60px; padding-block: 8px; }
+  html:has(.cp-bar) { scroll-padding-top: 76px; }
+  body.customer-page.c-in { padding-bottom: calc(62px + env(safe-area-inset-bottom)); }
+  body.customer-page.c-in .cp-bar { position: fixed; z-index: 2; inset: auto 0 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--g-material); box-shadow: 0 -.5px 0 var(--g-edge); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); }
+  .customer-page .cp-bar a { position: relative; display: grid; align-content: center; justify-items: center; gap: 3px; min-height: 54px; border-radius: 12px; color: var(--muted); font: 600 11px/1.1 var(--font); text-decoration: none; -webkit-tap-highlight-color: transparent; }
+  .customer-page .cp-bar svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .customer-page .cp-bar a[aria-current] { color: var(--g-accent-text); }
+  .customer-page .cp-bar .c-nav-count { position: absolute; top: 4px; left: calc(50% + 5px); margin: 0; }
+  .customer-page .cp-bar a:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+  .customer-page .d-toasts { inset: auto 12px calc(74px + env(safe-area-inset-bottom)) 12px; justify-items: center; max-width: none; }
+  /* The keyboard covers half of the screen while somebody types: the bar makes room. */
+  body.customer-page:has(.customer-content :is(textarea, input:not([type="checkbox"], [type="file"])):focus) .cp-bar { display: none; }
+}
+@media (prefers-reduced-transparency: reduce) { body.customer-page.c-in .cp-bar { background: var(--g-solid); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+
+/* ---------- Sizes ---------- */
+@media (min-width: 961px) {
+  .customer-page .cp-grid { grid-template: "form cv" auto "form set" auto "form ." 1fr / minmax(0, 1.65fr) minmax(0, 1fr); }
+  .customer-page .cp-cv { grid-area: cv; }
+  .customer-page .cp-form { grid-area: form; }
+  .customer-page .cp-set { grid-area: set; }
+  .customer-page .cp-grid.is-support { grid-template: none / minmax(0, 1.65fr) minmax(0, 1fr); }
+  /* The chart is as tall as the card beside it. */
+  .customer-page .c-bars { height: auto; min-height: 220px; max-height: 340px; }
+}
+@media (max-width: 600px) {
+  .customer-page .cp-head .c-range { width: 100%; }
+  .customer-page .cp-fields { grid-template-columns: minmax(0, 1fr); }
+  .customer-page .cp-now { gap: 8px; }
+  .customer-page .cp-compose { grid-template-columns: minmax(0, 1fr); }
+  .customer-page label.cp-set-row { display: grid; gap: 6px; padding: 12px 0; }
+  .customer-page label.cp-set-row select { max-width: none; }
+  .customer-page .cp-tools label { flex: 1 1 130px; flex-direction: column; align-items: stretch; gap: 5px; }
+  .customer-page .cp-tools input { width: 100%; }
+  /* A role on a phone: the job on two lines, its step and date below, no company letter. */
+  .customer-page .cp-rows .cp-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 12px 0; }
+  .customer-page .cp-rows .cp-mono { display: none; }
+  .customer-page .cp-rows .cp-row-main { grid-area: 1 / 1; }
+  .customer-page .cp-rows .cp-go { grid-area: 1 / 2 / span 2 / auto; }
+  .customer-page .cp-rows :is(.cp-row-end, .cp-row > .d-chip) { grid-area: 2 / 1; justify-self: start; }
+  .customer-page .cp-rows .cp-row-end { display: flex; align-items: center; gap: 10px; }
+}
+/* Safari on a phone zooms in on a box with letters under 16px. */
+@media (pointer: coarse) {
+  body.customer-page.dash .customer-content :is(input, select, textarea) { font-size: 16px; }
+  .customer-page :is(.cp-link, .cp-back, .cp-earlier > summary) { min-height: 44px; }
+  .customer-page .customer-content .button.compact { min-height: 44px; }
+  .customer-page :is(.cp-tools, .cp-set-row) :is(input, select) { min-height: 44px; }
+  .customer-page .c-howto > summary { display: flex; align-items: center; min-height: 44px; }
+}
+
+/* ---------- Motion ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .customer-page .cp-fold > summary::after { transition: transform .2s ease-out; }
+  .customer-page.is-refreshing #c-refresh-quick svg { animation: cp-turn .9s linear infinite; }
+}
+@keyframes cp-turn { to { rotate: 360deg; } }

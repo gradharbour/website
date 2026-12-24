@@ -14,53 +14,21 @@ async function candidateRoute(request, env, url, user) {
       ensureCandidate(DB, user), serviceWelcome(DB, user)]);
     return json({ registered: true });
   }
+  const dashboardResponse = await customerDashboardRoute(request, env, url, user);
+  if (dashboardResponse) return dashboardResponse;
   if (pathname === '/api/application-service' || pathname.startsWith('/api/application-service/')) return servicePrivateRoute(request, env, url, user);
   const serviceResponse = await customerServicesRoute(request, env, url, user);
   if (serviceResponse) return serviceResponse;
   const reportsResponse = await customerReportsRoute(request, env, url, user);
   if (reportsResponse) return reportsResponse;
-  const linksResponse = await customerLinksRoute(request, env, url, user);
-  if (linksResponse) return linksResponse;
-  const accessResponse = await customerAccessRoute(request, env, url, user);
-  if (accessResponse) return accessResponse;
-  if (pathname === '/api/profile') {
-    if (method === 'GET') return json({ profile: await getProfile(DB, user.id) });
-    if (method === 'PUT') return updateProfile(request, DB, user);
-  }
-  if (pathname === '/api/search-preferences') return searchPreferencesRoute(request, env, user);
-  if (pathname === '/api/cv') {
-    if (method === 'GET') return json({ cv: await getCv(DB, user.id) });
-    if (method === 'POST') return saveCv(request, env, user);
+  if (pathname === '/api/cv' && method === 'POST') {
+    const response = await saveCv(request, env, user);
+    await detailsAfterCv(env, user, url.origin);
+    return response;
   }
   const cv = pathname.match(/^\/api\/cv\/([^/]+)$/);
   if (cv && method === 'GET') return downloadCv(env, user.id, decodePath(cv[1]));
   if (cv && method === 'DELETE') return deleteCv(env, user.id, decodePath(cv[1]));
-  if (pathname === '/api/matches' && method === 'GET') return json({ matches: await listMatches(DB, user.id, { customer: true }), stoppable: await applydeskStoppable(DB, user.id) });
-  if (pathname === '/api/me/details-checklist') {
-    if (method !== 'GET') fail(405, 'Use GET to read your details checklist.');
-    return json(await detailsChecklist(DB, user.id));
-  }
-  if (pathname === '/api/me/details-checklist/tick') {
-    if (method !== 'POST') fail(405, 'Use POST to tick an item.');
-    return detailsTick(request, env, user, user.id, false);
-  }
-  if (pathname === '/api/me/job-accounts') {
-    if (method !== 'GET') fail(405, 'Use GET to read your job accounts.');
-    return connectionsMine(DB, user.id);
-  }
-  // The second address is the one before 23 Dec 2026: a dashboard that was open during the release still calls it.
-  if (pathname === '/api/me/applications/stop' || pathname === '/api/me/applydesk/stop') {
-    if (method !== 'POST') fail(405, 'Use POST to stop a role.');
-    return applydeskCustomerStop(request, env, user, isRetiredOperator(env, user.email));
-  }
-  const decision = pathname.match(/^\/api\/matches\/([^/]+)\/decision$/);
-  if (decision && method === 'POST') return decideMatch(request, DB, user, decodePath(decision[1]), isRetiredOperator(env, user.email));
-  if (pathname === '/api/applications' && method === 'GET') return applicationPage(DB, user.id, url.searchParams);
-  const history = pathname.match(/^\/api\/applications\/([^/]+)\/history$/);
-  if (history && method === 'GET') return applicationHistory(DB, user.id, decodePath(history[1]));
-  if (pathname === '/api/overview' && method === 'GET') return candidateOverview(DB, user.id);
-  if (pathname === '/api/cv-versions' && method === 'GET') return json({ versions: await listTailoredCvs(DB, user.id) });
-  if (pathname === '/api/report' && method === 'GET') return weeklyReport(DB, user.id, url.searchParams);
   if (pathname === '/api/support') {
     if (method === 'POST') return saveSupport(request, DB, user, env);
     if (method === 'GET') return candidateSupportPage(DB, user.id, url.searchParams);
@@ -145,7 +113,7 @@ async function api(request, env, url) {
     return response;
   }
   const managesExistingData = (request.method === 'DELETE' && /^\/api\/cv\/[^/]+$/.test(pathname))
-    || (request.method === 'POST' && /^\/api\/matches\/[^/]+\/decision$/.test(pathname));
+    || (request.method === 'POST' && /^\/api\/(?:me\/(?:applications|applydesk)\/stop|matches\/[^/]+\/decision)$/.test(pathname));
   if (isRetiredOperator(env, user.email) && !managesExistingData && !['GET', 'HEAD'].includes(request.method)) {
     fail(403, 'Contact GradHarbour for help with this account.');
   }

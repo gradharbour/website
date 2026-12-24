@@ -270,8 +270,8 @@ console.log('Passed older reports: their week comes from their day, two emails f
   assert.match(html, /<title>Your monthly report \| GradHarbour<\/title>/);
   assert.match(text, /Your monthly report December 2026 Ada &lt;b&gt;Demo&lt;\/b&gt;/);
   for (const line of [/Applications sent 6 4 more than in November/, /Employer replies 2 1 more than in November/, /Interviews 1 1 more than in November/, /Offers 0 Same as in November/]) assert.match(text, line);
-  assert.match(text, /Jobs shortlisted 6/);
-  assert.match(text, /Average keyword match 84 out of 100/);
+  // How the team works stays with the team (Deepak, 23 Dec 2026): no CV score, and no number of roles it only looked at.
+  assert.doesNotMatch(text, /keyword|requirements found|out of 100|shortlist/i);
   // Week by week, cut at the ends of the month: 1 and 5 December; 10; 15 by email; 22; 31.
   assert.match(text, /1 to 6 December 2 0 7 to 13 December 1 0 14 to 20 December 1 2 21 to 27 December 1 0 28 to 31 December 1 0/);
   assert.match(html, /Delta &lt;script&gt;/);

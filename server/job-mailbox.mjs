@@ -17,6 +17,9 @@ function jobMailboxEnabled(env) {
   return Boolean(env.GRADHARBOUR_GOOGLE_CLIENT_ID && env.GRADHARBOUR_GOOGLE_CLIENT_SECRET &&
     typeof env.GRADHARBOUR_JOB_MAILBOX_KEY === 'string' && env.GRADHARBOUR_JOB_MAILBOX_KEY.length >= 32);
 }
+// Whether this customer can connect a mailbox: it is set up here and, in a controlled pilot, only for the pilot's own customer.
+const jobMailboxPermitted = (env, user) => !controlledPilotMode(env) || controlledPilot(env)?.candidate === user.email;
+const jobMailboxOffered = (env, user) => jobMailboxPermitted(env, user) && jobMailboxEnabled(env);
 async function jobMailboxKey(env) {
   const key = await crypto.subtle.digest('SHA-256',jobEncoder.encode(env.GRADHARBOUR_JOB_MAILBOX_KEY));
   return crypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt','decrypt']);
@@ -112,11 +115,9 @@ async function jobGoogleRevoke(token) {
 async function jobMailboxRoute(request,env,url,user) {
   const db = env.DB;
   const path = url.pathname;
-  const pilot=controlledPilot(env);
-  const permitted=!controlledPilotMode(env) || pilot?.candidate===user.email;
   if (request.method === 'GET' && path.endsWith('/mailbox')) {
     const row = await jobMailboxRow(db,user.id);
-    return json({available:permitted && jobMailboxEnabled(env),mailbox:row ? {address:row.address,connected:!row.disconnected_at} : null});
+    return json({available:jobMailboxOffered(env,user),mailbox:row ? {address:row.address,connected:!row.disconnected_at} : null});
   }
   if (!jobMailboxEnabled(env)) fail(503,'Google mailbox connection is waiting for setup.');
   if (request.method === 'POST' && path.endsWith('/disconnect')) {
@@ -131,7 +132,7 @@ async function jobMailboxRoute(request,env,url,user) {
     return json({disconnected:true,providerRevoked:revoked});
   }
   if (await stmt(db,'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id=?',user.id).first()) fail(409,'This account has requested deletion.');
-  if (!permitted) fail(403,'Mailbox connection is only available to the approved pilot customer.');
+  if (!jobMailboxPermitted(env,user)) fail(403,'Mailbox connection is only available to the approved pilot customer.');
   if (request.method === 'POST' && path.endsWith('/connect')) {
     const existing = await jobMailboxRow(db,user.id);
     if (existing && !existing.disconnected_at) fail(409,'Disconnect the existing job-search mailbox first.');
@@ -160,6 +161,7 @@ async function jobMailboxRoute(request,env,url,user) {
     if (!claimed.results.length) return jobMailboxReturn(url.origin,'expired');
     let grant;
     try {
+      const pilot = controlledPilot(env);
       grant = await jobOAuthToken(env,{grant_type:'authorization_code',code,code_verifier:claimed.results[0].verifier,redirect_uri:jobMailboxCallback(url.origin)});
       const scopes = String(grant.scope || '').split(' ');
       if (!grant.refresh_token || !grant.access_token || ![JOB_GMAIL_READ,JOB_GMAIL_SEND].every(scope=>scopes.includes(scope))) throw new Error('Insufficient grant');

@@ -137,6 +137,15 @@ sql.prepare('INSERT INTO support_messages (id, candidate_id, message, created_at
 sql.prepare("INSERT INTO support_replies (message_id, reply, created_at, actor_email) VALUES ('old-ask', 'Apply Desk needs your phone number.\nApplyJet starts after that. Ask ApplyDesk.', ?, 'owner@example.com')").run(at);
 sql.prepare("UPDATE matches SET notes = 'ApplyJet: strong fit, found by apply-desk' WHERE candidate_id = 'cara'").run();
 sql.prepare("UPDATE applications SET notes = 'Sent with Apply Desk'").run();
+sql.prepare(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, sender, subject, received_at, added_by, created_at)
+  VALUES ('u5', 'a5', 'cara', 'email', 'received', 'jobs@globex.example', 'Thank you for applying with Apply Desk', ?1, 'agent:applyjet', ?1)`).run(at);
+// The papers of an application (cover letter, interview preparation, calendar entry) are made for the role a4.
+sql.prepare("UPDATE applications SET status = 'interview', first_interview_at = ? WHERE id = 'a4'").run(at);
+sql.prepare(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, cv_id, cover_text)
+  VALUES ('a4', 'cara', 'globex', ?, 'submitted', '', 1, ?, 'cv-cara', 'Dear team, I would like to join Globex.')`)
+  .run(JSON.stringify({ company: 'Globex', role: 'Data Analyst', url: 'https://jobs.example/4', required: ['SQL'] }), at);
+sql.prepare("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES ('a4', 'p4', 'interview', ?, 'Interview', ?)")
+  .run(at, JSON.stringify({ start: day(3) + 'T10:00:00.000Z', end: day(3) + 'T10:45:00.000Z', timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: '', deadline: null }));
 const asked = await ask('/api/staff/candidates/cara/details-checklist/ask', { method: 'POST', headers: owner });
 assert.equal(asked.status, 200, await asked.clone().text());
 assert.ok(mails.some((mail) => mail.to === 'cara@example.com'), 'the customer was asked for the missing details');
@@ -148,9 +157,8 @@ assert.equal(moved.status, 200, await moved.clone().text());
 assert.match(mails.at(-1).text, /A note from our team: Our team needs your portfolio link\./, 'a note that names a tool goes out without the name');
 for (const mail of mails) assert.ok(!TOOLS.test(JSON.stringify(mail)), 'an email names a tool: ' + JSON.stringify(mail).match(TOOLS)?.[0]);
 const cara = person('cara');
-const reads = ['session', 'profile', 'cv', 'cv-versions', 'matches', 'applications', 'applications/a4/history', 'overview', 'progress', 'services', 'linkedin', 'report', 'report/weekly', 'report/monthly',
-  'search-preferences', 'sessions', 'sessions/slots', 'support', 'application-service', 'application-service/draft', 'application-service/export', 'application-service/mailbox',
-  'me/details-checklist', 'me/job-accounts', 'me/reports'];
+const reads = ['session', 'progress', 'me/details', 'me/reports', 'report/weekly', 'report/monthly', 'sessions/slots', 'support', 'support/old-ask/replies',
+  'application-service/export', 'application-service/mailbox', 'application-service/a4/cover', 'application-service/a4/interview-prep', 'application-service/a4/interview.ics'];
 let read = 0;
 for (const path of reads) {
   const response = await ask('/api/' + path, { headers: cara });
@@ -158,7 +166,9 @@ for (const path of reads) {
   if (response.status === 200) read += 1;
   assert.ok(!TOOLS.test(answer), `/api/${path} names a tool: ${answer.slice(Math.max(0, answer.search(TOOLS) - 80), answer.search(TOOLS) + 80)}`);
 }
-assert.ok(read > 18, 'the customer could read most of these: ' + read);
+assert.equal(read, reads.length, 'the customer could read each of these');
+const answered = (await (await ask('/api/progress', { headers: cara })).json()).applications.find((item) => item.id === 'm5');
+assert.equal(answered.update.subject, 'Thank you for applying with our team', 'the subject of an employer email');
 const oldAsk = (await (await ask('/api/support', { headers: cara })).json()).messages.find((message) => message.id === 'old-ask');
 assert.equal(oldAsk.message, 'Please update your details for our team');
 assert.equal(oldAsk.reply, 'Our team needs your phone number.\nOur team starts after that. Ask our team.');

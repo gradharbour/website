@@ -79,27 +79,55 @@ await call('/api/book', { method: 'POST', data: request }, 201);
 
 // ---------- Customer dashboard forms ----------
 await call('/api/account', { method: 'POST', headers: customer });
-const profile = { name: 'Niamh Customer', location: 'Galway', educationLevel: "Master's", targetRoles: 'Data Analyst, BI Analyst',
-  skills: 'SQL, Power BI', employmentPreferences: 'Hybrid, full time' };
-await call('/api/profile', { method: 'PUT', data: profile, headers: customer });
-const preferences = { roleFamily: 'Data and analytics', seniority: 'entry', minimumAnnualPay: 38000, currency: 'EUR', keywords: 'SQL',
-  weeklyGoal: 10, permissionType: 'Stamp 1G', permissionEnd: '2027-09-30' };
-await call('/api/search-preferences', { method: 'PUT', data: preferences, headers: customer });
+const customerId = sql.prepare('SELECT id FROM candidates WHERE email = ?').get(customer['oai-authenticated-user-email']).id;
+// Answers of older forms that are still on file. No form asks for them any more, and a save of the details leaves them as they are.
+const older = { employmentPreferences: 'Hybrid, full time', roleFamily: 'Data and analytics', keywords: 'SQL' };
+sql.prepare(`INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at)
+  VALUES (?, '', '', '', '', '', ?, '2026-09-01T09:00:00.000Z')`).run(customerId, older.employmentPreferences);
+sql.prepare('INSERT INTO candidate_search_preferences (candidate_id, role_family, keywords) VALUES (?, ?, ?)')
+  .run(customerId, older.roleFamily, older.keywords);
 const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 >>\nstartxref\n29\n%%EOF\n');
 const { cv } = await call('/api/cv', { method: 'POST', body: pdf, type: 'application/pdf', headers: customer }, 201);
-const answers = { name: 'Niamh Customer', experience: 'Graduate analyst.', skills: 'SQL, Power BI',
+// The customer's whole form, in two parts: the team's form has the first part too, and leaves the second one as the customer saved it.
+const shared = { name: 'Niamh Customer', experience: 'Graduate analyst.', skills: 'SQL, Power BI',
   facts: 'MSc Business Analytics, University of Galway.\nBuilt a sales dashboard.', linkedin: 'https://www.linkedin.com/in/niamh-example',
-  roles: 'Data Analyst', locations: 'Galway, Dublin', industries: 'Finance', commute: '45 minutes', workModes: 'Hybrid', seniority: 'Entry',
-  employmentTypes: 'Full time', programmeTypes: 'Graduate programme', availability: 'Tuesday afternoons', availabilityReplies: true,
-  dailyLimit: 4, authorised: 'yes', workRight: 'Stamp 1G until September 2027', sponsorship: 'needs', minimumPay: 38000,
-  exclusions: 'Example Bank', answers: 'Notice period: none.', mail: 'digest' };
-await call('/api/application-service', { method: 'PUT', headers: customer, data: { ...answers, mode: 'active',
-  consent: 'gradharbour-delegated-v1', cvId: cv.id, revision: 0, confirmed: true, tailor: true, apply: true } });
+  roles: 'Data Analyst, BI Analyst', locations: 'Galway, Dublin', workModes: 'Hybrid', seniority: 'entry',
+  authorised: 'yes', workRight: 'Stamp 1G until August 2027', sponsorship: 'needs', minimumPay: 38000, exclusions: 'Example Bank', mail: 'digest' };
+const own = { phone: '+353 86 123 4567', city: 'Galway', visaType: 'stamp-1g', visaExpiry: '2027-08-31', noticePeriod: 'immediate', startDate: '2027-02-01',
+  expectedPay: 42000, currentTitle: 'Intern Analyst', currentEmployer: 'Café Example', educationLevel: 'master', educationSubject: 'Business Analytics',
+  educationSchool: 'University of Galway', educationYear: 2026, languages: [{ language: 'Irish', level: 'B2' }, { language: 'English', level: 'native' }],
+  relocate: 'no', drivingLicence: 'yes', portfolio: 'https://niamh.example.com/work', diversity: 'answer-own' };
+await call('/api/me/details', { method: 'PUT', headers: customer, data: { values: { ...shared, ...own } } });
+// The lists, the emails and the agents read copies of the details, and the LinkedIn link has a record of its own. Looked at twice: the
+// customer's save writes them by itself, and the team's save below writes them again, which would hide that the first one did not.
+const copiesAreRight = (goal) => {
+  const savedProfile = sql.prepare('SELECT * FROM candidate_profiles WHERE candidate_id = ?').get(customerId);
+  assert.deepEqual([savedProfile.name, savedProfile.location, savedProfile.education_level, savedProfile.target_roles, savedProfile.skills,
+    savedProfile.employment_preferences], [shared.name, shared.locations, "Master's", shared.roles, shared.skills, older.employmentPreferences]);
+  const savedSearch = sql.prepare('SELECT * FROM candidate_search_preferences WHERE candidate_id = ?').get(customerId);
+  assert.deepEqual([savedSearch.role_family, savedSearch.seniority, savedSearch.minimum_annual_pay, savedSearch.currency, savedSearch.keywords,
+    savedSearch.weekly_goal, savedSearch.permission_type, savedSearch.permission_end],
+    [older.roleFamily, 'entry', shared.minimumPay, 'EUR', older.keywords, goal, 'Stamp 1G', own.visaExpiry]);
+  assert.deepEqual({ ...sql.prepare('SELECT linkedin_url AS url, updated_by AS by FROM candidate_links WHERE candidate_id = ?').get(customerId) },
+    { url: shared.linkedin, by: 'customer' });
+};
+copiesAreRight(null);
+// Only the team's form has these answers. It opens with what the customer saved and sends that back with them. The team sets the weekly goal.
+const team = { industries: 'Finance', commute: '45 minutes', employmentTypes: 'Full time', programmeTypes: 'Graduate programme',
+  availability: 'Tuesday afternoons', availabilityReplies: true, dailyLimit: 4, answers: 'Notice period: none.' };
+const record = '/api/staff/candidates/' + encodeURIComponent(customerId);
+const { permission } = await call(record + '/application-service', { headers: owner });
+const filled = Object.fromEntries(Object.keys(shared).map((key) => [key, permission.profile[key]]));
+await call(record + '/application-service', { method: 'PUT', headers: owner,
+  data: { ...filled, ...team, channel: 'phone', note: '', mode: 'active', revision: permission.revision } });
+const weeklyGoal = 10;
+await call(record + '/weekly-goal', { method: 'PUT', headers: owner, data: { weeklyGoal } });
+const answers = { ...shared, ...own, ...team };
 const sessionTime = (await call('/api/sessions/slots', { headers: customer })).days.flatMap((day) => day.slots)[0].startsAt;
 await call('/api/sessions', { method: 'POST', data: { startsAt: sessionTime, note: 'Please look at my cover letter.' }, headers: customer }, 201);
 await call('/api/support', { method: 'POST', data: { message: 'Can you check my LinkedIn headline?' }, headers: customer }, 201);
-await call('/api/application-service/draft', { method: 'PUT', headers: drafter,
-  data: { name: 'Draft Person', roles: 'QA Analyst', locations: '', sponsorship: '', authorised: '', mail: 'each' } });
+// A form that is not complete yet.
+await call('/api/me/details', { method: 'PUT', headers: drafter, data: { values: { name: 'Draft Person', roles: 'QA Analyst', mail: 'each' } } });
 
 // ---------- Saved as typed ----------
 const lead = sql.prepare('SELECT * FROM funnel_leads WHERE id = ?').get(fitResult.leadId);
@@ -119,17 +147,12 @@ assert(message(introRow.enquiry_id).endsWith('\nNote: ' + intro.note));
 const contactRow = sql.prepare('SELECT * FROM public_enquiries WHERE reply_email = ?').get(contact.email);
 assert.equal(contactRow.message, 'Pricing and quotes\n\nName: Aoife Byrne\n\n' + contact.message);
 assert.equal(contactRow.customer_name, contact.name);
-const customerId = sql.prepare('SELECT id FROM candidates WHERE email = ?').get(customer['oai-authenticated-user-email']).id;
-const savedProfile = sql.prepare('SELECT * FROM candidate_profiles WHERE candidate_id = ?').get(customerId);
-assert.deepEqual([savedProfile.name, savedProfile.location, savedProfile.education_level, savedProfile.target_roles, savedProfile.skills,
-  savedProfile.employment_preferences], Object.values(profile));
-const savedSearch = sql.prepare('SELECT * FROM candidate_search_preferences WHERE candidate_id = ?').get(customerId);
-assert.deepEqual([savedSearch.role_family, savedSearch.seniority, savedSearch.minimum_annual_pay, savedSearch.currency, savedSearch.keywords,
-  savedSearch.weekly_goal, savedSearch.permission_type, savedSearch.permission_end], Object.values(preferences));
+copiesAreRight(weeklyGoal);
 const savedService = sql.prepare('SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?').get(customerId);
 assert.equal(savedService.mode, 'active');
 const savedAnswers = JSON.parse(savedService.profile_json);
 for (const [key, value] of Object.entries(answers)) assert.deepEqual(savedAnswers[key], value, key);
+assert.deepEqual((await call('/api/me/details', { headers: customer })).answers, { ...shared, ...own }, 'the customer sees every answer as typed');
 assert.equal(sql.prepare('SELECT id FROM candidate_cvs WHERE candidate_id = ?').get(customerId).id, cv.id);
 assert.deepEqual(Buffer.from(files.get('candidate-cvs/' + cv.id)), pdf);
 assert.equal(sql.prepare('SELECT message FROM support_messages WHERE candidate_id = ?').get(customerId).message, 'Can you check my LinkedIn headline?');
@@ -153,7 +176,7 @@ assert.deepEqual(card('intro-call'), { type: 'intro-call', title: 'Intro call', 
   ['When', callLabel(intro.startsAt)], ['Length', '30 minutes'], ['Status', 'Booked'], ['Name', fit.name], ['Email', fit.email],
   ['Fit check', 'Score ' + fitResult.score + ' of 100 · Data Analyst'], ['Note', intro.note]] });
 assert.deepEqual(card('session'), { type: 'session', title: '1-on-1 session', fields: [
-  ['When', callLabel(sessionTime)], ['Length', '30 minutes'], ['Status', 'Booked'], ['Name', profile.name],
+  ['When', callLabel(sessionTime)], ['Length', '30 minutes'], ['Status', 'Booked'], ['Name', answers.name],
   ['Email', customer['oai-authenticated-user-email']], ['Note', 'Please look at my cover letter.']] });
 assert.deepEqual(card('session-request'), { type: 'session-request', title: 'Session request', text: request.message, fields: [
   ['Name', request.name], ['Email', request.email], ['Preferred time', request.availability], ['Topic', 'Interview preparation']] });
@@ -196,18 +219,26 @@ assert.deepEqual([introBooking.note, introBooking.durationMin, introBooking.lead
 assert.equal(bookings.find((item) => item.kind === 'session').note, 'Please look at my cover letter.');
 assert(bookings.every((item) => !('message' in item)));
 
-const { candidate } = await call('/api/staff/candidates/' + encodeURIComponent(customerId), { headers: owner });
-assert.deepEqual([candidate.preferences.permissionType, candidate.preferences.permissionEnd], ['Stamp 1G', '2027-09-30']);
+const { candidate } = await call(record, { headers: owner });
+assert.deepEqual([candidate.preferences.permissionType, candidate.preferences.permissionEnd], ['Stamp 1G', answers.visaExpiry]);
+assert.deepEqual([candidate.profile.employmentPreferences, candidate.preferences.roleFamily, candidate.preferences.keywords], Object.values(older),
+  'the team still sees the older answers');
 assert.equal(candidate.service.status, 'On');
 assert.deepEqual(candidate.service.answers, [
   ['Full name', answers.name], ['Experience summary', answers.experience], ['Verified skills', answers.skills],
   ['Verified experience, education and achievements', answers.facts], ['LinkedIn', answers.linkedin], ['Target roles', answers.roles],
   ['Preferred locations', answers.locations], ['Industries', answers.industries], ['Acceptable commute', answers.commute],
-  ['Work arrangements', answers.workModes], ['Experience level', answers.seniority], ['Employment types', answers.employmentTypes],
+  ['Work arrangements', answers.workModes], ['Experience level', 'Entry or graduate'], ['Employment types', answers.employmentTypes],
   ['Programme types', answers.programmeTypes], ['Availability to share', answers.availability], ['Share availability with recruiters', 'Yes'],
   ['Daily application limit', '4'], ['Authorised to work where you are applying', 'Yes'], ['Work authorisation details', answers.workRight],
   ['Sponsorship', 'Needs sponsorship'], ['Minimum annual salary', '€38,000'], ['Excluded employers', answers.exclusions],
-  ['Reusable application answers', answers.answers], ['Application emails', 'Daily digest']]);
+  ['Reusable application answers', answers.answers], ['Application emails', 'Daily digest'],
+  ['Phone', answers.phone], ['City or county', answers.city], ['Visa or residence status', 'Stamp 1G'], ['Permission valid until', '31 Aug 2027'],
+  ['Notice period', 'Immediate'], ['Earliest start date', '1 Feb 2027'], ['Expected salary (EUR per year)', '€42,000'],
+  ['Current job title', answers.currentTitle], ['Current employer', answers.currentEmployer], ['Highest education', "Master's degree"],
+  ['Subject', answers.educationSubject], ['College or university', answers.educationSchool], ['Year finished', '2026'],
+  ['Languages and level', 'Irish (B2), English (native)'], ['Willing to relocate', 'No'], ['Full driving licence', 'Yes'],
+  ['Portfolio or website', answers.portfolio], ['Diversity questions', 'Answer on their own: the team asks each time']]);
 const draftId = sql.prepare('SELECT id FROM candidates WHERE email = ?').get(drafter['oai-authenticated-user-email']).id;
 const draft = (await call('/api/staff/candidates/' + encodeURIComponent(draftId), { headers: owner })).candidate.service;
 assert.equal(draft.status, 'Draft, not switched on');
@@ -250,11 +281,11 @@ sql.prepare(`INSERT INTO inbound_mail (id, from_address, candidate_id, support_m
   SELECT 'mail-1', 'niamh.customer@example.com', candidate_id, id, created_at FROM support_messages WHERE message = 'Can you look at my cover letter?'`).run();
 const helpClaim = await call('/api/bridge/claim', { method: 'POST', data: { quota: 100, calendar: false },
   headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_BRIDGE_KEY } });
-// The same claim also carries the welcome email queued when this customer opened the account (audit item 37) and the
-// "service is on" email queued when this customer switched the service on above.
+// The same claim also carries the welcome email queued when this customer opened the account (audit item 37). No email says that
+// Application Support is on, although the details are complete: this customer has no such service (check-service-emails.mjs has one who does).
 const helpSubjects = helpClaim.jobs.map((job) => job.subject).filter((subject) => subject.includes('Customer help message')).sort();
 assert.deepEqual(helpSubjects, ['Customer help message: niamh.customer@example.com', '[Refund] Customer help message: niamh.customer@example.com']);
-assert.deepEqual(helpClaim.jobs.map((job) => job.subject).filter((subject) => !subject.includes('Customer help message')), ['Welcome to GradHarbour, Niamh', 'Your GradHarbour Application Support is on']);
+assert.deepEqual(helpClaim.jobs.map((job) => job.subject).filter((subject) => !subject.includes('Customer help message')), ['Welcome to GradHarbour, Niamh']);
 const refundMail = helpClaim.jobs.find((job) => job.subject.startsWith('[Refund]'));
 assert.deepEqual(refundMail.to, ['owner@example.com']);
 assert(refundMail.text.includes('I had no interviews in my support period. Can I get my refund?'));

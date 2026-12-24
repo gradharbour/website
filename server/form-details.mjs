@@ -6,8 +6,9 @@ const FORM_SESSION_TITLE = 'Career session request';
 const FORM_MAIL_LABELS = new Map([['each', 'Each submitted application'], ['digest', 'Daily digest'], ['none', 'Reports only']]);
 // Application answers (Task 16): the customer's labels, shown to the team the same way.
 const FORM_VISA_LABELS = new Map([['eu-eea-uk', 'EU, EEA or UK citizen'], ['stamp-4', 'Stamp 4'], ['stamp-1g', 'Stamp 1G'], ['stamp-2', 'Stamp 2'],
-  ['critical-skills', 'Critical Skills Employment Permit'], ['general-employment', 'General Employment Permit'], ['other', 'Other']]);
+  ['critical-skills', 'Critical Skills Employment Permit'], ['general-employment', 'General Employment Permit'], ['citizen', 'Citizen or permanent resident where I want to work'], ['other', 'Other']]);
 const FORM_NOTICE_LABELS = new Map([['immediate', 'Immediate'], ['1-week', '1 week'], ['2-weeks', '2 weeks'], ['1-month', '1 month'], ['2-months', '2 months'], ['3-months', '3 months']]);
+const FORM_LEVEL_LABELS = new Map([['entry', 'Entry or graduate'], ['mid', 'Mid-level'], ['senior', 'Senior'], ['lead', 'Lead or manager']]);
 const FORM_EDUCATION_LABELS = new Map([['secondary', 'Secondary school'], ['certificate', 'Certificate or diploma'], ['bachelor', 'Bachelor\'s degree'],
   ['master', 'Master\'s degree'], ['phd', 'PhD'], ['other', 'Other']]);
 const FORM_SERVICE_MODES = new Map([['active', 'On'], ['paused', 'Paused'], ['withdrawn', 'Stopped']]);
@@ -105,7 +106,7 @@ function serviceAnswers(profile) {
     ['Full name', p.name], ['Experience summary', p.experience], ['Verified skills', p.skills],
     ['Verified experience, education and achievements', p.facts], ['LinkedIn', p.linkedin],
     ['Target roles', p.roles], ['Preferred locations', p.locations], ['Industries', p.industries], ['Acceptable commute', p.commute],
-    ['Work arrangements', p.workModes], ['Experience level', p.seniority], ['Employment types', p.employmentTypes],
+    ['Work arrangements', p.workModes], ['Experience level', FORM_LEVEL_LABELS.get(p.seniority) || p.seniority], ['Employment types', p.employmentTypes],
     ['Programme types', p.programmeTypes], ['Availability to share', p.availability],
     ['Share availability with recruiters', typeof p.availabilityReplies === 'boolean' ? (p.availabilityReplies ? 'Yes' : 'No') : ''],
     ['Daily application limit', p.dailyLimit], ['Authorised to work where you are applying', { yes: 'Yes', no: 'No' }[p.authorised]],

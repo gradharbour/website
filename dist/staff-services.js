@@ -33,7 +33,7 @@ byId('deliverable-form')?.addEventListener('submit', async (event) => {
   try {
     await api('/api/staff/candidates/' + encodeURIComponent(candidateId) + '/deliverables', { method: 'PUT', data: {
       service: form.elements.service.value, status: form.elements.status.value, note: form.elements.note.value.trim(), fileUrl: form.elements.fileUrl.value.trim() } });
-    tell(message, 'Saved. The customer sees this in My services.');
+    tell(message, 'Saved. The customer sees this on their dashboard, under Your services.');
     await loadCandidateServices();
   } catch (error) {
     tell(message, error.message, true);

@@ -1484,11 +1484,11 @@ async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
   for (const row of rows) {
     try {
       await applydeskKeyedTask(env, db, at, 'applydesk-mbox-task:' + row.candidateId + ':' + row.disconnectedAt, ('Apply Desk: reconnect job email for ' + row.customer).slice(0, 160),
-        `The job email of ${row.customer} (customer ID ${row.candidateId}) is disconnected, so Apply Desk cannot read employer replies. Ask them to reconnect it in their profile.`, todayInDublin());
+        `The job email of ${row.customer} (customer ID ${row.candidateId}) is disconnected, so Apply Desk cannot read employer replies. Ask them to reconnect it in their dashboard, under Details.`, todayInDublin());
       // The first email of a disconnect is the one the mailbox code already queued (service_mail 'reconnect'); later ones come from here.
       const send = !(row.noticed && !row.mailed);
       if (send && !await applydeskCustomerMail(env, 'applydesk-mbox:' + row.candidateId + ':' + at, row.email, 'Reconnect your job email',
-        'We can no longer read your job email, so we cannot see replies from employers.\n\nPlease reconnect it in your GradHarbour dashboard (Profile): ' + automationOrigin(env) + '/dashboard#profile'
+        'We can no longer read your job email, so we cannot see replies from employers.\n\nPlease reconnect it in your GradHarbour dashboard, under Details: ' + automationOrigin(env) + '/dashboard#profile'
         + '\n\nIt takes about a minute. We never ask for your password.' + customerSignOff())) {
         if (await applydeskTried(db, 'applydesk-mbox-try:' + row.candidateId + ':' + row.disconnectedAt, at)) await applydeskStampState(db, 'applydesk-mbox:' + row.candidateId, at, at);
         continue;
@@ -1527,39 +1527,6 @@ async function applydeskNeedsDigest(env, at = now()) {
   await batch(db, ['applydesk-digest-at', 'applydesk-digest-seen'].map((key) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, key, key === 'applydesk-digest-at' ? at : last, at)));
   return rows.length;
-}
-
-// ---- "Stop this application" on a role in the queue: the customer stops it before it is applied ----
-const APPLYDESK_STOPPED_NOTE = 'The customer stopped this application'; // the queue note, whichever of the two buttons was used
-const APPLYDESK_STOPPABLE = ['ready-to-apply', 'needs-person', 'waiting-customer'];
-async function applydeskStoppable(db, candidateId) {
-  return (await all(stmt(db, `SELECT match_id FROM applydesk_queue WHERE candidate_id = ? AND state IN ('ready-to-apply', 'needs-person', 'waiting-customer')
-    AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND m.decision = 'declined') AND ${NOT_DELETING} ORDER BY state_at DESC LIMIT 200`, candidateId))).map((row) => row.match_id);
-}
-
-async function applydeskCustomerStop(request, env, user, retired) {
-  if (retired) fail(403, 'Contact GradHarbour for help with this account.');
-  const db = env.DB;
-  const data = await readJson(request, 500);
-  if (typeof data.matchId !== 'string' || !data.matchId || data.matchId.length > 200) fail(422, 'Choose the role to stop.');
-  const row = await queueRowLive(db, data.matchId);
-  if (!row || row.candidate_id !== user.id) fail(404, 'This role is not in your list.');
-  if (row.state === 'ready-to-decide') fail(409, 'Our team is still checking this role. Contact us to stop it.');
-  if (row.state === 'closed') fail(409, 'This role is already closed.');
-  if (!APPLYDESK_STOPPABLE.includes(row.state)) fail(409, 'This role is already applied, so it cannot be stopped here.');
-  const at = now();
-  const [moved] = await batch(db, [
-    stmt(db, `UPDATE applydesk_queue SET state = 'closed', taken_by = NULL, taken_at = NULL, note = ?4, state_at = ?1, updated_at = ?1
-      WHERE match_id = ?2 AND state = ?3 AND ${NOT_DELETING} RETURNING match_id`, at, row.match_id, row.state, APPLYDESK_STOPPED_NOTE),
-    trackActivity(db, 'customer', user, 'Customer said not for me', row.match_id, at, { candidateId: user.id, afterWrite: true }),
-    // The role itself is stopped too, exactly as with "Stop this application" (decideMatch), so both buttons read the same everywhere.
-    stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?1, withdrawn_at = ?1 WHERE id = ?2 AND decision IN ('approved', 'pending')
-      AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?2)
-      AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?2 AND state = 'closed' AND state_at = ?1)`, at, row.match_id),
-    applydeskTaskDone(db, row.match_id, at),
-  ]);
-  if (!moved.results?.length) fail(409, 'This role changed while you were closing it. Reload and try again.');
-  return json({ closed: true, matchId: row.match_id });
 }
 
 // ---- Codes never go into messages ----

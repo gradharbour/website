@@ -1,16 +1,59 @@
 // The details checklist (Deepak, 13 Dec 2026: "a check list of information we need to ask customers, and it can be updated with new
-// info"). One list of what Apply Desk needs from a customer, in six groups, built from the saved service profile, the CV, the job
-// mailbox and a few ticks. It asks for details only, never for a consent or an approval (Deepak, 23 Dec 2026). Each item is done, missing or out of date, with a plain reason.
+// info"). One list of what Apply Desk needs from a customer: every answer of the form (DETAILS_FORM), the CV, the job mailbox and a few
+// ticks. It asks for details only, never for a consent or an approval (Deepak, 23 Dec 2026). Each item is done, missing or out of date, with
+// a plain reason. The customer has the same list on their page, in GET /api/me/details (customer-dashboard.mjs).
 // Routes:
-//   GET  /api/me/details-checklist                                 the customer's own list
-//   POST /api/me/details-checklist/tick                            body { item, done } the customer ticks "Indeed account on the job email" or "LinkedIn mail forwarded"
-//   GET  /api/staff/candidates/:id/details-checklist               'ops'  the same list for the customer file
+//   GET  /api/staff/candidates/:id/details-checklist               'ops'  the list for the customer file
 //   POST /api/staff/candidates/:id/details-checklist/ask           'ops'  one email and one dashboard notice listing the open items, once a day
 //   POST /api/staff/candidates/:id/details-checklist/tick          'ops'  body { item, done } the team ticks "Job email added to LinkedIn" after a test
 // Response: { items: [{ key, label, group, status: 'done' | 'missing' | 'out-of-date', why, required }], complete, required, open, updatedAt, answers }.
 // answers: the merged answers (customerKnownAnswers), in the application form's shape.
 // complete: every required item is done. required: how many items are required. Ticks are rows in automation_state
 // (details-tick:<candidate>:<item>), so no migration is needed; every change is audited.
+
+// The form, in the order of the page: the answer's name in profile_json, its label, the part of the form it is asked in, and whether our
+// team needs it before it can apply. The page has the same labels (check-customer-page.mjs compares them). The list has one item for each,
+// under the same name in small letters: visaType is visa-type.
+const DETAILS_FORM = [
+  ['name', 'Full name', 'Contact', true], ['phone', 'Phone', 'Contact', true], ['city', 'City or county', 'Contact', true],
+  ['linkedin', 'LinkedIn profile', 'Contact'], ['portfolio', 'Portfolio or website', 'Contact'],
+  ['visaType', 'Visa or residence status', 'Right to work', true], ['visaExpiry', 'Permission valid until', 'Right to work', true],
+  ['authorised', 'Authorised to work where you apply', 'Right to work', true], ['sponsorship', 'Sponsorship', 'Right to work', true],
+  ['workRight', 'Note on your right to work', 'Right to work', true],
+  ['roles', 'Target roles', 'Job wanted', true], ['locations', 'Locations', 'Job wanted', true], ['workModes', 'Work arrangements', 'Job wanted'],
+  ['seniority', 'Experience level', 'Job wanted'], ['expectedPay', 'Expected salary (EUR per year)', 'Job wanted', true],
+  ['minimumPay', 'Minimum salary (EUR per year)', 'Job wanted'], ['noticePeriod', 'Notice period', 'Job wanted', true],
+  ['startDate', 'Earliest start date', 'Job wanted'], ['relocate', 'Willing to relocate', 'Job wanted'], ['exclusions', 'Employers to leave out', 'Job wanted'],
+  ['experience', 'Experience summary', 'Experience and education', true], ['facts', 'CV text', 'Experience and education', true],
+  ['skills', 'Skills', 'Experience and education'], ['currentTitle', 'Current job title', 'Experience and education'],
+  ['currentEmployer', 'Current employer', 'Experience and education'], ['educationLevel', 'Highest education', 'Experience and education', true],
+  ['educationSubject', 'Subject', 'Experience and education', true], ['educationSchool', 'College or university', 'Experience and education', true],
+  ['educationYear', 'Year finished', 'Experience and education', true], ['languages', 'Languages and level', 'Experience and education'],
+  ['drivingLicence', 'Full driving licence', 'More answers'], ['diversity', 'Diversity questions', 'More answers'],
+  ['mail', 'Application emails', 'Emails'],
+];
+const DETAILS_OPTIONAL_WHY = { currentTitle: 'Leave it blank if you are not working.', currentEmployer: 'Leave it blank if you are not working.', languages: 'English is assumed.' };
+
+// Whether the form asks this: the end date only for a status that has one, the note only for "Other", which says nothing by itself.
+function detailsAsked(key, profile) {
+  if (key === 'visaExpiry') return Boolean(profile.visaType) && !SERVICE_VISA_NO_EXPIRY.includes(profile.visaType);
+  return key !== 'workRight' || profile.visaType === 'other';
+}
+function detailsGiven(key, profile) {
+  const value = profile[key];
+  if (key === 'sponsorship') return ['needs', 'no'].includes(value);
+  if (key === 'authorised') return ['yes', 'no'].includes(value);
+  if (['expectedPay', 'minimumPay', 'educationYear'].includes(key)) return Number.isSafeInteger(value);
+  if (key === 'languages') return Array.isArray(value) && value.length > 0;
+  // The form's default is prefer-not-to-say, so an older form without the answer counts as that one.
+  if (key === 'diversity') return true;
+  return /[^\s,;]/.test(String(value ?? '')); // a list of only commas names no role
+}
+// The answers our team needs that are not there yet, as rows of DETAILS_FORM.
+function detailsMissing(profile) {
+  return DETAILS_FORM.filter(([key, , , needed]) => needed && detailsAsked(key, profile) && !detailsGiven(key, profile));
+}
+
 const DETAILS_CV_DAYS = 180;
 const DETAILS_VISA_DAYS = 30;
 const DETAILS_JOB_DAYS = 120;
@@ -22,13 +65,14 @@ const detailsTickKey = (candidateId, item) => 'details-tick:' + candidateId + ':
 const detailsDaysUntil = (date) => Math.round((Date.parse(date.slice(0, 10) + 'T00:00:00Z') - Date.parse(todayInDublin() + 'T00:00:00Z')) / 86400000);
 const detailsDaysSince = (iso) => Math.floor((Date.now() - Date.parse(iso)) / 86400000);
 
-// One answer, asked once (QA G17, 17 Dec 2026): the same detail is asked in Profile (About you, Search preferences, LinkedIn),
-// in My services (permission dates) and in the application form. The checklist and the form prefill read all of them, so a
-// detail saved in any one of them counts as answered. Order: the saved application details, then the saved draft, then
-// the other forms. Values come back in the application form's own shape (profile_json keys).
+// One answer, asked once (QA G17, 17 Dec 2026). There is one form now, but until 23 Dec 2026 a customer could also give a detail in the
+// account's profile or the search preferences, so those still count. Order: the saved form, then its draft, then the older records.
+// Values come back in the form's own shape (profile_json keys).
 const KNOWN_VISA_FROM_PERMISSION = { 'Stamp 1G': 'stamp-1g', 'Stamp 2': 'stamp-2', 'Stamp 4': 'stamp-4' };
 const KNOWN_EDUCATION_FROM_PROFILE = { "Master's": 'master', "Bachelor's": 'bachelor', Doctorate: 'phd', Diploma: 'certificate', Other: 'other' };
-const KNOWN_SENIORITY_FROM_PREFERENCES = { entry: 'Entry or graduate', mid: 'Mid-level', senior: 'Senior', lead: 'Lead or manager' };
+// The level in the one word that the job search reads. Until 23 Dec 2026 the form took free text ("Entry", "Mid-level").
+const DETAILS_LEVELS = [['entry', /entry|graduate|junior|intern|trainee/i], ['lead', /lead|manager|director|head|principal/i], ['senior', /senior/i], ['mid', /mid/i]];
+const detailsLevel = (text) => DETAILS_LEVELS.find(([, words]) => words.test(text))?.[0] ?? text;
 async function customerKnownAnswers(db, candidateId, confirmed = undefined) {
   const [permission, draft, other] = await Promise.all([
     confirmed === undefined ? stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first() : { profile_json: confirmed },
@@ -52,7 +96,8 @@ async function customerKnownAnswers(db, candidateId, confirmed = undefined) {
   fill('locations', o.location);
   fill('skills', o.skills);
   fill('linkedin', o.linkedin);
-  fill('seniority', KNOWN_SENIORITY_FROM_PREFERENCES[o.seniority]);
+  fill('seniority', o.seniority);
+  if (!blank(known.seniority)) known.seniority = detailsLevel(known.seniority);
   if (o.currency === 'EUR') fill('minimumPay', o.minimumAnnualPay);
   fill('visaType', KNOWN_VISA_FROM_PERMISSION[o.permissionType]);
   if (!SERVICE_VISA_NO_EXPIRY.includes(known.visaType)) fill('visaExpiry', o.permissionEnd);
@@ -76,69 +121,40 @@ async function detailsChecklist(db, candidateId) {
   const items = [];
   // status: done | missing | out-of-date. Required items count towards `complete`.
   const add = (group, key, label, status, why, required) => items.push({ key, label, group, status, why: status === 'done' ? '' : why, required: Boolean(required) });
-  const answered = (group, key, label, value, required, why = 'Not answered yet.') => add(group, key, label, value ? 'done' : 'missing', required ? why : 'Optional. ' + why, required);
-  const hasPermission = Boolean(permission);
-  const visaType = text('visaType');
-  const visaNeedsDate = Boolean(visaType) && !SERVICE_VISA_NO_EXPIRY.includes(visaType);
 
-  answered('Contact', 'phone', 'Phone', text('phone'), true);
-  answered('Contact', 'city', 'City or county', text('city'), true);
-  add('Contact', 'job-email', 'Job email connected', mailbox && !mailbox.disconnected_at ? 'done' : 'missing', 'Connect a separate job-search Gmail in Profile.', false);
+  // Answers that were right once and may not be any more.
+  const late = {};
+  const until = text('visaExpiry') ? detailsDaysUntil(text('visaExpiry')) : null;
+  if (until !== null && until < 0) late.visaExpiry = 'This date is in the past. Enter your new permission date.';
+  else if (until !== null && until <= DETAILS_VISA_DAYS) late.visaExpiry = 'This ends within ' + DETAILS_VISA_DAYS + ' days (in ' + until + '). Update it when you have your new date.';
+  if (permission && detailsDaysSince(text('jobWantedAt') || permission.updated_at) >= DETAILS_JOB_DAYS) {
+    late.roles = late.locations = 'Not updated for over ' + DETAILS_JOB_DAYS + ' days. Check it is still what you want and save.';
+  }
+  if (text('startDate') && text('startDate') < todayInDublin()) late.startDate = 'This date is in the past. Enter a new one or clear it.';
+  for (const [key, label, group, needed] of DETAILS_FORM) {
+    // A date without a status is shown too: it was given in an older form.
+    if (key === 'mail' || !(detailsAsked(key, p) || (key === 'visaExpiry' && until !== null && !text('visaType')))) continue;
+    const why = DETAILS_OPTIONAL_WHY[key] || 'Not answered yet.';
+    const given = detailsGiven(key, p);
+    add(group, key.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase()), label, !given ? 'missing' : late[key] ? 'out-of-date' : 'done',
+      given ? late[key] : needed ? why : 'Optional. ' + why, needed);
+  }
+
+  if (!cv) add('CV', 'cv', 'CV uploaded', 'missing', 'Upload your CV.', true);
+  else if (detailsDaysSince(cv.createdAt) >= DETAILS_CV_DAYS) add('CV', 'cv', 'CV uploaded', 'out-of-date', 'Your CV is over ' + DETAILS_CV_DAYS + ' days old. Upload a fresh one if anything changed.', true);
+  else add('CV', 'cv', 'CV uploaded', 'done', '', true);
+
+  add('Job email', 'job-email', 'Job email connected', mailbox && !mailbox.disconnected_at ? 'done' : 'missing', 'Connect a separate job-search Gmail under Details.', false);
   // The LinkedIn and Indeed items show only while the owner has them on (Settings, accountAccessLive). They are never required.
-  if (settings.accountAccessLive) add('Contact', 'job-email-linkedin', 'Job email added to LinkedIn', ticked.has('job-email-linkedin') ? 'done' : 'missing', 'Our team ticks this after a test log-in.', false);
-
-  answered('Right to work', 'visa-type', 'Visa or residence status', visaType, true);
-  if (!SERVICE_VISA_NO_EXPIRY.includes(visaType)) {
-    const expiry = text('visaExpiry');
-    const days = expiry ? detailsDaysUntil(expiry) : null;
-    if (!expiry) add('Right to work', 'visa-expiry', 'Permission valid until', 'missing', 'Not answered yet.', visaNeedsDate);
-    else if (days < 0) add('Right to work', 'visa-expiry', 'Permission valid until', 'out-of-date', 'This date is in the past. Enter your new permission date.', true);
-    else if (days <= DETAILS_VISA_DAYS) add('Right to work', 'visa-expiry', 'Permission valid until', 'out-of-date', 'This ends within ' + DETAILS_VISA_DAYS + ' days (in ' + days + '). Update it when you have your new date.', true);
-    else add('Right to work', 'visa-expiry', 'Permission valid until', 'done', '', true);
+  if (settings.accountAccessLive) {
+    const tick = (item, label, why) => add('Job email', item, label, ticked.has(item) ? 'done' : 'missing', why, false);
+    tick('job-email-linkedin', 'Job email added to LinkedIn', 'Our team ticks this after a test log-in.');
+    tick('indeed-job-email', 'Indeed account on the job email', 'Optional. Tick this when your Indeed account uses your job email.');
+    tick('linkedin-forwarded', 'LinkedIn mail forwarded to the job email', 'Optional. Forward your LinkedIn mail to your job email.');
   }
-  answered('Right to work', 'sponsorship', 'Sponsorship', ['needs', 'no'].includes(p.sponsorship), true);
-
-  const jobAge = hasPermission ? detailsDaysSince(text('jobWantedAt') || permission.updated_at) : 0;
-  for (const [key, label] of [['roles', 'Target roles'], ['locations', 'Locations']]) {
-    if (text(key) && jobAge >= DETAILS_JOB_DAYS) add('Job wanted', key, label, 'out-of-date', 'Not updated for over ' + DETAILS_JOB_DAYS + ' days. Check it is still what you want and save.', true);
-    else answered('Job wanted', key, label, text(key), true);
-  }
-  answered('Job wanted', 'work-modes', 'Work arrangements', text('workModes'), false);
-  answered('Job wanted', 'seniority', 'Experience level', text('seniority'), false);
-  answered('Job wanted', 'minimum-pay', 'Minimum salary', Number.isSafeInteger(p.minimumPay), false);
-  answered('Job wanted', 'expected-pay', 'Expected salary (EUR per year)', Number.isSafeInteger(p.expectedPay), true);
-  answered('Job wanted', 'notice-period', 'Notice period', text('noticePeriod'), true);
-  const start = text('startDate');
-  if (start && start < todayInDublin()) add('Job wanted', 'start-date', 'Earliest start date', 'out-of-date', 'This date is in the past. Enter a new one or clear it.', false);
-  else answered('Job wanted', 'start-date', 'Earliest start date', start, false);
-  answered('Job wanted', 'exclusions', 'Excluded employers', text('exclusions'), false);
-
-  if (!cv) add('Background', 'cv', 'CV uploaded', 'missing', 'Upload your CV.', true);
-  else if (detailsDaysSince(cv.createdAt) >= DETAILS_CV_DAYS) add('Background', 'cv', 'CV uploaded', 'out-of-date', 'Your CV is over ' + DETAILS_CV_DAYS + ' days old. Upload a fresh one if anything changed.', true);
-  else add('Background', 'cv', 'CV uploaded', 'done', '', true);
-  answered('Background', 'experience', 'Experience summary', text('experience'), true);
-  answered('Background', 'facts', 'CV facts', text('facts'), true);
-  answered('Background', 'skills', 'Verified skills', text('skills'), false);
-  answered('Background', 'education-level', 'Highest education', text('educationLevel'), true);
-  answered('Background', 'education-subject', 'Subject', text('educationSubject'), true);
-  answered('Background', 'education-school', 'College or university', text('educationSchool'), true);
-  answered('Background', 'education-year', 'Year finished', Number.isSafeInteger(p.educationYear), true);
-  answered('Background', 'current-title', 'Current job title', text('currentTitle'), false, 'Leave it blank if you are not working.');
-  answered('Background', 'current-employer', 'Current employer', text('currentEmployer'), false, 'Leave it blank if you are not working.');
-  answered('Background', 'languages', 'Languages and level', Array.isArray(p.languages) && p.languages.length, false, 'English is assumed.');
-
-  answered('Links', 'linkedin', 'LinkedIn profile', text('linkedin'), false);
-  answered('Links', 'portfolio', 'Portfolio or website', text('portfolio'), false);
-  if (settings.accountAccessLive) add('Links', 'indeed-job-email', 'Indeed account on the job email', ticked.has('indeed-job-email') ? 'done' : 'missing', 'Optional. Tick this when your Indeed account uses your job email.', false);
-  if (settings.accountAccessLive) add('Links', 'linkedin-forwarded', 'LinkedIn mail forwarded to the job email', ticked.has('linkedin-forwarded') ? 'done' : 'missing', 'Optional. Forward your LinkedIn mail to your job email.', false);
-
-  answered('Extras', 'relocate', 'Willing to relocate', text('relocate'), false);
-  answered('Extras', 'driving-licence', 'Full driving licence', text('drivingLicence'), false);
-  // The form's default is prefer-not-to-say, so an older profile without the key counts as that answer.
-  add('Extras', 'diversity', 'Diversity questions', 'done', '', false);
 
   const open = items.filter((entry) => entry.required && entry.status !== 'done').length;
-  // answers: the merged answers behind the list, so the application form can prefill what was already given elsewhere.
+  // answers: the merged answers behind the list, so the form is filled with what was already given.
   const { jobWantedAt: _jobWantedAt, country: _country, ...answers } = p;
   return { items, complete: open === 0, required: items.filter((entry) => entry.required).length, open, updatedAt: permission?.updated_at ?? null, answers };
 }
@@ -174,7 +190,7 @@ async function detailsAsk(env, user, candidateId) {
   const key = 'details-ask:' + candidateId + ':' + todayInDublin();
   if (!await stmt(db, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2) ON CONFLICT(key) DO NOTHING RETURNING key', key, at).first()) return json({ sent: false, already: true });
   const lines = open.map((entry) => '- ' + entry.label + (entry.status === 'out-of-date' ? ' (' + entry.why + ')' : ''));
-  const body = 'To keep your applications going we need a few details from you:\n\n' + lines.join('\n') + `\n\nPlease update them in your GradHarbour dashboard, Profile: ${automationOrigin(env)}/dashboard#profile`
+  const body = 'To keep your applications going we need a few details from you:\n\n' + lines.join('\n') + `\n\nPlease update them in your GradHarbour dashboard, under Details: ${automationOrigin(env)}/dashboard#profile`
     + customerSignOff();
   try {
     await serviceMailSend(env, { idempotencyKey: key, to: info.email, subject: 'A few details we need for your applications', body });

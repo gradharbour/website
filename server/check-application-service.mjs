@@ -30,6 +30,7 @@ sql.exec('PRAGMA foreign_keys=ON');
 const migrations = new URL('../drizzle/',import.meta.url);
 for (const name of (await readdir(migrations)).filter(name=>name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name,migrations),'utf8'));
 let beforeWorkSelection=null;
+let otherTab=null; // what a second tab saves in the middle of a save of the details
 // Database calls of one request, counted as Cloudflare counts them (one batch is one call); past callLimit every call fails as it does there.
 let dbCalls=0,callLimit=Infinity;
 const dbCall=()=>{ if (++dbCalls>callLimit) throw new Error('Too many API requests by single worker invocation.'); };
@@ -47,6 +48,7 @@ class Statement {
       beforeWorkSelection();
       beforeWorkSelection=null;
     }
+    if (otherTab && this.query.startsWith('INSERT INTO onboarding_drafts')) otherTab();
     const prepared=sql.prepare(this.query);
     if (prepared.columns().length) return {success:true,results:prepared.all(...this.args)};
     return {success:true,results:[],meta:prepared.run(...this.args)};
@@ -79,6 +81,7 @@ let employerUpdate=null;
 let payload;
 const receipts=new Map();
 const mail=new Map();
+let mailCalls=0; // how many emails were handed over: more than mail holds when one went twice
 const booked=[];
 let outboundGmail;
 let emailSends=0;
@@ -89,7 +92,7 @@ const foundMessages=new Map();
 const sentQueries=[];
 
 let availabilitySent=0;
-let availabilityIncoming=false;
+let availabilityIncoming=0; // how often the employer asked for free times
 let gmailReply=false;
 let pilotFeedFailed=false;
 let extraPilotJob=false;
@@ -136,9 +139,9 @@ globalThis.fetch=async (url,options)=>{
     }
     if(parsedUrl.pathname.endsWith('/threads/thread-123')) return Response.json({messages:gmailReply?[{
       id:'reply-1',internalDate:String(Date.now()),labelIds:['INBOX'],payload:{headers:[{name:'From',value:'Recruiter <careers@example.org>'},{name:'Subject',value:'Interview invitation'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.org'}]}
-    },...(availabilityIncoming?[{id:'availability-1',internalDate:String(Date.now()),labelIds:['INBOX'],payload:{headers:[
+    },...Array.from({length:availabilityIncoming},(_,index)=>({id:'availability-'+(index+1),internalDate:String(Date.now()),labelIds:['INBOX'],payload:{headers:[
       {name:'From',value:'Recruiter <careers@example.org>'},{name:'Subject',value:'Your availability'},
-      {name:'Message-ID',value:'<availability@example.org>'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.org'}]}}]:[])]:[]});
+      {name:'Message-ID',value:'<availability@example.org>'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.org'}]}}))]:[]});
     if(parsedUrl.pathname.endsWith('/messages')) {
       const query=parsedUrl.searchParams.get('q');
       if(query.startsWith('in:sent ')) {
@@ -175,7 +178,7 @@ globalThis.fetch=async (url,options)=>{
     }
     case '/lookup': return Response.json(receipts.get(data.idempotencyKey) || {state:'absent'});
     case '/outcomes': return Response.json({updates:data.submissions.map(row=>({...row,status:'interview',...(employerUpdate||{})}))});
-    case '/email': mail.set(data.idempotencyKey,data); return Response.json({state:'accepted'});
+    case '/email': mailCalls++; mail.set(data.idempotencyKey,data); return Response.json({state:'accepted'});
     default: throw Error('Unexpected mock channel');
   }
 };
@@ -194,21 +197,37 @@ async function jsonCall(path,opt,status=200) {
 }
 const post={method:'POST'};
 const tick=()=>jsonCall('/api/background/application-service',{...post,headers:{},secret:env.GRADHARBOUR_SERVICE_RUN_KEY});
-await jsonCall('/api/account',post);
-const profileDraft={name:'Candidate Draft',roles:'',locations:'',sponsorship:'',authorised:'',mail:'each'};
-const savedDraft=await jsonCall('/api/application-service/draft',{method:'PUT',data:profileDraft});
-assert((await jsonCall('/api/application-service/draft')).draft.profile.name==='Candidate Draft');
-assert.equal((await jsonCall('/api/application-service',{headers:owner})).permission,null);
-await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:'other tab'}},409);
-const editedDraft=await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:savedDraft.updatedAt,roles:'QA Analyst'}});
-// The customer can delete a saved draft; it is gone for them, a second delete is harmless, and saving starts afresh.
-assert.deepEqual(await jsonCall('/api/application-service/draft',{method:'DELETE'}),{deleted:true});
-assert.equal((await jsonCall('/api/application-service/draft')).draft,null);
-assert.deepEqual(await jsonCall('/api/application-service/draft',{method:'DELETE'}),{deleted:true});
-assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM onboarding_drafts').get().n,0);
-await jsonCall('/api/application-service/draft',{method:'PUT',data:{...profileDraft,previous:editedDraft.updatedAt,roles:'QA Analyst'}});
+// The customer's page: their details with the setting of the service, and the roles.
+const details=(headers=user)=>jsonCall('/api/me/details',{headers});
+const saveDetails=(values,status=200)=>jsonCall('/api/me/details',{method:'PUT',data:{values}},status);
+const customerRole=async id=>(await jsonCall('/api/progress')).applications.find(item=>item.id===id);
+// The engine's own rows, from the database: the customer's page does not have the vacancies it skipped, its reasons and its receipts.
+function engineWork() {
+  const rows=sql.prepare(`SELECT d.*,f.value AS feedback,a.status AS applicationStatus FROM delegated_work d
+    LEFT JOIN job_feedback f ON f.work_id=d.id LEFT JOIN applications a ON a.id=d.id WHERE d.candidate_id='candidate' ORDER BY d.next_at DESC`).all();
+  const interview=sql.prepare(`SELECT category,received_at,meeting_json,source_thread FROM job_mail_events WHERE work_id=?
+    AND category IN ('interview','interview-rescheduled','interview-cancelled') ORDER BY received_at DESC LIMIT 1`);
+  return rows.map(row=>({id:row.id,...JSON.parse(row.vacancy_json),state:row.state,reason:row.reason,actionUrl:row.action_url,
+    confirmation:row.confirmation,cvId:row.cv_id,hasCover:Boolean(row.cover_text),feedback:row.feedback,applicationStatus:row.applicationStatus,
+    deliveryMethod:row.delivery_method,interview:interview.get(row.id)||null}));
+}
+// The page asks for this every time it opens. The welcome email goes once (below).
+for (let visit=0;visit<2;visit++) await jsonCall('/api/account',post);
+// Details are saved part by part. They stay with their own customer, and nothing is on before everything is there.
+assert.equal((await saveDetails({name:'Candidate Draft'})).answers.name,'Candidate Draft');
+const stranger=await details(owner);
+assert.deepEqual([stranger.answers,stranger.service.mode],[{},null]);
+// A save never writes over what another tab saved after it was read. One that meets such a change every time is refused, and says so.
+let tabSaves=0;
+otherTab=()=>{
+  tabSaves++;
+  sql.prepare("UPDATE onboarding_drafts SET profile_json=json_set(profile_json,'$.city',?) WHERE candidate_id='candidate'").run('Cork '+tabSaves);
+};
+assert.equal((await saveDetails({name:'Late Save'},409)).error,'Your details changed in another tab. Reload this page and try again.');
+otherTab=null;
+const partly=await saveDetails({roles:'QA Analyst'});
+assert.deepEqual([partly.answers.name,partly.answers.city,partly.answers.roles,partly.service.mode],['Candidate Draft','Cork '+tabSaves,'QA Analyst',null]);
 
-assert.equal((await jsonCall('/api/application-service')).permission,null);
 const tinyPdf=Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 >>\nstartxref\n29\n%%EOF\n');
 const {cv}=await jsonCall('/api/cv',{...post,headers:{...user,'content-type':'application/pdf'},body:tinyPdf},201);
 // Akshay's QA, 9 Dec 2026: a CV that is not a PDF, is over 5 MB or is a broken PDF is refused, with a plain message,
@@ -232,35 +251,39 @@ const {cv}=await jsonCall('/api/cv',{...post,headers:{...user,'content-type':'ap
   assert(rows.includes(cv.id));
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM cv_cleanup').get().n,reserved);
 }
-const profile={mode:'active',revision:0,
+// The whole form of the customer.
+const profile={phone:'+353 85 000 0000',city:'Dublin',visaType:'stamp-4',expectedPay:40000,noticePeriod:'2-weeks',
+  educationLevel:'master',educationSubject:'Computing',educationSchool:'Example University',educationYear:2020,
   name:'Test Candidate',roles:'QA Analyst',locations:'Dublin',workRight:'Authorized',facts:'Built Python test suites for a student records system in a college project team of four, covering the login, search, enrolment and payment pages, and ran them on every change so that broken pages were found and fixed before each weekly release reached the staff and students who used the system every day of the term, and wrote a short guide so the next team could run the same tests.\nWrote Python scripts that loaded sample data into a test database, checked the results of more than one hundred search queries against expected answers, and reported any differences in a short daily summary that the lecturer and the other three students read before deciding which faults to fix first in the next working session, which saved the group about two hours each week.\nTested a small Python web shop for a local charity as a volunteer, writing clear bug reports with steps, screenshots and expected results, retesting each fix once the developer had finished it, and keeping a simple spreadsheet of open and closed issues so the charity always knew what was still left to do before the shop opened to the public in the spring.\nMSc in computing.',
-  skills:'Python',experience:'Testing graduate.',sponsorship:'no',authorised:'yes',mail:'each',availability:'Tuesday from 14:00 Dublin time.',availabilityReplies:true};
-// QA 17 Dec H14: the button sits in the Profile tab's own steps, so the message names the step to finish, not "Profile".
-assert.equal((await jsonCall('/api/application-service/linkedin-copy',undefined,409)).error,'Finish these steps and press "Save my details" first. The LinkedIn draft uses your saved details.');
-await jsonCall('/api/application-service',{method:'PUT',data:{...profile,roles:''}},422);
-await jsonCall('/api/application-service',{method:'PUT',data:profile});
-// Akshay's QA, 10 Dec 2026: LinkedIn help is review-and-paste. The steps and the Profile card say we never sign in,
-// post, message or apply on LinkedIn.
-const linkedinCopy=await jsonCall('/api/application-service/linkedin-copy');
-assert(linkedinCopy.headline && linkedinCopy.about);
-assert.match(linkedinCopy.steps,/paste the headline/);
-assert.match(linkedinCopy.steps,/never signs in to your LinkedIn and never posts, messages or applies there/);
+  skills:'Python',experience:'Testing graduate.',sponsorship:'no',authorised:'yes',mail:'each'};
+await saveDetails({...profile,roles:''},422);
+assert.equal((await details()).service.mode,null);
+const turnedOn=(await saveDetails(profile)).service;
+assert.deepEqual([turnedOn.mode,turnedOn.revision],['active',1]);
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM onboarding_drafts').get().n,0,'the saved progress went into the form');
+// Only the team's form has a daily limit and an availability to share with recruiters. The engine keeps to both (below).
+const teamSave=data=>jsonCall('/api/staff/candidates/candidate/application-service',{method:'PUT',headers:owner,data:{...profile,
+  availability:'Tuesday from 14:00 Dublin time.',availabilityReplies:true,channel:'phone',mode:'active',...data}});
+assert.equal((await teamSave({revision:1})).revision,2);
+// Akshay's QA, 10 Dec 2026: the page says that we never sign in, post, message or apply on LinkedIn.
 assert.match(await readFile(new URL('../dist/dashboard.html',import.meta.url),'utf8'),/We never log in to your LinkedIn, and never post, message or apply there for you\./);
 await tick();
 assert.equal(submitted,0);
-const first=await jsonCall('/api/application-service');
-assert(first.work.some(item=>item.cvId && item.reason.includes('mailbox')));
+const first=engineWork();
+assert(first.some(item=>item.cvId && item.reason.includes('mailbox')));
 // The engine's CV has a Word copy named after the person, which forms get (audit items 57 and 66).
-const firstCv=sql.prepare('SELECT filename,docx_filename AS docx,docx_key AS docxKey FROM application_cv_versions WHERE id=?').get(first.work.find(item=>item.cvId).cvId);
+const firstCv=sql.prepare('SELECT filename,docx_filename AS docx,docx_key AS docxKey FROM application_cv_versions WHERE id=?').get(first.find(item=>item.cvId).cvId);
 assert.match(firstCv.filename,/^Test-Candidate-CV-.+\.pdf$/);
 assert.match(firstCv.docx,/^Test-Candidate-CV-.+\.docx$/);
-assert.equal(firstCv.docxKey,'candidate-cv-docx/'+first.work.find(item=>item.cvId).cvId);
+assert.equal(firstCv.docxKey,'candidate-cv-docx/'+first.find(item=>item.cvId).cvId);
 const auth=await jsonCall('/api/application-service/mailbox/connect',post);
 const google=new URL(auth.url);
 assert.equal(google.origin,'https://accounts.google.com');
 assert.equal(google.searchParams.get('code_challenge_method'),'S256');
 const callback='/api/application-service/mailbox/callback?code=test-code&state='+google.searchParams.get('state');
-assert.equal((await request(callback)).status,303);
+const returned=await request(callback);
+assert.equal(returned.status,303);
+assert.match(returned.headers.get('location'),/mailbox=connected/);
 assert.match((await request(callback)).headers.get('location'),/mailbox=expired/);
 assert.equal((await jsonCall('/api/application-service/mailbox')).mailbox.address,'jobsearch@example.com');
 assert(!sql.prepare("SELECT encrypted_token FROM job_mailboxes").get().encrypted_token.includes('refresh-token'));
@@ -296,23 +319,26 @@ assert.deepEqual(engineRoles('matched'),[{decision:'pending',queued:0,applied:0}
 await tick();
 assert.equal(submitted,1);
 assert.deepEqual(engineRoles('submitted'),[{decision:'approved',queued:0,applied:1}],'sent all the same');
-let result=await jsonCall('/api/application-service');
-assert.equal(result.work.length,2);
-let successful=result.work.find(row=>row.state==='submitted');
+const result=engineWork();
+assert.equal(result.length,2);
+const successful=result.find(row=>row.state==='submitted');
 assert.equal(successful.confirmation,'receipt-1');
 assert(successful.hasCover);
+// The customer has it on their page, with the CV and the letter that were sent.
+const sentRole=await customerRole(successful.id);
+assert.deepEqual([sentRole.stage,sentRole.cvId,sentRole.cover],['interview',successful.cvId,true]);
 const downloaded=await request('/api/cv/'+successful.cvId);
 assert.equal(downloaded.status,200);
 assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),Buffer.from(payload.cv.base64,'base64'));
 assert.equal((await request('/api/cv/'+successful.cvId,{headers:owner})).status,404);
 assert.equal((await request('/api/application-service/'+successful.id+'/cover')).status,200);
-// Five: the four service emails and the email that the customer turned the application service on.
-assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).email.accepted,5);
-assert([...mail.values()].some(entry=>entry.subject==='Welcome to GradHarbour'));
-assert.equal([...mail.values()].filter(entry=>entry.subject==='Your GradHarbour Application Support is on').length,1);
+assert.equal((await request('/api/application-service/'+successful.id+'/cover',{headers:owner})).status,404);
+// Four emails. None says that Application Support is on: this customer has no such service yet (it is given further down).
+assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).email.accepted,4);
+assert.equal([...mail.values()].filter(entry=>entry.subject==='Welcome to GradHarbour').length,1);
+assert.equal([...mail.values()].filter(entry=>entry.subject==='Your GradHarbour Application Support is on').length,0);
 assert([...mail.values()].some(entry=>entry.subject.includes('QA Analyst') && entry.body.includes(successful.cvId)));
 assert.equal(sql.prepare('SELECT status FROM applications').get().status,'interview');
-assert.equal((await jsonCall('/api/application-service/draft')).draft,null);
 assert.equal((await request('/api/background/health',{headers:{}})).status,503);
 env.GRADHARBOUR_HEALTH_KEY='h'.repeat(32);
 assert.equal((await request('/api/background/health',{headers:{}})).status,401);
@@ -349,11 +375,11 @@ try {
 
 await tick();
 assert.equal(submitted,1);
-await jsonCall('/api/application-service',{method:'PUT',data:{mode:'paused',revision:1}});
+await jsonCall('/api/application-service',{method:'PUT',data:{mode:'paused',revision:2}});
 vacancies=[...vacancies,{...job,requisition:'job-3',url:'https://jobs.example.com/job-3'}];
 await tick();
 assert.equal(submitted,1);
-await jsonCall('/api/application-service',{method:'PUT',data:{mode:'active',resume:true,revision:2}});
+await jsonCall('/api/application-service',{method:'PUT',data:{mode:'active',resume:true,revision:3}});
 failAfterSend=true;
 await tick();
 assert.equal(submitted,2);
@@ -371,33 +397,38 @@ vacancies.push(emailJob);
 emailFail='accepted';
 await tick();
 assert.equal(emailSends,1);
-assert.equal((await jsonCall('/api/application-service')).work.find(row=>row.requisition===emailJob.requisition).state,'checking');
+assert.equal(engineWork().find(row=>row.requisition===emailJob.requisition).state,'checking');
 sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='checking'");
 emailFail='';
 await tick();
 assert.equal(emailSends,1,'Positive Sent receipt is reconciled without resending');
 assert.equal(submitted,2);
 assert(outboundGmail);
-let emailed=(await jsonCall('/api/application-service')).work.find(row=>row.deliveryMethod==='gmail');
+let emailed=engineWork().find(row=>row.deliveryMethod==='gmail');
 assert.equal(emailed.state,'emailed');
 assert.equal(emailed.confirmation,null);
+let emailedRole=await customerRole(emailed.id);
+assert.deepEqual([emailedRole.stage,emailedRole.unconfirmed],['submitted',true],'sent, and the employer has not confirmed it yet');
 const deliveredFile=await request('/api/cv/'+emailed.cvId);
 const sentPDF=outboundGmail.split('Content-Type: application/pdf')[1].split('\r\n\r\n')[1].split('\r\n--GradHarbour-')[0].replace(/\r\n/g,'');
 assert.deepEqual(Buffer.from(await deliveredFile.arrayBuffer()),Buffer.from(sentPDF,'base64'));
 gmailReply=true;
-availabilityIncoming=true;
+availabilityIncoming=1;
 env.GRADHARBOUR_AVAILABILITY_REPLIES_ENABLED='true';
 sql.exec("UPDATE delegated_work SET reply_next_at='2000-01-01' WHERE delivery_method='gmail'");
 await tick();
-emailed=(await jsonCall('/api/application-service')).work.find(row=>row.deliveryMethod==='gmail');
+emailed=engineWork().find(row=>row.deliveryMethod==='gmail');
 assert.equal(emailed.confirmation,'Employer email reply-1');
 assert.equal(emailed.applicationStatus,'interview');
+emailedRole=await customerRole(emailed.id);
+assert.deepEqual([emailedRole.stage,emailedRole.unconfirmed],['interview',undefined]);
 assert.equal(availabilitySent,1);
 sql.exec("UPDATE delegated_work SET reply_next_at='2000-01-01' WHERE delivery_method='gmail'");
 await tick();
 assert.equal(availabilitySent,1);
 assert.equal(sql.prepare("SELECT status FROM availability_replies").get().status,'sent');
 assert.match(await (await request('/api/application-service/'+emailed.id+'/interview-prep')).text(),new RegExp(emailed.cvId));
+assert.equal((await request('/api/application-service/'+emailed.id+'/interview-prep',{headers:owner})).status,404);
 await jsonCall('/api/support',{...post,data:{message:'How many applications have you submitted?'}},201);
 assert.match(sql.prepare('SELECT reply FROM support_messages').get().reply,/3 confirmed applications/);
 await jsonCall('/api/support',{...post,data:{message:'I need a refund.'}},201);
@@ -424,10 +455,15 @@ assert.equal(newEvents[0].source_thread,'thread-verified-new-thread');
 assert.equal(interviewCount().length-existingNotifications,3);
 assert.equal([...mail.values()].filter(x=>x.subject.startsWith('Interview time changed: ') && x.body.includes('changed the time of your interview') && x.to==='candidate@example.com').length,2);
 newThreadWork='';
-await jsonCall('/api/application-service',{method:'PUT',data:{...profile,revision:3,dailyLimit:3}});
+// Without the team's tick the employer's next question about free times is read, and gets no answer by itself.
+await teamSave({revision:4,dailyLimit:3,availabilityReplies:false});
+availabilityIncoming=2;
+sql.exec("UPDATE delegated_work SET reply_next_at='2000-01-01' WHERE delivery_method='gmail'");
 vacancies.push({...job,requisition:'daily-cap',url:'https://jobs.example.com/cap'});
 await tick();
-const capped=(await jsonCall('/api/application-service')).work.find(row=>row.requisition==='daily-cap');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM job_mail_events WHERE category='availability'").get().n,2);
+assert.equal(availabilitySent,1);
+const capped=engineWork().find(row=>row.requisition==='daily-cap');
 assert.match(capped.reason,/Daily application limit/);
 // The team decides the roles: a role the team declined never tells the customer "you declined it", one they stopped does (QA 23 Dec 2026).
 const cappedRow=sql.prepare('SELECT state,reason,next_at FROM delegated_work WHERE id=?').get(capped.id);
@@ -435,18 +471,18 @@ for (const [stoppedAt,reason] of [[null,'Our team did not choose this role.'],[n
   sql.prepare("UPDATE matches SET decision='declined',decided_at=?,withdrawn_at=? WHERE id=?").run(new Date().toISOString(),stoppedAt,capped.id);
   sql.prepare("UPDATE delegated_work SET state='matched',next_at='2000-01-01' WHERE id=?").run(capped.id);
   await tick();
-  const shown=(await jsonCall('/api/application-service')).work.find(row=>row.id===capped.id);
+  const shown=engineWork().find(row=>row.id===capped.id);
   assert.deepEqual([shown.state,shown.reason],['skipped',reason]);
 }
 sql.prepare("UPDATE matches SET decision='pending',decided_at=NULL,withdrawn_at=NULL WHERE id=?").run(capped.id);
 sql.prepare('UPDATE delegated_work SET state=?,reason=?,next_at=? WHERE id=?').run(cappedRow.state,cappedRow.reason,cappedRow.next_at,capped.id);
-// The answer and the skipped vacancy are saved together or not at all (QA 23 Dec 2026, H14).
-sql.exec("CREATE TRIGGER qa_no_skip BEFORE UPDATE ON delegated_work WHEN NEW.reason LIKE 'You already applied%' BEGIN SELECT RAISE(ABORT, 'qa'); END");
-await jsonCall('/api/application-service/feedback/'+capped.id,{...post,data:{value:'already_applied'}},503);
-assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM job_feedback WHERE work_id=?').get(capped.id).n,0,'no answer without the skip');
-sql.exec('DROP TRIGGER qa_no_skip');
-await jsonCall('/api/application-service/feedback/'+capped.id,{...post,data:{value:'already_applied'}});
-assert.equal((await jsonCall('/api/application-service')).work.find(row=>row.id===capped.id).feedback,'already_applied');
+// Only the customer of a role can stop it.
+await jsonCall('/api/me/applications/stop',{...post,headers:owner,data:{matchId:capped.id}},404);
+assert.equal(sql.prepare('SELECT decision FROM matches WHERE id=?').get(capped.id).decision,'pending');
+// A customer who said "I already applied" about a vacancy: the answer is kept, and the engine does not take the vacancy up again (below).
+sql.prepare("INSERT INTO job_feedback (work_id,candidate_id,value,at) VALUES (?,'candidate','already_applied',?)").run(capped.id,new Date().toISOString());
+sql.prepare("UPDATE delegated_work SET state='skipped',reason='You already applied for this vacancy.' WHERE id=?").run(capped.id);
+assert.equal(engineWork().find(row=>row.id===capped.id).feedback,'already_applied');
 await jsonCall('/api/staff/application-service/integrations',{...post,headers:owner,data:{integration:'submission',enabled:false}});
 assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).integrations.submission,false);
 // Agent link: an Apply Desk agent's work for this person (match, tailored CV with its ATS score, application) lands in
@@ -507,8 +543,7 @@ assert.equal(submitted,2);
 const secondAuth=await jsonCall('/api/application-service/mailbox/connect',post);
 const secondState=new URL(secondAuth.url).searchParams.get('state');
 assert.match((await request('/api/application-service/mailbox/callback?code=test-code&state='+secondState)).headers.get('location'),/mailbox=connected/);
-const currentRevision=(await jsonCall('/api/application-service')).permission.revision;
-await jsonCall('/api/application-service',{method:'PUT',data:{...profile,revision:currentRevision,dailyLimit:20}});
+await teamSave({revision:(await details()).service.revision,dailyLimit:20});
 vacancies=vacancies.filter(job=>job.requisition!=='job-6');
 vacancies.push({...job,requisition:'stale-retry',url:'https://jobs.example.com/stale-retry'});
 failAfterSend=false;
@@ -520,23 +555,28 @@ vacancies=vacancies.map(v=>v.requisition==='stale-retry'?{...v,active:false}:v);
 sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='checking'");
 await tick();
 assert.equal(submitted,3,'negative lookup must not resend a now-closed vacancy');
-assert.equal((await jsonCall('/api/application-service')).work.find(row=>row.requisition==='stale-retry').state,'skipped');
+assert.equal(engineWork().find(row=>row.requisition==='stale-retry').state,'skipped');
 vacancies.push({...job,requisition:'closed-at-send',url:'https://jobs.example.com/closed-at-send'});
 statusClosed='closed-at-send';
 await tick();
 assert.equal(submitted,3);
-assert.match((await jsonCall('/api/application-service')).work.find(row=>row.requisition==='closed-at-send').reason,/employer confirmed/);
+assert.match(engineWork().find(row=>row.requisition==='closed-at-send').reason,/employer confirmed/);
 // The public board is discover-only, even if an authorised provider is unavailable.
 env.GRADHARBOUR_GREENHOUSE_BOARDS=JSON.stringify([{token:'ireland-pilot',employer:'Pilot Public Board',employerKey:'public-employer'}]);
-const latest=(await jsonCall('/api/application-service')).permission.revision;
-await jsonCall('/api/application-service',{method:'PUT',data:{...profile,revision:latest,dailyLimit:20}});
+// When the customer saves their details, the daily limit of the team stays, and the engine checks the vacancies again. The one the
+// customer said they had applied for stays out.
+const {revision:latest}=(await details()).service;
+assert.equal((await saveDetails(profile)).service.revision,latest+1);
+assert.equal(JSON.parse(sql.prepare("SELECT profile_json FROM application_permissions WHERE candidate_id='candidate'").get().profile_json).dailyLimit,20);
 await tick();
+const answered=engineWork().find(row=>row.id===capped.id);
+assert.deepEqual([answered.state,answered.reason],['skipped','You already applied for this vacancy.']);
 vacancies.push({...job,requisition:'different-ats-source-id',url:'https://jobs.other.example.com/board-copy',aliases:[{employerKey:job.employerKey,requisition:job.requisition}]});
 vacancies.push({...emailJob,requisition:'email-board-alias',employerKey:'another-aggregator-key',url:emailJob.url+'?utm_source=aggregator'});
 await tick();
 assert.equal(submitted,3);
 assert.equal(emailSends,1,'a second source listing cannot send another copy through Gmail');
-assert.equal((await jsonCall('/api/application-service')).work.filter(row=>['different-ats-source-id','email-board-alias'].includes(row.requisition) && row.state==='skipped').length,2);
+assert.equal(engineWork().filter(row=>['different-ats-source-id','email-board-alias'].includes(row.requisition) && row.state==='skipped').length,2);
 vacancies.push({...emailJob,requisition:'email-closed-after-timeout',url:'https://jobs.example.com/email-closed-after-timeout'});
 emailFail='uncertain';
 await tick();
@@ -546,11 +586,11 @@ vacancies=vacancies.map(v=>v.requisition==='email-closed-after-timeout'?{...v,ac
 sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='checking'");
 await tick();
 assert.equal(emailSends,2,'a Gmail timeout followed by a closed vacancy never resends');
-const uncertain=(await jsonCall('/api/application-service')).work.find(row=>row.requisition==='email-closed-after-timeout');
+const uncertain=engineWork().find(row=>row.requisition==='email-closed-after-timeout');
 assert.equal(uncertain.state,'checking');
 assert(sentQueries.length>=2);
 sql.prepare("UPDATE delegated_work SET state='issue' WHERE id=?").run(uncertain.id); // Resolve only the synthetic row to exercise deletion below.
-const publicRecords=(await jsonCall('/api/application-service')).work.filter(row=>row.publicBoard);
+const publicRecords=engineWork().filter(row=>row.publicBoard);
 assert.equal(publicRecords.length,1);
 assert.equal(publicRecords[0].state,'action');
 assert.equal(publicRecords[0].deliveryMethod,null);
@@ -589,7 +629,8 @@ const caughtUp=await (await request('/api/background/health',{headers:{},secret:
 assert(!caughtUp.issues.includes('No successful worker checkpoint in the last 45 minutes.'));
 
 await jsonCall('/api/application-service/deletion',{...post,data:{confirm:true}},202);
-assert.equal((await jsonCall('/api/application-service')).permission.mode,'withdrawn');
+const leaving=await details();
+assert.deepEqual([leaving.service.mode,leaving.deletion],['withdrawn',true]);
 const exported=await request('/api/application-service/export');
 assert.equal(exported.status,200);
 const exportText=await exported.text();
@@ -749,7 +790,7 @@ assert.equal(submitted,initialATS);
 env.GRADHARBOUR_CONTROLLED_PILOT=JSON.stringify(pilotConfig);
 await jsonCall('/api/account',post);
 const freshPilotCv=(await jsonCall('/api/cv',{...post,headers:{...user,'content-type':'application/pdf'},body:tinyPdf},201)).cv;
-await jsonCall('/api/application-service',{method:'PUT',data:{...profile,revision:0}});
+assert.equal((await saveDetails(profile)).service.mode,'active');
 await jsonCall('/api/application-service/mailbox/connect',{...post,headers:owner},403);
 async function pilotConnect(expected) {
   const consent=await jsonCall('/api/application-service/mailbox/connect',post);
@@ -766,7 +807,7 @@ await pilotConnect('connected');
 env.GRADHARBOUR_PILOT_DELIVERY_ENABLED='false';
 gmailReply=false;
 await runPilot();
-let pilotJob=(await jsonCall('/api/application-service')).work.find(row=>row.pilotBoard);
+let pilotJob=engineWork().find(row=>row.pilotBoard);
 assert(pilotJob.cvId);
 assert.equal(emailSends,initialEmailSends);
 const setAlternateRoute=sql.prepare("UPDATE delegated_work SET vacancy_json=json_set(vacancy_json,'$.email',?,'$.delegated',json(?)) WHERE id=?");
@@ -780,7 +821,7 @@ for (const [email,delegated] of [['careers@example.org','false'],['','true']]) {
 await runPilot();
 assert.equal(emailSends,initialEmailSends+1);
 assert.equal(submitted,initialATS);
-pilotJob=(await jsonCall('/api/application-service')).work.find(row=>row.pilotBoard);
+pilotJob=engineWork().find(row=>row.pilotBoard);
 assert.equal(pilotJob.state,'emailed');
 const receivedPdf=outboundGmail.split('Content-Type: application/pdf')[1].split('\r\n\r\n')[1].split('\r\n--GradHarbour-')[0].replace(/\r\n/g,'');
 const downloadedPilotPdf=Buffer.from(await (await request('/api/cv/'+pilotJob.cvId)).arrayBuffer());
@@ -795,7 +836,7 @@ sql.exec("UPDATE delegated_work SET reply_next_at='2000-01-01' WHERE delivery_me
 pilotFeedFailed=true;
 await runPilot();
 await runPilot();
-const recorded=(await jsonCall('/api/application-service')).work.find(row=>row.id===pilotJob.id);
+const recorded=engineWork().find(row=>row.id===pilotJob.id);
 assert.equal(recorded.interview.source_thread,'pilot-interview-thread');
 assert.equal(recorded.applicationStatus,'interview');
 for (const email of ['owner@example.com','founder-two@example.com','founder-three@example.com']) {
@@ -836,7 +877,7 @@ pilotFeedFailed=false;
 extraPilotJob=true;
 env.GRADHARBOUR_CONTROLLED_PILOT=JSON.stringify({...pilotConfig,jobId:125});
 await runPilot();
-assert((await jsonCall('/api/application-service')).work.some(row=>row.requisition==='greenhouse-125' && row.cvId && row.reason.includes('mailbox')));
+assert(engineWork().some(row=>row.requisition==='greenhouse-125' && row.cvId && row.reason.includes('mailbox')));
 assert.equal(emailSends,initialEmailSends+1);
 assert.equal(submitted,initialATS);
 const mockFetch=globalThis.fetch;
@@ -924,7 +965,7 @@ try {
   const attempt=await directAttempt();
   const accepted=await request(attempt.callback,{headers:{cookie:attempt.loginCookie}});
   assert.equal(accepted.status,303);
-  assert.equal(accepted.headers.get('location'),origin+'/dashboard#profile');
+  assert.equal(accepted.headers.get('location'),origin+'/dashboard');
   const cookie=accepted.headers.getSetCookie().find(value=>value.startsWith('__Host-gh_session='));
   assert.match(cookie,/Secure; HttpOnly; SameSite=Lax/);
   const cookieHeader={cookie:cookie.split(';')[0]};
@@ -933,7 +974,9 @@ try {
   assert.equal(customer.email,candidateGoogle);
   assert.equal(customer.isStaff,false);
   await jsonCall('/api/account',{...post,headers:cookieHeader});
-  assert.equal((await jsonCall('/api/application-service',{headers:cookieHeader})).permission,null);
+  const newcomer=await details(cookieHeader);
+  assert.deepEqual([newcomer.answers,newcomer.cv,newcomer.service.mode],[{},null,null],'a new account sees nothing of another customer');
+  assert.deepEqual((await jsonCall('/api/progress',{headers:cookieHeader})).applications,[]);
   assert.equal((await request('/api/cv/'+pilotJob.cvId,{headers:cookieHeader})).status,404);
   assert.equal((await request('/api/staff/application-service',{headers:cookieHeader})).status,403);
   const dashboardPage=await request('/dashboard',{headers:cookieHeader});
@@ -987,7 +1030,7 @@ const invited=await request('/auth/sign-in',{headers:{cookie:stageCookie}});
 assert.equal(invited.status,303);
 assert.equal(new URL(invited.headers.get('location')).origin,'https://accounts.google.com');
 assert.equal((await request('/api/staff/application-service',{headers:{cookie:stageCookie}})).status,401);
-assert.equal((await request('/api/application-service/linkedin-copy',{headers:{cookie:stageCookie}})).status,401);
+assert.equal((await request('/api/me/details',{headers:{cookie:stageCookie}})).status,401);
 console.log('Passed invitation access and separate Google sign-in, with a closed portal and authorised background lanes.');
 
 const scriptProperties=new Map([['PILOT_RUN_KEY','x'.repeat(32)],['PILOT_MAIL_KEY','y'.repeat(32)],['PILOT_NOTICE_RECIPIENTS','candidate@example.com']]);
@@ -1036,8 +1079,9 @@ scriptContext.runIrelandPilot({triggerUid:'pilot-trigger'});
 assert.equal(scriptRuns,2);
 assert.equal(scriptReceipts,2);
 assert.deepEqual(scriptMessages,[{to:'candidate@example.com',subject:'[Simulated] Interview'}]);
+assert.equal(mailCalls,mail.size,'an email went twice');
 console.log('Passed Apps Script schedule simulation, one trigger, allowlisted notices and receipt retry without duplicate mail.');
 console.log('Passed provider and Gmail timeouts, cross-source identity, exact-reference new Gmail thread and three founder alerts.');
-console.log('Passed stale retry, final vacancy check, discover-only employer feed, private drafts, monitor, calendar changes, threaded availability reply deduplication and a synthetic database/object restore.');
-console.log('Passed: signup, CV upload, consent, deduplication, exact CV, cover, customer isolation, welcome and application email, outcomes, pause, timeout reconciliation, export, deletion, booking and contact queues, Google consent, encrypted token, email application, recruiter replies, interview prep, daily cap, feedback, weekly updates and support.');
+console.log('Passed stale retry, final vacancy check, discover-only employer feed, private details, monitor, calendar changes, threaded availability reply deduplication and a synthetic database/object restore.');
+console.log('Passed: signup, CV upload, details, deduplication, exact CV, cover, customer isolation, welcome and application email, outcomes, pause, timeout reconciliation, export, deletion, booking and contact queues, Google consent, encrypted token, email application, recruiter replies, interview prep, daily cap, an older answer about a vacancy, weekly updates and support.');
 

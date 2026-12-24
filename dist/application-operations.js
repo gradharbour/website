@@ -80,7 +80,7 @@ async function loadServiceOperations() {
       }),
       ...model.health.issues.map(issue=>node('li',issue)),
       ...model.issues.map(row=>node('li',row.role+' at '+row.company+' · '+row.email+' · '+row.id+' · '+row.reason+' '+row.recovery)),
-      ...model.mailboxes.map(row=>node('li','Disconnected mailbox · '+row.address+' · '+row.email+' · Ask the customer to reconnect in Profile.')),
+      ...model.mailboxes.map(row=>node('li','Disconnected mailbox · '+row.address+' · '+row.email+' · Ask the customer to connect it again under Details on their dashboard.')),
     ],'Nothing needs attention.');
     feedback.hidden = true;
   } catch (error) {

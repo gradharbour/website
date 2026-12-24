@@ -86,23 +86,18 @@ async function customerReport(db, id, kind, period, { today = todayInDublin(), w
   const readFrom = shareFrom < before.startDay ? shareFrom : before.startDay;
   // Next steps are about now, so only the report that is running or the last one has them.
   const recent = period.endDay > today || period.startDay === reportLast(kind, today).startDay;
-  const [customer, roles, scores, deliverables, waiting, permission, sessions] = await Promise.all([
+  const [customer, roles, deliverables, preparing, permission, sessions] = await Promise.all([
     stmt(db, `SELECT c.email, c.created_at AS createdAt, ap.mode, ${CUSTOMER_NAME} AS name FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE c.id = ?`, id).first(),
     customerProgress(db, id, { moved: { startDay: readFrom, endDay: period.endDay, start: dublinMidnight(readFrom), end: period.end } }),
-    // One average for each kind of CV score: the keyword match (ATS Hound, out of 100) and the engine's requirements found (%).
-    stmt(db, `SELECT ROUND(AVG(CASE WHEN kind = 'ats-hound' THEN score END)) AS atsAverage, ROUND(AVG(CASE WHEN kind = 'requirements' THEN score END)) AS matchAverage
-      FROM (SELECT v.ats_score AS score, ${cvAtsKind('v')} AS kind FROM application_cv_versions v
-        WHERE v.candidate_id = ? AND v.created_at >= ? AND v.created_at < ? AND v.ats_score IS NOT NULL)`, id, period.start, period.end).first(),
     listDeliverables(db, id),
-    ...(recent ? [stmt(db, `SELECT COUNT(*) AS total FROM matches m WHERE m.candidate_id = ? AND ${matchWaitingSql('m')}`, id).first(),
-      customerPermission(db, id), customerSessions(db, id)] : []),
+    ...(recent ? [customerPreparing(db, id), customerPermission(db, id), customerSessions(db, id)] : []),
   ]);
   const reach = reportReach(roles);
   const [from, to] = [Date.parse(period.start), Date.parse(period.end)];
   const list = roles.map((role, index) => ({ role, at: reach[index].submitted })).filter(({ at }) => at !== null && at >= from && at < to)
     .sort((a, b) => b.at - a.at).map(({ role, at }) => ({ company: role.company, role: role.role, day: todayInDublin(at),
       status: role.unconfirmed && role.stage === 'submitted' ? 'emailed' : role.stage,
-      ...(role.appliedBy === 'customer' ? { byYou: true } : {}), ...(role.atsKind === 'ats-hound' && Number.isInteger(role.atsScore) ? { ats: role.atsScore } : {}) }));
+      ...(role.appliedBy === 'customer' ? { byYou: true } : {}) }));
   // One line for a role and a day: an interview the employer wrote about and the team then set as the status is one answer.
   const answers = roles.flatMap((role) => {
     const days = new Map();
@@ -133,7 +128,7 @@ async function customerReport(db, id, kind, period, { today = todayInDublin(), w
   const nextSteps = [];
   if (recent) {
     if (customer?.mode === 'paused') nextSteps.push('Your applications are paused. You can start them again in your dashboard.');
-    else if (waiting.total) nextSteps.push('Our team is checking ' + waiting.total + ' new job' + (waiting.total === 1 ? '' : 's') + ' for you.');
+    else if (preparing.total) nextSteps.push('We are preparing ' + preparing.total + ' more application' + (preparing.total === 1 ? '' : 's') + ' for you.');
     for (const item of deliverables) if (item.status === 'in_progress') nextSteps.push('We are working on your ' + item.label + '.');
     const upcoming = sessions.filter((item) => item.status === 'booked' && item.startsAt > now()).at(-1); // newest first, so the last one is the next one
     nextSteps.push(upcoming ? 'Your next session is ' + introCallLabel(upcoming.startsAt) + '.' : 'Book a 1-on-1 session from your dashboard if you would like to talk it through.');
@@ -145,9 +140,8 @@ async function customerReport(db, id, kind, period, { today = todayInDublin(), w
     joined: customer?.createdAt || null, counts: reportCounts(reach, period),
     // Nothing to compare the first week or month of a customer with.
     before: customer && customer.createdAt < before.end ? { ...reportCounts(reach, before), name: kind === 'monthly' ? reportMonthName(before) : null } : null,
-    shortlisted: roles.filter(({ timeline: [found] }) => found.date >= period.start && found.date < period.end).length,
     roles: list, answers, share, weeks, finished: deliverables.filter((item) => item.status === 'delivered' && item.updatedAt >= period.start && item.updatedAt < period.end).map((item) => item.label),
-    atsAverage: scores?.atsAverage ?? null, matchAverage: scores?.matchAverage ?? null, nextSteps };
+    nextSteps };
 }
 
 // The part of a report its email needs, saved with the row (payload_json).
@@ -320,8 +314,6 @@ function reportPage(report, back) {
   const section = (title, body, note = '') => `<section class="r-card"><h2>${escape(title)}</h2>${note}${body}</section>`;
   const tiles = [['Applications sent', 'submitted'], ['Employer replies', 'replies'], ['Interviews', 'interviews'], ['Offers', 'offers']]
     .map(([label, key]) => `<li class="r-tile"><span class="r-label">${label}</span> <strong>${counts[key]}</strong> ${reportChange(counts[key], before?.[key], before?.name)}</li>`).join(' ');
-  const facts = [...(report.shortlisted ? [['Jobs shortlisted', report.shortlisted]] : []), ...(report.atsAverage === null ? [] : [['Average keyword match', report.atsAverage + ' out of 100']]),
-    ...(report.matchAverage === null ? [] : [['Average requirements found', report.matchAverage + '%']])];
   const share = reportShare(report.share);
   const most = Math.max(1, ...report.weeks.map((week) => week.submitted));
   // A month without a single application or answer needs no table of zeros.
@@ -349,16 +341,13 @@ function reportPage(report, back) {
 <main><div class="r-head"><div><h1>Your ${REPORTS[kind].name}</h1> <p class="r-when">${escape(report.label)}${current ? ' so far' : ''}</p> <p class="r-who">${escape(report.name)}</p></div>
 ${steps.length ? `<nav aria-label="Other reports">${steps.join(' ')}</nav>` : ''}</div>
 <ul class="r-tiles">${tiles}</ul>
-${facts.length || share ? `<div class="r-card">${facts.length ? `<dl class="r-facts">${facts.map(([label, value]) => `<div><dt>${label}</dt> <dd>${escape(value)}</dd></div>`).join(' ')}</dl>` : ''}${share ? `<p>${escape(share)}</p>` : ''}</div>` : ''}
+${share ? `<div class="r-card"><p>${escape(share)}</p></div>` : ''}
 ${weeks}
 ${roles.length ? section('Applications sent ' + report.when, list(roles)) : `<section class="r-card"><h2>Applications sent ${escape(report.when)}</h2><p>No applications went out ${escape(report.when)}.</p></section>`}
 ${answers.length ? section('Answers from employers', list(answers)) : ''}
 ${report.finished.length ? section('Finished for you ' + report.when, bullets(report.finished)) : ''}
 ${report.nextSteps.length ? section('What happens next', bullets(report.nextSteps)) : ''}
-<details class="r-card r-more"><summary>How we count</summary><p>An application counts on the day it was sent, and a reply, an interview or an offer on the day we heard. An automatic “we received your application” is not a reply. These numbers are up to date, so they can be a little higher than in the email we sent you.</p>${
-  report.atsAverage === null ? '' : '<p>The keyword match counts how many of the job advert’s keywords your tailored CV uses, out of 100.</p>'}${
-  report.matchAverage === null ? '' : '<p>Requirements found is the share of the employer’s listed requirements that your tailored CV has.</p>'}${
-  report.atsAverage === null && report.matchAverage === null ? '' : '<p>Both are a guide, not a prediction. Employers’ own systems do not score CVs this way, and employers make every hiring decision.</p>'}</details>
+<details class="r-card r-more"><summary>How we count</summary><p>An application counts on the day it was sent, and a reply, an interview or an offer on the day we heard. An automatic “we received your application” is not a reply. These numbers are up to date, so they can be a little higher than in the email we sent you.</p></details>
 </main></body></html>`, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
 }
 

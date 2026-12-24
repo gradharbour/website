@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { runInNewContext } from 'node:vm';
+import { openBrowser } from '../scripts/browser-probe.mjs';
 import worker from '../dist/server/index.js';
 
-// Customer dashboard QA fixes (17 Dec 2026), synthetic people only:
-// 1. one answer asked once (checklist reads every form, permission written both ways, form prefill answers),
-// 2. "no active services" never shown next to delivered or running work, 3. the next step reloads after a CV upload,
-// 4. Resume after Pause and a second step before Withdraw, 5. booking form hidden while a session is booked,
-// 6. permission end date at most 5 years ahead, 7. shortlist badge counts only roles the person can act on,
-// 8. CV emails open the CV view, 9. one week and one reply rule for the dashboard, the report page and the weekly email.
+// The customer's dashboard as a customer uses it. What the server gives and takes is in check-customer-page.mjs.
+// First, without a browser, rules that several parts share: 1 an answer that was given somewhere else is not asked again; 2 one press starts
+// applications again; 3 links in emails open the right tab; 4 one week and one reply rule for the page, the report and the weekly email.
+// Then the page itself in a real Chrome (scripts/browser-probe.mjs): 5 a new customer from the first visit until applications are on; 6 Overview;
+// 7 Jobs; 8 applications on and off, what is being typed, deletion; 9 Support and booking; 10 a server that does not answer; 11 the team's look;
+// 12 a phone. Synthetic people only.
 const sql = new DatabaseSync(':memory:');
 sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
@@ -35,15 +36,18 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
   try { const result = queries.map((query) => query.all()); sql.exec('COMMIT'); return result; }
   catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
-const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET: { put() {}, get() { return null; }, delete() {} }, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com' };
+const mails = [];
+const files = new Map();
+const bytes = async (value) => new Uint8Array(await new Response(value).arrayBuffer());
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example',
+  MAIL: { async send(message) { mails.push(message); return { messageId: 'm' }; } },
+  BUCKET: { async put(key, value) { files.set(key, await bytes(value)); }, async get(key) { return files.has(key) ? { body: files.get(key), async arrayBuffer() { return files.get(key).buffer; } } : null; }, async delete(key) { files.delete(key); } } };
 const origin = 'https://gradharbour.example';
 const person = (id) => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' });
 const owner = person('owner');
 let ip = 10;
-async function request(path, { method = 'GET', data, headers = {} } = {}) {
-  return worker.fetch(new Request(origin + path, { method, headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1),
-    ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), env);
-}
+const request = (path, { method = 'GET', data, headers = {} } = {}) => worker.fetch(new Request(origin + path, { method, headers: { origin, ...headers, 'CF-Connecting-IP': '198.51.100.' + (ip++ % 250 + 1),
+  ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), env);
 async function call(path, options = {}, status = 200) {
   const response = await request(path, options);
   const body = await response.json();
@@ -52,313 +56,605 @@ async function call(path, options = {}, status = 200) {
 }
 await call('/api/account', { method: 'POST', headers: owner });
 
-const at = new Date().toISOString();
-const dublinDay = (date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(date);
-const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
-const today = dublinDay();
+const DAY = 86400000;
+const NOW = Date.now(); // one moment for all of them, so two things "5 days ago" happened together
+const iso = (days) => new Date(NOW + days * DAY).toISOString();
+const now = iso(0);
+const irish = (date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(date);
+const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
+const today = irish();
 const day = (offset) => addDays(today, offset);
-const plusYears = (years) => (Number(today.slice(0, 4)) + years) + today.slice(4).replace('-02-29', '-02-28');
-function customer(id) {
-  sql.prepare('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)').run(id, id + '@example.com', at);
-  sql.prepare('INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES (?, ?, ?, 10, ?)').run(id, 'cv-' + id, 'cv.pdf', at);
-  sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
-    VALUES (?, ?, 'application-support', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)`).run('svc-' + id, id, day(-1), day(30), at, at);
+const read = (path) => readFile(new URL('../' + path, import.meta.url), 'utf8');
+const one = (query, ...args) => sql.prepare(query).get(...args);
+const write = (query, ...args) => sql.prepare(query).run(...args);
+const said = (result) => result.error ?? result.message;
+
+// A PDF with real text, so the page can read it.
+function pdf(lines) {
+  const text = 'BT /F1 12 Tf 14 TL 72 760 Td ' + lines.map((line) => '(' + line.replace(/[()\\]/g, '\\$&') + ') Tj T*').join(' ') + ' ET';
+  const parts = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+    '<</Length ' + text.length + '>>\nstream\n' + text + '\nendstream', '<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>'];
+  let out = '%PDF-1.4\n';
+  const at = parts.map((part, index) => { const start = out.length; out += (index + 1) + ' 0 obj\n' + part + '\nendobj\n'; return start; });
+  return Buffer.from(out + 'xref\n0 ' + (parts.length + 1) + '\n0000000000 65535 f \n' + at.map((start) => String(start).padStart(10, '0') + ' 00000 n \n').join('')
+    + 'trailer\n<</Size ' + (parts.length + 1) + '/Root 1 0 R>>\nstartxref\n' + out.length + '\n%%EOF\n', 'latin1');
+}
+const myCv = pdf(['Ben Test', 'Profile', 'Two years of reporting for a retail group.', 'Skills', 'SQL, Power BI, Python', 'Experience', 'Reporting analyst, Example Retail, 2023 to 2025']);
+
+function customer(id, { cv = true, service = true } = {}) {
+  write('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)', id, id + '@example.com', iso(-60));
+  if (cv) {
+    write('INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES (?, ?, ?, 10, ?)', id, 'cv-' + id, 'cv.pdf', now);
+    files.set('candidate-cvs/cv-' + id, new Uint8Array(myCv));
+  }
+  if (service) write(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, note, granted_by, granted_at, updated_by, updated_at)
+    VALUES (?, ?, 'application-support', ?, ?, '', 'owner@example.com', ?, 'owner@example.com', ?)`, 'svc-' + id, id, day(-10), day(30), now, now);
   return id;
 }
-const SERVICE = '/api/application-service';
-const base = { name: 'Niamh Test', roles: 'Data Analyst', locations: 'Cork', workRight: 'Stamp 1G', facts: 'MSc Data Analytics, 2026',
-  experience: 'Two years of analytics work', skills: 'SQL, Python', sponsorship: 'no', authorised: 'yes', mail: 'each',
-  phone: '+353 85 000 0000', city: 'Cork', visaType: 'stamp-1g', visaExpiry: day(200), noticePeriod: '2-weeks', startDate: '',
-  expectedPay: '42000', minimumPay: '35000', currentTitle: '', currentEmployer: '', educationLevel: 'master', educationSubject: 'Data Analytics',
-  educationSchool: 'University College Cork', educationYear: '2026', languages: [{ language: 'English', level: 'native' }], relocate: 'no', drivingLicence: 'yes',
-  portfolio: '', diversity: 'prefer-not' };
-const revision = (id) => sql.prepare('SELECT revision FROM application_permissions WHERE candidate_id = ?').get(id)?.revision ?? 0;
-const service = (id) => sql.prepare('SELECT mode, cv_id, profile_json FROM application_permissions WHERE candidate_id = ?').get(id);
-const save = (id, extra = {}, status = 200) => call(SERVICE, { method: 'PUT', headers: person(id),
-  data: { ...base, ...extra, revision: revision(id), mode: 'active' } }, status);
-const setMode = (id, mode, extra = {}, status = 200) => call(SERVICE, { method: 'PUT', headers: person(id), data: { mode, revision: revision(id), ...extra } }, status);
-const checklist = (id) => call('/api/me/details-checklist', { headers: person(id) });
-const status = (list, key) => list.items.find((entry) => entry.key === key)?.status;
-const preferences = { roleFamily: 'Data', seniority: 'entry', minimumAnnualPay: null, currency: '', keywords: '', weeklyGoal: 5 };
+const all = { name: 'Niamh Test', phone: '+353 85 000 0000', city: 'Cork', linkedin: '', portfolio: '', visaType: 'stamp-1g', visaExpiry: day(200), authorised: 'yes', sponsorship: 'no', workRight: '',
+  roles: 'Data Analyst', locations: 'Cork', workModes: '', seniority: '', expectedPay: 42000, minimumPay: 35000, noticePeriod: '2-weeks', startDate: '', relocate: '', exclusions: '',
+  experience: 'Two years of analytics work.', facts: 'Analyst at Example Ltd, 2024 to 2026', skills: 'SQL, Python', currentTitle: '', currentEmployer: '', educationLevel: 'master',
+  educationSubject: 'Data Analytics', educationSchool: 'University College Cork', educationYear: 2026, languages: [], drivingLicence: '', diversity: 'prefer-not', mail: 'each' };
+const details = (id) => call('/api/me/details', { headers: person(id) });
+const save = (id, values = all, status = 200) => call('/api/me/details', { method: 'PUT', headers: person(id), data: { values } }, status);
+const permission = (id) => one('SELECT mode, revision, cv_id, profile_json FROM application_permissions WHERE candidate_id = ?', id);
+const setMode = (id, mode, status = 200) => call('/api/application-service', { method: 'PUT', headers: person(id), data: { mode, revision: permission(id)?.revision ?? 0, ...(mode === 'active' ? { resume: true } : {}) } }, status);
+const status = (answer, key) => answer.items.find((item) => item.key === key).status;
 
-// ---------- 1. G17: one answer, asked once ----------
-const g = customer('c-g17');
-let list = await checklist(g);
-for (const key of ['roles', 'locations', 'visa-type', 'phone', 'education-level']) assert.equal(status(list, key), 'missing', key + ' starts missing');
-// Answers given in Profile (About you), Search preferences, permission dates (My services), LinkedIn and a saved draft of the form.
-await call('/api/profile', { method: 'PUT', headers: person(g), data: { name: 'Niamh Test', location: 'Cork', educationLevel: "Master's", targetRoles: 'Data Analyst', skills: 'SQL, Excel', employmentPreferences: '' } });
-await call('/api/search-preferences', { method: 'PUT', headers: person(g), data: { ...preferences, permissionType: 'Stamp 1G', permissionEnd: day(300) } });
-await call('/api/linkedin', { method: 'PUT', headers: person(g), data: { url: 'https://www.linkedin.com/in/niamh-test' } });
-sql.prepare('INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES (?, ?, ?, ?)').run(g, 'cv-' + g, JSON.stringify({ phone: '+353 85 111 2222' }), at);
-list = await checklist(g);
-for (const key of ['roles', 'locations', 'skills', 'education-level', 'visa-type', 'visa-expiry', 'linkedin', 'seniority', 'phone', 'cv']) {
-  assert.equal(status(list, key), 'done', key + ' is answered in another form, so it is not asked again');
+// ---------- 1. An answer that was given somewhere else is not asked again ----------
+{
+  const id = customer('told-before');
+  for (const key of ['roles', 'locations', 'visa-type', 'phone', 'education-level']) assert.equal(status(await details(id), key), 'missing', key + ' starts missing');
+  // From the forms of the page before 23 Dec 2026, and from what the team wrote down: they are in four tables.
+  write("INSERT INTO candidate_profiles VALUES (?, 'Niamh Test', 'Cork', 'Master''s', 'Data Analyst', 'SQL, Excel', '', ?)", id, now);
+  write("INSERT INTO candidate_search_preferences (candidate_id, seniority, permission_type, permission_end) VALUES (?, 'entry', 'Stamp 1G', ?)", id, day(300));
+  write("INSERT INTO candidate_links VALUES (?, 'https://www.linkedin.com/in/niamh-test', ?, 'customer')", id, now);
+  write('INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES (?, ?, ?, ?)', id, 'cv-' + id, JSON.stringify({ phone: '+353 85 111 2222' }), now);
+  const known = await details(id);
+  for (const key of ['name', 'roles', 'locations', 'education-level', 'visa-type', 'visa-expiry', 'phone', 'cv']) assert.equal(status(known, key), 'done', key + ' is not asked again');
+  // The form shows them, in its own shape.
+  const { answers } = known;
+  assert.deepEqual([answers.name, answers.roles, answers.locations, answers.skills, answers.visaType, answers.visaExpiry, answers.educationLevel, answers.seniority, answers.phone, answers.linkedin],
+    ['Niamh Test', 'Data Analyst', 'Cork', 'SQL, Excel', 'stamp-1g', day(300), 'master', 'entry', '+353 85 111 2222', 'https://www.linkedin.com/in/niamh-test']);
+  // An answer in the form counts more than the same one elsewhere, and a new permission date reaches the team's list.
+  await save(id, { ...all, roles: 'BI Analyst', visaExpiry: day(250), linkedin: answers.linkedin });
+  const { answers: saved } = await details(id);
+  assert.deepEqual([saved.roles, saved.visaExpiry], ['BI Analyst', day(250)]);
+  assert.deepEqual({ ...one('SELECT permission_type AS type, permission_end AS until FROM candidate_search_preferences WHERE candidate_id = ?', id) }, { type: 'Stamp 1G', until: day(250) });
+  // Without that list the page still knows the end date: it is in the form.
+  write('DELETE FROM candidate_search_preferences WHERE candidate_id = ?', id);
+  assert.equal((await call('/api/progress', { headers: person(id) })).permission.end, day(250));
+  // The old form had a box for the level. Its words are the choices of today's list.
+  for (const [typed, level] of [['Entry', 'entry'], ['Entry or graduate', 'entry'], ['Mid-level', 'mid'], ['Senior', 'senior']]) {
+    write("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.seniority', ?) WHERE candidate_id = ?", typed, id);
+    assert.equal((await details(id)).answers.seniority, level, typed);
+  }
+  console.log('Passed one answer, asked once: the profile, the wishes, LinkedIn and an unfinished form fill in Details, and Details wins.');
 }
-assert.ok(!list.items.some((entry) => entry.status !== 'done' && /Not answered yet/.test(entry.why) && ['roles', 'locations', 'visa-type', 'phone'].includes(entry.key)));
-// The application form prefills from these answers, in its own shape.
-assert.deepEqual([list.answers.name, list.answers.roles, list.answers.locations, list.answers.skills, list.answers.visaType, list.answers.visaExpiry,
-  list.answers.educationLevel, list.answers.seniority, list.answers.phone, list.answers.linkedin],
-['Niamh Test', 'Data Analyst', 'Cork', 'SQL, Excel', 'stamp-1g', day(300), 'master', 'Entry or graduate', '+353 85 111 2222', 'https://www.linkedin.com/in/niamh-test']);
-// The confirmed form wins over the other forms where both have an answer.
-await save(g, { roles: 'BI Analyst', visaExpiry: day(250) });
-list = await checklist(g);
-assert.equal(list.answers.roles, 'BI Analyst');
-assert.equal(list.answers.visaExpiry, day(250));
-// Written both ways: the form's permission shows in My services, and a My services change updates the form.
-assert.deepEqual(Object.values(sql.prepare('SELECT permission_type, permission_end FROM candidate_search_preferences WHERE candidate_id = ?').get(g)), ['Stamp 1G', day(250)]);
-await call('/api/search-preferences', { method: 'PUT', headers: person(g), data: { ...preferences, permissionType: 'Stamp 2', permissionEnd: day(320) } });
-const synced = JSON.parse(service(g).profile_json);
-assert.deepEqual([synced.visaType, synced.visaExpiry, synced.roles], ['stamp-2', day(320), 'BI Analyst']);
-// A customer who answered only the application form sees that answer in My services.
-const w = customer('c-wizard');
-await save(w, { visaType: 'stamp-1g', visaExpiry: day(180) });
-sql.prepare('DELETE FROM candidate_search_preferences WHERE candidate_id = ?').run(w);
-const fromForm = (await call('/api/progress', { headers: person(w) })).permission;
-assert.deepEqual([fromForm.type, fromForm.end], ['Stamp 1G', day(180)]);
-// The checklist and the form prefill code read the merged answers.
-const serviceJs = await readFile(new URL('../dist/application-service.js', import.meta.url), 'utf8');
-assert.match(serviceJs, /checklist\.answers/);
-console.log('Passed one answer asked once: checklist reads Profile, preferences, permission dates, LinkedIn and drafts; answers for prefill; permission written both ways.');
 
-// ---------- 6. Permission end date: at most 5 years ahead, on the server and in the form ----------
-const max = plusYears(5);
-const progress = await call('/api/progress', { headers: person(g) });
-assert.equal(progress.permission.max, max);
-const tooFar = await call('/api/search-preferences', { method: 'PUT', headers: person(g), data: { ...preferences, permissionType: 'Stamp 1G', permissionEnd: addDays(max, 1) } }, 422);
-assert.equal(tooFar.error ?? tooFar.message, 'Enter an end date no more than 5 years from today.');
-await call('/api/search-preferences', { method: 'PUT', headers: person(g), data: { ...preferences, permissionType: 'Stamp 1G', permissionEnd: '2099-01-01' } }, 422);
-await call('/api/search-preferences', { method: 'PUT', headers: person(g), data: { ...preferences, permissionType: 'Stamp 1G', permissionEnd: max } });
-const formTooFar = await save(w, { visaExpiry: '2099-01-01' }, 422);
-assert.equal(formTooFar.error ?? formTooFar.message, 'Enter an end date no more than 5 years from today.');
-const customerServicesJs = await readFile(new URL('../dist/customer-services.js', import.meta.url), 'utf8');
-assert.match(customerServicesJs, /form\.elements\.permissionEnd\.max = permission\.max/);
-assert.match(serviceJs, /form\.elements\.visaExpiry\.max=permission\.max/);
-console.log('Passed permission end date: 5 years from today at most, 2099 refused with a clear message, the limit shown as the date box max.');
+// ---------- 2. One press starts applications again ----------
+{
+  const id = customer('starts-again');
+  await save(id);
+  const { profile_json: kept } = permission(id);
+  for (const off of ['paused', 'withdrawn']) {
+    await setMode(id, off);
+    write('UPDATE candidate_cvs SET id = ? WHERE candidate_id = ?', 'cv-after-' + off, id); // a newer CV meanwhile is no reason to refuse
+    await setMode(id, 'active');
+    assert.deepEqual([permission(id).mode, permission(id).cv_id, permission(id).profile_json], ['active', 'cv-after-' + off, kept], 'after ' + off);
+  }
+  await setMode(customer('nothing-saved'), 'active', 409);
+  // A gap is named with the words of the form, so nobody has to look for it.
+  await setMode(id, 'paused');
+  write("UPDATE application_permissions SET profile_json = json_remove(profile_json, '$.roles', '$.sponsorship') WHERE candidate_id = ?", id);
+  const gap = said(await setMode(id, 'active', 409));
+  assert.match(gap, /Target roles, Sponsorship|Sponsorship, Target roles/);
+  assert.match(gap, /under Details/);
+  assert.equal(permission(id).mode, 'paused');
+  console.log('Passed one press to start again: after a pause or a stop, with a newer CV, and a gap is named.');
+}
 
-// ---------- 4. One press starts again after a pause or a stop; Stop applications asks first ----------
-const r = customer('c-resume');
-await save(r);
-const saved = service(r).profile_json;
-await setMode(r, 'paused');
-assert.equal(service(r).mode, 'paused');
-await setMode(r, 'active', { resume: true });
-assert.equal(service(r).mode, 'active');
-assert.equal(service(r).profile_json, saved, 'resume keeps the saved details');
-// A new CV since the pause: one press is still enough (Deepak, 23 Dec 2026), and the service uses the new CV.
-await setMode(r, 'paused');
-sql.prepare("UPDATE candidate_cvs SET id = 'cv-c-resume-2' WHERE candidate_id = ?").run(r);
-await setMode(r, 'active', { resume: true });
-assert.deepEqual([service(r).mode, service(r).cv_id], ['active', 'cv-c-resume-2']);
-// After a stop as well: the details are still saved, so the customer presses "Start again" once.
-await setMode(r, 'withdrawn');
-await setMode(r, 'active', { resume: true });
-assert.deepEqual([service(r).mode, service(r).profile_json], ['active', saved]);
-// Without saved details there is nothing to start: the customer is told what to do.
-const nothingSaved = await setMode(customer('c-nothing'), 'active', { resume: true }, 409);
-assert.match(nothingSaved.error ?? nothingSaved.message, /Save your details first/);
-// Saved details with gaps: the answer names each one by its label in the form, so nobody has to look for it.
-const gaps = customer('c-gaps');
-await save(gaps);
-await setMode(gaps, 'paused');
-sql.prepare("UPDATE application_permissions SET profile_json = json_remove(profile_json, '$.workRight', '$.sponsorship') WHERE candidate_id = ?").run(gaps);
-const gapAnswer = await setMode(gaps, 'active', { resume: true }, 409);
-assert.equal(gapAnswer.error ?? gapAnswer.message, 'Some details are missing: Work authorisation details, Sponsorship. Fill them in and press "Save my details" first.');
-assert.equal(service(gaps).mode, 'paused');
-sql.prepare("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.workRight', 'EU citizen', '$.sponsorship', 'no', '$.dailyLimit', 99) WHERE candidate_id = ?").run(gaps);
-const wrongAnswer = await setMode(gaps, 'active', { resume: true }, 409);
-assert.equal(wrongAnswer.error ?? wrongAnswer.message, 'Choose a daily limit from 1 to 20. Then press "Save my details" first.');
-const html = await readFile(new URL('../dist/dashboard.html', import.meta.url), 'utf8');
-assert.match(html, /id="application-mode-active"[^>]*hidden>Resume applications</);
-assert.match(html, /id="application-withdraw-confirm"[^>]*hidden/);
-assert.match(html, /id="application-withdraw-yes"/);
-assert.match(serviceJs, /\{mode,revision,resume:true\}/);
-// "Stop applications" opens the inline confirm; only "Yes, stop" sends it.
-assert.match(serviceJs, /byId\('application-mode-withdrawn'\)\.addEventListener\('click',\(\)=>askWithdraw\(/);
-assert.match(serviceJs, /byId\('application-withdraw-yes'\)\.addEventListener\('click',event=>setMode\('withdrawn'/);
-console.log('Passed resume and stop: one press starts again after a pause, a stop or a new CV, refused without saved details, a second step before Stop.');
-
-// ---------- 3. The next step reloads after a CV upload ----------
-const portalJs = await readFile(new URL('../dist/portal.js', import.meta.url), 'utf8');
-assert.match(portalJs, /tell\(byId\('cv-feedback'\), 'CV uploaded\.'\);\s*changed\(\);/);
-assert.match(serviceJs, /document\.addEventListener\('gh:changed',\(\)=>refresh\(false\)\)/);
-console.log('Passed next step: a CV upload tells the page, and the next step and checklist reload.');
-
-// ---------- 2 and 5. Services wording and the booking form ----------
-assert.match(html, /id="access-work"[^>]*hidden/);
-assert.match(customerServicesJs, /byId\('access-empty'\)\.hidden = active\.length > 0 \|\| working;/);
-assert.match(customerServicesJs, /renderAccess\(progress\.services \|\| \[\], progress\.deliverables \|\| \[\]\)/);
-assert.match(html, /id="session-booked-note"[^>]*hidden/);
-assert.match(customerServicesJs, /byId\('session-form'\)\.hidden = upcoming\.length > 0;/);
-// The "Booked for ..." message stays visible when the form hides.
-assert.ok(html.indexOf('id="session-feedback"') > html.indexOf('</form>', html.indexOf('id="session-form"')));
-console.log('Passed My services: no "no active services" beside running or delivered work, booking form hidden while a session is booked.');
-
-// ---------- 7. Shortlist badge: roles the person can act on ----------
-const actionable = runInNewContext(portalJs.match(/function shortlistActionable[\s\S]*?\r?\n}\r?\n/)[0] + ';shortlistActionable', { user: { canManageAccount: true } });
-const none = new Set();
-assert.equal(actionable({ id: 'a', decision: 'approved' }, none), true, 'approved, not applied: Stop this application');
-assert.equal(actionable({ id: 'b', decision: 'pending' }, none), false, 'the team is still checking: no button');
-assert.equal(actionable({ id: 'c', decision: 'approved', applicationRecorded: true }, none), false);
-assert.equal(actionable({ id: 'd', decision: 'approved', closedAt: at }, none), false);
-assert.equal(actionable({ id: 'e', decision: 'approved', withdrawnAt: at }, none), false);
-assert.equal(actionable({ id: 'f', decision: 'pending' }, new Set(['f'])), true, 'Apply Desk can still be stopped: Stop this application');
-assert.match(portalJs, /shortlistCount\(ordered\.filter\(\(match\) => shortlistActionable\(match, stoppableIds\)\)\.length\)/);
-console.log('Passed shortlist badge: counts only roles with a button for the person.');
-
-// ---------- 8. CV links in the emails ----------
-const updates = runInNewContext(await readFile(new URL('./job-updates.mjs', import.meta.url), 'utf8') + '\n;({ jobMailCopy });', {});
+// ---------- 3. Links in emails ----------
+const updates = runInNewContext(await read('server/job-updates.mjs') + '\n;({ jobMailCopy });', {});
 for (const kind of ['welcome', 'onboarding']) {
   const [, text] = updates.jobMailCopy({ kind, name: 'Niamh', payload_json: '{}' }, origin);
-  assert.match(text, /\/dashboard#cv\b/, kind + ' links to the CV view');
+  assert.match(text, /\/dashboard#cv\b/, kind + ' leads to the CV');
   assert.doesNotMatch(text, /#profile/);
 }
-assert.match(updates.jobMailCopy({ kind: 'reconnect', payload_json: '{}' }, origin)[1], /\/dashboard#profile/, 'reconnect still opens Profile, where the job email is');
-for (const file of ['./pilot-notices.mjs', './application-jobs.mjs']) {
-  const source = await readFile(new URL(file, import.meta.url), 'utf8');
-  assert.match(source, /dashboard#cv/, file);
+assert.match(updates.jobMailCopy({ kind: 'reconnect', payload_json: '{}' }, origin)[1], /\/dashboard#profile/, 'reconnect leads to Details, where the mailbox is');
+for (const file of ['pilot-notices.mjs', 'application-jobs.mjs']) assert.match(await read('server/' + file), /dashboard#cv/, file);
+// Every part of the page that an email, a page or the server names in a link exists.
+const html = await read('dist/dashboard.html');
+const places = new Set();
+for (const folder of ['dist', 'server']) for (const name of await readdir(new URL('../' + folder + '/', import.meta.url))) {
+  if (/\.(?:mjs|js|html)$/.test(name) && !name.startsWith('check-')) for (const [, place] of (await read(folder + '/' + name)).matchAll(/\/dashboard(?:\?[^#'"`\s]*)?#([a-z-]+)/g)) places.add(place);
 }
-console.log('Passed email links: welcome and set-up reminder open the CV view; reconnect opens Profile.');
+assert.ok(places.size >= 6, [...places].join(', '));
+for (const place of places) assert.ok(html.includes('id="' + place + '"'), 'a link opens #' + place + ', which the page does not have');
+console.log('Passed links: ' + [...places].sort().map((place) => '#' + place).join(', ') + '.');
 
-// ---------- 9. One week and one reply rule ----------
-// The week the weekly email reports: on a Monday the week that just ended, otherwise this week so far.
-const weekday = new Date(today + 'T00:00:00Z').getUTCDay();
-const reportDay = weekday === 1 ? day(-7) : today;
-const reportMonday = addDays(reportDay, -((new Date(reportDay + 'T00:00:00Z').getUTCDay() + 6) % 7));
-const T = reportMonday + 'T12:00:00.000Z';
-const later = (minutes) => new Date(Date.parse(T) + minutes * 60000).toISOString();
-const k = customer('c-week');
-// On a Monday the report is about last week, and somebody who joined after it gets none.
-sql.prepare('UPDATE candidates SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 30 * 86400000).toISOString(), k);
-await save(k);
-const match = (id) => sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
-  VALUES (?, ?, 'Synthetic Co', ?, 'Dublin', 'https://example.com/job', '', 'approved', ?, ?)`).run(id, k, 'Role ' + id, T, T);
-for (const id of ['wk-1', 'wk-2', 'wk-3']) match(id);
-const application = (id, matchId) => sql.prepare(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on)
-  VALUES (?, ?, 'submitted', '', '', ?, ?, ?)`).run(id, matchId, T, T, reportMonday);
-application('wa-1', 'wk-1');
-application('wa-2', 'wk-2');
-const update = (id, applicationId, category, minutes) => sql.prepare(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, received_at, added_by, created_at)
-  VALUES (?, ?, ?, 'team', ?, ?, 'owner@example.com', ?)`).run(id, applicationId, k, category, later(minutes), later(minutes));
-update('u-received', 'wa-1', 'received', 60); // a receipt: not an employer reply
-update('u-info', 'wa-2', 'info', 60); // an employer reply
-sql.prepare(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, delivery_day)
-  VALUES ('wk-3', ?, 'wk-3', '{"role":"Role wk-3","company":"Synthetic Co"}', 'emailed', '', 1, ?, ?)`).run(k, T, reportMonday);
-sql.prepare("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject) VALUES ('wk-3', 'pw1', 'receipt', ?, 'Thanks')").run(later(90));
-sql.prepare("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject) VALUES ('wk-3', 'pw2', 'recruiter-reply', ?, 'Re: application')").run(later(120));
-
-// The dashboard: this week from the server, counted by the first date each application reached a step.
-const mine = await call('/api/progress', { headers: person(k) });
-const thisMonday = addDays(today, -((weekday + 6) % 7));
-assert.equal(dublinDay(new Date(mine.week.start)), thisMonday);
-assert.equal(new Date(mine.week.start).toLocaleTimeString('en-GB', { timeZone: 'Europe/Dublin' }), '00:00:00', 'the week starts at midnight Irish time');
-const homeJs = await readFile(new URL('../dist/customer-home.js', import.meta.url), 'utf8');
-assert.match(homeJs, /progress\.week\?\.start/);
-const ORDER = JSON.parse(homeJs.match(/const ORDER = (\[[^\]]*\])/)[1].replaceAll("'", '"'));
-const serverSource = await readFile(new URL('./customer-services.mjs', import.meta.url), 'utf8');
-assert.deepEqual(JSON.parse(serverSource.match(/const PROGRESS_REACH = (\[[^\]]*\])/)[1].replaceAll("'", '"')), ORDER, 'the dashboard and the server count with one rule');
-const firstReach = (item, stage) => {
-  const dates = item.timeline.filter((step) => ORDER.indexOf(step.stage) >= ORDER.indexOf(stage) && step.date).map((step) => Date.parse(step.date)).filter(Number.isFinite);
-  return dates.length ? Math.min(...dates) : null;
-};
-const reportStart = Date.parse(new Date(Date.parse(reportMonday + 'T00:00:00Z')).toISOString());
-const dashboardCount = (stage, from, to) => mine.applications.filter((item) => { const when = firstReach(item, stage); return when !== null && when >= from && when < to; }).length;
-assert.equal(mine.applications.find((item) => item.id === 'wk-1').timeline.filter((step) => step.stage === 'reply').length, 0, '"Application received" is not a reply');
-
-// The weekly email (Operations' "send now", the same code as the Monday run) and the report page.
-await call('/api/staff/candidates/' + k + '/weekly-email', { method: 'POST', headers: owner });
-const snapshot = JSON.parse(sql.prepare("SELECT payload_json FROM service_mail WHERE candidate_id = ? AND kind = 'weekly'").get(k).payload_json);
-assert.equal(snapshot.week.start, reportMonday);
-assert.equal(snapshot.week.end, addDays(reportMonday, 7));
-assert.deepEqual(snapshot.counts, { submitted: 3, replies: 2, interviews: 0, offers: 0 });
-assert.deepEqual([snapshot.roles.length, snapshot.unconfirmed], [3, 0], 'every counted application is in the list, the one by email too; its employer answered, so it waits for nothing');
-// The dashboard counts the same applications in that week (Dublin midnight to Dublin midnight).
-const weekFrom = Date.parse(mine.week.start) - (reportMonday === thisMonday ? 0 : 7 * 86400000);
-assert.ok(Math.abs(weekFrom - reportStart) <= 2 * 3600000, 'the report week starts on the same Monday');
-for (const [stage, key] of [['submitted', 'submitted'], ['reply', 'replies'], ['interview', 'interviews'], ['offer', 'offers']]) {
-  assert.equal(dashboardCount(stage, weekFrom, weekFrom + 7 * 86400000 + 3600000), snapshot.counts[key], key + ': dashboard and email agree');
-}
-const reportWords = async (path, headers) => (await (await request(path, { headers })).text()).replace(/<head>[\s\S]*?<\/head>/, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-assert.match(await reportWords('/api/report/weekly?week=' + reportMonday, person(k)), /Applications sent 3 .*Employer replies 2 /);
-assert.equal((await request('/api/report/weekly?week=2026-02-30', { headers: person(k) })).status, 422);
-assert.equal((await request('/api/report/weekly?week=soon', { headers: person(k) })).status, 422);
-assert.match(await reportWords('/api/staff/candidates/' + k + '/weekly?week=' + reportMonday, owner), /Employer replies 2 /);
-// The email says the reply count and links to the same week's report.
-const [, email] = updates.jobMailCopy({ kind: 'weekly', payload_json: JSON.stringify(snapshot) }, origin);
-assert.match(email, /\nEmployer replies: 2\n/);
-assert.ok(email.includes(origin + '/api/report/weekly?week=' + reportMonday));
-assert.ok(email.includes('All your reports: https://gradharbour.example/dashboard#reports'));
-console.log('Passed one week and one reply rule: the dashboard, the report page and the weekly email count the same applications and replies.');
-
-// ---------- 10. What the pages say (QA 23 Dec 2026) ----------
-// The scripts run as they are, without a browser: the functions are taken from the page's own source.
-const pick = (source, name) => source.match(new RegExp('^(?:async )?function ' + name + '\\([\\s\\S]*?^}', 'm'))[0];
-const constant = (source, name) => source.match(new RegExp('^const ' + name + ' = [\\s\\S]*?;\\r?$', 'm'))[0];
+// ---------- 4. One week and one reply rule ----------
 {
-  // I-extra: a role the customer stopped says so on the home page, as the shortlist does; I9: a new answer from the team is an update.
-  const home = runInNewContext([constant(homeJs, 'STAGE'), constant(homeJs, 'SERVICE'), constant(homeJs, 'STAGE_TIP'), constant(homeJs, 'stageOf'), "const seenKey = () => 'seen';",
-    pick(homeJs, 'changesSince'), '({ changesSince, STAGE, STAGE_TIP, stageOf })'].join('\n'), { localStorage: { getItem: () => String(Date.parse(T)), setItem() {} } });
-  const role = (extra) => ({ role: 'Analyst', company: 'Acme', stage: 'declined', timeline: [{ stage: 'shortlisted', date: later(5) }, { stage: 'declined', date: later(10) }], ...extra });
-  const texts = (...args) => Array.from(home.changesSince(...args).items, (item) => item.text);
-  assert.deepEqual(texts([role({ stoppedByCustomer: true }), role({})], [], [], []), ['Analyst at Acme: stopped by you', 'Analyst at Acme: skipped']);
-  assert.equal(home.STAGE[home.stageOf(role({ stoppedByCustomer: true }))][0], 'Stopped by you');
-  assert.match(home.STAGE_TIP.stopped, /^You stopped /);
-  assert.equal(home.stageOf({ stage: 'interview', stoppedByCustomer: true }), 'interview');
-  assert.doesNotMatch(homeJs, /chip\(item\.stage\)/, 'every status chip goes through stageOf');
+  // The week that the weekly email reports: on a Monday the one that just ended, otherwise this week so far.
+  const weekday = new Date(today + 'T00:00:00Z').getUTCDay();
+  const reportDay = weekday === 1 ? day(-7) : today;
+  const monday = addDays(reportDay, -((new Date(reportDay + 'T00:00:00Z').getUTCDay() + 6) % 7));
+  const T = monday + 'T12:00:00.000Z';
+  const later = (minutes) => new Date(Date.parse(T) + minutes * 60000).toISOString();
+  const id = customer('week');
+  await save(id);
+  for (const match of ['wk-1', 'wk-2', 'wk-3']) write(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
+    VALUES (?, ?, 'Synthetic Co', ?, 'Dublin', 'https://example.com/job', '', 'approved', ?, ?)`, match, id, 'Role ' + match, T, T);
+  for (const [application, match] of [['wa-1', 'wk-1'], ['wa-2', 'wk-2']]) write(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on)
+    VALUES (?, ?, 'submitted', '', '', ?, ?, ?)`, application, match, T, T, monday);
+  for (const [update, application, category] of [['u-received', 'wa-1', 'received'], ['u-info', 'wa-2', 'info']]) write(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, received_at, added_by, created_at)
+    VALUES (?, ?, ?, 'team', ?, ?, 'owner@example.com', ?)`, update, application, id, category, later(60), later(60));
+  write(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, delivery_day)
+    VALUES ('wk-3', ?, 'wk-3', '{"role":"Role wk-3","company":"Synthetic Co"}', 'emailed', '', 1, ?, ?)`, id, T, monday);
+  for (const [provider, category, minutes] of [['pw1', 'receipt', 90], ['pw2', 'recruiter-reply', 120]]) {
+    write("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject) VALUES ('wk-3', ?, ?, ?, 'Re: application')", provider, category, later(minutes));
+  }
+  const mine = await call('/api/progress', { headers: person(id) });
+  const thisMonday = addDays(today, -((weekday + 6) % 7));
+  assert.equal(irish(new Date(mine.week.start)), thisMonday);
+  assert.equal(new Date(mine.week.start).toLocaleTimeString('en-GB', { timeZone: 'Europe/Dublin' }), '00:00:00', 'the week starts at midnight Irish time');
+  // The page counts with its own copy of the rule: the first date on which an application reached a step or a later one.
+  const source = await read('dist/customer-job.js');
+  const list = (text, name) => JSON.parse(text.match(new RegExp('const ' + name + ' = (\\[[^\\]]*\\])'))[1].replaceAll("'", '"'));
+  const ORDER = list(source, 'ORDER');
+  assert.deepEqual(list(await read('server/customer-services.mjs'), 'PROGRESS_REACH'), ORDER, 'the page and the server count the same steps in the same order');
+  const firstReach = runInNewContext('const ORDER = ' + JSON.stringify(ORDER) + ';(' + source.match(/^export (function firstReach[\s\S]*?\n\})/m)[1] + ')', {});
+  assert.equal(mine.applications.find((item) => item.id === 'wk-1').timeline.filter((step) => step.stage === 'reply').length, 0, '"Application received" is not a reply');
+  await call('/api/staff/candidates/' + id + '/weekly-email', { method: 'POST', headers: owner });
+  const sent = JSON.parse(one("SELECT payload_json FROM service_mail WHERE candidate_id = ? AND kind = 'weekly'", id).payload_json);
+  assert.deepEqual([sent.week.start, sent.week.end, sent.counts], [monday, addDays(monday, 7), { submitted: 3, replies: 2, interviews: 0, offers: 0 }]);
+  const from = Date.parse(mine.week.start) - (monday === thisMonday ? 0 : 7 * DAY);
+  for (const [stage, key] of [['submitted', 'submitted'], ['reply', 'replies'], ['interview', 'interviews'], ['offer', 'offers']]) {
+    const count = mine.applications.filter((item) => { const at = firstReach(item, stage); return at !== null && at >= from && at < from + 7 * DAY + 3600000; }).length;
+    assert.equal(count, sent.counts[key], key + ': the page and the email agree');
+  }
+  const report = async (path, headers) => (await (await request(path, { headers })).text()).replace(/<head>[\s\S]*?<\/head>/, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(await report('/api/report/weekly?week=' + monday, person(id)), /Applications sent 3 .*Employer replies 2 /);
+  assert.match(await report('/api/staff/candidates/' + id + '/weekly?week=' + monday, owner), /Employer replies 2 /);
+  for (const week of ['2026-02-30', 'soon']) assert.equal((await request('/api/report/weekly?week=' + week, { headers: person(id) })).status, 422);
+  const [, email] = updates.jobMailCopy({ kind: 'weekly', payload_json: JSON.stringify(sent) }, origin);
+  assert.match(email, /\nEmployer replies: 2\n/);
+  assert.ok(email.includes(origin + '/api/report/weekly?week=' + monday) && email.includes('All your reports: ' + origin + '/dashboard#reports'));
+  console.log('Passed one week and one reply rule: the page, the report and the weekly email count the same applications and replies.');
+}
 
-  const message = (repliedAt, extra = {}) => ({ id: 's', message: 'Can you check my CV?', createdAt: later(1), reply: repliedAt && 'Yes.', repliedAt, ...extra });
-  const [answered] = home.changesSince([], [], [], [message(later(30))]).items;
-  assert.deepEqual([answered.text, answered.href], ['The team answered your message “Can you check my CV?”', '#support']);
-  assert.deepEqual(texts([], [], [], [message(null), message(later(1)), message(later(-30), { createdAt: later(-60) })]), [], 'not without an answer, not an answer given at once, not one already seen');
-  assert.ok(texts([], [], [], [message(later(30), { message: 'x'.repeat(500) })])[0].length < 110, 'a long message is cut');
-  assert.match(homeJs, /api\('\/api\/support'\)/);
-  assert.match(homeJs, /changesSince\(apps, pending, progress\.deliverables, messages\)/);
-  // The route gives what the page reads.
-  sql.prepare("INSERT INTO support_messages (id, candidate_id, message, created_at, reply, replied_at) VALUES ('sup-1', ?, 'Question', ?, 'Answer', ?)").run(k, later(1), later(2));
-  const [fromRoute] = (await call('/api/support', { headers: person(k) })).messages;
-  assert.deepEqual([fromRoute.message, fromRoute.createdAt, fromRoute.repliedAt], ['Question', later(1), later(2)]);
+// ---------- The page in a real Chrome ----------
+// ada has had us work for her for a month. cat's service is over, her CV is still being written. ben has just joined. dan filled in everything
+// on the page of before 23 Dec 2026 and never turned applications on there.
+customer('ada');
+customer('dan');
+write('INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES (?, ?, ?, ?)', 'dan', 'cv-dan', JSON.stringify({ ...all, name: 'Dan Test', workRight: 'Stamp 1G', country: 'IE' }), iso(-2));
+customer('ben', { cv: false });
+customer('cat', { service: false });
+await save('ada', { ...all, name: 'Ada Test' });
+write('INSERT INTO candidate_search_preferences (candidate_id, weekly_goal) VALUES (?, 10) ON CONFLICT (candidate_id) DO UPDATE SET weekly_goal = 10', 'ada');
+write("INSERT INTO service_deliverables (candidate_id, service, status, note, updated_by, updated_at) VALUES ('ada', 'linkedin', 'delivered', 'Your new headline is live.', 'owner@example.com', ?)", iso(-3));
+write("INSERT INTO service_deliverables (candidate_id, service, status, note, updated_by, updated_at) VALUES ('cat', 'cv', 'in_progress', '', 'owner@example.com', ?)", iso(-1));
+function role(id, title, { sent = null, status: step = 'submitted', reached = null, cv = true } = {}) {
+  write(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, decided_at, created_at)
+    VALUES (?, 'ada', ?, ?, 'Dublin', ?, 'TEAM-NOTE', ?, ?, ?)`, id, 'Company ' + id, title, 'https://jobs.example.com/' + id, sent === null ? 'pending' : 'approved', sent === null ? null : iso(sent - 1), iso((sent ?? -2) - 1));
+  if (cv) {
+    write('INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_kind) VALUES (?, ?, ?, ?, 10, ?, 88, ?)', 'v-' + id, 'ada', id, 'TEAM-FILE.pdf', iso(-2), 'ats-hound');
+    write('UPDATE matches SET review_cv_id = ? WHERE id = ?', 'v-' + id, id);
+    files.set('candidate-cvs/v-' + id, new Uint8Array(myCv));
+  }
+  if (sent === null) return;
+  write(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, cv_version_id, submitted_on) VALUES (?, ?, 'submitted', 'TEAM-NOTE', '', ?, ?, ?, ?)`, id, id, iso(sent), iso(sent), cv ? 'v-' + id : null, iso(sent).slice(0, 10));
+  if (step !== 'submitted') write('UPDATE applications SET status = ?, updated_at = ?, first_interview_at = ? WHERE id = ?', step, iso(reached), step === 'rejected' ? null : iso(reached), id);
 }
-{
-  // G5: the length and hours of a 1-on-1 come from the owner's booking settings. I13: Refresh reloads My services too.
-  const parts = new Map();
-  const part = () => ({ hidden: false, textContent: '', dataset: {}, style: { setProperty() {} }, listeners: {}, elements: new Proxy({}, { get: (target, key) => (target[key] ??= {}) }),
-    append() {}, replaceChildren() {}, setAttribute() {}, toggleAttribute() {}, querySelector: () => null, addEventListener(type, action) { this.listeners[type] = action; } });
-  const byId = (id) => { if (!parts.has(id)) parts.set(id, part()); return parts.get(id); };
-  byId('session-facts').textContent = '30 min · Mon to Fri, 10:00 to 18:00 Irish time';
-  const asked = [];
-  let slots = { days: [], durationMin: 45, hours: 'Saturday, 09:00 to 11:00 Irish time' };
-  const api = async (path) => { asked.push(path); return path === '/api/sessions/slots' ? slots : JSON.parse(JSON.stringify({ ...mine, services: [] })); };
-  const timers = [];
-  const settle = () => new Promise((resolve) => { setTimeout(resolve, 5); });
-  runInNewContext(customerServicesJs.replace(/^import .*$/m, ''), { api, byId, node: () => part(), tell() {}, window: { addEventListener() {} }, document: { dispatchEvent() {} }, CustomEvent, Intl,
-    setTimeout: (action) => timers.push(action) });
-  for (const action of timers.splice(0)) action();
-  await settle();
-  assert.deepEqual(asked.splice(0), ['/api/progress', '/api/sessions/slots']);
-  assert.equal(byId('session-facts').textContent, '45 min · Saturday, 09:00 to 11:00 Irish time');
-  slots = { days: [] };
-  byId('refresh-dashboard').listeners.click?.();
-  await settle();
-  assert.deepEqual(asked.splice(0), ['/api/progress', '/api/sessions/slots'], 'Refresh loads the services again while they are open');
-  assert.equal(byId('session-facts').textContent, '45 min · Saturday, 09:00 to 11:00 Irish time', 'an answer without the hours keeps the line');
-  byId('services').hidden = true;
-  byId('refresh-dashboard').listeners.click?.();
-  await settle();
-  assert.deepEqual(asked, [], 'a closed view loads when it opens');
-  assert.match(html, /<span class="vs-sub" id="session-facts">/);
-  assert.doesNotMatch(homeJs, /30-minute/);
+role('j-1', 'Data Analyst', { sent: -20, status: 'interview', reached: -5 });
+role('j-2', 'Reporting Analyst', { sent: -18, status: 'offer', reached: -4 });
+role('j-3', 'Finance Analyst', { sent: -16, status: 'rejected', reached: -9 });
+for (const [index, title] of ['BI Developer', 'Insights Analyst', 'Data Engineer', 'Product Analyst'].entries()) role('j-' + (index + 4), title, { sent: -12 - index });
+for (const [index, title] of ['Risk Analyst', 'Pricing Analyst', 'Operations Analyst'].entries()) role('p-' + index, title);
+write(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, cover_text, delivery_day, sent_at)
+  VALUES ('j-1', 'ada', 'key-j-1', '{"company":"Company j-1","role":"Data Analyst"}', 'submitted', '', 1, ?, 'Dear team, …', ?, ?)`, iso(1), iso(-20).slice(0, 10), iso(-20));
+write("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES ('j-1', 'mail-1', 'interview', ?, 'Interview with us', ?)", iso(-5),
+  JSON.stringify({ start: iso(4), end: iso(4.05), timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: 'https://meet.example.com/x', deadline: null }));
+// The same invitation again: our team wrote it down, and set the status.
+write(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, subject, received_at, added_by, created_at)
+  VALUES ('u-1', 'j-1', 'ada', 'team', 'interview', 'Interview with us', ?, 'owner@example.com', ?)`, iso(-5), iso(-5));
+
+const browser = await openBrowser('customer dashboard', { worker, env, people: { ada: person('ada'), ben: person('ben'), cat: person('cat'), dan: person('dan'), owner } });
+if (!browser) {
+  console.log('The page itself: no local Chrome, skipped. GitHub runs it.');
+  process.exit(0);
 }
-{
-  // I12: other roles in About you than in the saved application details: the page says which form applications use.
-  const note = async (permission, roles) => runInNewContext(pick(portalJs, 'savedRolesNote') + ';savedRolesNote', { api: async () => ({ permission }) })(roles);
-  const inUse = { mode: 'active', profile: { roles: 'Data Analyst, Business Analyst' } };
-  const text = ' Applications still use the roles saved in Applications on your behalf. Update them there too.';
-  assert.equal(await note(inUse, 'Nurse'), text);
-  assert.equal(await note({ ...inUse, mode: 'paused' }, 'Nurse'), text);
-  assert.equal(await note(inUse, ' data analyst,business analyst '), '', 'the same roles');
-  assert.equal(await note({ ...inUse, mode: 'withdrawn' }, 'Nurse'), '', 'no applications are made');
-  assert.equal(await note(null, 'Nurse'), '');
-  assert.equal(await runInNewContext(pick(portalJs, 'savedRolesNote') + ';savedRolesNote', { api: async () => { throw new Error('offline'); } })('Nurse'), '', 'the profile is saved all the same');
-  assert.match(portalJs, /await savedRolesNote\(data\.targetRoles\)/);
-  assert.match(html, /Applications on your behalf/);
-}
-console.log('Passed the page texts: stopped roles, new answers from the team, session length and hours, Refresh for My services, and the roles applications use.');
+try {
+  const ready = `!document.getElementById('workspace').hidden && !document.querySelector('#customer-home.is-loading') && !document.getElementById('details-parts').hidden`;
+  const show = async (who, path, options) => { const page = await browser.open(who, path, options); await page.until(ready, 'the dashboard'); return page; };
+  const values = (page, css) => page.run(`[...document.querySelectorAll(${JSON.stringify(css)})].map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`);
+  const DOWN = 'the page has nothing in red';
+
+  // ---------- 5. A new customer ----------
+  {
+    mails.length = 0;
+    const page = await show('ben', '/dashboard');
+    assert.match(await page.text('#home-title'), /^Good (?:morning|afternoon|evening)$/);
+    assert.deepEqual(await values(page, '.c-next-item strong'), ['Upload your CV', '16 details to add or update']);
+    assert.equal(await page.text('.c-tabs [data-details-count]'), '17');
+    assert.match(await page.text('#act-body'), /No applications sent yet/);
+    assert.match(await page.text('#services-now'), /^Application Support · 30 days left$/);
+    await page.click('.c-next-item', 'details to add');
+    await page.sees('#details-state', '17 things still needed before we can apply.');
+    assert.equal(await page.text('#mode-now'), 'Not on yet');
+    assert.deepEqual(await values(page, '#details-parts [data-group] .cp-fold-now'), ['3 needed', '3 needed', '4 needed', '6 needed', '']);
+    const press = (id) => page.click('#' + id + ' button[type="submit"]');
+    const feedback = (id, text) => page.sees('#' + id + ' .cp-save .portal-feedback', text);
+    // Contact, and from there from part to part.
+    await page.click('#your-contact summary');
+    await page.type('#your-contact [name="name"]', 'Ben Test');
+    await press('your-contact');
+    assert.equal(await page.run(`document.activeElement.name + ' ' + document.activeElement.validity.valueMissing`), 'phone true', 'the browser shows the box that is still empty');
+    await page.type('#your-contact [name="phone"]', '+353 85 000 0000');
+    await page.type('#your-contact [name="city"]', 'Dublin');
+    await press('your-contact');
+    await feedback('your-contact', 'Saved. Next: Right to work ›');
+    assert.match(await page.text('#details-state'), /^14 things/);
+    assert.equal(await page.text('#account-name'), 'Ben Test');
+    await page.click('#your-contact .cp-save .cp-link');
+    await page.gone('#your-contact form');
+    await page.until(`document.activeElement.name === 'visaType'`, 'the focus in the next part');
+    await page.pick('#your-right-to-work [name="visaType"]', 'stamp-4');
+    await page.gone('#your-right-to-work [name="visaExpiry"]');
+    await page.pick('#your-right-to-work [name="visaType"]', 'stamp-1g');
+    await page.pick('#your-right-to-work [name="visaExpiry"]', day(200));
+    await page.pick('#your-right-to-work [name="authorised"]', 'yes');
+    await page.pick('#your-right-to-work [name="sponsorship"]', 'no');
+    await press('your-right-to-work');
+    await page.click('#your-right-to-work .cp-save .cp-link', 'Next: Job wanted');
+    await page.type('#your-job [name="roles"]', 'Data Analyst, BI Analyst');
+    await page.type('#your-job [name="locations"]', 'Dublin');
+    await page.type('#your-job [name="expectedPay"]', '42000');
+    await page.pick('#your-job [name="noticePeriod"]', '2-weeks');
+    await page.pick('#your-job [name="workModes"]', 'Remote, Hybrid');
+    await press('your-job');
+    // The CV before the last part: its text fills the boxes, the customer checks and saves.
+    await page.sees('#your-job .cp-save .cp-link', 'Next: Experience and education');
+    await page.upload('#cv-upload', 'cv.docx', Buffer.from('x'));
+    await page.sees('#cv-said', 'Choose a PDF file.');
+    await page.upload('#cv-upload', 'My CV.pdf', myCv);
+    await page.sees('#cv-said', 'CV uploaded.');
+    await page.sees('#cv-now', 'My CV.pdf');
+    assert.equal(permission('ben'), undefined, 'not on while something is missing');
+    await page.click('#your-job .cp-save .cp-link');
+    await page.click('#cv-read');
+    await feedback('your-experience', 'Filled in from your CV.');
+    assert.deepEqual(await page.run(`['experience', 'facts', 'skills'].map((name) => document.querySelector('#your-experience [name="' + name + '"]').value.split('\\n').at(-1))`),
+      ['Two years of reporting for a retail group.', 'Reporting analyst, Example Retail, 2023 to 2025', 'SQL, Power BI, Python']);
+    await page.pick('#your-experience [name="educationLevel"]', 'master');
+    await page.type('#your-experience [name="educationSubject"]', 'Data Analytics');
+    await page.type('#your-experience [name="educationSchool"]', 'Example College');
+    await page.type('#your-experience [name="educationYear"]', '2025');
+    await page.click('#language-add');
+    await page.type('.cp-language input', 'Irish');
+    await page.pick('.cp-language select', 'C1');
+    await press('your-experience');
+    await feedback('your-experience', 'Saved. We have everything we need, so applications are on.');
+    await page.sees('#details-state', 'We have what we need.');
+    await page.gone('.c-tabs [data-details-count]');
+    assert.equal(await page.text('#mode-now'), 'On');
+    assert.deepEqual([permission('ben').mode, JSON.parse(permission('ben').profile_json).languages], ['active', [{ language: 'Irish', level: 'C1' }]]);
+    assert.deepEqual(mails.map((mail) => mail.subject), ['Your GradHarbour Application Support is on']);
+    // All of it is there on the next visit, and nothing is asked any more.
+    await page.reload();
+    await page.until(ready, 'the dashboard');
+    assert.deepEqual(await values(page, '#details-parts [data-group] .cp-fold-now'),
+      ['Ben Test · +353 85 000 0000 · Dublin', 'Stamp 1G · ' + (await page.text('#your-right-to-work .cp-fold-now')).split(' · ')[1], 'Data Analyst, BI Analyst · Dublin · €42,000', "Master's degree · Data Analytics · Example College", '']);
+    await page.click('.c-tabs a', 'Overview');
+    await page.sees('.c-next', 'Nothing needs you right now.');
+    assert.match(await page.text('#home-title'), /, Ben$/);
+    assert.deepEqual([page.problems, page.dialogs], [[], []], DOWN);
+    await page.close();
+    // Everything was there already and nothing is on: one press.
+    const old = await show('dan', '/dashboard');
+    await old.click('.c-next-item', 'Start your applications');
+    await old.sees('#mode-words', 'We have everything we need. Press Start');
+    assert.equal(permission('dan'), undefined);
+    await old.click('#mode-start', 'Start');
+    await old.sees('#page-said', 'Applications are on.');
+    await old.sees('#mode-now', 'On');
+    assert.equal(permission('dan').mode, 'active');
+    assert.deepEqual(old.problems, [], DOWN);
+    await old.close();
+    console.log('Passed a new customer: what is next, saved part by part, filled in from the CV, on as soon as everything is there.');
+  }
+
+  // ---------- 6. Overview ----------
+  {
+    const page = await show('ada', '/dashboard');
+    assert.match(await page.text('#home-title'), /, Ada$/);
+    assert.deepEqual(await values(page, '.c-next-item strong'), ['Interview with Company j-1', 'Prepare for Company j-1']);
+    await page.click('.c-next-item', 'Interview');
+    await page.sees('.d-sheet', 'Add to calendar');
+    await page.press('Escape');
+    await page.gone('.d-sheet');
+    await page.click('#home-range button', 'So far');
+    await page.sees('#act-dates', 'Since');
+    const numbers = await page.run(`[...document.querySelectorAll('#home-stats .c-stat')].map((tile) => Number(tile.querySelector('.c-sr').textContent))`);
+    assert.deepEqual(numbers, [7, 2, 2, 1], 'sent, replies, interviews, offers: a later step counts as the earlier ones');
+    for (const [index, count] of numbers.entries()) {
+      await page.click('#home-stats .c-stat:nth-child(' + (index + 1) + ')');
+      await page.sees('.d-sheet .cp-row');
+      assert.equal(await page.run(`document.querySelectorAll('.d-sheet .cp-row').length`), count, 'the roles behind number ' + index);
+      if (!index) { // a role from the list, and back
+        await page.click('.d-sheet .cp-row', 'Finance Analyst');
+        await page.sees('.d-sheet', 'Unsuccessful');
+        await page.click('.d-sheet .cp-back');
+        await page.sees('.d-sheet .cp-row', 'BI Developer');
+      }
+      await page.press('Escape');
+      await page.gone('.d-sheet');
+      assert.equal(await page.run(`document.activeElement.dataset.stage`), ['submitted', 'reply', 'interview', 'offer'][index], 'the focus is back on the number');
+    }
+    // The choice stays for this visit.
+    await page.reload();
+    await page.until(ready, 'the dashboard');
+    assert.equal(await page.text('#home-range [aria-pressed="true"]'), 'So far');
+    // What is new since the last visit, once. Also when the clock that wrote it is ahead of this one.
+    assert.doesNotMatch(await page.text('#home-sub'), /update/, 'a first visit has no last one');
+    write("UPDATE service_deliverables SET updated_at = ? WHERE candidate_id = 'ada' AND updated_at IS NOT NULL", iso(0.1));
+    await page.run(`localStorage.setItem('gh-seen-ada', JSON.stringify({ at: Date.now() - 4.5 * 86400000, keys: [] }))`);
+    await page.reload();
+    await page.sees('.c-news', '2 updates since your last visit');
+    await page.click('.c-news');
+    await page.sees('.d-sheet', 'LinkedIn Profile Optimisation');
+    await page.sees('.d-sheet', 'Reporting Analyst at Company j-2');
+    await page.press('Escape');
+    await page.reload();
+    await page.until(ready, 'the dashboard');
+    await page.gone('.c-news');
+    // The services, and an answer from the team.
+    await page.click('#services summary');
+    assert.match(await page.text('#services-body'), /^Application Support 30 days left .*Work on your documents LinkedIn Profile Optimisation Delivered Your new headline is live\.$/);
+    write("INSERT INTO support_messages (id, candidate_id, message, created_at, reply, replied_at) VALUES ('s-1', 'ada', 'Can you check my CV?', ?, 'Yes, it is ready.', ?)", iso(-1), now);
+    await page.click('#c-refresh-quick');
+    await page.sees('#page-said', 'Up to date.');
+    await page.sees('.c-next .cp-line', 'Our team answered you');
+    await page.click('.c-next .cp-line', 'Our team answered you');
+    await page.sees('#support-history', 'Yes, it is ready.');
+    assert.deepEqual(page.problems, [], DOWN);
+    await page.close();
+    const other = await show('cat', '/dashboard#services');
+    assert.equal(await other.run(`document.getElementById('services-now').textContent`), 'CV Rewrite · in progress'); // shown while the part is closed
+    assert.equal(await other.text('#services-body'), 'Work on your documents CV Rewrite In progress', '"no active services" does not stand beside work that is going on');
+    assert.deepEqual(other.problems, [], DOWN);
+    await other.close();
+    console.log('Passed Overview: the numbers and the roles behind them, updates once, services beside running work.');
+  }
+
+  // ---------- 7. Jobs ----------
+  {
+    const page = await show('ada', '/dashboard#applications');
+    const rows = () => page.run(`document.querySelectorAll('#job-list .cp-row').length`);
+    assert.deepEqual([await values(page, '#matches button'), await rows()], [['Applied 7', 'In preparation 3'], 7]);
+    await page.type('#job-tools [name="q"]', 'company j-5');
+    await page.sees('#job-count', '1 role of 7');
+    assert.equal(await rows(), 1);
+    await page.type('#job-tools [name="q"]', 'nurse');
+    await page.sees('#job-list', 'No role fits');
+    await page.type('#job-tools [name="q"]', '');
+    await page.pick('#job-tools [name="stage"]', 'Offer');
+    await page.sees('#job-count', '1 role of 7');
+    await page.pick('#job-tools [name="stage"]', '');
+    await page.click('#job-list .cp-row', 'Data Analyst');
+    await page.sees('.d-sheet', 'Your interview');
+    const sheet = await page.text('.d-sheet');
+    for (const words of ['Company j-1 · Dublin', 'The CV we sent', 'The cover letter we sent', 'Job advert', 'History', 'Role found', 'Applied', 'Interview']) assert.ok(sheet.includes(words), words + ' in ' + sheet);
+    assert.doesNotMatch(sheet, /TEAM-|88|score|approved/i);
+    assert.deepEqual(await values(page, '.d-sheet .d-timeline li > span'), ['Role found', 'Applied', 'Interview invitation'], 'one invitation is one line, although three records tell of it');
+    assert.deepEqual(await page.run(`Promise.all([...document.querySelectorAll('.d-sheet a[href^="/api/"]')].map(async (link) => (await fetch(link.href)).status))`), [200, 200, 200, 200], 'calendar, preparation, CV and letter open');
+    await page.press('Escape');
+    await page.gone('.d-sheet');
+    assert.equal(await page.run('document.activeElement.dataset.job'), 'j-1');
+    // Stopping a role: a second step, no way to do it by accident, and nothing else is decided here.
+    await page.click('#matches button', 'In preparation');
+    await page.until(`document.querySelectorAll('#job-list .cp-row').length === 3`, 'three roles in preparation');
+    await page.click('#job-list .cp-row', 'Pricing Analyst');
+    assert.deepEqual(await values(page, '.d-sheet .cp-stop > button'), ['Stop this application']);
+    await page.click('.cp-stop > button');
+    assert.equal(await page.run('document.activeElement.textContent'), 'Keep it', 'the safe answer has the focus');
+    await page.click('.d-sheet .c-confirm button', 'Keep it');
+    await page.gone('.d-sheet .c-confirm');
+    assert.equal(one("SELECT withdrawn_at FROM matches WHERE id = 'p-1'").withdrawn_at, null);
+    await page.click('.cp-stop > button');
+    await page.click('.d-sheet .c-confirm button', 'Yes, stop');
+    await page.sees('#page-said', 'Stopped. We will not apply for this role.');
+    await page.sees('#job-list .cp-row', 'Stopped by you');
+    assert.ok(one("SELECT withdrawn_at FROM matches WHERE id = 'p-1'").withdrawn_at);
+    // An address opens a role, also one in preparation.
+    await page.goto('/dashboard#applications?job=p-2');
+    await page.sees('.d-sheet', 'Operations Analyst');
+    assert.equal(await page.text('#matches [aria-pressed="true"]'), 'In preparation 3');
+    assert.deepEqual(page.problems, [], DOWN);
+    await page.close();
+    console.log('Passed Jobs: search, steps, one role with its papers and history, stopped with a second step.');
+  }
+
+  // ---------- 8. Applications on and off, what is being typed, deletion ----------
+  {
+    const page = await show('ada', '/dashboard#applying');
+    assert.equal(await page.text('#mode-now'), 'On');
+    await page.click('#mode-pause');
+    await page.sees('#mode-now', 'Paused');
+    assert.deepEqual([permission('ada').mode, await page.run('document.activeElement.id')], ['paused', 'mode-start']);
+    await page.click('.c-tabs a', 'Overview');
+    await page.click('.c-next-item', 'Applications are paused');
+    await page.click('#mode-start');
+    await page.sees('#mode-now', 'On');
+    await page.click('#mode-stop');
+    await page.click('#applying .c-confirm button', 'Keep going');
+    assert.equal(permission('ada').mode, 'active', 'Stop asks first');
+    await page.click('#mode-stop');
+    await page.click('#applying .c-confirm button', 'Yes, stop');
+    await page.sees('#mode-now', 'Stopped');
+    assert.equal(permission('ada').mode, 'withdrawn');
+    await page.gone('#mode-stop');
+    await page.click('#mode-start');
+    await page.sees('#mode-now', 'On');
+    await page.pick('#mail-choice', 'digest');
+    await page.sees('#page-said', 'Saved.');
+    assert.equal(JSON.parse(permission('ada').profile_json).mail, 'digest');
+    // Refresh brings newer answers, but not over what somebody is typing. Leaving with something unsaved asks first.
+    await page.click('#your-contact summary');
+    await page.type('#your-contact [name="city"]', 'Galway');
+    await save('ada', { phone: '+353 85 999 9999' });
+    await page.click('#c-refresh-quick');
+    await page.sees('#page-said', 'Up to date.');
+    assert.deepEqual(await page.run(`['city', 'phone'].map((name) => document.querySelector('#your-contact [name="' + name + '"]').value)`), ['Galway', '+353 85 000 0000']);
+    await page.reload();
+    await page.until(ready, 'the dashboard');
+    assert.deepEqual(page.dialogs, ['beforeunload']);
+    assert.match(await page.text('#your-contact .cp-fold-now'), /\+353 85 999 9999 · Cork$/);
+    // Our team saves a LinkedIn link while the customer has that part of the page open. The customer's own save keeps it.
+    await call('/api/staff/candidates/ada/linkedin', { method: 'PUT', headers: owner, data: { url: 'https://www.linkedin.com/in/ada-test' } });
+    await page.click('#your-contact summary');
+    await page.type('#your-contact [name="city"]', 'Galway');
+    await page.click('#your-contact button[type="submit"]');
+    await page.sees('#your-contact .cp-save .portal-feedback', 'Saved.');
+    assert.deepEqual([(await details('ada')).answers.city, one("SELECT linkedin_url AS url FROM candidate_links WHERE candidate_id = 'ada'").url,
+      await page.run(`document.querySelector('#your-contact [name="linkedin"]').value`)], ['Galway', 'https://www.linkedin.com/in/ada-test', 'https://www.linkedin.com/in/ada-test']);
+    // Without a CV nothing is sent. The page says so and asks for one.
+    await page.click('#cv-remove');
+    await page.click('.cp-cv .c-confirm button', 'Yes, remove');
+    await page.sees('#mode-now', 'Waiting');
+    await page.sees('#details-state', '1 thing still needed before we can apply.');
+    await page.upload('#cv-upload', 'back.pdf', myCv);
+    await page.sees('#mode-now', 'On');
+    // Deletion needs the tick, stops everything and asks for nothing any more.
+    await page.click('#your-data summary');
+    await page.click('#delete-account button');
+    await page.sees('#delete-said', 'Tick the box first.');
+    assert.equal((await details('ada')).deletion, false);
+    assert.deepEqual(page.problems, [], DOWN);
+    await page.close();
+    const leaving = await show('cat', '/dashboard#your-data');
+    await leaving.click('#delete-sure');
+    await leaving.click('#delete-account button');
+    await leaving.sees('#details-state', 'You asked us to delete your account data.');
+    await leaving.sees('#delete-asked', 'Applications are stopped.');
+    assert.equal(await leaving.text('#mode-now'), 'Stopped');
+    assert.equal((await details('cat')).deletion, true);
+    await leaving.close();
+    console.log('Passed Details: pause, stop and start, nothing typed is lost, no CV, the deletion request.');
+  }
+
+  // ---------- 9. Support and booking ----------
+  {
+    const page = await show('ada', '/dashboard#support');
+    await page.type('#support-form textarea', 'When does my next report come?');
+    await page.click('#support-form button');
+    await page.sees('#support-said', 'Sent to the GradHarbour team.');
+    assert.match((await values(page, '#support-history > li'))[0], /^You · .* When does my next report come\? With our team\. We answer here\.$/);
+    assert.equal(await page.run(`document.querySelector('#support-form textarea').value`), '');
+    // Length and hours of a session are the ones that Operations has set. With no free time the page says what to do.
+    browser.answer('ada', 'GET /api/sessions/slots', 200, { days: [], durationMin: 45, hours: 'Saturday, 09:00 to 11:00 Irish time' });
+    await page.click('#book summary');
+    await page.sees('#session-facts', '45 minutes · Saturday, 09:00 to 11:00 Irish time');
+    await page.sees('#session-said', 'No times are free right now.');
+    browser.answer('ada', 'GET /api/sessions/slots');
+    await page.goto('/dashboard#overview');
+    await page.reload();
+    await page.until(ready, 'the dashboard');
+    await page.goto('/dashboard#book');
+    await page.sees('#session-days button');
+    await page.click('#session-form button[type="submit"]');
+    await page.sees('#session-said', 'Choose a day and a time first.');
+    await page.click('#session-days button:nth-child(2)');
+    await page.click('#session-times button');
+    await page.click('#session-form button[type="submit"]');
+    await page.sees('#session-said', 'Booked for ');
+    await page.sees('#session-booked', 'To move it, reply');
+    await page.gone('#session-form');
+    const booked = one("SELECT kind, status, starts_at AS startsAt FROM intro_calls WHERE candidate_id = 'ada'");
+    assert.deepEqual([booked.kind, booked.status, Date.parse(booked.startsAt) > Date.now()], ['session', 'booked', true]);
+    await page.click('.c-tabs a', 'Overview');
+    await page.sees('.c-next-item', '1-on-1 with our team');
+    assert.deepEqual(page.problems, [], DOWN);
+    await page.close();
+    console.log('Passed Support and booking: a message to the team, the hours from Operations, one session at a time.');
+  }
+
+  // ---------- 10. A server that does not answer ----------
+  {
+    const fail = { error: 'Something went wrong. Please try again.' };
+    browser.answer('ada', 'GET /api/progress', 500, fail);
+    const page = await browser.open('ada', '/dashboard');
+    await page.sees('#home-problem .d-error', fail.error);
+    assert.equal(await page.run(`sight('.c-stats') === null && !/Loading/.test(document.getElementById('overview').innerText)`), true, 'no empty numbers, no "Loading" that never ends');
+    browser.answer('ada', 'GET /api/progress');
+    await page.click('#home-problem button', 'Try again');
+    await page.sees('#home-stats .c-stat');
+    await page.gone('#home-problem .d-error');
+    // Later failures leave what is on the page.
+    browser.answer('ada', 'GET /api/me/details', 500, fail);
+    await page.click('#c-refresh-quick');
+    await page.sees('#page-said', 'We could not load everything. Please try again.');
+    browser.answer('ada', 'GET /api/me/details');
+    assert.match(await page.text('#home-title'), /, Ada$/);
+    assert.ok(page.problems.length >= 2 && page.problems.every((line) => /500/.test(line)), page.problems.join('\n'));
+    await page.close();
+    console.log('Passed a server that does not answer: said in words, with a way to try again.');
+  }
+
+  // ---------- 11. The team's look ----------
+  {
+    const before = JSON.stringify([permission('ada'), one("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'ada' AND withdrawn_at IS NOT NULL").n]);
+    const page = await show('owner', '/dashboard?customer=ada');
+    await page.sees('#viewing-banner', 'Ada Test’s dashboard');
+    assert.equal(await page.run(`document.querySelector('#viewing-banner a').getAttribute('href')`), '/staff#customers?customer=ada');
+    for (const tab of ['applications', 'reports', 'profile', 'support']) {
+      await page.click('.c-tabs a[href="#' + tab + '"]');
+      await page.sees('#' + tab);
+      await page.run(`for (const fold of document.querySelectorAll('#${tab} details')) fold.open = true`);
+      assert.deepEqual(await page.run(`[...document.querySelectorAll('#${tab} :is(input, select, textarea, .cp-file, button)')].filter((field) => !field.disabled && field.offsetParent
+        && !field.closest('#job-tools, .c-range') && !field.matches('.cp-row, .cp-line, .gh-more')).map((field) => field.id || field.name || field.textContent)`), [], tab + ': nothing can be changed');
+    }
+    await page.goto('/dashboard?customer=ada#applications?job=p-2');
+    await page.sees('.d-sheet', 'Operations Analyst');
+    assert.equal(await page.run(`sight('.d-sheet .cp-stop')`), null);
+    await page.goto('/dashboard?customer=ada#applications?job=j-1');
+    await page.sees('.d-sheet', 'The CV we sent');
+    const papers = await page.run(`Promise.all([...document.querySelectorAll('.d-sheet a[href^="/api/"]')].map(async (link) => link.getAttribute('href') + ' ' + (await fetch(link.href)).status))`);
+    for (const paper of papers) assert.match(paper, /^\/api\/staff\/candidates\/ada\/view\/.* 200$/);
+    assert.equal(papers.length, 4);
+    assert.equal(JSON.stringify([permission('ada'), one("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'ada' AND withdrawn_at IS NOT NULL").n]), before);
+    assert.deepEqual(page.problems, [], DOWN);
+    // Everything it reads is the customer's, through the address that writes down who looked. Nothing is sent.
+    const others = page.requests.filter((line) => / \/api\//.test(line) && !line.startsWith('GET /api/staff/candidates/ada/view/'));
+    assert.deepEqual([...new Set(others)], ['GET /api/session']);
+    await page.close();
+    console.log("Passed the team's look: the same page and papers, and nothing to change.");
+  }
+
+  // ---------- 12. A phone ----------
+  for (const who of ['ada', 'ben']) {
+    const page = await show(who, '/dashboard', { width: 390, height: 844, theme: 'dark' });
+    const measure = (scope) => page.run(`({ wide: document.documentElement.scrollWidth - innerWidth,
+      small: [...document.querySelectorAll('${scope} :is(a, button, select, input, textarea, summary), .cp-bar a, .topbar :is(a, button)')].filter((node) => node.offsetParent && !node.closest('p, [hidden]') && !['checkbox', 'file'].includes(node.type))
+        .filter((node) => { const { width, height } = node.getBoundingClientRect(); return width && (height < 43.5 || width < 30); }).map((node) => (node.id || node.name || node.className) + ' ' + node.textContent.trim().slice(0, 30)) })`);
+    for (const tab of ['applications', 'reports', 'profile', 'support', 'overview']) {
+      await page.click('.cp-bar a[href="#' + tab + '"]');
+      await page.sees('#' + tab);
+      await page.run(`for (const fold of document.querySelectorAll('#${tab} details')) fold.open = true`);
+      assert.deepEqual(await measure('#' + tab), { wide: 0, small: [] }, who + ' ' + tab + ': fits the screen and is easy to touch');
+    }
+    if (who === 'ada') { // the side sheet: the roles behind a number, one of them, and the way back
+      await page.click('#home-range button', 'So far');
+      await page.click('#home-stats .c-stat');
+      await page.sees('.d-sheet .cp-row');
+      assert.deepEqual(await measure('.d-sheet'), { wide: 0, small: [] }, 'the list of roles');
+      await page.click('.d-sheet .cp-row', 'Data Analyst');
+      await page.sees('.d-sheet .cp-back');
+      assert.deepEqual(await measure('.d-sheet'), { wide: 0, small: [] }, 'one role');
+    }
+    assert.deepEqual(page.problems, [], DOWN);
+    await page.close();
+  }
+  console.log('Passed a phone: every tab fits a 390 pixel screen, and every control is large enough for a finger.');
+} finally { await browser.close(); }

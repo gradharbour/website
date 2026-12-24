@@ -2,7 +2,7 @@ import { api, byId, node, tell, refocus } from './portal-shared.js';
 
 // Customer set-up by the team (server/customer-setup.mjs): set up a new customer from a lead, and fill the selected
 // customer's application form, upload their CV and turn their application service on, pause it or stop it. The team decides;
-// no tick from the customer is needed. The form is the customer's own record: their edits show here and these show in their Profile.
+// no tick from the customer is needed. The form is the customer's own record: their edits show here and these show under Details on their dashboard.
 const FIELDS = ['name', 'experience', 'skills', 'facts', 'linkedin', 'roles', 'locations', 'industries', 'commute', 'workModes', 'seniority',
   'employmentTypes', 'programmeTypes', 'availability', 'dailyLimit', 'minimumPay', 'authorised', 'sponsorship', 'workRight', 'exclusions', 'answers', 'mail'];
 const ACTIONS = { account: 'Account set up', profile: 'Form saved', cv: 'CV uploaded', active: 'Application service turned on',
@@ -99,7 +99,7 @@ async function act(button, operation, keepForm = false) {
 byId('setup-save-draft').addEventListener('click', (event) => act(event.currentTarget, async () => {
   const previous = current.view.draft?.updatedAt || '';
   await api(path(), { method: 'PUT', data: { mode: 'draft', previous, ...details(), ...values() } });
-  return 'Form saved. The customer sees it in Profile.';
+  return 'Form saved. The customer sees it under Details.';
 }));
 
 byId('setup-turn-on').addEventListener('click', (event) => act(event.currentTarget, async () => {
@@ -121,7 +121,7 @@ byId('setup-cv-upload').addEventListener('click', (event) => act(event.currentTa
   await api(path('/cv?channel=' + encodeURIComponent(form.elements.channel.value)), { method: 'POST', body: file,
     headers: { 'content-type': 'application/pdf', 'X-Filename': encodeURIComponent(file.name) } });
   form.elements.cvFile.value = '';
-  return 'CV uploaded. The customer sees it in My CVs.';
+  return 'CV uploaded. The customer sees it under Details.';
 }, true));
 
 select?.addEventListener('change', () => load(select.value).catch((error) => { fold.hidden = false; tell(feedback, error.message, true); }));

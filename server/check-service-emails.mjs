@@ -179,24 +179,51 @@ console.log('Passed paid-service emails: given, dates changed, ended, renewed, r
 // ---------- 4. The customer's own application service ----------
 sql.prepare("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('dan', 'cv-dan', 'cv.pdf', 1000, ?)").run(new Date().toISOString());
 const dan = person('dan');
-const profile = { name: 'Dan Example',
-  roles: 'QA Analyst', locations: 'Dublin', workRight: 'Authorized', facts: 'Built Python test suites.', skills: 'Python',
-  experience: 'Testing graduate.', sponsorship: 'no', authorised: 'yes', mail: 'none' };
+const profile = { name: 'Dan Example', phone: '+353 85 000 0000', city: 'Dublin', visaType: 'stamp-4', authorised: 'yes', sponsorship: 'no',
+  roles: 'QA Analyst', locations: 'Dublin', expectedPay: 40000, noticePeriod: '1-month', facts: 'Built Python test suites.', skills: 'Python',
+  experience: 'Testing graduate.', educationLevel: 'master', educationSubject: 'Computing', educationSchool: 'University College Dublin',
+  educationYear: 2025, mail: 'none' };
 const revision = () => sql.prepare("SELECT revision FROM application_permissions WHERE candidate_id = 'dan'").get()?.revision || 0;
+// The two things a customer can do: save the details, and press a button of the setting (pause, stop, or start again after one of them).
+const details = (id, values) => call('/api/me/details', { method: 'PUT', headers: person(id), data: { values } });
+const setting = (data, status = 200) => call('/api/application-service', { method: 'PUT', headers: dan, data: { revision: revision(), ...data } }, status);
+const startAgain = { mode: 'active', resume: true };
+// The emails are about Application Support, so Dan and Bob have it. Carol, further down, does not.
+for (const id of ['dan', 'bob']) {
+  sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, note, granted_by, granted_at, updated_by, updated_at)
+    VALUES (?, ?, 'application-support', ?, ?, '', 'owner@example.com', ?, 'owner@example.com', ?)`)
+    .run('grant-' + id, id, day(-1), day(30), new Date().toISOString(), new Date().toISOString());
+}
+const untold = () => sql.prepare(`SELECT json_extract(payload_json, '$.mode') AS mode, next_at AS nextAt FROM service_mail
+  WHERE candidate_id = 'dan' AND kind = 'service-mode' AND sent_at IS NULL`).all().map((row) => ({ ...row }));
 take();
-// Saving it paused before it was ever on is not a change of service: no email.
-await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'paused', revision: revision() } });
-assert.equal(take().length, 0);
+// Before the details are in there is nothing to pause: refused, and no email. A pause that the team saves for a customer who was never on
+// is not a change of service either: no email.
+await setting({ mode: 'paused' }, 409);
+await call('/api/staff/candidates/dan/application-service', { method: 'PUT', headers: owner, data: { mode: 'paused', revision: 0, channel: 'whatsapp' } });
+assert.deepEqual([take(), untold()], [[], []]);
 // Details saved while it is paused do not start it (23 Dec 2026): one press does, and that press sends the email.
-assert.equal((await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'active', revision: revision() } })).mode, 'paused');
-assert.equal(take().length, 0);
-await call('/api/application-service', { method: 'PUT', headers: dan, data: { mode: 'active', resume: true, revision: revision() } });
+const paused = await details('dan', profile);
+assert.deepEqual([paused.service.mode, paused.complete, paused.answers.mail], ['paused', true, 'none']);
+assert.deepEqual([take(), untold()], [[], []]);
+await setting(startAgain);
 mail = take();
 assert.deepEqual(mail.map((item) => [item.to, item.subject]), [['dan@example.com', 'Your GradHarbour Application Support is on']]);
-assert.match(mail[0].text, /You turned on GradHarbour Application Support\./);
-// Saving again while on (same mode) sends nothing; pausing and stopping each send one, even with email set to none.
-await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'active', revision: revision() } });
-assert.equal(take().length, 0);
+assert.match(mail[0].text, /GradHarbour Application Support is on for your account\./);
+// A new customer needs no press: the save that completes the details turns it on, and that sends the same email.
+sql.prepare("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('bob', 'cv-bob', 'cv.pdf', 1000, ?)")
+  .run(new Date().toISOString());
+assert.equal((await details('bob', { ...profile, name: 'Bob Example' })).service.mode, 'active');
+assert.deepEqual(take(), [{ ...mail[0], to: 'bob@example.com' }]);
+// Without Application Support the same save turns the setting on too, so the team can begin the day the service starts. No email says so yet.
+sql.prepare("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('carol', 'cv-carol', 'cv.pdf', 1000, ?)")
+  .run(new Date().toISOString());
+assert.equal((await details('carol', { ...profile, name: 'Carol Example' })).service.mode, 'active');
+assert.deepEqual(take(), []);
+// Saving the details again while on, or the same press again, sends nothing; pausing and stopping each send one, even with email set to none.
+assert.equal((await details('dan', { ...profile, city: 'Cork' })).service.mode, 'active');
+assert.equal((await setting(startAgain)).mode, 'active');
+assert.deepEqual([take(), untold()], [[], []]);
 // QA 17 Dec 2026 (G12): an "off" email waits 10 minutes and goes on the 5-minute tick; a later switch-off replaces one not sent yet.
 const tick = async () => {
   const waits = [];
@@ -204,15 +231,13 @@ const tick = async () => {
   await Promise.all(waits);
 };
 const tenMinutesOn = () => sql.prepare("UPDATE service_mail SET next_at = ? WHERE candidate_id = 'dan' AND sent_at IS NULL").run(new Date(Date.now() - 1000).toISOString());
-const untold = () => sql.prepare("SELECT json_extract(payload_json, '$.mode') AS mode, next_at AS nextAt FROM service_mail WHERE candidate_id = 'dan' AND kind = 'service-mode' AND sent_at IS NULL")
-  .all().map((row) => ({ ...row }));
-await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'paused', revision: revision() } });
+await setting({ mode: 'paused' });
 await tick();
 assert.equal(take().length, 0, 'the paused email waits 10 minutes');
 let waiting = untold();
 assert.equal(waiting.length, 1);
 assert.ok(Date.parse(waiting[0].nextAt) > Date.now() + 9 * 60000, 'queued for 10 minutes on');
-await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'withdrawn', revision: revision() } });
+await setting({ mode: 'withdrawn' });
 assert.deepEqual(untold().map((row) => row.mode), ['withdrawn'], 'the stop replaces the untold pause');
 tenMinutesOn();
 await tick();
@@ -220,28 +245,29 @@ mail = take();
 assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour Application Support is off']);
 assert.match(mail[0].text, /You stopped GradHarbour Application Support\. We send no more applications for you\./);
 // On again with one press: the customer was told it was off, so the "on" email goes at once.
-await call('/api/application-service', { method: 'PUT', headers: dan, data: { mode: 'active', resume: true, revision: revision() } });
+await setting(startAgain);
 assert.deepEqual(take().map((item) => item.subject), ['Your GradHarbour Application Support is on']);
 // A quick off and on (within 10 minutes) sends nothing at all.
-await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'paused', revision: revision() } });
-await call('/api/application-service', { method: 'PUT', headers: dan, data: { mode: 'active', resume: true, revision: revision() } });
+await setting({ mode: 'paused' });
+await setting(startAgain);
 assert.equal(take().length, 0, 'no "on" email after an untold pause');
 assert.equal(untold().length, 0, 'the untold pause is dropped');
 tenMinutesOn();
 await tick();
 assert.equal(take().length, 0, 'and nothing later');
 // A pause that lasts 10 minutes is told, and then the "on" email goes too.
-await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'paused', revision: revision() } });
+await setting({ mode: 'paused' });
 tenMinutesOn();
 await tick();
 mail = take();
 assert.deepEqual(mail.map((item) => item.subject), ['Your GradHarbour Application Support is paused']);
 assert.match(mail[0].text, /No new applications go out while it is paused\./);
-await call('/api/application-service', { method: 'PUT', headers: dan, data: { mode: 'active', resume: true, revision: revision() } });
+await setting(startAgain);
 assert.deepEqual(take().map((item) => item.subject), ['Your GradHarbour Application Support is on']);
 // A stale revision is refused and sends nothing.
-await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'paused', revision: 0 } }, 409);
+await setting({ mode: 'paused', revision: 0 }, 409);
 assert.equal(untold().length, 0, 'a refused save queues nothing');
 assert.equal(take().length, 0);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Application service email sent' AND candidate_id = 'dan'").get().n, 5);
-console.log('Passed application service emails: on, paused and stopped once each, off emails after 10 minutes, a quick off and on silent, nothing for a first save while paused, a repeat save or a stale revision.');
+console.log('Passed application service emails: on, paused and stopped once each, on with the first complete details, off emails after 10 minutes, '
+  + 'a quick off and on silent, nothing for a first save while paused, a repeat save, a stale revision or a customer without the service.');

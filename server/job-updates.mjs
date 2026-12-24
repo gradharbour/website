@@ -19,21 +19,6 @@ async function jobToggle(request,env,user) {
   return json({integrations:await jobSwitches(env.DB)});
 }
 
-async function jobFeedback(request,env,url,user) {
-  if (request.method !== 'POST') fail(405,'Use POST to save feedback.');
-  const id=decodePath(url.pathname.split('/').at(-1));
-  const {value}=await readJson(request,1024);
-  if (!['useful','irrelevant','already_applied'].includes(value)) fail(422,'Choose a vacancy response.');
-  const row=await stmt(env.DB,'SELECT state FROM delegated_work WHERE id=? AND candidate_id=?',id,user.id).first();
-  if (!row) fail(404,'Vacancy not found.');
-  if (['already_applied','irrelevant'].includes(value) && ['checking','submitted','emailed'].includes(row.state)) fail(409,'This vacancy has an application in progress or already recorded.');
-  // One batch: the answer is never saved without the vacancy being skipped.
-  await batch(env.DB,[stmt(env.DB,"INSERT INTO job_feedback VALUES (?,?,?,?) ON CONFLICT(work_id) DO UPDATE SET value=excluded.value,at=excluded.at",id,user.id,value,now()),
-    ...(value==='useful'?[]:[stmt(env.DB,"UPDATE delegated_work SET state='skipped',reason=? WHERE id=? AND candidate_id=? AND state NOT IN ('checking','submitted','emailed')",
-      value==='already_applied'?'You already applied for this vacancy.':'You marked this vacancy as irrelevant.',id,user.id)])]);
-  return json({saved:true});
-}
-
 // A stand-in for env.DB that sends the reads asked for at the same time as one batch, which counts as one call against the Free plan's
 // 50 per run. readTogether (common.mjs) does that for reads written side by side; this one also works for functions that read one
 // thing after another and take a plain db: run them together with Promise.all, for many customers at once, and their first reads go as
@@ -123,7 +108,7 @@ function reportMailCopy(kind,data,hi,origin) {
   const numbers=[['submitted','Applications sent'],['replies','Employer replies'],['interviews','Interviews'],['offers','Offers']].filter(([key])=>Number.isInteger(counts[key]));
   const list=(title,rows,more=0,what='')=>rows.length?[title+':\n'+[...rows,...(more?['and '+more+' more in your '+what]:[])].map(line=>'- '+line).join('\n')]:[];
   const status={emailed:'sent by email',reply:'employer replied',rejected:'unsuccessful'};
-  const roles=(data.roles||[]).map(item=>item.role+' at '+item.company+(item.byYou?' · applied by you':'')+' · '+(status[item.status]||item.status)+(Number.isInteger(item.ats)?' · CV keyword match '+item.ats+' out of 100':''));
+  const roles=(data.roles||[]).map(item=>item.role+' at '+item.company+(item.byYou?' · applied by you':'')+' · '+(status[item.status]||item.status));
   const answers=(data.replies||[]).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
   const quiet=!counts.submitted;
   const report=origin+'/api/report/'+kind+(monthly?'?month='+data.month.start.slice(0,7):data.week?'?week='+data.week.start:'');
@@ -152,7 +137,7 @@ function jobMailCopy(row,origin) {
   if (row.kind==='welcome') return ['Welcome to GradHarbour'+(row.name?', '+String(row.name).trim().split(/\s+/)[0].slice(0,40):''),hi+'Welcome to GradHarbour. Your account is open.\n\n'
     +'Your next step: upload your CV in your dashboard. Our team needs it before we can start.\n\n'+cvPage];
   if (row.kind==='onboarding') return ['One step left: upload your CV',hi+'You opened your GradHarbour account but have not uploaded your CV yet. Upload it and save your job preferences in your dashboard, and our team can start.\n\n'+cvPage];
-  if (row.kind==='reconnect') return ['Reconnect your job email',hi+'We can no longer read your job-search email, so we cannot see replies from employers. Please reconnect it in your dashboard, under Profile. It takes about a minute, and we never ask for your password. Our team keeps preparing roles for you in the meantime.\n\n'+dashboard];
+  if (row.kind==='reconnect') return ['Reconnect your job email',hi+'We can no longer read your job-search email, so we cannot see replies from employers. Please reconnect it in your dashboard, under Details. It takes about a minute, and we never ask for your password. Our team keeps preparing roles for you in the meantime.\n\n'+dashboard];
   if (row.kind==='sent-email') return ['Application sent: '+role,hi+'We sent your application for '+role+' from your job-search email. We will show any reply from the employer in your dashboard.\n\nDownload the CV we sent (log in first): '+origin+'/api/cv/'+encodeURIComponent(row.cv_id)];
   if (row.kind==='weekly' || row.kind==='monthly') return reportMailCopy(row.kind,data,hi,origin);
   if (['recruiter','interview-staff'].includes(row.kind)) {
@@ -175,12 +160,12 @@ async function jobRoutineSupport(db,id,message) {
   if (/^(hi[ ,]+)?(?:how many (?:applications|jobs) (?:have you submitted|have you applied for)|what is my application count)$/.test(clean)) {
     const confirmed=await stmt(db,'SELECT COUNT(*) AS n FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?',id).first();
     const sent=await stmt(db,"SELECT COUNT(*) AS n FROM delegated_work WHERE candidate_id=? AND state='emailed'",id).first();
-    return 'Your dashboard records '+confirmed.n+' confirmed applications and '+sent.n+' application emails awaiting an employer response. You can open Applications to see the details.\n\nThe GradHarbour team';
+    return 'Your dashboard records '+confirmed.n+' confirmed applications and '+sent.n+' application emails awaiting an employer response. You can open Jobs to see the details.\n\nThe GradHarbour team';
   }
   if (/^(hi[ ,]+)?(?:how do i pause (?:my )?applications|are my applications paused)$/.test(clean)) {
     const saved=await stmt(db,'SELECT mode FROM application_permissions WHERE candidate_id=?',id).first();
     const state={active:'on',paused:'paused',withdrawn:'stopped'}[saved?.mode] || 'not on yet';
-    return 'Your applications are '+state+'. In your dashboard, under Profile, choose Pause applications for a break or Stop applications to end them. You can start again there at any time.\n\nThe GradHarbour team';
+    return 'Your applications are '+state+'. In your dashboard, under Details, choose Pause applications for a break or Stop applications to end them. You can start again there at any time.\n\nThe GradHarbour team';
   }
   return null;
 }

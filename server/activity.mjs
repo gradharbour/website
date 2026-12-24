@@ -2,15 +2,11 @@
 // staff routes. After a successful write the router adds one row with a plain label. A handler that logs its own change
 // (trackActivity, auditStaff) marks the request as tracked, so nothing is logged twice. Sign-ins: trackSignIn.
 const ACTIVITY_LABELS = [
-  [/^\/api\/profile$/, 'Profile updated'],
-  [/^\/api\/search-preferences$/, 'Job preferences updated'],
   [/^\/api\/cv$/, 'CV uploaded'],
   [/^\/api\/cv\/([^/]+)$/, 'CV deleted'],
-  [/^\/api\/matches\/([^/]+)\/decision$/, 'Match decision saved'],
   [/^\/api\/support$/, 'Support message sent'],
   [/^\/api\/sessions$/, 'Session booked'],
   [/^\/api\/application-service$/, 'Application service setting saved'],
-  [/^\/api\/application-service\/draft$/, 'Application service draft saved'],
   [/^\/api\/application-service\/deletion$/, 'Data deletion requested'],
   [/^\/api\/application-service\/mailbox\/connect$/, 'Job mailbox connected'],
   [/^\/api\/application-service\/mailbox\/disconnect$/, 'Job mailbox disconnected'],
@@ -35,15 +31,12 @@ async function trackRequest(env, kind, actor, request, pathname, response, candi
   const found = ACTIVITY_LABELS.find(([pattern]) => pattern.test(pathname));
   let action = found ? found[1] : request.method + ' ' + pathname.replace(/\/[^/]{24,}(?=\/|$)/g, '/:id');
   let details = null;
-  if (found && (found[1] === 'Match decision saved' || found[1] === 'Application service setting saved')) {
+  if (found?.[1] === 'Application service setting saved') {
     try {
       const body = await response.clone().json();
-      if (body.match?.decision) action = { approved: 'Match approved', declined: 'Match declined', pending: 'Match decision withdrawn' }[body.match.decision] || action;
-      // A role the customer stops is saved as declined with withdrawn_at; the log says who ended it (QA 23 Dec 2026).
-      if (body.match?.decision === 'declined' && body.match.withdrawnAt) action = 'Customer stopped the application';
       if (body.mode) {
         details = { mode: body.mode, revision: body.revision ?? null };
-        // The change by name. The form saved again with the same setting is not a change and keeps the general label.
+        // The change by name. The same setting pressed again is not a change and keeps the general label.
         const before = await stmt(env.DB, 'SELECT mode FROM application_permission_events WHERE candidate_id = ? AND revision = ?', candidateId || actor.id, (body.revision || 0) - 1).first();
         if (before?.mode !== body.mode) action = { active: 'Application service turned on', paused: 'Application service paused', withdrawn: 'Application service stopped' }[body.mode] || action;
       }

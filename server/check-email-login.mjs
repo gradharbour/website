@@ -148,7 +148,7 @@ const signIn = (email, password, ip) => call('/auth/email/sign-in', { data: { em
 // A signed-in answer: the dashboard to go to and a 12-hour session cookie, which this returns.
 async function opened(response) {
   assert.equal(response.status, 200, await response.clone().text());
-  assert.deepEqual(await response.json(), { signedIn: true, redirect: '/dashboard#profile' });
+  assert.deepEqual(await response.json(), { signedIn: true, redirect: '/dashboard' });
   const session = setCookie(response, '__Host-gh_session');
   assert.match(session, /^__Host-gh_session=[\w-]{43}; Path=\/; Max-Age=43200; Secure; HttpOnly; SameSite=Lax$/);
   return pair(session);
@@ -568,7 +568,7 @@ assert.match(issue, /That code is not right\. Check the email and try again\./);
 assert.match(issue, /href="\/login#code"/);
 response = await call('/auth/email/finish', { form: { code: formCode }, cookie: formCookie, json: false });
 assert.equal(response.status, 303);
-assert.equal(response.headers.get('location'), origin + '/dashboard#profile');
+assert.equal(response.headers.get('location'), origin + '/dashboard');
 assert.equal((await sessionUser(setCookie(response, '__Host-gh_session'))).email, 'form.test@example.com');
 for (const [path, form, status, message, retry] of [
   ['/auth/email/create', { name: '', email: 'form.test@example.com', password: 'harbour2026' }, 422, 'Enter your name\\.', '/login#create'],
@@ -584,7 +584,7 @@ for (const [path, form, status, message, retry] of [
 }
 response = await call('/auth/email/sign-in', { form: { email: 'form.test@example.com', password: 'harbour2026' }, json: false });
 assert.equal(response.status, 303);
-assert.equal(response.headers.get('location'), origin + '/dashboard#profile');
+assert.equal(response.headers.get('location'), origin + '/dashboard');
 assert.equal((await sessionUser(setCookie(response, '__Host-gh_session'))).email, 'form.test@example.com');
 console.log('Passed the account forms without JavaScript.');
 
