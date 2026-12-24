@@ -154,7 +154,7 @@ Gmail limits how many emails a free account sends a day. The bridge reports what
 - Migration `0022_operations_crm` adds `crm_settings`, `crm_daily_counts`, `crm_jobs`, `staff_projects`, `staff_tasks` and `staff_task_comments`; spam, source and Gmail thread columns on `public_enquiries`; and phone, Meet link, calendar event, cancel and move columns on `intro_calls`. It only adds tables, columns and indexes.
 - Secrets: `GRADHARBOUR_BRIDGE_KEY` (32 or more characters) turns the bridge on. `GRADHARBOUR_CONTACT_KEY` signs the private links and form times.
 - Code: `server/crm.mjs` (settings, checks, channels, alerts, the person sheet, bridge routes), `server/crm-booking.mjs` (hours, busy times, the private link), `server/crm-tasks.mjs`, `server/crm-export.mjs`; screens in `dist/staff-crm*.js`, `dist/staff-tasks.js`, `dist/staff-settings.js` and `dist/staff-export.js`.
-- `node server/check-crm.mjs` tests the checks, roles, settings, bridge routes, bookings, tasks and exports, and ends with `server/check-staff-settings.mjs`, which uses the Settings screen itself (without a browser) against the real server.
+- `node server/check-crm.mjs` tests the checks, roles, settings, bridge routes, bookings, tasks and exports. `node server/check-staff-settings.mjs` uses the Settings screen itself (without a browser) against the real server.
 
 ## Applications: CV used and score
 

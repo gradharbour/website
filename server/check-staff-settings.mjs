@@ -9,7 +9,7 @@ import worker from '../dist/server/index.js';
 // Operations > Settings as an owner uses it: the real dist/staff-settings.js on a small stand-in for the page, with its
 // requests answered by the real Worker on a local database (QA 23 Dec 2026: G2, H11, the Apply Desk and old CV files panels), and after
 // it dist/staff-launch.js, the two rows above the settings.
-// No browser and no network: layout is not proved here. check-crm.mjs runs this file at its end, so CI runs it too.
+// No browser and no network: layout is not proved here.
 
 // ---------- The Worker and its database ----------
 const sql = new DatabaseSync(':memory:');
