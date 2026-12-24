@@ -162,6 +162,7 @@ assert.doesNotMatch(aoifeText, /brian/i, 'Aoife’s export holds nothing of Bria
   await call('/api/staff/candidates/iso-aoife/engine', { method: 'PUT', headers: owner, data: { version: (await sheet(A)).version, change: { settings: { 'gh.note': 'Zebra note', 'schedule.min_fit': 90 } } } });
   await tool('/api/agent/people/iso-aoife/facts', { method: 'POST', headers: { 'X-Candidate-Email': A.email }, data: { text: 'Zebra facts' } }, 201);
   await tool('/api/agent/people/iso-aoife/facts', { method: 'POST', headers: { 'X-Candidate-Email': B.email }, data: { text: 'Wrong person' } }, 404);
+  assert.equal((await call('/api/application-service/export', { headers: aoife })).facts, null, 'a draft that nobody confirmed is not in her copy');
   await call('/api/staff/candidates/iso-aoife/facts', { method: 'PUT', headers: owner, data: { version: 1, text: 'Zebra facts', confirm: true } });
   await call('/api/staff/engine/orders', { method: 'POST', headers: owner, data: { customers: ['iso-aoife'], kind: 'find', note: 'Zebra order' } }, 201);
   const beat = (runs) => tool('/api/agent/beat', { method: 'POST', data: { schema: 'gradharbour.applyjet.beat.v1', runs } });
@@ -178,9 +179,10 @@ assert.doesNotMatch(aoifeText, /brian/i, 'Aoife’s export holds nothing of Bria
   for (const who of [aoife, brian]) for (const path of ['/api/progress', '/api/me/details', '/api/session', '/api/application-service/export']) {
     let text = await (await request(path, { headers: who })).text();
     if (path.endsWith('/export')) {
-      // The one place that gives a customer their own facts and choices. The notes, the order and the run stay ours.
-      const { facts, ownSettings, ...rest } = JSON.parse(text);
-      assert.deepEqual([facts?.confirmed ?? null, ownSettings], who === aoife ? ['Zebra facts', [{ setting: 'Lowest fit', value: '90' }]] : [null, []]);
+      // The one place that gives a customer their own confirmed facts. The settings, the notes, the order and the run stay ours (24 Dec 2026).
+      const { facts, ...rest } = JSON.parse(text);
+      assert.equal(facts?.confirmed ?? null, who === aoife ? 'Zebra facts' : null);
+      assert.doesNotMatch(text, /Lowest fit|ownSettings/);
       text = JSON.stringify(rest);
     }
     assert.doesNotMatch(text, /Zebra|min_fit|settingsRev|r-iso-0000/, path);

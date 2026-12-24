@@ -160,7 +160,7 @@ ins('public_enquiries', { id: 'own-e', reply_email: own.email, message: 'Hello f
 // The export: everything held about the person, without secrets (vault password, link tokens) or staff-only notes.
 const exported = await call('/api/application-service/export', { headers: who(people.gone) });
 const text = JSON.stringify(exported);
-for (const key of ['jobAccounts', 'collectLinks', 'roleSteps', 'workSettings', 'applicationSessions', 'workRuns', 'setups', 'inboundMail', 'contactRecord',
+for (const key of ['jobAccounts', 'collectLinks', 'roleSteps', 'applicationSupport', 'applicationSessions', 'workRuns', 'setups', 'inboundMail', 'contactRecord',
   'activity', 'checklist', 'cvs', 'statusEvents', 'emails']) assert(key in exported, 'export has ' + key);
 assert.equal(exported.jobAccounts.length, 1);
 assert.equal(exported.jobAccounts[0].host, 'www.linkedin.com');

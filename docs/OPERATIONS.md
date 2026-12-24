@@ -266,7 +266,7 @@ What may be somebody else's stays, and the message after the deletion says what:
 
 Somebody who is also in Hiring contacts (a work address at an employer) goes from there too. Only the address stays, on the do-not-contact list, because the team's other tools hold it as well and read that list by address. The message says so. The inbox of a company (jobs@...) is the company's, so it stays, without a name and title. `POST /api/agent/contacts` refuses the address of anybody who was deleted or erased and removes an older copy, but takes a company's inbox, again without a name.
 
-"Export account records" in their dashboard holds what belongs to the account and what was sent from its own address, without passwords, tokens or the team's notes. Two things are not in it, so add them by hand when somebody asks for a copy of everything: what was sent from an address the team merged into theirs, and their WhatsApp chat. A chat is known only by its number, and anybody can type any number on the website: first make sure that the number is theirs.
+"Download my records" in their dashboard holds what belongs to the account and what was sent from its own address, without passwords, tokens or the team's notes. What the team works by is not in it either: scores, how well a role fits, limits and settings. The facts for the CV are in it once the team has confirmed them. Two things are not in it, so add them by hand when somebody asks for a copy of everything: what was sent from an address the team merged into theirs, and their WhatsApp chat. A chat is known only by its number, and anybody can type any number on the website: first make sure that the number is theirs.
 
 **Restore (manual, a founder with the Cloudflare login).**
 

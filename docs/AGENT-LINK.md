@@ -58,7 +58,8 @@ GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone i
    shown to the team only (the Operations pipeline, the person's drill-down and the CRM export). The person's own page
    has the job, its steps, the CV and the cover letter that were sent and the evidence link, never a score, a missing
    keyword or a note. The `notes` of a match and of an application are not on that page, but they are in the copy of
-   their data the person can download, so never put the fit there.
+   their data the person can download, so never put the fit there. That copy has the confirmed facts, and no score, fit,
+   limit, setting or draft.
 
 ## Keys
 

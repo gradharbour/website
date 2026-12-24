@@ -748,17 +748,17 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('customer_services',{id:service,candidate_id:c,service:'application-support',purchased_on:day,expires_on:day});
     put('customer_setups',{id:'setup-'+tag,candidate_id:c,action:'active',channel:'whatsapp'});
     put('service_deliverables',{candidate_id:c,service:'cv'});
-    put('matches',{id:m,candidate_id:c,url:'https://jobs.example.com/'+tag});
+    put('matches',{id:m,candidate_id:c,url:'https://jobs.example.com/'+tag,fit_json:'{"score":74}',eval_json:'{"score":4,"verdict":"Skip"}',decline_reason:'level'});
     put('match_decision_events',{match_id:m,candidate_id:c,decision:'approved'});
-    put('application_cv_versions',{id:tailored,candidate_id:c,match_id:m});
+    put('application_cv_versions',{id:tailored,candidate_id:c,match_id:m,ats_score:71,ats_kind:'ats-hound',ats_missing_json:'["Kubernetes"]',ats_detail_json:'{"overall":71}'});
     sql.prepare('UPDATE matches SET review_cv_id=? WHERE id=?').run(tailored,m);
     put('applications',{id:a,match_id:m,status:'submitted'});
     put('application_status_events',{application_id:a,status:'submitted'});
     put('application_updates',{id:'upd-'+tag,application_id:a,candidate_id:c,source:'team',category:'interview',
       meeting_json:JSON.stringify({start:later,with:'Interviewer of '+tag,state:'confirmed'})});
-    put('applydesk_autopilot',{candidate_id:c});
+    put('applydesk_autopilot',{candidate_id:c,running:1,daily_cap:17,team_decides:1,team_consent_at:at,team_consent_channel:'email',team_confirmed_at:at,started_at:at});
     put('applydesk_queue',{match_id:m,candidate_id:c,state:'reply'});
-    put('applydesk_runs',{id:'report-'+tag,candidate_id:c});
+    put('applydesk_runs',{id:'report-'+tag,candidate_id:c,found:3,built:2,avg_ats:72});
     put('applydesk_portal_accounts',{id:'login-'+tag,candidate_id:c,login_email:email});
     put('applydesk_collect_links',{id:'link-'+tag,candidate_id:c,site:'other',account_id:'login-'+tag,token_hash:'hash-'+tag});
     put('applydesk_cloud_sessions',{id:session,match_id:m,candidate_id:c,context_id:'context-'+tag,state:'closed'});
@@ -789,7 +789,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     const form='form-'+tag,lead='lead-'+tag;
     put('public_enquiries',{id:form,reply_email:email,customer_name:name,message:note});
     put('booking_mail',{enquiry_id:form,kind:'customer'});
-    put('funnel_leads',{id:lead,name,email,phone:person.phone,enquiry_id:form,country:'IE',blocker:'other'});
+    put('funnel_leads',{id:lead,name,email,phone:person.phone,enquiry_id:form,country:'IE',blocker:'other',score:73});
     put('early_access_signups',{email});
     put('inbound_mail',{id:'mail-'+tag,from_address:email,candidate_id:c,enquiry_id:form});
     put('intro_calls',{id:'call-'+tag,name,email,phone:person.phone,candidate_id:c,lead_id:lead,enquiry_id:form,starts_at:person===people.gone?'2026-01-01T10:00:00.000Z':'2026-01-02T10:00:00.000Z'});
@@ -809,7 +809,10 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('staff_tasks',{id:team+'-role',title:'Reply needed: Employer',notes:`${name.toLowerCase()} got an answer (customer ID ${c}).`,candidate_id:c,match_id:m});
     put('staff_task_comments',{id:team,task_id:team,body:note});
     put('staff_activity',{actor_id:c,actor_email:email,actor_kind:'customer',action:'Signed in',subject_id:c,candidate_id:c});
-    put('staff_activity',{actor_id:'staff',actor_email:'owner@example.com',actor_kind:'staff',action:'Match added',subject_id:m,candidate_id:c});
+    for (const action of ['Match added','Apply Desk daily cap set to 17','ApplyJet daily cap set to 17','Changed the engine settings','Changed the engine settings to the shared values',
+      'Changed the engine settings to those of another customer','Asked the engine: CV','Took an order back from the engine','Roles evaluated','Facts drafted','Facts confirmed']) {
+      put('staff_activity',{actor_id:'staff',actor_email:'owner@example.com',actor_kind:'staff',action,subject_id:m,candidate_id:c});
+    }
     for (const prefix of stateKeys) for (const about of [c,m,a,service,session]) for (const more of ['',':'+at]) {
       sql.prepare("INSERT INTO automation_state (key,value,updated_at) VALUES (?,'1',?)").run(prefix+about+more,at);
     }
@@ -831,11 +834,19 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   put('service_deletion_requests',{candidate_id:gone.id});
   const before=traces(gone),keptBefore=traces(kept);
   assert.deepEqual(holds.filter(place=>!before.includes(place)),[],'a table that can hold a customer has a line above');
-  // Their own copy first: the facts and the choices made for them, by the words the team reads. Never the notes for the writer, an order or a run.
+  // Their own copy first: the confirmed facts, and nothing of what the team works by (24 Dec 2026): no setting, limit, fit or score, in no part of
+  // the file and under no name, no draft that nobody has confirmed, no note for the writer and no order.
   const headers={'oai-authenticated-user-id':gone.id,'oai-authenticated-user-email':gone.email};
   const text=await (await request('/api/application-service/export',{headers})).text(),copy=JSON.parse(text);
-  assert.deepEqual(copy.facts,{draft:'Draft: Zenobia Quillfeather',draftAt:null,confirmed:'Zenobia Quillfeather led a team of five.',confirmedAt:at});
-  assert.deepEqual(copy.ownSettings,[{setting:'Lowest fit',value:'80'},{setting:'Follow up after',value:'Never'}]);
+  assert.deepEqual(copy.facts,{confirmed:'Zenobia Quillfeather led a team of five.',confirmedAt:at});
+  const keysOf=value=>value&&typeof value==='object' ? Object.entries(value).flatMap(([key,inner])=>[...(Array.isArray(value)?[]:[key]),...keysOf(inner)]) : [];
+  assert.deepEqual([...new Set(keysOf(copy))].filter(key=>/score|ats|fit|cap$|limit|settings|rule|missing|eval|verdict|draft_|^draftAt$/i.test(key)),[]);
+  assert.doesNotMatch(text,/Lowest fit|Follow up after|Kubernetes|Draft: Zenobia/);
+  assert.deepEqual(copy.activity.map(row=>row.action).sort(),['Facts confirmed','Match added','Signed in'],'and the log says nothing of it either');
+  // What stays is theirs: since when we work for them, what they allowed, and when we worked.
+  const {updatedAt,...service}=copy.applicationSupport;
+  assert.deepEqual(service,{running:1,teamDecides:1,teamConsentAt:at,teamConsentChannel:'email',teamConfirmedAt:at,startedAt:at});
+  assert.deepEqual([copy.workRuns.map(({found,built})=>[found,built]),copy.cvs.map(cv=>cv.id),copy.forms.leads.length],[[[3,2]],['tcv-91c7e2'],1]);
   assert.deepEqual([copy.applicationUpdates[0].meeting.with,copy.support[0].match_id],['Interviewer of 91c7e2',gone.match]);
   assert.equal(copy.support[0].message,'Ask Zenobia Quillfeather about it');
   assert.equal(text.split('Ask Zenobia Quillfeather about it').length-1,2,'only in the question and on the form they sent themselves');

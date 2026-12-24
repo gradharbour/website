@@ -1,6 +1,5 @@
 // The activity log is written for the team and names its tools; how we work is ours, so the customer's copy says it without them.
-const ourTools = (text) => String(text ?? '').replace(/\b(?:Apply ?Desk|ApplyJet)\b(?: autopilot)?/gi, 'Job applications').replace(/\bautopilot\b/gi, 'job applications')
-  .replace(/\bthe engine settings\b/gi, 'the job application settings');
+const ourTools = (text) => String(text ?? '').replace(/\b(?:Apply ?Desk|ApplyJet)\b(?: autopilot)?/gi, 'Job applications').replace(/\bautopilot\b/gi, 'job applications');
 
 async function servicePrivateRoute(request, env, url, user) {
   const db = env.DB;
@@ -10,6 +9,7 @@ async function servicePrivateRoute(request, env, url, user) {
   if (path === '/api/application-service/export' && request.method === 'GET') {
     // Everything GradHarbour keeps about this person (their copy of their data). Sign-in secrets (password hash,
     // session and mailbox tokens) are left out. The team's notes on their roles and applications are in it. Website forms are matched on the account email.
+    // What we work by is ours and stays out of every part: a score, how well a role fits, a limit and a setting (24 Dec 2026).
     const email = cleanEmail(user.email || '');
     // All reads below go to the database in one call (gatherReads). One call each made 41, close to the 50 the Free plan allows (QA 23 Dec 2026, H13).
     const reads = gatherReads(db);
@@ -19,8 +19,8 @@ async function servicePrivateRoute(request, env, url, user) {
     const both = (sql) => all(stmt(reads, sql, user.id, email || ''));
     const [profile, cv, cvs, work, permission, permissionEvents, applications, support, supportReplies, searchPreferences, matches,
       decisionEvents, applicationUpdates, jobMail, feedback, availabilityReplies, mailbox, draft, deliverables, sessions, links, services,
-      enquiries, leads, introCalls, jobAccounts, collectLinks, roleSteps, workSettings, applicationSessions, workRuns, setups, inboundMail,
-      contactRecord, activity, checklist, statusEvents, emails, formEntries, facts, own] = await Promise.all([
+      enquiries, leads, introCalls, jobAccounts, collectLinks, roleSteps, applicationSupport, applicationSessions, workRuns, setups, inboundMail,
+      contactRecord, activity, checklist, statusEvents, emails, formEntries, facts] = await Promise.all([
       getProfile(reads,user.id),getCv(reads,user.id),listTailoredCvs(reads,user.id),
       all(stmt(reads,'SELECT * FROM delegated_work WHERE candidate_id=?',user.id)),
       stmt(reads,'SELECT * FROM application_permissions WHERE candidate_id=?',user.id).first(),
@@ -42,7 +42,7 @@ async function servicePrivateRoute(request, env, url, user) {
       stmt(reads,'SELECT linkedin_url,updated_at FROM candidate_links WHERE candidate_id=?',user.id).first(),
       mine('SELECT service,purchased_on,expires_on,removed_at FROM customer_services WHERE candidate_id=? ORDER BY purchased_on'),
       byEmail('SELECT id,message,created_at FROM public_enquiries WHERE lower(reply_email)=? ORDER BY created_at'),
-      byEmail(`SELECT id,name,email,phone,country,visa_type,permission_end,graduation_date,target_role,blocker,recommended_service,score,
+      byEmail(`SELECT id,name,email,phone,country,visa_type,permission_end,graduation_date,target_role,blocker,recommended_service,
         marketing_opt_in,status,created_at FROM funnel_leads WHERE lower(email)=? ORDER BY created_at`),
       byEmail("SELECT id,name,email,phone,starts_at,duration_min,status,created_at FROM intro_calls WHERE lower(email)=? AND kind<>'session' ORDER BY starts_at"),
       // Our work for them (audit item 83): job-site logins without the sealed password, collect links without their token, the step of
@@ -52,11 +52,11 @@ async function servicePrivateRoute(request, env, url, user) {
       mine('SELECT site,host,created_at AS createdAt,expires_at AS expiresAt,used_at AS usedAt,revoked_at AS revokedAt FROM applydesk_collect_links WHERE candidate_id=? ORDER BY created_at'),
       mine(`SELECT q.match_id AS matchId,m.company,m.role,q.state,q.reason,q.route,q.decided_at AS decidedAt,q.state_at AS stateAt
         FROM applydesk_queue q LEFT JOIN matches m ON m.id=q.match_id WHERE q.candidate_id=? ORDER BY q.state_at`),
-      stmt(reads,`SELECT running,daily_cap AS dailyCap,team_decides AS teamDecides,team_consent_at AS teamConsentAt,team_consent_channel AS teamConsentChannel,
+      stmt(reads,`SELECT running,team_decides AS teamDecides,team_consent_at AS teamConsentAt,team_consent_channel AS teamConsentChannel,
         team_confirmed_at AS teamConfirmedAt,started_at AS startedAt,updated_at AS updatedAt FROM applydesk_autopilot WHERE candidate_id=?`,user.id).first(),
       mine(`SELECT match_id AS matchId,route,state,pause_reason AS pauseReason,approved_at AS approvedAt,closed_reason AS closedReason,created_at AS createdAt,
         closed_at AS closedAt,proof_key IS NOT NULL AS proofScreenshot FROM applydesk_cloud_sessions WHERE candidate_id=? ORDER BY created_at`),
-      mine('SELECT started_at AS startedAt,finished_at AS finishedAt,found,built,avg_ats AS avgAts FROM applydesk_runs WHERE candidate_id=? ORDER BY started_at'),
+      mine('SELECT started_at AS startedAt,finished_at AS finishedAt,found,built FROM applydesk_runs WHERE candidate_id=? ORDER BY started_at'),
       mine('SELECT action,channel,created_at AS createdAt FROM customer_setups WHERE candidate_id=? ORDER BY created_at'),
       // WhatsApp chats with the company number, matched on the phone numbers they gave us.
       both('SELECT subject,body,status,received_at AS receivedAt FROM inbound_mail WHERE candidate_id=?1 OR lower(from_address)=?2 ORDER BY received_at'),
@@ -64,23 +64,23 @@ async function servicePrivateRoute(request, env, url, user) {
         lead_status AS leadStatus,consent,consent_at AS consentAt,do_not_contact AS doNotContact,source,created_at AS createdAt
         FROM crm_people WHERE candidate_id=?1 OR lower(email)=?2`),
       // What the team did on the account (the log names no team member here).
-      // Not what the team asked the tool for, and not that it weighed roles: how we work is ours.
+      // Not what the team asked the tool for, that it weighed roles or drafted facts, and no change of a setting or a limit: how we work is ours.
       mine(`SELECT action,actor_kind AS by,occurred_at AS occurredAt FROM staff_activity WHERE (candidate_id=?1 OR subject_id=?1) AND action NOT LIKE 'Asked the engine:%'
-        AND action NOT IN ('Took an order back from the engine','Roles evaluated') ORDER BY occurred_at LIMIT 5000`),
+        AND action NOT LIKE 'Changed the engine settings%' AND action NOT LIKE '% daily cap set to %'
+        AND action NOT IN ('Took an order back from the engine','Roles evaluated','Facts drafted') ORDER BY occurred_at LIMIT 5000`),
       mine(`SELECT key,value,updated_at AS updatedAt FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':'
         OR key='account-access:'||?1`),
       mine('SELECT e.application_id AS applicationId,e.status,e.occurred_at AS occurredAt FROM application_status_events e JOIN applications a ON a.id=e.application_id JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=? ORDER BY e.occurred_at'),
       mine('SELECT kind,next_at AS queuedFor,sent_at AS sentAt FROM service_mail WHERE candidate_id=? ORDER BY next_at'),
       mine('SELECT match_id AS matchId,step,field,kind,value,created_at AS createdAt FROM applydesk_form_entries WHERE candidate_id=? ORDER BY created_at,step'),
-      // The facts a CV may use, and what the team set for this person alone. The team's notes for the writer, the orders and the runs are ours.
-      stmt(reads,'SELECT draft_text AS draft,draft_at AS draftAt,confirmed_text AS confirmed,confirmed_at AS confirmedAt FROM customer_facts WHERE candidate_id=?',user.id).first(),
-      engineOwnRow(reads,user.id),
+      // The facts a CV may use, once somebody of the team confirmed them. A draft is a list of what to ask.
+      stmt(reads,'SELECT confirmed_text AS confirmed,confirmed_at AS confirmedAt FROM customer_facts WHERE candidate_id=? AND confirmed_text IS NOT NULL',user.id).first(),
     ]);
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},profile,searchPreferences,links,permission,
       permissionEvents,draft,cv,cvs,matches,decisionEvents,work,applications,statusEvents,
       applicationUpdates:applicationUpdates.map(({meeting_json,...row})=>({...row,meeting:meeting_json ? JSON.parse(meeting_json) : null})),jobMail,feedback,availabilityReplies,mailbox,
-      services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,workSettings,
-      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,workRuns,setups,checklist,inboundMail,facts,ownSettings:engineOwnWords(engineParse(own?.settingsJson)),
+      services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,applicationSupport,
+      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,workRuns,setups,checklist,inboundMail,facts,
       contactRecord,activity:activity.map(row=>({...row,action:ourTools(row.action),by:row.by==='agent'?'system':row.by}))},null,2),{headers:{
       'content-type':'application/json','content-disposition':'attachment; filename="GradHarbour-account.json"','cache-control':'private, no-store',
     }});

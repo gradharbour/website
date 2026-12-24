@@ -145,15 +145,6 @@ function engineMerge(shared, own) {
   return merged;
 }
 
-// One customer's own values in the words the team reads, for the customer's copy of their data: [{ setting, value }]. Without the notes for
-// the writer, which are the team's.
-function engineOwnWords(own) {
-  const word = (entry, value) => entry.kind === 'switch' ? (value ? 'On' : 'Off') : entry.kind === 'hours' ? value[0].start + ' to ' + value[0].end
-    : [value].flat().map((item) => entry.choices.find((choice) => choice.value === item).label).join(', ');
-  return engineCustomerKeys.filter((entry) => entry.kind !== 'text' && Object.hasOwn(own, entry.key)).map((entry) => ({ entry, value: engineValue(entry, own[entry.key]) }))
-    .filter(({ value }) => value !== undefined).map(({ entry, value }) => ({ setting: (entry.part ? entry.part + ': ' : '') + entry.label, value: word(entry, value) }));
-}
-
 // Puts a change into what is saved: { key: value }, null takes a value away. Refuses a key it does not know and a value outside the
 // choices. entries: the settings this place holds.
 function engineChange(saved, change, entries) {
