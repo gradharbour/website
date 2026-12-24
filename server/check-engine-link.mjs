@@ -941,6 +941,55 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.equal((await staff(E)).totals.failed, 1);
 }
 
+// Ready customers start by themselves: a step of the 5-minute job, off until an owner turns it on.
+{
+  const check = async () => { calls = 0; const work = []; await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => work.push(promise) }); await Promise.all(work); return calls; };
+  const news = () => rowsOf("SELECT candidate_id AS id, running, version, updated_by AS who FROM applydesk_autopilot WHERE candidate_id LIKE 'new-%' ORDER BY updated_at, candidate_id");
+  const turn = (value) => put(`INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('engine', ?1, 'owner@example.com', ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, value, minutes(0));
+  put("UPDATE application_permissions SET mode = 'paused'"); // everybody from above is out of the way
+  for (const [id, more, granted] of [['new-old', {}, -800], ['new-last', {}, -100], ['new-visa', { visaType: 'stamp-1g', visaExpiry: '2020-01-01' }, -10], ['new-facts', { phone: '' }, -11], ['new-roles', { roles: '' }, -12],
+    ['new-cv', {}, -13], ['new-ended', {}, -14], ['new-removed', {}, -15], ['new-off', {}, -16], ['new-leaving', {}, -17], ['new-paused', {}, -18]]) {
+    ready(id, more);
+    put('UPDATE customer_services SET granted_at = ? WHERE candidate_id = ?', minutes(granted), id);
+  }
+  put("DELETE FROM candidate_cvs WHERE candidate_id = 'new-cv'");
+  put("UPDATE customer_services SET expires_on = '2025-02-01' WHERE candidate_id = 'new-ended'");
+  put("UPDATE customer_services SET removed_at = ?, removed_by = 'o' WHERE candidate_id = 'new-removed'", minutes(0));
+  put("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'new-off'");
+  put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('new-leaving', ?)", minutes(0));
+  const paused = '2026-01-01T00:00:00.000Z';
+  put("INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, version, updated_by, updated_at) VALUES ('new-paused', 0, 12, ?1, 2, 'mate@example.com', ?1)", paused);
+  put("INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, version, updated_by, updated_at) VALUES ('new-old', 0, 5, 1, 'mate@example.com', ?1)", paused); // only the daily limit was set
+  const before = news();
+  for (const off of [null, '{}', '{"team":{"autoStart":false}}', '{"team":{"autoStart":"yes"}}', '[]']) {
+    if (off === null) put("DELETE FROM crm_settings WHERE key = 'engine'"); else turn(off);
+    await check();
+    assert.deepEqual(news(), before, 'off: ' + off);
+  }
+  const quiet = await check();
+  turn('{"team":{"autoStart":true}}');
+  put("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES ('new-role', 'new-last', 'Gamma', 'Data Analyst', 'Dublin', 'https://jobs.example/new-role', '', 'pending', ?)", minutes(-50));
+  const used = await check();
+  assert(used - quiet <= 8, 'a start by itself takes ' + (used - quiet) + ' calls more than a check without one');
+  assert.deepEqual(news().filter((row) => row.running).map((row) => [row.id, row.version, row.who]), [['new-last', 1, 'applydesk@system']], 'one a check, the newest service first; expired, ended, incomplete, paused and leaving customers never');
+  assert.equal(get("SELECT state FROM applydesk_queue WHERE match_id = 'new-role'").state, 'ready-to-decide', 'the same Start as the button: the waiting roles go into the queue');
+  assert.deepEqual(rowsOf("SELECT actor_kind AS kind, actor_email AS who FROM staff_activity WHERE action = 'Apply Desk started' AND candidate_id = 'new-last'"), [{ kind: 'system', who: 'applydesk@system' }]);
+  assert.equal(get("SELECT COUNT(*) AS n FROM automation_state WHERE key IN ('applydesk-start-mail:new-last', 'applydesk-pause-mail-try:new-last')").n > 0, true, 'the email about the start waits or was tried');
+  // Two checks at once start the next one once.
+  await Promise.all([check(), check()]);
+  assert.deepEqual(news().filter((row) => row.running).map((row) => [row.id, row.version]).sort(), [['new-last', 1], ['new-old', 2]]);
+  assert.equal(get("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk started' AND candidate_id = 'new-old'").n, 1);
+  assert.equal(get("SELECT daily_cap AS cap FROM applydesk_autopilot WHERE candidate_id = 'new-old'").cap, 5, 'the daily limit somebody chose stays');
+  await check();
+  assert.equal(news().filter((row) => row.running).length, 2, 'nobody else is ready');
+  // Put right, they start: the permission to work first, then the facts.
+  put("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.visaExpiry', '2099-01-01') WHERE candidate_id = 'new-visa'");
+  await check();
+  assert.equal(get("SELECT running FROM applydesk_autopilot WHERE candidate_id = 'new-visa'")?.running, 1);
+  turn('{"team":{"autoStart":false}}');
+}
+console.log('Passed the start of ready customers: off as standard, one a check, newest first, and everything that stops the button stops it.');
+
 // Nothing of this reaches a customer's page.
 for (const path of ['/api/progress', '/api/me/details']) {
   const text = JSON.stringify(await call(path, { headers: as('cara', 'cara@example.com') }));

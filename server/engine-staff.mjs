@@ -180,8 +180,9 @@ function engineAskedChange(change) {
 }
 
 // customers: [{ id, switchVersion, settingsVersion }]. Answers { changed: [ids], refused: [{ id, code, why }] } and with preview writes
-// nothing. A refusal is for one customer and never stops the others.
-async function engineApply(env, user, customers, { kind, value }, preview = false) {
+// nothing. A refusal is for one customer and never stops the others. most: how many are changed, in the order they were asked for.
+// actor: who the log says did it, 'staff' or 'system' (engineAutoStart).
+async function engineApply(env, user, customers, { kind, value }, { preview = false, most = customers.length, actor = 'staff' } = {}) {
   const db = env.DB, reads = gatherReads(db), at = now();
   const ids = customers.map((item) => item.id);
   const [rows, services, shared] = await Promise.all([engineRowsOf(reads, kind === 'copyFrom' ? [...ids, value] : ids), kind === 'running' && value ? liveAccessByCustomer(reads, todayInDublin()) : new Map(), engineSharedRow(reads)]);
@@ -224,7 +225,7 @@ async function engineApply(env, user, customers, { kind, value }, preview = fals
       const keys = (item) => JSON.stringify(Object.keys(item).sort().map((key) => [key, item[key]]));
       if (keys(next) === keys(old)) { no('same', 'Nothing to change.'); continue; }
     }
-    good.push({ id: asked.id, expected, json: JSON.stringify(next), tracking: trackingId(at), wasRunning: row.running === 1, before: kind === 'running' ? null : kind === 'dailyCap' ? row.dailyCap : kind === 'goal' ? row.goal ?? null : old });
+    if (good.length < most) good.push({ id: asked.id, expected, json: JSON.stringify(next), tracking: trackingId(at), wasRunning: row.running === 1, before: kind === 'running' ? null : kind === 'dailyCap' ? row.dailyCap : kind === 'goal' ? row.goal ?? null : old });
   }
   if (preview || !good.length) return { changed: good.map((item) => item.id), refused };
 
@@ -251,13 +252,31 @@ async function engineApply(env, user, customers, { kind, value }, preview = fals
       ON CONFLICT(candidate_id) DO UPDATE SET weekly_goal = excluded.weekly_goal`, sent, at, user.email, value)] : []),
     ...(kind === 'running' ? applydeskSwitchMails(db, won, value, [sent, at, user.email]) : []),
     stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
-      SELECT r.value ->> 'tracking', 'staff', ?4, ?3, ?5, t.candidate_id, ?2, t.candidate_id, CASE WHEN json_type(r.value, '$.before') <> 'null' THEN json_object('before', json_extract(r.value, '$.before'), 'change', json(?6)) END ${won}`,
-    sent, at, user.email, user.id, label, JSON.stringify({ [kind]: value })),
+      SELECT r.value ->> 'tracking', ?7, ?4, ?3, ?5, t.candidate_id, ?2, t.candidate_id, CASE WHEN json_type(r.value, '$.before') <> 'null' THEN json_object('before', json_extract(r.value, '$.before'), 'change', json(?6)) END ${won}`,
+    sent, at, user.email, user.id, label, JSON.stringify({ [kind]: value }), actor),
   ]);
   const changed = new Set((saved.results || []).map((row) => row.id));
   for (const item of good) if (!changed.has(item.id)) refused.push({ id: item.id, code: 'changed', why: 'Somebody else changed this just now.' });
   if (kind === 'running' && value && changed.size) await applydeskQueueWaiting(db, [...changed], at);
   return { changed: [...changed], refused };
+}
+
+// ---------- Ready customers start by themselves ----------
+// A step of the 5-minute job (automations.mjs), off until an owner turns on "Start ready customers by themselves" (team.autoStart). It
+// presses the same Start as Control, for one customer a time and the newest service first, so whatever stops the button stops it too: an
+// expired permission to work, an ended service, a missing CV, missing facts, a deletion. Only a customer nobody ever started: one the team
+// paused stays paused. Off or with nobody to start it asks one question; a start takes at most 8. Returns the customer started, or null.
+const ENGINE_START_LOOK = 100;
+async function engineAutoStart(env, at = now()) {
+  const live = `FROM customer_services s WHERE s.candidate_id = p.candidate_id AND +s.removed_at IS NULL AND +s.expires_on >= ?1 AND s.service IN ('${AGENT_STAGE_SERVICES.apply.join("', '")}')`;
+  const waiting = await all(stmt(env.DB, `SELECT p.candidate_id AS id, COALESCE(a.version, 0) AS switchVersion FROM application_permissions p LEFT JOIN applydesk_autopilot a ON a.candidate_id = p.candidate_id
+    WHERE EXISTS (SELECT 1 FROM crm_settings g WHERE g.key = 'engine' AND json_extract(g.value, '$.team.autoStart') = 1)
+      AND p.mode = 'active' AND a.started_at IS NULL AND COALESCE(a.running, 0) = 0 AND EXISTS (SELECT 1 ${live}) AND EXISTS (SELECT 1 FROM candidate_cvs v WHERE v.candidate_id = p.candidate_id)
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = p.candidate_id)
+    ORDER BY (SELECT MAX(s.granted_at) ${live}) DESC, p.candidate_id LIMIT ${ENGINE_START_LOOK}`, todayInDublin(Date.parse(at))));
+  if (!waiting.length) return null;
+  const { changed } = await engineApply(env, applydeskSystem(), waiting, { kind: 'running', value: true }, { most: 1, actor: 'system' });
+  return changed[0] ?? null;
 }
 
 async function engineBulk(request, env, user) {
@@ -270,7 +289,7 @@ async function engineBulk(request, env, user) {
   });
   if (new Set(customers.map((item) => item.id)).size !== customers.length) fail(422, 'Send each customer once.');
   user.tracked = true; // engineApply writes one line for each customer it changed. A look beforehand and a refusal change nothing.
-  const { changed, refused } = await engineApply(env, user, customers, engineAskedChange(data.change), data.preview === true);
+  const { changed, refused } = await engineApply(env, user, customers, engineAskedChange(data.change), { preview: data.preview === true });
   return json({ preview: data.preview === true, changed: changed.length, customers: changed, refused });
 }
 

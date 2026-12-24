@@ -283,7 +283,7 @@ const AUTOMATION_RUN_CALLS = 4;
 // never read once three automations were on, and nobody was told).
 const AUTOMATION_WAITING = 'tick_waiting';
 const AUTOMATION_STEPS = { mail: 'Job emails and follow-ups', purge: 'Portal password clean-up', watchdog: 'Apply Desk watchdog', mailboxes: 'Job mailbox check',
-  needs: 'Needs a person digest', cloud: 'Cloud session clean-up', 'customer-mail': 'Customer emails', pause: 'Apply Desk start and pause emails',
+  needs: 'Needs a person digest', cloud: 'Cloud session clean-up', start: 'Ready customers start by themselves', 'customer-mail': 'Customer emails', pause: 'Apply Desk start and pause emails',
   drafts: 'Email drafts', support: 'Support AI drafts' };
 
 // Wraps env.DB for one tick so every D1 call (a batch counts once) adds to meter.used; fetches are added by the runner.
@@ -703,6 +703,9 @@ async function automationTick(env) {
   // is not on the meter), the drafts step up to 12 (one batch per kind of draft), and 3 calls stay free for the clean-up below.
   // A busy tick leaves them to the next one, and the 07:00 run (accessScheduled) sends every queued customer email once a day.
   const left = () => AUTOMATION_TICK_CALLS - 3 - meter.used;
+  // Ready customers start by themselves, one a check, when an owner turned it on (engineAutoStart, engine-staff.mjs): at most 8 calls. Before
+  // the emails, so the email about the start can go in the same run.
+  await step('start', left() >= 8, 'Start of ready customers', () => engineAutoStart(meter.env, at));
   await step('customer-mail', left() >= 7, 'Customer email step', () => customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 3) / 5)) }));
   // The Apply Desk "paused" email after a pause of 10 minutes, and "started" when many were started together (applydesk-autopilot.mjs): one
   // query when there is none, then up to 5 calls for each email.

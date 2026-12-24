@@ -192,7 +192,7 @@ await tick(); // the first tick only starts each event's cursor
 sql.exec("DELETE FROM automation_state WHERE key = 'applydesk_mail_at'");
 await tick();
 assert.ok(state('applydesk_mail_at'), 'the job-email step has room with every automation on');
-const NAMES = ['mail', 'purge', 'watchdog', 'mailboxes', 'needs', 'cloud', 'customer-mail', 'pause', 'drafts', 'support'];
+const NAMES = ['mail', 'purge', 'watchdog', 'mailboxes', 'needs', 'cloud', 'start', 'customer-mail', 'pause', 'drafts', 'support'];
 const waiting = () => JSON.parse(state('tick_waiting'));
 assert.ok(!('mail' in waiting()));
 // Every step waiting at once still fits the 400 characters that table takes.
