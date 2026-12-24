@@ -973,6 +973,17 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.equal((await bulk([['fay', '0.2'], ['gus', '0.1']], { settings: { 'schedule.slots': long } })).changed, 2);
   assert.equal(logOf('gus', 'Changed the engine settings')[0].details, '{"truncated":true}');
   await staff(E + '/defaults', { method: 'PUT', data: { version: (await staff(E + '/defaults')).version, change: { customer: { 'gh.note': null } } } });
+
+  // A goal of her own of 80, then everybody's lowest score goes over it: the tool gets 85 for both, and other settings can still be changed.
+  const forAll = async (change) => staff(E + '/defaults', { method: 'PUT', data: { version: (await staff(E + '/defaults')).version, change: { customer: change } } });
+  await save('fay', '0.3', { settings: { 'resume.limits.aim': 80 } });
+  await forAll({ 'resume.limits.ats': 85 });
+  assert.equal((await staff(own('fay'))).settings['resume.limits.aim'], 85);
+  assert.equal((await save('fay', '0.4', { settings: { 'schedule.min_fit': 80 } })).version, '0.5');
+  assert.equal((await save('fay', '0.5', { clear: ['schedule.min_fit'] })).version, '0.6');
+  await save('fay', '0.6', { settings: { 'schedule.min_fit': 80, 'resume.limits.ats': 85 } }, 422);
+  await save('fay', '0.6', { clear: ['resume.limits.aim'] });
+  await forAll({ 'resume.limits.ats': null });
 }
 
 // Ready customers start by themselves: a step of the 5-minute job, off until an owner turns it on.

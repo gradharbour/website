@@ -225,7 +225,10 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
     else if (kind !== 'dailyCap' && kind !== 'goal') {
       if (kind === 'copyFrom') next = { ...copied, ...(Object.hasOwn(old, 'gh.note') ? { 'gh.note': old['gh.note'] } : {}) };
       else next = kind === 'settings' ? engineChange(old, value, engineCustomerKeys) : value === 'all' ? {} : Object.fromEntries(Object.entries(old).filter(([key]) => !value.includes(key)));
-      if (!engineScoresFit(forAll, next)) { no('scores', ENGINE_GOAL_LOW); continue; }
+      // Only when this change moves one of the two scores. When everybody's lowest score went over this customer's goal, the tool gets the goal
+      // lifted to it (engineMerge), and every other setting can still be changed.
+      const scored = ['resume.limits.ats', 'resume.limits.aim'].some((key) => next[key] !== old[key]);
+      if (scored && !engineScoresFit(forAll, next)) { no('scores', ENGINE_GOAL_LOW); continue; }
       const keys = (item) => JSON.stringify(Object.keys(item).sort().map((key) => [key, item[key]]));
       if (keys(next) === keys(old)) { no('same', 'Nothing to change.'); continue; }
     }
