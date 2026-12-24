@@ -372,7 +372,7 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   // An account that the team opened to try something: its name is an ordinary phrase, or its address is the company's own.
   const trial = await customer('trial.account', 'Test Account');
   task('trial-1', 'Check the test account flow', 'Test Account is ours');
-  await remove(trial);
+  assert.equal((await remove(trial)).textsLeft, 1, 'a name in small letters may be ordinary words: it stays, and the owner reads that it does');
   assert.deepEqual(words('trial-1'), ['Check the test account flow', 'a deleted customer is ours']);
   const desk = { id: 'safety-desk', email: 'support@gradharbour.com' };
   await call('/api/account', { method: 'POST', headers: who(desk) });

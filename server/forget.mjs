@@ -84,7 +84,7 @@ const forgetSpaced = (value) => `' ' || replace(replace(replace(lower(${value}),
 //   * In any other text the words may mean somebody or something else ("HR Team", "Application Support", another Rahul Sharma). There only
 //     the full name of a customer goes, written as a name, when nobody else has it. A contact's name stays there.
 //   * The longer name of somebody who stays (Mary Ann Kelly) is never touched when Ann Kelly goes.
-// left: how many texts still hold their full name for one of these reasons. The owner reads it after the deletion.
+// left: how many texts still hold their full name for one of these reasons, in any capitals. The owner reads it after the deletion.
 async function forgetTexts(db, { account, emails, outside, people }) {
   const theirs = [account, JSON.stringify(emails), JSON.stringify(people)];
   const instead = account ? 'a deleted customer' : 'a deleted contact';
@@ -132,7 +132,7 @@ async function forgetTexts(db, { account, emails, outside, people }) {
     const full = name.includes(' ');
     const goes = row.about || (row.near ? !shared.has(name) : account && full && !shared.has(name));
     if (goes && (full && (row.about || row.near) || asName(match))) return instead;
-    if (full && asName(match)) row.left = true;
+    if (full) row.left = true;
     return match;
   });
   const words = JSON.stringify([...new Set([...outside, ...names.filter((name) => name.includes(' ')).flatMap(ways)].flatMap((text) => [text, JSON.stringify(text).slice(1, -1)]))]); // a checklist is JSON: Pat \"Paddy\" Byrne
