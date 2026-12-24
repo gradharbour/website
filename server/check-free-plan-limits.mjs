@@ -505,8 +505,17 @@ const within = (label, most) => { measured.push(label + ' ' + calls); assert.ok(
   within('Orders for ' + CUSTOMERS, 5);
   assert.equal(orders.asked.length, CUSTOMERS);
   const runs = Array.from({ length: 8 }, (_, n) => ({ runId: 'r-limits-' + n, ...who(n), startedAt: iso(0.01), step: 'find', done: 1, total: 9 }));
+  asked = [];
   const beat = await agent('/api/agent/beat', { schema: 'gradharbour.applyjet.beat.v1', app: 'limits', since: 1, runs });
   within('A beat with 8 runs', 6);
+  const beats = asked;
+  asked = null;
+  // It comes 1,440 times a day, so the same rule. Reading the newest number of the log and the runs at work (an index of their own) is one
+  // row or a few. A customer's services are read by the customer: by their end date it would be everybody's services for each customer.
+  assert.ok(beats.length > 10, 'the queries of the beat were seen: ' + beats.length);
+  const small = (query, step) => query === 'SELECT MAX(id) AS id FROM staff_activity' || /INDEX engine_runs_working/.test(step);
+  assert.deepEqual(beats.flatMap(({ query, args }) => sql.prepare('EXPLAIN QUERY PLAN ' + query).all(...args).map((row) => row.detail)
+    .filter((step) => (new RegExp('^SCAN (' + GROWING.join('|') + ')').test(step) || /customer_services_expiry/.test(step)) && !small(query, step))), [], 'too many rows read by a beat');
   assert.deepEqual([beat.stop, beat.orders.length], [[], 5]);
   await agent('/api/agent/evals', { ...who(5), evals: sql.prepare("SELECT id FROM matches WHERE url LIKE 'https://boards.example.com/5/1__' LIMIT 20").all().map(({ id }) => ({ matchId: id, score: 80, verdict: 'Apply' })) });
   within('20 evaluations', 4);

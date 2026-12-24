@@ -103,10 +103,11 @@ function engineBeatRun(run, at) {
 
 // ---------- Customers, many in one read ----------
 // The same facts agentPerson gives (agents.mjs), so agentAllowed answers the same. asked: SQL for the ids. Its numbered values start at ?2.
+// The + keeps the database from the index by end date, which would read everybody's services again for each customer.
 const enginePeopleSql = (asked) => `SELECT c.id AS candidateId, c.email, c.created_at AS createdAt, s.mode, ${AGENT_PAUSED} AS paused,
     EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting,
     (SELECT json_group_array(json_object('service', v.service, 'expiresOn', v.expires_on)) FROM customer_services v
-      WHERE v.candidate_id = c.id AND v.removed_at IS NULL AND v.expires_on >= ?1) AS servicesJson
+      WHERE v.candidate_id = c.id AND +v.removed_at IS NULL AND +v.expires_on >= ?1) AS servicesJson
   FROM candidates c LEFT JOIN application_permissions s ON s.candidate_id = c.id WHERE c.id IN (${asked})`;
 const enginePersonOf = ({ servicesJson, ...row }) => ({ ...row, services: jsonOr(servicesJson, []) });
 const engineSamePerson = (person, email) => Boolean(person && email && person.email.toLowerCase() === email);
@@ -161,8 +162,9 @@ async function engineBeat(request, env, agent) {
   const { one, list } = readTogether(db);
   const [newest, lines, people, waiting, working, spend, usage] = await Promise.all([
     one(LIVE_LAST),
-    // One more than the most, so that "too many" can be told from "just enough". The lines this key wrote are no news to it.
-    since === null ? [] : list('SELECT candidate_id AS id, actor_email AS who, subject_id AS subject FROM staff_activity WHERE id > ?1 ORDER BY id LIMIT ' + (ENGINE_CHANGES + 1), since),
+    // One more than the most, so that "too many" can be told from "just enough". The lines this key wrote are no news to it. In the order of
+    // the table's own id: a plain "id" would be the customer here, and the whole log would be read for it on every beat.
+    since === null ? [] : list('SELECT candidate_id AS id, actor_email AS who, subject_id AS subject FROM staff_activity WHERE id > ?1 ORDER BY staff_activity.id LIMIT ' + (ENGINE_CHANGES + 1), since),
     list(enginePeopleSql(`SELECT value FROM json_each(?2) UNION SELECT candidate_id FROM engine_orders WHERE state IN ('waiting', 'taken')`), todayInDublin(), JSON.stringify(sent.map((run) => run.candidateId))),
     list("SELECT id, candidate_id AS candidateId FROM engine_orders WHERE state = 'waiting' OR (state = 'taken' AND lease_until <= ?1) ORDER BY id LIMIT 200", at),
     list("SELECT id, candidate_id AS candidateId, agent, beat_at AS beatAt FROM engine_runs WHERE state = 'working'"),
