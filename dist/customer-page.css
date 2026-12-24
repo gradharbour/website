@@ -232,7 +232,7 @@ body.customer-page.dash .cp-file input { position: absolute; inset: 0; width: 10
   .customer-page :is(.cp-link, .cp-back, .cp-earlier > summary) { min-height: 44px; }
   .customer-page .customer-content .button.compact { min-height: 44px; }
   .customer-page :is(.cp-tools, .cp-set-row) :is(input, select) { min-height: 44px; }
-  .customer-page .customer-content .c-howto > summary { display: flex; align-items: center; min-height: 44px; }
+  .customer-page .c-howto > summary { display: flex; align-items: center; min-height: 44px; }
 }
 
 /* ---------- Motion ---------- */

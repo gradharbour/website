@@ -385,7 +385,7 @@ for (const name of ['faq.html', 'index.html']) {
   assert.match(legal[name], /Application Support also comes with our Interview Guarantee\. <a href="\/refunds#interview-refund">/, name);
 }
 assert.match(legal['refunds.html'], /<h1>Refunds and cancellation<\/h1>\s*<p class="v3-updated">[^<]*<time [^>]+>[^<]+<\/time><\/p>\s*<section class="v3-guarantee" id="interview-guarantee"[^>]*>\s*<h2 id="interview-refund">Our Interview Guarantee<\/h2>/);
-assert.match(legal['refunds.html'], /id="support-period">Find your agreed support period[\s\S]*href="\/dashboard#services">My services[\s\S]*id="what-counts">What counts as an interview invitation[\s\S]*id="request-refund">How to ask for your refund[\s\S]*href="\/contact\?service=refund"[\s\S]*id="after-request">What happens next/);
+assert.match(legal['refunds.html'], /id="support-period">Find your agreed support period[\s\S]*href="\/dashboard#services">Your services[\s\S]*id="what-counts">What counts as an interview invitation[\s\S]*id="request-refund">How to ask for your refund[\s\S]*href="\/contact\?service=refund"[\s\S]*id="after-request">What happens next/);
 assert.match(legal['terms.html'], /<h2 id="interview-refund">Our Interview Guarantee<\/h2>[\s\S]*href="\/refunds#interview-refund">Refunds and cancellation<\/a> explains/);
 // Nothing customer-facing may contradict it: no "no refund based on interviews", no promise-free interviews line.
 const contradiction = /do not (give )?refunds? based on|not (depend|based) on (the )?interview|cannot promise interviews|no refund.{0,40}interview/i;
