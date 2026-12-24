@@ -721,6 +721,7 @@ assert.deepEqual(afterCancel.days, []);
 claim = await bridge('claim', { quota: 100, calendar: true });
 assert.deepEqual(claim.jobs.map((job) => [job.topic, job.eventId]), [['calendar-cancel', 'evt_guest_123']]);
 await bridge('done', { id: claim.jobs[0].id, lease: claim.lease, ok: true });
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM intro_calls WHERE calendar_event_id = 'evt_guest_123'").get().n, 0, 'taken out of the calendar: the call has no event any more');
 claim = await bridge('claim', { quota: 100, calendar: true });
 assert.deepEqual(claim.jobs.map((job) => job.subject), ['Your GradHarbour intro call is cancelled']);
 assert(claim.jobs[0].text.includes('Book a new time any day: https://gradharbour.com/book-call'));

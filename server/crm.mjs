@@ -880,6 +880,9 @@ async function crmBridgeDone(env, data) {
       stmt(db, `UPDATE intro_calls SET calendar_event_id = ?, meet_url = COALESCE(?, meet_url)
         WHERE ? IS NOT NULL AND id = (SELECT ref_id FROM crm_jobs WHERE id = ? AND done_at = ? AND topic = 'calendar-create')`,
       eventId, meetUrl, eventId, id, at),
+      // Taken out of the calendar: the call has no event there any more (a deletion reads that, server/forget.mjs).
+      stmt(db, `UPDATE intro_calls SET calendar_event_id = NULL
+        WHERE id = (SELECT ref_id FROM crm_jobs WHERE id = ? AND done_at = ? AND topic = 'calendar-cancel')`, id, at),
     ]);
     if (!saved.results?.length) fail(409, 'This job lease has expired.');
     return json({ saved: true });

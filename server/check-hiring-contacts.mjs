@@ -225,6 +225,23 @@ assert.ok(!stored().includes('gone@acme.ie'), 'an opt-out on the Ops Console sid
 assert.deepEqual((await push([rec({ email: 'gone@acme.ie', kind: 'hr' })])).results[0], { email: 'gone@acme.ie', state: 'rejected', reason: 'opted-out' },
   'an address on the list is never stored again');
 assert.equal(synced().length, 6, 'every batch is audited');
+// Somebody who was erased in Contacts, where only a hash of the address stays, is never stored again either.
+const { createHash } = await import('node:crypto');
+sql.prepare("INSERT INTO crm_suppressions (email_hash, reason, created_by, created_at) VALUES (?, 'erased', 'owner@example.com', '2026-12-24T00:00:00.000Z')")
+  .run(createHash('sha256').update('erased@acme.ie').digest('hex'));
+assert.deepEqual((await push([rec({ email: 'Erased@acme.ie', kind: 'hr' })])).results[0], { email: 'erased@acme.ie', state: 'rejected', reason: 'opted-out' });
+assert.ok(!stored().includes('erased@acme.ie'));
+// A copy from before the erasing goes with the next sync. The inbox of a company stays the company's, also when somebody who wrote from it was erased.
+const old = (email, kind) => sql.prepare(`INSERT INTO hiring_contacts (id, email, company, company_domain, kind, verification, synced_by, created_at, updated_at)
+  VALUES (?, ?, 'Acme', 'acme.ie', ?, 'vendor', 'x', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run('old-' + kind, email, kind);
+old('erased@acme.ie', 'hr'); old('jobs@acme.ie', 'inbox');
+sql.prepare("INSERT INTO crm_suppressions (email_hash, reason, created_by, created_at) VALUES (?, 'erased', 'owner@example.com', '2026-12-24T00:00:00.000Z')").run(createHash('sha256').update('jobs@acme.ie').digest('hex'));
+const synced2 = await push([rec({ email: 'erased@acme.ie', kind: 'hr' }), rec({ email: 'jobs@acme.ie', kind: 'inbox', full_name: 'Erased Person', title: 'Recruiter' })]);
+assert.deepEqual(Object.values(sql.prepare("SELECT kind, full_name, title FROM hiring_contacts WHERE email = 'jobs@acme.ie'").get()), ['inbox', null, null], 'the inbox, without the person');
+assert.deepEqual([synced2.results[0], synced2.results[1].state, synced2.counts.removed], [{ email: 'erased@acme.ie', state: 'rejected', reason: 'opted-out', removed: true }, 'updated', 1]);
+assert.deepEqual((await push([rec({ email: 'jobs@acme.ie', kind: 'hr' })])).results[0], { email: 'jobs@acme.ie', state: 'rejected', reason: 'opted-out' }, 'no person is added under that address');
+assert.deepEqual([stored().includes('erased@acme.ie'), stored().includes('jobs@acme.ie')], [false, true]);
+sql.exec("DELETE FROM hiring_contacts WHERE email = 'jobs@acme.ie'");
 
 // Opt-outs back to the Ops Console.
 const optAll = await agent('/api/agent/contacts/optouts');

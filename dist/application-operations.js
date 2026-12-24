@@ -58,10 +58,11 @@ function fileRemoval(model) {
   return [row(waiting===1?'1 CV file of a deleted customer is still in storage.':waiting+' CV files of deleted customers are still in storage.',null,'',retry)];
 }
 function deletionRow(request) {
-  // Addresses the team merged into this customer in Contacts go with the account, so the owner reads them first: a wrong merge can be seen here.
+  // Addresses the team merged into this customer in Contacts, and the job mailbox they connected, go with the account. The owner reads them
+  // first: a wrong merge can be seen here.
   const also=request.also.map(({email,name})=>name?email+' ('+name+')':email).join(', ');
   const remove=button('Delete GradHarbour records',async ()=>{
-    if (!window.confirm('Delete all GradHarbour data and CV files of '+request.email+'?'+(also?' What came from '+also+' goes too: the team merged it into this customer in Contacts.':'')+' This cannot be undone.')) return;
+    if (!window.confirm('Delete all GradHarbour data and CV files of '+request.email+'?'+(also?' What came from '+also+' goes too: merged in Contacts, or their job mailbox.':'')+' This cannot be undone.')) return;
     remove.disabled=true;
     try {
       const result=await api(service+'/deletion',{method:'POST',data:{candidateId:request.id}});
