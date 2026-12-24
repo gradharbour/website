@@ -236,12 +236,25 @@ try {
   // The address changes a moment after the window: wait for it.
   const place = (page, hash) => page.until('location.hash === ' + JSON.stringify(hash), 'the address ' + hash);
   const now = (query, ...args) => ({ ...one(query, ...args) });
+  // Answers a drop-down that can be searched (dist/staff-pick.js) as a person does: opens it, types, presses Enter. css: what holds it.
+  const OPEN = '.pick-pop:popover-open';
+  const choose = async (page, css, ...values) => {
+    await page.click(css + ' .pick-open');
+    for (const value of values) {
+      await page.type(OPEN + ' .pick-find', value);
+      await page.sees(OPEN + ' .pick-line.is-at', value);
+      await page.press('Enter');
+    }
+    if (await page.run(`Boolean(document.querySelector('${OPEN}'))`)) await page.press('Escape');
+    await page.gone(OPEN);
+  };
+  const holder = (name) => '.cd-ws .pick:has([name="' + name + '"])';
 
   // ---------- 3. The Details tab asks what the customer's own page asks, in the same words ----------
   {
     // The name, the label, the kind of box and the choices of every answer in a form.
     const read = (page, css) => page.run(`Object.fromEntries([...document.querySelectorAll(${JSON.stringify(css)})].filter((field) => field.name).map((field) => {
-      const label = field.closest('label');
+      const label = field.labels[0];
       return [field.name, [[...label.childNodes].find((node) => node.nodeType === 3 && node.data.trim()).data.trim(), field.tagName, field.maxLength > 0 ? field.maxLength : null, field.options ? [...field.options].map((item) => item.value + '=' + item.text) : field.type]];
     }))`);
     const own = await browser.open('ada', '/dashboard#profile');
@@ -484,7 +497,12 @@ try {
     await page.sees('.cd-role[open] a.button', 'Decide in the Apply queue');
     assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button').getAttribute('href')`), '#apply-queue?match=' + elm);
     await page.click('.cd-ws .cd-fold summary', 'Add a job');
-    for (const [name, value] of [['company', 'Fir Ltd'], ['role', 'BI Analyst'], ['location', 'Munich'], ['url', 'https://jobs.example.com/fir']]) await page.type('.cd-ws .cd-fold [name="' + name + '"]', value);
+    for (const [name, value] of [['role', 'BI Analyst'], ['url', 'https://jobs.example.com/fir']]) await page.type('.cd-ws .cd-fold [name="' + name + '"]', value);
+    // An answer that is needed and missing: the form stays, and the keyboard is on the box.
+    await page.click('.cd-ws .cd-fold button', 'Add the job');
+    await page.until(`document.activeElement.closest('.pick-box.is-missing')?.querySelector('[name="company"]')`, 'the box that needs an answer');
+    await choose(page, holder('company'), 'Fir Ltd');
+    await choose(page, holder('location'), 'Munich');
     await page.click('.cd-ws .cd-fold button', 'Add the job');
     await page.sees('.cd-ws .cd-role.is-focus[open]', 'Fir Ltd');
     assert.equal(one("SELECT location FROM matches WHERE company = 'Fir Ltd'").location, 'Munich');
@@ -498,7 +516,12 @@ try {
     await page.pick('.cd-ws-tools select', 'email');
     await page.type('.cd-ws-tools input', 'Reply of 22 December');
     await page.click('.cd-ws .cd-fold > summary', 'Job wanted');
-    await page.type('.cd-ws .cd-form [name="locations"]', 'Berlin, Hamburg');
+    // Several places: what is there stays, and each new one is a chip. One that is not in the list is typed as it is.
+    await page.sees(holder('locations') + ' .pick-chip', 'Berlin');
+    await choose(page, holder('locations'), 'Hamburg');
+    await choose(page, holder('locations'), 'Little Whinging');
+    assert.equal(await page.run(`document.querySelector('.cd-ws [name="locations"]').value`), 'Berlin, Hamburg, Little Whinging');
+    await page.click(holder('locations') + ' .pick-chip:last-child button');
     await page.click('.cd-ws .cd-form button', 'Save');
     await page.sees('.cd-ws-status', 'Job wanted saved. The customer sees it on their dashboard.');
     assert.equal(JSON.parse(one("SELECT profile_json FROM application_permissions WHERE candidate_id = 'ada'").profile_json).locations, 'Berlin, Hamburg');
@@ -516,12 +539,52 @@ try {
     // Languages: a line for each.
     await page.click('.cd-ws .cd-fold > summary', 'Experience and education');
     await page.click('.cd-ws .cd-language-box button', 'Add a language');
-    await page.type('.cd-ws .cd-languages input', 'German');
+    await choose(page, '.cd-ws .cd-languages', 'German');
     await page.pick('.cd-ws .cd-languages select', 'C1');
     await page.run(`document.querySelector('.cd-ws .cd-languages').closest('form').requestSubmit()`);
     await page.sees('.cd-ws-status', 'Experience and education saved.');
     assert.deepEqual(JSON.parse(one("SELECT profile_json FROM application_permissions WHERE candidate_id = 'ada'").profile_json).languages, [{ language: 'German', level: 'C1' }]);
-    // The CV.
+    // Drop-downs by keyboard: a letter opens and searches, the arrows go round, Escape closes the list and not the window, and a line that is
+    // on is taken out by the same key that put it in.
+    await page.click('.cd-ws .cd-fold > summary', 'Only for our team');
+    await page.sees(holder('employmentTypes'));
+    await page.run(`document.querySelector('.cd-ws [name="employmentTypes"]').focus()`);
+    assert.equal(await page.run(`document.activeElement.className`), 'pick-open', 'the keyboard is on the box, not on what it sends');
+    await page.press('ArrowDown');
+    const line = () => page.run(`document.querySelector('${OPEN} .pick-line.is-at span').textContent`);
+    await page.sees(OPEN + ' .pick-line.is-at', 'Full time');
+    await page.press('End');
+    assert.equal(await line(), 'Internship');
+    await page.press('ArrowDown');
+    assert.equal(await line(), 'Full time');
+    await page.press('ArrowUp');
+    await page.press('Enter');
+    await page.press('Home');
+    await page.press('Enter');
+    const types = () => page.run(`document.querySelector('.cd-ws [name="employmentTypes"]').value`);
+    assert.equal(await types(), 'Internship, Full time');
+    assert.deepEqual(await texts(page, OPEN + ' [aria-selected="true"]'), ['Full time', 'Internship']);
+    await page.press('Enter');
+    assert.equal(await types(), 'Internship');
+    assert.equal(await page.run(`(() => { const find = document.activeElement; return find.getAttribute('role') + ' ' + document.getElementById(find.getAttribute('aria-activedescendant')).textContent; })()`), 'combobox Full time');
+    await page.press('Escape');
+    await page.gone(OPEN);
+    await page.sees('.cd-ws-name', 'Ada Demo');
+    assert.equal(await page.run(`document.activeElement.className`), 'pick-open', 'Escape gives the keyboard back to the box');
+    // Words from before the lists stay letter for letter, until somebody changes that very answer.
+    const old = { industries: 'finance;Tech / IT', programmeTypes: 'Grad scheme (2 yrs)', availability: 'Mon, Wed after 5pm; not on 3 Jan' };
+    const store = (values) => put("UPDATE application_permissions SET profile_json = json_patch(profile_json, ?) WHERE candidate_id = 'ada'", JSON.stringify(values));
+    const kept = () => { const saved = JSON.parse(one("SELECT profile_json FROM application_permissions WHERE candidate_id = 'ada'").profile_json); return Object.fromEntries([...Object.keys(old), 'commute'].map((key) => [key, saved[key]])); };
+    store(old);
+    await page.reload();
+    await page.until(loaded, "ada's details again");
+    await page.click('.cd-ws .cd-fold > summary', 'Only for our team');
+    await page.sees(holder('industries') + ' .pick-chip:last-child', 'Tech / IT');
+    assert.deepEqual(await texts(page, holder('industries') + ' .pick-chip'), ['Finance ×', 'Tech / IT ×']);
+    await page.type('.cd-ws [name="commute"]', '40 minutes');
+    await page.click('.cd-ws .cd-form[aria-label="Only for our team"] button', 'Save');
+    await page.sees('.cd-ws-status', 'Only for our team saved.');
+    assert.deepEqual(kept(), { ...old, commute: '40 minutes' });
     await page.click('.cd-ws .cd-fold > summary', 'CV');
     await page.upload('.cd-ws input[name="cv"]', 'Ada-CV.pdf', PDF);
     await page.click('.cd-ws .cd-form button', 'Upload');
@@ -592,9 +655,9 @@ try {
     await page.click('.cd-ws [data-site="indeed"] .cd-drop', 'More');
     assert.deepEqual(await texts(page, '.cd-pop:popover-open button'), ['Change', 'Something is wrong', 'Link for the customer', 'Remove']);
     await page.click('.cd-pop:popover-open button', 'Something is wrong');
-    await page.type('.cd-ws [data-site="indeed"] [name="reason"]', 'Asks for a code');
+    await choose(page, '.cd-ws [data-site="indeed"]', 'It asks for a code');
     await page.click('.cd-ws [data-site="indeed"] .cd-form button', 'Save');
-    await page.sees('.cd-ws [data-site="indeed"]', 'Asks for a code');
+    await page.sees('.cd-ws [data-site="indeed"]', 'It asks for a code');
     await page.click('.cd-ws [data-site="indeed"] .cd-drop', 'More');
     await page.click('.cd-pop:popover-open button', 'Link for the customer');
     await page.sees('.cd-ws [data-site="indeed"] .cd-secret code', '/collect-login#');

@@ -296,7 +296,7 @@ body.staff-page :is(.cd-kpi, .cd-stat, .cd-pop-item, .cd-name, .cd-drop, .cd-tod
   body.staff-page .cd-ws .button { padding-inline: 14px; }
   body.staff-page .cd-ws-tabs { padding: 0 4px; }
   body.staff-page .cd-ws-status { padding: 8px 14px; }
-  body.staff-page .cd-ws-body { padding: 10px 10px 20px; }
+  body.staff-page .cd-ws-body { padding: calc(var(--top, 191px) + 10px) 10px 20px; scroll-padding-top: calc(var(--top, 191px) + 10px); }
   body.staff-page .cd-facts > div { grid-template-columns: minmax(0, 1fr); }
   body.staff-page .cd-languages > div { grid-template-columns: minmax(0, 1fr) 92px; }
 }

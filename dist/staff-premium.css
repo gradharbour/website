@@ -546,6 +546,13 @@ body.staff-page .aq-results-table thead th:not(:first-child) { text-align: right
 /* ---------- Drop-down with a search, or with several choices (staff-pick.js) ---------- */
 /* Closed it is a box like every other one, with the same line, corner and height. */
 body.staff-page .pick { display: grid; align-content: start; gap: 4px; min-width: 0; }
+body.staff-page .pick[hidden] { display: none; }
+/* Its name looks like the names of the boxes beside it: bold in a form, small in a row of filters, unseen in a line of languages. */
+html body.customer-page.dash.staff-page .pick > label { margin: 0; font-size: 13.5px; font-weight: 600; }
+html body.customer-page.dash.staff-page .crm-toolbar > .pick > label { color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
+body.staff-page .cd-languages .pick > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+body.staff-page .crm-toolbar > .pick { flex: 0 1 180px; }
+@media (pointer: fine) { body.staff-page .crm-toolbar > .pick .pick-box { min-height: 40px; border-radius: 8px; } }
 body.staff-page .pick-box { position: relative; display: flex; align-items: center; min-width: 0; min-height: 44px; padding: 5px 34px 5px 6px; border: 1px solid var(--control-line); border-radius: 10px; background: var(--g-solid); }
 body.staff-page .pick-box::after { content: ''; position: absolute; top: 50%; right: 15px; width: 7px; height: 7px; margin-top: -6px; border: solid var(--ink); border-width: 0 1.7px 1.7px 0; transform: rotate(45deg); pointer-events: none; }
 html body.customer-page.dash.staff-page .pick-box > .pick-open { position: absolute; inset: 0; width: 100%; padding: 0 34px 0 12px; border: 0; border-radius: 9px; background: none; color: var(--ink); font: 500 15px/1.4 var(--font); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transform: none; }

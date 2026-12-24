@@ -3,6 +3,8 @@
 // press; from there it is a normal role in the Apply queue. The notes of that role stay empty, because the customer can read them.
 // Nothing is asked for before the tab opens, and an employer's contacts only when their job is opened.
 import { api, byId } from '/portal-shared.js';
+import { PLACES } from '/staff-lists.js';
+import { pick } from '/staff-pick.js';
 import { chip, copy, dayLabel, dublinDay, el, realName, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 
 const PAGE = 25;
@@ -31,6 +33,9 @@ function start(session) {
   const status = el('p', { class: 'crm-counts', id: 'jf-status', role: 'status' });
   const feedback = el('p', { class: 'portal-feedback', id: 'jf-feedback', role: 'status', tabindex: '-1', hidden: true });
   let customers = [];
+  // The employers and places of the jobs that were on screen. Any other can be typed.
+  const seen = { company: new Set(), place: new Set() };
+  const sorted = (key) => [...seen[key]].sort((a, b) => a.localeCompare(b));
 
   // One place that asks the server for a list: the newest question wins, an error keeps what is on screen.
   const asker = () => {
@@ -91,16 +96,15 @@ function start(session) {
   const valueName = el('span', { text: ASKS.search[1] });
   const value = el('input', { name: 'value', maxlength: '200', autocomplete: 'off', required: true });
   const valueLabel = el('label', { class: 'crm-grow' }, valueName, value);
-  const askPlace = el('input', { name: 'place', maxlength: '80', autocomplete: 'off' });
-  const placeLabel = el('label', {}, 'Place', askPlace);
+  const askPlace = pick('Place', 'place', { choices: PLACES, own: true, empty: 'Any place', maxlength: '80' });
   const send = el('button', { type: 'submit', class: 'button primary', text: 'Ask Scrape Studio' });
-  const askForm = el('form', { class: 'crm-toolbar', id: 'jf-ask' }, el('label', {}, 'What', kind), valueLabel, placeLabel, send);
+  const askForm = el('form', { class: 'crm-toolbar', id: 'jf-ask' }, el('label', {}, 'What', kind), valueLabel, askPlace, send);
   const shape = () => {
     const [, label, withPlace] = ASKS[kind.value];
     valueName.textContent = label;
     valueLabel.hidden = !label;
     value.required = Boolean(label);
-    placeLabel.hidden = !withPlace;
+    askPlace.hidden = !withPlace;
   };
   kind.addEventListener('change', shape);
   askForm.addEventListener('submit', async (event) => {
@@ -108,9 +112,9 @@ function start(session) {
     const [, label, withPlace] = ASKS[kind.value];
     send.disabled = true;
     try {
-      const ask = await request({ kind: kind.value, value: label ? value.value : '', place: withPlace ? askPlace.value : '' });
+      const ask = await request({ kind: kind.value, value: label ? value.value : '', place: withPlace ? askPlace.field.value : '' });
       value.value = '';
-      askPlace.value = '';
+      askPlace.fill('');
       say(askFeedback, ask.state === 'taken' ? 'Scrape Studio is working on this already.' : 'Asked. Scrape Studio takes it along when it next runs.');
     } catch (error) {
       say(askFeedback, error.message, true);
@@ -160,11 +164,12 @@ function start(session) {
   const found = el('div', { class: 'jf-found', id: 'jf-found', role: 'status' });
   const more = action('Show more', () => loadJobs(true));
   const search = el('input', { type: 'search', name: 'q', maxlength: '100', autocomplete: 'off' });
-  const place = el('input', { type: 'search', name: 'place', maxlength: '80', autocomplete: 'off' });
+  const place = pick('Place', 'place', { choices: () => [...new Set([...PLACES, ...sorted('place')])], own: true, empty: 'Any place', maxlength: '80' });
+  const employer = pick('Employer', 'employer', { choices: () => sorted('company'), own: true, empty: 'Any employer', maxlength: '100' });
   const forWhom = el('select', { name: 'customer' }, el('option', { value: '', text: 'Everybody' }));
   const show = el('select', { name: 'status' }, el('option', { value: 'open', text: 'Open jobs' }), el('option', { value: 'closed', text: 'Closed jobs' }), el('option', { value: 'dropped', text: 'Taken out' }));
   const jobForm = el('form', { class: 'crm-toolbar', id: 'jf-search', role: 'search', 'aria-label': 'Find a job' }, el('label', { class: 'crm-grow' }, 'Search', search),
-    el('label', {}, 'Place', place), el('label', {}, 'For', forWhom), el('label', {}, 'Show', show), el('button', { type: 'submit', class: 'button secondary', text: 'Search' }));
+    employer, place, el('label', {}, 'For', forWhom), el('label', {}, 'Show', show), el('button', { type: 'submit', class: 'button secondary', text: 'Search' }));
   const askJobs = asker();
   let jobsShown = 0;
 
@@ -265,12 +270,12 @@ function start(session) {
       lines.push(el('p', { text: words(total, ...kindOf) + (customer ? ' for ' + customer.name + ', who looks for ' + customer.roles.join(', ') + '. Jobs on their list already are left out.' : '') }));
     }
     const actions = el('div', { class: 'portal-actions' });
-    if (customer?.place && total && place.value.trim().toLowerCase() !== customer.place.toLowerCase()) {
-      actions.append(action('Only ' + customer.place + ' and remote', () => { place.value = customer.place; loadJobs(); }));
+    if (customer?.place && total && place.field.value.trim().toLowerCase() !== customer.place.toLowerCase()) {
+      actions.append(action('Only ' + customer.place + ' and remote', () => { place.fill(customer.place); loadJobs(); }));
     }
     const wanted = search.value.trim() || customer?.roles[0]?.replace(/\s*\(.*?\)/g, '') || '';
     if (!total && show.value === 'open' && wanted) {
-      const where = place.value.trim() || customer?.place || '';
+      const where = place.field.value.trim() || customer?.place || '';
       const ask = action('Ask Scrape Studio for “' + wanted + '”' + (where ? ' in ' + where : ''), async () => {
         ask.disabled = true;
         try {
@@ -300,7 +305,9 @@ function start(session) {
 
   function loadJobs(next = false) {
     const params = new URLSearchParams();
-    for (const [name, control] of [['q', search], ['place', place], ['customer', forWhom]]) if (control.value.trim()) params.set(name, control.value.trim());
+    // The search looks at titles and employers with the same words. It reads the first six, so the employer goes in front.
+    const asked = { q: [employer.field.value, search.value].map((text) => text.trim()).filter(Boolean).join(' ').slice(0, 100), place: place.field.value.trim(), customer: forWhom.value };
+    for (const [name, text] of Object.entries(asked)) if (text) params.set(name, text);
     if (show.value !== 'open') params.set('status', show.value);
     if (next) params.set('offset', String(jobsShown));
     return askJobs('/api/staff/jobs-found' + (params.size ? '?' + params : ''), jobs, (answer) => {
@@ -308,6 +315,7 @@ function start(session) {
       paintStatus(answer);
       paintAsks(answer.asks);
       if (!next) { jobs.replaceChildren(); jobsShown = 0; }
+      for (const job of answer.jobs) for (const key of ['company', 'place']) if (job[key]) seen[key].add(job[key]);
       jobs.append(...answer.jobs.map((job) => jobRow(job, answer.customer)));
       jobsShown += answer.jobs.length;
       paintFound(answer.total, answer.customer);
@@ -316,7 +324,7 @@ function start(session) {
     });
   }
   jobForm.addEventListener('submit', (event) => { event.preventDefault(); loadJobs(); });
-  for (const select of [forWhom, show]) select.addEventListener('change', () => loadJobs());
+  for (const select of [forWhom, show, employer.field, place.field]) select.addEventListener('change', () => loadJobs());
 
   // ---------- The three parts ----------
   let peopleAsked = false;

@@ -99,6 +99,8 @@ export const sayWhy = (line, above, error) => (inSight(line) ? say(line, error.m
 let newest = null;
 const newestAccounts = () => (newest ||= firstLoad('/api/staff/candidates?q=&offset=0').then(({ candidates }) => candidates)
   .catch(() => { newest = null; return []; }));
+// The same accounts, to choose one of them. Only owners and admins may see customers, so nobody else asks.
+export const customerList = () => (session?.can.has('ops') ? newestAccounts() : Promise.resolve([]));
 // Names by account id. The support list names an email address only (staffSupport in server/staff.mjs), so the names come from that list.
 // Anyone else shows with their email address.
 export const customerNames = () => newestAccounts().then((list) => new Map(list.map(({ id, name, profile }) => [id, name || profile?.name || ''])));
