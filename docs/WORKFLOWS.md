@@ -155,7 +155,7 @@ Control:
 
 | Control | Where | Default |
 | --- | --- | --- |
-| Per-customer Start and Pause | Customers tab and customer file: `PUT /api/staff/candidates/:id/autopilot` with `action` `start`, `pause`, `cap` and the row `version` (stale versions are refused) | Off. `start` needs a CV, Application Support turned on, a live paid service that covers applying, and target roles and locations. |
+| Per-customer Start and Pause | The customer's window and the **More** menu of their card: `PUT /api/staff/candidates/:id/autopilot` with `action` `start`, `pause`, `cap` and the row `version` (stale versions are refused) | Off. `start` needs a CV, Application Support turned on, a live paid service that covers applying, and target roles and locations. |
 | Daily cap | `applydesk_autopilot.daily_cap` | 12 (range 1 to 20). At most 5 job-board applications a day inside that cap. |
 | Global settings | `GET` or `PUT /api/staff/applydesk/settings` (read `ops`, write owner), one JSON row in `crm_settings` key `applydesk`: `owner`, `accountAccessLive`, `parallel`, `cloudLive`, `ownerWhatsapp` | All off or null; `parallel` 4 |
 | Worker isolation | Each customer: own temp folder, own lease, own run summary row. A worker never opens another customer's folder. | |

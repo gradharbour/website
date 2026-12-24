@@ -696,7 +696,7 @@ async function agentBaseCv(request, env, agent, candidateId) {
   return response;
 }
 
-// A run's summary for one customer: counts only, shown on the customer file and in Operations.
+// A run's summary for one customer: counts only, shown in the customer's window.
 const AGENT_DROPPED = ['fit', 'ats', 'closed', 'job-board', 'duplicate', 'language', 'right-to-work'];
 
 async function agentRun(request, env, agent) {

@@ -131,7 +131,7 @@ async function connectionLinkMake(request, env, url, user, candidateId) {
   const home = connectionHome(env);
   const db = env.DB;
   const data = await readJson(request, 1000);
-  if (data.site === 'job-email') fail(422, 'The job email is connected with Google from the customer file, not with a link.');
+  if (data.site === 'job-email') fail(422, 'The customer connects the job email with Google on their dashboard, under Details, not with a link.');
   const { site, host } = vaultTarget(data);
   if (await stmt(db, 'SELECT 1 AS yes FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first()) fail(409, 'This customer asked for their data to be deleted.');
   const token = jobBase64Url(crypto.getRandomValues(new Uint8Array(32)));

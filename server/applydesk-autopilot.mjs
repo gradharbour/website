@@ -1,6 +1,6 @@
 // Apply Desk autopilot switch (spec 2026-12-13-apply-desk-autopilot-design.md): one row per customer in
 // applydesk_autopilot says whether the autopilot runs for them and how many applications a day it may send. The team
-// starts and pauses it from the customer file; nothing starts unless the customer is ready (a CV, the application
+// starts and pauses it from the customer's window; nothing starts unless the customer is ready (a CV, the application
 // service on, a live paid service that covers applying, and target roles and locations). The team takes every decision:
 // no approval, consent or log-in code is ever asked from the customer (Deepak, 23 Dec 2026).
 // Routes (staff need 'ops': owners and admins):

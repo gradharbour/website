@@ -3,7 +3,7 @@
 // ticks. It asks for details only, never for a consent or an approval (Deepak, 23 Dec 2026). Each item is done, missing or out of date, with
 // a plain reason. The customer has the same list on their page, in GET /api/me/details (customer-dashboard.mjs).
 // Routes:
-//   GET  /api/staff/candidates/:id/details-checklist               'ops'  the list for the customer file
+//   GET  /api/staff/candidates/:id/details-checklist               'ops'  the list for the customer's window
 //   POST /api/staff/candidates/:id/details-checklist/ask           'ops'  one email and one dashboard notice listing the open items, once a day
 //   POST /api/staff/candidates/:id/details-checklist/tick          'ops'  body { item, done } the team ticks "Job email added to LinkedIn" after a test
 // Response: { items: [{ key, label, group, status: 'done' | 'missing' | 'out-of-date', why, required }], complete, required, open, updatedAt, answers }.

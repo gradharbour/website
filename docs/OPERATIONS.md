@@ -169,7 +169,7 @@ Open a customer and go to **Account**. **Add** a site's login (the password box 
 
 ### Cloud run
 
-A Claude Code cloud routine starts every 2 hours (`0 */2 * * *`) and follows `apply-desk/AUTOPILOT.md`: one worker per customer, each in its own temp folder, each ending with `cleanup`. It finishes with counts and short reasons only. Run summaries show on the customer file and in Operations.
+A Claude Code cloud routine starts every 2 hours (`0 */2 * * *`) and follows `apply-desk/AUTOPILOT.md`: one worker per customer, each in its own temp folder, each ending with `cleanup`. It finishes with counts and short reasons only. Run summaries show in the customer's window.
 
 ### Open for the founder
 
