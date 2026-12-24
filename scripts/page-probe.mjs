@@ -162,7 +162,8 @@ function markup(html, page) {
 
 // views: { 'view id': 'the id of the element the module draws in' } (or several ids, or [id, tag] pairs). Nothing is on screen until show(view).
 // extra: more of the browser for a module that needs it, such as a window that carries events ({ window, history, matchMedia }).
-export async function openPage({ views = {}, html = [], modules, fetch, extra = {}, session = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks'] } }) {
+// late: modules that are still loading when the page says it is ready, as on a slow connection. They run with arrive().
+export async function openPage({ views = {}, html = [], modules, late = [], fetch, extra = {}, session = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks'] } }) {
   observers = [];
   const page = new EventTarget();
   page.createElement = (tag) => new Element(tag, page);
@@ -202,7 +203,7 @@ export async function openPage({ views = {}, html = [], modules, fetch, extra = 
   for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   // The page's modules import each other by site address ("/staff-crm-kit.js"): copy them to one folder, by file name.
   const folder = await mkdtemp(join(tmpdir(), 'gh-page-'));
-  const wanted = [...modules];
+  const wanted = [...modules, ...late];
   for (const name of wanted) {
     const source = await readFile(new URL(name, dist), 'utf8');
     await writeFile(join(folder, name.replace(/\.js$/, '.mjs')), source.replace(/(from\s+|import\s+)'\/([\w-]+)\.js'/g, (_, word, file) => {
@@ -213,10 +214,12 @@ export async function openPage({ views = {}, html = [], modules, fetch, extra = 
   const load = (name) => import(pathToFileURL(join(folder, name.replace(/\.js$/, '.mjs'))).href);
   const loaded = Object.fromEntries(await Promise.all(modules.map(async (name) => [camel(name.replace(/\.js$/, '')), await load(name)])));
   const kit = wanted.includes('staff-crm-kit.js') ? await load('staff-crm-kit.js') : null; // null: a page of the customer
-  await rm(folder, { recursive: true, force: true });
+  const tidy = () => rm(folder, { recursive: true, force: true });
+  if (!late.length) await tidy();
   return {
     document: page, requests, modules: loaded, kit,
     start: () => kit.staffReady(session),
+    async arrive() { for (const name of late) await load(name); await tidy(); },
     show(view) { for (const item of page.querySelectorAll('.s-view')) item.classList.toggle('is-active', item.id === view); },
     // Wait until something is true on the page (requests and drawing are asynchronous).
     async until(test, what = 'the page') {

@@ -42,7 +42,10 @@ function startSwitch() {
     });
   }
   window.addEventListener('hashchange', follow);
+  // The address the page was opened with: once more after the tab is open (for the scrolling), and now, because this file can finish
+  // loading after the page has already said that it is ready.
   document.addEventListener('gh:staff-ready', follow);
+  follow();
 }
 
 // ---------- All in one ----------

@@ -225,9 +225,10 @@ const VIEWS = ['contacts', 'hiring-contacts', 'messages', 'tasks', 'whatsapp', '
 // says that the page is ready.
 // page.refuse: an address that answers "busy" as long as it is set. page.slow: [words of an address, a promise] holds its answer back.
 // page.plus: [an address, more fields] for what this small database does not hold. page.held: the next request with these words waits (hold).
-const deskPage = async (session = OWNER, remembered = {}) => {
+// at: the address Operations is opened with. late: parts of the page that load only after it said that it is ready.
+const deskPage = async (session = OWNER, remembered = {}, { at = '', late = [] } = {}) => {
   const busy = () => new Response(JSON.stringify({ error: 'The server is busy. Try again.' }), { status: 503, headers: { 'content-type': 'application/json' } });
-  const page = await openPage({ views: { today: 'cc-today' }, html: VIEWS, modules: DESK, session,
+  const page = await openPage({ views: { today: 'cc-today' }, html: VIEWS, modules: DESK.filter((name) => !late.includes(name)), late, session,
     fetch: async (path, init) => {
       if (page.slow && path.includes(page.slow[0])) await page.slow[1];
       if (page.held && ((init?.method || 'GET') + ' ' + path).includes(page.held.words)) {
@@ -245,8 +246,10 @@ const deskPage = async (session = OWNER, remembered = {}) => {
   page.opened = [];
   window.addEventListener('gh:open-customer', (event) => page.opened.push(event.detail));
   page.go = (hash) => { location.hash = hash; window.dispatchEvent(new Event('hashchange')); };
+  location.hash = at;
   page.start();
   page.document.dispatchEvent(new Event('gh:staff-ready'));
+  if (late.length) await page.arrive();
   await page.settle();
   // The list Messages shows, and the choices of its switch as a person reads them.
   page.panel = () => page.document.getElementById('messages').children.filter((item) => item.classList.contains('portal-panel') && !item.hidden && !item.classList.contains('is-off'))
@@ -371,6 +374,15 @@ await section('Each address of Messages opens its own list; #messages keeps the 
   page.go('#today');
   page.go('#messages');
   assert.equal(page.panel(), 'inbox');
+});
+
+await section('Operations opened at an address of Messages shows that list, also when the switch loads after the rest of the page.', async () => {
+  for (const late of [[], ['staff-inbox.js']]) {
+    for (const id of ['enquiries', 'inbox', 'mail-drafts', 'unified-inbox']) {
+      const page = await deskPage(OWNER, {}, { at: '#' + id, late });
+      assert.equal(page.panel(), id, id + (late.length ? ', the switch loads last' : ''));
+    }
+  }
 });
 
 await section('The switch shows what waits in each list, and the address follows it.', async () => {
