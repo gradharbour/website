@@ -268,7 +268,9 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     const changes = eventsOf.get(row.applicationId) || [];
     for (const reply of repliesOf.get(row.id) || []) {
       const step = employerStep(reply.category);
-      timeline.push({ stage: employerMisread(step, row, reply.date, changes) ? 'reply' : step, date: reply.date, note: reply.category.replaceAll('-', ' ') });
+      const misread = employerMisread(step, row, reply.date, changes);
+      // Taken back by the team: the customer reads "Employer replied", not "Offer". The team still sees what the engine read.
+      timeline.push({ stage: misread ? 'reply' : step, date: reply.date, note: misread && !staff ? undefined : reply.category.replaceAll('-', ' ') });
     }
     const updates = (row.applicationId && updatesOf.get(row.applicationId)) || [];
     for (const update of [...updates].reverse()) timeline.push({ stage: employerStep(update.category), date: update.receivedAt, note: update.label });

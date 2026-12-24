@@ -223,6 +223,8 @@ console.log('Passed Overview and Jobs: 9 of 15 roles, and no score, note, file n
     [['interview', 'interview'], ['offer', 'offer'], ['reply', 'reply'], ['reply', 'reply'], ['submitted', 'submitted'], ['reply', 'reply']]);
   assert.deepEqual(page.get('p-cancelled').timeline.map((step) => step.stage), ['shortlisted', 'submitted', 'interview', 'rejected']);
   for (const kind of ['interview', 'offer']) assert.deepEqual(page.get('p-mistake-' + kind).timeline.map((step) => step.stage), ['shortlisted', 'submitted', 'reply', 'rejected'], 'a wrong ' + kind + ' that the team took back, before a no');
+  // The history says "Employer replied" then, not "Offer": the words of a step come from its note (stepText, dist/customer-job.js).
+  for (const id of ['p-mistake', 'p-mistake-interview', 'p-mistake-offer']) assert.deepEqual(page.get(id).timeline.filter((step) => step.stage === 'reply').map((step) => step.note), [undefined], 'the wrong word is not told: ' + id);
   assert.deepEqual([...page.values()].filter((item) => item.cover).map((item) => item.id).sort(), ['l-form', 'l-sent'], 'a letter shows only when it is known that it was sent');
   for (const id of page.keys()) {
     const text = await call('/api/application-service/' + id + '/cover', { headers: person('proof') }, page.get(id).cover ? 200 : 404);
