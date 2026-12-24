@@ -29,7 +29,12 @@ GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone i
 7. **Consent.** New work (`find`, `tailor`, `apply`, deliverables) needs the person's application service on
    (`active`). Outcomes (`track`: statuses, employer emails and closed jobs) may still be synced while it is paused. Nothing is accepted
    for a person who withdrew or asked for deletion. Deleting a person removes their agent records (both ledgers),
-   leases and deliverables and takes their identity out of the activity log.
+   leases, deliverables, runs, orders, facts and settings and takes their identity out of the activity log.
+   **Paused** (24 Dec 2026): when the team presses Pause for a person who was started once, new work stops at once with a `409`
+   (`Apply Desk is paused for this customer.`): no new role, CV, letter, Word copy, deliverable, evaluation or facts, and no
+   `find` or `tailor` lease, renewals included. What already happened still goes through: applications, statuses, employer
+   emails, closed jobs, the `apply` and `track` leases, and the end of a run. A past application, or one the person sent alone,
+   may bring its own match in the same sync call. A person who was never started is treated as before.
 8. **Paid services.** New work also needs a live paid service that covers it (Operations > a customer > Services,
    `customer_services`, server/service-access.mjs): live means given, not removed, and not past its expiry date (Irish
    dates). Finding jobs (`find`, `match`) needs Application support or Job search. Tailoring a CV for a job and applying
@@ -77,15 +82,18 @@ access gate (they check their own key).
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `GET /api/agent/roster` | | `{weekStart, parallel, people:[{candidateId,email,name,weeklyGoal,appliedThisWeek,services,autopilot,dailyCap,builtToday}], leases:[{candidateId,stage,agent,expiresAt}]}`. Only people with the service on, a live paid service and no deletion request. `services` is `[{service,label,expiresOn,daysLeft}]`, the soonest end first. `autopilot` is true only while the team's Apply Desk switch is running for the person; `teamDecides` is true when the team holds the customer's standing OK; `dailyCap` is the most applications a day (default 12); `builtToday` counts the tailored CVs agents synced for the person today (Irish date). `parallel` (1 to 8, default 4) is how many customers one run works on at once; the owner sets it. |
-| `GET /api/agent/people/:candidateId` + header `X-Candidate-Email` | | `{person:{candidateId,email,name,mode,deleting,joinedOn,services,linkedin}, profile, preferences, form, matches, applications}`. `form` is the customer's own answers from the service form (city, visa, sponsorship, phone, notice, pay, employers to skip and their saved answers); `{}` when there are none. The run reads these first (audit item 38). `joinedOn` is the Irish date the person's account was made; `services` is their live paid services, `[{service,label,purchasedOn,expiresOn,daysLeft}]`. `linkedin` is the person's saved LinkedIn profile link or null. Each application has `updates`, the employer emails already recorded for it, newest first: `[{category,sender,subject,receivedAt,source}]`. `matches` has the `approvals.json` shape plus `reviewCvSha256` and `reviewCvAtsScore`, and `declineReason` on a role the team declined with a reason (`level`, `field`, `location`, `employer`, `pay`, `permission`, `language`, `other`): the run ranks similar roles lower (audit item 56). For a person asking for deletion only `person` is returned. |
+| `GET /api/agent/roster` | | `{weekStart, parallel, sameJob, logId, people:[{candidateId,email,name,weeklyGoal,appliedThisWeek,services,autopilot,paused,dailyCap,builtToday,settingsRev,jobsRev}], leases:[{candidateId,stage,agent,expiresAt}]}`. Only people with the service on, a live paid service and no deletion request. `services` is `[{service,label,expiresOn,daysLeft}]`, the soonest end first. `autopilot` is true only while the team's Apply Desk switch is running for the person; `paused` is true when it was started once and is off now; `dailyCap` is the most applications a day (default 12); `builtToday` counts the tailored CVs agents synced for the person today (Irish date), without those the team asked for with an order. `settingsRev` and `jobsRev` are short texts that only ever have to be compared: another `settingsRev` means the person's settings, answers, CV, facts or services changed, another `jobsRev` that one of their roles or applications did. `sameJob` is how many customers may get the same job. `logId` is the newest number of the activity log, the first `since` of a beat. `parallel` (1 to 8, default 4) is how many customers one run works on at once; the owner sets it. |
+| `GET /api/agent/people/:candidateId?since=<jobsRev>` + header `X-Candidate-Email` | | `{person:{candidateId,email,name,mode,deleting,joinedOn,services,linkedin}, settingsRev, jobsRev, logId, settings, facts, profile, preferences, form, matches, applications}`. `settings` is the finished list of this person's settings (see Settings below). `facts` is `{state,version,text,cvId,draftCvId}` with `state` `none`, `draft` or `confirmed`; `text` holds only what a team member confirmed, never a draft. `since` leaves out the matches and applications that did not change since that `jobsRev`; without it all are there. `form` is the customer's own answers from the service form (city, visa, sponsorship, phone, notice, pay, employers to skip and their saved answers); `{}` when there are none. The run reads these first (audit item 38). `joinedOn` is the Irish date the person's account was made; `services` is their live paid services, `[{service,label,purchasedOn,expiresOn,daysLeft}]`. `linkedin` is the person's saved LinkedIn profile link or null. Each application has `updates`, the employer emails already recorded for it, newest first: `[{category,sender,subject,receivedAt,source}]`. `matches` has the `approvals.json` shape plus `reviewCvSha256` and `reviewCvAtsScore`, `queue` (its state in the Apply queue, or null), `addedBy` (`tool` or `team`), and `declineReason` on a role the team declined with a reason (`level`, `field`, `location`, `employer`, `pay`, `permission`, `language`, `other`): the run ranks similar roles lower (audit item 56). For a person asking for deletion only `person` is returned. |
 | `GET /api/agent/knowledge` | | `{knowledgeVersion, entries:[{id,kind,topic,service,title,question,answer,short,publishedAt}]}`. The published library entries that have **Agents** ticked, with live values filled in. `service` is a catalogue id or null. An entry with a value the site cannot fill is left out. No customer data. |
 | `POST /api/agent/leases` | `{candidateId,email,stage,seconds?}` | `{lease:{candidateId,stage,agent,acquiredAt,expiresAt}}`, or `409` naming the holder and expiry. A new `find` lease starts one customer run and counts against the owner's daily cloud run limit (Operations > Settings > AI spend caps, 50 by default, per Irish day); a renewal does not count. Past the limit: `429` with the reason, and no lease. |
 | `POST /api/agent/leases/release` | `{candidateId,email,stage}` | `{released:true}` (only your own lease is removed). |
-| `POST /api/agent/sync` | `{schema:"gradharbour.applydesk.push.v2", records:[...]}`, 1 to 50 records, best sent 6 at a time (see below) | `{schema, results:[{key,kind,state,id?,status?,error?}]}`, one result per record, in order. |
+| `POST /api/agent/beat` | `{schema:"gradharbour.applyjet.beat.v1", app?, nextRunAt?, since?, take?, runs?, orders?}` | `{at,everySeconds,since,changed,stop,orders,runsLeftToday}`. Says how far each run is and brings back what the team wants: see The beat below. |
+| `POST /api/agent/evals` | `{candidateId,email,runId?,evals:[{matchId,score,verdict,flags,confidence,real,gaps,lead,rows}]}`, 1 to 20 | `{results:[{matchId,state,why?}]}` with `state` `saved`, `ignored` (the team decided already, the job is closed, or the role is not this person's; do not send it again) or `rejected` (a wrong value, `why` says which). Why a role fits, for the team only. `score` (0 to 100), `verdict` and `flags` replace the match's `fit`; the rest is kept beside it: `confidence` up to 20 characters, `real` up to 200, 5 `gaps` of 120, 3 `lead` points of 200 and 12 `rows` `{need,weight,fit,proof}`. |
+| `POST /api/agent/people/:candidateId/facts` + header `X-Candidate-Email` | `{text,cvId?}`, `text` up to 60,000 characters, `cvId` the person's own CV it was made from | `201 {state:"created",version}` or `200 {state:"duplicate",version}` for the same draft again; `409` when the person has another CV now. A draft of the facts. It waits until a team member confirms it, and only confirmed facts leave the server. |
+| `POST /api/agent/sync` | `{schema:"gradharbour.applyjet.push.v3", records:[...]}`, 1 to 50 records, best sent 6 at a time (see below). The older name `gradharbour.applydesk.push.v2` stays valid | `{schema, results:[{key,kind,state,id?,status?,error?}]}`, one result per record, in order. `schema` is the one that was sent. |
 | `GET /api/agent/people/:candidateId/connections` + header `X-Candidate-Email` | | `{connections:[{site,label,host,status,loginEmail,attentionReason}]}`: that one customer's job accounts (job email first; empty for a person asking for deletion). Never a password: a person reveals it in Operations. Looked up only by that customer's id and email; anything else is 404. |
 | `GET /api/agent/people/:candidateId/cv` + header `X-Candidate-Email` | | The base CV the customer uploaded (the PDF bytes, `Content-Security-Policy: default-src 'none'; sandbox`), so the run can build its facts from the form and the CV. Only for a person on the roster whose `autopilot` is true. Anything else (wrong email, another person, switch off, no CV) is the same `404 {"error":"No CV on file."}`. Each read is one activity-log row, `Base CV read`. Never keep the file. |
-| `POST /api/agent/runs` | `{candidateId,startedAt,finishedAt,found,dropped,built,avgAts,errors,costCents?}` | `201 {id}`. `costCents` (optional, whole euro cents, 0 to 100000) is what the run cost when it knows: recorded spend for the weekly founder report. One run's summary for one customer, shown in the customer's window. `startedAt` and `finishedAt` are ISO times (finish not before start); `found`, `built` are whole numbers; `dropped` is `{fit,ats,closed,"job-board",duplicate,language,"right-to-work"}` counts (`language`: roles dropped because they need a language the customer has not named; `right-to-work`: roles closed to the customer's permission) (any subset); `avgAts` is 0 to 100; `errors` is up to 20 strings of up to 200 characters. `checkedOpen` (up to 100 match ids) and `checkedOpenUrls` (up to 100 https job links, matched like sync records) name the postings the run read as still open: a team member may take those roles for the next 24 hours (QA G13; `autopilot.py route --folder --job-id` notes them and `report --folder` sends them). Only the person's own jobs are marked; an unknown link is skipped. Only counts and short reasons, never CV or job text. `422` for a wrong shape, `404` for an unknown person. |
+| `POST /api/agent/runs` | `{candidateId,email?,startedAt,finishedAt,found,dropped,built,avgAts,errors,costCents?,runId?,orderId?,settingsRev?,state?}` | `201 {id}`, or `200 {id,state:"duplicate"}` for a `runId` that was reported before. `runId` closes the run of the beats (`state` `done` or `failed`) and ends its order `orderId`; with it `email` is required, and an `email` that is sent is always checked. A `runId` of another person or key is `409`. `costCents` (optional, whole euro cents, 0 to 100000) is what the run cost when it knows: recorded spend for the weekly founder report. One run's summary for one customer, shown in the customer's window. `startedAt` and `finishedAt` are ISO times (finish not before start); `found`, `built` are whole numbers; `dropped` is `{fit,ats,closed,"job-board",duplicate,language,"right-to-work"}` counts (`language`: roles dropped because they need a language the customer has not named; `right-to-work`: roles closed to the customer's permission) (any subset); `avgAts` is 0 to 100; `errors` is up to 20 strings of up to 200 characters. `checkedOpen` (up to 100 match ids) and `checkedOpenUrls` (up to 100 https job links, matched like sync records) name the postings the run read as still open: a team member may take those roles for the next 24 hours (QA G13; `autopilot.py route --folder --job-id` notes them and `report --folder` sends them). Only the person's own jobs are marked; an unknown link is skipped. Only counts and short reasons, never CV or job text. `422` for a wrong shape, `404` for an unknown person. |
 | `PUT /api/agent/cv` | the PDF, with headers below | `201 {state:"created",id,sha256,atsScore,atsReport}` (`atsReport` is `true` when a report was stored) or `200 {state:"duplicate",id}`. |
 | `POST /api/agent/cv/:id/cover-letter` | `{candidateId,email,text}`, `text` 1 to 6000 characters | `201 {state:"created",id}` or `200 {state:"duplicate",id}` for the same text. The cover letter the run wrote for that tailored CV (audit item 42); the cloud apply fills it into the form's cover letter box. Only for a version this agent uploaded for this person, under the tailor lease. `422` for empty or too long text, `404` for a version that is not this agent's for this person, `409` once the job's application is recorded. |
 | `POST /api/agent/cv/:id/docx` | the Word (.docx) copy of that CV version, raw body, `Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document`, headers `X-Candidate-Id`, `X-Candidate-Email`, `X-Content-SHA256`, optional `X-Filename` | `201 {state:"created",id,sha256,filename}` or `200 {state:"duplicate",...}` for the same file again. Founder rule (15 Dec 2026): application forms get the tailored Word CV; the cloud apply sends it in place of the PDF. Only for a version this agent uploaded for this person, under the tailor lease and the same service rules as the CV. Up to 2 MB, a zip whose central directory lists `word/document.xml`, matching the SHA-256 (`415`, `413`, `422` otherwise). `409` for a different Word file on the same version (upload a new tailored CV instead) or once the job's application is recorded; `404` for a version that is not this agent's for this person. Stored as `candidate-cv-docx/<id>`, apart from the PDF. |
@@ -108,7 +116,7 @@ Nothing is wrong with that record: send it again at once. A 503 is the only `rej
 ### Records
 
 Every record: `key`, `kind`, `candidateId`, `email` and, for every kind except `deliverable`, `url` (the job advert,
-https).
+https). A `match` may carry `runId`, the run that found it.
 
 | kind | lease | fields |
 | --- | --- | --- |
@@ -117,7 +125,7 @@ https).
 | `application` with `past: true` | apply | A past application (data rule 9). `submittedOn` (required, from 2020-01-01 to the person's `joinedOn`), `status` (default `submitted`), `statusOn` (required with any other status: the date of that outcome, from `submittedOn` to today), `cvSha256` (required when a CV was uploaded for the job, and must be that CV; left out when none was kept), `evidenceUrl`, `notes`, `coverLetter`. `409` when the job was declined or closed. Answers `created`, or `duplicate` when the job already has an application. |
 | `application` with `appliedBy: "customer"` | apply | The person applied to this job on their own (QA G14, such as the Accenture case). Needs the match, but no team approval and no tailored CV. `submittedOn` (required, from 2020-01-01 to today), `cvSha256` (optional: only when they used the CV uploaded for this job, and must be that CV), `evidenceUrl`, `notes`. The role counts as decided, its Apply queue row moves to Applied, and the person sees "Applied by you", the team "Applied by the customer" (`appliedBy` on applications: `customer` or `team`). `409` when the job was declined or closed; `422` with `past`. Answers `created`, or `duplicate` when the job already has an application. `autopilot.py self-applied` sends it. |
 | `status` | track | `status` (`submitted`, `interview`, `offer`, `rejected`, `withdrawn`), `notes` (added under the existing notes with the date), `followUpOn` |
-| `email` | track | An email from the employer about an application, read in the person's job-search mailbox. `category` (`received`, `assessment`, `interview`, `offer`, `rejection`, `info`; required), `from` (the sender, up to 200 characters), `subject` (up to 200 characters), `receivedOn` (YYYY-MM-DD, required, not in the future and not before 2020). `404` when the person has no application for `url`. Answers `created` with the update's id, or `duplicate` for a key already used. A change of stage, such as an interview, is sent apart as a `status`. |
+| `email` | track | An email from the employer about an application, read in the person's job-search mailbox. `category` (`received`, `assessment`, `interview`, `offer`, `rejection`, `info`; required), `from` (the sender, up to 200 characters), `subject` (up to 200 characters), `receivedOn` (YYYY-MM-DD, required, not in the future and not before 2020). `meeting` (optional): the interview the email announces, `{start,end,timeZone,format?,location?,link?,deadline?,with?,state?}`, with `start` and `end` as date, time and offset at most 12 hours apart, `link` https, and `state` `confirmed` (default), `moved` or `cancelled`. `404` when the person has no application for `url`. Answers `created` with the update's id, or `duplicate` for a key already used. A change of stage, such as an interview, is sent apart as a `status`. |
 | `close` | track | `reason` (up to 200 characters, for the team). Answers `updated`, or `duplicate` when the job is already closed; `404` without a match, `409` when the job has an application. |
 | `deliverable` | tailor | `service` (`cv`, `linkedin`, `cover-letter`, `interview`), `status` (`not_started`, `in_progress`, `delivered`), `score` and `scoreBefore` (whole numbers, 0 to 100), `detail`, `note` (up to 1000 characters), `fileUrl` (https), `profileUrl` (`linkedin` only: the person's LinkedIn profile link, such as `https://www.linkedin.com/in/name`; saved as their link, which the person and the team see). No `url`. Answers `updated` with id `<candidateId>:<service>`. |
 
@@ -133,13 +141,13 @@ detail left out of a deliverable keeps the saved one.
 
 `Content-Type: application/pdf`, `X-Record-Key`, `X-Candidate-Id`, `X-Candidate-Email`, `X-Job-Url` (a job already
 synced as a match for that person), `X-Content-SHA256` (of the exact file), `X-ATS-Score` (ATS Hound overall, 0 to
-100), `X-Filename` (percent-encoded). Needs the `tailor` lease. Maximum 5 MB.
+100), `X-Filename` (percent-encoded), `X-Run-Id` (optional: the run that wrote it). Needs the `tailor` lease. Maximum 5 MB.
 
 The server enforces the run's rules (audit item 47):
-- A new tailored CV must score 85 or more on ATS Hound (`422`). `X-Past-Application: true` marks the CV that was really sent for a past application; it skips the floor and the cap. Any other value is `422`.
-- At most the person's daily cap of tailored CVs a day (Irish date; `dailyCap` on the roster, default 12). One more is `429`.
+- A new tailored CV must score 60 or more on ATS Hound (`422`). 60 is the lowest for everybody. A person's own lowest score (`resume.limits.ats`) and the goal (`resume.limits.aim`, 85 when nobody chose another) are in their settings: the tool keeps to them. `X-Past-Application: true` marks the CV that was really sent for a past application; it skips the floor and the cap. Any other value is `422`.
+- At most the person's daily cap of tailored CVs a day (Irish date; `dailyCap` on the roster, default 12). One more is `429`. A CV for an order of the team (`engine_orders`, taken by this key) is always let through and not counted.
 - A job the team already approved keeps its CV (`409`, audit item 40). A new CV would undo the team's decision.
-- A new (not past) `application` record whose CV scores under 85 on ATS Hound is `409`.
+- A new (not past) `application` record whose CV scores under 60 on ATS Hound is `409`.
 
 `X-ATS-Report` (optional): the ATS Hound report as base64url JSON without padding, up to 8000 characters. Its
 `overall` must equal `X-ATS-Score`. These fields are kept, each checked; anything else is dropped. A wrong report gets
@@ -155,6 +163,12 @@ The server enforces the run's rules (audit item 47):
 | `pages` | the CV's page count (0 to 50) |
 | `humanize` | how many phrases the audit asks to rewrite (0 to 1000) |
 | `missing` | up to 40 advert keywords the CV lacks, each up to 80 characters; the first 20 distinct ones are kept |
+| `scorer`, `rules`, `goal` | who scored it (up to 40 characters), the `settingsRev` it was written by (up to 64), and the goal it was measured against (0 to 100) |
+| `keywords` | `{found, total}` |
+| `matched` | up to 40 advert keywords the CV has, each up to 40 characters |
+| `checks` | up to 20 checks the tool made, `{name, ok, note}`: a name of up to 24 characters, true or false, and a note of up to 80 |
+
+The report is kept in 4,000 characters. When it is longer, the notes of passed checks go first, then `matched` from the end.
 
 ### Record keys (Apply Desk)
 
@@ -173,6 +187,67 @@ written, so one run working on two customers cannot mix them up.
 When a person's last covering paid service ends (or is removed) while a run holds a lease for them, the next write
 (a sync record that is new work, or a CV upload) is refused with `403`; taking a lease is still `409`. The person is
 off the roster at once. Outcomes (status, close, email) are still recorded.
+
+## The beat
+
+`POST /api/agent/beat` (server/engine-link.mjs). The site cannot reach the tool's computer, so the tool asks: every 60 seconds
+while a run works or it holds an order, every 120 seconds otherwise (`everySeconds` says which). A beat writes one row for each
+run over the last one and no line in the activity log. At most 6 database calls.
+
+What the tool sends:
+
+| field | shape |
+| --- | --- |
+| `app`, `nextRunAt` | the tool's version (60 characters) and when it starts again by itself, or null |
+| `since` | the `since` of the last answer, or the `logId` of the roster |
+| `take` | how many orders it wants to hold, 0 to 5 (5 when left out) |
+| `runs` | up to 8, one for each person: `{runId, candidateId, email, orderId?, settingsRev?, startedAt?, step, done, total, note, steps, waits}`. `runId` is made by the tool, 8 to 64 of letters, digits, `.`, `_` and `-`, the same on every repeat. `step`: `find`, `shortlist`, `open-check`, `read`, `evaluate`, `write`, `build`, `check`, `letter`, `push`. `note` up to 200 characters. `steps` `[{step,at,seconds,count}]`, the last 40 are kept. `waits` `[{kind,matchId,text}]`, up to 20, `kind` `fact`, `form`, `cv`, `status`, `login` or `other` |
+| `orders` | the orders it finished: `[{id, state, message, runId?}]` with `state` `done` or `failed` |
+
+What comes back:
+
+| field | meaning |
+| --- | --- |
+| `changed` | the ids of people something changed for since `since`, not counting what this key did. `null`: read everybody again |
+| `stop` | `[{candidateId, why}]`: stop working for this person at once. `deleting`, `stopped`, `off`, `paused` or `ended`; `unknown` (wrong id or email); `busy` (another run works for them); `over` (this run was already closed) |
+| `orders` | every order this key holds: `[{id, candidateId, kind, matchId, note, leaseUntil}]`. An order that is not there any more was taken back |
+| `runsLeftToday` | new runs left today (Operations > Settings > Runs a day) |
+
+An order is held for 15 minutes and every beat makes that longer. One that lapses goes back to waiting and fails after the third
+time; one that nobody takes within 24 hours expires. One run works for each person. A run that does not beat for 20 minutes gives
+way to a new one. Kinds: `run` (a full run), `find`, `cv` and `letter` (for the role `matchId`) and `open-check`. No order can
+apply, log in, send an email or approve.
+
+## Settings
+
+server/engine-settings.mjs holds the one list of all settings: key, label, choices, default, who may change it and where it is
+kept. Operations and the tool read that list; nothing repeats it. Keys that start with `resume.`, `sources.` and `schedule.` are the
+paths of the tool's own configuration. Ours start with `gh.`. The server puts a person's list together: the default, then the value
+for everybody, then the person's own. The tool gets the finished list in `settings` and never learns where a value came from. A key
+that is missing there was never chosen and stays as the tool's look has it. An unknown key, a value outside the choices, a lowest ATS
+score under 60 and a goal under the lowest score are refused (`422`).
+
+## Control (Operations)
+
+server/engine-staff.mjs, for owners and admins. Only owners change the values for everybody. Every change names the version it saw and
+is one line in the activity log. Whoever saves second gets `409 {error, current}`, for example "Changed by name@example.com at 14:02."
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/staff/engine?customer=` | `{at,logId,catalogue,groups,totals,customers,more,tool}`: every customer with a live service or a switch, or one. `tool` is `{agents:[{name,lastSeenAt,version,nextRunAt}],runsToday,runsMost}`. A customer: `{id,name,email,version,state,missing,running,deleting,now,lastRun,orders,toDecide,toApply,needsPerson,appliedThisWeek,goal,builtToday,dailyCap,minFit,jobs,ownSettings,cvScore,facts,changed}`. `now` is the run of this moment, with `silent` true when its last beat is older than 20 minutes |
+| `GET /api/staff/engine/runs?customer=&state=&before=` | `{runs,nextBefore}`: 50 runs, newest first, those of the older tool too |
+| `GET /api/staff/engine/runs/:id` | `{run,order,roles,cvs}`: its steps and waits, the order it answers, the roles it found and the CVs it wrote with their score reports |
+| `GET`, `PUT /api/staff/engine/defaults` | the values for everybody: `{catalogue,groups,customer,team,version,changed}`. Save `{version, change:{customer?,team?}}`; null takes a value away. `owner`, `parallel` and `cloudRuns` are only shown here and are saved where they were (`route` in the list) |
+| `POST /api/staff/engine/bulk` | `{preview?, customers:[{id,version}], change}` for 1 to 100 customers. `change` is one of `{running}`, `{dailyCap}`, `{goal}`, `{settings:{key:value}}`, `{clear:"all"}` or `{clear:[keys]}` and `{copyFrom:id}` (without the note for the writer). Answer `{preview,changed,customers,refused:[{id,code,why}]}`. A refusal is for one customer only. With `preview: true` nothing is written |
+| `GET`, `PUT /api/staff/candidates/:id/engine` | one customer: `{customer,catalogue,groups,version,state,missing,running,dailyCap,goal,own,shared,settings,settingsRev,facts,changed}`. Save `{version, change}` with the same `change` |
+| `GET`, `PUT /api/staff/candidates/:id/facts` | `{state,version,cv,open,draft,confirmed}`. Save `{version,text}` for a new draft, with `confirm: true` for the text a CV may use; `422` while a line says "to be confirmed" |
+| `POST /api/staff/engine/orders` | `{customers,kind,matchId?,note?,takeBack?}` for 1 to 100 customers. Answer `{asked:[{id,customer}],refused:[{customer,code,why,orderId?}]}`, `201` when something was asked. An order that is open already is refused with its number. `cv` for an approved role is refused with `approved` until `takeBack: true` says that the approval goes back |
+| `DELETE /api/staff/engine/orders/:id` | takes a waiting or taken order back; `409` when it has ended |
+
+A version is the switch's, a dot and that of the settings, such as `4.3`. Refusal codes of a bulk change: `missing-cv`, `service-off`,
+`service-ended`, `no-facts`, `visa`, `deleting`, `unknown`, `changed`, `same`, `scores`. Of an order: `unknown`, `deleting`, `stopped`,
+`off`, `ended`, `paused`, `not-started`, `open`, `unknown-role`, `sent`, `closed`, `declined`, `taken`, `approved`. When customers are started here,
+the email that says so goes out with the 5-minute job, and not at all when they are paused again before it went.
 
 ## The autopilot run
 
@@ -202,7 +277,8 @@ date), `actor_kind` (`customer`, `staff`, `agent`, `system`, `visitor`), actor i
   message, session booked, application service settings, draft, mailbox, deletion request.
 - Team: every staff change (matches, applications, CVs, access, agent keys, messages, leads, deliverables, engine
   switches, deletions) and CV downloads.
-- Agents: their matches, CVs, applications, status changes, closed jobs and deliverables (actor `agent:<name>`).
+- Agents: their matches, CVs, applications, status changes, closed jobs, deliverables, evaluations and drafts of facts (actor `agent:<name>`).
+  A beat is not a change and has no row.
 - Website: messages, bookings, fit checks, CV check requests, intro calls, early access sign-ups (no form content).
 - System (the platform's own jobs): `system:engine` logs applications the engine submits, emails it sends to an
   employer, employer updates it reads and provider withdrawals; `system:mail` logs each email sent to a customer
@@ -225,3 +301,5 @@ Search it in **Operations > Team > Activity log** by tracking ID, email, action 
    database, apply 0021 and 0022, then deploy the worker. A worker without 0022 refuses `close` and `deliverable`
    records (`422`; send them again with the same keys after the deploy) and ignores `fit`, `coverLetter` and
    `X-ATS-Report`.
+5. Migration 0048 adds the tables of the beat, orders, settings and facts. Apply it first, then deploy the worker. The worker from before
+   works on the newer database; the new one does not work on the older one.

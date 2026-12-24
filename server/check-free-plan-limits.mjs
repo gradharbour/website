@@ -80,6 +80,7 @@ for (let n = 0; n < CUSTOMERS; n++) {
     else put("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on) VALUES (?, ?, 'submitted', '', '', ?, ?, ?)", id + '-a', match, iso(1), iso(1), day(-1));
   }
 }
+put("INSERT INTO engine_runs (id, candidate_id, agent, started_at, beat_at) VALUES ('r-limits-0000', 'c0', 'desk-older', ?, ?)", iso(0.01), iso(0.01));
 sql.exec('COMMIT');
 
 // ---------- Every page's data answers inside the budget ----------
@@ -92,7 +93,8 @@ const READS = ['/api/session', '/api/staff/overview', '/api/staff/progress', `/a
   '/api/staff/crm/deals', '/api/staff/crm/lists', '/api/staff/crm/imports', '/api/staff/crm/settings', '/api/staff/crm/templates', `/api/staff/crm/channels?from=${from}&to=${today}`, '/api/staff/crm/person?email=customer0@example.net',
   '/api/staff/crm/export', '/api/staff/crm/export?sheet=People', '/api/staff/contact', '/api/staff/support', '/api/staff/employer-inbox', '/api/staff/whatsapp', '/api/staff/mail-drafts', '/api/staff/tasks', `/api/staff/calendar?from=${today}&to=${to}`,
   '/api/staff/workflow', '/api/staff/workflow?customer=c0', '/api/staff/workflow/customers', '/api/staff/workflow/layout', '/api/staff/automations', '/api/staff/automation-keys', '/api/staff/knowledge', '/api/staff/knowledge/export',
-  '/api/staff/access', '/api/staff/agents', '/api/staff/launch', '/api/staff/company'];
+  '/api/staff/access', '/api/staff/agents', '/api/staff/launch', '/api/staff/company',
+  '/api/staff/engine', '/api/staff/engine?customer=c0', '/api/staff/engine/runs', '/api/staff/engine/runs?customer=c0&state=done', '/api/staff/engine/runs/r-limits-0000', '/api/staff/engine/defaults', '/api/staff/candidates/c0/engine', '/api/staff/candidates/c0/facts'];
 const heavy = [];
 for (const path of READS) {
   try { await call(path); } catch (error) { heavy.push(error.message); continue; }
@@ -457,6 +459,40 @@ while (left.length) {
   left = left.filter((_, i) => results[i].state !== 'created');
 }
 assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE url LIKE 'https://boards.example.com/5/1__'"), 50);
+
+// ---------- The tool's own calls and Control (docs/AGENT-LINK.md): their budgets are part of the contract, with every customer in one call ----------
+const within = (label, most) => { measured.push(label + ' ' + calls); assert.ok(calls <= most, label + ' used ' + calls + ' database calls, the budget is ' + most); };
+{
+  const everybody = Array.from({ length: CUSTOMERS }, (_, n) => 'c' + n);
+  // Everybody ready, not started yet, and with a role that came before the start.
+  for (const id of everybody) put("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES (?, ?, 'Waiting Ltd', 'Role before the start', 'Dublin', ?, '', 'pending', ?)", id + '-early', id, 'https://early.example.com/' + id, iso(1));
+  sql.exec(`UPDATE application_permissions SET mode = 'active', profile_json = '{"roles":"Analyst","locations":"Dublin","phone":"1","city":"Dublin","visaType":"citizen","noticePeriod":"None","expectedPay":"1","educationLevel":"master","educationSubject":"Data","educationSchool":"UCD","educationYear":"2024"}'`);
+  put("INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at) VALUES ('s3', 'c3', 'application-support', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)", day(-10), day(30), iso(10), iso(10));
+  sql.exec("DELETE FROM applydesk_autopilot; DELETE FROM engine_runs");
+  const bulk = async (label, change, version, more = {}) => {
+    const answer = await call('/api/staff/engine/bulk', { method: 'POST', data: { customers: everybody.map((id) => ({ id, version })), change, ...more } });
+    within(label, 8);
+    assert.equal(answer.changed, CUSTOMERS, label + ': ' + JSON.stringify(answer.refused.slice(0, 3)));
+  };
+  await bulk('A look before a start of ' + CUSTOMERS, { running: true }, '0.0', { preview: true });
+  await bulk('A start of ' + CUSTOMERS, { running: true }, '0.0');
+  assert.equal(count("SELECT COUNT(*) AS n FROM applydesk_queue WHERE match_id LIKE '%-early' AND state = 'ready-to-decide'"), CUSTOMERS, 'each role that waited is in the queue');
+  await bulk('A change of settings for ' + CUSTOMERS, { settings: { 'schedule.min_fit': 80 } }, '1.0');
+  await bulk('A goal for ' + CUSTOMERS, { goal: 20 }, '1.1');
+  await call('/api/staff/engine');
+  within('Control with ' + CUSTOMERS + ' customers', 7);
+  const orders = await call('/api/staff/engine/orders', { method: 'POST', data: { customers: everybody, kind: 'run' } }, 201);
+  within('Orders for ' + CUSTOMERS, 5);
+  assert.equal(orders.asked.length, CUSTOMERS);
+  const runs = Array.from({ length: 8 }, (_, n) => ({ runId: 'r-limits-' + n, ...who(n), startedAt: iso(0.01), step: 'find', done: 1, total: 9 }));
+  const beat = await agent('/api/agent/beat', { schema: 'gradharbour.applyjet.beat.v1', app: 'limits', since: 1, runs });
+  within('A beat with 8 runs', 6);
+  assert.deepEqual([beat.stop, beat.orders.length], [[], 5]);
+  await agent('/api/agent/evals', { ...who(5), evals: sql.prepare("SELECT id FROM matches WHERE url LIKE 'https://boards.example.com/5/1__' LIMIT 20").all().map(({ id }) => ({ matchId: id, score: 80, verdict: 'Apply' })) });
+  within('20 evaluations', 4);
+  await call('/api/staff/engine/runs/r-limits-1');
+  within('One run', 4);
+}
 
 // ---------- gatherReads: functions that read together themselves (readTogether, batch) join the same call ----------
 const { gatherReads, readTogether, batch, stmt } = new Function((await readFile(new URL('./common.mjs', import.meta.url), 'utf8'))

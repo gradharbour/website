@@ -1169,9 +1169,17 @@ console.log('Passed autopilot agent link: roster fields and parallel, base CV re
 // Deleting a customer removes their queue rows, run summaries and autopilot row, with their matches.
 {
   assert(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_queue WHERE candidate_id = 'gina'").get().n >= 1);
+  // What the tool and Control keep about her (0048), and an email of a start that still waits.
+  const at = new Date().toISOString();
+  sql.prepare("INSERT INTO engine_settings (candidate_id, settings_json, updated_by, updated_at) VALUES ('gina', '{}', 'o', ?)").run(at);
+  sql.prepare("INSERT INTO customer_facts (candidate_id, draft_text, updated_at) VALUES ('gina', 'Gina facts', ?)").run(at);
+  sql.prepare("INSERT INTO engine_orders (candidate_id, kind, asked_by, asked_at, expires_at) VALUES ('gina', 'run', 'o', ?1, ?1)").run(at);
+  sql.prepare("INSERT INTO engine_runs (id, candidate_id, agent, started_at, beat_at) VALUES ('r-gina-0001', 'gina', 'desk', ?1, ?1)").run(at);
+  sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('applydesk-start-mail:gina', '1', ?)").run(at);
   sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run('gina', new Date().toISOString());
   await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'gina' } });
-  for (const table of ['applydesk_queue', 'applydesk_runs', 'applydesk_autopilot', 'matches']) assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE candidate_id = 'gina'`).get().n, 0, table);
+  for (const table of ['applydesk_queue', 'applydesk_runs', 'applydesk_autopilot', 'matches', 'engine_settings', 'customer_facts', 'engine_orders', 'engine_runs']) assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE candidate_id = 'gina'`).get().n, 0, table);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE '%:gina'").get().n, 0);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'gina'").get().n, 0);
   console.log('Passed autopilot data deleted with the customer.');
 }
