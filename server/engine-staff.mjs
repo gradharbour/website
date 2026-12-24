@@ -158,10 +158,14 @@ async function engineDefaultsSave(request, env, user) {
   const [saved] = await batch(db, [
     stmt(db, `INSERT INTO crm_settings (key, value, updated_by, updated_at) SELECT 'engine', ?1, ?2, ?3 WHERE ?4 = '' OR EXISTS (SELECT 1 FROM crm_settings WHERE key = 'engine')
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at WHERE crm_settings.updated_at = ?4 RETURNING key`, JSON.stringify(next), user.email, at, data.version),
-    trackActivity(db, 'staff', user, 'Changed the engine settings for everybody', 'engine', at, { afterWrite: true, details: { change } }),
+    trackActivity(db, 'staff', user, 'Changed the engine settings for everybody', 'engine', at, { afterWrite: true, details: { change: change.customer ? { ...change, customer: engineLogged(change.customer) } : change } }),
   ]);
   return saved.results?.length ? json(await engineDefaults(env)) : stale();
 }
+
+// Settings as the activity log keeps them: that there is a note for the writer, not what it says. The log stays when a customer is deleted,
+// and a note may name anybody.
+const engineLogged = (values) => values['gh.note'] ? { ...values, 'gh.note': 'written' } : values;
 
 // ---------- One change, for one customer or for many ----------
 // What was asked, checked. Settings are checked against the list here once; what depends on the customer comes in engineApply.
@@ -225,7 +229,7 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
       const keys = (item) => JSON.stringify(Object.keys(item).sort().map((key) => [key, item[key]]));
       if (keys(next) === keys(old)) { no('same', 'Nothing to change.'); continue; }
     }
-    if (good.length < most) good.push({ id: asked.id, expected, json: JSON.stringify(next), tracking: trackingId(at), wasRunning: row.running === 1, before: kind === 'running' ? null : kind === 'dailyCap' ? row.dailyCap : kind === 'goal' ? row.goal ?? null : old });
+    if (good.length < most) good.push({ id: asked.id, expected, json: JSON.stringify(next), tracking: trackingId(at), wasRunning: row.running === 1, before: kind === 'running' ? null : kind === 'dailyCap' ? row.dailyCap : kind === 'goal' ? row.goal ?? null : engineLogged(old) });
   }
   if (preview || !good.length) return { changed: good.map((item) => item.id), refused };
 
@@ -236,6 +240,9 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
   const won = `FROM json_each(?1) r JOIN ${table} t ON t.candidate_id = r.value ->> 'id' WHERE t.version = (r.value ->> 'expected') + 1 AND t.updated_at = ?2 AND t.updated_by = ?3`;
   const label = { running: value ? 'Apply Desk started' : 'Apply Desk paused', dailyCap: 'Apply Desk daily cap set to ' + value, goal: value ? 'Set the weekly goal to ' + value + ' applications' : 'Removed the weekly goal',
     settings: 'Changed the engine settings', clear: 'Changed the engine settings to the shared values', copyFrom: 'Changed the engine settings to those of another customer' }[kind];
+  // The log says what was copied, not from whom.
+  const change = kind === 'copyFrom' ? { settings: copied } : { [kind]: kind === 'settings' ? engineLogged(value) : value };
+  const line = "json_object('before', json_extract(r.value, '$.before'), 'change', json(?6))";
   const [saved] = await batch(db, [
     onSwitch ? stmt(db, `INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, version, updated_by, updated_at)
         SELECT c.id, ?4, ?5, ?6, (r.value ->> 'expected') + 1, ?3, ?2 FROM json_each(?1) r JOIN candidates c ON c.id = r.value ->> 'id'
@@ -252,8 +259,8 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
       ON CONFLICT(candidate_id) DO UPDATE SET weekly_goal = excluded.weekly_goal`, sent, at, user.email, value)] : []),
     ...(kind === 'running' ? applydeskSwitchMails(db, won, value, [sent, at, user.email]) : []),
     stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
-      SELECT r.value ->> 'tracking', ?7, ?4, ?3, ?5, t.candidate_id, ?2, t.candidate_id, CASE WHEN json_type(r.value, '$.before') <> 'null' THEN json_object('before', json_extract(r.value, '$.before'), 'change', json(?6)) END ${won}`,
-    sent, at, user.email, user.id, label, JSON.stringify({ [kind]: value }), actor),
+      SELECT r.value ->> 'tracking', ?7, ?4, ?3, ?5, t.candidate_id, ?2, t.candidate_id, CASE WHEN json_type(r.value, '$.before') = 'null' THEN NULL WHEN length(${line}) > 4000 THEN '{"truncated":true}' ELSE ${line} END ${won}`,
+    sent, at, user.email, user.id, label, JSON.stringify(change), actor),
   ]);
   const changed = new Set((saved.results || []).map((row) => row.id));
   for (const item of good) if (!changed.has(item.id)) refused.push({ id: item.id, code: 'changed', why: 'Somebody else changed this just now.' });
@@ -416,7 +423,7 @@ async function engineOrder(request, env, user) {
       applydeskTaskDone(db, matchId, at)] : []),
     ...good.map((id) => stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details) SELECT ?1, 'staff', ?2, ?3, ?4, ?5, ?6, ?7, ?8
       WHERE EXISTS (SELECT 1 FROM engine_orders WHERE candidate_id = ?7 AND kind = ?9 AND match_id = ?10 AND asked_at = ?6 AND asked_by = ?3)`,
-    trackingId(at), user.id, user.email, 'Asked the engine: ' + kind.label + (takeBack ? ', approval taken back' : ''), matchId || id, at, id, JSON.stringify({ kind: data.kind, note }), data.kind, matchId)),
+    trackingId(at), user.id, user.email, 'Asked the engine: ' + kind.label + (takeBack ? ', approval taken back' : ''), matchId || id, at, id, JSON.stringify({ kind: data.kind, note: Boolean(note) }), data.kind, matchId)),
   ]) : [{ results: [] }];
   user.tracked = true;
   const made = new Set(saved.results.map((row) => row.customer));

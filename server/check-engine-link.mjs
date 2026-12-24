@@ -941,6 +941,31 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.equal((await staff(E)).totals.failed, 1);
 }
 
+// What the activity log keeps of a change. The log stays when a customer is deleted, so it holds no note and no number of another customer, and
+// a change that is long for the log is still saved.
+{
+  ready('fay'); ready('gus');
+  const save = (id, version, change, status) => staff(own(id), { method: 'PUT', data: { version, change } }, status);
+  await save('fay', '0.0', { settings: { 'gh.note': 'Same course as Aoife Byrne', 'schedule.min_fit': 90 } });
+  await save('fay', '0.1', { settings: { 'gh.note': 'Ask gus@example.com' } });
+  await save('gus', '0.0', { copyFrom: 'fay' });
+  put("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES ('fay-1', 'fay', 'Delta', 'Analyst', 'Dublin', ?, '', 'pending', ?)", job('fay-1'), minutes(-5));
+  await staff(E + '/orders', { method: 'POST', data: { customers: ['fay'], kind: 'cv', matchId: 'fay-1', note: 'Like the one of Aoife Byrne' } }, 201);
+  const shared = await staff(E + '/defaults');
+  await staff(E + '/defaults', { method: 'PUT', data: { version: shared.version, change: { customer: { 'gh.note': 'Not like Aoife Byrne' } } } });
+  const kept = rowsOf('SELECT action, details FROM staff_activity ORDER BY id DESC LIMIT 7').map((row) => row.details || '');
+  assert.doesNotMatch(kept.join(' '), /Byrne|gus@example\.com|"copyFrom":"fay"/);
+  assert.deepEqual(logOf('fay', 'Changed the engine settings').map((row) => JSON.parse(row.details)), [
+    { before: {}, change: { settings: { 'gh.note': 'written', 'schedule.min_fit': 90 } } }, { before: { 'gh.note': 'written', 'schedule.min_fit': 90 }, change: { settings: { 'gh.note': 'written' } } }], 'that there was a note is kept');
+  assert.deepEqual(JSON.parse(logOf('gus', 'Changed the engine settings to those of another customer')[0].details), { before: {}, change: { settings: { 'schedule.min_fit': 90 } } });
+  assert.deepEqual(JSON.parse(logOf('fay', 'Asked the engine: Write the CV')[0].details), { kind: 'cv', note: true });
+  // Longer than a line of the log may be: saved for everybody, and the line says that it was cut.
+  const long = [{ start: '08:00', end: '22:00', more: 'x'.repeat(5000) }];
+  assert.equal((await bulk([['fay', '0.2'], ['gus', '0.1']], { settings: { 'schedule.slots': long } })).changed, 2);
+  assert.equal(logOf('gus', 'Changed the engine settings')[0].details, '{"truncated":true}');
+  await staff(E + '/defaults', { method: 'PUT', data: { version: (await staff(E + '/defaults')).version, change: { customer: { 'gh.note': null } } } });
+}
+
 // Ready customers start by themselves: a step of the 5-minute job, off until an owner turns it on.
 {
   const check = async () => { calls = 0; const work = []; await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => work.push(promise) }); await Promise.all(work); return calls; };
