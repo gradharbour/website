@@ -645,7 +645,8 @@ def stage_of(x, doc_id="<id>", follow=None):
     seen = dict(x.get("approved") or {})
     forced = seen.pop("forced", False)
     if not x.get("gates_passed") or not fresh or seen != fingerprint(x):
-        failed = [k for k, v in gates.items() if v == "FAIL" and k != "where"]  # the place is no fault of the resume
+        optional = OPTIONAL_GATES - ({"audit"} if progress.setting("gh.audit") else set())
+        failed = [k for k, v in gates.items() if v == "FAIL" and k not in optional and k != "where"]  # the place is no fault of the resume
         if failed and not x.get("gates_passed") and fresh:
             return "tailored", "fix-resume", ("fix " + ", ".join(failed) + " in the .md (true facts only), rebuild, "
                                               f"re-run gates; below {C.limits()['ats']:g} at the honest ceiling the candidate decides")
@@ -678,6 +679,7 @@ def unsure(mark):
             "so look in the mailbox and on the employer's page whether the application arrived")
 
 
+OPTIONAL_GATES = {"page_fill", "audit"}  # AGENTS.md section 7: shown as WARN, never block a submit
 PRI_RANK = {"high": 0, "med": 1, "medium": 1, "low": 2}
 
 

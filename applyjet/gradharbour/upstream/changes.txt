@@ -462,18 +462,12 @@ why: the lowest fit is the team's setting, and a CV that the team asked for is w
 >>>>
 
 === tools/tracker.py
-why: our own check of the CV blocks when the team set its lowest score. Without that it is a WARN and never a FAIL
+why: our own check of the CV blocks when the team set its lowest score. Without that it never blocks
 <<<<
         failed = [k for k, v in gates.items() if v == "FAIL" and k not in OPTIONAL_GATES and k != "where"]  # the place is no fault of the resume
 ====
-        failed = [k for k, v in gates.items() if v == "FAIL" and k != "where"]  # the place is no fault of the resume
->>>>
-
-=== tools/tracker.py
-why: our own check of the CV blocks when the team set its lowest score. Without that it is a WARN and never a FAIL
-<<<<
-OPTIONAL_GATES = {"page_fill", "audit"}  # AGENTS.md section 7: shown as WARN, never block a submit
-====
+        optional = OPTIONAL_GATES - ({"audit"} if progress.setting("gh.audit") else set())
+        failed = [k for k, v in gates.items() if v == "FAIL" and k not in optional and k != "where"]  # the place is no fault of the resume
 >>>>
 
 === tools/applyjet.py

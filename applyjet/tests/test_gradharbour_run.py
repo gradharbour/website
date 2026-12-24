@@ -531,6 +531,17 @@ class Hour(Engine):
                     self.assertTrue(progress.worth({"eval_reason": progress.ASKED}, 1.0))
                     self.assertEqual(run.tracker.stage_of({**self.folder(cid)[job], "eval_verdict": "build", "eval_reason": progress.ASKED}, job)[1], "keywords")
 
+    def test_lowest_audit(self):
+        """a CV under the team's lowest score of our own check is written again; without that setting the score never blocks"""
+        cid, = self.customers("p-nora")
+        role = self.go("start")["plan"][0]["roles"][0]
+        self.work("p-nora", role)
+        built = {**self.folder(cid)[role["id"]], "gates": {"pages": "PASS", "audit": "FAIL"}, "gates_passed": False, "gated_at": f"{TODAY}T23:59:00"}
+        for least, step in ((80, "fix-resume"), (None, "gates")):
+            with ws.acting(cid), unittest.mock.patch.object(progress, "setting", {"gh.audit": least}.get):
+                self.assertEqual(run.tracker.stage_of(built, role["id"])[1], step)
+        self.go("finish", cid)
+
     def ad(self, cid):
         path = self.home / "clients" / cid / "tmp" / "ad.md"
         path.parent.mkdir(exist_ok=True)
