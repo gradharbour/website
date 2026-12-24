@@ -1,6 +1,7 @@
-// Shared pieces of Operations > Customers: the page (staff-customers.js), one customer's window and its tabs. One place for the words
-// and the small parts, so a date, a count or a line of a list reads the same in all of them.
-import { chip, el } from '/staff-crm-kit.js';
+// Shared pieces of Operations > Customers: the page (staff-customers.js), one customer's window (staff-customer-window.js) and its tabs.
+// One place for the words and the small parts, so a date, a count, a status or a line of a list reads the same in all of them.
+import { api, dateLabel } from '/portal-shared.js';
+import { chip, copy, el } from '/staff-crm-kit.js';
 
 export { chip, el };
 export const person = (id, part) => '/api/staff/candidates/' + encodeURIComponent(id) + '/' + part;
@@ -37,3 +38,187 @@ export function shortList(rows, empty, limit = 5) {
   fold(false);
   return el('div', { class: 'cd-folded' }, list, more);
 }
+
+// ---------- Words ----------
+export const words = (text) => String(text || '').replace(/[-_]+/g, ' ').replace(/^./, (first) => first.toUpperCase());
+export const nameOf = (row) => row.name || row.email;
+export const initials = (row) => nameOf(row).split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((word) => word[0].toUpperCase()).join('') || '?';
+export const average = (list) => (list.length ? Math.round(list.reduce((sum, value) => sum + value, 0) / list.length) : null);
+export const outLink = (href, text) => el('a', { class: 'd-link', href, target: '_blank', rel: 'noopener noreferrer', text });
+export const act = (text, onclick, more = {}) => el('button', { type: 'button', class: 'button secondary compact', text, onclick, ...more });
+export function copyButton(text, value) {
+  const button = el('button', { type: 'button', class: 'gh-link-button', text });
+  button.addEventListener('click', async () => {
+    button.textContent = await copy(value) ? 'Copied' : 'Select and copy';
+    setTimeout(() => { button.textContent = text; }, 1600);
+  });
+  return button;
+}
+
+// ---------- One status for a customer ----------
+// Only one, on the card, in the table and at the top of the window. row: a customer of GET /api/staff/progress. The engine's own state is
+// the server's (autopilotState in server/applydesk-autopilot.mjs).
+export const paying = (row) => (row.services || []).length > 0;
+const applying = (row) => (row.services || []).some((item) => ['application-support', 'job-search'].includes(item.service));
+const ENGINE = { 'missing-cv': ['CV missing', 'warn'], 'no-facts': ['Details missing', 'warn'], 'service-off': ['Details missing', 'warn'], paused: ['Paused by the team', 'warn'],
+  ready: ['Ready to start', 'info'] };
+export function applyStatus(row) {
+  const auto = row.autopilotState || {};
+  if (row.deleting) return ['Being deleted', 'bad'];
+  if (row.team) return ['Team account', 'info'];
+  if (!paying(row)) return auto.state === 'service-ended' ? ['Service ended', 'bad'] : ['No service yet', 'muted'];
+  if (!applying(row)) return row.behind.length ? ['Work to do', 'warn'] : ['Active', 'good'];
+  if (row.serviceMode === 'withdrawn') return ['Applications stopped', 'bad'];
+  if (row.serviceMode === 'paused') return ['Applications paused', 'warn'];
+  if (auto.running && auto.state === 'running') return ['Applying', 'good'];
+  return ENGINE[auto.state] || ['Active', 'good'];
+}
+
+// ---------- A role and where it stands ----------
+export const STAGE = { shortlisted: ['Waiting for the team', 'warn'], approved: ['Approved, not sent', 'info'], declined: ['Declined', 'muted'], closed: ['Job closed', 'muted'],
+  submitted: ['Applied', 'info'], reply: ['Employer replied', 'info'], interview: ['Interview', 'good'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'],
+  withdrawn: ['Withdrawn', 'muted'] };
+export const stageChip = (item) => chip(...(item.stoppedByCustomer ? ['Stopped by the customer', 'muted'] : STAGE[item.stage] || [words(item.stage), 'muted']));
+// Which steps a role has reached. A reply, an interview, an offer or "unsuccessful" means it was sent.
+export function reached(item) {
+  const has = new Set([item.stage, ...item.timeline.map((step) => step.stage)]);
+  const offer = has.has('offer');
+  const interview = offer || has.has('interview');
+  const reply = interview || has.has('reply') || has.has('rejected');
+  const submitted = reply || has.has('submitted') || (has.has('withdrawn') && Boolean(item.applicationId));
+  return { shortlisted: true, approved: submitted || has.has('approved'), submitted, reply, interview, offer };
+}
+
+// The score of a CV. ATS Hound: green from the target (85), amber from the floor (60). A match in percent keeps 80 and 65.
+const SCORE = { 'ats-hound': ['ATS', ''], requirements: ['Match', '%'] };
+export const scoreText = (score, kind) => (SCORE[kind]?.[0] || 'Score') + ' ' + score + (SCORE[kind]?.[1] || '');
+export const scoreTone = (score, kind) => { const [good, fair] = kind === 'requirements' ? [80, 65] : [85, 60]; return score >= good ? 'good' : score >= fair ? 'warn' : 'bad'; };
+export const scoreChip = (score, kind) => (Number.isFinite(score) ? chip(scoreText(score, kind), scoreTone(score, kind)) : null);
+
+// ---------- Small parts ----------
+export function meter(ratio, label, tone = '') {
+  const share = Math.max(0, Math.min(1, ratio));
+  const bar = el('span', { class: 'cd-meter', role: 'img', 'data-tone': tone || null, 'aria-label': label + ': ' + Math.round(share * 100) + '%' }, el('span'));
+  bar.style.setProperty('--p', String(share));
+  return bar;
+}
+// Facts as label and value; an empty value leaves its line out.
+export function facts(pairs) {
+  const rows = pairs.filter((pair) => pair && pair[1] != null && pair[1] !== '' && pair[1] !== false)
+    .map(([label, value, tone]) => el('div', { 'data-tone': tone || null }, el('dt', { text: label }), el('dd', {}, value)));
+  return rows.length ? el('dl', { class: 'cd-facts' }, rows) : null;
+}
+// A part that stays closed until somebody needs it. Its content is made when it opens the first time, when kids is a function.
+export function fold(title, now, kids, { open = false } = {}) {
+  const box = el('details', { class: 'cd-fold', open }, el('summary', {}, el('h3', { text: title }), el('span', { class: 'cd-fold-now' }, now || null)));
+  const fill = () => box.append(el('div', { class: 'cd-fold-body' }, typeof kids === 'function' ? kids() : kids));
+  if (open || typeof kids !== 'function') fill();
+  else box.addEventListener('toggle', fill, { once: true });
+  return box;
+}
+// A drop-down with links, buttons or a short list. The browser closes it on Escape and on a press beside it.
+let drops = 0;
+export function drop(label, kids, { name = '', quiet = false } = {}) {
+  const pop = el('div', { class: 'cd-pop', popover: 'auto', id: 'cd-pop-' + ++drops });
+  const opener = el('button', { type: 'button', class: quiet ? 'cd-drop is-quiet' : 'button secondary compact cd-drop', popovertarget: pop.id, 'aria-label': name || null, 'aria-expanded': 'false' }, label);
+  const close = () => pop.hidePopover?.();
+  pop.addEventListener('beforetoggle', (event) => {
+    if (event.newState !== 'open') return;
+    pop.replaceChildren(...[kids].flat().map((kid) => (typeof kid === 'function' ? kid(close) : kid)).flat().filter(Boolean));
+    const at = opener.getBoundingClientRect();
+    const width = Math.min(340, innerWidth - 24);
+    pop.style.setProperty('--x', Math.max(12, Math.min(at.left, innerWidth - width - 12)) + 'px');
+    const above = at.bottom > innerHeight * .62;
+    pop.toggleAttribute('data-above', above);
+    pop.style.setProperty('--y', (above ? innerHeight - at.top + 6 : at.bottom + 6) + 'px');
+  });
+  pop.addEventListener('toggle', (event) => {
+    const open = event.newState === 'open';
+    opener.setAttribute('aria-expanded', String(open));
+    // The list stands where its button was: scrolling the page under it closes it.
+    const away = (scroll) => { if (!pop.contains(scroll.target)) close(); };
+    if (open) addEventListener('scroll', pop.away = away, { capture: true, passive: true });
+    else removeEventListener('scroll', pop.away, { capture: true });
+  });
+  // A choice closes the list; a press on its plain text does not.
+  pop.addEventListener('click', (event) => { if (event.target.closest('a, button') && !event.target.closest('[data-stay]')) close(); });
+  return el('span', { class: 'cd-drop-box' }, opener, pop);
+}
+// "Application Support · 21 days left" for every service that runs. tone: the soonest end.
+export const daysText = (item) => (item.daysLeft === 0 ? 'ends today' : item.daysLeft > 365 ? 'until ' + dateLabel(item.expiresOn) : plural(item.daysLeft, 'day') + ' left');
+export function servicesDrop(row, manage) {
+  const list = row.services || [];
+  if (!list.length) return el('button', { type: 'button', class: 'cd-drop is-quiet', text: 'No paid service', 'aria-label': 'No paid service. Services of ' + nameOf(row), onclick: manage });
+  const soon = list.filter((item) => item.daysLeft <= 14);
+  return drop([plural(list.length, 'service'), soon.length ? chip(soon.some((item) => item.daysLeft <= 7) ? daysText(soon.reduce((a, b) => (a.daysLeft <= b.daysLeft ? a : b))) : 'ends soon', 'warn') : null], [
+    el('ul', { class: 'cd-pop-list' }, list.map((item) => el('li', {}, el('strong', { text: item.label }), el('span', { 'data-tone': item.daysLeft <= 14 ? 'warn' : null, text: daysText(item) + ' · to ' + dateLabel(item.expiresOn) })))),
+    el('button', { type: 'button', class: 'button secondary compact', text: 'Manage services', onclick: manage })], { name: plural(list.length, 'service') + ' of ' + nameOf(row) });
+}
+
+// Something that is asked for when its place is on the page: "Loading…", then what render makes of it, or the reason and a way to try again.
+export function later(ask, render, what) {
+  const box = el('div', { class: 'cd-later' }, note('Loading ' + what + '…'));
+  const load = () => ask().then((answer) => { box.replaceChildren(...[render(answer)].flat().filter(Boolean)); },
+    (error) => box.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: words(what) + ' did not load: ' + error.message }), act('Try again', load)));
+  load();
+  return box;
+}
+
+// A small form with labelled boxes. onSave gets the form; what it answers is told under the button, or the reason when it fails.
+export function miniForm(title, fields, saveText, onSave, { onCancel = null, tone = 'primary' } = {}) {
+  const said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' });
+  const save = el('button', { type: 'submit', class: 'button ' + tone + ' compact', text: saveText });
+  const form = el('form', { class: 'cd-form', 'aria-label': title }, fields, el('div', { class: 'cd-actions' }, save, onCancel ? act('Cancel', onCancel) : null), said);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (save.disabled || !form.reportValidity()) return;
+    save.disabled = true;
+    said.textContent = '';
+    try { said.textContent = await onSave(form) || ''; said.removeAttribute('data-error'); }
+    catch (error) { said.textContent = error.message; said.setAttribute('data-error', ''); said.focus(); }
+    save.disabled = false;
+  });
+  return form;
+}
+export function labelled(label, name, { kind = 'text', value = '', options = null, wide = false, hint = '', ...more } = {}) {
+  const input = options ? el('select', { name, ...more }, options.map(([id, text]) => el('option', { value: id, text })))
+    : el(kind === 'textarea' ? 'textarea' : 'input', { name, type: kind === 'textarea' ? null : kind, autocomplete: 'off', ...more });
+  // An answer from an older form that is no choice any more stays as it is.
+  if (options && value && !options.some(([id]) => id === value)) input.append(el('option', { value, text: value }));
+  input.value = value ?? '';
+  return el('label', { class: wide ? 'is-wide' : null }, label, hint ? el('small', { text: hint }) : null, input);
+}
+
+// The LinkedIn link: open, add or change it. The customer sees a saved link under Details. said(text, error) tells what happened.
+export function linkedinControl(row, said) {
+  const box = el('span', { class: 'cd-li' });
+  const who = nameOf(row);
+  const show = () => box.replaceChildren(...[row.linkedin ? outLink(row.linkedin, 'Open profile') : null, el('button', { type: 'button', class: 'gh-link-button', text: row.linkedin ? 'Change' : 'Add a link',
+    'aria-label': (row.linkedin ? 'Change' : 'Add') + ' the LinkedIn link of ' + who, onclick: edit })].filter(Boolean));
+  function edit() {
+    // Plain text, not type=url: people type links without https://, and the server adds it.
+    const input = el('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', name: 'url', maxlength: '300', value: row.linkedin || '', 'aria-label': 'LinkedIn link of ' + who });
+    const save = el('button', { type: 'submit', class: 'button primary compact', text: 'Save' });
+    const form = el('form', { class: 'gh-li-form' }, input, save, act('Cancel', () => { show(); box.querySelector('button')?.focus(); }));
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      save.disabled = true;
+      try {
+        row.linkedin = (await api(person(row.id, 'linkedin'), { method: 'PUT', data: { url: input.value.trim() } })).linkedin.url;
+        show();
+        box.querySelector('button')?.focus();
+        said(row.linkedin ? 'LinkedIn link saved.' : 'LinkedIn link removed.');
+      } catch (error) { save.disabled = false; said(error.message, true); input.focus(); }
+    });
+    box.replaceChildren(form);
+    input.focus();
+  }
+  show();
+  return box;
+}
+
+// The engine's switch: the one step that makes sense now. A step that can not be taken says what is missing.
+export const engineStep = (auto) => (auto.running ? { action: 'pause', label: 'Pause applying', can: true }
+  : { action: 'start', label: auto.state === 'paused' ? 'Start applying again' : 'Start applying', can: ['ready', 'paused'].includes(auto.state) });
+export const engineShown = (row) => { const auto = row.autopilotState || {}; return !row.team && !row.deleting && (applying(row) || auto.running || auto.state === 'service-ended'); };
+export const engineSave = async (id, version, data) => (await api(person(id, 'autopilot'), { method: 'PUT', data: { ...data, version } })).autopilot;

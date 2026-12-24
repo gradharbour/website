@@ -132,3 +132,66 @@ put(`INSERT INTO application_updates (id, application_id, candidate_id, source, 
   put("DELETE FROM service_deletion_requests WHERE candidate_id = 'ada'");
 }
 console.log('Passed one customer from the server: the same row as in the list, by id or email, also outside the first 200; the note, follow-up and last change of each application for the team only.');
+
+// ---------- 2. The team fills in a customer's own details ----------
+{
+  const path = '/api/staff/candidates/ada/details';
+  const save = (who, values, status = 200, more = {}, as = owner) => call('/api/staff/candidates/' + who + '/details', { method: 'PUT', headers: as, data: { values, channel: 'phone', note: '', ...more } }, status);
+  const kept = (who, table = 'application_permissions') => JSON.parse(one(`SELECT profile_json FROM ${table} WHERE candidate_id = ?`, who).profile_json);
+  // A part may stay unfinished: a call seldom brings every answer. The customer's own form asks for the whole part.
+  const before = one("SELECT mode, revision FROM application_permissions WHERE candidate_id = 'ada'");
+  const answer = await save('ada', { phone: '+353 87 000 0001', noticePeriod: '1-month', industries: 'Finance', answers: 'Own car: yes' }, 200, { note: 'Told us on the first call' });
+  assert.deepEqual([answer.answers.phone, answer.answers.noticePeriod, answer.answers.roles, answer.complete, answer.service.mode], ['+353 87 000 0001', '1-month', 'Data Analyst', false, 'active']);
+  assert.equal('industries' in answer.answers, false, 'the answer has the shape of the customer\'s own page');
+  const form = kept('ada');
+  assert.deepEqual([form.phone, form.noticePeriod, form.industries, form.answers, form.locations], ['+353 87 000 0001', '1-month', 'Finance', 'Own car: yes', 'Berlin']);
+  assert.deepEqual({ ...one("SELECT mode, revision FROM application_permissions WHERE candidate_id = 'ada'") }, { mode: before.mode, revision: before.revision + 1 }, 'the setting stays, the form is a new version');
+  assert.deepEqual({ ...one("SELECT action, channel, note, staff_email, revision FROM customer_setups WHERE candidate_id = 'ada'") },
+    { action: 'profile', channel: 'phone', note: 'Told us on the first call', staff_email: 'owner@example.com', revision: null }, 'how the team got the answers stays on record');
+  const told = one("SELECT actor_kind, actor_email, details FROM staff_activity WHERE action = 'Details saved' AND candidate_id = 'ada'");
+  assert.deepEqual([told.actor_kind, told.actor_email, JSON.parse(told.details).answers], ['staff', 'owner@example.com', ['phone', 'noticePeriod', 'industries', 'answers']]);
+  // What only the team writes is not taken from the customer's own form, and what the team wrote stays when the customer saves.
+  assert.equal((await call('/api/me/details', { method: 'PUT', headers: ada, data: { values: { name: '', phone: '+353 87 000 0002' } } }, 422)).error, 'Fill in: Full name.');
+  await call('/api/me/details', { method: 'PUT', headers: ada, data: { values: { industries: 'Mining', name: 'Ada Demo', phone: '+353 87 000 0002', city: 'Berlin' } } });
+  assert.deepEqual([kept('ada').industries, kept('ada').phone], ['Finance', '+353 87 000 0002']);
+  // The LinkedIn link: who saved it is the teammate. A link that was not changed in the form does not undo a newer one.
+  await save('ada', { linkedin: 'linkedin.com/in/ada-demo', linkedinWas: '' });
+  const link = () => ({ ...one("SELECT linkedin_url AS url, updated_by AS by FROM candidate_links WHERE candidate_id = 'ada'") });
+  assert.deepEqual(link(), { url: 'https://www.linkedin.com/in/ada-demo', by: 'owner@example.com' });
+  await save('ada', { linkedin: '', linkedinWas: '', currentTitle: 'Analyst' });
+  assert.equal(link().url, 'https://www.linkedin.com/in/ada-demo');
+  // Refused, with the reason, and nothing written.
+  const same = JSON.stringify(kept('ada'));
+  assert.match((await save('ada', { phone: '1' }, 422, { channel: '' })).error, /^Choose how the details came in/);
+  assert.equal((await save('ada', {}, 422)).error, 'Send the details to save.');
+  assert.equal((await save('ada', { nothing: 'known' }, 422)).error, 'Send the details to save.');
+  await save('ada', { linkedin: 'https://example.com/in/ada' }, 422);
+  await save('ada', { visaType: 'stamp-2', visaExpiry: 'next year' }, 422);
+  assert.equal(JSON.stringify(kept('ada')), same);
+  await save('ada', { phone: '+353 87 000 0009' }, 403, {}, bookings);
+  assert.equal((await save('nobody', { phone: '+353 87 000 0009' }, 404)).error, 'This customer was not found.');
+  assert.equal((await call(path, { headers: owner }, 405)).error, 'Use PUT to save the details.');
+  put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('ada', ?)", at(-1));
+  assert.equal((await save('ada', { phone: '+353 87 000 0009' }, 409)).error, 'This account has requested deletion.');
+  put("DELETE FROM service_deletion_requests WHERE candidate_id = 'ada'");
+
+  // ben has no form yet: the first answers become a draft, and the last one starts applications once there is a CV.
+  service('ben', 'application-support', -1, 60);
+  await save('ben', { name: 'Ben Demo', phone: '+353 87 000 0003' }, 200, { channel: 'whatsapp' });
+  assert.equal(one("SELECT 1 AS there FROM application_permissions WHERE candidate_id = 'ben'"), undefined);
+  assert.equal(kept('ben', 'onboarding_drafts').name, 'Ben Demo');
+  put("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('ben', 'ben-cv', 'Ben-CV.pdf', 42000, ?)", at(-1));
+  const whole = { city: 'Cork', linkedin: 'https://www.linkedin.com/in/ben-demo', visaType: 'eu-eea-uk', authorised: 'yes', sponsorship: 'no', roles: 'Accountant', locations: 'Cork', workModes: 'Hybrid', noticePeriod: 'immediate',
+    expectedPay: 40000, minimumPay: 36000, seniority: 'entry', relocate: 'no', drivingLicence: 'no', educationLevel: 'bachelor', educationSubject: 'Accounting', educationSchool: 'Example College', educationYear: 2025,
+    experience: 'One year in audit', facts: 'Closed 40 files', skills: 'Excel, SQL', diversity: 'prefer-not', mail: 'each' };
+  sent.length = 0;
+  const { roles, ...rest } = whole;
+  assert.deepEqual((await save('ben', rest)).items.filter((item) => item.required && item.status !== 'done').map((item) => item.key), ['roles'], 'one answer is still missing');
+  assert.equal(one("SELECT 1 AS there FROM application_permissions WHERE candidate_id = 'ben'"), undefined, 'so nothing has started');
+  const on = await save('ben', { roles }, 200, { note: 'The last answer' });
+  assert.deepEqual([on.service.mode, on.service.revision, on.complete], ['active', 1, true]);
+  assert.equal(one("SELECT 1 AS there FROM onboarding_drafts WHERE candidate_id = 'ben'"), undefined, 'the draft went into the form');
+  assert.equal(one("SELECT COUNT(*) AS n FROM customer_setups WHERE candidate_id = 'ben'").n, 3);
+  assert.deepEqual(sent.map((mail) => mail.to), ['ben@example.com'], 'the customer is told that applications are on');
+}
+console.log("Passed the team's own save of a customer's details: in parts, with the channel and the teammate on record, the same rules as the customer's form, and applications start with the last answer.");

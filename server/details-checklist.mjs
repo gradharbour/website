@@ -32,6 +32,8 @@ const DETAILS_FORM = [
   ['drivingLicence', 'Full driving licence', 'More answers'], ['diversity', 'Diversity questions', 'More answers'],
   ['mail', 'Application emails', 'Emails'],
 ];
+// What only the team writes down, for the application forms (staff-customer-setup.js).
+const DETAILS_TEAM = ['industries', 'commute', 'employmentTypes', 'programmeTypes', 'availability', 'answers'];
 const DETAILS_OPTIONAL_WHY = { currentTitle: 'Leave it blank if you are not working.', currentEmployer: 'Leave it blank if you are not working.', languages: 'English is assumed.' };
 
 // Whether the form asks this: the end date only for a status that has one, the note only for "Other", which says nothing by itself.
