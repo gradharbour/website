@@ -13,8 +13,9 @@ export const recordsBlocked = (item, holder) => Boolean(holder && item.blocked &
 export const needsHands = (item) => !item.blocked && !item.takenBy
   && (item.state === 'needs-person' || item.state === 'ready-to-apply' || item.state === 'ready-to-decide');
 
-// A posting is checked before anything is sent; once applied it is often gone, so nobody is asked. Mirrors applydeskTake.
-export const asksPosting = (item) => !item.postingOpen && !['applied', 'reply', 'closed'].includes(item.state);
+// A posting is checked before anything is sent; once applied it is often gone, so nobody is asked. Mirrors applydeskTake. When Scrape
+// Studio saw the advert closed after the last look (advertClosedAt), the question comes again.
+export const asksPosting = (item) => (!item.postingOpen || Boolean(item.advertClosedAt)) && !['applied', 'reply', 'closed'].includes(item.state);
 
 // The log-in code can be read from the customer's job mailbox while the role needs a code or a new account.
 // The server checks again who is asking. Mirrors applydeskWantsCode.

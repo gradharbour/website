@@ -14,6 +14,7 @@ const REASONS = { captcha: 'A CAPTCHA', 'sign-in': 'Log-in', account: 'New accou
 // Why the team declined a role (the server's APPLYDESK_DECLINE_REASONS): kept on the match, so the cloud run ranks similar roles lower.
 const DECLINE_REASONS = { level: 'Wrong level', field: 'Wrong kind of role', location: 'Wrong place', employer: 'Not this employer',
   pay: 'Pay too low', permission: 'Right-to-work wording', language: 'Needs another language', other: 'Other' };
+const JOB_GONE = 'gone'; // on the same list for the person, but it is the employer's doing and no decision of ours (jobGone)
 const CLOUD_STATES = { opening: 'Opening the page', running: 'Filling the form', paused: 'Waiting for a person', manual: 'Apply by hand in the live view', review: 'Ready to submit',
   submitting: 'Submitting', done: 'Submitted', closed: 'Closed', failed: 'Did not finish' };
 const BASE = '/api/staff/apply-queue';
@@ -186,10 +187,15 @@ const outside = (text, href, primary = false) =>
 
 // A refused take usually means another person got there first: the queue is read again then too, so the row stops offering Take.
 const take = (item) => act(item, 'take', {}, 'You took this role for 2 hours.', 'always');
+// The job is gone: the role closes as the employer's doing. The customer does not read that the team said no, and no similar role is ranked
+// lower for it.
+const jobGone = (item) => act(item, 'gone', {}, 'Closed. The employer closed this job.');
+const askJobGone = (item) => async () => { if (window.confirm('Close this role because the job is closed? It leaves the queue.')) await jobGone(item); };
 // Nothing is sent to an employer for a job that is gone, so a role nobody checked in the last 24 hours asks this first.
 const takeForm = (item) => openForm(item, 'Take', () => [el('p', { text: 'Look at the posting first. Is it still open?' }),
   isLink(item.jobUrl) ? outside('Open the posting', item.jobUrl)
-    : el('button', { type: 'button', class: 'button secondary compact', text: 'Show the job', onclick: () => showJob(item) })], 'Yes, it is open. Take the role', () => async () => {
+    : el('button', { type: 'button', class: 'button secondary compact', text: 'Show the job', onclick: () => showJob(item) }),
+  el('button', { type: 'button', class: 'button secondary compact', text: 'No, the job is closed', onclick: askJobGone(item) })], 'Yes, it is open. Take the role', () => async () => {
   if (await act(item, 'open', {}, 'Posting recorded as open.', 'never')) await take(item);
 });
 
@@ -212,18 +218,23 @@ function choicesFor(item) {
   // What is left on a role the team may not work on now (see the rules). The server checks it again and keeps the reason in the log.
   if (item.blocked) return [recordsBlocked(item, mine) ? markApplied({ main: true }) : null, canCloseBlocked(item, mine || me.owner) ? close() : null].filter(Boolean);
   if (item.state === 'closed') return [];
+  // Its advert was seen closed, so that is settled before anything else is done for the role.
+  const flagged = Boolean(item.advertClosedAt);
+  const markGone = () => choice('Mark job closed', askJobGone(item), { main: flagged, primary: flagged });
   if (item.state === 'ready-to-decide') {
     // Nothing is approved before its tailored CV is there (the server refuses it), so then the next step is the CV itself.
-    return [item.cvId ? choice('Approve', () => act(item, 'decide', { decision: 'approve' }, 'Role approved.'), { main: true, primary: true })
-      : choice('Add the CV', () => showJob(item), { main: true, primary: true }), choice('Decline', () => openForm(item, 'Decline', () => [labelled('Why decline this role',
-      el('select', { name: 'declineReason' }, el('option', { value: '', text: 'Choose a reason' }), Object.entries(DECLINE_REASONS).map(([id, text]) => el('option', { value: id, text }))))], 'Decline role', (form) => {
-      const reason = form.querySelector('select');
-      return reason.value ? () => act(item, 'decide', { decision: 'decline', reason: reason.value }, 'Role declined.') : 'Say why you decline this role.';
-    }), { main: true })];
+    return [flagged ? markGone() : null, item.cvId ? choice('Approve', () => act(item, 'decide', { decision: 'approve' }, 'Role approved.'), { main: true, primary: !flagged })
+      : choice('Add the CV', () => showJob(item), { main: true, primary: !flagged }), choice('Decline', () => openForm(item, 'Decline', () => [labelled('Why decline this role',
+      el('select', { name: 'declineReason' }, el('option', { value: '', text: 'Choose a reason' }), [...Object.entries(DECLINE_REASONS), [JOB_GONE, 'The job is closed']].map(([id, text]) => el('option', { value: id, text }))))], 'Decline role', (form) => {
+      const reason = form.querySelector('select').value;
+      if (reason === JOB_GONE) return () => jobGone(item);
+      return reason ? () => act(item, 'decide', { decision: 'decline', reason }, 'Role declined.') : 'Say why you decline this role.';
+    }), { main: true })].filter(Boolean);
   }
   const all = [];
+  if (flagged && (!item.takenBy || mine || me.owner)) all.push(markGone());
   if (!item.takenBy) {
-    all.push(choice('Take', () => (asksPosting(item) ? takeForm(item) : take(item)), { main: true, primary: true }));
+    all.push(choice('Take', () => (asksPosting(item) ? takeForm(item) : take(item)), { main: true, primary: !flagged }));
   } else if (mine) {
     all.push(choice('Release', () => act(item, 'release', {}, 'Released.')));
   }
@@ -232,7 +243,7 @@ function choicesFor(item) {
   const next = { main: mine };
   const pack = packs.get(item.matchId);
   if (isLink(pack?.jobUrl) && ['ready-to-apply', 'needs-person'].includes(item.state)) {
-    all.push({ main: true, node: outside('Open portal', pack.jobUrl, !cloudLive(found?.session)) });
+    all.push({ main: true, node: outside('Open portal', pack.jobUrl, !flagged && !cloudLive(found?.session)) });
   }
   if (cloudControls({ item, session: found?.session, holder: mine, owner: me.owner }).includes('start')) {
     all.push(choice('Start in the cloud', cloudRun(item, 'start', 'Cloud session started.'), next));
@@ -252,6 +263,7 @@ function choicesFor(item) {
   }
   if (item.state === 'ready-to-apply' || item.state === 'needs-person') all.push(markApplied(next));
   if (item.state === 'applied') all.push(choice('Mark reply', move('reply', {}, 'Moved to Reply.'), next));
+  if (!flagged && !DONE.includes(item.state)) all.push(markGone());
   all.push(close());
   return all;
 }
@@ -307,6 +319,11 @@ function cvOf(item) {
 }
 // The customer's name opens their window on this job; Dashboard is their own page, read only.
 const showJob = (item) => openCustomer({ id: item.candidateId, tab: 'jobs', job: item.matchId });
+// The role opens its posting while it is still to do (the server sends the link only then).
+function roleOf(item) {
+  const text = item.role + ' at ' + item.company;
+  return isLink(item.jobUrl) ? el('a', { class: 'aq-post', href: item.jobUrl, target: '_blank', rel: 'noopener noreferrer', 'aria-label': text + ', opens the posting in a new tab', text }) : el('span', { text });
+}
 function rowFor(item) {
   const row = el('li', { class: 'aq-row' + (focus === item.matchId ? ' is-focus' : ''), 'data-match': item.matchId });
   const facts = [DONE.includes(item.state) ? LABELS[item.state] + ' ' + waited(item.waitedHours) + ' ago' : 'Waiting ' + waited(item.waitedHours),
@@ -315,12 +332,14 @@ function rowFor(item) {
     el('div', { class: 'aq-head' }, el('button', { type: 'button', class: 'crm-link aq-name', title: 'Open their jobs applied', text: item.customer, onclick: () => showJob(item) }),
       // The list and the lane already say the state. The chip says why a person or an answer is needed.
       item.reason && !DONE.includes(item.state) ? chip(REASONS[item.reason] || item.reason, item.state === 'needs-person' ? 'warn' : 'muted') : null,
+      item.advertClosedAt ? chip('Advert closed', 'warn') : null,
       // A role the customer applied to on their own (recorded by Apply Desk) says so.
       item.appliedBy === 'customer' ? chip('Applied by the customer', 'muted') : null,
       me.dashboards ? el('a', { class: 'aq-dash', href: customerDashboard(item.candidateId, 'applications'), target: '_blank', rel: 'noopener',
         'aria-label': 'Dashboard of ' + item.customer + ', opens in a new tab', text: 'Dashboard' }) : null),
-    el('p', { class: 'aq-role' }, el('span', { text: item.role + ' at ' + item.company }), facts.map((fact) => el('span', { class: 'aq-fact', text: fact }))),
+    el('p', { class: 'aq-role' }, roleOf(item), facts.map((fact) => el('span', { class: 'aq-fact', text: fact }))),
     item.blocked && item.state !== 'closed' ? el('p', { class: 'aq-blocked', text: item.blocked }) : null,
+    item.advertClosedAt ? el('p', { class: 'aq-note', text: 'Scrape Studio saw the advert closed on ' + dateLabel(item.advertClosedAt.slice(0, 10)) + '.' }) : null,
     item.note ? el('p', { class: 'aq-note', text: 'Note: ' + datesInWords(item.note) }) : null));
   const kept = leftOn(item);
   const [bar, more] = actionParts(item);

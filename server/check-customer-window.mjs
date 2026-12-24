@@ -383,9 +383,14 @@ try {
 
   // ---------- 6. Overview: the goal, the way from CV to offer, the engine ----------
   {
+    sql.prepare(`INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, built, avg_ats, errors_json)
+      VALUES ('run-ada', 'ada', 'agent', ?1, ?1, 7, 2, 88, '["The job page of Acme did not load.","No letter for Birch."]')`).run(new Date().toISOString());
     await page.click(card('ada') + ' .cd-name');
     await page.until(loaded, "ada's window");
     assert.deepEqual(await texts(page, '.cd-path li'), ['Not started CV rewrite', '3 Tailored CVs', '84 Average ATS score', '5 Roles found', '3 Applied', '2 Replied', '1 Interviews', '0 Offers']);
+    // What went wrong in the last run was saved and shown nowhere, while the task about it sent the owner here (24 Dec 2026).
+    await page.click('.cd-ws .cd-fold summary', 'Problems in the last run');
+    await page.sees('.cd-ws .cd-fold .cd-needs li', 'No letter for Birch.');
     await page.click('.cd-ws button', 'Set a weekly goal');
     await page.type('.cd-ws input[name="weeklyGoal"]', '6');
     await page.click('.cd-ws .cd-form button', 'Save goal');

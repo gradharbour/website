@@ -226,6 +226,8 @@ body.staff-page .aq-note { color: var(--muted); }
 body.staff-page .aq-list-wrap > .aq-list ~ .cd-ws-sub { margin-top: 10px; }
 body.staff-page .aq-name { font-weight: 650; text-align: start; text-decoration: none; }
 body.staff-page .aq-dash { color: var(--g-accent-text); font-size: 13.5px; font-weight: 600; text-decoration: none; }
+body.staff-page .aq-post { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+body.staff-page .aq-post:hover { text-decoration-color: currentColor; }
 body.staff-page :is(.aq-name, .aq-dash):hover { text-decoration: underline; }
 .aq-side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; min-width: 0; }
 body.staff-page .aq-more[hidden] { display: none; }
@@ -266,7 +268,7 @@ body.staff-page .aq-form input[type="text"] { min-height: 40px; padding: 6px 12p
 }
 @media (pointer: fine) { body.staff-page .aq-cloud .button { min-height: 36px; } }
 @media (pointer: coarse) {
-  body.staff-page :is(.aq-name, .aq-dash) { display: inline-flex; align-items: center; min-height: 44px; padding-block: 10px; margin-block: -10px; } /* the padding keeps a name of two lines inside its card */
+  body.staff-page :is(.aq-name, .aq-dash, .aq-post) { display: inline-flex; align-items: center; min-height: 44px; padding-block: 10px; margin-block: -10px; } /* the padding keeps a name of two lines inside its card */
   .aq-row .cv-view-btn { min-height: 44px; padding-inline: 16px; }
   body.staff-page .aq-chips button { min-height: 40px; }
   body.staff-page .aq-form :is(input[type="text"], select) { min-height: 44px; }

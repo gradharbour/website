@@ -231,6 +231,56 @@ await qa('Take asks whether the posting is open, but not once it was applied to'
   assert.ok(!form('answer'));
 });
 
+// Until 24 Dec 2026 the only answer to "Is it still open?" was yes, so a job that was gone stayed, or was declined as the team's choice.
+await qa('a job that is gone is closed as that: from Take, from Decline and from a role in hand', async () => {
+  const goneTo = (id) => sentToServer.filter((one) => one.startsWith('POST')).join(' | ') === 'POST /api/staff/apply-queue/' + id + '/gone';
+  everything.push(make('unseen', 'ready-to-apply', { jobUrl: 'https://jobs.example.invalid/unseen' }), make('undecided', 'ready-to-decide', { cvId: 'cv-9' }));
+  await refresh(); await showState('ready-to-apply');
+  await press('unseen', 'Take');
+  assert.equal(form('unseen').querySelector('a')?.getAttribute('href'), 'https://jobs.example.invalid/unseen', 'the posting is one press away');
+  yes = false; sentToServer = [];
+  await button(form('unseen'), 'No, the job is closed').fire('click'); await settle();
+  assert.deepEqual(sentToServer, [], 'asked first: a closed role does not come back');
+  yes = true;
+  await button(form('unseen'), 'No, the job is closed').fire('click'); await settle();
+  assert.ok(goneTo('unseen'), sentToServer.join(' | '));
+  assert.equal(status(), 'Closed. The employer closed this job.');
+  await showState('ready-to-decide');
+  await press('undecided', 'Decline');
+  const why = form('undecided').querySelector('select');
+  assert.equal(why.querySelectorAll('option').at(-1).textContent, 'The job is closed');
+  why.value = why.querySelectorAll('option').at(-1).value; sentToServer = [];
+  await form('undecided').fire('submit'); await settle();
+  assert.ok(goneTo('undecided'), 'not declined, so no similar role is ranked lower for it: ' + sentToServer.join(' | '));
+  await showState('needs-person'); sentToServer = [];
+  const more = row('login').querySelector('.aq-more');
+  await button(more, 'Mark job closed').fire('click'); await settle();
+  assert.ok(goneTo('login'), sentToServer.join(' | '));
+  everything.splice(-2);
+  await refresh();
+});
+await qa('a role whose advert was seen closed says so and offers that step first', async () => {
+  const shut = { advertClosedAt: '2026-12-22T09:30:00.000Z', jobUrl: 'https://jobs.example.invalid/shut' };
+  everything.push(make('shut', 'ready-to-apply', { ...shut, postingOpen: true }), make('shut-new', 'ready-to-decide', { ...shut, cvId: 'cv-9' }), make('shut-mate', 'ready-to-apply', { ...shut, takenBy: 'mate@example.invalid' }));
+  await refresh(); await showState('ready-to-apply');
+  assert.match(row('shut').textContent, /Advert closed/);
+  assert.match(row('shut').querySelector('.aq-note').textContent, /22 Dec 2026/);
+  assert.doesNotMatch(row('ready').textContent, /Advert closed/);
+  assert.equal(row('shut').querySelector('.aq-post')?.getAttribute('href'), 'https://jobs.example.invalid/shut', 'the role opens its posting');
+  assert.deepEqual(names('shut'), ['Mark job closed', 'Take']);
+  assert.ok(button(row('shut'), 'Mark job closed').classList.contains('primary') && !button(row('shut'), 'Take').classList.contains('primary'));
+  assert.deepEqual(names('shut-mate'), [], 'left to the person who works on it');
+  await press('shut', 'Take');
+  assert.match(form('shut')?.textContent || '', /still open/, 'seen open before it closed: asked again');
+  await showState('ready-to-decide');
+  assert.deepEqual(names('shut-new'), ['Mark job closed', 'Approve', 'Decline']);
+  sentToServer = [];
+  await press('shut-new', 'Mark job closed');
+  assert.ok(sentToServer.includes('POST /api/staff/apply-queue/shut-new/gone'), sentToServer.join(' | '));
+  everything.splice(-3);
+  await showState('needs-person'); await refresh();
+});
+
 await qa('a message that is being typed survives a refresh, and a double click sends once', async () => {
   await showState('needs-person');
   if (!form('login')) await press('login', 'Ask the customer'); // this test server moves no role, so the form of D4 can still be open
@@ -422,7 +472,7 @@ await qa('what an owner may do beside Take waits under More', async () => {
   assert.equal(rest.hidden, false);
   assert.equal(more.getAttribute('aria-expanded'), 'true');
   // This role waits for a log-in code, so there is no question for the customer (Deepak, 23 Dec 2026).
-  assert.deepEqual(rest.querySelectorAll('button').map((one) => one.textContent), ['Get log-in code', 'Mark applied', 'Close']);
+  assert.deepEqual(rest.querySelectorAll('button').map((one) => one.textContent), ['Get log-in code', 'Mark applied', 'Mark job closed', 'Close']);
   await rest.fire('keydown', { key: 'Escape' });
   assert.equal(rest.hidden, true, 'Escape folds it');
   assert.equal(document.activeElement, more, 'and the keyboard is back on More');

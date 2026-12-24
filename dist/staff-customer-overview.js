@@ -86,6 +86,7 @@ function engine(pane, first) {
       ...(can || !auto.missing?.length ? [] : [el('ul', { class: 'cd-needs' }, auto.missing.map((text) => el('li', { text })))]),
       facts([['Last run', run ? when(run.finishedAt) + ' · ' + (run.found ?? 0) + ' found · ' + plural(run.built ?? 0, 'CV') + ' made' + (run.avgAts == null ? '' : ' · average score ' + run.avgAts) : 'None yet'],
         ['Employer emails', auto.mailbox ? 'Read from their job mailbox' : auto.mailboxReconnect ? 'Mailbox has to be connected again' : 'No job mailbox connected', auto.mailboxReconnect ? 'warn' : '']]),
+      ...(run?.problems?.length ? [fold('Problems in the last run', String(run.problems.length), () => el('ul', { class: 'cd-needs' }, run.problems.map((text) => el('li', { text }))))] : []),
       el('div', { class: 'cd-ws-actions' }, press),
       fold('Daily limit', auto.dailyCap + ' a day', () => miniForm('Daily limit', labelled('Applications a day, 1 to 20', 'dailyCap', { kind: 'number', min: '1', max: '20', step: '1', inputmode: 'numeric', required: true, value: String(auto.dailyCap) }), 'Save limit',
         (form) => save({ action: 'cap', dailyCap: Number(form.elements.dailyCap.value) }).then(() => { said.textContent = 'Daily limit saved.'; said.removeAttribute('data-error'); }), { tone: 'secondary' })), said);

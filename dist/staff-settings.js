@@ -350,7 +350,7 @@ function templatesPanel() {
   const feedback = status();
   const add = el('button', { type: 'button', class: 'button secondary', text: 'Add a template' });
   const form = el('form', { class: 'portal-form', 'aria-label': 'Reply templates' },
-    el('p', { class: 'crm-meta', text: 'Fill-ins, replaced for the person you write to: ' + FILL_INS.join(', ') + '.' }), list,
+    el('p', { class: 'crm-meta', text: 'Fill-ins, replaced for the person you write to: ' + FILL_INS.join(', ') + '. {email} works in an email only.' }), list,
     el('div', { class: 'portal-actions' }, add, el('button', { class: 'button primary', type: 'submit', text: 'Save templates' })), feedback);
   const editor = (item, open) => {
     const title = el('span');
