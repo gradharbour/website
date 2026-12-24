@@ -390,6 +390,19 @@ console.log('PASS 94: a period that ends with zero interview invitations opens o
   sql.prepare("UPDATE applications SET status = 'interview', first_interview_at = '2027-01-07T06:00:00.000Z', updated_at = '2027-01-07T06:00:00.000Z' WHERE id = ?").run(nora);
   // The same message, and the team put the status back: no invitation.
   engineRead(ended('tadhg', 'Tadhg Testperson'), 'interview', '2027-01-05T10:00:00.000Z');
+  // The same, and later the employer said no or the job was withdrawn: what the team took back stays taken back.
+  const status = (id, value, at, reached) => sql.prepare('UPDATE applications SET status = ?2, updated_at = ?3, first_interview_at = ?4 WHERE id = ?1').run(id, value, at, reached);
+  for (const [id, name, end] of [['sile', 'Sile Testperson', 'rejected'], ['conor', 'Conor Testperson', 'withdrawn']]) {
+    const misread = ended(id, name);
+    engineRead(misread, 'interview', '2027-01-04T10:00:00.000Z');
+    status(misread, 'interview', '2027-01-04T10:05:00.000Z', '2027-01-04T10:05:00.000Z');
+    status(misread, 'submitted', '2027-01-04T12:00:00.000Z', null);
+    status(misread, end, '2027-01-05T12:00:00.000Z', null);
+  }
+  // An invitation that came after the customer had stopped is one: nobody took it back.
+  const late = ended('blathnaid', 'Blathnaid Testperson');
+  status(late, 'withdrawn', '2027-01-03T10:00:00.000Z', null);
+  engineRead(late, 'interview', '2027-01-04T10:00:00.000Z');
   // An offer with no invitation on record is for a person to judge, not for this count.
   update('dara', ended('dara', 'Dara Testperson'), 'offer', '2026-12-10T10:00:00.000Z');
   // The only invitation is for a job the customer applied to alone: /refunds says those are not counted.
@@ -399,8 +412,8 @@ console.log('PASS 94: a period that ends with zero interview invitations opens o
   // Marked as interview before the site kept the date of it: the last change is not that date, so a person looks.
   sql.prepare("UPDATE applications SET status = 'interview', updated_at = '2026-12-10T10:00:00.000Z' WHERE id = ?").run(ended('aine', 'Aine Testperson'));
   await cron(MONDAY + 3 * DAY);
-  assert.deepEqual(rows("SELECT key, value FROM automation_state WHERE key IN ('refund-check:as-aine', 'refund-check:as-nora', 'refund-check:as-tadhg', 'refund-check:as-dara', 'refund-check:as-eoin') ORDER BY key").map((row) => [row.key.slice(16), row.value]),
-    [['aine', 'task'], ['dara', 'task'], ['eoin', 'task'], ['nora', 'interviews:1'], ['tadhg', 'task']]);
+  assert.deepEqual(rows("SELECT key, value FROM automation_state WHERE key IN ('refund-check:as-aine', 'refund-check:as-nora', 'refund-check:as-tadhg', 'refund-check:as-dara', 'refund-check:as-eoin', 'refund-check:as-sile', 'refund-check:as-conor', 'refund-check:as-blathnaid') ORDER BY key").map((row) => [row.key.slice(16), row.value]),
+    [['aine', 'task'], ['blathnaid', 'interviews:1'], ['conor', 'task'], ['dara', 'task'], ['eoin', 'task'], ['nora', 'interviews:1'], ['sile', 'task'], ['tadhg', 'task']]);
 }
 console.log('PASS 94: an invitation counts by the day it came; one the team took back, an offer alone and a job the customer applied to alone do not');
 

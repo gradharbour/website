@@ -190,6 +190,16 @@ console.log('Passed Overview and Jobs: 9 of 15 roles, and no score, note, file n
   mine('p-mistake', { sent: { days: -8, id: 'p-mistake' } });
   engine('p-mistake', 'submitted', { who: 'proof' });
   mailEvent('p-mistake', 'p9', 'offer', -3);
+  // The same with an interview and an offer, and later the employer said no: what the team took back does not come back.
+  for (const kind of ['interview', 'offer']) {
+    const id = mine('p-mistake-' + kind, { sent: { days: -8, id: 'p-mistake-' + kind } });
+    engine(id, 'submitted', { who: 'proof' });
+    mailEvent(id, 'p-' + kind, kind, -4);
+    for (const [status, days] of [[kind, -3.9], ['submitted', -3], ['rejected', -1]]) write('UPDATE applications SET status = ?, updated_at = ? WHERE id = ?', status, iso(days), id);
+  }
+  // An interview the team noted, which the employer cancelled, and then a no: there was one, its date stays.
+  mine('p-cancelled', { sent: { days: -8, id: 'p-cancelled', interview: -5, status: 'interview' } });
+  for (const [status, days] of [['submitted', -3], ['rejected', -1]]) write("UPDATE applications SET status = ?, updated_at = ? WHERE id = 'p-cancelled'", status, iso(days));
   // Letters: ticked as sent; ticked as not sent; unknown; typed into a form that was sent, and into one that was not.
   for (const id of ['l-sent', 'l-not', 'l-unknown', 'l-form', 'l-open']) mine(id);
   letter('l-sent', 'Dear team of l-sent', 1); letter('l-not', 'Dear nobody', 0); letter('l-unknown', 'Dear maybe', null); letter('l-form', 'Dear form', null); letter('l-open', 'Dear open form', null);
@@ -211,6 +221,8 @@ console.log('Passed Overview and Jobs: 9 of 15 roles, and no score, note, file n
   const says = (id) => [page.get(id).stage, page.get(id).timeline.at(-1).stage];
   assert.deepEqual(['p-interview', 'p-offer', 'p-assessment', 'p-refused', 'p-received', 'p-mistake'].map(says),
     [['interview', 'interview'], ['offer', 'offer'], ['reply', 'reply'], ['reply', 'reply'], ['submitted', 'submitted'], ['reply', 'reply']]);
+  assert.deepEqual(page.get('p-cancelled').timeline.map((step) => step.stage), ['shortlisted', 'submitted', 'interview', 'rejected']);
+  for (const kind of ['interview', 'offer']) assert.deepEqual(page.get('p-mistake-' + kind).timeline.map((step) => step.stage), ['shortlisted', 'submitted', 'reply', 'rejected'], 'a wrong ' + kind + ' that the team took back, before a no');
   assert.deepEqual([...page.values()].filter((item) => item.cover).map((item) => item.id).sort(), ['l-form', 'l-sent'], 'a letter shows only when it is known that it was sent');
   for (const id of page.keys()) {
     const text = await call('/api/application-service/' + id + '/cover', { headers: person('proof') }, page.get(id).cover ? 200 : 404);

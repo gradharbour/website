@@ -65,12 +65,14 @@ async function applicationPage(db, candidateId, params) {
   return json({ applications, next });
 }
 
-// The status steps a customer may see. Steps above the status now are left out: the team picked a wrong status and put it
-// right (QA 23 Dec 2026: a wrong "Offer" stayed on the customer's page). The same status twice in a row is then one step.
+// The status steps a customer may see. A step above the status now, or above one that came after it, is left out: the team picked
+// a wrong status and put it right (QA 23 Dec 2026: a wrong "Offer" stayed on the customer's page). The same status twice in a row is then one step.
+// reached: the dates of the first interview and offer. A step whose date stayed was real: the employer cancelled that interview.
 const STATUS_ORDER = ['submitted', 'interview', 'offer', 'rejected', 'withdrawn'];
-function statusSteps(events, status) {
-  const highest = STATUS_ORDER.indexOf(status);
-  return events.filter((event) => STATUS_ORDER.indexOf(event.status) <= highest)
+function statusSteps(events, status, reached) {
+  const above = (event, later) => STATUS_ORDER.indexOf(event.status) > STATUS_ORDER.indexOf(later);
+  return events.filter((event, index) => (reached[event.status] && event.date >= reached[event.status])
+    || (!above(event, status) && !events.slice(index + 1).some((later) => above(event, later.status))))
     .filter((event, index, kept) => event.status !== kept[index - 1]?.status);
 }
 

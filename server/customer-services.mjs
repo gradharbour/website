@@ -161,9 +161,11 @@ function employerSql(column, steps) {
   const [inside, outside] = [true, false].map((wanted) => Object.keys(EMPLOYER_STEP).filter((kind) => steps.includes(EMPLOYER_STEP[kind]) === wanted));
   return steps.includes('reply') ? `${column} NOT IN (${kinds(outside)})` : `${column} IN (${kinds(inside)})`;
 }
-// The engine sorts messages by their subject. When the team put the status back below what it read, it was none, as in statusSteps. (An
-// update that is wrong is deleted.) An invitation that was cancelled later was one: its date stays with the application.
-const employerMisread = (step, row) => Boolean(row.applicationId) && !row[step + 'At'] && STATUS_ORDER.indexOf(step) > STATUS_ORDER.indexOf(row.status);
+// The engine sorts messages by their subject. When the team put the status back below what it read, it was none, also when the application
+// was refused or withdrawn after that, as in statusSteps. (An update that is wrong is deleted.) An invitation that was cancelled later was
+// one: its date stays with the application. events: the status changes of the application.
+const employerMisread = (step, row, date, events) => Boolean(row.applicationId) && !row[step + 'At'] && [{ status: row.status, date }, ...events]
+  .some((event) => event.date >= date && STATUS_ORDER.indexOf(event.status) < STATUS_ORDER.indexOf(step));
 // progressFirstReach in a query: when the application a first reached 'reply', 'interview' or 'offer', or a later step. A status from before
 // the site kept these dates has the date of the last change. only: this step alone and with its own date, for a count that money hangs on.
 function firstReachSql(step, { only = false } = {}) {
@@ -171,7 +173,8 @@ function firstReachSql(step, { only = false } = {}) {
   const marked = ['interview', 'offer'].filter((one) => steps.includes(one));
   const below = (one) => STATUS_ORDER.slice(0, STATUS_ORDER.indexOf(one)).map((status) => `'${status}'`).join(', ');
   const mail = steps.includes('reply') ? employerSql('e.category', steps)
-    : marked.map((one) => `${employerSql('e.category', [one])} AND (a.first_${one}_at IS NOT NULL OR a.status NOT IN (${below(one)}))`).join(' OR ');
+    : marked.map((one) => `${employerSql('e.category', [one])} AND (a.first_${one}_at IS NOT NULL OR a.status NOT IN (${below(one)})
+        AND NOT EXISTS (SELECT 1 FROM application_status_events s WHERE s.application_id = a.id AND s.status IN (${below(one)}) AND s.occurred_at >= e.received_at))`).join(' OR ');
   const date = (one) => (only ? `a.first_${one}_at` : `CASE WHEN a.status = '${one}' THEN COALESCE(a.first_${one}_at, a.updated_at) ELSE a.first_${one}_at END`);
   return `(SELECT MIN(x.at) FROM (${marked.map((one) => `SELECT ${date(one)} AS at UNION ALL `).join('')}
       SELECT u.received_at AS at FROM application_updates u WHERE u.application_id = a.id AND ${employerSql('u.category', steps)}
@@ -259,14 +262,15 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     if (row.closedAt && !row.applicationId) timeline.push({ stage: 'closed', date: row.closedAt });
     if (row.applicationId) timeline.push({ stage: 'submitted', date: row.submittedOn });
     else if (row.workState === 'emailed') timeline.push({ stage: 'submitted', date: row.deliveryDay, note: 'Application email sent, awaiting employer confirmation' });
+    const changes = eventsOf.get(row.applicationId) || [];
     for (const reply of repliesOf.get(row.id) || []) {
       const step = employerStep(reply.category);
-      timeline.push({ stage: employerMisread(step, row) ? 'reply' : step, date: reply.date, note: reply.category.replaceAll('-', ' ') });
+      timeline.push({ stage: employerMisread(step, row, reply.date, changes) ? 'reply' : step, date: reply.date, note: reply.category.replaceAll('-', ' ') });
     }
     const updates = (row.applicationId && updatesOf.get(row.applicationId)) || [];
     for (const update of [...updates].reverse()) timeline.push({ stage: employerStep(update.category), date: update.receivedAt, note: update.label });
-    // A step above the status now was a mistake the team put right, so the customer does not see it (statusSteps, tracking.mjs).
-    const steps = row.applicationId ? statusSteps([{ status: 'submitted' }, ...eventsOf.get(row.applicationId) || []], row.status) : [];
+    // A step that the team put back was a mistake, so the customer does not see it (statusSteps, tracking.mjs).
+    const steps = row.applicationId ? statusSteps([{ status: 'submitted' }, ...changes], row.status, { interview: row.interviewAt, offer: row.offerAt }) : [];
     for (const step of steps) if (step.status !== 'submitted') timeline.push({ stage: step.status, date: step.date });
     if (row.applicationId && row.status !== 'submitted' && !timeline.some((item) => item.stage === row.status)) {
       timeline.push({ stage: row.status, date: row.status === 'interview' ? row.interviewAt || row.updatedAt : row.status === 'offer' ? row.offerAt || row.updatedAt : row.updatedAt });
