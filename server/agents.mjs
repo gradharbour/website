@@ -920,7 +920,8 @@ async function agentContext(request, env, candidateId, since = null) {
     stmt(db, `SELECT ${ENGINE_FACTS_SENT} FROM customer_facts WHERE candidate_id = ?`, person.candidateId).first(),
     liveLastNumber(db),
     getProfile(db, person.candidateId), getSearchPreferences(db, person.candidateId), listMatches(db, person.candidateId),
-    all(stmt(db, 'SELECT id, sha256, ats_score AS atsScore FROM application_cv_versions WHERE candidate_id = ?', person.candidateId)),
+    // Through the person's own roles, which have an index. Asked for by person, the CVs of everybody are read.
+    all(stmt(db, 'SELECT v.id, v.sha256, v.ats_score AS atsScore FROM matches m JOIN application_cv_versions v ON v.match_id = m.id WHERE m.candidate_id = ?', person.candidateId)),
     all(stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE m.candidate_id = ? ORDER BY a.created_at DESC LIMIT 500`, person.candidateId)),
     listDeliverables(db, person.candidateId), linkedinFor(db, person.candidateId), updatesFor(db, person.candidateId),
     stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', person.candidateId).first(),

@@ -135,6 +135,3 @@ CREATE INDEX application_updates_created ON application_updates (created_at);
 CREATE INDEX support_messages_created ON support_messages (created_at);
 --> statement-breakpoint
 CREATE INDEX applications_created ON applications (created_at);
---> statement-breakpoint
--- One customer's CVs. The tool reads them with the customer's file, many times a day.
-CREATE INDEX application_cv_customer ON application_cv_versions (candidate_id);
