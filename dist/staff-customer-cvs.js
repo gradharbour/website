@@ -2,6 +2,7 @@
 // keywords it lacks, the keywords that are missing again and again, and whether higher scores bring more replies.
 import { cvView } from '/staff-cv-view.js';
 import { act, average, chip, el, later, line, note, part, person, plural, reached, scoreChip, shortList, when } from '/staff-customer-kit.js';
+import { scorer } from '/staff-scores.js';
 
 export function cvsTab(pane) {
   return [later(() => Promise.all([pane.ask('file'), pane.ask('progress')]), ([file, detail]) => cvs(pane, file.resumes, detail.applications), 'the CVs')];
@@ -31,7 +32,7 @@ function cvs(pane, { uploaded, tailored }, roles) {
           scoreChip(cv.atsScore, cv.atsKind), role ? act('Role', () => pane.go('jobs', { job: role.id }), { class: 'gh-link-button', 'aria-label': 'See the role ' + role.role }) : null);
       }), 'None yet. They appear here as they are made.', 8)),
     often.length ? part('Keywords missing in more than one CV', el('ul', { class: 'cd-keywords' }, often.map(([word, times]) => el('li', {}, word, el('b', { text: '×' + times })))), note('Add the ones that are true to their own CV, and every next one starts stronger.')) : null,
-    answered.length && silent.length ? part('Score and replies', el('div', { class: 'cd-compare' }, [[answered, 'with a reply'], [silent, 'without one yet']].map(([scores, text]) => el('div', {}, el('strong', { text: String(average(scores)) }), el('span', { text: 'average score of ' + plural(scores.length, 'application') + ' ' + text })))),
+    answered.length && silent.length ? part('Score and replies', el('div', { class: 'cd-compare' }, [[answered, 'with a reply'], [silent, 'without one yet']].map(([scores, text]) => el('div', {}, el('strong', { text: String(average(scores)) }), el('span', { text: 'average of ' + scorer('ats-hound') + ' for ' + plural(scores.length, 'application') + ' ' + text })))),
       note(average(answered) > average(silent) ? 'CVs with a higher score bring more replies here.' : 'The score is not what holds replies back here. Look at the roles and the timing.')) : null,
   ];
 }

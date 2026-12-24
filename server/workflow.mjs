@@ -58,13 +58,19 @@ function workflowLight({ rows, waiting, oldestAt, errors }, ages, at) {
   return 'green';
 }
 
+// Each application's first interview and first offer, as the customer's page counts them (firstReachSql, customer-services.mjs): an
+// employer's message counts also when nobody changed the status, and a status that the team put back does not.
+const WORKFLOW_REACH_TABLES = ['applications', 'application_status_events', 'application_updates', 'job_mail_events'];
+const workflowReachSql = (from) => `SELECT COUNT(at) AS rows, SUM(at >= ?2) AS week, 0 AS waiting, NULL AS oldestAt, MAX(at) AS lastAt, 0 AS errors
+    FROM (SELECT ${firstReachSql('interview', { only: true })} AS at FROM ${from} UNION ALL SELECT ${firstReachSql('offer')} FROM ${from})`;
+
 // The tables each step reads. A step whose table is missing (code deployed before its migration) is grey; the rest load.
 const WORKFLOW_TABLES = {
   enquiries: ['public_enquiries'], 'fit-checks': ['funnel_leads'], 'intro-calls': ['intro_calls'],
   'sign-ups': ['candidates', 'candidate_cvs'], 'cv-uploads': ['candidate_cvs', 'cv_cleanup'],
   'paid-services': ['customer_services', 'service_deliverables'], 'job-search': ['service_control'], 'cv-tailoring': ['matches', 'application_cv_versions', 'applydesk_queue'],
   matches: ['matches', 'applydesk_queue'], applications: ['applications', 'matches', 'applydesk_queue'], replies: ['application_updates', 'job_mail_events'],
-  interviews: ['application_status_events'], support: ['support_messages'], mail: ['crm_jobs', 'booking_mail', 'service_mail'],
+  interviews: WORKFLOW_REACH_TABLES, support: ['support_messages'], mail: ['crm_jobs', 'booking_mail', 'service_mail'],
   knowledge: ['kb_entries'],
 };
 
@@ -136,8 +142,7 @@ const WORKFLOW_SQL = {
     NULL AS waiting, NULL AS oldestAt,
     MAX(COALESCE((SELECT MAX(received_at) FROM application_updates), ''), COALESCE((SELECT MAX(received_at) FROM job_mail_events), '')) AS lastAt,
     0 AS errors`,
-  interviews: `SELECT COUNT(*) AS rows, SUM(occurred_at >= ?2) AS week, 0 AS waiting, NULL AS oldestAt, MAX(occurred_at) AS lastAt,
-    0 AS errors FROM application_status_events WHERE status IN ('interview', 'offer')`,
+  interviews: workflowReachSql('applications a'),
   support: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(reply IS NULL) AS waiting,
     MIN(CASE WHEN reply IS NULL THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
     FROM support_messages`,
@@ -198,7 +203,7 @@ const WORKFLOW_CUSTOMER_TABLES = {
   'job-search': ['matches', 'customer_services', 'candidate_search_preferences', 'application_permissions'],
   'cv-tailoring': ['matches', 'application_cv_versions', 'applydesk_queue'],
   matches: ['matches', 'applydesk_queue'], applications: ['applications', 'matches', 'applydesk_queue'], replies: ['application_updates'],
-  interviews: ['application_status_events', 'applications', 'matches'], support: ['support_messages'], mail: ['service_mail'],
+  interviews: [...WORKFLOW_REACH_TABLES, 'matches'], support: ['support_messages'], mail: ['service_mail'],
 };
 const WORKFLOW_SEARCH_OPEN = `SELECT granted_at FROM customer_services WHERE candidate_id = ?4 AND removed_at IS NULL
   AND expires_on >= substr(?1, 1, 10) AND service IN ('application-support', 'job-search')
@@ -246,9 +251,7 @@ const WORKFLOW_CUSTOMER_SQL = {
     (SELECT MAX(a.created_at) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4) AS lastAt, 0 AS errors`,
   replies: `SELECT COUNT(*) AS rows, SUM(received_at >= ?2) AS week, NULL AS waiting, NULL AS oldestAt, MAX(received_at) AS lastAt,
     0 AS errors FROM application_updates WHERE candidate_id = ?4`,
-  interviews: `SELECT COUNT(*) AS rows, SUM(e.occurred_at >= ?2) AS week, 0 AS waiting, NULL AS oldestAt, MAX(e.occurred_at) AS lastAt, 0 AS errors
-    FROM application_status_events e JOIN applications a ON a.id = e.application_id JOIN matches m ON m.id = a.match_id
-    WHERE m.candidate_id = ?4 AND e.status IN ('interview', 'offer')`,
+  interviews: workflowReachSql('applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4'),
   support: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(reply IS NULL) AS waiting,
     MIN(CASE WHEN reply IS NULL THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
     FROM support_messages WHERE candidate_id = ?4`,

@@ -153,7 +153,7 @@ assert.deepEqual(roles.get('r-engine').interview, { start: meeting.start, end: m
   'the time comes from the newest email that has one, and the newest email says whether it is still on');
 assert.equal(roles.get('r-self').appliedBy, 'customer');
 for (const item of home.applications) assert.ok(!item.timeline.some((step) => step.stage === 'approved'), 'the decision of the team is no step of the customer');
-assert.deepEqual(roles.get('r-interview').timeline.map((step) => step.stage), ['shortlisted', 'submitted', 'submitted', 'reply', 'interview']);
+assert.deepEqual(roles.get('r-interview').timeline.map((step) => step.stage), ['shortlisted', 'submitted', 'submitted', 'interview', 'interview'], 'an invitation is the interview step, whoever wrote it down');
 assert.deepEqual([home.goal, home.permission], [12, { end: null, daysLeft: null }]);
 assert.ok(Date.parse(home.week.start) < Date.now() && Date.parse(home.week.end) > Date.now());
 assert.deepEqual(home.services.map((item) => [item.service, item.state, item.daysLeft > 25]), [['application-support', 'active', true]]);
@@ -170,6 +170,84 @@ customer('empty', { service: false });
 const nothing = await call('/api/progress', { headers: person('empty') });
 assert.deepEqual([nothing.applications, nothing.sessions, nothing.services, nothing.goal], [[], [], [], null]);
 console.log('Passed Overview and Jobs: 9 of 15 roles, and no score, note, file name or reason of the team.');
+
+// ---------- 1b. What the page says about an answer, a letter and a CV is what is stored about the application ----------
+{
+  customer('proof', { cv: true });
+  customer('other');
+  const mine = (id, fields = {}) => role(id, { who: 'proof', decision: 'approved', cv: true, sent: { days: -8 }, ...fields });
+  const update = (id, category, days = -2) => write(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, received_at, added_by, created_at)
+    VALUES (?, ?, 'proof', 'email', ?, ?, 'agent:x', ?)`, 'up-' + id + category, 'a-' + id, category, iso(days), iso(days));
+  const letter = (id, text, flag) => { write('UPDATE application_cv_versions SET cover_letter_text = ? WHERE id = ?', text, 'v-' + id); write('UPDATE applications SET cover_letter = ? WHERE match_id = ?', flag, id); };
+  const formLetter = (id, state) => {
+    write(`INSERT INTO applydesk_cloud_sessions (id, match_id, candidate_id, context_id, state, started_by, last_activity_at, created_at, updated_at) VALUES (?, ?, 'proof', ?, ?, 'owner@example.com', ?, ?, ?)`,
+      's-' + id, id, 'context-' + id, state, iso(-8), iso(-8), iso(-8));
+    write("INSERT INTO applydesk_form_entries (id, session_id, match_id, candidate_id, step, field, kind, value, created_at) VALUES (?, ?, ?, 'proof', 0, 'Cover letter', 'cover-letter', 'Dear', ?)", 'e-' + id, 's-' + id, id, iso(-8));
+  };
+  // Nobody changed the status of these: only the message of the employer is on record.
+  for (const [id, category] of [['p-interview', 'interview'], ['p-offer', 'offer'], ['p-assessment', 'assessment'], ['p-refused', 'rejection'], ['p-received', 'received']]) update(mine(id), category);
+  // The engine read an offer in the mailbox, and the team put the status back: it was no offer.
+  mine('p-mistake', { sent: { days: -8, id: 'p-mistake' } });
+  engine('p-mistake', 'submitted', { who: 'proof' });
+  mailEvent('p-mistake', 'p9', 'offer', -3);
+  // The same with an interview and an offer, and later the employer said no: what the team took back does not come back.
+  for (const kind of ['interview', 'offer']) {
+    const id = mine('p-mistake-' + kind, { sent: { days: -8, id: 'p-mistake-' + kind } });
+    engine(id, 'submitted', { who: 'proof' });
+    mailEvent(id, 'p-' + kind, kind, -4);
+    for (const [status, days] of [[kind, -3.9], ['submitted', -3], ['rejected', -1]]) write('UPDATE applications SET status = ?, updated_at = ? WHERE id = ?', status, iso(days), id);
+  }
+  // An interview the team noted, which the employer cancelled, and then a no: there was one, its date stays.
+  mine('p-cancelled', { sent: { days: -8, id: 'p-cancelled', interview: -5, status: 'interview' } });
+  for (const [status, days] of [['submitted', -3], ['rejected', -1]]) write("UPDATE applications SET status = ?, updated_at = ? WHERE id = 'p-cancelled'", status, iso(days));
+  // Letters: ticked as sent; ticked as not sent; unknown; typed into a form that was sent, and into one that was not.
+  for (const id of ['l-sent', 'l-not', 'l-unknown', 'l-form', 'l-open']) mine(id);
+  letter('l-sent', 'Dear team of l-sent', 1); letter('l-not', 'Dear nobody', 0); letter('l-unknown', 'Dear maybe', null); letter('l-form', 'Dear form', null); letter('l-open', 'Dear open form', null);
+  formLetter('l-form', 'done'); formLetter('l-open', 'closed');
+  // The engine wrote a letter, and the team then sent the application by hand without one.
+  mine('l-engine'); engine('l-engine', 'action', { who: 'proof', cover: 'Dear engine' }); letter('l-engine', null, 0);
+  // CVs: a newer one was made after the application; the application has none stored, with a tailored one waiting beside it.
+  mine('c-newer');
+  write(`INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at) VALUES ('v-newer', 'proof', 'c-newer', 'n.pdf', 10, ?)`, iso(-1));
+  write("UPDATE matches SET review_cv_id = 'v-newer' WHERE id = 'c-newer'");
+  mine('c-none');
+  write("UPDATE applications SET cv_version_id = NULL WHERE match_id = 'c-none'");
+  mine('c-self');
+  write("INSERT INTO automation_state (key, value, updated_at) VALUES ('applydesk-self-applied:c-self', '1', ?)", iso(-4));
+  letter('c-self', 'Dear self', null); formLetter('c-self', 'done');
+
+  const list = async (headers) => new Map((await call('/api/progress', { headers })).applications.map((item) => [item.id, item]));
+  const page = await list(person('proof'));
+  const says = (id) => [page.get(id).stage, page.get(id).timeline.at(-1).stage];
+  assert.deepEqual(['p-interview', 'p-offer', 'p-assessment', 'p-refused', 'p-received', 'p-mistake'].map(says),
+    [['interview', 'interview'], ['offer', 'offer'], ['reply', 'reply'], ['reply', 'reply'], ['submitted', 'submitted'], ['reply', 'reply']]);
+  assert.deepEqual(page.get('p-cancelled').timeline.map((step) => step.stage), ['shortlisted', 'submitted', 'interview', 'rejected']);
+  for (const kind of ['interview', 'offer']) assert.deepEqual(page.get('p-mistake-' + kind).timeline.map((step) => step.stage), ['shortlisted', 'submitted', 'reply', 'rejected'], 'a wrong ' + kind + ' that the team took back, before a no');
+  // The history says "Employer replied" then, not "Offer": the words of a step come from its note (stepText, dist/customer-job.js).
+  for (const id of ['p-mistake', 'p-mistake-interview', 'p-mistake-offer']) assert.deepEqual(page.get(id).timeline.filter((step) => step.stage === 'reply').map((step) => step.note), [undefined], 'the wrong word is not told: ' + id);
+  assert.deepEqual([...page.values()].filter((item) => item.cover).map((item) => item.id).sort(), ['l-form', 'l-sent'], 'a letter shows only when it is known that it was sent');
+  for (const id of page.keys()) {
+    const text = await call('/api/application-service/' + id + '/cover', { headers: person('proof') }, page.get(id).cover ? 200 : 404);
+    if (page.get(id).cover) assert.equal(text, { 'l-form': 'Dear form', 'l-sent': 'Dear team of l-sent' }[id], 'the page and the file follow one rule');
+    await call('/api/application-service/' + id + '/cover', { headers: person('other') }, 404);
+  }
+  assert.deepEqual(['c-newer', 'c-none', 'c-self'].map((id) => page.get(id).cvId), ['v-c-newer', undefined, 'v-c-self'], 'the CV stored with the application, or none at all');
+  const seen = new Map((await call('/api/staff/candidates/proof/progress', { headers: admin })).applications.map((item) => [item.id, item]));
+  assert.deepEqual(['c-newer', 'c-none'].map((id) => seen.get(id).cvVersionId), ['v-c-newer', null], 'the team sees the same');
+  // The team never reads "not recorded" about a letter that the customer's page shows as sent: in the window and in the Pipeline.
+  const pipeline = new Map((await call('/api/staff/overview?customer=proof', { headers: owner })).pipeline.map((item) => [item.id, item]));
+  for (const [id, flag] of [['l-sent', 1], ['l-form', 1], ['l-not', 0], ['l-unknown', null], ['l-open', null], ['l-engine', 0], ['c-self', null]]) {
+    assert.deepEqual([seen.get(id).coverLetter, pipeline.get('a-' + id).coverLetter], [flag, flag], 'the letter of ' + id);
+  }
+  // The interview notes name the CV of the application too, or none.
+  mine('i-notes', { sent: { days: -8, id: 'i-notes', interview: -1, status: 'interview' } });
+  engine('i-notes', 'submitted', { who: 'proof' });
+  const notes = () => call('/api/application-service/i-notes/interview-prep', { headers: person('proof') });
+  assert.match(await notes(), /CV sent for this role: https:\/\/gradharbour\.example\/api\/cv\/v-i-notes\n/);
+  write("UPDATE applications SET cv_version_id = NULL WHERE id = 'i-notes'");
+  assert.doesNotMatch(await notes(), /CV sent for this role|api\/cv/);
+}
+console.log('Passed the proof behind a role: an interview or offer from an employer is that step, and only a letter and a CV that were sent show.');
 
 // ---------- 2. "Stop this application" ----------
 const STOP = '/api/me/applications/stop';

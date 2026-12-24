@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module';
 // Operations with the keyboard, with a request that fails, and with two presses at once (QA 23 Dec 2026): the real page (dist/staff.html) and
 // the real scripts of Workflow, Growth, Team and Alerts, run on a small stand-in for the browser and the server. The stand-in does what
 // browsers do: a button that is switched off, hidden or taken away loses the keyboard to the page, and the page itself hears no Escape
-// for a sheet. Fictional people only. check-staff-console-polish.mjs runs this file at its end, so CI runs it too.
+// for a sheet. Fictional people only.
 const stubs = { '/staff-canvas.js': 'export const canvasSetExtras = (nodes) => globalThis.drawCards(nodes); export const canvasPorts = () => {}; export const canvasOnSheet = () => {};',
   '/pdf-reader-6.5.438.mjs': 'const page = { getViewport: () => ({ width: 1, height: 1 }), render: () => ({}) }; export const GlobalWorkerOptions = {}; export const getDocument = () => ({ promise: Promise.resolve({ numPages: 1, getPage: async () => page }) });' };
 registerHooks({ resolve: (name, context, next) => (stubs[name] ? { url: 'data:text/javascript,' + encodeURIComponent(stubs[name]), shortCircuit: true }

@@ -5,6 +5,8 @@
 // (PUT /api/staff/candidates/:id/details in customer-dashboard.mjs; the switch and the CV in customer-setup.mjs).
 import { api, dateLabel } from '/portal-shared.js';
 import { cvView } from '/staff-cv-view.js';
+import { EMPLOYMENT, INDUSTRIES, LANGUAGES, PLACES, PROGRAMMES, ROLES, SUBJECTS, TIMES, TOWNS } from '/staff-lists.js';
+import { pick } from '/staff-pick.js';
 import { act, chip, el, fold, labelled, later, line, miniForm, note, part, person, plural, shortList, when } from '/staff-customer-kit.js';
 
 const CHOOSE = ['', 'Choose one'];
@@ -12,31 +14,32 @@ const YES_NO = [CHOOSE, ['yes', 'Yes'], ['no', 'No']];
 const PAY = { kind: 'number', min: '1', max: '10000000', step: '1', inputmode: 'numeric' };
 const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'native'];
 const DATELESS = ['', 'citizen', 'eu-eea-uk', 'stamp-4']; // a status without an end date
-// [the answer's name, its label, its box]. The groups are those of the customer's form.
+// [the answer's name, its label, its box]. The groups are those of the customer's form. choices: a list that can be searched, where anything
+// else can be typed too (staff-pick.js); many: several answers in one, with commas between them, as the customer writes them.
 const FORM = [
-  ['Contact', [['name', 'Full name', { maxlength: '120' }], ['phone', 'Phone', { kind: 'tel', maxlength: '40' }], ['city', 'City or county', { maxlength: '80' }],
+  ['Contact', [['name', 'Full name', { maxlength: '120' }], ['phone', 'Phone', { kind: 'tel', maxlength: '40' }], ['city', 'City or county', { choices: TOWNS, maxlength: '80' }],
     ['linkedin', 'LinkedIn profile', { inputmode: 'url', maxlength: '2048', spellcheck: 'false' }], ['portfolio', 'Portfolio or website', { kind: 'url', maxlength: '2048', spellcheck: 'false' }]]],
   ['Right to work', [['visaType', 'Visa or residence status', { options: [CHOOSE, ['citizen', 'Citizen or permanent resident where I want to work'], ['eu-eea-uk', 'EU, EEA or UK citizen'], ['stamp-4', 'Stamp 4'], ['stamp-1g', 'Stamp 1G'], ['stamp-2', 'Stamp 2'],
     ['critical-skills', 'Critical Skills Employment Permit'], ['general-employment', 'General Employment Permit'], ['other', 'Other']] }], ['visaExpiry', 'Permission valid until', { kind: 'date' }],
   ['authorised', 'Authorised to work where you apply', { options: YES_NO }], ['sponsorship', 'Sponsorship', { options: [CHOOSE, ['needs', 'I need sponsorship'], ['no', 'I do not need sponsorship']] }],
   ['workRight', 'Note on your right to work', { kind: 'textarea', maxlength: '600', rows: '2', wide: true }]]],
-  ['Job wanted', [['roles', 'Target roles', { maxlength: '400' }], ['locations', 'Locations', { maxlength: '400' }], ['expectedPay', 'Expected salary (EUR per year)', PAY],
+  ['Job wanted', [['roles', 'Target roles', { choices: ROLES, many: true, maxlength: '400' }], ['locations', 'Locations', { choices: PLACES, many: true, maxlength: '400' }], ['expectedPay', 'Expected salary (EUR per year)', PAY],
     ['noticePeriod', 'Notice period', { options: [CHOOSE, ['immediate', 'Immediate'], ['1-week', '1 week'], ['2-weeks', '2 weeks'], ['1-month', '1 month'], ['2-months', '2 months'], ['3-months', '3 months']] }],
     ['minimumPay', 'Minimum salary (EUR per year)', PAY], ['startDate', 'Earliest start date', { kind: 'date' }],
     ['workModes', 'Work arrangements', { options: [['', 'Any'], ['Remote', 'Remote'], ['Remote, Hybrid', 'Remote or hybrid'], ['Hybrid', 'Hybrid'], ['Hybrid, On-site', 'Hybrid or on-site'], ['On-site', 'On-site']] }],
     ['seniority', 'Experience level', { options: [CHOOSE, ['entry', 'Entry or graduate'], ['mid', 'Mid-level'], ['senior', 'Senior'], ['lead', 'Lead or manager']] }], ['relocate', 'Willing to relocate', { options: YES_NO }],
-    ['exclusions', 'Employers to leave out', { maxlength: '1500', wide: true }]]],
+    ['exclusions', 'Employers to leave out', { choices: 'employers', many: true, maxlength: '1500', wide: true }]]],
   ['Experience and education', [['experience', 'Experience summary', { kind: 'textarea', maxlength: '500', rows: '2', wide: true }], ['facts', 'CV text', { kind: 'textarea', maxlength: '12000', rows: '6', wide: true }],
     ['skills', 'Skills', { kind: 'textarea', maxlength: '1500', rows: '2', wide: true }], ['currentTitle', 'Current job title', { maxlength: '120' }], ['currentEmployer', 'Current employer', { maxlength: '120' }],
     ['educationLevel', 'Highest education', { options: [CHOOSE, ['secondary', 'Secondary school'], ['certificate', 'Certificate or diploma'], ['bachelor', "Bachelor's degree"], ['master', "Master's degree"], ['phd', 'PhD'], ['other', 'Other']] }],
-    ['educationSubject', 'Subject', { maxlength: '120' }], ['educationSchool', 'College or university', { maxlength: '160' }], ['educationYear', 'Year finished', { kind: 'number', min: '1960', max: '2035', step: '1', inputmode: 'numeric' }],
+    ['educationSubject', 'Subject', { choices: SUBJECTS, maxlength: '120' }], ['educationSchool', 'College or university', { maxlength: '160' }], ['educationYear', 'Year finished', { kind: 'number', min: '1960', max: '2035', step: '1', inputmode: 'numeric' }],
     ['languages', 'Languages and level']]],
   ['More answers', [['drivingLicence', 'Full driving licence', { options: YES_NO }], ['diversity', 'Diversity questions', { options: [['prefer-not', 'Prefer not to say'], ['answer-own', 'I answer them myself each time']] }],
     ['mail', 'Application emails', { options: [['each', 'Each submitted application'], ['digest', 'Daily digest'], ['none', 'Reports only']] }]]],
 ];
 // Written down by the team only, for the questions of application forms. The customer's page does not show them.
-const TEAM = [['industries', 'Industries', { maxlength: '400' }], ['commute', 'Longest commute', { maxlength: '300' }], ['employmentTypes', 'Employment types', { maxlength: '120' }], ['programmeTypes', 'Programme types', { maxlength: '120' }],
-  ['availability', 'Times they can talk to employers', { maxlength: '500', wide: true }], ['answers', 'Answers to use again', { kind: 'textarea', maxlength: '4000', rows: '3', wide: true }]];
+const TEAM = [['industries', 'Industries', { choices: INDUSTRIES, many: true, maxlength: '400' }], ['commute', 'Longest commute', { maxlength: '300' }], ['employmentTypes', 'Employment types', { choices: EMPLOYMENT, many: true, maxlength: '120' }], ['programmeTypes', 'Programme types', { choices: PROGRAMMES, many: true, maxlength: '120' }],
+  ['availability', 'Times they can talk to employers', { choices: TIMES, many: true, maxlength: '500', wide: true }], ['answers', 'Answers to use again', { kind: 'textarea', maxlength: '4000', rows: '3', wide: true }]];
 const DONE = { account: 'Account set up', profile: 'Details saved', cv: 'CV uploaded', active: 'Applications started', paused: 'Applications paused', withdrawn: 'Applications stopped' };
 const MODE = { active: ['Applications on', 'good'], paused: ['Paused', 'warn'], withdrawn: ['Stopped', 'bad'] };
 
@@ -54,6 +57,8 @@ function details(pane, list, service) {
   if (service.deletion) return part('Details', note('This customer asked for their account to be deleted. Nothing can be changed any more.'));
 
   const needed = (name) => items.filter((item) => item.group === name && item.required && item.status !== 'done');
+  // Employers to leave out: those of this customer's own jobs, once they are known.
+  let employers = [];
   const groups = [...FORM, ['Only for our team', TEAM]].map(([name, fields]) => {
     const open = needed(name);
     const old = items.filter((item) => item.group === name && item.status === 'out-of-date');
@@ -61,9 +66,15 @@ function details(pane, list, service) {
     return fold(name, open.length ? chip(open.length + ' needed', 'warn') : old.length ? chip('Out of date', 'warn') : given ? given + ' of ' + fields.length : 'Empty', () => groupForm(name, fields, old), { open: pane.options.part === name });
   });
 
+  function boxOf(key, label, { choices, ...box }) {
+    if (!choices) return labelled(label, key, box);
+    if (choices !== 'employers') return pick(label, key, { ...box, choices, own: true });
+    pane.ask('progress').then(({ applications }) => { employers = [...new Set(applications.map((item) => item.company))].sort((a, b) => a.localeCompare(b)); }, () => {});
+    return pick(label, key, { ...box, choices: () => employers, own: true });
+  }
   function groupForm(name, fields, old) {
     const talk = fields.some(([key]) => key === 'languages') ? languageRows(answers.languages) : null;
-    const boxes = fields.filter(([key]) => key !== 'languages').map(([key, label, box]) => labelled(label, key, { ...box, value: answers[key] ?? '', hint: old.find((item) => item.key.replace(/-./g, (at) => at[1].toUpperCase()) === key)?.why || '' }));
+    const boxes = fields.filter(([key]) => key !== 'languages').map(([key, label, box]) => boxOf(key, label, { ...box, value: answers[key] ?? '', hint: old.find((item) => item.key.replace(/-./g, (at) => at[1].toUpperCase()) === key)?.why || '' }));
     const form = miniForm(name, [el('div', { class: 'cd-fields' }, boxes), talk?.box], 'Save', async (sent) => {
       const values = Object.fromEntries(fields.filter(([key]) => key !== 'languages').map(([key]) => [key, sent.elements[key].value.trim()]));
       if (talk) values.languages = talk.read();
@@ -126,17 +137,17 @@ function visaFields(fields) {
 function languageRows(saved = []) {
   const rows = el('div', { class: 'cd-languages' });
   const add = ({ language = '', level = 'B2' } = {}) => {
-    const name = el('input', { maxlength: '60', autocomplete: 'off', 'aria-label': 'Language', value: language });
+    const name = pick('Language', null, { value: language, choices: LANGUAGES, own: true, maxlength: '60' });
     const choice = el('select', { 'aria-label': 'Level' }, LEVELS.map((value) => el('option', { value, text: value === 'native' ? 'Native' : value })));
     choice.value = level;
     const row = el('div', {}, name, choice, act('Remove', () => { row.remove(); more.focus(); }, { 'aria-label': 'Remove this language' }));
     rows.append(row);
-    return name;
+    return name.opener;
   };
   const more = act('Add a language', () => { if (rows.children.length < 10) add().focus(); });
   for (const entry of saved || []) add(entry);
   return { box: el('fieldset', { class: 'cd-language-box' }, el('legend', { text: 'Languages and level' }), rows, more),
-    read: () => [...rows.children].map((row) => ({ language: row.querySelector('input').value.trim(), level: row.querySelector('select').value })).filter((entry) => entry.language) };
+    read: () => [...rows.children].map((row) => ({ language: row.querySelector('.pick-value').value.trim(), level: row.querySelector('select').value })).filter((entry) => entry.language) };
 }
 
 function cvFold(pane, cv, open, channel, again) {

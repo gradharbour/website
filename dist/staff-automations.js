@@ -7,6 +7,8 @@
 // Presentation only: the server checks every permission (server/automations.mjs, server/automation-api.mjs).
 import { api, byId, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet } from '/dash-detail.js';
+import { FILTER_VALUES } from '/staff-lists.js';
+import { pick } from '/staff-pick.js';
 import { whenStaffReady, whenViewOpens, el, chip, say, showAnswer, when } from '/staff-crm-kit.js';
 import { canvasSetExtras, canvasPorts, canvasOnSheet } from '/staff-canvas.js';
 
@@ -177,20 +179,21 @@ function ruleSheet(rule, fresh = {}) {
   const choices = eventChoices(step, action, rule?.event);
   const event = select('event', choices, rule?.event || choices[0]?.[0]);
   const filterField = el('select', { name: 'filterField' });
-  // The value: a list where the server knows every value a field can have, a text box where it does not. A saved value that is not in
-  // the list stays visible, marked, so the owner sees why the rule never runs.
-  const filterBox = el('span');
-  const valueLabel = el('label', {}, 'is', filterBox); // there once a field is chosen
-  const filterRow = el('div', { class: 'wf-filter' }, el('label', {}, 'Only when', filterField), valueLabel);
+  // The value: a list where the server knows every value a field can have, or staff-lists.js does. A saved value that is not in the
+  // server's list stays visible, marked, so the owner sees why the rule never runs. The reasons of a WhatsApp chat can also be typed, because
+  // some of them name an answer of the knowledge library.
+  const valueBox = el('div'); // there once a field is chosen
+  const filterRow = el('div', { class: 'wf-filter' }, el('label', {}, 'Only when', filterField), valueBox);
   const drawValue = () => {
-    const values = (au.filterValues[event.value]?.[filterField.value] || []).map((item) => [item.value, item.label]);
+    const known = au.filterValues[event.value]?.[filterField.value];
+    const values = known ? known.map((item) => [item.value, item.label]) : [...(FILTER_VALUES[event.value]?.[filterField.value] || [])];
     const saved = rule?.event === event.value && rule.filterField === filterField.value ? rule.filterValue || '' : '';
-    if (values.length && saved && !values.some(([value]) => value === saved)) values.push([saved, saved + ' (never happens: choose another)']);
-    const input = values.length ? select('filterValue', values, saved)
-      : el('input', { name: 'filterValue', type: 'text', maxlength: '80', autocomplete: 'off', value: saved });
-    input.disabled = readOnly || !filterField.value;
-    valueLabel.hidden = !filterField.value;
-    filterBox.replaceChildren(input);
+    if (values.length && saved && !values.some(([value]) => value === saved)) values.push([saved, known ? saved + ' (never happens: choose another)' : saved]);
+    const more = { maxlength: '80', disabled: readOnly };
+    valueBox.replaceChildren(!filterField.value ? '' : event.value === 'whatsapp.handoff'
+      ? pick('is', 'filterValue', { value: saved, choices: values.map(([value, label]) => ({ value, label })), own: true, ...more })
+      : el('label', {}, 'is', values.length ? Object.assign(select('filterValue', values, saved), { disabled: readOnly })
+        : el('input', { name: 'filterValue', type: 'text', autocomplete: 'off', value: saved, ...more })));
   };
   const drawFilter = () => {
     const fields = au.events[event.value]?.fields || [];

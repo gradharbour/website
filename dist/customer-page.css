@@ -190,14 +190,15 @@ body.customer-page.dash .cp-file input { position: absolute; inset: 0; width: 10
   body.customer-page.c-in .cp-bar { position: fixed; z-index: 2; inset: auto 0 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--g-material); box-shadow: 0 -.5px 0 var(--g-edge); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur); }
   .customer-page .cp-bar a { position: relative; display: grid; align-content: center; justify-items: center; gap: 3px; min-height: 54px; border-radius: 12px; color: var(--muted); font: 600 11px/1.1 var(--font); text-decoration: none; -webkit-tap-highlight-color: transparent; }
   .customer-page .cp-bar svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  .customer-page .cp-bar a[aria-current] { color: var(--g-accent-text); }
+  /* Where you are: a blue mark and a dark word. Blue is too light for words this small on glass. */
+  .customer-page .cp-bar a[aria-current] { color: var(--ink); }
+  .customer-page .cp-bar a[aria-current] svg { color: var(--g-accent-text); }
   .customer-page .cp-bar .c-nav-count { position: absolute; top: 4px; left: calc(50% + 5px); margin: 0; }
   .customer-page .cp-bar a:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
   .customer-page .d-toasts { inset: auto 12px calc(74px + env(safe-area-inset-bottom)) 12px; justify-items: center; max-width: none; }
   /* The keyboard covers half of the screen while somebody types: the bar makes room. */
   body.customer-page:has(.customer-content :is(textarea, input:not([type="checkbox"], [type="file"])):focus) .cp-bar { display: none; }
 }
-@media (prefers-reduced-transparency: reduce) { body.customer-page.c-in .cp-bar { background: var(--g-solid); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 
 /* ---------- Sizes ---------- */
 @media (min-width: 961px) {

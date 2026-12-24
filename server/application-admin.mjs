@@ -9,7 +9,7 @@ async function servicePrivateRoute(request, env, url, user) {
   if (path === '/api/application-service') return serviceAccount(request,env,user);
   if (path === '/api/application-service/export' && request.method === 'GET') {
     // Everything GradHarbour keeps about this person (their copy of their data). Sign-in secrets (password hash,
-    // session and mailbox tokens) and staff-only notes are left out. Website forms are matched on the account email.
+    // session and mailbox tokens) are left out. The team's notes on their roles and applications are in it. Website forms are matched on the account email.
     const email = cleanEmail(user.email || '');
     // All reads below go to the database in one call (gatherReads). One call each made 41, close to the 50 the Free plan allows (QA 23 Dec 2026, H13).
     const reads = gatherReads(db);
@@ -101,21 +101,22 @@ async function servicePrivateRoute(request, env, url, user) {
   if(calendar && request.method==='GET') return pilotCalendarRoute(env,user,decodePath(calendar[1]));
   const prep = path.match(/^\/api\/application-service\/([^/]+)\/interview-prep$/);
   if (prep && request.method==='GET') {
-    const row=await stmt(db,"SELECT d.vacancy_json,d.cv_id FROM delegated_work d JOIN applications a ON a.id=d.id WHERE d.id=? AND d.candidate_id=? AND a.first_interview_at IS NOT NULL",decodePath(prep[1]),user.id).first();
+    const row=await stmt(db,"SELECT d.vacancy_json,a.cv_version_id FROM delegated_work d JOIN applications a ON a.id=d.id WHERE d.id=? AND d.candidate_id=? AND a.first_interview_at IS NOT NULL",decodePath(prep[1]),user.id).first();
     if (!row) fail(404,'Interview preparation is not available.');
     const job=JSON.parse(row.vacancy_json);
-    const cv=url.origin+'/api/cv/'+encodeURIComponent(row.cv_id);
     const prompts=(job.required || []).map(requirement=>'- Prepare an example from your CV that shows '+requirement+'. Include what you did and the result.');
-    const body=[job.role+' at '+job.company,'Role listing: '+job.url,'CV sent for this role: '+cv,
-       'Review the exact CV before the interview. Prepare examples that explain your contribution, what you learned, and any results you can verify.',...prompts,
+    const body=[job.role+' at '+job.company,'Role listing: '+job.url,
+       ...(row.cv_version_id ? ['CV sent for this role: '+url.origin+'/api/cv/'+encodeURIComponent(row.cv_version_id),'Review the exact CV before the interview.'] : []),
+       'Prepare examples that explain your contribution, what you learned, and any results you can verify.',...prompts,
        'Confirm the format and time in the original recruiter message. Prepare questions about the role and the team.','','The GradHarbour team'].join('\n');
     return new Response(body,{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="GradHarbour-interview-prep.txt"','cache-control':'private, no-store'}});
   }
   const cover = path.match(/^\/api\/application-service\/([^/]+)\/cover$/);
   if (cover && request.method === 'GET') {
-    const row = await stmt(db,'SELECT cover_text FROM delegated_work WHERE id=? AND candidate_id=?',decodePath(cover[1]),user.id).first();
-    if (!row?.cover_text) fail(404,'Cover letter not found.');
-    return new Response(row.cover_text,{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="GradHarbour-cover-letter.txt"','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
+    const row = await stmt(db,`SELECT ${sentLetterSql()} AS text FROM matches m LEFT JOIN applications a ON a.match_id=m.id LEFT JOIN delegated_work d ON d.id=m.id AND d.candidate_id=m.candidate_id
+      LEFT JOIN application_cv_versions v ON v.id=${ROLE_CV} WHERE m.id=? AND m.candidate_id=?`,decodePath(cover[1]),user.id).first();
+    if (!row?.text) fail(404,'Cover letter not found.');
+    return new Response(row.text,{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="GradHarbour-cover-letter.txt"','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
   }
   fail(404,'This page was not found.');
 }
@@ -164,7 +165,7 @@ async function serviceOperations(env,user,role) {
     health:await pilotHealth(env),
     interviews,mailboxes,applicationTiming,
     sourceCapabilities:jobSourceStatus(env),
-    sources:await all(stmt(db,"SELECT COALESCE(json_extract(d.vacancy_json,'$.source'),'Provider') AS name,COUNT(*) AS found,SUM(CASE WHEN d.state IN ('submitted','emailed') THEN 1 ELSE 0 END) AS applications,SUM(CASE WHEN a.first_interview_at IS NOT NULL THEN 1 ELSE 0 END) AS interviews FROM delegated_work d LEFT JOIN applications a ON a.id=d.id GROUP BY name ORDER BY found DESC")),
+    sources:await all(stmt(db,"SELECT COALESCE(json_extract(d.vacancy_json,'$.source'),'Provider') AS name,COUNT(*) AS found,SUM(CASE WHEN d.state IN ('submitted','emailed') THEN 1 ELSE 0 END) AS applications,"+`COUNT(${firstReachSql('interview')})`+" AS interviews FROM delegated_work d LEFT JOIN applications a ON a.id=d.id GROUP BY name ORDER BY found DESC")),
     connectedMailboxes:(await stmt(db,"SELECT COUNT(*) AS total FROM job_mailboxes WHERE disconnected_at IS NULL").first()).total,last:last?JSON.parse(last.value):null,
     pilot:Boolean(pilot),connected:Boolean(env.GRADHARBOUR_SERVICE_RUN_KEY && (pilot || jobGatewayReady(env))),
     // Files of deleted accounts that storage has not removed yet: the owner's "Retry file removal" button shows while there are any (G4).

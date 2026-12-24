@@ -61,6 +61,7 @@
   {"file": "dist/staff-settings.js", "pattern": "booking_hours", "key": "clockInput(saved?.", "reason": "The times a newly ticked day starts with. The owner sets them before saving."},
   {"file": "server/crm.mjs", "pattern": "booking_hours", "key": "support: { hours:", "reason": "The code that computes the value."},
   {"file": "server/crm.mjs", "pattern": "reply_time", "key": "support: { hours:", "reason": "The code that computes the value."},
+  {"file": "dist/staff-lists.js", "pattern": "reply_time", "key": "export const REPLY_TIMES", "reason": "The choices in Operations > Settings for the value itself. Only the team loads this file."},
   {"file": "server/facts.mjs", "pattern": "company_email", "key": "const COMPANY_EMAIL_DEFAULT", "reason": "The code that computes the value."},
   {"file": "server/funnel.mjs", "pattern": "call_minutes", "key": "// Intro-call slots:", "reason": "The code that computes the value."},
   {"file": "server/funnel.mjs", "pattern": "booking_hours", "key": "// Intro-call slots:", "reason": "The code that computes the value."},

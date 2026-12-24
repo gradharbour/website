@@ -2065,6 +2065,11 @@ delete env.GRADHARBOUR_RESEND_KEY;
   const { step, shown } = new Function('applying', 'return { step: ' + rule('engineStep') + ', shown: ' + rule('engineShown') + ' }')((row) => row.services.includes('application-support'));
   for (const state of ['missing-cv', 'service-off', 'service-ended', 'no-facts', 'running', 'paused', 'ready']) assert.deepEqual([step({ running: true, state }).action, step({ running: true, state }).can], ['pause', true], 'pause while running, whatever the state word: ' + state);
   assert.deepEqual(['ready', 'paused', 'missing-cv', 'service-off', 'service-ended', 'no-facts'].map((state) => [step({ running: false, state }).action, step({ running: false, state }).can]), [['start', true], ['start', true], ['start', false], ['start', false], ['start', false], ['start', false]]);
+  // The one status of a customer. "Applications are off" is a switch, not a missing detail.
+  const [names, status] = [/const ENGINE = [\s\S]+?\};/, /function applyStatus[\s\S]+?\r?\n\}/].map((part) => part.exec(kit)[0]);
+  const applyStatus = new Function('paying', 'applying', names + ' ' + status + ' return applyStatus;')(() => true, () => true);
+  assert.deepEqual(['service-off', 'no-facts', 'missing-cv', 'paused', 'ready'].map((state) => applyStatus({ behind: [], autopilotState: { state } })[0]),
+    ['Applications are off', 'Details missing', 'CV missing', 'Paused by us', 'Ready to start']);
   const row = (autopilotState, services = [], more = {}) => shown({ autopilotState, services, team: false, deleting: false, ...more });
   assert.deepEqual([row({ running: true }), row({ state: 'service-ended' }), row({ state: 'ready' }), row({ state: 'ready' }, ['application-support'])], [true, true, false, true], 'the control also shows for running or ended-service customers');
   assert.deepEqual([row({ running: true }, [], { team: true }), row({ running: true }, [], { deleting: true })], [false, false], 'never for a team account or one that is being deleted');

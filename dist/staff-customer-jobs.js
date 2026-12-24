@@ -5,6 +5,8 @@
 import { api, applicationLabels, dateLabel, plainText } from '/portal-shared.js';
 import { dublinDay } from '/staff-crm-kit.js';
 import { cvView } from '/staff-cv-view.js';
+import { PLACES } from '/staff-lists.js';
+import { pick } from '/staff-pick.js';
 import { addedText } from '/staff-apply-queue-rules.js';
 import { act, chip, el, facts, fold, labelled, later, line, miniForm, note, outLink, part, person, reached, scoreChip, scoreText, shortList, stageChip, STAGE, when, words } from '/staff-customer-kit.js';
 
@@ -169,8 +171,11 @@ function jobs(pane, { applications }) {
 }
 
 function addForm(pane) {
-  return miniForm('Add a job for this customer', el('div', { class: 'cd-fields' }, labelled('Employer', 'company', { maxlength: '160', required: true }), labelled('Role', 'role', { maxlength: '160', required: true }),
-    labelled('Location', 'location', { maxlength: '160', required: true }), labelled('Link to the advert', 'url', { kind: 'url', maxlength: '2048', required: true }),
+  // The employers this customer has jobs of already; any other name can be typed.
+  let employers = [];
+  pane.ask('progress').then(({ applications }) => { employers = [...new Set(applications.map((item) => item.company))].sort((a, b) => a.localeCompare(b)); }, () => {});
+  return miniForm('Add a job for this customer', el('div', { class: 'cd-fields' }, pick('Employer', 'company', { choices: () => employers, own: true, maxlength: '160', required: true }), labelled('Role', 'role', { maxlength: '160', required: true }),
+    pick('Location', 'location', { choices: PLACES, own: true, maxlength: '160', required: true }), labelled('Link to the advert', 'url', { kind: 'url', maxlength: '2048', required: true }),
     labelled('Why it fits', 'notes', { kind: 'textarea', rows: '2', maxlength: '1000', wide: true })), 'Add the job', async (form) => {
     const { match, queue } = await api('/api/staff/matches', { method: 'POST', data: { ...Object.fromEntries(new FormData(form)), candidateId: pane.id } });
     await pane.again('progress');

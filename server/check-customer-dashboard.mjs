@@ -256,6 +256,8 @@ write(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, 
   VALUES ('j-1', 'ada', 'key-j-1', '{"company":"Company j-1","role":"Data Analyst"}', 'submitted', '', 1, ?, 'Dear team, …', ?, ?)`, iso(1), iso(-20).slice(0, 10), iso(-20));
 write("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES ('j-1', 'mail-1', 'interview', ?, 'Interview with us', ?)", iso(-5),
   JSON.stringify({ start: iso(4), end: iso(4.05), timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: 'https://meet.example.com/x', deadline: null }));
+// The employer moved it the same day: news of its own, while the invitation stays one line.
+write("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject) VALUES ('j-1', 'mail-2', 'interview-rescheduled', ?, 'New time')", iso(-5));
 // The same invitation again: our team wrote it down, and set the status.
 write(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, subject, received_at, added_by, created_at)
   VALUES ('u-1', 'j-1', 'ada', 'team', 'interview', 'Interview with us', ?, 'owner@example.com', ?)`, iso(-5), iso(-5));
@@ -447,7 +449,7 @@ try {
     const sheet = await page.text('.d-sheet');
     for (const words of ['Company j-1 · Dublin', 'The CV we sent', 'The cover letter we sent', 'Job advert', 'History', 'Role found', 'Applied', 'Interview']) assert.ok(sheet.includes(words), words + ' in ' + sheet);
     assert.doesNotMatch(sheet, /TEAM-|88|score|approved/i);
-    assert.deepEqual(await values(page, '.d-sheet .d-timeline li > span'), ['Role found', 'Applied', 'Interview invitation'], 'one invitation is one line, although three records tell of it');
+    assert.deepEqual(await values(page, '.d-sheet .d-timeline li > span'), ['Role found', 'Applied', 'Interview rescheduled', 'Interview invitation'], 'one invitation is one line, although three records tell of it');
     assert.deepEqual(await page.run(`Promise.all([...document.querySelectorAll('.d-sheet a[href^="/api/"]')].map(async (link) => (await fetch(link.href)).status))`), [200, 200, 200, 200], 'calendar, preparation, CV and letter open');
     await page.press('Escape');
     await page.gone('.d-sheet');

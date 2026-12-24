@@ -177,7 +177,7 @@ assert.deepEqual([aliceRow.id, others], ['m-a', []]);
 assert.deepEqual(aliceRow.update, { category: 'interview', label: 'Interview invitation', sender: 'talent@bank.example.com',
   subject: 'Interview <b>invite</b>', receivedAt: at });
 assert.deepEqual(aliceRow.timeline, [{ stage: 'shortlisted', date: at }, { stage: 'submitted', date: today },
-  { stage: 'submitted', date: yesterday + 'T12:00:00.000Z', note: 'Application received' }, { stage: 'reply', date: at, note: 'Interview invitation' }]);
+  { stage: 'submitted', date: yesterday + 'T12:00:00.000Z', note: 'Application received' }, { stage: 'interview', date: at, note: 'Interview invitation' }]);
 const bobRows = (await call('/api/progress', { headers: bob })).applications;
 assert.deepEqual(bobRows.map((row) => [row.id, row.update]), [['m-b', undefined]]);
 await call('/api/staff/candidates/alice/progress', { headers: bob }, 403);
@@ -187,10 +187,10 @@ assert.deepEqual(team.updates.map((row) => row.category), ['interview', 'receive
 assert.deepEqual(team.updates[1], { id: received.id, category: 'received', label: 'Application received', sender: 'noreply@bank.example.com',
   subject: 'Thanks for applying', receivedAt: yesterday + 'T12:00:00.000Z', source: 'team', addedBy: 'owner@example.com' });
 assert.deepEqual([team.status, team.submittedOn], ['submitted', today]);
-assert(team.timeline.some((step) => step.stage === 'reply' && step.note === 'Interview invitation'));
+assert(team.timeline.some((step) => step.stage === 'interview' && step.note === 'Interview invitation'));
 assert.deepEqual([team.cvVersionId, team.atsScore, team.atsKind, team.atsMissing], ['cv-a', 87, 'ats-hound', ['dbt']]);
 const progressRow = (await call('/api/staff/progress', { headers: owner })).customers.find((row) => row.id === 'alice');
-assert.deepEqual([progressRow.serviceMode, progressRow.appliedTotal, progressRow.interviews, progressRow.offers, progressRow.lastUpdate], ['active', 1, 0, 0, at]);
+assert.deepEqual([progressRow.serviceMode, progressRow.appliedTotal, progressRow.interviews, progressRow.offers, progressRow.lastUpdate], ['active', 1, 1, 0, at], 'an invitation counts, also when nobody changed the status');
 // Only owners delete, and the log keeps who did each.
 await call(`/api/staff/application-updates/${received.id}`, { method: 'DELETE', headers: mate }, 403);
 await call(`/api/staff/application-updates/${received.id}`, { method: 'DELETE', headers: owner }, 204);
@@ -214,7 +214,7 @@ const queued = await call('/api/staff/candidates/alice/weekly-email', { method: 
 assert.deepEqual([queued.state, queued.mail.ready, weeklyOf(queued)], ['queued', false, [['waiting', undefined]]]);
 const key = 'weekly-alice-' + today + '-team';
 const snapshot = JSON.parse(sql.prepare('SELECT payload_json AS p FROM service_mail WHERE id = ?').get(key).p);
-assert.deepEqual(snapshot.roles, [{ company: 'Synthetic Bank', role: 'Data Analyst', status: 'reply' }], 'without the score of the CV, which is for the team');
+assert.deepEqual(snapshot.roles, [{ company: 'Synthetic Bank', role: 'Data Analyst', status: 'interview' }], 'without the score of the CV, which is for the team');
 assert.deepEqual(snapshot.replies.map((item) => item.category), ['interview invitation']);
 // A sender with only one of its two settings is not a sender.
 for (const half of [{ MAIL }, { GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example' }]) assert.deepEqual((await reportsOf('alice', { ...env, ...half })).mail, { ready: false, sender: null });
@@ -223,7 +223,7 @@ const out = await call('/api/staff/candidates/alice/weekly-email', { method: 'PO
 assert.deepEqual([out.state, out.mail.ready, weeklyOf(out), sent.length], ['sent', true, [['emailed', undefined]], 1]);
 assert.deepEqual({ to: sent[0].to, from: sent[0].from, subject: sent[0].subject, replyTo: sent[0].replyTo },
   { to: 'alice@example.com', from: { email: 'updates@gradharbour.example', name: 'GradHarbour' }, subject: 'Your GradHarbour weekly report', replyTo: 'gradharbour@example.com' });
-assert.match(sent[0].text, /Data Analyst at Synthetic Bank · employer replied$/m);
+assert.match(sent[0].text, /Data Analyst at Synthetic Bank · interview$/m);
 assert.match(sent[0].text, /Data Analyst at Synthetic Bank · interview invitation/);
 assert.doesNotMatch(sent[0].text, /ATS|keyword|out of 100/i);
 assert.match(sent[0].text, /Thanks,\nThe GradHarbour team$/);

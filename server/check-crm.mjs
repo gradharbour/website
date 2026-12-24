@@ -1339,6 +1339,3 @@ console.log('Passed the Excel workbook and CSV files: Irish dates, escaping, no 
   }
   console.log('Passed the staff page: every element the CRM screens look up exists, and every imported name is exported.');
 }
-
-// 16. The Settings screen itself, on a stand-in for the page, against this same Worker.
-await import('./check-staff-settings.mjs');

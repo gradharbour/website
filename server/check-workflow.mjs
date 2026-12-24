@@ -46,7 +46,7 @@ async function call(path, headers, status = 200) {
 // The 5-minute check asks for the light alone, with its own shorter queries (WORKFLOW_LIGHT_SQL). After every look at the page both must
 // say the same: what waits, since when, and whether there is anything at all.
 const workflowSource = await readFile(new URL('./workflow.mjs', import.meta.url), 'utf8');
-const { workflowLight, WORKFLOW_SQL, WORKFLOW_LIGHT_SQL } = runInNewContext(workflowSource + '\n;({ workflowLight, WORKFLOW_SQL, WORKFLOW_LIGHT_SQL });', {});
+const { workflowLight, WORKFLOW_SQL, WORKFLOW_LIGHT_SQL } = runInNewContext(workflowSource + '\n;({ workflowLight, WORKFLOW_SQL, WORKFLOW_LIGHT_SQL });', { firstReachSql: () => 'NULL' });
 let compared = 0;
 const sameLights = () => {
   if (!sql.prepare("SELECT 1 FROM sqlite_master WHERE name = 'applydesk_queue'").get()) return;
@@ -221,6 +221,17 @@ assert.equal(step(nextUp, 'applications').progress, 'not-yet');
 assert.equal(step(nextUp, 'matches').progress, 'now');
 sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c4', 'new@example.com', ?)").run(ago(1));
 assert.deepEqual((await call('/api/staff/workflow?customer=c4', owner)).body.stage, { now: 'sign-ups', next: 'cv-uploads', waiting: true, heldUp: [] }, 'a new account is at sign-ups');
+// The employer's invitation is on record and nobody changed the status: the customer is at interviews, as in their window. An offer the
+// team picked by mistake and put back is none.
+sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at, decision) VALUES ('m4', 'c4', 'Delta', 'Sales', 'Cork', 'https://jobs.example/4', '', ?, 'approved')").run(ago(20));
+sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('a4', 'm4', 'submitted', '', '', ?1, ?1)").run(ago(19));
+const interviewsBefore = step(await steps(), 'interviews').week;
+for (const [status, hours] of [['offer', 18], ['submitted', 17]]) sql.prepare("UPDATE applications SET status = ?, updated_at = ? WHERE id = 'a4'").run(status, ago(hours));
+assert.deepEqual([step(await steps(), 'interviews').week, (await call('/api/staff/workflow?customer=c4', owner)).body.stage.now], [interviewsBefore, 'applications']);
+sql.prepare("INSERT INTO application_updates (id, application_id, candidate_id, source, category, received_at, added_by, created_at) VALUES ('u4', 'a4', 'c4', 'team', 'interview', ?1, 'owner@example.com', ?1)").run(ago(2));
+const invited = (await call('/api/staff/workflow?customer=c4', owner)).body;
+assert.deepEqual([invited.stage.now, step(invited, 'interviews').week, step(await steps(), 'interviews').week], ['interviews', 1, interviewsBefore + 1]);
+sql.exec("DELETE FROM application_updates WHERE id = 'u4'; DELETE FROM application_status_events WHERE application_id = 'a4'; DELETE FROM applications WHERE id = 'a4'; DELETE FROM matches WHERE id = 'm4'");
 await call('/api/staff/workflow?customer=nope', owner, 404);
 await call('/api/staff/workflow?customer=c1', bookingStaff, 403);
 
