@@ -3,6 +3,14 @@
 // eases to its new height, and a wrong password or code shakes the card. With reduced motion nothing moves.
 // Without JavaScript the same forms post to the server, and #create, #forgot and #code open those steps.
 (() => {
+  // A link such as /dashboard#services in an email keeps its place through the log-in (QA 23 Dec 2026, I7). The browser
+  // brings the part after the # to this page, which uses it for its own steps. So it is kept in this browser tab, and
+  // portal.js, or staff-views.js for the team, opens it after the log-in.
+  const place = location.hash;
+  if (/^#[a-z][a-z-]*(\?[\w=&%.+~-]*)?$/.test(place) && !/^#(sign-in|create|forgot|code|main)$/.test(place)) {
+    try { sessionStorage.setItem(location.search.includes('area=staff') ? 'gh-place-staff' : 'gh-place', place); } catch { /* this browser keeps nothing: the first page opens */ }
+  }
+
   const card = document.querySelector('[data-login-card]');
   const views = card && card.querySelector('[data-login-views]');
   if (!views) return; // Google only: email accounts are not set up, or this is the team log-in.

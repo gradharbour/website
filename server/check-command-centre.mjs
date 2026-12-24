@@ -412,3 +412,599 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   assert.equal(crowded.onPlan, 1);
 }
 console.log('Passed Today and Customers with real amounts of data: sent dates, replies from both sources, the pipeline and account limits, one customer\'s applications, waiting roles, overdue follow-ups, leads without spam, names and grouped queries.');
+
+// QA 23 Dec 2026, second round: what Today and Pipeline do on screen (scripts/page-probe.mjs, no browser), on the same data.
+{
+  const { openPage, Element } = await import('../scripts/page-probe.mjs');
+  Object.defineProperty(Element.prototype, 'style', { configurable: true, get: () => ({ setProperty() {} }), set() {} });
+  Object.assign(Element.prototype, { showModal() { this.open = true; }, close() { this.open = false; } });
+  const [startTimer, inDays] = [globalThis.setInterval, (days) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date(Date.now() + days * 86400000))];
+  globalThis.setInterval = (...args) => startTimer(...args).unref(); // the page looks at the clock; this check must still end
+  const site = (path, init) => worker.fetch(new Request(origin + path, { method: init.method, body: init.body, headers: { origin, ...owner, ...init.headers,
+    'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) } }), env);
+  // Opens the command centre at one tab. sent: the events it gives to the other screens, and the pages it opens.
+  const command = async (view, { fetch = site, can = ['ops', 'delete', 'audit'], search = '' } = {}) => {
+    const sent = [];
+    const win = Object.assign(new EventTarget(), { scrollTo() {}, open: (url) => { sent.push(['new tab', url]); } });
+    for (const name of ['gh:open-customer', 'gh:apply-queue']) win.addEventListener(name, (event) => sent.push([name, event.detail]));
+    const address = { pathname: '/staff', search, hash: '#' + view };
+    const go = (state, title, url) => { const { pathname, search, hash } = new URL(url, origin); Object.assign(address, { pathname, search, hash }); };
+    const page = await openPage({ views: { today: 'command-centre', pipeline: 'pipeline-root', engine: 'engine-root' }, modules: ['staff-command.js'], fetch,
+      session: { role: 'owner', email: 'owner@example.com', can },
+      extra: { window: win, innerHeight: 900, addEventListener: win.addEventListener.bind(win), matchMedia: () => ({ matches: true, addEventListener() {} }), location: address, history: { replaceState: go, pushState: go }, CSS: { escape: (text) => text } } });
+    page.start();
+    page.show(view);
+    const all = (selector) => page.document.querySelectorAll(selector);
+    return { ...page, win, sent, address, all, rows: () => all('#cc-pipeline tbody tr').filter((row) => row.dataset.id), said: () => page.document.getElementById('cc-count')?.textContent,
+      asked: () => page.requests.splice(0).map((line) => line.replace('/api/staff/', '')).sort() };
+  };
+  const press = (target, key) => target.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }));
+  insert(`INSERT INTO candidates (id, email, created_at) VALUES ('nuala', 'nuala@example.com', ?)`, at);
+  insert("INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES ('nuala', '', ?, ?)", JSON.stringify({ name: 'Nuala Synthetic' }), at);
+  insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+    VALUES ('svc-nuala', 'nuala', 'application-support', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)`, inDays(-20), inDays(6), at, at);
+  const total = sql.prepare('SELECT COUNT(*) AS n FROM applications').get().n;
+
+  // The list says when it holds only part of the applications (A3, B7, H7), and one customer's are all there, whatever their age.
+  const pipeline = await command('pipeline');
+  await pipeline.until(() => pipeline.rows().length, 'the applications');
+  assert.deepEqual(pipeline.asked(), ['GET overview', 'GET progress'], 'Pipeline asks for what it shows, and nothing else');
+  assert.equal(pipeline.said(), `The latest 200 of ${total} applications`);
+  pipeline.document.getElementById('cc-status').choose('offer');
+  assert.equal(pipeline.said(), `1 of the latest 200 applications (${total} in all)`);
+  pipeline.document.getElementById('cc-status').choose('');
+  assert.ok(!pipeline.rows().some((row) => row.dataset.id === 'cian-quiet'), 'an old application is not among the latest 200');
+  pipeline.document.getElementById('cc-customer').choose('cian');
+  await pipeline.until(() => pipeline.said() === '4 applications', "one customer's applications");
+  assert.deepEqual(pipeline.asked(), ['GET overview?customer=cian']);
+  assert.deepEqual(pipeline.rows().map((row) => row.dataset.id), ['cian-due', 'cian-interview', 'cian-offer', 'cian-quiet']);
+  press(pipeline.document, 'r');
+  await pipeline.settle();
+  assert.deepEqual(pipeline.asked(), ['GET overview?customer=cian'], 'a refresh asks for the list on screen');
+
+  // A customer's name opens their window at the jobs applied for, on the application that was clicked.
+  pipeline.button('Cian Synthetic', pipeline.rows()[1]).click();
+  assert.deepEqual(pipeline.sent, [['gh:open-customer', { id: 'cian', email: 'cian@example.com', tab: 'jobs', job: 'cian-interview' }]]);
+
+  // The customer reads the note, so every label says so (B1).
+  assert.ok(pipeline.all('#cc-pipeline thead th').some((cell) => cell.textContent === 'Note to the customer'));
+  pipeline.document.querySelector('[data-notes="cian-due"]').click();
+  assert.match(pipeline.document.activeElement.getAttribute('aria-label'), /^Note to the customer for /);
+  assert.match(pipeline.document.getElementById('cc-note-hint').textContent, /^The customer sees this\. Enter saves/);
+
+  // The email that is ready to send greets a customer by first name. Somebody saved under their address has no name to greet (B12).
+  const greeting = (id) => {
+    pipeline.rows().find((row) => row.dataset.id === id).querySelector('[data-part="more"]').click();
+    const menu = pipeline.document.getElementById('cc-menu');
+    const link = menu.querySelectorAll('a').map((item) => item.getAttribute('href')).find((href) => href.startsWith('mailto:'));
+    press(menu, 'Escape');
+    return decodeURIComponent(link).split('&body=')[1].split(' about your ')[0];
+  };
+  assert.equal(greeting('cian-offer'), 'Hi Cian, a quick update from the GradHarbour team');
+  insert("INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES ('dan', '', ?, ?)", JSON.stringify({ name: 'dan@example.com' }), at);
+  pipeline.document.getElementById('cc-customer').choose('dan');
+  await pipeline.until(() => pipeline.said() === '2 applications', "another customer's applications");
+  assert.equal(greeting('late-typed'), 'Hi, a quick update from the GradHarbour team');
+
+  // While another tab is open, none of this is asked.
+  const elsewhere = await command('customers');
+  await elsewhere.settle();
+  assert.deepEqual(elsewhere.asked(), []);
+
+  // Closing the page loses nothing (B10). Everything that waits for its undo goes out at once, one request per application with
+  // all that changed in it: a second request for the same application would wait for the first answer, which a closed page never gets.
+  const cians = async (options) => {
+    const page = await command('pipeline', options);
+    await page.until(() => page.rows().length, 'the applications');
+    page.document.getElementById('cc-customer').choose('cian');
+    await page.until(() => page.said() === '4 applications', "one customer's applications");
+    const leave = () => { const asks = !page.win.dispatchEvent(new Event('beforeunload', { cancelable: true })); page.win.dispatchEvent(new Event('pagehide')); return asks; };
+    return { ...page, leave, row: (id) => page.rows().find((row) => row.dataset.id === id), stage: (id) => page.document.querySelector('[data-status="' + id + '"]'),
+      note: (id, text) => { page.document.querySelector('[data-notes="' + id + '"]').click(); page.document.activeElement.value = text; return page.document.activeElement; } };
+  };
+  const held = [];
+  const hold = (path, init) => (init.method === 'PATCH' ? new Promise(() => { held.push([path.split('/').at(-1), JSON.parse(init.body), init.keepalive]); }) : site(path, init));
+  const closing = await cians({ fetch: hold });
+  assert.equal(closing.leave(), false, 'nothing changed: nothing to ask');
+  const tokens = Object.fromEntries(sql.prepare("SELECT a.id, a.updated_at AS at FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = 'cian'").all().map((row) => [row.id, row.at]));
+  closing.stage('cian-interview').choose('offer');
+  press(closing.note('cian-interview', 'Call on Monday'), 'Enter');
+  closing.stage('cian-quiet').choose('rejected');
+  assert.equal(closing.leave(), true, 'a change still waits: the browser asks first');
+  await closing.settle();
+  assert.deepEqual(held.splice(0).sort(), [
+    ['cian-interview', { status: 'offer', notes: 'Call on Monday', previousUpdatedAt: tokens['cian-interview'] }, true],
+    ['cian-quiet', { status: 'rejected', previousUpdatedAt: tokens['cian-quiet'] }, true]]);
+  const many = await cians({ fetch: hold });
+  const everyRow = many.document.querySelector('#cc-pipeline thead input');
+  everyRow.checked = true;
+  everyRow.dispatchEvent(new Event('change'));
+  many.button('Change', many.document.querySelector('.d-bulk')).click();
+  many.button('Followed up, next check in 7 days', many.document.getElementById('cc-menu')).click();
+  many.leave();
+  await many.settle();
+  assert.deepEqual(held.splice(0).map(([id]) => id).sort(), ['cian-due', 'cian-interview', 'cian-offer', 'cian-quiet'], 'a change of many applications too');
+
+  // Undo takes back one change, not the other one on the same application. A note still being typed also makes the browser ask.
+  const open = await cians();
+  open.stage('cian-due').choose('rejected');
+  press(open.note('cian-due', 'We sent a reminder'), 'Enter');
+  open.document.querySelector('.d-toast-undo').click();
+  assert.equal(open.stage('cian-due').value, 'submitted');
+  assert.equal(open.document.querySelector('[data-notes="cian-due"]').textContent, 'We sent a reminder');
+  assert.equal(open.leave(), true);
+  const inTable = (id) => ({ ...sql.prepare('SELECT status, notes FROM applications WHERE id = ?').get(id) });
+  await open.until(() => inTable('cian-due').notes === 'We sent a reminder', 'the note in the table');
+  assert.equal(inTable('cian-due').status, 'submitted');
+  // Going through the statuses with the arrow keys saves the last one only: an interview and an offer on the way to Unsuccessful
+  // would be recorded, and the customer sees those. One Undo goes back to what is saved. Also after a change of many.
+  const undos = () => open.all('.d-toast-undo');
+  for (const status of ['interview', 'offer', 'rejected']) open.stage('cian-due').choose(status);
+  assert.equal(undos().length, 1);
+  undos()[0].click();
+  assert.equal(open.stage('cian-due').value, 'submitted');
+  assert.equal(undos().length, 0);
+  open.document.querySelector('#cc-pipeline thead input').checked = true;
+  open.document.querySelector('#cc-pipeline thead input').dispatchEvent(new Event('change'));
+  open.button('Change', open.document.querySelector('.d-bulk')).click();
+  open.button('Set to Offer', open.document.getElementById('cc-menu')).click();
+  const onHowMany = () => Number(open.all('.d-toast').map((toast) => /^Offer set on (\d+)/.exec(toast.textContent)).find(Boolean)[1]);
+  const chosen = onHowMany();
+  open.stage('cian-due').choose('withdrawn');
+  assert.equal(undos().length, 2);
+  assert.equal(onHowMany(), chosen - 1, 'the message counts what it still changes');
+  undos()[1].click();
+  assert.deepEqual([open.stage('cian-due').value, open.stage('cian-quiet').value], ['submitted', 'offer'], 'the change of many no longer holds this one');
+  undos()[0].click();
+  assert.deepEqual([open.stage('cian-due').value, open.stage('cian-quiet').value], ['submitted', inTable('cian-quiet').status]);
+  const typed = open.note('cian-offer', 'Half a sent');
+  assert.equal(!open.win.dispatchEvent(new Event('beforeunload', { cancelable: true })), true);
+  press(typed, 'Escape');
+  await open.settle();
+  assert.equal(open.leave(), false);
+
+  // A save the server refuses says so, puts the old value back and shows what the server has now.
+  sql.prepare("UPDATE applications SET notes = 'From a teammate', updated_at = ? WHERE id = 'cian-offer'").run(new Date(Date.now() + 1000).toISOString());
+  open.asked();
+  open.stage('cian-offer').choose('withdrawn');
+  open.leave();
+  await open.until(() => open.document.querySelector('.d-toast.is-error'), 'the message about the refused save');
+  assert.match(open.document.querySelector('.d-toast.is-error').textContent, /^Not saved: Someone else changed this application/);
+  await open.until(() => open.document.querySelector('[data-notes="cian-offer"]').textContent === 'From a teammate', 'the current values');
+  assert.equal(open.stage('cian-offer').value, 'offer');
+
+  // What to do first: each line opens the place where that work is done (A6, A8, A11).
+  const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
+  const quoted = (id, name, state) => {
+    lead(id, ago(12));
+    sql.prepare('UPDATE funnel_leads SET name = ?, email = ?, status = ?, quote_sent_at = ? WHERE id = ?').run(name, id + '@example.com', state, ago(10), id);
+  };
+  quoted('quote-open', 'Ana Synthetic', 'contacted');
+  quoted('quote-won', 'Tom Synthetic', 'converted');
+  insert("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES ('enquiry-late', 'liam@example.com', 'Booked', ?)", at);
+  insert(`INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind) VALUES ('call-late', 'enquiry-late', 'Liam Synthetic', 'liam@example.com', ?, 30, ?, 'intro')`, ago(1), ago(2));
+  insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+    VALUES ('svc-cian', 'cian', 'linkedin', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)`, inDays(-28), inDays(2), at, at);
+  const today = await command('today');
+  const lines = () => today.all('#cc-actions li');
+  await today.until(() => lines().length, 'what to do first');
+  assert.deepEqual(today.asked(), ['GET application-service', 'GET funnel', 'GET overview', 'GET progress'], 'Today asks for what it shows, and nothing else');
+  const action = (pattern) => lines().filter((item) => pattern.test(item.textContent));
+  const kind = (item) => item.querySelector('.d-chip').textContent;
+  const follow = (item) => { today.sent.length = 0; item.querySelector('button').click(); return today.sent; };
+  const [waits] = action(/roles? waits? for the team to decide/);
+  assert.equal(kind(waits), 'Approval');
+  assert.deepEqual(follow(waits), [['gh:apply-queue', { state: 'ready-to-decide' }]]);
+  assert.equal(today.address.hash, '#apply-queue');
+  assert.equal(kind(lines()[0]), 'Engine', 'a fault in the engine stands on top, not behind "Show all"');
+  assert.deepEqual(lines().filter((item) => kind(item) === 'Renewal').map((item) => item.textContent.match(/ends in \d days/)?.[0]), ['ends in 2 days', 'ends in 6 days'], 'the service that ends first stands first');
+  const [renewal] = action(/Application Support for Nuala Synthetic ends in 6 days/);
+  assert.equal(kind(renewal), 'Renewal');
+  assert.deepEqual(follow(renewal), [['gh:open-customer', { id: 'nuala', email: 'nuala@example.com', tab: 'services' }]]);
+  assert.deepEqual(follow(action(/CV Rewrite for Cian Synthetic/)[0]), [['gh:open-customer', { id: 'cian', email: 'cian@example.com', tab: 'services' }]]);
+  assert.equal(action(/Ana Synthetic/).length, 1, 'an open quote is one line');
+  assert.equal(action(/Tom Synthetic/).length, 0, 'a customer needs no quote');
+
+  // The outcome of a call is saved here, and the line goes.
+  const [outcome] = action(/How did the call with Liam Synthetic go/);
+  today.button('Showed up', outcome).click();
+  assert.equal(action(/Liam Synthetic/).length, 0);
+  today.win.dispatchEvent(new Event('pagehide')); // no wait for the undo time
+  await today.until(() => sql.prepare("SELECT status FROM intro_calls WHERE id = 'call-late'").get().status === 'done', 'the outcome in the table');
+
+  // The tile opens the customers it counts, and only customers with a service are on or behind a plan (A14). This data has over
+  // 200 accounts, so some of the counted ones are left out of the list, and it says so.
+  const tile = (label) => today.all('.s-band .d-kpi').find((item) => item.querySelector('dt').textContent === label);
+  const { totals } = await call('/api/staff/overview', { headers: owner });
+  tile('Active customers').click();
+  await today.settle();
+  const active = (await call('/api/staff/progress', { headers: owner })).customers.filter((item) => item.active);
+  assert.deepEqual(today.all('.d-sheet li').map((item) => [item.querySelector('button').textContent, Boolean(item.querySelector('.d-chip'))]).sort(), active.map((item) => [item.name || item.email, item.onPlan]).sort());
+  assert.ok(active.length && active.length < totals.activeCustomers);
+  assert.ok(today.document.querySelector('.d-sheet').textContent.includes(active.length + ' of ' + totals.activeCustomers + ' customers with a new role'));
+  today.button('Close', today.document.querySelector('.d-sheet')).click();
+
+  // The activity log is asked for when its fold is opened, not before.
+  today.asked();
+  const fold = today.document.getElementById('cc-feed');
+  fold.open = true;
+  fold.dispatchEvent(new Event('toggle'));
+  await today.until(() => fold.querySelectorAll('li').length, 'the recent activity');
+  assert.deepEqual(today.asked(), ['GET activity']);
+  // An entry about a record nobody knows by its id says who did it.
+  const entry = fold.querySelectorAll('li').find((item) => /^Call outcome/.test(item.textContent));
+  assert.match(entry.textContent, /· owner@example\.com/);
+  assert.ok(!/call-late/.test(fold.textContent));
+
+  // The address names the open tab, also after a key or a tile, so a reload and the Today tab itself work (A10).
+  const openTab = (page) => page.all('.s-view').find((item) => item.classList.contains('is-active')).id;
+  const keys = await command('today');
+  await keys.until(() => keys.all('#cc-actions li').length, 'what to do first');
+  press(keys.document, '/');
+  await keys.settle();
+  assert.deepEqual([openTab(keys), keys.address.hash, keys.document.activeElement.id], ['pipeline', '#pipeline', 'cc-search']);
+  const tiles = await command('today');
+  await tiles.until(() => tiles.all('.s-band .d-kpi').length, 'the tiles');
+  tiles.all('.s-band .d-kpi').find((item) => item.querySelector('dt').textContent === 'Interviews').click();
+  await tiles.settle();
+  assert.deepEqual([openTab(tiles), tiles.address.search, tiles.address.hash, tiles.document.getElementById('cc-status').value], ['pipeline', '?status=interview', '#pipeline', 'interview']);
+
+  // Ctrl K, on a tab that loaded none of this: each customer with their jobs applied for, their services and their own dashboard.
+  const search = async (options) => {
+    const page = await command('customers', options);
+    await page.settle();
+    page.asked();
+    const found = () => page.all('#cc-palette-list [role="option"]').map((item) => item.querySelector('.d-palette-label').textContent);
+    const box = () => page.document.activeElement;
+    const look = async (text) => {
+      page.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'k', ctrlKey: true }));
+      await page.settle();
+      if (text) box().write(text);
+      return found();
+    };
+    const run = async (text, label) => {
+      page.sent.length = 0;
+      const at = (await look(text)).indexOf(label);
+      for (let step = 0; step < at; step++) press(box(), 'ArrowDown');
+      press(box(), 'Enter');
+      return page.sent;
+    };
+    return { ...page, look, run };
+  };
+  const ctrlK = await search();
+  const first = await ctrlK.look();
+  assert.deepEqual(ctrlK.asked(), ['GET leads', 'GET progress']);
+  assert.deepEqual([first.slice(0, 5).every((label) => /Synthetic|@example\.com$/.test(label)), first[5]], [true, 'All applications'], 'nothing typed: a few customers, then pages, views and actions');
+  assert.match(ctrlK.document.querySelector('.d-palette').textContent, /Type a name to find the other \d+ customers\./);
+  const nuala = { id: 'nuala', email: 'nuala@example.com' };
+  assert.deepEqual(await ctrlK.look('nuala'), ['Nuala Synthetic', 'Jobs applied: Nuala Synthetic', 'Services: Nuala Synthetic', 'Dashboard: Nuala Synthetic', 'Pipeline: Nuala Synthetic']);
+  assert.deepEqual(await ctrlK.run('nuala', 'Nuala Synthetic'), [['gh:open-customer', nuala]]);
+  assert.deepEqual(await ctrlK.run('nuala', 'Jobs applied: Nuala Synthetic'), [['gh:open-customer', { ...nuala, tab: 'jobs' }]]);
+  assert.deepEqual(await ctrlK.run('nuala', 'Services: Nuala Synthetic'), [['gh:open-customer', { ...nuala, tab: 'services' }]]);
+  assert.deepEqual(await ctrlK.run('nuala', 'Dashboard: Nuala Synthetic'), [['new tab', '/dashboard?customer=nuala']]);
+  assert.equal((await ctrlK.look('jobs nuala'))[0], 'Jobs applied: Nuala Synthetic');
+  assert.deepEqual((await ctrlK.look('núala')).slice(0, 1), ['Nuala Synthetic'], 'an accent does not hide a name');
+  const crowd = await ctrlK.look('jobs applied free-');
+  assert.equal(crowd.length, 40);
+  assert.match(ctrlK.document.querySelector('.d-palette').textContent, /\d+ more\. Type more of the name\./, 'a cut list says so');
+  const noAudit = await search({ can: ['ops'] });
+  assert.deepEqual(await noAudit.look('nuala'), ['Nuala Synthetic', 'Jobs applied: Nuala Synthetic', 'Services: Nuala Synthetic', 'Pipeline: Nuala Synthetic'], 'only people who may look at a dashboard are offered it');
+
+  const keyHelp = noAudit.document.querySelector('.d-help').textContent;
+  assert.ok(/Search the Pipeline/.test(keyHelp) && /Roles the team has to decide/.test(keyHelp) && !/\[object/.test(keyHelp), keyHelp);
+
+  // The tabs: a broken address opens the first tab (A10), and a link keeps its place through the log-in (I7).
+  const tabs = async (hash, kept) => {
+    const tab = new Map(kept ? [['gh-place-staff', kept]] : []);
+    const address = { pathname: '/staff', search: '', hash };
+    const win = Object.assign(new EventTarget(), { scrollTo() {} });
+    const page = await openPage({ views: { today: 'command-centre', tasks: 'crm-tasks' }, modules: ['staff-views.js', 'staff-crm-kit.js'], fetch: site, extra: { window: win, location: address,
+      history: { replaceState: (state, title, url) => { address.hash = new URL(url, origin).hash; } }, sessionStorage: { getItem: (key) => tab.get(key) ?? null, removeItem: (key) => tab.delete(key) } } });
+    page.document.dispatchEvent(new Event('gh:staff-ready'));
+    const [opened, at] = [page.document.querySelector('.is-active')?.id, address.hash];
+    // Back to an address with other filters as well: Chrome then sends popstate only, no hashchange.
+    Object.assign(address, { search: '?status=submitted', hash: opened === 'tasks' ? '#today' : '#tasks' });
+    win.dispatchEvent(new Event('popstate'));
+    assert.equal(page.document.querySelector('.is-active')?.id, address.hash.slice(1), 'Back opens the tab in the address');
+    return [opened, at, tab.size];
+  };
+  assert.deepEqual(await tabs('#%'), ['today', '#%', 0]);
+  assert.deepEqual(await tabs('', '#crm-tasks?task=1'), ['tasks', '#crm-tasks?task=1', 0]);
+  assert.deepEqual(await tabs('#today', '#tasks'), ['today', '#today', 0], 'an address with its own place wins');
+  // The review of the second round (QA 23 Dec 2026): two clicks at once, slow and failed answers, long names, wrong addresses.
+  // Every part is tried, so one run names all that is wrong.
+  const wrong = [];
+  const part = async (what, run) => { try { await run(); } catch (error) { wrong.push(what + ': ' + error.message); } };
+  // The same site with some answers changed: { 'overview': (ask) => a Response }. ask gives the site's own answer.
+  const instead = (change) => (path, init) => { const name = path.replace('/api/staff/', ''); return Object.hasOwn(change, name) ? change[name](() => site(path, init)) : site(path, init); };
+  const edit = (how) => async (ask) => Response.json(how(await (await ask()).json()));
+  const broken = (status = 500) => Response.json({ error: 'A synthetic fault.' }, { status });
+  // An answer that comes when it is let through: go() lets one through, and good says whether it is the real one.
+  const slow = (real = (ask) => ask()) => {
+    const held = [];
+    return { good: false, answer(ask) { return new Promise((resolve) => { held.push(resolve); }).then(() => (this.good ? real(ask) : broken())); }, go() { for (const pass of held.splice(0)) pass(); } };
+  };
+  const click = (button, detail = 1) => button.dispatchEvent(Object.assign(new Event('click', { cancelable: true }), { detail })); // detail 2: the second click of a double click
+  const text = (page, id) => page.document.getElementById(id)?.textContent || '';
+  const waiting = (page, pattern) => page.all('#cc-actions li').filter((item) => pattern.test(item.textContent));
+  const messages = (page) => page.all('.d-toast').map((item) => item.textContent).join(' | ');
+
+  await part('a double click answers for one person only', async () => {
+    for (const name of ['aine', 'brid']) {
+      insert("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES (?, ?, 'Booked', ?)", 'enquiry-' + name, name + '@example.com', at);
+      insert(`INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind) VALUES (?, ?, ?, ?, ?, 30, ?, 'intro')`,
+        'call-' + name, 'enquiry-' + name, name + ' Synthetic', name + '@example.com', ago(name === 'aine' ? 1 : 2), ago(3));
+    }
+    const page = await command('today');
+    const calls = () => waiting(page, /How did the call with/);
+    await page.until(() => calls().length === 2, 'the two calls');
+    click(page.button('Showed up', calls()[0]));
+    click(page.button('Showed up', calls()[0]), 2);
+    assert.equal(calls().length, 1, 'the second click answered for the next person');
+    page.document.querySelector('.d-toast-undo').click();
+    const due = await command('pipeline', { search: '?due=1' });
+    await due.until(() => due.said() === '3 follow-ups due', 'the follow-ups that are due');
+    click(due.button('Followed up', due.rows()[0]));
+    click(due.button('Followed up', due.rows()[0]), 2);
+    click(due.button('Snooze', due.rows()[0]), 2);
+    assert.equal(due.said(), '2 follow-ups due', 'the second click changed the next application');
+    due.document.querySelector('.d-toast-undo').click();
+  });
+
+  await part('names beside a line', async () => {
+    const page = await command('today', { fetch: instead({ overview: edit((answer) => ({ ...answer, pipeline: answer.pipeline.toReversed() })),
+      progress: edit((answer) => ({ ...answer, customers: answer.customers.map((row, index) => ({ ...row, name: row.name || 'Person ' + index + ' Synthetic', pendingReview: Math.max(0, 5 - index) })) })) }) });
+    await page.until(() => waiting(page, /for the team to decide/).length, 'the roles to decide');
+    const more = page.button('+2', waiting(page, /for the team to decide/)[0]);
+    assert.ok(more, '"+2" beside three names cannot be pressed');
+    more.click();
+    const listed = page.document.getElementById('cc-menu').querySelectorAll('button').map((item) => item.textContent);
+    assert.deepEqual(listed.map((name) => name.match(/\((\d)\)$/)?.[1]), ['5', '4', '3', '2', '1'], listed.join());
+    const numbers = waiting(page, /follow-ups are due/)[0].querySelectorAll('.d-linkish').map((item) => Number(item.textContent.match(/\((\d+)\)$/)[1]));
+    assert.deepEqual(numbers, [2, 1], 'the customer with the most follow-ups stands first');
+  });
+
+  await part('a line opens what is known now', async () => {
+    const when = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10) + 'T10:00:00.000Z';
+    insert("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES ('enquiry-orla', 'orla@example.com', 'Booked', ?)", at);
+    insert(`INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind) VALUES ('call-orla', 'enquiry-orla', 'Orla Synthetic', 'orla@example.com', ?, 30, ?, 'intro')`, when, at);
+    const page = await command('today');
+    await page.until(() => /Orla/.test(text(page, 'cc-bookings')), 'the call');
+    sql.prepare("UPDATE intro_calls SET duration_min = 45 WHERE id = 'call-orla'").run();
+    press(page.document, 'r');
+    await page.settle();
+    page.button('Orla Synthetic', page.document.getElementById('cc-bookings')).click();
+    assert.match(page.document.querySelector('.d-sheet').textContent, /45 minutes/, 'the same words on the line, another length behind it');
+  });
+
+  await part('loading is not a fault, and nothing is no answer', async () => {
+    const engine = slow();
+    const page = await command('pipeline', { fetch: instead({ 'application-service': (ask) => engine.answer(ask) }) });
+    await page.until(() => page.rows().length, 'the applications');
+    page.show('engine');
+    await page.settle();
+    assert.match(text(page, 'cc-engine'), /Loading/);
+    engine.go();
+    await page.until(() => /did not load/.test(text(page, 'cc-engine')), 'the fault of the engine');
+    engine.good = true;
+    page.button('Try again', page.document.getElementById('cc-engine')).click();
+    assert.ok(page.button('Trying…', page.document.getElementById('cc-engine')), 'the button says that it is trying');
+    engine.go();
+    await page.until(() => /Last run/.test(text(page, 'cc-engine')), 'the engine');
+
+    const calls = slow(edit((answer) => ({ ...answer, followUps: [], callsAwaitingOutcome: [] })));
+    const calm = await command('pipeline', { fetch: instead({ overview: edit((answer) => ({ ...answer, pipeline: [], bookings: [] })), progress: edit((answer) => ({ ...answer, customers: [], actions: [] })),
+      'application-service': edit((answer) => ({ ...answer, health: { ...answer.health, issues: [] } })), funnel: (ask) => calls.answer(ask) }) });
+    await calm.until(() => /applications/.test(calm.said()), 'the pipeline');
+    calm.show('today');
+    await calm.settle();
+    assert.ok(/Loading/.test(text(calm, 'cc-actions')) && !/Nothing is waiting/.test(text(calm, 'cc-actions')), text(calm, 'cc-actions'));
+    calls.go();
+    await calm.until(() => /Part of this list did not load/.test(text(calm, 'cc-actions')), 'the fault');
+    calls.good = true;
+    calm.button('Try again', calm.document.getElementById('cc-actions')).click();
+    assert.ok(calm.button('Trying…', calm.document.getElementById('cc-actions')));
+    calls.go();
+    await calm.until(() => /Nothing is waiting/.test(text(calm, 'cc-actions')), 'an empty list');
+
+    const some = await command('today', { fetch: instead({ funnel: () => broken() }) });
+    await some.until(() => /Part of this list did not load/.test(text(some, 'cc-actions')), 'the fault of one part');
+    assert.ok(waiting(some, /follow-ups? (is|are) due/).length && !/\d open/.test(text(some, 'cc-actions')), 'a count of a list that is not whole: ' + text(some, 'cc-actions'));
+  });
+
+  await part('one customer\'s list that does not load', async () => {
+    const own = slow();
+    const page = await command('pipeline', { fetch: instead({ 'overview?customer=cian': (ask) => own.answer(ask) }) });
+    await page.until(() => page.rows().length, 'the applications');
+    page.document.getElementById('cc-customer').choose('cian');
+    own.go();
+    const notice = page.document.querySelector('.s-notice');
+    await page.until(() => /A synthetic fault/.test(notice.textContent), 'the fault');
+    assert.ok(page.rows().length && /only a part of this customer/.test(notice.textContent), 'the rows below are not all: ' + notice.textContent);
+    page.document.getElementById('cc-more').click();
+    page.button('Export this list as CSV', page.document.getElementById('cc-menu')).click();
+    await page.settle();
+    assert.match(messages(page), /Not exported/, 'a part of the list went out as if it were all: ' + messages(page));
+    page.button('Try again', notice).click();
+    assert.ok(page.button('Trying…', notice), 'nothing shows that it asks again');
+    own.go();
+    await page.until(() => page.button('Try again', notice), 'the button after a second fault');
+    own.good = true;
+    page.button('Try again', notice).click();
+    own.go();
+    await page.until(() => page.said() === '4 applications' && notice.hidden, 'the whole list');
+  });
+
+  await part('"Show fewer" after going down with j', async () => {
+    const page = await command('pipeline', { fetch: instead({ overview: edit((answer) => ({ ...answer, pipeline: answer.pipeline.slice(0, 15) })) }) });
+    await page.until(() => page.rows().length === 10, 'the first applications');
+    for (let step = 0; step < 11; step++) press(page.document, 'j');
+    assert.equal(page.rows().length, 15);
+    page.button('Show fewer').click();
+    assert.equal(page.rows().length, 10, 'the first press did nothing');
+  });
+
+  await part('saved views', async () => {
+    const page = await command('pipeline');
+    await page.until(() => page.rows().length, 'the applications');
+    const names = () => JSON.parse(localStorage.getItem('gh-cc-views')).map((view) => view.name).join();
+    const more = () => { page.document.getElementById('cc-more').click(); return page.document.getElementById('cc-menu'); };
+    localStorage.setItem('gh-cc-views', 'null');
+    assert.ok(page.button('Export this list as CSV', more()), 'the menu does not open');
+    page.document.getElementById('cc-more').click();
+    localStorage.setItem('gh-cc-views', JSON.stringify(['One', 'Two', 'Three'].map((name) => ({ name, filters: { status: 'offer' } }))));
+    const remove = (name) => more().querySelectorAll('button').find((item) => item.getAttribute('aria-label') === 'Delete the view “' + name + '”').click();
+    remove('One');
+    remove('Two');
+    page.document.querySelector('.d-toast-undo').click();
+    assert.equal(names(), 'One,Three', 'Undo brings back the one view, not the other');
+  });
+
+  await part('WhatsApp numbers', async () => {
+    const typed = ['087 123 4567', '+353 (0)87 123 4567', '00353 87 123 4567', '555 12', ''];
+    const page = await command('pipeline', { fetch: instead({ overview: edit((answer) => ({ ...answer, pipeline: answer.pipeline.map((row, index) => ({ ...row, phone: typed[index] ?? null })) })) }) });
+    await page.until(() => page.rows().length, 'the applications');
+    const links = typed.map((_, index) => {
+      page.rows()[index].querySelector('[data-part="more"]').click();
+      const menu = page.document.getElementById('cc-menu');
+      const link = page.link('WhatsApp', menu)?.getAttribute('href').split('?')[0] || null;
+      press(menu, 'Escape');
+      return link;
+    });
+    assert.deepEqual(links, [...Array(3).fill('https://wa.me/353871234567'), null, null], 'a number as the server reads it, and no link for one that leads nowhere');
+  });
+
+  await part('the filters in the address', async () => {
+    const page = await command('pipeline', { search: '?status=synthetic&due=0' });
+    await page.until(() => page.rows().length, 'the applications');
+    assert.match(page.said(), /^The latest 200 of/, 'a status nobody knows is no filter');
+    const nobody = await command('pipeline', { search: '?customer=nuala' });
+    await nobody.until(() => nobody.said() === '0 applications', 'a customer with nothing');
+    const box = nobody.document.getElementById('cc-customer');
+    assert.equal(box.options.find((item) => item.value === box.value).textContent, 'Nuala Synthetic');
+  });
+
+  await part('a phone has no keys', async () => {
+    const [page, due] = [await command('today'), await command('pipeline', { search: '?due=1' })];
+    await page.until(() => page.document.getElementById('cc-refresh'), 'today');
+    await due.until(() => due.rows().length, 'the follow-ups that are due');
+    const tips = [page, due].flatMap((item) => item.all('[data-tip]').map((node) => node.getAttribute('data-tip'))).filter((tip) => /\(\w\)$/.test(tip));
+    assert.deepEqual([...new Set(tips)], []);
+    due.document.querySelector('[data-part="note"]').click();
+    assert.ok(!/Esc/.test(text(due, 'cc-note-hint')), text(due, 'cc-note-hint'));
+    press(due.document.activeElement, 'Escape');
+  });
+
+  await part('a note that was not saved is not lost', async () => {
+    const page = await cians({ fetch: (path, init) => (init.method === 'PATCH' ? broken() : site(path, init)) });
+    const saved = page.document.querySelector('[data-notes="cian-due"]').textContent;
+    press(page.note('cian-due', 'A long note somebody typed'), 'Enter');
+    page.leave();
+    await page.until(() => page.document.querySelector('.d-toast.is-error'), 'the message about the failed save');
+    const cell = () => page.document.querySelector('[data-notes="cian-due"]');
+    assert.equal(cell().textContent, saved);
+    cell().click();
+    assert.equal(page.document.activeElement.value, 'A long note somebody typed');
+    assert.ok(/^Not saved yet/.test(text(page, 'cc-note-hint')) && !/customer sees/.test(text(page, 'cc-note-hint')), 'the customer does not see it: ' + text(page, 'cc-note-hint'));
+    press(page.document.activeElement, 'Escape');
+    cell().click();
+    assert.equal(page.document.activeElement.value, saved, 'Escape forgets it');
+    press(page.document.activeElement, 'Escape');
+  });
+
+  await part('how old the numbers are', async () => {
+    let status = 0;
+    const page = await command('today', { fetch: instead({ overview: (ask) => (status ? broken(status) : ask()) }) });
+    await page.until(() => text(page, 'cc-stamp') === 'Updated just now', 'the numbers');
+    press(page.document, 'r');
+    assert.equal(text(page, 'cc-stamp'), 'Refreshing…', 'Refresh shows that it does something');
+    await page.settle();
+    status = 500;
+    press(page.document, 'r');
+    await page.settle();
+    assert.equal(text(page, 'cc-stamp'), 'Not refreshed. Trying again in a minute');
+    press(page.document, 'p');
+    assert.equal(text(page, 'cc-stamp'), 'Paused · Not refreshed', 'paused: it does not try again by itself');
+    status = 401;
+    press(page.document, 'r');
+    await page.settle();
+    assert.match(text(page, 'cc-stamp'), /Reload the page to log in/);
+  });
+
+  await part('going to a card of Today that does not load', async () => {
+    const overview = slow();
+    const page = await command('pipeline', { search: '?customer=cian', fetch: instead({ overview: (ask) => overview.answer(ask) }) });
+    await page.until(() => page.said() === '4 applications', "one customer's applications");
+    const toBehind = () => { press(page.document, 'g'); press(page.document, 'c'); };
+    toBehind();
+    assert.deepEqual([openTab(page), page.address.hash], ['today', '#today'], 'the address names the open tab, also while it loads');
+    page.show('pipeline'); // somebody goes on to another tab before the answer is here
+    page.address.hash = '#pipeline';
+    overview.go();
+    await page.settle();
+    assert.deepEqual([openTab(page), page.address.hash], ['pipeline', '#pipeline'], 'nobody is pulled back');
+    toBehind();
+    overview.go();
+    await page.until(() => /A synthetic fault/.test(page.document.getElementById('command-centre').textContent), 'the fault');
+    assert.equal(page.address.hash, '#today');
+    page.button('Try again').click();
+    assert.ok(!/A synthetic fault/.test(page.document.getElementById('command-centre').textContent), 'the old fault stays while it asks again');
+    overview.good = true;
+    overview.go();
+    await page.until(() => page.document.getElementById('cc-behind'), 'today');
+  });
+
+  await part('Back takes away what is open over the page', async () => {
+    const page = await command('today');
+    await page.until(() => /Orla/.test(text(page, 'cc-bookings')), 'the calls');
+    const back = () => page.win.dispatchEvent(new Event('popstate'));
+    const sheet = () => !page.document.querySelector('.d-sheet').hidden;
+    const booking = () => page.button('Orla Synthetic', page.document.getElementById('cc-bookings')).click();
+    booking();
+    back();
+    assert.ok(!sheet(), 'a booking stays on the screen over another tab');
+    booking();
+    press(page.document, '?');
+    assert.ok(sheet() && !page.document.querySelector('.d-help').open, 'the keys wait while a sheet is open');
+    page.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'k', ctrlKey: true }));
+    page.all('#cc-palette-list li').find((item) => /What to do first|Pipeline/.test(item.textContent)).click();
+    assert.ok(!sheet(), 'the search goes on to another place, under the sheet');
+    page.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'k', ctrlKey: true }));
+    back();
+    assert.ok(!page.document.querySelector('.d-palette').open, 'the search stays open');
+  });
+
+  await part('a key that is held down', async () => {
+    const page = await command('pipeline', { search: '?due=1' });
+    await page.until(() => page.rows().length > 1, 'the follow-ups that are due');
+    const said = page.said();
+    const hold = (key) => { press(page.document, key); for (let time = 0; time < 3; time++) page.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key, repeat: true })); };
+    hold('j');
+    assert.equal(page.all('tr.is-cursor')[0].dataset.id, page.rows().at(Math.min(3, page.rows().length - 1)).dataset.id, 'j goes on down the list');
+    hold('f');
+    assert.equal(Number(said.match(/\d+/)[0]) - Number(page.said().match(/\d+/)[0]), 1, 'one press marked ' + said + ', then ' + page.said());
+    page.document.querySelector('.d-toast-undo').click();
+  });
+
+  await part('the refresh every minute', async () => {
+    const page = await command('pipeline');
+    await page.until(() => page.rows().length, 'the applications');
+    const minute = () => { const now = Date.now; Date.now = () => now() + 61000; page.document.dispatchEvent(new Event('visibilitychange')); Date.now = now; const asked = page.asked(); return asked.length; };
+    page.asked();
+    const stage = page.document.querySelector('.s-status');
+    stage.focus();
+    assert.equal(minute(), 0, 'it waits while the drop-down is open');
+    stage.matches = (selector) => (selector === ':open' ? false : Element.prototype.matches.call(stage, selector));
+    assert.equal(minute(), 1, 'a closed drop-down that still has the keyboard stops it for good');
+    await page.settle();
+    page.button('Board').click();
+    const job = page.document.querySelector('.s-job');
+    job.classList.add('is-dragging');
+    assert.equal(minute(), 0, 'it would take the card out of the hand');
+    job.classList.remove('is-dragging');
+    assert.equal(minute(), 1);
+    await page.settle();
+  });
+  assert.deepEqual(wrong, []);
+}
+console.log('Passed Today and the Pipeline on screen: every line and tile opens the right place, the outcome of a call, honest counts, one customer\'s full list, a note that says who reads it, and nothing lost when the page closes.');
