@@ -935,13 +935,13 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     await page.settle();
     status = 500;
     press(page.document, 'r');
-    await page.settle();
+    await page.until(() => text(page, 'cc-stamp') !== 'Refreshing…', 'the answer of the refresh');
     assert.equal(text(page, 'cc-stamp'), 'Not refreshed. Trying again in a minute');
     press(page.document, 'p');
     assert.equal(text(page, 'cc-stamp'), 'Paused · Not refreshed', 'paused: it does not try again by itself');
     status = 401;
     press(page.document, 'r');
-    await page.settle();
+    await page.until(() => text(page, 'cc-stamp') !== 'Refreshing…', 'the answer of the refresh');
     assert.match(text(page, 'cc-stamp'), /Reload the page to log in/);
   });
 

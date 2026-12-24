@@ -153,9 +153,11 @@ try {
     return { ring: look.outlineStyle, reach: parseFloat(look.outlineWidth) + parseFloat(look.outlineOffset), room: Math.min(box.top - edge.top, edge.bottom - box.bottom, box.left - edge.left) };
   })()`;
   let views = 0;
+  // The chart of the dashboard is drawn after its buttons, so a busy computer needs this wait.
+  const chart = `Boolean(document.querySelector('.c-range [aria-pressed="true"]') && document.querySelector('.c-act-body .d-empty, .c-act-body .c-bars li'))`;
   for (const theme of ['light', 'dark']) {
     // 1. The dashboard's range control is the model.
-    const dash = await open('dan', '/dashboard', { theme, width: 1280 }, `Boolean(document.querySelector('.c-range [aria-pressed="true"]'))`);
+    const dash = await open('dan', '/dashboard', { theme, width: 1280 }, chart);
     const model = await dash.run(segment('.c-range'));
     assert.ok(model?.trackRound && model.thumbRound, `${theme}: the dashboard range control is a capsule`);
     assert.equal(model.theme, theme, 'the page uses the theme picked');
@@ -163,7 +165,7 @@ try {
     const empty = await dash.run(`({ message: document.querySelector('.c-act-body .d-empty')?.textContent.trim() || '', bars: document.querySelectorAll('.c-act-body .c-bars li').length })`);
     assert.match(empty.message, /No applications sent yet/, `${theme}: an empty week chart has a message`);
     await dash.close();
-    const cara = await open('cara', '/dashboard', { theme, width: 1280 }, `Boolean(document.querySelector('.c-range [aria-pressed="true"]'))`);
+    const cara = await open('cara', '/dashboard', { theme, width: 1280 }, chart);
     const caraWeek = await cara.run(`document.querySelector('.c-act-body .d-empty')?.textContent.trim() || ''`);
     assert.match(caraWeek, /None sent this week/, `${theme}: a week with nothing sent has a message even with older applications`);
     await cara.close();
