@@ -1881,6 +1881,18 @@ assert.equal(swMails().length, 2, 'a refused change sends nothing');
 await put(swPath, { action: 'start', version: 5 });
 assert.equal(swMails().length, 3, 'a start after a pause the customer was told of is told');
 assert.equal(swMails()[2].subject, 'Application Support has started for you');
+// Many customers started together (Control, engine-staff.mjs): the emails go out with the scheduled job, a few each time, each once.
+const many19 = ['c-together1', 'c-together2', 'c-together3'];
+for (const id of many19) customer(id);
+const manyMails = () => mails.filter((letter) => many19.some((id) => letter.to === id + '@example.com')).map((letter) => letter.to + ' ' + letter.subject).sort();
+const started19 = (id) => id + '@example.com Application Support has started for you';
+await call('/api/staff/engine/bulk', { method: 'POST', headers: admin, data: { customers: many19.map((id) => ({ id, version: '0.0' })), change: { running: true } } });
+assert.deepEqual(manyMails(), [], 'the request itself sends nothing');
+for (let index = 0; index < 4 && manyMails().length < 3; index += 1) await t19.tick(env);
+assert.deepEqual(manyMails(), many19.map(started19));
+await t19.tick(env);
+assert.equal(manyMails().length, 3, 'and only once');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'applydesk-start-mail:%'").get().n, 0);
 
 // A customer can stop a role before it is applied: "Stop this application" closes it.
 customer('c-nf19');

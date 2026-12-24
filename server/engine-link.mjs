@@ -135,7 +135,7 @@ async function engineBeat(request, env, agent) {
 
   const { one, list } = readTogether(db);
   const [newest, lines, people, waiting, working, spend, usage] = await Promise.all([
-    one('SELECT MAX(id) AS id FROM staff_activity'),
+    one(LIVE_LAST),
     // One more than the most, so that "too many" can be told from "just enough". The lines this key wrote are no news to it.
     since === null ? [] : list('SELECT candidate_id AS id, actor_email AS who, subject_id AS subject FROM staff_activity WHERE id > ?1 ORDER BY id LIMIT ' + (ENGINE_CHANGES + 1), since),
     list(enginePeopleSql(`SELECT value FROM json_each(?2) UNION SELECT candidate_id FROM engine_orders WHERE state IN ('waiting', 'taken')`), todayInDublin(), JSON.stringify(sent.map((run) => run.candidateId))),

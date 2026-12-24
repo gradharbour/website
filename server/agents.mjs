@@ -881,7 +881,7 @@ async function agentRoster(env) {
     applydeskSettings(db),
     liveAccessByCustomer(db, todayInDublin()),
     engineSharedRow(db),
-    stmt(db, 'SELECT MAX(id) AS id FROM staff_activity').first(),
+    liveLastNumber(db),
     knowledgeVersion({ ...env, DB: db }),
   ]);
   const autopilot = new Map(autopilots.map((row) => [row.candidateId, row]));
@@ -898,7 +898,7 @@ async function agentRoster(env) {
       builtToday: builtToday.get(candidateId) || 0, settingsRev: engineRev(parts, live, shared?.updatedAt), jobsRev: jobs.get(candidateId)?.jobsRev || null };
   }).filter((person) => person.services.length);
   return json({ weekStart, parallel: settings.parallel, people: working, leases, knowledgeVersion: version,
-    logId: newest?.id || 0, sameJob: engineTeamValues(engineShared(shared?.value)).sameJob });
+    logId: newest, sameJob: engineTeamValues(engineShared(shared?.value)).sameJob });
 }
 
 // Everything an agent needs for one person, and nothing about anyone else. matches has the approvals.json shape.
@@ -918,7 +918,7 @@ async function agentContext(request, env, candidateId, since = null) {
     stmt(db, `SELECT ${ENGINE_REV} FROM candidates c WHERE c.id = ?`, person.candidateId).first(),
     engineOwnRow(db, person.candidateId), engineSharedRow(db),
     stmt(db, `SELECT ${ENGINE_FACTS_SENT} FROM customer_facts WHERE candidate_id = ?`, person.candidateId).first(),
-    stmt(db, 'SELECT MAX(id) AS id FROM staff_activity').first(),
+    liveLastNumber(db),
     getProfile(db, person.candidateId), getSearchPreferences(db, person.candidateId), listMatches(db, person.candidateId),
     all(stmt(db, 'SELECT id, sha256, ats_score AS atsScore FROM application_cv_versions WHERE candidate_id = ?', person.candidateId)),
     all(stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE m.candidate_id = ? ORDER BY a.created_at DESC LIMIT 500`, person.candidateId)),
@@ -939,7 +939,7 @@ async function agentContext(request, env, candidateId, since = null) {
   const byTool = new Set(tools.map((row) => row.id));
   // A role that came in between these reads has no row here yet: it is sent, and the next jobsRev is newer.
   const fresh = (matchId) => since === null || !role.has(matchId) || role.get(matchId).changedAt >= since;
-  return json({ knowledgeVersion: version, settingsRev: engineRev(parts, person.services, shared?.updatedAt), jobsRev: roles.map((row) => row.changedAt).sort().at(-1) || null, logId: newest?.id || 0,
+  return json({ knowledgeVersion: version, settingsRev: engineRev(parts, person.services, shared?.updatedAt), jobsRev: roles.map((row) => row.changedAt).sort().at(-1) || null, logId: newest,
     settings: engineMerge(engineShared(shared?.value), engineParse(own?.settingsJson)), facts: engineFactsView(facts),
     person: { ...summary, linkedin: linkedin.url }, profile: profile || null, form, preferences, deliverables,
     applications: applications.filter((application) => fresh(application.matchId)).map((application) => ({ ...application, updates: (byApplication.get(application.id) || [])

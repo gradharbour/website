@@ -68,6 +68,10 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
   // Apply Desk settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
+  // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
+  if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
+  // What is new (live.mjs): every team role, and the answer leaves out what a role may not open.
+  if (pathname === '/api/staff/changes') return 'bookings';
   // A customer's whole file and timeline, sign-ins and account security included (customer-file.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/(file|timeline)$/.test(pathname)) return 'audit';
   // The customer's own dashboard, read only (customer-view.mjs): owners and admins.
@@ -551,6 +555,8 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
+  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user);
+  if (engineResponse) return engineResponse;
   const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user);
   if (detailsResponse) return detailsResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);

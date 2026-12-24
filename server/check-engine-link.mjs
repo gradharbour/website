@@ -111,11 +111,11 @@ class Statement {
   async all() { calls += 1; return this.exec(); }
   async run() { return this.all(); }
 }
-// between: what somebody else does after the reads of a call and before its last batch.
+// between: what somebody else does after the reads of a call and before its first batch that writes, or the one that makes an order.
 let between = null;
 const DB = { prepare: (query) => new Statement(query), async batch(queries) {
   calls += 1;
-  if (between && queries.some((query) => /^\s*(INSERT|UPDATE|DELETE)/.test(query.query))) { const work = between; between = null; work(); }
+  if (between && queries.some((query) => (between.order ? /^\s*INSERT INTO engine_orders/ : /^\s*(INSERT|UPDATE|DELETE)/).test(query.query))) { const work = between; between = null; work(); }
   sql.exec('BEGIN');
   try { const result = queries.map((query) => query.exec()); sql.exec('COMMIT'); return result; }
   catch (error) { sql.exec('ROLLBACK'); throw error; }
@@ -606,3 +606,344 @@ const summaries = (who) => get('SELECT COUNT(*) AS n FROM applydesk_runs WHERE c
   back();
   assert.equal(get("SELECT COUNT(*) AS n FROM engine_runs WHERE id LIKE 'r-brian-000%'").n, 0);
 }
+console.log('Passed the tool\'s side: roster, file, beats, orders, evaluations, facts, CVs, ends of runs, the pause and a deletion in between.');
+
+// ---------- Operations > Control (engine-staff.mjs) ----------
+// Two new customers who are ready to start, beside Aoife (running, nothing uploaded) and Brian.
+const FULL = JSON.stringify({ roles: 'Data Analyst', locations: 'Dublin', phone: '+353871234567', city: 'Dublin', visaType: 'citizen', noticePeriod: '2 weeks', expectedPay: '40000', educationLevel: 'master', educationSubject: 'Data', educationSchool: 'UCD', educationYear: '2024' });
+const ready = (id, more = {}) => {
+  put('INSERT INTO candidates (id, email, created_at) VALUES (?, ?, ?)', id, id + '@example.com', minutes(-5000));
+  put("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, 'cv', ?, ?)", id, JSON.stringify({ ...JSON.parse(FULL), ...more }), minutes(-900));
+  put("INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at) VALUES (?1, ?2, 'application-support', '2025-01-01', '2099-12-31', 'o', ?3, 'o', ?3)", id + ':as', id, minutes(-900));
+  put("INSERT INTO candidate_cvs (id, candidate_id, filename, bytes, created_at) VALUES (?, ?, 'cv.pdf', 100, ?)", 'cv-' + id, id, minutes(-900));
+};
+const E = '/api/staff/engine';
+const staff = (path, { who = owner, ...options } = {}, status) => call(path, { ...options, headers: who }, status);
+const grid = async (id, who) => (await staff(E + '?customer=' + id, { who })).customers[0];
+const bulk = (customers, change, { status, ...more } = {}) => staff(E + '/bulk', { method: 'POST', data: { customers: customers.map((item) => Array.isArray(item) ? { id: item[0], version: item[1] } : item), change, ...more } }, status);
+const own = (id) => '/api/staff/candidates/' + id + '/engine';
+const logOf = (id, action) => rowsOf('SELECT actor_email AS who, details, tracking_id AS tracking FROM staff_activity WHERE candidate_id = ? AND action = ? ORDER BY id', id, action);
+const mailKeys = () => rowsOf("SELECT key FROM automation_state WHERE key LIKE 'applydesk-start-mail:%' OR key LIKE 'applydesk-pause-mail:%' ORDER BY key").map((row) => row.key);
+ready('cara'); ready('dan');
+put("DELETE FROM engine_orders");
+put("DELETE FROM engine_settings");
+put("DELETE FROM customer_facts");
+
+// Who may do what.
+for (const [path, method, data] of [[E], [E + '/runs'], [E + '/runs/r-1'], [E + '/defaults'], [E + '/bulk', 'POST', {}], [E + '/orders', 'POST', {}], [E + '/orders/1', 'DELETE'], [own('aoife')], [own('aoife'), 'PUT', {}], ['/api/staff/candidates/aoife/facts'], ['/api/staff/candidates/aoife/facts', 'PUT', {}]]) {
+  await staff(path, { who: booker, method, data }, 403);
+  await staff(path, { who: aoife, method, data }, 403);
+}
+await staff(E + '/defaults', { who: mate });
+await staff(E + '/defaults', { who: mate, method: 'PUT', data: { version: '', change: { customer: { 'schedule.min_fit': 80 } } } }, 403);
+// The addresses of the parts to come do not exist yet, and no wrong method answers.
+for (const path of [E + '/nothing', '/api/staff/cvs/x', '/api/staff/job-fits', '/api/staff/changes']) await staff(path, {}, 404);
+await call('/api/changes', { headers: aoife }, 404);
+for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders', 'GET'], [E + '/orders/1', 'GET'], [E + '/runs', 'DELETE'], [own('aoife'), 'DELETE']]) await staff(path, { method, data: method === 'GET' ? undefined : {} }, 405);
+
+// The values for everybody.
+{
+  const first = await staff(E + '/defaults');
+  assert(calls <= 4, 'defaults: ' + calls);
+  assert.deepEqual([first.version, first.changed, first.customer], ['', null, {}]);
+  assert.deepEqual(first.team, { autoStart: false, autoClose: false, studioOpen: true, remindHours: 4, sameJob: 2, owner: null, parallel: 4, cloudRuns: 50 });
+  assert.equal(first.catalogue.length, list.ENGINE_CATALOGUE.length);
+  const save = (version, change, status, who = owner) => staff(E + '/defaults', { method: 'PUT', who, data: { version, change } }, status);
+  const second = await save('', { customer: { 'schedule.min_fit': 80 }, team: { sameJob: 3 } });
+  assert.deepEqual([second.customer, second.team.sameJob, second.changed.updatedBy], [{ 'schedule.min_fit': 80 }, 3, 'owner@example.com']);
+  // Somebody who still has the old values: who, when, and the new ones.
+  const late = await save('', { customer: { 'schedule.min_fit': 60 } }, 409);
+  assert.match(late.error, /^Changed by owner@example\.com at \d\d:\d\d\.$/);
+  assert.deepEqual([late.current.version, late.current.customer], [second.version, { 'schedule.min_fit': 80 }]);
+  // Two at the same moment: both read the same version, one wins.
+  between = () => put("UPDATE crm_settings SET updated_at = '2099-01-01T00:00:00.000Z', updated_by = 'other@example.com' WHERE key = 'engine'");
+  assert.match((await save(second.version, { customer: { 'schedule.min_fit': 60 } }, 409)).error, /^Changed by other@example\.com on 1 Jan at/);
+  put("UPDATE crm_settings SET updated_at = ? WHERE key = 'engine'", second.version);
+  await save(second.version, { customer: { 'resume.limits.ats': 85, 'resume.limits.aim': 80 } }, 422);
+  await save(second.version, { customer: { sameJob: 3 } }, 422);
+  await save(second.version, {}, 422);
+  await save(undefined, { team: { sameJob: 2 } }, 422);
+  assert.equal(get("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Changed the engine settings for everybody'").n, 1);
+  // The tool hears of it as "read everybody again".
+  const since = get('SELECT MAX(id) AS id FROM staff_activity').id;
+  const third = await save(second.version, { customer: { 'schedule.min_fit': null, 'gh.jobs': 'add' } });
+  assert.deepEqual(third.customer, { 'gh.jobs': 'add' });
+  assert.equal((await beat({ take: 0, since })).changed, null);
+}
+
+// Start, pause, limit, goal and settings: for one and for many the same way.
+{
+  const before = await staff(E);
+  assert(calls <= 7, 'the overview: ' + calls + ' calls with the check of the role');
+  const names = before.customers.map((row) => row.id);
+  assert.deepEqual([...names].sort(), ['aoife', 'brian', 'cara', 'dan']);
+  assert.deepEqual([names.indexOf('cara') > 1, before.totals.ready, before.totals.running], [true, 2, 2]);
+  const cara = before.customers.find((row) => row.id === 'cara');
+  assert.deepEqual([cara.version, cara.state, cara.running, cara.dailyCap, cara.goal, cara.facts, cara.ownSettings, cara.jobs, cara.minFit], ['0.0', 'ready', false, 12, null, 'none', 0, { mode: 'add', mostToday: 12 }, 70]);
+  assert.deepEqual(before.tool.agents.map((item) => item.name).sort(), ['desk-1', 'desk-2'], 'the scraper is not the tool');
+  await staff(E + '?customer=nobody', {}, 404);
+
+  // A look beforehand says exactly what will happen, and changes nothing.
+  put("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.visaExpiry', '2020-01-01', '$.visaType', 'stamp-1g') WHERE candidate_id = 'dan'");
+  const line = get('SELECT MAX(id) AS id FROM staff_activity').id;
+  const asked = [['cara', '0.0'], ['dan', '0.0'], ['nobody', '0.0'], ['aoife', (await grid('aoife')).version]];
+  const look = await bulk(asked, { running: true }, { preview: true });
+  assert.deepEqual([look.preview, look.changed, look.customers], [true, 1, ['cara']]);
+  assert.deepEqual(look.refused.map((item) => [item.id, item.code]), [['dan', 'visa'], ['nobody', 'unknown'], ['aoife', 'same']]);
+  assert.equal(get('SELECT MAX(id) AS id FROM staff_activity').id, line);
+  assert.equal(get("SELECT 1 AS n FROM applydesk_autopilot WHERE candidate_id = 'cara'"), undefined);
+  // Roles that came before the start go into the queue, those of each customer to that customer. A twin is dropped.
+  const waiting = (id, name, company = 'Acme') => put("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES (?, ?, ?, 'Data Analyst', 'Dublin', ?, '', 'pending', ?)", name, id, company, job(name), minutes(-50 + name.length));
+  waiting('cara', 'w-c'); waiting('cara', 'w-c-twin'); waiting('dan', 'w-d');
+  put("UPDATE application_permissions SET profile_json = json_remove(profile_json, '$.visaExpiry') WHERE candidate_id = 'dan'");
+  put("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.visaType', 'citizen') WHERE candidate_id = 'dan'");
+  const done = await bulk(asked, { running: true });
+  assert(calls <= 9, 'a bulk start: ' + calls + ' calls with the check of the role');
+  assert.deepEqual([done.changed, [...done.customers].sort(), done.refused.map((item) => item.code)], [2, ['cara', 'dan'], ['unknown', 'same']]);
+  assert.deepEqual(rowsOf("SELECT match_id AS id, candidate_id AS who, state FROM applydesk_queue WHERE match_id LIKE 'w-%' ORDER BY match_id"), [{ id: 'w-c', who: 'cara', state: 'ready-to-decide' }, { id: 'w-c-twin', who: 'cara', state: 'closed' }, { id: 'w-d', who: 'dan', state: 'ready-to-decide' }]);
+  assert.deepEqual([logOf('cara', 'Apply Desk started').length, logOf('dan', 'Apply Desk started').length, logOf('aoife', 'Apply Desk started').length], [1, 1, 0]);
+  assert.notEqual(logOf('cara', 'Apply Desk started')[0].tracking, logOf('dan', 'Apply Desk started')[0].tracking);
+  assert.deepEqual(mailKeys(), ['applydesk-start-mail:cara', 'applydesk-start-mail:dan'], 'the emails wait for the scheduled job');
+  // Pressed twice, or with the version of before.
+  assert.deepEqual((await bulk([['cara', '0.0'], ['dan', '1.0']], { running: true })).refused.map((item) => item.code), ['changed', 'same']);
+  // Paused before the email went out: the customer hears of neither.
+  assert.equal((await bulk([['cara', '1.0']], { running: false })).changed, 1);
+  assert.deepEqual(mailKeys(), ['applydesk-start-mail:dan']);
+  assert.equal((await grid('cara')).state, 'paused');
+  // A pause the customer was not told of and a start: neither as well.
+  put('DELETE FROM automation_state');
+  assert.equal((await bulk([['cara', '2.0']], { running: true })).changed, 1);
+  put('DELETE FROM automation_state');
+  assert.equal((await bulk([['cara', '3.0']], { running: false })).changed, 1);
+  assert.deepEqual(mailKeys(), ['applydesk-pause-mail:cara']);
+  assert.equal((await bulk([['cara', '4.0']], { running: true })).changed, 1);
+  assert.deepEqual(mailKeys(), []);
+  // The old switch in the customer's window knows the waiting email too.
+  put("INSERT INTO automation_state (key, value, updated_at) VALUES ('applydesk-start-mail:cara', '5', ?)", minutes(0));
+  await staff('/api/staff/candidates/cara/autopilot', { method: 'PUT', data: { action: 'pause', version: 5 } });
+  assert.deepEqual(mailKeys(), []);
+  await staff('/api/staff/candidates/cara/autopilot', { method: 'PUT', data: { action: 'start', version: 6 } });
+
+  // The limit a day: part of the switch. For somebody never started it starts nothing.
+  assert.equal((await bulk([['cara', '7.0'], ['dan', '1.0']], { dailyCap: 6 })).changed, 2);
+  assert.deepEqual(rowsOf("SELECT candidate_id AS id, running, daily_cap AS cap, version FROM applydesk_autopilot WHERE candidate_id IN ('cara', 'dan') ORDER BY candidate_id"), [{ id: 'cara', running: 1, cap: 6, version: 8 }, { id: 'dan', running: 1, cap: 6, version: 2 }]);
+  // Two people at the same moment: only one of them wins, and nothing of the other's is written.
+  between = () => put("UPDATE applydesk_autopilot SET version = 9, updated_by = 'other@example.com' WHERE candidate_id = 'cara'");
+  const race = await bulk([['cara', '8.0'], ['dan', '2.0']], { dailyCap: 7 });
+  assert.deepEqual([race.customers, race.refused.map((item) => [item.id, item.code])], [['dan'], [['cara', 'changed']]]);
+  assert.equal(logOf('cara', 'Apply Desk daily cap set to 7').length, 0);
+  assert.equal(get("SELECT daily_cap AS cap FROM applydesk_autopilot WHERE candidate_id = 'cara'").cap, 6);
+
+  // The goal of the week raises the version of the settings, so the second person is told.
+  assert.equal((await bulk([['cara', '9.0'], ['dan', '3.0']], { goal: 25 })).changed, 2);
+  assert(calls <= 9, 'a bulk goal: ' + calls);
+  assert.deepEqual([(await grid('cara')).goal, (await grid('cara')).version, (await grid('aoife')).goal], [25, '9.1', null]);
+  assert.deepEqual((await bulk([['cara', '9.0']], { goal: 30 })).refused.map((item) => item.code), ['changed']);
+  assert.equal((await bulk([['cara', '9.1']], { goal: null })).changed, 1);
+  assert.equal((await grid('cara')).goal, null);
+
+  // Settings, copying and going back to the shared values.
+  assert.equal((await bulk([['cara', '9.2'], ['dan', '3.1']], { settings: { 'schedule.min_fit': 90, 'gh.note': 'Only for Cara and Dan' } })).changed, 2);
+  assert.deepEqual([(await grid('cara')).minFit, (await grid('cara')).ownSettings, (await grid('aoife')).minFit], [90, 2, 70]);
+  const aoifeVersion = (await grid('aoife')).version;
+  assert.equal((await bulk([['aoife', aoifeVersion]], { copyFrom: 'cara' })).changed, 1);
+  assert.deepEqual(JSON.parse(get("SELECT settings_json AS json FROM engine_settings WHERE candidate_id = 'aoife'").json), { 'schedule.min_fit': 90 }, 'the note about one person is not copied');
+  await bulk([['aoife', aoifeVersion]], { copyFrom: 'nobody' }, { status: 404 });
+  assert.equal((await bulk([['dan', '3.2']], { clear: ['schedule.min_fit'] })).changed, 1);
+  assert.deepEqual((await grid('dan')).ownSettings, 1);
+  assert.equal((await bulk([['dan', '3.3']], { clear: 'all' })).changed, 1);
+  assert.deepEqual([(await grid('dan')).ownSettings, (await grid('dan')).minFit, (await grid('cara')).minFit], [0, 70, 90]);
+  // A lowest score over the goal is refused for the customer it does not fit, not for the others.
+  put("UPDATE engine_settings SET settings_json = '{\"resume.limits.aim\":80}' WHERE candidate_id = 'dan'");
+  const scores = await bulk([['dan', '3.4'], ['cara', '9.3']], { settings: { 'resume.limits.ats': 85 } });
+  assert.deepEqual([scores.customers, scores.refused.map((item) => item.code)], [['cara'], ['scores']]);
+  // What is not asked for properly.
+  for (const change of [{}, { running: 1 }, { running: true, dailyCap: 3 }, { dailyCap: 0 }, { dailyCap: 21 }, { goal: 0 }, { goal: 251 }, { settings: {} }, { settings: { 'resume.limits.ats': 55 } }, { settings: { sameJob: 2 } }, { clear: [] }, { clear: ['x'] }, { copyFrom: 3 }, { apply: true }, null]) await bulk([['cara', '9.4']], change, { status: 422 });
+  for (const customers of [[], [['cara', 9]], [['cara', '9']], [['cara', '9.4'], ['cara', '9.4']], Array.from({ length: 101 }, (_, index) => ['x' + index, '0.0'])]) await bulk(customers, { dailyCap: 3 }, { status: 422 });
+  // Being deleted: nobody acts for that customer.
+  put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('dan', ?)", minutes(0));
+  assert.deepEqual((await bulk([['dan', '3.4']], { dailyCap: 3 })).refused.map((item) => item.code), ['deleting']);
+  assert(!(await staff(E)).customers.some((row) => row.id === 'dan'));
+  await staff('/api/staff/candidates/dan/facts', { method: 'PUT', data: { version: 0, text: 'x' } }, 409);
+  put("DELETE FROM service_deletion_requests WHERE candidate_id = 'dan'");
+  // Deleted between the reads and the writes: no row is made for somebody who is gone.
+  ready('eve');
+  put("DELETE FROM customer_services WHERE candidate_id = 'eve'"); put("DELETE FROM application_permissions WHERE candidate_id = 'eve'"); put("DELETE FROM candidate_cvs WHERE candidate_id = 'eve'");
+  between = () => put("DELETE FROM candidates WHERE id = 'eve'");
+  assert.deepEqual((await bulk([['eve', '0.0'], ['dan', '3.4']], { goal: 10 })).customers, ['dan']);
+}
+
+// One customer's sheet.
+{
+  const page = await staff(own('cara'), { who: mate });
+  assert(calls <= 5, 'the sheet: ' + calls);
+  assert.deepEqual([page.customer.id, page.version, page.state, page.missing, page.running, page.dailyCap, page.own['schedule.min_fit'], page.shared, page.settings['gh.jobs']], ['cara', '9.4', 'running', [], true, 6, 90, { 'gh.jobs': 'add' }, 'add']);
+  assert(page.catalogue.every((entry) => entry.who === 'ops') && !page.groups.some((group) => group.id === 'team'));
+  await staff(own('nobody'), {}, 404);
+  const save = (version, change, status, who = mate) => staff(own('cara'), { method: 'PUT', who, data: { version, change } }, status);
+  const saved = await save('9.4', { settings: { 'schedule.min_fit': 80 } });
+  assert(calls <= 7, 'saving the sheet: ' + calls);
+  assert.deepEqual([saved.version, saved.own['schedule.min_fit'], saved.changed.updatedBy], ['9.5', 80, 'mate@example.com']);
+  // The second person changes the same setting from the values of before.
+  const late = await save('9.4', { settings: { 'schedule.min_fit': 60 } }, 409, owner);
+  assert.match(late.error, /^Changed by mate@example\.com at \d\d:\d\d\.$/);
+  assert.deepEqual([late.code, late.current.own['schedule.min_fit'], late.current.version], ['changed', 80, '9.5']);
+  // At the very same moment.
+  between = () => put("UPDATE engine_settings SET version = 6, settings_json = '{\"schedule.min_fit\":70}' WHERE candidate_id = 'cara'");
+  assert.equal((await save('9.5', { settings: { 'schedule.min_fit': 60 } }, 409)).current.own['schedule.min_fit'], 70);
+  await save('9.6', { settings: { 'resume.limits.ats': 85, 'resume.limits.aim': 80 } }, 422);
+  await save('9.6', { settings: { 'gh.unknown': 1 } }, 422);
+  assert.equal((await save('9.6', { settings: { 'schedule.min_fit': 70 } })).version, '9.6', 'the same value again changes nothing');
+  assert.equal(logOf('cara', 'Changed the engine settings').at(-1).who, 'mate@example.com');
+  // The start of somebody with a part missing says what is missing.
+  put("DELETE FROM candidate_cvs WHERE candidate_id = 'dan'");
+  await staff(own('dan'), { method: 'PUT', data: { version: '3.5', change: { running: false } } });
+  const no = await staff(own('dan'), { method: 'PUT', data: { version: '4.5', change: { running: true } } }, 409);
+  assert.deepEqual([no.code, no.error], ['missing-cv', "The customer's CV is not uploaded."]);
+  // The tool sees the same values as the sheet.
+  const seen = await file({ candidateId: 'cara', email: 'cara@example.com' });
+  const sheet = await staff(own('cara'));
+  assert.deepEqual([seen.settings['schedule.min_fit'], seen.settingsRev], [sheet.settings['schedule.min_fit'], sheet.settingsRev]);
+}
+
+// Facts: the tool's draft, the person's corrections, and what a CV may use.
+{
+  const C = { candidateId: 'cara', email: 'cara@example.com' };
+  const path = '/api/staff/candidates/cara/facts';
+  const save = (data, status, who = mate) => staff(path, { method: 'PUT', who, data }, status);
+  assert.deepEqual(await staff(path), { state: 'none', version: 0, cv: { id: 'cv-cara', filename: 'cv.pdf', createdAt: (await staff(path)).cv.createdAt }, open: [], draft: null, confirmed: null });
+  await agent('/api/agent/people/cara/facts', { method: 'POST', headers: { 'X-Candidate-Email': C.email }, data: { text: 'Worked at Acme 2020 to 2023\nTeam size: to be confirmed', cvId: 'cv-cara' } }, 201);
+  const page = await staff(path);
+  assert(calls <= 4, 'facts: ' + calls);
+  assert.deepEqual([page.state, page.version, page.open, page.draft.cvId], ['check', 1, ['Team size: to be confirmed'], 'cv-cara']);
+  assert.equal((await grid('cara')).facts, 'check');
+  assert.match((await save({ version: 1, text: page.draft.text, confirm: true }, 422)).error, /Clear this line first: "Team size: to be confirmed"/);
+  await save({ version: 0, text: 'x' }, 409);
+  const good = await save({ version: 1, text: 'Worked at Acme 2020 to 2023\nTeam of 4', confirm: true });
+  assert.deepEqual([good.state, good.version, good.confirmed.by, good.confirmed.cvId, good.draft.text.includes('to be confirmed')], ['confirmed', 2, 'mate@example.com', 'cv-cara', true]);
+  assert.equal((await file(C)).facts.text, 'Worked at Acme 2020 to 2023\nTeam of 4');
+  // The tool sends the same draft again: nothing new to check. The other customer never sees any of it.
+  assert.equal((await agent('/api/agent/people/cara/facts', { method: 'POST', headers: { 'X-Candidate-Email': C.email }, data: { text: 'Worked at Acme 2020 to 2023\nTeam size: to be confirmed', cvId: 'cv-cara' } })).state, 'duplicate');
+  assert.equal((await staff(path)).state, 'confirmed');
+  assert.deepEqual([(await staff('/api/staff/candidates/aoife/facts')).confirmed, (await staff('/api/staff/candidates/aoife/facts')).draft], [null, null]);
+  // Saving without confirming leaves the confirmed text as it is, and asks for a check.
+  const draft = await save({ version: 2, text: 'Worked at Acme 2020 to 2024' });
+  assert.deepEqual([draft.state, draft.version, draft.confirmed.text], ['check', 3, 'Worked at Acme 2020 to 2023\nTeam of 4']);
+  between = () => put("UPDATE customer_facts SET version = 9 WHERE candidate_id = 'cara'");
+  assert.equal((await save({ version: 3, text: 'Mine', confirm: true }, 409)).current.version, 9);
+  for (const data of [{ version: 9 }, { version: 9, text: ' ' }, { version: 9, text: 'x'.repeat(60001) }, { text: 'x' }, { version: 9, text: 'x', confirm: 'yes' }]) await save(data, 422);
+  await staff('/api/staff/candidates/nobody/facts', {}, 404);
+}
+
+// Orders from the team.
+{
+  const ask = (data, status) => staff(E + '/orders', { method: 'POST', who: mate, data }, status);
+  const first = await ask({ customers: ['aoife', 'cara', 'dan', 'nobody'], kind: 'run' }, 201);
+  assert(calls <= 5, 'asking: ' + calls);
+  assert.deepEqual([first.asked.map((item) => item.customer).sort(), first.refused.map((item) => [item.customer, item.code])], [['aoife', 'cara'], [['dan', 'paused'], ['nobody', 'unknown']]]);
+  // Pressed twice: the open one is told, and there is still one.
+  const again = await ask({ customers: ['cara'], kind: 'run' });
+  assert.deepEqual([again.asked, again.refused[0].code, again.refused[0].orderId], [[], 'open', first.asked.find((item) => item.customer === 'cara').id]);
+  assert.match(again.refused[0].why, /^Already asked at \d\d:\d\d\.$/);
+  // Two people in the same moment.
+  const justBefore = (work) => { between = Object.assign(work, { order: true }); };
+  justBefore(() => put("INSERT INTO engine_orders (candidate_id, kind, asked_by, asked_at, expires_at) VALUES ('cara', 'find', 'other@example.com', ?, ?)", minutes(0), minutes(600)));
+  assert.deepEqual((await ask({ customers: ['cara'], kind: 'find' })).refused.map((item) => item.code), ['open']);
+  assert.equal(get("SELECT COUNT(*) AS n FROM engine_orders WHERE candidate_id = 'cara' AND kind = 'find'").n, 1);
+  assert.equal(logOf('cara', 'Asked the engine: Look for jobs').length, 0, 'nothing is logged for the one that lost');
+  assert.equal(logOf('cara', 'Asked the engine: Full run').length, 1);
+  // The grid shows it, and it can be taken back once.
+  const mine = (await grid('cara')).orders.find((order) => order.kind === 'run');
+  assert.deepEqual([mine.state, mine.askedBy], ['waiting', 'mate@example.com']);
+  await staff(E + '/orders/' + mine.id, { method: 'DELETE' });
+  await staff(E + '/orders/' + mine.id, { method: 'DELETE' });
+  assert.equal(orderRow(mine.id).state, 'cancelled');
+  assert.equal(logOf('cara', 'Took an order back from the engine').length, 1);
+  await staff(E + '/orders/999999', { method: 'DELETE' }, 404);
+  await staff(E + '/orders/x', { method: 'DELETE' }, 404);
+  put("UPDATE engine_orders SET state = 'done' WHERE candidate_id = 'aoife'");
+  await staff(E + '/orders/' + first.asked.find((item) => item.customer === 'aoife').id, { method: 'DELETE' }, 409);
+
+  // For one role: only of that customer, only while something can still change.
+  for (const data of [{ customers: ['cara', 'aoife'], kind: 'cv', matchId: 'w-c' }, { customers: ['cara'], kind: 'cv' }, { customers: ['cara'], kind: 'run', matchId: 'w-c' }, { customers: ['cara'], kind: 'apply' }, { customers: ['cara'], kind: 'constructor' }, { customers: [], kind: 'run' }, { customers: ['cara'], kind: 'run', note: 'n'.repeat(501) }]) await ask(data, 422);
+  assert.equal((await ask({ customers: ['aoife'], kind: 'cv', matchId: 'w-c' })).refused[0].code, 'unknown-role', 'a role of another customer');
+  const [order] = (await ask({ customers: ['cara'], kind: 'cv', matchId: 'w-c', note: 'Lead with SQL' }, 201)).asked;
+  assert.deepEqual({ ...get('SELECT match_id AS role, note FROM engine_orders WHERE id = ?', order.id) }, { role: 'w-c', note: 'Lead with SQL' });
+  put('DELETE FROM engine_orders');
+  // An approved role asks first, because a new CV takes the approval back. Nobody may be working on it.
+  put("INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at) VALUES ('cv-w', 'cara', 'w-c', 'cv.pdf', 10, ?)", minutes(0));
+  put("UPDATE matches SET decision = 'approved', decided_at = ?, review_cv_id = 'cv-w' WHERE id = 'w-c'", minutes(-5));
+  put("UPDATE applydesk_queue SET state = 'ready-to-apply', taken_by = 'other@example.com', taken_at = ? WHERE match_id = 'w-c'", minutes(-1));
+  assert.equal((await ask({ customers: ['cara'], kind: 'cv', matchId: 'w-c', takeBack: true })).refused[0].code, 'taken');
+  put("UPDATE applydesk_queue SET taken_by = NULL, taken_at = NULL WHERE match_id = 'w-c'");
+  assert.equal((await ask({ customers: ['cara'], kind: 'cv', matchId: 'w-c' })).refused[0].code, 'approved');
+  assert.equal(get("SELECT decision FROM matches WHERE id = 'w-c'").decision, 'approved');
+  assert.equal((await ask({ customers: ['cara'], kind: 'letter', matchId: 'w-c' }, 201)).asked.length, 1, 'a letter changes no decision');
+  assert.equal((await ask({ customers: ['cara'], kind: 'cv', matchId: 'w-c', takeBack: true }, 201)).asked.length, 1);
+  assert.deepEqual([get("SELECT decision FROM matches WHERE id = 'w-c'").decision, get("SELECT state FROM applydesk_queue WHERE match_id = 'w-c'").state], ['pending', 'ready-to-decide']);
+  assert.equal(logOf('cara', 'Asked the engine: Write the CV, approval taken back').length, 1);
+  put('DELETE FROM engine_orders');
+  // Applied for in the same moment: the order stands, the decision and what was sent stay.
+  put("UPDATE matches SET decision = 'approved' WHERE id = 'w-c'");
+  justBefore(() => put("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('app-w', 'w-c', 'submitted', '', '', ?, ?)", minutes(0), minutes(0)));
+  await ask({ customers: ['cara'], kind: 'cv', matchId: 'w-c', takeBack: true }, 201);
+  assert.equal(get("SELECT decision FROM matches WHERE id = 'w-c'").decision, 'approved');
+  put('DELETE FROM engine_orders');
+  assert.equal((await ask({ customers: ['cara'], kind: 'cv', matchId: 'w-c' })).refused[0].code, 'sent');
+  put("UPDATE matches SET closed_at = ? WHERE id = 'w-d'", minutes(0));
+  await staff(own('dan'), { method: 'PUT', data: { version: (await grid('dan')).version, change: { dailyCap: 9 } } });
+  put("UPDATE applydesk_autopilot SET running = 1 WHERE candidate_id = 'dan'");
+  assert.equal((await ask({ customers: ['dan'], kind: 'cv', matchId: 'w-d' })).refused[0].code, 'closed');
+  put("UPDATE matches SET closed_at = NULL, decision = 'declined' WHERE id = 'w-d'");
+  assert.equal((await ask({ customers: ['dan'], kind: 'letter', matchId: 'w-d' })).refused[0].code, 'declined');
+  put("UPDATE applydesk_autopilot SET running = 0, started_at = NULL WHERE candidate_id = 'dan'");
+  assert.equal((await ask({ customers: ['dan'], kind: 'run' })).refused[0].code, 'not-started');
+}
+
+// Runs, newest first, with those of the older tool among them.
+{
+  put('DELETE FROM engine_runs');
+  const C = { candidateId: 'cara', email: 'cara@example.com' };
+  for (const stage of ['find', 'tailor']) await lease(C, stage);
+  await staff(E + '/orders', { method: 'POST', data: { customers: ['cara'], kind: 'run' } }, 201);
+  const [order] = (await beat({})).orders;
+  await beat({ runs: [work(C, 'r-cara-0001', { orderId: order.id, step: 'write', done: 2, total: 6, steps: [{ step: 'find', at: minutes(-3), seconds: 210, count: 14 }], waits: [{ kind: 'fact', text: 'Team size?' }] })] });
+  const now = (await grid('cara')).now;
+  assert.deepEqual([now.id, now.step, now.done, now.total, now.waits, now.silent, now.orderId], ['r-cara-0001', 'write', 2, 6, 1, false, order.id]);
+  const made = await role(C, 'run-c', { runId: 'r-cara-0001' });
+  // A role of somebody else that names the same run is not shown with it.
+  await role(B, 'run-b', { runId: 'r-cara-0001' });
+  put("INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_kind, ats_detail_json, ats_missing_json, run_id) VALUES ('cv-run', 'cara', ?, 'Cara.pdf', 10, ?, 88, 'ats-hound', ?, '[\"dbt\"]', 'r-cara-0001')", made, minutes(0),
+    JSON.stringify({ pages: 1, goal: 85, checks: [{ name: 'pages', ok: true, note: null }] }));
+  const run = await staff(E + '/runs/r-cara-0001');
+  assert(calls <= 4, 'one run: ' + calls);
+  assert.deepEqual([run.run.customer, run.run.steps.length, run.run.waits[0].text, run.order.kind, run.roles.map((item) => item.id), run.cvs.length], ['cara', 1, 'Team size?', 'run', [made], 1]);
+  assert.deepEqual([run.cvs[0].score.score, run.cvs[0].score.goal, run.cvs[0].score.checks.length, run.cvs[0].score.missing, run.cvs[0].score.keywords], [88, 85, 1, ['dbt'], null]);
+  await staff(E + '/runs/r-nobody-01', {}, 404);
+  put("UPDATE engine_runs SET beat_at = ? WHERE id = 'r-cara-0001'", minutes(-21));
+  assert.equal((await grid('cara')).now.silent, true);
+  await ended(C, { runId: 'r-cara-0001', state: 'failed', errors: ['The PDF was not made'] }, 201);
+  const old = (id, who, ago) => put("INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, built) VALUES (?, ?, 'old-desk', ?, ?, 3, 1)", id, who, minutes(-ago), minutes(-ago + 5));
+  put('DELETE FROM applydesk_runs WHERE run_id IS NULL');
+  for (let index = 0; index < 60; index += 1) old('old-' + String(index).padStart(2, '0'), index % 2 ? 'aoife' : 'brian', 100 + index);
+  const page1 = await staff(E + '/runs');
+  assert(calls <= 3, 'runs: ' + calls);
+  const page2 = await staff(E + '/runs?before=' + encodeURIComponent(page1.nextBefore));
+  assert.deepEqual([page1.runs.length, page2.runs.length, page2.nextBefore, new Set([...page1.runs, ...page2.runs].map((item) => item.id)).size], [50, 11, null, 61]);
+  assert.deepEqual([page1.runs[0].id, page1.runs[0].state, page1.runs[0].problems], ['r-cara-0001', 'failed', ['The PDF was not made']]);
+  assert.deepEqual((await staff(E + '/runs?customer=cara')).runs.map((item) => item.id), ['r-cara-0001']);
+  assert.deepEqual((await staff(E + '/runs?state=failed')).runs.map((item) => item.id), ['r-cara-0001']);
+  assert((await staff(E + '/runs?customer=brian&state=done')).runs.every((item) => item.customer === 'brian'));
+  await staff(E + '/runs?state=odd', {}, 422);
+  await staff(E + '/runs?before=yesterday', {}, 422);
+  const row = await grid('cara');
+  assert.deepEqual([row.now, row.lastRun.state, row.lastRun.id], [null, 'failed', 'r-cara-0001']);
+  assert.equal((await staff(E)).totals.failed, 1);
+}
+
+// Nothing of this reaches a customer's page.
+for (const path of ['/api/progress', '/api/me/details']) {
+  const text = JSON.stringify(await call(path, { headers: as('cara', 'cara@example.com') }));
+  assert(!/min_fit|settingsRev|engine_|Team of 4|r-cara-0001|Lead with SQL|ApplyJet|Apply Desk/i.test(text), path);
+}
+console.log('Passed Control: rights, the values for everybody, one customer and many, emails of a start, facts, orders and runs.');

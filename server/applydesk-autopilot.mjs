@@ -196,39 +196,53 @@ async function autopilotSave(request, env, user, id) {
     auditStaff(db, user, label, id, at, true),
   ]);
   if (!saved.results?.length) fail(409, AUTOPILOT_STALE);
-  if (data.action === 'start') await applydeskQueueWaiting(db, id, at);
+  if (data.action === 'start') await applydeskQueueWaiting(db, [id], at);
   // The customer is told when Apply Desk is switched on or off (not for a cap change); a mail that fails is logged and never undoes it.
   // A pause is told only once it has lasted APPLYDESK_PAUSE_MAIL_MINUTES (the automations tick sends it, applydeskPauseMails), so
   // a short pause by the team sends no "paused" and "started" pair (audit 17 Dec 2026: two emails 5 seconds apart). A start
-  // after such a short pause sends nothing either: the customer was never told of the pause.
+  // after such a short pause sends nothing either: the customer was never told of the pause. The same the other way round for a start of
+  // many customers whose email still waits (applydeskSwitchMails).
   if (data.action === 'pause' && before.running) {
-    await run(stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, APPLYDESK_PAUSE_MAIL + id, String(saved.results[0].version), at));
+    await batch(db, applydeskSwitchMails(db, 'FROM applydesk_autopilot t WHERE t.candidate_id = ?1 AND t.updated_at = ?2 AND t.version = ?3', false, [id, at, saved.results[0].version]));
   }
   if (data.action === 'start' && !before.running) {
     const [untold] = await batch(db, [stmt(db, 'DELETE FROM automation_state WHERE key = ? RETURNING key', APPLYDESK_PAUSE_MAIL + id)]);
     const customer = untold.results?.length ? null : await stmt(db, 'SELECT email FROM candidates WHERE id = ?', id).first();
-    if (customer) await applydeskCustomerMail(env, 'applydesk-switch:' + id + ':' + saved.results[0].version, customer.email, 'Application Support has started for you',
-      'Application Support is now on for you. Our team looks for roles that fit and prepares your applications, and you can see them in your dashboard.\n\nOur team decides which roles to apply for. You can stop a role there before it is applied.'
-      + '\n\nYour dashboard: ' + automationOrigin(env) + '/dashboard' + customerSignOff());
+    if (customer) await applydeskSwitchMail(env, id, saved.results[0].version, customer.email, true);
   }
   return json({ autopilot: await autopilotState(db, env, id) });
 }
 
-// The "paused" email, from the automations tick, for a pause that has lasted APPLYDESK_PAUSE_MAIL_MINUTES and is still on.
+const applydeskSwitchMail = (env, id, version, email, on) => applydeskCustomerMail(env, 'applydesk-switch:' + id + ':' + version, email, on ? 'Application Support has started for you' : 'Application Support is paused for you',
+  (on ? 'Application Support is now on for you. Our team looks for roles that fit and prepares your applications, and you can see them in your dashboard.\n\nOur team decides which roles to apply for. You can stop a role there before it is applied.'
+    : 'Application Support is paused for you. No new roles are prepared or applied for until it is switched on again. Applications already sent stay as they are.')
+  + '\n\nYour dashboard: ' + automationOrigin(env) + '/dashboard' + customerSignOff());
+
+// The emails that wait for the automations tick: "paused" for a pause that has lasted APPLYDESK_PAUSE_MAIL_MINUTES and is still on, and
+// "started" when many customers were started together (engine-staff.mjs), because one request cannot send a hundred emails.
 const APPLYDESK_PAUSE_MAIL = 'applydesk-pause-mail:';
+const APPLYDESK_START_MAIL = 'applydesk-start-mail:';
 const APPLYDESK_PAUSE_MAIL_MINUTES = 10;
+// Notes the email of a switch, unless the opposite one was never sent: then the customer hears of neither. won: SQL from FROM to the end
+// of its WHERE, with the switched rows of applydesk_autopilot as `t`. values are its own; ?2 is the time.
+function applydeskSwitchMails(db, won, on, values) {
+  const [mine, other] = on ? [APPLYDESK_START_MAIL, APPLYDESK_PAUSE_MAIL] : [APPLYDESK_PAUSE_MAIL, APPLYDESK_START_MAIL];
+  return [stmt(db, `INSERT INTO automation_state (key, value, updated_at) SELECT '${mine}' || t.candidate_id, CAST(t.version AS TEXT), ?2 ${won}
+        AND NOT EXISTS (SELECT 1 FROM automation_state x WHERE x.key = '${other}' || t.candidate_id)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, ...values),
+    stmt(db, `DELETE FROM automation_state WHERE key IN (SELECT '${other}' || t.candidate_id ${won})`, ...values)];
+}
+
 async function applydeskPauseMails(env, at = now(), { limit = 2 } = {}) {
   const db = env.DB;
-  const rows = await all(stmt(db, `SELECT s.key, s.value, c.id, c.email FROM automation_state s
-    JOIN candidates c ON c.id = substr(s.key, ${APPLYDESK_PAUSE_MAIL.length + 1}) JOIN applydesk_autopilot a ON a.candidate_id = c.id
-    WHERE s.key >= ?1 AND s.key < ?2 AND s.updated_at <= ?3 AND a.running = 0 ORDER BY s.updated_at LIMIT ?4`,
-  APPLYDESK_PAUSE_MAIL, APPLYDESK_PAUSE_MAIL.slice(0, -1) + ';', new Date(Date.parse(at) - APPLYDESK_PAUSE_MAIL_MINUTES * 60000).toISOString(), limit));
+  const waiting = (name, on) => `SELECT s.key, s.value, s.updated_at AS since, c.id, c.email, ${on} AS startedNow FROM automation_state s
+    JOIN candidates c ON c.id = substr(s.key, ${name.length + 1}) JOIN applydesk_autopilot a ON a.candidate_id = c.id
+    WHERE s.key >= '${name}' AND s.key < '${name.slice(0, -1)};' AND a.running = ${on}`;
+  const rows = await all(stmt(db, `${waiting(APPLYDESK_PAUSE_MAIL, 0)} AND s.updated_at <= ?1 UNION ALL ${waiting(APPLYDESK_START_MAIL, 1)} ORDER BY since, key LIMIT ?2`,
+    new Date(Date.parse(at) - APPLYDESK_PAUSE_MAIL_MINUTES * 60000).toISOString(), limit));
   let sent = 0;
   for (const row of rows) {
-    const ok = await applydeskCustomerMail(env, 'applydesk-switch:' + row.id + ':' + row.value, row.email, 'Application Support is paused for you',
-      'Application Support is paused for you. No new roles are prepared or applied for until it is switched on again. Applications already sent stay as they are.'
-      + '\n\nYour dashboard: ' + automationOrigin(env) + '/dashboard' + customerSignOff());
+    const ok = await applydeskSwitchMail(env, row.id, row.value, row.email, row.startedNow === 1);
     if (ok || await applydeskTried(db, 'applydesk-pause-mail-try:' + row.id, at)) await run(stmt(db, 'DELETE FROM automation_state WHERE key = ? AND value = ?', row.key, row.value));
     if (ok) sent += 1;
   }
@@ -238,34 +252,36 @@ async function applydeskPauseMails(env, at = now(), { limit = 2 } = {}) {
 // Matches synced while the autopilot was off never got a queue row (a re-sent record stops at the ledger): queue each pending, open match
 // without an application now, on every start or resume. Same 90-day duplicate rule as an arriving match: a duplicate is closed, or only
 // marked when a team member had added it by hand (addMatch); an existing row is never changed.
-// Everything is read once, compared here and written together: three database calls however many roles wait. One role at a time took
+// Everything is read once, compared here and written together: four database calls however many roles wait, for one customer or a hundred. One role at a time took
 // four calls each, so a dozen waiting roles went past the 50 a request may make and Start failed half way (QA 23 Dec 2026).
 const APPLYDESK_WAITING_ROLES = 300;
-async function applydeskQueueWaiting(db, candidateId, at) {
+async function applydeskQueueWaiting(db, ids, at) {
+  const waiting = Map.groupBy(await all(stmt(db, `SELECT * FROM (SELECT m.id, m.candidate_id AS customer, m.company, m.role, m.url, m.created_at, ROW_NUMBER() OVER (PARTITION BY m.candidate_id ORDER BY m.created_at, m.id) AS place
+    FROM matches m WHERE m.candidate_id IN (SELECT value FROM json_each(?)) AND m.decision = 'pending' AND m.closed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id))
+    WHERE place <= ${APPLYDESK_WAITING_ROLES} ORDER BY customer, place`, JSON.stringify(ids))), (job) => job.customer);
+  if (!waiting.size) return;
   const { list } = readTogether(db);
-  const [waiting, before, chosen] = await Promise.all([
-    list(`SELECT m.id, m.company, m.role, m.url FROM matches m WHERE m.candidate_id = ? AND m.decision = 'pending' AND m.closed_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id)
-      ORDER BY m.created_at, m.id LIMIT ${APPLYDESK_WAITING_ROLES}`, candidateId),
-    applydeskJobsBefore(list, candidateId, '', at),
-    list("SELECT subject_id AS id FROM staff_activity WHERE candidate_id = ? AND actor_kind = 'staff' AND action = 'Match added'", candidateId),
+  const [chosen, ...others] = await Promise.all([
+    list(`SELECT subject_id AS id FROM staff_activity WHERE ${CUSTOMERS_ASKED} AND actor_kind = 'staff' AND action = 'Match added'`, JSON.stringify([...waiting.keys()])),
+    ...[...waiting.keys()].map((id) => applydeskJobsBefore(list, id, '', at)),
   ]);
-  if (!waiting.length) return;
   const byHand = new Set(chosen.map((row) => row.id));
-  const rows = waiting.map((job) => {
+  const rows = [...waiting.values()].flatMap((jobs, index) => jobs.map((job) => {
+    const before = others[index];
     const own = applydeskJobKeys(job);
     const duplicate = applydeskDuplicateIn(own, before);
     // A role queued here counts at once: a later twin in the same list is the duplicate.
     if (!duplicate) before.open.push(own);
-    if (duplicate && !byHand.has(job.id)) return { id: job.id, state: 'closed', note: applydeskDuplicateNote(duplicate) };
-    return { id: job.id, state: 'ready-to-decide', note: duplicate ? applydeskLooksDuplicate(duplicate) : null };
-  });
+    if (duplicate && !byHand.has(job.id)) return { id: job.id, customer: job.customer, state: 'closed', note: applydeskDuplicateNote(duplicate) };
+    return { id: job.id, customer: job.customer, state: 'ready-to-decide', note: duplicate ? applydeskLooksDuplicate(duplicate) : null };
+  }));
   const [saved] = await batch(db, [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at)
-    SELECT json_extract(value, '$.id'), ?2, json_extract(value, '$.state'), json_extract(value, '$.note'), ?3, ?3
-    FROM json_each(?1) WHERE true ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, JSON.stringify(rows), candidateId, at)]);
+    SELECT json_extract(value, '$.id'), json_extract(value, '$.customer'), json_extract(value, '$.state'), json_extract(value, '$.note'), ?2, ?2
+    FROM json_each(?1) WHERE true ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, JSON.stringify(rows), at)]);
   const added = new Set((saved.results || []).map((row) => row.match_id));
   const dropped = rows.filter((row) => row.state === 'closed' && added.has(row.id));
-  if (dropped.length) await batch(db, dropped.map((row) => trackActivity(db, 'system', applydeskSystem(), 'Apply Desk dropped a role: duplicate', row.id, at, { candidateId })));
+  if (dropped.length) await batch(db, dropped.map((row) => trackActivity(db, 'system', applydeskSystem(), 'Apply Desk dropped a role: duplicate', row.id, at, { candidateId: row.customer })));
 }
 
 // The people who can own the Apply queue: a bookings-only person cannot open it, so their tasks and emails would reach nobody who can act.
